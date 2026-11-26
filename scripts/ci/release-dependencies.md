@@ -9,5 +9,6 @@ ceralive-device
 ├── udev, adduser, sudo, util-linux
 ├── gpgv, debian-archive-keyring
 ├── network-manager (nmcli)
-└── modemmanager (mmcli)
+├── modemmanager (mmcli)
+└── mobile-broadband-provider-info (APN database)
 ```
