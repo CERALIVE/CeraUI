@@ -10,6 +10,92 @@ member lacks that proof, the group stays limited. A port change invalidates
 outstanding hotspot operations. NM hardware pins use the sampled MAC, and
 exclusive profiles also carry `match.path`.
 
+## INTERFACE NAMES ARE CANDIDATES; KERNEL EVIDENCE DECIDES [EXISTS]
+
+`isSupportedWifiIfname` in `wifi-interface-creation.ts` identifies radio
+candidates. NetworkManager must still list the device as `wifi` to give it a
+row. CeraUI reserves `clap-*` for Hybrid and uses `wl*` as a compatibility
+fast path. It does not require `wlan0` or depend on `wlanN` numbering.
+The [image naming contract](https://github.com/CERALIVE/image-building-pipeline/blob/master/docs/agents/key-facts.md)
+describes the other half.
+
+`clap-*` legs are never radio candidates. A `wl*` name remains a candidate
+unless the kernel positively identifies it as tool-created: assignment type
+3, or type 4 with a lower-ifindex non-`clap` sibling on the same phy. Other
+names must be safe interface names with a `phy80211` link and assignment type
+1 or 2, or type 4 with proof that there is no such sibling. Unreadable evidence
+preserves only the `wl*` fallback. A tool-created Wi-Fi interface never enters
+the netif roster or bond or steering admission.
+
+`isWifiPhyWitnessIfname` samples all NetworkManager `wifi` devices named `wl*`
+or `clap-*`, plus real candidates with other names. A tool-created `wl*` still
+counts toward sharing; tool-created interfaces with other names do not.
+Hybrid legs carry their existing lifetime evidence but never count toward
+sharing. A sampled identity is not permission to offer a row or control it.
+
+### One incarnation per name [EXISTS]
+
+`wifiNetdevIncarnation(name)` is the only interface identity that name-keyed
+Wi-Fi authority is checked against: the kernel netdev now holding the name,
+as sysfs presence, ifindex and cfg80211 wiphy index (`phy80211/index`) read
+through `wifiInterfaceReaders`. A vanish, a different netdev taking the name or
+a PHY move changes it; a kernel rename does not. An unreadable field stays in
+the value, so it never proves continuity with a known one. A present netdev
+with neither ifindex nor PHY readable fails closed: its value never matches,
+not even itself, so it holds no authority until a readable pass. The wiphy
+index is read as text, not as a resolved path.
+
+Every row is stamped when it is registered and again when a discovery pass
+re-admits it. Every Hybrid binding is stamped with its leg and parent
+incarnations when it is written: Start's pending registration stamps both,
+confirmation and deactivation keep the pending stamp, and discovery stamps the
+incarnations it captured before its first await. A binding that reached a row
+without `transitionVirtualBinding` gets discovery's pre-await capture. A
+missing stamp is never current.
+
+Readers fail closed. The status projection, `getWifiInterfaceByIfname` (the
+ingest AP-mode check and steering's Wi-Fi identity use it) and
+`getRegisteredHybridBinding` (the ingest Hybrid address and steering client
+zones) compare the stamp with a fresh read whatever await the state crossed.
+A row is current only while its own stamp matches; a binding stamp never
+vouches for its parent row. A current row whose Hybrid leg is stale publishes neither the leg's hotspot nor a `hybrid`
+observed mode; the mode is unknown until discovery re-proves the leg. A stale binding is
+no proof in discovery either: the leg must re-prove its profile and is then
+stamped afresh.
+
+A discovery pass captures the incarnation and the netif presence epoch of
+every netdev before its first await and rechecks them after each await, before
+any write. A name NetworkManager lists that the pre-read census missed but
+that already exists appeared during that read, so its verdict may describe a
+predecessor: it is not admitted from that read, and the next pass, which
+starts at once, captures it first. A metadata, capability, connection-mode, pin, profile or saved-profile
+reply can only update the still-captured incarnation. A non-Wi-Fi verdict is
+recorded only for a netdev that is still the one NetworkManager described. A
+confirmed disappearance or same-name replacement cannot inherit the former
+observation or its row ID. An identity sample refused for a replaced netdev
+restarts the pass instead of degrading every radio. A leg whose captured PHY
+differs from its parent's is contradictory even before identity sampling sees
+it. Unreadable identity samples still follow the existing classification rules.
+
+An owned Hybrid leg must match a profile registered to the parent or
+associated with its current registered binding. An idle leg requires that
+registered binding. An unregistered, active `clap-<parent>` AP stays visible
+and stoppable when it is on the parent's PHY, no other radio owns its profile
+and NetworkManager pins that profile to the leg or to the parent. This holds
+for a verified parent and for a parent whose permanent MAC cannot be read. It
+stays observed when it goes idle, and an unreadable pin keeps only the same
+current observation. This is local Stop authority, not permission to use the
+leg for ingest, steering, bonding or activation; Start, Save and channel follow
+refuse it. A profile registered to another radio is only `foreign-observed`:
+hidden, with no network authority, while Stop can still bring that profile
+down. Stop targets that device's observed NetworkManager connection and can
+disable that profile's autoconnect under the existing Stop checks. The legacy
+pin can still corroborate a port already selected by an owned-profile lookup
+(IS-7). A registry-key change can preserve an existing registered binding
+when both stamps are still current; it does not register a replacement.
+
+## Saved hotspot ownership
+
 The version 2 credential store still reads released plain-MAC and version 1
 records. A sole radio can seed its observed port with just the name, password
 and channel. The plain record keeps its UUID and ownership history. A twin
@@ -655,8 +741,19 @@ A timed-out, rejected, superseded or incomplete sample retains L0's bounded
 retry schedule: 250 ms, 1 s and 4 s, at most three retries. A retry samples the
 current registry with a fresh generation, applies recovered keys and degraded
 reasons, then projects its token. A failed NetworkManager listing also queues
-the retained rows. Successful publication or new discovery resets the retry
-budget. Explicit stop/termination cancels without a warning or retry.
+the retained rows. Those observations retain their captured incarnation
+checks, so a late reply cannot rekey a row for a same-name replacement.
+Successful publication or new discovery resets the retry budget. Explicit
+stop/termination cancels without a warning or retry.
+
+Discovery passes the incarnation check into saved-profile and hotspot-policy
+readback. A stale saved snapshot does not commit to the captured row, and a
+stale policy read cannot authorize a new owner binding or profile write.
+Discovery withdraws rows that went stale while awaiting the saved refresh.
+The scan refresh also withdraws stale discovery rows before publishing
+scan state, not merely when discovery regains control after the scan. Any
+other scan or saved-profile refresh publishes through the same stamp check,
+so a row or leg replaced during it is not republished.
 
 Each lost sample emits the exact string-only warning
 `Wi-Fi identity sample lost (<reason>) for <ifnames>; retry <n>/3`, or

@@ -4,6 +4,7 @@ import type { ConnectivityProbes } from "./connectivity-election.ts";
 import type { DefaultRouteReleaseCondition } from "./default-route.ts";
 import { readOwnedInventory } from "./default-route-inventory.ts";
 import { GatewayRouteError } from "./default-route-model.ts";
+import { interfaceEffect } from "./interface-effect.ts";
 import {
 	type NaturalDefaults,
 	naturalDefaults,
@@ -57,6 +58,7 @@ export class NaturalUplinkRecovery {
 		candidates: readonly ProbeCandidate[],
 		probes: ConnectivityProbes,
 		now: () => number,
+		isCurrent: (candidate: ProbeCandidate) => boolean = () => true,
 	): Promise<boolean> {
 		this.#pending = false;
 		this.#releaseCondition = undefined;
@@ -67,15 +69,23 @@ export class NaturalUplinkRecovery {
 				return false;
 			}
 			this.#pending = true;
-			const names = new Set(candidates.map((candidate) => candidate.name));
+			const names = new Map(
+				candidates.map((candidate) => [candidate.name, candidate]),
+			);
 			if (natural.ifnames.some((name) => !names.has(name))) {
 				this.#streak = undefined;
 				return false;
 			}
+			const current = () =>
+				natural.ifnames.every((name) => {
+					const candidate = names.get(name);
+					return candidate !== undefined && isCurrent(candidate);
+				});
 			const results = await observeUplinkPool(natural.ifnames, (name) =>
-				observeRepository(name, probes),
+				interfaceEffect(current, () => observeRepository(name, probes)),
 			);
 			if (
+				!current() ||
 				results.some(
 					(result) =>
 						(natural.family === 4 ? result.ipv4 : result.ipv6) !== "ok",
@@ -100,6 +110,7 @@ export class NaturalUplinkRecovery {
 			const fresh = await readNaturalDefaults(this.runner);
 			const finalAt = now();
 			if (
+				!current() ||
 				fresh?.key !== natural.key ||
 				finalAt < at ||
 				finalAt - at > OBSERVATION_GAP_MS
@@ -108,20 +119,24 @@ export class NaturalUplinkRecovery {
 				return false;
 			}
 			if (finalAt - this.#streak.first < RECOVERY_DWELL_MS) return false;
-			this.#releaseCondition = (inventory) => {
-				this.#streak = undefined;
-				this.#pending = true;
-				const current = naturalDefaults(inventory);
-				const releaseAt = now();
-				if (
-					current?.key !== natural.key ||
-					releaseAt < finalAt ||
-					releaseAt - finalAt > OBSERVATION_GAP_MS
-				)
-					return false;
-				this.#pending = false;
-				return true;
-			};
+			this.#releaseCondition = Object.assign(
+				(inventory: Awaited<ReturnType<typeof readOwnedInventory>>) => {
+					this.#streak = undefined;
+					this.#pending = true;
+					interfaceEffect(current, () => undefined);
+					const live = naturalDefaults(inventory);
+					const releaseAt = now();
+					if (
+						live?.key !== natural.key ||
+						releaseAt < finalAt ||
+						releaseAt - finalAt > OBSERVATION_GAP_MS
+					)
+						return false;
+					this.#pending = false;
+					return true;
+				},
+				{ current },
+			);
 			return true;
 		} catch (error) {
 			this.#streak = undefined;

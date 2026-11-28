@@ -31,6 +31,7 @@ import {
 	constructedTwinDeps,
 	constructedTwins,
 } from "./helpers/constructed-usb-twins.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 import { scripted } from "./uplink-steering-route-test-fixtures.ts";
 import { readReadySteeringState } from "./uplink-steering-test-fixtures.ts";
 
@@ -105,6 +106,66 @@ function harness(
 }
 
 describe("readDesiredSteeringState", () => {
+	test("does not publish a client zone retired during route planning", async () => {
+		let registered = true;
+		const started = Promise.withResolvers<void>();
+		const resume = Promise.withResolvers<void>();
+		const desired = readDesiredSteeringState(
+			harness({
+				interfaces: () => ({
+					"clap-wlan0": netif("10.42.0.1", "255.255.255.0", NETIF_ERR_HOTSPOT),
+					eth0: netif("192.0.2.20"),
+				}),
+				isClientZone: (ifname) => registered && ifname === "clap-wlan0",
+				planRoute: async (candidate) => {
+					started.resolve();
+					await resume.promise;
+					return { ...candidate, table: "eth0", managed: false };
+				},
+			}),
+		);
+		await started.promise;
+		registered = false;
+		resume.resolve();
+		expect(await desired).toEqual({
+			pending: true,
+			netifReady: true,
+			reason: "replaced",
+		});
+	});
+
+	test.each([true, false])(
+		"eth9 with userspace assignment and Wi-Fi evidence %s",
+		async (wireless) => {
+			const readers = mockWifiNameEvidence({
+				eth9: { assignment: "3", ifindex: 9, ...(wireless ? { phy: 0 } : {}) },
+			});
+			try {
+				const state = await readReadySteeringState(
+					harness({
+						interfaces: () => ({
+							eth9: netif("192.0.2.19"),
+							"clap-wlan0": netif(
+								"10.42.0.1",
+								"255.255.255.0",
+								NETIF_ERR_HOTSPOT,
+							),
+						}),
+						health: () => [],
+						isClientZone: isConcurrentApIfname,
+					}),
+				);
+				expect(state.uplinks.map(({ ifname }) => ifname)).toEqual(
+					wireless ? [] : ["eth9"],
+				);
+				expect(state.routes.map(({ ifname }) => ifname)).toEqual(
+					wireless ? [] : ["eth9"],
+				);
+			} finally {
+				for (const reader of Object.values(readers)) reader.mockRestore();
+			}
+		},
+	);
 	test.each(["clap-wlan0", "clap-a1b2c3d4"])(
 		"retained virtual name %s is a client zone and never an uplink",
 		async (name) => {

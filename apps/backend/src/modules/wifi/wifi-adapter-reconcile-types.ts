@@ -18,6 +18,7 @@ export type WifiPolicyObservation = {
 	readonly identities: ReadonlyMap<string, RadioIdentity>;
 	readonly active: Map<string | undefined, string | null>;
 	readonly readInventory?: ReadRadioInventory;
+	readonly isCurrent?: () => boolean;
 	readonly station?: boolean;
 	readonly write?: typeof nmConnSetFields;
 };

@@ -1,6 +1,13 @@
 import { isFibTableAbsent } from "../../../helpers/iproute2-absent.ts";
+import type { run } from "../../../helpers/run.ts";
 import { parseDefaultRouteInterface } from "../connectivity-candidates.ts";
 import { parseDefaultRouteLine } from "../gateways.ts";
+import {
+	effectFailure,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
 import type { RouteProvisioning, UplinkRoutePlan } from "./applier.ts";
 import { routeUnavailable } from "./route-errors.ts";
 import {
@@ -13,6 +20,78 @@ export interface TableChanges {
 	readonly replacedTableRoute?: readonly string[];
 	readonly addedTableRoute?: readonly string[];
 	readonly removedTableRoutes?: readonly (readonly string[])[];
+}
+
+/**
+ * A failed check refused a rollback, so these writes of the attempt stay in place.
+ * `retire` removes only those still present, after the next successful apply.
+ */
+export class UnrolledRouteEffects extends InterfaceReplacedError {
+	constructor(
+		readonly receipt: RouteProvisioning,
+		readonly retire: (netdev: InterfaceCheck | undefined) => Promise<void>,
+		cause: unknown,
+	) {
+		super({ cause });
+	}
+
+	/** The same unrolled writes, raised while handling `error`. */
+	following(error: unknown): UnrolledRouteEffects {
+		return new UnrolledRouteEffects(
+			this.receipt,
+			this.retire,
+			new AggregateError([error, this]),
+		);
+	}
+}
+
+export function wroteTableRoute(
+	provisioning: Pick<
+		RouteProvisioning,
+		"createdTableRoute" | "replacedTableRoute" | "addedTableRoute"
+	>,
+): boolean {
+	return (
+		provisioning.createdTableRoute === true ||
+		provisioning.replacedTableRoute !== undefined ||
+		provisioning.addedTableRoute !== undefined
+	);
+}
+
+const ROUTE_FLAGS = new Set([
+	"linkdown",
+	"dead",
+	"pervasive",
+	"offload",
+	"trap",
+	"rt_offload",
+	"rt_trap",
+	"rt_offload_failed",
+]);
+
+function tableLines(output: string): string[][] {
+	return output
+		.split("\n")
+		.map((line) =>
+			line
+				.trim()
+				.split(/\s+/)
+				.filter((token) => token !== "" && !ROUTE_FLAGS.has(token)),
+		)
+		.filter((line) => line.length > 0);
+}
+
+function isPlannedRoute(
+	line: readonly string[],
+	planned: readonly string[],
+): boolean {
+	return (
+		routeKey(line) === routeKey(planned) &&
+		line[0] === planned[0] &&
+		["dev", "via", "proto"].every(
+			(field) => routeField(line, field) === routeField(planned, field),
+		)
+	);
 }
 
 function routeField(
@@ -42,6 +121,8 @@ export async function ensureManagedTableRoute(
 	plan: UplinkRoutePlan,
 	deps: UplinkRouteManagerDeps,
 ): Promise<TableChanges> {
+	const mutate: typeof run = (command, args, opts) =>
+		interfaceEffect(deps.current, () => deps.run(command, args, opts));
 	let createdTableRoute = false;
 	let replacedTableRoute: readonly string[] | undefined;
 	let addedTableRoute: readonly string[] | undefined;
@@ -55,28 +136,7 @@ export async function ensureManagedTableRoute(
 	try {
 		if (plan.managed) {
 			const routeOutput = await readRouteTable(deps, plan.table);
-			const lines = routeOutput
-				.split("\n")
-				.map((line) =>
-					line
-						.trim()
-						.split(/\s+/)
-						.filter(
-							(token) =>
-								token !== "" &&
-								![
-									"linkdown",
-									"dead",
-									"pervasive",
-									"offload",
-									"trap",
-									"rt_offload",
-									"rt_trap",
-									"rt_offload_failed",
-								].includes(token),
-						),
-				)
-				.filter((line) => line.length > 0);
+			const lines = tableLines(routeOutput);
 			const planned = plan.defaultRouteArgv?.slice(4);
 			const [only] = lines;
 			if (
@@ -96,13 +156,9 @@ export async function ensureManagedTableRoute(
 				const key = routeKey(planned);
 				const consumed = lines.find((line) => routeKey(line) === key);
 				const isPlanned = (line: readonly string[]) =>
-					routeKey(line) === key &&
-					line[0] === planned[0] &&
-					["dev", "via", "proto"].every(
-						(field) => routeField(line, field) === routeField(planned, field),
-					);
+					isPlannedRoute(line, planned);
 				if (!lines.some(isPlanned)) {
-					await deps.run("ip", [
+					await mutate("ip", [
 						"route",
 						consumed === undefined ? "add" : "replace",
 						"table",
@@ -123,7 +179,7 @@ export async function ensureManagedTableRoute(
 				}
 				for (const line of lines) {
 					if (line === consumed || isPlanned(line)) continue;
-					await deps.run("ip", ["route", "del", "table", plan.table, ...line]);
+					await mutate("ip", ["route", "del", "table", plan.table, ...line]);
 					removedTableRoutes.push([
 						"route",
 						"add",
@@ -184,15 +240,15 @@ export async function ensureManagedTableRoute(
 					// A different metric is a distinct kernel route key.
 					if (metricChanged) {
 						const replacementRoute = ["route", "add", ...plannedRoute.slice(2)];
-						await deps.run("ip", replacementRoute);
+						await mutate("ip", replacementRoute);
 						addedTableRoute = replacementRoute;
-						await deps.run("ip", ["route", "del", ...previousRoute.slice(2)]);
+						await mutate("ip", ["route", "del", ...previousRoute.slice(2)]);
 					} else {
-						await deps.run("ip", [...plannedRoute]);
+						await mutate("ip", [...plannedRoute]);
 					}
 					replacedTableRoute = previousRoute;
 				} else {
-					await deps.run("ip", [...plannedRoute]);
+					await mutate("ip", [...plannedRoute]);
 					createdTableRoute = true;
 				}
 			}
@@ -202,7 +258,9 @@ export async function ensureManagedTableRoute(
 		try {
 			await rollbackManagedTableRoute({ route: plan, ...changes() }, deps);
 		} catch (rollbackError) {
-			throw new AggregateError(
+			if (rollbackError instanceof UnrolledRouteEffects)
+				throw rollbackError.following(error);
+			throw effectFailure(
 				[error, rollbackError],
 				"route provisioning and rollback both failed",
 			);
@@ -224,21 +282,57 @@ export async function rollbackManagedTableRoute(
 	deps: UplinkRouteManagerDeps,
 ): Promise<void> {
 	const { route } = provisioning;
-	for (const removed of provisioning.removedTableRoutes ?? []) {
-		await deps.run("ip", [...removed]);
+	const unrolled = (cause: unknown) =>
+		new UnrolledRouteEffects(
+			{ ...provisioning, changed: true },
+			(netdev) => retireManagedTableRoute(route, { run: deps.run }, netdev),
+			cause,
+		);
+	try {
+		for (const removed of provisioning.removedTableRoutes ?? []) {
+			if (deps.current?.() === false) break;
+			await interfaceEffect(deps.current, () => deps.run("ip", [...removed]));
+		}
+		const previous = provisioning.replacedTableRoute;
+		if (previous !== undefined && deps.current?.() !== false) {
+			await interfaceEffect(deps.current, () => deps.run("ip", [...previous]));
+		}
+		const added = provisioning.addedTableRoute;
+		if (added !== undefined) {
+			// The delete names the device, so a failed check refuses it and it is retired later.
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", ["route", "del", ...added.slice(2)]),
+			);
+		} else if (provisioning.createdTableRoute) {
+			await flushRouteTable(deps, route.table);
+		}
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) throw unrolled(error);
+		throw error;
 	}
-	if (provisioning.replacedTableRoute !== undefined) {
-		await deps.run("ip", [...provisioning.replacedTableRoute]);
-	}
-	if (provisioning.addedTableRoute !== undefined) {
-		await deps.run("ip", [
-			"route",
-			"del",
-			...provisioning.addedTableRoute.slice(2),
-		]);
-	} else if (provisioning.createdTableRoute) {
-		await flushRouteTable(deps, route.table);
-	}
+	// A skipped restore after a failed check leaves this attempt's route in place.
+	if (deps.current?.() === false && wroteTableRoute(provisioning))
+		throw unrolled(new InterfaceReplacedError());
+}
+
+/**
+ * Delete this attempt's table route only while the netdev it names is the one it
+ * was written through and the table still holds exactly that route. A departed
+ * netdev took its routes with it; a route through its successor is not ours.
+ */
+export async function retireManagedTableRoute(
+	route: UplinkRoutePlan,
+	deps: UplinkRouteManagerDeps,
+	netdev: InterfaceCheck | undefined,
+): Promise<void> {
+	const planned = route.defaultRouteArgv?.slice(4);
+	if (planned === undefined) return;
+	const lines = tableLines(await readRouteTable(deps, route.table));
+	if (
+		lines.some((line) => isPlannedRoute(line, planned)) &&
+		netdev?.() === true
+	)
+		await deps.run("ip", ["route", "del", "table", route.table, ...planned]);
 }
 
 export async function flushRouteTable(
@@ -246,7 +340,9 @@ export async function flushRouteTable(
 	table: string,
 ): Promise<void> {
 	try {
-		await deps.run("ip", ["route", "flush", "table", table]);
+		await interfaceEffect(deps.current, () =>
+			deps.run("ip", ["route", "flush", "table", table]),
+		);
 	} catch (error) {
 		if (!isFibTableAbsent(error, "flush")) throw error;
 	}

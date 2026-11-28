@@ -272,6 +272,8 @@ export async function reconcileHybridStationChannel(
 	const uuid = row.concurrentHotspot?.activeConn;
 	if (
 		!uuid ||
+		row.concurrentHotspot?.authority === "legacy-stop" ||
+		row.concurrentHotspot?.authority === "foreign-observed" ||
 		uuid !== row.hotspot.conn ||
 		row.hotspot.transition ||
 		!wifiAdapterKeyMac(macAddress) ||
@@ -712,6 +714,8 @@ async function reconfigureHotspotLocked(
 	const owner = resolveWifiAdapterOwner(macAddress, wifiInterface);
 	const ownsProfile = hotspotOwnershipGuard(owner, wifiInterface, selected);
 	const owned = () =>
+		virtual?.authority !== "legacy-stop" &&
+		virtual?.authority !== "foreign-observed" &&
 		!isObservedForeignHotspot(hotspot, owner) &&
 		ownsProfile() &&
 		(!binding || hotspot.conn === selected);

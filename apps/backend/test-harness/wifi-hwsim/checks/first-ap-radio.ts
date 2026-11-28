@@ -23,9 +23,8 @@ import {
 } from "../../../src/modules/wifi/wifi-interfaces.ts";
 
 /**
- * Seed the radio's resolved row through the operational cache from native state only. hwsim reports
- * no vendor/product, so the fixture invents none (and no identity overrides); discovery then keeps
- * this row instead of requiring vendor/product for a new one. Both native checks pin channel 6.
+ * Seed the saved-profile row from native state without inventing vendor, product, or identity
+ * evidence. Discovery keeps the seeded ID and saved hotspot; the native checks pin channel 6.
  * The ID comes from discovery's own allocator, so no later row can reuse it in the public status.
  */
 export async function seedObservedRadioRow(target: {

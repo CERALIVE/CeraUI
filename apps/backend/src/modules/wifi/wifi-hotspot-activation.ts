@@ -851,6 +851,11 @@ export async function startHotspotLocked(
 	const operation = wifiOperationGuard(binding);
 	if (binding && (!(await operation.check()) || !operation.current()))
 		return wifiOperationChanged;
+	if (
+		wifiInterface.concurrentHotspot?.authority === "legacy-stop" ||
+		wifiInterface.concurrentHotspot?.authority === "foreign-observed"
+	)
+		return { success: false, error: "activation-failed" };
 	const intentOwner = resolveWifiAdapterOwner(macAddress, wifiInterface);
 	const restoreProfile = binding?.bootRestore && binding.restoreProfile;
 	const owner = restoreProfile?.owner ?? intentOwner;

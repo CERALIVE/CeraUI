@@ -37,6 +37,7 @@ import {
 	writeHotspotProfileFields,
 } from "./wifi-hotspot-profile-operation.ts";
 import { canHotspot } from "./wifi-hotspot-types.ts";
+import { isSupportedWifiIfname } from "./wifi-interface-creation.ts";
 import { sampleWifiOperationRadio } from "./wifi-operation-binding.ts";
 import {
 	normalizeMacAddress,
@@ -64,6 +65,7 @@ export async function applyHotspotProfilePolicy(
 ): Promise<DeviceLockResult<string | undefined>> {
 	const readInventory =
 		observation.readInventory ?? radioInventoryFor(observation.identities);
+	const current = () => observation.isCurrent?.() !== false;
 	const heldKey = wifiAdapterLockKey(owner);
 	const stored = getHotspotCredentials(owner);
 	const pendingCreation = getPendingHotspotCreation(owner);
@@ -91,6 +93,7 @@ export async function applyHotspotProfilePolicy(
 		).size > 1;
 	for (const uuid of uuids) {
 		const profile = await observeHotspotProfile(uuid);
+		if (!current()) return { success: true, result: undefined };
 		switch (profile.kind) {
 			case "absent":
 				clearHotspotProfileCreation(owner, uuid);
@@ -150,7 +153,7 @@ export async function applyHotspotProfilePolicy(
 		const pathPin = literalWifiDevicePath(profile.path);
 		const radios = wifiPhysicalPortWitnesses(observation.identities);
 		const candidates = radios.filter((row) => {
-			if (row.ifname.startsWith("clap-")) return false;
+			if (!isSupportedWifiIfname(row.ifname)) return false;
 			const pinnedIfname = hybrid ? profile.ifname.slice(5) : profile.ifname;
 			if (
 				(pinnedIfname && row.ifname !== pinnedIfname) ||
@@ -184,6 +187,7 @@ export async function applyHotspotProfilePolicy(
 			heldKey,
 			targets,
 			async () => {
+				if (!current()) return undefined;
 				const ownedPort = wifiAdapterKeyPort(owner);
 				// This pass clears its own active observation after a successful Down.
 				const activeBefore = new Set(
@@ -250,6 +254,7 @@ export async function applyHotspotProfilePolicy(
 					return profile.autoconnect === "yes" || failedFirstStart || station
 						? skipConflictingPins()
 						: undefined;
+				if (!current()) return undefined;
 				if (candidates.length === 1 && resolved)
 					for (const candidate of candidates)
 						bindWifiAdapterOwner(candidate.ifname, owner, {
@@ -301,11 +306,14 @@ export async function applyHotspotProfilePolicy(
 										sameRadioLifetime(
 											lifetime,
 											(await sampleWifiOperationRadio(ifname))?.lifetime,
-										) && inventoryCurrent(),
+										) &&
+										current() &&
+										inventoryCurrent(),
 									requiresInventory ? inventoryCurrent : undefined,
 								);
 							},
 						});
+						if (!current()) return undefined;
 						if (refusedPins) return skipConflictingPins();
 						if (disconnected === undefined) return undefined;
 						if (!disconnected) return `could not deactivate ${uuid}`;
@@ -339,6 +347,7 @@ export async function applyHotspotProfilePolicy(
 						// Recheck freshness at dispatch, without reading iw a second time.
 						requiresInventory = true;
 					}
+					if (!current()) return undefined;
 					if (getPersistedWifiAdapterMode(owner) === undefined) {
 						try {
 							persistWifiAdapterMode(owner, hybrid ? "hybrid" : "hotspot");
@@ -356,7 +365,7 @@ export async function applyHotspotProfilePolicy(
 							live[1] !== profile.path ||
 							!(await ownsPins());
 						// An owned profile's old port may be disarmed, never repinned here.
-						return !refusedPins && inventoryCurrent;
+						return !refusedPins && (() => current() && inventoryCurrent());
 					};
 					const disabled = await act({
 						uuid,
@@ -377,7 +386,8 @@ export async function applyHotspotProfilePolicy(
 							return `could not verify autoconnect is disabled for ${uuid}`;
 					}
 				}
-				if (failedFirstStart) clearHotspotProfileCreation(owner, uuid);
+				if (failedFirstStart && current())
+					clearHotspotProfileCreation(owner, uuid);
 				return undefined;
 			},
 		);

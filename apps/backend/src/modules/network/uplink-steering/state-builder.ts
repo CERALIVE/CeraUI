@@ -1,12 +1,17 @@
 import { resolveModemPhysicalIdentity } from "../../modems/physical-identity-source.ts";
 import {
+	getRegisteredHybridBinding,
+	getWifiInterfaceByIfname,
+} from "../../wifi/wifi-connections.ts";
+import {
 	isConcurrentApIfname,
 	isSupportedWifiIfname,
-} from "../../wifi/wifi-concurrent-interface.ts";
-import { getWifiInterfaceByIfname } from "../../wifi/wifi-connections.ts";
+	isToolCreatedWifiIfname,
+} from "../../wifi/wifi-interface-creation.ts";
 import { wifiZonesReady } from "../../wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../../wifi/wifi-radio-identity.ts";
 import { isSharedLanPort } from "../ethernet-role.ts";
+import { captureInterface, type InterfaceCheck } from "../interface-effect.ts";
 import {
 	getNetworkInterfaces,
 	hasNetifSnapshot,
@@ -68,9 +73,10 @@ const defaultDeps: SteeringStateBuilderDeps = {
 	markForIdentity: stableUplinkMark,
 	isBondCandidate,
 	isClientZone: (ifname, entry) =>
-		isSharedLanPort(ifname) ||
-		isConcurrentApIfname(ifname) ||
-		(entry.error & (NETIF_ERR_HOTSPOT | NETIF_ERR_SHAREDLAN)) !== 0,
+		isConcurrentApIfname(ifname)
+			? getRegisteredHybridBinding(ifname) !== undefined
+			: isSharedLanPort(ifname) ||
+				(entry.error & (NETIF_ERR_HOTSPOT | NETIF_ERR_SHAREDLAN)) !== 0,
 	planRoute: (candidate) => planUplinkRoute(candidate),
 };
 
@@ -82,10 +88,37 @@ export interface SteeringReadinessContext {
 export interface PendingSteeringState {
 	readonly pending: true;
 	readonly netifReady: boolean;
-	readonly reason: "netif" | "zones" | "identity";
+	readonly reason: "netif" | "zones" | "identity" | "replaced";
 }
 
 export type DesiredSteeringState = PreparedSteeringState | PendingSteeringState;
+
+const stateNetdevs = new WeakMap<PreparedSteeringState, () => boolean>();
+const routeChecks = new WeakMap<
+	PreparedSteeringState,
+	ReadonlyMap<string, SteeringRouteChecks>
+>();
+
+/** One planned name's checks: with its plan authority, and its kernel netdev alone. */
+export interface SteeringRouteChecks {
+	readonly current: InterfaceCheck;
+	readonly netdev: InterfaceCheck;
+}
+
+/** Whether every zone and uplink a built state names is still the netdev it was read from. */
+export function isDesiredSteeringStateCurrent(
+	state: PreparedSteeringState,
+): boolean {
+	return stateNetdevs.get(state)?.() ?? true;
+}
+
+/** The checks for one name a built state planned; other names do not veto it. */
+export function steeringRouteChecks(
+	state: PreparedSteeringState,
+	ifname: string,
+): SteeringRouteChecks | undefined {
+	return routeChecks.get(state)?.get(ifname);
+}
 
 export async function readDesiredSteeringState(
 	deps: SteeringStateBuilderDeps = defaultDeps,
@@ -107,6 +140,41 @@ export async function readDesiredSteeringState(
 		return { pending: true, netifReady: true, reason: "identity" };
 	assertNoOverlap(zones, candidates);
 	assertDistinctMarks(candidates);
+	const netdevs = [
+		...zones.map(({ ifname }) => ({ ifname, wifiIdentity: undefined })),
+		...candidates.map(({ uplink, wifiIdentity }) => ({
+			ifname: uplink.ifname,
+			wifiIdentity,
+		})),
+	].map(({ ifname, wifiIdentity }) => {
+		const ip = interfaces[ifname]?.ip;
+		const netmask = interfaces[ifname]?.netmask;
+		const zone = zones.some((candidate) => candidate.ifname === ifname);
+		const netdev = captureInterface(ifname);
+		const authorized = () => {
+			const live = deps.interfaces()[ifname];
+			return (
+				live !== undefined &&
+				live.ip === ip &&
+				live.netmask === netmask &&
+				(zone
+					? deps.isClientZone(ifname, live) &&
+						!deps.isBondCandidate(ifname, live)
+					: !deps.isClientZone(ifname, live) &&
+						isSupportedUplink(ifname) &&
+						(wifiIdentity === undefined ||
+							deps.wifiIdentity(ifname) === wifiIdentity) &&
+						(live.error & ~NETIF_ERR_DUPIPV4) === 0)
+			);
+		};
+		return { ifname, netdev, current: () => authorized() && netdev() };
+	});
+	const current = () => netdevs.every((netdev) => netdev.current());
+	const replaced: PendingSteeringState = {
+		pending: true,
+		netifReady: true,
+		reason: "replaced",
+	};
 	const routes: UplinkRoutePlan[] = [];
 	for (const candidate of candidates) {
 		routes.push(
@@ -118,12 +186,62 @@ export async function readDesiredSteeringState(
 				mark: candidate.uplink.mark,
 			}),
 		);
+		// Only a planned zone or uplink can invalidate the plan: health and other
+		// names mark the coordinator dirty instead, so this plan applies first.
+		if (!samePlannedInputs(zones, candidates, deps.interfaces(), health, deps))
+			return replaced;
 	}
-	return {
+	if (!current()) return replaced;
+	const state: PreparedSteeringState = {
 		clientZones: zones,
 		uplinks: candidates.map((candidate) => candidate.uplink),
 		routes,
 	};
+	stateNetdevs.set(state, current);
+	routeChecks.set(
+		state,
+		new Map(netdevs.map(({ ifname, ...checks }) => [ifname, checks])),
+	);
+	return state;
+}
+
+function samePlannedInputs(
+	zones: readonly ClientZone[],
+	candidates: readonly UplinkCandidate[],
+	live: NetworkSnapshot,
+	health: ReadonlyMap<string, UplinkHealthRecord>,
+	deps: SteeringStateBuilderDeps,
+): boolean {
+	const liveZones = collectClientZones(live, deps);
+	if (
+		!zones.every((zone) =>
+			liveZones.some(
+				(other) =>
+					other.ifname === zone.ifname && other.ipv4Cidr === zone.ipv4Cidr,
+			),
+		)
+	)
+		return false;
+	const planned = Object.fromEntries(
+		candidates.map(({ uplink }) => [uplink.ifname, live[uplink.ifname]]),
+	);
+	const liveUplinks = collectUplinkCandidates(planned, liveZones, health, deps);
+	return (
+		!("pending" in liveUplinks) &&
+		candidates.every((candidate) => {
+			const other = liveUplinks.candidates.find(
+				({ uplink }) => uplink.ifname === candidate.uplink.ifname,
+			);
+			return (
+				other !== undefined &&
+				other.uplink.identity === candidate.uplink.identity &&
+				other.uplink.mark === candidate.uplink.mark &&
+				other.wifiIdentity === candidate.wifiIdentity &&
+				other.sourceAddress === candidate.sourceAddress &&
+				other.subnet === candidate.subnet
+			);
+		})
+	);
 }
 
 function collectClientZones(
@@ -147,6 +265,7 @@ function collectClientZones(
 
 interface UplinkCandidate {
 	readonly uplink: SteeringUplink;
+	readonly wifiIdentity: string | undefined;
 	readonly sourceAddress: string;
 	readonly sourceAddressUnique: boolean;
 	readonly subnet: string;
@@ -199,6 +318,7 @@ function collectUplinkCandidates(
 				selectable: weight > 0,
 				weight,
 			},
+			wifiIdentity: wifiId,
 			sourceAddress: entry.ip,
 			sourceAddressUnique: sourceAddressCounts.get(entry.ip) === 1,
 			subnet: subnetCidr(entry.ip, entry.netmask),
@@ -263,5 +383,7 @@ function wifiIdentity(ifname: string): string | null | undefined {
 }
 
 function isSupportedUplink(ifname: string): boolean {
+	if (isConcurrentApIfname(ifname) || isToolCreatedWifiIfname(ifname))
+		return false;
 	return isSupportedWifiIfname(ifname) || /^(?:ww|ppp|usb|eth|en)/.test(ifname);
 }

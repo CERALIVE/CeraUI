@@ -1,5 +1,6 @@
 import { uplinkFlowsResetEventSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../../../helpers/logger.ts";
+import { run } from "../../../helpers/run.ts";
 import { isRealDevice } from "../../system/device-detection.ts";
 import { broadcastMsg } from "../../ui/websocket-server.ts";
 import { onNetworkInterfacesChange } from "../network-interfaces.ts";
@@ -19,7 +20,10 @@ import {
 	removeUplinkRoute,
 	rollbackUplinkRoute,
 } from "./route-manager.ts";
-import { readDesiredSteeringState } from "./state-builder.ts";
+import {
+	isDesiredSteeringStateCurrent,
+	readDesiredSteeringState,
+} from "./state-builder.ts";
 import {
 	publishUplinkSteeringAvailability,
 	UPLINK_FLOWS_RESET_EVENT,
@@ -27,10 +31,12 @@ import {
 
 const applier = new UplinkSteeringApplier({
 	discoverRoutes: discoverOwnedUplinkRoutes,
-	ensureRoute: ensureUplinkRoute,
-	rollbackRoute: rollbackUplinkRoute,
-	removeRoute: removeUplinkRoute,
-	applyRuleset: (ruleset, mode) => applyNftablesRules(ruleset, undefined, mode),
+	ensureRoute: (route, current) => ensureUplinkRoute(route, { run, current }),
+	rollbackRoute: (receipt, current) =>
+		rollbackUplinkRoute(receipt, { run, current }),
+	removeRoute: (route, current) => removeUplinkRoute(route, { run, current }),
+	applyRuleset: (ruleset, mode, current, restore) =>
+		applyNftablesRules(ruleset, undefined, mode, { current, restore }),
 	deactivateSharing: deactivateUplinkSharing,
 	flushConntrack,
 	setIpForwarding,
@@ -46,6 +52,7 @@ const coordinator = new UplinkSteeringCoordinator({
 	apply: (previous, next) => applier.apply(previous, next),
 	retryCleanup: () => applier.retryPendingCleanup(),
 	publishAvailability: publishUplinkSteeringAvailability,
+	isCurrent: isDesiredSteeringStateCurrent,
 });
 
 let unsubscribeNetif: (() => void) | undefined;

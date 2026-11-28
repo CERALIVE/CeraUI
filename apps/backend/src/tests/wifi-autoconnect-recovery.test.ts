@@ -26,6 +26,7 @@ import {
 	PORT,
 	PROFILE,
 } from "./helpers/wifi-autoconnect-fixture.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 import { policyStop as stop } from "./helpers/wifi-reconcile-fixture.ts";
 
@@ -71,6 +72,39 @@ function stopFixture(active: boolean) {
 afterEach(() => {
 	resetBootReadiness();
 	jest.useRealTimers();
+});
+
+test("discovery does not disarm an AP profile after its radio disappears during policy readback", async () => {
+	mockWifiNameEvidence({ wlan0: { assignment: "2", phy: 0, ifindex: 3 } });
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const read = nm.nmConnGetFields;
+	spyOn(nm, "nmConnGetFields").mockImplementation(async (...args) => {
+		const [uuid, fields] = args;
+		if (uuid === PROFILE && fields.includes("connection.autoconnect")) {
+			started.resolve();
+			await release.promise;
+		}
+		return read(...args);
+	});
+
+	const discovery = f.discover();
+	try {
+		await Promise.race([
+			started.promise,
+			discovery.then(() => {
+				throw new Error("Discovery finished before the policy read");
+			}),
+		]);
+		mockWifiNameEvidence({});
+		f.witnesses.delete("wlan0");
+		f.list([]);
+	} finally {
+		release.resolve();
+		await discovery;
+	}
+
+	expect(profile()["connection.autoconnect"]).toBe("yes");
 });
 
 test.each([false, true])(

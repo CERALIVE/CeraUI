@@ -72,6 +72,7 @@ export const radioIdentityReaders: RadioRosterReaders = {
 };
 
 export type RadioObservation = {
+	readonly isCurrent?: () => boolean;
 	readonly ifname: string;
 	readonly degradedReason?: WifiAdapterDegradedReason;
 	readonly row?: BaseWifiInterface;
@@ -287,7 +288,12 @@ export class WifiRadioIdentityProducer {
 				samples.set(ifname, undefined);
 			}
 		}
-		if (signal?.aborted || generation < this.publishedSequence) return;
+		if (
+			signal?.aborted ||
+			generation < this.publishedSequence ||
+			devices.some(({ isCurrent }) => isCurrent?.() === false)
+		)
+			return;
 		for (const pair of cache.keys()) {
 			if (!seen.has(pair)) cache.delete(pair);
 		}

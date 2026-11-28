@@ -57,14 +57,15 @@ import {
 } from "../ui/notifications.ts";
 import { broadcastMsg, buildMsg } from "../ui/websocket-server.ts";
 import {
-	isConcurrentApIfname,
-	isSupportedWifiIfname,
-} from "../wifi/wifi-concurrent-interface.ts";
-import {
 	wifiDeviceListAdd,
 	wifiDeviceListEndUpdate,
 	wifiDeviceListStartUpdate,
 } from "../wifi/wifi-device-list.ts";
+import {
+	isConcurrentApIfname,
+	isSupportedWifiIfname,
+	isToolCreatedWifiIfname,
+} from "../wifi/wifi-interface-creation.ts";
 import { scheduleWifiUpdate } from "../wifi/wifi-interfaces.ts";
 import {
 	bondPhysicalId,
@@ -398,7 +399,7 @@ function admitsBondLink(
 ): boolean {
 	if (!int.ip) return false;
 	if (bondIdentityPending(name, int, view.deadlineElapsed)) return false;
-	if (isConcurrentApIfname(name)) return false;
+	if (isConcurrentApIfname(name) || isToolCreatedWifiIfname(name)) return false;
 	if (isSharedLanPort(name)) return false;
 	if ((int.error & ~NETIF_ERR_DUPIPV4) !== 0) return false;
 	if (view.optedOut(name)) return false;
@@ -417,10 +418,10 @@ function admitsBondLink(
   and a hybrid radio's parent is truthfully a STATION, so nothing ever stamped
   the virtual netdev at all and `genSrtlaIpList` emitted `10.42.0.x`.
 
-  The name is the honest discriminator here, and it is not the fleet's usual
-  name-keying trap: `clap-<parent>` is MINTED by this device
-  (`concurrentApIfname`) rather than assigned by udev, so it identifies a netdev
-  we created for exactly this purpose and cannot follow a rename.
+  Quarantine the entire reserved `clap-*` namespace, including orphans and
+  legs not yet reconciled by Wi-Fi discovery. This flag denies bonding; it is
+  not proof of ownership. Client-zone and ingest readers require the registry
+  binding independently.
 
   It is applied in TWO places on purpose. `isBondCandidate` above refuses it
   structurally, so a caller holding a hand-built entry is covered; and the gate
@@ -790,6 +791,15 @@ function isNetifDownState(state: string): boolean {
 	);
 }
 
+function isNetifRosterName(name: string): boolean {
+	return (
+		Boolean(name) &&
+		name !== "lo" &&
+		!/^(?:docker|l4tbr)/.test(name) &&
+		!isToolCreatedWifiIfname(name)
+	);
+}
+
 /**
  * Primary event-driven driver: react to a monitor `device-state` event by
  * adding (link up) or removing (link down) the interface in the legacy `netif`
@@ -801,7 +811,10 @@ export function handleNetifMonitorEvent(event: MonitorEvent): void {
 	if (event.type !== "device-state") return;
 
 	const name = event.device;
-	if (name === "lo" || name.match("^docker") || name.match("^l4tbr")) return;
+	if (!isNetifRosterName(name)) {
+		if (netif[name]) retireNetdev(name);
+		return;
+	}
 
 	const up = isNetifUpState(event.state);
 	if (!up && !isNetifDownState(event.state)) return;
@@ -1183,7 +1196,7 @@ async function readNetifSample() {
 		[...ifindices].map(([name, index]) => [index, name]),
 	);
 	for (const { name, block } of entries) {
-		if (!name || name === "lo" || /^(?:docker|l4tbr)/.test(name)) continue;
+		if (!isNetifRosterName(name)) continue;
 		ifnames.push(name);
 		if (!/\bRUNNING\b/.test(block.split("\n")[0] ?? "")) continue;
 		const current = readNetdevWitness(name);
@@ -1270,8 +1283,7 @@ function publishIfconfigEntries(
 
 	for (const { name, block: int } of entries) {
 		try {
-			if (name === "lo" || name.match("^docker") || name.match("^l4tbr"))
-				continue;
+			if (!isNetifRosterName(name)) continue;
 
 			// Prefer the scope-annotated `ip -4 addr` address (a routable global
 			// lease over a link-local) when present; fall back to ifconfig's single
