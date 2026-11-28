@@ -48,6 +48,12 @@ import {
 } from "../../mocks/providers/wifi.ts";
 import { getMockWifiIncarnation } from "../../mocks/providers/wifi-incarnation.ts";
 import {
+	captureInterface,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../network/interface-effect.ts";
+import {
 	type ConnectionUUID,
 	type MacAddress,
 	nmConnDelete,
@@ -122,11 +128,13 @@ import {
 	type WifiHotspot,
 	type WifiHotspotMessage,
 } from "./wifi-hotspot-types.ts";
+import { isWifiRowIncarnationCurrent } from "./wifi-interface-creation.ts";
 import {
 	type BaseWifiInterface,
 	getMacAddressForWifiInterface,
 	getWifiIdToMacAddress,
 	type SSID,
+	scheduleWifiDiscoveryRetry,
 	type WifiInterface,
 	type WifiInterfaceId,
 } from "./wifi-interfaces.ts";
@@ -145,6 +153,7 @@ import {
 	planWifiStationJoin,
 	saeActivateArgs,
 } from "./wifi-station-security.ts";
+import { isVirtualBindingCurrent } from "./wifi-virtual-binding.ts";
 
 const errorText = (err: unknown) =>
 	err instanceof Error ? err.message : String(err);
@@ -385,7 +394,8 @@ function buildWifiSnapshot(
 	const wifiInterfacesByMacAddress = getWifiInterfacesByMacAddress();
 	for (const macAddress in wifiInterfacesByMacAddress) {
 		const wifiInterface = wifiInterfacesByMacAddress[macAddress];
-		if (!wifiInterface) continue;
+		// A row whose netdev changed incarnation waits for discovery, whichever await it crossed.
+		if (!wifiInterface || !isWifiRowIncarnationCurrent(wifiInterface)) continue;
 
 		const id = wifiInterface.id;
 
@@ -416,7 +426,11 @@ function buildWifiSnapshot(
 		}
 		ifs[id] = entry;
 
-		if (isApMode(wifiInterface) || isConcurrentHotspot(wifiInterface)) {
+		if (
+			isApMode(wifiInterface) ||
+			(isConcurrentHotspot(wifiInterface) &&
+				isVirtualBindingCurrent(wifiInterface))
+		) {
 			// One capability read backs both derivations, so the security the
 			// device OFFERS and the width it REPORTS can never describe different
 			// radios.
@@ -486,7 +500,12 @@ function buildWifiSnapshot(
 		}
 
 		entry.mode = isApMode(wifiInterface) ? "hotspot" : "station";
-		entry.observed_mode = displayObservedWifiAdapterMode(wifiInterface);
+		// A stale leg's Hybrid mode is unknown until discovery re-proves it.
+		entry.observed_mode =
+			isConcurrentHotspot(wifiInterface) &&
+			!isVirtualBindingCurrent(wifiInterface)
+				? null
+				: displayObservedWifiAdapterMode(wifiInterface);
 		let needsLocalOverride = false;
 		if (canHotspot(wifiInterface)) {
 			const localTransition = projectHotspotTransition(wifiInterface);
@@ -597,6 +616,7 @@ export async function wifiUpdateSavedConns(
 	onCommitted?: () => void,
 	permitHotspotWrite?: (uuid: string) => Promise<ProfileWriteAdmission>,
 	readInventory?: ReadRadioInventory,
+	incarnationCurrent?: (ifname: string) => boolean,
 ): Promise<void> {
 	if (signal?.aborted) return;
 	const refresh = Symbol();
@@ -617,7 +637,9 @@ export async function wifiUpdateSavedConns(
 			savedConnectionsRefresh === refresh &&
 			Object.keys(current).length === snapshots.length &&
 			snapshots.every(
-				({ macAddress, original }) => current[macAddress] === original,
+				({ macAddress, original }) =>
+					current[macAddress] === original &&
+					(incarnationCurrent?.(original.ifname) ?? true),
 			)
 		);
 	};
@@ -663,7 +685,12 @@ export async function wifiUpdateSavedConns(
 				undefined,
 				false,
 			);
-			if (signal?.aborted || savedConnectionsRefresh !== refresh) return;
+			if (
+				incarnationCurrent
+					? !isCurrent()
+					: signal?.aborted || savedConnectionsRefresh !== refresh
+			)
+				return;
 
 			if (fields === undefined) {
 				throw new Error("Failed to get connection fields");
@@ -678,10 +705,11 @@ export async function wifiUpdateSavedConns(
 
 			const macAddress = macTmp.toLowerCase();
 			if (mode === "ap") {
-				if (permitHotspotWrite || readInventory)
+				if (permitHotspotWrite || readInventory || incarnationCurrent)
 					await handleHotspotConn(macAddress, uuid, {
 						...(permitHotspotWrite ? { permitWrite: permitHotspotWrite } : {}),
 						...(readInventory ? { readInventory } : {}),
+						...(incarnationCurrent ? { isCurrent } : {}),
 					});
 				else await handleHotspotConn(macAddress, uuid);
 			} else if (mode === "infrastructure") {
@@ -913,8 +941,11 @@ async function retrySavedJoin(
  */
 async function joinViaNewProfile(
 	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "sae" | "open" }>,
+	current?: InterfaceCheck,
 ): Promise<WifiJoinOutcome> {
-	const added = await joinNmcliRunner(plan.addArgs);
+	const added = await interfaceEffect(current, () =>
+		joinNmcliRunner(plan.addArgs),
+	);
 	if (added.exitCode !== 0) {
 		return {
 			ok: false,
@@ -934,9 +965,10 @@ async function joinViaNewProfile(
 	}
 
 	const uuid = parsed.value;
+	// Activation is name-bound even though the NetworkManager profile has a UUID.
 	const args = saeActivateArgs(uuid);
 	if (plan.mode === "open") args.push("ifname", plan.ifname, "ap", plan.bssid);
-	const activated = await joinNmcliRunner(args);
+	const activated = await interfaceEffect(current, () => joinNmcliRunner(args));
 	if (activated.exitCode !== 0 || !parseNmConnActivated(activated.stdout)) {
 		return {
 			ok: false,
@@ -984,15 +1016,38 @@ function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
 	if (plan.mode === "refused") return refuse();
 	if (plan.mode === "verify-open") {
 		const ifname = wifiInterface.ifname;
-		return planOpenWifiJoin(msg.ssid, ifname, msg.bssid).then((open) => {
-			if (
-				!open ||
-				getWifiInterfaceByMacAddress(macAddress) !== wifiInterface ||
-				wifiInterface.ifname !== ifname
-			)
-				return refuse("open-target-unverified");
-			return runWifiNew(conn, msg, macAddress, open, senderId);
-		});
+		if (!isWifiRowIncarnationCurrent(wifiInterface)) {
+			scheduleWifiDiscoveryRetry();
+			return refuse("open-target-unverified");
+		}
+		const sameInterface = captureInterface(ifname);
+		const current = () =>
+			sameInterface() &&
+			getWifiInterfaceByMacAddress(macAddress) === wifiInterface &&
+			wifiInterface.ifname === ifname;
+		return planOpenWifiJoin(msg.ssid, ifname, msg.bssid)
+			.then((open) => {
+				if (!current()) {
+					scheduleWifiDiscoveryRetry();
+					return refuse("open-target-unverified");
+				}
+				if (!open) return refuse("open-target-unverified");
+				return runWifiNew(
+					conn,
+					msg,
+					macAddress,
+					open,
+					senderId,
+					undefined,
+					current,
+				);
+			})
+			.catch((error: unknown) => {
+				if (!(error instanceof InterfaceReplacedError)) throw error;
+				scheduleWifiDiscoveryRetry();
+				refreshRetainedJoinProfiles();
+				refuse();
+			});
 	}
 
 	void runWifiNew(
@@ -1020,12 +1075,13 @@ async function runWifiNew(
 	plan: AdmittedWifiStationJoinPlan,
 	senderId: ReturnType<typeof getSocketSenderId>,
 	savedUuid?: ConnectionUUID,
+	current?: InterfaceCheck,
 ) {
 	// Both the requested network and the stored profile must support PSK
 	// before a same-SSID UUID grants authority to replace its secret.
 	let outcome: WifiJoinOutcome;
 	if (plan.mode !== "nm-auto") {
-		outcome = await joinViaNewProfile(plan);
+		outcome = await joinViaNewProfile(plan, current);
 	} else {
 		const keyMgmt =
 			savedUuid &&
@@ -1086,16 +1142,19 @@ async function runWifiNew(
 		return;
 	}
 
+	const uuid = outcome.uuid;
 	const currentRow = getWifiInterfaceByMacAddress(macAddress);
 	const hardwareMac =
 		(currentRow && bindingForRow(macAddress, currentRow)?.mac) ??
 		normalizeMacAddress(macAddress);
 	if (
 		hardwareMac &&
-		!(await nmConnSetWifiMacAddress(
-			outcome.uuid,
-			hardwareMac,
-			...(plan.mode === "open" ? ([true] as const) : []),
+		!(await interfaceEffect(current, () =>
+			nmConnSetWifiMacAddress(
+				uuid,
+				hardwareMac,
+				...(plan.mode === "open" ? ([true] as const) : []),
+			),
 		))
 	) {
 		logger.warn(
@@ -1106,8 +1165,14 @@ async function runWifiNew(
 	await wifiUpdateSavedConns();
 	await wifiUpdateScanResult();
 
-	conn.send(
-		buildMsg("wifi", { new: { success: true, device: msg.device } }, senderId),
+	interfaceEffect(current, () =>
+		conn.send(
+			buildMsg(
+				"wifi",
+				{ new: { success: true, device: msg.device } },
+				senderId,
+			),
+		),
 	);
 }
 

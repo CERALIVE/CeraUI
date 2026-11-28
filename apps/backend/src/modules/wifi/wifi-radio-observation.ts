@@ -89,10 +89,13 @@ export class WifiRadioObservation {
 		await this.active?.promise;
 		if (this.terminated) return false;
 		const cancellation = this.cancellation;
-		this.physicalWitnesses = devices.map(({ ifname, degradedReason }) => ({
-			ifname,
-			...(degradedReason ? { degradedReason } : {}),
-		}));
+		this.physicalWitnesses = devices.map(
+			({ ifname, degradedReason, isCurrent }) => ({
+				ifname,
+				...(degradedReason ? { degradedReason } : {}),
+				...(isCurrent ? { isCurrent } : {}),
+			}),
+		);
 		this.enqueue(devices, sequence, onPublication, topologyGeneration);
 		if (this.timer !== undefined) clearTimeout(this.timer);
 		this.timer = undefined;

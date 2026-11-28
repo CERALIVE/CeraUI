@@ -26,7 +26,18 @@ import {
 	resolveSrtTopology,
 	SRT_GATEWAY_UNIT,
 } from "../modules/network/network-ingest.ts";
+import {
+	applyConcurrentApBondGate,
+	NETIF_ERR_HOTSPOT,
+	NETIF_ERR_SHAREDLAN,
+	setNetifHotspot,
+} from "../modules/network/network-interfaces.ts";
 import { withDeviceType } from "../modules/system/device-detection.ts";
+import {
+	addWifiInterface,
+	clearWifiInterfacesForTest,
+} from "../modules/wifi/wifi-connections.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 const LAN = "192.168.1.100";
 
@@ -36,6 +47,8 @@ function deps(overrides: Partial<NetworkIngestDeps> = {}): NetworkIngestDeps {
 
 afterEach(() => {
 	resetNetworkIngestState();
+	clearWifiInterfacesForTest();
+	mock.restore();
 });
 
 describe("network-ingest — URL derivation (pure)", () => {
@@ -227,10 +240,13 @@ describe("network-ingest — LAN/hotspot-ONLY address (never a modem/WWAN IP)", 
 	test("the device's own hotspot/AP interface IS a valid publish address", () => {
 		// NM's shared-connection AP address (10.42.0.1) on a wlan iface flagged as a
 		// hotspot (NETIF_ERR_HOTSPOT = 0x02) — reachable by joined clients.
-		const ip = resolvePrimaryLanIp({
-			wwan0: { ip: "10.64.0.5", enabled: true },
-			wlan0: { ip: "10.42.0.1", enabled: true, error: 0x02 },
-		});
+		const ip = resolvePrimaryLanIp(
+			{
+				wwan0: { ip: "10.64.0.5", enabled: true },
+				wlan0: { ip: "10.42.0.1", enabled: true, error: 0x02 },
+			},
+			(ifname: string) => ifname === "wlan0",
+		);
 		expect(ip).toBe("10.42.0.1");
 	});
 
@@ -242,15 +258,148 @@ describe("network-ingest — LAN/hotspot-ONLY address (never a modem/WWAN IP)", 
 	});
 
 	test("wired ethernet outranks the hotspot address", () => {
-		const ip = resolvePrimaryLanIp({
-			wlan0: { ip: "10.42.0.1", enabled: true, error: 0x02 },
-			eth0: { ip: "192.168.1.100", enabled: true },
-		});
+		const ip = resolvePrimaryLanIp(
+			{
+				wlan0: { ip: "10.42.0.1", enabled: true, error: 0x02 },
+				eth0: { ip: "192.168.1.100", enabled: true },
+			},
+			(ifname: string) => ifname === "wlan0",
+		);
 		expect(ip).toBe("192.168.1.100");
 	});
 });
 
+describe("network-ingest — Wi-Fi evidence outranks Ethernet-like names", () => {
+	const station = { ip: "192.0.2.19", enabled: true };
+	const wired = { ip: "192.0.2.10", enabled: true };
+
+	test.each(["1", "3", undefined])(
+		"an eth9 station (assignment %s) is never advertised",
+		(assignment) => {
+			mockWifiNameEvidence({
+				eth9: { phy: 0, ...(assignment === undefined ? {} : { assignment }) },
+			});
+			expect({
+				alone: resolvePrimaryLanIp({ eth9: station }),
+				withWired: resolvePrimaryLanIp({ eth9: station, eth0: wired }),
+			}).toEqual({ alone: undefined, withWired: wired.ip });
+		},
+	);
+
+	test.each([
+		["clap-wlan0", "3", true],
+		["wlan0", "1", true],
+		["wlP2p33s0", "1", true],
+		["wlx020000000001", "1", true],
+		["eth9", "1", true],
+		["enx020000000001", "1", false],
+		["usb9", "1", false],
+		["ww9", "1", false],
+		["ppp9", "1", false],
+	] as const)(
+		"marked hotspot %s advertises only where the firewall permits it",
+		(ifname, assignment, allowed) => {
+			mockWifiNameEvidence({ [ifname]: { assignment, phy: 0 } });
+			const radio = { ...station, tp: 0, txb: 0, rxb: 0, error: 0 };
+			const netif = { [ifname]: radio };
+			const hybrid = ifname === "clap-wlan0";
+			if (hybrid) {
+				addWifiInterface("02:00:00:00:00:01", {
+					id: 0,
+					ifname: "wlan0",
+					conn: null,
+					hw: "Test radio",
+					available: new Map(),
+					saved: {},
+					savedAll: {},
+					hotspot: {
+						conn: "owned-ap",
+						warnings: {},
+						availableChannels: ["auto"],
+					},
+					concurrentHotspot: { ifname, activeConn: "owned-ap" },
+				});
+				applyConcurrentApBondGate(netif);
+			} else setNetifHotspot(radio);
+			expect({ enabled: radio.enabled, error: radio.error }).toEqual({
+				enabled: false,
+				error: NETIF_ERR_HOTSPOT,
+			});
+			const ap = (name: string) => !hybrid && name === ifname;
+			expect({
+				alone: resolvePrimaryLanIp(netif, ap),
+				withWired: resolvePrimaryLanIp({ ...netif, eth0: wired }, ap),
+				afterStation: hybrid
+					? undefined
+					: resolvePrimaryLanIp(netif, () => false),
+			}).toEqual({
+				alone: allowed ? station.ip : undefined,
+				withWired: wired.ip,
+				afterStation: undefined,
+			});
+		},
+	);
+
+	test.each([
+		["enx020000000001", true, 0, wired.ip],
+		["ppp0", true, 0, wired.ip],
+		["eth0", false, 0, undefined],
+		["eth1", false, NETIF_ERR_SHAREDLAN, undefined],
+	] as const)(
+		"unchanged LAN eligibility for %s",
+		(name, enabled, error, expected) => {
+			mockWifiNameEvidence({});
+			expect(
+				resolvePrimaryLanIp({ [name]: { ...wired, enabled, error } }),
+			).toBe(expected);
+		},
+	);
+});
+
 describe("network-ingest — refresh gate (isRealDevice-gated probe)", () => {
+	test("a Hybrid leg retired while service probes are pending is not advertised", async () => {
+		const owner = "02:00:00:00:00:01";
+		const leg = "clap-wlan0";
+		const probeStarted = Promise.withResolvers<void>();
+		const probeResult = Promise.withResolvers<boolean>();
+		mockWifiNameEvidence({});
+		addWifiInterface(owner, {
+			id: 0,
+			ifname: "wlan0",
+			conn: null,
+			hw: "Test radio",
+			available: new Map(),
+			saved: {},
+			savedAll: {},
+			hotspot: { conn: "ap", warnings: {}, availableChannels: ["auto"] },
+			concurrentHotspot: { ifname: leg, activeConn: "ap" },
+		});
+		const refresh = refreshNetworkIngestInfo(
+			deps({
+				isRealDevice: async () => true,
+				shouldUseMocks: () => false,
+				probeServiceActive: (unit) => {
+					if (unit !== RTMP_GATEWAY_UNIT) return Promise.resolve(false);
+					probeStarted.resolve();
+					return probeResult.promise;
+				},
+				probeMediamtxSrt: async () => false,
+				getNetif: () => ({
+					[leg]: { ip: LAN, enabled: false, error: NETIF_ERR_HOTSPOT },
+				}),
+				getSourceKinds: () => new Set(["rtmp"]),
+			}),
+		);
+		await probeStarted.promise;
+		clearWifiInterfacesForTest();
+		probeResult.resolve(true);
+		expect((await refresh).rtmp).toEqual({
+			service_active: true,
+			url: null,
+			unavailable_reason: "no_lan_or_hotspot_address",
+		});
+	});
+
 	test("real device probes BOTH exact unit names and caches the result", async () => {
 		const probed: string[] = [];
 		const probe = mock(async (unit: string) => {

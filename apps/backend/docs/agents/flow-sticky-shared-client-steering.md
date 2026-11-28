@@ -55,11 +55,12 @@ retain their existing behavior. The production-graph cases live in
 
 **Startup readiness preserves recovered sharing.** The first OS netif snapshot
 must exist before planning, including when it is empty. A snapshot with no
-`wl*` interface needs no Wi-Fi discovery; otherwise a completed Wi-Fi device
+Wi-Fi candidate needs no Wi-Fi discovery; otherwise a completed Wi-Fi device
 refresh must classify every such interface. A device with no active connection
 is classified; an active connection needs mode `ap` or `infrastructure`.
 Names are candidates, not radio-type evidence: a fresh NM listing excludes
-interfaces explicitly typed as non-Wi-Fi. Empty or unknown types still wait.
+interfaces explicitly typed as non-Wi-Fi and `unknown` devices marked
+`unmanaged`. Empty types and other `unknown` devices still wait.
 Each discovery clears these exclusions before reading NM, so a pending or failed
 listing cannot reuse a previous non-Wi-Fi verdict.
 Both radio classifications and non-Wi-Fi exclusions carry the OS parser's
@@ -67,19 +68,47 @@ presence epoch. Appearance, disappearance, ifindex changes and observed MAC
 changes advance that epoch before publishing the snapshot. Ordinary polls retain
 it. A type read captures the topology generation before calling NM; changed
 topology discards a stale listing and schedules a fresh read. Per-device awaits
-also check that generation before recording classification. Removed or replaced
-names cannot inherit either type verdict, and exclusions are pruned on readiness.
+also check the captured interface incarnation before recording classification.
+Removed or replaced names cannot inherit either type verdict, and exclusions
+are pruned on readiness.
 Monitor-only placeholders have no parser identity yet. Their first OS metadata
 advances the topology generation while adopting the monitor's lifetime, preserving
 its covering bus read and rejecting type reads begun before that publication.
 Discovery, the netif parser, readiness and uplink planning share
 `isSupportedWifiIfname` in `wifi-interface-creation.ts` (re-exported from
-`wifi-concurrent-interface.ts`). Virtual `clap-*` AP legs remain client zones
-by name and do not require station classification; any present `wl*` parent,
-or interface with the kernel's `phy80211` link, still does. The name rule is a
-fast path; the cfg80211 link admits radios with vendor-specific names (and
-makes such a second netdev a witness of its phy), while `clap-*` legs stay
-excluded.
+`wifi-concurrent-interface.ts`). The `wl*` compatibility path and cfg80211
+candidate path both exclude positively identified tool-created Wi-Fi. The
+separate `isWifiPhyWitnessIfname` is for identity sampling only. A tool-created
+`wl*` can affect identity without holding readiness or becoming an uplink.
+Virtual `clap-*` AP legs are client zones only through a registered Hybrid
+binding whose stamped leg and parent incarnations still match the netdevs
+holding those names (`getRegisteredHybridBinding`). Reserved but unbound names remain excluded from
+bonding and do not create a zone. Bound legs do not require station
+classification. A snapshot with no client zone yields an empty plan. After
+each asynchronous route-planning step the planner re-reads the netif snapshot
+and re-derives every planned zone (name and prefix) and planned uplink
+(identity, mark, Wi-Fi registration, source address and subnet) with the
+uplink health read when the plan started. A planned zone or uplink that no
+longer matches, including the last zone disappearing, returns
+`{ pending: true, netifReady: true, reason: "replaced" }` instead of the old
+plan. A health change, a newly appearing zone or uplink, and any other name do
+not: their notification marks the coordinator dirty, so the plan applies and
+announces first and one more read follows, as on main. After the last planning
+step the planner checks once that every planned zone and uplink is still the
+netdev captured before planning (`captureInterface` in
+`network/interface-effect.ts`), with its address, netmask and role. A built
+plan remembers those netdevs. When one is replaced while the plan applies, the
+coordinator schedules one reread after 100 ms
+(`UPLINK_STEERING_RETRY_DELAYS_MS[0]`), and that reread re-applies the plan
+even when it is identical, because the kernel removed the old netdev's routes
+with it. Uplink health records a probe, and the gateway election installs a
+default route, only for the netdev the probe was issued on. When a netdev
+retires, uplink health remembers the sender telemetry ingestion current at that
+moment (its `lastReadMs` stamp). That ingestion and earlier ones are not
+replayed for the name: the link is probed actively until a different ingestion
+arrives. Ingestions are told apart by identity, never by comparing clock
+values, so a stepped wall clock cannot make an older one look newer; a later
+ingestion that repeats the same stamp is also probed.
 A failed nmcli listing, skipped device, per-device read error or `unknown` mode
 leaves readiness pending. This check precedes the empty-client-zone branch.
 Pending performs no apply, availability publication, retry, failure-backoff
@@ -145,8 +174,41 @@ mark/table pair desired again by a successfully applied state is discarded witho
 a flush. The cleanup
 snapshot advances only after forwarding succeeds and apply returns normally; a
 failed activation cannot discard pending work. Before commit, a failed transition
-restores removed support and reloads the previous ruleset before rolling new routes
-back.
+restores removed support and reloads the previous ruleset when the previous
+interface snapshot still holds, and reloads an empty ruleset otherwise; new
+routes are rolled back after that.
+
+Interface-backed effects carry the snapshot through I/O preparation to the final
+kernel command or publication. The check combines the observed sysfs incarnation
+and topology epoch with the source address and live zone or uplink authority.
+A detected replacement withholds readiness, schedules one reread 100 ms later,
+outside the current drain, and starts settling. Notifications while that reread
+is pending coalesce into it. A notification during any read or apply marks the
+state dirty, so exactly one more read follows the current pass; a burst still
+gives one. While settling, a committed pass that was marked dirty publishes
+nothing. The first committed pass that finishes without a notification
+publishes ready once and ends settling, so the status adapter
+(`uplink-steering/status.ts`) turns available only then. Outside settling
+every committed pass publishes ready, as on main. An invalidated result
+schedules another bounded attempt. After a failed check, rollback sends no
+route or rule command for that check: each provisioned route rolls back under
+its own netdev and authority, so an unchanged sibling's rollback completes. A
+refused rollback raises `UnrolledRouteEffects`
+(`uplink-steering/route-table-ownership.ts`), an `InterfaceReplacedError` that
+carries the receipt of what the attempt actually wrote. The applier keeps those
+receipts, and the cleanup after the next successful apply retires each one
+unless that state owns its mark and table. Retirement deletes a rule the
+attempt created only while it is still present, and the attempt's table route
+only while the table still holds exactly that route and the netdev it names is
+the one it was written through. It never flushes a table or deletes what the
+attempt did not write, and it restores nothing. Support recovered from an
+earlier process is still removed by mark and table, including a managed-table
+flush, as on main. Removal, rollback and temporary-file cleanup errors never
+replace the typed replacement signal: rollback errors are aggregated with it,
+and a failed removal of a staged ruleset is logged. Stable links retain the
+existing order: apply, ready, cleanup.
+A replacement between the last check and the kernel dispatch remains possible;
+the next reconcile revalidates and corrects the attempted apply.
 
 The CeraUI half is complete and kernel-netns tested. It cannot activate on a fleet
 image until image-building todo 12 ships `ceralive-share.service`, its teardown

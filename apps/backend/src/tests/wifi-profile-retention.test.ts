@@ -15,11 +15,13 @@ import {
 	removeWifiInterface,
 	wifiUpdateScanResult,
 } from "../modules/wifi/wifi-connections.ts";
+import { stampWifiRowIncarnation } from "../modules/wifi/wifi-interface-creation.ts";
 import {
 	getWifiIdToMacAddress,
 	type WifiInterface,
 } from "../modules/wifi/wifi-interfaces.ts";
 import { nmcliFieldOutput } from "./helpers/nmcli-field-output.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 const MAC = "02:00:00:00:51:00";
 const SSID = "Fixture-Network";
@@ -409,6 +411,52 @@ test("an open join writes no secret and pins activation to its verified AP", asy
 		reads.mockRestore();
 		scan.mockRestore();
 		binding.mockRestore();
+	}
+});
+
+test("an open join never activates on a radio that took the name while the profile was added", async () => {
+	const links: Record<
+		string,
+		Parameters<typeof mockWifiNameEvidence>[0][string]
+	> = {
+		wlan0: { assignment: "1", phy: 0, ifindex: 3 },
+	};
+	const evidence = mockWifiNameEvidence(links);
+	stampWifiRowIncarnation(adapter);
+	const reads = spyOn(runner, "run").mockImplementation(async (_cmd, args) =>
+		nmcliFieldOutput(args, (field) =>
+			field === "802-11-wireless.ssid" ? SSID : "",
+		),
+	);
+	const scan = spyOn(nm, "nmScanResults").mockImplementation(async (fields) =>
+		fields.startsWith("BSSID,")
+			? [`02\\:00\\:00\\:00\\:51\\:02:${SSID}:Infra::(none):(none)`]
+			: [""],
+	);
+	const activations: string[][] = [];
+	setWifiJoinNmcliRunner(async (args) => {
+		if (args[0] === "connection" && args[1] === "add") {
+			links.wlan0 = { assignment: "1", phy: 1, ifindex: 23 };
+			profiles.set(FRESH, { keyMgmt: "" });
+			return {
+				...OK,
+				stdout: `Connection '${SSID}' (${FRESH}) successfully added.`,
+			};
+		}
+		activations.push(args);
+		return { ...OK, stdout: "Connection successfully activated" };
+	});
+	try {
+		expect(await join(SSID, "", "", OPEN_AP)).toEqual({
+			error: "generic",
+			device: 0,
+		});
+		expect(activations).toEqual([]);
+		expect(wifiBuildMsg()["0"]).toBeUndefined();
+	} finally {
+		reads.mockRestore();
+		scan.mockRestore();
+		for (const reader of Object.values(evidence)) reader.mockRestore();
 	}
 });
 

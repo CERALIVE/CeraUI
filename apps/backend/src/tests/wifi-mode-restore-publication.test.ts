@@ -61,6 +61,7 @@ import type {
 import * as interfaces from "../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { wifiRadioObservation } from "../modules/wifi/wifi-radio-observation.ts";
+import { transitionVirtualBinding } from "../modules/wifi/wifi-virtual-binding.ts";
 import * as compat from "../rpc/compat.ts";
 import {
 	nmcliFieldNames,
@@ -429,7 +430,11 @@ for (const outcome of [
 	"timed-out",
 ] as const) {
 	test(`Hybrid to Hotspot keeps Hybrid through the mode terminal: ${outcome}`, async () => {
-		row.concurrentHotspot = { ifname: "clap-wlan0", activeConn: AP };
+		transitionVirtualBinding(row, {
+			kind: "set",
+			ifname: "clap-wlan0",
+			activeConn: AP,
+		});
 		persistWifiAdapterMode(MAC, "hybrid");
 		await prove();
 		await wifiRadioIdentity.discover([{ ifname: row.ifname, row }]);

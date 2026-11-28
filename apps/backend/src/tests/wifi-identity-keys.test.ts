@@ -33,7 +33,6 @@ import { wifiHotspotPrepare } from "../modules/wifi/wifi-hotspot-activation.ts";
 import * as hotspotConfig from "../modules/wifi/wifi-hotspot-config.ts";
 import { wifiHotspotStop } from "../modules/wifi/wifi-hotspot-config.ts";
 import { canHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
-import { wifiInterfaceReaders } from "../modules/wifi/wifi-interface-creation.ts";
 import {
 	resetWifiConnectionModeCache,
 	resetWifiInterfaceDiscoveryForTest,
@@ -58,6 +57,7 @@ import {
 	nmcliFieldOutput,
 } from "./helpers/nmcli-field-output.ts";
 import { mockRosterActivation } from "./helpers/wifi-active-observation.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 import type { RadioFixture } from "./helpers/wifi-radio-equivalence.ts";
 import { fakeShadowSysfs } from "./helpers/wifi-radio-equivalence-shadow.ts";
 
@@ -320,20 +320,102 @@ test("(3) two non-clap interfaces on one phy remain separate limited rows", asyn
 	).toEqual(["permanent-mac-unresolved", "permanent-mac-unresolved"]);
 });
 
-test("(3b) a non-wl netdev on that phy counts only with the kernel's cfg80211 link", async () => {
-	const topology = [radio, { ...radio, ifname: "ap0", ifindex: 4 }];
-	const marker = spyOn(wifiInterfaceReaders, "pathExists").mockReturnValue(
-		false,
-	);
-	const unmarked = await discover(topology);
-	expect(unmarked.keys).toEqual([MAC]);
-	marker.mockImplementation((path) => path === "/sys/class/net/ap0/phy80211");
-	const marked = await discover(topology);
+test("(3b) a tool-created ap0 does not split wlan0's identity or get a row", async () => {
+	mockWifiNameEvidence({ ap0: { assignment: "3", phy: 0 } });
+	const observed = await discover([
+		radio,
+		{ ...radio, ifname: "ap0", ifindex: 4 },
+	]);
+	expect(observed.keys).toEqual([MAC]);
+	expect(
+		Object.values(observed.wifi).map((row) => row.degraded_reason),
+	).toEqual([undefined]);
+});
+
+test("(3b) a kernel-named ap0 on the same phy produces two Limited rows", async () => {
+	mockWifiNameEvidence({ ap0: { assignment: "1", phy: 0 } });
+	const marked = await discover([
+		radio,
+		{ ...radio, ifname: "ap0", ifindex: 4 },
+	]);
 	expect([...marked.keys].sort()).toEqual(["limited:3:0", "limited:4:0"]);
 	expect(Object.values(marked.wifi).map((row) => row.degraded_reason)).toEqual([
 		"permanent-mac-unresolved",
 		"permanent-mac-unresolved",
 	]);
+});
+
+test.each(["wifi", "unknown", "absent", "unreadable", "vanishing"] as const)(
+	"keeps wlan0 Verified with a tool-created mon0 (%s)",
+	async (state) => {
+		const { pathExists } = mockWifiNameEvidence({
+			mon0: { assignment: "3", phy: 0 },
+		});
+		const mon = { ...radio, ifname: "mon0", ifindex: 4 };
+		if (state === "unknown")
+			spyOn(nm, "nmDevices").mockResolvedValue([
+				"wlan0:wifi:disconnected:",
+				"mon0:unknown:unavailable:",
+			]);
+		if (state === "unreadable" || state === "vanishing") {
+			spyOn(radioIdentityReaders, "realpath").mockImplementation(
+				async (path) => {
+					if (path.includes("/mon0/")) {
+						if (state === "vanishing") pathExists.mockReturnValue(false);
+						return undefined;
+					}
+					return "/sys/devices/equivalence/phy0";
+				},
+			);
+		}
+		const observed = await discover(
+			state === "absent" ? [radio] : [radio, mon],
+		);
+		expect(observed.keys).toEqual([MAC]);
+		expect(
+			Object.values(observed.wifi).map((row) => row.degraded_reason),
+		).toEqual([undefined]);
+	},
+);
+
+test.each(["wlan1", "ra0"])(
+	"an unreadable candidate %s makes wlan0 Limited",
+	async (ifname) => {
+		mockWifiNameEvidence({ ra0: { assignment: "2", phy: 1 } });
+		spyOn(radioIdentityReaders, "realpath").mockImplementation(async (path) =>
+			path.includes(`/net/${ifname}/`)
+				? undefined
+				: "/sys/devices/equivalence/phy0",
+		);
+		await discover([radio, { ...radio, ifname, ifindex: 5, phy: 1 }]);
+		expect(wifiRadioIdentity.state.rows.get("wlan0")?.classification).toBe(
+			"limited",
+		);
+	},
+);
+
+test("a tool-created wl witness makes both twins Limited, but not an unrelated radio", async () => {
+	mockWifiNameEvidence({ wlan0mon: { assignment: "3", phy: 0 } });
+	const topology = [
+		radio,
+		{ ...radio, ifname: "wlan1", ifindex: 5, phy: 1 },
+		{ ...radio, ifname: "wlan2", ifindex: 6, phy: 2, permanent: OTHER_MAC },
+	];
+	const first = await discover(topology);
+	expect(first.keys.toSorted()).toEqual(
+		[
+			`${MAC}@platform-equivalence-phy0`,
+			`${MAC}@platform-equivalence-phy1`,
+			OTHER_MAC,
+		].toSorted(),
+	);
+	const after = await discover([
+		...topology,
+		{ ...radio, ifname: "wlan0mon", ifindex: 7 },
+	]);
+	expect(after.keys.toSorted()).toEqual(
+		["limited:3:0", "limited:5:1", OTHER_MAC].toSorted(),
+	);
 });
 
 test("capacity-deferred discovery recovers its published key and wire incarnation", async () => {

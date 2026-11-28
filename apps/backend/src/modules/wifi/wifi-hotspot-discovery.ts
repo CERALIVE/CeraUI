@@ -92,6 +92,10 @@ import {
 	radioInventoryFor,
 	wifiRadioIdentity,
 } from "./wifi-radio-identity.ts";
+import {
+	pinsObservedLeg,
+	transitionVirtualBinding,
+} from "./wifi-virtual-binding.ts";
 
 const hotspotProfilePins = new WeakMap<
 	WifiHotspot,
@@ -169,6 +173,7 @@ export type HotspotAdoptionOptions = {
 	active?: boolean;
 	permitWrite?: (uuid: string) => Promise<ProfileWriteAdmission>;
 	readInventory?: ReadRadioInventory;
+	isCurrent?: () => boolean;
 };
 
 /**
@@ -195,6 +200,7 @@ async function applyHotspotCredentialReadback(
 	apply: (password: string | undefined) => void,
 	owner = registryKey,
 	readOnly = false,
+	isCurrent: () => boolean = () => true,
 ): Promise<void> {
 	const hotspot = iface.hotspot;
 	const initial = {
@@ -244,6 +250,7 @@ async function applyHotspotCredentialReadback(
 	const verified = verifiedPassword !== undefined;
 	const current = stored();
 	if (
+		!isCurrent() ||
 		getWifiInterfaceByMacAddress(registryKey) !== iface ||
 		iface.hotspot !== hotspot ||
 		hotspot.conn !== initial.conn ||
@@ -304,6 +311,8 @@ async function observeHotspotConn(
 	uuid: string,
 	options: HotspotAdoptionOptions,
 ): Promise<void> {
+	const isCurrent = options.isCurrent ?? (() => true);
+	if (!isCurrent()) return;
 	if (
 		macAddress_ !== undefined &&
 		((getWifiInterfaceByMacAddress(macAddress_) !== undefined &&
@@ -322,13 +331,6 @@ async function observeHotspotConn(
 			)
 		)
 			return;
-		if (row.hotspot.conn !== uuid) {
-			delete row.hotspot.name;
-			delete row.hotspot.password;
-			delete row.hotspot.channel;
-			delete row.hotspot.security;
-		}
-		row.hotspot.conn = uuid;
 		const fields = await nmConnGetFields(uuid, [
 			"802-11-wireless.mode",
 			"802-11-wireless.ssid",
@@ -338,6 +340,19 @@ async function observeHotspotConn(
 			"802-11-wireless-security.key-mgmt",
 			"802-11-wireless.mac-address",
 		] as const);
+		if (
+			!isCurrent() ||
+			getWifiInterfaceByMacAddress(macAddress_) !== row ||
+			(row.activeConn !== uuid && row.concurrentHotspot?.activeConn !== uuid)
+		)
+			return;
+		if (row.hotspot.conn !== uuid) {
+			delete row.hotspot.name;
+			delete row.hotspot.password;
+			delete row.hotspot.channel;
+			delete row.hotspot.security;
+		}
+		row.hotspot.conn = uuid;
 		if (fields?.[0] && fields[0] !== "ap" && row.hotspot.conn === uuid) {
 			delete row.hotspot.conn;
 			delete row.hotspot.name;
@@ -373,6 +388,9 @@ async function observeHotspotConn(
 				const security = securityFromNM(fields[5]);
 				if (security !== undefined) row.hotspot.security = security;
 			},
+			macAddress_,
+			false,
+			isCurrent,
 		);
 		return;
 	}
@@ -412,7 +430,7 @@ async function observeHotspotConn(
 		"connection.interface-name",
 		"802-11-wireless.mac-address",
 	] as const);
-	if (wasHotspotConnDeletedSince(uuid, epoch)) return;
+	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
 	/*
 	  A profile's pinned `802-11-wireless.mac-address` is only a usable adapter key
 	  while it holds a PERMANENT address. Profiles written before that was enforced
@@ -430,7 +448,7 @@ async function observeHotspotConn(
 			fields?.[12] ?? macAddress_ ?? "",
 			options.active,
 		));
-	if (wasHotspotConnDeletedSince(uuid, epoch)) return;
+	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
 	if (!macAddress) {
 		return;
 	}
@@ -444,8 +462,8 @@ async function observeHotspotConn(
 		(getHotspotCredentialOwners(uuid)[0] !== owner ||
 			!(await profileMatchesPort(uuid, port)))
 	)
-		return clearRejectedHotspotConn(macAddress, uuid);
-	if (wasHotspotConnDeletedSince(uuid, epoch)) return;
+		return isCurrent() ? clearRejectedHotspotConn(macAddress, uuid) : undefined;
+	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
 	const canAdopt = (pin = fields?.[12] ?? "") =>
 		canAdoptHotspotProfile(owner, uuid, pin);
 	const radio = getWifiInterfaceByMacAddress(macAddress);
@@ -454,7 +472,7 @@ async function observeHotspotConn(
 		writeHotspotProfileFields(nmConnSetFields, uuid, delta, async () => {
 			if (options.permitWrite) {
 				const admission = await options.permitWrite(uuid);
-				return canAdopt(pin) && admission;
+				return isCurrent() && canAdopt(pin) && admission;
 			}
 			const physicalMac = wifiAdapterKeyMac(owner);
 			const identity = radio && wifiRadioIdentity.state.rows.get(radio.ifname);
@@ -484,6 +502,7 @@ async function observeHotspotConn(
 						},
 					)) &&
 					getWifiInterfaceByMacAddress(macAddress) === radio &&
+					isCurrent() &&
 					canAdopt(pin),
 			);
 			return allowed && (requiresInventory ? readInventory.current : true);
@@ -491,6 +510,17 @@ async function observeHotspotConn(
 	const observedOnly =
 		getHotspotCredentialOwners(uuid).length === 0 &&
 		hasCompatibleHotspotProfile(owner, uuid, fields?.[12] ?? "");
+	const virtual = radio?.concurrentHotspot;
+	if (
+		radio &&
+		virtual?.authority === "legacy-stop" &&
+		virtual.activeConn === uuid &&
+		(!observedOnly ||
+			(fields && !pinsObservedLeg(fields[11], virtual.ifname, radio.ifname)))
+	) {
+		transitionVirtualBinding(radio, { kind: "discard" });
+		return;
+	}
 	if (!canAdopt() && !observedOnly) {
 		return clearRejectedHotspotConn(macAddress, uuid);
 	}
@@ -535,6 +565,7 @@ async function observeHotspotConn(
 			},
 			owner,
 			true,
+			isCurrent,
 		);
 		return;
 	}
@@ -569,7 +600,8 @@ async function observeHotspotConn(
 				).checked
 			)
 				return;
-			if (!canAdopt()) clearRejectedHotspotConn(macAddress, uuid);
+			if (isCurrent() && !canAdopt())
+				clearRejectedHotspotConn(macAddress, uuid);
 			return;
 		}
 		logger.warn(
@@ -593,7 +625,7 @@ async function observeHotspotConn(
 			).checked
 		)
 			return;
-		if (!canAdopt()) {
+		if (isCurrent() && !canAdopt()) {
 			clearRejectedHotspotConn(macAddress, uuid);
 		}
 		return;
@@ -606,7 +638,8 @@ async function observeHotspotConn(
 					"802-11-wireless.mac-address",
 				] as const)
 			: undefined;
-	if (!binding || wasHotspotConnDeletedSince(uuid, epoch)) return;
+	if (!isCurrent() || !binding || wasHotspotConnDeletedSince(uuid, epoch))
+		return;
 	const concurrentProfile =
 		binding[0] === wifiInterface.concurrentHotspot?.ifname ||
 		(stored?.conn === uuid && isConcurrentApIfname(binding[0]));
@@ -631,7 +664,8 @@ async function observeHotspotConn(
 			},
 			run: (fields) => write(fields, profileMac),
 		});
-		if (!repaired.checked || (!pinned && !repaired.success)) return;
+		if (!isCurrent() || !repaired.checked || (!pinned && !repaired.success))
+			return;
 		if (repaired.success) profileMac = physicalMac;
 	}
 	if (
@@ -677,10 +711,10 @@ async function observeHotspotConn(
 			).checked
 		)
 			return;
-		if (wasHotspotConnDeletedSince(uuid, epoch)) return;
+		if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
 	}
 
-	if (wasHotspotConnDeletedSince(uuid, epoch)) return;
+	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
 	if (!canAdopt(profileMac) || !ownsProfile(uuid, profileMac)) {
 		return clearRejectedHotspotConn(
 			macAddress,
@@ -735,6 +769,8 @@ async function observeHotspotConn(
 				wifiInterface.hotspot.warnings.modified = true;
 		},
 		owner,
+		false,
+		isCurrent,
 	);
 }
 
@@ -957,7 +993,7 @@ export async function findHotspotConnForAdapter(
 		: undefined;
 }
 
-async function profileMatchesPort(
+export async function profileMatchesPort(
 	uuid: string,
 	port: string,
 ): Promise<boolean> {

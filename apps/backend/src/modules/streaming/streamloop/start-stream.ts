@@ -63,7 +63,7 @@ import {
 } from "../link-telemetry.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { replayPreviewEncodeMode } from "../preview-encode-replay.ts";
-import { getLastPublishedBond } from "../srtla.ts";
+import { getLastPublishedBond, runWithCurrentBond } from "../srtla.ts";
 import { resolvePinnedLaunchAudio, type StartAudio } from "../start-audio.ts";
 import {
 	StreamStartFailure,
@@ -279,6 +279,7 @@ export async function startStream(
 	// ADR-001 control socket: telemetry rides the JSON-RPC subscription when the
 	// sender advertises it, with --stats-file as the airtight fallback poll.
 	const controlSocket = controlSocketPath(SRTLA_LISTEN_PORT);
+	const admittedBond = getLastPublishedBond();
 	let ipsContent: string;
 	try {
 		ipsContent = await Bun.file(setup.ips_file ?? "").text();
@@ -296,40 +297,42 @@ export async function startStream(
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
 	const bindMapArgs = await resolveBindMapArgs(
 		srtlaSendExec,
-		defaultBindMapSpawnDeps(getLastPublishedBond),
+		defaultBindMapSpawnDeps(() => admittedBond),
 	);
 	assertStreamLaunchOwnership();
 	const transaction = createLaunchTransaction(attemptId, {
 		warn: (message, meta) => logger.warn(message, meta),
 	});
 	try {
-		const sender = startStreamDeps.spawnStreamingLoop(
-			{ command: srtlaSendExec, role: "srtla_send" },
-			[
-				...buildSrtlaSendArgs({
-					listenPort: SRTLA_LISTEN_PORT,
-					srtlaHost: srtlaAddr,
-					srtlaPort,
-					ipsFile: setup.ips_file,
-					statsFile,
-					controlSocket,
-					execPath: setup.srtla_path,
-				}),
-				...bindMapArgs,
-			],
-			(err) => {
-				const resolved = resolveProcessError("srtla", err);
-				if (resolved) {
-					notificationBroadcast(
-						"srtla",
-						"error",
-						resolved.message,
-						5,
-						true,
-						false,
-					);
-				}
-			},
+		const sender = runWithCurrentBond(admittedBond, () =>
+			startStreamDeps.spawnStreamingLoop(
+				{ command: srtlaSendExec, role: "srtla_send" },
+				[
+					...buildSrtlaSendArgs({
+						listenPort: SRTLA_LISTEN_PORT,
+						srtlaHost: srtlaAddr,
+						srtlaPort,
+						ipsFile: setup.ips_file,
+						statsFile,
+						controlSocket,
+						execPath: setup.srtla_path,
+					}),
+					...bindMapArgs,
+				],
+				(err) => {
+					const resolved = resolveProcessError("srtla", err);
+					if (resolved) {
+						notificationBroadcast(
+							"srtla",
+							"error",
+							resolved.message,
+							5,
+							true,
+							false,
+						);
+					}
+				},
+			),
 		);
 		transaction.register(() => startStreamDeps.stopProcessAndWait(sender));
 

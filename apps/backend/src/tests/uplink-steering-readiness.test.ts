@@ -29,7 +29,9 @@ import { stableUplinkMark } from "../modules/network/uplink-steering/ruleset.ts"
 import { readDesiredSteeringState } from "../modules/network/uplink-steering/state-builder.ts";
 import * as deviceDetection from "../modules/system/device-detection.ts";
 import {
+	addWifiInterface,
 	clearWifiInterfacesForTest,
+	removeWifiInterface,
 	wifiCancelScanRefresh,
 } from "../modules/wifi/wifi-connections.ts";
 import { resetWifiInterfaceDiscoveryForTest } from "../modules/wifi/wifi-interfaces.ts";
@@ -37,6 +39,7 @@ import {
 	constructedTwinDeps,
 	constructedTwins,
 } from "./helpers/constructed-usb-twins.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 function ifconfig(ifname: string, ip: string): string {
 	return [
@@ -62,6 +65,40 @@ afterEach(() => {
 	processIfconfigOutput("");
 	resetNetifSnapshotForTest();
 	jest.useRealTimers();
+});
+
+test("an addressed tool-created wlan0mon never enters the steering uplink roster", async () => {
+	mockWifiNameEvidence({ wlan0mon: { assignment: "3" } });
+	const owner = "02:00:00:00:00:01";
+	addWifiInterface(owner, {
+		id: 0,
+		ifname: "wlan0",
+		conn: null,
+		hw: "Test radio",
+		available: new Map(),
+		saved: {},
+		savedAll: {},
+		hotspot: { conn: "owned-ap", warnings: {}, availableChannels: ["auto"] },
+		concurrentHotspot: { ifname: "clap-wlan0", activeConn: "owned-ap" },
+	});
+	processIfconfigOutput(
+		[
+			ifconfig("wlan0mon", "192.0.2.19"),
+			ifconfig("clap-wlan0", "10.42.0.1"),
+			ifconfig("clap-orphan", "192.0.2.99"),
+		].join("\n\n"),
+	);
+	expect(await readDesiredSteeringState()).toEqual({
+		clientZones: [{ ifname: "clap-wlan0", ipv4Cidr: "10.42.0.0/24" }],
+		uplinks: [],
+		routes: [],
+	});
+	removeWifiInterface(owner);
+	expect(await readDesiredSteeringState()).toEqual({
+		clientZones: [],
+		uplinks: [],
+		routes: [],
+	});
 });
 
 function recoveredSharing(classified = false) {
