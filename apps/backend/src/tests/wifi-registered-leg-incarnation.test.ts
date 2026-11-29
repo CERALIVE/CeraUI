@@ -121,6 +121,8 @@ async function crossBoundary<T>(
 }
 
 async function registeredLeg(uplink = false) {
+	// The fixture stamps the parent when it registers the row.
+	mockWifiNameEvidence({ wlan0: parentLink, [leg]: legLink });
 	const f = await hybridFixture();
 	wiredUplink = uplink;
 	placeLeg(legLink);
