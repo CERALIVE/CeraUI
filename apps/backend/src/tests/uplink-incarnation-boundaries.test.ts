@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import {
 	type GatewayElectionDeps,
 	updateGw,
 } from "../modules/network/gateways.ts";
+import { netdevPresence } from "../modules/network/netdev-lifetime.ts";
 import type { NetworkInterface } from "../modules/network/network-interfaces.ts";
 import { UplinkHealthEngine } from "../modules/network/uplink-health/model.ts";
 import { UplinkHealthRuntime } from "../modules/network/uplink-health/runtime.ts";
@@ -24,6 +26,7 @@ import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 type Link = Parameters<typeof mockWifiNameEvidence>[0][string];
 
+const readStat = fs.statSync;
 const wired: Link = { assignment: "1", ifindex: 40 };
 const zoneLink: Link = { assignment: "1", ifindex: 41 };
 /** Every way a name can stop being the netdev that was read under it. */
@@ -200,9 +203,32 @@ test("a client zone with no readable identity is never published, even with no u
 	expect(view(await readDesiredSteeringState(steeringDeps()))).toBe("replaced");
 });
 
-test("a present netdev with neither ifindex nor PHY readable is never steered", async () => {
+test("a present netdev with no readable identity is never steered", async () => {
 	evidence({ assignment: "1" });
-	expect(view(await readDesiredSteeringState(steeringDeps()))).toBe("replaced");
+	// A real eth0 on the runner must not supply a sysfs inode or ifindex.
+	const stat = spyOn(fs, "statSync").mockImplementation(
+		new Proxy(readStat, {
+			apply(target, self, args) {
+				if (args[0] === "/sys/class/net/eth0")
+					throw Object.assign(new Error("Unreadable sysfs node"), {
+						code: "EACCES",
+					});
+				return Reflect.apply(target, self, args);
+			},
+		}),
+	);
+	const readIndex = netdevPresence.ifindex;
+	const index = spyOn(netdevPresence, "ifindex").mockImplementation((name) =>
+		name === "eth0" ? undefined : readIndex(name),
+	);
+	try {
+		expect(view(await readDesiredSteeringState(steeringDeps()))).toBe(
+			"replaced",
+		);
+	} finally {
+		index.mockRestore();
+		stat.mockRestore();
+	}
 });
 
 // ─── Steering: the apply await (coordinator around every applier step) ──────
