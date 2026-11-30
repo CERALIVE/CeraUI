@@ -24,9 +24,10 @@ event the filter admits, once. An older page can advertise a newer ring head
 without including those events. The view remembers that head for clear
 detection, but keeps the tally incomplete until pushes or a live-edge read
 cover the advance. A skipped `seq` or a reconnect reads the live edge again
-for the events it missed; a full page, a continuation cursor or
-`retainedFromSeq` above the last seen sequence plus one makes the tally
-incomplete, even if the read adds no matches. Start from newest shows
+for the events it missed. If the head advanced, a full page, a continuation
+cursor or `retainedFromSeq` above the last seen sequence plus one makes the
+tally incomplete, even if the read adds no matches. An unchanged head adds
+no uncertainty. Start from newest shows
 `startFromNewestAtLeast` for a positive lower bound or `startFromNewestCount`
 for a positive exact count. A zero tally with incomplete coverage, including
 an empty filtered page after unseen events were evicted, shows
@@ -36,9 +37,12 @@ edge, pushes keep the newest 300 rows and move
 the older-query boundary when they evict rows, so Load older or Retry can
 recover those rows if they are still stored.
 
-Reconnect while browsing older events checks the live edge without moving the
-window, its paging cursor or scroll. The list stays stale until a check on
-the current connection succeeds: a drop retires the check in flight, so its
+Reconnect checks the live edge without moving the window, its paging cursor
+or scroll if any older page added rows, even below the cap or at the end of
+history. On a matching epoch with a nondecreasing head, missed events and
+later pushes are offered through Start from newest, not inserted into the
+window. The list stays stale until a check on the current connection
+succeeds: a drop retires the check in flight, so its
 late reply settles nothing and the next reconnect checks again. A successful
 check removes only displayed rows outside the ring the reply describes, below
 its `retainedFromSeq` or above its `headSeq`, and settles them as a gap
@@ -48,7 +52,10 @@ bounds still cover. Seq only grows while the ring is kept, so a reply whose
 range still covers displayed rows; an empty ring reports zero for both bounds.
 Seq, and with it the event id, can then restart at 1, so the newest page
 replaces the window, its paging cursor and the seen head, any pending raw-log
-action is retired, and the new-event count restarts.
+action is retired, and the new-event count restarts. If reconnect had only
+protected an under-cap window, the replacement resumes showing new pushes.
+A view already rolled into older history retains its existing hold behavior
+on a direct lower-head replacement.
 
 An `events.list` reply names the ring's `epoch` when the store can keep one.
 Only a matching UUID proves that the previous window belongs to that ring.
@@ -73,8 +80,8 @@ nothing leaves the seen epoch alone.
 A failed check keeps every row and adds the load-failure band, whose Retry
 checks again. The band is withdrawn while disconnected, because the next
 reconnect checks by itself, and Start from newest or any other reload also
-ends the stale state once connected. At the live edge, reconnect loads the
-newest page.
+ends the stale state once connected. If no older rows were loaded and the
+view is still at the live edge, reconnect loads the newest page.
 
 Each list reply's `retainedFromSeq` expires older rows already shown. Push
 frames carry events only, so between list replies the view uses the last known
