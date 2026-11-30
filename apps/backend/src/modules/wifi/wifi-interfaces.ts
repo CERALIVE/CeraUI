@@ -123,9 +123,9 @@ import {
 } from "./wifi-radio-identity.ts";
 import { wifiRadioObservation } from "./wifi-radio-observation.ts";
 import {
+	captureWifiRadioPublication,
 	invalidateWifiRadioRow,
 	notifyWifiRadioPublication,
-	projectWifiRadioIncarnation,
 } from "./wifi-radio-publication.ts";
 import {
 	isRegisteredVirtualBinding,
@@ -703,14 +703,9 @@ async function discoverWifiDevices() {
 			},
 		]),
 	);
-	const wireBefore = new Map(
-		Object.values(getWifiInterfacesByMacAddress()).map((row) => [
-			row,
-			projectWifiRadioIncarnation(
-				row,
-				wifiRadioIdentity.state.rows.get(row.ifname),
-			),
-		]),
+	const publicationChanged = captureWifiRadioPublication(
+		Object.values(getWifiInterfacesByMacAddress()),
+		previousIdentities,
 	);
 	let observation: number | undefined;
 	try {
@@ -1606,13 +1601,9 @@ async function discoverWifiDevices() {
 			// Remove hotspot IPs from the source IP address list for BCRPT
 		}
 	} else if (
-		Object.values(getWifiInterfacesByMacAddress()).some(
-			(row) =>
-				wireBefore.get(row) !==
-				projectWifiRadioIncarnation(
-					row,
-					wifiRadioIdentity.state.rows.get(row.ifname),
-				),
+		publicationChanged(
+			Object.values(getWifiInterfacesByMacAddress()),
+			wifiRadioIdentity.state.rows,
 		)
 	) {
 		notifyWifiRadioPublication();

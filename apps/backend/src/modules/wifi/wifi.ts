@@ -145,7 +145,9 @@ import {
 } from "./wifi-radio-identity.ts";
 import {
 	projectWifiRadioIncarnation,
+	projectWifiRadioPublication,
 	setWifiRadioPublicationListener,
+	wifiDisplayMetadata,
 } from "./wifi-radio-publication.ts";
 import {
 	type AdmittedWifiStationJoinPlan,
@@ -215,6 +217,8 @@ export type WifiInterfaceResponseMessage = Pick<
 	// uses); the real path coerces BaseWifiInterface.conn's null to "" to match.
 	conn: string;
 	incarnation?: WifiInterfaceWire["incarnation"];
+	usb?: WifiInterfaceWire["usb"];
+	addressSuffix?: WifiInterfaceWire["addressSuffix"];
 	available?: Array<WifiNetwork>;
 	saved_key_mgmt?: WifiInterfaceWire["saved_key_mgmt"];
 	hotspot?: Pick<WifiHotspot, "name" | "password" | "channel" | "security"> & {
@@ -302,6 +306,9 @@ function buildWifiSnapshot(
 				const hotspot = getMockHotspotConfig(radio.device);
 				ifs[index] = {
 					ifname: radio.ifname,
+					...(legacyTransitions
+						? {}
+						: wifiDisplayMetadata(radio.macAddress, radio.usb)),
 					incarnation: getMockWifiIncarnation(radio.device),
 					...(isMockWifiLimited(radio.device)
 						? { degraded_reason: "permanent-mac-unresolved" as const }
@@ -365,6 +372,9 @@ function buildWifiSnapshot(
 
 			const entry: WifiInterfaceResponseMessage = {
 				ifname: radio.ifname,
+				...(legacyTransitions
+					? {}
+					: wifiDisplayMetadata(radio.macAddress, radio.usb)),
 				incarnation: getMockWifiIncarnation(radio.device),
 				...(isMockWifiLimited(radio.device)
 					? { degraded_reason: "permanent-mac-unresolved" as const }
@@ -406,8 +416,15 @@ function buildWifiSnapshot(
 			saved: {},
 		};
 		const identity = wifiRadioIdentity.state.rows.get(wifiInterface.ifname);
-		const incarnation = projectWifiRadioIncarnation(wifiInterface, identity);
-		if (incarnation !== undefined) entry.incarnation = incarnation;
+		const publication = legacyTransitions
+			? undefined
+			: projectWifiRadioPublication(wifiInterface, identity);
+		const incarnation = legacyTransitions
+			? projectWifiRadioIncarnation(wifiInterface, identity)
+			: publication?.incarnation;
+		Object.assign(entry, publication);
+		if (legacyTransitions && incarnation !== undefined)
+			entry.incarnation = incarnation;
 		if (wifiInterface.degradedReason !== undefined) {
 			entry.degraded_reason = wifiInterface.degradedReason;
 		}
@@ -546,13 +563,12 @@ function buildWifiSnapshot(
 export function broadcastWifiState() {
 	const legacyOverrides: WifiStatusRows = {};
 	const wifi = buildWifiSnapshot(true, { legacyOverrides });
-	if (Object.keys(legacyOverrides).length > 0) {
-		broadcastMsg("status", { wifi }, 0, true, {
-			wifi: { ...wifi, ...legacyOverrides },
-		});
-	} else {
-		broadcastMsg("status", { wifi });
-	}
+	const legacy = Object.fromEntries(
+		Object.entries({ ...wifi, ...legacyOverrides }).map(
+			([id, { usb: _usb, addressSuffix: _addressSuffix, ...row }]) => [id, row],
+		),
+	);
+	broadcastMsg("status", { wifi }, 0, true, { wifi: legacy });
 	recordHotspotClientsBroadcast();
 }
 

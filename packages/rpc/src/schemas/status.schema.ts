@@ -11,6 +11,7 @@ export { ROUTE_REASONS } from '@ceralive/cerastream/dist/constants.js';
 export type { SessionSwitchTarget } from '@ceralive/cerastream/dist/session-switch.js';
 
 import { modemListSchema } from './modems.schema';
+import { uplinkKindSchema } from './network.schema';
 import { audioSourceSchema, previewEncodeModeSchema } from './streaming.schema';
 import { lifecycleStateSchema } from './streaming-lifecycle.schema';
 import {
@@ -170,6 +171,14 @@ export const linkTelemetryEntrySchema = z.object({
 	 * is `iface` + `port_label`.
 	 */
 	serial: z.string().optional(),
+	/**
+	 * LOCAL-ONLY class of the adapter this uplink's socket is proven bound to:
+	 * the backend holds the adapter from before the bind and the launched sender
+	 * repeats the bind proof on a fresh read. Absent means UNKNOWN, never a
+	 * guess from the interface name; null means a class was shown and can no
+	 * longer be proven. Remote status never carries it.
+	 */
+	verified_kind: uplinkKindSchema.nullable().optional(),
 	rtt_ms: z.number(),
 	nak_count: z.number(),
 	weight_percent: z.number(),

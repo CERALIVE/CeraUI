@@ -13,7 +13,11 @@
  * open is a connection-ownership violation), and the async-operation sweep is
  * created AFTER the fake clock, or its 15 s valve would run on real time.
  */
-import type { LinkTelemetryMessage, ModemList } from "@ceraui/rpc/schemas";
+import type {
+	LinkTelemetryMessage,
+	ModemList,
+	UplinksMessage,
+} from "@ceraui/rpc/schemas";
 import {
 	fireEvent,
 	getByTestId,
@@ -237,6 +241,157 @@ function deliverStatus(frame: Record<string, unknown>): void {
 	socket().deliver({ status: frame });
 	flushSync();
 }
+
+describe("Live sender labels over the device socket", () => {
+	const wifi = { "1": { ifname: "eth9", conn: "", hw: "", saved: {} } };
+	const netif = {
+		eth9: { ip: "192.0.2.9", enabled: true, tp: 0, ethRole: "uplink" },
+		eth10: { ip: "192.0.2.10", enabled: true, tp: 0, ethRole: "uplink" },
+	};
+	const primary = {
+		service_active: true,
+		url: "rtmp://192.0.2.9:1935/publish/live",
+	};
+	const frame = (id: string, rtt_ms: number): LinkTelemetryMessage => ({
+		links: (id === "two-ports" ? ["eth9", "eth10"] : ["eth9"]).map(
+			(iface, index) => ({
+				iface,
+				link_id: `${id}-${index}`,
+				conn_id: String(index),
+				stale: false,
+				rtt_ms,
+				nak_count: 0,
+				weight_percent: index === 0 ? 70 : 30,
+			}),
+		),
+	});
+	const names = (container: HTMLElement) =>
+		[...container.querySelectorAll("[data-link-name]")].map(
+			(row) => row.textContent,
+		);
+	const health = (at = Date.now()): UplinksMessage =>
+		["eth9", "eth10"].map((iface) => ({
+			iface,
+			kind: "ethernet",
+			state: "up",
+			weight: 100,
+			lastTransition: at,
+			staleAt: at + 10_000,
+			probes: { successes: 0, failures: 0 },
+			signals: { activeAt: at },
+		}));
+	function deliverHealth(uplinks: UplinksMessage): void {
+		socket().deliver({ uplinks });
+		flushSync();
+	}
+	const start = (
+		linkTelemetry: LinkTelemetryMessage,
+		network_ingest: unknown,
+	) => {
+		session.realStartInputs = true;
+		const { container } = render(LiveView);
+		socket().deliver({ netif });
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			linkTelemetry,
+			wifi: {},
+			network_ingest,
+		});
+		return container;
+	};
+
+	it.each([
+		{
+			scenario: "only the primary port has a listener",
+			ingest: { rtmp: primary, srt: null },
+		},
+		{
+			scenario: "ingest paths are disabled",
+			ingest: { rtmp: { ...primary, operator_disabled: true }, srt: null },
+		},
+		{ scenario: "ingest paths are absent", ingest: null },
+	])("names both measured wired ports when $scenario", ({ ingest }) => {
+		const container = start(frame("two-ports", 20), ingest);
+		deliverHealth(health());
+		expect(names(container)).toEqual(["Ethernet 10", "Ethernet 11"]);
+		deliverStatus({ linkTelemetry: frame("two-ports", 21) });
+		expect(names(container)).toEqual(["Ethernet 10", "Ethernet 11"]);
+	});
+
+	it("does not let an old listener on the same address pin a new radio to Ethernet", () => {
+		const cached = health();
+		deliverHealth(cached);
+		const container = start(frame("new-radio", 20), {
+			rtmp: primary,
+			srt: null,
+		});
+		deliverHealth(
+			cached.map((row) =>
+				row.iface === "eth9"
+					? row
+					: {
+							...row,
+							signals: { activeAt: Date.now() + 1 },
+						},
+			),
+		);
+		expect(names(container)).toEqual(["Link · eth9"]);
+		deliverStatus({
+			wifi,
+			network_ingest: null,
+			linkTelemetry: frame("new-radio", 21),
+		});
+		expect(names(container)).toEqual(["Wi-Fi 1"]);
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		expect(
+			container.querySelector("[data-session-link-name]")?.textContent,
+		).toBe("Link · eth9");
+	});
+
+	it("withdraws expired live Ethernet names and never records health as sender kind", () => {
+		const container = start(frame("two-ports", 20), null);
+		const now = Date.now();
+		const report = health(now);
+		deliverHealth(
+			report.map((row) =>
+				row.iface === "eth9"
+					? row
+					: {
+							...row,
+							state: "down",
+							reason: "definitive_loss",
+							weight: 0,
+						},
+			),
+		);
+		expect(names(container)).toEqual(["Ethernet 10", "Link · eth10"]);
+		flushSync(() => vi.advanceTimersByTime(10_000));
+		expect(names(container)).toEqual(["Link · eth9", "Link · eth10"]);
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		expect(
+			[...container.querySelectorAll("[data-session-link-name]")].map(
+				(row) => row.textContent,
+			),
+		).toEqual(["Link · eth9", "Link · eth10"]);
+	});
+
+	it("reprojects a roster-only arrival without recording another sender sample", () => {
+		const measured = frame("new-radio", 20);
+		const container = start(measured, null);
+		deliverStatus({ wifi, linkTelemetry: measured });
+		expect(names(container)).toEqual(["Wi-Fi 1"]);
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		expect(
+			container.querySelector("[data-session-link-name]")?.textContent,
+		).toBe("Link · eth9");
+		expect(
+			container
+				.querySelector('[data-testid="ingest-stats"] h2 + span')
+				?.textContent?.trim(),
+		).toBe("1 sample");
+	});
+});
 
 // Historical watchdog/Stop races still exist below UI admission. Start the
 // second generation at the production dispatch boundary, not a disabled button.

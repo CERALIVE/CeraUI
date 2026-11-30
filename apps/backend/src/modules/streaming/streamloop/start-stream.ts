@@ -341,6 +341,7 @@ export async function startStream(
 		// order) maps back to interface names.
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
+			senderPid: sender.proc.pid,
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 

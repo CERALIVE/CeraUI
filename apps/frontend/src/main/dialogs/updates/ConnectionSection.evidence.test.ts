@@ -1,10 +1,79 @@
 // @vitest-environment jsdom
 import type { UpdateTransportSummary } from "@ceraui/rpc/schemas";
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, expect, it } from "vitest";
+import { createLinkNameProjection } from "$lib/helpers/link-names";
 import ConnectionSection from "./ConnectionSection.svelte";
+import PackagesSummary from "./PackagesSummary.svelte";
 
 afterEach(cleanup);
+
+it.each(["connection", "failed APT"] as const)(
+	"%s labels retained paths without taking over wired or cellular names",
+	async (surface) => {
+		const radio = { conn: "", hw: "", saved: {} };
+		const { wifiRadioLabel } = createLinkNameProjection()({
+			wifi: {
+				"8": { ...radio, ifname: "eth8" },
+				"9": { ...radio, ifname: "eth9" },
+			},
+		});
+		const transport: UpdateTransportSummary = {
+			profile: "apt",
+			checkedAt: 1000,
+			status: "none",
+			selected: null,
+			findings: (
+				[
+					["wlP2p33s0", "wifi"],
+					["eth9", "ethernet"],
+					["eth8", "cellular"],
+				] as const
+			).map(([ifname, kind]) => ({
+				ifname,
+				kind,
+				family: 4,
+				metered: kind === "cellular",
+				healthy: false,
+				captive: false,
+				states: ["blocked"],
+				hosts: [{ host: "deb.debian.org", state: "blocked" }],
+			})),
+		};
+		if (surface === "connection")
+			render(ConnectionSection, { transport, wifiRadioLabel });
+		else
+			render(PackagesSummary, {
+				updateState: { kind: "check_failed", reason: "repos_unreachable" },
+				aptTransport: transport,
+				wifiRadioLabel,
+			});
+		const rows = screen.getAllByTestId(
+			surface === "connection"
+				? "update-connection-finding"
+				: "update-check-what-failed",
+		);
+		const [wifi, wired, cell] = rows;
+		expect(rows).toHaveLength(3);
+		const details = wifi?.querySelector("details");
+		expect(details?.open).toBe(false);
+		const visible = [...(wifi?.childNodes ?? [])]
+			.filter((node) => node !== details)
+			.map((node) => node.textContent)
+			.join("")
+			.trim();
+		expect(visible).toMatch(/^Wi-Fi\b/);
+		expect(visible).not.toContain("wlP2p33s0");
+		expect(wired?.textContent).toContain("eth9");
+		expect(cell?.textContent).toContain("eth8");
+		expect(wired?.querySelector("details")).toBeNull();
+		expect(cell?.querySelector("details")).toBeNull();
+		if (!details) throw new Error("Wi-Fi path lacks Details");
+		await fireEvent.click(details.querySelector("summary") as HTMLElement);
+		expect(details.open).toBe(true);
+		expect(details.querySelector("bdi")?.textContent).toBe("wlP2p33s0");
+	},
+);
 
 it("renders each failing host with its localized state and LTR identity", () => {
 	render(ConnectionSection, {

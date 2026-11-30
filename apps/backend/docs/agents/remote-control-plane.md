@@ -87,6 +87,11 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   keep their representation. The v2 broadcast relay remains unwired; this
   change does not connect it. The existing legacy JSON-text boundary retains
   original non-projected frame bytes and send options/callbacks.
+- **Verified link class stays local [PARTIAL].** `projectRemoteStatus` also
+  drops `linkTelemetry.links[].verified_kind`, with or without a Wi-Fi
+  payload; a frame without that field is passed through by reference. The
+  class is backed by a local adapter holder and sender confirmation
+  (`streaming/adapter-leases.ts`); remote viewers keep the legacy labels.
 - **Boundary limits.** This is a structured pairing-seed omission, not recursive
   free-text sanitization. The separate secret-bearing command-error finding in
   local logs is unchanged. No other privacy change is claimed.

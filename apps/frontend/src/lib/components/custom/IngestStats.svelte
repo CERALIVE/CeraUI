@@ -31,9 +31,11 @@ import {
 	type Sample,
 	SPARK_H,
 	SPARK_W,
+	unconfirmedLinkLabel,
 } from '$lib/components/custom/ingest-link-view';
 import { Button } from '$lib/components/ui/button';
-import { createSessionLinkNames } from '$lib/helpers/session-link-names';
+import { wifiObservationLabel } from '$lib/helpers/link-names';
+import { createSessionLinkNames, type SessionLinkName } from '$lib/helpers/session-link-names';
 import {
 	computeSessionRollup,
 	createSample,
@@ -44,33 +46,38 @@ import {
 	sessionLinkKey,
 } from '$lib/streaming/session-rollup';
 import { cn } from '$lib/utils';
+import WifiInterfaceDetails from './WifiInterfaceDetails.svelte';
 
 interface Props {
 	telemetry: LinkTelemetryMessage | null | undefined;
 	rows?: IngestLink[];
+	linkName?: ((iface: string) => string) | undefined;
 	isStreaming?: boolean | undefined;
 	/** Fresh measured bond throughput in kbps. No target or ceiling fallback. */
 	bitrateKbps?: number | undefined;
-	/**
-	 * The link's name for people ("Northwind · RM520N", "Wi-Fi · HomeNetwork"),
-	 * from the shared helper in `$lib/helpers/link-names`. The interface id stays
-	 * as a small second label. Absent: the interface id alone, as before.
-	 */
-	linkName?: ((iface: string) => string) | undefined;
 	class?: string;
 }
 
 const {
 	telemetry = undefined,
 	rows,
+	linkName,
 	isStreaming = undefined,
 	bitrateKbps = undefined,
-	linkName = undefined,
 	class: className = undefined,
 }: Props = $props();
 
 const links = $derived<LinkTelemetryEntry[]>(telemetry?.links ?? []);
-const projected = $derived(rows ?? projectIngestLinks(links, [], linkName ? { label: linkName } : undefined));
+const projected = $derived.by(() => {
+	if (rows) return rows;
+	const name = linkName;
+	const fallback = projectIngestLinks(links);
+	if (!name) return fallback;
+	return fallback.map((row) => {
+		const label = name(row.link.iface);
+		return { ...row, label, observedLabel: label, interfaceInDetails: false, unconfirmed: false };
+	});
+});
 const hasLinks = $derived(links.length > 0);
 
 // Bond-level rollups across every reported uplink.
@@ -159,22 +166,13 @@ let wasStreaming = false;
 let rollup = $state<SessionRollup | null>(null);
 // Keep names as observed, not as a lookup against a later roster.
 let sessionNames = createSessionLinkNames();
-let summaryNames = $state<ReadonlyMap<string, readonly string[]>>(new Map());
+let summaryNames = $state.raw<ReadonlyMap<string, SessionLinkName>>(new Map());
 
-function recordNames(links: readonly LinkTelemetryEntry[] | undefined) {
-	for (const { link, label } of projected) {
-		if (!link.stale) sessionNames.record(sessionLinkKey(link), label);
+function recordNames() {
+	for (const { link, observedLabel, kind } of projected) {
+		if (link.stale || (kind === undefined && observedLabel === undefined)) continue;
+		sessionNames.record(sessionLinkKey(link), observedLabel, kind === 'wifi');
 	}
-}
-
-/** Whether a session row's link carried more than one name. */
-function renamedInSession(key: string): boolean {
-	return (summaryNames.get(key)?.length ?? 0) > 1;
-}
-
-/** A session row's name: every name it had, in order. */
-function sessionNameOf(key: string, iface: string): string {
-	return summaryNames.get(key)?.join(' → ') ?? iface;
 }
 
 $effect(() => {
@@ -190,7 +188,7 @@ $effect(() => {
 		// A standalone inventory or bitrate update is not a telemetry sample.
 		untrack(() => {
 			sessionSamples.push(createSample(bitrateKbps, frame.links, Date.now(), frame.bytes_sent_total));
-			recordNames(frame.links);
+			if (!frame.stale) recordNames();
 		});
 	}
 	if (!streaming && wasStreaming) {
@@ -422,13 +420,16 @@ function exportCsv(): void {
 				<ul role="list">
 					{#each rollup.links as link, i (sessionLinkKey(link))}
 						{const key = sessionLinkKey(link)}
+						{const observation = summaryNames.get(key)}
+						{const labels = observation?.labels ?? []}
+						{const renamed = labels.length > 1}
 						<li
 							data-testid="ingest-contribution-row"
 							data-iface={link.iface}
-							data-renamed={renamedInSession(key)}
+							data-renamed={renamed}
 							class={cn(
 								'flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2 text-xs last:border-b-0',
-								!renamedInSession(key) && '@sm:flex-nowrap',
+								!renamed && '@sm:flex-nowrap',
 							)}
 						>
 							<!-- Below a 24rem card the name has its own line, and so does a link
@@ -437,7 +438,7 @@ function exportCsv(): void {
 							<div
 								class={cn(
 									'flex min-w-0 basis-full items-start gap-2',
-									!renamedInSession(key) && '@sm:w-36 @sm:shrink-0 @sm:basis-auto',
+									!renamed && '@sm:w-36 @sm:shrink-0 @sm:basis-auto',
 								)}
 								data-session-link-name-cell
 							>
@@ -447,7 +448,14 @@ function exportCsv(): void {
 									class="mt-1 size-2 shrink-0 rounded-full"
 									style={`background-color: var(--link-${(i % 6) + 1})`}
 								></span>
-								<span class="min-w-0 font-medium break-words" data-session-link-name title={link.iface}>{sessionNameOf(key, link.iface)}</span>
+								{#if observation?.wifi}
+									<div class="min-w-0">
+										<span class="font-medium break-words" data-session-link-name>{labels.length ? labels.join(' → ') : wifiObservationLabel('wifi', link.iface)}</span>
+										<WifiInterfaceDetails ifname={link.iface} />
+									</div>
+								{:else}
+									<span class="min-w-0 font-medium break-words" data-session-link-name title={link.iface}>{labels.length ? labels.join(' → ') : observation ? link.iface : unconfirmedLinkLabel(link.iface)}</span>
+								{/if}
 							</div>
 							<div
 								aria-hidden="true"
@@ -560,7 +568,7 @@ function exportCsv(): void {
 							></span>
 							<span class="min-w-0">
 								<span class="line-clamp-2 block font-medium break-words" data-link-name>{view.label}</span>
-								{#if view.label !== link.iface}
+								{#if !view.interfaceInDetails && !view.unconfirmed && view.label !== link.iface}
 									<span class="text-muted-foreground block truncate font-mono text-xs">{link.iface}</span>
 								{/if}
 							</span>
@@ -582,6 +590,7 @@ function exportCsv(): void {
 					</div>
 
 					<!-- recent-trend strip: labelled RTT sparkline + per-link health pill -->
+					{#if view.interfaceInDetails}<WifiInterfaceDetails ifname={link.iface} />{/if}
 					<div class="mt-2 flex items-center gap-2">
 						<span
 							class="text-muted-foreground shrink-0 text-xs font-medium uppercase tracking-wide"

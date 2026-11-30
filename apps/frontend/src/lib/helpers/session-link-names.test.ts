@@ -9,7 +9,7 @@ describe("createSessionLinkNames", () => {
 		names.record("wwan0", "SIM 1 · Northwind");
 		names.record("wwan0", "SIM 1 · Harbor Cell");
 		names.record("wwan0", "SIM 1 · Northwind");
-		expect(names.snapshot().get("wwan0")).toEqual([
+		expect(names.snapshot().get("wwan0")?.labels).toEqual([
 			"SIM 1 · Northwind",
 			"SIM 1 · Harbor Cell",
 			"SIM 1 · Northwind",
@@ -34,8 +34,8 @@ describe("createSessionLinkNames", () => {
 			"toString",
 			"hasOwnProperty",
 		]);
-		expect(snapshot.get("constructor")).toEqual(["constructor link"]);
-		expect(snapshot.get("__proto__")).toEqual(["__proto__ link"]);
+		expect(snapshot.get("constructor")?.labels).toEqual(["constructor link"]);
+		expect(snapshot.get("__proto__")?.labels).toEqual(["__proto__ link"]);
 	});
 
 	it("hands out a copy that later records do not change", () => {
@@ -44,7 +44,7 @@ describe("createSessionLinkNames", () => {
 		const before = names.snapshot();
 		names.record("usb0", "SIM 2");
 		names.record("eth0", "Ethernet");
-		expect(before.get("usb0")).toEqual(["USB tether"]);
+		expect(before.get("usb0")?.labels).toEqual(["USB tether"]);
 		expect(before.has("eth0")).toBe(false);
 	});
 });

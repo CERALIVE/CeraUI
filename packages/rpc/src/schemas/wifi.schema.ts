@@ -424,6 +424,11 @@ export const wifiInterfaceSchema = z.object({
 	ifname: z.string(),
 	conn: z.string(),
 	hw: z.string(),
+	usb: z.boolean().optional(),
+	addressSuffix: z
+		.string()
+		.regex(/^[0-9a-f]{4}$/)
+		.optional(),
 	incarnation: wifiIncarnationSchema.optional(),
 	hotspot: hotspotConfigSchema.optional(),
 	// Absent on a hotspot-mode interface (which carries `hotspot` instead) and on

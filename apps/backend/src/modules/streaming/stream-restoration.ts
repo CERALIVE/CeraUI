@@ -44,7 +44,6 @@
  */
 
 import type { LifecycleState } from "@ceraui/rpc/schemas";
-
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
 import { emitEvent } from "../events/emit.ts";
@@ -52,6 +51,10 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
+import {
+	closeAdapterLeases,
+	recaptureAdapterLeases,
+} from "./adapter-leases.ts";
 import {
 	type ArmedStreamConfig,
 	type ArmedStreamMarker,
@@ -211,6 +214,11 @@ export interface StreamRestorationDeps {
 	readonly awaitRecovery: () => Promise<void>;
 }
 
+// A newer start has left idle before it publishes, and owns the holders from then.
+async function releaseUnownedHolders(): Promise<void> {
+	if (getStreamSessionSnapshot().state === "idle") await closeAdapterLeases();
+}
+
 /**
  * Launch the single restart attempt with the marker's snapshot.
  *
@@ -256,13 +264,20 @@ async function defaultLaunch(
 		defaultLogger.warn("stream restoration: the saved config is not usable", {
 			error,
 		});
+		await releaseUnownedHolders();
 		return { ok: false, reason: "config_invalid" };
 	}
 
-	if (!current()) return { ok: false, reason: "start_cancelled" };
+	if (!current()) {
+		await releaseUnownedHolders();
+		return { ok: false, reason: "start_cancelled" };
+	}
 	const starting = startStreamSession({
 		origin: "restoration",
 		launch: async ({ attemptId, generation }) => {
+			// A refused attempt rolls link telemetry back, releasing the holders.
+			// Reopened without rewriting the map: labels must not risk the bond.
+			await recaptureAdapterLeases();
 			const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
 			// Without this a restored stream never adds a network plugged in later.
 			followNetworkChanges(resolved.srtlaAddr, generation);
@@ -297,7 +312,9 @@ async function defaultLaunch(
 
 	const result = await startAudio.whileInFlight(starting);
 	if (result.result === "started") return { ok: true };
+	// Busy means another session owns the holders.
 	if (result.result === "busy") return { ok: false, reason: "start_busy" };
+	await releaseUnownedHolders();
 	if (result.result === "cancelled")
 		return { ok: false, reason: "start_cancelled" };
 	return { ok: false, reason: "start_failed" };

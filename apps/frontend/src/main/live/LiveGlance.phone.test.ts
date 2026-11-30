@@ -3,7 +3,11 @@
  * Phone Live glance and bitrate sheet.
  */
 
-import type { LinkTelemetryMessage } from "@ceraui/rpc/schemas";
+import type {
+	LinkTelemetryMessage,
+	UplinkKind,
+	WifiStatus,
+} from "@ceraui/rpc/schemas";
 import {
 	cleanup,
 	fireEvent,
@@ -14,14 +18,25 @@ import {
 } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { projectIngestLinks } from "$lib/components/custom/ingest-link-view";
+import {
+	ingestLinkKey,
+	projectIngestLinks,
+} from "$lib/components/custom/ingest-link-view";
+import { createLinkNameProjection } from "$lib/helpers/link-names";
 import { en } from "../../tests/helpers/catalog";
 import CompactRate from "./CompactRate.svelte";
 import LiveGlance from "./LiveGlance.svelte";
 import PhoneBitrateControl from "./PhoneBitrateControl.svelte";
 
 function telemetry(
-	links: { iface: string; weight: number; bps?: number; stale?: boolean }[],
+	links: {
+		iface: string;
+		weight: number;
+		bps?: number;
+		stale?: boolean;
+		kind?: UplinkKind;
+	}[],
+	wifi?: WifiStatus,
 ) {
 	const frame: LinkTelemetryMessage = {
 		links: links.map((l, i) => ({
@@ -35,7 +50,17 @@ function telemetry(
 			stale: l.stale ?? false,
 		})),
 	};
-	return projectIngestLinks(frame.links);
+	const names = createLinkNameProjection()({ wifi });
+	const observations = new Map(
+		frame.links.map((link, index) => {
+			const kind = links[index]?.kind;
+			return [
+				ingestLinkKey(link),
+				{ kind, wifiCurrent: kind === "wifi" },
+			] as const;
+		}),
+	);
+	return projectIngestLinks(frame.links, [], names, observations);
 }
 
 describe("LiveGlance", () => {
@@ -143,10 +168,21 @@ describe("LiveGlance", () => {
 	});
 
 	it("keeps link names and readings paired when a sender reorders the roster", async () => {
-		const wired = { iface: "eth0", weight: 50, bps: 2_000_000 };
-		const wifi = { iface: "wlan0", weight: 50, bps: 1_000_000 };
+		const wired = {
+			iface: "eth0",
+			weight: 50,
+			bps: 2_000_000,
+			kind: "ethernet",
+		} as const;
+		const wifi = {
+			iface: "wlan0",
+			weight: 50,
+			bps: 1_000_000,
+			kind: "wifi",
+		} as const;
+		const radios = { "1": { ifname: wifi.iface, conn: "", hw: "", saved: {} } };
 		const { rerender } = render(LiveGlance, {
-			props: { rows: telemetry([wired, wifi]), feed: "fresh" },
+			props: { rows: telemetry([wired, wifi], radios), feed: "fresh" },
 		});
 		const readRows = () =>
 			screen
@@ -155,7 +191,7 @@ describe("LiveGlance", () => {
 		const [first, second] = readRows();
 		expect(first).toBe("Ethernet 1 2 Mbps");
 		expect(second).toBe("Wi-Fi 1 1 Mbps");
-		await rerender({ rows: telemetry([wifi, wired]) });
+		await rerender({ rows: telemetry([wifi, wired], radios) });
 		expect(readRows()).toEqual([second, first]);
 	});
 });

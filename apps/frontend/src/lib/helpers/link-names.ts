@@ -1,11 +1,18 @@
 import { m } from "@ceraui/i18n/svelte";
-import type { Modem, ModemList, WifiStatus } from "@ceraui/rpc/schemas";
+import type {
+	Modem,
+	ModemList,
+	UpdateTransportUplinkKind,
+	UplinkKind,
+	WifiStatus,
+} from "@ceraui/rpc/schemas";
+import { wifiLinkNames } from "./wifi-link-names";
 
 const MAC_NAMED = /^(wl|en|ww)x[0-9a-f]{12}$/;
 const INDEXED = /^(wlan|eth|wwan|usb)(\d+)$/;
 
 /** Four hex digits are a display hint, not a unique adapter identifier. */
-export function interfaceLabel(ifname: string): string {
+export function interfaceLabel(ifname: string, kind?: UplinkKind): string {
 	const mac = MAC_NAMED.exec(ifname);
 	const indexed = mac ? null : INDEXED.exec(ifname);
 	const family = mac?.[1] ?? indexed?.[1];
@@ -17,7 +24,9 @@ export function interfaceLabel(ifname: string): string {
 	switch (family) {
 		case "wl":
 		case "wlan":
-			return m["networking.types.wifi"]() + suffix;
+			return kind === undefined || kind === "wifi"
+				? m["networking.types.wifi"]() + suffix
+				: ifname;
 		case "en":
 		case "eth":
 			return m["networking.types.ethernet"]() + suffix;
@@ -70,13 +79,36 @@ interface InventoryName {
 	readonly ifname: string;
 	readonly base: string;
 	readonly hint: string;
-	readonly modem?: { readonly key: string; readonly wasTwin: boolean };
+	readonly key: string;
+	readonly wasTwin: boolean;
 }
 
 export interface LinkNames {
-	readonly label: (ifname: string) => string;
+	readonly label: (ifname: string, kind?: UplinkKind) => string;
+	readonly inventoryKind?: (ifname: string) => "wifi" | "cellular" | undefined;
+	readonly wifiRadioLabel?: (ifname: string) => string | undefined;
 	/** Visible correlation is needed even when the primary label has a port hint. */
 	readonly correlation: (ifname: string) => string | undefined;
+}
+
+/** A current radio can supply a hint, but it can't classify a retained row. */
+export function wifiObservationLabel(
+	kind: "wifi",
+	ifname: string,
+	radioLabel?: LinkNames["wifiRadioLabel"],
+): string;
+export function wifiObservationLabel(
+	kind: UplinkKind | UpdateTransportUplinkKind | undefined,
+	ifname: string,
+	radioLabel?: LinkNames["wifiRadioLabel"],
+): string | undefined;
+export function wifiObservationLabel(
+	kind: UplinkKind | UpdateTransportUplinkKind | undefined,
+	ifname: string,
+	radioLabel?: LinkNames["wifiRadioLabel"],
+): string | undefined {
+	if (kind !== "wifi") return undefined;
+	return radioLabel?.(ifname) ?? m["networking.types.wifi"]();
 }
 
 export interface LinkNameSources {
@@ -98,26 +130,7 @@ export function createLinkNameProjection() {
 			else groups.set(row.base, [row]);
 		}
 
-		for (const radio of Object.values(wifi ?? {})) {
-			const { ifname } = radio;
-			const ssid = radio.available?.find((network) => network.active)?.ssid;
-			const type = m["networking.types.wifi"]();
-			const idleLabel = interfaceLabel(ifname);
-			const hint = /^wlx[0-9a-f]{12}$/.test(ifname)
-				? ifname.slice(-4)
-				: /^wlan\d+$/.test(ifname)
-					? String(Number(ifname.slice(4)) + 1)
-					: ifname;
-			add({
-				ifname,
-				base: ssid
-					? m["hud.linkName.wifiNetwork"]({ network: ssid })
-					: idleLabel === ifname
-						? `${type} (${ifname})`
-						: idleLabel,
-				hint: ssid ? hint : ifname,
-			});
-		}
+		const wifiNames = wifiLinkNames(Object.values(wifi ?? {}));
 
 		for (const modem of Object.values(modems ?? {})) {
 			const { ifname } = modem;
@@ -139,7 +152,8 @@ export function createLinkNameProjection() {
 					remembered === null
 						? ifname
 						: (remembered ?? (modem.port_label?.trim() || ifname)),
-				modem: { key, wasTwin: remembered !== undefined },
+				key,
+				wasTwin: remembered !== undefined,
 			});
 		}
 
@@ -150,27 +164,17 @@ export function createLinkNameProjection() {
 			const hints = new Map<string, number>();
 			for (const { hint } of group) hints.set(hint, (hints.get(hint) ?? 0) + 1);
 			for (const row of group) {
-				const { modem, hint, ifname } = row;
-				const qualified = group.length > 1 || modem?.wasTwin === true;
+				const { key, wasTwin, hint, ifname } = row;
+				const qualified = group.length > 1 || wasTwin;
 				const distinctHint = hints.get(hint) === 1 ? hint : ifname;
-				if (modem && qualified) {
+				if (qualified) {
 					// Refresh even a lone survivor, to preserve recency after it leaves.
-					knownTwins.delete(modem.key);
-					knownTwins.set(
-						modem.key,
-						distinctHint === ifname ? null : distinctHint,
-					);
-					presentTwins.add(modem.key);
+					knownTwins.delete(key);
+					knownTwins.set(key, distinctHint === ifname ? null : distinctHint);
+					presentTwins.add(key);
+					correlation.add(ifname);
 				}
-				labels.set(
-					ifname,
-					!qualified
-						? base
-						: modem
-							? `${base} · ${distinctHint}`
-							: `${base} (${distinctHint})`,
-				);
-				if (qualified) correlation.add(ifname);
+				labels.set(ifname, qualified ? `${base} · ${distinctHint}` : base);
 			}
 		}
 		let absentTwins = knownTwins.size - presentTwins.size;
@@ -181,8 +185,31 @@ export function createLinkNameProjection() {
 			absentTwins--;
 		}
 		return {
-			label: (ifname) => labels.get(ifname) ?? interfaceLabel(ifname),
-			correlation: (ifname) => (correlation.has(ifname) ? ifname : undefined),
+			label: (ifname, kind) => {
+				if (kind === "wifi") {
+					return wifiObservationLabel(kind, ifname, (name) =>
+						wifiNames.links.get(name),
+					);
+				}
+				return (
+					(kind === undefined ? wifiNames.links.get(ifname) : undefined) ??
+					(kind === undefined || kind === "cellular"
+						? labels.get(ifname)
+						: undefined) ??
+					interfaceLabel(ifname, kind)
+				);
+			},
+			inventoryKind: (ifname) =>
+				wifiNames.links.has(ifname)
+					? "wifi"
+					: labels.has(ifname)
+						? "cellular"
+						: undefined,
+			wifiRadioLabel: (ifname) => wifiNames.radios.get(ifname),
+			correlation: (ifname) =>
+				!wifiNames.links.has(ifname) && correlation.has(ifname)
+					? ifname
+					: undefined,
 		};
 	};
 }

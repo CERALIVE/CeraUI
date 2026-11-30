@@ -1479,9 +1479,11 @@ are load-bearing, and each was a defect before it was one:
   `"error"` severity while its own message ended "…they can still be bonded when
   per-interface link mapping is active", i.e. it raised an alarm and then
   explained the alarm was handled.
-- **A FULLY MAPPED GROUP IS SILENT.** The notice consults `isBondMappingActive()`
-  — the ONE authority on whether the (ip,iface) mapping is really in force — and
-  then `isBondLinkMappable()` per member, so a band is produced only for a group
+- **A FULLY MAPPED GROUP IS SILENT.** The notice consults `getBondMappingState()`,
+  which reads what is RUNNING from the disposition (`mapped` and
+  `retained_last_valid` count as in force even when the latest map was refused or
+  partly applied; the stricter `isBondMappingActive()` stays the telemetry gate),
+  and then `isBondLinkMappable()` per member, so a band is produced only for a group
   that is genuinely still ambiguous: no mapping (the sender collapses duplicate
   source IPs and one link really is missing), or a mapping in force with an
   `unmappable` member (no row can be published for it, so it is excluded from the

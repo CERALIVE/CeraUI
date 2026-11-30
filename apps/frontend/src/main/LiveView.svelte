@@ -59,6 +59,7 @@ import {
 	getIsConnected,
 	getIsStreaming,
 	getLinkTelemetry,
+	getLiveUplinkEvidence,
 	getManagedIngestAccounts,
 	getNetif,
 	getRelays,
@@ -1352,6 +1353,8 @@ const configRows = $derived<ConfigRow[]>([
 			telemetryWaiting={getStatus()?.link_telemetry_waiting === true}
 			bitrateKbps={liveBitrate.primaryKbps ?? undefined}
 			linkNames={getLinkNames()}
+			currentNetif={linkTelemetry?.links.length ? getNetif(true) : undefined}
+			uplinkEvidence={linkTelemetry?.links.length ? getLiveUplinkEvidence() : undefined}
 			hudLinks={linkTelemetry?.links.length ? getLinks() : undefined}
 			measuredBitrateKbps={liveBitrate.measuredKbps ?? undefined}
 			{audioSourceLost}

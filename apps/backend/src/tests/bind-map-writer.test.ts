@@ -277,6 +277,94 @@ describe("ADR-003 publication protocol", () => {
 		expect(third.changed).toBe(false);
 	});
 
+	test("overlapping publications cannot reuse a generation or leave the older map on disk", async () => {
+		const deps = writerDeps();
+		const arriving = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const older = publishBondMapping([entry("10.0.0.1", "eth0", "lnk_a")], {
+			...deps,
+			async writeFile(path, contents) {
+				if (path.startsWith(deps.sidecarFile)) {
+					arriving.resolve();
+					await release.promise;
+				}
+				await deps.writeFile(path, contents);
+			},
+		});
+		await arriving.promise;
+		let newerWrites = 0;
+		const newer = publishBondMapping([entry("10.0.0.1", "eth9", "lnk_a")], {
+			...deps,
+			async writeFile(path, contents) {
+				newerWrites += 1;
+				await deps.writeFile(path, contents);
+			},
+		});
+		// An unqueued publication writes before the loop turns; a queued one cannot.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		try {
+			expect(newerWrites).toBe(0);
+		} finally {
+			// A red run must not leave the publication queue parked for later tests.
+			release.resolve();
+		}
+		const [first, second] = await Promise.all([older, newer]);
+		expect([
+			first.ok && first.generation,
+			second.ok && second.generation,
+		]).toEqual([1, 2]);
+		const sidecar = JSON.parse(readFileSync(deps.sidecarFile, "utf8"));
+		expect(sidecar.generation).toBe(2);
+		expect(sidecar.links).toEqual([
+			{ link_id: "lnk_a", ip: "10.0.0.1", iface: "eth9" },
+		]);
+	});
+
+	test("optional adapter capture completes before either new file is visible", async () => {
+		const deps = writerDeps();
+		const entries = [entry("10.0.0.1", "eth0", "lnk_a")];
+		const steps: string[] = [];
+		const capturing = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const publication = publishBondMapping(entries, {
+			...deps,
+			async captureAdapterProof(generation, captured) {
+				steps.push(`capture ${generation} ${captured.map((e) => e.linkId)}`);
+				capturing.resolve();
+				await release.promise;
+			},
+			async renameFile(from, to) {
+				steps.push(to === deps.ipsFile ? "ips" : "sidecar");
+				await deps.renameFile(from, to);
+			},
+		});
+		try {
+			await Promise.race([publication, capturing.promise]);
+			expect(steps).toEqual(["capture 1 lnk_a"]);
+		} finally {
+			release.resolve();
+			await publication;
+		}
+		expect(steps).toEqual(["capture 1 lnk_a", "ips", "sidecar"]);
+	});
+
+	test("unavailable adapter proof still publishes the map", async () => {
+		const deps = writerDeps();
+		const result = await publishBondMapping(
+			[entry("10.0.0.1", "eth0", "lnk_a")],
+			{
+				...deps,
+				async captureAdapterProof() {
+					throw Object.assign(new Error("EMFILE"), { code: "EMFILE" });
+				},
+			},
+		);
+		expect(result.ok && result.generation).toBe(1);
+		expect(JSON.parse(readFileSync(deps.sidecarFile, "utf8")).generation).toBe(
+			1,
+		);
+	});
+
 	test("an undescribable link publishes the IP list and retires the sidecar", async () => {
 		const deps = writerDeps();
 		await publishBondMapping([entry("10.0.0.1", "eth0", "lnk_a")], deps);

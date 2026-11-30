@@ -106,9 +106,10 @@ const cellularInitializing = $derived(getStatus()?.cellular_initializing === tru
 // RNDIS data function alike. The rule lives in `section-assignment.ts` so it can
 // be tested without mounting this view.
 const claimedByModem = $derived(modemClaimedIfnames(modemEntries));
+const claimedByWifi = $derived(new Set(wifiEntries.map(([, radio]) => radio.ifname)));
 const wiredEntries = $derived(
 	Object.entries(netif ?? {}).filter(([name, iface]) =>
-		isWiredSectionEntry(name, iface, claimedByModem),
+		isWiredSectionEntry(name, iface, claimedByModem, claimedByWifi),
 	) as [string, NetifEntry][],
 );
 
@@ -252,6 +253,8 @@ function openModemConfig(id: string) {
 		<CollisionBands {netif} bondMapping={getStatus()?.bond_mapping ?? null} />
 		<UnclaimedAdaptersBand adapters={getStatus()?.unclaimed_adapters} />
 		<SharingSection
+			wifiRadioLabel={getLinkNames().wifiRadioLabel}
+			{claimedByWifi}
 			uplinks={getUplinks()}
 			diag={getSharingDiag()}
 			steering={getUplinkSteering()}
@@ -286,7 +289,7 @@ function openModemConfig(id: string) {
 			{staleInterfaces}
 			onConfigure={configureNetif}
 		/>
-		<HotspotSection {hotspotInterfaces} {hotspotTarget} onSetup={() => (hotspotDialogOpen = true)} />
+		<HotspotSection {hotspotInterfaces} {hotspotTarget} wifiRadioLabel={getLinkNames().wifiRadioLabel} onSetup={() => (hotspotDialogOpen = true)} />
 		<BluetoothSection status={bluetooth} {audioBackend} />
 	{/if}
 </div>
@@ -315,6 +318,7 @@ function openModemConfig(id: string) {
 		bind:open={hotspotDialogOpen}
 		deviceId={hotspotTarget[0]}
 		iface={hotspotTarget[1]}
+		radioLabel={getLinkNames().wifiRadioLabel?.(hotspotTarget[1].ifname)}
 	/>
 {/if}
 

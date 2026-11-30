@@ -19,18 +19,39 @@
  * `hud/` pure-derivation split (see `lib/stores/hud.svelte.ts`).
  */
 
-import type { LinkTelemetryEntry } from "@ceraui/rpc/schemas";
-import { interfaceLabel, type LinkNames } from "$lib/helpers/link-names";
+import { m } from "@ceraui/i18n/svelte";
+import type { LinkTelemetryEntry, UplinkKind } from "@ceraui/rpc/schemas";
+import {
+	interfaceLabel,
+	type LinkNames,
+	wifiObservationLabel,
+} from "$lib/helpers/link-names";
 import type { LinkSignal } from "$lib/types/hud";
 
 export function ingestLinkKey(link: LinkTelemetryEntry): string {
 	return link.link_id ?? `${link.iface}:${link.conn_id}`;
 }
 
+export interface IngestLinkObservation {
+	readonly kind: UplinkKind | undefined;
+	readonly wifiCurrent?: boolean;
+	readonly ethernetCurrent?: boolean;
+	readonly competing?: boolean;
+	/** The backend proved this row's adapter earlier and no longer does. */
+	readonly withdrawn?: boolean;
+	readonly cellularLabel?: string | undefined;
+}
+
+/** A row nothing identifies: the port keeps two of them apart. */
+export function unconfirmedLinkLabel(iface: string): string {
+	return `${m["live.ingest.link"]()} · ${iface}`;
+}
+
 export function projectIngestLinks(
 	links: readonly LinkTelemetryEntry[],
 	hudLinks: readonly Pick<LinkSignal, "id" | "linkIndex">[] = [],
-	names?: { label: LinkNames["label"]; correlation?: LinkNames["correlation"] },
+	names?: LinkNames,
+	observations?: ReadonlyMap<string, IngestLinkObservation>,
 ) {
 	const identified = links.map((link) => {
 		return {
@@ -54,12 +75,61 @@ export function projectIngestLinks(
 		slots.set(key, slot);
 	}
 	return identified.map((row) => {
+		const observation = observations?.get(row.key);
+		const kind = observation?.kind;
+		const iface = row.link.iface;
+		const currentKind = names?.inventoryKind?.(iface);
+		const wifiLabel =
+			observation?.wifiCurrent && currentKind === "wifi"
+				? names?.label(iface, "wifi")
+				: undefined;
+		// These current labels need not prove the sender's historical kind.
+		const currentModem =
+			!observation?.competing &&
+			!observation?.withdrawn &&
+			currentKind === "cellular"
+				? names?.label(iface, "cellular")
+				: undefined;
+		const rawHint = ` · ${iface}`;
+		const modemDisplay = currentModem?.endsWith(rawHint)
+			? currentModem.slice(0, -rawHint.length)
+			: currentModem;
+		const unconfirmed =
+			!kind && !wifiLabel && !modemDisplay && !observation?.ethernetCurrent;
+		const label =
+			kind === "wifi"
+				? (wifiLabel ?? wifiObservationLabel("wifi", iface))
+				: kind === "cellular"
+					? (currentModem ??
+						observation?.cellularLabel ??
+						(/^(?:ww|usb)/.test(iface)
+							? interfaceLabel(iface, kind)
+							: m["networking.types.modem"]()))
+					: kind
+						? interfaceLabel(iface, kind)
+						: (wifiLabel ??
+							modemDisplay ??
+							(observation?.ethernetCurrent
+								? interfaceLabel(iface, "ethernet")
+								: unconfirmedLinkLabel(iface)));
 		return {
 			link: row.link,
 			key: row.key,
 			color: `var(--link-${(slots.get(row.key) ?? 0) + 1})`,
-			label: (names?.label ?? interfaceLabel)(row.link.iface),
-			identity: names?.correlation?.(row.link.iface),
+			kind,
+			label,
+			// The label already carries the port.
+			unconfirmed,
+			interfaceInDetails:
+				!unconfirmed &&
+				!observation?.ethernetCurrent &&
+				(kind === undefined || kind === "wifi"),
+			observedLabel:
+				kind === "wifi" ? wifiLabel : kind === undefined ? undefined : label,
+			identity:
+				kind === "cellular" && currentKind === "cellular"
+					? names?.correlation?.(iface)
+					: undefined,
 		};
 	});
 }

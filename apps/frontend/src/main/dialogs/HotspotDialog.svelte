@@ -46,6 +46,7 @@ import {
 import { onDestroy, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { AppDialog } from '$lib/components/dialogs';
 import { networkConstraints } from '$lib/components/streaming';
 import { Button } from '$lib/components/ui/button';
@@ -94,9 +95,10 @@ interface Props {
 	deviceId: string;
 	/** The target WiFi interface — carries the live hotspot config when active. */
 	iface?: WifiInterface;
+	radioLabel?: string | undefined;
 }
 
-let { open = $bindable(false), deviceId, iface }: Props = $props();
+let { open = $bindable(false), deviceId, iface, radioLabel }: Props = $props();
 
 const bounds = networkConstraints.hotspot;
 
@@ -593,7 +595,7 @@ async function copyPassword() {
 					{isActive ? m["network.status.active"]() : m["network.status.inactive"]()}
 				</p>
 				{#if iface?.ifname}
-					<p class="text-muted-foreground truncate text-xs">{iface.ifname}</p>
+					<p class="text-muted-foreground truncate text-xs">{radioLabel ?? m["networking.types.wifi"]()}</p>
 				{/if}
 			</div>
 			{#if modeView?.modeKnown}
@@ -607,6 +609,8 @@ async function copyPassword() {
 				aria-hidden="true"
 			></span>
 		</div>
+
+		{#if iface}<WifiInterfaceDetails ifname={iface.ifname} />{/if}
 
 		<!-- The SAME derivation the WiFi row renders. It replaced a local
 		     `supports_ap_sta_concurrency` band — a third vocabulary for one fact,

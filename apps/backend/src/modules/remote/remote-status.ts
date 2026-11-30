@@ -54,8 +54,38 @@ function omitLocalWifiStatus(value: unknown): unknown {
 	return omitIncarnation(status);
 }
 
+function omitVerifiedKind(link: unknown): unknown {
+	if (typeof link !== "object" || link === null || !("verified_kind" in link)) {
+		return link;
+	}
+	const { verified_kind: _verifiedKind, ...remote } = link;
+	return remote;
+}
+
+/** The adapter-proven link class is local evidence, like the radio witnesses. */
+function omitLocalLinkClass(payload: object): object {
+	if (
+		!("linkTelemetry" in payload) ||
+		typeof payload.linkTelemetry !== "object" ||
+		payload.linkTelemetry === null ||
+		!("links" in payload.linkTelemetry) ||
+		!Array.isArray(payload.linkTelemetry.links)
+	) {
+		return payload;
+	}
+	const { links } = payload.linkTelemetry;
+	const remote = links.map(omitVerifiedKind);
+	if (remote.every((link, i) => link === links[i])) return payload;
+	return {
+		...payload,
+		linkTelemetry: { ...payload.linkTelemetry, links: remote },
+	};
+}
+
 /** Remote status retains credentials and omits local radio presentation witnesses. */
 export function projectRemoteStatus(payload: unknown): unknown {
+	if (typeof payload !== "object" || payload === null) return payload;
+	payload = omitLocalLinkClass(payload);
 	if (
 		typeof payload !== "object" ||
 		payload === null ||

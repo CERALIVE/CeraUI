@@ -25,6 +25,7 @@
 import { m } from '@ceraui/i18n/svelte';
 import type { WifiInterface } from '@ceraui/rpc/schemas';
 import { ChevronRight, Router, Users } from '@lucide/svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { Button } from '$lib/components/ui/button';
 import { signalTextClass } from '$lib/helpers/signal';
 import { getOperationPhase, getOperationTarget } from '$lib/rpc/async-operation.svelte';
@@ -38,10 +39,11 @@ import { wifiModeOpKey } from './wifi-station-lock';
 interface Props {
 	hotspotInterfaces: [string, WifiInterface][];
 	hotspotTarget: [string, WifiInterface] | undefined;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 	onSetup: () => void;
 }
 
-const { hotspotInterfaces, hotspotTarget, onSetup }: Props = $props();
+const { hotspotInterfaces, hotspotTarget, wifiRadioLabel, onSetup }: Props = $props();
 
 /**
  * A representative percent inside each of `getSignalCategory`'s bands.
@@ -80,6 +82,7 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 			</div>
 		{:else}
 			{#each hotspotInterfaces as [id, iface] (id)}
+				{const radioLabel = $derived(wifiRadioLabel?.(iface.ifname) ?? m["networking.types.wifi"]())}
 				{const clients = $derived(deriveHotspotClientsView(iface.hotspot))}
 				{const modeView = $derived(deriveWifiAdapterModeView({
 					device: id,
@@ -90,12 +93,13 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
 				}))}
 				<NetworkRow data-testid="hotspot-row" data-device={id} dotClass="bg-status-info">
-					{#snippet heading()}{iface.hotspot?.name || iface.ifname}{/snippet}
+					{#snippet heading()}{iface.hotspot?.name || radioLabel}{/snippet}
 					{#snippet identity()}<WifiModeBadge device={id} mode={modeView.modeKnown ? modeView.displayMode : undefined} />{/snippet}
 					{#snippet status()}
-						<span class="wrap-anywhere">{m["network.view.active"]()} · {iface.ifname}</span>
+						<span class="wrap-anywhere">{m["network.view.active"]()} · {radioLabel}</span>
 					{/snippet}
 					{#snippet details()}
+					<div class="ps-5"><WifiInterfaceDetails ifname={iface.ifname} /></div>
 					{#if clients}
 						<div class="mt-3 border-t pt-3" data-testid="hotspot-clients-{id}">
 							<div class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
