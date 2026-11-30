@@ -978,30 +978,34 @@ async function openAdminUi(rowId: string): Promise<void> {
 										data-reachable={admin.reachable ? 'true' : 'false'}
 									>
 										{#if admin.reachable}
-											{m["network.routerCellular.adminAt"]({ url: admin.admin_url })}
+											{admin.kernel_default_missing
+												? admin.admin_url
+												: m["network.routerCellular.adminAt"]({ url: admin.admin_url })}
 										{:else}
 											{m["network.routerCellular.adminUnreachable"]()}
 										{/if}
 									</p>
-									<Button
-										class="h-8 min-h-[var(--touch-target-min)] w-fit gap-1 px-2.5"
-										data-testid="open-router-admin"
-										data-device={id}
-										size="sm"
-										variant="outline"
-										onclick={() => openAdminUi(id)}
-									>
-										<ExternalLink class="size-3.5" aria-hidden="true" />
-										{m["network.routerCellular.adminOpen"]()}
-									</Button>
-									{#if adminOpenFailure[id]}
-										<p
-											class="text-status-warning text-xs"
-											data-testid="router-admin-open-error"
-											role="status"
+									{#if !admin.kernel_default_missing}
+										<Button
+											class="h-8 min-h-[var(--touch-target-min)] w-fit gap-1 px-2.5"
+											data-testid="open-router-admin"
+											data-device={id}
+											size="sm"
+											variant="outline"
+											onclick={() => openAdminUi(id)}
 										>
-											{t(adminOpenFailure[id])}
-										</p>
+											<ExternalLink class="size-3.5" aria-hidden="true" />
+											{m["network.routerCellular.adminOpen"]()}
+										</Button>
+										{#if adminOpenFailure[id]}
+											<p
+												class="text-status-warning text-xs"
+												data-testid="router-admin-open-error"
+												role="status"
+											>
+												{t(adminOpenFailure[id])}
+											</p>
+										{/if}
 									{/if}
 								{/if}
 								<!-- The class band's explanation was only ever a `title`, which

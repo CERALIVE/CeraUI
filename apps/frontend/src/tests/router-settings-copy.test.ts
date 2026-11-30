@@ -3,7 +3,7 @@
  *
  * The locale parity gate only proves all ten catalogs carry the same keys; an
  * English value pasted into another catalog is perfectly in parity. This is the
- * `no-sim-copy.test.ts` detector for the three evidence-keyed notes, whose keys
+ * `no-sim-copy.test.ts` detector for the evidence-keyed notes, whose keys
  * come out of `routerSettingsNoteKey` itself so a rename cannot orphan the gate.
  */
 import type { Modem } from "@ceraui/rpc/schemas";
@@ -17,6 +17,7 @@ const ADMIN = { admin_url: "http://192.168.8.1" };
 const KEYS = [
 	{ ...ADMIN, reachable: true, controls: { mobile_data: true } },
 	{ ...ADMIN, reachable: true },
+	{ ...ADMIN, reachable: true, kernel_default_missing: true },
 	undefined,
 ].map((router_admin) =>
 	routerSettingsNoteKey({
@@ -40,9 +41,9 @@ function untranslatedKeys(catalog: unknown, english: unknown): string[] {
 	return KEYS.filter((key) => lookup(catalog, key) === lookup(english, key));
 }
 
-describe("the three notes the row renders", () => {
-	it("are three distinct keys", () => {
-		expect(new Set(KEYS).size).toBe(3);
+describe("the four notes the row renders", () => {
+	it("are four distinct keys", () => {
+		expect(new Set(KEYS).size).toBe(4);
 	});
 
 	it.each(Object.keys(CATALOGS))("%s carries every one", (locale) => {

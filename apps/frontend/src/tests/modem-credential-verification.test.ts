@@ -14,6 +14,11 @@ vi.mock("$lib/rpc", () => ({
 	},
 }));
 const modem = modemSchema.parse(captured.wireRowsMatchedByIdPath["1003"]);
+const lockProps = {
+	deviceId: "1003",
+	lock: deriveLockView(modem),
+	adminDiscovered: modem.router_admin !== undefined,
+};
 
 beforeEach(() => {
 	calls.set.mockReset();
@@ -30,10 +35,7 @@ describe("credential verification on the captured locked router", () => {
 				error: "unreachable",
 				verification,
 			});
-			const view = render(ModemLockSection, {
-				deviceId: "1003",
-				lock: deriveLockView(modem),
-			});
+			const view = render(ModemLockSection, { props: lockProps });
 			const field = screen.getByTestId<HTMLInputElement>(
 				"dongle-lock-password",
 			);
@@ -56,10 +58,7 @@ describe("credential verification on the captured locked router", () => {
 				"fixture-only-draft",
 			);
 			view.unmount();
-			render(ModemLockSection, {
-				deviceId: "1003",
-				lock: deriveLockView(modem),
-			});
+			render(ModemLockSection, { props: lockProps });
 			expect(
 				screen.getByTestId<HTMLInputElement>("dongle-lock-password").value,
 			).toBe("");
@@ -69,7 +68,7 @@ describe("credential verification on the captured locked router", () => {
 	it("spends exactly one verification on a successful submission", async () => {
 		// Given a backend that verifies as part of setCredentials.
 		calls.set.mockResolvedValue({ success: true, verification: "verified" });
-		render(ModemLockSection, { deviceId: "1003", lock: deriveLockView(modem) });
+		render(ModemLockSection, { props: lockProps });
 		// When the operator submits.
 		await fireEvent.input(screen.getByTestId("dongle-lock-password"), {
 			target: { value: "fixture-only-draft" },

@@ -458,6 +458,76 @@ describe("probe orchestration", () => {
 		expect(readings.size).toBe(0);
 	});
 
+	it("uses a HiLink fallback gateway for sign-in discovery without offering route-dependent writes", async () => {
+		const probeDeps = {
+			...deps({
+				runIpRouteShowDefault: async () =>
+					"default via 192.168.1.1 dev eth0\ndefault via 192.168.8.1 dev eth1\n",
+				fetchViaInterface: async (ifname, urls) =>
+					ifname !== "eth2"
+						? urls.map((url) => {
+								switch (url) {
+									case "http://192.168.8.1/api/webserver/SesTokInfo":
+										return "<response><SesInfo>c</SesInfo><TokInfo>t</TokInfo></response>";
+									case "http://192.168.8.1/api/device/information":
+										return "<response><DeviceName>HiLink fixture</DeviceName></response>";
+									case "http://192.168.8.1/api/monitoring/status":
+										return HILINK_STATUS;
+									case "http://192.168.8.1/api/dialup/mobile-dataswitch":
+										return "<response><dataswitch>1</dataswitch></response>";
+									case "http://192.168.8.1/api/dialup/connection":
+										return "<response><RoamAutoConnectEnable>0</RoamAutoConnectEnable></response>";
+									case "http://192.168.8.1/api/net/net-mode-list":
+										return ifname === "eth3"
+											? "<error><code>112008</code></error>"
+											: "<response><NetworkModeList><NetworkMode><Index>03</Index><Name>LTE</Name></NetworkMode></NetworkModeList></response>";
+									case "http://192.168.8.1/api/net/net-mode":
+										return "<response><NetworkMode>03</NetworkMode></response>";
+									default:
+										return "";
+								}
+							})
+						: [],
+			}),
+			readInterfaceGateway: async (ifname: string) =>
+				ifname === "eth2" ? "999.168.8.1" : "192.168.8.1",
+		};
+		const readings = await probeRouterCellularAdmin(
+			new Map([
+				["enx0c5b8f279a64", "12d1:14dc"],
+				["eth1", "12d1:14dc"],
+				["eth2", "12d1:14dc"],
+				["eth3", "12d1:14dc"],
+			]),
+			probeDeps,
+		);
+
+		expect([...readings.keys()]).toEqual(["enx0c5b8f279a64", "eth1", "eth3"]);
+		const reading = readings.get("enx0c5b8f279a64");
+		expect(reading?.admin_url).toBe("http://192.168.8.1");
+		expect(reading?.model).toBe("HiLink fixture");
+		expect(reading?.kernel_default_missing).toBe(true);
+		expect(reading?.controls).toBeUndefined();
+		const observedMode = {
+			state: "reported" as const,
+			modes: [{ id: "03", name: "LTE" }],
+			current: "03",
+		};
+		expect(reading?.capabilities?.net_mode).toEqual(observedMode);
+		expect(readings.get("eth3")?.capabilities?.net_mode).toEqual({
+			state: "unavailable",
+			reason: "refused",
+			code: "112008",
+		});
+		const kernel = readings.get("eth1");
+		expect(kernel?.kernel_default_missing).toBeUndefined();
+		expect(kernel?.controls).toEqual({
+			mobile_data: true,
+			roaming_autoconnect: false,
+		});
+		expect(kernel?.capabilities?.net_mode).toEqual(observedMode);
+	});
+
 	it("returns no readings when the routing table cannot be read", async () => {
 		const readings = await probeRouterCellularAdmin(
 			new Map([["enx344b50000000", "19d2:1405"]]),
