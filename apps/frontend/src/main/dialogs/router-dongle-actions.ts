@@ -86,7 +86,7 @@ export function netModeSectionView(
 	netMode: NetModeView | undefined,
 ): CapabilityView {
 	if (netMode === undefined) return { mode: "absent" };
-	if (netMode.selectable) return { mode: "available" };
+	if (netMode.reason === undefined) return { mode: "available" };
 	return { mode: "blocked", reasonKey: NET_MODE_BLOCKED_REASON_KEY };
 }
 

@@ -850,6 +850,8 @@ export type RouterAdminCapabilities = z.infer<typeof routerAdminCapabilitiesSche
 export const routerAdminSchema = z.object({
 	admin_url: z.string(),
 	reachable: z.boolean(),
+	/** Address discovered without the kernel default required by writes and the proxy. */
+	kernel_default_missing: z.literal(true).optional(),
 	model: z.string().optional(),
 	/** Vendor device serial — the only field that tells two same-model twins apart. */
 	serial: z.string().optional(),
