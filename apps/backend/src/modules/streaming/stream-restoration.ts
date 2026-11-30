@@ -225,7 +225,11 @@ async function defaultLaunch(
 	const [
 		{ validateConfig },
 		{ resolveSrtla },
-		{ prepareSrtlaIpAddresses },
+		{
+			followNetworkChanges,
+			prepareSrtlaIpAddresses,
+			stopFollowingNetworkChanges,
+		},
 		{ startStream },
 		{ restoredStartAudio },
 		{ startStreamSession },
@@ -258,8 +262,10 @@ async function defaultLaunch(
 	if (!current()) return { ok: false, reason: "start_cancelled" };
 	const starting = startStreamSession({
 		origin: "restoration",
-		launch: async ({ attemptId }) => {
+		launch: async ({ attemptId, generation }) => {
 			const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
+			// Without this a restored stream never adds a network plugged in later.
+			followNetworkChanges(resolved.srtlaAddr, generation);
 			const launched = await startStream(
 				resolved.pipeline,
 				srtlaAddr,
@@ -269,8 +275,12 @@ async function defaultLaunch(
 				attemptId,
 				launchConfig,
 				startAudio,
-			);
+			).catch((error: unknown) => {
+				stopFollowingNetworkChanges(generation);
+				throw error;
+			});
 			if (!launched.success) {
+				stopFollowingNetworkChanges(generation);
 				throw new StreamStartFailure(
 					launched.failureClass !== undefined
 						? typedStartFailure(

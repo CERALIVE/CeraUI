@@ -69,6 +69,54 @@ type SessionResources = {
 
 let sessionResources: SessionResources | undefined;
 
+/**
+ * Republish the link list, and reload the sender, when the networks change.
+ * Lasts until `generation` is retired or its launch fails.
+ */
+export function followNetworkChanges(
+	srtlaAddr: string,
+	generation: number,
+): void {
+	const ownsLaunch = currentStreamLaunchOwner();
+	sessionResources?.removeNetworkInterfacesChangeListener();
+	let refreshing = Promise.resolve();
+	const refreshSrtlaIpAddresses = () => {
+		refreshing = refreshing.then(refreshBond);
+		return refreshing;
+	};
+	const refreshBond = async () => {
+		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+		try {
+			// `changed` is true for a MAPPING-ONLY republication too — moving a link
+			// from one interface to another leaves the IP bytes byte-identical, so a
+			// SIGHUP keyed on the list alone would skip the very reload that carries
+			// the new mapping.
+			const publication = await prepareSrtlaIpAddresses(srtlaAddr);
+			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			if (publication.changed && getIsStreaming()) restartSrtla();
+		} catch (error) {
+			logger.warn("Failed to refresh SRTLA IP addresses", { error });
+		}
+	};
+	const removeNetifListener = onNetworkInterfacesChange(
+		refreshSrtlaIpAddresses,
+	);
+	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
+	sessionResources = {
+		generation,
+		removeNetworkInterfacesChangeListener: () => {
+			removeNetifListener();
+			removeScanListener();
+		},
+	};
+}
+
+export function stopFollowingNetworkChanges(generation: number): void {
+	if (sessionResources?.generation !== generation) return;
+	sessionResources.removeNetworkInterfacesChangeListener();
+	sessionResources = undefined;
+}
+
 export async function start(
 	conn: WebSocket,
 	params: ConfigParameters,
@@ -77,7 +125,6 @@ export async function start(
 	startAudio = acceptStartAudio(params),
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
-	const ownsLaunch = currentStreamLaunchOwner();
 	if (getIsStreaming()) {
 		sendStatus(conn);
 		return {
@@ -142,36 +189,7 @@ export async function start(
 			}),
 		);
 	}
-	let refreshing = Promise.resolve();
-	const refreshSrtlaIpAddresses = () => {
-		refreshing = refreshing.then(refreshBond);
-		return refreshing;
-	};
-	const refreshBond = async () => {
-		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-		try {
-			// `changed` is true for a MAPPING-ONLY republication too — moving a link
-			// from one interface to another leaves the IP bytes byte-identical, so a
-			// SIGHUP keyed on the list alone would skip the very reload that carries
-			// the new mapping.
-			const publication = await prepareSrtlaIpAddresses(c.srtlaAddr);
-			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			if (publication.changed && getIsStreaming()) restartSrtla();
-		} catch (error) {
-			logger.warn("Failed to refresh SRTLA IP addresses", { error });
-		}
-	};
-	const removeNetifListener = onNetworkInterfacesChange(
-		refreshSrtlaIpAddresses,
-	);
-	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
-	sessionResources = {
-		generation,
-		removeNetworkInterfacesChangeListener: () => {
-			removeNetifListener();
-			removeScanListener();
-		},
-	};
+	followNetworkChanges(c.srtlaAddr, generation);
 
 	let result: StartStreamResult;
 	try {
@@ -186,10 +204,7 @@ export async function start(
 			startAudio,
 		);
 	} catch (err) {
-		if (sessionResources?.generation === generation) {
-			sessionResources.removeNetworkInterfacesChangeListener();
-			sessionResources = undefined;
-		}
+		stopFollowingNetworkChanges(generation);
 		if (err instanceof StreamStartFailure) throw err;
 		if (typeof err === "string") {
 			startError(conn, err, senderId);
@@ -205,10 +220,7 @@ export async function start(
 		};
 	}
 
-	if (!result.success && sessionResources?.generation === generation) {
-		sessionResources.removeNetworkInterfacesChangeListener();
-		sessionResources = undefined;
-	}
+	if (!result.success) stopFollowingNetworkChanges(generation);
 	return result;
 }
 
@@ -218,10 +230,7 @@ export async function retireGenerationResources(
 	// A deferred auto-audio follow (T7) only applies at the NEXT start; a stop
 	// cancels it so the picker never keeps a stale "follows on restart" hint.
 	setPendingAudioFollowAsrc(null);
-	if (sessionResources?.generation === generation) {
-		sessionResources.removeNetworkInterfacesChangeListener();
-		sessionResources = undefined;
-	}
+	stopFollowingNetworkChanges(generation);
 	await Promise.all(getStreamingProcesses().map(stopProcessAndWait));
 	stopLinkTelemetry();
 	clearBindMapReport();

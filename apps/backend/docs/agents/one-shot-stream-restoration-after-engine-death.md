@@ -50,6 +50,11 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   still owns backend, codec, delay and applied mix values; discovery never
   substitutes an unrelated saved pick. A marker from before the mix was recorded
   leaves the mix and the backend to the saved ones.
+- **It follows network changes like a Start.** The launch registers the same
+  `followNetworkChanges` listener as `session.start`, so an adapter that appears
+  later is published and the sender reloaded. A refused launch or a retired
+  session removes it. A backend restart that only adopts a running stream does
+  not register it.
 - **Video and network fields are not followed.** A live bitrate, source or encoder
   change leaves the marker's value from arming, as before. The audio part is covered
   by `tests/no-audio-start.test.ts` through the real marker, runner and launch.
