@@ -570,6 +570,8 @@
 	"live.ingest.contribution": "हिस्सा",
 	"live.ingest.degraded": "गिरावट",
 	"live.ingest.done": "हो गया",
+	"live.ingest.summaryTitle": "सारांश",
+	"live.ingest.closeSummary": "सारांश बंद करें",
 	"live.ingest.drops": "ड्रॉप",
 	"live.ingest.duration": "अवधि",
 	"live.ingest.exportAria": "सत्र सारांश निर्यात करें",

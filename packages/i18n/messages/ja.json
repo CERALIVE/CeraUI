@@ -555,6 +555,8 @@
 	"live.ingest.contribution": "割合",
 	"live.ingest.degraded": "悪化中",
 	"live.ingest.done": "完了",
+	"live.ingest.summaryTitle": "概要",
+	"live.ingest.closeSummary": "概要を閉じる",
 	"live.ingest.drops": "ドロップ",
 	"live.ingest.duration": "継続時間",
 	"live.ingest.exportAria": "セッションサマリーをエクスポート",

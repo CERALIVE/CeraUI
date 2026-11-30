@@ -555,6 +555,8 @@
 	"live.ingest.contribution": "占比",
 	"live.ingest.degraded": "正在劣化",
 	"live.ingest.done": "完成",
+	"live.ingest.summaryTitle": "摘要",
+	"live.ingest.closeSummary": "关闭摘要",
 	"live.ingest.drops": "丢弃",
 	"live.ingest.duration": "时长",
 	"live.ingest.exportAria": "导出会话摘要",

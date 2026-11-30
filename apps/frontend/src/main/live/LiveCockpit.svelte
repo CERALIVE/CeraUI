@@ -14,7 +14,8 @@
  *      summary).
  *   5. {@link LiveBar} — {@link BitrateAdjuster} (the ONLY field changeable
  *      mid-stream, live hot-adjust via `setBitrate`, owned by LiveView) and
- *      {@link StreamControlButton} in Stop mode; Done in the summary window.
+ *      {@link StreamControlButton} in Stop mode; Done in the summary window, which
+ *      also has a close button beside its heading.
  *
  * From 1024 px the desk is the wider inline-start column and the banners lead the
  * other column above the telemetry card; below that it is one column.
@@ -41,7 +42,7 @@ import type {
 	LinkTelemetryMessage,
 	SourcesMessage,
 } from '@ceraui/rpc/schemas';
-import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert } from '@lucide/svelte';
+import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert, X } from '@lucide/svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
 import IngestStats from '$lib/components/custom/IngestStats.svelte';
@@ -482,9 +483,28 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 		class="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:col-start-4"
 		data-testid="telemetry-card"
 	>
-		<h2 class="text-muted-foreground text-xs font-medium" id="live-telemetry-card-title">
-			{m["live.telemetryCard.title"]()}
-		</h2>
+		<!-- In the summary window the heading names the summary, with its close
+		     button beside it, next to what it closes. -->
+		<div class="flex min-h-8 items-center justify-between gap-2" data-touch-region>
+			<h2 class="text-muted-foreground text-xs font-medium" id="live-telemetry-card-title">
+				{summaryMode ? m["live.ingest.summaryTitle"]() : m["live.telemetryCard.title"]()}
+			</h2>
+			{#if summaryMode}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="text-muted-foreground relative"
+					aria-label={m["live.ingest.closeSummary"]()}
+					title={m["live.ingest.closeSummary"]()}
+					data-testid="summary-close"
+					data-touch-target="hit-area"
+					onclick={() => onCloseSummary?.()}
+				>
+					<X aria-hidden={true} />
+				</Button>
+			{/if}
+		</div>
 		<!-- Folded on phones, always open from 1024 px and in the summary window.
 		     IngestStats stays mounted while folded, so its session rollup survives. -->
 		<LiveDetails forceOpen={summaryMode}>
@@ -510,7 +530,6 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 			     bounded fallback timer immediately and returns the view to IdleCockpit. -->
 			<Button
 				type="button"
-				variant="secondary"
 				class="min-h-11 w-full sm:ms-auto sm:w-56"
 				data-testid="summary-done"
 				onclick={() => onCloseSummary?.()}

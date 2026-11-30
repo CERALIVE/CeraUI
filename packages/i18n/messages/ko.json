@@ -555,6 +555,8 @@
 	"live.ingest.contribution": "비중",
 	"live.ingest.degraded": "저하 중",
 	"live.ingest.done": "완료",
+	"live.ingest.summaryTitle": "요약",
+	"live.ingest.closeSummary": "요약 닫기",
 	"live.ingest.drops": "드롭",
 	"live.ingest.duration": "지속 시간",
 	"live.ingest.exportAria": "세션 요약 내보내기",

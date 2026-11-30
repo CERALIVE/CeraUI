@@ -570,6 +570,8 @@
 	"live.ingest.contribution": "Share",
 	"live.ingest.degraded": "Degrading",
 	"live.ingest.done": "Done",
+	"live.ingest.summaryTitle": "Summary",
+	"live.ingest.closeSummary": "Close summary",
 	"live.ingest.drops": "Drops",
 	"live.ingest.duration": "Duration",
 	"live.ingest.exportAria": "Export session summary",

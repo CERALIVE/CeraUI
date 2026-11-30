@@ -571,6 +571,8 @@
 	"live.ingest.contribution": "Part",
 	"live.ingest.degraded": "Se dégrade",
 	"live.ingest.done": "Terminé",
+	"live.ingest.summaryTitle": "Résumé",
+	"live.ingest.closeSummary": "Fermer le résumé",
 	"live.ingest.drops": "Pertes",
 	"live.ingest.duration": "Durée",
 	"live.ingest.exportAria": "Exporter le résumé de session",
