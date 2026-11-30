@@ -570,6 +570,8 @@
 	"live.ingest.contribution": "Anteil",
 	"live.ingest.degraded": "Verschlechtert sich",
 	"live.ingest.done": "Fertig",
+	"live.ingest.summaryTitle": "Zusammenfassung",
+	"live.ingest.closeSummary": "Zusammenfassung schließen",
 	"live.ingest.drops": "Abbrüche",
 	"live.ingest.duration": "Dauer",
 	"live.ingest.exportAria": "Sitzungsübersicht exportieren",

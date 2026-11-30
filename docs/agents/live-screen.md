@@ -53,7 +53,7 @@ tokens, motion, copy tone and states.
 | `output-card` | The encoder row and the destination row of the stream setup, with the bitrate-ceiling chip (the bitrate in the encoder summary, tappable) and the destination traffic light. | Idle, when those rows render. |
 | `connections-card` | The network row. | Idle. |
 | `telemetry-card` | `StreamTelemetryStrip` and `IngestStats`. | Live, and in the post-stream summary window. |
-| `live-bar` | Idle: compact readiness, actionable disclosure when needed, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done. | In both cockpits. |
+| `live-bar` | Idle: compact readiness, actionable disclosure when needed, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done, its primary action. | In both cockpits. |
 
 These test ids must keep their names and meaning: `idle-cockpit`,
 `live-cockpit`, `source-section`, `source-audio`, `open-audio-dialog`,
@@ -121,7 +121,9 @@ must contain the `source-audio` block with its ids unchanged.
    shown in `LiveSummaryStrip`.
 4. `telemetry-card`, with `StreamTelemetryStrip` and `IngestStats`.
 5. `live-bar`, with `BitrateAdjuster` and the Stop button, or the Done button
-   in the post-stream summary window.
+   in the post-stream summary window. In that window `telemetry-card` is headed
+   Summary, with a close button (`summary-close`) beside the heading that does
+   what Done does.
 
 **Stream-first Live layout [EXISTS].** Below 1024 px, the order while live is
 alerts → Stream glance → program desk → Audio (when supported) → engineering

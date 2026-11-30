@@ -574,6 +574,8 @@
 	"live.ingest.contribution": "الحصة",
 	"live.ingest.degraded": "يتدهور",
 	"live.ingest.done": "تم",
+	"live.ingest.summaryTitle": "الملخص",
+	"live.ingest.closeSummary": "إغلاق الملخص",
 	"live.ingest.drops": "حالات الانقطاع",
 	"live.ingest.duration": "المدة",
 	"live.ingest.exportAria": "تصدير ملخص الجلسة",
