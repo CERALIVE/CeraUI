@@ -96,6 +96,8 @@ for (const sameMac of [false, true]) {
 				expect(Object.keys(rows ?? {})).toEqual(["0"]);
 				for (const row of Object.values(rows ?? {})) {
 					expect(row).not.toHaveProperty("incarnation");
+					expect(row).not.toHaveProperty("addressSuffix");
+					expect(row).not.toHaveProperty("usb");
 					expect(row.incarnation).not.toBe(settled[0]?.[0]?.incarnation);
 				}
 			};
@@ -170,6 +172,9 @@ for (const sameMac of [false, true]) {
 															}
 														: {}),
 													incarnation: token,
+													addressSuffix: replacementMac
+														.replaceAll(":", "")
+														.slice(-4),
 												},
 											},
 										}).wifi ?? {}
@@ -293,6 +298,7 @@ for (const reentrant of [false, true]) {
 			});
 			expect(received).toHaveLength(1);
 			expect(received[0]?.[0]).not.toHaveProperty("incarnation");
+			expect(received[0]?.[0]).not.toHaveProperty("addressSuffix");
 			const unavailable = wifiBuildMsg()[0]?.incarnation;
 			if (reentrant) {
 				expect(wifiBuildMsg()[0]).not.toHaveProperty("incarnation");

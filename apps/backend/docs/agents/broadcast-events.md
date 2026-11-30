@@ -238,6 +238,43 @@ into the existing `status` flow as a `linkTelemetry` field — no new endpoint.
 `startStream` passes `--stats-file` (`srtlaStatsFile()` → `/tmp/srtla-send-stats-9000.json`,
 the binding's `senderTelemetryPath` convention) and starts the binding's
 `watchTelemetry`; the watcher stops when `srtla_send` exits or the stream stops.
+When the sender supports stats subscriptions, the local Unix connection
+normally supplies the metrics. A dropped connection resumes the file poll
+and schedules a retry within the same telemetry session. Stopping that
+session cancels the retry and discards late connections.
+
+**`verified_kind` [PARTIAL: needs the unreleased sender proof fields].** The
+map writer calls `captureAdapterLeases` before the sidecar becomes visible, so
+CeraUI holds each mapped adapter's `dev_snmp6` proc entry from before the
+sender can bind against it. While a holder stays live, every later map for the
+same link and adapter reuses it, including after maps that left the link out. A
+publication requested before a Stop opens no holder. A retried restoration
+launch reopens holders for the published map without rewriting it, because the
+rolled-back attempt released them. Restoration releases holders only while the
+session is idle, so a newer start keeps its own.
+A row whose `bind_observation` falls in a held span is confirmed once per
+socket by a fresh `get_stats` on the live subscription connection, which must
+name the sender PID this session launched and repeat the exact proof. An
+adapter replugged faster than CeraUI republishes keeps its birth map, so a dead
+holder is replaced by one opened then, and a capture that failed at publication
+is retried the same way for that publication only. Either late holder is
+accepted only when the proc entry and the live interface number both match the
+proof (this could mislabel only if software puts a virtual adapter onto the old
+number). Every render rechecks that the holder still names the live entry and
+reads the class again, so a USB scan that finishes after confirmation corrects
+it; a USB adapter the scan has not read yet is unknown. A proof gap clears the
+class only until the proof returns; a replaced adapter, holder loss, another
+sender, a stale row or an unclassifiable adapter leave it absent. A link's older
+holders are closed once the sender reports a later socket for it; a link the
+sender does not list yet keeps its holder. Stopping the session, or refusing a
+start or restoration after publication, closes them all. `projectRemoteStatus` strips the
+field.
+
+Once a class was shown, a row that can no longer be proven carries
+`verified_kind: null`, so every page, including one opened during the gap, shows
+it as unconfirmed rather than the first-sight guess or a current adapter name. A
+row nothing identifies reads `Link · <port>`.
+
 `broadcastLinkTelemetryIfChanged` is wired onto the 5 s heartbeat tick and emits
 a `status` message only when the payload changes.
 
@@ -252,6 +289,7 @@ linkTelemetry: {
     nak_count: number;
     weight_percent: number; // link's normalized share of total selection weight (0-100, active links sum to ~100; lone link = 100). Source: the srtla sender's src/telemetry_file.rs weight_share_percent
     bytes_sent_total?: number; // CUMULATIVE wire BYTES this uplink sent this session (srtla_send ADR-002). Absent = UNKNOWN.
+    verified_kind?: "ethernet" | "wifi" | "cellular" | null; // LOCAL ONLY. Absent = UNKNOWN; null = shown earlier, no longer provable.
     stale: boolean;
   }>;
   bytes_sent_total?: number;   // CUMULATIVE wire BYTES the whole bond sent this session. Absent = UNKNOWN.

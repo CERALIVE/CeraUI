@@ -46,18 +46,34 @@ Station, for example after a backend restart until the connection is read, or af
 a failed first mode read.
 
 Wi-Fi rows, the Wi-Fi selector, Ethernet rows and Bonded Links use the same
-inventory label projection as Live/HUD. For example, a MAC-named radio with
-no active SSID reads "Wi-Fi (2f27)"; the last four hex digits are a hint, not a
-unique identity or a port number. The kernel ifname is unchanged. Radios on
-the same SSID add a radio hint, falling back to their ifnames if the hints
-collide. Cellular inventory still leads with the hardware name (owner decision
+inventory label projection as Live/HUD. Legacy `wlan<N>` labels keep their
+numbers. Other non-USB radios fill the free numbers in numeric-aware interface
+name order without moving the displayed rows. A USB radio uses the last four
+address digits or “Wi-Fi (USB)”. These are display hints, not identities.
+The active SSID still names a connected link. Duplicate labels get counters,
+not raw names. Network and Hotspot Setup show the actual interface name in
+Details even without a capability report, and an exact Wi-Fi roster claim
+keeps a radio with an unusual name out of Ethernet. Cellular inventory still
+leads with the hardware name (owner decision
 2026-11-23, D1: it keeps the title, and the carrier rides the status line). An
 isolated dongle has no hardware name, only its `dongle<N>` slot token, so every
 surface names it "Router dongle N" (`isolatedDongleLabel`, `link-names.ts`).
 Identical bonded modem labels get a distinct port hint or fall back to the ifname.
-Both views keep the visible ifname for correlation when a twin leaves.
+Modem views keep the visible ifname for correlation when a twin leaves.
 The backend's eligibility, including its hotspot exclusion, is independent
 of naming.
+
+Sharing and Updates retain the kind on each uplink or probe. Only Wi-Fi
+observations use radio labels; if the radio is gone they show “Wi-Fi” and
+keep the exact interface in Details. A wired or cellular observation does
+not take a new Wi-Fi radio's label just because the ifname was reused.
+Sharing Client Zones ignores a saved Shared LAN role for a name held by a
+current Wi-Fi station or hotspot. This changes only what the card shows,
+not the saved role or the forwarding policy.
+Live remembers a fresh link's kind by its sender link ID. For a new link,
+exact Wi-Fi inventory outranks the default Ethernet role sent for `eth*` and
+`en*` names. A stale row can still show a current modem's carrier and model
+without claiming that the modem owns the historical link ID.
 
 **ONE ROW ANATOMY [EXISTS].** Wi-Fi, Cellular and Ethernet rows, an active hotspot
 and each Bluetooth device render through `main/network/NetworkRow.svelte`; the

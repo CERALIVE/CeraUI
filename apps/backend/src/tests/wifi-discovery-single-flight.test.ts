@@ -21,6 +21,7 @@ import {
 	resetWifiCapabilitiesForTest,
 	setWifiCapabilityDepsForTest,
 } from "../modules/wifi/wifi-capabilities.ts";
+import { resetConcurrentInterfaceDepsForTest } from "../modules/wifi/wifi-concurrent-interface.ts";
 import {
 	addWifiInterface,
 	getWifiInterfacesByMacAddress,
@@ -155,6 +156,7 @@ afterEach(async () => {
 	wifiRadioObservation.stop();
 	await wifiRadioObservation.settled;
 	await Promise.all(observers.map((observer) => observer.settled));
+	resetConcurrentInterfaceDepsForTest();
 	resetWifiInterfaceDiscoveryForTest();
 	wifiCancelScanRefresh();
 	resetHotspotClientsForTest();

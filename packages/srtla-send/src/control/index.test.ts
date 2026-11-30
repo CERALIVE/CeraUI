@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 
+import { telemetrySchema } from "../telemetry/index";
+
 import {
 	createControlClient,
 	JSON_RPC_METHOD_NOT_FOUND,
 	SENDER_CONTROL_METHODS,
 	STATS_TOPIC,
+	senderStatsSchema,
 	senderStatsToTelemetry,
 	supportsStatsSubscription,
 	topicNotificationMethod,
@@ -468,6 +471,73 @@ describe("get_stats and the stats-topic projection", () => {
 		const unmapped = telemetry?.connections[1];
 		expect(unmapped && "iface" in unmapped).toBe(false);
 		expect(unmapped && "link_id" in unmapped).toBe(false);
+	});
+
+	test("a real sender's file and get_stats capture decode to the same bind proof", async () => {
+		// Captured from the sender in todo 25's native replay; the RPC reply was
+		// re-serialized by the test driver, so it is a decode fixture, not bytes.
+		const dir = `${import.meta.dir}/../../tests/fixtures`;
+		const file = telemetrySchema.parse(
+			await Bun.file(`${dir}/telemetry-bind-observation.json`).json(),
+		);
+		const rpc = senderStatsSchema.parse(
+			await Bun.file(`${dir}/control-bind-observation-rpc.json`).json(),
+		);
+		expect(rpc.sender_pid).toBeGreaterThan(0);
+		const projected = senderStatsToTelemetry(rpc, 0)?.connections ?? [];
+		const proofs = (rows: typeof projected) =>
+			rows.map((row) => [row.link_id, row.bind_observation]);
+		expect(proofs(projected)).toEqual(proofs(file.connections));
+		expect(file.connections.map((c) => c.bind_observation?.birth_map)).toEqual([
+			"1",
+			"2",
+		]);
+	});
+
+	test("bind observation and sender pid are optional and a bad proof keeps its metric row", () => {
+		const link = (conn_id: number, bind_observation?: unknown) => ({
+			conn_id,
+			iface: "wlan0",
+			link_id: `lnk_${conn_id}`,
+			...(bind_observation === undefined ? {} : { bind_observation }),
+			connected: true,
+			timed_out: false,
+			window: 1,
+			in_flight: 0,
+			rtt_ms: 7,
+			nak_count: 0,
+			bitrate_bytes_per_sec: 0,
+			base_score: 1,
+			quality_multiplier: 1,
+		});
+		const proof = {
+			generation: "3",
+			dev: "22",
+			inode: "4026",
+			ifindex: "7",
+			birth_map: "2",
+		};
+		const stats = senderStatsSchema.parse({
+			mode: "enhanced",
+			sender_pid: 4242,
+			links: [link(0, proof), link(1, { ...proof, inode: "-1" }), link(2)],
+		});
+		expect(stats.sender_pid).toBe(4242);
+		expect(stats.links.map((l) => l.bind_observation)).toEqual([
+			proof,
+			undefined,
+			undefined,
+		]);
+		const telemetry = senderStatsToTelemetry(stats, 0);
+		expect(telemetry?.connections.map((c) => c.rtt_ms)).toEqual([7, 7, 7]);
+		expect(telemetry?.connections[0]?.bind_observation).toEqual(proof);
+		for (const conn of telemetry?.connections.slice(1) ?? []) {
+			expect(Object.hasOwn(conn, "bind_observation")).toBe(false);
+		}
+		expect(
+			senderStatsSchema.parse({ mode: "enhanced", sender_pid: 0, links: [] })
+				.sender_pid,
+		).toBeUndefined();
 	});
 });
 

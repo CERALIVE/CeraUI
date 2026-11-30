@@ -22,8 +22,8 @@
   three degraded arms say three genuinely different things:
 
     retained_last_valid          the map went degraded on a RELOAD, so the sender
-                                 kept the last valid mapped pool — BOTH twins are
-                                 still carrying traffic. Degraded, not lost.
+                                 kept the previous setup. It does not establish
+                                 which links are carrying traffic.
     startup_collision_excluded   the map was degraded from the first read, so one
                                  representative of each same-IP group runs and
                                  the rest are excluded. It names the group, and
@@ -51,6 +51,15 @@ import {
 
 export const BIND_MAP_NOTIFICATION = "srtla_bind_map";
 
+// A collision names line positions no translated body can carry, so it stays raw.
+const BODY_KEYS: Partial<
+	Record<NormalizedBindMapReport["disposition"]["state"], string>
+> = {
+	mapped: "network.collision.bindMapIncompleteBody",
+	retained_last_valid: "network.collision.bindMapRetainedBody",
+	legacy_unique_only: "network.collision.bindMapLegacyBody",
+};
+
 function describeCollisions(report: NormalizedBindMapReport): string {
 	const groups = report.disposition.collisions ?? [];
 	if (groups.length === 0) return "";
@@ -72,9 +81,11 @@ export function bindMapBandMessage(
 
 	switch (report.disposition.state) {
 		case "mapped":
-			return undefined;
+			return report.status.state === "degraded"
+				? `Link setup is incomplete${suffix}. Some links may not be in use.`
+				: undefined;
 		case "retained_last_valid":
-			return `Link mapping is degraded${suffix}, but every bonded link is still running on the last valid mapping. Reconnect or restart the stream to refresh it.`;
+			return `Link change not applied${suffix}. The previous link setup was kept. Check the new connection before switching.`;
 		case "startup_collision_excluded":
 			return `Link mapping is unavailable${suffix}, so links sharing an address cannot be told apart: ${describeCollisions(report)}. One of them is carrying the bond and the device cannot tell which physical modem it is.`;
 		case "legacy_unique_only":
@@ -110,5 +121,7 @@ export function announceBindMapReport(
 		0,
 		true,
 		true,
+		true,
+		BODY_KEYS[report.disposition.state],
 	);
 }

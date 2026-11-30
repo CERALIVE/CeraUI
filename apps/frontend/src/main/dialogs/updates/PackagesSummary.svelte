@@ -16,7 +16,9 @@ import type { UpdateCheckClockSummary, UpdatePreflightReason, UpdateState, Updat
 import { AlertTriangle, CheckCircle2 } from '@lucide/svelte';
 
 import ViewLogsAction from '$lib/components/custom/ViewLogsAction.svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import type { LogMoment } from '$lib/device-logs/view-logs';
+import { wifiObservationLabel } from '$lib/helpers/link-names';
 import { createDeadlineClock } from '$lib/updates/deadline-clock.svelte';
 import { checkedAtOf, isWithheld } from '$lib/updates/legacy-packages';
 import { actionablePackageOrigins } from '$lib/updates/update-dialog-view';
@@ -28,9 +30,10 @@ interface Props {
 	autoEnabled?: boolean;
 	checking?: boolean;
 	aptTransport?: UpdateTransportSummary;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 }
 
-let { updateState, clock, autoEnabled = true, checking = false, aptTransport }: Props = $props();
+let { updateState, clock, autoEnabled = true, checking = false, aptTransport, wifiRadioLabel }: Props = $props();
 const locale = $derived(getLocale());
 const scheduleClock = createDeadlineClock(() =>
 	autoEnabled && !clock?.deferred ? clock?.nextAttemptAt : null,
@@ -43,7 +46,7 @@ const failedHosts = $derived(
 	aptTransport?.status === 'none'
 		? aptTransport.findings.flatMap((finding) => {
 			const host = finding.hosts?.find((probe) => probe.state !== 'clear');
-			return !finding.healthy && host ? [{ ifname: finding.ifname, family: finding.family, host }] : [];
+			return !finding.healthy && host ? [{ ...finding, host }] : [];
 		}).slice(0, 3)
 		: [],
 );
@@ -226,13 +229,15 @@ const checkFailureMessage = $derived.by(() => {
 				{#if checkFailed.reason === 'repos_unreachable' && failedHosts.length > 0}
 					<ul class="mt-2 space-y-1 text-sm">
 						{#each failedHosts as finding (`${finding.ifname}-${finding.family}`)}
+							{const radioLabel = $derived(wifiObservationLabel(finding.kind, finding.ifname, wifiRadioLabel))}
 							<li class="break-words" data-testid="update-check-what-failed">
 								{m['settings.updates.checkFailed.whatFailed']({
-									ifname: finding.ifname,
+									ifname: radioLabel ?? finding.ifname,
 									family: familyLabel(finding.family),
 									host: finding.host.host,
 									state: resolveMessageKey(probeStateKey(finding.host.state)),
 								})}
+								{#if radioLabel}<WifiInterfaceDetails ifname={finding.ifname} />{/if}
 							</li>
 						{/each}
 					</ul>

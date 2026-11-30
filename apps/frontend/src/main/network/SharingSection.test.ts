@@ -24,6 +24,7 @@ import {
 } from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
+import { createLinkNameProjection } from "$lib/helpers/link-names";
 
 import SharingSection from "./SharingSection.svelte";
 
@@ -97,6 +98,45 @@ function mount(overrides: Record<string, unknown> = {}) {
 		},
 	} as unknown as Props);
 }
+
+it.each([
+	{ kind: "wifi", iface: "wlP2p33s0", name: "Wi-Fi", hide: true },
+	{ kind: "ethernet", iface: "eth9", name: "eth9", hide: false },
+	{ kind: "cellular", iface: "eth8", name: "LTE Modem", hide: false },
+] as const)(
+	"uses the retained Sharing $kind observation's own kind",
+	async ({ kind, iface, name, hide }) => {
+		const [, radio] = hotspot();
+		const { wifiRadioLabel } = createLinkNameProjection()({
+			wifi: {
+				"9": { ...radio, ifname: "eth9" },
+				"8": { ...radio, ifname: "eth8" },
+			},
+		});
+		const { container } = mount({
+			wifiRadioLabel,
+			uplinks: uplinks({
+				iface,
+				kind,
+				state: "down",
+				weight: 0,
+				...(kind === "cellular" ? { displayName: "LTE Modem" } : {}),
+			}),
+		});
+		const summary = q(container, `sharing-uplink-toggle-${iface}`);
+		expect(summary?.textContent).toContain(name);
+		if (hide) {
+			expect(summary?.textContent).not.toContain(iface);
+			const details = await openDisclosure(
+				container,
+				`sharing-uplink-detail-${iface}`,
+			);
+			expect(details.querySelector("bdi")?.textContent).toBe(iface);
+		} else {
+			expect(summary?.textContent).toContain(iface);
+		}
+	},
+);
 
 const q = (container: HTMLElement, testid: string): HTMLElement | null =>
 	container.querySelector(`[data-testid="${testid}"]`);

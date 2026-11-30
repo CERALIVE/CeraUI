@@ -496,13 +496,19 @@ const SUMMARY_ROSTER: ModemList = {
 		status: { network: "Harbor Cell with an exceptionally long operator name for narrow screens", network_type: "5G", signal: 58, roaming: false, connection: "connected" },
 	},
 };
+const SUMMARY_WIRED = "enx0c5b8f279a64";
+const SUMMARY_WIRED_IP = "192.0.2.64";
+const SUMMARY_WIRED_NETIF = {
+	enabled: true, tp: 0, ip: SUMMARY_WIRED_IP, ethRole: "uplink",
+} as const;
+
 const SUMMARY_READINGS: ReadonlyArray<readonly [string, LinkTelemetryMessage]> = [
 	// The widest bitrate the tiles format, a session past 10 GB, a slow, lossy link,
 	// a USB Ethernet adapter with a full 15-character interface name, and the modem.
 	["large", {
 		links: [
 			{ ...SUMMARY_LINK, rtt_ms: 1234, nak_count: 99_999, weight_percent: 60, bitrate_bps: 999_900_000 },
-			{ ...SUMMARY_LINK, conn_id: "1", link_id: "usb-ethernet", iface: "enx0c5b8f279a64", weight_percent: 30 },
+			{ ...SUMMARY_LINK, conn_id: "1", link_id: "usb-ethernet", iface: SUMMARY_WIRED, weight_percent: 30 },
 			{ ...SUMMARY_LINK, conn_id: "2", link_id: "modem-31", iface: "wwan3", weight_percent: 10 },
 		],
 		measured_bps: 999_900_000,
@@ -551,8 +557,13 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 						delete frame.status.link_telemetry_waiting;
 						if ("modems" in frame.status) frame.status.modems = SUMMARY_ROSTER;
 					}
+					if ("uplinks" in frame) delete frame.uplinks;
 					if ("modems" in frame) frame.modems = SUMMARY_ROSTER;
-					if (isRecord(frame.netif)) frame.netif = { ...frame.netif, wwan3: { ip: "192.0.2.3", enabled: true, tp: 0 } };
+					if (isRecord(frame.netif)) frame.netif = {
+						...frame.netif,
+						[SUMMARY_WIRED]: SUMMARY_WIRED_NETIF,
+						wwan3: { ip: "192.0.2.3", enabled: true, tp: 0 },
+					};
 					ws.send(JSON.stringify(frame));
 				});
 			});
@@ -583,7 +594,14 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 				socket.send(JSON.stringify({ status: { linkTelemetry: telemetry } }));
 				await expect(page.getByTestId("ingest-row")).toHaveCount(telemetry.links.length);
 				if (reading === "large") {
-					await expect(page.locator('[data-testid="ingest-row"][data-iface="enx0c5b8f279a64"]')).toContainText("enx0c5b8f279a64");
+					const observedAt = Date.now();
+					socket.send(JSON.stringify({ uplinks: [{
+						iface: SUMMARY_WIRED, kind: "ethernet", state: "up", weight: 100,
+						lastTransition: observedAt, staleAt: observedAt + 120_000,
+						probes: { successes: 1, failures: 0 }, signals: { activeAt: observedAt },
+					}] }));
+					const wired = page.locator(`[data-testid="ingest-row"][data-iface="${SUMMARY_WIRED}"]`);
+					await expect(wired.getByText(SUMMARY_WIRED, { exact: true })).toBeVisible();
 					await expect(page.locator('[data-testid="ingest-row"][data-iface="wwan3"] [data-link-name]')).toContainText("Harbor Cell with an exceptionally long operator name");
 				}
 

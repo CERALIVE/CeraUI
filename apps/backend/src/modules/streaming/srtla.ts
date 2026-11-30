@@ -42,6 +42,7 @@ import {
 	isConcurrentApIfname,
 	isToolCreatedWifiIfname,
 } from "../wifi/wifi-interface-creation.ts";
+import { adapterCaptureHook } from "./adapter-leases.ts";
 import type { BondEntry } from "./bind-map.ts";
 import {
 	type BindMapPublication,
@@ -173,7 +174,10 @@ export async function publishSrtlaBond(
 	try {
 		const publication = await publishBondMapping(
 			entries,
-			defaultBindMapWriterDeps(setup.ips_file ?? "", srtlaBindMapPath()),
+			{
+				...defaultBindMapWriterDeps(setup.ips_file ?? "", srtlaBindMapPath()),
+				captureAdapterProof: adapterCaptureHook(),
+			},
 			current,
 		);
 		// Keys the telemetry registry on the ids just published, so a rendered row

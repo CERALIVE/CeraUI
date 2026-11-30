@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { statSync } from "node:fs";
 
 import type {
 	SenderCapabilityDocument,
@@ -12,6 +13,10 @@ import {
 	telemetrySchema,
 	type watchTelemetry as WatchTelemetryFn,
 } from "@ceraui/srtla-send/telemetry";
+import {
+	captureAdapterLeases,
+	setAdapterKindResolverForTest,
+} from "../modules/streaming/adapter-leases.ts";
 import {
 	broadcastLinkTelemetryIfChanged,
 	buildLinkTelemetry,
@@ -854,5 +859,144 @@ describe("control-socket subscription cutover + airtight file-poll fallback", ()
 		const link = buildLinkTelemetry()?.links[0];
 		expect(link?.stale).toBe(false);
 		expect(link?.nak_count).toBe(5);
+	});
+
+	test("a dropped stats connection recovers without restarting link telemetry", async () => {
+		const w = captureWatch();
+		const first = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+		const next = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+		const clients = [first.client, next.client];
+		setControlClientFactoryForTest(async () => clients.shift() ?? null);
+		setIfaceResolverForTest(() => "usb0");
+
+		startLinkTelemetry("/tmp/stats.json", ["10.0.0.1"], {
+			watch: w.watch,
+			controlSocket: "/tmp/srtla-send-control-9000.sock",
+		});
+		await first.subscribed;
+		first.emit(snapshot([{ conn_id: "0", nak_count: 3 }]));
+		first.emit(null);
+		expect(w.count).toBe(2);
+		w.emit(snapshot([{ conn_id: "0", nak_count: 5 }]));
+		expect(buildLinkTelemetry()?.links[0]?.nak_count).toBe(5);
+
+		expect(first.closed).toBe(true);
+		await next.subscribed;
+		next.emit(snapshot([{ conn_id: "0", nak_count: 6 }]));
+		expect(buildLinkTelemetry()?.links[0]?.nak_count).toBe(6);
+		expect(w.stopped).toBe(2);
+	});
+
+	test("a control connection that completes after stop cannot replace the next stream's watcher", async () => {
+		const connected = Promise.withResolvers<TelemetryControlClient>();
+		const old = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+		const oldWatch = captureWatch();
+		const newWatch = captureWatch();
+		setControlClientFactoryForTest(() => connected.promise);
+		setIfaceResolverForTest(() => "usb0");
+		startLinkTelemetry("/tmp/old-stats.json", ["10.0.0.1"], {
+			watch: oldWatch.watch,
+			controlSocket: "/tmp/old-control.sock",
+		});
+		stopLinkTelemetry();
+		startLinkTelemetry("/tmp/new-stats.json", ["10.0.0.2"], {
+			watch: newWatch.watch,
+		});
+		connected.resolve(old.client);
+		await flushCutover();
+		expect(old.closed).toBe(true);
+		expect(newWatch.stopped).toBe(0);
+		newWatch.emit(snapshot([{ conn_id: "0", nak_count: 7 }]));
+		expect(buildLinkTelemetry()?.links[0]?.nak_count).toBe(7);
+	});
+});
+
+describe("verified link class", () => {
+	afterEach(() => setAdapterKindResolverForTest(null));
+
+	test("a held, sender-confirmed adapter labels the fresh local row and recovers after a proof gap", async () => {
+		let now = Date.now();
+		setTelemetryClockForTest(() => now);
+		setAdapterKindResolverForTest(() => "wifi");
+		const lo = statSync("/proc/thread-self/net/dev_snmp6/lo", { bigint: true });
+		const proof = {
+			generation: "1",
+			dev: String(lo.dev),
+			inode: String(lo.ino),
+			ifindex: "1",
+			birth_map: "1",
+		};
+		await captureAdapterLeases(1, [
+			{ ip: "127.0.0.1", iface: "lo", linkId: "lnk_a" },
+		]);
+		let getStatsCalls = 0;
+		const fake = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+		setControlClientFactoryForTest(async () => ({
+			...fake.client,
+			getStats: async () => {
+				getStatsCalls++;
+				return {
+					mode: "enhanced",
+					sender_pid: 77,
+					links: [
+						{
+							conn_id: 0,
+							iface: "lo",
+							link_id: "lnk_a",
+							bind_observation: proof,
+							connected: true,
+							timed_out: false,
+							window: 1,
+							in_flight: 0,
+							rtt_ms: 1,
+							nak_count: 0,
+							bitrate_bytes_per_sec: 0,
+							base_score: 1,
+							quality_multiplier: 1,
+						},
+					],
+				};
+			},
+		}));
+		startLinkTelemetry("/tmp/stats.json", ["127.0.0.1"], {
+			watch: captureWatch().watch,
+			controlSocket: "/tmp/srtla-send-control-9000.sock",
+			senderPid: 77,
+		});
+		await fake.subscribed;
+		const reading = (withProof: boolean): Telemetry => ({
+			...snapshot([
+				{
+					iface: "lo",
+					link_id: "lnk_a",
+					...(withProof ? { bind_observation: proof } : {}),
+				},
+			]),
+			last_updated_ms: now,
+		});
+		const kind = () => buildLinkTelemetry()?.links[0]?.verified_kind;
+
+		fake.emit(reading(true));
+		await flushCutover();
+		expect(kind()).toBe("wifi");
+		fake.emit(reading(false));
+		// Shown earlier, unprovable now: said explicitly, not left absent.
+		expect(kind()).toBeNull();
+		fake.emit(reading(true));
+		expect(kind()).toBe("wifi");
+		expect(getStatsCalls).toBe(1);
+
+		now += SENDER_TELEMETRY_STALE_MS + 1;
+		expect(buildLinkTelemetry()?.links[0]?.stale).toBe(true);
+		expect(kind()).toBeNull();
+
+		stopLinkTelemetry();
+		startLinkTelemetry("/tmp/stats.json", ["127.0.0.1"], {
+			watch: captureWatch().watch,
+			senderPid: 77,
+		});
+		ingestTelemetryForTest(reading(true));
+		await flushCutover();
+		expect(kind()).toBeUndefined();
 	});
 });

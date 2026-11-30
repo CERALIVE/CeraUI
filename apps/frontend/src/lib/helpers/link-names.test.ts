@@ -58,6 +58,117 @@ const wifi = {
 	r1: radio("wlx00c0cafe2f27"),
 };
 
+describe("Wi-Fi radio labels", () => {
+	const usb = "wlx00c0cafea3f2";
+
+	it.each([
+		{ names: ["wlP2p33s0"], labels: ["Wi-Fi 1"] },
+		{ names: ["wlP10p1s0", "wlP2p33s0"], labels: ["Wi-Fi 2", "Wi-Fi 1"] },
+		{
+			names: [usb, "wlP10p1s0", "wlP2p33s0"],
+			labels: ["Wi-Fi (a3f2)", "Wi-Fi 2", "Wi-Fi 1"],
+		},
+		{ names: ["wlan0"], labels: ["Wi-Fi 1"] },
+		{ names: ["wlan1"], labels: ["Wi-Fi 2"] },
+		{ names: ["wlan0", "wlan1"], labels: ["Wi-Fi 1", "Wi-Fi 2"] },
+		{ names: ["wlan0", usb], labels: ["Wi-Fi 1", "Wi-Fi (a3f2)"] },
+		{ names: [usb, "wlan0"], labels: ["Wi-Fi (a3f2)", "Wi-Fi 1"] },
+		{ names: ["wlan0", "wlP2p33s0"], labels: ["Wi-Fi 1", "Wi-Fi 2"] },
+		{
+			names: [usb, "wlan0", "wlp3s0"],
+			labels: ["Wi-Fi (a3f2)", "Wi-Fi 1", "Wi-Fi 2"],
+		},
+		{
+			names: ["wlan1", "ra0", "mlan0"],
+			labels: ["Wi-Fi 2", "Wi-Fi 3", "Wi-Fi 1"],
+		},
+	])("labels $names without changing roster order", ({ names, labels }) => {
+		const wifi = Object.fromEntries(names.map((name) => [name, radio(name)]));
+
+		const projected = naming.createLinkNameProjection()({ wifi });
+
+		expect(
+			Object.values(wifi).map(({ ifname }) => [
+				ifname,
+				projected.label(ifname),
+			]),
+		).toEqual(names.map((ifname, index) => [ifname, labels[index]]));
+	});
+
+	it.each([
+		{
+			ifname: "wlan0",
+			metadata: { usb: true, addressSuffix: "a3f2" },
+			label: "Wi-Fi 1",
+		},
+		{
+			ifname: "mlan0",
+			metadata: { usb: true, addressSuffix: "a3f2" },
+			label: "Wi-Fi (a3f2)",
+		},
+		{
+			ifname: "mlan0",
+			metadata: { usb: false, addressSuffix: "a3f2" },
+			label: "Wi-Fi 1",
+		},
+		{ ifname: "mlan0", metadata: { usb: true }, label: "Wi-Fi (USB)" },
+		{
+			ifname: usb,
+			metadata: { usb: true, addressSuffix: "f003" },
+			label: "Wi-Fi (a3f2)",
+		},
+		{ ifname: usb, metadata: { usb: false }, label: "Wi-Fi 1" },
+	])(
+		"uses $label for $ifname with $metadata",
+		({ ifname, metadata, label }) => {
+			const wifi = { adapter: { ...radio(ifname), ...metadata } };
+
+			expect(linkName(ifname, { wifi })).toBe(label);
+		},
+	);
+
+	it.each([
+		{
+			names: ["wlx00c0caffa3f2", usb],
+			metadata: {},
+			ssid: undefined,
+			base: "Wi-Fi (a3f2)",
+		},
+		{
+			names: ["wlx00c0caffa3f2", usb],
+			metadata: {},
+			ssid: "Studio",
+			base: "Wi-Fi · Studio (a3f2)",
+		},
+		{
+			names: ["ra0", "mlan0"],
+			metadata: { usb: true, addressSuffix: "a3f2" },
+			ssid: "Studio",
+			base: "Wi-Fi · Studio (a3f2)",
+		},
+	])(
+		"disambiguates $names for $base without exposing the interface names",
+		({ names, metadata, ssid, base }) => {
+			const wifi = Object.fromEntries(
+				names.map((name) => [name, { ...radio(name, ssid), ...metadata }]),
+			);
+
+			const projected = naming.createLinkNameProjection()({ wifi });
+
+			expect(
+				Object.values(wifi).map(({ ifname }) => [
+					ifname,
+					projected.label(ifname),
+					projected.correlation(ifname),
+				]),
+			).toEqual([
+				[names[0], `${base} 2`, undefined],
+				[names[1], `${base} 1`, undefined],
+			]);
+		},
+	);
+});
+
 describe("one name per link", () => {
 	it("names a modem by carrier and short model, not rank or serial", () => {
 		const modems = { "1": modem("wwan0", "Northwind") };

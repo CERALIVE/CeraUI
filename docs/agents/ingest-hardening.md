@@ -65,9 +65,30 @@ Session contribution, uptime, drops and sampled names use telemetry `link_id`.
 An observation without it uses the ifname as an explicitly weaker key and is
 never merged into an identified row. An ifname can therefore appear twice if
 it was reused, while a single identified link can survive an ifname change.
-Record labels only with fresh link telemetry, not on inventory-only updates.
-Display the observed sequence without looking up old ifnames in the current
-roster; if no fresh name was observed, show the last observed raw ifname.
+Confirm a sender kind only when its first observation is fresh and has matching
+evidence: a modem marker or roster entry, or an exact Wi-Fi roster claim without
+a competing sender. Keep confirmed kind by `link_id` until the session ends.
+`conn_id` is a slot, not evidence of continuity. Neither Ethernet role nor the
+Network Ingest listener identifies an outgoing sender link.
+
+A fresh, non-retained Ethernet health observation can label a unique current
+sender row when that interface is also present and enabled in the current
+connection's netif roster. The health observation must be delivered on that
+socket after the fresh sender appears. Replaying an unchanged observation in
+another uplink's update does not make it new. Health is keyed by interface name,
+not sender ID, so this label cannot classify ended history.
+
+An exact Wi-Fi claim that arrives late can name a fresh, unambiguous active row
+but cannot classify earlier samples. A stale current modem may still display its
+carrier and model without classifying the sender. Known Wi-Fi without current
+radio metadata displays “Wi-Fi.” Otherwise an unclassified row uses the localized
+“Link” label. Wi-Fi and unclassified interface identifiers are available in
+folded Ingest Details, never in the phone Glance. The ended view uses labels
+sampled with confirmed kind, not the current roster; an unclassified summary row
+has the same Details policy. A caller that explicitly supplies `IngestStats`
+its own names (rather than preprojected Live rows) retains those display labels
+and their sampled label sequence without assigning a sender kind. Roster, health
+and locale updates never add a telemetry sample.
 Renamed histories wrap on their own line. JSON and CSV retain raw interface
 names and the existing export format.
 

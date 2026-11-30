@@ -53,9 +53,10 @@ import UpdateCellularSection from './updates/UpdateCellularSection.svelte';
 
 interface Props {
 	open?: boolean;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 }
 
-let { open = $bindable(false) }: Props = $props();
+let { open = $bindable(false), wifiRadioLabel }: Props = $props();
 
 const surface = createUpdateSurface();
 const locale = $derived(getLocale());
@@ -165,6 +166,7 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 		{/if}
 
 		<PackagesSection
+			{wifiRadioLabel}
 			aptTransport={details?.aptTransport ?? (details?.transport?.profile === 'apt' ? details.transport : undefined)}
 			clock={details?.checks.packages}
 			autoEnabled={settings?.packagesAuto}
@@ -241,7 +243,7 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 			{/if}
 
 			{#if details}
-				<ConnectionSection credentials={details.credentials} transport={details.transport} />
+				<ConnectionSection credentials={details.credentials} transport={details.transport} {wifiRadioLabel} />
 			{/if}
 		{/if}
 	</div>

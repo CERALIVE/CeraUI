@@ -96,7 +96,7 @@ export async function openLiveDetails(page: Page): Promise<void> {
 	const details = page.locator('[data-live-details]');
 	await expect(details).toHaveCount(1, { timeout: 15_000 });
 	if (await details.evaluate((el) => el instanceof HTMLDetailsElement && el.open)) return;
-	await details.locator('summary').click();
+	await details.locator(':scope > summary').click();
 	await expect(details).toHaveAttribute('open', '');
 }
 

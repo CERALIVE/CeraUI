@@ -22,6 +22,7 @@ import { join } from "node:path";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 
 import { triggerNetworkInterfacesChange } from "../modules/network/network-interfaces.ts";
+import * as leases from "../modules/streaming/adapter-leases.ts";
 import {
 	type ArmedStreamConfig,
 	type ArmedStreamMarker,
@@ -35,6 +36,7 @@ import {
 	type StreamStopCause,
 	writeArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
+import { noteOperatorStopIntent } from "../modules/streaming/operator-stop-intent.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
 import {
 	armStreamRestoration,
@@ -133,6 +135,219 @@ const eligible = {
 	currentBootId: BOOT_A,
 	elapsedMs: 0,
 };
+
+describe("a refused restoration releases the adapter holders", () => {
+	test.each(["preparation", "publication, then stopped", "launch"] as const)(
+		"refused at %s",
+		async (stage) => {
+			plant();
+			const released = spyOn(leases, "closeAdapterLeases");
+			const spies = [
+				released,
+				spyOn(streaming, "validateConfig").mockResolvedValue({
+					pipeline: {} as never,
+					srtlaAddr: "203.0.113.1",
+					srtlaPort: 5000,
+					streamid: "constructed",
+				}),
+				spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
+					async () => {
+						if (stage === "preparation") throw new Error("no address list");
+						if (stage === "publication, then stopped") {
+							noteOperatorStopIntent();
+						}
+					},
+				),
+				spyOn(launch, "startStream").mockResolvedValue({
+					success: false,
+					error: "refused",
+					reason: "refused",
+					phase: "spawn-sender",
+				}),
+				spyOn(orchestrator, "startStreamSession").mockImplementation(
+					async (request) => {
+						await request
+							.launch({ attemptId: "restore" } as never)
+							.catch(() => {});
+						return { result: "failed" } as never;
+					},
+				),
+			];
+			try {
+				await runStreamRestoration({
+					marker: markerDeps(),
+					runtimeState: async () => "idle",
+					lifecycleState: () => "idle",
+					awaitRecovery: async () => {},
+					publish: () => {},
+					now: () => 1_000,
+				});
+				expect(released).toHaveBeenCalledTimes(1);
+			} finally {
+				for (const spy of spies) spy.mockRestore();
+			}
+		},
+	);
+
+	test("a retried launch holds the published adapters again without republishing", async () => {
+		plant();
+		const lo = fs.statSync("/proc/thread-self/net/dev_snmp6/lo", {
+			bigint: true,
+		});
+		leases.setAdapterKindResolverForTest(() => "wifi");
+		let generation = 0;
+		let attempts = 0;
+		let prepares = 0;
+		const spies = [
+			spyOn(streaming, "validateConfig").mockResolvedValue({
+				pipeline: {} as never,
+				srtlaAddr: "203.0.113.1",
+				srtlaPort: 5000,
+				streamid: "constructed",
+			}),
+			spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
+				async () => {
+					prepares++;
+					await leases.captureAdapterLeases(++generation, [
+						{ ip: "127.0.0.1", iface: "lo", linkId: "lnk_a" },
+					]);
+				},
+			),
+			spyOn(launch, "startStream").mockImplementation(async () => {
+				if (attempts++ > 0) return { success: true };
+				// What a refused engine start does: telemetry is rolled back.
+				await leases.closeAdapterLeases();
+				return {
+					success: false,
+					error: "refused",
+					reason: "refused",
+					phase: "connect",
+				};
+			}),
+			spyOn(orchestrator, "startStreamSession").mockImplementation(
+				async (request) => {
+					await request
+						.launch({ attemptId: "restore" } as never)
+						.catch(() => {});
+					await request.launch({ attemptId: "restore" } as never);
+					return { result: "started" } as never;
+				},
+			),
+		];
+		try {
+			await runStreamRestoration({
+				marker: markerDeps(),
+				runtimeState: async () => "idle",
+				lifecycleState: () => "idle",
+				awaitRecovery: async () => {},
+				publish: () => {},
+				now: () => 1_000,
+			});
+			leases.bindAdapterLeasesToSender(7);
+			const proof = {
+				generation: "1",
+				dev: String(lo.dev),
+				inode: String(lo.ino),
+				ifindex: "1",
+				birth_map: String(generation),
+			};
+			const row = { link_id: "lnk_a", iface: "lo", bind_observation: proof };
+			await leases.confirmAdapterLeases([row], async () => ({
+				mode: "enhanced",
+				sender_pid: 7,
+				links: [{ ...row, conn_id: 0 } as never],
+			}));
+			expect(attempts).toBe(2);
+			// Rewriting the files for labels could leave them half-updated.
+			expect(prepares).toBe(1);
+			expect(leases.verifiedLinkKind(row)).toBe("wifi");
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+			leases.setAdapterKindResolverForTest(null);
+			await leases.closeAdapterLeases();
+		}
+	});
+
+	test.each(["preparation", "publication", "launch"] as const)(
+		"cancelled at %s, it leaves a newer start's holders alone",
+		async (stage) => {
+			plant();
+			const lo = fs.statSync("/proc/thread-self/net/dev_snmp6/lo", {
+				bigint: true,
+			});
+			leases.setAdapterKindResolverForTest(() => "wifi");
+			let state: LifecycleState = "idle";
+			let generation = 0;
+			const publish = () =>
+				leases.captureAdapterLeases(++generation, [
+					{ ip: "127.0.0.1", iface: "lo", linkId: "lnk_a" },
+				]);
+			// Stop, then a manual Start that publishes before restoration settles.
+			const replaced = async () => {
+				noteOperatorStopIntent();
+				state = "starting";
+				await publish();
+			};
+			const spies = [
+				spyOn(orchestrator, "getStreamSessionSnapshot").mockImplementation(
+					() => ({ state }) as never,
+				),
+				spyOn(streaming, "validateConfig").mockResolvedValue({
+					pipeline: {} as never,
+					srtlaAddr: "203.0.113.1",
+					srtlaPort: 5000,
+					streamid: "constructed",
+				}),
+				spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
+					async () => {
+						await publish();
+						if (stage === "launch") return;
+						await replaced();
+						if (stage === "preparation") throw new Error("overtaken");
+					},
+				),
+				spyOn(orchestrator, "startStreamSession").mockImplementation(
+					async () => {
+						await replaced();
+						return { result: "cancelled" } as never;
+					},
+				),
+			];
+			try {
+				await runStreamRestoration({
+					marker: markerDeps(),
+					runtimeState: async () => "idle",
+					lifecycleState: () => "idle",
+					awaitRecovery: async () => {},
+					publish: () => {},
+					now: () => 1_000,
+				});
+				leases.bindAdapterLeasesToSender(7);
+				const row = {
+					link_id: "lnk_a",
+					iface: "lo",
+					bind_observation: {
+						generation: "1",
+						dev: String(lo.dev),
+						inode: String(lo.ino),
+						ifindex: "1",
+						birth_map: String(generation),
+					},
+				};
+				await leases.confirmAdapterLeases([row], async () => ({
+					mode: "enhanced",
+					sender_pid: 7,
+					links: [{ ...row, conn_id: 0 } as never],
+				}));
+				expect(leases.verifiedLinkKind(row)).toBe("wifi");
+			} finally {
+				for (const spy of spies) spy.mockRestore();
+				leases.setAdapterKindResolverForTest(null);
+				await leases.closeAdapterLeases();
+			}
+		},
+	);
+});
 
 describe("a restored stream keeps following network changes", () => {
 	test.each(["live", "refused", "retired"] as const)(

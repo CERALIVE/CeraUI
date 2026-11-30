@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { getNetifTopologyGeneration } from "../network/netif-topology-generation.ts";
 import type { MacAddress } from "../network/network-manager.ts";
@@ -21,6 +22,7 @@ export type RadioIdentity = {
 	readonly lifetime: RadioLifetime | undefined;
 	readonly permanentMac: MacAddress | undefined;
 	readonly devicePath?: string;
+	readonly usb?: boolean;
 	readonly classification: "verified" | "limited" | "unverified";
 	readonly degradedReason: WifiAdapterDegradedReason | undefined;
 	readonly incarnation: string;
@@ -32,6 +34,7 @@ export type RadioIdentityReaders = {
 	readonly readText: (path: string) => Promise<string | undefined>;
 	readonly realpath: (path: string) => Promise<string | undefined>;
 	readonly readDevicePath?: (ifname: string) => Promise<string | undefined>;
+	readonly readUdevProperties?: (ifindex: number) => string | undefined;
 };
 
 let shadowFailures = 0;
@@ -57,6 +60,14 @@ export const radioIdentityReaders: RadioRosterReaders = {
 		const { nmDeviceProp } = await import("../network/network-manager.ts");
 		return (await nmDeviceProp(ifname, "GENERAL.PATH"))?.[0];
 	},
+	readUdevProperties: (ifindex) => {
+		try {
+			return readFileSync(`/run/udev/data/n${ifindex}`, "utf8");
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+			return undefined;
+		}
+	},
 	readText: (path) =>
 		Bun.file(path)
 			.text()
@@ -70,6 +81,18 @@ export const radioIdentityReaders: RadioRosterReaders = {
 			return undefined;
 		}),
 };
+
+function usbDisplayEvidence(
+	sample: RadioSample,
+	readProperties: RadioIdentityReaders["readUdevProperties"],
+): boolean | undefined {
+	if (sample.devicePath?.includes("-usb-")) return true;
+	const properties = readProperties?.(sample.lifetime.ifindex) ?? "";
+	const bus = /^E:ID_BUS=(\S+)$/m.exec(properties)?.[1];
+	const path = /^E:ID_PATH=(\S+)$/m.exec(properties)?.[1];
+	if (bus === "usb" || path?.includes("-usb-")) return true;
+	return bus === undefined ? undefined : false;
+}
 
 export type RadioObservation = {
 	readonly isCurrent?: () => boolean;
@@ -394,11 +417,17 @@ export class WifiRadioIdentityProducer {
 				// Preserve exact operation ownership for this proven lifetime without making the old association fresh admission evidence.
 				association = { row: previous.row, observation: previous.observation };
 			}
+			// Discovery samples physical witnesses before attaching their managed rows.
+			const usb =
+				sample && !device.ifname.startsWith("clap-")
+					? usbDisplayEvidence(sample, this.readers.readUdevProperties)
+					: undefined;
 			rows.set(device.ifname, {
 				ifname: device.ifname,
 				key,
 				lifetime: sample?.lifetime,
 				permanentMac: mac,
+				...(usb === undefined ? {} : { usb }),
 				...(sample?.devicePath && devicePaths.get(sample.devicePath)?.size === 1
 					? { devicePath: sample.devicePath }
 					: {}),

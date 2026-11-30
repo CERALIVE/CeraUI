@@ -233,6 +233,13 @@ export function supportsEthernetRoleOp(name: string): boolean {
 	return ethernetRoleOpPorts.includes(name);
 }
 let uplinksState = $state.raw<UplinksMessage | undefined>(undefined);
+let uplinkDelivery = $state.raw<{
+	readonly link: number;
+	readonly rows: ReadonlyMap<
+		string,
+		{ readonly at: number; readonly observedAt: number }
+	>;
+}>();
 // The read-only sharing-coexistence verdict. REPLACED wholesale, never merged:
 // every check is an EXPLICIT tri-state, so a field-preserving merge would
 // re-create the raise-but-never-lower latch those explicit values exist to
@@ -503,11 +510,22 @@ export function getBluetooth(): BluetoothStatus | undefined {
 
 // Existing diagnostics can retain last-known data. A current reading must have
 // arrived over this socket, not merely survived from before it reconnected.
-let telemetryLink = $state<number>();
+let telemetryDelivery = $state.raw<Receipt>();
 
 export function getLinkTelemetry(currentOnly = false) {
-	if (currentOnly && telemetryLink !== getLinkEpoch()) return undefined;
+	if (currentOnly && telemetryDelivery?.link !== getLinkEpoch())
+		return undefined;
 	return linkTelemetryState;
+}
+
+/** Live admits only current-socket measurements and health observations. */
+export function getLiveUplinkEvidence() {
+	const link = getLinkEpoch();
+	return {
+		sender: telemetryDelivery?.link === link ? telemetryDelivery : undefined,
+		health: uplinkDelivery?.link === link ? uplinksState : undefined,
+		deliveries: uplinkDelivery?.link === link ? uplinkDelivery.rows : undefined,
+	};
 }
 
 export function getAudioLevel() {
@@ -763,11 +781,16 @@ function handleMessage(
 				modemsState = mergeModemList(modemsState, statusData.modems);
 			}
 			if (statusData.linkTelemetry !== undefined) {
-				telemetryLink = received.link;
-				linkTelemetryState = preserveWireIdentity(
+				const next = preserveWireIdentity(
 					linkTelemetryState,
 					statusData.linkTelemetry,
 				);
+				if (
+					next !== linkTelemetryState ||
+					telemetryDelivery?.link !== received.link
+				)
+					telemetryDelivery = received;
+				linkTelemetryState = next;
 			}
 			// Stop-edge retractions are selected above, with the same field provenance.
 			// Store-and-forward buffering rides the engine `status` event bus (NOT
@@ -954,9 +977,37 @@ function handleMessage(
 			break;
 		}
 
-		case "uplinks":
-			uplinksState = data as UplinksMessage;
+		case "uplinks": {
+			const records = data as UplinksMessage;
+			const received = receiveEvidence();
+			const previous =
+				uplinkDelivery?.link === received.link
+					? uplinkDelivery.rows
+					: undefined;
+			uplinkDelivery = {
+				link: received.link,
+				rows: new Map(
+					records.flatMap(({ iface, signals }) => {
+						const observedAt = Math.max(
+							signals.activeAt ?? -1,
+							signals.passiveAt ?? -1,
+						);
+						if (observedAt < 0) return [];
+						const prior = previous?.get(iface);
+						return [
+							[
+								iface,
+								prior?.observedAt === observedAt
+									? prior
+									: { at: received.at, observedAt },
+							],
+						];
+					}),
+				),
+			};
+			uplinksState = records;
 			break;
+		}
 
 		case "sharing_diag":
 			sharingDiagState = data as SharingDiag;
@@ -1633,13 +1684,14 @@ export function resetState(): void {
 	netifState = undefined;
 	ethernetRoleOpPorts = [];
 	uplinksState = undefined;
+	uplinkDelivery = undefined;
 	sharingDiagState = undefined;
 	uplinkSteeringState = undefined;
 	uplinkShaperState = undefined;
 	wifiState = undefined;
 	modemsState = undefined;
 	linkTelemetryState = undefined;
-	telemetryLink = undefined;
+	telemetryDelivery = undefined;
 	audioLevelState = undefined;
 	configChangeState = undefined;
 	sensorsState = undefined;

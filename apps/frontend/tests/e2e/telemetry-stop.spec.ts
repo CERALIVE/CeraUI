@@ -424,7 +424,7 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 		await expect(alert).toContainText("Link data is stale");
 		await expect(alert).toContainText("This doesn’t mean your stream stopped.");
 		await expect(outage).toHaveCount(0);
-		const details = page.locator("[data-live-details] summary");
+		const details = page.locator("[data-live-details] > summary");
 		const stop = page.getByTestId("live-bar-stop");
 		for (const [width, height] of [[320, 640], [375, 812], [844, 390], [768, 1024], [800, 480], [1023, 800], [1024, 800]]) {
 			await page.setViewportSize({ width, height });
@@ -517,7 +517,7 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 		await expect(panel.getByTestId("ingest-summary-peak")).toHaveText("4.2 Mbps");
 		await expect(panel.getByTestId("ingest-summary-avg")).toHaveText("4.2 Mbps");
 		await expect(panel.getByTestId("ingest-summary-transferred")).toHaveText("7 MB");
-		await expect(page.locator("[data-live-details] summary")).toBeHidden();
+		await expect(page.locator("[data-live-details] > summary")).toBeHidden();
 	});
 
 	test("a stale-seq telemetry frame injected after stop is dropped — the cleared UI stays cleared", async ({

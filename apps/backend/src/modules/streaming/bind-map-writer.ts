@@ -84,6 +84,10 @@ export interface BindMapWriterDeps {
 	readonly writeFile: (path: string, contents: string) => Promise<void>;
 	readonly renameFile: (from: string, to: string) => Promise<void>;
 	readonly removeFile: (path: string) => Promise<void>;
+	readonly captureAdapterProof?: (
+		generation: number,
+		entries: readonly BondEntry[],
+	) => Promise<void>;
 }
 
 const SIDECAR_MODE = 0o600;
@@ -122,27 +126,26 @@ export function defaultSidecarPath(ipsFile: string): string {
 }
 
 /**
- * Writer-session state. `generation` is monotonic per WRITER PROCESS lifetime
- * and restarts at 1, which the reader tolerates by comparing with `!=` rather
- * than `>` — a decrease is indistinguishable from a legitimate restart, so it is
- * never a rejection. It is incremented on EVERY publication, including one whose
- * IP bytes did not change, because that is the only signal a mapping-only change
- * can produce.
+ * Generations are reserved once per write attempt and never reused by this
+ * writer process. Only a successful publication advances the committed value.
  */
-let generation = 0;
+let committedGeneration = 0;
+let reservedGeneration = 0;
+let publicationTail: Promise<void> = Promise.resolve();
 let tempCounter = 0;
 let lastPublished: readonly BondEntry[] | undefined;
 
 /** Drop the writer session (test isolation). Never call from production code. */
 export function resetBindMapWriter(): void {
-	generation = 0;
+	committedGeneration = 0;
+	reservedGeneration = 0;
 	tempCounter = 0;
 	lastPublished = undefined;
 }
 
 /** The generation the last successful publication carried, or 0 if none. */
 export function currentBindMapGeneration(): number {
-	return generation;
+	return committedGeneration;
 }
 
 function tempPath(target: string): string {
@@ -170,7 +173,23 @@ async function removeTemp(
  * interface to another leaves the IP bytes byte-identical, so a digest-only
  * comparison would silently skip the reload that is the entire point.
  */
-export async function publishBondMapping(
+export function publishBondMapping(
+	entries: readonly BondEntry[],
+	deps: BindMapWriterDeps,
+	current?: InterfaceCheck,
+): Promise<BindMapPublication> {
+	// Queue the whole pair: serializing only the sidecar could mix two writes.
+	const publication = publicationTail.then(() =>
+		writeBondMapping(entries, deps, current),
+	);
+	publicationTail = publication.then(
+		() => undefined,
+		() => undefined,
+	);
+	return publication;
+}
+
+async function writeBondMapping(
 	entries: readonly BondEntry[],
 	deps: BindMapWriterDeps,
 	current?: InterfaceCheck,
@@ -182,9 +201,19 @@ export async function publishBondMapping(
 	const ipsTemp = tempPath(deps.ipsFile);
 	const sidecarTemp = tempPath(deps.sidecarFile);
 	const mappable = entries.every(isMappableEntry);
-	const nextGeneration = generation + 1;
+	const nextGeneration = ++reservedGeneration;
 	let sidecarStaged = false;
 	try {
+		if (mappable && deps.captureAdapterProof) {
+			try {
+				await interfaceEffect(current, () =>
+					deps.captureAdapterProof?.(nextGeneration, entries),
+				);
+			} catch (error) {
+				if (error instanceof InterfaceReplacedError) throw error;
+				logger.debug("bind-map: adapter proof unavailable", { error });
+			}
+		}
 		try {
 			await deps.writeFile(ipsTemp, ipsContent);
 		} catch (error) {
@@ -240,9 +269,14 @@ export async function publishBondMapping(
 			return { ok: false, reason: "sidecar_write_failed", changed };
 		}
 		return interfaceEffect(current, () => {
-			generation = nextGeneration;
+			committedGeneration = nextGeneration;
 			lastPublished = [...entries];
-			return { ok: true, generation, changed, sidecarPath: deps.sidecarFile };
+			return {
+				ok: true,
+				generation: nextGeneration,
+				changed,
+				sidecarPath: deps.sidecarFile,
+			};
 		});
 	} finally {
 		await removeTemp(deps, ipsTemp);

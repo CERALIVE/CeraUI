@@ -292,7 +292,11 @@ continues an already-local stage.
 `kernel-state.json`, `kernel-quarantine.json` and `slot-overlay-A.json` /
 `slot-overlay-B.json` live in `/data/ceralive/update-state`. Startup observes
 an exact matching transient unit and the device records rather than rerunning
-an installer. Interrupted `staging` without a live writer stays closed until
+an installer. Refusal cleanup reads `kernel-state.json` after the exact unit
+is observed terminal. It removes only that attempt's download when the record
+is absent or belongs to another attempt, and blocks retry until removal
+succeeds. Damaged or unreadable state does not authorize removal.
+Interrupted `staging` without a live writer stays closed until
 the device's recovery invalidates the target and records failure. On an image
 that also declares `kernel-stage-recover`, CeraUI submits that recovery through
 the same lock: when the persisted attempt owns the record, its stage unit is

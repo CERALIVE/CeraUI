@@ -20,6 +20,7 @@ const COMBINATION =
 export async function targetFixture(
 	options: {
 		readonly parentIfindex?: number;
+		readonly parentIfname?: string;
 		readonly permanentMac?: string | null;
 		readonly existing?: boolean;
 		readonly associateRow?: boolean;
@@ -27,9 +28,11 @@ export async function targetFixture(
 		readonly distinctSentinel?: boolean;
 	} = {},
 ) {
+	const parentIfname = options.parentIfname ?? "wlan0";
+	const legIfname = `clap-${parentIfname}`;
 	const objects = new Map([
 		[
-			"wlan0",
+			parentIfname,
 			{
 				ifindex: options.parentIfindex ?? 4,
 				wdev: "0x1",
@@ -37,13 +40,13 @@ export async function targetFixture(
 				phy: PHY,
 			},
 		],
-		["clap-wlan0", { ifindex: 7, wdev: "0x7", type: "managed", phy: PHY }],
+		[legIfname, { ifindex: 7, wdev: "0x7", type: "managed", phy: PHY }],
 		[
 			"clap-sentinel",
 			{ ifindex: 8, wdev: "0x8", type: "managed", phy: `${PHY}1` },
 		],
 	]);
-	if (options.existing === false) objects.delete("clap-wlan0");
+	if (options.existing === false) objects.delete(legIfname);
 	const calls: string[][] = [];
 	let autoconnect = "yes";
 	let boot: string | undefined = "fixture-boot";
@@ -83,9 +86,9 @@ export async function targetFixture(
 				? "dc:a6:32:aa:bb:ff"
 				: permanent;
 		if (path.endsWith("/flags"))
-			return path.includes("/wlan0/") ? "0x1" : "0x0";
+			return path.includes(`/${parentIfname}/`) ? "0x1" : "0x0";
 		const name = path.split("/").at(-2) ?? "";
-		if (name === "clap-wlan0" && !readableTarget) return undefined;
+		if (name === legIfname && !readableTarget) return undefined;
 		return objects.get(name)?.ifindex.toString();
 	});
 	spyOn(radioIdentityReaders, "realpath").mockImplementation(async (path) => {
@@ -100,13 +103,13 @@ export async function targetFixture(
 			if (field === "GENERAL.PRODUCT") return "Card";
 			if (field.startsWith("WIFI-PROPERTIES.")) return "yes";
 			if (field === "GENERAL.STATE")
-				return name === "wlan0" ? "100 (connected)" : state;
+				return name === parentIfname ? "100 (connected)" : state;
 			if (field === "GENERAL.NM-MANAGED")
-				return name === "wlan0" || managed ? "yes" : "no";
+				return name === parentIfname || managed ? "yes" : "no";
 			if (field === "GENERAL.CON-UUID")
-				return name === "wlan0" ? station : active;
+				return name === parentIfname ? station : active;
 			if (field === "GENERAL.CON-PATH")
-				return (name === "wlan0" ? station : active) ? ACTIVE_PATH : "";
+				return (name === parentIfname ? station : active) ? ACTIVE_PATH : "";
 			if (field === "GENERAL.AUTOCONNECT") return autoconnect;
 			return "";
 		}),
@@ -125,13 +128,15 @@ export async function targetFixture(
 			return "";
 		}
 		if (args.includes("add")) {
-			objects.set("clap-wlan0", {
+			const requested = args[args.indexOf("add") + 1];
+			if (!requested) throw new Error("Missing AP interface name");
+			objects.set(requested, {
 				ifindex: 7,
 				wdev: "0x7",
 				type: "managed",
 				phy: PHY,
 			});
-			return iwCreationReceipt();
+			return iwCreationReceipt(requested);
 		}
 		if (args.at(-1) === "del") {
 			const entry =
@@ -152,7 +157,7 @@ export async function targetFixture(
 				)
 				.join("\n");
 		if (args.at(-1) === "link")
-			return `Connected to 04:8f:00:07:47:1d (on wlan0)\n freq: ${frequency}\n`;
+			return `Connected to 04:8f:00:07:47:1d (on ${parentIfname})\n freq: ${frequency}\n`;
 		if (args.includes("station")) return "";
 		const entry =
 			args[0] === "wdev"
@@ -160,8 +165,8 @@ export async function targetFixture(
 				: [...objects].find(([name]) => name === args[1]);
 		if (!entry) throw new Error("Fixture interface absent");
 		const [name, value] = entry;
-		const reported = name === "clap-wlan0" ? reportedTarget : {};
-		return `Interface ${reported.ifname ?? name}\n ifindex ${name === "wlan0" ? (reportedParentIndex ?? value.ifindex) : (reported.ifindex ?? value.ifindex)}\n wdev ${value.wdev}\n wiphy ${reported.wiphy ?? 0}\n type ${value.type}\n channel ${reported.channel ?? channel} (${reported.frequency ?? frequency} MHz)\n`;
+		const reported = name === legIfname ? reportedTarget : {};
+		return `Interface ${reported.ifname ?? name}\n ifindex ${name === parentIfname ? (reportedParentIndex ?? value.ifindex) : (reported.ifindex ?? value.ifindex)}\n wdev ${value.wdev}\n wiphy ${reported.wiphy ?? 0}\n type ${value.type}\n channel ${reported.channel ?? channel} (${reported.frequency ?? frequency} MHz)\n`;
 	};
 	concurrent.setConcurrentInterfaceDepsForTest(
 		run,
@@ -172,10 +177,10 @@ export async function targetFixture(
 		options.associateRow === false
 			? undefined
 			: Object.values(getWifiInterfacesByMacAddress()).find(
-					(row) => row.ifname === "wlan0",
+					(row) => row.ifname === parentIfname,
 				);
 	await wifiRadioIdentity.discover([
-		{ ifname: "wlan0", ...(row ? { row } : {}) },
+		{ ifname: parentIfname, ...(row ? { row } : {}) },
 		...[...objects.keys()]
 			.filter(concurrent.isConcurrentApIfname)
 			.map((ifname) => ({ ifname })),
@@ -213,7 +218,7 @@ export async function targetFixture(
 		},
 		observeParent: () =>
 			wifiRadioIdentity.discover([
-				{ ifname: "wlan0", ...(row ? { row } : {}) },
+				{ ifname: parentIfname, ...(row ? { row } : {}) },
 			]),
 		autoconnect: () => autoconnect,
 		/** An operator or external tool changing the device setting, not a CeraUI write. */
