@@ -82,6 +82,7 @@ export class EventsView {
 	readonly #deps: EventsViewDeps;
 	readonly #raw = new EventsRawLink();
 	#generation = 0;
+	#loadedOlder = false;
 	#accountedHead = $state(0);
 	#pagedHead = $state(0);
 	#countIncomplete = $state(false);
@@ -118,6 +119,7 @@ export class EventsView {
 			this.events = [];
 			this.rowReset = { keepShownFocus: false };
 			this.nextBeforeSeq = null;
+			this.#loadedOlder = false;
 		}
 		this.browsingHistory = false;
 		return this.#read("first", "replace", replacement);
@@ -164,7 +166,7 @@ export class EventsView {
 			this.stale = true;
 			this.liveEdgeFailed = false;
 		} else if (this.stale) {
-			if (this.browsingHistory) void this.checkLiveEdge();
+			if (this.browsingHistory || this.#loadedOlder) void this.checkLiveEdge();
 			else void this.#reload({ identityChanged: false });
 		}
 	}
@@ -272,18 +274,22 @@ export class EventsView {
 				if (headRegressed) {
 					this.events = page.events;
 					this.nextBeforeSeq = page.nextBeforeSeq;
+					this.#loadedOlder = false;
 					this.newWhileBrowsing = 0;
 					this.#countIncomplete = false;
 					settleRows = true;
 				} else {
+					// Hold missed events and subsequent pushes so neither moves the window.
+					this.browsingHistory = true;
 					const kept = retainedEvents(this.events, page);
 					const fresh = page.events.filter((event) => event.seq > seen).length;
 					this.newWhileBrowsing += fresh;
 					// A bounded read can reduce certainty without adding to the tally.
 					this.#countIncomplete ||=
-						page.retainedFromSeq > seen + 1 ||
-						page.events.length >= input.limit ||
-						page.nextBeforeSeq !== null;
+						page.headSeq > seen &&
+						(page.retainedFromSeq > seen + 1 ||
+							page.events.length >= input.limit ||
+							page.nextBeforeSeq !== null);
 					if (kept.length < this.events.length) {
 						this.events = kept;
 						settleRows = true;
@@ -298,12 +304,14 @@ export class EventsView {
 				const liveEdgeMoved =
 					end === "older" && beforeSeq !== this.nextBeforeSeq;
 				const shown = liveEdgeMoved ? window.rows : this.events;
-				const merged = mergeEvents(
+				const retained =
 					end === "first"
 						? []
-						: shown.filter((event) => event.seq >= this.#retainedFrom),
-					page.events,
-				);
+						: shown.filter((event) => event.seq >= this.#retainedFrom);
+				const merged = mergeEvents(retained, page.events);
+				this.#loadedOlder =
+					end === "older" &&
+					(this.#loadedOlder || merged.length > retained.length);
 				if (liveEdgeMoved || merged.length > EVENT_ROW_CAP)
 					this.browsingHistory = true;
 				if (end === "older") {
@@ -328,6 +336,7 @@ export class EventsView {
 				if (end === "first") {
 					this.events = [];
 					this.nextBeforeSeq = null;
+					this.#loadedOlder = false;
 				}
 				this.failed = end;
 			}
@@ -354,7 +363,9 @@ export class EventsView {
 			this.#held.push(...batch);
 			return;
 		}
-		if (this.failed === "first") return;
+		// A failed reconnect check has not yet confirmed this paged window's ring.
+		if (this.failed === "first" || (this.stale && !this.browsingHistory))
+			return;
 		const admitted: DeviceEvent[] = [];
 		let fresh = 0;
 		for (const event of batch) {

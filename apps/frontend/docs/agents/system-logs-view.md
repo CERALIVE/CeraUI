@@ -1067,9 +1067,12 @@ After an Events gap refresh, a pending View raw logs reply can open Raw logs
 only if its event is still shown. A failed refresh retires the pending action
 and returns any focused row action to the filter bar.
 
-A reconnect check with a matching epoch and nondecreasing head keeps rows in
-its retained range, along with their paging, pending action and focus. A
-dropped connection cannot settle a check or replay its held pushes. When the
+A reconnect checks the live edge once Load older has added rows, even below
+the display cap or at the end of history. With a matching epoch and
+nondecreasing head it keeps rows in the retained range, along with their
+paging, scroll, pending action and focus. Start from newest offers missed
+events without inserting them into that window. A dropped connection cannot
+settle a check or replay its held pushes. When the
 Retry of a failed check succeeds, focus left on it moves to the first visible
 filter. A changed epoch, a lower head or a reused sequence number with a
 different record changes the row keys. A history clear or an epoch repair can
@@ -1233,6 +1236,7 @@ button disappears, provided the operator has not moved focus.
 | `lib/device-logs/boot-rows.test.ts` |
 | `lib/device-logs/boot-selection.test.ts` |
 | `lib/device-logs/events-view.epoch-paging.test.ts` |
+| `lib/device-logs/events-view.reconnect.test.ts` |
 | `lib/device-logs/events-view.test.ts` |
 | `lib/device-logs/history-bus.test.ts` |
 | `lib/device-logs/param-parts.test.ts` |
