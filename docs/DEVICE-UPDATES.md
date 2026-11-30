@@ -794,6 +794,12 @@ presence is a five-minute command-recency heuristic
 (`hasActiveRemoteSession()`), not hub connectivity, so a connected but quiet
 remote operator can be missed.
 
+For the post-update restart of `cerastream.service` only, a passive UI
+heartbeat does not defer maintenance while Go Live is already waiting for that
+restart. Stream liveness, preview, remote and Start activity, the maintenance
+schedule, and the final disruptive-action gate still apply. Package installation
+and other stale-service restarts still count UI heartbeat activity.
+
 Present unreadable or ambiguous stored idle evidence is not quiet activity:
 `getIdleStatus()` returns the existing `activity-unknown` blocker, and a package
 attempt stays `awaiting-idle` without submitting an install. Genuine absence

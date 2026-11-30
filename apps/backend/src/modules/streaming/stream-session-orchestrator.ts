@@ -994,7 +994,14 @@ export function createStreamSessionOrchestrator(
 		current: () => boolean,
 	): Promise<void> => {
 		const loss = currentLoss;
-		if (loss === undefined || !loss() || runtimeObservations > 0) return;
+		if (loss === undefined) {
+			// Boot can observe a transition without adopting an engine session
+			// that could later report control loss.
+			if (ownership.state === "reconciling")
+				await reconcile(() => current() && currentLoss === undefined);
+			return;
+		}
+		if (!loss() || runtimeObservations > 0) return;
 		await lossRetirement;
 		if (
 			!current() ||
