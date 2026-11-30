@@ -52,7 +52,10 @@ bounds still cover. Seq only grows while the ring is kept, so a reply whose
 range still covers displayed rows; an empty ring reports zero for both bounds.
 Seq, and with it the event id, can then restart at 1, so the newest page
 replaces the window, its paging cursor and the seen head, any pending raw-log
-action is retired, and the new-event count restarts.
+action is retired, and the new-event count restarts. If reconnect had only
+protected an under-cap window, the replacement resumes showing new pushes.
+A view already rolled into older history retains its existing hold behavior
+on a direct lower-head replacement.
 
 An `events.list` reply names the ring's `epoch` when the store can keep one.
 Only a matching UUID proves that the previous window belongs to that ring.

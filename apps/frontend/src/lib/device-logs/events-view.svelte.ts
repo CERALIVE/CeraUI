@@ -30,6 +30,7 @@ export interface EventsViewDeps {
 }
 
 type End = "first" | "older";
+type WindowMode = "live" | "paged" | "protected" | "rolled";
 
 function sameEvent(a: DeviceEvent, b: DeviceEvent): boolean {
 	return (
@@ -63,7 +64,10 @@ export class EventsView {
 	loading = $state<End | null>(null);
 	failed = $state<End | null>(null);
 	nextBeforeSeq = $state<number | null>(null);
-	browsingHistory = $state(false);
+	#windowMode = $state<WindowMode>("live");
+	readonly browsingHistory = $derived(
+		this.#windowMode === "protected" || this.#windowMode === "rolled",
+	);
 	rowReset = $state.raw<{ readonly keepShownFocus: boolean }>({
 		keepShownFocus: false,
 	});
@@ -82,7 +86,6 @@ export class EventsView {
 	readonly #deps: EventsViewDeps;
 	readonly #raw = new EventsRawLink();
 	#generation = 0;
-	#loadedOlder = false;
 	#accountedHead = $state(0);
 	#pagedHead = $state(0);
 	#countIncomplete = $state(false);
@@ -111,18 +114,27 @@ export class EventsView {
 	#reload(replacement?: { readonly identityChanged: boolean }): Promise<void> {
 		if (this.#connected) this.stale = false;
 		this.liveEdgeFailed = false;
-		this.newWhileBrowsing = 0;
-		this.#countIncomplete = false;
 		this.#raw.reset();
 		// An automatic refill can keep the old DOM until it can compare records.
-		if (!replacement) {
-			this.events = [];
+		if (replacement) this.#replaceWindow(this.events, this.nextBeforeSeq);
+		else {
+			this.#replaceWindow([], null);
 			this.rowReset = { keepShownFocus: false };
-			this.nextBeforeSeq = null;
-			this.#loadedOlder = false;
 		}
-		this.browsingHistory = false;
 		return this.#read("first", "replace", replacement);
+	}
+
+	#replaceWindow(
+		rows: readonly DeviceEvent[],
+		nextBeforeSeq: number | null,
+		mode: "live" | "rolled" = "live",
+	): void {
+		this.events = rows;
+		this.nextBeforeSeq = nextBeforeSeq;
+		this.#windowMode = mode;
+		this.newWhileBrowsing = 0;
+		this.#countIncomplete = false;
+		this.failed = null;
 	}
 
 	loadOlder(): Promise<void> {
@@ -166,7 +178,7 @@ export class EventsView {
 			this.stale = true;
 			this.liveEdgeFailed = false;
 		} else if (this.stale) {
-			if (this.browsingHistory || this.#loadedOlder) void this.checkLiveEdge();
+			if (this.#windowMode !== "live") void this.checkLiveEdge();
 			else void this.#reload({ identityChanged: false });
 		}
 	}
@@ -272,15 +284,16 @@ export class EventsView {
 				// Seq only grows while the ring is kept, so a lower head proves a clear,
 				// after which seq, and so a shown row's id, can repeat.
 				if (headRegressed) {
-					this.events = page.events;
-					this.nextBeforeSeq = page.nextBeforeSeq;
-					this.#loadedOlder = false;
-					this.newWhileBrowsing = 0;
-					this.#countIncomplete = false;
+					// Only a window already rolled into history keeps its hold policy.
+					this.#replaceWindow(
+						page.events,
+						page.nextBeforeSeq,
+						this.#windowMode === "rolled" ? "rolled" : "live",
+					);
 					settleRows = true;
 				} else {
 					// Hold missed events and subsequent pushes so neither moves the window.
-					this.browsingHistory = true;
+					if (this.#windowMode !== "rolled") this.#windowMode = "protected";
 					const kept = retainedEvents(this.events, page);
 					const fresh = page.events.filter((event) => event.seq > seen).length;
 					this.newWhileBrowsing += fresh;
@@ -297,31 +310,31 @@ export class EventsView {
 				}
 				this.stale = false;
 				this.liveEdgeFailed = false;
+			} else if (end === "first") {
+				this.#replaceWindow(
+					mergeEvents([], page.events).slice(-EVENT_ROW_CAP),
+					page.nextBeforeSeq,
+				);
 			} else {
 				this.failed = null;
 				// If pushes passed the request's edge, join the reply to its original
 				// window. Joining to the live window would leave a hole between them.
-				const liveEdgeMoved =
-					end === "older" && beforeSeq !== this.nextBeforeSeq;
+				const liveEdgeMoved = beforeSeq !== this.nextBeforeSeq;
 				const shown = liveEdgeMoved ? window.rows : this.events;
-				const retained =
-					end === "first"
-						? []
-						: shown.filter((event) => event.seq >= this.#retainedFrom);
+				const retained = shown.filter(
+					(event) => event.seq >= this.#retainedFrom,
+				);
 				const merged = mergeEvents(retained, page.events);
-				this.#loadedOlder =
-					end === "older" &&
-					(this.#loadedOlder || merged.length > retained.length);
 				if (liveEdgeMoved || merged.length > EVENT_ROW_CAP)
-					this.browsingHistory = true;
-				if (end === "older") {
-					// Paging knows the ring's head, but its rows do not cover that edge.
-					this.#pagedHead = Math.max(this.#pagedHead, page.headSeq);
-					this.#countIncomplete ||=
-						this.browsingHistory &&
-						page.headSeq > seen &&
-						page.retainedFromSeq > seen + 1;
-				}
+					this.#windowMode = "rolled";
+				else if (this.#windowMode === "live" && merged.length > retained.length)
+					this.#windowMode = "paged";
+				// Paging knows the ring's head, but its rows do not cover that edge.
+				this.#pagedHead = Math.max(this.#pagedHead, page.headSeq);
+				this.#countIncomplete ||=
+					this.browsingHistory &&
+					page.headSeq > seen &&
+					page.retainedFromSeq > seen + 1;
 				this.events = merged.slice(-EVENT_ROW_CAP);
 				this.nextBeforeSeq = page.nextBeforeSeq;
 			}
@@ -333,11 +346,7 @@ export class EventsView {
 				// Offline, the next reconnect checks again, so Retry waits for the link.
 				this.liveEdgeFailed = this.#connected === true;
 			} else {
-				if (end === "first") {
-					this.events = [];
-					this.nextBeforeSeq = null;
-					this.#loadedOlder = false;
-				}
+				if (end === "first") this.#replaceWindow([], null);
 				this.failed = end;
 			}
 		} finally {
