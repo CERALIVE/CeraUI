@@ -279,7 +279,10 @@ export interface OrchestratorRuntimeDeps {
 	readonly random: () => number;
 	readonly loadSettings: () => Promise<UpdateSettings>;
 	readonly loadCapabilities: () => Promise<UpdateCapabilities>;
-	readonly isIdle: (schedule: UpdateSettings["schedule"]) => Promise<boolean>;
+	readonly isIdle: (
+		schedule: UpdateSettings["schedule"],
+		staleService?: string,
+	) => Promise<boolean>;
 	readonly isStreamLive: () => boolean;
 	readonly onlyMeteredCandidateExists: () => Promise<boolean>;
 	readonly runPackageCheck: () => Promise<SoftwareUpdateError>;
@@ -361,7 +364,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly persist: (state: OrchestratorState) => void;
 	readonly quarantine: UpdateQuarantine;
 	readonly restartStale: (
-		isIdle: () => Promise<boolean>,
+		isIdle: (unit: string) => Promise<boolean>,
 		transactionRunning: () => boolean,
 	) => Promise<boolean>;
 	/**
@@ -431,8 +434,14 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	random: () => Math.random(),
 	loadSettings: () => loadUpdateSettings(),
 	loadCapabilities: () => readUpdateCapabilities(),
-	isIdle: async (schedule) =>
-		(await getIdleStatus({ now: Date.now(), schedule })).idle,
+	isIdle: async (schedule, staleService) =>
+		(
+			await getIdleStatus({
+				now: Date.now(),
+				schedule,
+				...(staleService === undefined ? {} : { staleService }),
+			})
+		).idle,
 	isStreamLive: () => !isStreamConfirmedIdle(),
 	onlyMeteredCandidateExists: defaultOnlyMeteredCandidateExists,
 	runPackageCheck: runSoftwareUpdateCheck,
@@ -2962,7 +2971,7 @@ export async function runOrchestratorTick(): Promise<void> {
 		const settings = await deps.loadSettings();
 		pendingPackageSuccess.assertEffectsAllowed();
 		const done = await deps.restartStale(
-			() => deps.isIdle(settings.schedule),
+			(unit) => deps.isIdle(settings.schedule, unit),
 			() =>
 				["downloading", "installing"].includes(
 					deps.getPackageInstallWireState().kind,
