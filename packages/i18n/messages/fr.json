@@ -692,7 +692,7 @@
 	"live.networkIngest.infoTitle": "Entrée réseau",
 	"live.networkIngest.instructions": "Pointez votre téléphone ou encodeur vers cette adresse, puis commencez à publier.",
 	"live.networkIngest.instructionsToggle": "Comment publier",
-	"live.networkIngest.noAddress": "La passerelle {protocol} est en service, mais aucune adresse de publication n’est disponible. Reliez l’appareil par Ethernet ou activez un Point d'accès de l’appareil compatible avec l’ingestion.",
+	"live.networkIngest.noAddress": "La passerelle {protocol} est en service, mais aucune adresse de publication n’est disponible. Reliez l’appareil par Ethernet ou activez un Point d'accès compatible avec l’ingestion et hébergé par l’appareil.",
 	"live.networkIngest.noAddressStatus": "Aucune adresse joignable",
 	"live.networkIngest.qrLabel": "Scannez pour obtenir l'adresse de publication",
 	"live.networkIngest.selected": "Sélectionné",
