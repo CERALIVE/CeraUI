@@ -203,6 +203,14 @@ export function transition(
 					...((target.anchor === "usb-serial" ||
 						previous?.rollback === true) && { rollback: true }),
 				};
+			} else if (
+				vid &&
+				target.anchor === "usb-serial" &&
+				out[port] === true &&
+				hasScopedExact(stored, port)
+			) {
+				// Respect this OFF without exposing another vendor's port bit.
+				off[vid] ??= {};
 			}
 		} else {
 			delete off[vid];

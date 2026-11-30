@@ -1037,6 +1037,10 @@ OFF at a cross-vendor aliased path. Simulated devices, including auto-detected
 emulation, use the legacy map for reads and writes. A simulated toggle also
 retires an opposing saved choice for that vendor. A simulated path OFF makes
 the legacy bit unscoped; stale ownership cannot mask it after a real boot.
+A simulated serial-keyed OFF at a port with a vendor-scoped legacy exclusion
+records OFF for that modem's vendor. The ordered legacy map is unchanged;
+the modem stays OUT if its serial becomes unreadable on a real boot, without
+making the port bit apply to a vendor that never requested OFF.
 If an effective write left a pair default, a later simulated port ON records
 the vendor's choice even if the serial cannot be read at that moment. This
 keeps the ON when the serial returns without clearing the default for an
