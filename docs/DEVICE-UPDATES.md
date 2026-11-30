@@ -293,7 +293,34 @@ continues an already-local stage.
 `slot-overlay-B.json` live in `/data/ceralive/update-state`. Startup observes
 an exact matching transient unit and the device records rather than rerunning
 an installer. Interrupted `staging` without a live writer stays closed until
-the device's recovery invalidates the target and records failure. Successful
+the device's recovery invalidates the target and records failure. On an image
+that also declares `kernel-stage-recover`, CeraUI submits that recovery through
+the same lock: when the persisted attempt owns the record, its stage unit is
+proven absent or terminal, no recovery unit runs and no other update is busy, a
+`staging` record (or `staged` with an invalid, missing or mismatched overlay)
+starts `ceralive-kernel-recover-<UUID>.service` (`--collect`,
+`RemainAfterExit=yes`, 1800 s bound) running `/usr/bin/flock -n -E 75 -x
+/run/lock/ceralive-update.lock /usr/lib/ceralive/ceralive-kernel-stage
+--recover`. The recoverer classifies whatever record is current once it holds
+the lock; CeraUI never treats its exit status as settlement and decides only
+from the next state/overlay read. While it runs, the phase is `kernel-staging`
+and no arming or other decision is taken. An unresolved run (exit 75 for a busy
+lock, an offline untouched slot or an impossible revocation) keeps
+`kernel-failed` with the previous reason and admission closed, and is retried
+for that attempt no sooner than 15 minutes later (in-memory pacing; a backend
+restart may retry at once). A lost submission reply first publishes
+`kernel-staging` with `kernel_stage_ownership_unknown` and reaches
+`kernel-failed` on the next absent observation. A zero exit over a
+still-unsettled record is not resubmitted before reboot. A terminal record then
+takes the normal acknowledgement and idle path, after which ordinary admission
+can start one new attempt. With the feature, a validated `staged` record with
+its pending overlay arms through the normal path even when its stage unit exited
+nonzero. Without it, both earlier dead ends stay: `staging` with an absent unit
+is `kernel_interrupted` and `staged` with a nonzero stage exit is
+`kernel_staging_failed`, each holding admission. Recovery adds no user-visible
+label; it reuses `phase.kernelStaging` and the existing kernel reasons. Repository
+tests inject the recoverer: real systemd, installed-pair and board
+qualification of this path are owed. Successful
 verification requires the expected booted package/version, target slot and a
 matching confirmed overlay, not equality of the unchanged OS version. Rollback
 uses the producer's terminal record and the original booted slot. Terminal
@@ -350,10 +377,12 @@ requires present whole-string bounded exit properties and a coherent owned unit;
 missing/malformed evidence stays under observation without success or cleanup.
 Host evidence and limits: [update recovery](./UPDATE-RECOVERY.md#capability-regime-and-terminal-package-evidence).
 
-The nine recognised feature tokens are `rauc-verity-streaming`,
+The ten recognised feature tokens are `rauc-verity-streaming`,
 `rauc-activate-on-shutdown`, `slot-sync`, `origin-protection`,
-`apt-all-packages`, `reprune-hook`, `apt-credentials`, `transport-uidrange` and
-`kernel-apt-stage`.
+`apt-all-packages`, `reprune-hook`, `apt-credentials`, `transport-uidrange`,
+`kernel-apt-stage` and `kernel-stage-recover`. An older CeraUI rejects a
+declaration carrying a token it does not know, so an image may declare
+`kernel-stage-recover` only with a CeraUI payload that recognises it.
 Feature requirements:
 
 | Path | Needs |
@@ -361,6 +390,7 @@ Feature requirements:
 | Package discovery and install by origin (all packages) | `mode: capable`, i.e. `apt-all-packages` |
 | OS checks, OS staging, System image dialog section | `apt-all-packages` and `rauc-verity-streaming` |
 | Kernel discovery, staging, Kernel dialog section | `mode: capable` and `kernel-apt-stage` |
+| CeraUI-submitted recovery of an interrupted kernel stage | `mode: capable`, `kernel-apt-stage` and `kernel-stage-recover` |
 | Slot mirror, Slots dialog section | `slot-sync` |
 | UID-pinned transfer (`uidFor` in `pin.ts`) | `transport-uidrange`, nonzero and distinct `ota_uid` / `apt_uid` |
 
