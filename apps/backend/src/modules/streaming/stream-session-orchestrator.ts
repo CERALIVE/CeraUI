@@ -16,6 +16,7 @@ import {
 import { logger } from "../../helpers/logger.ts";
 import type { StreamStartUpdateAdmission } from "../system/update-orchestrator/runtime.ts";
 import type { StreamStopCause } from "./armed-stream-marker.ts";
+import { unavailableAudioRoute } from "./audio-inputs.ts";
 import { classifyConfigChangeDispatchError as classifyDispatchError } from "./config-change-bridge.ts";
 import { withRuntimeObservationOwner } from "./engine-runtime-observation.ts";
 import {
@@ -29,6 +30,7 @@ import {
 } from "./operator-stop-intent.ts";
 import {
 	classifyStartFailure,
+	DEFAULT_START_RETRY_POLICY,
 	type RetryPolicy,
 	type SuppressionContext,
 	typedStartFailure,
@@ -50,6 +52,7 @@ import { streamSessionProductionDeps } from "./stream-session-production.ts";
 import {
 	runStartWithRetry,
 	type StartRetryDiagnostic,
+	startRetryDiagnostic,
 } from "./stream-start-retry.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
 
@@ -74,9 +77,20 @@ export type StreamLaunchContext = {
 };
 
 export type StreamStartRequest = {
-	readonly origin: StreamLaunchOrigin;
+	readonly audio?:
+		| Pick<
+				import("./start-audio.ts").StartAudio,
+				"routeUnavailable" | "whileInFlight"
+		  >
+		| undefined;
 	readonly launch: (context: StreamLaunchContext) => Promise<void>;
-};
+} & (
+	| {
+			readonly origin: "set-profile";
+			readonly verifyReplacementAudio: () => Promise<() => boolean>;
+	  }
+	| { readonly origin: Exclude<StreamLaunchOrigin, "set-profile"> }
+);
 
 export type StreamSessionSnapshot = {
 	readonly state: LifecycleState;
@@ -237,6 +251,8 @@ type ActiveAttempt = {
 	launchAdmitted: boolean;
 	cancelCause?: StreamStopCause;
 	cancelStop?: Promise<boolean>;
+	preflightStop?: Promise<boolean>;
+	launchRollback?: LaunchRollback;
 	cancelRetryWait?: () => void;
 };
 
@@ -325,6 +341,35 @@ export function createStreamSessionOrchestrator(
 	const stopWithinDeadline = cleanup.run;
 	const transition = ownership.transition;
 
+	const confirmPreDispatchStop = async (
+		owner: ReturnType<typeof ownership.capture>,
+		rollback: (() => Promise<void>) | undefined,
+	): Promise<void> => {
+		const deadline = Promise.withResolvers<never>();
+		let observing = true;
+		const current = () => observing && ownership.owns(owner);
+		const timer = scheduleTimeout(() => {
+			observing = false;
+			deadline.reject(new Error("stop_timeout"));
+		}, stopDeadlineMs);
+		try {
+			await Promise.race([
+				deadline.promise,
+				Promise.resolve(rollback?.()).then(async () => {
+					if (!current()) return;
+					const state = await withRuntimeObservationOwner(
+						current,
+						deps.queryRuntime,
+					);
+					if (state !== "idle") throw new Error("stop_not_confirmed");
+				}),
+			]);
+		} finally {
+			observing = false;
+			cancelTimeout(timer);
+		}
+	};
+
 	const finishCancelled = async (
 		attempt: ActiveAttempt,
 		liveness: "idle" | "unknown",
@@ -339,6 +384,15 @@ export function createStreamSessionOrchestrator(
 			return { result: "cancelled", attemptId: attempt.attemptId };
 		const owner = ownership.capture();
 		try {
+			if (attempt.preflightStop !== undefined) {
+				const idle = await attempt.preflightStop;
+				if (active === attempt && ownership.owns(owner)) {
+					if (idle && ownership.commit(owner, "idle", "idle"))
+						active = undefined;
+					else if (!idle) ownership.commit(owner, "reconciling", "unknown");
+				}
+				return { result: "cancelled", attemptId: attempt.attemptId };
+			}
 			if (
 				parkedResult?.result !== "stopped" &&
 				(liveness !== "idle" || (await attempt.cancelStop) !== true)
@@ -372,6 +426,20 @@ export function createStreamSessionOrchestrator(
 		failure: typedStartFailure(attemptId, "params", failureClass, code),
 	});
 
+	const refuseAudio = (attemptId: string): StartResult => {
+		const { failure } = unavailableAudioRoute(attemptId);
+		deps.reportTerminalFailure?.(
+			startRetryDiagnostic(failure, {
+				state: "not_retriable",
+				attempt: 1,
+				maxAttempts: (deps.retryPolicy ?? DEFAULT_START_RETRY_POLICY)
+					.maxAttempts,
+				suppressed: false,
+			}),
+		);
+		return { result: "failed", attemptId, failure };
+	};
+
 	const start = async (request: StreamStartRequest): Promise<StartResult> => {
 		const currentIntent = captureOperatorStopIntent();
 		const attemptId = deps.createAttemptId();
@@ -390,6 +458,28 @@ export function createStreamSessionOrchestrator(
 		const blocked = deps.blockingMutation?.();
 		if (blocked !== undefined) {
 			return refuseStart(attemptId, "mutation_blocked", blocked.stableKey);
+		}
+
+		// A captured refusal is terminal before we touch the engine or a live session.
+		if (request.audio?.routeUnavailable) return refuseAudio(attemptId);
+		if (request.origin === "set-profile" && deps.getStreamingStatus?.()) {
+			const owner = ownership.capture();
+			const ready = await request.verifyReplacementAudio();
+			if (!currentIntent()) return { result: "cancelled", attemptId };
+			if (
+				!ownership.owns(owner) ||
+				ownership.state !== "streaming" ||
+				stopFlight !== undefined ||
+				lossRetirement !== undefined ||
+				engineTransitionLatched ||
+				!deps.getStreamingStatus()
+			)
+				return { result: "busy", attemptId };
+			if (!ready()) return refuseAudio(attemptId);
+			// Preserve the armed marker and let an operator Stop veto the restart.
+			const stopped = await stop("reconfigure");
+			if (!currentIntent()) return { result: "cancelled", attemptId };
+			if (stopped.result !== "stopped") return { result: "busy", attemptId };
 		}
 		if (
 			ownership.generation === 0 &&
@@ -508,12 +598,10 @@ export function createStreamSessionOrchestrator(
 		}
 		ownership.protect();
 		const deadlineCancelledLaunches = new Set<number>();
-		let launchRollback: LaunchRollback | undefined;
-
 		const launchResult = await runStartWithRetry({
 			attemptId,
 			launch: (launchNumber) => {
-				launchRollback = undefined;
+				delete attempt.launchRollback;
 				const context: StreamLaunchContext = {
 					attemptId,
 					generation: attempt.generation,
@@ -523,8 +611,11 @@ export function createStreamSessionOrchestrator(
 						active !== attempt ||
 						deadlineCancelledLaunches.has(launchNumber),
 					registerRollback: (rollback) => {
-						if (!deadlineCancelledLaunches.has(launchNumber))
-							launchRollback = rollback;
+						if (
+							!attempt.cancelled &&
+							!deadlineCancelledLaunches.has(launchNumber)
+						)
+							attempt.launchRollback = rollback;
 					},
 				};
 				return ownership.trackLaunch(
@@ -536,7 +627,7 @@ export function createStreamSessionOrchestrator(
 					warn: (message, meta) => logger.warn(message, meta),
 				}),
 			cancelled: () => attempt.cancelled || active !== attempt,
-			launchRollback: () => launchRollback,
+			launchRollback: () => attempt.launchRollback,
 			onLaunchTimeout: async (launchNumber, rollback) => {
 				deadlineCancelledLaunches.add(launchNumber);
 				if (active !== attempt) return;
@@ -546,6 +637,7 @@ export function createStreamSessionOrchestrator(
 							await stopWithinDeadline(attempt.generation);
 							break;
 						case "transaction":
+						case "pre-dispatch":
 							await rollback.run();
 							break;
 						case undefined:
@@ -869,6 +961,7 @@ export function createStreamSessionOrchestrator(
 
 		const stoppedGeneration = active?.generation ?? ownership.generation;
 		const cancellingStart = ownership.state === "starting";
+		const rollback = cancellingStart ? active?.launchRollback : undefined;
 		if (cancellingStart && active !== undefined) {
 			active.cancelled = true;
 			active.cancelCause = cause;
@@ -888,15 +981,21 @@ export function createStreamSessionOrchestrator(
 		const owner = ownership.invalidate();
 
 		try {
-			const stopping = stopWithinDeadline(
-				stoppedGeneration,
-				cause === "operator",
-			);
-			if (cancellingStart && active !== undefined)
+			const preDispatch =
+				cancellingStart &&
+				(rollback === undefined || rollback.kind === "pre-dispatch");
+			const cleanupBeforeDispatch =
+				rollback?.kind === "pre-dispatch" ? rollback.run : undefined;
+			const stopping = preDispatch
+				? confirmPreDispatchStop(owner, cleanupBeforeDispatch)
+				: stopWithinDeadline(stoppedGeneration, cause === "operator");
+			if (cancellingStart && active !== undefined) {
 				active.cancelStop = stopping.then(
 					() => true,
 					() => false,
 				);
+				if (preDispatch) active.preflightStop = active.cancelStop;
+			}
 			await stopping;
 			if (!cancellingStart && ownership.commit(owner, "idle", "idle"))
 				active = undefined;
@@ -1161,7 +1260,8 @@ bindStreamLiveness(productionOrchestrator.streamLiveness);
 export function startStreamSession(
 	request: StreamStartRequest,
 ): Promise<StartResult> {
-	return productionOrchestrator.start(request);
+	const starting = productionOrchestrator.start(request);
+	return request.audio?.whileInFlight(starting) ?? starting;
 }
 
 export function stopStreamSession(cause: StreamStopCause): Promise<StopResult> {

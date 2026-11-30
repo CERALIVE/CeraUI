@@ -1,19 +1,25 @@
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
 import {
-	buildAutoLaunchConfig,
+	launchAsrcFor,
 	resolveAutoAsrcFromLiveState,
 	setResolvedAsrcFromStart,
 } from "../auto-audio.ts";
 
-// "Auto" resolves at launch in a shallow copy; persisted config keeps its sentinel.
-export function resolveLaunchConfig(config: RuntimeConfig): RuntimeConfig {
-	if (config.asrc !== AUDIO_SOURCE_AUTO) return config;
-	const resolution = resolveAutoAsrcFromLiveState(config.source);
-	setResolvedAsrcFromStart(
-		resolution.asrcKey,
-		resolution.reason,
-		resolution.candidates,
-	);
-	return buildAutoLaunchConfig(config, resolution);
+// Only the resolved audio pick crosses the launch boundary, not its input config.
+export function resolveLaunchAsrc({
+	asrc,
+	source,
+}: Pick<RuntimeConfig, "asrc" | "source">) {
+	if (asrc !== AUDIO_SOURCE_AUTO) return { chosen: asrc, publish: undefined };
+	const resolution = resolveAutoAsrcFromLiveState(source ?? null);
+	return {
+		chosen: launchAsrcFor(resolution),
+		publish: () =>
+			setResolvedAsrcFromStart(
+				resolution.asrcKey,
+				resolution.reason,
+				resolution.candidates,
+			),
+	};
 }

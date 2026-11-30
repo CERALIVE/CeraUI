@@ -26,8 +26,7 @@
  * stops the stream, waits for the engine + processes to settle, then re-enters
  * connect with the persisted config (the only way to change latency — the engine
  * reload-config has no latency arm). It is bounded and never throws; if the stream
- * does not settle in time it leaves the running stream untouched and the persisted
- * config is applied on the next start instead.
+ * cannot be safely replaced, the persisted config applies on the next Start.
  */
 
 import { resolverDecidedBySchema } from "@ceraui/rpc/schemas";
@@ -36,18 +35,14 @@ import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
-import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
-import { acceptStartAudio } from "../streaming/start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
 	typedStartFailure,
 } from "../streaming/start-failure-taxonomy.ts";
-import {
-	startStreamSession,
-	stopStreamSession,
-} from "../streaming/stream-session-orchestrator.ts";
-import { getIsStreaming } from "../streaming/streaming.ts";
+import { startStreamSession } from "../streaming/stream-session-orchestrator.ts";
+import { acceptStartConfig, getIsStreaming } from "../streaming/streaming.ts";
+import { verifyReplacementAudio } from "../streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../streaming/streamloop.ts";
 import { reportActiveProfile } from "./active-profile-reporter.ts";
 import { configureSetProfile, type SetProfileCaps } from "./set-profile.ts";
@@ -64,37 +59,27 @@ function projectCaps(): SetProfileCaps {
 }
 
 async function reconnect(): Promise<void> {
-	const currentIntent = captureOperatorStopIntent();
 	if (!getIsStreaming()) return;
-	const startAudio = acceptStartAudio();
-	// `reconfigure`, not `operator`: this stop is the first half of a restart the
-	// platform asked for, so the armed-stream marker must survive it. Clearing it
-	// here would silently disarm restoration for the rest of the session.
-	const stopped = await stopStreamSession("reconfigure");
-	if (stopped.result !== "stopped") {
-		logger.warn(
-			"set-profile: stream stop failed; persisted config applies on next start",
-		);
-		return;
-	}
-	if (!currentIntent()) return;
+	const accepted = acceptStartConfig({});
 	// The control channel has no UI socket; a no-op stub satisfies the session's
-	// status/error sends. Empty params → the start reads the just-persisted config.
+	// status/error sends. The settings were captured before stopping.
 	const stubConn = {
 		send: () => {
 			/* no-op: control channel has no UI socket */
 		},
 		data: { isAuthenticated: true, lastActive: Date.now() },
 	} as unknown as import("ws").default;
-	const starting = startStreamSession({
+	const started = await startStreamSession({
 		origin: "set-profile",
+		audio: accepted.audio,
+		verifyReplacementAudio: () =>
+			verifyReplacementAudio(accepted.params, accepted.audio),
 		launch: async ({ attemptId, generation }) => {
 			const result = await startStream(
 				stubConn,
-				{},
+				accepted,
 				generation,
 				attemptId,
-				startAudio,
 			);
 			if (!result.success) {
 				throw new StreamStartFailure(
@@ -110,9 +95,13 @@ async function reconnect(): Promise<void> {
 			}
 		},
 	});
-	const started = await startAudio.whileInFlight(starting);
 	if (started.result !== "started") {
-		logger.warn("set-profile: stream restart did not complete", { started });
+		logger.warn(
+			"set-profile: restart did not complete; profile saved for next start",
+			{
+				started,
+			},
+		);
 	}
 }
 

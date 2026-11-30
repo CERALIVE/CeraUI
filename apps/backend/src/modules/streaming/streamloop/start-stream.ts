@@ -20,6 +20,7 @@
 // wires srtla per-uplink telemetry, then starts the engine session over the
 // StreamingBackend seam.
 
+import type { AudioConfig } from "@ceralive/cerastream";
 import { AUDIO_SOURCE_AUTO, type StartFailureClass } from "@ceraui/rpc/schemas";
 import {
 	buildSrtlaSendArgs,
@@ -34,7 +35,10 @@ import {
 	resetActiveEncodeLiveness,
 	resetActivePassthrough,
 } from "../active-passthrough.ts";
-import { pinLaunchedAudio } from "../armed-stream-marker.ts";
+import {
+	type LaunchedAudio,
+	pinLaunchedAudio,
+} from "../armed-stream-marker.ts";
 import {
 	type AudioIdentityEvidence,
 	asrcProbe,
@@ -44,6 +48,13 @@ import {
 	NO_AUDIO_ID,
 	refreshBluetoothAudioDevices,
 } from "../audio.ts";
+import {
+	audioInputEngineId,
+	canPickAudioInput,
+	effectiveAudioInputs,
+	planLaunchAudio,
+	unavailableAudioRoute,
+} from "../audio-inputs.ts";
 import {
 	defaultBindMapSpawnDeps,
 	resolveBindMapArgs,
@@ -61,23 +72,23 @@ import {
 	startLinkTelemetry,
 	stopLinkTelemetry,
 } from "../link-telemetry.ts";
+import {
+	hasOrderedMicProofs,
+	micRouteKeys,
+	networkAudioSource,
+} from "../mic-route-admission.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { replayPreviewEncodeMode } from "../preview-encode-replay.ts";
 import { getLastPublishedBond, runWithCurrentBond } from "../srtla.ts";
 import { resolvePinnedLaunchAudio, type StartAudio } from "../start-audio.ts";
-import {
-	StreamStartFailure,
-	typedStartFailure,
-} from "../start-failure-taxonomy.ts";
 import { assertStreamLaunchOwnership } from "../stream-launch-ownership.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 import { srtlaSendExec } from "./exec-paths.ts";
-import { resolveLaunchConfig } from "./launch-config.ts";
+import { resolveLaunchAsrc } from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
 
 interface StartStreamBackend {
-	setBitrate: ReturnType<typeof getStreamingBackend>["setBitrate"];
 	start: ReturnType<typeof getStreamingBackend>["start"];
 }
 
@@ -166,17 +177,154 @@ export async function maybeProbeAudioSource(
 }
 
 /**
- * `configOverride` exists for ONE caller: the engine-death restoration, which
- * must relaunch the configuration the engine was actually RUNNING. `config.json`
- * is not that — a save with no `apply_now` persists a restart-requiring field
- * while the live session keeps encoding the previous one, so restoring from disk
- * would apply an edit the operator deferred to their next start. Absent (every
- * other caller), the live config is read exactly as before.
- *
- * `startAudio` is the audio configuration the Start was pressed with. Nothing here
- * reads the saved one: a save made meanwhile counts for the next Start. It has no
- * default, so no caller can launch without taking one.
+ * `acceptedConfig` came from validation or the restored stream, not from a
+ * later read of saved settings. Only live bitrate and the audio roster can
+ * change while starting.
  */
+const autoLaunches = new WeakMap<StartAudio, LaunchAudioChoice>();
+
+interface LaunchAudioChoice {
+	readonly chosen: RuntimeConfig["asrc"];
+	readonly wasAuto: boolean;
+	readonly autoEvidence: AudioIdentityEvidence | undefined;
+	readonly audioEvidence: StartAudio["audioEvidence"];
+	readonly audioOff: boolean;
+	readonly micChoices: StartAudio["micChoices"];
+	readonly publish: (() => void) | undefined;
+}
+
+function launchAudio(
+	config: RuntimeConfig,
+	startAudio: StartAudio,
+): LaunchAudioChoice {
+	const { chosen, publish } = resolveLaunchAsrc(config);
+	const wasAuto = config.asrc === AUDIO_SOURCE_AUTO;
+	const autoEvidence =
+		wasAuto && chosen !== undefined && startAudio.restoration === undefined
+			? liveAudioIdentityEvidence().get(chosen)
+			: undefined;
+	const audioEvidence =
+		// Auto's lookup cannot clear uncertainty frozen for a saved mix leg.
+		autoEvidence !== undefined &&
+		chosen !== undefined &&
+		startAudio.audioEvidence.get(chosen)?.kind !== "unavailable"
+			? new Map(startAudio.audioEvidence).set(chosen, autoEvidence)
+			: startAudio.audioEvidence;
+	const audioOff = config.asrc === NO_AUDIO_ID;
+	const micChoices =
+		wasAuto && startAudio.restoration === undefined
+			? startAudio.autoMicChoices({ ...config, asrc: chosen }, audioOff)
+			: startAudio.micChoices;
+	return {
+		chosen,
+		wasAuto,
+		autoEvidence,
+		audioEvidence,
+		audioOff,
+		micChoices,
+		publish,
+	};
+}
+
+function resolveLaunchRoute(
+	config: RuntimeConfig,
+	{ chosen, wasAuto, audioEvidence, audioOff }: LaunchAudioChoice,
+	settings: StartAudio["config"],
+) {
+	const asrc = wasAuto
+		? chosen &&
+			(audioEvidence.has(chosen)
+				? chosen
+				: (audioIdentitySuccessor(chosen) ?? chosen))
+		: settings.asrc;
+	return resolvePinnedLaunchAudio(
+		{ ...config, ...settings, asrc },
+		audioEvidence,
+		{ audioOff, embedded: isEmbeddedAudioPipeline(config.pipeline) },
+	);
+}
+
+async function launchMicProofs(
+	audio: AudioConfig,
+	config: RuntimeConfig,
+	originalKey: (id: string) => string,
+	choices: StartAudio["micChoices"],
+) {
+	const ids =
+		audio.inputs === undefined
+			? [config.asrc]
+			: micRouteKeys(audio).map(
+					(key) =>
+						effectiveAudioInputs(config)?.find(
+							({ id }) => audioInputEngineId(id, config) === key,
+						)?.id,
+				);
+	const proofs = await Promise.all(
+		ids.map((id) =>
+			id === undefined ? undefined : choices.get(originalKey(id)),
+		),
+	);
+	return {
+		ids,
+		proofs: proofs.every((proof) => proof !== undefined) ? proofs : undefined,
+	};
+}
+
+/** Preflight only a destructive replacement. Dispatch still verifies independently. */
+export async function verifyReplacementAudio(
+	{ pipeline, source }: Pick<RuntimeConfig, "pipeline" | "source">,
+	startAudio: StartAudio,
+): Promise<() => boolean> {
+	const capture = { pipeline, source, ...startAudio.config };
+	const audio = launchAudio(capture, startAudio);
+	const current = () => {
+		const resolved = resolveLaunchRoute(capture, audio, startAudio.config);
+		if (!resolved.ok) return undefined;
+		const config = {
+			...capture,
+			asrc: resolved.asrc,
+			audio_inputs: resolved.audio_inputs,
+		};
+		const plan = planLaunchAudio(config, { audioOff: audio.audioOff });
+		if (plan === null) return undefined;
+		return { config, plan, originalKeys: resolved.originalKeys };
+	};
+	const initial = current();
+	const refused = () => false;
+	if (initial === undefined) return refused;
+	const { config, plan, originalKeys } = initial;
+	const keys = micRouteKeys(plan);
+	let listed = () => true;
+	if (plan !== undefined && keys.length > 0) {
+		const { ids, proofs } = await launchMicProofs(
+			plan,
+			config,
+			(id) => originalKeys.get(id) ?? startAudio.originalMicChoice(id),
+			audio.micChoices,
+		);
+		listed = () =>
+			ids.every((id) => id !== undefined && canPickAudioInput(config, id));
+		if (
+			!listed() ||
+			proofs === undefined ||
+			!hasOrderedMicProofs(proofs, keys.length) ||
+			new Set(keys).size !== keys.length
+		)
+			return refused;
+		const verified = await getStreamingBackend().admitMicRoutes({
+			audio: { ...plan, backend: config.audio_backend },
+			network: networkAudioSource(config.pipeline),
+			operation: { kind: "verify", expected: proofs },
+		});
+		if (!Bun.deepEquals(proofs, verified)) return refused;
+	}
+	return () => {
+		if (!listed() || !Bun.deepEquals(current(), initial)) return false;
+		if (audio.wasAuto) autoLaunches.set(startAudio, audio);
+		return true;
+	};
+}
+
 export async function startStream(
 	pipeline: Pipeline,
 	srtlaAddr: string,
@@ -184,10 +332,12 @@ export async function startStream(
 	streamid: string,
 	audioDeps: AudioProbeDeps = {},
 	attemptId = "legacy-start",
-	configOverride: Partial<RuntimeConfig> | undefined,
+	acceptedConfig: RuntimeConfig,
 	startAudio: StartAudio,
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
+	if (startAudio.routeUnavailable) throw unavailableAudioRoute(attemptId);
+	startAudio.verifiedMicChoices.clear();
 	// The preview-encoder fence, and the reason it lives HERE. The engine fixes
 	// the preview encoder when it builds the main graph, so the operator's mode
 	// has to be in the engine's config BEFORE the `start` below — not racing it.
@@ -200,7 +350,9 @@ export async function startStream(
 	//
 	// It runs before every other side effect on purpose: a refused mode must cost
 	// nothing — no sender spawned, no audio probed, no bitrate written.
-	const previewEncode = await replayPreviewEncodeMode();
+	const previewEncode = await replayPreviewEncodeMode(
+		acceptedConfig.previewEncode,
+	);
 	assertStreamLaunchOwnership();
 	if (!previewEncode.ok) {
 		return {
@@ -215,36 +367,25 @@ export async function startStream(
 		};
 	}
 
-	const saved = getConfig();
-	if (saved.audio_backend !== startAudio.config.audio_backend) {
+	if (getConfig().audio_backend !== startAudio.config.audio_backend) {
 		// The Bluetooth microphones may be listed for the backend saved since.
 		await refreshBluetoothAudioDevices();
 		assertStreamLaunchOwnership();
 	}
 	const config: RuntimeConfig = {
-		...saved,
-		...(configOverride && {
-			...configOverride,
-			composition: configOverride.composition,
-		}),
+		...acceptedConfig,
+		pipeline: pipeline.source,
 		...startAudio.config,
 	};
-	const launchConfig = resolveLaunchConfig(config);
-	const chosen = launchConfig.asrc;
-	const wasAuto = config.asrc === AUDIO_SOURCE_AUTO;
-	const autoEvidence =
-		wasAuto && chosen !== undefined && configOverride === undefined
-			? liveAudioIdentityEvidence().get(chosen)
-			: undefined;
-	const audioEvidence =
-		// Auto's later lookup cannot clear uncertainty frozen for a saved mix leg.
-		autoEvidence !== undefined &&
-		chosen !== undefined &&
-		startAudio.audioEvidence.get(chosen)?.kind !== "unavailable"
-			? new Map(startAudio.audioEvidence).set(chosen, autoEvidence)
-			: startAudio.audioEvidence;
-	const audioOff = config.asrc === NO_AUDIO_ID;
-	startStreamDeps.getStreamingBackend().setBitrate(launchConfig);
+	// Preflight and retries keep Auto's audio choice and proofs, never the
+	// config they resolved against. Dispatch still rechecks physical identity.
+	const audio = autoLaunches.get(startAudio) ?? launchAudio(config, startAudio);
+	if (audio.wasAuto)
+		autoLaunches.set(startAudio, { ...audio, publish: undefined });
+	audio.publish?.();
+	const { chosen, wasAuto, autoEvidence, audioEvidence, audioOff, micChoices } =
+		audio;
+	const launchConfig = { ...config, asrc: chosen };
 
 	// A fresh stream start clears any prior unexpected-exit health flag so the
 	// health rollup tracks this new session (ADR-0005 observe-and-notify). The
@@ -344,56 +485,82 @@ export async function startStream(
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 
+		let launchedAudio: LaunchedAudio | undefined;
+		let launchedAsrc: RuntimeConfig["asrc"];
+		let originalKeys: ReadonlyMap<string, string>;
+		let checkedIds: readonly (string | undefined)[] = [];
+		const engineConfig = launchConfig;
 		await startStreamDeps.getStreamingBackend().start(
-			// The bitrate is live: a change made while starting still applies.
-			configOverride === undefined
-				? { ...launchConfig, max_br: saved.max_br }
-				: launchConfig,
+			engineConfig,
 			{
 				pipeline: pipeline.source,
 				host: "127.0.0.1",
 				port: SRTLA_LISTEN_PORT,
 				streamid,
+				inputResolved: true,
 				// Auto's launch copy can read "No audio" without the operator picking it.
 				audioOff,
 				audioAtDispatch: () => {
-					const audio = startAudio.config;
-					const asrc = wasAuto
-						? chosen &&
-							(audioEvidence.has(chosen)
-								? chosen
-								: (audioIdentitySuccessor(chosen) ?? chosen))
-						: audio.asrc;
-					const resolved = resolvePinnedLaunchAudio(
-						{ ...launchConfig, ...audio, asrc },
-						audioEvidence,
-						{
-							audioOff,
-							embedded: isEmbeddedAudioPipeline(
-								launchConfig.pipeline ?? pipeline.source,
-							),
-						},
-					);
-					if (!resolved.ok)
-						throw new StreamStartFailure(
-							typedStartFailure(
-								attemptId,
-								"params",
-								"audio_source_unavailable",
-								AUDIO_SOURCE_PROBE_FAILED,
-							),
-						);
-					pinLaunchedAudio({
-						...audio,
+					const settings = startAudio.config;
+					const resolved = resolveLaunchRoute(launchConfig, audio, settings);
+					if (!resolved.ok) throw unavailableAudioRoute(attemptId);
+					originalKeys = resolved.originalKeys;
+					launchedAsrc = resolved.asrc;
+					launchedAudio = {
+						...settings,
 						asrc:
 							wasAuto && autoEvidence === undefined
-								? audio.asrc
+								? settings.asrc
 								: resolved.asrc,
 						audio_inputs: resolved.audio_inputs,
 						audio_physical_ids: resolved.audio_physical_ids,
 						audio_unverified_ids: resolved.audio_unverified_ids,
-					});
+					};
 					return { asrc: resolved.asrc, audio_inputs: resolved.audio_inputs };
+				},
+				micRoute: {
+					attemptId,
+					legacyAddressOnly: startAudio.restoration?.legacyAddressOnly === true,
+					expected: async (audio) => {
+						if (startAudio.restoration !== undefined)
+							return startAudio.restoration.proofs;
+						if (launchedAudio === undefined) return undefined;
+						const projected = {
+							...launchConfig,
+							...launchedAudio,
+							asrc: launchedAsrc,
+						};
+						const { ids, proofs } = await launchMicProofs(
+							audio,
+							projected,
+							(id) => originalKeys.get(id) ?? startAudio.originalMicChoice(id),
+							micChoices,
+						);
+						checkedIds = ids;
+						return proofs;
+					},
+					applied: (proofs, backend) => {
+						for (const [index, proof] of (proofs ?? []).entries()) {
+							const id = checkedIds[index];
+							if (id === undefined) continue;
+							startAudio.verifiedMicChoices.set(id, proof);
+							startAudio.verifiedMicChoices.set(
+								originalKeys.get(id) ?? startAudio.originalMicChoice(id),
+								proof,
+							);
+						}
+						if (launchedAudio !== undefined)
+							pinLaunchedAudio({
+								...launchedAudio,
+								streamConfig: engineConfig,
+								...(proofs === undefined ? {} : { asrc: launchedAsrc }),
+								...(backend === undefined ? {} : { audio_backend: backend }),
+								// An empty applied batch is not a historical address-only marker.
+								mic_route_proofs:
+									proofs ??
+									(startAudio.restoration?.legacyAddressOnly ? undefined : []),
+							});
+					},
 				},
 			},
 			transaction,
