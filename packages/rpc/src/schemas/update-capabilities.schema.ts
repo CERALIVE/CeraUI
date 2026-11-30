@@ -10,6 +10,7 @@ export const updateCapabilityFeatureSchema = z.enum([
 	'apt-credentials',
 	'transport-uidrange',
 	'kernel-apt-stage',
+	'kernel-stage-recover',
 ]);
 
 export const updateCapabilityFileSchema = z
