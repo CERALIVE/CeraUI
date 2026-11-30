@@ -141,6 +141,10 @@ The first status subscription fixes the socket mode, so reconciliation uses
 a fresh socket and handles the latest delivered status, including a live
 transition following the snapshot in the same read. Legacy producers use the
 same observer without an opt-in flag. No status still means unknown.
+If boot reconciliation sees a transition before CeraUI adopts a session,
+the periodic control check retries reconciliation even without a session-loss
+record. Reachability alone does not settle it; the same ownership-fenced
+observer must obtain a decisive snapshot from the current engine.
 
 The `StreamingBackend` interface (`modules/streaming/streaming-backend.ts`) has
 **one** implementation behind the seam (the legacy ceracoder engine is fully

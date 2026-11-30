@@ -7,6 +7,7 @@ import {
 	rpcRequestSchema,
 	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
+import type { Socket } from "bun";
 import { MINIMAL_SAFE_CAPABILITIES } from "../modules/streaming/capabilities.ts";
 import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import { bindEngineControlLoss } from "../modules/streaming/engine-control-loss.ts";
@@ -30,6 +31,8 @@ const starting = {
 } as const;
 
 test.each([
+	["fresh Idle on the periodic recovery probe", "idle", "idle", true],
+	["Starting on the periodic recovery probe", "reconciling", "unknown", true],
 	["quiet Idle after UI restart", "idle", "idle", true],
 	["snapshot in the subscribe reply read", "idle", "idle", true],
 	[
@@ -48,19 +51,22 @@ test.each([
 		const requests: Array<readonly [number, string]> = [];
 		const modes: unknown[] = [];
 		const losses: string[] = [];
-		const closed = Promise.withResolvers<void>();
+		let closed = Promise.withResolvers<void>();
+		const periodic = scenario.endsWith("on the periodic recovery probe");
+		let beforeReplacement = periodic;
 		let connections = 0;
 		let conflict = false;
-		const server = Bun.listen<{ pending: string; id: number }>({
+		type Peer = Socket<{ pending: string; id: number }>;
+		const listenerOptions = {
 			unix: socketPath,
 			socket: {
-				open(peer) {
+				open(peer: Peer) {
 					peer.data = { pending: "", id: ++connections };
 				},
 				close() {
 					closed.resolve();
 				},
-				data(peer, chunk) {
+				data(peer: Peer, chunk: Buffer) {
 					const lines = (peer.data.pending + chunk.toString()).split("\n");
 					peer.data.pending = lines.pop() ?? "";
 					for (const line of lines) {
@@ -112,7 +118,13 @@ test.each([
 								const reply = result({ subscribed: ["status"] });
 								const snapshot =
 									mode === true && optIn
-										? status({ ...idle, snapshot: true })
+										? status({
+												...(beforeReplacement ||
+												(liveness === "unknown" && periodic)
+													? starting
+													: idle),
+												snapshot: true,
+											})
 										: "";
 								if (scenario === "quiet Idle after UI restart") {
 									peer.write(reply);
@@ -135,7 +147,8 @@ test.each([
 					}
 				},
 			},
-		});
+		};
+		let server = Bun.listen(listenerOptions);
 		let retained = true;
 		let streaming = false;
 		const backend = new CerastreamBackend({ connectOptions: { socketPath } });
@@ -156,7 +169,21 @@ test.each([
 		});
 		bindEngineControlLoss((site) => losses.push(site));
 		try {
-			expect(await session.reconcile()).toBe(lifecycle);
+			if (periodic) {
+				expect(await session.reconcile()).toBe("reconciling");
+				await closed.promise;
+				expect(session.streamLiveness()).toBe("unknown");
+				expect(retained).toBe(true);
+				server.stop(true);
+				await rm(socketPath, { force: true });
+				beforeReplacement = false;
+				closed = Promise.withResolvers<void>();
+				server = Bun.listen(listenerOptions);
+				await session.reconcileLostSession(() => true);
+				expect(session.snapshot().state).toBe(lifecycle);
+			} else {
+				expect(await session.reconcile()).toBe(lifecycle);
+			}
 			await closed.promise;
 			expect(session.streamLiveness()).toBe(liveness);
 			expect(retained).toBe(liveness !== "idle");
@@ -165,10 +192,28 @@ test.each([
 				[1, "hello"],
 				[1, "get-capabilities"],
 				[1, "subscribe-events"],
+				...(periodic
+					? ([
+							[2, "hello"],
+							[2, "get-capabilities"],
+							[2, "subscribe-events"],
+						] as const)
+					: []),
 			]);
-			expect(modes).toEqual([optIn]);
-			expect(connections).toBe(1);
+			expect(modes).toEqual(periodic ? [optIn, optIn] : [optIn]);
+			expect(connections).toBe(periodic ? 2 : 1);
 			expect(losses).toEqual([]);
+			if (periodic) {
+				let launches = 0;
+				const start = await session.start({
+					origin: "ui",
+					launch: async () => {
+						launches++;
+					},
+				});
+				expect(start.result).toBe(liveness === "idle" ? "started" : "busy");
+				expect(launches).toBe(liveness === "idle" ? 1 : 0);
+			}
 		} finally {
 			bindEngineControlLoss();
 			server.stop(true);
