@@ -2548,7 +2548,7 @@
 	"settings.modemCapabilities.saveFailed": "Impossible d’enregistrer ce changement. Veuillez réessayer.",
 	"settings.modemCapabilities.title": "Fonctions cellulaires",
 	"settings.networkIngest.desc": "Autorisez un téléphone ou un encodeur de ce réseau à publier vers l'appareil",
-	"settings.networkIngest.explanation": "Activez l'ingestion LAN pour qu'un téléphone ou un encodeur matériel (comme OBS) publie du RTMP ou du SRT directement vers cet appareil — sans relais cloud. L'émetteur doit être sur le MÊME réseau local (Wi-Fi ou Ethernet) que cet appareil.",
+	"settings.networkIngest.explanation": "Envoyez du RTMP ou du SRT depuis le réseau local auquel l'appareil est relié par Ethernet (l'émetteur peut utiliser le WiFi), ou connectez-vous à son Point d'accès s'il prend en charge l'ingestion. Si l'appareil est seulement connecté à un réseau WiFi, il n'affiche pas d'adresse de publication.",
 	"settings.networkIngest.statusDisabled": "Désactivé",
 	"settings.networkIngest.statusRunning": "Service en cours",
 	"settings.networkIngest.statusStopped": "Service arrêté",

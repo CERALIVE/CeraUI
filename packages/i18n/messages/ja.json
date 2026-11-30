@@ -2313,7 +2313,7 @@
 	"settings.modemCapabilities.saveFailed": "その変更を保存できませんでした。もう一度お試しください。",
 	"settings.modemCapabilities.title": "セルラー機能",
 	"settings.networkIngest.desc": "同じネットワーク上のスマホやエンコーダーからこのデバイスへ配信できるようにします",
-	"settings.networkIngest.explanation": "LAN取り込みを有効にすると、スマホやハードウェアエンコーダー（OBSなど）がRTMPまたはSRTをこのデバイスへ直接配信できます — クラウドリレーは不要です。配信側はこのデバイスと同じローカルネットワーク（Wi-Fiまたはイーサネット）に接続している必要があります。",
+	"settings.networkIngest.explanation": "RTMP または SRT で配信するには、デバイスがイーサネットで接続しているローカルネットワーク（配信側は WiFi でも可）か、取り込みに対応したデバイスのホットスポットに接続してください。デバイスが WiFi ネットワークに接続しているだけの場合、配信先アドレスは表示されません。",
 	"settings.networkIngest.statusDisabled": "無効",
 	"settings.networkIngest.statusRunning": "サービス稼働中",
 	"settings.networkIngest.statusStopped": "サービス停止中",

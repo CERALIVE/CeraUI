@@ -1262,7 +1262,7 @@
 	"settings.manualOverride": "手动覆盖",
 	"settings.manualServerConfiguration": "手动服务器配置",
 	"settings.networkIngest.desc": "允许同一网络中的手机或编码器向本设备推流",
-	"settings.networkIngest.explanation": "启用局域网接入后，手机或硬件编码器（如 OBS）可将 RTMP 或 SRT 直接推流到本设备 — 无需云中继。推流端必须与本设备处于同一本地网络（Wi-Fi 或以太网）。",
+	"settings.networkIngest.explanation": "请从本设备通过以太网接入的局域网推送 RTMP 或 SRT（推流端可以使用 WiFi），也可连接本设备支持推流接入的热点。如果本设备只是连入 WiFi 网络，就不会显示推流地址。",
 	"settings.networkIngest.statusDisabled": "已禁用",
 	"settings.networkIngest.statusRunning": "服务运行中",
 	"settings.networkIngest.statusStopped": "服务未运行",

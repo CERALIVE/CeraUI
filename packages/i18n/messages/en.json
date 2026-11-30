@@ -2533,7 +2533,7 @@
 	"settings.modemCapabilities.saveFailed": "Couldn't save that change. Please try again.",
 	"settings.modemCapabilities.title": "Cellular Features",
 	"settings.networkIngest.desc": "Let a phone or encoder on this network publish to the device",
-	"settings.networkIngest.explanation": "Turn on LAN ingest to let a phone or a hardware encoder (like OBS) publish RTMP or SRT straight into this device — no cloud relay. The publisher must be on the SAME local network (Wi-Fi or Ethernet) as this device.",
+	"settings.networkIngest.explanation": "Send RTMP or SRT from the same local network as the device's Ethernet connection (the sender can use Wi-Fi), or join a supported Hotspot on the device. If the device only joins a Wi-Fi network, it won't show a publish address.",
 	"settings.networkIngest.statusDisabled": "Disabled",
 	"settings.networkIngest.statusRunning": "Service running",
 	"settings.networkIngest.statusStopped": "Service not running",

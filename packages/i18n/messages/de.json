@@ -2533,7 +2533,7 @@
 	"settings.modemCapabilities.saveFailed": "Die Änderung konnte nicht gespeichert werden. Bitte erneut versuchen.",
 	"settings.modemCapabilities.title": "Mobilfunk-Funktionen",
 	"settings.networkIngest.desc": "Erlaube einem Telefon oder Encoder in diesem Netzwerk, an das Gerät zu senden",
-	"settings.networkIngest.explanation": "Aktiviere LAN-Ingest, damit ein Telefon oder ein Hardware-Encoder (wie OBS) RTMP oder SRT direkt an dieses Gerät senden kann — ohne Cloud-Relay. Der Publisher muss im SELBEN lokalen Netzwerk (WLAN oder Ethernet) wie dieses Gerät sein.",
+	"settings.networkIngest.explanation": "Sende RTMP oder SRT aus dem lokalen Netzwerk, mit dem das Gerät per Ethernet verbunden ist (der Sender kann WLAN nutzen), oder verbinde dich mit einem Hotspot des Geräts, der Ingest unterstützt. Ist das Gerät nur als WLAN-Client verbunden, zeigt es keine Sendeadresse an.",
 	"settings.networkIngest.statusDisabled": "Deaktiviert",
 	"settings.networkIngest.statusRunning": "Dienst läuft",
 	"settings.networkIngest.statusStopped": "Dienst läuft nicht",

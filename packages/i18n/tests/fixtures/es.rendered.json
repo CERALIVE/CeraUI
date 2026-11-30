@@ -1325,7 +1325,7 @@
 	"settings.manualOverride": "Anulación manual",
 	"settings.manualServerConfiguration": "Configuración manual del servidor",
 	"settings.networkIngest.desc": "Permite que un teléfono o codificador de esta red publique al dispositivo",
-	"settings.networkIngest.explanation": "Activa la ingesta LAN para que un teléfono o un codificador por hardware (como OBS) publique RTMP o SRT directamente en este dispositivo — sin relé en la nube. El publicador debe estar en la MISMA red local (Wi-Fi o Ethernet) que este dispositivo.",
+	"settings.networkIngest.explanation": "Envía RTMP o SRT desde la red local a la que el dispositivo se conecta por Ethernet (puedes enviar por WiFi), o conéctate a un Hotspot del dispositivo que admita la ingesta. Si el dispositivo solo se conecta a una red WiFi, no mostrará una dirección de publicación.",
 	"settings.networkIngest.statusDisabled": "Desactivado",
 	"settings.networkIngest.statusRunning": "Servicio en ejecución",
 	"settings.networkIngest.statusStopped": "Servicio detenido",

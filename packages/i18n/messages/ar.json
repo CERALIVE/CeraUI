@@ -2593,7 +2593,7 @@
 	"settings.modemCapabilities.saveFailed": "تعذّر حفظ هذا التغيير. يرجى المحاولة مرة أخرى.",
 	"settings.modemCapabilities.title": "ميزات الشبكة الخلوية",
 	"settings.networkIngest.desc": "اسمح لهاتف أو مُشفِّر على هذه الشبكة بالنشر إلى الجهاز",
-	"settings.networkIngest.explanation": "فعّل استقبال الشبكة المحلية للسماح لهاتف أو مُشفِّر أجهزة (مثل OBS) بنشر RTMP أو SRT مباشرةً إلى هذا الجهاز — دون مُرحّل سحابي. يجب أن يكون الناشر على نفس الشبكة المحلية (Wi-Fi أو إيثرنت) مثل هذا الجهاز.",
+	"settings.networkIngest.explanation": "أرسل RTMP أو SRT من الشبكة المحلية التي يتصل بها الجهاز عبر إيثرنت (يمكن لجهاز الإرسال استخدام WiFi)، أو اتصل بنقطة اتصال يدعمها الجهاز للاستقبال. إذا اتصل الجهاز بشبكة WiFi فقط، فلن يظهر عنوان للنشر.",
 	"settings.networkIngest.statusDisabled": "معطّل",
 	"settings.networkIngest.statusRunning": "الخدمة قيد التشغيل",
 	"settings.networkIngest.statusStopped": "الخدمة متوقفة",
