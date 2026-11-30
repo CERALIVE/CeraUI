@@ -23,6 +23,7 @@ import { clearBondNetworkFixture } from "./helpers/bond-toggle-fixture.ts";
 installBondPortFixture();
 
 async function boot(vendor: string, serial: string) {
+	if (a === undefined) throw new Error("Missing USB port fixture");
 	await reload();
 	clearBondNetworkFixture();
 	await scan(at({ ...a, idVendor: vendor }, serial));
