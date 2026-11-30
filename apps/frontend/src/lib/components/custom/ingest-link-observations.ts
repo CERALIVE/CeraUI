@@ -53,8 +53,10 @@ export function createIngestLinkObservations() {
 		for (const link of sample ? links : []) {
 			const peers = seenNames.get(link.iface);
 			const key = sessionLinkKey(link);
-			if (peers) peers.add(key);
-			else seenNames.set(link.iface, new Set([key]));
+			// A withdrawn row with no id is this link in a gap, not a rival sender.
+			const gap = link.verified_kind === null && !link.link_id;
+			if (!gap && peers) peers.add(key);
+			else if (!gap) seenNames.set(link.iface, new Set([key]));
 			const appearance = JSON.stringify([link.iface, key]);
 			if (received && senderAppearances.get(appearance)?.link !== received.link)
 				senderAppearances.set(appearance, received);

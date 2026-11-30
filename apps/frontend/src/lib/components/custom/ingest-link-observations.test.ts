@@ -70,6 +70,25 @@ describe("ingest link observations", () => {
 		},
 	);
 
+	it("gives a replugged adapter its name back after a gap that had no link id", () => {
+		const observations = createIngestLinkObservations();
+		const names: LinkNames = {
+			label: () => "Wi-Fi · Home",
+			inventoryKind: () => "wifi",
+			correlation: () => undefined,
+		};
+		const shown = (live: LinkTelemetryMessage) => {
+			const observed = observations.observe(live, { ...inventory, names });
+			return projectIngestLinks(live.links, [], names, observed)[0]?.label;
+		};
+		const gap = frame(null);
+		delete gap.links[0]?.link_id;
+
+		expect(shown(frame("wifi"))).toBe("Wi-Fi · Home");
+		expect(shown(gap)).toBe("Link · wlan1");
+		expect(shown(frame("wifi"))).toBe("Wi-Fi · Home");
+	});
+
 	it("uses the backend-verified class and drops it as soon as the proof does", () => {
 		const observations = createIngestLinkObservations();
 		const kind = (verified?: UplinkKind) =>
