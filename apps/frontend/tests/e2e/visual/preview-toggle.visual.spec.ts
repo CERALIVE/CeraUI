@@ -45,10 +45,7 @@ test.describe('@visual preview hardware-encode control', () => {
 				'aria-checked',
 				'false',
 			);
-			await expect(page.getByTestId('preview-encode-active')).toHaveAttribute(
-				'data-mode',
-				'none',
-			);
+			await expect(page.getByTestId('preview-encode-active')).toHaveCount(0);
 
 			await expect(control).toHaveScreenshot('preview-encode-capable.png', {
 				maxDiffPixels: 50,

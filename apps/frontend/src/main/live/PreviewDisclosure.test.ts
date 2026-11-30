@@ -145,3 +145,14 @@ describe("PreviewDisclosure — the operator's stored choice", () => {
 		expect(disclosure(container).open).toBe(false);
 	});
 });
+
+describe("PreviewDisclosure: the card head", () => {
+	it("says Preview once, with a chevron that shows it folds", () => {
+		stubViewport(1024);
+		const { container } = render(PreviewDisclosure);
+		const summary = disclosure(container).querySelector("summary");
+		expect(summary?.textContent?.trim()).toBe("Preview");
+		expect(summary?.querySelector("svg")).not.toBeNull();
+		expect(container.textContent?.match(/Preview/g)).toHaveLength(1);
+	});
+});

@@ -183,7 +183,9 @@ test.describe("Live on a phone", { tag: "@desktop-only" }, () => {
 			// Opened by default at the 1280 px the cockpit mounts at.
 			await expect(disclosure).toHaveJSProperty("open", true);
 			const preview = disclosure.getByTestId("preview");
-			const heading = preview.getByRole("heading", { level: 2, name: copy["live.preview.title"], exact: true });
+			// The card head names the preview; the row inside says Off and Start preview.
+			const heading = disclosure.locator("summary");
+			await expect(heading).toHaveText(copy["live.modes.preview"]);
 			const toggle = preview.getByTestId("preview-toggle");
 			await expect(toggle).toHaveText(copy["live.preview.start"]);
 			for (const viewport of PHONES) {
@@ -193,20 +195,21 @@ test.describe("Live on a phone", { tag: "@desktop-only" }, () => {
 				expect.soft(await pageOverflow(page), where).toBeLessThanOrEqual(0);
 				const [target] = await measureHitAreas(page, '[data-testid="live-cockpit"] [data-testid="preview-toggle"]');
 				expect.soft(Math.min(target?.hitWidth ?? 0, target?.hitHeight ?? 0), where).toBeGreaterThanOrEqual(44);
-				// A tap 21 px off centre on either axis lands on the toggle; the heading beside
-				// it and the summary 1 px above its row keep theirs.
+				// A tap 21 px off centre on either axis lands on the toggle; the Off label
+				// beside it and the summary's own bottom pixel, 8 px above the row, keep theirs.
 				const taps = await toggle.evaluate((el) => {
 					el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
 					const box = el.getBoundingClientRect();
-					const row = el.parentElement;
-					const title = row?.querySelector("h2")?.getBoundingClientRect();
+					const row = el.closest("[data-touch-region]");
+					const title = row?.querySelector('[data-testid="preview-off"]')?.getBoundingClientRect();
 					const summary = el.closest("details")?.querySelector("summary");
 					const lands = (x: number, y: number) => el.contains(document.elementFromPoint(x, y));
 					const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
 					return {
 						offCentre: [lands(x, y - 21), lands(x, y + 21), lands(x - 21, y), lands(x + 21, y)],
 						heading: title ? lands(title.left + title.width / 2, title.top + title.height / 2) : null,
-						summary: row && summary ? summary.contains(document.elementFromPoint(x, row.getBoundingClientRect().top - 1)) : null,
+						// The summary keeps its own bottom pixel: the row's targets take none of it.
+						summary: summary ? summary.contains(document.elementFromPoint(x, summary.getBoundingClientRect().bottom - 1)) : null,
 					};
 				});
 				expect.soft(taps, where).toEqual({ offCentre: [true, true, true, true], heading: false, summary: true });
@@ -225,7 +228,7 @@ test.describe("Live on a phone", { tag: "@desktop-only" }, () => {
 					"resize",
 					() =>
 						requestAnimationFrame(async () => {
-							const row = document.querySelector('[data-testid="preview-toggle"]')?.parentElement;
+							const row = document.querySelector('[data-testid="preview-toggle"]')?.closest("[data-touch-region]");
 							if (!row) return reject(new Error("Missing preview row"));
 							window.scrollTo(0, Math.ceil(window.scrollY + row.getBoundingClientRect().bottom + 1));
 							const put = window.scrollY;

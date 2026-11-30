@@ -197,7 +197,21 @@ const IDLE: readonly Write[] = [
 	{
 		does: "switches the preview encoder",
 		calls: "streaming.setConfig",
-		act: () => click(testId("preview-encode-switch")),
+		act: async () => {
+			// Today the switch sits in the preview settings popover; the old page
+			// showed it inline.
+			const settings = document.querySelector<HTMLElement>(
+				'[data-testid="preview-settings"]',
+			);
+			if (settings) await click(settings);
+			await click(
+				await opened(() =>
+					document.querySelector<HTMLElement>(
+						'[data-testid="preview-encode-switch"]',
+					),
+				),
+			);
+		},
 		says: "nothing of its own",
 	},
 	{
@@ -274,7 +288,7 @@ describe.each([
 		vi.doMock(
 			join(root, "lib/components/preview/PreviewCanvas.svelte"),
 			async () => ({
-				default: (await import("../fixtures/Noop.svelte")).default,
+				default: (await import("../fixtures/PreviewCanvasStub.svelte")).default,
 			}),
 		);
 		page = {

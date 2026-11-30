@@ -191,7 +191,19 @@ export async function openPreviewDisclosure(page: Page): Promise<void> {
 }
 
 /**
- * Route → authenticate → Live → seed config → reveal the disclosure. The server
+ * Open the preview settings popover that holds the control. Only a board that
+ * publishes the capability has the settings button at all.
+ */
+export async function openPreviewSettings(page: Page): Promise<void> {
+	const trigger = page.getByTestId('preview-settings');
+	await expect(trigger).toBeVisible();
+	if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+	await expect(page.getByTestId('preview-encode-control')).toBeVisible();
+}
+
+/**
+ * Route → authenticate → Live → seed config → reveal the disclosure, and on a
+ * capable board open the settings popover. The server
  * config frame is what takes the Live view out of its empty state; without it the
  * cockpit (and therefore the disclosure) never renders.
  */
@@ -208,5 +220,6 @@ export async function bootstrapPreviewEncode(
 		...(options.persistedRequest ? { previewEncode: options.persistedRequest } : {}),
 	});
 	await openPreviewDisclosure(page);
+	if (options.capability === true) await openPreviewSettings(page);
 	return harness;
 }
