@@ -752,6 +752,8 @@
 	"live.preview.error": "المعاينة غير متاحة",
 	"live.preview.noSignal": "لا توجد إشارة",
 	"live.preview.off": "المعاينة متوقفة — ابدأ لعرض الإشارة الواردة",
+	"live.preview.offShort": "متوقفة",
+	"live.preview.settings": "إعدادات المعاينة",
 	"live.preview.reconnecting": "جارٍ إعادة الاتصال…",
 	"live.preview.reconnectingAttempt": "جارٍ إعادة الاتصال… (المحاولة {attempt})",
 	"live.preview.resume": "استئناف المعاينة",

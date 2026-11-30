@@ -76,6 +76,16 @@ interface Props {
 	 * its own, so it never depends on the preview playing.
 	 */
 	overlay?: Snippet<[{ width: number; height: number }]>;
+	/**
+	 * Hosts that already name the preview in their own heading pass `false`:
+	 * the row then drops its icon and title and says "Off" in place of the
+	 * longer off line. Defaults to the titled row.
+	 */
+	titled?: boolean;
+	/** Extra controls at the end of the toggle row (e.g. the host's settings). */
+	actions?: Snippet;
+	/** A short note under the toggle row, from the host (e.g. a reported fallback). */
+	notice?: Snippet;
 }
 
 const {
@@ -83,6 +93,9 @@ const {
 	compact = false,
 	hostActive = true,
 	overlay = undefined,
+	titled = true,
+	actions = undefined,
+	notice = undefined,
 }: Props = $props();
 
 type PreviewStatus =
@@ -1081,27 +1094,38 @@ const tierLabel = $derived.by(() => {
 	<!-- Wraps on a narrow phone, so a long localized toggle never widens the page;
 	     there the touch region makes the toggle's own box 44 px tall, at once: a
 	     height still animating would move the page under a scroll position. -->
-	<div class="mb-3 flex flex-wrap items-center gap-2" data-touch-region>
-		<Eye aria-hidden="true" class="text-primary size-4 shrink-0" />
-		<h2 class="text-sm font-semibold tracking-tight">{m["live.preview.title"]()}</h2>
-		<Button
-			class="ms-auto gap-1.5 transition"
-			data-testid="preview-toggle"
-			aria-pressed={enabled}
-			title={m["live.preview.toggleAria"]()}
-			onclick={toggle}
-			size="sm"
-			variant={enabled ? 'secondary' : 'default'}
-		>
-			{#if enabled}
-				<EyeOff aria-hidden="true" class="size-3.5" />
-				{m["live.preview.stop"]()}
-			{:else}
-				<Eye aria-hidden="true" class="size-3.5" />
-				{m["live.preview.start"]()}
-			{/if}
-		</Button>
+	<div class={cn('flex flex-wrap items-center gap-2', (enabled || titled) && 'mb-3')} data-touch-region>
+		{#if titled}
+			<Eye aria-hidden="true" class="text-primary size-4 shrink-0" />
+			<h2 class="text-sm font-semibold tracking-tight">{m["live.preview.title"]()}</h2>
+		{:else if !enabled}
+			<p data-testid="preview-off" class="text-muted-foreground text-sm">{m["live.preview.offShort"]()}</p>
+		{/if}
+		<!-- gap-4: a compact action's touch overlay reaches 8 px past its box,
+		     which still leaves 8 px of clearance before the toggle. -->
+		<div class="ms-auto flex items-center gap-4">
+			{@render actions?.()}
+			<Button
+				class="gap-1.5 transition"
+				data-testid="preview-toggle"
+				aria-pressed={enabled}
+				title={m["live.preview.toggleAria"]()}
+				onclick={toggle}
+				size="sm"
+				variant={enabled ? 'secondary' : 'default'}
+			>
+				{#if enabled}
+					<EyeOff aria-hidden="true" class="size-3.5" />
+					{m["live.preview.stop"]()}
+				{:else}
+					<Eye aria-hidden="true" class="size-3.5" />
+					{m["live.preview.start"]()}
+				{/if}
+			</Button>
+		</div>
 	</div>
+
+	{@render notice?.()}
 
 	{#if enabled}
 		{#if previewUnavailable}
@@ -1218,7 +1242,7 @@ const tierLabel = $derived.by(() => {
 				<AudioLevelMeter {rmsDb} {peakDb} />
 			</div>
 		{/if}
-	{:else}
+	{:else if titled}
 		<p data-testid="preview-off" class="text-muted-foreground text-sm">
 			{m["live.preview.off"]()}
 		</p>
