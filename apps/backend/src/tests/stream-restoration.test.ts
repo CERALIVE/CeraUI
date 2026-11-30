@@ -14,13 +14,14 @@
  * real on-disk marker rather than by reading the code.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import fs, { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 
+import { triggerNetworkInterfacesChange } from "../modules/network/network-interfaces.ts";
 import {
 	type ArmedStreamConfig,
 	type ArmedStreamMarker,
@@ -34,6 +35,7 @@ import {
 	type StreamStopCause,
 	writeArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
+import * as srtla from "../modules/streaming/srtla.ts";
 import {
 	armStreamRestoration,
 	type RestorationLaunchOutcome,
@@ -42,8 +44,13 @@ import {
 	type StreamRestorationDeps,
 	settleStreamRestoration,
 } from "../modules/streaming/stream-restoration.ts";
+import * as orchestrator from "../modules/streaming/stream-session-orchestrator.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
+import * as streaming from "../modules/streaming/streaming.ts";
 import type { EngineRuntimeState } from "../modules/streaming/streaming-backend.ts";
+import * as session from "../modules/streaming/streamloop/session.ts";
+import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
+import * as launch from "../modules/streaming/streamloop/start-stream.ts";
 
 const BOOT_A = "11111111-1111-4111-8111-111111111111";
 const BOOT_B = "22222222-2222-4222-8222-222222222222";
@@ -126,6 +133,76 @@ const eligible = {
 	currentBootId: BOOT_A,
 	elapsedMs: 0,
 };
+
+describe("a restored stream keeps following network changes", () => {
+	test.each(["live", "refused", "retired"] as const)(
+		"a network change after a %s restoration",
+		async (outcome) => {
+			plant();
+			let changed = false;
+			const prepare = spyOn(
+				preparation,
+				"prepareSrtlaIpAddresses",
+			).mockImplementation(async () => ({ ok: true, changed }) as never);
+			const reload = spyOn(srtla, "restartSrtla").mockImplementation(() => {});
+			const spies = [
+				prepare,
+				reload,
+				spyOn(streaming, "getIsStreaming").mockReturnValue(true),
+				spyOn(streaming, "validateConfig").mockResolvedValue({
+					pipeline: {} as never,
+					srtlaAddr: "203.0.113.1",
+					srtlaPort: 5000,
+					streamid: "constructed",
+				}),
+				spyOn(launch, "startStream").mockResolvedValue(
+					outcome === "refused"
+						? {
+								success: false,
+								error: "refused",
+								reason: "refused",
+								phase: "spawn-sender",
+							}
+						: { success: true },
+				),
+				spyOn(orchestrator, "startStreamSession").mockImplementation(
+					async (request) => {
+						await request
+							.launch({ attemptId: "restore", generation: 91 } as never)
+							.catch(() => {});
+						return {
+							result: outcome === "refused" ? "failed" : "started",
+						} as never;
+					},
+				),
+			];
+			try {
+				await runStreamRestoration({
+					marker: markerDeps(),
+					runtimeState: async () => "idle",
+					lifecycleState: () => "idle",
+					awaitRecovery: async () => {},
+					publish: () => {},
+					now: () => 1_000,
+				});
+				if (outcome === "retired") {
+					await session.retireGenerationResources(91);
+				}
+				prepare.mockClear();
+				changed = true;
+				triggerNetworkInterfacesChange();
+				await new Promise<void>((resolve) => setImmediate(resolve));
+
+				const follows = outcome === "live" ? 1 : 0;
+				expect(prepare).toHaveBeenCalledTimes(follows);
+				expect(reload).toHaveBeenCalledTimes(follows);
+			} finally {
+				await session.retireGenerationResources(91);
+				for (const spy of spies) spy.mockRestore();
+			}
+		},
+	);
+});
 
 describe("decideStreamRestoration — every gate blocks on its own", () => {
 	test("all gates satisfied — and only then — restores", () => {
