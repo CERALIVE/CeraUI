@@ -20,12 +20,12 @@ Retirement (image-building-pipeline PR #115): the dispatcher rules and policy-ro
 | Capability contract service (engine emits, CeraUI consumes; cache + fallback ladder; `encoders[]`, `transports` + `getSupportedTransports()`) | `modules/streaming/capabilities.ts` (`getCapabilities`) |
 | Transport resolver + protocol registry (srtla/rist active, srt reserved; RIST capability-gated via `ristAvailable`) | `modules/streaming/transport/` (`resolveStreamEndpoint`, `registry.ts`, `rist-adapter.ts`) |
 | Pipeline registry (derived from the capability contract; `initPipelines` is async) | `modules/streaming/pipelines.ts` |
-| Engine connection resilience (bounded boot retry → periodic recheck; heals `engine-unavailable` and re-broadcasts caps/pipelines/sources) | `modules/streaming/engine-reconnect.ts` (`initEngineConnection`) |
+| Engine connection resilience (one availability owner, idle control checks, bounded retry, and separate read-only lifecycle recovery) | `modules/streaming/engine-reconnect.ts` and `engine-control-loss.ts` |
 | Cerastream engine backend (structured IPC, `@ceralive/cerastream`) | `modules/streaming/cerastream-backend.ts` |
 | Structured engine error → notification (Task-7 table swap, no regex); `mapCerastreamError()` maps a `RuntimeErrorEvent` to a Tier-2 code string (T16) | `modules/streaming/cerastream-error-mapping.ts` |
 | srtla binding calls (flux — check `../../../srtla/AGENTS.md` first) | `modules/streaming/srtla.ts` |
 | srtla per-link telemetry → `status.linkTelemetry` (incl. the MEASURED `bitrate_bps` per link + the summed `measured_bps` — the only honest live bitrate; `engine_bitrate.applied_kbps` is a setpoint) | `modules/streaming/link-telemetry.ts` (`buildLinkTelemetry`) |
-| **Which PHYSICAL device a telemetry row is (twin disambiguation) — the `link_id` registry, the resolution ladder, and the port label** | `modules/streaming/link-registry.ts` (`registerBondIdentities`, `portLabelFromIdPath`) + `link-telemetry-rows.ts` (`buildLinkRows`); contract below → …AND A TELEMETRY ROW IS A PHYSICAL DEVICE |
+| **Which PHYSICAL device a telemetry row is (twin disambiguation) — the `link_id` registry, the resolution ladder, and the port label** | `modules/streaming/link-registry.ts` (`registerBondIdentities`) + `@ceraui/rpc` `modems.schema.ts` (`portLabelFromIdPath`) + `link-telemetry-rows.ts` (`buildLinkRows`); contract below → …AND A TELEMETRY ROW IS A PHYSICAL DEVICE |
 | **The sender's own bind-map verdict → the ONE normalized stream → `status.bond_mapping`** | `modules/streaming/link-mapping-report.ts` (`ingestSenderBindMapReport`, `isBondMappingActive`, `buildBondMapping`) |
 | Stream lifecycle (spawn supervision, start/stop, autostart, exec paths) | `modules/streaming/streamloop/` (barrel: `modules/streaming/streamloop.ts`) |
 | Authoritative stream-session lifecycle (UI/autostart/remote arbitration, cancellation generations, boot adoption) | `modules/streaming/stream-session-orchestrator.ts` |

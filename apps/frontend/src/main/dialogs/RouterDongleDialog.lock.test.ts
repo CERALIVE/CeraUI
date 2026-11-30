@@ -408,6 +408,40 @@ describe("the credential reaches the RPC and nothing else", () => {
 		await fireEvent.input(field, { target: { value } });
 	}
 
+	it("confirms fallback sign-in without promising settings, before and after the roster settles", async () => {
+		setCredentials.mockResolvedValue({
+			success: true,
+			verification: "verified",
+		});
+		const fallback = { kernel_default_missing: true } as const;
+		const { rerender } = open(dongle({ state: "locked" }, fallback));
+		const lockedCopy = screen.getByTestId("dongle-lock-message").textContent;
+
+		await type(SECRET);
+		await fireEvent.click(screen.getByTestId("dongle-lock-submit"));
+		const outcome = await screen.findByTestId("dongle-lock-outcome");
+		const successCopy = outcome.textContent;
+		await rerender({
+			modem: dongle(
+				{ state: "unlocked", detail: { credential_configured: true } },
+				fallback,
+			),
+		});
+
+		expect(setCredentials).toHaveBeenCalledTimes(1);
+		expect(successCopy).toContain("Signed in");
+		expect(screen.queryByTestId("dongle-lock-submit")).toBeNull();
+		expect(screen.queryByTestId("dongle-controls")).toBeNull();
+		expect(screen.getByTestId("dongle-no-controls").textContent?.trim()).toBe(
+			m["network.routerCellular.control.routeMissing"](),
+		);
+		const settledCopy = screen.getByTestId("dongle-lock-message").textContent;
+		expect(settledCopy).toContain("Signed in");
+		expect.soft(lockedCopy).not.toMatch(/sign in to see its settings/i);
+		expect.soft(successCopy).not.toMatch(/settings are available/i);
+		expect.soft(settledCopy).not.toMatch(/settings are available/i);
+	});
+
 	it("keeps a pending draft local and clears it only after verification", async () => {
 		let release: ((value: { success: boolean }) => void) | undefined;
 		setCredentials.mockReturnValue(
@@ -486,6 +520,24 @@ describe("the credential reaches the RPC and nothing else", () => {
 		expect((testid("dongle-lock-submit") as HTMLButtonElement).disabled).toBe(
 			false,
 		);
+	});
+
+	it("waits for the admin address before submitting a typed credential", async () => {
+		const modem = dongle({ state: "locked" });
+		const { rerender } = open({ ...modem, router_admin: undefined });
+		await type(SECRET);
+		expect(
+			screen.getByTestId<HTMLButtonElement>("dongle-lock-submit").disabled,
+		).toBe(true);
+		await fireEvent.keyDown(screen.getByTestId("dongle-lock-password"), {
+			key: "Enter",
+		});
+		expect(setCredentials).not.toHaveBeenCalled();
+
+		await rerender({ modem });
+		expect(
+			screen.getByTestId<HTMLButtonElement>("dongle-lock-submit").disabled,
+		).toBe(false);
 	});
 
 	it("a rejected credential renders `auth_failed` in the operator's own words", async () => {
@@ -689,11 +741,68 @@ describe("a dongle that wants a credential opens on the credential", () => {
 });
 
 describe("the vendor's own page stays available, as the SECONDARY affordance", () => {
+	const router = (modem: Modem): Modem => ({
+		...modem,
+		device_class: "router-ethernet",
+		availability_reason: "router_direct",
+	});
+
+	it("offers sign-in but not the vendor page when the proxy route is unavailable", () => {
+		const fallback = { kernel_default_missing: true, reachable: true } as const;
+		open(router(dongle({ state: "locked" }, fallback)));
+
+		expect(testid("dongle-admin-note")?.textContent?.trim()).toBe(
+			"http://192.168.8.1",
+		);
+		expect(testid("dongle-open-admin")).toBeNull();
+		expect(testid("dongle-lock-form")).not.toBeNull();
+		expect(
+			testid("modem-unavailability-availability")?.textContent?.trim(),
+		).toBe(m["network.routerCellular.control.routeMissing"]());
+	});
+
 	it("a locked dongle still offers the admin-UI button beside the login", () => {
 		// The proxied page is the fallback, not the primary path — but it must not
 		// disappear just because a login exists.
-		open(dongle({ state: "locked" }));
+		open(router(dongle({ state: "locked" })));
 		expect(testid("dongle-open-admin")).not.toBeNull();
 		expect(testid("dongle-lock-form")).not.toBeNull();
+		expect(
+			testid("modem-unavailability-availability")?.textContent?.trim(),
+		).toBe(m["network.cellular.routerSettings.webUi"]());
+	});
+
+	it("keeps the firmware and operation refusals without sending fallback users to the vendor page", () => {
+		const lock = {
+			state: "locked",
+			detail: {
+				credential_configured: false,
+				sub_reason: "unsupported-profile",
+			},
+		} as const;
+		open(router(dongle(lock, { kernel_default_missing: true })));
+
+		expect(testid("dongle-lock-form")).toBeNull();
+		expect(testid("dongle-open-admin")).toBeNull();
+		for (const [id, key] of [
+			[
+				"dongle-lock-message",
+				"network.routerCellular.lock.cause.unsupportedProfile",
+			],
+			[
+				"dongle-unavailable-wifi-reason",
+				"network.routerCellular.unavailable.wifi.reason",
+			],
+			[
+				"dongle-unavailable-reboot-reason",
+				"network.routerCellular.unavailable.reboot.reason",
+			],
+		] as const) {
+			const text = testid(id)?.textContent?.trim();
+			expect(text).toBe(m[key]());
+			expect
+				.soft(text)
+				.not.toMatch(/use (?:the dongle's|its) own web interface/i);
+		}
 	});
 });

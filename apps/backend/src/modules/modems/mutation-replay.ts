@@ -42,7 +42,7 @@ import {
 
 import {
 	reconciledMutationJournalRevision,
-	refreshMutationBlocks,
+	reconcileMutationBlocks,
 } from "./mutation-blocks.ts";
 import {
 	commitMutationEntry,
@@ -74,6 +74,7 @@ import {
 	stopMutationRecovery,
 } from "./mutation-recovery-owner.ts";
 import { captureModemState, rollbackMutation } from "./mutation-rollback.ts";
+import { replayDeviceAbsenceProven } from "./router-subnet-recovery-device.ts";
 // Side-effect imports: register each kind's rollback handler. Replay must not be
 // the first caller to discover a kind has no way back — that would report an
 // `unavailable` rollback for a mutation that is perfectly restorable.
@@ -133,9 +134,23 @@ async function replayEntry(
 	}
 
 	if (action === "recheck-presence") {
-		const present = (await captureModemState(entry.stableKey)) !== undefined;
+		let present: boolean | undefined;
+		try {
+			present = (await captureModemState(entry.stableKey)) !== undefined;
+		} catch (err) {
+			// A settled row owes no rollback. Keep its existing refusal when
+			// presence is unknown, without making the global replay incomplete.
+			logger.warn("could not recheck modem presence during replay", {
+				module: "modems",
+				stableKey: entry.stableKey,
+				err,
+			});
+		}
 		assertMutationJournalRevision(revision);
-		const target = presenceRecheckTarget(entry.state, present);
+		const target =
+			present === undefined
+				? undefined
+				: presenceRecheckTarget(entry.state, present);
 		if (target === undefined) {
 			tally.blocked += 1;
 			return;
@@ -159,6 +174,9 @@ async function replayEntry(
 		return;
 	}
 	if (outcome === "absent") {
+		if (!(await replayDeviceAbsenceProven(entry))) {
+			throw new ReplayPresenceUnknownError();
+		}
 		await fenced(entry, revision, () =>
 			advance(
 				entry,
@@ -181,21 +199,31 @@ async function replayEntry(
 	tally.blocked += 1;
 }
 
+class ReplayPresenceUnknownError extends Error {
+	override readonly name = "ReplayPresenceUnknownError";
+	constructor() {
+		super("modem absence could not be confirmed for replay");
+	}
+}
+
 export async function runMutationReplay(): Promise<ReplaySummary> {
 	const tally = { rolledBack: 0, pruned: 0, blocked: 0, quarantined: 0 };
 	let unreadable = 0;
+	const damaged = new Set<string>();
 	try {
 		await settlePendingMutationRemovals();
 		for (const name of await listUnreadableSlots()) {
-			unreadable += 1;
+			damaged.add(name);
 			logger.error("modem mutation journal slot is unreadable; left in place", {
 				module: "modems",
 				slot: name,
 			});
 		}
-		// Readable entries still replay beside a damaged slot; the strict block
-		// publication below vetoes completion when the inventory changed meanwhile.
-		for (const hint of await listMutationEntries()) {
+		// Readable entries still replay beside a damaged slot. A row this second
+		// inventory could not read was not replayed, so the pass is incomplete.
+		for (const hint of await listMutationEntries(undefined, false, (slot) =>
+			damaged.add(slot),
+		)) {
 			try {
 				const revision = mutationJournalRevision();
 				const entry = await readMutationEntry(hint.stableKey);
@@ -213,7 +241,8 @@ export async function runMutationReplay(): Promise<ReplaySummary> {
 				});
 			}
 		}
-		await refreshMutationBlocks();
+		if ((await reconcileMutationBlocks()).unreadable.length > 0)
+			unreadable += 1;
 	} catch (err) {
 		unreadable += 1;
 		logger.error("modem mutation replay did not complete", {
@@ -221,7 +250,10 @@ export async function runMutationReplay(): Promise<ReplaySummary> {
 			err,
 		});
 	}
-	const summary: ReplaySummary = { ...tally, unreadable };
+	const summary: ReplaySummary = {
+		...tally,
+		unreadable: unreadable + damaged.size,
+	};
 	logger.info("modem mutation replay finished", {
 		module: "modems",
 		...summary,
@@ -232,9 +264,9 @@ export async function runMutationReplay(): Promise<ReplaySummary> {
 /** Settle submitted bookkeeping and read current blocks, without hardware rollback. */
 async function journalReadsCompletely(): Promise<boolean> {
 	await settlePendingMutationRemovals();
-	if ((await listUnreadableSlots()).length > 0) return false;
-	await refreshMutationBlocks();
-	return true;
+	const unreadable = await listUnreadableSlots();
+	const published = await reconcileMutationBlocks();
+	return unreadable.length === 0 && published.unreadable.length === 0;
 }
 
 export interface MutationRecoveryOptions {

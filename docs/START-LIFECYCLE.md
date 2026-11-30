@@ -204,8 +204,15 @@ An explicit operator Stop may additionally send a fresh Stop to confirm an unown
 engine; automatic reconciliation cannot use that effectful path. A positive idle
 event may settle an otherwise unowned running
 session, but never runs through outstanding launch/cleanup ownership.
-No new producer or wire field is needed. Launch config and resource-invariant
-reporting have small, separately routed streamloop modules.
+Only an advertised `attempt-scoped-start` on the launch socket enables
+`prepare-start` and `start.attempt_id`. The outer launch deadline and phase
+rollback share one transaction. If its scoped Start might have taken effect,
+rollback sends `cancel-start` for that ID on a separate handshaked socket.
+Neither the cancellation receipt nor an ownership refusal replaces a fresh
+liveness observation. A known pre-scoped schema or a successful capability
+reply without the token retains unscoped Start. Failed negotiation refuses
+Start. Before dispatch, deadline cleanup is launch-local; only dispatched
+unscoped Start can authorize legacy deadline Stop.
 
 Stop reserves one flight **synchronously, before any await**. Duplicate Stops join
 its answer; a configuration/capture-parked Stop joins the existing parked answer.
@@ -236,8 +243,30 @@ wire/schema change or replacing the original failure class/code. A possibly-effe
 Start whose rollback Stop is not acknowledged stays UNKNOWN; retries and replacement
 Starts are refused. Acquisition continuations recheck ownership after connect and
 subscribe, before assigning resources and immediately before dispatching Start.
-Temporary probe and adopted-session event authority are separate. Every deferred
-status-routing continuation checks its current client predicate before publication.
+
+Only a timely refusal proven to precede `Starting` skips the rollback Stop:
+`already_streaming`, `audio.device_not_found`, or `params.invalid` when the
+submitted request itself proves dispatch rejection (out-of-range wire bitrate)
+or pre-occupancy rejection (a custom layout missing a rectangle, or a preset
+layout with a rectangle, on the audited engine schema). Numeric geometry
+bounds are not proof because the producer can round differently. The typed binding
+code takes precedence; the binding's numeric mapping is used only if `data.code`
+is absent. `params.invalid` alone proves nothing about admission: it is also
+returned after `Starting`, as is the generic video `device.not_found`.
+Attempt-owned rollback still releases the launch resources and preserves the
+original refusal. The lifecycle starts one bounded read-only reconciliation on
+a fresh connection. It adopts current concordant live, settles on current
+concordant idle, and retains UNKNOWN and protection on silence or unconfirmed
+evidence. A superseding Stop invalidates the probe before it can adopt or settle.
+
+Ambiguous outcomes, including a late refusal, timeout or lost reply, retain the
+existing global rollback Stop. That Stop cannot target the Start's own session
+and may end a different one. Replacing it requires a published producer contract
+for attempt-scoped cancellation.
+Temporary probe and adopted-session event authority are separate. Temporary
+status frames are evidence only. The first frame wakes the probe, but settlement
+uses the newest accepted frame, including later frames from the same socket read.
+Only adoption hands subsequent status routing to that session's client fence.
 
 `streamLiveness()` is the consumer admission accessor: `streaming | idle | unknown`.
 Its leaf module is `apps/backend/src/modules/streaming/stream-liveness.ts`; the
@@ -335,7 +364,7 @@ require — each row is a site that was found and mapped.
 | 14 | **subscribe** connection lost (`CerastreamConnectionError`) | `cerastream-backend.ts:449-451` | `subscribe` | `engine_unavailable` | no |
 | 15 | start-RPC `-32000` unsupported_version | `errors.js:74` | `start-rpc` | `protocol_incompatible` | no |
 | 16 | start-RPC `-32602` params.invalid | `errors.js:75` | `start-rpc` | `start_invalid` | no |
-| 17 | start-RPC `-32002` already_streaming | `errors.js:77` | `start-rpc` | `engine_internal` | no |
+| 17 | start-RPC `-32002` already_streaming | `errors.js:77` | `start-rpc` | `engine_internal`; no rollback Stop and liveness unknown when `data.code` is `cerastream.state.already_streaming` or absent (`startRefusedAsAlreadyStreaming`; see [Session ownership](#session-ownership-state-machine-exists-host-proof-board-qualification-owed)) | no |
 | 18 | start-RPC `-32003` device.not_found | `errors.js:78` | `start-rpc` | `start_invalid` | no |
 | 19 | start-RPC `-32603` internal | `errors.js:82` | `start-rpc` | `engine_internal` | no |
 | 20 | client **request timeout** (10s) on the `start` RPC | client `client.js:9` (`requestTimeoutMs: 10_000`) | `start-rpc` | `start_timeout` | no |
@@ -630,7 +659,7 @@ follows an engine-loss stop. It renders an amber band and a Stop exactly when
 | `stopping` | `false` | pending | yes, as one continuous "Stopping..." |
 | any, including `stopping` retained after a lost reply, or absent | `false` | unresolved (pressed, not settled by the device) | yes: failure or "not confirmed yet" copy and an enabled Stop (FIX-16-FRONT3) |
 | any, including held `idle`, `starting`, or absent | `false` | none pending; current Start's recovery evidence exhausted | yes: existing unconfirmed copy and enabled operator Stop (FIX-16-F8) |
-| `reconciling` or `stop_failed` | `true` | any | no: the live cockpit's Stop is on screen |
+| `reconciling` or `stop_failed` | `true` | any | no: the live cockpit's Stop asks first, once the current connection reports `true` |
 | `idle`, `starting`, `streaming`, `reconfiguring`, absent; `stopping` with no pending Stop | any | none unresolved and no exhausted Start | no: unchanged |
 
 Local optimism never hides it (FIX-16-C3). The optimistic live cockpit that a

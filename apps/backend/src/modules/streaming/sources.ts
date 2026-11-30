@@ -67,6 +67,7 @@ import { framerateSchema, resolutionSchema } from "@ceraui/rpc/schemas";
 import type { LastSeenDevice } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastMsg } from "../../rpc/compat.ts";
+import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { clearHdmiSignalErrorOnRecovery } from "../system/hdmi-signal-notification.ts";
@@ -1122,6 +1123,9 @@ export function noteStreamedSourceCommitted(): boolean {
 		config.last_streamed_source_stable_id = stableId;
 	}
 	saveConfig();
+	// The start's own answer carries no config, so the cleared identity is
+	// published here or open tabs keep it until some later write.
+	broadcastConfig(config);
 	logger.info("sources: last-streamed source committed", {
 		source: sourceId,
 		stableId,
@@ -1160,6 +1164,10 @@ let engineDeviceCache: CaptureDevice[] = [];
 // `@ceraui/rpc` `CaptureDevice`, `fromEngineDevice()`, or the video whitelist
 // copy — because those all drop the join key. `buildSources` never reads it.
 let engineAudioDeviceCache: EngineAudioDevice[] = [];
+let audioCardScan: { complete: boolean } | undefined;
+let observedAudioCardScan: typeof audioCardScan;
+let audioProbeSequence = 0;
+let appliedAudioProbeSequence = 0;
 
 // The last ENGINE-AUTHORED row for every video device this process has probed,
 // keyed by `input_id`. Monotonic like `sessionSeenDeviceSnapshots` — a device
@@ -1366,10 +1374,31 @@ export function getEngineAudioDevices(): EngineAudioDevice[] {
 	return engineAudioDeviceCache;
 }
 
+/** A new kernel scan invalidates launch evidence, not the last-known display. */
+export function beginAudioCardScan(): () => boolean {
+	const scan = { complete: false };
+	audioCardScan = scan;
+	return () => {
+		if (audioCardScan !== scan) return false;
+		scan.complete = true;
+		return true;
+	};
+}
+
+export function getObservedEngineAudioDevices():
+	| readonly EngineAudioDevice[]
+	| undefined {
+	if (audioCardScan !== undefined && observedAudioCardScan === audioCardScan)
+		return engineAudioDeviceCache;
+	return undefined;
+}
+
 /** One answered `list-devices` probe, mapped but NOT yet applied to the caches. */
 interface EngineDeviceProbe {
 	devices: CaptureDevice[];
 	audio: EngineAudioDevice[];
+	audioScan: typeof audioCardScan;
+	audioSequence: number;
 	// The operator-write token as it stood when this probe was DISPATCHED, so a
 	// round-trip that was already in flight when a selection was saved commits a
 	// view that is correctly marked older than that selection.
@@ -1385,10 +1414,16 @@ interface EngineDeviceProbe {
  */
 async function probeEngineDevices(
 	deps: EngineDeviceCacheDeps,
+	current: () => boolean = () => true,
 ): Promise<EngineDeviceProbe | undefined> {
 	const selectionToken = sourceSelectionToken;
+	const audioScan = audioCardScan?.complete ? audioCardScan : undefined;
+	const audioSequence = ++audioProbeSequence;
 	try {
 		const result = await deps.fetchEngineDevices();
+		// A caller torn down while the probe was in flight keeps nothing, not
+		// even the identities a later failed probe would fall back to.
+		if (!current()) return undefined;
 		const devices = result.devices.map((d) => {
 			return fromEngineDevice({
 				input_id: d.input_id,
@@ -1406,6 +1441,8 @@ async function probeEngineDevices(
 		return {
 			devices,
 			selectionToken,
+			audioScan,
+			audioSequence,
 			// Parallel AUDIO cache (T4): an EXPLICIT field copy of the audio entries
 			// that preserves the producer-owned join keys verbatim. It is NOT routed
 			// through the video whitelist copy above or `fromEngineDevice()`, both of
@@ -1497,12 +1534,12 @@ function withKnownEngineMetadata(
  * audio list CHANGED. Lazily imported to break the `audio.ts → sources.ts` cycle
  * (the same shape `devices.ts` uses for `onDevicesChanged`); never rejects.
  */
-type EngineAudioChangeHandler = () => void;
+type EngineAudioChangeHandler = (current: () => boolean) => void;
 
-const defaultEngineAudioChangeHandler: EngineAudioChangeHandler = () => {
+const defaultEngineAudioChangeHandler: EngineAudioChangeHandler = (current) => {
 	void import("./audio.ts")
 		.then(({ reresolveAudioForEngineChange }) =>
-			reresolveAudioForEngineChange(),
+			reresolveAudioForEngineChange(current),
 		)
 		.catch((err) =>
 			logger.debug("sources: audio re-resolve after engine change failed", {
@@ -1540,23 +1577,49 @@ export function setEngineAudioChangeHandler(
  */
 function commitEngineDevices(
 	devices: readonly CaptureDevice[],
-	audio?: readonly EngineAudioDevice[],
+	audio?: Pick<EngineDeviceProbe, "audio" | "audioScan" | "audioSequence">,
 	viewSelectionToken: number = sourceSelectionToken,
+	// The committing caller's guard, carried into the queued audio re-resolve.
+	current: () => boolean = () => true,
 ): void {
 	engineDeviceCache = [...devices];
 	engineViewSelectionToken = viewSelectionToken;
-	let audioChanged = false;
-	if (audio !== undefined) {
-		const next = JSON.stringify(audio);
-		audioChanged = next !== JSON.stringify(engineAudioDeviceCache);
-		engineAudioDeviceCache = [...audio];
-	}
 	recordObservedDevices(engineDeviceCache);
 	// Deliberately on EVERY commit, not only a changed one: a transient
 	// `timing is invalid` dmesg line raises the notification while the engine's
 	// own view never varies, so a change-gated hook would never retract it.
 	clearHdmiSignalErrorOnRecovery(engineDeviceCache);
-	if (audioChanged) engineAudioChangeHandler();
+	if (audio !== undefined) commitEngineAudioDevices(audio, current);
+}
+
+function commitEngineAudioDevices(
+	probe: Pick<EngineDeviceProbe, "audio" | "audioScan" | "audioSequence">,
+	current: () => boolean,
+): void {
+	const hadEvidence = getObservedEngineAudioDevices() !== undefined;
+	const isCurrentScan = probe.audioScan === audioCardScan;
+	// A probe begun before the scan cannot replace evidence for the new scan.
+	if (
+		probe.audioSequence < appliedAudioProbeSequence ||
+		(hadEvidence && !isCurrentScan)
+	)
+		return;
+	appliedAudioProbeSequence = probe.audioSequence;
+	const changed =
+		JSON.stringify(probe.audio) !== JSON.stringify(engineAudioDeviceCache);
+	engineAudioDeviceCache = probe.audio;
+	observedAudioCardScan = probe.audioScan;
+	if (
+		changed ||
+		(!hadEvidence && getObservedEngineAudioDevices() !== undefined)
+	)
+		engineAudioChangeHandler(current);
+}
+
+/** The audio scanner needs a new producer answer without replacing the video view. */
+export async function refreshEngineAudioDevices(): Promise<void> {
+	const probe = await probeEngineDevices(defaultEngineDeviceCacheDeps);
+	if (probe !== undefined) commitEngineAudioDevices(probe, () => true);
 }
 
 /**
@@ -1569,10 +1632,12 @@ function commitEngineDevices(
  */
 export async function tryRefreshEngineDeviceCache(
 	deps: EngineDeviceCacheDeps = defaultEngineDeviceCacheDeps,
+	current: () => boolean = () => true,
 ): Promise<boolean> {
-	const probe = await probeEngineDevices(deps);
-	if (probe === undefined) return false;
-	commitEngineDevices(probe.devices, probe.audio, probe.selectionToken);
+	const probe = await probeEngineDevices(deps, current);
+	// A caller torn down while the probe was in flight commits nothing.
+	if (probe === undefined || !current()) return false;
+	commitEngineDevices(probe.devices, probe, probe.selectionToken, current);
 	return true;
 }
 
@@ -1584,8 +1649,9 @@ export async function tryRefreshEngineDeviceCache(
  */
 export async function refreshEngineDeviceCache(
 	deps: EngineDeviceCacheDeps = defaultEngineDeviceCacheDeps,
+	current: () => boolean = () => true,
 ): Promise<CaptureDevice[]> {
-	await tryRefreshEngineDeviceCache(deps);
+	await tryRefreshEngineDeviceCache(deps, current);
 	return engineDeviceCache;
 }
 
@@ -1594,6 +1660,7 @@ export async function refreshEngineDeviceCache(
 export function resetEngineDeviceCache(): void {
 	engineDeviceCache = [];
 	engineAudioDeviceCache = [];
+	observedAudioCardScan = undefined;
 	sessionSeenDeviceSnapshots.clear();
 	lastEngineVideoDevices.clear();
 	lastBroadcastSources = undefined;
@@ -1724,7 +1791,7 @@ export function reconcileConfiguredSourceIdentity(
 		config.selected_video_input = successor;
 	}
 	saveConfig();
-	broadcastMsg("config", getConfig());
+	broadcastConfig(getConfig());
 	logger.info(
 		"sources: configured source re-enumerated under a new node path — migrated by stable identity",
 		{ from: configured, to: successor },
@@ -1763,7 +1830,7 @@ export function broadcastSources(): void {
  */
 function clampPersistedModeAndEcho(sources: readonly StreamSource[]): void {
 	if (reconcilePersistedDeviceMode(sources)) {
-		broadcastMsg("config", getConfig());
+		broadcastConfig(getConfig());
 	}
 }
 
@@ -1794,8 +1861,10 @@ function broadcastSourcesIfChanged(): void {
  */
 export async function refreshAndBroadcastSources(
 	deps: EngineDeviceCacheDeps = defaultEngineDeviceCacheDeps,
+	current: () => boolean = () => true,
 ): Promise<void> {
-	await refreshEngineDeviceCache(deps);
+	await refreshEngineDeviceCache(deps, current);
+	if (!current()) return;
 	broadcastSources();
 }
 
@@ -1943,7 +2012,7 @@ export async function refreshSourcesForHotplug(
 	}
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
-		probe.audio,
+		probe,
 		probe.selectionToken,
 	);
 	broadcastSources();
@@ -2008,7 +2077,7 @@ async function runSignalRecheck(
 	if (probe === undefined) return;
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
-		probe.audio,
+		probe,
 		probe.selectionToken,
 	);
 	broadcastSourcesIfChanged();

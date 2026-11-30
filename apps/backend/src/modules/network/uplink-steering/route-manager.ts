@@ -1,5 +1,11 @@
 import { run } from "../../../helpers/run.ts";
 import { parseDefaultRouteInterface } from "../connectivity-candidates.ts";
+import {
+	effectFailure,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
 import type { RouteProvisioning, UplinkRoutePlan } from "./applier.ts";
 import { markForSlot, slotForManagedTable } from "./mark-layout.ts";
 import { asRouteError } from "./route-errors.ts";
@@ -21,8 +27,11 @@ import {
 import {
 	ensureManagedTableRoute,
 	flushRouteTable,
+	retireManagedTableRoute,
 	rollbackManagedTableRoute,
 	type TableChanges,
+	UnrolledRouteEffects,
+	wroteTableRoute,
 } from "./route-table-ownership.ts";
 
 export type {
@@ -129,15 +138,21 @@ async function ensureUplinkRouteInner(
 				sourceAddress: source.sourceAddress,
 				sourceRulePriority: source.priority,
 			};
-			await deps.run("ip", sourceRuleArgv("del", stale));
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", sourceRuleArgv("del", stale)),
+			);
 			removedSourceRules.push(stale);
 		}
 		if (plan.sourceRulePriority !== undefined && !hasSourceRule(rules, plan)) {
-			await deps.run("ip", sourceRuleArgv("add", plan));
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", sourceRuleArgv("add", plan)),
+			);
 			createdSourceRule = true;
 		}
 		if (!hasFwmarkRule(rules, plan)) {
-			await deps.run("ip", fwmarkRuleArgv("add", plan));
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", fwmarkRuleArgv("add", plan)),
+			);
 			createdFwmarkRule = true;
 		}
 	} catch (error) {
@@ -151,7 +166,9 @@ async function ensureUplinkRouteInner(
 		try {
 			await rollbackUplinkRoute(provisioning, deps);
 		} catch (rollbackError) {
-			throw new AggregateError(
+			if (rollbackError instanceof UnrolledRouteEffects)
+				throw rollbackError.following(error);
+			throw effectFailure(
 				[error, rollbackError],
 				"route provisioning and rollback both failed",
 			);
@@ -172,16 +189,55 @@ export async function rollbackUplinkRoute(
 	deps: UplinkRouteManagerDeps = defaultDeps,
 ): Promise<void> {
 	const { route } = provisioning;
-	if (provisioning.createdFwmarkRule) {
-		await deps.run("ip", fwmarkRuleArgv("del", route));
+	const unrolled = (cause: unknown) =>
+		new UnrolledRouteEffects(
+			provisioning,
+			(netdev) => retireUplinkRoute(provisioning, { run: deps.run }, netdev),
+			cause,
+		);
+	// No rule write follows a failed check; the refusal carries this attempt's writes.
+	try {
+		if (provisioning.createdFwmarkRule) {
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", fwmarkRuleArgv("del", route)),
+			);
+		}
+		if (provisioning.createdSourceRule) {
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", sourceRuleArgv("del", route)),
+			);
+		}
+		for (const source of provisioning.removedSourceRules ?? []) {
+			if (deps.current?.() !== false)
+				await interfaceEffect(deps.current, () =>
+					deps.run("ip", sourceRuleArgv("add", source)),
+				);
+		}
+		await rollbackManagedTableRoute(provisioning, deps);
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) throw unrolled(error);
+		throw error;
 	}
-	if (provisioning.createdSourceRule) {
-		await deps.run("ip", sourceRuleArgv("del", route));
+}
+
+/** Remove a refused rollback's own writes that are still present; never flush a table. */
+async function retireUplinkRoute(
+	provisioning: RouteProvisioning,
+	deps: UplinkRouteManagerDeps,
+	netdev: InterfaceCheck | undefined,
+): Promise<void> {
+	const { route } = provisioning;
+	try {
+		const rules = await deps.run("ip", ["rule", "show"]);
+		if (provisioning.createdFwmarkRule && hasFwmarkRule(rules, route))
+			await deps.run("ip", fwmarkRuleArgv("del", route));
+		if (provisioning.createdSourceRule && hasSourceRule(rules, route))
+			await deps.run("ip", sourceRuleArgv("del", route));
+		if (wroteTableRoute(provisioning))
+			await retireManagedTableRoute(route, deps, netdev);
+	} catch (error) {
+		throw asRouteError(route.ifname, error);
 	}
-	for (const source of provisioning.removedSourceRules ?? []) {
-		await deps.run("ip", sourceRuleArgv("add", source));
-	}
-	await rollbackManagedTableRoute(provisioning, deps);
 }
 
 export async function removeUplinkRoute(
@@ -191,10 +247,14 @@ export async function removeUplinkRoute(
 	try {
 		const rules = await deps.run("ip", ["rule", "show"]);
 		if (hasFwmarkRule(rules, plan)) {
-			await deps.run("ip", fwmarkRuleArgv("del", plan));
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", fwmarkRuleArgv("del", plan)),
+			);
 		}
 		if (hasSourceRule(rules, plan)) {
-			await deps.run("ip", sourceRuleArgv("del", plan));
+			await interfaceEffect(deps.current, () =>
+				deps.run("ip", sourceRuleArgv("del", plan)),
+			);
 		}
 		if (plan.managed) {
 			await flushRouteTable(deps, plan.table);

@@ -30,8 +30,14 @@ import {
 	saveConfig,
 	setConfigFilePath,
 } from "../modules/config.ts";
-import { setMockAudioDevicesProvider } from "../modules/streaming/audio.ts";
-import { primaryAudioInputId } from "../modules/streaming/audio-inputs.ts";
+import {
+	broadcastAudioSources,
+	setMockAudioDevicesProvider,
+} from "../modules/streaming/audio.ts";
+import {
+	launchAudioPlan,
+	primaryAudioInputId,
+} from "../modules/streaming/audio-inputs.ts";
 import {
 	initAudioMeterBridge,
 	settleAudioMeterBridge,
@@ -52,6 +58,7 @@ import {
 	getIsStreaming,
 	updateStatus,
 } from "../modules/streaming/streaming.ts";
+import * as websocket from "../modules/ui/websocket-server.ts";
 import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
 import * as procedures from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
@@ -180,7 +187,7 @@ beforeEach(async () => {
 						case "hello":
 							result = {
 								protocol: PROTOCOL_VERSION,
-								schema_version: SCHEMA_VERSION,
+								schema_version: "0.24.0",
 								engine_version: "test",
 							};
 							break;
@@ -595,6 +602,154 @@ test("network source id maps only its embedded input, not a microphone", async (
 			},
 		],
 	});
+});
+
+async function unplugSecond(tracks = [1]) {
+	const saved = [entry("Primary"), entry("Second", tracks)];
+	expect((await save(saved)).success).toBe(true);
+	setMockAudioDevicesProvider(() => ({ Primary: "hw:CARD=primary" }));
+	return saved;
+}
+
+test("muting Primary succeeds while the saved Second input is unplugged", async () => {
+	const saved = await unplugSecond();
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	expect((await disk()).audio_inputs).toEqual([
+		{ ...entry("Primary"), mute: true },
+		saved[1],
+	]);
+	expect(buildInitialStatus().status).toMatchObject({
+		audio_mix_excluded: [{ id: "Second", reason: "unplugged" }],
+	});
+});
+
+test("an unplugged input keeps its saved slot so reconnect cannot strand the mix", async () => {
+	const saved = [
+		entry("Primary"),
+		{ ...entry("Second", [1, 2]), gain_db: -3, mute: true, delay_ms: 40 },
+		entry("Third", [2]),
+		entry("Fourth"),
+	];
+	expect((await save(saved)).success).toBe(true);
+	const { Second: _unplugged, ...remaining } = devices;
+	setMockAudioDevicesProvider(() => remaining);
+	expect(buildInitialStatus().status?.audio_mix_excluded).toMatchObject([
+		{ id: "Second", reason: "unplugged" },
+	]);
+	expect(await pick("Fifth")).toEqual({
+		success: false,
+		error: "audio_inputs_too_many",
+		applied: { relay_protocol: "srtla" },
+	});
+	expect(await change({ id: "Fifth", include: true })).toEqual({
+		success: false,
+		error: "audio_inputs_too_many",
+	});
+	expect((await disk()).audio_inputs).toEqual(saved);
+	expect((await disk()).asrc).toBe("Primary");
+
+	setMockAudioDevicesProvider(() => devices);
+	expect(buildInitialStatus().status?.audio_mix_excluded).toEqual([]);
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	const muted = [{ ...entry("Primary"), mute: true }, ...saved.slice(1)];
+	expect((await disk()).audio_inputs).toEqual(muted);
+	expect((await start()).audio?.inputs).toEqual(
+		muted.map(({ id, ...values }) => ({ input_id: devices[id], ...values })),
+	);
+});
+
+test("refreshing status after unplug keeps the still-attached mock input available", async () => {
+	await unplugSecond();
+	const sent = spyOn(websocket, "broadcastMsg");
+	try {
+		await broadcastAudioSources();
+		const status = sent.mock.calls.find(
+			([type, data]) =>
+				type === "status" &&
+				typeof data === "object" &&
+				data !== null &&
+				"audio_sources" in data,
+		)?.[1];
+		expect(status).toMatchObject({
+			audio_mix_excluded: [{ id: "Second", reason: "unplugged" }],
+		});
+	} finally {
+		sent.mockRestore();
+	}
+});
+
+test("Start omits an unplugged input when another input covers its tracks", async () => {
+	const saved = await unplugSecond();
+	expect((await start()).audio?.inputs).toEqual([
+		{
+			input_id: "hw:CARD=primary",
+			tracks: [1],
+			gain_db: 0,
+			mute: false,
+			delay_ms: 0,
+		},
+	]);
+	expect((await disk()).audio_inputs).toEqual(saved);
+});
+
+test("an unplugged saved input can be removed without reassigning tracks", async () => {
+	await unplugSecond([2]);
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	expect((await change({ id: "Second", include: false })).success).toBe(true);
+	expect((await disk()).audio_inputs).toEqual([
+		{ ...entry("Primary"), mute: true },
+	]);
+});
+
+test("removing the unplugged Track 1 input leaves Track 2 editable without changing routing", async () => {
+	const primary = entry("Primary", [2]);
+	expect((await save([primary, entry("Second")])).success).toBe(true);
+	setMockAudioDevicesProvider(() => ({ Primary: devices.Primary }));
+	expect((await change({ id: "Second", include: false })).success).toBe(true);
+	expect((await disk()).audio_inputs).toEqual([primary]);
+
+	expect(await change({ id: "Primary", mute: true })).toMatchObject({
+		success: true,
+		applied: { id: "Primary", mute: true },
+	});
+	expect(
+		await change({ id: "Primary", track: { number: 4, on: true } }),
+	).toEqual({
+		success: false,
+		error: "audio_tracks_gap",
+	});
+	expect((await disk()).audio_inputs).toEqual([{ ...primary, mute: true }]);
+});
+
+test("a saved RTMP embedded input stays visible but is not sent to a USB Start", async () => {
+	Object.assign(getConfig(), {
+		pipeline: "rtmp",
+		source: "rtmp",
+		asrc: "Auto",
+	});
+	expect((await save([entry("rtmp"), entry("Primary")])).success).toBe(true);
+	Object.assign(getConfig(), {
+		pipeline: "usb",
+		source: "usb",
+		asrc: "Primary",
+	});
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	expect(buildInitialStatus().status).toMatchObject({
+		audio_mix_excluded: [{ id: "rtmp", reason: "other_source" }],
+	});
+	expect((await start()).audio?.inputs).toEqual([
+		{
+			input_id: "hw:CARD=primary",
+			tracks: [1],
+			gain_db: 0,
+			mute: true,
+			delay_ms: 0,
+		},
+	]);
+	expect((await disk()).audio_inputs).toEqual([
+		entry("rtmp"),
+		{ ...entry("Primary"), mute: true },
+	]);
 });
 
 test("live mix update drives the published client once and persists applied values", async () => {
@@ -1091,6 +1246,112 @@ test("streaming mix levels survive a deferred No audio selection", async () => {
 	}
 });
 
+const twoInputs = [entry("Primary"), entry("Second", [2])];
+const twoInputsOnTheWire = [
+	{
+		input_id: "hw:CARD=primary",
+		tracks: [1],
+		gain_db: 0,
+		mute: false,
+		delay_ms: 0,
+	},
+	{
+		input_id: "hw:CARD=second",
+		tracks: [2],
+		gain_db: 0,
+		mute: false,
+		delay_ms: 0,
+	},
+];
+
+test.each(["test", "rtmp"])(
+	"No audio with a saved two-input mix starts with no audio at all on the %s pipeline and keeps the mix on disk",
+	async (pipeline) => {
+		getConfig().pipeline = pipeline;
+		await save(twoInputs);
+		await pick("No audio");
+		Object.assign(getConfig(), {
+			acodec: "aac",
+			delay: -120,
+			audio_backend: "pipewire",
+		});
+		const saved = await Bun.file(getConfigFilePath()).text();
+		expect((await start()).audio).toEqual({
+			backend: "pipewire",
+			mode: "none",
+			codec: "aac",
+			delay_ms: -120,
+		});
+		expect(getConfig().audio_inputs).toEqual(twoInputs);
+		expect(await Bun.file(getConfigFilePath()).text()).toBe(saved);
+	},
+);
+
+test("a saved config from before the fix with No audio and a two-input mix starts with no audio and keeps the file as it was", async () => {
+	await Bun.write(
+		getConfigFilePath(),
+		JSON.stringify({
+			pipeline: "test",
+			asrc: "No audio",
+			max_br: 8000,
+			srt_latency: 2000,
+			audio_inputs: twoInputs,
+		}),
+	);
+	await loadConfig();
+	expect(getConfig().audio_inputs).toEqual(twoInputs);
+	const loaded = await Bun.file(getConfigFilePath()).text();
+	expect((await start()).audio).toEqual({ mode: "none", delay_ms: 0 });
+	expect(await Bun.file(getConfigFilePath()).text()).toBe(loaded);
+});
+
+test("picking a microphone while a No audio Start is held keeps this stream silent, edits keep the mix, and the next Start sends it", async () => {
+	await save(twoInputs);
+	await pick("No audio");
+	holdStart = true;
+	const started = start();
+	await startObserved.promise;
+	await pick("Primary");
+	releaseStart?.();
+	expect((await started).audio).toEqual({ mode: "none" });
+	routeLiveProcedure();
+	expect(buildInitialStatus().status.audio_mix_active).toBe(false);
+	expect(await change({ id: "Second", gain_db: -6 })).toMatchObject({
+		success: true,
+		applies_next_start: true,
+	});
+	await backend.confirmStop();
+	holdStart = false;
+	requests = [];
+	expect((await start()).audio).toEqual({
+		mode: "default",
+		inputs: [twoInputsOnTheWire[0], { ...twoInputsOnTheWire[1], gain_db: -6 }],
+	});
+});
+
+test("Start sends launchAudioPlan, and audio off sends none over any pick and mix without saving", async () => {
+	await save(twoInputs);
+	const saved = await Bun.file(getConfigFilePath()).text();
+	expect(launchAudioPlan(getConfig(), { audioOff: true })).toEqual({
+		mode: "none",
+	});
+	expect((await start()).audio).toEqual(launchAudioPlan(getConfig()));
+	expect(launchAudioPlan(getConfig())).toEqual({
+		mode: "default",
+		inputs: twoInputsOnTheWire,
+	});
+	expect(await Bun.file(getConfigFilePath()).text()).toBe(saved);
+});
+
+test("Pipeline default with a saved mix still starts that mix", async () => {
+	await save(twoInputs);
+	await pick("Pipeline default");
+	expect((await start()).audio).toEqual({
+		mode: "default",
+		inputs: twoInputsOnTheWire,
+	});
+});
+
 test("Start sends a main input outside the saved mix first on Track 1 and leaves the saved mix as it was", async () => {
 	const saved = [entry("Primary"), entry("Second", [2])];
 	expect(await save(saved)).toMatchObject({ success: true });
@@ -1161,6 +1422,18 @@ test("in a full saved mix Start gives a main input outside it the first entry's 
 			delay_ms: 0,
 		},
 	]);
+});
+
+test("removing an unplugged primary does not let the picker substitute another input", async () => {
+	expect((await save([entry("Primary"), entry("Second")])).success).toBe(true);
+	setMockAudioDevicesProvider(() => ({ Second: "hw:CARD=second" }));
+	expect((await change({ id: "Primary", include: false })).success).toBe(true);
+	const selection = await pick("Primary");
+	expect(selection).toMatchObject({
+		success: false,
+		error: "audio_source_unavailable",
+	});
+	expect((await disk()).audio_inputs).toEqual([entry("Second")]);
 });
 
 test("a main input the device cannot open is not added to the mix Start sends", async () => {
@@ -1365,16 +1638,15 @@ test("full mix with Auto resolved to a same-device input: a new pick replaces th
 	}
 });
 
-test("a pick whose mix the device refuses changes nothing", async () => {
-	const saved = [entry("Primary"), entry("Fourth", [2])];
+test("picking another primary keeps a saved unplugged input in order with its original tracks", async () => {
+	const saved = [entry("Primary"), entry("Fourth", [2]), entry("Second")];
 	expect(await save(saved)).toMatchObject({ success: true });
 	const { Fourth: _unplugged, ...rest } = devices;
 	setMockAudioDevicesProvider(() => rest);
-	expect(await pick("Third")).toMatchObject({
-		success: false,
-		error: "audio_input_unknown",
-	});
-	expect(await disk()).toMatchObject({ asrc: "Primary", audio_inputs: saved });
+	expect((await pick("Third")).success).toBe(true);
+	const stored = await disk();
+	expect(stored.asrc).toBe("Third");
+	expect(stored.audio_inputs).toEqual([entry("Third"), ...saved]);
 });
 
 test("an asrc save without the pick marker changes no membership", async () => {

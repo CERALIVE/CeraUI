@@ -24,6 +24,10 @@ record parsing and logger-ring mock scan/follow adapters. These are internal
 building blocks for the planned viewer. See the
 [reader contract](apps/backend/docs/agents/device-journal-reader.md).
 
+**Full log files [EXISTS].** If the browser cannot start a full log download,
+System Logs offers Retry for that log. Retry fetches it again.
+See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
+
 **Support bundle backend [EXISTS].** Authenticated local clients can preview a
 manifest and download a bounded, redacted support bundle. Privacy validation
 finishes before a download ticket is issued; a secret colliding with structured
@@ -672,7 +676,7 @@ Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
 **Release preparation [PARTIAL; not published].** The root `package.json` prepares
-`2026.11.5` for a dispatch in November 2026; re-predict immediately before dispatch.
+`2026.11.7` for a dispatch in November 2026; re-predict immediately before dispatch.
 If dispatch slips into December, re-predict (`2026.12.0`) and update the manifest.
 The release workflow requires exact equality with its calculated version. Debian
 builds append `-<UTC stamp>.<checkout SHA>`; `deb-version-stamp.test.sh` executes
@@ -691,8 +695,10 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-CeraUI pins the published `@ceralive/cerastream@2026.11.1` in both
-the backend and shared RPC package, carrying schema 0.23.0's optional
+CeraUI pins the published `@ceralive/cerastream@2026.11.4` in both
+the backend and shared RPC package. It adds the opt-in status snapshot on
+subscribe (2026.11.4) and attempt-scoped Start and Cancel (2026.11.3) to
+schema 0.23.0's optional
 `encoder.default_codec` and `active_encode.route_reason` alongside capture status,
 failover-rate policy, raw-input classifications, and source-mode session-switch fields.
 Optional `audio_mix` capabilities and per-input audio levels now survive the RPC

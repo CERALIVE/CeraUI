@@ -57,6 +57,7 @@ function startFailureNextStep(
 		case "mutation_blocked":
 			return "openNetwork";
 		case "engine_restarting":
+		case "attempt_capacity":
 		case "protocol_incompatible":
 		case "audio_source_unavailable":
 		case "modem_transition_active":
@@ -76,11 +77,9 @@ function classReason(failure: StartFailureCopyInput): string {
 	if (failure.class === "audio_source_unavailable")
 		return m["notifications.streamStartAudioSourceUnavailableFailed"]();
 	const key =
-		failure.class === "mutation_blocked"
-			? "live.startFailure.mutationBlockedNetwork"
-			: failure.captureCause !== undefined
-				? `live.startFailure.class.${failure.class}.${failure.captureCause}`
-				: `live.startFailure.class.${failure.class}`;
+		failure.captureCause !== undefined
+			? `live.startFailure.class.${failure.class}.${failure.captureCause}`
+			: `live.startFailure.class.${failure.class}`;
 	const cls = m[key];
 	return typeof cls === "function" ? cls() : m["live.startFailed.generic"]();
 }
@@ -91,6 +90,11 @@ export function startFailureMessage(
 	admitted: boolean,
 	blockedReason?: string,
 ) {
+	if (failure.class === "attempt_capacity")
+		return {
+			step: undefined,
+			message: m["notifications.streamStartAttemptCapacity"](),
+		};
 	const reason = classReason(failure);
 	const next = startFailureNextStep(failure, repeated, admitted);
 	if (next && next !== "blockedEngine") {
@@ -110,5 +114,11 @@ export function startFailureMessage(
 				: "notRetriable"
 	}` as const;
 	const suffix = (next === "blockedEngine" && blockedReason) || m[logKey]();
-	return { step: undefined, message: `${reason} ${suffix}`, logKey };
+	return {
+		step: undefined,
+		// Its own copy says what to try; "retrying cannot help" would contradict it.
+		message:
+			failure.class === "recovery_pending" ? reason : `${reason} ${suffix}`,
+		logKey,
+	};
 }

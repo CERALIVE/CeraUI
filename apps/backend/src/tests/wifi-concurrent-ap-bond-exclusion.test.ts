@@ -14,12 +14,15 @@
  * `genSrtlaIpList`, because the defect lives in the WIRING: a test aimed at the
  * pure predicate alone passes on a tree where nothing ever stamps the flag.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
+import { eligibleProbeCandidates } from "../modules/network/connectivity-candidates.ts";
+import { resolvePrimaryLanIp } from "../modules/network/network-ingest.ts";
 import {
 	applyConcurrentApBondGate,
 	getNetifErrorMsg,
 	getNetworkInterfaces,
+	handleNetifMonitorEvent,
 	isBondCandidate,
 	NETIF_ERR_HOTSPOT,
 	type NetworkInterface,
@@ -30,7 +33,13 @@ import {
 	setQueueUpdateGwHook,
 } from "../modules/network/network-interfaces.ts";
 import { setNetifState } from "../modules/network/state/netif-state.ts";
+import {
+	setUplinkHealthEngineForTest,
+	UplinkHealthEngine,
+	UplinkHealthRuntime,
+} from "../modules/network/uplink-health/index.ts";
 import { genSrtlaIpList } from "../modules/streaming/srtla.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 const CONCURRENT_AP = "clap-wlan0";
 const AP_ADDRESS = "10.42.0.1";
@@ -84,6 +93,121 @@ beforeEach(() => {
 	resetBondOptOut();
 	setQueueUpdateGwHook(null);
 });
+afterEach(() => mock.restore());
+
+test("a reserved clap name without a Hybrid owner stays out of ingest", () => {
+	const name = "clap-orphan";
+	mockWifiNameEvidence({ [name]: { assignment: "3", phy: 0 } });
+	processIfconfigOutput(ifconfigStanza(name, "192.0.2.19", "02:00:00:00:09"));
+	const map = getNetworkInterfaces();
+	expect(map[name]?.enabled).toBe(false);
+	expect(map[name]?.error).toBe(NETIF_ERR_HOTSPOT);
+	expect(resolvePrimaryLanIp(map, () => false)).toBeUndefined();
+});
+
+test.each([
+	["eth9", true, true],
+	["wlan0mon", false, true],
+	["eth9", false, false],
+	["eth0.100", false, false],
+] as const)(
+	"%s assigned by tools (has PHY: %s) excluded from network admission: %s",
+	(name, phy, excluded) => {
+		const ip = "192.0.2.19";
+		mockWifiNameEvidence({
+			[name]: { assignment: "3", ...(phy ? { phy: 0 } : {}) },
+		});
+		processIfconfigOutput(
+			ifconfig(
+				ifconfigStanza(name, ip, "02:00:00:00:00:09"),
+				ifconfigStanza("eth1", "198.51.100.1", "02:00:00:00:00:01"),
+			),
+		);
+		const links = getNetworkInterfaces();
+		expect({
+			admitted: links[name] !== undefined,
+			directBond: isBondCandidate(name, iface({ ip })),
+			bond: genSrtlaIpList().toSorted(),
+			probes: eligibleProbeCandidates(links)
+				.map((candidate) => candidate.name)
+				.toSorted(),
+			ingest: resolvePrimaryLanIp(links),
+		}).toEqual({
+			admitted: !excluded,
+			directBond: !excluded,
+			bond: excluded ? ["198.51.100.1"] : [ip, "198.51.100.1"],
+			probes: excluded ? ["eth1"] : [name, "eth1"].toSorted(),
+			ingest: excluded ? "198.51.100.1" : ip,
+		});
+	},
+);
+
+test("monitor cannot insert a tool-created eth9 that polling would exclude", () => {
+	mockWifiNameEvidence({ eth9: { assignment: "3", phy: 0 } });
+	for (const device of ["eth9", "eth1"])
+		handleNetifMonitorEvent({
+			type: "device-state",
+			device,
+			state: "connected",
+		});
+	expect(Object.keys(getNetworkInterfaces())).toEqual(["eth1"]);
+});
+
+test("monitor withdraws the address when tool-created Wi-Fi replaces a wired eth9", () => {
+	mockWifiNameEvidence({});
+	processIfconfigOutput(
+		ifconfigStanza("eth9", "192.0.2.19", "02:00:00:00:00:09"),
+	);
+	expect(getNetworkInterfaces().eth9?.ip).toBe("192.0.2.19");
+	mockWifiNameEvidence({ eth9: { assignment: "3", phy: 0 } });
+	handleNetifMonitorEvent({
+		type: "device-state",
+		device: "eth9",
+		state: "connected",
+	});
+	expect(getNetworkInterfaces().eth9).toBeUndefined();
+});
+
+test.each([true, false])(
+	"publishes and probes eth9 only if it is not tool-created Wi-Fi (PHY: %s)",
+	async (wireless) => {
+		mockWifiNameEvidence({
+			eth9: { assignment: "3", ifindex: 9, ...(wireless ? { phy: 0 } : {}) },
+		});
+		processIfconfigOutput(
+			ifconfig(
+				ifconfigStanza("eth9", "192.0.2.19", "02:00:00:00:00:09"),
+				ifconfigStanza("eth1", "198.51.100.1", "02:00:00:00:00:01"),
+			),
+		);
+		const probed: string[] = [];
+		let uplinks: string[] = [];
+		setUplinkHealthEngineForTest(new UplinkHealthEngine());
+		const health = new UplinkHealthRuntime({
+			now: () => 1,
+			interfaces: getNetworkInterfaces,
+			streaming: () => false,
+			telemetry: () => ({ links: [], lastReadMs: 0 }),
+			resolveTarget: async () => "192.0.2.1",
+			probe: async (name) => {
+				probed.push(name);
+				return "success";
+			},
+			publish: (records) => {
+				uplinks = records.map(({ iface }) => iface);
+			},
+		});
+		try {
+			await health.tick();
+			const expected = wireless ? ["eth1"] : ["eth1", "eth9"];
+			expect(probed.toSorted()).toEqual(expected);
+			expect(uplinks.toSorted()).toEqual(expected);
+		} finally {
+			health.dispose();
+			setUplinkHealthEngineForTest(null);
+		}
+	},
+);
 
 describe("a concurrent AP holding 10.42.0.1 never enters the bond", () => {
 	test.each(["clap-wlan0", "clap-a1b2c3d4"])(

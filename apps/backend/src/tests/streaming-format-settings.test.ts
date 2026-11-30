@@ -6,7 +6,6 @@ import {
 	connect,
 	PROTOCOL_VERSION,
 	rpcRequestSchema,
-	SCHEMA_VERSION,
 	startParamsSchema,
 } from "@ceralive/cerastream";
 import { configMessageSchema } from "@ceraui/rpc/schemas";
@@ -27,6 +26,7 @@ import {
 	getIsStreaming,
 	updateStatus,
 } from "../modules/streaming/streaming.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import {
 	getConfigProcedure,
@@ -76,7 +76,7 @@ beforeEach(async () => {
 						case "hello":
 							result = {
 								protocol: PROTOCOL_VERSION,
-								schema_version: SCHEMA_VERSION,
+								schema_version: "0.24.0",
 								engine_version: "test",
 							};
 							break;
@@ -210,6 +210,8 @@ test("forced video passthrough remains stored and forwarded", async () => {
 test("config broadcast and getConfig carry the saved balancer", async () => {
 	const broadcasts: string[] = [];
 	const context = makeRpcContext(broadcasts);
+	// Baseline: what clients were sent before this test names no cleared key.
+	broadcastConfig(getConfig());
 	addClient(context.ws);
 	try {
 		await call(

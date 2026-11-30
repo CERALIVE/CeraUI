@@ -212,7 +212,7 @@ describe("boot double-recovery race — resume must not misread evidence a start
 				allowPackagesOverCellular: false,
 				allowSystemOverCellular: false,
 			}),
-			restartStale: async (isIdle) => isIdle(),
+			restartStale: async (isIdle) => isIdle("cerastream.service"),
 			isIdle: async () => idle,
 			getPackageInstallWireState: () => ({ kind: "idle" }),
 			persist: saveOrchestratorState,

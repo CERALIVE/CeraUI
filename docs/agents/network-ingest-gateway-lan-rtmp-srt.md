@@ -19,10 +19,17 @@ gateways themselves are baked into the device image. See image-building-pipeline
   in BOTH. **No SRT passphrase in v1** — see the DEFERRED.md item 7 follow-up.
 
 **Backend status surface** (`apps/backend/src/modules/network/network-ingest.ts`):
-- `getNetworkIngestInfo(): NetworkIngest` — sync read of a cached snapshot probing the
-  systemd unit(s) via `systemctl is-active` (`Bun.spawn`, gated on `isRealDevice()`), a
-  reused LAN IP (`resolvePrimaryLanIp` — eth/en preferred, cellular/wifi excluded), and
-  the board's capability source kinds.
+- `getNetworkIngestInfo(): NetworkIngest` — sync read of a cached snapshot combining the
+  systemd probe results (`systemctl is-active`, gated on `isRealDevice()`), a LAN IP,
+  and the board's capability source kinds. `resolvePrimaryLanIp` prefers wired
+  Ethernet, then an active device hotspot (unless the image's ingest firewall
+  drops its name: `usb*`, `enx*`, `ww*`, `ppp*`) or a marked Hybrid leg with a
+  registered active binding, then other eligible LAN links. The hotspot radio's
+  registry row and the Hybrid binding count only while the netdev holding the
+  name is still the incarnation they were stamped with. Wi-Fi stations are
+  excluded regardless of name. The refresh resolves the address after the
+  asynchronous service probes, so a retired or replaced interface cannot
+  contribute a URL.
 - **FAIL-CLOSED dual-topology SRT probe (Task 16, B2):** SRT is available iff (OLD)
   `ceralive-srt-gateway.service` is active, OR (NEW) `ceralive-rtmp-gateway.service` is
   active AND `parseMediamtxSrtEnabled(/etc/mediamtx.yml)` proves top-level `srt: yes` +

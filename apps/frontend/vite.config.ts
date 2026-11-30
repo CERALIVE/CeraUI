@@ -10,6 +10,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { BUILD_BRAND } from "./brand.config.ts";
 import { generateUniqueVersion, pwaConfig } from "./pwa.config.ts";
 import {
+	compactPlainMessages,
 	devOnlyI18nNamespacePlugin,
 	i18nManualChunk,
 	PARAGLIDE_OUTDIR,
@@ -36,8 +37,6 @@ export {
 
 // Get __dirname equivalent for ES modules
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const VERSION = generateUniqueVersion();
 
 // The packaged SPA tree, and the NON-packaged sibling its sourcemaps are moved to.
 const SPA_OUT_DIR = path.resolve(__dirname, "../../dist/public");
@@ -72,6 +71,12 @@ export default defineConfig(({ mode }) => {
 		deviceEnv,
 		process.env.CI === "true",
 	);
+	// One build identity for the page and its backend: the package build derives
+	// CERAUI_BUILD_ID from its source and stamps it beside this bundle, and dev
+	// and the e2e stack pass one to both processes. Without it a build stays unique.
+	const VERSION =
+		loadEnv(mode, path.resolve(__dirname, "../.."), "CERAUI_BUILD_ID")
+			.CERAUI_BUILD_ID || generateUniqueVersion();
 
 	return {
 		// Load .env from monorepo root for unified configuration
@@ -89,6 +94,7 @@ export default defineConfig(({ mode }) => {
 				strategy: [...PARAGLIDE_STRATEGY],
 			}),
 			devOnlyI18nNamespacePlugin(mode === "production"),
+			...(mode === "production" ? [compactPlainMessages()] : []),
 			persistPlugin(),
 			tailwindcss(),
 			svelte({

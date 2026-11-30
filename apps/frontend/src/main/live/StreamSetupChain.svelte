@@ -36,6 +36,9 @@
  * Network the Connections group (`connections-card`), and Start sits in the
  * {@link LiveBar} fixed to the viewport bottom, beside the same disabled reason
  * the button carries as its title (or the ready text when nothing blocks).
+ * While blocked the bar also lists every blocked gate with a button to its
+ * existing setting ("Fix these before you go live"), and a tap on the blocked
+ * Start moves focus to that list instead of doing nothing.
  *
  * As with GoLiveCard, this component owns NO RPC and writes NO config — every
  * action is a callback prop, so the sole-camera "no premature setConfig" contract
@@ -48,73 +51,52 @@ import { ChevronRight, Lock } from '@lucide/svelte';
 
 import { Button } from '$lib/components/ui/button';
 import * as Card from '$lib/components/ui/card';
-import type { StreamingOptimismState } from '$lib/rpc/streaming-optimism.svelte';
+import type { StartAssessment } from '$lib/streaming/assess-start';
 import {
 	type GateStatus,
 	READINESS_SOURCE_REASON,
 } from '$lib/streaming/go-live-readiness';
-import type { IdleStartGate } from '$lib/streaming/idle-start-gate';
 import { isSectionLocked } from '$lib/streaming/streamingLockPolicy';
 
-import LiveBar from './LiveBar.svelte';
-import StreamControlButton from './StreamControlButton.svelte';
+import StartPreflight from './StartPreflight.svelte';
 import type { ConfigRow } from './StreamSettingsCard.svelte';
 
 interface Props {
-	gate: IdleStartGate;
+	assessment: StartAssessment;
 	netif: NetifMessage | undefined;
 	// ── Config rows (migrated from StreamSettingsCard — same testids + locks) ───
 	configRows: ConfigRow[];
 	isStreaming: boolean;
-	optimismState: StreamingOptimismState;
 	// ── Destination traffic-light: green when the last relay.validate passed ────
 	destinationValidated?: boolean;
 	// ── Actions ─────────────────────────────────────────────────────────────────
-	/** Start the stream. `overrides.source` carries the implicit sole-camera id. */
-	onStart: (overrides: { source?: string }) => void;
-	onStop: () => void;
+	onStart: () => void;
 	/** Source-gate fix + the sole-camera "Change" affordance. */
 	onOpenSource: () => void;
 	/** Network-row action — navigate to the Network destination. */
 	onGoNetwork: () => void;
+	onOpenAudio: () => void;
+	onOpenAudioSource: () => void;
 }
 
 const {
-	gate,
+	assessment,
 	netif,
 	configRows,
 	isStreaming,
-	optimismState,
 	destinationValidated,
 	onStart,
-	onStop,
 	onOpenSource,
 	onGoNetwork,
+	onOpenAudio,
+	onOpenAudioSource,
 }: Props = $props();
 
-const { soleCamera, effectiveSourceId } = $derived(gate.effective);
-const readiness = $derived(gate.readiness);
+const { gates, soleCamera, effectiveSourceId } = $derived(assessment);
+let preflight: StartPreflight | undefined = $state();
 
-// Start gating reads the readiness verdict directly (engine gate included — it is
-// owned by the Start disabled reason + CapabilityTierBanner, not a row).
-const canStart = $derived(!readiness.blocking && optimismState !== 'starting');
-const startDisabledReason = $derived(
-	optimismState === 'starting'
-		? m["live.starting"]()
-		: readiness.blocking && readiness.primaryFixGate
-			? resolveReason(
-					readiness.gates[readiness.primaryFixGate].reasonKey ??
-						READINESS_SOURCE_REASON,
-				)
-			: undefined,
-);
-
-function handleStartClick() {
-	// The config write happens at START time (never before): fold the implicit
-	// sole-camera id into the payload. When config.source is already set,
-	// soleCamera is undefined so `source` is undefined and the backend keeps the
-	// persisted selection.
-	onStart({ source: soleCamera?.id });
+export function focusStartOrPreflight(): boolean {
+	return preflight?.focusStartOrPreflight() ?? false;
 }
 
 // The dot's tone. `unchecked` is a hollow ring, so it reads as "not known yet"
@@ -125,6 +107,7 @@ const TONE_DOT: Record<Tone, string> = {
 	warn: 'bg-status-warning',
 	blocked: 'bg-destructive',
 	unchecked: 'border-muted-foreground border',
+	unknown: 'border-muted-foreground border',
 };
 
 // i18n dot-path resolver (mirrors LiveView) — the readiness reasonKeys point at
@@ -150,32 +133,33 @@ function rowState(
 	gateState: GateStatus | undefined,
 	warn: boolean | undefined,
 ): GateStatus {
-	if (gateState === 'blocked') return 'blocked';
+	if (gateState === 'blocked' || gateState === 'unknown') return gateState;
 	if (warn) return 'warn';
 	return gateState === 'warn' ? 'warn' : 'ok';
 }
 
 const encoderState = $derived(
-	rowState(readiness.gates.source.state, encoderRow?.warn),
+	rowState(gates.source.state, encoderRow?.warn),
 );
 const destinationState = $derived(
-	rowState(readiness.gates.destination.state, serverRow?.warn),
+	rowState(gates.destination.state, serverRow?.warn),
 );
-const networkState = $derived(readiness.gates.network.state);
+const networkState = $derived(gates.network.state);
 
 // The gate reason a row surfaces beneath its summary while not ok (audio has no
 // gate, so it never shows a gate reason).
 const encoderReason = $derived(
-	encoderState === 'blocked' ? readiness.gates.source.reasonKey : undefined,
+	encoderState === 'blocked' ? gates.source.reasonKey : undefined,
 );
 const destinationReason = $derived(
 	destinationState !== 'ok'
-		? readiness.gates.destination.reasonKey
+		? gates.destination.reasonKey
 		: undefined,
 );
 const networkReason = $derived(
-	networkState !== 'ok' ? readiness.gates.network.reasonKey : undefined,
+	gates.network.reasonKey,
 );
+const alternativeSource = $derived(gates.source.state === 'blocked' && gates.source.fix === 'chooseAnotherSource');
 
 // Network row summary — the enabled-link count from netif (an enabled interface
 // that has an IP, mirroring the network gate's own predicate).
@@ -185,7 +169,9 @@ const enabledLinkCount = $derived(
 	).length,
 );
 const networkSummary = $derived(
-	enabledLinkCount > 0
+	networkState === 'unknown'
+		? m["live.bar.checking"]()
+		: enabledLinkCount > 0
 		? m["live.setup.linksReady"]({ count: enabledLinkCount })
 		: m["live.setup.noLinks"](),
 );
@@ -313,7 +299,7 @@ const networkView = $derived<SetupRowView>({
 						onclick={onOpenSource}
 						type="button"
 					>
-						{m["live.goLive.fix.openSource"]()}
+						{alternativeSource ? m["live.goLive.fix.chooseAnotherSource"]() : m["live.goLive.fix.openSource"]()}
 						<ChevronRight aria-hidden={true} class="size-3.5 rtl:-scale-x-100" />
 					</button>
 				{/if}
@@ -383,7 +369,7 @@ const networkView = $derived<SetupRowView>({
 				data-testid="sole-camera-auto"
 				data-source-id={soleCamera.id}
 			>
-				<p class="min-w-0 truncate text-sm">
+				<p class="min-w-0 text-sm [overflow-wrap:anywhere]">
 					{m["live.goLive.autoSelected"]({ name: soleCamera.displayName })}
 				</p>
 				<Button
@@ -424,20 +410,15 @@ const networkView = $derived<SetupRowView>({
 			{@render setupRow(networkView)}
 		</section>
 
-		<LiveBar
-			blocked={startDisabledReason !== undefined}
-			status={startDisabledReason ?? m["live.bar.ready"]()}
-		>
-			<div class="shrink-0 sm:min-w-56">
-				<StreamControlButton
-					{canStart}
-					disabledReason={startDisabledReason}
-					{isStreaming}
-					{optimismState}
-					onStart={handleStartClick}
-					{onStop}
-				/>
-			</div>
-		</LiveBar>
+		<StartPreflight
+			bind:this={preflight}
+			decision={assessment.decision}
+			{onStart}
+			{onOpenSource}
+			{onGoNetwork}
+			{onOpenAudio}
+			{onOpenAudioSource}
+			onOpenServer={serverRow?.onEdit}
+		/>
 	</Card.Content>
 </Card.Root>

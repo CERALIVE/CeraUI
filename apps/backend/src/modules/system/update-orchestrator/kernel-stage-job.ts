@@ -9,19 +9,24 @@ import type { OrchestratorState } from "./types.ts";
 
 export type KernelAttempt = NonNullable<OrchestratorState["kernelAttempt"]>;
 const STAGER = "/usr/lib/ceralive/ceralive-kernel-stage";
+const STAGE_DESCRIPTION = "CeraLive kernel stage";
+const RECOVERY_DESCRIPTION = "CeraLive kernel stage recovery";
+const guarded = (...command: string[]): string[] => [
+	"/usr/bin/flock",
+	"-n",
+	"-E",
+	"75",
+	"-x",
+	SOFTWARE_UPDATE_LOCK,
+	STAGER,
+	...command,
+];
 export function kernelStageUnit(attempt: KernelAttempt): string {
 	return `ceralive-kernel-stage-${attempt.id}.service`;
 }
 export function kernelStageGuardArgv(attempt: KernelAttempt): string[] {
 	if (!attempt.deb) throw new KernelUpdateError("kernel_staging_failed");
-	return [
-		"/usr/bin/flock",
-		"-n",
-		"-E",
-		"75",
-		"-x",
-		SOFTWARE_UPDATE_LOCK,
-		STAGER,
+	return guarded(
 		"--attempt",
 		attempt.id,
 		"--deb",
@@ -32,13 +37,13 @@ export function kernelStageGuardArgv(attempt: KernelAttempt): string[] {
 		attempt.version,
 		"--sha256",
 		attempt.deb_sha256,
-	];
+	);
 }
 export function kernelStageCommand(attempt: KernelAttempt): string[] {
 	return [
 		"systemd-run",
 		`--unit=${kernelStageUnit(attempt)}`,
-		"--description=CeraLive kernel stage",
+		`--description=${STAGE_DESCRIPTION}`,
 		"--service-type=exec",
 		"--property=RemainAfterExit=yes",
 		"--property=StandardOutput=null",
@@ -56,31 +61,118 @@ export async function launchKernelStage(
 	if (result.exitCode !== 0)
 		throw new KernelUpdateError("kernel_staging_failed");
 }
+/** One unit per attempt; it settles whatever record is current once it holds the lock. */
+export function kernelRecoveryUnit(attempt: KernelAttempt): string {
+	return `ceralive-kernel-recover-${attempt.id}.service`;
+}
+export function kernelRecoveryGuardArgv(): string[] {
+	return guarded("--recover");
+}
+function kernelRecoveryCommand(attempt: KernelAttempt): string[] {
+	return [
+		"systemd-run",
+		`--unit=${kernelRecoveryUnit(attempt)}`,
+		`--description=${RECOVERY_DESCRIPTION}`,
+		"--service-type=exec",
+		// A failed run is unloaded so a later retry can reuse the attempt's name;
+		// a zero exit stays loaded and is never resubmitted.
+		"--collect",
+		"--property=RemainAfterExit=yes",
+		"--property=StandardOutput=null",
+		"--property=StandardError=journal",
+		"--property=RuntimeMaxSec=1800",
+		...kernelRecoveryGuardArgv(),
+	];
+}
+export async function launchKernelRecovery(
+	attempt: KernelAttempt,
+	run = spawnWithTimeout,
+): Promise<void> {
+	const result = await run(kernelRecoveryCommand(attempt), {
+		timeoutMs: 10_000,
+	});
+	if (result.exitCode !== 0)
+		throw new KernelUpdateError("kernel_recovery_launch_failed");
+}
 export type KernelStageObservation =
 	| { readonly kind: "absent" }
 	| { readonly kind: "running" }
 	| { readonly kind: "terminal"; readonly exitCode: number };
+type KernelUnitOwnership = {
+	readonly unit: string;
+	readonly description: string;
+	readonly argv: readonly string[];
+	readonly properties: Readonly<Record<string, string>>;
+};
+const UNIT_PROPERTIES = [
+	"LoadState",
+	"Id",
+	"FragmentPath",
+	"Description",
+	"Transient",
+	"Type",
+	"RemainAfterExit",
+	"User",
+	"DropInPaths",
+	"ExecStart",
+	"ExecStartPre",
+	"ExecStartPost",
+	"ExecStop",
+	"ExecStopPost",
+	"Restart",
+	"ActiveState",
+	"MainPID",
+	"ControlPID",
+	"ExecMainCode",
+	"ExecMainStatus",
+];
+const stageOwnership = (attempt: KernelAttempt): KernelUnitOwnership => ({
+	unit: kernelStageUnit(attempt),
+	description: STAGE_DESCRIPTION,
+	argv: kernelStageGuardArgv(attempt),
+	properties: {},
+});
+const recoveryOwnership = (attempt: KernelAttempt): KernelUnitOwnership => ({
+	unit: kernelRecoveryUnit(attempt),
+	description: RECOVERY_DESCRIPTION,
+	argv: kernelRecoveryGuardArgv(),
+	properties: { CollectMode: "inactive-or-failed" },
+});
 
 export function parseKernelStageObservation(
 	output: string,
 	attempt: KernelAttempt,
+): KernelStageObservation {
+	return parseKernelUnitObservation(output, stageOwnership(attempt));
+}
+export function parseKernelRecoveryObservation(
+	output: string,
+	attempt: KernelAttempt,
+): KernelStageObservation {
+	return parseKernelUnitObservation(output, recoveryOwnership(attempt));
+}
+
+function parseKernelUnitObservation(
+	output: string,
+	owned: KernelUnitOwnership,
 ): KernelStageObservation {
 	const rows = parseOsStageSystemdProperties(output);
 	if (!rows) throw new KernelUpdateError("kernel_stage_ownership_unknown");
 	if (rows.get("LoadState") === "not-found") return { kind: "absent" };
 	const expected = {
 		LoadState: "loaded",
-		Id: kernelStageUnit(attempt),
-		FragmentPath: `/run/systemd/transient/${kernelStageUnit(attempt)}`,
-		Description: "CeraLive kernel stage",
+		Id: owned.unit,
+		FragmentPath: `/run/systemd/transient/${owned.unit}`,
+		Description: owned.description,
 		Transient: "yes",
 		Type: "exec",
 		RemainAfterExit: "yes",
 		User: "",
 		DropInPaths: "",
 		Restart: "no",
+		...owned.properties,
 	};
-	const prefix = `{ path=/usr/bin/flock ; argv[]=${kernelStageGuardArgv(attempt).join(" ")}`;
+	const prefix = `{ path=/usr/bin/flock ; argv[]=${owned.argv.join(" ")}`;
 	const exec = rows.get("ExecStart") ?? "";
 	if (
 		!Object.entries(expected).every(
@@ -128,23 +220,35 @@ export function parseKernelStageObservation(
 	};
 }
 
-export async function inspectKernelStage(
-	attempt: KernelAttempt,
-	run = spawnWithTimeout,
+async function inspectKernelUnit(
+	owned: KernelUnitOwnership,
+	run: typeof spawnWithTimeout,
 ): Promise<KernelStageObservation> {
-	if (!attempt.deb) return { kind: "absent" };
 	const result = await run(
 		[
 			"systemctl",
 			"show",
-			kernelStageUnit(attempt),
-			"--property=LoadState,Id,FragmentPath,Description,Transient,Type,RemainAfterExit,User,DropInPaths,ExecStart,ExecStartPre,ExecStartPost,ExecStop,ExecStopPost,Restart,ActiveState,MainPID,ControlPID,ExecMainCode,ExecMainStatus",
+			owned.unit,
+			`--property=${[...UNIT_PROPERTIES, ...Object.keys(owned.properties)].join(",")}`,
 		],
 		{ timeoutMs: 2_000 },
 	);
 	if (result.exitCode !== 0)
 		throw new KernelUpdateError("kernel_stage_ownership_unknown");
-	return parseKernelStageObservation(result.stdout, attempt);
+	return parseKernelUnitObservation(result.stdout, owned);
+}
+export async function inspectKernelStage(
+	attempt: KernelAttempt,
+	run = spawnWithTimeout,
+): Promise<KernelStageObservation> {
+	if (!attempt.deb) return { kind: "absent" };
+	return inspectKernelUnit(stageOwnership(attempt), run);
+}
+export async function inspectKernelRecovery(
+	attempt: KernelAttempt,
+	run = spawnWithTimeout,
+): Promise<KernelStageObservation> {
+	return inspectKernelUnit(recoveryOwnership(attempt), run);
 }
 
 export async function armKernelActivation(

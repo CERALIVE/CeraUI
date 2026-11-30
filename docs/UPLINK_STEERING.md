@@ -66,8 +66,10 @@ partial-failure rollback, and flushing; `route-manager.ts` coordinates route
 discovery and the source/fwmark rule lifecycle.
 
 Existing usable foreign source-routing tables are reused without claiming them.
-Every supported uplink class (`wl*`, `usb*`, `eth*`, `en*`/`enx*`, `ww*`, and
-`ppp*`) without a source rule gets a private, identity-derived table. A table
+Every supported uplink class (Wi-Fi radio candidates, `usb*`, `eth*`,
+`en*`/`enx*`, `ww*`, and `ppp*`) without a source rule gets a private,
+identity-derived table. A tool-created Wi-Fi interface is not an uplink,
+even if its name matches another class. A table
 matching that identity remains steering-owned on re-plan for every interface
 class, so teardown removes its owned support. A priority-100 source rule is added
 only when the source address is unique; duplicate-address links use their own

@@ -1,4 +1,8 @@
 import { logger } from "../../../helpers/logger.ts";
+import {
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
 import { IDENTITY_READINESS_DEADLINE_MS } from "../router-cellular-scan.ts";
 import type { PreparedSteeringState } from "./applier.ts";
 import {
@@ -23,6 +27,8 @@ export interface UplinkSteeringCoordinatorDeps {
 		next: PreparedSteeringState,
 	): Promise<void>;
 	publishAvailability(status: SteeringAvailability): void;
+	/** Whether an applied state still names the netdevs it was built from. */
+	isCurrent?(state: PreparedSteeringState): boolean;
 	waitBeforeRetry?(delayMs: number): Promise<void>;
 	retryCleanup?(): Promise<void>;
 	now?(): number;
@@ -33,6 +39,10 @@ export class UplinkSteeringCoordinator {
 	readonly #deps: UplinkSteeringCoordinatorDeps;
 	#applied: PreparedSteeringState | undefined;
 	#dirty = false;
+	#cancelReread: (() => void) | undefined;
+	#needsApply = false;
+	// From a detected replacement until the one ready on settled inputs.
+	#settling = false;
 	#running: Promise<void> | undefined;
 	#pendingReadiness: PendingSteeringState | undefined;
 	#readinessDeadlineArmed = false;
@@ -52,6 +62,8 @@ export class UplinkSteeringCoordinator {
 	}
 
 	requestReconcile(): Promise<void> {
+		// The pending reread starts after this notification, so it reads its state.
+		if (this.#cancelReread) return this.#running ?? Promise.resolve();
 		this.#dirty = true;
 		if (this.#running !== undefined) return this.#running;
 		this.#running = this.#drain().finally(() => {
@@ -65,6 +77,8 @@ export class UplinkSteeringCoordinator {
 	}
 
 	stop(): void {
+		this.#cancelReread?.();
+		this.#cancelReread = undefined;
 		this.#cancelReadinessDeadline?.();
 		this.#cancelReadinessDeadline = undefined;
 	}
@@ -89,6 +103,19 @@ export class UplinkSteeringCoordinator {
 		);
 	}
 
+	#reread(): void {
+		this.#needsApply = true;
+		this.#settling = true;
+		this.#dirty = false;
+		this.#cancelReread ??= (this.#deps.schedule ?? defaultSchedule)(
+			async () => {
+				this.#cancelReread = undefined;
+				await this.requestReconcile();
+			},
+			UPLINK_STEERING_RETRY_DELAYS_MS[0],
+		);
+	}
+
 	async #drain(): Promise<void> {
 		let retryIndex = 0;
 		while (this.#dirty) {
@@ -100,6 +127,10 @@ export class UplinkSteeringCoordinator {
 					zonesReadyBypass: this.#zonesReadyBypass,
 				});
 				if ("pending" in desired) {
+					if (desired.reason === "replaced") {
+						this.#reread();
+						return;
+					}
 					this.#awaitReadiness(desired);
 					continue;
 				}
@@ -112,20 +143,47 @@ export class UplinkSteeringCoordinator {
 					this.#lastFailure === undefined ||
 					(this.#deps.now ?? Date.now)() >= this.#lastFailure.nextAttemptAt
 				) {
-					if (stateKey(this.#applied) !== desiredKey) {
-						await this.#deps.apply(this.#applied, desired);
+					// An applied state naming a replaced netdev lost its kernel routes with it.
+					const stale =
+						this.#applied !== undefined &&
+						this.#deps.isCurrent?.(this.#applied) === false;
+					const current = () => this.#deps.isCurrent?.(desired) !== false;
+					if (
+						this.#needsApply ||
+						stale ||
+						stateKey(this.#applied) !== desiredKey
+					) {
+						await interfaceEffect(current, () =>
+							this.#deps.apply(this.#applied, desired),
+						);
 					}
-					this.#applied = desired;
-					this.#lastFailure = undefined;
-					this.#deps.publishAvailability({ available: true });
+					interfaceEffect(current, () => {
+						this.#applied = desired;
+						this.#needsApply = false;
+						this.#lastFailure = undefined;
+						// While settling, a pass that received a notification is not settled.
+						if (!this.#settling || !this.#dirty) {
+							this.#settling = false;
+							this.#deps.publishAvailability({ available: true });
+						}
+					});
 					retryIndex = 0;
 				}
 				try {
 					await this.#deps.retryCleanup?.();
 				} catch (error) {
+					if (error instanceof InterfaceReplacedError) throw error;
 					logger.warn("uplink steering pending cleanup failed", { err: error });
 				}
+				if (this.#applied && this.#deps.isCurrent?.(this.#applied) === false) {
+					this.#reread();
+					return;
+				}
 			} catch (error) {
+				if (error instanceof InterfaceReplacedError) {
+					this.#reread();
+					return;
+				}
 				const reason =
 					error instanceof SteeringUnavailableError
 						? error.reason

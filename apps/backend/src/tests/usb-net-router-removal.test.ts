@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as runner from "../helpers/run.ts";
 import { getConfig, setConfigFilePath } from "../modules/config.ts";
 import {
+	type CredentialVerifyDeps,
 	defaultCredentialVerifyDeps,
 	verifyModemCredential,
 } from "../modules/modems/modem-credential-verify.ts";
@@ -76,6 +77,12 @@ const REPLACEMENT_IP = "192.168.22.100";
 const ROUTER_LINK = "lnk_002ad4484fa592c0";
 const IFACE_DIR = "/sys/devices/platform/fc400000.usb/usb3/3-1/3-1:1.0";
 const DEVICE_DIR = "/sys/devices/platform/fc400000.usb/usb3/3-1";
+// The netdev binding has its own suites (saved-login-netdev-binding and
+// saved-login-bind-kernel); these rows bind each login to its issuing index.
+const bindIssued: CredentialVerifyDeps["bindNetdev"] = async (
+	_ifname,
+	issued,
+) => `cera-${issued.ifindex}`;
 
 function routerDongleDeps(
 	serial = "G4PDW17B19001234",
@@ -687,6 +694,56 @@ test("retired admin observations and late SIM, signal, URL and open evidence do 
 	expect(addressedBond()).toBeDefined();
 });
 
+test("discarding a retired dongle's pending NetworkManager gateway leaves the replacement unprobed until its own refresh", async () => {
+	const targets = new Map([[ROUTER, "12d1:14dc"]]);
+	const started = Promise.withResolvers<string>();
+	const gateway = Promise.withResolvers<string>();
+	const transfers: string[] = [];
+	const deps: RouterAdminProbeDeps = {
+		isRealDevice: async () => true,
+		runIpRouteShowDefault: async () => "default via 192.168.1.1 dev eth0",
+		readInterfaceGateway: (ifname) => {
+			started.resolve(ifname);
+			return gateway.promise;
+		},
+		fetchViaInterface: async (_name, urls) => {
+			transfers.push(...urls);
+			return urls.map((url) => {
+				if (url.endsWith("/SesTokInfo"))
+					return "<response><SesInfo>fixture</SesInfo><TokInfo>token</TokInfo></response>";
+				if (url.endsWith("/monitoring/status"))
+					return "<response><SimStatus>0</SimStatus></response>";
+				return "<response><DeviceName>fixture</DeviceName></response>";
+			});
+		},
+		postViaInterface: async () => "",
+	};
+	await routerScan().settle();
+	pollRouter(7);
+	const pending = refreshRouterCellularAdmin(targets, deps);
+	try {
+		expect(await started.promise).toBe(ROUTER);
+		spyOn(netdevPresence, "inSysfs").mockReturnValue(true);
+		spyOn(netdevPresence, "ifindex").mockReturnValue(17);
+		routerState("connected");
+		await routerScan("replacement-serial").settle();
+		pollRouter(17);
+	} finally {
+		gateway.resolve("192.168.8.1");
+		await pending;
+	}
+	expect(transfers).toEqual([]);
+	expect(getRouterCellularAdmin(ROUTER)).toBeUndefined();
+	await refreshRouterCellularAdmin(targets, {
+		...deps,
+		readInterfaceGateway: async () => "192.168.8.2",
+	});
+	expect(getRouterCellularAdmin(ROUTER)).toMatchObject({
+		admin_url: "http://192.168.8.2",
+		reachable: true,
+	});
+});
+
 test("re-enumeration with the same name, index and MAC retires the old sysfs node", async () => {
 	const work = fs.mkdtempSync(join(tmpdir(), "usb-net-node-"));
 	const a = join(work, "a");
@@ -825,7 +882,16 @@ for (const phase of ["request", "receipt"] as const) {
 		if (!physical) throw new Error("missing router identity");
 		const started = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
-		const post = spyOn({ send: async () => "device-response" }, "send");
+		const dispatched = Promise.withResolvers<void>();
+		const post = spyOn(
+			{
+				send: async () => {
+					dispatched.resolve();
+					return "device-response";
+				},
+			},
+			"send",
+		);
 		const pending = verifyModemCredential(
 			"fixture",
 			{
@@ -843,6 +909,7 @@ for (const phase of ["request", "receipt"] as const) {
 					fetchViaInterface: async () => [],
 					postViaInterface: post,
 				},
+				bindNetdev: bindIssued,
 				loginPort: {
 					detectOpen: async () => "locked",
 					attempt: async (target, _credential, transport) => {
@@ -861,7 +928,8 @@ for (const phase of ["request", "receipt"] as const) {
 			{ username: "fixture-user", password: "fixture-password" },
 		);
 		try {
-			await started.promise;
+			// A receipt is fenced only once its request has really been dispatched.
+			await (phase === "request" ? started : dispatched).promise;
 			index.mockReturnValue(17);
 			pollRouter(17);
 			await routerScan("replacement-serial").settle();
@@ -1010,6 +1078,7 @@ for (const row of credentialLifetimes) {
 					fetchViaInterface: async () => [],
 					postViaInterface: post,
 				},
+				bindNetdev: bindIssued,
 				loginPort: {
 					detectOpen: async () => "locked",
 					attempt: async (target, _credential, transport) => {

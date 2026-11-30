@@ -101,7 +101,7 @@ beforeEach(async () => {
 	const fence = spyOn(
 		verify.defaultCredentialVerifyDeps,
 		"lifetimeFence",
-	).mockReturnValue(() => true);
+	).mockReturnValue(Object.assign(() => true, { issued: { ifindex: 7 } }));
 	restores.push(
 		() => fence.mockRestore(),
 		() => resolver.mockRestore(),

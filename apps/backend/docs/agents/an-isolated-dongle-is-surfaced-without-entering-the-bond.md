@@ -382,8 +382,14 @@ classified dongle (`collectRouterCellularSources`), reusing the todo-43 marker c
 as the SOLE classification signal — there is no second opinion about what a device is.
 
 **The two router adapters are NOT interchangeable, and unifying them re-breaks the
-row.** `fromRouterView` describes a netns-CLAIMED dongle, which hides behind a `dg<N>h`
-veth that owns the bond toggle, so its modem row must refuse one (`router_managed`).
+row.** `fromRouterView` describes a netns-CLAIMED dongle, which reaches the host through a
+`dg<N>h` veth; the modem row is named after that veth and carries `router_managed`.
+**Frontend half (2026-11-23, owner decision D2):** the veth's `dongle` marker plus
+that claim takes it off the Ethernet list (`section-assignment.ts`), so the device is
+listed ONLY under Cellular and its Cellular switch is the live bond control for the
+veth; the token is unchanged and the UI no longer refuses the switch on it alone.
+What still separates the two adapters is evidence: this path publishes no
+`router_admin`, so its note claims nothing about where settings live.
 `fromRouterCellularView` describes a CLASSIFIED dongle on an image with no isolation
 layer — which is every shipped image — so its own `enx…` interface IS the bonded link,
 and after the relocation it is the only row that device gets. Its availability token is
@@ -410,8 +416,15 @@ SO_BINDTODEVICE, which Node/Bun's HTTP client cannot express — `localAddress` 
 identical for the pair. Proven on the bench: the same request bound to each interface
 returned two different serials (`…793` / `…872`). Do not "modernize" this to `fetch`.
 
-The admin URL is the interface's DEFAULT GATEWAY read from `ip -4 route show default`,
-never a hardcoded `192.168.8.1`, so a re-subnetted or unfamiliar dongle still resolves.
+The admin URL is the interface's own gateway from `ip -4 route show default`.
+If a HiLink has no entry there, discovery reads NetworkManager's active
+`IP4.GATEWAY` for that exact interface. It does not borrow another interface's
+route, assume a factory address, or change routing. The same netdev lifetime
+fence applies before probing and before publishing the reading.
+The fallback keeps sign-in and observations, including radio-mode diagnostics.
+It omits `controls` and sets `kernel_default_missing`. The dialog shows any
+reported radio modes without a selector, and both surfaces omit the vendor
+web proxy action. Those actions still require the interface's kernel default.
 The probe runs on its OWN 30 s cadence (not the 5 s netif poll — it is the most
 expensive probe in the module and the least urgent), is `isRealDevice()`-gated, and
 degrades every failure to `{admin_url, reachable: false}` rather than throwing.
@@ -715,8 +728,9 @@ three more.
 `router-cellular-control.ts` (net-mode + the two proven toggles),
 `router-subnet-hygiene.ts` + `router-subnet-plan.ts` (the LAN-subnet rewrite),
 `router-subnet-rollback.ts` (its replay handler) and
-`rpc/procedures/modems-router.procedure.ts` are everything this build writes to a
-router dongle. `router-cellular-admin.ts` reads and nothing in it mutates
+`rpc/procedures/modems-router.procedure.ts` own CeraUI's direct settings writes.
+The separate vendor web proxy is not covered by this contract.
+`router-cellular-admin.ts` reads and nothing in it mutates
 (808 → 683 pure LOC; the extraction todos 20, 23 and 22-Stage-A each recorded as
 owed).
 
@@ -742,6 +756,37 @@ owed).
   its own registered rollback. Ordering is the safety argument: preflight (all
   reads) → journal armed → re-read under the lease and refuse `state_drifted` if
   it moved → `markExecuting` → write → DHCP renewal → confirm.
+- **THE LEASE DOES NOT PROVE THE NETDEV.** All direct writes issue the same
+  `netdevLifetimeFence` as saved login before lease admission can yield. The
+  subnet proof starts before preflight. It covers fresh sessions and their
+  reads, setting POSTs, retry reads, each `nmcli` command and live restoration.
+  Read-back counts only while the original proof holds; a refused write that
+  never dispatched may clear its journal, but loss after a possible dispatch
+  returns existing `blocked` and leaves a durable `failed` entry. This is a
+  pre-dispatch check, not an atomic binding to a kernel object (#731).
+  Cellular data, roaming and radio-mode writes that were read back under the
+  proof are never answered as refused if the dongle leaves or is replaced
+  during the refresh: the reply is success without a reading. The dialog does
+  not use that reading, so it behaves as for any successful reply. A row that
+  keeps its old reading ends as unknown. A row that loses its admin reading
+  shows no outcome. A replacement that already reports the value shows "The
+  dongle confirmed the change." A row that leaves the list closes the dialog.
+  Loss before the POST answers `unreachable` and sends nothing.
+- **SAME-BOOT SUBNET REPLAY USES THE JOURNALED WITNESS.** New entries add the
+  kernel boot ID, ifindex and sysfs node from the issuing proof to the existing
+  version-1 pre-state. On the same boot, both kernel fields must be readable and
+  match at issue and throughout rollback. A rename can be followed only to a
+  unique name with that witness. Absent, changed or unreadable evidence blocks
+  replay without dispatch, or stops it at the next check if it changed in
+  flight. A dongle that unregisters itself remains blocked rather than
+  continuing its own rollback. Only a confirmed different boot takes the prior
+  replay path, which does not prove continuity. Interrupted entries without
+  boot provenance block without dispatch. A build that writes these rows must
+  include the modem recovery card. It exposes Keep current settings for a resolved
+  occupant, Gone after confirmed absence, and Check again only on an eligible
+  block. Check again requires the original same-boot netdev and a complete
+  match of the original DHCP settings. Rows without a witness cannot use it.
+  Replugging or rebooting alone does not clear the global block.
 - **THE OLD ADDRESS IS RETAINED AND PROBED.** After a failed confirmation the
   device is at exactly one of two addresses — the new one (the write landed, the
   host could not follow) or the old one (it never landed) — and only asking BOTH
@@ -752,8 +797,9 @@ owed).
   (reached at the new address) and `reverted` (restored AND reconfirmed at the old
   one) both leave nothing outstanding, so the journal entry is cancelled — keeping
   a device blocked that was just proven healthy would be fail-closed theatre.
-  `blocked` (answered at neither) is the ONLY outcome that leaves the entry
-  `failed`, which is exactly the case the journal exists for.
+  `blocked` leaves the entry `failed` when the result cannot be confirmed.
+  The detail distinguishes ordinary verification failure from loss of the
+  original netdev's proof, including when a response arrived before that loss.
 - **Only /24 is accepted, and only RFC1918.** Re-hosting a DHCP pool across an
   arbitrary prefix means guessing which bits are the host part, and a wrong guess
   writes a pool that does not contain the addresses it serves. Everything except
@@ -1100,7 +1146,10 @@ Physical opt-outs still apply when coverage supplies the final identity.
 `identitySettled` latches admission on an addressed publication that is no longer
 pending, or synchronously at a covering scan commit. Losing coverage in a later
 scan never withdraws that entry. Classification and settlement die when removal
-is observed by the monitor, a poll without the name, or a non-RUNNING row.
+is observed by the monitor or a poll cannot prove continuity for a withdrawn
+name. A non-RUNNING row leaves the published netif map, but keeps its lifetime
+like a monitor flap if the live kernel witness matches without contradictions.
+Later polls check withdrawn names too, including while they remain non-RUNNING.
 Per-name presence counters fence bus results issued before an observed create,
 delete or replacement. When names remain uncovered after the existing scan wait,
 the producer awaits one I/O turn to deliver ready classification callbacks.
@@ -1118,15 +1167,20 @@ the network/scan/registry dependency cycle.
 An interface name locates a kernel netdev; it does not identify its lifetime.
 The lifetime witness is the netdev's ifindex (the `ip -4 addr` header or
 `/sys/class/net/<if>/ifindex`) and its sysfs node (device and inode of
-`/sys/class/net/<if>`), plus the MAC from ifconfig. When both the node and the
-index are known and equal, the netdev is the same one and a different MAC is
-configuration: a down/up flap keeps its admission and link ID. Otherwise any
+`/sys/class/net/<if>` after following the class symlink), plus the MAC from
+ifconfig. This node is the sysfs netdev directory, not the parent USB device,
+port, or pathname. Ifindex can be reused. On 64-bit Linux kernfs includes a
+generation in the inode number; neither field is a permanent ID or an open
+handle, and identical observations cannot disprove an unseen ABA. When both the
+node and index match without an observed retirement, a different MAC is treated
+as configuration, not evidence of replacement:
+a down/up flap keeps its admission and link ID. Otherwise any
 known index, node or MAC that differs is a replacement, so the same index and
 MAC on a new node is still a new netdev. Sysfs answers in three ways: listed,
 confirmed absent (`ENOENT`), or unreadable (any other OS error). An unreadable
 or ifconfig-only sample keeps the last known witness, including the last
-confirmed presence, and neither confirms nor retires anything; an exception
-that is not an OS error propagates.
+confirmed presence. Unknown evidence does not erase it, but cannot excuse
+withdrawal or an ambiguous reappearance. A non-OS exception propagates.
 
 The USB scan reads the witness on both sides of its descriptor read and checks
 the retirement epoch and the poll's witness before committing. The poll reads
@@ -1161,21 +1215,60 @@ fields for the successor.
 A credential attempt proceeds only on positive continuity. At issue, the live
 witness must share a matching ifindex or node with the recorded witness and no
 known field may contradict it; every request and the receipt re-check the live
-witness against the issuing one the same way. Missing, unreadable or
+witness against the issuing one the same way and refuses contradictions with
+earlier recorded evidence missing from the issuing read. Missing, unreadable or
 non-overlapping evidence, a confirmed absence, or a changed retirement epoch
-refuses. These checks run in the backend. The transport is
-`curl --interface <name>`, which binds its socket with `SO_BINDTODEVICE` by name
-inside the child process, then connects and writes the request with no further
-check. A netdev that takes the name between the backend's last check and that
-bind receives the request. Only the HiLink dialect sends a saved credential. Its
-login `Password` field follows the `password_type` from the state read just
-before the POST: type 4 sends
+refuses. These checks run in the backend; curl binds its socket with
+`SO_BINDTODEVICE` later, inside the child process. Only the HiLink dialect
+sends a saved credential. Its login `Password` field follows the
+`password_type` from the state read just before the POST: type 4 sends
 `base64(sha256hex(username + base64(sha256hex(password)) + token))`, salted with
 the session's single-use token; type 3 sends `base64(password)`, which the
-receiver can decode to the password. Both send the username as entered. Neither curl nor Bun's TCP API can bind to, or
-re-check, an ifindex; `bun:ffi` could, but Bun documents it as not for
-production use. Once bound, the socket stays on the issuing netdev, so a
-removal after the bind fails the request instead of redirecting it. Admin
+receiver can decode to the password. Both send the username as entered.
+
+So the login POST never binds the interface name, which a replacement can take
+between the backend's last check and curl's bind (#731). Neither curl nor Bun's
+TCP API can bind to an ifindex, so `netdevBindName` gives the issuing witness's
+ifindex a kernel alternative name, `cera-<ifindex>`, and proves with
+`ip -j link show dev cera-<ifindex>` that it sits on that ifindex; the fence is
+checked again and curl binds `--interface if!cera-<ifindex>`. A replacement
+never inherits the altname and the kernel removes it with its netdev, so a
+takeover after the last check gets nothing: the bind fails (curl exit 45) and
+the attempt is `unreachable`. The add names the ifindex itself,
+`ip link property add dev if<ifindex>` (iproute2 resolves `if<N>` to index N
+when no netdev carries that name), never the interface name: by name, a second
+sign-in to the same dongle could re-create the altname on the netdev that took
+the name after the dongle unregistered, under a login already bound to it. Set
+and verify take no lock, and need none for this. `if!` stops curl from
+resolving a name it cannot bind as a host. Every `postViaInterface` POST uses
+it and hands its body to curl on stdin (`--data-binary @-`, the same request
+bytes as the old `--data-raw` argument), so no body, a saved login included, is
+on curl's command line, where `/proc/<pid>/cmdline` would show it to any local
+user; the request headers, the session cookie and token included, still are.
+The altname stays on the netdev for its lifetime. Each login attempts the
+same add before proving the name. The add's result is not the verdict
+("already exists" is normal); the proof is. Both `ip` steps share one 1 s budget on the monotonic
+clock (`performance.now()`, so a wall-clock step cannot stretch it). A proof
+must also be accepted before the deadline, even if the child timer has not
+fired. The command budgets total 29 s (four 5 s reads, the 8 s login and that
+second), inside the client's 30 s call. A missing issuing ifindex or invalid
+bind name refuses before either `ip` command. If the proof fails or runs out
+of budget, the binding step logs one warning naming the netdev, with no
+request content. Both refusals happen before curl starts. Binding needs
+CAP_NET_ADMIN (the backend runs as root) and a 5.5 or later
+kernel (the RK3588 production kernel is 7.2).
+
+Not closed, and each needs CAP_NET_ADMIN: another interface given the same
+ifindex receives a login from curl's bind onward (`SO_BINDTODEVICE` stores the
+ifindex), or from the proof onward if a second sign-in adds the altname to that
+ifindex meanwhile; an altname moved to another interface between the proof and
+the bind takes the login there, as does a netdev named `if<ifindex>` when a
+second sign-in's add runs in that gap after the dongle unregistered. The session
+reads before the login and every other router request still bind by name; none
+carries the saved credential.
+`tests/saved-login-bind-kernel.test.ts` (real kernel and curl, twins with their
+own router namespaces) and `tests/saved-login-netdev-binding.test.ts` cover
+this. Admin
 reads are fenced by the retirement epoch only; their results are cleared at
 retirement.
 Durable preferences and credentials retain their exact keys; a serial-less

@@ -7,8 +7,8 @@ import ModeToggle from '$lib/components/custom/mode-toggle.svelte';
 import { PullToRefresh } from '$lib/components/custom/pwa';
 import Logo from '$lib/components/icons/Logo.svelte';
 import { liveNavElement, siteName } from '$lib/config';
-import { DESKTOP_CHROME_QUERY, WIDE_DESKTOP_QUERY } from '$lib/layout';
-import { navigateTo } from '$lib/stores/navigation.svelte';
+import { DESKTOP_CHROME_QUERY, publishHeight, WIDE_DESKTOP_QUERY } from '$lib/layout';
+import { getCurrentNavigation, navigateTo } from '$lib/stores/navigation.svelte';
 
 import HudRegion from './HudRegion.svelte';
 import MainNav from './navigation/MainNav.svelte';
@@ -32,6 +32,9 @@ const goHome = () => navigateTo({ live: liveNavElement });
 // (not just hidden) to avoid mounting them twice; on mobile they live in the
 // Settings destination's Appearance group instead. Mirrors AppDialog's query.
 const isDesktop = new MediaQuery(DESKTOP_CHROME_QUERY);
+const reserveDock = $derived(!isDesktop.current && !getCurrentNavigation().live);
+let dock = $state<HTMLElement>();
+$effect(() => (dock ? publishHeight(dock, '--mobile-dock-offset') : undefined));
 
 // The header toolbar (locale + theme) needs the FULL desktop width, not just
 // desktop chrome: a short landscape panel (e.g. 800x480) can't fit the rail nav
@@ -39,6 +42,8 @@ const isDesktop = new MediaQuery(DESKTOP_CHROME_QUERY);
 // hidden and those controls live in the Settings Appearance group (SettingsView
 // already renders it below 1024px, so the two stay in agreement). See $lib/layout.
 const isWideDesktop = new MediaQuery(WIDE_DESKTOP_QUERY);
+let header: HTMLElement | undefined = $state();
+$effect(() => (header ? publishHeight(header, '--app-header-height') : undefined));
 </script>
 
 <PullToRefresh onRefresh={handleRefresh}>
@@ -51,7 +56,7 @@ const isWideDesktop = new MediaQuery(WIDE_DESKTOP_QUERY);
 			{m["a11y.skipToContent"]()}
 		</a>
 		<HudRegion affordance />
-		<header class="bg-background sticky top-[calc(var(--offline-bar-height)+var(--top-bands-height))] z-40 w-full border-b">
+		<header bind:this={header} class="bg-background sticky top-[calc(var(--offline-bar-height)+var(--top-bands-height))] z-40 w-full border-b">
 			<div class="container flex h-14 max-w-7xl items-center gap-4">
 				<button
 					type="button"
@@ -95,9 +100,10 @@ const isWideDesktop = new MediaQuery(WIDE_DESKTOP_QUERY);
 		<main
 			id="main-content"
 			tabindex="-1"
+			data-reserve-dock={reserveDock || undefined}
 			class="flex-1 focus:outline-none {isDesktop.current
 				? ''
-				: 'pb-(--mobile-dock-height)'}"
+				: 'pb-[var(--page-dock-clearance,var(--mobile-dock-height))]'}"
 		>
 			<NavigationRenderer></NavigationRenderer>
 		</main>
@@ -105,6 +111,7 @@ const isWideDesktop = new MediaQuery(WIDE_DESKTOP_QUERY);
 		<!-- Mobile dock: 3-destination tab bar sitting ABOVE the persistent HUD region -->
 		{#if !isDesktop.current}
 			<div
+				bind:this={dock}
 				class="bg-background fixed inset-x-0 bottom-0 z-40"
 				style="padding-bottom: env(safe-area-inset-bottom);"
 			>
@@ -114,3 +121,12 @@ const isWideDesktop = new MediaQuery(WIDE_DESKTOP_QUERY);
 		{/if}
 	</div>
 </PullToRefresh>
+
+<style>
+	/* Like LiveBar, match from the document because it owns scrolling. Keep
+	   this default below the Live bar and install banner in the cascade. */
+	:global(html:where(:has([data-reserve-dock]))) {
+		--page-dock-clearance: calc(var(--mobile-dock-offset, var(--mobile-dock-height)) + var(--spacing) * 2);
+		scroll-padding-bottom: var(--page-dock-clearance);
+	}
+</style>

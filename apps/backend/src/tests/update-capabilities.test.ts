@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { call } from "@orpc/server";
 import {
 	hasKernelAptStage,
+	hasKernelStageRecover,
 	readUpdateCapabilities,
 } from "../modules/system/update-capabilities.ts";
 import { getUpdateCapabilitiesProcedure } from "../rpc/procedures/system.procedure.ts";
@@ -145,6 +146,33 @@ describe("image update capabilities", () => {
 			// Then only a capable image with kernel staging grants the kernel lane.
 			expect(caps.mode).toBe(mode);
 			expect(hasKernelAptStage(caps)).toBe(kernel);
+		},
+	);
+
+	test.each([
+		{
+			features: [
+				"apt-all-packages",
+				"kernel-apt-stage",
+				"kernel-stage-recover",
+			],
+			recover: true,
+		},
+		{ features: ["apt-all-packages", "kernel-apt-stage"], recover: false },
+		{ features: ["apt-all-packages", "kernel-stage-recover"], recover: false },
+		{ features: ["kernel-apt-stage", "kernel-stage-recover"], recover: false },
+	])(
+		"kernel stage recovery gate for $features",
+		async ({ features, recover }) => {
+			// Given a valid image declaration with only the feature set varied.
+			writeFileSync(
+				file,
+				JSON.stringify({ schema: 1, features, ota_uid: 999, apt_uid: 42 }),
+			);
+			// When the real reader selects the regime, then recovery needs a capable kernel stager.
+			expect(hasKernelStageRecover(await readUpdateCapabilities(file))).toBe(
+				recover,
+			);
 		},
 	);
 

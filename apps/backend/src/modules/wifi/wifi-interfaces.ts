@@ -39,7 +39,11 @@ import {
 	parseFail,
 	parseOk,
 } from "../system/cli-parse.ts";
-import { getHotspotCredentials } from "./hotspot-credentials.ts";
+import {
+	getHotspotCredentialOwners,
+	getHotspotCredentials,
+	getPendingHotspotCreation,
+} from "./hotspot-credentials.ts";
 import { getDerivedApChannels, refreshHotspotChannels } from "./regdomain.ts";
 import {
 	broadcastWifiState,
@@ -69,6 +73,7 @@ import {
 	isConcurrentApIfname,
 	isQualifiedNmManagedHybrid,
 	isSupportedWifiIfname,
+	isWifiPhyWitnessIfname,
 	observeConcurrentInterfacesAtFirstDiscovery,
 } from "./wifi-concurrent-interface.ts";
 import {
@@ -86,7 +91,12 @@ import {
 	wifiDeviceListGetMacAddress,
 } from "./wifi-device-list.ts";
 import { reconcileHybridStationChannel } from "./wifi-hotspot-config.ts";
-import { handleHotspotConn } from "./wifi-hotspot-discovery.ts";
+import {
+	handleHotspotConn,
+	isObservedForeignHotspot,
+	profileMatchesPort,
+} from "./wifi-hotspot-discovery.ts";
+import { retireReplacedHotspotTransition } from "./wifi-hotspot-transition.ts";
 import {
 	canHotspot,
 	isApMode,
@@ -94,6 +104,14 @@ import {
 	type WifiHotspot,
 	type WifiInterfaceWithHotspot,
 } from "./wifi-hotspot-types.ts";
+import {
+	isToolCreatedWifiIfname,
+	isWifiRowIncarnationCurrent,
+	stampWifiRowIncarnation,
+	wifiInterfaceReaders,
+	wifiNetdevExists,
+	wifiNetdevIncarnation,
+} from "./wifi-interface-creation.ts";
 import { wifiAdapterKeyPort } from "./wifi-permanent-mac.ts";
 import {
 	type RadioIdentity,
@@ -110,8 +128,13 @@ import {
 	projectWifiRadioIncarnation,
 } from "./wifi-radio-publication.ts";
 import {
+	isRegisteredVirtualBinding,
+	isVirtualBindingCurrent,
+	pinsObservedLeg,
+	registeredVirtualProfile,
 	transitionVirtualBinding,
 	type VirtualHotspotBinding,
+	witnessVirtualBinding,
 } from "./wifi-virtual-binding.ts";
 
 export type SSID = string;
@@ -138,6 +161,7 @@ export type BaseWifiInterface = {
 	*/
 	activeConn?: ConnectionUUID | null;
 	activeMode?: WifiActiveMode;
+	virtualModeUnresolved?: boolean;
 	hw: string; // the name of the wifi adapter hardware
 	available: Map<SSID, WifiNetwork>;
 	saved: Record<SSID, ConnectionUUID>;
@@ -198,12 +222,12 @@ export function parseWifiDeviceProperties(
 	const supports2Ghz = parseNmcliBoolean(twoGhzRaw);
 	if (
 		supportsAp === undefined ||
-		supports5Ghz === undefined ||
-		supports2Ghz === undefined
+		(supports5Ghz === undefined && fiveGhzRaw !== "unknown") ||
+		(supports2Ghz === undefined && twoGhzRaw !== "unknown")
 	) {
 		return parseFail(
 			"parseWifiDeviceProperties",
-			"expected yes/no WiFi capability fields",
+			"expected yes/no AP and yes/no/unknown band capability fields",
 			JSON.stringify(prop),
 		);
 	}
@@ -212,19 +236,11 @@ export function parseWifiDeviceProperties(
 	const productCandidate =
 		productRaw?.match(/[[(](.+)[\])]/)?.[1] ?? productRaw;
 	const product = productCandidate?.trim();
-	if (!vendor || !product) {
-		return parseFail(
-			"parseWifiDeviceProperties",
-			"missing vendor or product field",
-			JSON.stringify(prop),
-		);
-	}
-
 	return parseOk({
-		hw: `${vendor} ${product}`,
+		hw: [vendor, product].filter(Boolean).join(" "),
 		supportsAp,
-		supports5Ghz,
-		supports2Ghz,
+		supports5Ghz: supports5Ghz === true,
+		supports2Ghz: supports2Ghz === true,
 	});
 }
 
@@ -421,13 +437,18 @@ function contradictoryVirtual(
 	row: WifiInterface,
 	identities: ReadonlyMap<string, RadioIdentity>,
 	ifname = row.concurrentHotspot?.ifname ?? concurrentApIfname(row.ifname),
+	captures?: ReadonlyMap<string, NetdevCapture>,
 ): boolean {
 	const parent = identities.get(row.ifname)?.lifetime;
 	const virtual = identities.get(ifname)?.lifetime;
+	const parentPhy = captures?.get(row.ifname)?.phy;
+	const legPhy = captures?.get(ifname)?.phy;
 	return (
-		parent !== undefined &&
-		virtual !== undefined &&
-		(parent.phyPath !== virtual.phyPath || parent.wiphy !== virtual.wiphy)
+		(parent !== undefined &&
+			virtual !== undefined &&
+			(parent.phyPath !== virtual.phyPath || parent.wiphy !== virtual.wiphy)) ||
+		// The captured incarnation proves the PHY even before identity sampling sees the leg.
+		(Boolean(parentPhy) && Boolean(legPhy) && parentPhy !== legPhy)
 	);
 }
 
@@ -456,11 +477,11 @@ async function syncActiveConnection(
 	macAddress: MacAddress,
 	activeConn: ConnectionUUID | null,
 	readInventory: ReadRadioInventory,
+	isCurrent: () => boolean,
+	mode: WifiActiveMode,
 ): Promise<boolean> {
 	const detailsBefore = hotspotObservation(wifiInterface);
-	const mode =
-		activeConn === null ? "unknown" : await resolveConnectionMode(activeConn);
-	if (discoveryController.signal.aborted) return false;
+	if (!isCurrent()) return false;
 	const changed = observeActiveConnection(wifiInterface, activeConn, mode);
 	if (
 		activeConn !== null &&
@@ -472,6 +493,7 @@ async function syncActiveConnection(
 		await handleHotspotConn(macAddress, activeConn, {
 			active: true,
 			readInventory,
+			isCurrent,
 		});
 	}
 	return changed || detailsBefore !== hotspotObservation(wifiInterface);
@@ -482,11 +504,39 @@ let queuedDiscovery:
 	| ReturnType<typeof Promise.withResolvers<boolean | undefined>>
 	| undefined;
 
+type NetdevCapture = (() => boolean) & {
+	readonly incarnation: string;
+	readonly phy: string | null;
+};
+
+/**
+ * Captured before a pass's first await. The pass stays current only while the
+ * kernel incarnation and the netif presence epoch both hold; the incarnation
+ * alone is what admitted rows and bindings are stamped with.
+ */
+export function captureNetdev(ifname: string): NetdevCapture {
+	const incarnation = wifiNetdevIncarnation(ifname);
+	const epoch = getNetworkInterfaceIncarnation(ifname);
+	const [, , phy] = JSON.parse(incarnation) as [
+		boolean,
+		string | null,
+		string | null,
+	];
+	return Object.assign(
+		() =>
+			getNetworkInterfaceIncarnation(ifname) === epoch &&
+			wifiNetdevIncarnation(ifname) === incarnation,
+		{ incarnation, phy },
+	);
+}
+
 async function reconcileSampledWifiRegistry(): Promise<boolean> {
 	const observation = wifiRadioIdentity.publishedObservation;
 	const readInventory = radioInventoryFor();
 	const activeConnections = new Map<string, string | null>();
+	const lifetimes = new Map<string, NetdevCapture>();
 	for (const row of Object.values(getWifiInterfacesByMacAddress())) {
+		lifetimes.set(row.ifname, captureNetdev(row.ifname));
 		activeConnections.set(row.ifname, row.activeConn ?? row.conn);
 		if (row.concurrentHotspot)
 			activeConnections.set(
@@ -499,6 +549,7 @@ async function reconcileSampledWifiRegistry(): Promise<boolean> {
 			wifiRadioIdentity.state.rows,
 			activeConnections,
 			readInventory,
+			() => [...lifetimes.values()].every((isCurrent) => isCurrent()),
 		))
 	) {
 		return false;
@@ -524,11 +575,31 @@ async function reconcileSampledWifiRegistry(): Promise<boolean> {
 		const checked = await withWifiAdapterLock(
 			wifiAdapterLockKey(key),
 			async () => {
+				const current = () =>
+					!discoveryController.signal.aborted &&
+					observation === wifiRadioIdentity.publishedObservation &&
+					registry[key] === row &&
+					lifetimes.get(row.ifname)?.() === true &&
+					isSupportedWifiIfname(row.ifname);
+				if (!current()) return;
 				const active = activeConnections.get(row.ifname) ?? null;
 				if ((row.activeConn ?? row.conn) !== active) {
+					const mode =
+						active === null ? "unknown" : await resolveConnectionMode(active);
+					if (!current()) return;
 					if (active === null) row.conn = null;
-					if (await syncActiveConnection(row, key, active, readInventory))
+					if (
+						await syncActiveConnection(
+							row,
+							key,
+							active,
+							readInventory,
+							current,
+							mode,
+						)
+					)
 						statusChange = true;
+					if (!current()) return;
 				}
 				if (
 					row.concurrentHotspot?.activeConn &&
@@ -550,9 +621,11 @@ async function reconcileSampledWifiRegistry(): Promise<boolean> {
 							password: _password,
 							channel: _channel,
 							security: _security,
+							transition: _transition,
 							...idle
 						} = row.hotspot;
 						row.hotspot = idle;
+						retireReplacedHotspotTransition(row);
 					}
 					removeWifiInterface(key, "transfer");
 					addWifiInterface(identity.key, row);
@@ -654,6 +727,39 @@ async function discoverWifiDevices() {
 	let unavailableDevices = false;
 
 	const topologyGeneration = getNetifTopologyGeneration();
+	const lifetimes = new Map<string, NetdevCapture>();
+	// Every netdev is captured, so a name NM classifies after the read still has a pre-read witness.
+	const captureListed = (names: Iterable<string>) => {
+		for (const name of names)
+			if (name && !lifetimes.has(name))
+				lifetimes.set(name, captureNetdev(name));
+	};
+	captureListed(Object.keys(getNetworkInterfaces()));
+	captureListed(
+		Object.values(getWifiInterfacesByMacAddress()).flatMap((row) => [
+			row.ifname,
+			...(row.concurrentHotspot ? [row.concurrentHotspot.ifname] : []),
+		]),
+	);
+	try {
+		captureListed(wifiInterfaceReaders.readdir("/sys/class/net"));
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+	}
+	for (const row of Object.values(getWifiInterfacesByMacAddress())) {
+		const leg =
+			row.concurrentHotspot && lifetimes.get(row.concurrentHotspot.ifname);
+		const parent = lifetimes.get(row.ifname);
+		if (leg && parent)
+			witnessVirtualBinding(row, {
+				leg: leg.incarnation,
+				parent: parent.incarnation,
+			});
+	}
+	const current = (ifname: string) =>
+		!signal.aborted && lifetimes.get(ifname)?.() === true;
+	const admitted = (ifname: string) =>
+		current(ifname) && isSupportedWifiIfname(ifname);
 	const networkDevices = await nmDevices("device,type,state,con-uuid");
 	if (signal.aborted) return;
 	if (topologyGeneration !== getNetifTopologyGeneration()) {
@@ -676,6 +782,7 @@ async function discoverWifiDevices() {
 				wifiRadioObservation.enqueue(
 					Object.values(getWifiInterfacesByMacAddress()).map((row) => ({
 						ifname: row.ifname,
+						isCurrent: () => current(row.ifname),
 						row,
 						...(row.degradedReason
 							? { degradedReason: row.degradedReason }
@@ -694,7 +801,25 @@ async function discoverWifiDevices() {
 
 	// sorts the results alphabetically by interface name
 	networkDevices.sort();
+	// A name NM lists that already exists appeared during the read, so its
+	// verdict may describe a predecessor: the next pass captures it first.
+	let appearedDuringRead = false;
+	for (const raw of networkDevices) {
+		const name = nmcliParseSep(raw)[0] ?? "";
+		if (!name || lifetimes.has(name)) continue;
+		if (!wifiNetdevExists(name)) {
+			lifetimes.set(name, captureNetdev(name));
+			continue;
+		}
+		lifetimes.set(
+			name,
+			Object.assign(() => false, { incarnation: "", phy: null }),
+		);
+		appearedDuringRead = true;
+	}
+	if (appearedDuringRead) scheduleWifiUpdate(0);
 
+	const sampledNames: string[] = [];
 	if (observation !== undefined) {
 		try {
 			const sampled = await wifiRadioObservation.sample(
@@ -703,7 +828,8 @@ async function discoverWifiDevices() {
 					if (
 						!ifname ||
 						type !== "wifi" ||
-						(!isSupportedWifiIfname(ifname) && !isConcurrentApIfname(ifname))
+						!isWifiPhyWitnessIfname(ifname) ||
+						!current(ifname)
 					)
 						return [];
 					const degradedReason: WifiAdapterDegradedReason | undefined =
@@ -712,7 +838,14 @@ async function discoverWifiDevices() {
 							: !wifiDeviceListGetMacAddress(ifname)
 								? "operational-mac-missing"
 								: undefined;
-					return [{ ifname, ...(degradedReason ? { degradedReason } : {}) }];
+					sampledNames.push(ifname);
+					return [
+						{
+							ifname,
+							isCurrent: () => current(ifname),
+							...(degradedReason ? { degradedReason } : {}),
+						},
+					];
 				}),
 				observation,
 				reconcileSampledWifiRegistry,
@@ -724,6 +857,15 @@ async function discoverWifiDevices() {
 		}
 	}
 	if (signal.aborted) return;
+	// A sample refused for a replaced netdev is retried whole, never read as degraded radios.
+	if (
+		observation !== undefined &&
+		wifiRadioIdentity.publishedObservation !== observation &&
+		sampledNames.some((name) => !current(name))
+	) {
+		scheduleWifiUpdate(0);
+		return;
+	}
 	const identities =
 		wifiRadioIdentity.publishedObservation === observation
 			? wifiRadioIdentity.state.rows
@@ -731,7 +873,8 @@ async function discoverWifiDevices() {
 	await observeConcurrentInterfacesAtFirstDiscovery(
 		networkDevices
 			.filter((raw) => raw.trim())
-			.map((raw) => nmcliParseSep(raw)[0] ?? ""),
+			.map((raw) => nmcliParseSep(raw)[0] ?? "")
+			.filter(current),
 		identities,
 	);
 	if (signal.aborted) return;
@@ -762,6 +905,7 @@ async function discoverWifiDevices() {
 		const active = listed.get(row.ifname) ?? null;
 		if (
 			!before ||
+			!admitted(row.ifname) ||
 			key !== identities.get(row.ifname)?.key ||
 			replaced(row.ifname) ||
 			active === before.activeConn
@@ -770,7 +914,7 @@ async function discoverWifiDevices() {
 		const mode =
 			active === null ? "unknown" : await resolveConnectionMode(active);
 		if (
-			signal.aborted ||
+			!admitted(row.ifname) ||
 			observation !== wifiRadioIdentity.publishedObservation ||
 			getWifiInterfacesByMacAddress()[key] !== row ||
 			row.conn !== before.conn ||
@@ -799,10 +943,23 @@ async function discoverWifiDevices() {
 	}
 	if (operationPending) return;
 	const readInventory = radioInventoryFor(identities);
-	if (!(await quiesceHotspotAutoconnect(identities, listed, readInventory))) {
+	if (
+		!(await quiesceHotspotAutoconnect(
+			identities,
+			listed,
+			readInventory,
+			() => !signal.aborted && [...identities.keys()].every(current),
+		))
+	) {
 		return;
 	}
 	if (signal.aborted) return;
+	// A replacement that only supplies identity evidence cannot inherit the old row.
+	for (const [key, row] of Object.entries(getWifiInterfacesByMacAddress())) {
+		if (!isToolCreatedWifiIfname(row.ifname)) continue;
+		removeWifiInterface(key);
+		statusChange = true;
+	}
 	// Evaluate absence against the complete roster, before adopting any parent AP.
 	for (const row of Object.values(getWifiInterfacesByMacAddress())) {
 		const binding = row.concurrentHotspot;
@@ -810,7 +967,7 @@ async function discoverWifiDevices() {
 			binding &&
 			(!listed.has(row.ifname) ||
 				!listed.has(binding.ifname) ||
-				contradictoryVirtual(row, identities) ||
+				contradictoryVirtual(row, identities, undefined, lifetimes) ||
 				replaced(row.ifname) ||
 				replaced(binding.ifname))
 		) {
@@ -862,13 +1019,16 @@ async function discoverWifiDevices() {
 					const incarnation = getNetworkInterfaceIncarnation(ifname);
 					if (
 						type &&
-						type !== "unknown" &&
+						(type !== "unknown" || state === "unmanaged") &&
 						incarnation !== undefined &&
-						topologyGeneration === getNetifTopologyGeneration()
+						topologyGeneration === getNetifTopologyGeneration() &&
+						current(ifname)
 					)
 						nonWifiIfnames.set(ifname, incarnation);
+					else if (type === "unknown") nonWifiIfnames.delete(ifname);
 					continue;
 				}
+				nonWifiIfnames.delete(ifname);
 				if (isConcurrentApIfname(ifname)) {
 					const active = listed.get(ifname);
 					concurrentDevices.set(
@@ -879,7 +1039,8 @@ async function discoverWifiDevices() {
 					);
 					continue;
 				}
-				if (!isSupportedWifiIfname(ifname)) continue;
+				if (!admitted(ifname)) continue;
+				const stillAdmitted = () => admitted(ifname);
 				const previous = Object.entries(getWifiInterfacesByMacAddress()).find(
 					([, row]) => row.ifname === ifname,
 				);
@@ -888,6 +1049,7 @@ async function discoverWifiDevices() {
 				const checked = await withWifiAdapterLocks(
 					[wifiAdapterLockKey(owner)],
 					async () => {
+						if (!stillAdmitted()) return;
 						if (state === "unavailable") {
 							classificationComplete = false;
 							unavailableDevices = true;
@@ -900,6 +1062,7 @@ async function discoverWifiDevices() {
 								"unavailable",
 								identities.get(ifname)?.key ?? `degraded:${ifname}`,
 							);
+							stampWifiRowIncarnation(row, lifetimes.get(ifname)?.incarnation);
 							presentKeys.add(
 								identities.get(ifname)?.key ?? `degraded:${ifname}`,
 							);
@@ -936,6 +1099,7 @@ async function discoverWifiDevices() {
 								"operational-mac-missing",
 								identities.get(ifname)?.key ?? `degraded:${ifname}`,
 							);
+							stampWifiRowIncarnation(row, lifetimes.get(ifname)?.incarnation);
 							presentKeys.add(
 								identities.get(ifname)?.key ?? `degraded:${ifname}`,
 							);
@@ -955,7 +1119,6 @@ async function discoverWifiDevices() {
 							return;
 						}
 
-						seenIfnames.push(ifname);
 						const identity = identities.get(ifname);
 						const macAddress = identity?.key ?? `degraded:${ifname}`;
 						const permanentMacResolved =
@@ -966,24 +1129,33 @@ async function discoverWifiDevices() {
 							before &&
 							sameRadioLifetime(before.lifetime, identity.lifetime) &&
 							(before.key.includes("@") || identity.key.includes("@"));
-						let recoveredId: WifiInterfaceId | undefined;
-						for (const [key, candidate] of Object.entries(
-							getWifiInterfacesByMacAddress(),
-						)) {
-							if (
-								key !== macAddress &&
-								candidate?.ifname === ifname &&
-								(candidate.degradedReason !== undefined ||
-									(samePortRadio && !observedKeys.has(key))) &&
-								!getWifiInterfaceByMacAddress(macAddress)
-							) {
-								recoveredId = candidate.id;
-								removeWifiInterface(key);
-								break;
-							}
+						const portHandoff = samePortRadio && before.key !== macAddress;
+						const mode =
+							activeConn === null || portHandoff
+								? "unknown"
+								: await resolveConnectionMode(activeConn);
+						if (!stillAdmitted()) return;
+						let wifiInterface = getWifiInterfaceByMacAddress(macAddress);
+						const priorRow = previous?.[1];
+						const priorBinding = priorRow?.concurrentHotspot;
+						if (
+							!wifiInterface &&
+							previous &&
+							priorRow &&
+							priorBinding &&
+							isRegisteredVirtualBinding(priorBinding) &&
+							current(priorBinding.ifname) &&
+							!observedKeys.has(previous[0]) &&
+							!replaced(ifname) &&
+							!replaced(priorBinding.ifname) &&
+							isWifiRowIncarnationCurrent(priorRow) &&
+							isVirtualBindingCurrent(priorRow)
+						) {
+							removeWifiInterface(previous[0], "transfer");
+							addWifiInterface(macAddress, priorRow);
+							wifiInterface = priorRow;
+							statusChange = true;
 						}
-
-						const wifiInterface = getWifiInterfaceByMacAddress(macAddress);
 
 						if (wifiInterface) {
 							invalidateWifiRadioRow(wifiInterface, observation);
@@ -1001,25 +1173,40 @@ async function discoverWifiDevices() {
 								statusChange = true;
 							}
 						} else {
-							const id = recoveredId ?? wifiIfId++;
-
 							const parsedProps = parseWifiDeviceProperties(
 								await nmDeviceProp(
 									ifname,
 									"GENERAL.VENDOR,GENERAL.PRODUCT,WIFI-PROPERTIES.AP,WIFI-PROPERTIES.5GHZ,WIFI-PROPERTIES.2GHZ",
 								),
 							);
-							if (signal.aborted) return;
+							if (signal.aborted || !stillAdmitted()) return;
 							if (!parsedProps.ok) {
 								classificationComplete = false;
 								logParseError(parsedProps);
 								return;
 							}
 
+							const supportsConcurrency =
+								parsedProps.value.supportsAp &&
+								isQualifiedNmManagedHybrid(ifname) &&
+								(await supportsApStaConcurrency(ifname));
+							if (signal.aborted || !stillAdmitted()) return;
+
+							// A stale metadata reply must not transfer the predecessor's row or ID.
+							const predecessor = Object.entries(
+								getWifiInterfacesByMacAddress(),
+							).find(
+								([key, candidate]) =>
+									key !== macAddress &&
+									candidate.ifname === ifname &&
+									(candidate.degradedReason !== undefined ||
+										(samePortRadio && !observedKeys.has(key))),
+							);
+							if (predecessor) removeWifiInterface(predecessor[0]);
 							const newInterface: WifiInterface = {
-								id,
+								id: predecessor?.[1].id ?? wifiIfId++,
 								ifname,
-								hw: parsedProps.value.hw,
+								hw: parsedProps.value.hw || ifname,
 								conn,
 								available: new Map(),
 								saved: {},
@@ -1031,10 +1218,7 @@ async function discoverWifiDevices() {
 							invalidateWifiRadioRow(newInterface, observation);
 
 							if (parsedProps.value.supportsAp) {
-								newInterface.supportsApStaConcurrency =
-									isQualifiedNmManagedHybrid(ifname) &&
-									(await supportsApStaConcurrency(ifname));
-								if (signal.aborted) return;
+								newInterface.supportsApStaConcurrency = supportsConcurrency;
 
 								const bandCapability: AutoWifiChannel[] = ["auto"];
 								if (parsedProps.value.supports5Ghz)
@@ -1057,8 +1241,13 @@ async function discoverWifiDevices() {
 							addWifiInterface(macAddress, newInterface);
 						}
 
+						seenIfnames.push(ifname);
 						const updatedInterface = getWifiInterfaceByMacAddress(macAddress);
 						if (updatedInterface) {
+							stampWifiRowIncarnation(
+								updatedInterface,
+								lifetimes.get(ifname)?.incarnation,
+							);
 							if (
 								previous &&
 								previous[0] !== macAddress &&
@@ -1074,16 +1263,26 @@ async function discoverWifiDevices() {
 									[updatedInterface],
 									observation,
 								);
+							// Stop can join a verified port handoff by its pending ID while
+							// discovery completes the destination's live-connection read.
+							const activeMode =
+								portHandoff && activeConn !== null
+									? await resolveConnectionMode(activeConn)
+									: mode;
+							if (!stillAdmitted()) return;
 							if (
 								await syncActiveConnection(
 									updatedInterface,
 									macAddress,
 									activeConn,
 									readInventory,
+									stillAdmitted,
+									activeMode,
 								)
 							) {
 								statusChange = true;
 							}
+							if (!stillAdmitted()) return;
 							const incarnation = getNetworkInterfaceIncarnation(ifname);
 							if (
 								incarnation !== undefined &&
@@ -1136,43 +1335,119 @@ async function discoverWifiDevices() {
 		getWifiInterfacesByMacAddress(),
 	)) {
 		const identity = identities.get(wifiInterface.ifname);
-		if (!canHotspot(wifiInterface) || identity?.key !== registryKey) continue;
+		if (
+			!presentKeys.has(registryKey) ||
+			!admitted(wifiInterface.ifname) ||
+			!canHotspot(wifiInterface) ||
+			identity?.key !== registryKey
+		)
+			continue;
 		const expected = concurrentApIfname(wifiInterface.ifname);
+		const binding = wifiInterface.concurrentHotspot;
 		const stored =
 			identity.classification === "verified"
 				? getHotspotCredentials(registryKey)
 				: undefined;
 		const knownProfiles = new Set([
-			wifiInterface.hotspot.conn,
+			...((binding && !isRegisteredVirtualBinding(binding)) ||
+			isObservedForeignHotspot(wifiInterface.hotspot, registryKey)
+				? []
+				: [wifiInterface.hotspot.conn]),
 			stored?.conn,
 			...(stored?.previousConns ?? []),
+			getPendingHotspotCreation(registryKey),
 		]);
-		const candidates: Array<{
-			ifname: string;
-			activeConn: ConnectionUUID | null;
-		}> = [];
+		const candidates: VirtualHotspotBinding[] = [];
 		let unresolvedVirtual = false;
 		for (const [ifname, activeConn] of concurrentDevices) {
-			if (contradictoryVirtual(wifiInterface, identities, ifname)) continue;
+			if (!current(ifname)) continue;
+			if (contradictoryVirtual(wifiInterface, identities, ifname, lifetimes))
+				continue;
+			// A binding from another incarnation is no proof; the leg must re-prove its profile.
+			const registered =
+				binding?.ifname === ifname && isVirtualBindingCurrent(wifiInterface)
+					? binding
+					: undefined;
 			if (activeConn !== null) {
+				let owned =
+					(registered && registeredVirtualProfile(registered) === activeConn) ||
+					knownProfiles.has(activeConn);
+				const owners = getHotspotCredentialOwners(activeConn);
+				const port =
+					identity.classification === "verified" &&
+					!wifiAdapterKeyPort(registryKey)
+						? identity.devicePath
+						: undefined;
+				const leg = identities.get(ifname)?.lifetime;
+				const samePhy =
+					leg !== undefined &&
+					leg.phyPath === identity.lifetime?.phyPath &&
+					leg.wiphy === identity.lifetime?.wiphy;
 				if (
-					ifname !== expected &&
-					ifname !== wifiInterface.concurrentHotspot?.ifname &&
-					!knownProfiles.has(activeConn)
-				)
-					continue;
+					!owned &&
+					port &&
+					owners.length === 1 &&
+					owners[0] === `${registryKey}@${port}` &&
+					samePhy
+				) {
+					owned = await profileMatchesPort(activeConn, port);
+					if (!admitted(wifiInterface.ifname)) break;
+					if (!current(ifname)) continue;
+					const liveOwners = getHotspotCredentialOwners(activeConn);
+					owned &&= liveOwners.length === 1 && liveOwners[0] === owners[0];
+				}
+				const observationAuthority =
+					owned ||
+					ifname !== expected ||
+					wifiAdapterKeyPort(registryKey) ||
+					!samePhy
+						? undefined
+						: owners.length > 0
+							? "foreign-observed"
+							: "legacy-stop";
+				if (!owned && !observationAuthority) continue;
 				const mode = await resolveConnectionMode(activeConn);
+				if (!admitted(wifiInterface.ifname)) break;
+				if (!current(ifname)) continue;
 				if (mode === "unknown") unresolvedVirtual = true;
 				if (mode !== "ap") continue;
-			} else if (
-				ifname !== expected &&
-				ifname !== wifiInterface.concurrentHotspot?.ifname
-			)
-				continue;
-			candidates.push({ ifname, activeConn });
+				if (observationAuthority) {
+					const pin = await nmConnGetFields(activeConn, [
+						"connection.interface-name",
+					] as const);
+					if (!admitted(wifiInterface.ifname)) break;
+					// An unreadable pin keeps only the same current observation; it grants nothing new.
+					const continuing =
+						registered !== undefined &&
+						!isRegisteredVirtualBinding(registered) &&
+						registered.authority === observationAuthority &&
+						registered.activeConn === activeConn &&
+						isVirtualBindingCurrent(wifiInterface);
+					if (
+						!current(ifname) ||
+						!(pin === undefined
+							? continuing
+							: pinsObservedLeg(pin[0], ifname, wifiInterface.ifname)) ||
+						(observationAuthority === "legacy-stop" &&
+							getHotspotCredentialOwners(activeConn).length !== 0)
+					)
+						continue;
+					candidates.push({
+						ifname,
+						activeConn,
+						authority: observationAuthority,
+					});
+				} else candidates.push({ ifname, activeConn });
+			} else if (registered && isRegisteredVirtualBinding(registered))
+				candidates.push({ ifname, activeConn });
 		}
 		if (signal.aborted) return;
+		if (!admitted(wifiInterface.ifname)) continue;
 		if (getWifiInterfaceByMacAddress(registryKey) !== wifiInterface) continue;
+		if ((wifiInterface.virtualModeUnresolved === true) !== unresolvedVirtual) {
+			wifiInterface.virtualModeUnresolved = unresolvedVirtual;
+			statusChange = true;
+		}
 		const stopTargetKnown =
 			(wifiInterface.activeConn === null ||
 				wifiInterface.activeMode === "ap" ||
@@ -1202,32 +1477,74 @@ async function discoverWifiDevices() {
 			continue;
 		}
 		const { ifname: virtualIfname, activeConn } = chosen;
+		const bindingCurrent = () =>
+			admitted(wifiInterface.ifname) &&
+			current(virtualIfname) &&
+			(chosen.authority !== "legacy-stop" ||
+				activeConn === null ||
+				getHotspotCredentialOwners(activeConn).length === 0);
+		if (!bindingCurrent()) continue;
 
+		const leg = lifetimes.get(virtualIfname);
+		const parent = lifetimes.get(wifiInterface.ifname);
+		if (!leg || !parent) continue;
 		const detailsBefore = hotspotObservation(wifiInterface);
 		const bindingChanged = transitionVirtualBinding(wifiInterface, {
+			...chosen,
 			kind: "set",
-			ifname: virtualIfname,
-			activeConn,
+			incarnation: { leg: leg.incarnation, parent: parent.incarnation },
 		});
-		if (activeConn) {
+		const publishedBinding = wifiInterface.concurrentHotspot;
+		if (activeConn && chosen.authority !== "foreign-observed") {
 			await handleHotspotConn(
 				wifiInterface.degradedReason === "permanent-mac-unresolved"
 					? registryKey
 					: undefined,
 				activeConn,
-				{ active: true, readInventory },
+				{ active: true, readInventory, isCurrent: bindingCurrent },
 			);
 			if (signal.aborted) return;
+			if (
+				!bindingCurrent() &&
+				wifiInterface.concurrentHotspot === publishedBinding
+			) {
+				statusChange =
+					transitionVirtualBinding(wifiInterface, { kind: "discard" }) ||
+					statusChange;
+				continue;
+			}
 		}
 		if (stopTargetKnown) pendingPortHandoffs.delete(wifiInterface);
-		if (activeConn && !isWifiModeTargetPending(wifiInterface)) {
+		if (
+			activeConn &&
+			isRegisteredVirtualBinding(chosen) &&
+			!isWifiModeTargetPending(wifiInterface)
+		) {
 			await reconcileHybridStationChannel(registryKey, wifiInterface);
 			if (signal.aborted) return;
+			if (
+				!bindingCurrent() &&
+				wifiInterface.concurrentHotspot === publishedBinding
+			) {
+				statusChange =
+					transitionVirtualBinding(wifiInterface, { kind: "discard" }) ||
+					statusChange;
+				continue;
+			}
 		}
 		if (bindingChanged || detailsBefore !== hotspotObservation(wifiInterface)) {
 			statusChange = true;
 		}
 	}
+
+	const withdrawStaleRows = () => {
+		for (const [key, row] of Object.entries(getWifiInterfacesByMacAddress())) {
+			if (presentKeys.has(key) && admitted(row.ifname)) continue;
+			if (wifiIdToMacAddress[row.id] === key) delete wifiIdToMacAddress[row.id];
+			removeWifiInterface(key);
+			statusChange = true;
+		}
+	};
 
 	// Fire-and-forget: the capability read is bounded and never throws, and the
 	// wire builder serves whatever the last successful read produced.
@@ -1237,21 +1554,31 @@ async function discoverWifiDevices() {
 	const wifiInterfacesByMacAddress = getWifiInterfacesByMacAddress();
 	for (const i in wifiInterfacesByMacAddress) {
 		const wifiInterface = wifiInterfacesByMacAddress[i];
-		if (wifiInterface && (wifiInterface.removed || !presentKeys.has(i))) {
-			removeWifiInterface(i);
-			statusChange = true;
-		}
+		if (wifiInterface?.removed) presentKeys.delete(i);
 	}
+	withdrawStaleRows();
 
 	if (newDevices) {
-		await wifiUpdateSavedConns(signal, undefined, undefined, readInventory);
+		await wifiUpdateSavedConns(
+			signal,
+			undefined,
+			undefined,
+			readInventory,
+			admitted,
+		);
 		if (signal.aborted) return;
+		withdrawStaleRows();
 		wifiScheduleScanRefresh();
 	}
 
 	if (statusChange) {
-		await wifiUpdateScanResult();
+		await wifiUpdateScanResult(() => {
+			if (signal.aborted) return false;
+			withdrawStaleRows();
+			return true;
+		});
 		if (signal.aborted) return;
+		withdrawStaleRows();
 		wifiScheduleScanRefresh();
 	}
 

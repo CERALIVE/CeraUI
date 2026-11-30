@@ -16,6 +16,10 @@ import LiveBar from "./LiveBar.svelte";
 const action = createRawSnippet(() => ({
 	render: () => '<button type="button">Start Stream</button>',
 }));
+const blockedContent = createRawSnippet(() => ({
+	render: () =>
+		'<div><p>Select a source</p><button type="button">Start Stream</button></div>',
+}));
 
 const realResizeObserver = window.ResizeObserver;
 
@@ -27,11 +31,14 @@ beforeEach(() => {
 			this.#callback = callback;
 		}
 		observe(target: Element): void {
-			Object.defineProperty(target, "offsetHeight", {
-				configurable: true,
-				value: 72,
-			});
-			this.#callback([], this as unknown as ResizeObserver);
+			const entry = {
+				target,
+				borderBoxSize: [{ blockSize: 72, inlineSize: 0 }],
+			};
+			this.#callback(
+				[entry as unknown as ResizeObserverEntry],
+				this as unknown as ResizeObserver,
+			);
 		}
 		unobserve(): void {}
 		disconnect(): void {}
@@ -47,7 +54,7 @@ afterEach(() => {
 describe("LiveBar", () => {
 	it("shows the status line beside the action it hosts", () => {
 		const { getByTestId } = render(LiveBar, {
-			props: { status: "Select a source", blocked: true, children: action },
+			props: { blocked: true, children: blockedContent },
 		});
 		const bar = getByTestId("live-bar");
 		expect(bar.textContent).toContain("Select a source");

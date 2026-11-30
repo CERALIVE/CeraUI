@@ -187,7 +187,10 @@ import {
 	retireStagedReceipt,
 } from "./os-staged-receipt-retirement.ts";
 import { settleOsUnlaunchedWitness } from "./os-unlaunched-adapter.ts";
-import { retireFulfilledPackageNotices } from "./package-notice-retirement.ts";
+import {
+	retireFulfilledPackageNotices,
+	scheduledPackageNoticeIdentity,
+} from "./package-notice-retirement.ts";
 import { progressFromWire } from "./package-progress.ts";
 import {
 	type PackageRecoveryEvidence,
@@ -276,7 +279,10 @@ export interface OrchestratorRuntimeDeps {
 	readonly random: () => number;
 	readonly loadSettings: () => Promise<UpdateSettings>;
 	readonly loadCapabilities: () => Promise<UpdateCapabilities>;
-	readonly isIdle: (schedule: UpdateSettings["schedule"]) => Promise<boolean>;
+	readonly isIdle: (
+		schedule: UpdateSettings["schedule"],
+		staleService?: string,
+	) => Promise<boolean>;
 	readonly isStreamLive: () => boolean;
 	readonly onlyMeteredCandidateExists: () => Promise<boolean>;
 	readonly runPackageCheck: () => Promise<SoftwareUpdateError>;
@@ -358,7 +364,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly persist: (state: OrchestratorState) => void;
 	readonly quarantine: UpdateQuarantine;
 	readonly restartStale: (
-		isIdle: () => Promise<boolean>,
+		isIdle: (unit: string) => Promise<boolean>,
 		transactionRunning: () => boolean,
 	) => Promise<boolean>;
 	/**
@@ -428,8 +434,14 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	random: () => Math.random(),
 	loadSettings: () => loadUpdateSettings(),
 	loadCapabilities: () => readUpdateCapabilities(),
-	isIdle: async (schedule) =>
-		(await getIdleStatus({ now: Date.now(), schedule })).idle,
+	isIdle: async (schedule, staleService) =>
+		(
+			await getIdleStatus({
+				now: Date.now(),
+				schedule,
+				...(staleService === undefined ? {} : { staleService }),
+			})
+		).idle,
 	isStreamLive: () => !isStreamConfirmedIdle(),
 	onlyMeteredCandidateExists: defaultOnlyMeteredCandidateExists,
 	runPackageCheck: runSoftwareUpdateCheck,
@@ -1228,23 +1240,31 @@ async function runPackageCheckCycle(): Promise<void> {
 	const outcomeNow = deps.now();
 	if (error === null) {
 		const wire = deps.getPackageInstallWireState();
+		const capableDiscovery = isAptAllDiscovery();
 		const actionableCount =
 			wire.kind === "available" ? (wire.actionable_count ?? 0) : 0;
+		const packageRows =
+			wire.kind === "available"
+				? wire.packages?.map(
+						(item) => `${item.name}=${item.version ?? "unknown"}`,
+					)
+				: undefined;
 		if (wire.kind === "available") {
 			await deps.quarantine.reconcileCandidates(
 				wire.packages?.flatMap((item) =>
 					item.version ? [{ name: item.name, version: item.version }] : [],
 				) ?? [],
 			);
-			if (actionableCount > 0)
+			if (actionableCount > 0) {
+				const id = packageRows?.sort().join(",") ?? wire.identity.version;
 				notifyUpdate({
 					kind: "updates-available",
 					id:
-						wire.packages
-							?.map((item) => `${item.name}=${item.version ?? "unknown"}`)
-							.sort()
-							.join(",") ?? wire.identity.version,
+						capableDiscovery && packageRows
+							? scheduledPackageNoticeIdentity(id)
+							: id,
 				});
+			}
 		}
 		const nextAttemptAt =
 			outcomeNow +
@@ -1270,13 +1290,9 @@ async function runPackageCheckCycle(): Promise<void> {
 					},
 		);
 		await kernelRuntime.check();
-		if (isAptAllDiscovery())
+		if (capableDiscovery)
 			await retireFulfilledPackageNotices(
-				wire.kind === "available"
-					? (wire.packages ?? []).map(
-							(item) => `${item.name}=${item.version ?? "unknown"}`,
-						)
-					: [],
+				packageRows ?? [],
 				// Even a newer check whose announcement was deduped supersedes this proof.
 				() => generation === packageCheckGeneration,
 			);
@@ -2955,7 +2971,7 @@ export async function runOrchestratorTick(): Promise<void> {
 		const settings = await deps.loadSettings();
 		pendingPackageSuccess.assertEffectsAllowed();
 		const done = await deps.restartStale(
-			() => deps.isIdle(settings.schedule),
+			(unit) => deps.isIdle(settings.schedule, unit),
 			() =>
 				["downloading", "installing"].includes(
 					deps.getPackageInstallWireState().kind,

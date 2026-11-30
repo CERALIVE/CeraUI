@@ -28,7 +28,11 @@ import {
 	deriveAudioSources,
 	getAudioDevices,
 } from "../../modules/streaming/audio.ts";
-import { getAudioMixActive } from "../../modules/streaming/audio-mix-status.ts";
+import { excludedAudioInputs } from "../../modules/streaming/audio-inputs.ts";
+import {
+	getAudioMixActive,
+	getAudioOffActive,
+} from "../../modules/streaming/audio-mix-status.ts";
 import {
 	getPendingAudioFollowAsrc,
 	getResolvedAsrc,
@@ -85,6 +89,8 @@ export const getStatusProcedure = authedProcedure
 		return {
 			is_streaming: getIsStreaming(),
 			audio_mix_active: getAudioMixActive(),
+			audio_mix_excluded: excludedAudioInputs(getConfig()),
+			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
@@ -136,6 +142,8 @@ export function buildInitialStatus() {
 		status: {
 			is_streaming: getIsStreaming(),
 			audio_mix_active: getAudioMixActive(),
+			audio_mix_excluded: excludedAudioInputs(config),
+			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),

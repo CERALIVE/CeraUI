@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import { join } from "node:path";
 import {
 	type LogEntry,
 	type LogQueryPage,
@@ -20,6 +21,11 @@ import {
 } from "../modules/device-logs/export.ts";
 import { queryLogs } from "../modules/device-logs/query.ts";
 import * as pages from "../modules/device-logs/scan-page.ts";
+import { readEvents, resolveEventsDir } from "../modules/events/store.ts";
+import { notifyUpdate } from "../modules/system/update-orchestrator/notifications.ts";
+import { scheduledPackageNoticeIdentity } from "../modules/system/update-orchestrator/package-notice-retirement.ts";
+import { setOrchestratorStateFilePathForTest } from "../modules/system/update-orchestrator/persistence.ts";
+import { notificationWithdraw } from "../modules/ui/notifications.ts";
 import {
 	bootId,
 	journal,
@@ -137,6 +143,85 @@ async function download() {
 	const created = await ticket();
 	return handleLogBundleRequest(new Request(`http://device${created.url}`));
 }
+
+test("dotted versions and a numeric digest run do not block compact-offer support bundles", async () => {
+	const offer = Array.from(
+		{ length: 40 },
+		(_, index) =>
+			`bundle-proof-fixture-package-${index}=1.2.3.4${index === 39 ? "+180" : ""}`,
+	)
+		.sort()
+		.join(",");
+	const rawDigest = new Bun.CryptoHasher("sha256").update(offer).digest("hex");
+	expect(rawDigest).toMatch(/(?<!\d)\d{15}(?!\d)/);
+	setOrchestratorStateFilePathForTest(
+		join(resolveEventsDir(), "../update-state/agent.json"),
+	);
+	const id = scheduledPackageNoticeIdentity(offer);
+	try {
+		notifyUpdate({ kind: "updates-available", id });
+		collect.mockImplementation(async () => ({
+			...source,
+			events: readEvents(),
+		}));
+
+		const manifest = await previewBundle();
+		expect(
+			manifest.sections.find((section) => section.id === "events"),
+		).toEqual({
+			id: "events",
+			entries: 2,
+			redactions: 0,
+		});
+		const { text, lines } = await unpack(await download());
+		expect(lines.find((line) => line.section === "events")).toMatchObject({
+			event: { code: "update_updates_available", params: { id } },
+		});
+		expect(readEvents().map((event) => event.params)).toEqual([{ id }]);
+		expect(text).not.toContain("1.2.3.4");
+	} finally {
+		notificationWithdraw(`update:updates-available:${id}`);
+		setOrchestratorStateFilePathForTest(null);
+	}
+});
+
+test("bundle masks covered boot IDs in journal messages but preserves boot metadata", async () => {
+	const dashedPrevious = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB";
+	const unrelated = "cccccccccccccccccccccccccccccccc";
+	const overlappingBoot = `a${"e".repeat(31)}`;
+	source.bootRecords.push({
+		bootId: overlappingBoot,
+		startedAt: 0,
+		versions: { ...context, bootId: overlappingBoot },
+	});
+	const cursor = `s=${"d".repeat(32)};i=1;b=${bootId};m=2;t=3;x=4`;
+	const scan = spyOn(pages, "scanPage").mockImplementation(
+		async (_query, scope) =>
+			page(
+				scope.bootId === bootId
+					? [
+							{
+								...record(1),
+								cursor,
+								message: `current=${bootId} previous=${dashedPrevious} embedded=f${bootId}e dashed=f${dashedPrevious}e overlap=${bootId}${overlappingBoot.slice(1)} unrelated=${unrelated}`,
+							},
+						]
+					: [],
+			),
+	);
+	try {
+		const { lines } = await unpack(await download());
+		expect(lines.find((line) => line.section === "journal")).toMatchObject({
+			entry: {
+				bootId,
+				cursor,
+				message: `current=[BOOT_ID] previous=[BOOT_ID] embedded=f[BOOT_ID]e dashed=f[BOOT_ID]e overlap=[BOOT_ID] unrelated=${unrelated}`,
+			},
+		});
+	} finally {
+		scan.mockRestore();
+	}
+});
 
 test("preview and download use the same redacted pipeline, stored boot versions and counts", async () => {
 	const scan = spyOn(pages, "scanPage").mockImplementation(
@@ -961,16 +1046,18 @@ test("uncompressed output is bounded at 32 MiB and compressed output at 8 MiB", 
 					)
 				: "x".repeat(16_384),
 		);
-		const scan = spyOn(pages, "scanPage").mockImplementation(async () => ({
-			...page(
-				Array.from({ length: 200 }, (_, index) => ({
-					...record(++n),
-					message: messages[index] ?? "",
-				})),
-				true,
-			),
-			continuation: String(n),
-		}));
+		const scan = spyOn(pages, "scanPage").mockImplementation(
+			async (_, scope) => ({
+				...page(
+					Array.from({ length: 200 }, (_, index) => ({
+						...record(++n, { _BOOT_ID: scope.bootId }),
+						message: messages[index] ?? "",
+					})),
+					true,
+				),
+				continuation: String(n),
+			}),
+		);
 		try {
 			const response = await download();
 			const compressed = await response.arrayBuffer();

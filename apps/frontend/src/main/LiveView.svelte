@@ -7,19 +7,18 @@ import {
 	BITRATE_DEFAULT_MIN,
 	BITRATE_MAX,
 	BITRATE_MIN,
-	type ConfigMessage,
 	type RelayProtocol,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
 } from '@ceraui/rpc/schemas';
 import { Cpu, Loader2, Server } from '@lucide/svelte';
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { LazyDialog, LazyDialogFallback, lazyDialog } from '$lib/components/dialogs';
 import { platformCapsForHardware } from '$lib/components/streaming/ValidationAdapter';
 import { viewLogs, viewLogsToast } from '$lib/device-logs/view-logs';
 import { getPipelineDisplayName } from '$lib/helpers/PipelineHelper';
-import { startStreaming, stopStreaming } from '$lib/helpers/SystemHelper';
+import { stopStreaming } from '$lib/helpers/SystemHelper';
 import { rpc } from '$lib/rpc';
 import { osCommand } from '$lib/rpc/async-operation.svelte';
 import {
@@ -37,9 +36,10 @@ import {
 	reconcileSwitchingInput,
 	resolveAppliedBitrate,
 } from '$lib/rpc/live-apply-reconcile';
-import { NotSentError } from '$lib/rpc/rpc-error';
-import { getStreamActivity } from '$lib/rpc/session-epoch.svelte';
+import { getLinkEpoch, getStreamActivity } from '$lib/rpc/session-epoch.svelte';
+import { statusFieldIsCurrent } from '$lib/rpc/status-field-order';
 import {
+	getStopRetryBusy,
 	getStopStuckBannerVisible,
 	getStreamingAttemptGeneration,
 	getStreamingOptimismState,
@@ -47,9 +47,6 @@ import {
 	getStreamingStopReason,
 	reconcileStreamingOptimism,
 	retryStopStreaming,
-	revertStreamingOptimism,
-	revertStreamingOptimismFailure,
-	startStreamingOptimism,
 	stopStreamingOptimism,
 	supersedeStartingOptimism,
 } from '$lib/rpc/streaming-optimism.svelte';
@@ -74,7 +71,9 @@ import { getEncoderLoad } from '$lib/stores/device-health-history.svelte';
 import { deriveBitrateReading, deriveMeasuredBitrateKbps } from '$lib/stores/hud/derive';
 import { getLinks } from '$lib/stores/hud.svelte';
 import { getLinkNames } from '$lib/stores/link-names.svelte';
+import { requestMutationBlockReveal } from '$lib/stores/mutation-block-reveal';
 import { getStreamHealthRollup, isVideoSignalLost } from '$lib/stores/stream-health.svelte';
+import { assessStart } from '$lib/streaming/assess-start';
 import { isSelectedAudioLost } from '$lib/streaming/audioLost';
 import type { MatchAction } from '$lib/streaming/capture-failover';
 import { configChangeReport } from '$lib/streaming/configChangeCopy';
@@ -85,10 +84,9 @@ import {
 	recordValidation,
 	resolveValidationEndpoint,
 } from '$lib/streaming/destination-validation.svelte';
-import { reconcileStartSource } from '$lib/streaming/effective-source';
+import { dispatchStart } from '$lib/streaming/dispatch-start';
 import { buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
-import { idleStartGate } from '$lib/streaming/idle-start-gate';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
 import { expectedOutputCodec, resolveRoute, routeCopy } from '$lib/streaming/outputFormat';
 import {
@@ -100,6 +98,7 @@ import {
 	resolveReceiverKind,
 } from '$lib/streaming/receiver-experience';
 import {
+	AUDIO_SOURCE_NO_AUDIO,
 	audioSelectionWireId,
 	audioSourceLabel,
 	deriveActiveSummary,
@@ -113,15 +112,10 @@ import {
 	claimStartFailurePresentation,
 	clearStartRetry,
 	consumeStartRetry,
-	holdStartFailureNotice,
-	recordStartRetry,
-	releaseStartFailureNotice,
 } from '$lib/streaming/start-failure-presentation.svelte';
-import { buildStartConfig } from '$lib/streaming/startStreaming';
 import { showUnconfirmedStreamStop, startOptimismSuperseded } from '$lib/streaming/unconfirmed-stream';
 import {
 	lifecycleSinceLostStartReply,
-	noteLostStartReply,
 	operatorStopUnresolved,
 	startRecoveryUnknown,
 } from '$lib/streaming/unresolved-stream-actions.svelte';
@@ -143,6 +137,7 @@ import StartRefusalActions from './live/StartRefusalActions.svelte';
 
 // Reactive state — non-deprecated subscriptions getters only.
 const config = $derived(getConfig());
+const netif = $derived(getNetif());
 const isStreaming = $derived(getIsStreaming());
 const sensors = $derived(getSensors());
 // Per-link srtla ingest telemetry (RTT/NAK/weight) — already broadcast via
@@ -167,14 +162,15 @@ const streamingStopReason = $derived(getStreamingStopReason());
 // carried one. Rendered class-first with retry state; the legacy string reason
 // is the fallback for code-only reverts.
 const streamingStartFailure = $derived(getStreamingStartFailure());
-// Todo 41: an update committing packages or restarting services refuses a
-// start (D8). Read off the same merged `status` every other Live fact comes
-// from, so the band retracts on the push that moves the phase on.
+// Only a current orchestrator receipt can veto Start. A typed refusal from
+// an earlier attempt is advisory; the backend still owns D8 admission.
 const updateRefusal = $derived(
-	goLiveUpdateRefusal(getStatus()?.update_orchestrator, streamingStartFailure),
+	goLiveUpdateRefusal(
+		getIsConnected() && statusFieldIsCurrent('update_orchestrator') ? getStatus()?.update_orchestrator : undefined,
+		streamingStartFailure,
+	),
 );
-// Truthful stop-stuck banner (T0): shown only while the authoritative flag still
-// says streaming after the bounded stopping watchdog pulled + re-dispatched.
+// A delay notice, not a diagnosis: the first watchdog read did not confirm idle.
 const stopStuckBanner = $derived(getStopStuckBannerVisible());
 
 // Idle vs Live cockpit gate (Task 11): the optimistic view of streaming so the
@@ -291,15 +287,22 @@ function closeSummary() {
 // post-stream summary window; `summaryMode` collapses it to summary-only chrome
 // once the stream has actually stopped (never during the optimistic start edge).
 const showLiveCockpit = $derived(optimisticIsStreaming || showingSummary);
-const summaryMode = $derived(showingSummary && !optimisticIsStreaming);
-// Where the idle Live bar offers Start: the idle cockpit is up, no Stop is left
-// unresolved and no Start is in flight. Try again on a refusal toast is held to
-// the same admission.
-const idleStartAdmitted = $derived(
-	!showLiveCockpit && !streamOutcomeUnknown && streamingOptimismState === 'idle' &&
-	(streamLifecycle === undefined || streamLifecycle === 'idle'),
-);
+let liveRoot: HTMLDivElement | undefined = $state();
 
+// The idle bar unmounts on a local Start or an incoming live fact.
+$effect.pre(() => {
+	if (!showLiveCockpit) return;
+	const root = liveRoot;
+	const bar = document.activeElement?.closest('[data-testid="live-bar"]');
+	if (!bar || !root?.contains(bar)) return;
+	void tick().then(() => {
+		if (root.isConnected && showLiveCockpit && !bar.isConnected &&
+			document.activeElement === document.body) {
+			focusLiveHeading(root);
+		}
+	});
+});
+const summaryMode = $derived(showingSummary && !optimisticIsStreaming);
 const STREAM_START_ERROR_KEYS = [
 	'srt_connect_failed',
 	'srt_connection_lost',
@@ -350,14 +353,22 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 	if (refusalToastId !== undefined) toast.dismiss(refusalToastId);
 	const generation = getStreamingAttemptGeneration();
 	const repeated = consumeStartRetry(generation);
-	const gate = idleGate.readiness;
-	const admitted = idleStartAdmitted && !gate.blocking;
+	const decision = startAssessment.decision;
+	const admitted = !showLiveCockpit && decision.state === 'ready';
 	const blockedReason = streamOutcomeUnknown
 		? m["live.unconfirmedStream.body"]()
-		: gate.primaryFixGate
-			? resolveMessageKey(gate.gates[gate.primaryFixGate].reasonKey ?? '')
+		: decision.state === 'blocked'
+			? resolveMessageKey(decision.blockers[0]?.reasonKey ?? '')
 			: undefined;
-	const { step, message, logKey } = startFailureMessage(failure, repeated, admitted, blockedReason);
+	const { step, message, logKey } = startFailureMessage(
+		// Network cannot list the change before the cellular service is up.
+		failure.class === 'mutation_blocked' && getStatus()?.cellular_initializing === true
+			? { ...failure, class: 'recovery_pending' }
+			: failure,
+		repeated,
+		admitted,
+		blockedReason,
+	);
 	if (step === undefined) {
 		toast.error(message, viewLogsToast(logKey));
 		return;
@@ -366,9 +377,12 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 	const activity = getStreamActivity();
 	const intent = refusedStart?.id === attempt ? refusedStart.intent : undefined;
 	const close = () => toast.dismiss(id);
+	const recover = () => {
+		if (isCurrent()) focusStartRecovery();
+	};
 	const isCurrent = () => viewMounted && getStreamingStartFailure()?.attemptId === attempt;
 	const canActInSession = () => isCurrent() && activity === getStreamActivity() &&
-		generation === getStreamingAttemptGeneration() && idleStartAdmitted;
+		generation === getStreamingAttemptGeneration() && !showLiveCockpit;
 	const id = toast.error<typeof StartRefusalActions>(message, {
 		// A separate corner keeps later notices from stacking this card offscreen.
 		position: 'bottom-left',
@@ -377,32 +391,37 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 		description: StartRefusalActions,
 		componentProps: {
 			message,
-			close,
+			close: () => { recover(); close(); },
 			primary: {
 				label: m[`live.startFailure.action.${step}`](),
 				activate: (onBlocked?: () => void) => {
 					if (step === 'tryAgain') {
 						if (!intent || retryQueued) return false;
-						// A queued retry must still pass the bar's gate at actual dispatch.
-						const beforeSend = () => canActInSession() &&
-							intent.configGeneration === getStartConfigGeneration() &&
-							intent.audio === audioOverride &&
-							intent.destination === currentDestinationFingerprint() &&
-							!streamBusy() && retryReady(intent);
-						if (!beforeSend()) return false;
-						void dispatchStart(intent, {
-							beforeSend,
-							onSent: close,
-							onBlocked,
-						});
+						const readmit = () => {
+							const { decision: current, soleCamera } = assessStart(readStartInputs());
+							return canActInSession() && current.state === 'ready' &&
+								intent.configGeneration === getStartConfigGeneration() &&
+								intent.audio === audioOverride &&
+								intent.destination === currentDestinationFingerprint() &&
+								intent.implicitSource === soleCamera?.id
+								? current.config : undefined;
+						};
+						if (!readmit()) { recover(); return false; }
+						retryQueued = true;
+						void dispatchStart(readmit, {
+							onRefused: rememberRefusedStart,
+							beforeSend: rememberStartIntent,
+							retry: { onSent: close, onBlocked: () => { recover(); onBlocked?.(); } },
+						}).finally(() => { retryQueued = false; });
 						return true;
 					}
 					if (step === 'restartBox') {
-						if (!canActInSession() || !retryReady()) return false;
+						if (!canActInSession() || startAssessment.decision.state !== 'ready') return false;
 						powerOpen = true;
 					} else if (!isCurrent()) {
 						return false;
 					} else if (step === 'openNetwork') {
+						requestMutationBlockReveal();
 						void handleManageLinks();
 					} else if (!handleOpenSetup()) {
 						return false;
@@ -420,11 +439,6 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 	refusalToastId = id;
 }
 
-function retryReady(intent?: StartIntent) {
-	const gate = readIdleGate();
-	return !gate.readiness.blocking && (!intent || gate.effective.soleCamera?.id === intent.implicitSource);
-}
-
 $effect(() => {
 	if (streamingStartFailure) {
 		const failure = streamingStartFailure;
@@ -433,7 +447,10 @@ $effect(() => {
 	}
 	if (streamingStopReason) {
 		clearStartRetry();
-		toast.error(startFailedMessage(streamingStopReason));
+		// Once per attempt and reason, like a typed failure: a later visit to Live does not repeat it.
+		const attempt = untrack(getStreamingAttemptGeneration);
+		if (claimStartFailurePresentation(`start:${attempt}:${streamingStopReason}`))
+			toast.error(startFailedMessage(streamingStopReason));
 	}
 });
 
@@ -635,6 +652,13 @@ function handleOpenSetup() {
 	return true;
 }
 
+function handleOpenAudioSource() {
+	const picker = document.querySelector<HTMLElement>('[data-testid="audio-source-select"]');
+	if (!picker) return handleOpenSource();
+	picker.scrollIntoView({ block: 'nearest' });
+	picker.focus({ preventScroll: true });
+}
+
 // ── Dialog open state ──────────────────────────────────────────────────────
 let powerOpen = $state(false);
 let serverDialogOpen = $state(false);
@@ -669,6 +693,9 @@ let encoderConfig = $state<EncoderConfig>({
 // Audio dialog: working override layered over the saved config until the next
 // stream (re)start folds it into the full config sent to rpc.streaming.start.
 let audioOverride = $state<AudioConfigValues | null>(null);
+let pendingAudioPick: { readonly draft: AudioConfigValues; readonly result: Promise<AudioConfigValues | null> } | undefined;
+let audioPickRefusalCount = 0;
+let startWaitingForAudioPick = $state(false);
 
 // Drives the AudioDialog gate: the drafted encoder source wins, the saved
 // config pipeline is the fallback (mirrors EncoderDialog's own seeding).
@@ -677,23 +704,48 @@ const effectivePipeline = $derived(encoderConfig.source ?? config?.pipeline);
 // The pipeline registry, projected from the unified sources snapshot — the
 // single ingestion point for every pipeline-keyed read on this view.
 const pipelines = $derived(pipelinesFromSources(getSources()));
-
-// The readiness inputs, built once: the idle bar renders from them and Try again
-// on a refusal decides from them, so the two can never drift apart.
-function readIdleGate() {
-	return idleStartGate({
-		config: getConfig(),
-		caps: getCapabilities(),
-		sources: getSources(),
-		netif: getNetif(),
-		isConnected: getIsConnected(),
-		networkIngest: getStatus()?.network_ingest ?? null,
-		pipelines,
-		relays,
-		managedSlots: getManagedIngestAccounts(),
-	});
+function readStartInputs() {
+	const connected = getIsConnected();
+	const status = connected ? getStatus() : undefined;
+	return {
+		isConnected: connected,
+		config: connected ? getConfig(true) : undefined,
+		caps: connected ? getCapabilities(true) : undefined,
+		sources: connected ? getSources(true) : undefined,
+		netif: connected ? getNetif(true) : undefined,
+		relays: getRelays(),
+		managedSlots: connected ? getManagedIngestAccounts(true) : undefined,
+		networkIngest: statusFieldIsCurrent('network_ingest') ? status?.network_ingest : undefined,
+		audioOverride,
+		audioSources: statusFieldIsCurrent('audio_sources') ? status?.audio_sources : undefined,
+		audioIds: statusFieldIsCurrent('asrcs') ? status?.asrcs : undefined,
+		updateRefused: updateRefusal?.source === 'live',
+		lifecycle: connected ? getStatus(true)?.stream_lifecycle : undefined,
+		optimism: startWaitingForAudioPick ? 'starting' : streamingOptimismState,
+		streaming: isStreaming,
+		outcomeUnknown: streamOutcomeUnknown,
+	};
 }
-const idleGate = $derived(readIdleGate());
+const startAssessment = $derived(assessStart(readStartInputs()));
+let idleCockpit: IdleCockpit | undefined = $state();
+
+/** Focus the current idle Start surface without activating. */
+export function focusStartOrPreflight(): boolean {
+	return idleCockpit?.focusStartOrPreflight() ?? false;
+}
+
+function focusStartRecovery() {
+	const root = liveRoot;
+	if (!root?.isConnected) return;
+	if (!streamOutcomeUnknown && !showLiveCockpit && focusStartOrPreflight()) return;
+	focusLiveHeading(root);
+}
+
+function focusLiveHeading(root: HTMLElement) {
+	const heading = root.querySelector<HTMLElement>('h1');
+	heading?.focus({ preventScroll: true });
+	heading?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+}
 
 // Pipeline metadata for the effective source — used to capability-gate the
 // resolution/framerate overrides when persisting the encoder draft.
@@ -814,32 +866,51 @@ function handleAudioSave(values: AudioConfigValues) {
 }
 
 // Inline pre-start audio-source pick from the Source section. Folds into the
-// working audio override (keeping codec/delay) so the Live summary + start
-// config reflect it immediately, then persists via setConfig (no stream restart)
-// — mirrors AudioDialog's asrc path. Live audio switching stays gated (Task 10):
-// the Source section only offers this control while idle.
-async function handleSelectAudioSource(selection: string) {
+// working audio override (keeping codec/delay) for immediate feedback. Start
+// uses it only after the picker save settles. This control is idle-only.
+function handleSelectAudioSource(selection: string) {
 	// The picker value may be a stable_id (Todo 22); map it back to the wire asrc
 	// id before persisting — the engine ALSA path is keyed on the asrc id, and the
 	// field-lock/echo must key on the same wire value the `config` broadcast echoes.
 	const asrc = audioSelectionWireId(selection, audioEntries);
-	audioOverride = {
-		asrc,
-		acodec: effectiveAudioCodec ?? 'aac',
-		delay: effectiveAudioDelay,
-	};
+	const previous = audioOverride;
+	const earlier = pendingAudioPick;
+	const picked = handleAudioSelectionApplied(asrc);
+	const result = saveAudioPick(asrc).then(async (accepted) => {
+		// A refusal counts when reported, not when its rollback reaches the front.
+		if (!accepted) audioPickRefusalCount += 1;
+		// An earlier refused draft must not become this pick's rollback value.
+		const prior = await (earlier?.result ?? previous);
+		const rollback = earlier?.draft === previous ? prior : previous;
+		if (!accepted && audioOverride === picked) audioOverride = rollback;
+		if (pendingAudioPick?.draft === picked) pendingAudioPick = undefined;
+		return accepted ? picked : rollback;
+	});
+	pendingAudioPick = { draft: picked, result };
+}
+
+async function saveAudioPick(asrc: string): Promise<boolean> {
 	markPending('asrc', asrc);
 	try {
 		// The backend adds the pick to the saved mix against its own current state.
 		const result = await rpc.streaming.setConfig({ asrc, audio_pick: true });
-		// A refused mix (a saved input since unplugged) must not lose the pick;
-		// Start still sends the new main input first.
-		if (!result.success) await rpc.streaming.setConfig({ asrc });
+		if (result.success) return true;
+		if (result.error === 'audio_source_unavailable' || result.error === 'audio_inputs_too_many') {
+			toast.error(result.error === 'audio_inputs_too_many'
+				? m['live.audioMixer.error.audio_inputs_too_many']()
+				: m['live.startFailure.class.audio_source_unavailable']());
+			return false;
+		}
+		// A mix refusal is separate from admission of the selected input.
+		if ((await rpc.streaming.setConfig({ asrc })).success) return true;
 	} catch {
 		toast.error(m["notifications.saveFailed"]());
+		return false;
 	} finally {
 		onRpcResolved('asrc');
 	}
+	toast.error(m["notifications.saveFailed"]());
+	return false;
 }
 
 // A source switch can retire (or restore) the device audio pick in its own
@@ -851,6 +922,7 @@ function handleAudioSelectionApplied(asrc: string) {
 		acodec: effectiveAudioCodec ?? 'aac',
 		delay: effectiveAudioDelay,
 	};
+	return audioOverride;
 }
 
 // Pick the operator-relevant sensors out of the flat string map.
@@ -1052,6 +1124,12 @@ const summaryAudio = $derived.by(() => {
 		entries,
 		t,
 	);
+	// A running stream says itself whether it is silent; the saved pick is the next
+	// Start's. One that does not say (older device, adopted stream) is read by the pick.
+	const runningOff = isStreaming ? getStatus()?.audio_off_active : undefined;
+	const pickedOff = effectiveAudioSource === AUDIO_SOURCE_NO_AUDIO;
+	if (runningOff ?? pickedOff)
+		return { current: t('audio.sources.noAudio'), pending: resolved.pending, embedded: false };
 	const activeSrc = config?.source
 		? getSources()?.sources.find((s) => s.id === config.source)
 		: undefined;
@@ -1060,7 +1138,7 @@ const summaryAudio = $derived.by(() => {
 	let current: string | undefined;
 	if (resolved.current) {
 		current = resolved.current;
-	} else if (effectiveAudioSource) {
+	} else if (effectiveAudioSource && !pickedOff) {
 		const entry = entries.find((e) => e.id === effectiveAudioSource);
 		current = entry ? audioSourceLabel(entry, t) : effectiveAudioSource;
 	}
@@ -1071,19 +1149,7 @@ const summaryAudio = $derived.by(() => {
 	};
 });
 
-// Start: assemble the full ConfigMessage from the SAVED backend config (the
-// encoder/server dialogs persist via setConfig), fold in the unpersisted audio
-// override + the implicit sole-camera source (T10/T11), validate pipeline +
-// server, then dispatch via SystemHelper → rpc.streaming.start. The streaming/
-// idle UI is driven by getIsStreaming(), updated by the backend status push —
-// never set locally here. Optimistic transient: Start button shows `starting`
-// immediately on click, then reconciles to authoritative is_streaming.
-type RetryDispatch = NonNullable<Parameters<typeof startStreaming>[1]> & {
-	readonly onBlocked?: (() => void) | undefined;
-};
-
 type StartIntent = {
-	readonly config: ConfigMessage;
 	readonly configGeneration: number;
 	readonly audio: AudioConfigValues | null;
 	readonly implicitSource: string | undefined;
@@ -1094,92 +1160,45 @@ function currentDestinationFingerprint() {
 	return fingerprintForValidation(getConfig(), getRelays(), getManagedIngestAccounts());
 }
 
-function streamBusy() {
-	return getStreamingOptimismState() !== 'idle' || getIsStreaming();
-}
-
-function handleStart(overrides: { source?: string } = {}) {
-	const gate = readIdleGate();
-	if (streamBusy() || gate.readiness.blocking) return false;
-
-	// Fold the implicit sole-camera source (T10) in, then reconcile source →
-	// pipeline off the sources snapshot so the FE recognition gate and the
-	// readiness source gate cannot disagree; the backend re-resolves the routing
-	// for itself (T3 streamingStartProcedure reads `input.source ?? getConfig().source`).
-	const implicitSource = gate.effective.soleCamera?.id;
-	const source = implicitSource ?? overrides.source;
-	const overridden = source !== undefined && config ? { ...config, source } : config;
-	const startBase = reconcileStartSource(overridden, getSources());
-
-	const result = buildStartConfig(startBase, audioOverride, pipelines);
-	if (!result.ok) {
-		toast.error(
-			result.error === 'missingServer' ? m["live.cannotStartNoServer"]() : m["live.cannotStartNoPipeline"](),
-		);
-		return false;
-	}
-
-	void dispatchStart({
-		config: result.config,
+let sentStart: StartIntent | undefined;
+function rememberStartIntent() {
+	sentStart = {
 		configGeneration: getStartConfigGeneration(),
 		audio: audioOverride,
-		implicitSource,
+		implicitSource: startAssessment.soleCamera?.id,
 		destination: currentDestinationFingerprint(),
-	});
-	return true;
+	};
 }
 
-async function dispatchStart(intent: StartIntent, retry?: RetryDispatch) {
-	let attempt: number | undefined;
-	const begin = () => {
-		refusedStart = undefined;
-		startStreamingOptimism();
-		attempt = getStreamingAttemptGeneration();
-		holdStartFailureNotice();
-		return attempt;
-	};
-	if (retry) retryQueued = true;
-	else {
-		toast.dismiss();
-		begin();
+function rememberRefusedStart(id: string) {
+	if (sentStart) refusedStart = { id, intent: sentStart };
+}
+
+async function handleStart() {
+	if (showLiveCockpit || startAssessment.decision.state !== 'ready') return;
+	let pick = pendingAudioPick;
+	if (pick) {
+		const link = getLinkEpoch();
+		const attempt = getStreamingAttemptGeneration();
+		// A newer pending pick can hide an intermediate settlement, but not its refusal.
+		const refusalsAtStart = audioPickRefusalCount;
+		// Wait locally: there is no device Start attempt to reconcile yet.
+		startWaitingForAudioPick = true;
+		do {
+			if ((await pick.result) !== pick.draft) break;
+			pick = pendingAudioPick;
+		} while (pick && audioPickRefusalCount === refusalsAtStart);
+		startWaitingForAudioPick = false;
+		if (pick || audioPickRefusalCount !== refusalsAtStart || !viewMounted || getLinkEpoch() !== link ||
+			getStreamingAttemptGeneration() !== attempt || showLiveCockpit ||
+			startAssessment.decision.state !== 'ready') return;
 	}
-	try {
-		const startResult = await startStreaming(intent.config, retry && {
-			beforeSend: retry.beforeSend,
-			onSent: () => {
-				recordStartRetry(begin());
-				retry.onSent();
-			},
-		});
-		if (attempt === undefined || getIsStreaming()) return;
-		if (startResult && !startResult.success) {
-			if ('failure' in startResult && startResult.failure) {
-				if (attempt === getStreamingAttemptGeneration()) {
-					refusedStart = { id: startResult.failure.attemptId, intent };
-				}
-				revertStreamingOptimismFailure(startResult.failure, attempt);
-			} else {
-				revertStreamingOptimism(startResult.error ?? 'unknown_error', attempt);
-			}
-		}
-	} catch (error) {
-		if (attempt === undefined) {
-			retry?.onBlocked?.();
-			return;
-		}
-		// Only proven non-dispatch permits a retry; losing a reply proves no idle.
-		if (!(error instanceof NotSentError)) {
-			noteLostStartReply(attempt);
-			return;
-		}
-		// The socket refused dispatch, so this attempt cannot have started, and it
-		// was no retry the device refused.
-		clearStartRetry(attempt);
-		revertStreamingOptimism(error.message, attempt);
-	} finally {
-		if (retry) retryQueued = false;
-		if (attempt !== undefined) void releaseStartFailureNotice();
-	}
+	toast.dismiss();
+	void dispatchStart(() => {
+		// This attempt owns the local Starting state, not a device Starting receipt.
+		const current = assessStart({ ...readStartInputs(), optimism: 'idle' }).decision;
+		return !pendingAudioPick && viewMounted && current.state === 'ready' ? current.config : undefined;
+	}, { beforeSend: rememberStartIntent, onRefused: rememberRefusedStart });
 }
 
 function handleStop() {
@@ -1189,18 +1208,17 @@ function handleStop() {
 		/* dismiss is best-effort */
 	}
 
-	// Optimistic transient: show `stopping` immediately.
-	stopStreamingOptimism();
+	// Claim this Stop now; the composition lane may send it later.
+	const prepareDispatch = stopStreamingOptimism();
 
 	if (typeof window !== 'undefined' && window.stopStreamingWithNotificationClear) {
-		window.stopStreamingWithNotificationClear();
+		window.stopStreamingWithNotificationClear(prepareDispatch);
 	} else {
-		void stopStreaming();
+		void stopStreaming(prepareDispatch);
 	}
 }
 
-// Stop-stuck banner Retry: re-run the bounded watchdog (pull→stop→pull) via the
-// direct rpc path — never the window global (backend stop is idempotent).
+// Retry checks the original Stop's status before any re-dispatch.
 function handleRetryStop() {
 	retryStopStreaming();
 }
@@ -1228,7 +1246,7 @@ const configRows = $derived<ConfigRow[]>([
 ]);
 </script>
 
-<div class="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-6xl" class:short-live={isStreaming}>
+<div bind:this={liveRoot} class="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-6xl" class:short-live={isStreaming}>
 	<LiveHeader {isStreaming} unconfirmed={streamOutcomeUnknown} />
 
 	<!-- Capability-tier state: calm banner when the engine is offline/starting or
@@ -1251,9 +1269,6 @@ const configRows = $derived<ConfigRow[]>([
 	{/if}
 
 	{#if stopStuckBanner}
-		<!-- Truthful bounded stop-stuck banner (T0): the stopping watchdog pulled +
-		     re-dispatched but the authoritative flag still says streaming. The view
-		     stays truthfully live (never fake-idle); Retry re-runs pull→stop→pull. -->
 		<div
 			role="alert"
 			data-testid="stop-stuck-banner"
@@ -1263,7 +1278,8 @@ const configRows = $derived<ConfigRow[]>([
 			<button
 				type="button"
 				data-testid="stop-stuck-retry"
-				class="shrink-0 rounded-md border border-status-warning/50 px-3 py-1 font-medium transition-colors hover:bg-status-warning/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-warning/60"
+				class="shrink-0 rounded-md border border-status-warning/50 px-3 py-1 font-medium transition-colors enabled:hover:bg-status-warning/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-warning/60 disabled:opacity-50"
+				disabled={getStopRetryBusy()}
 				onclick={handleRetryStop}
 			>
 				{m["live.stopStuck.retry"]()}
@@ -1355,17 +1371,16 @@ const configRows = $derived<ConfigRow[]>([
 			<UpdateRefusalBand refusal={updateRefusal} />
 		{/if}
 		<IdleCockpit
+			bind:this={idleCockpit}
 			{config}
 			sources={getSources()}
-			netif={getNetif()}
+			{netif}
+			assessment={startAssessment}
 			{pipelines}
-			gate={idleGate}
 			{configRows}
 			{isStreaming}
-			optimismState={streamingOptimismState}
 			{destinationValidated}
 			onStart={handleStart}
-			onStop={handleStop}
 			onOpenSource={handleOpenSource}
 			onGoNetwork={handleManageLinks}
 			{activeInput}
@@ -1378,6 +1393,7 @@ const configRows = $derived<ConfigRow[]>([
 			onSelectAudioSource={handleSelectAudioSource}
 			onAudioSelectionApplied={handleAudioSelectionApplied}
 			onOpenAudioDialog={() => (audioDialogOpen = true)}
+			onOpenAudioSource={handleOpenAudioSource}
 			selectedPipeline={config?.pipeline}
 			capabilities={getCapabilities()}
 			activeEncode={getStatus()?.active_encode ?? null}
