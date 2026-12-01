@@ -31,7 +31,7 @@
  * rollup survives the streaming→stopped flip (its instance is never remounted).
  *
  * State ownership stays in LiveView: EVERY datum and handler here is a prop — this
- * component owns NO `$state`, NO RPC, and writes NO config.
+ * component owns no RPC and writes no config.
  */
 import { m } from '@ceraui/i18n/svelte';
 import type {
@@ -39,18 +39,22 @@ import type {
 	CapabilitiesMessage,
 	ConfigMessage,
 	LinkTelemetryMessage,
+	NetifMessage,
 	SourcesMessage,
 } from '@ceraui/rpc/schemas';
 import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert } from '@lucide/svelte';
+import { untrack } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
 import IngestStats from '$lib/components/custom/IngestStats.svelte';
+import { createIngestLinkObservations } from '$lib/components/custom/ingest-link-observations';
 import { projectIngestLinks } from '$lib/components/custom/ingest-link-view';
 import { lazyDialog } from '$lib/components/dialogs';
 import { Button } from '$lib/components/ui/button';
 import type { LinkNames } from '$lib/helpers/link-names';
 import { WIDE_DESKTOP_QUERY } from '$lib/layout';
 import type { StreamingOptimismState } from '$lib/rpc/streaming-optimism.svelte';
+import type { getLiveUplinkEvidence } from '$lib/rpc/subscriptions.svelte';
 import { deriveCaptureBands, type MatchAction } from '$lib/streaming/capture-failover';
 import { compositionGeometrySupported, compositionSupported } from '$lib/streaming/compositionSupport';
 import type { EncoderLoadReading } from '$lib/streaming/encoder-load';
@@ -122,6 +126,8 @@ interface Props {
 	telemetryWaiting?: boolean;
 	hudLinks?: LinkSignal[] | undefined;
 	linkNames?: LinkNames;
+	currentNetif?: NetifMessage | undefined;
+	uplinkEvidence?: ReturnType<typeof getLiveUplinkEvidence> | undefined;
 	/** Glance headline: Sending when measured, otherwise Target. */
 	bitrateKbps?: number;
 	/** Fresh measured rate only, never the headline's fallback. */
@@ -187,6 +193,8 @@ const {
 	telemetryWaiting = false,
 	hudLinks,
 	linkNames,
+	currentNetif,
+	uplinkEvidence,
 	bitrateKbps,
 	measuredBitrateKbps,
 	audioSourceLost = false,
@@ -206,7 +214,41 @@ $effect(() => {
 	if (showGlance) glance.request();
 });
 
-const rows = $derived(projectIngestLinks(telemetry?.links ?? [], hudLinks, linkNames));
+let linkObservations = $state.raw(createIngestLinkObservations());
+let now = $state(Date.now());
+const inventory = $derived({
+	names: linkNames, netif: currentNetif, health: uplinkEvidence, now, connected: telemetryConnected,
+});
+let observationVersion = $state(0);
+$effect.pre(() => {
+	const frame = telemetry;
+	if (!isStreaming) {
+		linkObservations = createIngestLinkObservations();
+		return;
+	}
+	untrack(() => {
+		linkObservations.observe(frame, inventory);
+		observationVersion += 1;
+	});
+});
+$effect(() => {
+	if (!isStreaming || !uplinkEvidence?.health?.length) return;
+	const records = uplinkEvidence.health;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function refresh() {
+		const at = Date.now();
+		now = at;
+		const next = records.reduce((next, { staleAt }) => staleAt > at ? Math.min(next, staleAt) : next, Infinity);
+		if (Number.isFinite(next)) timer = setTimeout(refresh, Math.min(next - at, 2_147_483_647));
+	}
+	refresh();
+	return () => clearTimeout(timer);
+});
+const rows = $derived.by(() => {
+	// Sample-derived identity changes are independent of inventory invalidation.
+	void observationVersion;
+	return projectIngestLinks(telemetry?.links ?? [], hudLinks, linkNames, linkObservations.current(telemetry, inventory));
+});
 const feed = $derived(
 	!telemetryConnected ? 'disconnected'
 		: telemetry === undefined || (telemetry === null && telemetryWaiting) ? 'waiting'
@@ -511,7 +553,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 			<Button
 				type="button"
 				variant="secondary"
-				class="w-full sm:ms-auto sm:w-56"
+				class="min-h-11 w-full sm:ms-auto sm:w-56"
 				data-testid="summary-done"
 				onclick={() => onCloseSummary?.()}
 			>

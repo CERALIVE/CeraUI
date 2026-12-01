@@ -16,6 +16,7 @@ import {
 	resetUsbNetMarkers,
 } from "../modules/network/router-cellular-scan.ts";
 import { setup } from "../modules/setup.ts";
+import * as leases from "../modules/streaming/adapter-leases.ts";
 import { resetBindMapWriter } from "../modules/streaming/bind-map-writer.ts";
 import {
 	identityForIface,
@@ -108,6 +109,85 @@ async function startLive() {
 	live = true;
 	return restart;
 }
+
+for (const refusal of ["returned", "thrown", "unprepared"] as const) {
+	test(`a refused start (${refusal}) releases the adapter holders it opened`, async () => {
+		const eth9 = firstSightIfconfig("eth9", "192.0.2.2");
+		firstSightScan(eth9);
+		await refreshUsbNetMarkers(["eth9"]);
+		processIfconfigOutput(eth9);
+		await startLive();
+		await session.retireGenerationResources(GENERATION);
+		spyOn(streaming, "getIsStreaming").mockReturnValue(false);
+		const released = spyOn(leases, "closeAdapterLeases");
+		if (refusal === "unprepared") {
+			spyOn(preparation, "prepareSrtlaIpAddresses").mockRejectedValue(
+				new Error("no address list"),
+			);
+		}
+		spyOn(launch, "startStream").mockImplementation(async () => {
+			expect(released).not.toHaveBeenCalled();
+			if (refusal === "thrown") throw new Error("refused before spawn");
+			return {
+				success: false,
+				error: "refused",
+				reason: "refused",
+				phase: "spawn-sender",
+			};
+		});
+
+		const started = session.start(WebSocket.prototype, {}, GENERATION);
+		if (refusal === "unprepared") await expect(started).rejects.toThrow();
+		else await started;
+
+		expect(released).toHaveBeenCalledTimes(1);
+	});
+}
+
+test("local retirement detaches only the network refresh owned by its generation", async () => {
+	const eth9 = firstSightIfconfig("eth9", "192.0.2.2");
+	firstSightScan(eth9);
+	await refreshUsbNetMarkers(["eth9"]);
+	processIfconfigOutput(eth9);
+	await startLive();
+	const refreshed = Promise.withResolvers<void>();
+	const realPrepare = preparation.prepareSrtlaIpAddresses;
+	const prepare = spyOn(
+		preparation,
+		"prepareSrtlaIpAddresses",
+	).mockImplementation((address) => {
+		const publication = realPrepare(address);
+		void publication.then(() => refreshed.resolve(), refreshed.reject);
+		return publication;
+	});
+	const backendStop = spyOn(getStreamingBackend(), "stop").mockImplementation(
+		(complete) => {
+			complete();
+			return true;
+		},
+	);
+	const retirement: {
+		retireGenerationResources?: (generation: number) => Promise<void>;
+		stopGeneration: (generation: number) => Promise<void>;
+	} = session;
+	// Pinned main can release this listener only through remote Stop.
+	const retire =
+		retirement.retireGenerationResources ?? retirement.stopGeneration;
+
+	await retire(GENERATION + 1);
+	triggerNetworkInterfacesChange();
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	expect(prepare).toHaveBeenCalledTimes(1);
+	await refreshed.promise;
+
+	await retire(GENERATION);
+	triggerNetworkInterfacesChange();
+	// Once the earlier refresh has settled, the event's queued callback can run
+	// before the next event-loop turn.
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	expect(prepare).toHaveBeenCalledTimes(1);
+	expect(backendStop).not.toHaveBeenCalled();
+});
 
 for (const mode of ["normal", "thrown", "ips_write_failed"] as const) {
 	test(`A1 overlapping refreshes restart once after ${mode} preparation`, async () => {

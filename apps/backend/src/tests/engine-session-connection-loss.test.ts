@@ -14,8 +14,13 @@ import {
 	CerastreamBackend,
 	type CerastreamBackendDeps,
 } from "../modules/streaming/cerastream-backend.ts";
+import {
+	initEngineConnection,
+	stopEngineReconnect,
+} from "../modules/streaming/engine-reconnect.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
 import type { StreamRunOptions } from "../modules/streaming/streaming-backend.ts";
+import { manualReconciliationDeadline } from "./helpers/reconciliation-deadline.ts";
 
 // Wave H, live device: `cerastream.service` restarted WHILE CeraUI believed a
 // session was active. The published client is dialled with autoReconnect off and
@@ -77,6 +82,9 @@ function makeFakeClient(): FakeClient {
 		if (dead) return Promise.reject(DEAD_CONNECTION());
 		return Promise.resolve(result);
 	};
+	const unused = async (): Promise<never> => {
+		throw new Error("Unexpected RPC in connection-loss fixture");
+	};
 
 	const client: CerastreamClient = {
 		hello: {
@@ -85,10 +93,16 @@ function makeFakeClient(): FakeClient {
 			engine_version: "test",
 		},
 		start: async () => guard("start", { session_id: "s1", state: "streaming" }),
+		prepareStart: unused,
+		cancelStart: unused,
 		stop: async () => guard("stop", { state: "idle" }),
 		reloadConfig: async (params) => guard("reload-config", { applied: params }),
 		setBitrate: async (params) =>
 			guard("set-bitrate", { applied: { max_bitrate: params.max_bitrate } }),
+		requestKeyframe: unused,
+		setAudioMix: unused,
+		setEdidProfile: unused,
+		listSwitchTargets: unused,
 		switchInput: async (params) =>
 			guard<SwitchInputResult>("switch-input", {
 				active_input: params.input_id,
@@ -167,7 +181,9 @@ interface Harness {
 	broadcasts: () => number;
 }
 
-function makeHarness(): Harness {
+function makeHarness(
+	scheduleTimeout?: CerastreamBackendDeps["scheduleTimeout"],
+): Harness {
 	const clients: FakeClient[] = [];
 	const lostSites: string[] = [];
 	let connects = 0;
@@ -194,6 +210,7 @@ function makeHarness(): Harness {
 		execPath: "cerastream",
 		configPath: "/tmp/cerastream-connection-loss.json",
 		logger: silentLogger,
+		...(scheduleTimeout ? { scheduleTimeout } : {}),
 		onSessionConnectionLost: (site) => {
 			lostSites.push(site);
 		},
@@ -243,12 +260,14 @@ describe("engine restart mid-session — the session control connection is the s
 		const h = makeHarness();
 		await h.backend.start(STREAM_CONFIG, RUN_OPTS);
 		await h.backend.settle();
-		liveSession(h).killConnection();
+		const session = liveSession(h);
+		session.killConnection();
 
 		// listDevicesIfActive is the registry's every-few-seconds poll; it degrades
 		// to null by contract, but it must still report the loss.
 		await expect(h.backend.listDevicesIfActive()).resolves.toBeNull();
 		expect(h.lostSites).toEqual(["list-devices-poll"]);
+		expect(session.calls.filter((call) => call === "close")).toEqual(["close"]);
 	});
 
 	test("a fresh start after the loss dials a NEW connection and succeeds", async () => {
@@ -260,9 +279,7 @@ describe("engine restart mid-session — the session control connection is the s
 
 		// The operator's recovery path: stop on an independent connection, then
 		// start on another. Neither may reuse the retired session client.
-		await new Promise<void>((resolve) => {
-			h.backend.stop(resolve);
-		});
+		await h.backend.confirmStop();
 		await h.backend.settle();
 
 		await h.backend.start(STREAM_CONFIG, RUN_OPTS);
@@ -280,7 +297,8 @@ describe("engine restart mid-session — the session control connection is the s
 	});
 
 	test("reconciliation stops re-affirming a phantom session from stale telemetry", async () => {
-		const h = makeHarness();
+		const deadline = manualReconciliationDeadline();
+		const h = makeHarness(deadline.scheduleTimeout);
 		await h.backend.start(STREAM_CONFIG, RUN_OPTS);
 		await h.backend.settle();
 		const session = liveSession(h);
@@ -299,13 +317,16 @@ describe("engine restart mid-session — the session control connection is the s
 		session.killConnection();
 		await expect(h.backend.listDevicesIfActive()).resolves.toBeNull();
 
-		const reconciled = await h.backend.reconcileRuntimeState();
+		const reconciled = await deadline.expireDuring(() =>
+			h.backend.reconcileRuntimeState(),
+		);
 		expect(reconciled).not.toBe("streaming");
 		expect(h.connectCount()).toBe(2);
 	});
 
 	test("the retired session leaves the orchestrator able to admit a new start", async () => {
-		const h = makeHarness();
+		const deadline = manualReconciliationDeadline();
+		const h = makeHarness(deadline.scheduleTimeout);
 		let streaming = false;
 		const orchestrator = createStreamSessionOrchestrator({
 			createAttemptId: () => "att_reconnect",
@@ -313,12 +334,8 @@ describe("engine restart mid-session — the session control connection is the s
 				streaming = next;
 			},
 			getStreamingStatus: () => streaming,
-			stopRuntime: async () => {
-				await new Promise<void>((resolve) => {
-					h.backend.stop(resolve);
-				});
-			},
 			queryRuntime: () => h.backend.reconcileRuntimeState(),
+			stopRuntime: () => h.backend.confirmStop(),
 		});
 
 		const first = await orchestrator.start({
@@ -335,9 +352,14 @@ describe("engine restart mid-session — the session control connection is the s
 		await expect(h.backend.listDevicesIfActive()).resolves.toBeNull();
 		expect(h.lostSites).toHaveLength(1);
 
-		// The production hook routes into exactly this stop; drive it here so the
-		// assertion is on the orchestrator's own recovery, not on the wiring.
-		await orchestrator.stop("engine_loss");
+		const retire: unknown = Reflect.get(orchestrator, "retireLostSession");
+		if (typeof retire === "function") await retire();
+		expect(orchestrator.streamLiveness()).toBe("unknown");
+		expect(await deadline.expireDuring(() => orchestrator.reconcile())).toBe(
+			"reconciling",
+		);
+		expect(streaming).toBe(true);
+		expect(await orchestrator.stop("operator")).toEqual({ result: "stopped" });
 		expect(streaming).toBe(false);
 		expect(orchestrator.snapshot().state).toBe("idle");
 
@@ -351,6 +373,63 @@ describe("engine restart mid-session — the session control connection is the s
 		expect(second.result).toBe("started");
 	});
 });
+
+test.each(["operator Stop", "runtime observation"] as const)(
+	"%s waits for local control-loss retirement",
+	async (contender) => {
+		const cleanup = Promise.withResolvers<void>();
+		const dispatched: string[] = [];
+		let streaming = false;
+		const retirement = { retireRuntime: () => cleanup.promise };
+		const session = createStreamSessionOrchestrator({
+			createAttemptId: () => "att_retirement_overlap",
+			setStreamingStatus: (value) => {
+				streaming = value;
+			},
+			getStreamingStatus: () => streaming,
+			...retirement,
+			stopRuntime: async () => {
+				dispatched.push("stop");
+			},
+			queryRuntime: async () => {
+				dispatched.push("read");
+				return "idle";
+			},
+		});
+		expect(
+			(await session.start({ origin: "ui", launch: async () => {} })).result,
+		).toBe("started");
+		dispatched.length = 0;
+
+		// Pinned main drives loss through the old automatic Stop.
+		const retiring =
+			"retireLostSession" in session &&
+			typeof session.retireLostSession === "function"
+				? session.retireLostSession()
+				: session.stop("engine_loss");
+		let stopping: ReturnType<typeof session.stop> | undefined;
+		try {
+			if (contender === "operator Stop") stopping = session.stop("operator");
+			else {
+				expect(await session.reconcile()).toBe("reconciling");
+				expect(session.streamLiveness()).toBe("unknown");
+			}
+			expect(dispatched).toEqual([]);
+		} finally {
+			cleanup.resolve();
+			await retiring;
+			await stopping;
+		}
+
+		if (stopping !== undefined)
+			expect(await stopping).toEqual({ result: "stopped" });
+		else expect(await session.reconcile()).toBe("idle");
+		expect(dispatched).toEqual([
+			contender === "operator Stop" ? "stop" : "read",
+		]);
+		expect(session.streamLiveness()).toBe("idle");
+	},
+);
 
 describe("what is NOT proof that the connection died", () => {
 	test("an engine RPC error leaves the session and its client intact", async () => {
@@ -393,5 +472,109 @@ describe("what is NOT proof that the connection died", () => {
 		});
 		await h.backend.settle();
 		expect(h.lostSites).toEqual([]);
+	});
+});
+
+describe("a proven loss re-arms the engine reconnect", () => {
+	function lossHarness() {
+		const events: string[] = [];
+		const clients: FakeClient[] = [];
+		const backend = new CerastreamBackend({
+			connect: async () => {
+				const next = makeFakeClient();
+				clients.push(next);
+				return next.client;
+			},
+			connectOptions: {},
+			getConfig: () => STREAM_CONFIG,
+			saveConfig: () => undefined,
+			bridge: {
+				notify: () => undefined,
+				notificationExists: () => false,
+				removeNotification: () => {},
+				broadcastStatus: () => {},
+				broadcastBuffering: () => undefined,
+			},
+			execPath: "cerastream",
+			configPath: "/tmp/cerastream-connection-loss.json",
+			logger: silentLogger,
+			onSessionConnectionLost: (site) => {
+				events.push(`lost:${site}`);
+			},
+			...{
+				onEngineUnreachable: (site: string) => {
+					events.push(`unreachable:${site}`);
+				},
+			},
+		});
+		return { backend, events, clients };
+	}
+
+	test("a dead control connection retires the session, then re-arms, once", async () => {
+		const h = lossHarness();
+		await h.backend.start(STREAM_CONFIG, RUN_OPTS);
+		await h.backend.settle();
+		h.clients[0]?.killConnection();
+		await expect(h.backend.listDevicesIfActive()).resolves.toBeNull();
+		await expect(h.backend.listDevicesIfActive()).resolves.toBeNull();
+		expect(h.events).toEqual([
+			"lost:list-devices-poll",
+			"unreachable:list-devices-poll",
+		]);
+	});
+
+	test("without an injected hook, the loss re-arms the real reconnect loop", async () => {
+		// The production binding: no `onEngineUnreachable` in the deps.
+		const timers: Array<() => void> = [];
+		let reachable = true;
+		await initEngineConnection({
+			refreshCapabilities: async () => {},
+			isEngineReachable: () => reachable,
+			broadcastEngineState: () => {},
+			...{
+				publishEngineAvailability: () => {},
+				broadcastEngineOffline: () => {},
+			},
+			reportEngineState: () => {},
+			logger: silentLogger,
+			setTimer: (fn) => {
+				timers.push(fn);
+				return timers.length as unknown as ReturnType<typeof setTimeout>;
+			},
+			clearTimer: () => {},
+		});
+		try {
+			expect(timers).toHaveLength(0);
+			const lostSites: string[] = [];
+			const fake = makeFakeClient();
+			const backend = new CerastreamBackend({
+				connect: async () => fake.client,
+				connectOptions: {},
+				getConfig: () => STREAM_CONFIG,
+				saveConfig: () => undefined,
+				bridge: {
+					notify: () => undefined,
+					notificationExists: () => false,
+					removeNotification: () => {},
+					broadcastStatus: () => {},
+					broadcastBuffering: () => undefined,
+				},
+				execPath: "cerastream",
+				configPath: "/tmp/cerastream-connection-loss.json",
+				logger: silentLogger,
+				onSessionConnectionLost: (site) => {
+					lostSites.push(site);
+				},
+			});
+			await backend.start(STREAM_CONFIG, RUN_OPTS);
+			await backend.settle();
+			reachable = false;
+			fake.killConnection();
+			await expect(backend.listDevicesIfActive()).resolves.toBeNull();
+			expect(lostSites).toEqual(["list-devices-poll"]);
+			expect(timers).toHaveLength(1);
+		} finally {
+			stopEngineReconnect();
+		}
 	});
 });

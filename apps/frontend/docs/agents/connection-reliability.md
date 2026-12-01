@@ -5,18 +5,58 @@
 ### Stream-read ordering and watchdog ownership [EXISTS; host-tested]
 
 Reconnect consumes config/status independently, while restoration still waits
-for both paths. A status pull carries request-dispatch and browser-receipt marks
-on the evidence clock; a newer intent/STREAM-FACT observation supersedes stream
-evidence. Only `is_streaming`, `stream_lifecycle` and unclassified field names
+for both paths. After a successful sign-in reply, the first hydration frame
+carries `is_streaming`, `stream_lifecycle`, and `audio_off_active` when the
+running session's audio choice is known. The device sends this partial
+status to the socket that signed in, before building the full snapshot. A
+snapshot failure therefore does not hide the stream or its known audio choice.
+An omitted audio fact on a same-stream partial push does not clear it. A link
+drop, an observed stream boundary, or an admissible full pull without the fact
+does clear it. An adopted stream does not assert a known choice.
+An in-place `reconfiguring` frame keeps the stream's Stop confirmation epoch;
+an actual stop, replacement, or uncertain liveness still invalidates it.
+A status pull carries
+request-dispatch and browser-receipt marks on the evidence clock; a newer
+intent/STREAM-FACT observation supersedes stream
+evidence. `is_streaming`, `stream_lifecycle`, `audio_off_active` and other
+unclassified field names
 advance that atomic horizon (unknown fails closed). Explicitly unrelated pushes
 never advance it. Superseded stream fields are withheld, but unrelated supplied
 fields merge unless a push carrying that field arrived after dispatch or a newer
 receipt/read already applied it. Implicit stop-edge clears obey those same field
-fences and cannot run from superseded stream evidence. Permit at most one fresh
-read, never a loop or an automatic Stop on
+fences and cannot run from superseded stream evidence. Ordinary pulls permit at
+most one fresh read, never a loop or an automatic Stop on
 unknown. Receipt is arrival, not device computation; ingestion keeps provenance.
 Both watchdogs fence post-await effects to their originating action lifetime.
 Settlement or replacement invalidates running promises as well as timers.
+The shared optimism signal exists before the first Live selector reads it,
+so a cold Live mount observes the pending transition immediately. Test reset
+clears actions and timers without replacing the subscribers' signal.
+For a confirmed Live-bar End, the subscription store revokes the queued Stop
+and its retries on link loss, an idle/false receipt, a new Start, or entry into
+`reconciling`. Repeating a current phase is not entry into reconciliation:
+a fresh End confirmed within it keeps its authority. Ordinary stopping and
+reconfiguration are not replacement events. Each send rechecks the original
+action at dispatch. Neither watchdog path resends in `stopping` or
+`reconfiguring`; in `reconciling` or `stop_failed`, only operator Retry may
+resend. At dequeue the latest applicable watchdog read must still report
+explicit live truth, with or without a lifecycle. A newer unknown read
+withdraws earlier authorization even if the snapshot clears a pending phase.
+Retry can join an active check and use its confirming read. If that Retry
+sends after the confirming read, one status RPC follows actual dispatch to
+recover a missed idle push. A superseded reply can hydrate disjoint fields
+but cannot settle the Stop, trigger another read, or resend. The button is
+disabled while a Retry is accepted or a resend or its check is pending,
+including while a resend waits behind composition. Revocation cancels
+unsent retries without blocking a newer Stop. The banner reports delay, not
+a proven failure.
+
+Stop still has a 30 s client reply timeout. The device can continue a Stop
+parked behind an apply-now change, and the client ignores the reply once the
+request expires. If settlement comes after the bounded checks and the final
+push is missed, another current status read or Retry is needed. The client
+cannot fence an unobserved replacement without a server-side session check,
+and it cannot recall an already-sent Stop.
 Real-socket Vitest transcripts cover this contract; browser/board proof is owed.
 
 Bounded Start exhaustion creates a generation-owned recovery-unknown entry in
@@ -90,6 +130,10 @@ Five rules are load-bearing. **Only ordinary connection-loss treatments are debo
 ### Applied-state acknowledgement
 
 After any RPC setter resolves, the frontend reads `result.applied` (not the client's intended value) and releases field locks to that value. This ensures the UI reflects what the backend actually wrote after clamping and validation, not what the user typed.
+
+### Cleared settings, the reconnect snapshot and the page's build [EXISTS; host-tested]
+
+`config` is partial, so a key it omits keeps its value. A setting the device cleared arrives as `config_clear { keys }` right after the `config` frame of that write; the store deletes exactly those keys and releases each one's field lock, unless a newer write for a value is still in flight (`reconcileClear`). A write that intends no value (`isCleared`: `undefined`, `null` or the empty text) asks for a clear and holds nothing against it; `0`, `false` and an empty list are values. A clear guards only the value it clears: once the field shows none, whatever the device lists is newer and is shown (`clearIsShown`), because the device names no key that was absent all along. The reconnect safety hydrate applies `streaming.getConfig` as a snapshot (`ingestPulledConfig`): the keys it returns merge as usual, a `GET_CONFIG_KEYS` key it omits is cleared unless a pending lock guards a value still in flight (`holdsValue`), and a key it never returns (`autostart`) is left alone. The first push since the device admitted this page (the login snapshot, also after a sign-in on the same link) starts from only what a pending lock guards; the pull speaks for `GET_CONFIG_KEYS` alone. What the device said about a key its lock kept out, a differing value or its absence, is kept (`deferredConfig`) and applied within a second of the lock letting go, so a lost write cannot strand a stale value. Every order of snapshot, pull and lock is a case in `src/tests/harness/config-orderings.test.ts`. The page names its build on the RPC socket URL (`/ws?ui_build=<__APP_VERSION__>`); the backend refuses Start and Live source, format, audio and mixer writes from a page of another build and tells it to reload, until it signs in to a backend of its own build, which withdraws the notice. Coverage: `src/tests/harness/config-clear.test.ts` (the device itself in a child process, `real-device.ts`), `src/tests/harness/config-clear-store.test.ts`, `src/tests/harness/old-tab-config-clear.test.ts` (the pre-`config_clear` handler, read from git, fed the device's real bytes), `src/tests/harness/config-orderings.test.ts`, `src/tests/harness/held-values.test.ts` and `server-save-lock.test.ts` (what each empty-looking value holds), `src/tests/harness/refused-live-writes.test.ts` and `out-of-date-notice.test.ts` (a whole page on the real device, `served-device.ts`), `tests/e2e/config-clear-two-tabs.spec.ts`, `src/lib/env/index.test.ts`.
 
 ### Per-modem state merge
 

@@ -187,8 +187,9 @@ Failed and ambiguous join replies dispatch a best-effort saved-profile refresh a
 
 Saved-profile refreshes stage a complete replacement before changing either cache. A missing or throwing detail read leaves the previous snapshot intact. A generation shared by every refresh caller prevents an older listing or detail read from committing over a newer request, and adapter-object checks reject a replaced roster. The post-refusal status broadcast runs only after a complete current snapshot commits. AP discovery remains independent of station snapshot publication, while replies from a superseded refresh cannot dispatch AP work. Deferred-list/detail and per-profile failure regressions cover these publication boundaries.
 
-Station discovery also accepts predictable `wl…` interface names, including USB
-`wlx…` and PCI `wlp…` names. The periodic interface parser must register their
+Station discovery uses `isSupportedWifiIfname`, not a numbering convention.
+It retains the `wl*` fallback and admits kernel-confirmed radio candidates
+with other names. The periodic interface parser must register their
 MAC even while disconnected, before the running/IPv4 gate; otherwise a scanned
 radio remains degraded and cannot resolve its numeric station join target.
 

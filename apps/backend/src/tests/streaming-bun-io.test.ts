@@ -13,6 +13,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mintLinkId } from "../modules/modems/physical-identity.ts";
+import { getNetworkInterfaces } from "../modules/network/network-interfaces.ts";
 import { setup } from "../modules/setup.ts";
 import type { BondEntry } from "../modules/streaming/bind-map.ts";
 import { publishSrtlaBond } from "../modules/streaming/srtla.ts";
@@ -27,6 +28,25 @@ const entries = (...ips: string[]): BondEntry[] =>
 		iface: `eth${index}`,
 		linkId: mintLinkId(`ifname:eth${index}`),
 	}));
+
+async function publishEntries(...ips: string[]) {
+	const admitted = entries(...ips);
+	const interfaces = getNetworkInterfaces();
+	const before = admitted.map(
+		({ iface }) => [iface, interfaces[iface]] as const,
+	);
+	for (const { iface, ip } of admitted) {
+		interfaces[iface] = { ip, enabled: true, error: 0, tp: 0, txb: 0, rxb: 0 };
+	}
+	try {
+		return await publishSrtlaBond(admitted);
+	} finally {
+		for (const [iface, old] of before) {
+			if (old) interfaces[iface] = old;
+			else delete interfaces[iface];
+		}
+	}
+}
 
 describe("srtla ips-file writer (Task 13 Bun.write migration)", () => {
 	beforeEach(() => {
@@ -52,7 +72,7 @@ describe("srtla ips-file writer (Task 13 Bun.write migration)", () => {
 		writeFileSync(refPath, list);
 		const refBytes = new Uint8Array(await Bun.file(refPath).arrayBuffer());
 
-		await publishSrtlaBond(entries(...addresses));
+		await publishEntries(...addresses);
 		const outBytes = new Uint8Array(await Bun.file(ipsFile).arrayBuffer());
 
 		expect(outBytes).toEqual(refBytes);
@@ -62,10 +82,10 @@ describe("srtla ips-file writer (Task 13 Bun.write migration)", () => {
 	});
 
 	it("preserves exact format: newline-joined, no trailing newline", async () => {
-		await publishSrtlaBond(entries("1.2.3.4"));
+		await publishEntries("1.2.3.4");
 		expect(await Bun.file(ipsFile).text()).toBe("1.2.3.4");
 
-		await publishSrtlaBond(entries("1.1.1.1", "2.2.2.2"));
+		await publishEntries("1.1.1.1", "2.2.2.2");
 		expect(await Bun.file(ipsFile).text()).toBe("1.1.1.1\n2.2.2.2");
 	});
 

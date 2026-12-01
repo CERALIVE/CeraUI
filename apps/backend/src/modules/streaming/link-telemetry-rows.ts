@@ -43,7 +43,7 @@
   outranking the file position all along.
 */
 
-import type { BondLinkIdentityState } from "@ceraui/rpc/schemas";
+import type { BondLinkIdentityState, UplinkKind } from "@ceraui/rpc/schemas";
 import type { Telemetry } from "@ceraui/srtla-send/telemetry";
 
 import { logger } from "../../helpers/logger.ts";
@@ -81,6 +81,11 @@ export interface LinkTelemetryEntry {
 	port_label?: string;
 	/** Present ONLY when the device reports one. The HiLink twins do not. */
 	serial?: string;
+	/**
+	 * LOCAL-ONLY class of the adapter this socket is proven bound to (see
+	 * `adapter-leases.ts`). Absent means unknown; never sent to remote status.
+	 */
+	verified_kind?: UplinkKind | null;
 	rtt_ms: number;
 	nak_count: number;
 	weight_percent: number;
@@ -348,8 +353,12 @@ export function buildLinkRows(
 	snapshot: Telemetry,
 	stale: boolean,
 	mappingActive: boolean,
+	verifiedKind?: (
+		conn: Telemetry["connections"][number],
+	) => UplinkKind | null | undefined,
 ): LinkTelemetryEntry[] {
 	return snapshot.connections.map((conn) => {
+		const verified = verifiedKind?.(conn);
 		const identity = resolveIdentity(conn.conn_id, conn, mappingActive);
 		const bytesSentTotal = conn.bytes_sent_total;
 		const bitrateBps = asMeasuredBps(conn.bitrate_bps);
@@ -369,6 +378,7 @@ export function buildLinkRows(
 				? { port_label: identity.portLabel }
 				: {}),
 			...(identity?.serial !== undefined ? { serial: identity.serial } : {}),
+			...(verified === undefined ? {} : { verified_kind: verified }),
 			rtt_ms: conn.rtt_ms,
 			nak_count: conn.nak_count,
 			weight_percent: conn.weight_percent,

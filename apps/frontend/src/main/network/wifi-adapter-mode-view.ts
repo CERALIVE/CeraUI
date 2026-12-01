@@ -70,10 +70,36 @@ export function wifiModeLabelKey(mode: WifiAdapterMode): string {
 	return MODE_LABEL_KEY[mode];
 }
 
-/** Narrow the async-op store's opaque `target`; anything else is no target. */
+/**
+ * What the mode control begins a transition with: the mode it drives toward and
+ * the mode on screen when it began. That prior is recorded because nothing else
+ * is sure to name it: the device may never have answered, and the radio's own
+ * snapshot can reach the target before the terminal does.
+ */
+export interface WifiModeRequest {
+	mode: WifiAdapterMode;
+	from: WifiAdapterMode;
+}
+
+/**
+ * Narrow the async-op store's opaque `target`: a bare mode (a transition this
+ * client learned of from the device) or a {@link WifiModeRequest}. Anything else
+ * is no target.
+ */
 export function wifiModeTarget(value: unknown): WifiAdapterMode | undefined {
-	return WIFI_ADAPTER_MODES.includes(value as WifiAdapterMode)
-		? (value as WifiAdapterMode)
+	const mode =
+		typeof value === "object" && value !== null
+			? (value as { mode?: unknown }).mode
+			: value;
+	return WIFI_ADAPTER_MODES.includes(mode as WifiAdapterMode)
+		? (mode as WifiAdapterMode)
+		: undefined;
+}
+
+/** The prior mode a {@link WifiModeRequest} recorded; a bare mode records none. */
+export function wifiModeFrom(value: unknown): WifiAdapterMode | undefined {
+	return typeof value === "object" && value !== null
+		? wifiModeTarget((value as { from?: unknown }).from)
 		: undefined;
 }
 
@@ -171,6 +197,23 @@ export function deriveWifiModeConsequence(
 	return undefined;
 }
 
+/**
+ * Whether moving to `mode` would start an access point from a client radio.
+ *
+ * Either witness is enough, because each can be behind the radio: the mode on
+ * screen comes from a pulled answer and can outlive the AP it names, and the row
+ * can lag an AP that is up. Asking once more costs a tap; not asking starts an AP
+ * whose name and password nobody has seen.
+ */
+export function startsApFromStation(
+	view: WifiAdapterModeView,
+	mode: WifiAdapterMode,
+): boolean {
+	return (
+		mode !== "station" && (view.displayMode === "station" || view.stationRow)
+	);
+}
+
 /** One rendered rung of the segmented control. */
 export interface WifiAdapterModeOptionView {
 	mode: WifiAdapterMode;
@@ -197,8 +240,15 @@ export interface WifiAdapterModeView {
 	 * confirmed — and so a failed transition leaves the prior mode on screen.
 	 */
 	displayMode: WifiAdapterMode;
-	/** The mode the device reports right now, unheld. */
+	/** False when the device reports no trustworthy current mode. */
+	modeKnown: boolean;
+	/** The current mode, or the legacy fallback when not verified. */
 	observedMode: WifiAdapterMode;
+	/**
+	 * The radio's own row STATES a client radio with no AP up, whatever the label
+	 * says. A row from a device that does not state `mode` is never a witness.
+	 */
+	stationRow: boolean;
 	/** The persisted operator preference, when the device reported one. */
 	desiredMode?: WifiAdapterMode;
 	/** All three modes, always, in {@link WIFI_ADAPTER_MODES} order. */
@@ -262,6 +312,22 @@ function fallbackMode(iface: WifiInterface): WifiAdapterMode {
 	return "station";
 }
 
+/**
+ * A confirmed snapshot outranks a cached offering. Older devices only report
+ * the physical mode, so keep their existing AP-vs-pull precedence.
+ */
+function observedModeOf(
+	entry: WifiAdapterModeEntry | undefined,
+	iface: WifiInterface,
+): WifiAdapterMode {
+	if (iface.observed_mode !== null && iface.observed_mode !== undefined)
+		return iface.observed_mode;
+	if (entry === undefined) return fallbackMode(iface);
+	if (entry.mode !== "station") return entry.mode;
+	if (isApRadio(iface)) return "hotspot";
+	return hotspotIsActive(iface) ? "hybrid" : "station";
+}
+
 /** The inputs a surface hands the derivation. */
 export interface WifiAdapterModeInput {
 	device: string;
@@ -272,6 +338,8 @@ export interface WifiAdapterModeInput {
 	phase: AsyncOpPhase;
 	/** The mode the in-flight transition is driving toward. */
 	target?: WifiAdapterMode;
+	/** The mode on screen when this client began that transition. */
+	from?: WifiAdapterMode;
 	/** The failure reason recorded on a terminal `failed` phase. */
 	failureReason?: string;
 }
@@ -280,16 +348,21 @@ export function deriveWifiAdapterModeView(
 	input: WifiAdapterModeInput,
 ): WifiAdapterModeView {
 	const deviceAnswered = input.entry !== undefined;
-	const observedMode = input.entry?.mode ?? fallbackMode(input.iface);
+	const observedMode = observedModeOf(input.entry, input.iface);
 	const wireOptions = input.entry?.options ?? fallbackOptions(input.iface);
 	const pending = input.phase === "pending";
-
-	// A pending transition holds the PRIOR mode, and so does a failed one: the
-	// device kept its previous mode, so showing the requested one would report an
-	// outcome that did not happen.
-	const displayMode = pending
-		? previousMode(input, observedMode)
-		: observedMode;
+	const leaving = input.iface.leaving;
+	const prior = pending ? (input.from ?? leaving) : leaving;
+	const modeKnown =
+		leaving === undefined
+			? pending || input.iface.observed_mode !== null
+			: prior !== null;
+	const displayMode =
+		leaving !== undefined
+			? (prior ?? observedMode)
+			: pending
+				? previousMode(input, observedMode)
+				: observedMode;
 
 	const byMode = new Map(wireOptions.map((o) => [o.mode, o]));
 	const options = WIFI_ADAPTER_MODES.map<WifiAdapterModeOptionView>((mode) => {
@@ -302,7 +375,7 @@ export function deriveWifiAdapterModeView(
 		return {
 			mode,
 			available,
-			selected: mode === displayMode,
+			selected: modeKnown && mode === displayMode,
 			labelKey: MODE_LABEL_KEY[mode],
 			pending: pending && input.target === mode,
 			...(available ? {} : { reasonKey: reasonKeyFor(reason) }),
@@ -320,7 +393,9 @@ export function deriveWifiAdapterModeView(
 			? { degradedReason: input.iface.degraded_reason }
 			: {}),
 		displayMode,
+		modeKnown,
 		observedMode,
+		stationRow: input.iface.mode === "station" && !hotspotIsActive(input.iface),
 		deviceAnswered,
 		options,
 		pending,
@@ -349,13 +424,20 @@ export function deriveWifiAdapterModeView(
  *
  * The observed mode can legitimately have already moved to the target (the AP is
  * up, the confirming frame has not landed), so falling through to it would flip
- * the control early. Anything that already equals the target resolves to the
- * device's persisted preference, and only then to the observation.
+ * the control early. The prior mode this client recorded when it began the
+ * transition holds until the terminal, whatever the radio reports meanwhile.
+ * Without one (a transition begun elsewhere), anything that already equals the
+ * target resolves to the device's persisted preference, then to its cached
+ * answer (pulled before the request and re-read only on its terminal), and only
+ * then to the observation.
  */
 function previousMode(
 	input: WifiAdapterModeInput,
 	observedMode: WifiAdapterMode,
 ): WifiAdapterMode {
+	if (input.from !== undefined && input.from !== input.target) {
+		return input.from;
+	}
 	if (input.target === undefined || observedMode !== input.target) {
 		return observedMode;
 	}
@@ -364,6 +446,9 @@ function previousMode(
 		input.entry.desired !== input.target
 	) {
 		return input.entry.desired;
+	}
+	if (input.entry !== undefined && input.entry.mode !== input.target) {
+		return input.entry.mode;
 	}
 	return observedMode;
 }

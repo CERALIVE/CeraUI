@@ -24,11 +24,15 @@ export class GatewayRoutePreference {
 		return this.#startup;
 	}
 
-	async apply(ifname: string | undefined, family: 4 | 6 = 4): Promise<void> {
+	async apply(
+		ifname: string | undefined,
+		family: 4 | 6 = 4,
+		current?: import("./interface-effect.ts").InterfaceCheck,
+	): Promise<void> {
 		await this.start();
 		if (this.#stopped)
 			throw new GatewayRouteError(ifname ?? "", "apply-failed");
-		await setDefaultRoute(ifname, { runner: this.runner, family });
+		await setDefaultRoute(ifname, { runner: this.runner, family, current });
 	}
 
 	async stop(): Promise<void> {

@@ -7,6 +7,19 @@ preserve typed details and the acknowledgement. A changed binding reloads the
 current stored values, clears consent and displays an inline notice. Every
 load advances a local attempt counter, so returning from A to B to A cannot
 revive A's old response.
+A transition lock is different from an ordinary same-binding status update.
+If the lock arrives while the credential prompt is open, the prompt remains
+readable but its acknowledgement and any in-flight credential confirmation
+retire. The settled row triggers a fresh credential read before the operator
+can confirm again. The old reply or observation retry cannot submit Start or
+an access-point mode change.
+A dispatched mutation that later returns `current-unobserved` does not resend
+if any status frame showed a transition on the same radio since dispatch.
+This covers Start, mode changes, and live Save. A live Save reloads the settled
+settings instead of writing a draft from before a peer's change. An editor
+opened or rebound during a transition shows the last reported settings
+read-only until a verified, settled row arrives. Brief token withholding does
+not revive a retired draft or authorize resending it. A replacement radio shows its own reported settings, never the previous radio's, and a Save terminal received while the token is withheld still settles that Save.
 
 Prepare/load/save, start, live configure and AP mode switches send the captured
 expected incarnation. Stop and station mode send it when present and remain
@@ -76,12 +89,20 @@ mode switch needs fresh acknowledgement. A setup gate loads the replacement's
 details without the old draft and without inheriting its retry. A token-less
 frame or an expired wait selects `hotspotConfirm.bindingUnsupported` and
 sends no request. A second refusal uses the existing reloaded-details
-handling. Closing the owner or changing device/link retires the wait. There
+handling. A mode change that was sent without the credential gate is not retried
+once the label or the row says the access point would start from a station; its
+refusal opens the first credential prompt without a changed-binding notice.
+The prompt takes over from the refused attempt, so cancelling it leaves no
+mode-switch error on the row.
+An acknowledged change keeps its one retry.
+Closing the owner or changing device/link retires the wait. There
 is no automatic retry loop. The retry stays on its original key, and is not
 sent if another transition has taken over that key.
 An open Start or mode confirmation, including the inline warning before dropping
 an uplink, keeps the dialog's consent slot; the other action cannot open a
 second confirmation while it is occupied.
+If the access point ends after the inline warning opened, confirming the warning
+opens the credential gate and sends nothing.
 
 Configure keeps this same recovery owner alive after the RPC dispatch
 acknowledgement until its captured config terminal arrives. A deferred

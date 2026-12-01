@@ -6,24 +6,30 @@
  * object property such as `constructor`. Plain data on purpose: nothing renders
  * from it until the session ends, and `snapshot()` hands out a copy.
  */
-export interface SessionLinkNames {
-	/** Record `name` for a session link key, unless it repeats the last name. */
-	record(key: string, name: string): void;
-	/** A copy of every link's names, in the order they were seen. */
-	snapshot(): ReadonlyMap<string, readonly string[]>;
+export interface SessionLinkName {
+	readonly wifi: boolean;
+	readonly labels: readonly string[];
 }
 
-export function createSessionLinkNames(): SessionLinkNames {
-	const names = new Map<string, string[]>();
+export function createSessionLinkNames() {
+	const names = new Map<string, { wifi: boolean; labels: string[] }>();
 	return {
-		record(key, name) {
+		record(key: string, name: string | undefined, wifi = false) {
 			const seen = names.get(key);
-			if (!seen) names.set(key, [name]);
-			else if (seen.at(-1) !== name) seen.push(name);
+			// A late Wi-Fi witness replaces an earlier unclassified raw name.
+			// For legacy keys a different kind may instead mean ifname reuse.
+			if (!seen || seen.wifi !== wifi) {
+				names.set(key, { wifi, labels: name === undefined ? [] : [name] });
+			} else if (name !== undefined && seen.labels.at(-1) !== name) {
+				seen.labels.push(name);
+			}
 		},
-		snapshot() {
+		snapshot(): ReadonlyMap<string, SessionLinkName> {
 			return new Map(
-				[...names].map(([iface, seen]) => [iface, [...seen]] as const),
+				[...names].map(([key, { wifi, labels }]) => [
+					key,
+					{ wifi, labels: [...labels] },
+				]),
 			);
 		},
 	};

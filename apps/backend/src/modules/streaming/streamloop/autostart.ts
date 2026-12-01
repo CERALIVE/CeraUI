@@ -23,14 +23,15 @@
 import fs from "node:fs";
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
+import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
-import { broadcastMsg } from "../../ui/websocket-server.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
+import { acceptStartAudio } from "../start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
@@ -48,7 +49,7 @@ export function setAutostart(value: boolean): boolean {
 	config.autostart = value;
 	saveConfig();
 
-	broadcastMsg("config", config);
+	broadcastConfig(config);
 	return config.autostart;
 }
 
@@ -115,6 +116,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 
 	// If the config is invalid, then we won't ever be able to start, so don't retry
 	const config = getConfig();
+	const startAudio = acceptStartAudio();
 	let c: {
 		pipeline: Pipeline;
 		srtlaAddr: string;
@@ -148,7 +150,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 		return;
 	}
 
-	const result = await startStreamSession({
+	const starting = startStreamSession({
 		origin: "autostart",
 		launch: async ({ attemptId }) => {
 			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
@@ -159,6 +161,8 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 				c.streamid,
 				{},
 				attemptId,
+				undefined,
+				startAudio,
 			);
 			if (!launched.success) {
 				throw new StreamStartFailure(
@@ -174,6 +178,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 			}
 		},
 	});
+	const result = await startAudio.whileInFlight(starting);
 	if (result.result === "failed") {
 		logger.error("autostart failed", {
 			attemptId: result.attemptId,

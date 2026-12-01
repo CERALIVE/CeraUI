@@ -58,6 +58,11 @@ import {
 	isApMode,
 	isConcurrentHotspot,
 } from "./wifi-hotspot-types.ts";
+import {
+	isSupportedWifiIfname,
+	isWifiRowIncarnationCurrent,
+	registerWifiRowIncarnation,
+} from "./wifi-interface-creation.ts";
 import type { WifiInterface, WifiInterfaceId } from "./wifi-interfaces.ts";
 import { normalizeMacAddress } from "./wifi-permanent-mac.ts";
 import {
@@ -65,7 +70,12 @@ import {
 	wifiRadioIdentity,
 } from "./wifi-radio-identity.ts";
 import { suspendWifiRadioRow } from "./wifi-radio-publication.ts";
-import { transitionVirtualBinding } from "./wifi-virtual-binding.ts";
+import {
+	isRegisteredVirtualBinding,
+	isVirtualBindingCurrent,
+	type RegisteredVirtualHotspotBinding,
+	transitionVirtualBinding,
+} from "./wifi-virtual-binding.ts";
 
 const wifiInterfacesByMacAddress: Record<MacAddress, WifiInterface> = {};
 
@@ -83,13 +93,35 @@ export function getWifiInterfacesByMacAddress(): Readonly<
  * Look an adapter up by interface name. Monitor events carry an ifname, and the
  * registry key is the adapter's PERMANENT hardware address — which the ifconfig
  * poll's operational address does not reliably equal (NetworkManager randomizes
- * it while scanning), so it must not be used to bridge the two.
+ * it while scanning), so it must not be used to bridge the two. A name is only
+ * the row's while the netdev is still the incarnation the row was admitted on.
  */
 export function getWifiInterfaceByIfname(
 	ifname: string,
 ): WifiInterface | undefined {
 	for (const wifiInterface of Object.values(wifiInterfacesByMacAddress)) {
-		if (wifiInterface?.ifname === ifname) return wifiInterface;
+		if (
+			wifiInterface?.ifname === ifname &&
+			isWifiRowIncarnationCurrent(wifiInterface)
+		)
+			return wifiInterface;
+	}
+	return undefined;
+}
+
+/** A reserved netdev name is not proof of a Hybrid binding. */
+export function getRegisteredHybridBinding(
+	ifname: string,
+): RegisteredVirtualHotspotBinding | undefined {
+	for (const row of Object.values(wifiInterfacesByMacAddress)) {
+		if (
+			row.concurrentHotspot?.ifname === ifname &&
+			isRegisteredVirtualBinding(row.concurrentHotspot) &&
+			!row.removed &&
+			isVirtualBindingCurrent(row) &&
+			isSupportedWifiIfname(row.ifname)
+		)
+			return row.concurrentHotspot;
 	}
 	return undefined;
 }
@@ -112,11 +144,11 @@ export function addWifiInterface(
 	if (previous && previous !== wifiInterface)
 		transitionVirtualBinding(previous, { kind: "retire", parentConn: null });
 	wifiInterfacesByMacAddress[macAddress] = wifiInterface;
+	registerWifiRowIncarnation(wifiInterface);
 	if (wifiInterface.concurrentHotspot)
 		transitionVirtualBinding(wifiInterface, {
+			...wifiInterface.concurrentHotspot,
 			kind: "set",
-			ifname: wifiInterface.concurrentHotspot.ifname,
-			activeConn: wifiInterface.concurrentHotspot.activeConn,
 		});
 }
 
@@ -425,7 +457,9 @@ export function parseWifiScanRow(raw: string): ParsedWifiScanRow | null {
 	};
 }
 
-export async function wifiUpdateScanResult(): Promise<boolean> {
+export async function wifiUpdateScanResult(
+	preparePublication?: () => boolean,
+): Promise<boolean> {
 	const signal = scanRefreshController.signal;
 	if (signal.aborted) return false;
 	// Retry transient nmcli scan/list failures with exponential backoff (T7).
@@ -449,7 +483,7 @@ export async function wifiUpdateScanResult(): Promise<boolean> {
 	  clear-and-refill below and honestly blanks the lists. A failed read must NOT
 	  — blanking on a transient nmcli failure would report every network as gone.
 	*/
-	if (!wifiNetworks) return false;
+	if (!wifiNetworks || preparePublication?.() === false) return false;
 
 	for (const wifiInterface of Object.values(wifiInterfacesByMacAddress)) {
 		wifiInterface.available = new Map();

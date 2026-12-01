@@ -41,6 +41,7 @@ import { z } from "zod";
 import {
 	bindMapDispositionSchema,
 	bindMapStatusSchema,
+	bindObservationSchema,
 	type Telemetry,
 	telemetrySchema,
 } from "../telemetry/index";
@@ -165,6 +166,7 @@ export const senderLinkStatsSchema = z.object({
 	conn_id: z.number().int().min(0),
 	iface: z.string().min(1).optional(),
 	link_id: z.string().min(1).optional(),
+	bind_observation: bindObservationSchema,
 	connected: z.boolean(),
 	timed_out: z.boolean(),
 	window: z.number().int(),
@@ -182,6 +184,14 @@ export const senderLinkStatsSchema = z.object({
 
 export const senderStatsSchema = z.object({
 	mode: z.string(),
+	/** The answering sender process, so a reused control path cannot speak for it. */
+	sender_pid: z
+		.number()
+		.int()
+		.min(1)
+		.max(2_147_483_647)
+		.optional()
+		.catch(undefined),
 	quality_enabled: z.boolean().optional(),
 	active_links: z.number().int().min(0).optional(),
 	total_links: z.number().int().min(0).optional(),
@@ -272,6 +282,9 @@ export function senderStatsToTelemetry(
 				: { bytes_sent_total: link.bytes_sent_total }),
 			...(link.iface === undefined ? {} : { iface: link.iface }),
 			...(link.link_id === undefined ? {} : { link_id: link.link_id }),
+			...(link.bind_observation === undefined
+				? {}
+				: { bind_observation: link.bind_observation }),
 		};
 	});
 

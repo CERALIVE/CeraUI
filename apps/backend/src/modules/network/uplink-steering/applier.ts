@@ -1,11 +1,22 @@
 import { logger } from "../../../helpers/logger.ts";
 import { mintLinkId } from "../../modems/physical-identity.ts";
+import {
+	effectFailure,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
 import type {
 	ShareRulesetState,
 	SteeringUplink,
 	UplinkFlowsResetEvent,
 } from "./contracts.ts";
+import { UnrolledRouteEffects } from "./route-table-ownership.ts";
 import { buildShareRuleset } from "./ruleset.ts";
+import {
+	isDesiredSteeringStateCurrent,
+	steeringRouteChecks,
+} from "./state-builder.ts";
 
 export interface UplinkRoutePlan {
 	readonly identity: string;
@@ -36,10 +47,21 @@ export interface RouteProvisioning {
 
 export interface UplinkSteeringApplierDeps {
 	discoverRoutes(): Promise<readonly UplinkRoutePlan[]>;
-	ensureRoute(route: UplinkRoutePlan): Promise<RouteProvisioning>;
-	rollbackRoute(provisioning: RouteProvisioning): Promise<void>;
-	removeRoute(route: UplinkRoutePlan): Promise<void>;
-	applyRuleset(ruleset: string, mode: "activate" | "reload"): Promise<void>;
+	ensureRoute(
+		route: UplinkRoutePlan,
+		current?: InterfaceCheck,
+	): Promise<RouteProvisioning>;
+	rollbackRoute(
+		provisioning: RouteProvisioning,
+		current?: InterfaceCheck,
+	): Promise<void>;
+	removeRoute(route: UplinkRoutePlan, current?: InterfaceCheck): Promise<void>;
+	applyRuleset(
+		ruleset: string,
+		mode: "activate" | "reload",
+		current?: InterfaceCheck,
+		restore?: InterfaceCheck,
+	): Promise<void>;
 	deactivateSharing(): Promise<void>;
 	flushConntrack(mark: number): Promise<void>;
 	setIpForwarding(enabled: boolean): Promise<void>;
@@ -49,6 +71,11 @@ export interface UplinkSteeringApplierDeps {
 export class UplinkSteeringApplier {
 	readonly #deps: UplinkSteeringApplierDeps;
 	#pendingRetirements: UplinkRoutePlan[] = [];
+	// Writes a failed check left in place, with the netdev their table route names.
+	#unrolled: Array<{
+		readonly effects: UnrolledRouteEffects;
+		readonly netdev: InterfaceCheck | undefined;
+	}> = [];
 	#committedRoutes: readonly UplinkRoutePlan[] = [];
 	readonly #cleanupFailures = new Set<string>();
 
@@ -60,6 +87,9 @@ export class UplinkSteeringApplier {
 		previous: PreparedSteeringState | undefined,
 		next: PreparedSteeringState,
 	): Promise<void> {
+		const current = () => isDesiredSteeringStateCurrent(next);
+		const previousCurrent = () =>
+			previous === undefined || isDesiredSteeringStateCurrent(previous);
 		const provisioned: RouteProvisioning[] = [];
 		const removedSupport: UplinkRoutePlan[] = [];
 		const wasActive = (previous?.clientZones.length ?? 0) > 0;
@@ -75,7 +105,11 @@ export class UplinkSteeringApplier {
 				next.routes,
 			);
 			for (const route of next.routes) {
-				provisioned.push(await this.#deps.ensureRoute(route));
+				provisioned.push(
+					await interfaceEffect(current, () =>
+						this.#deps.ensureRoute(route, current),
+					),
+				);
 			}
 
 			const removedRoutes = removedRoutePlans(
@@ -83,36 +117,78 @@ export class UplinkSteeringApplier {
 				next.routes,
 			);
 			if (removedRoutes.length > 0 && previous !== undefined) {
-				const transition = transitionState(previous, next, removedRoutes);
-				await this.#deps.applyRuleset(buildShareRuleset(transition), "reload");
+				const retain = previousCurrent();
+				const transition = retain
+					? transitionState(previous, next, removedRoutes)
+					: next;
+				const transitionCurrent = () =>
+					current() && (!retain || previousCurrent());
+				await interfaceEffect(transitionCurrent, () =>
+					this.#deps.applyRuleset(
+						buildShareRuleset(transition),
+						"reload",
+						transitionCurrent,
+						previousCurrent,
+					),
+				);
 				transitionPublished = true;
 				for (const route of removedRoutes) {
-					await this.#deps.flushConntrack(route.mark);
-					await this.#deps.removeRoute(route);
+					await interfaceEffect(current, () =>
+						this.#deps.flushConntrack(route.mark),
+					);
+					await interfaceEffect(current, () =>
+						this.#deps.removeRoute(route, current),
+					);
 					removedSupport.push(route);
-					this.#deps.publishFlowsReset({
-						iface: route.ifname,
-						linkId: mintLinkId(route.identity),
-					});
+					interfaceEffect(current, () =>
+						this.#deps.publishFlowsReset({
+							iface: route.ifname,
+							linkId: mintLinkId(route.identity),
+						}),
+					);
 				}
 			}
 
 			if (!isActive) {
-				await this.#deps.deactivateSharing();
+				await interfaceEffect(current, () => this.#deps.deactivateSharing());
 				stateCommitted = true;
 				await this.#retireRecoveredRoutes(staleRecoveredRoutes);
 				await this.#deps.setIpForwarding(false);
 			} else {
 				const mode = wasActive ? "reload" : "activate";
-				await this.#deps.applyRuleset(buildShareRuleset(next), mode);
+				await interfaceEffect(current, () =>
+					this.#deps.applyRuleset(
+						buildShareRuleset(next),
+						mode,
+						current,
+						previousCurrent,
+					),
+				);
 				activatedService = mode === "activate";
 				stateCommitted = true;
 				await this.#retireRecoveredRoutes(staleRecoveredRoutes);
-				if (!wasActive) await this.#deps.setIpForwarding(true);
+				if (!wasActive)
+					await interfaceEffect(current, () =>
+						this.#deps.setIpForwarding(true),
+					);
 			}
-			this.#committedRoutes = next.routes;
+			interfaceEffect(current, () => {
+				this.#committedRoutes = next.routes;
+			});
 		} catch (error) {
 			const rollbackErrors: unknown[] = [];
+			const unroll = (
+				failure: unknown,
+				state: PreparedSteeringState | undefined,
+			) => {
+				if (failure instanceof UnrolledRouteEffects && state !== undefined)
+					this.#unrolled.push({
+						effects: failure,
+						netdev: steeringRouteChecks(state, failure.receipt.route.ifname)
+							?.netdev,
+					});
+			};
+			unroll(error, next);
 			if (activatedService) {
 				try {
 					await this.#deps.deactivateSharing();
@@ -123,16 +199,27 @@ export class UplinkSteeringApplier {
 			if (!stateCommitted) {
 				for (const route of removedSupport.reverse()) {
 					try {
-						await this.#deps.ensureRoute(route);
+						if (previousCurrent())
+							await this.#deps.ensureRoute(route, previousCurrent);
 					} catch (restoreError) {
+						unroll(restoreError, previous);
 						rollbackErrors.push(restoreError);
 					}
 				}
 				if (transitionPublished && previous !== undefined) {
 					try {
-						await this.#deps.applyRuleset(
-							buildShareRuleset(previous),
-							"reload",
+						const restore = previousCurrent();
+						const guard = restore ? previousCurrent : undefined;
+						const rollback = restore
+							? previous
+							: { clientZones: [], uplinks: [] };
+						await interfaceEffect(guard, () =>
+							this.#deps.applyRuleset(
+								buildShareRuleset(rollback),
+								"reload",
+								guard,
+								() => false,
+							),
 						);
 					} catch (restoreError) {
 						rollbackErrors.push(restoreError);
@@ -142,13 +229,18 @@ export class UplinkSteeringApplier {
 			for (const item of provisioned.reverse()) {
 				if (!item.changed) continue;
 				try {
-					await this.#deps.rollbackRoute(item);
+					// A route's own writes are undone under its own netdev and authority.
+					await this.#deps.rollbackRoute(
+						item,
+						steeringRouteChecks(next, item.route.ifname)?.current ?? current,
+					);
 				} catch (rollbackError) {
+					unroll(rollbackError, next);
 					rollbackErrors.push(rollbackError);
 				}
 			}
 			if (rollbackErrors.length > 0) {
-				throw new AggregateError(
+				throw effectFailure(
 					[error, ...rollbackErrors],
 					`${error instanceof Error ? error.message : String(error)}; route rollback failed`,
 				);
@@ -163,12 +255,27 @@ export class UplinkSteeringApplier {
 			this.#committedRoutes,
 		);
 		this.#pendingRetirements = [];
+		// A state committed since then adopted support it owns by mark and table.
+		const owned = new Set(this.#committedRoutes.map(recoveredRouteKey));
+		const unrolled = this.#unrolled.filter(
+			({ effects }) => !owned.has(recoveredRouteKey(effects.receipt.route)),
+		);
+		this.#unrolled = [];
+		for (const entry of unrolled) {
+			try {
+				await entry.effects.retire(entry.netdev);
+			} catch (error) {
+				this.#unrolled.push(entry);
+				this.#warnCleanupFailure(entry.effects.receipt.route, error);
+			}
+		}
 		await this.#retireRecoveredRoutes(routes);
 	}
 
 	async #retireRecoveredRoutes(
 		routes: readonly UplinkRoutePlan[],
 	): Promise<void> {
+		let invalidated: InterfaceReplacedError | undefined;
 		for (const route of routes) {
 			try {
 				await this.#deps.flushConntrack(route.mark);
@@ -182,18 +289,26 @@ export class UplinkSteeringApplier {
 				) {
 					this.#pendingRetirements.push(route);
 				}
-				const failure = `${key}\u0000${error instanceof Error ? error.message : String(error)}`;
-				if (!this.#cleanupFailures.has(failure)) {
-					this.#cleanupFailures.add(failure);
-					logger.warn("uplink steering route cleanup failed", {
-						iface: route.ifname,
-						mark: route.mark,
-						table: route.table,
-						err: error,
-					});
+				if (error instanceof InterfaceReplacedError) {
+					invalidated ??= error;
+					continue;
 				}
+				this.#warnCleanupFailure(route, error);
 			}
 		}
+		if (invalidated) throw invalidated;
+	}
+
+	#warnCleanupFailure(route: UplinkRoutePlan, error: unknown): void {
+		const failure = `${retirementWorkKey(route)}\u0000${error instanceof Error ? error.message : String(error)}`;
+		if (this.#cleanupFailures.has(failure)) return;
+		this.#cleanupFailures.add(failure);
+		logger.warn("uplink steering route cleanup failed", {
+			iface: route.ifname,
+			mark: route.mark,
+			table: route.table,
+			err: error,
+		});
 	}
 }
 

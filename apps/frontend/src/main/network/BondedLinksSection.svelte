@@ -93,7 +93,7 @@ const totalStale = $derived(
 				{const entry = $derived(telemetryByIface.get(link.id))}
 				{const color = $derived(`var(--link-${link.linkIndex + 1})`)}
 				{const hasSignal = $derived(link.signal !== null)}
-				{const identity = $derived(link.identity ?? linkDisambiguation(link, entry, ambiguousLabels))}
+				{const identity = $derived(link.type === 'wifi' ? undefined : link.identity ?? linkDisambiguation(link, entry, ambiguousLabels))}
 				<!-- A searching modem usually still reports a signal reading, so the
 				     scanning state is named on its own rather than only in place of one. -->
 				{const state = $derived(
@@ -176,15 +176,16 @@ const totalStale = $derived(
 		<!-- total bonded bandwidth (Task 18) — dims with its links when stale -->
 		<div
 			class={cn(
-				'mt-2 flex items-center justify-between gap-3 border-t pt-2 text-xs transition-opacity',
+				'mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t pt-2 text-xs transition-opacity',
 				totalStale && 'opacity-50',
 			)}
 		>
 			<span class="text-muted-foreground uppercase tracking-wide"
 				>{m["network.view.totalBandwidth"]()}</span
 			>
-			<!-- The readings never wrap; on a phone the label takes the second line. -->
-			<span class="flex shrink-0 items-baseline gap-2.5">
+			<!-- The readings never break apart; when label and readings do not fit one
+			     line (German at 320px), the readings drop below it, still trailing. -->
+			<span class="ms-auto flex shrink-0 items-baseline gap-2.5">
 				<span
 					data-live-value
 					data-testid="total-bandwidth-up"

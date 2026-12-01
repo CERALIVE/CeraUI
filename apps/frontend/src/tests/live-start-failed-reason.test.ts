@@ -8,6 +8,7 @@ import { ConnectionResetError } from "../lib/rpc/client";
 import { NotSentError } from "../lib/rpc/rpc-error";
 import { runStartWatchdog } from "../lib/rpc/streaming-start-watchdog";
 
+import { takeMutationBlockReveal } from "../lib/stores/mutation-block-reveal";
 import { en } from "./helpers/catalog";
 
 const state = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ const state = vi.hoisted(() => ({
 		string,
 		unknown
 	>,
-	status: {} as Record<string, unknown>,
+	status: { stream_lifecycle: "idle" } as Record<string, unknown>,
 	// The optimism store's attempt generation (each Start dispatch takes a new one).
 	generation: 1,
 }));
@@ -56,13 +57,11 @@ vi.mock("$lib/stores/navigation-lazy", () => ({
 }));
 
 vi.mock("$lib/helpers/SystemHelper", () => ({
-	startStreaming: async (
-		config: unknown,
-		retry?: { beforeSend(): boolean; onSent(): void },
-	) => {
-		if (retry && !retry.beforeSend()) throw new NotSentError();
+	startStreaming: async (readmit: () => unknown, onSent?: () => void) => {
+		const config = readmit();
+		if (config === undefined) return undefined;
 		const result = await startStreaming(config);
-		retry?.onSent();
+		onSent?.();
 		return result;
 	},
 	stopStreaming: vi.fn(),
@@ -88,7 +87,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getActiveInput: () => undefined,
 	getConnectionState: () => "connected",
 	getIsConnected: () => true,
-	getCapabilities: () => undefined,
+	getCapabilities: () => ({ encoder: {} }),
 	getConfigChange: () => undefined,
 	getNetif: () => state.netif,
 	getRelays: () => undefined,
@@ -123,6 +122,7 @@ vi.mock("$lib/rpc/streaming-optimism.svelte", () => ({
 }));
 
 function deliveredFailureSet(failure: typeof state.failure) {
+	state.optimismState = "idle";
 	deliveredFailure.set(failure);
 }
 
@@ -197,7 +197,7 @@ afterEach(() => {
 	navigate.mockReset();
 	state.netif = { eth0: { enabled: true, ip: "192.0.2.10" } };
 	state.config.source = "cam-1";
-	state.status = {};
+	state.status = { stream_lifecycle: "idle" };
 	state.generation = 1;
 	vi.restoreAllMocks();
 });
@@ -317,6 +317,24 @@ describe("LiveView typed start-failure rendering (Todo 29)", () => {
 		expect(toastError).toHaveBeenCalledWith(
 			`${startFailure.class.start_invalid} ${startFailure.next.openSetup}`,
 			nextStep(startFailure.action.openSetup),
+		);
+	});
+
+	it("a full engine attempt pool names the refusal without offering Retry", async () => {
+		state.failure = {
+			class: "attempt_capacity",
+			phase: "start-rpc",
+			retriable: false,
+			attemptId: "att_capacity",
+		};
+
+		render(LiveView);
+		await tick();
+
+		expect(toastError).toHaveBeenCalledTimes(1);
+		expect(toastError).toHaveBeenCalledWith(
+			en.notifications.streamStartAttemptCapacity,
+			expect.not.objectContaining({ componentProps: expect.anything() }),
 		);
 	});
 
@@ -457,7 +475,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 		render(LiveView);
 		await tick();
 		expect(toastError).toHaveBeenCalledWith(
-			startFailure.mutationBlockedNetwork,
+			startFailure.class.mutation_blocked,
 			nextStep(startFailure.action.openNetwork),
 		);
 		const [message] = toastError.mock.calls[0] ?? [];
@@ -474,11 +492,10 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 		attemptId: string,
 		incrementGeneration = false,
 	) {
-		if (incrementGeneration) {
-			state.startOptimism.mockImplementation(() => {
-				state.generation += 1;
-			});
-		}
+		state.startOptimism.mockImplementation(() => {
+			state.optimismState = "starting";
+			if (incrementGeneration) state.generation += 1;
+		});
 		startStreaming.mockResolvedValueOnce({
 			success: false,
 			failure: {
@@ -533,6 +550,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 	});
 
 	function engineRefusal(attemptId: string) {
+		state.optimismState = "idle";
 		state.failure = {
 			class: "engine_internal",
 			phase: "start-rpc",
@@ -620,6 +638,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 			retriable: true,
 			attemptId: "att_second",
 		};
+		state.optimismState = "idle";
 		render(LiveView);
 		await tick();
 		expect(toastError).toHaveBeenLastCalledWith(
@@ -668,6 +687,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 			retriable: false,
 			attemptId: "att_t2",
 		};
+		state.optimismState = "idle";
 		render(LiveView);
 		await tick();
 		expect(toastError).toHaveBeenLastCalledWith(
@@ -688,6 +708,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 			retriable: false,
 			attemptId: "att_reboot_second",
 		};
+		state.optimismState = "idle";
 		const { findByTestId } = render(LiveView);
 		await tick();
 		action()?.action.onClick();
@@ -706,6 +727,81 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 		await tick();
 		action()?.action.onClick();
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("network"));
+	});
+
+	it("Open Network asks Network to show the modem change, once and only for it", async () => {
+		takeMutationBlockReveal();
+		state.failure = {
+			class: "mutation_blocked",
+			phase: "params",
+			retriable: false,
+			attemptId: "att_reveal",
+		};
+		render(LiveView);
+		await tick();
+		expect(takeMutationBlockReveal()).toBe(false);
+		action()?.action.onClick();
+		expect(takeMutationBlockReveal()).toBe(true);
+		expect(takeMutationBlockReveal()).toBe(false);
+	});
+
+	it("a device still recovering is not told that trying again cannot help", async () => {
+		state.failure = {
+			class: "recovery_pending",
+			phase: "params",
+			retriable: false,
+			attemptId: "att_recovering",
+		};
+		render(LiveView);
+		await tick();
+		expect(toastError).toHaveBeenCalledWith(
+			startFailure.class.recovery_pending,
+			VIEW_LOGS,
+		);
+	});
+
+	it("does not send the operator to Network before the cellular service is up", async () => {
+		const ready = state.status;
+		state.status = { ...ready, cellular_initializing: true };
+		state.failure = {
+			class: "mutation_blocked",
+			phase: "params",
+			retriable: false,
+			attemptId: "att_not_ready",
+		};
+		try {
+			render(LiveView);
+			await tick();
+			expect(toastError).toHaveBeenCalledTimes(1);
+			expect(toastError).toHaveBeenCalledWith(
+				startFailure.class.recovery_pending,
+				VIEW_LOGS,
+			);
+		} finally {
+			state.status = ready;
+		}
+	});
+
+	it("keeps the words of a refusal that is not about a modem change before the cellular service is up", async () => {
+		const ready = state.status;
+		state.status = { ...ready, cellular_initializing: true };
+		state.failure = {
+			class: "start_invalid",
+			phase: "params",
+			retriable: false,
+			attemptId: "att_not_ready_setup",
+		};
+		try {
+			render(LiveView);
+			await tick();
+			expect(toastError).toHaveBeenCalledTimes(1);
+			expect(toastError).toHaveBeenCalledWith(
+				`${startFailure.class.start_invalid} ${startFailure.next.openSetup}`,
+				nextStep(startFailure.action.openSetup),
+			);
+		} finally {
+			state.status = ready;
+		}
 	});
 
 	it("Open stream setup brings the setup card into view and focuses it", async () => {
@@ -744,7 +840,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 				f.next.tryAgain,
 				f.next.restartBox,
 				f.next.openSetup,
-				f.mutationBlockedNetwork,
+				f.class.mutation_blocked,
 				f.action.tryAgain,
 				f.action.restartBox,
 				f.action.openSetup,
@@ -758,7 +854,7 @@ describe("LiveView start refusals end in a next step (phone UX)", () => {
 			f.next.tryAgain,
 			f.next.restartBox,
 			f.next.openSetup,
-			f.mutationBlockedNetwork,
+			f.class.mutation_blocked,
 			f.action.tryAgain,
 			f.action.restartBox,
 			f.action.openSetup,

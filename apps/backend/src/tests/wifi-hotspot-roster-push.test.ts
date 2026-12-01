@@ -26,6 +26,7 @@ import {
 	stopHotspotClientsPoll,
 } from "../modules/wifi/wifi-hotspot-clients.ts";
 import type { WifiInterfaceWithHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
+import { transitionVirtualBinding } from "../modules/wifi/wifi-virtual-binding.ts";
 import {
 	isolateWifiRegistry,
 	restoreWifiRegistry,
@@ -742,10 +743,11 @@ for (const oldCompletesFirst of [false, true]) {
 			delete h.iface.concurrentHotspot;
 			await tick([]);
 			expect(h.frames).toHaveLength(1);
-			h.iface.concurrentHotspot = {
+			transitionVirtualBinding(h.iface, {
+				kind: "set",
 				ifname: "clap-wlan0",
 				activeConn: "hotspot",
-			};
+			});
 			const newTick = tick(["clap-wlan0"]);
 			pending.push(newTick);
 			expect(reads).toBe(2);

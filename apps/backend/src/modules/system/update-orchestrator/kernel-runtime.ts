@@ -9,6 +9,7 @@ import type {
 } from "@ceraui/rpc/schemas";
 import {
 	hasKernelAptStage,
+	hasKernelStageRecover,
 	readUpdateCapabilityFile,
 } from "../update-capabilities.ts";
 import { createSystemCellularConsentRead } from "../update-settings.ts";
@@ -23,8 +24,11 @@ import {
 import { judgeKernelState } from "./kernel-recovery.ts";
 import {
 	armKernelActivation,
+	inspectKernelRecovery,
 	inspectKernelStage,
 	type KernelAttempt,
+	type KernelStageObservation,
+	launchKernelRecovery,
 	launchKernelStage,
 } from "./kernel-stage-job.ts";
 import {
@@ -40,6 +44,7 @@ import { decideCellularGate } from "./schedule.ts";
 import type { OrchestratorPhase, OrchestratorState } from "./types.ts";
 
 export const KERNEL_ACTIVATION_ESCALATION_MS = 7 * 24 * 60 * 60_000;
+export const KERNEL_RECOVERY_RETRY_MS = 15 * 60_000;
 export const defaultKernelEffects = {
 	readState: readKernelState,
 	readOverlay: readSlotOverlay,
@@ -75,6 +80,8 @@ export const defaultKernelEffects = {
 	ensureHealthyState: ensureHealthyStateForStage,
 	launch: launchKernelStage,
 	inspect: inspectKernelStage,
+	recover: launchKernelRecovery,
+	inspectRecovery: inspectKernelRecovery,
 	arm: armKernelActivation,
 	acknowledge: acknowledgeKernelState,
 	removeDownload: async (attempt: KernelAttempt) => {
@@ -120,7 +127,10 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 	let record: Awaited<ReturnType<KernelEffects["readState"]>> = null;
 	let forced: string | null = null;
 	let reconciling: Promise<boolean> | null = null;
+	let cleanedRefusal: string | undefined;
 	let failure: { readonly attemptId: string; readonly reason: string } | null =
+		null;
+	let recovery: { readonly attemptId: string; readonly at: number } | null =
 		null;
 	const publish = (
 		phase: OrchestratorPhase,
@@ -151,6 +161,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 	async function install(manual: boolean): Promise<boolean> {
 		if (
 			flight ||
+			reconciling ||
 			port.busy() ||
 			!["idle", "available", "os-available"].includes(port.state().phase)
 		)
@@ -188,6 +199,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		}
 		if (
 			flight ||
+			reconciling ||
 			port.busy() ||
 			!["idle", "available", "os-available"].includes(port.state().phase)
 		)
@@ -283,21 +295,67 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			if (flight === controller) flight = null;
 		}
 	}
+	/** Settlement is read from the next record, never from this submission or its exit. */
+	async function recover(
+		attempt: KernelAttempt,
+		unit: KernelStageObservation,
+		reason: string,
+	): Promise<boolean> {
+		const last = recovery?.attemptId === attempt.id ? recovery.at : null;
+		if (
+			(unit.kind === "terminal" && unit.exitCode === 0) ||
+			port.busy() ||
+			(last !== null && port.now() - last < KERNEL_RECOVERY_RETRY_MS)
+		) {
+			publish("kernel-failed", reason);
+			return true;
+		}
+		recovery = { attemptId: attempt.id, at: port.now() };
+		publish("kernel-staging");
+		try {
+			await port.effects().recover(attempt);
+		} catch {
+			// A lost submission reply cannot prove that PID 1 did not start the recoverer.
+			publish("kernel-staging", "kernel_stage_ownership_unknown");
+		}
+		return true;
+	}
 	async function reconcile(): Promise<boolean> {
 		if (flight) return true;
 		const effects = port.effects();
-		record = await effects.readState();
-		const phase = port.state().phase;
-		const attempt = port.state().kernelAttempt;
-		const matching = record && (!attempt || record.attempt === attempt.id);
+		const { phase, kernelAttempt: attempt } = port.state();
+		const ownsAttempt = () => {
+			const current = port.state();
+			return current.phase === phase && current.kernelAttempt === attempt;
+		};
 		const observation = attempt?.deb
-			? await effects.inspect(attempt)
+			? await effects.inspect(attempt).catch(async (error: unknown) => {
+					// A unit that cannot be inspected must still hold the lane.
+					record = await effects.readState();
+					throw error;
+				})
 			: { kind: "absent" as const };
+		if (!ownsAttempt()) return true;
+		// A terminal observation can arrive after the writer commits its record.
+		const persisted = await effects.readState();
+		if (!ownsAttempt()) return true;
+		record = persisted;
 		if (observation.kind === "running") {
 			publish("kernel-staging");
 			return true;
 		}
-		if (!matching || !record) {
+		if (!record || (attempt && record.attempt !== attempt.id)) {
+			if (
+				attempt?.deb &&
+				observation.kind === "terminal" &&
+				cleanedRefusal !== attempt.id &&
+				(phase === "kernel-staging" || phase === "kernel-failed")
+			) {
+				// The writer has settled; do not reopen admission if removal fails.
+				await effects.removeDownload(attempt);
+				if (!ownsAttempt()) return true;
+				cleanedRefusal = attempt.id;
+			}
 			if (openPhases.includes(phase))
 				publish(
 					"kernel-failed",
@@ -326,17 +384,43 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			await effects.readBooted(),
 			overlay,
 		);
-		if (record.state === "staging" && observation.kind === "absent") {
-			publish("kernel-failed", "kernel_interrupted");
-			return true; // Device startup recovery must invalidate the slot before reopening admission.
-		}
+		if (!ownsAttempt()) return true;
+		const staleExit =
+			observation.kind === "terminal" && observation.exitCode !== 0;
+		// Only the persisted owner's unit was inspected, so only its absence or exit is proven.
+		const owner =
+			attempt?.deb && attempt.id === record.attempt ? attempt : null;
 		if (
-			record.state === "staged" &&
-			observation.kind === "terminal" &&
-			observation.exitCode !== 0
+			owner &&
+			(record.state === "staging" || record.state === "staged") &&
+			hasKernelStageRecover(await port.capabilities())
 		) {
-			publish("kernel-failed", "kernel_staging_failed");
-			return true;
+			const unit = await effects.inspectRecovery(owner);
+			if (!ownsAttempt()) return true;
+			if (unit.kind === "running") {
+				publish("kernel-staging");
+				return true;
+			}
+			if (record.state === "staging")
+				return recover(owner, unit, "kernel_interrupted");
+			if (verdict.phase !== "kernel-staged")
+				return recover(
+					owner,
+					unit,
+					staleExit
+						? "kernel_staging_failed"
+						: (verdict.reason ?? "kernel_identity_mismatch"),
+				);
+			// A validated pending commit outranks the stage unit's stale exit.
+		} else {
+			if (record.state === "staging" && observation.kind === "absent") {
+				publish("kernel-failed", "kernel_interrupted");
+				return true; // Device startup recovery must invalidate the slot before reopening admission.
+			}
+			if (record.state === "staged" && staleExit) {
+				publish("kernel-failed", "kernel_staging_failed");
+				return true;
+			}
 		}
 		const alreadyTerminal =
 			phase === verdict.phase &&
@@ -380,6 +464,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			if (alreadyTerminal) {
 				effects.acknowledge(record.attempt);
 				if (attempt) await effects.removeDownload(attempt);
+				if (!ownsAttempt()) return true;
 				publish("idle");
 				return false;
 			}
@@ -450,7 +535,9 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			candidate = null;
 			record = null;
 			forced = null;
+			cleanedRefusal = undefined;
 			failure = null;
+			recovery = null;
 		},
 	};
 }

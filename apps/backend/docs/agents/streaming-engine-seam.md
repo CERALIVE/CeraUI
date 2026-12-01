@@ -36,9 +36,11 @@ Host regression coverage does not qualify image activation on either board.
 At boot and after an engine reconnect, `reconcileRuntimeState()` subscribes to the
 engine's actual status and adopts an engine-held session. Only concordant
 `streaming` or `idle` status is authoritative. A successful subscription that sees
-no event for 2.5 seconds remains UNKNOWN: the published 2026.11.1 client has no
-current-status snapshot and the engine heartbeat is streaming-only. Query failure,
-transitional state and contradictory fields also remain `reconciling`. An explicit
+no event for 2.5 seconds remains UNKNOWN. The recovery socket requests a
+snapshot only when its own capability read advertises `status-snapshot`.
+Without it, an idle engine may remain silent. Query failure (including status
+mode conflict), transitional state and contradictory fields also remain
+`reconciling`. An explicit
 operator Stop uses a fresh connection even without a locally owned session; only
 its acknowledged idle reply clears protection. Reconciliation never Stops an
 unknown engine automatically. Late events from a completed probe are fenced;
@@ -53,9 +55,37 @@ transition still broadcasts, including a same-state reconciliation.
 
 The launch transaction owns rollback and phase deadlines. Rollback completion is
 not idle proof: internal failure liveness is confirmed only before Start dispatch
-or after the matching rollback Stop acknowledges idle. The original failure
-class/code is preserved when cleanup is unknown; no retry or replacement Start
-is admitted. Connect/subscribe acquisitions and Start submission recheck launch
+or after the matching rollback Stop acknowledges idle. A timely Start refusal
+known to precede `Starting` releases attempt-owned resources without sending
+Stop: `already_streaming`, `audio.device_not_found`, and `params.invalid` only
+when the request proves a dispatch rejection or a layout/rectangle shape
+rejection on the audited engine schema. Typed
+codes take precedence over the numeric fallback; neither bare `params.invalid`
+nor video `device.not_found` proves the engine never claimed the request.
+The original failure class/code is preserved. The owner invokes the same
+bounded read-only reconciliation as at engine reconnect, with a fresh
+subscription after launch rollback. Current concordant live is adopted and
+current concordant idle clears protection. Silence, stale evidence and
+inconsistent status cannot clear it or admit a replacement Start. An operator
+Stop supersedes the observer. With `attempt-scoped-start` advertised on the
+non-reconnecting launch socket, the transaction prepares one ID and submits it
+on that same socket. The phase and outer launch deadlines share that
+transaction's rollback. Ambiguous outcomes use `cancel-start` on a separate
+handshaked socket, never global Stop. A Cancel receipt, `not_owner`, and
+`start_cancelled` do not establish device-wide Idle; settle from the same
+fenced read-only observation. Capacity refusal is typed and not retried.
+An older schema known to predate scoped Start, or a successful capabilities
+reply without the token, uses legacy Start. A failed or malformed reply
+refuses Start rather than guessing. Before Start dispatch, the deadline can
+only roll back launch-local resources; it cannot send device-wide Stop.
+After a legacy Start has actually been dispatched, an ambiguous reply or
+deadline retains the legacy global Stop fallback. Scoped Start instead
+cancels only its attempt, including on the outer deadline; `not_owner` does
+not authorize another cleanup. Neither fallback is used to retire a lost
+session control connection.
+Boot recovery cannot displace a current runtime observer. Once that observer
+loses its owner or operator-intent fence, a newer observation may proceed.
+Connect/subscribe acquisitions and Start submission recheck launch
 ownership. The retry runner starts the next connect attempt only after confirmed
 rollback, caps attempts and elapsed
 time, and exposes a cancellable timer to the same generation. Reporting suppresses
@@ -83,7 +113,10 @@ Stop's acknowledgement/cause. A settled pre-dispatch/acknowledged-rollback launc
 plus acknowledged cancellation needs no blind second Stop. Uncertain settlement
 retains protection; only an explicit operator cause permits unknown-engine Stop.
 Read-only probes have a separate token and advance client epoch only on adoption,
-so an unused probe cannot make a launched session deaf to later idle status.
+so an unused probe cannot make a launched session deaf to later idle status. The
+temporary subscription does not route lifecycle status: settlement uses the
+newest accepted frame, not the first frame that wakes the probe. Confirmed
+Idle retires ended-stream telemetry without routing a temporary status event.
 Cached runtime evidence has the producing subscription's client/epoch predicate;
 it is separate from display telemetry and invalidated at new Start, acquisition
 and Start acknowledgement. Old-session idle and pre-Start replay cannot release
@@ -101,13 +134,17 @@ typed refusal and rendered Stop availability are owner/integration decisions, no
 closed by this core correction. Production-path host tests cover these transitions;
 cross-connection Stop versus in-flight Start and real media remain unqualified.
 
-### Follow-up: engine status snapshot [GREENFIELD; cross-repo, not done]
+### Engine status snapshot [EXISTS]
 
-The minimal producer addition is current status hydration on subscribe or a
-read-only `get_status` method with a producer-exported result and published binding.
-It must report idle honestly while Start/retirement is outstanding. Publish/tag the
-binding before consumer fields or methods are referenced (root publish-before-consume
-rule). Engine release/delivery is owner-gated and outside this consumer-only lane.
+Cerastream bindings `2026.11.4` (schema `0.26.0`) expose opt-in hydration.
+The first status subscription fixes the socket mode, so reconciliation uses
+a fresh socket and handles the latest delivered status, including a live
+transition following the snapshot in the same read. Legacy producers use the
+same observer without an opt-in flag. No status still means unknown.
+If boot reconciliation sees a transition before CeraUI adopts a session,
+the periodic control check retries reconciliation even without a session-loss
+record. Reachability alone does not settle it; the same ownership-fenced
+observer must obtain a decisive snapshot from the current engine.
 
 The `StreamingBackend` interface (`modules/streaming/streaming-backend.ts`) has
 **one** implementation behind the seam (the legacy ceracoder engine is fully

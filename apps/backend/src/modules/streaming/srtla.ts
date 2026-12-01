@@ -17,17 +17,32 @@
 
 import { isSameSubnet } from "../../helpers/ip-addresses.ts";
 import killall from "../../helpers/killall.ts";
+import { logger } from "../../helpers/logger.ts";
 
 import { dnsCacheResolve, dnsCacheValidate } from "../network/dns.ts";
 import { queueUpdateGw } from "../network/gateways.ts";
+import {
+	captureInterface,
+	coalesceInterfaceReread,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../network/interface-effect.ts";
 import {
 	getNetworkInterfaces,
 	isBondCandidate,
 	isBondIdentityPending,
 	isDupIpOnly,
+	NETIF_ERR_HOTSPOT,
 	type NetworkInterface,
+	updateNetif,
 } from "../network/network-interfaces.ts";
 import { setup } from "../setup.ts";
+import {
+	isConcurrentApIfname,
+	isToolCreatedWifiIfname,
+} from "../wifi/wifi-interface-creation.ts";
+import { adapterCaptureHook } from "./adapter-leases.ts";
 import type { BondEntry } from "./bind-map.ts";
 import {
 	type BindMapPublication,
@@ -95,7 +110,13 @@ function collectBondEntries(
 	const networkInterfaces = getNetworkInterfaces();
 	for (const name in networkInterfaces) {
 		const networkInterface = networkInterfaces[name];
-		if (!networkInterface?.ip) continue;
+		if (
+			!networkInterface?.ip ||
+			isConcurrentApIfname(name) ||
+			isToolCreatedWifiIfname(name) ||
+			(networkInterface.error & NETIF_ERR_HOTSPOT) !== 0
+		)
+			continue;
 		if (isBondIdentityPending(name, networkInterface)) continue;
 		if (!accept(name, networkInterface)) continue;
 		const entry = describeBondEntry(name, networkInterface.ip);
@@ -148,17 +169,29 @@ export function genSrtlaIpListForLocalIpAddress(ipAddress: string): string[] {
  */
 export async function publishSrtlaBond(
 	entries: readonly BondEntry[],
+	current = captureBond(entries),
 ): Promise<BindMapPublication> {
-	const publication = await publishBondMapping(
-		entries,
-		defaultBindMapWriterDeps(setup.ips_file ?? "", srtlaBindMapPath()),
-	);
-	// Keys the telemetry registry on the ids just published, so a rendered row
-	// follows its PHYSICAL device across a reload rather than a file position,
-	// and keeps the legacy conn_id -> interface fallback in step with it.
-	registerSrtlaBond(entries);
-	lastBond = { entries: [...entries], publication };
-	return publication;
+	try {
+		const publication = await publishBondMapping(
+			entries,
+			{
+				...defaultBindMapWriterDeps(setup.ips_file ?? "", srtlaBindMapPath()),
+				captureAdapterProof: adapterCaptureHook(),
+			},
+			current,
+		);
+		// Keys the telemetry registry on the ids just published, so a rendered row
+		// follows its PHYSICAL device across a reload rather than a file position,
+		// and keeps the legacy conn_id -> interface fallback in step with it.
+		interfaceEffect(current, () => {
+			registerSrtlaBond(entries);
+			lastBond = { entries: [...entries], publication, current };
+		});
+		return publication;
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) requestBondReread();
+		throw error;
+	}
 }
 
 /**
@@ -168,7 +201,33 @@ export async function publishSrtlaBond(
  * pass `--bind-map`) and exactly which rows were published (so it can name the
  * collision group when it may not).
  */
+export function captureBond(
+	entries: readonly BondEntry[],
+	eligible: () => readonly BondEntry[] = genSrtlaBondEntries,
+): InterfaceCheck {
+	const witnesses = entries.map(({ iface, ip }) => {
+		return captureInterface(
+			iface,
+			() => getNetworkInterfaces()[iface]?.ip === ip,
+		);
+	});
+	return () => {
+		if (!witnesses.every((current) => current())) return false;
+		const current = new Map(eligible().map((entry) => [entry.iface, entry]));
+		return entries.every((entry) => {
+			const live = current.get(entry.iface);
+			return (
+				live !== undefined &&
+				live.ip === entry.ip &&
+				live.linkId === entry.linkId &&
+				live.identityState === entry.identityState
+			);
+		});
+	};
+}
+
 export interface PublishedBond {
+	readonly current?: InterfaceCheck;
 	readonly entries: readonly BondEntry[];
 	readonly publication: BindMapPublication;
 }
@@ -189,6 +248,29 @@ export async function setSrtlaIpList(
 	return publishSrtlaBond(entries);
 }
 
+const requestBondReread = coalesceInterfaceReread(async () => {
+	try {
+		await updateNetif();
+	} catch (error) {
+		logger.warn("Failed to reread the bond interfaces", { error });
+	}
+}, 100);
+
+export function runWithCurrentBond<T>(
+	bond: PublishedBond | undefined,
+	effect: () => T,
+): T {
+	try {
+		return interfaceEffect(
+			bond && (() => bond === lastBond && bond.current?.() !== false),
+			effect,
+		);
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) requestBondReread();
+		throw error;
+	}
+}
+
 export function restartSrtla() {
-	void killall(["-HUP", "srtla_send"]);
+	void runWithCurrentBond(lastBond, () => killall(["-HUP", "srtla_send"]));
 }

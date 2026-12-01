@@ -227,6 +227,16 @@ the SPA splits the catalog into lazy namespace chunks where the federation bundl
 so the SPA pays the ten-locale tax per namespace rather than all at once. It is recorded
 separately because the remedies and the exit measurements differ.
 
+**2026-11-30: Short radio names and Live link labels (#784), approved cap
+increase.** With Bun 1.4.5 and the same local build and report commands, main
+`94511dcb` measures **1,285,711 B total SPA gzip / 1,485,509 B precache** and
+`d16f0859` measures **1,290,259 B / 1,490,055 B**, adding **4,548 B /
+4,546 B** for the new link states, their details disclosure and copy in ten
+locales. Both absolute allowances increase by exactly **2 KiB** without changing
+the baselines or ratios: **1,289,477 → 1,291,525 B** total SPA and
+**1,489,270 → 1,491,318 B** precache. That leaves **1,266 B / 1,263 B** against
+the local totals. All other limits stay fixed; the debt remains open.
+
 **2026-11-24: Start-refusal actions (#662), approved cap increase.** Hosted
 main `2475ec5e` measured **1,284,506 B total SPA gzip / 1,484,302 B precache**;
 `efbdcee5` measured **1,287,597 B / 1,487,396 B**, adding **3,091 B / 3,094 B**.

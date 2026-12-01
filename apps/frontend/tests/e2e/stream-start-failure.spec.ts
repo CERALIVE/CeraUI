@@ -108,7 +108,9 @@ async function startWithReply(
 	page: Page,
 	result: Frame | (() => Frame),
 	onPowerCall?: (path: string) => void,
-	dismissInstallLabel?: string,
+	installBannerYields?: boolean,
+	projectInbound?: (frame: Frame) => void,
+	answer?: (path: string) => unknown,
 ): Promise<WsHandle> {
 	const ws = await attachWs(page, {
 		mutateInbound: (frame) => {
@@ -120,6 +122,7 @@ async function startWithReply(
 				config.source = KNOWN_SOURCE;
 				if (!config.srtla_addr && !config.relay_server) config.srtla_addr = '127.0.0.1';
 			}
+			projectInbound?.(frame);
 			// Drop the real pipelines + sources registries; we push authoritative ones.
 			return !('pipelines' in frame) && !('sources' in frame);
 		},
@@ -127,6 +130,11 @@ async function startWithReply(
 			const path = rpcPath(frame);
 			if (path === 'streaming.start') {
 				reply({ id: frame.id, result: typeof result === 'function' ? result() : result });
+				return true;
+			}
+			const answered = answer?.(path);
+			if (answered !== undefined) {
+				reply({ id: frame.id, result: answered });
 				return true;
 			}
 			if (onPowerCall && (path === 'system.reboot' || path === 'system.poweroff')) {
@@ -159,8 +167,11 @@ async function startWithReply(
 	const start = page.getByTestId('live-bar').getByRole('button');
 	await expect(start).toBeVisible();
 	await expect(start).toBeEnabled();
-	if (dismissInstallLabel) {
-		await page.getByRole('button', { name: dismissInstallLabel, exact: true }).click();
+	if (installBannerYields) {
+		// On a phone this short the install banner steps aside on its own, so Start
+		// is reached without dismissing it first.
+		await expect(page.getByTestId('pwa-install-banner')).toBeAttached();
+		await expect(page.getByTestId('pwa-install-banner')).toBeHidden();
 	}
 	await start.click();
 	return ws;
@@ -199,6 +210,69 @@ test('Open stream setup focuses the shipped card heading', async ({ page }) => {
 	const heading = page.getByTestId('stream-setup-chain').getByRole('heading', { name: 'Stream setup' });
 	await expect(heading).toBeFocused();
 });
+
+for (const viewport of [{ width: 800, height: 480 }, { width: 844, height: 390 }]) {
+	for (const locale of ['en', 'ar'] as const) {
+		test(`refusal and open checklist are reachable together at ${viewport.width}×${viewport.height} (${locale})`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await page.addInitScript((code) => localStorage.setItem('locale', JSON.stringify({ code })), locale);
+			const attemptId = `checklist-refusal-${viewport.width}-${locale}`;
+			const noDestination = { srtla_addr: '', relay_server: '', selected_ingest_endpoint: '' };
+			let blocked = false;
+			const ws = await startWithReply(page, {
+				result: 'failed', success: false, attemptId,
+				failure: { attemptId, phase: 'connect', class: 'engine_unavailable', retriable: true },
+			}, undefined, undefined, (frame) => {
+				// Keep the simulated device observations true across periodic pushes.
+				if (!blocked) return;
+				if ('netif' in frame) frame.netif = {};
+				if (frame.config) Object.assign(frame.config, noDestination);
+			});
+			const arabic = locale === 'ar';
+			await expect(page.locator('html')).toHaveAttribute('dir', arabic ? 'rtl' : 'ltr');
+			const toast = page.locator('.start-refusal-toast');
+			const retry = toast.getByRole('button', { name: arabic ? 'حاول مرة أخرى' : 'Try again', exact: true });
+			const logs = toast.getByRole('button', { name: arabic ? 'عرض السجلات' : 'View logs', exact: true });
+			const close = toast.getByRole('button', { name: arabic ? 'إغلاق' : 'Close', exact: true });
+			await expect(retry).toBeVisible();
+			blocked = true;
+			ws.push({ config: noDestination, netif: {} });
+			const bar = page.getByTestId('live-bar');
+			const show = bar.getByRole('button', { name: arabic ? 'عرض الكل' : 'Show all', exact: true });
+			await show.press('Enter');
+			const panel = bar.getByRole('region', { name: arabic ? 'قبل بدء البث' : 'Before you go live', exact: true });
+			const heading = panel.getByRole('heading');
+			const networkName = arabic ? 'إعداد الشبكة' : 'Set up network';
+			const network = panel.getByRole('button', { name: networkName, exact: true });
+			const destination = panel.getByRole('button', { name: arabic ? 'اختر وجهة' : 'Choose destination', exact: true });
+			const assertReachable = async (action: Locator) => {
+				await expect.poll(() => centerHits(action)).toBe(true);
+				await expect(action).toBeInViewport({ ratio: 1 });
+			};
+			await expect(panel.getByRole('button')).toHaveCount(2);
+			await expect(heading).toBeFocused();
+			await page.keyboard.press('Tab');
+			await expect(network).toBeFocused();
+			await assertReachable(network);
+			await page.keyboard.press('Tab');
+			await expect(destination).toBeFocused();
+			await assertReachable(destination);
+			for (const action of [retry, logs, close, bar.getByRole('button', { name: arabic ? 'إغلاق' : 'Close', exact: true })]) {
+				await assertReachable(action);
+			}
+			await retry.focus();
+			await page.keyboard.press('Tab');
+			await expect(logs).toBeFocused();
+			await page.keyboard.press('Tab');
+			await expect(close).toBeFocused();
+			// The toast must also clear the checklist copy, not just its buttons.
+			const [toastBox, panelBox] = await Promise.all([toast.boundingBox(), panel.boundingBox()]);
+			if (!toastBox || !panelBox) throw new Error('Expected both recovery surfaces');
+			expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(panelBox.y);
+		});
+	}
+}
 
 test.describe('stream-start failure reason in the toast (T16)', () => {
 	test.beforeEach(({ browserName }, testInfo) => {
@@ -270,7 +344,9 @@ for (const [locale, theme] of [['en', 'light'], ['ar', 'dark']] as const) {
 		await page.keyboard.press('Tab');
 		await expect(logs).toBeFocused();
 		ws.push({ netif: { eth0: { enabled: false } } });
-		await expect(page.getByTestId('live-bar').getByRole('button')).toBeDisabled();
+		await expect(page.getByTestId('live-bar').getByRole('button', {
+			name: locale === 'ar' ? 'بدء البث' : 'Start Stream', exact: true,
+		})).toBeDisabled();
 		await primary.press('Enter');
 		await expect(logs).toBeVisible();
 	});
@@ -326,7 +402,9 @@ test.describe('short-phone refusal recovery', () => {
 				const logs = page.getByRole('button', { name: locale === 'ar' ? 'عرض السجلات' : 'View logs', exact: true });
 				await expectAboveChrome(page, [retry, logs]);
 				ws.push({ netif: { eth0: { enabled: false } } });
-				await expect(page.getByTestId('live-bar').getByRole('button')).toBeDisabled();
+				await expect(page.getByTestId('live-bar').getByRole('button', {
+					name: locale === 'ar' ? 'بدء البث' : 'Start Stream', exact: true,
+				})).toBeDisabled();
 				await retry.tap();
 				await expectAboveChrome(page, [retry, logs]);
 				await logs.tap();
@@ -345,7 +423,7 @@ test.describe('short-phone refusal recovery', () => {
 				const ws = await startWithReply(page, {
 					result: 'failed', success: false, attemptId,
 					failure: { attemptId, phase: 'params', class: 'mutation_blocked', retriable: false },
-				}, undefined, locale === 'de' ? 'Verstanden' : 'Got it');
+				}, undefined, true);
 				const toast = page.locator('.start-refusal-toast');
 				const reason = toast.getByRole('region');
 				const buttons = toast.getByRole('button');
@@ -390,7 +468,7 @@ test('German Network refusal keeps its explanation reachable at 390×390', async
 	await expect(toast).toBeInViewport({ ratio: 1 });
 	await expectAboveChrome(page, [network, toast.getByRole('button', { name: 'Protokolle anzeigen', exact: true })]);
 	const reason = toast.getByRole('region', { name: 'Benachrichtigungen' });
-	await expect(reason).toContainText('Eine Modem-Änderung konnte nicht rückgängig gemacht werden');
+	await expect(reason).toContainText('Eine Modem-Änderung konnte nicht bestätigt werden');
 	if (await reason.evaluate((element) => element.scrollHeight > element.clientHeight)) {
 		await reason.focus();
 		await expect(reason).toBeFocused();
@@ -399,6 +477,26 @@ test('German Network refusal keeps its explanation reachable at 390×390', async
 	await expect.poll(() => reason.evaluate((element) =>
 		element.scrollHeight - element.clientHeight - element.scrollTop,
 	)).toBeCloseTo(0, 0);
+});
+
+test('Open Network lands on the modem change that refused the start', async ({ page }) => {
+	const attemptId = 'open-the-block';
+	await startWithReply(page, {
+		result: 'failed', success: false, attemptId,
+		failure: { attemptId, phase: 'params', class: 'mutation_blocked', retriable: false },
+	}, undefined, undefined, undefined, (path) => path === 'modems.listMutationBlocks'
+		? {
+				replayComplete: true,
+				blocks: [{
+					stableKey: 'e2e-port-unlisted', kind: 'router-subnet', state: 'failed',
+					updatedAt: 0, devicePresent: true, blocksStreaming: true,
+				}],
+			}
+		: undefined);
+	await page.getByRole('button', { name: 'Open Network', exact: true }).press('Enter');
+	const block = page.getByTestId('mutation-block');
+	await expect(block).toBeFocused();
+	await expect(block).toBeInViewport({ ratio: 1 });
 });
 
 test('delayed keyboard entry still reaches recovery and can dismiss it', async ({ page }) => {
@@ -425,12 +523,27 @@ test('delayed keyboard entry still reaches recovery and can dismiss it', async (
 test('Spanish retry feedback names the Live tab verbatim', async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('locale', JSON.stringify({ code: 'es' })));
 	const attemptId = 'es-retry-feedback';
+	// Each netif frame lists every link, and the mock republishes its enabled ones every few
+	// seconds, so each of its ticks is held to the one disabled link this test pushes.
+	const noLink = { eth0: { enabled: false } };
+	let held = false;
+	let heldTicks = 0;
 	const ws = await startWithReply(page, {
 		result: 'failed', success: false, attemptId,
 		failure: { attemptId, phase: 'connect', class: 'engine_unavailable', retriable: true },
+	}, undefined, undefined, (frame) => {
+		if (held && frame.netif) {
+			frame.netif = noLink;
+			heldTicks++;
+		}
 	});
-	ws.push({ netif: { eth0: { enabled: false } } });
-	await expect(page.getByTestId('live-bar').getByRole('button')).toBeDisabled();
+	held = true;
+	ws.push({ netif: noLink });
+	await expect(page.getByTestId('live-bar').getByRole('button', {
+		name: 'Iniciar transmisión', exact: true,
+	})).toBeDisabled();
+	// Retry only after one such tick has arrived, so the hold is what keeps Start blocked.
+	await expect.poll(() => heldTicks, { timeout: 12_000 }).toBeGreaterThan(0);
 	await page.getByRole('button', { name: 'Intentar de nuevo', exact: true }).press('Enter');
 	await expect(page.getByText('Esta acción ya no está disponible. Revisa el estado de la transmisión en Live.', { exact: true })).toBeVisible();
 });

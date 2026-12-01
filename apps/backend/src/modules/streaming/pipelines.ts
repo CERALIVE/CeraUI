@@ -142,8 +142,12 @@ function deriveAudioKind(
 	id: string,
 	supportsAudio: boolean,
 ): PipelineAudioKind {
-	if (GATEWAY_SOURCES[id] !== undefined) return "embedded";
+	if (isNetworkIngestPipeline(id)) return "embedded";
 	return supportsAudio ? "selectable" : "none";
+}
+
+export function isNetworkIngestPipeline(id: string): boolean {
+	return Object.hasOwn(GATEWAY_SOURCES, id);
 }
 
 // The capability contract types resolution/framerate as free-form string/number;
@@ -204,11 +208,11 @@ function buildPipelineRegistry(
 
 export async function initPipelines(
 	overrides: Partial<CapabilitiesServiceDeps> = {},
+	current: () => boolean = () => true,
 ): Promise<void> {
 	const hardware = getEffectiveHardware();
-	const capabilities = await getCapabilities({
-		...overrides,
-	});
+	const capabilities = await getCapabilities(overrides, current);
+	if (!current()) return;
 	pipelines = buildPipelineRegistry(capabilities.sources, hardware);
 	logger.info(
 		`Initialized ${Object.keys(pipelines).length} pipeline sources for ${hardware}`,

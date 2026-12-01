@@ -1,0 +1,492 @@
+/*
+  WHICH ADAPTER A LIVE SENDER SOCKET IS ACTUALLY BOUND TO.
+
+  The sender reports, per socket, the device/inode of the interface's
+  `/proc/.../net/dev_snmp6/<iface>` entry it observed at bind time and the
+  sidecar generation in force when it opened the socket (`birth_map`). Those
+  numbers alone prove nothing: an adapter replaced under the same name and index
+  can reuse them once the old entry is gone.
+
+  So CeraUI holds the entry open itself, BEFORE the map that names it becomes
+  visible to the sender (`captureAdapterLeases`, called by the writer ahead of
+  the sidecar rename). While that handle is held the kernel cannot recycle the
+  inode, and a replacement shows up as a different inode at the same path.
+
+  An adapter replugged faster than CeraUI republishes keeps its birth map, so a
+  dead holder is replaced by one opened late, and a capture that failed at
+  publication is retried the same way. A late holder is trusted only because the
+  proof's interface number must equal the live one, and the kernel does not
+  reissue a number unless software asks for it.
+
+  A class is attached to a Live row only when:
+
+    - a holder covers the row's birth map,
+    - the held handle still matches the live path, the sender's proof and its
+      interface number,
+    - a fresh `get_stats` from the sender process this session launched repeats
+      the exact proof for that `link_id`.
+
+  Anything else is unknown, never a guess. The class is read each time rather
+  than stored, so a USB scan that finishes later corrects it. The proof stays
+  inside the backend: rows carry only the resulting `verified_kind`.
+*/
+
+import { constants, fstatSync, statSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
+import type { UplinkKind } from "@ceraui/rpc/schemas";
+import type { SenderStats } from "@ceraui/srtla-send/control";
+import type { BindObservation } from "@ceraui/srtla-send/telemetry";
+
+import { logger } from "../../helpers/logger.ts";
+import { netdevPresence } from "../network/netdev-lifetime.ts";
+import {
+	getNetworkInterfaces,
+	isBondIdentityPending,
+} from "../network/network-interfaces.ts";
+import { resolveUplinkIdentity } from "../network/uplink-identity.ts";
+import type { BondEntry } from "./bind-map.ts";
+
+export interface ObservedRow {
+	readonly link_id?: string | undefined;
+	readonly iface?: string | undefined;
+	readonly bind_observation?: BindObservation | undefined;
+}
+
+const UNAVAILABLE = new Set([
+	"ENOENT",
+	"ENODEV",
+	"EACCES",
+	"EPERM",
+	"EMFILE",
+	"ENFILE",
+	"EBADF",
+	"EIO",
+]);
+
+function ioUnavailable(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		typeof error.code === "string" &&
+		UNAVAILABLE.has(error.code)
+	);
+}
+
+const PROC_DIR = "/proc/thread-self/net/dev_snmp6";
+let procDir = PROC_DIR;
+
+/** Test seam: stand in entries a test can replace (null restores procfs). */
+export function setAdapterProcDirForTest(dir: string | null): void {
+	procDir = dir ?? PROC_DIR;
+}
+
+/** One proc entry held open from before a socket could bind against it. */
+export class HeldAdapter {
+	private retired = false;
+
+	private constructor(
+		private readonly file: FileHandle,
+		private readonly path: string,
+		readonly iface: string,
+	) {}
+
+	static async capture(iface: string): Promise<HeldAdapter | undefined> {
+		if (!/^[!-~]{1,15}$/.test(iface) || iface.includes("/")) return undefined;
+		if (iface === "." || iface === "..") return undefined;
+		const path = `${procDir}/${iface}`;
+		try {
+			const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+			return new HeldAdapter(file, path, iface);
+		} catch (error) {
+			if (ioUnavailable(error)) return undefined;
+			throw error;
+		}
+	}
+
+	currentKey(): { dev: string; inode: string } | undefined {
+		if (this.retired) return undefined;
+		try {
+			const held = fstatSync(this.file.fd, { bigint: true });
+			const live = statSync(this.path, { bigint: true });
+			if (held.ino !== live.ino || held.dev !== live.dev) return undefined;
+			return { dev: String(held.dev), inode: String(held.ino) };
+		} catch (error) {
+			if (ioUnavailable(error)) return undefined;
+			throw error;
+		}
+	}
+
+	matches(proof: BindObservation): boolean {
+		const key = this.currentKey();
+		if (key?.dev !== proof.dev || key.inode !== proof.inode) return false;
+		// Read after the key: numbers are not reissued, so a match here means the
+		// entry above belonged to that same interface.
+		return netdevPresence.ifindex(this.iface) === Number(proof.ifindex);
+	}
+
+	async close(): Promise<void> {
+		if (this.retired) return;
+		this.retired = true;
+		await this.file.close();
+	}
+}
+
+interface Span {
+	readonly linkId: string;
+	readonly start: bigint;
+	end: bigint;
+	holder: HeldAdapter;
+}
+
+// shortcut: a fixed cap on live holders; a link's passed spans are pruned and an
+// unlisted link keeps its own, so raise it if a board ever sees more adapters.
+const MAX_SPANS = 16;
+
+const missKey = (generation: bigint, linkId: string, iface: string) =>
+	JSON.stringify([linkId, String(generation), iface]);
+
+interface Miss {
+	readonly linkId: string;
+	readonly generation: bigint;
+}
+
+/** One sender session's holders, keyed by the publications they covered. */
+export class PublicationLeases {
+	private latest = 0n;
+	private closed = false;
+	private readonly spans: Span[] = [];
+	// Publications whose capture failed; only these may gain a holder later.
+	private readonly missed = new Map<string, Miss>();
+	private tail: Promise<void> = Promise.resolve();
+	senderPid: number | undefined;
+
+	prepare(
+		generation: bigint,
+		rows: readonly { readonly iface: string; readonly linkId: string }[],
+	): Promise<void> {
+		return this.serialize(() => this.prepareNext(generation, rows));
+	}
+
+	/** Open a holder the writer never could: after a replug or a failed capture. */
+	recover(row: ObservedRow): Promise<void> {
+		return this.serialize(() => this.recoverNext(row));
+	}
+
+	/** Drop spans no socket can still name: a link only moves to a later birth. */
+	prune(rows: readonly ObservedRow[]): Promise<void> {
+		return this.serialize(async () => {
+			const births = new Map(
+				rows.map((row) => [row.link_id, row.bind_observation?.birth_map]),
+			);
+			// A birth this session never published says nothing about its holders.
+			const passed = (linkId: string, generation: bigint) => {
+				const birth = births.get(linkId);
+				if (birth === undefined) return false;
+				return generation < BigInt(birth) && BigInt(birth) <= this.latest;
+			};
+			for (const [key, { linkId, generation }] of this.missed) {
+				if (passed(linkId, generation)) this.missed.delete(key);
+			}
+			// A link the sender does not list may still be on its way: keep it.
+			for (const span of [...this.spans]) {
+				if (!passed(span.linkId, span.end)) continue;
+				this.spans.splice(this.spans.indexOf(span), 1);
+				await span.holder.close();
+			}
+		});
+	}
+
+	private serialize(step: () => Promise<void>): Promise<void> {
+		const next = this.tail.then(step);
+		this.tail = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	}
+
+	private async recoverNext(row: ObservedRow): Promise<void> {
+		const proof = row.bind_observation;
+		if (!proof?.birth_map || !row.link_id || !row.iface) return;
+		const birth = BigInt(proof.birth_map);
+		const span = this.span(row);
+		if (span?.holder.currentKey()) return;
+		const miss = missKey(birth, row.link_id, row.iface);
+		if (!span && (!this.missed.has(miss) || this.spans.length >= MAX_SPANS)) {
+			return;
+		}
+		const holder = await HeldAdapter.capture(row.iface);
+		if (!holder) return;
+		if (this.closed || !holder.matches(proof)) {
+			await holder.close();
+			return;
+		}
+		if (!span) {
+			this.missed.delete(miss);
+			this.spans.push({
+				linkId: row.link_id,
+				start: birth,
+				end: birth,
+				holder,
+			});
+			return;
+		}
+		const replaced = span.holder;
+		span.holder = holder;
+		await replaced.close();
+	}
+
+	private async prepareNext(
+		generation: bigint,
+		rows: readonly { readonly iface: string; readonly linkId: string }[],
+	): Promise<void> {
+		// A generation is issued once; an earlier one can never acquire a holder.
+		if (this.closed || generation <= this.latest) return;
+		this.latest = generation;
+		for (const { linkId, iface } of rows) {
+			if (this.closed) return;
+			// A live holder pinned its adapter throughout, so it also covers the
+			// publications in between that left this link out.
+			const held = this.spans.find(
+				(span) =>
+					span.linkId === linkId &&
+					span.holder.iface === iface &&
+					span.holder.currentKey(),
+			);
+			if (held) {
+				held.end = generation;
+				continue;
+			}
+			const holder =
+				this.spans.length < MAX_SPANS
+					? await HeldAdapter.capture(iface)
+					: undefined;
+			if (!holder) {
+				const miss = { linkId, generation };
+				this.missed.set(missKey(generation, linkId, iface), miss);
+				continue;
+			}
+			if (this.closed) {
+				await holder.close();
+				return;
+			}
+			this.spans.push({ linkId, start: generation, end: generation, holder });
+		}
+	}
+
+	lookup(row: ObservedRow): HeldAdapter | undefined {
+		return this.span(row)?.holder;
+	}
+
+	private span(row: ObservedRow): Span | undefined {
+		const birth = row.bind_observation?.birth_map;
+		if (this.closed || birth === undefined || !row.link_id) return undefined;
+		const generation = BigInt(birth);
+		return this.spans.find(
+			({ linkId, start, end, holder }) =>
+				linkId === row.link_id &&
+				holder.iface === row.iface &&
+				start <= generation &&
+				generation <= end,
+		);
+	}
+
+	async close(): Promise<void> {
+		this.closed = true;
+		const held = this.spans.splice(0);
+		await Promise.all(held.map(({ holder }) => holder.close()));
+		await this.tail;
+	}
+}
+
+const proofKey = (row: ObservedRow, proof: BindObservation) =>
+	JSON.stringify([
+		row.link_id,
+		row.iface,
+		proof.generation,
+		proof.dev,
+		proof.inode,
+		proof.ifindex,
+		proof.birth_map,
+	]);
+
+// A USB adapter's name says nothing until the scan has read it.
+function adapterKind(iface: string): UplinkKind {
+	const int = getNetworkInterfaces()[iface];
+	if (int && isBondIdentityPending(iface, int)) return "other";
+	return resolveUplinkIdentity(iface).kind;
+}
+
+let resolveKind = adapterKind;
+
+/** Test seam: classify the loopback fixture (null restores the real resolver). */
+export function setAdapterKindResolverForTest(
+	fn: ((iface: string) => UplinkKind) | null,
+): void {
+	resolveKind = fn ?? adapterKind;
+}
+
+function classOf(iface: string): UplinkKind | undefined {
+	const kind = resolveKind(iface);
+	return kind === "other" ? undefined : kind;
+}
+
+let leases: PublicationLeases | null = null;
+// Counts closes, so a publication requested before one cannot reopen holders.
+let closes = 0;
+let confirmed = new Map<string, { key: string; holder: HeldAdapter }>();
+// Links whose class has been shown to a page this session.
+const shown = new Set<string>();
+const inFlight = new Set<string>();
+
+// The last map captured: what a sender started without a new publication reads.
+let published: [number, readonly BondEntry[]] | undefined;
+
+/** Writer hook: hold every mapped adapter before the sidecar is visible. */
+export async function captureAdapterLeases(
+	generation: number,
+	entries: readonly BondEntry[],
+): Promise<void> {
+	published = [generation, entries];
+	leases ??= new PublicationLeases();
+	await leases.prepare(
+		BigInt(generation),
+		entries.flatMap(({ iface, linkId }) =>
+			linkId === undefined ? [] : [{ iface, linkId }],
+		),
+	);
+}
+
+/** Hold the published map's adapters again after a rollback released them. */
+export async function recaptureAdapterLeases(): Promise<void> {
+	try {
+		if (published) await captureAdapterLeases(...published);
+	} catch (error) {
+		logger.debug("adapter-leases: holders not reopened", { error });
+	}
+}
+
+/** The writer hook for one publication request. */
+export function adapterCaptureHook(): typeof captureAdapterLeases {
+	const requested = closes;
+	return async (generation, entries) => {
+		if (requested === closes) await captureAdapterLeases(generation, entries);
+	};
+}
+
+/** Only the sender this session launched may confirm a held adapter. */
+export function bindAdapterLeasesToSender(pid: number | undefined): void {
+	if (leases) leases.senderPid = pid;
+}
+
+/** End of the sender session: release every holder and forget every class. */
+export async function closeAdapterLeases(): Promise<void> {
+	const retired = leases;
+	closes++;
+	leases = null;
+	confirmed = new Map();
+	shown.clear();
+	inFlight.clear();
+	try {
+		await retired?.close();
+	} catch (error) {
+		logger.debug("adapter-leases: holder close failed", { error });
+	}
+}
+
+function isConfirmed(row: ObservedRow): boolean {
+	const proof = row.bind_observation;
+	if (!leases || !proof || !row.link_id) return false;
+	const entry = confirmed.get(row.link_id);
+	return (
+		entry?.key === proofKey(row, proof) &&
+		leases.lookup(row) === entry.holder &&
+		entry.holder.matches(proof)
+	);
+}
+
+/** The class of a confirmed row, rechecked against its live holder. */
+export function verifiedLinkKind(row: ObservedRow): UplinkKind | undefined {
+	return row.iface && isConfirmed(row) ? classOf(row.iface) : undefined;
+}
+
+/**
+ * The row's wire value: null once a class was shown and can no longer be proven,
+ * so a page opened during the gap does not guess what an older one hides.
+ */
+export function wireLinkKind(
+	row: ObservedRow,
+	stale: boolean,
+): UplinkKind | null | undefined {
+	const kind = stale ? undefined : verifiedLinkKind(row);
+	if (!row.link_id) return kind;
+	if (kind) shown.add(row.link_id);
+	return kind ?? (shown.has(row.link_id) ? null : undefined);
+}
+
+/**
+ * Confirm each proven row once per socket, on a fresh reply from the launched
+ * sender. A failed or late confirmation leaves the row unknown and is retried
+ * by the next telemetry tick.
+ */
+export async function confirmAdapterLeases(
+	rows: readonly ObservedRow[],
+	getStats: (() => Promise<SenderStats | null>) | undefined,
+): Promise<void> {
+	const session = leases;
+	if (!session?.senderPid || !getStats) return;
+	await session.prune(rows);
+	// Stop may have run meanwhile; claiming now would block the next session.
+	if (leases !== session) return;
+	const candidates = rows.filter(
+		(row) =>
+			row.bind_observation?.birth_map !== undefined &&
+			row.link_id !== undefined &&
+			!inFlight.has(row.link_id) &&
+			!isConfirmed(row),
+	);
+	if (candidates.length === 0) return;
+	for (const row of candidates) if (row.link_id) inFlight.add(row.link_id);
+	try {
+		const replugged = candidates.filter(
+			(row) => !session.lookup(row)?.currentKey(),
+		);
+		if (replugged.length > 0) {
+			await Promise.all(replugged.map((row) => session.recover(row)));
+		}
+		const pending = candidates.filter(
+			(row) =>
+				row.bind_observation &&
+				session.lookup(row)?.matches(row.bind_observation),
+		);
+		if (pending.length === 0) return;
+		const fresh = await getStats().catch(() => null);
+		if (leases !== session || fresh?.sender_pid !== session.senderPid) return;
+		for (const row of pending) {
+			const proof = row.bind_observation;
+			const holder = session.lookup(row);
+			if (!proof || !row.link_id || !holder) continue;
+			const matched = fresh.links.filter((l) => l.link_id === row.link_id);
+			const echo = matched.length === 1 ? matched[0] : undefined;
+			const again = echo?.bind_observation;
+			if (
+				echo?.iface !== row.iface ||
+				again?.generation !== proof.generation ||
+				again.birth_map !== proof.birth_map ||
+				again.dev !== proof.dev ||
+				again.inode !== proof.inode ||
+				again.ifindex !== proof.ifindex ||
+				!holder.matches(proof)
+			) {
+				continue;
+			}
+			confirmed.set(row.link_id, { key: proofKey(row, proof), holder });
+		}
+	} finally {
+		if (leases === session) {
+			for (const row of candidates) {
+				if (row.link_id) inFlight.delete(row.link_id);
+			}
+		}
+	}
+}

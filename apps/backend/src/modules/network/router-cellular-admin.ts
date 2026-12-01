@@ -105,6 +105,7 @@
  * bodies; the effectful surface is injected via {@link RouterAdminProbeDeps}.
  */
 
+import { isIPv4 } from "node:net";
 import { logger } from "../../helpers/logger.ts";
 import {
 	classifyHilinkLoginState,
@@ -121,6 +122,8 @@ import {
 	hilinkHeaders,
 	openHilinkSession,
 } from "./hilink-session.ts";
+import { netdevLifetime, onNetdevRetired } from "./netdev-lifetime.ts";
+import { nmDeviceProp } from "./network-manager.ts";
 import {
 	parseHilinkCapabilities,
 	type RouterAdminCapabilities,
@@ -169,10 +172,12 @@ export type RouterAdminControls = {
 
 /** What the dongle's own admin API told us, normalized across vendors. */
 export type RouterAdminReading = {
-	/** The dongle's LAN-side web UI — its default gateway, read from `ip route`. */
+	/** The dongle's LAN-side address, read from its own interface. */
 	admin_url: string;
 	/** MEASURED, never assumed: the probe got an HTTP response back. */
 	reachable: boolean;
+	/** Discovery succeeded without this interface's kernel default route. */
+	kernel_default_missing?: true;
 	model?: string;
 	/** Vendor device serial — the only thing that tells two same-model twins apart. */
 	serial?: string;
@@ -623,6 +628,8 @@ export type RouterAdminProbeDeps = {
 	isRealDevice: () => Promise<boolean>;
 	/** `ip -4 route show default` → stdout. MAY reject. */
 	runIpRouteShowDefault: () => Promise<string>;
+	/** Active NetworkManager IPv4 gateway for this exact interface. */
+	readInterfaceGateway?: (ifname: string) => Promise<string | undefined>;
 	/**
 	 * Fetch one or more URLs bound to `ifname`, resolving the bodies in order.
 	 * Rejects on spawn failure; a non-2xx transfer resolves an empty body.
@@ -687,16 +694,22 @@ async function spawnCurlPost(
 		"curl",
 		"--silent",
 		"--interface",
-		ifname,
+		// Interface only: a name curl cannot bind is never resolved as a host.
+		`if!${ifname}`,
 		"--max-time",
 		"8",
 		"--header",
 		"Content-Type: application/x-www-form-urlencoded; charset=UTF-8",
 	];
 	for (const header of headers) argv.push("--header", header);
-	argv.push("--data-raw", body, url);
+	// On stdin, not argv: a body can be a saved login, and /proc/<pid>/cmdline is world-readable.
+	argv.push("--data-binary", "@-", url);
 
-	const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore" });
+	const proc = Bun.spawn(argv, {
+		stdin: new TextEncoder().encode(body),
+		stdout: "pipe",
+		stderr: "ignore",
+	});
 	const stdout = await new Response(proc.stdout).text();
 	await proc.exited;
 	if (proc.exitCode !== 0) {
@@ -719,11 +732,16 @@ export const defaultRouterAdminProbeDeps: RouterAdminProbeDeps = {
 		}
 		return stdout;
 	},
+	readInterfaceGateway: async (ifname) => {
+		const [gateway] = (await nmDeviceProp(ifname, "IP4.GATEWAY")) ?? [];
+		return gateway;
+	},
 	fetchViaInterface: spawnCurl,
 	postViaInterface: spawnCurlPost,
 };
 
 type DialectProbe = {
+	readonly isCurrent: () => boolean;
 	readonly ifname: string;
 	readonly adminUrl: string;
 	readonly deps: RouterAdminProbeDeps;
@@ -763,14 +781,16 @@ async function probeUfi(
 	let responses: readonly string[] | undefined;
 
 	for (let attempt = 0; attempt < AUTH_ATTEMPTS_PER_CYCLE; attempt += 1) {
+		if (!probe.isCurrent()) return undefined;
 		const session = await openUfiSession(probe);
-		if (session === undefined) return undefined;
+		if (session === undefined || !probe.isCurrent()) return undefined;
 		if (shell === undefined) {
 			[shell] = await probe.deps.fetchViaInterface(probe.ifname, [
 				`${probe.adminUrl}/`,
 			]);
 			if (shell === undefined || shell === "") return undefined;
 		}
+		if (!probe.isCurrent()) return undefined;
 		responses = await Promise.all(
 			UFI_READ_COMMANDS.map((cmdid) =>
 				probe.deps.postViaInterface(
@@ -842,12 +862,13 @@ async function probeHilink(
 	];
 	let bodies: readonly (string | undefined)[] | undefined;
 	for (let attempt = 0; attempt < AUTH_ATTEMPTS_PER_CYCLE; attempt += 1) {
+		if (!probe.isCurrent()) return undefined;
 		const session = await openHilinkSession(
 			probe.ifname,
 			probe.adminUrl,
 			probe.deps,
 		);
-		if (session === undefined) return undefined;
+		if (session === undefined || !probe.isCurrent()) return undefined;
 		bodies = await probe.deps.fetchViaInterface(
 			probe.ifname,
 			urls,
@@ -870,6 +891,7 @@ async function probeHilink(
 		netMode,
 		userState,
 	] = bodies ?? [];
+	if (!probe.isCurrent()) return undefined;
 	noteLockOpenEvidence(
 		probe.ifname,
 		userState === undefined ? undefined : classifyHilinkLoginState(userState),
@@ -928,6 +950,9 @@ export async function probeRouterCellularAdmin(
 	deps: RouterAdminProbeDeps = defaultRouterAdminProbeDeps,
 ): Promise<ReadonlyMap<string, RouterAdminReading>> {
 	const readings = new Map<string, RouterAdminReading>();
+	const lifetimes = new Map(
+		[...targets.keys()].map((name) => [name, netdevLifetime(name)]),
+	);
 	if (targets.size === 0) return readings;
 	if (!(await deps.isRealDevice())) return readings;
 
@@ -940,34 +965,69 @@ export async function probeRouterCellularAdmin(
 	}
 
 	for (const [ifname, vidPid] of targets) {
-		const gateway = gateways.get(ifname);
-		if (gateway === undefined) continue;
-		const adminUrl = `http://${gateway}`;
+		const isCurrent = () => lifetimes.get(ifname) === netdevLifetime(ifname);
+		if (!isCurrent()) continue;
 		const dialect = dialectForVidPid(vidPid);
+		const kernelGateway = gateways.get(ifname);
+		const gateway =
+			kernelGateway ??
+			(dialect === "hilink" && IFNAME_RE.test(ifname)
+				? await deps.readInterfaceGateway?.(ifname)
+				: undefined);
+		if (gateway === undefined || !isIPv4(gateway) || !isCurrent()) continue;
+		const adminUrl = `http://${gateway}`;
+		let reading: RouterAdminReading | undefined;
 		try {
-			const reading =
-				dialect === undefined
-					? undefined
-					: await probeDialect({ ifname, adminUrl, deps }, dialect);
-			readings.set(ifname, reading ?? unreadableReading(adminUrl, dialect));
+			if (dialect !== undefined) {
+				reading = await probeDialect(
+					{ ifname, adminUrl, deps, isCurrent },
+					dialect,
+				);
+			}
 		} catch (error) {
 			logger.debug("router-cellular admin probe failed", { ifname, error });
-			readings.set(ifname, unreadableReading(adminUrl, dialect));
 		}
+		if (!isCurrent()) continue;
+		const observed = reading ?? unreadableReading(adminUrl, dialect);
+		if (kernelGateway !== undefined) {
+			readings.set(ifname, observed);
+			continue;
+		}
+		// The fallback permits sign-in, not route-dependent settings or proxy access.
+		const { controls: _controls, ...readOnly } = observed;
+		readings.set(ifname, { ...readOnly, kernel_default_missing: true });
 	}
 	return readings;
 }
 
 let cachedReadings: ReadonlyMap<string, RouterAdminReading> = new Map();
+let adminGeneration = 0;
+
+onNetdevRetired((ifname) => {
+	const retained = new Map(cachedReadings);
+	retained.delete(ifname);
+	cachedReadings = retained;
+	noteLockOpenEvidence(ifname, undefined);
+});
 
 export async function refreshRouterCellularAdmin(
 	targets: ReadonlyMap<string, string>,
 	deps: RouterAdminProbeDeps = defaultRouterAdminProbeDeps,
 ): Promise<boolean> {
+	const generation = ++adminGeneration;
+	const lifetimes = new Map(
+		[...targets.keys()].map((name) => [name, netdevLifetime(name)]),
+	);
+	const fresh = await probeRouterCellularAdmin(targets, deps);
+	if (generation !== adminGeneration) return false;
 	const before = signatureOf(cachedReadings);
 	cachedReadings = carryForwardStaleSignals(
 		cachedReadings,
-		await probeRouterCellularAdmin(targets, deps),
+		new Map(
+			[...fresh].filter(
+				([name]) => lifetimes.get(name) === netdevLifetime(name),
+			),
+		),
 	);
 	return signatureOf(cachedReadings) !== before;
 }
@@ -988,5 +1048,6 @@ export function getRouterCellularAdmin(
 }
 
 export function resetRouterCellularAdmin(): void {
+	adminGeneration++;
 	cachedReadings = new Map();
 }

@@ -2,9 +2,11 @@
 import { m } from '@ceraui/i18n/svelte';
 import type { Modem, NetifEntry, NetifMessage, WifiInterface, WifiStatus } from '@ceraui/rpc/schemas';
 import { Network as NetworkIcon } from '@lucide/svelte';
+import { untrack } from 'svelte';
 import { LazyDialog, lazyDialog } from '$lib/components/dialogs';
 import { Skeleton } from '$lib/components/ui/skeleton';
 import { hotspotIsActive } from '$lib/rpc/os-toggle-predicates';
+import { getRestoredSessions } from '$lib/rpc/session-epoch.svelte';
 import {
 	getBluetooth,
 	getCapabilities,
@@ -31,6 +33,7 @@ import CollisionBands from './network/CollisionBands.svelte';
 import { activeSimLock, isBlockingSimLock } from './network/cellular-row';
 import EthernetSection from './network/EthernetSection.svelte';
 import HotspotSection from './network/HotspotSection.svelte';
+import { MutationRecovery } from './network/mutation-recovery.svelte';
 import SharingSection from './network/SharingSection.svelte';
 import { isWiredSectionEntry, modemClaimedIfnames } from './network/section-assignment';
 import UnclaimedAdaptersBand from './network/UnclaimedAdaptersBand.svelte';
@@ -103,9 +106,10 @@ const cellularInitializing = $derived(getStatus()?.cellular_initializing === tru
 // RNDIS data function alike. The rule lives in `section-assignment.ts` so it can
 // be tested without mounting this view.
 const claimedByModem = $derived(modemClaimedIfnames(modemEntries));
+const claimedByWifi = $derived(new Set(wifiEntries.map(([, radio]) => radio.ifname)));
 const wiredEntries = $derived(
 	Object.entries(netif ?? {}).filter(([name, iface]) =>
-		isWiredSectionEntry(name, iface, claimedByModem),
+		isWiredSectionEntry(name, iface, claimedByModem, claimedByWifi),
 	) as [string, NetifEntry][],
 );
 
@@ -147,6 +151,20 @@ const dongleModem = $derived(modemEntries.find(([id]) => id === dongleModemId)?.
 let simUnlockOpen = $state(false);
 let unlockModemId = $state<string | null>(null);
 const unlockModem = $derived(modemEntries.find(([id]) => id === unlockModemId)?.[1]);
+
+// The device never pushes its unconfirmed modem changes, so the list is re-read
+// whenever something it reports, or an operator's dialog here, may have moved one.
+const recovery = new MutationRecovery();
+const modemPorts = $derived(
+	modemEntries.map(([id, modem]) => modem.stable_key ?? id).sort().join('\n'),
+);
+const isStreaming = $derived(getStatus()?.is_streaming === true);
+const modemDialogShown = $derived(modemDialogOpen || dongleDialogOpen || simUnlockOpen);
+$effect(() => {
+	void [getRestoredSessions(), cellularInitializing, modemPorts, isStreaming, modemDialogShown];
+	if (recovery.replaying) void netif;
+	if (isConnected) untrack(() => void recovery.refresh());
+});
 
 function openSimUnlock(id: string) {
 	unlockModemId = id;
@@ -198,6 +216,12 @@ function openModemConfig(id: string) {
 }
 </script>
 
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.visibilityState === 'visible' && isConnected) void recovery.refresh();
+	}}
+/>
+
 <!--
 	`space-y-3`, not `space-y-5`. Every child below is a FRAMED card that already
 	carries its own border and 16px of internal padding, so 20px between them
@@ -229,6 +253,8 @@ function openModemConfig(id: string) {
 		<CollisionBands {netif} bondMapping={getStatus()?.bond_mapping ?? null} />
 		<UnclaimedAdaptersBand adapters={getStatus()?.unclaimed_adapters} />
 		<SharingSection
+			wifiRadioLabel={getLinkNames().wifiRadioLabel}
+			{claimedByWifi}
 			uplinks={getUplinks()}
 			diag={getSharingDiag()}
 			steering={getUplinkSteering()}
@@ -252,6 +278,8 @@ function openModemConfig(id: string) {
 			{isFullyStale}
 			{staleInterfaces}
 			{cellularInitializing}
+			{recovery}
+			{isConnected}
 			onConfigure={openModemConfig}
 		/>
 		<EthernetSection
@@ -261,7 +289,7 @@ function openModemConfig(id: string) {
 			{staleInterfaces}
 			onConfigure={configureNetif}
 		/>
-		<HotspotSection {hotspotInterfaces} {hotspotTarget} onSetup={() => (hotspotDialogOpen = true)} />
+		<HotspotSection {hotspotInterfaces} {hotspotTarget} wifiRadioLabel={getLinkNames().wifiRadioLabel} onSetup={() => (hotspotDialogOpen = true)} />
 		<BluetoothSection status={bluetooth} {audioBackend} />
 	{/if}
 </div>
@@ -290,6 +318,7 @@ function openModemConfig(id: string) {
 		bind:open={hotspotDialogOpen}
 		deviceId={hotspotTarget[0]}
 		iface={hotspotTarget[1]}
+		radioLabel={getLinkNames().wifiRadioLabel?.(hotspotTarget[1].ifname)}
 	/>
 {/if}
 

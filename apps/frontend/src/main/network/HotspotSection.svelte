@@ -25,22 +25,25 @@
 import { m } from '@ceraui/i18n/svelte';
 import type { WifiInterface } from '@ceraui/rpc/schemas';
 import { ChevronRight, Router, Users } from '@lucide/svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { Button } from '$lib/components/ui/button';
 import { signalTextClass } from '$lib/helpers/signal';
 import { getOperationPhase, getOperationTarget } from '$lib/rpc/async-operation.svelte';
 import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { deriveHotspotClientsView, formatClientRatePair } from './hotspot-clients-view';
+import NetworkRow from './NetworkRow.svelte';
 import WifiModeBadge from './WifiModeBadge.svelte';
-import { deriveWifiAdapterModeView, wifiModeTarget } from './wifi-adapter-mode-view';
+import { deriveWifiAdapterModeView, wifiModeFrom, wifiModeTarget } from './wifi-adapter-mode-view';
 import { wifiModeOpKey } from './wifi-station-lock';
 
 interface Props {
 	hotspotInterfaces: [string, WifiInterface][];
 	hotspotTarget: [string, WifiInterface] | undefined;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 	onSetup: () => void;
 }
 
-const { hotspotInterfaces, hotspotTarget, onSetup }: Props = $props();
+const { hotspotInterfaces, hotspotTarget, wifiRadioLabel, onSetup }: Props = $props();
 
 /**
  * A representative percent inside each of `getSignalCategory`'s bands.
@@ -79,6 +82,7 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 			</div>
 		{:else}
 			{#each hotspotInterfaces as [id, iface] (id)}
+				{const radioLabel = $derived(wifiRadioLabel?.(iface.ifname) ?? m["networking.types.wifi"]())}
 				{const clients = $derived(deriveHotspotClientsView(iface.hotspot))}
 				{const modeView = $derived(deriveWifiAdapterModeView({
 					device: id,
@@ -86,19 +90,16 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 					entry: getWifiAdapterModeEntry(id),
 					phase: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
 					target: wifiModeTarget(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
+					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
 				}))}
-				<div class="px-4 py-3">
-					<div class="flex items-center gap-3">
-						<span class="bg-status-info size-2 shrink-0 rounded-full" aria-hidden="true"></span>
-						<div class="min-w-0 flex-1">
-							<p class="truncate text-sm font-medium">{iface.hotspot?.name || iface.ifname}</p>
-							<p class="text-muted-foreground truncate text-xs">
-								{m["network.view.active"]()} · {iface.ifname}
-							</p>
-						</div>
-						<WifiModeBadge device={id} mode={modeView.displayMode} />
-					</div>
-
+				<NetworkRow data-testid="hotspot-row" data-device={id} dotClass="bg-status-info">
+					{#snippet heading()}{iface.hotspot?.name || radioLabel}{/snippet}
+					{#snippet identity()}<WifiModeBadge device={id} mode={modeView.modeKnown ? modeView.displayMode : undefined} />{/snippet}
+					{#snippet status()}
+						<span class="wrap-anywhere">{m["network.view.active"]()} · {radioLabel}</span>
+					{/snippet}
+					{#snippet details()}
+					<div class="ps-5"><WifiInterfaceDetails ifname={iface.ifname} /></div>
 					{#if clients}
 						<div class="mt-3 border-t pt-3" data-testid="hotspot-clients-{id}">
 							<div class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
@@ -130,7 +131,7 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 												muted, never the phosphor-lime accent) and forced LTR so an
 												RTL locale cannot reorder the hex pairs.
 											-->
-											<span class="text-muted-foreground min-w-0 flex-1 truncate font-mono" dir="ltr">
+											<span class="text-muted-foreground min-w-0 flex-1 font-mono break-all" dir="ltr">
 												{row.mac}
 											</span>
 											{#if row.signalDbm !== undefined && row.signalCategory !== undefined}
@@ -166,7 +167,8 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 							{/if}
 						</div>
 					{/if}
-				</div>
+					{/snippet}
+				</NetworkRow>
 			{/each}
 		{/if}
 	</div>

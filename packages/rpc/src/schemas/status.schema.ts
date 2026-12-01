@@ -11,6 +11,7 @@ export { ROUTE_REASONS } from '@ceralive/cerastream/dist/constants.js';
 export type { SessionSwitchTarget } from '@ceralive/cerastream/dist/session-switch.js';
 
 import { modemListSchema } from './modems.schema';
+import { uplinkKindSchema } from './network.schema';
 import { audioSourceSchema, previewEncodeModeSchema } from './streaming.schema';
 import { lifecycleStateSchema } from './streaming-lifecycle.schema';
 import {
@@ -65,11 +66,21 @@ export const resolvedAsrcReasonSchema = z.enum([
 ]);
 export type ResolvedAsrcReason = z.infer<typeof resolvedAsrcReasonSchema>;
 
+const audioMixExcludedInputSchema = z.object({
+	id: z.string(),
+	label: z.string(),
+	reason: z.enum(['unplugged', 'other_source']),
+});
+export type AudioMixExcludedInput = z.infer<typeof audioMixExcludedInputSchema>;
+
 // Full status message schema
 export const statusMessageSchema = z.object({
 	set_password: z.boolean().optional(),
 	is_streaming: z.boolean(),
 	audio_mix_active: z.boolean().optional(),
+	audio_mix_excluded: z.array(audioMixExcludedInputSchema).optional(),
+	// The running stream was started with "No audio", whatever pick is saved now.
+	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
 	available_updates: availableUpdatesFieldSchema,
 	updating: updatingStatusSchema,
@@ -160,6 +171,14 @@ export const linkTelemetryEntrySchema = z.object({
 	 * is `iface` + `port_label`.
 	 */
 	serial: z.string().optional(),
+	/**
+	 * LOCAL-ONLY class of the adapter this uplink's socket is proven bound to:
+	 * the backend holds the adapter from before the bind and the launched sender
+	 * repeats the bind proof on a fresh read. Absent means UNKNOWN, never a
+	 * guess from the interface name; null means a class was shown and can no
+	 * longer be proven. Remote status never carries it.
+	 */
+	verified_kind: uplinkKindSchema.nullable().optional(),
 	rtt_ms: z.number(),
 	nak_count: z.number(),
 	weight_percent: z.number(),
@@ -451,6 +470,9 @@ export type UnclaimedAdapter = z.infer<typeof unclaimedAdapterSchema>;
 export const statusResponseSchema = z.object({
 	is_streaming: z.boolean().optional(),
 	audio_mix_active: z.boolean().optional(),
+	audio_mix_excluded: z.array(audioMixExcludedInputSchema).optional(),
+	// The running stream was started with "No audio", whatever pick is saved now.
+	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
 	available_updates: availableUpdatesFieldSchema.optional(),
 	updating: updatingStatusSchema.optional(),

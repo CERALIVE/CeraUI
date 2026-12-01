@@ -39,7 +39,10 @@ import {
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "./start-lifecycle-timing.ts";
-import { withStreamLaunchOwnership } from "./stream-launch-ownership.ts";
+import {
+	type LaunchRollback,
+	withStreamLaunchOwnership,
+} from "./stream-launch-ownership.ts";
 import { bindStreamLiveness } from "./stream-liveness.ts";
 import { createSessionCleanup } from "./stream-session-cleanup.ts";
 import { createSessionOwnership } from "./stream-session-ownership.ts";
@@ -67,6 +70,7 @@ export type StreamLaunchContext = {
 	readonly generation: number;
 	readonly origin: StreamLaunchOrigin;
 	readonly cancelled: () => boolean;
+	readonly registerRollback?: (rollback: LaunchRollback) => void;
 };
 
 export type StreamStartRequest = {
@@ -121,6 +125,7 @@ export type StreamSessionOrchestratorDeps = {
 		generation: number,
 		confirmUnknown?: boolean,
 	) => Promise<void>;
+	readonly retireRuntime?: (generation: number) => Promise<void>;
 	readonly queryRuntime: () => Promise<EngineRuntimeState>;
 	readonly seedLifecycleState?: (state: LifecycleState) => void;
 	readonly setLifecycleState?: (state: LifecycleState) => void;
@@ -155,6 +160,8 @@ export type StreamSessionOrchestratorDeps = {
 	readonly suppressionContext?: () => SuppressionContext;
 	readonly reportRetry?: (diagnostic: StartRetryDiagnostic) => void;
 	readonly reportTerminalFailure?: (diagnostic: StartRetryDiagnostic) => void;
+	/** A launch could not reach the engine (see `runStartWithRetry`). */
+	readonly onEngineUnavailable?: () => void;
 	/**
 	 * Called once a launch has cleared the engine's outcome gate — the single
 	 * moment a start is known to have really delivered, for every origin. It is
@@ -172,8 +179,7 @@ export type StreamSessionOrchestratorDeps = {
 	readonly onStreamArmed?: (current: () => boolean) => void;
 	/**
 	 * Called with the operator-or-machine CAUSE of every stop, before the stop
-	 * itself runs. The engine-loss path and an operator Stop reach the identical
-	 * `stop()`, so without an explicit cause the marker cannot tell "the operator
+	 * itself runs. Without an explicit cause the marker cannot tell "the operator
 	 * is done" from "the engine died" — and would either forget every crash or
 	 * restart a stream the operator deliberately ended.
 	 */
@@ -251,8 +257,11 @@ export type StreamSessionOrchestrator = {
 	readonly streamLiveness: () => "streaming" | "idle" | "unknown";
 	readonly start: (request: StreamStartRequest) => Promise<StartResult>;
 	readonly stop: (cause: StreamStopCause) => Promise<StopResult>;
-	readonly reconcile: () => Promise<LifecycleState>;
+	readonly retireLostSession: () => Promise<void>;
+	readonly reconcileLostSession: (current: () => boolean) => Promise<void>;
+	readonly reconcile: (current?: () => boolean) => Promise<LifecycleState>;
 	readonly snapshot: () => StreamSessionSnapshot;
+	readonly captureLiveWriteFence: () => () => boolean;
 	readonly changeConfig: (
 		delta: StreamConfigChangeDelta,
 	) => Promise<ConfigChangeResult>;
@@ -276,6 +285,7 @@ export function createStreamSessionOrchestrator(
 	let active: ActiveAttempt | undefined;
 	let reconciliationEpoch = 0;
 	let runtimeObservations = 0;
+	let currentObservation: (() => boolean) | undefined;
 	let activeChange: ActiveConfigChange | undefined;
 	let queuedStop: QueuedStop | undefined;
 	let engineTransitionLatched = false;
@@ -285,6 +295,8 @@ export function createStreamSessionOrchestrator(
 		| undefined;
 	let engineQueuedStop: QueuedStop | undefined;
 	let stopFlight: Promise<StopResult> | undefined;
+	let lossRetirement: Promise<void> | undefined;
+	let currentLoss: (() => boolean) | undefined;
 	const stopDeadlineMs = deps.stopDeadlineMs ?? STOP_DEADLINE_MS;
 	const reconfigureDeadlineMs =
 		deps.reconfigureDeadlineMs ?? RECONFIGURE_DEADLINE_MS;
@@ -496,10 +508,12 @@ export function createStreamSessionOrchestrator(
 		}
 		ownership.protect();
 		const deadlineCancelledLaunches = new Set<number>();
+		let launchRollback: LaunchRollback | undefined;
 
 		const launchResult = await runStartWithRetry({
 			attemptId,
 			launch: (launchNumber) => {
+				launchRollback = undefined;
 				const context: StreamLaunchContext = {
 					attemptId,
 					generation: attempt.generation,
@@ -508,6 +522,10 @@ export function createStreamSessionOrchestrator(
 						attempt.cancelled ||
 						active !== attempt ||
 						deadlineCancelledLaunches.has(launchNumber),
+					registerRollback: (rollback) => {
+						if (!deadlineCancelledLaunches.has(launchNumber))
+							launchRollback = rollback;
+					},
 				};
 				return ownership.trackLaunch(
 					withStreamLaunchOwnership(context, () => request.launch(context)),
@@ -518,11 +536,21 @@ export function createStreamSessionOrchestrator(
 					warn: (message, meta) => logger.warn(message, meta),
 				}),
 			cancelled: () => attempt.cancelled || active !== attempt,
-			onLaunchTimeout: async (launchNumber) => {
+			launchRollback: () => launchRollback,
+			onLaunchTimeout: async (launchNumber, rollback) => {
 				deadlineCancelledLaunches.add(launchNumber);
 				if (active !== attempt) return;
 				try {
-					await stopWithinDeadline(attempt.generation);
+					switch (rollback?.kind) {
+						case "legacy-dispatched":
+							await stopWithinDeadline(attempt.generation);
+							break;
+						case "transaction":
+							await rollback.run();
+							break;
+						case undefined:
+							break;
+					}
 				} catch (error) {
 					logger.error("Timed-out stream launch cleanup failed", {
 						attemptId,
@@ -558,6 +586,9 @@ export function createStreamSessionOrchestrator(
 			...(deps.reportTerminalFailure !== undefined
 				? { reportTerminalFailure: deps.reportTerminalFailure }
 				: {}),
+			...(deps.onEngineUnavailable !== undefined
+				? { onEngineUnavailable: deps.onEngineUnavailable }
+				: {}),
 		});
 		if (!currentIntent() || launchResult.result === "cancelled") {
 			return await finishCancelled(
@@ -569,7 +600,11 @@ export function createStreamSessionOrchestrator(
 			if (active !== attempt || !ownership.owns(owner))
 				return { result: "cancelled", attemptId };
 			if (launchResult.liveness === "unknown") {
-				ownership.commit(owner, "reconciling", "unknown");
+				if (
+					ownership.commit(owner, "reconciling", "unknown") &&
+					launchResult.observeRuntime
+				)
+					void reconcile(currentIntent);
 			} else if (ownership.commit(owner, "idle", "idle")) active = undefined;
 			return {
 				result: "failed",
@@ -733,6 +768,26 @@ export function createStreamSessionOrchestrator(
 		};
 	};
 
+	const retireLostSession = async (): Promise<void> => {
+		if (lossRetirement !== undefined) return lossRetirement;
+		if (stopFlight !== undefined || cleanup.pending || ownership.launchPending)
+			return;
+		const owner = ownership.invalidate();
+		if (!ownership.commit(owner, "reconciling", "unknown")) return;
+		currentLoss = captureOperatorStopIntent();
+		deps.onStreamStopped?.("engine_loss");
+		const retirement = deps.retireRuntime?.(owner.generation);
+		lossRetirement = retirement;
+		try {
+			await retirement;
+		} finally {
+			lossRetirement = undefined;
+			// A parked explicit Stop still belongs to the operator, not to recovery.
+			clearEngineTransition();
+			releaseQueuedStop();
+		}
+	};
+
 	const stop = (cause: StreamStopCause): Promise<StopResult> => {
 		if (cause === "operator") noteOperatorStopIntent();
 		deps.onStreamStopped?.(cause);
@@ -761,6 +816,14 @@ export function createStreamSessionOrchestrator(
 		return reserved.promise;
 	};
 	const runStop = async (cause: StreamStopCause): Promise<StopResult> => {
+		if (lossRetirement !== undefined) {
+			try {
+				await lossRetirement;
+			} catch (error) {
+				if (!(error instanceof Error)) throw error;
+				logger.warn("local retirement failed before explicit Stop", { error });
+			}
+		}
 		const intentOwner = ownership.capture();
 		void import("./capture-resilience.ts").then(({ noteCaptureStatus }) => {
 			if (ownership.owns(intentOwner)) noteCaptureStatus(undefined, false);
@@ -855,8 +918,17 @@ export function createStreamSessionOrchestrator(
 		}
 	};
 
-	const reconcile = async (): Promise<LifecycleState> => {
-		if (stopFlight !== undefined || cleanup.pending || ownership.launchPending)
+	const reconcile = async (
+		current: () => boolean = () => true,
+	): Promise<LifecycleState> => {
+		if (
+			!current() ||
+			currentObservation?.() === true ||
+			stopFlight !== undefined ||
+			lossRetirement !== undefined ||
+			cleanup.pending ||
+			ownership.launchPending
+		)
 			return ownership.state;
 		// `stop_failed` is included deliberately: a stop we could not confirm
 		// leaves the engine's real state UNKNOWN to us, and adopting its truth is
@@ -873,21 +945,28 @@ export function createStreamSessionOrchestrator(
 		if (!ownership.commit(owner, "reconciling", "unknown"))
 			return ownership.state;
 		const epoch = ++reconciliationEpoch;
+		const currentIntent = captureOperatorStopIntent();
+		const ownsObservation = () =>
+			current() && currentIntent() && ownership.owns(owner);
+		currentObservation = ownsObservation;
 		runtimeObservations++;
 		let runtimeState: EngineRuntimeState;
 		try {
 			runtimeState = await withRuntimeObservationOwner(
-				() => ownership.owns(owner),
+				ownsObservation,
 				deps.queryRuntime,
 				ownership.protect,
 			).catch(() => "unknown" as const);
 		} finally {
 			runtimeObservations--;
+			if (currentObservation === ownsObservation)
+				currentObservation = undefined;
 		}
 		if (
 			epoch !== reconciliationEpoch ||
-			!ownership.owns(owner) ||
+			!ownsObservation() ||
 			cleanup.pending ||
+			lossRetirement !== undefined ||
 			stopFlight !== undefined
 		)
 			return ownership.state;
@@ -909,6 +988,32 @@ export function createStreamSessionOrchestrator(
 		pending.cancelDeadline();
 		pending.release(stop(pending.cause));
 		return true;
+	};
+
+	const reconcileLostSession = async (
+		current: () => boolean,
+	): Promise<void> => {
+		const loss = currentLoss;
+		if (loss === undefined) {
+			// Boot can observe a transition without adopting an engine session
+			// that could later report control loss.
+			if (ownership.state === "reconciling")
+				await reconcile(() => current() && currentLoss === undefined);
+			return;
+		}
+		if (!loss() || runtimeObservations > 0) return;
+		await lossRetirement;
+		if (
+			!current() ||
+			!loss() ||
+			currentLoss !== loss ||
+			runtimeObservations > 0
+		)
+			return;
+		if (ownership.state === "reconciling" || ownership.state === "stop_failed")
+			await reconcile(() => current() && loss() && currentLoss === loss);
+		if (currentLoss === loss && ownership.streamLiveness() !== "unknown")
+			currentLoss = undefined;
 	};
 
 	const noteConfigChangePhase = (event: ConfigChangePhaseEvent): void => {
@@ -1038,11 +1143,17 @@ export function createStreamSessionOrchestrator(
 		streamLiveness: ownership.streamLiveness,
 		start,
 		stop,
+		retireLostSession,
+		reconcileLostSession,
 		reconcile,
 		snapshot: () => ({
 			state: ownership.state,
 			generation: ownership.generation,
 		}),
+		captureLiveWriteFence: () => {
+			const owner = ownership.capture();
+			return () => ownership.owns(owner);
+		},
 		changeConfig,
 		noteConfigChangePhase,
 		noteEngineStatus,
@@ -1064,12 +1175,28 @@ export function stopStreamSession(cause: StreamStopCause): Promise<StopResult> {
 	return productionOrchestrator.stop(cause);
 }
 
-export function reconcileStreamSession(): Promise<LifecycleState> {
-	return productionOrchestrator.reconcile();
+export function retireLostStreamSession(): Promise<void> {
+	return productionOrchestrator.retireLostSession();
+}
+
+export function reconcileLostStreamSession(
+	current: () => boolean,
+): Promise<void> {
+	return productionOrchestrator.reconcileLostSession(current);
+}
+
+export function reconcileStreamSession(
+	current?: () => boolean,
+): Promise<LifecycleState> {
+	return productionOrchestrator.reconcile(current);
 }
 
 export function getStreamSessionSnapshot(): StreamSessionSnapshot {
 	return productionOrchestrator.snapshot();
+}
+
+export function captureLiveWriteFence(): () => boolean {
+	return productionOrchestrator.captureLiveWriteFence();
 }
 
 export function streamLiveness(): "streaming" | "idle" | "unknown" {

@@ -27,3 +27,16 @@ config. **Never run `biome check --write` over them**, and never regenerate
 `telemetry-legacy-producer.json` — it is the frozen pre-ADR-003 document that
 forms the old-shape half of the compatibility proof.
 
+## `bind_observation` and `sender_pid` [PARTIAL]
+
+The optional per-link `bind_observation` follows `link_id` in both the file
+record and `get_stats`, with keys in producer order: `generation`, `dev`,
+`inode`, `ifindex`, then optional `birth_map`, all decimal strings. It is the
+sender's record of the adapter proc entry its socket bound to and that
+interface's number, plus the sidecar generation the link was admitted under. `get_stats` also names the
+answering process in `sender_pid`, because the control socket path is reused
+across launches. Both are evidence, not identity: a malformed value decodes as
+absent and never drops the metric row, and an absent value means the sender
+could not prove the bind. The producer side is unreleased; do not merge a
+consumer of these fields until the sender release that emits them is published.
+

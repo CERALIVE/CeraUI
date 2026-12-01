@@ -63,10 +63,10 @@ import {
 	type BluetoothAudioProvider,
 	detectBluetoothAudioProvider,
 } from "../bluetooth/bluetooth-audio-provider.ts";
-import { getConfig } from "../config.ts";
 import type { EngineAudioDevice } from "./audio-naming.ts";
 import { getLastCapabilities } from "./capabilities.ts";
 import { getEngineAudioDevices } from "./sources.ts";
+import { audioBackendInUse } from "./start-audio.ts";
 
 export const BLUEALSA_SERVICE = "org.bluealsa";
 export const BLUEALSA_ROOT_PATH = "/org/bluealsa";
@@ -429,10 +429,6 @@ async function defaultReadAudioProvider(): Promise<BluetoothAudioProvider> {
 	return detectBluetoothAudioProvider();
 }
 
-function defaultReadAudioBackend(): AudioBackend | undefined {
-	return getConfig().audio_backend;
-}
-
 export type BluetoothAudioOracle = "bluealsa" | "pipewire" | "disabled";
 
 export function selectBluetoothAudioOracle(input: {
@@ -478,7 +474,7 @@ function activeDeps(): BluetoothAudioDeps {
 			engineSupportsPipewireCapture: defaultEngineSupportsPipewireCapture,
 			readEngineAudioDevices: getEngineAudioDevices,
 			readAudioProvider: defaultReadAudioProvider,
-			readAudioBackend: defaultReadAudioBackend,
+			readAudioBackend: audioBackendInUse,
 		}
 	);
 }
@@ -507,13 +503,15 @@ function defaultEngineSupportsPipewireCapture(): boolean {
  * Answers whether the published list CHANGED, so the caller can keep the audio
  * broadcast on its on-change cadence. Never throws.
  */
-export async function refreshBluetoothAudioSources(): Promise<boolean> {
+export async function refreshBluetoothAudioSources(
+	current: () => boolean = () => true,
+): Promise<boolean> {
 	const active = activeDeps();
 	const provider = await (active.readAudioProvider?.() ??
 		defaultReadAudioProvider());
 	const backend = active.readAudioBackend
 		? active.readAudioBackend()
-		: defaultReadAudioBackend();
+		: audioBackendInUse();
 	const oracle = selectBluetoothAudioOracle({
 		provider,
 		backend,
@@ -551,13 +549,16 @@ export async function refreshBluetoothAudioSources(): Promise<boolean> {
 	}
 
 	if (JSON.stringify(next) === JSON.stringify(cachedSources)) return false;
+	if (!current()) return false;
 	cachedSources = next;
 	return true;
 }
 
-export async function refreshPipewireBluetoothAudioSourcesForEngineChange(): Promise<boolean> {
+export async function refreshPipewireBluetoothAudioSourcesForEngineChange(
+	current: () => boolean = () => true,
+): Promise<boolean> {
 	if (!activeDeps().engineSupportsPipewireCapture()) return false;
-	return refreshBluetoothAudioSources();
+	return refreshBluetoothAudioSources(current);
 }
 
 export function getBluetoothAudioSources(): readonly BluetoothAudioSource[] {

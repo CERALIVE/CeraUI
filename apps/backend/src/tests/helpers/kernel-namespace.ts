@@ -31,11 +31,12 @@ export function kernelReceipt(file: string, scenario: string): string {
 export async function inNamespace(
 	file: string,
 	scenario: string,
+	{ mount = false }: { readonly mount?: boolean } = {},
 ): Promise<void> {
 	const result = await runTestCommand(
 		[
 			"unshare",
-			"-Urn",
+			mount ? "-Urnm" : "-Urn",
 			process.execPath,
 			"test",
 			file,

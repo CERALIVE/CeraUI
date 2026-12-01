@@ -140,11 +140,18 @@ density. It is not a redesign.
   sharing ticket's URL, or a legacy file the device pushes as a `log` event before
   it answers, one slot per kind (device log, system log); the lock below is
   per kind, while the two buttons still share the view's one running state. A
-  request owns its kind's slot until its file outcome is known: its file,
-  consumed (saved or dropped) exactly once, ends it at once and its later reply is
-  ignored (no failure shown, no slot held); an error reply before the file fails
-  it; an OK reply only acknowledges the call, and the request keeps its slot
-  waiting for its file until `FILE_AFTER_REPLY_MS` passes, then fails with the
+  request owns its kind's slot until its file outcome is known. A file is
+  consumed once, and a later reply cannot change that outcome. For a live open,
+  success means creating the object URL and clicking the temporary download
+  anchor without throwing, not that the browser finished writing the file.
+  Anchor removal and URL revocation are attempted independently. Cleanup
+  errors are logged without changing the handoff outcome.
+  A failure to start the download frees the slot and shows the existing
+  inline Retry, which sends a fresh request for the same log. A file for a closed
+  open is dropped without starting a download or showing a failure. An error
+  reply before the file fails the request; an OK reply only acknowledges the
+  call, and the request keeps its slot waiting for its file until
+  `FILE_AFTER_REPLY_MS` passes, then fails with the
   usual failure band (the stock device answers a failed journal read with an
   empty log and no file); a reconnect does not end it early, the deadline
   still does. The client pairs each reply with its own call. A file
@@ -524,7 +531,8 @@ Rules for this copy:
 | `systemLogs.raw.timeLast24h` | Last 24 hours | Time option |
 | `systemLogs.raw.timeAll` | All stored | Time option |
 | `systemLogs.raw.timeBoot` | Selected boot | Time select when the boot picker chose a boot, and in anchor mode |
-| `systemLogs.raw.searchLabel` | Search messages | Search input accessible name, and its placeholder while the filters are inline |
+| `systemLogs.raw.searchLabel` | Search messages | Export summary label for the message filter |
+| `systemLogs.raw.searchInputLabel` | Search logs by message | Stable search input accessible name, and its placeholder while the filters are inline |
 | `systemLogs.raw.searchShort` | Search logs | Search placeholder while the filters are folded |
 | `systemLogs.raw.searchClear` | Clear search | Search clear button |
 | `systemLogs.raw.orderLabel` | Order | Order control label |
@@ -1007,7 +1015,8 @@ widths are not measured in this lane.
   (`tests/e2e/helpers/system-logs-audit.ts`, spacing check).
 - Folded Raw bar: while the Filters button shows, Search uses the short
   placeholder (`systemLogs.raw.searchShort`) and keeps the full label as its
-  accessible name; with the filters inline the full label is the placeholder
+  accessible name. The full label includes the short text in each locale.
+  With the filters inline the full label is the placeholder
   (`RawLogsFilterBar.svelte`).
 - Short Raw view (below 1024 px wide and at most 480 px tall, or below 640 px
   wide and at most 600 px tall): the filter and notice area has a bounded
@@ -1058,9 +1067,12 @@ After an Events gap refresh, a pending View raw logs reply can open Raw logs
 only if its event is still shown. A failed refresh retires the pending action
 and returns any focused row action to the filter bar.
 
-A reconnect check with a matching epoch and nondecreasing head keeps rows in
-its retained range, along with their paging, pending action and focus. A
-dropped connection cannot settle a check or replay its held pushes. When the
+A reconnect checks the live edge once Load older has added rows, even below
+the display cap or at the end of history. With a matching epoch and
+nondecreasing head it keeps rows in the retained range, along with their
+paging, scroll, pending action and focus. Start from newest offers missed
+events without inserting them into that window. A dropped connection cannot
+settle a check or replay its held pushes. When the
 Retry of a failed check succeeds, focus left on it moves to the first visible
 filter. A changed epoch, a lower head or a reused sequence number with a
 different record changes the row keys. A history clear or an epoch repair can
@@ -1224,6 +1236,7 @@ button disappears, provided the operator has not moved focus.
 | `lib/device-logs/boot-rows.test.ts` |
 | `lib/device-logs/boot-selection.test.ts` |
 | `lib/device-logs/events-view.epoch-paging.test.ts` |
+| `lib/device-logs/events-view.reconnect.test.ts` |
 | `lib/device-logs/events-view.test.ts` |
 | `lib/device-logs/history-bus.test.ts` |
 | `lib/device-logs/param-parts.test.ts` |

@@ -119,6 +119,102 @@ export function isDevOnlyNamespaceBarrel(id: string): boolean {
 
 const EMPTY_BARREL = "export const messages = {};\n";
 
+const PLAIN_MESSAGE_RUNTIME = "\0ceraui:plain-message";
+const PLAIN_LOCALES = ["ar", "de", "es", "fr", "hi", "ja", "ko", "pt-BR", "zh"];
+const LOCALIZED_LITERAL = String.raw`\/\*\* @type \{LocalizedString\} \*\/ \(`;
+const STRING_LITERAL = String.raw`"(?:[^"\\]|\\.)*"`;
+const PLAIN_COMMENT = String.raw`\/\*(?:[^*]|\*(?!\/))*\*\/\s*`;
+// The dispatcher must close over Paraglide's runtime bindings, not local names.
+const PLAIN_PREAMBLE = new RegExp(
+	String.raw`^(?:${PLAIN_COMMENT}|import \* as __paraglideRegistry from '\.\.\/registry\.js';?\s*)*import \{ getLocale, experimentalStaticLocale \} from '\.\.\/runtime\.js';\s*(?:${PLAIN_COMMENT})*(?:export )?const [A-Za-z_$][\w$]* = (?:${PLAIN_COMMENT})?$`,
+);
+const PLAIN_LOOKUP = new RegExp(
+	String.raw`\(\(inputs = \{\}, options = \{\}\) => \{\n\tvoid inputs;\n\tconst locale = experimentalStaticLocale \?\? options\.locale \?\? getLocale\(\)\n((?:\tif \(locale === "[\w-]+"\) return ${LOCALIZED_LITERAL}${STRING_LITERAL}\)\n)*)\treturn ${LOCALIZED_LITERAL}(${STRING_LITERAL})\)\n\}\);`,
+);
+const PLAIN_BRANCH = new RegExp(
+	String.raw`if \(locale === "([\w-]+)"\) return ${LOCALIZED_LITERAL}(${STRING_LITERAL})\)`,
+	"g",
+);
+
+// Only the pinned compiler's cooked text and one optional property read are safe to move.
+const TEMPLATE_TEXT = String.raw`(?:[^${"`"}\\$\r\n|]|\$(?!\{)|\\(?:[\\${"`"}nrt]|\$(?=\{)))*`;
+const TEMPLATE_RETURN = String.raw`${LOCALIZED_LITERAL}${"`"}(${TEMPLATE_TEXT})\$\{i\?\.([A-Za-z_$][\w$]*)\}(${TEMPLATE_TEXT})${"`"}\)`;
+const TEMPLATE_BRANCH = String.raw`\tif \(locale === "([\w-]+)"\) return ${TEMPLATE_RETURN}\n`;
+const TEMPLATE_MODULE = new RegExp(
+	String.raw`^(?<preamble>(?:${PLAIN_COMMENT})*import \{ getLocale, experimentalStaticLocale \} from '\.\.\/runtime\.js';\s*(?:${PLAIN_COMMENT})*(?<direct>export )?const (?<symbol>[A-Za-z_$][\w$]*) = (?:${PLAIN_COMMENT})?)\(\(i, options = \{\}\) => \{\n\tconst locale = experimentalStaticLocale \?\? options\.locale \?\? getLocale\(\)\n(?<branches>(?:${TEMPLATE_BRANCH})*)(?<fallback>\treturn ${TEMPLATE_RETURN})\n\}\);(?<exports>\nexport \{ \k<symbol> as "[\w.-]+" \})?\n?(?![\s\S])`,
+);
+const TEMPLATE_FALLBACK = new RegExp(String.raw`^\treturn ${TEMPLATE_RETURN}$`);
+const TEMPLATE_BRANCHES = new RegExp(TEMPLATE_BRANCH, "g");
+
+function cookedText(text: string): string {
+	return text.replace(/\\([\\`$nrt])/g, (_match, char: string) => {
+		switch (char) {
+			case "n": return "\n";
+			case "r": return "\r";
+			case "t": return "\t";
+			default: return char;
+		}
+	});
+}
+
+function compactTemplate(source: string): string | null {
+	const module = TEMPLATE_MODULE.exec(source)?.groups;
+	if (!module?.preamble || module.symbol === "templateMessage" ||
+		Boolean(module.direct) === Boolean(module.exports)) return null;
+	const fallback = TEMPLATE_FALLBACK.exec(module.fallback ?? "");
+	if (!fallback) return null;
+	const [, prefix = "", key, suffix = ""] = fallback;
+	if (!key) return null;
+	const translations = new Map<string, readonly [string, string]>();
+	for (const [, locale, before, input, after] of (module.branches ?? "").matchAll(TEMPLATE_BRANCHES)) {
+		if (locale === undefined || !PLAIN_LOCALES.includes(locale) ||
+			translations.has(locale) || input !== key || before === undefined || after === undefined) return null;
+		translations.set(locale, [cookedText(before), cookedText(after)]);
+	}
+	const base = [cookedText(prefix), cookedText(suffix)];
+	const table = [base, ...PLAIN_LOCALES.map((locale) => translations.get(locale) ?? base)].flat().join("|");
+	return `import { templateMessage } from ${JSON.stringify(PLAIN_MESSAGE_RUNTIME)};\n${module.preamble}templateMessage(${JSON.stringify(key)},${JSON.stringify(table)});${module.exports ?? ""}\n`;
+}
+
+/** Share locale dispatch for pinned Paraglide literals and single-read templates in the SPA. */
+export function compactPlainMessages() {
+	return {
+		name: "ceraui:compact-plain-messages",
+		resolveId(id: string) {
+			return id === PLAIN_MESSAGE_RUNTIME ? id : null;
+		},
+		load(id: string) {
+			if (id === PLAIN_MESSAGE_RUNTIME) {
+				return `import { experimentalStaticLocale, getLocale } from ${JSON.stringify(path.join(PARAGLIDE_OUTDIR, "runtime.js"))};
+const locales = ${JSON.stringify(PLAIN_LOCALES)};
+export const plainMessage = (base, messages) => (_inputs, options = {}) =>
+	messages[locales.indexOf(experimentalStaticLocale ?? options.locale ?? getLocale())] ?? base;
+export const templateMessage = (key, packed) => {
+	const parts = packed.split("|");
+	return (i, options = {}) => {
+		const index = 2 * (locales.indexOf(experimentalStaticLocale ?? options.locale ?? getLocale()) + 1);
+		return \`\${parts[index]}\${i?.[key]}\${parts[index + 1]}\`;
+	};
+};`;
+			}
+			if (!PER_MESSAGE_MODULE.test(id)) return null;
+			const source = readFileSync(id, "utf8");
+			const match = PLAIN_LOOKUP.exec(source);
+			if (!match?.[1] || !match[2] || !PLAIN_PREAMBLE.test(source.slice(0, match.index)))
+				return compactTemplate(source);
+			const translations = new Map<string, string>();
+			for (const [, locale, message] of match[1].matchAll(PLAIN_BRANCH)) {
+				if (!locale || message === undefined || !PLAIN_LOCALES.includes(locale) || translations.has(locale))
+					return null;
+				translations.set(locale, message);
+			}
+			const table = PLAIN_LOCALES.map((locale) => translations.get(locale) ?? "null").join(",");
+			const replacement = `plainMessage(${match[2]},[${table}]);`;
+			return `import { plainMessage } from ${JSON.stringify(PLAIN_MESSAGE_RUNTIME)};\n${source.replace(match[0], () => replacement)}`;
+		},
+	};
+}
+
 /**
  * Replaces a dev-only namespace barrel with an empty one in production builds.
  *

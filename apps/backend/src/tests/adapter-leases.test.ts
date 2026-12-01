@@ -1,0 +1,507 @@
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+	mkdtempSync,
+	readdirSync,
+	readlinkSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SenderStats } from "@ceraui/srtla-send/control";
+
+import { mintLinkId } from "../modules/modems/physical-identity.ts";
+import { netdevPresence } from "../modules/network/netdev-lifetime.ts";
+import { getNetworkInterfaces } from "../modules/network/network-interfaces.ts";
+import { setup } from "../modules/setup.ts";
+import {
+	bindAdapterLeasesToSender,
+	captureAdapterLeases,
+	closeAdapterLeases,
+	confirmAdapterLeases,
+	setAdapterKindResolverForTest,
+	setAdapterProcDirForTest,
+	verifiedLinkKind,
+	wireLinkKind,
+} from "../modules/streaming/adapter-leases.ts";
+import { resetBindMapWriter } from "../modules/streaming/bind-map-writer.ts";
+import {
+	publishSrtlaBond,
+	resetPublishedBond,
+} from "../modules/streaming/srtla.ts";
+
+const PID = 4242;
+const lo = statSync("/proc/thread-self/net/dev_snmp6/lo", { bigint: true });
+const proof = (birth_map: string, overrides: Record<string, string> = {}) => ({
+	generation: "1",
+	dev: String(lo.dev),
+	inode: String(lo.ino),
+	ifindex: "1",
+	birth_map,
+	...overrides,
+});
+const row = (birth_map: string, overrides: Record<string, string> = {}) => ({
+	link_id: "lnk_a",
+	iface: "lo",
+	bind_observation: proof(birth_map, overrides),
+});
+const stats = (
+	link: ReturnType<typeof row>,
+	senderPid: number | null = PID,
+): SenderStats => ({
+	mode: "enhanced",
+	...(senderPid === null ? {} : { sender_pid: senderPid }),
+	links: [
+		{
+			conn_id: 0,
+			iface: link.iface,
+			link_id: link.link_id,
+			bind_observation: link.bind_observation,
+			connected: true,
+			timed_out: false,
+			window: 1,
+			in_flight: 0,
+			rtt_ms: 1,
+			nak_count: 0,
+			bitrate_bytes_per_sec: 0,
+			base_score: 1,
+			quality_multiplier: 1,
+		},
+	],
+});
+const entries = [{ ip: "127.0.0.1", iface: "lo", linkId: "lnk_a" }];
+
+async function launched(generation = 1): Promise<void> {
+	setAdapterKindResolverForTest(() => "wifi");
+	await captureAdapterLeases(generation, entries);
+	bindAdapterLeasesToSender(PID);
+}
+
+afterEach(async () => {
+	await closeAdapterLeases();
+	setAdapterKindResolverForTest(null);
+	setAdapterProcDirForTest(null);
+	mock.restore();
+});
+
+describe("adapter leases", () => {
+	test("a held adapter confirmed by the launched sender yields its class", async () => {
+		await launched();
+		const live = row("1");
+		expect(verifiedLinkKind(live)).toBeUndefined();
+		await confirmAdapterLeases([live], async () => stats(live));
+		expect(verifiedLinkKind(live)).toBe("wifi");
+	});
+
+	test("a reply from another sender, a missing reply or a changed proof confirms nothing", async () => {
+		await launched();
+		const live = row("1");
+		await confirmAdapterLeases([live], async () => stats(live, PID + 1));
+		await confirmAdapterLeases([live], async () => stats(live, null));
+		await confirmAdapterLeases([live], async () => null);
+		await confirmAdapterLeases([live], async () => {
+			throw new Error("control socket closed");
+		});
+		await confirmAdapterLeases([live], async () =>
+			stats(row("1", { generation: "2" })),
+		);
+		expect(verifiedLinkKind(live)).toBeUndefined();
+		// The same row recovers on the next attempt; nothing was latched.
+		await confirmAdapterLeases([live], async () => stats(live));
+		expect(verifiedLinkKind(live)).toBe("wifi");
+	});
+
+	test("without a launched sender or a control client the class stays unknown", async () => {
+		setAdapterKindResolverForTest(() => "wifi");
+		await captureAdapterLeases(1, entries);
+		const live = row("1");
+		await confirmAdapterLeases([live], async () => stats(live));
+		bindAdapterLeasesToSender(PID);
+		await confirmAdapterLeases([live], undefined);
+		expect(verifiedLinkKind(live)).toBeUndefined();
+	});
+
+	test("a later or refused map keeps the incumbent socket's proof", async () => {
+		await launched(1);
+		await captureAdapterLeases(2, entries);
+		await captureAdapterLeases(3, entries);
+		const incumbent = row("1");
+		await confirmAdapterLeases([incumbent], async () => stats(incumbent));
+		expect(verifiedLinkKind(incumbent)).toBe("wifi");
+		// A socket born under the newest map is covered by the same holder.
+		const rebuilt = row("3", { generation: "2" });
+		await confirmAdapterLeases([rebuilt], async () => stats(rebuilt));
+		expect(verifiedLinkKind(rebuilt)).toBe("wifi");
+	});
+
+	test("a birth map this session never held is not confirmable", async () => {
+		await launched(5);
+		for (const birth of ["4", "6"]) {
+			const unheld = row(birth);
+			await confirmAdapterLeases([unheld], async () => stats(unheld));
+			expect(verifiedLinkKind(unheld)).toBeUndefined();
+		}
+		// A reissued earlier generation cannot acquire a holder after the fact.
+		await captureAdapterLeases(4, entries);
+		const late = row("4");
+		await confirmAdapterLeases([late], async () => stats(late));
+		expect(verifiedLinkKind(late)).toBeUndefined();
+	});
+
+	test("a proof that names another inode or interface is rejected", async () => {
+		await launched();
+		for (const other of [
+			row("1", { inode: String(lo.ino + 1n) }),
+			row("1", { ifindex: "2" }),
+			{ ...row("1"), iface: "eth0" },
+		]) {
+			await confirmAdapterLeases([other], async () => stats(other));
+			expect(verifiedLinkKind(other)).toBeUndefined();
+		}
+	});
+
+	test("a replugged adapter is relabelled only when its interface number matches the proof", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		const entry = join(dir, "wlan9");
+		writeFileSync(entry, "");
+		let index = 7;
+		spyOn(netdevPresence, "ifindex").mockImplementation(() => index);
+		setAdapterProcDirForTest(dir);
+		setAdapterKindResolverForTest(() => "wifi");
+		// What the sender reports for a socket bound to the entry that is live now.
+		const bound = (ifindex: number, generation: string, birth_map = "1") => {
+			const node = statSync(entry, { bigint: true });
+			return {
+				link_id: "lnk_a",
+				iface: "wlan9",
+				bind_observation: {
+					generation,
+					dev: String(node.dev),
+					inode: String(node.ino),
+					ifindex: String(ifindex),
+					birth_map,
+				},
+			};
+		};
+		try {
+			await captureAdapterLeases(1, [
+				{ ip: "10.0.0.9", iface: "wlan9", linkId: "lnk_a" },
+			]);
+			bindAdapterLeasesToSender(PID);
+			const original = bound(7, "1");
+			await confirmAdapterLeases([original], async () => stats(original));
+			expect(verifiedLinkKind(original)).toBe("wifi");
+
+			// Replugged: a new entry and number while the old holder is still open.
+			writeFileSync(`${entry}.new`, "");
+			renameSync(`${entry}.new`, entry);
+			index = 9;
+			expect(verifiedLinkKind(original)).toBeUndefined();
+
+			for (const refused of [bound(7, "2"), bound(9, "2", "5")]) {
+				await confirmAdapterLeases([refused], async () => stats(refused));
+				expect(verifiedLinkKind(refused)).toBeUndefined();
+			}
+
+			// The sender rebuilt the socket in place, keeping its birth map.
+			const rebuilt = bound(9, "2");
+			await confirmAdapterLeases([rebuilt], async () => stats(rebuilt));
+			expect(verifiedLinkKind(rebuilt)).toBe("wifi");
+			expect(verifiedLinkKind(original)).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("an unclassifiable adapter stays unknown", async () => {
+		await launched();
+		setAdapterKindResolverForTest(() => "other");
+		const live = row("1");
+		await confirmAdapterLeases([live], async () => stats(live));
+		expect(verifiedLinkKind(live)).toBeUndefined();
+	});
+
+	test("a class that settles after confirmation is read, not remembered", async () => {
+		await launched();
+		const live = row("1");
+		await confirmAdapterLeases([live], async () => stats(live));
+		// A modem named like a wired adapter, then recognised by the USB scan.
+		setAdapterKindResolverForTest(() => "cellular");
+		expect(verifiedLinkKind(live)).toBe("cellular");
+	});
+
+	test("a USB adapter the scan has not read yet stays unknown", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		writeFileSync(join(dir, "eth9"), "");
+		spyOn(netdevPresence, "ifindex").mockImplementation(() => 7);
+		setAdapterProcDirForTest(dir);
+		const netif = getNetworkInterfaces();
+		const previous = netif.eth9;
+		const usb = {
+			ip: "192.0.2.9",
+			tp: 0,
+			txb: 0,
+			enabled: true,
+			usb: true,
+			error: 0,
+		};
+		try {
+			netif.eth9 = { ...usb } as (typeof netif)[string];
+			await captureAdapterLeases(1, [
+				{ ip: "192.0.2.9", iface: "eth9", linkId: "lnk_a" },
+			]);
+			bindAdapterLeasesToSender(PID);
+			const node = statSync(join(dir, "eth9"), { bigint: true });
+			const live = {
+				link_id: "lnk_a",
+				iface: "eth9",
+				bind_observation: {
+					generation: "1",
+					dev: String(node.dev),
+					inode: String(node.ino),
+					ifindex: "7",
+					birth_map: "1",
+				},
+			};
+			await confirmAdapterLeases([live], async () => stats(live));
+			// The name alone says wired; the scan has not said what this is.
+			expect(verifiedLinkKind(live)).toBeUndefined();
+			netif.eth9 = { ...usb, identitySettled: true } as (typeof netif)[string];
+			expect(verifiedLinkKind(live)).toBe("ethernet");
+		} finally {
+			if (previous) netif.eth9 = previous;
+			else delete netif.eth9;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("the device says a shown class can no longer be proven", async () => {
+		await launched();
+		const live = row("1");
+		// Never shown: the field stays absent, as with a sender without proof.
+		expect(wireLinkKind(live, false)).toBeUndefined();
+		await confirmAdapterLeases([live], async () => stats(live));
+		expect(wireLinkKind(live, false)).toBe("wifi");
+		expect(wireLinkKind(live, true)).toBeNull();
+		expect(wireLinkKind({ link_id: "lnk_a", iface: "lo" }, false)).toBeNull();
+		await closeAdapterLeases();
+		expect(wireLinkKind(live, false)).toBeUndefined();
+	});
+
+	test("a confirmation overtaken by stop does not block the next session", async () => {
+		await launched();
+		const live = row("1");
+		const overtaken = confirmAdapterLeases([live], async () => stats(live));
+		await closeAdapterLeases();
+		await overtaken;
+		await launched();
+		await confirmAdapterLeases([live], async () => stats(live));
+		expect(verifiedLinkKind(live)).toBe("wifi");
+	});
+
+	test("a link the sender has not listed yet keeps its holder", async () => {
+		await launched(1);
+		await captureAdapterLeases(2, [
+			...entries,
+			{ ip: "127.0.0.1", iface: "lo", linkId: "lnk_b" },
+		]);
+		// A later publication without it, while the sender still reports the first.
+		await captureAdapterLeases(3, entries);
+		const first = row("1");
+		await confirmAdapterLeases([first], async () => stats(first));
+		const added = { ...row("2"), link_id: "lnk_b" };
+		await confirmAdapterLeases([added], async () => stats(added));
+		expect(verifiedLinkKind(added)).toBe("wifi");
+	});
+
+	test("a capture that failed at publication is retried for that publication only", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		const entry = join(dir, "wlan9");
+		spyOn(netdevPresence, "ifindex").mockImplementation(() => 7);
+		setAdapterProcDirForTest(dir);
+		setAdapterKindResolverForTest(() => "wifi");
+		try {
+			// The entry is missing, so the capture ahead of the map fails.
+			await captureAdapterLeases(3, [
+				{ ip: "10.0.0.9", iface: "wlan9", linkId: "lnk_a" },
+			]);
+			bindAdapterLeasesToSender(PID);
+			writeFileSync(entry, "");
+			const node = statSync(entry, { bigint: true });
+			const bound = (birth_map: string) => ({
+				link_id: "lnk_a",
+				iface: "wlan9",
+				bind_observation: {
+					generation: "1",
+					dev: String(node.dev),
+					inode: String(node.ino),
+					ifindex: "7",
+					birth_map,
+				},
+			});
+			const older = bound("2");
+			await confirmAdapterLeases([older], async () => stats(older));
+			expect(verifiedLinkKind(older)).toBeUndefined();
+			const live = bound("3");
+			await confirmAdapterLeases([live], async () => stats(live));
+			expect(verifiedLinkKind(live)).toBe("wifi");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("switching a link many times never exhausts the holders", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		spyOn(netdevPresence, "ifindex").mockImplementation(() => 7);
+		setAdapterProcDirForTest(dir);
+		setAdapterKindResolverForTest(() => "wifi");
+		try {
+			for (let generation = 1; generation <= 40; generation++) {
+				const iface = `wlan${generation % 2}`;
+				writeFileSync(join(dir, iface), "");
+				await captureAdapterLeases(generation, [
+					{ ip: "10.0.0.9", iface, linkId: "lnk_a" },
+				]);
+				bindAdapterLeasesToSender(PID);
+				const node = statSync(join(dir, iface), { bigint: true });
+				const live = {
+					link_id: "lnk_a",
+					iface,
+					bind_observation: {
+						generation: String(generation),
+						dev: String(node.dev),
+						inode: String(node.ino),
+						ifindex: "7",
+						birth_map: String(generation),
+					},
+				};
+				await confirmAdapterLeases([live], async () => stats(live));
+				expect(verifiedLinkKind(live)).toBe("wifi");
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("refused link changes do not use up the holders", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		spyOn(netdevPresence, "ifindex").mockImplementation(() => 7);
+		setAdapterProcDirForTest(dir);
+		setAdapterKindResolverForTest(() => "wifi");
+		const link = (n: number, linkId: string) => {
+			writeFileSync(join(dir, `wlan${n}`), "");
+			return { ip: `10.0.0.${n}`, iface: `wlan${n}`, linkId };
+		};
+		const first = link(0, "lnk_a");
+		const refused = link(1, "lnk_b");
+		const added = link(2, "lnk_c");
+		const bound = (entry: (typeof entries)[0], birth: number) => {
+			const node = statSync(join(dir, entry.iface), { bigint: true });
+			return {
+				link_id: entry.linkId,
+				iface: entry.iface,
+				bind_observation: {
+					generation: "1",
+					dev: String(node.dev),
+					inode: String(node.ino),
+					ifindex: "7",
+					birth_map: String(birth),
+				},
+			};
+		};
+		try {
+			let generation = 0;
+			// The sender keeps refusing the second link, so it never lists it.
+			for (let attempt = 0; attempt < 20; attempt++) {
+				await captureAdapterLeases(++generation, [first, refused]);
+				await captureAdapterLeases(++generation, [first]);
+			}
+			await captureAdapterLeases(++generation, [first, added]);
+			bindAdapterLeasesToSender(PID);
+			const live = bound(added, generation);
+			const incumbent = bound(first, 1);
+			for (const link of [incumbent, live]) {
+				await confirmAdapterLeases([incumbent, live], async () => stats(link));
+			}
+			expect(verifiedLinkKind(incumbent)).toBe("wifi");
+			expect(verifiedLinkKind(live)).toBe("wifi");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a publication overtaken by Stop opens no holder", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		writeFileSync(join(dir, "lo"), "");
+		setAdapterProcDirForTest(dir);
+		const saved = [setup.ips_file, setup.bind_map_file] as const;
+		setup.ips_file = join(dir, "ips");
+		setup.bind_map_file = join(dir, "map.json");
+		try {
+			const published = publishSrtlaBond(
+				[{ ip: "127.0.0.1", iface: "lo", linkId: mintLinkId("ifname:lo") }],
+				() => true,
+			);
+			await closeAdapterLeases();
+			expect((await published).ok).toBe(true);
+			const held = readdirSync("/proc/self/fd").filter((fd) => {
+				try {
+					return readlinkSync(`/proc/self/fd/${fd}`) === join(dir, "lo");
+				} catch {
+					return false;
+				}
+			});
+			expect(held).toHaveLength(0);
+		} finally {
+			[setup.ips_file, setup.bind_map_file] = saved;
+			resetPublishedBond();
+			resetBindMapWriter();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("stopping the session releases the holder and its class", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		writeFileSync(join(dir, "lo"), "");
+		setAdapterProcDirForTest(dir);
+		const held = () =>
+			readdirSync("/proc/self/fd").filter((fd) => {
+				try {
+					return readlinkSync(`/proc/self/fd/${fd}`) === join(dir, "lo");
+				} catch {
+					return false;
+				}
+			}).length;
+		try {
+			await launched();
+			expect(held()).toBe(1);
+			await closeAdapterLeases();
+			expect(held()).toBe(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			setAdapterProcDirForTest(null);
+		}
+		await launched();
+		const live = row("1");
+		await confirmAdapterLeases([live], async () => stats(live));
+		await closeAdapterLeases();
+		expect(verifiedLinkKind(live)).toBeUndefined();
+		// A new session cannot reuse the old confirmation for the same proof.
+		await launched();
+		expect(verifiedLinkKind(live)).toBeUndefined();
+	});
+
+	test("a confirmation that lands after stop is discarded", async () => {
+		await launched();
+		const live = row("1");
+		const reply = Promise.withResolvers<SenderStats>();
+		const pending = confirmAdapterLeases([live], () => reply.promise);
+		await closeAdapterLeases();
+		await launched();
+		reply.resolve(stats(live));
+		await pending;
+		expect(verifiedLinkKind(live)).toBeUndefined();
+	});
+});

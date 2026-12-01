@@ -38,4 +38,6 @@ export {
 	concurrentHotspotBindingFields,
 	isConcurrentApIfname,
 	isSupportedWifiIfname,
+	isWifiPhyWitnessIfname,
+	wifiInterfaceReaders,
 } from "./wifi-interface-creation.ts";

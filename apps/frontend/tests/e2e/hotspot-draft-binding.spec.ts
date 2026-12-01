@@ -35,6 +35,7 @@ for (const change of ['status patch', 'incarnation rotation'] as const) {
 				},
 			});
 			// Receipt barrier on the real owner, before asserting the retained draft.
+			await dialog.getByTestId('wifi-interface-details').locator('summary').click();
 			await expect(dialog.getByText('same-lifetime-patch', { exact: true })).toBeVisible();
 			await expect(name).toHaveValue('CeraLive-DraftBinding');
 			await expect(password).toHaveValue('draft-binding-419');

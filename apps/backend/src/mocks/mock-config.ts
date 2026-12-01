@@ -264,12 +264,14 @@ export const mockWifiRadios = [
 		device: "wlan0",
 		ifname: "wlan0",
 		macAddress: "dc:a6:32:12:34:57",
+		usb: false,
 		supports_hotspot: true,
 	},
 	{
 		device: "wlan1",
 		ifname: "wlan1",
 		macAddress: "dc:a6:32:12:34:58",
+		usb: true,
 		supports_hotspot: true,
 	},
 ] satisfies MockWifiRadio[];

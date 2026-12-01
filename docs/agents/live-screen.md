@@ -53,7 +53,7 @@ tokens, motion, copy tone and states.
 | `output-card` | The encoder row and the destination row of the stream setup, with the bitrate-ceiling chip (the bitrate in the encoder summary, tappable) and the destination traffic light. | Idle, when those rows render. |
 | `connections-card` | The network row. | Idle. |
 | `telemetry-card` | `StreamTelemetryStrip` and `IngestStats`. | Live, and in the post-stream summary window. |
-| `live-bar` | Idle: the first blocking reason or a ready state, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done. | In both cockpits. |
+| `live-bar` | Idle: compact readiness, actionable disclosure when needed, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done. | In both cockpits. |
 
 These test ids must keep their names and meaning: `idle-cockpit`,
 `live-cockpit`, `source-section`, `source-audio`, `open-audio-dialog`,
@@ -152,7 +152,26 @@ observation warning, not an outage; only fresh sender connection state can
 raise All bonded links down. The headline stays Sending for a fresh aggregate
 (including zero), otherwise Target or a dash. Session Summary peak and average
 use fresh measured samples only, never Target. With no measurement both
-display a dash. Below 640 px the summary uses two columns with wrapping labels.
+display a dash. The summary tiles follow the card's width, not the window's:
+five in a row only from a 48rem card (`@3xl`), where every tile still fits its
+padding, icon and the widest one-word caption or value (TRANSFERRED is 85 px
+at `text-xs`, 999.9 Mbps 80 px; five need about 43rem). A narrower card uses
+two columns and Transferred spans the row. Captions wrap only between words,
+values stay on one line, and a value with a Latin unit is an LTR isolate, so
+Arabic reads 999.9 Mbps as the Live glance does. The contribution header and
+the live per-link table use `text-xs` as well, so no text in the card is 10 px.
+Link names are never clipped. Each line of the live table wraps on its own
+content, not on a breakpoint: the link cell never shrinks below its longest
+unbreakable word (a 15-character interface name such as `enx0c5b8f279a64` is
+108 px), and RTT, NAK and Allocation keep fixed tracks at the line's end. When
+both no longer fit side by side, that line's readings drop below its name and
+stay in the header's columns. Long carrier names wrap rather than clamp. Below
+the session tiles, the per-link header and its rows share one card rule: from a
+24rem card (`@sm`) the name sits in a 9rem column beside Share, NAK and RTT;
+a narrower card gives every name, the header's included, its own line, so Share
+keeps the 88 px CONTRIBUIÇÃO needs. `ingest-stats.spec.ts` sweeps 320-1280 px
+and narrow cards in a wide window after a real Start, during Live, and after
+Stop, holding every line to its row and card and every reading to its column.
 
 The health HUD shows Unknown when bond activity is unknown and no other
 observation establishes a fault. Bond detail clears even if another fault keeps
@@ -171,9 +190,17 @@ the stats-file fallback or the sender wire format.
 Details while live. It starts folded below 1024 px and remembers the choice in
 `ceraui.live.detailsOpen`. At 1024 px and wider and in the post-stop summary,
 Details opens without a toggle, without overwriting that choice or remounting
-the session sampler. Below 640 px **while confirmed live only**, the header
-title and subtitle are visually hidden, not removed from the heading outline.
-Idle and unconfirmed headers retain both. Below 640 px the bitrate-limit
+the session sampler. Activating the summary toggles the visible disclosure
+and saves that choice even if the viewport immediately crosses 1024 px.
+Browser Find and direct changes to the disclosure do not save a choice.
+The header's state chip keeps its whole label on one line. Below 640 px a shown
+chip visually hides the subtitle, and confirmed live also hides the title until
+it has focus; both stay in the accessibility tree and the title in the heading
+outline. With no chip (unconfirmed and not streaming) both stay visible. The
+preview's title row wraps, and below 640 px the toggle's own box is 44 px tall,
+so it takes no taps from the disclosure summary above. Its height must not
+animate across 640 px: that moves a page already scrolled past the row
+(`live-phone-fit.spec.ts`). Below 640 px the bitrate-limit
 button opens one adjuster in a bottom sheet. At 640 px and wider it is inline
 beside Stop; resizing an open sheet closes it and focuses the inline slider
 because the trigger is no longer present. Ordinary dismissal restores the
@@ -189,8 +216,42 @@ rollup visible after Stop even if Details was never opened.
 
 - `live-bar` must stay fixed to the bottom of the viewport on every screen
   size, directly above the mobile dock when the dock is shown.
-- Idle, it must show the first blocking reason from `deriveGoLiveReadiness` as
-  visible text, or a ready state, and Start.
+- `LiveView` uses one `assessStart()` decision for the bar and Start activation.
+  Ready means the current local checks and payload assembly passed, not that
+  the device or receiver will accept the stream. Lifecycle, gateway, audio
+  inventory (typed and legacy), and update evidence each require their own
+  admitted receipt on this connection. A lifecycle-only reconnect push cannot
+  renew other fields from the retained snapshot. Disconnect withdraws those
+  facts; required unknown evidence yields “Checking readiness…” unless another
+  blocker is known. Starting, stopping, live and unconfirmed states take
+  precedence over idle remedies. The idle preflight has no Stop route, even
+  when a live lifecycle receipt arrives ahead of the live boolean.
+- A current `committing` or `restarting-services` refusal shown in the update
+  band also disables Start. A previous typed refusal is historical guidance, not
+  a new veto. Neither `downloading` nor `awaiting-idle` disables Start on its
+  own. The backend still owns D8 and can refuse an otherwise Ready start.
+- Live is the only Start entry; there is no window callback. A Start queued
+  behind a composition write rechecks the same admission when the write
+  settles. Only its own local Starting state is ignored. A changed socket,
+  superseded attempt, or failed admission cancels it before any Start request.
+  A fresh idle receipt alone does not cancel it. A cancelled attempt clears
+  without reporting a device failure.
+- One blocker shows its reason and fix side by side. Several show a localized
+  count, the first available fix and “Show all”. The disclosure above the bar
+  lists every known reason (Source, Audio, Network, Destination, Engine, then
+  an update refusal) and provides an action when there is one. An offline
+  engine and a refusing update have no fix. Start is natively disabled and neutral
+  when unavailable, described by the first fix's reason or current status.
+- “Before you go live” stays below the sticky chrome with one bounded scroll
+  region and a visible scroll cue. Only touches that start inside the list
+  are excluded from page pull-to-refresh. Opening focuses the heading;
+  Tab visits the panel fixes before returning to the bar controls, and Escape
+  returns to the disclosure. Keep surviving focus. On removal or disablement,
+  recover only if the bar owned focus. If the idle bar is replaced, focus the
+  Live heading, not Stop. Source/Network
+  navigation closes the disclosure; the Destination dialog owns its own
+  focus. `LiveView.focusStartOrPreflight()` serves Start recovery without
+  clicking Start or guessing a selector.
 - Live, it must show the bitrate control and Stop.
 - At every width (phone, kiosk and desktop), the Live bar's Stop opens
   "End the stream?" with Keep streaming (initial focus, the bottom button
@@ -200,11 +261,13 @@ rollup visible after Stop even if Details was never opened.
   live boolean counts whether it came from a push, reconnect hydrate or
   watchdog read, once the connection is up. A newer live flag can precede the
   lifecycle update at the start edge, and live reconfiguration can still be
-  stopped. A reported lifecycle other than streaming, including stopping
-  before the live flag clears, or a connection drop invalidates an open
-  question. Keep streaming and
-  Escape close it without stopping and return focus to Stop, or to the
-  main content landmark if Stop is gone or unavailable. A backdrop tap
+  stopped. An explicit `true` on this connection keeps Stop usable while the
+  device reports `stop_failed` or `reconciling`; a reported `stopping` withholds it.
+  Applying a live setting or repeating the current uncertain phase keeps an
+  open question. Entry into an uncertain phase, `idle`, `starting`, `stopping`,
+  loss of the live flag, or a connection drop invalidates it.
+  Keep streaming and Escape close it without stopping and return focus to Stop,
+  or to the main content landmark if Stop is gone or unavailable. A backdrop tap
   does nothing. The recovery/unconfirmed band's Stop and the stop watchdog's
   Retry remain one tap, without confirmation.
 - While it is mounted, the document's `scroll-padding-bottom` is the bar's
@@ -244,17 +307,29 @@ for the Live bar. Try again re-reads the same gates at the tap and at dispatch,
 and checks for a settled idle lifecycle and the current refusal's identity. It
 is not offered for post-connect timeout, unresolved Stop, or a known engine
 state conflict. If conditions change after the toast appears, a blocked tap
-keeps both the toast and View logs. Network opens the modem controls; Stream
-setup focuses the card heading. Retry uses the refused Start's original
-payload. At the tap and before dispatch it checks the accepted config
-generation and resolved destination against that Start, even if settings
-changed before the refusal arrived. A changed destination requires a fresh
-Start from the bar; the refusal and View logs stay available. The update
-refusal retains its wait message.
+keeps both the toast and View logs and focuses the current preflight, or the
+Live heading when the stream outcome is unresolved. Dismissing a current
+refusal uses that same focus path without sending a request. Network opens
+the modem controls; Stream setup focuses the card heading. Retry rebuilds
+the payload from the current assessment and checks the accepted config
+generation and resolved destination against the refused Start, even if
+settings changed before the refusal arrived. A changed destination requires
+a fresh Start from the bar. The update refusal retains its wait message.
 
 Layout: the actionable refusal has its own toast stack above the Live bar and
-dock. On short phones the reason scrolls independently, with a line visible
-above the single row of actions. Later device notices cannot push it away.
+dock. An open preflight checklist publishes its own height so the toast also
+clears it. The fixed checklist budgets for the measured header, top bands and
+update badge so its heading can receive visible focus. On short phones with
+multiple blockers, the document scrolls the Start bar, checklist, and same
+refusal card in flow. The sticky header and fixed dock have scroll clearance;
+one surface cannot push the other above the viewport. Later device notices
+cannot push the refusal away.
+When a live receipt replaces the focused idle bar, the Live heading stays
+visible while it owns focus, including in the compact portrait and landscape
+header layouts. Focus never lands on Stop.
+On narrow phones, the auto-selected camera sentence wraps even an unbroken
+device name without hiding Change. The Start preflight paints the full
+blocking reason rather than clamping it.
 
 A repeat belongs only to the retry's generation and must arrive less than two
 minutes from dispatch on the monotonic clock. A fresh Start, observed running
@@ -275,11 +350,17 @@ existing Power sheet only; reboot still needs its own confirmation.
 
 **Today** `DESKTOP_CHROME_QUERY` is
 `(min-width: 1024px), (min-width: 768px) and (max-height: 600px)`
-(`apps/frontend/src/lib/layout.ts:29-30`). **Today** `app.css` sets
-`--mobile-dock-height` to 7rem and documents it as the height of the fixed
-mobile dock (`apps/frontend/src/app.css:230-235`). The Live bar must sit above
-the mobile dock, offset by `--mobile-dock-height`, and the toast stack must sit
-above the Live bar.
+(`apps/frontend/src/lib/layout.ts:29-30`). **Today** `--mobile-dock-height`
+is 7rem (`apps/frontend/src/app.css:269-271`), and it is what the Live bar
+offsets itself by. The Live bar must sit above the mobile dock, offset by
+`--mobile-dock-height`, and the toast stack must sit above the Live bar,
+clearing `--mobile-dock-height`, `--live-bar-height`,
+`--live-checklist-height`, the safe area and `--toast-clearance`. On Live,
+`<main>` always pads by that 7rem token. On a non-Live destination with a
+dock, `MainView.svelte` uses the measured border-box height (including the
+safe area) plus two spacing units for page bottom padding and document
+scroll padding, which is the token only until the dock is measured. The
+visible PWA install banner's own scroll padding outranks that while it shows.
 
 #### The preview's open state
 
@@ -341,6 +422,18 @@ must keep that ABI.
 
 #### The Audio card's mixer [EXISTS]
 
+- A saved input that is unplugged or belongs to another network source stays in
+  the mixer with a reason and a Remove button. It is excluded when the server
+  validates edits to other inputs, but keeps its saved slot so it can return
+  with the same ID, place, tracks and values. Remove changes the saved mix for
+  the next start, not the running stream. If Remove leaves a track gap, value
+  edits still work without renumbering tracks. Start omits a redundant
+  unavailable input only if the primary and all assigned tracks still have a
+  route. With only the saved microphone selected and unplugged, Start stays
+  enabled if all other checks pass; pressing it shows the existing typed
+  audio recovery. Proactive routing-loss checks and new recovery actions
+  belong to row 9 of the Live audio plan.
+
 - `AudioMixer` (`audio-mixer`) renders only when the capabilities carry
   `audio_mix`; without it the idle `audio-card` is today's picker and meter and
   the live screen has no `audio-card`. Idle, it sits in `audio-card` under
@@ -349,7 +442,7 @@ must keep that ABI.
 - One strip per selectable audio device in `status.audio_sources` (no
   pseudo-source, no row with an `unavailable_reason`), plus the embedded audio
   of a network source when the engine routes it, saved under the source id.
-  Each strip, `audio-strip-<id>`, holds the switch `audio-strip-enable-<id>`;
+  Each available strip, `audio-strip-<id>`, holds the switch `audio-strip-enable-<id>`;
   while it is on, the level slider `audio-strip-gain-<id>` (the capability's
   `gain_db_min` to `gain_db_max`, steps of 1) with `audio-strip-gain-reset-<id>`,
   the mute button `audio-strip-mute-<id>` (`aria-pressed`), the delay field
@@ -357,26 +450,43 @@ must keep that ABI.
   per track, `audio-strip-track-<id>-<n>` for 1 to `max_tracks`
   (`aria-pressed`). `audio-strip-reason-<id>` says why a switch is disabled and
   `audio-strip-error-<id>` (`role="alert"`, always mounted) shows a refusal.
-  Under the strips, `audio-mixer-track-hint` says most receivers play Track 1.
+  An unavailable saved row, including the main input, shows Remove instead of
+  a switch. Under the strips, `audio-mixer-track-hint` says most receivers play
+  Track 1.
 - The main input is the backend's: the picker's input, Auto's resolution, or
-  the embedded audio when the picker defers to the source. Its strip is always
-  on and its switch disabled with the reason beside it. Without a main input,
-  no other strip can be turned on. At `max_inputs` inputs in the mix (a saved
-  input with no strip, gone or unavailable, still counts), the others cannot be
-  turned on and say the mix is full.
-- The main input is always in the mix Start sends, decided where it is used,
-  never by a follow-up save: the backend's `effectiveAudioInputs` adds a main
-  input outside the saved mix first at its defaults on Track 1 (the old main
-  input stays an ordinary input), or in a full mix gives it the first entry's
-  place and tracks. The strips show the same mix. Opening Live never saves;
-  only an edit of an audio control saves, and it saves the mix shown.
-- A pick in the audio picker sends only `setConfig({ asrc, audio_pick: true })`.
+  the embedded audio when the picker defers to the source. When available, its
+  strip is on with its switch disabled and the reason beside it. Without a
+  main input, no other strip can be turned on. The UI disables more switches
+  when its active count reaches `max_inputs`; it excludes only entries listed
+  in `status.audio_mix_excluded`. The server also counts reserved saved slots
+  when admitting a new entry, and can refuse it even if a switch was enabled.
+- "No audio" sends no audio: Start sends `audio.mode: "none"` and no inputs
+  whatever mix is saved, and the saved mix comes back with the next pick. On an
+  RTMP or SRT ingest the Source card keeps `audio-source-select` (live,
+  `audio-source-readonly`) reading "No audio" instead of
+  `audio-source-embedded`, and the Audio dialog and the live summary say "No
+  audio" too. While a stream runs, the summary says it from the session's own
+  `audio_off_active`, not from the pick saved for the next Start; a session that
+  does not report it is read by the saved pick.
+- When Start uses a saved mix, the backend's `effectiveAudioInputs` adds an
+  available main input outside that mix first at its defaults on Track 1, or
+  gives it the first available entry's place and tracks if the active mix is
+  full. It does not insert an unavailable main input that is outside the saved
+  mix. This projection does not write to disk; opening Live and starting a
+  stream do not save the projection.
+- An audio picker change first sends `setConfig({ asrc, audio_pick: true })`.
   The backend decides the membership in the same synchronous write, against its
   own current saved mix and current main input (Auto's resolution included):
   a device outside the mix joins it, and in a full mix it replaces the main
-  input it actually replaces and takes its tracks. Quick successive picks and a
-  stale second tab therefore compose. A refused mix retries with `asrc` alone,
-  so the pick is never lost; a pick already in the mix changes only `asrc`.
+  input it actually replaces and takes its tracks. Surviving inputs keep their
+  saved relative order. An unavailable source or a pick that exceeds the
+  saved slot limit restores the previous selection and shows the refusal,
+  without retrying. Other mix refusals still retry with `asrc` alone. A pick
+  already in the mix changes only `asrc`. Start stays pending until the picker
+  saves settle, including newer picks made while waiting, and uses the settled
+  selection. A refusal of the pick Start waits for, or a refusal received
+  during the wait, cancels that Start. A superseded refusal already shown
+  before the press does not.
 - The rule itself is `audioMixWithPrimary` in `@ceraui/rpc/schemas`, shared by
   the backend and the strips.
 - Meters: before going live, the main strip carries today's meter (the
@@ -392,13 +502,18 @@ must keep that ABI.
   device composes each delta on its own current saved mix in one synchronous
   write (main input first, `audio_inputs` cleared once only the main input is
   left at its defaults), so edits and picks from several tabs never drop one
-  another. An unanswered edit shows as the choice; a refused one puts the
-  previous state back.
+  another. An unanswered edit shows as the choice for that input and control.
+  A subsequent click starts from that choice, even before a reply. Only the
+  latest reply for the control settles it: a success shows the applied value
+  unless a newer broadcast changed or cleared that field, and a refusal
+  restores the confirmed value and describes the affected control.
 - Live on a session whose status says `audio_mix_active`, level, mute and
   delay call `streaming.setAudioMix` with only the changed field (the level
   at most every 100 ms while dragging and once on release), and the values the
-  device applied win. A level still queued when the mix session ends (Stop, or
-  the session stops mixing) or the mixer unmounts is dropped, never sent. The switches and chips are disabled and described by
+  device applied win until a newer config value for that control arrives. Stop
+  or a replacement session discards pending live choices and ignores their late
+  replies. A level still queued when the mix session ends or the mixer unmounts
+  is dropped, never sent. The switches and chips are disabled and described by
   `audio-mixer-next-start` ("Applies on next start"). Live on a session started
   without the mix, every strip control is disabled with that text. While a mix
   session runs, the source picker is read-only with `audio-source-mix-locked`.
@@ -408,9 +523,10 @@ must keep that ABI.
   `audio_inputs_too_many`, `audio_tracks_invalid`, `audio_tracks_gap`,
   `audio_gain_range`, `audio_delay_range` and `audio_mix_active`); any other
   token, such as an engine refusal, reads as a generic refusal and never as the
-  raw token. The UI refuses a track change or a delay the backend would refuse,
-  in the backend's order and with the same copy, and sends nothing. The track
-  check reads the whole mix, saved inputs with no strip included.
+  raw token. The server owns validation. The UI checks delay locally and
+  prechecks track edits when there are no excluded legs. When an excluded leg
+  is present, it sends the track delta for the server to validate against the
+  effective mix rather than treating unavailable routing as active.
 - The mock backend does not bridge `audio-level` to the main socket (its meter
   bridge is skipped under mocks), so `audio-mixer.spec.ts` injects that frame
   when it checks the per-input meters.
