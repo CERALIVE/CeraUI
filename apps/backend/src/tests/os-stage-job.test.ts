@@ -1,15 +1,26 @@
 import { expect, test } from "bun:test";
-import { rm, symlink } from "node:fs/promises";
+import {
+	chmod,
+	link,
+	mkdir,
+	mkdtemp,
+	readdir,
+	rm,
+	symlink,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOwnedOsStageGuard } from "../modules/system/update-orchestrator/os-stage-job.ts";
 import {
 	OS_STAGE_GUARD_UNIT,
 	type OsStageJobRecord,
+	prepareOsStageJob,
 	readOsJobFile,
 	readOsStageJob,
 	writePrivateOsJobFile,
 } from "../modules/system/update-orchestrator/os-stage-job-files.ts";
 import { guardTest, guardUnit } from "./helpers/os-guard-harness.ts";
+import { createTestOsStageGuard } from "./helpers/os-stage-test-guard.ts";
 
 const token = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const baseline = {
@@ -101,6 +112,64 @@ guardTest(
 		await h.owner.release(baseline, true);
 	},
 );
+
+async function publication(
+	run: (job: {
+		root: string;
+		directory: string;
+		helper: string;
+	}) => Promise<void>,
+): Promise<void> {
+	const root = await mkdtemp(join(tmpdir(), "ceraui-os-guard-publish-"));
+	try {
+		const directory = join(root, "job");
+		await prepareOsStageJob(record, directory, process.getuid?.());
+		// A pre-set release marker makes the guard exit as soon as it has published.
+		writePrivateOsJobFile("release", `${token}\n`, directory);
+		const helper = await createTestOsStageGuard(root, directory);
+		await run({ root, directory, helper });
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}
+
+test("the guard publishes ready by replacement, never by writing it in place", () =>
+	publication(async ({ root, directory, helper }) => {
+		const ready = join(directory, "ready");
+		const witness = join(root, "witness");
+		await Bun.write(ready, "stale\n");
+		await link(ready, witness);
+		const guard = Bun.spawn([helper, token], { stderr: "inherit" });
+		expect(await guard.exited).toBe(0);
+		expect(await Bun.file(ready).text()).toBe(`${token}\n`);
+		// An in-place write would change the old inode, which a reader may hold.
+		expect(await Bun.file(witness).text()).toBe("stale\n");
+	}));
+
+test("a publication stopped before its rename adds nothing to the private directory", () =>
+	publication(async ({ root, directory, helper }) => {
+		const bin = join(root, "bin");
+		await Bun.write(join(bin, "mv"), "#!/bin/sh\nexit 1\n");
+		await chmod(join(bin, "mv"), 0o700);
+		const guard = Bun.spawn([helper, token], {
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+			stderr: "ignore",
+		});
+		expect(await guard.exited).toBe(1);
+		expect((await readdir(directory)).sort()).toEqual([
+			"job.json",
+			"release",
+			"token",
+		]);
+	}));
+
+test("a directory in place of ready ends the guard instead of keeping the lock", () =>
+	publication(async ({ directory, helper }) => {
+		await mkdir(join(directory, "ready"));
+		const guard = Bun.spawn([helper, token], { stderr: "ignore" });
+		expect(await guard.exited).toBe(1);
+		expect(await readdir(join(directory, "ready"))).toEqual([]);
+	}));
 
 function unit(active = true, status = 0): string {
 	return guardUnit(token, active, status);
