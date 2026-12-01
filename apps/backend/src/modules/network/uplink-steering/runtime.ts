@@ -51,6 +51,7 @@ const coordinator = new UplinkSteeringCoordinator({
 	readDesiredState: (context) => readDesiredSteeringState(undefined, context),
 	apply: (previous, next) => applier.apply(previous, next),
 	retryCleanup: () => applier.retryPendingCleanup(),
+	retryWithdrawal: () => applier.retryPendingWithdrawal(),
 	publishAvailability: publishUplinkSteeringAvailability,
 	isCurrent: isDesiredSteeringStateCurrent,
 });
