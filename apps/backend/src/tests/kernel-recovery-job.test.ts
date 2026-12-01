@@ -183,11 +183,27 @@ test("a real held update flock makes the recovery guard exit 75 without running 
 		],
 		{ stdin: "pipe", stdout: "pipe", stderr: "pipe" },
 	);
-	const reader = holder.stdout.getReader();
+	// Exercise the handshake even when every readiness byte arrives separately.
+	const reader = holder.stdout
+		.pipeThrough(
+			new TransformStream<Uint8Array, Uint8Array>({
+				transform(chunk, controller) {
+					for (let at = 0; at < chunk.length; at++)
+						controller.enqueue(chunk.subarray(at, at + 1));
+				},
+			}),
+		)
+		.getReader();
 	try {
 		// Subscribe before probing: the holder prints only after taking the real lock.
-		const readiness = await reader.read();
-		expect(new TextDecoder().decode(readiness.value)).toBe("ready\n");
+		const decoder = new TextDecoder();
+		let readiness = "";
+		while (!readiness.includes("\n")) {
+			const chunk = await reader.read();
+			if (chunk.done) break;
+			readiness += decoder.decode(chunk.value, { stream: true });
+		}
+		expect(readiness + decoder.decode()).toBe("ready\n");
 		expect((await spawnWithTimeout(probe, { timeoutMs: 2_000 })).exitCode).toBe(
 			75,
 		);

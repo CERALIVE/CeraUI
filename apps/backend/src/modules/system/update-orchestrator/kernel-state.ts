@@ -10,6 +10,16 @@ import {
 import { parseAuthorityJson } from "./strict-authority-json.ts";
 
 export const KERNEL_STATE_DIR = "/data/ceralive/update-state";
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const baseInstalledImageSchema = z
+	.object({
+		slot: z.string().regex(/^rootfs\.[0-9]+$/),
+		bundleHash: digest,
+		checksum: digest,
+		installedAt: z.iso.datetime(),
+		installedCount: z.number().int().positive(),
+	})
+	.strict();
 export const kernelPackage = z
 	.string()
 	.regex(/^linux-image-[0-9]+\.[0-9]+\.[0-9]+-ceralive-rk3588$/);
@@ -20,7 +30,7 @@ export const kernelIdentitySchema = z
 	.object({
 		package: kernelPackage,
 		version: kernelVersion,
-		deb_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+		deb_sha256: digest,
 	})
 	.strict();
 export type KernelIdentity = Readonly<z.infer<typeof kernelIdentitySchema>>;

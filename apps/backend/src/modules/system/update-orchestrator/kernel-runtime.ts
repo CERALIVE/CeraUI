@@ -7,6 +7,7 @@ import type {
 	UpdateDetails,
 	UpdateSettings,
 } from "@ceraui/rpc/schemas";
+import { ZodError } from "zod";
 import {
 	hasKernelAptStage,
 	hasKernelStageRecover,
@@ -33,6 +34,7 @@ import {
 } from "./kernel-stage-job.ts";
 import {
 	acknowledgeKernelState,
+	baseInstalledImageSchema,
 	KernelUpdateError,
 	kernelPending,
 	readKernelQuarantine,
@@ -41,6 +43,7 @@ import {
 } from "./kernel-state.ts";
 import { notifyUpdate } from "./notifications.ts";
 import { decideCellularGate } from "./schedule.ts";
+import { AuthorityJsonError } from "./strict-authority-json.ts";
 import type { OrchestratorPhase, OrchestratorState } from "./types.ts";
 
 export const KERNEL_ACTIVATION_ESCALATION_MS = 7 * 24 * 60 * 60_000;
@@ -303,7 +306,8 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 	): Promise<boolean> {
 		const last = recovery?.attemptId === attempt.id ? recovery.at : null;
 		if (
-			(unit.kind === "terminal" && unit.exitCode === 0) ||
+			// Even a failed unit owns this name until systemd collects it.
+			unit.kind !== "absent" ||
 			port.busy() ||
 			(last !== null && port.now() - last < KERNEL_RECOVERY_RETRY_MS)
 		) {
@@ -377,39 +381,61 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		}
 		if (!phase.startsWith("kernel-") && port.busy())
 			return kernelPending(record);
-		const overlay = await effects.readOverlay(record.target_slot);
+		// The mismatched attempt returned above. Only an owner with exact stage argv was inspected.
+		const recoveryOwner =
+			attempt?.deb &&
+			(record.state === "staging" || record.state === "staged") &&
+			hasKernelStageRecover(await port.capabilities())
+				? attempt
+				: null;
+		if (!ownsAttempt()) return true;
+		const checkStagedOverlay =
+			recoveryOwner !== null && record.state === "staged";
+		const overlay = await effects
+			.readOverlay(record.target_slot)
+			.catch((error: unknown) => {
+				// Parsed damage cannot authorize activation. The producer rechecks it under the lock.
+				if (
+					checkStagedOverlay &&
+					(error instanceof AuthorityJsonError || error instanceof ZodError)
+				)
+					return null;
+				throw error;
+			});
 		const verdict = judgeKernelState(
 			record,
 			await port.bootedSlot(),
 			await effects.readBooted(),
-			overlay,
+			checkStagedOverlay &&
+				overlay?.status === "pending" &&
+				!baseInstalledImageSchema.safeParse(overlay.base_bundle_identity)
+					.success
+				? null
+				: overlay,
 		);
 		if (!ownsAttempt()) return true;
 		const staleExit =
 			observation.kind === "terminal" && observation.exitCode !== 0;
-		// Only the persisted owner's unit was inspected, so only its absence or exit is proven.
-		const owner =
-			attempt?.deb && attempt.id === record.attempt ? attempt : null;
-		if (
-			owner &&
-			(record.state === "staging" || record.state === "staged") &&
-			hasKernelStageRecover(await port.capabilities())
-		) {
-			const unit = await effects.inspectRecovery(owner);
+		if (recoveryOwner) {
+			const unit = await effects
+				.inspectRecovery(recoveryOwner)
+				.catch(() => ({ kind: "unknown" as const }));
 			if (!ownsAttempt()) return true;
+			if (unit.kind === "unknown") {
+				publish("kernel-staging", "kernel_stage_ownership_unknown");
+				return true;
+			}
 			if (unit.kind === "running") {
 				publish("kernel-staging");
 				return true;
 			}
 			if (record.state === "staging")
-				return recover(owner, unit, "kernel_interrupted");
-			if (verdict.phase !== "kernel-staged")
+				return recover(recoveryOwner, unit, "kernel_interrupted_reconnect");
+			if (verdict.phase === "kernel-failed")
 				return recover(
-					owner,
+					recoveryOwner,
 					unit,
-					staleExit
-						? "kernel_staging_failed"
-						: (verdict.reason ?? "kernel_identity_mismatch"),
+					staleExit ? "kernel_staging_failed" : verdict.reason,
 				);
 			// A validated pending commit outranks the stage unit's stale exit.
 		} else {

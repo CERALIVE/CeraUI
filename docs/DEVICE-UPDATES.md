@@ -301,18 +301,22 @@ the device's recovery invalidates the target and records failure. On an image
 that also declares `kernel-stage-recover`, CeraUI submits that recovery through
 the same lock: when the persisted attempt owns the record, its stage unit is
 proven absent or terminal, no recovery unit runs and no other update is busy, a
-`staging` record (or `staged` with an invalid, missing or mismatched overlay)
+`staging` record (or `staged` with a missing, mismatched or malformed overlay)
 starts `ceralive-kernel-recover-<UUID>.service` (`--collect`,
 `RemainAfterExit=yes`, 1800 s bound) running `/usr/bin/flock -n -E 75 -x
 /run/lock/ceralive-update.lock /usr/lib/ceralive/ceralive-kernel-stage
 --recover`. The recoverer classifies whatever record is current once it holds
 the lock; CeraUI never treats its exit status as settlement and decides only
 from the next state/overlay read. While it runs, the phase is `kernel-staging`
-and no arming or other decision is taken. An unresolved run (exit 75 for a busy
+and no arming or other decision is taken. An unreadable or foreign recovery
+unit also holds the kernel lane with `kernel_stage_ownership_unknown` without
+blocking orchestrator startup; the next reconciliation probes it again. An
+unresolved run (exit 75 for a busy
 lock, an offline untouched slot or an impossible revocation) keeps
 `kernel-failed` with the previous reason and admission closed, and is retried
 for that attempt no sooner than 15 minutes later (in-memory pacing; a backend
-restart may retry at once). A lost submission reply first publishes
+restart may retry at once once the unit is absent). A failed unit still loaded
+by systemd holds its name until collection. A lost submission reply first publishes
 `kernel-staging` with `kernel_stage_ownership_unknown` and reaches
 `kernel-failed` on the next absent observation. A zero exit over a
 still-unsettled record is not resubmitted before reboot. A terminal record then
@@ -321,9 +325,14 @@ can start one new attempt. With the feature, a validated `staged` record with
 its pending overlay arms through the normal path even when its stage unit exited
 nonzero. Without it, both earlier dead ends stay: `staging` with an absent unit
 is `kernel_interrupted` and `staged` with a nonzero stage exit is
-`kernel_staging_failed`, each holding admission. Recovery adds no user-visible
-label; it reuses `phase.kernelStaging` and the existing kernel reasons. Repository
-tests inject the recoverer: real systemd, installed-pair and board
+`kernel_staging_failed`, each holding admission. An owned `staging` recovery
+that is still unresolved tells the operator to connect the device if it is
+offline. A staged overlay's malformed JSON/schema or invalid base bundle
+identity cannot authorize arming on the recovery path; the producer rechecks
+under its lock and owns settlement. An overlay I/O failure is not proof of
+damage. A `staging` record with no persisted owner and an `armed` record
+without a matching pending overlay remain outside automatic recovery.
+Repository tests inject the recoverer: real systemd, installed-pair and board
 qualification of this path are owed. Successful
 verification requires the expected booted package/version, target slot and a
 matching confirmed overlay, not equality of the unchanged OS version. Rollback

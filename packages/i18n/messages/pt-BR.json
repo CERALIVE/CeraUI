@@ -3016,6 +3016,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "O kernel em execução não corresponde à atualização preparada.",
 	"settings.updates.kernel.reason.bootFailed": "O novo kernel não passou na verificação de integridade da inicialização.",
 	"settings.updates.kernel.reason.interrupted": "A atualização do kernel foi interrompida.",
+	"settings.updates.kernel.reason.interruptedReconnect": "A atualização do kernel foi interrompida. Se o dispositivo estiver offline, conecte-o a uma rede para que ele possa concluir a recuperação.",
 	"settings.updates.kernel.reason.generic": "O dispositivo não pôde confirmar a atualização do kernel. Veja Configurações → Registros do sistema para detalhes.",
 	"settings.updates.phase.kernelStaging": "Preparando kernel",
 	"settings.updates.phase.kernelStaged": "Kernel pronto",

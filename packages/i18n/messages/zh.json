@@ -2781,6 +2781,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "正在运行的内核与已准备的更新不匹配。",
 	"settings.updates.kernel.reason.bootFailed": "新内核未通过启动健康检查。",
 	"settings.updates.kernel.reason.interrupted": "内核更新已中断。",
+	"settings.updates.kernel.reason.interruptedReconnect": "内核更新已中断。如果设备处于离线状态，请将其连接到网络，以便完成恢复。",
 	"settings.updates.kernel.reason.generic": "设备无法确认内核更新。详情请查看 设置 → 系统日志。",
 	"settings.updates.phase.kernelStaging": "正在准备内核",
 	"settings.updates.phase.kernelStaged": "内核已就绪",

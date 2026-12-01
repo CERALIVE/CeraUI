@@ -58,6 +58,7 @@ const REASON_KEYS: ReadonlyMap<string, string> = new Map([
 	["kernel_identity_mismatch", "identityMismatch"],
 	["kernel_boot_failed", "bootFailed"],
 	["kernel_interrupted", "interrupted"],
+	["kernel_interrupted_reconnect", "interruptedReconnect"],
 ]);
 
 export function kernelReasonKey(reason: string | null | undefined): string {

@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UpdateCapabilities } from "@ceraui/rpc/schemas";
+import { SpawnTimeoutError } from "../helpers/bounded-spawn.ts";
 import {
 	defaultKernelEffects,
 	KERNEL_RECOVERY_RETRY_MS,
@@ -14,6 +15,7 @@ import type {
 } from "../modules/system/update-orchestrator/kernel-stage-job.ts";
 import {
 	acknowledgeKernelState,
+	KernelUpdateError,
 	readKernelState,
 	readSlotOverlay,
 } from "../modules/system/update-orchestrator/kernel-state.ts";
@@ -32,6 +34,7 @@ import { initialOrchestratorState } from "../modules/system/update-orchestrator/
 import { useSessionOwnerForFile } from "./helpers/bind-session-owner.ts";
 import {
 	kernelCapabilities,
+	kernelOverlay,
 	kernelRecord,
 	kernelState,
 } from "./helpers/kernel-update-fixture.ts";
@@ -234,7 +237,7 @@ test("manual check and install enter the same recovery; an unresolved recoverer 
 	expect(await installUpdatesNow()).toEqual({ started: false, reason: "busy" });
 	expect(getOrchestratorState()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	expect(device.recoveries).toEqual([owner.id]);
 	expect(device.launches()).toBe(0);
@@ -262,6 +265,79 @@ test("a committed staged record with a stale nonzero stage exit arms from the sc
 	});
 	expect(device.arms).toEqual([false]);
 	expect(device.recoveries).toEqual([]);
+});
+
+test.each([
+	["malformed JSON", '{"status":'],
+	["unknown overlay member", JSON.stringify({ ...kernelOverlay, extra: true })],
+	[
+		"unknown kernel member",
+		JSON.stringify({
+			...kernelOverlay,
+			kernel: { ...kernelOverlay.kernel, extra: true },
+		}),
+	],
+	[
+		"invalid base bundle identity",
+		JSON.stringify({
+			...kernelOverlay,
+			base_bundle_identity: {
+				...kernelOverlay.base_bundle_identity,
+				extra: true,
+			},
+		}),
+	],
+] as const)(
+	"an owned staged record with %s delegates to recovery, never activation",
+	async (_label, overlay) => {
+		await using device = await producer(recoverable);
+		await device.write("kernel-state.json", kernelState);
+		await writeFile(join(device.directory, "slot-overlay-B.json"), overlay);
+		adopt(device);
+
+		await runOrchestratorTick();
+
+		expect(device.recoveries).toEqual([owner.id]);
+		expect(device.arms).toEqual([]);
+		expect(await installUpdatesNow({ scope: "kernel" })).toEqual({
+			started: false,
+			reason: "busy",
+		});
+		await device.settle();
+		await runOrchestratorTick();
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe("idle");
+		expect(device.recoveries).toEqual([owner.id]);
+		expect(device.arms).toEqual([]);
+	},
+);
+
+test("a legacy producer still refuses an owned staged record with an invalid overlay schema", async () => {
+	await using device = await producer(kernelCapabilities);
+	await device.write("kernel-state.json", kernelState);
+	await device.write("slot-overlay-B.json", { ...kernelOverlay, extra: true });
+	adopt(device);
+
+	await expect(runOrchestratorTick()).rejects.toHaveProperty(
+		"name",
+		"ZodError",
+	);
+	expect(device.recoveries).toEqual([]);
+	expect(device.arms).toEqual([]);
+});
+
+test("a staged overlay read failure is not evidence of damage that authorizes recovery", async () => {
+	await using device = await producer(recoverable);
+	await device.write("kernel-state.json", kernelState);
+	await mkdir(join(device.directory, "slot-overlay-B.json"));
+	adopt(device);
+
+	await expect(runOrchestratorTick()).rejects.toHaveProperty(
+		"reason",
+		"not_regular_file",
+	);
+	expect(device.recoveries).toEqual([]);
+	expect(device.arms).toEqual([]);
 });
 
 test("an image without kernel-stage-recover keeps the interrupted dead end through every entry point", async () => {
@@ -312,3 +388,48 @@ test("backend startup reconciliation launches the recovery for a persisted inter
 		runtime.cleanup();
 	}
 });
+
+test.each([
+	new KernelUpdateError("kernel_stage_ownership_unknown"),
+	new SpawnTimeoutError("systemctl show"),
+])(
+	"a recovery probe failure at startup holds the staged commit until a later positive probe (%s)",
+	async (probeError) => {
+		await using device = await producer(recoverable);
+		await device.write("kernel-state.json", kernelState);
+		await device.write("slot-overlay-B.json", kernelOverlay);
+		const inspect = device.kernel.inspectRecovery;
+		device.kernel.inspectRecovery = async () => {
+			throw probeError;
+		};
+		const runtime = runtimeFixture(device.deps);
+		try {
+			saveOrchestratorState(
+				{
+					...initialOrchestratorState(0),
+					phase: "kernel-staging",
+					kernelAttempt: owner,
+				},
+				runtime.file,
+			);
+
+			await startUpdateOrchestrator(runtime.deps);
+
+			expect(getOrchestratorState()).toMatchObject({
+				phase: "kernel-staging",
+				failureReason: "kernel_stage_ownership_unknown",
+			});
+			expect(await checkUpdatesNow()).toEqual({
+				started: false,
+				reason: "busy",
+			});
+			expect(device.recoveries).toEqual([]);
+			expect(device.arms).toEqual([]);
+			device.kernel.inspectRecovery = inspect;
+			await runOrchestratorTick();
+			expect(device.arms).toEqual([false]);
+		} finally {
+			runtime.cleanup();
+		}
+	},
+);

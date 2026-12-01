@@ -3001,6 +3001,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "Der laufende Kernel stimmt nicht mit dem vorbereiteten Update überein.",
 	"settings.updates.kernel.reason.bootFailed": "Der neue Kernel hat die Zustandsprüfung beim Start nicht bestanden.",
 	"settings.updates.kernel.reason.interrupted": "Das Kernel-Update wurde unterbrochen.",
+	"settings.updates.kernel.reason.interruptedReconnect": "Das Kernel-Update wurde unterbrochen. Wenn das Gerät offline ist, verbinde es mit einem Netzwerk, damit es die Wiederherstellung abschließen kann.",
 	"settings.updates.kernel.reason.generic": "Das Gerät konnte das Kernel-Update nicht bestätigen. Details findest du unter Einstellungen → Systemprotokolle.",
 	"settings.updates.phase.kernelStaging": "Kernel wird vorbereitet",
 	"settings.updates.phase.kernelStaged": "Kernel bereit",

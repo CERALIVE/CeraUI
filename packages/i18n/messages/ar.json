@@ -3061,6 +3061,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "النواة قيد التشغيل لا تطابق التحديث المجهّز.",
 	"settings.updates.kernel.reason.bootFailed": "لم تجتز النواة الجديدة فحص سلامة الإقلاع.",
 	"settings.updates.kernel.reason.interrupted": "انقطع تحديث النواة.",
+	"settings.updates.kernel.reason.interruptedReconnect": "انقطع تحديث النواة. إذا كان الجهاز غير متصل، فوصّله بشبكة ليتمكن من إكمال الاسترداد.",
 	"settings.updates.kernel.reason.generic": "تعذّر على الجهاز تأكيد تحديث النواة. راجع الإعدادات ← سجلات النظام للحصول على التفاصيل.",
 	"settings.updates.phase.kernelStaging": "جارٍ تجهيز النواة",
 	"settings.updates.phase.kernelStaged": "النواة جاهزة",

@@ -236,24 +236,43 @@ test("an unowned or unreadable recovery unit refuses another recovery", async ()
 	f.effects.inspectRecovery = async () => {
 		throw new KernelUpdateError("kernel_stage_ownership_unknown");
 	};
-	await expect(f.lane.reconcile()).rejects.toHaveProperty(
-		"reason",
-		"kernel_stage_ownership_unknown",
-	);
+	expect(await f.lane.reconcile()).toBe(true);
+	expect(f.state()).toMatchObject({
+		phase: "kernel-staging",
+		failureReason: "kernel_stage_ownership_unknown",
+	});
 	expect(f.recoveries).toEqual([]);
 	expect(f.lane.busy()).toBe(true);
+	expect(await f.lane.install(true)).toBe(false);
 	untouched(f);
 });
 
-test("without a persisted stage owner the unit cannot be proven absent, so recovery stays closed", async () => {
-	const f = device(staging, { kernelAttempt: { ...owner, deb: null } });
+test.each([undefined, { ...owner, deb: null }])(
+	"without a persisted stage owner the unit cannot be proven absent, so recovery stays closed (%s)",
+	async (kernelAttempt) => {
+		const f = device(staging, { kernelAttempt });
+		expect(await f.lane.reconcile()).toBe(true);
+		expect(f.state()).toMatchObject({
+			phase: "kernel-failed",
+			failureReason: "kernel_interrupted",
+		});
+		expect(f.recoveries).toEqual([]);
+		expect(f.recoveryReads()).toBe(0);
+	},
+);
+
+test("an armed record with an invalid overlay cannot be armed again or handed to stage recovery", async () => {
+	const f = device({ ...kernelState, state: "armed" });
+	f.overlay(invalid);
+
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_identity_mismatch",
 	});
+	expect(await f.lane.install(true)).toBe(false);
 	expect(f.recoveries).toEqual([]);
-	expect(f.recoveryReads()).toBe(0);
+	untouched(f);
 });
 
 // Rows 2 and 3: abandoned staging with and without producer settlement.
@@ -287,7 +306,7 @@ test("an unresolved recovery keeps the interrupted status and admission closed w
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	expect(await f.lane.summary()).toMatchObject({ state: "staging" });
 	expect(f.lane.busy()).toBe(true);
@@ -336,7 +355,7 @@ test("a recoverer claiming success over an unsettled record keeps the gate close
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	f.advance(KERNEL_RECOVERY_RETRY_MS * 4);
 	expect(await f.lane.reconcile()).toBe(true);
@@ -443,7 +462,7 @@ test("a busy shared lock is an unresolved run, not success, and is retried only 
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	f.advance(KERNEL_RECOVERY_RETRY_MS - 1);
 	await f.lane.reconcile();
@@ -453,6 +472,23 @@ test("a busy shared lock is an unresolved run, not success, and is retried only 
 	expect(f.recoveries).toEqual([owner.id, owner.id]);
 	expect(f.notices).toEqual([]);
 	untouched(f);
+});
+
+test("a failed recovery unit is not resubmitted until its name is absent", async () => {
+	const f = device(staging);
+	await f.lane.reconcile();
+	f.recovery({ kind: "terminal", exitCode: 75 });
+	f.advance(KERNEL_RECOVERY_RETRY_MS);
+
+	expect(await f.lane.reconcile()).toBe(true);
+	expect(f.recoveries).toEqual([owner.id]);
+	expect(f.state().phase).toBe("kernel-failed");
+	untouched(f);
+
+	f.unresolved();
+	expect(await f.lane.reconcile()).toBe(true);
+	expect(f.recoveries).toEqual([owner.id, owner.id]);
+	expect(f.state().phase).toBe("kernel-staging");
 });
 
 test("a record that changes before the recoverer takes the lock is decided from the fresh record", async () => {
@@ -532,7 +568,7 @@ test("a lost submission reply whose unit never started is retried only after the
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	expect(f.recoveries).toEqual([owner.id]);
 	f.advance(KERNEL_RECOVERY_RETRY_MS);
@@ -572,7 +608,7 @@ test("another busy update defers recovery without hiding the interrupted status"
 	expect(await f.lane.reconcile()).toBe(true);
 	expect(f.state()).toMatchObject({
 		phase: "kernel-failed",
-		failureReason: "kernel_interrupted",
+		failureReason: "kernel_interrupted_reconnect",
 	});
 	expect(f.recoveries).toEqual([]);
 	f.busy(false);
