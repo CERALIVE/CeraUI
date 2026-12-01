@@ -6,7 +6,7 @@ import {
 import { runOsStageJob } from "../modules/system/update-orchestrator/os-stage-run.ts";
 import { cleanupRecovery } from "./helpers/os-recovery-harness.ts";
 import { harness } from "./helpers/os-stage-run-harness.ts";
-import { manifest } from "./helpers/os-stage-run-inputs.ts";
+import { osStageManifestAt } from "./helpers/os-stage-run-inputs.ts";
 
 afterEach(() => {
 	cleanupRecovery();
@@ -17,6 +17,8 @@ test.each(["before publication", "during final helper wait"])(
 	"the product entry keeps successful unpublished CLI unsafe when cancelled %s",
 	async (boundary) => {
 		// Given the sole production entry with synthetic trusted manifest I/O and the actual runner.
+		const now = Date.now();
+		const manifest = osStageManifestAt(now);
 		const h = await harness();
 		let publishing = false;
 		let retired = false;
@@ -39,7 +41,7 @@ test.each(["before publication", "during final helper wait"])(
 					serial: manifest.serial - 1,
 					bootedVersion: "2026.10.0",
 					installedVersion: "2026.9.3",
-					now: Date.parse("2026-10-02T00:00:00Z"),
+					now,
 				},
 				verification: {
 					verifyCms: async () => ({

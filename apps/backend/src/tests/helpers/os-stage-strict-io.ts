@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as spawnPolicy from "../../helpers/spawn-policy.ts";
 import type { OsChannelManifest } from "../../modules/system/update-orchestrator/os-manifest.ts";
 import * as stored from "../../modules/system/update-orchestrator/stored-state-file.ts";
+import { osStageFixtureValidity } from "./os-stage-run-inputs.ts";
 
 export async function strictStageIo(offered: OsChannelManifest) {
 	const root = await fs.mkdtemp(join(tmpdir(), "os-pair-strict-"));
@@ -104,8 +105,8 @@ export async function strictStageIo(offered: OsChannelManifest) {
 	});
 	return {
 		capabilities,
-		expire: () => {
-			pointer = { ...offered, expires_at: "2000-01-01T00:00:00Z" };
+		expire: (now: number) => {
+			pointer = { ...offered, ...osStageFixtureValidity(now, "expired") };
 		},
 		downloads: () => downloads,
 		[Symbol.asyncDispose]: async () => {
