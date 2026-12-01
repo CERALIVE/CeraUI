@@ -227,6 +227,18 @@ the SPA splits the catalog into lazy namespace chunks where the federation bundl
 so the SPA pays the ten-locale tax per namespace rather than all at once. It is recorded
 separately because the remedies and the exit measurements differ.
 
+**2026-12-01: Devices page, proposed cap increase.** With Bun 1.4.5 and the
+same build and report commands, main `81df3a11` measures **1,290,443 B total
+SPA gzip / 1,490,243 B precache** and the Devices branch measures
+**1,313,087 B / 1,512,890 B**, adding **22,644 B / 22,647 B**. The `network`
+chunk grows by 12.5 KiB with the Devices copy in ten locales, the lazy
+`DevicesSubpage` chunk adds about 8 KiB, and the shared catalog chunk grows by
+3.1 KiB for the summary strings on the Settings row and the Network card. Both
+absolute allowances would increase by **23 KiB** without changing the
+baselines or ratios: **1,291,525 → 1,315,077 B** total SPA and
+**1,491,318 → 1,514,870 B** precache. That leaves **1,990 B / 1,980 B**.
+All other limits stay fixed; the debt remains open.
+
 **2026-11-30: Short radio names and Live link labels (#784), approved cap
 increase.** With Bun 1.4.5 and the same local build and report commands, main
 `94511dcb` measures **1,285,711 B total SPA gzip / 1,485,509 B precache** and
