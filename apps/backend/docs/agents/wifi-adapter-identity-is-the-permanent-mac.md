@@ -969,7 +969,10 @@ NetworkManager. A recorded hybrid choice cannot fall back to exclusive mode:
 false or unknown concurrency refuses with `activation-failed`, without effects
 or a persistence write. An explicit hybrid mode switch retains its existing
 `capability-unproven` refusal. With absent or station intent, a proven non-hybrid
-radio still starts exclusively. If concurrency is unknown, the existing
+radio still starts exclusively. An operator Start with absent or station intent on a
+Hybrid-capable radio also starts exclusively when the station sample says
+`not-associated`: there is no Wi-Fi link for Hybrid to keep. Explicit hybrid
+intent, restore, a live concurrent leg and unreadable evidence still refuse. If concurrency is unknown, the existing
 exclusive path remains available. Every successful exclusive Start records
 `hotspot` for reboot, including unknown-capability and already-active Starts,
 so an AP without safe autoconnect has a restore intent. An observed hybrid
