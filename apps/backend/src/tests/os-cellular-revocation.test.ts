@@ -21,7 +21,10 @@ import {
 	setup,
 } from "./helpers/os-agent-runtime-harness.ts";
 import { harness } from "./helpers/os-stage-run-harness.ts";
-import { ranking } from "./helpers/os-stage-run-inputs.ts";
+import {
+	osStageFixtureValidity,
+	ranking,
+} from "./helpers/os-stage-run-inputs.ts";
 
 useSessionOwnerForFile();
 const dir = mkdtempSync(join(tmpdir(), "os-consent-revocation-"));
@@ -111,6 +114,13 @@ test.each(["enabled", "revoked", "override"] as const)(
 		setup({
 			loadSettings: () => loadUpdateSettings(file),
 			onlyMeteredCandidateExists: async () => true,
+			checkOsManifest: async () => ({
+				available: true,
+				failed: false,
+				rateLimited: false,
+				reason: "",
+				manifest: { ...candidate, ...osStageFixtureValidity(Date.now()) },
+			}),
 			stageOs: async (manifest, _progress, control) => {
 				if (!control) throw new Error("missing stage control");
 				await runOsStageJob(manifest, control, {
