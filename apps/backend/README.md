@@ -584,6 +584,19 @@ vendor:product, classification, and duplicate-model status. USB serials remain
 in the internal scan cache for existing identity logic and are excluded from
 this marker by the wire projection and shared schema.
 
+The `usb_devices` and `usb_events` status fields carry the USB tree for the
+Devices page (`src/modules/devices/`). The backend walks `/sys/bus/usb/devices`
+at start and every 30 s, reads only `USB_DEVICE_ATTRIBUTE_ALLOWLIST`, and
+broadcasts on change to local clients only. `projectRemoteStatus` drops both
+fields for the gateway relay and the legacy remote socket. A browser that signs
+in gets the last finished walk; until the first walk finishes the field is
+absent and the page shows its checking state. Ports get names from
+the kernel path, except on boards with a port table (`ROCK_5B_PLUS_PORTS`).
+In mock mode the page shows a design story. To see real reader output instead,
+`CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
+writes a ROCK 5B+ fixture tree, and `CERAUI_USB_SYSFS=<that path>` points the
+mock-mode backend at it.
+
 Key streaming procedures:
 
 | Procedure | Purpose |
