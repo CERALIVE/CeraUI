@@ -5,8 +5,12 @@ import type { NetworkInterface } from "../modules/network/network-interfaces.ts"
 import {
 	type UplinkRoutePlan,
 	UplinkSteeringApplier,
+	type UplinkSteeringApplierDeps,
 } from "../modules/network/uplink-steering/applier.ts";
-import type { UplinkFlowsResetEvent } from "../modules/network/uplink-steering/contracts.ts";
+import type {
+	SteeringAvailability,
+	UplinkFlowsResetEvent,
+} from "../modules/network/uplink-steering/contracts.ts";
 import { stableUplinkMark } from "../modules/network/uplink-steering/ruleset.ts";
 import { readReadySteeringState } from "./uplink-steering-test-fixtures.ts";
 
@@ -28,7 +32,13 @@ function netif(ip: string): NetworkInterface {
 	};
 }
 
-function harness({ withSurvivor = true } = {}) {
+function harness({
+	withSurvivor = true,
+	carrier,
+}: {
+	readonly withSurvivor?: boolean;
+	readonly carrier?: UplinkSteeringApplierDeps["applyRuleset"];
+} = {}) {
 	const interfaces: Record<string, NetworkInterface> = {
 		[zone]: netif("10.90.0.1"),
 		...(withSurvivor ? { [survivor]: netif("192.0.2.14") } : {}),
@@ -70,10 +80,12 @@ function harness({ withSurvivor = true } = {}) {
 			support.delete(route.mark);
 			controls.onCleanup("remove", route.mark);
 		},
-		applyRuleset: async (ruleset) => {
-			installed = ruleset;
-			controls.onRuleset();
-		},
+		applyRuleset:
+			carrier ??
+			(async (ruleset) => {
+				installed = ruleset;
+				controls.onRuleset();
+			}),
 		deactivateSharing: async () => {
 			installed = "";
 		},
@@ -190,6 +202,163 @@ test.each(["flush", "remove"] as const)(
 		expect(h.resets).toEqual([
 			{ iface: modem, linkId: mintLinkId(`port:${modem}`) },
 		]);
+	},
+);
+
+test.each([
+	{ withdrawal: "first", refusals: 1 },
+	{ withdrawal: "second", refusals: 1 },
+	{ withdrawal: "second", refusals: 3 },
+] as const)(
+	"retries $withdrawal withdrawal despite pending readiness after $refusals reload refusal(s)",
+	async ({ withdrawal, refusals }) => {
+		const { applyNftablesRules } = await import(
+			"../modules/network/uplink-sharing.ts"
+		);
+		const { SHARE_RULESET_PATH } = await import(
+			"../modules/network/uplink-steering/contracts.ts"
+		);
+		const { UplinkSteeringCoordinator } = await import(
+			"../modules/network/uplink-steering/coordinator.ts"
+		);
+		const { isDesiredSteeringStateCurrent } = await import(
+			"../modules/network/uplink-steering/state-builder.ts"
+		);
+		const files = new Map<string, string>();
+		const clientRule = `iifname "${zone}"`;
+		const uplinkRule = `oifname "${sibling}"`;
+		const healthyNat = `oifname "${survivor}" masquerade`;
+		const availability: SteeringAvailability[] = [];
+		const scheduled: Array<() => Promise<void>> = [];
+		let active = "";
+		let pendingRead = false;
+		let armed = false;
+		let denied = 0;
+		let now = 0;
+		const h = harness({
+			carrier: (ruleset, mode, current, restore) =>
+				applyNftablesRules(
+					ruleset,
+					{
+						readFile: async (path) => files.get(path),
+						writeFile: async (path, text) => {
+							files.set(path, text);
+						},
+						renameFile: async (from, to) => {
+							const text = files.get(from);
+							if (text === undefined) throw new Error("missing staged rules");
+							files.set(to, text);
+							files.delete(from);
+						},
+						removeFile: async (path) => {
+							files.delete(path);
+						},
+						run: async (command, args) => {
+							if (command !== "systemctl" || args[0] !== "reload") return "";
+							const text = files.get(SHARE_RULESET_PATH);
+							if (text === undefined)
+								throw new Error("missing published rules");
+							if (armed && !text.includes(clientRule)) {
+								if (withdrawal === "second" && text.includes(uplinkRule)) {
+									retireNetdev(sibling);
+								} else if (denied < refusals) {
+									denied++;
+									throw new Error("fixture: withdrawal reload refused");
+								}
+							}
+							active = text;
+							return "";
+						},
+					},
+					mode,
+					{ current, restore },
+				),
+		});
+		h.interfaces[otherZone] = netif("10.91.0.1");
+		h.interfaces[sibling] = netif("203.0.113.3");
+		const coordinator = new UplinkSteeringCoordinator({
+			readDesiredState: () =>
+				pendingRead
+					? Promise.resolve({
+							pending: true,
+							netifReady: false,
+							reason: "netif",
+						})
+					: h.readState(),
+			apply: (previous, next) => h.applier.apply(previous, next),
+			retryCleanup: () => h.applier.retryPendingCleanup(),
+			isCurrent: isDesiredSteeringStateCurrent,
+			publishAvailability: (status) => availability.push(status),
+			retryWithdrawal: () => h.applier.retryPendingWithdrawal?.(),
+			now: () => now,
+			waitBeforeRetry: async () => {},
+			schedule: (callback) => {
+				scheduled.push(callback);
+				return () => {};
+			},
+		});
+		await coordinator.requestReconcile();
+		delete h.interfaces[modem];
+		await coordinator.requestReconcile();
+		h.controls.failure = undefined;
+		now += 60_000;
+		h.controls.onCleanup = (step) => {
+			if (step === "remove") {
+				armed = true;
+				pendingRead = true;
+				retireNetdev(zone);
+			}
+		};
+		await coordinator.requestReconcile();
+
+		const snapshot = () => ({
+			client: active.includes(clientRule),
+			uplink: active.includes(uplinkRule),
+			healthyNat: active.includes(healthyNat),
+			published: files.has(SHARE_RULESET_PATH),
+			available: availability.at(-1)?.available,
+			denied,
+		});
+		const refusal = {
+			client: withdrawal === "first",
+			uplink: true,
+			healthyNat: true,
+			published: false,
+			available: false,
+		};
+		const first = snapshot();
+		const reread = async () => {
+			const callback = scheduled.shift();
+			if (callback === undefined) return;
+			await callback();
+		};
+		await reread();
+		const second = snapshot();
+		const restricted = {
+			client: false,
+			uplink: withdrawal === "first",
+			healthyNat: true,
+			published: true,
+			available: false,
+		};
+		expect({ first, second }).toEqual({
+			first: { ...refusal, denied: 1 },
+			second:
+				refusals > 1 ? { ...refusal, denied: 2 } : { ...restricted, denied: 1 },
+		});
+
+		for (let attempt = 2; attempt < refusals; attempt++) {
+			await reread();
+			expect(snapshot()).toEqual({ ...refusal, denied: attempt + 1 });
+		}
+		if (refusals > 1) await reread();
+		expect(snapshot()).toEqual({ ...restricted, denied: refusals });
+		expect(h.resets).toEqual([]);
+		expect(h.support.get(h.survivorMark)?.ifname).toBe(survivor);
+		pendingRead = false;
+		await coordinator.requestReconcile();
+		expect(availability.at(-1)).toEqual({ available: true });
+		expect(active).toContain(healthyNat);
 	},
 );
 

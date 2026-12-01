@@ -6,10 +6,11 @@ import {
 	InterfaceReplacedError,
 	interfaceEffect,
 } from "../interface-effect.ts";
-import type {
-	ShareRulesetState,
-	SteeringUplink,
-	UplinkFlowsResetEvent,
+import {
+	type ShareRulesetState,
+	type SteeringUplink,
+	SteeringWithdrawalError,
+	type UplinkFlowsResetEvent,
 } from "./contracts.ts";
 import { UnrolledRouteEffects } from "./route-table-ownership.ts";
 import { buildShareRuleset } from "./ruleset.ts";
@@ -79,6 +80,7 @@ export class UplinkSteeringApplier {
 		readonly netdev: InterfaceCheck | undefined;
 	}> = [];
 	#committedState?: PreparedSteeringState;
+	#pendingWithdrawal: ShareRulesetState | undefined;
 	// A reread can still use the old plan after its route support was retired.
 	readonly #retiredBeforeCommit = new Set<string>();
 	readonly #cleanupFailures = new Set<string>();
@@ -316,19 +318,31 @@ export class UplinkSteeringApplier {
 				committed && (() => isDesiredSteeringStateCurrent(committed)),
 			);
 		} finally {
-			if (committed && !isDesiredSteeringStateCurrent(committed))
-				await this.#withdrawInvalidRules(committed);
+			if (committed && !isDesiredSteeringStateCurrent(committed)) {
+				this.#pendingWithdrawal ??= committed;
+				await this.retryPendingWithdrawal();
+			}
 		}
 	}
 
-	async #withdrawInvalidRules(committed: PreparedSteeringState): Promise<void> {
+	retryPendingWithdrawal(): Promise<void> | undefined {
+		const committed = this.#committedState;
+		if (committed && this.#pendingWithdrawal)
+			return this.#withdrawInvalidRules(committed, this.#pendingWithdrawal);
+		return undefined;
+	}
+
+	async #withdrawInvalidRules(
+		committed: PreparedSteeringState,
+		{ clientZones, uplinks }: ShareRulesetState,
+	): Promise<void> {
 		const current = ({ ifname }: { readonly ifname: string }) =>
 			steeringRouteChecks(committed, ifname)?.current() !== false;
-		let { clientZones, uplinks } = committed;
 		for (;;) {
 			// If another witness fails during publication, shrink the same subset.
 			clientZones = clientZones.filter(current);
 			uplinks = clientZones.length === 0 ? [] : uplinks.filter(current);
+			this.#pendingWithdrawal = { clientZones, uplinks };
 			const retainedCurrent = () =>
 				clientZones.every(current) && uplinks.every(current);
 			try {
@@ -340,9 +354,12 @@ export class UplinkSteeringApplier {
 				);
 			} catch (error) {
 				if (!(error instanceof InterfaceReplacedError) || retainedCurrent())
-					throw error;
+					throw new SteeringWithdrawalError(error);
 			}
-			if (retainedCurrent()) return;
+			if (retainedCurrent()) {
+				this.#pendingWithdrawal = undefined;
+				return;
+			}
 		}
 	}
 

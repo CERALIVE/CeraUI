@@ -196,6 +196,10 @@ then use the pending-retirement path without taking surviving uplinks offline.
 If a queued cleanup detects that a zone or uplink lost interface authority,
 sharing withdraws that name's rules before the coordinator rereads the model.
 Still-current zones and uplinks keep their steering, NAT, and route support.
+If the carrier refuses that reload, the restricted rules stay pending and
+steering reports unavailable. Reconcile retries the withdrawal before checking
+model readiness; a ready plan can report availability again only once the
+carrier confirms withdrawal.
 
 ## Verification
 

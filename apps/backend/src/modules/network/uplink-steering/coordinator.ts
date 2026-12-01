@@ -9,6 +9,7 @@ import {
 	type SteeringAvailability,
 	SteeringUnavailableError,
 	type SteeringUnavailableReason,
+	SteeringWithdrawalError,
 } from "./contracts.ts";
 import type {
 	DesiredSteeringState,
@@ -31,6 +32,7 @@ export interface UplinkSteeringCoordinatorDeps {
 	isCurrent?(state: PreparedSteeringState): boolean;
 	waitBeforeRetry?(delayMs: number): Promise<void>;
 	retryCleanup?(): Promise<void>;
+	retryWithdrawal?(): Promise<void> | undefined;
 	now?(): number;
 	schedule?(callback: () => Promise<void>, delayMs: number): () => void;
 }
@@ -103,7 +105,7 @@ export class UplinkSteeringCoordinator {
 		);
 	}
 
-	#reread(): void {
+	#reread(delayMs: number = UPLINK_STEERING_RETRY_DELAYS_MS[0]): void {
 		this.#needsApply = true;
 		this.#settling = true;
 		this.#dirty = false;
@@ -112,7 +114,7 @@ export class UplinkSteeringCoordinator {
 				this.#cancelReread = undefined;
 				await this.requestReconcile();
 			},
-			UPLINK_STEERING_RETRY_DELAYS_MS[0],
+			delayMs,
 		);
 	}
 
@@ -122,6 +124,8 @@ export class UplinkSteeringCoordinator {
 			this.#dirty = false;
 			let desiredKey: string | undefined;
 			try {
+				const withdrawal = this.#deps.retryWithdrawal?.();
+				if (withdrawal) await withdrawal;
 				const desired = await this.#deps.readDesiredState({
 					hasAppliedState: this.#applied !== undefined,
 					zonesReadyBypass: this.#zonesReadyBypass,
@@ -172,7 +176,11 @@ export class UplinkSteeringCoordinator {
 				try {
 					await this.#deps.retryCleanup?.();
 				} catch (error) {
-					if (error instanceof InterfaceReplacedError) throw error;
+					if (
+						error instanceof InterfaceReplacedError ||
+						error instanceof SteeringWithdrawalError
+					)
+						throw error;
 					logger.warn("uplink steering pending cleanup failed", { err: error });
 				}
 				if (this.#applied && this.#deps.isCurrent?.(this.#applied) === false) {
@@ -193,6 +201,14 @@ export class UplinkSteeringCoordinator {
 					reason,
 					detail: error instanceof Error ? error.message : String(error),
 				});
+				if (error instanceof SteeringWithdrawalError) {
+					this.#reread(
+						desiredKey === undefined
+							? UPLINK_STEERING_RETRY_DELAYS_MS[1]
+							: UPLINK_STEERING_RETRY_DELAYS_MS[0],
+					);
+					return;
+				}
 				const retryDelay =
 					this.#lastFailure === undefined || desiredKey === undefined
 						? UPLINK_STEERING_RETRY_DELAYS_MS[retryIndex]
