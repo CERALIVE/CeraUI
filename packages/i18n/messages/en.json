@@ -3001,6 +3001,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "The running kernel did not match the staged update.",
 	"settings.updates.kernel.reason.bootFailed": "The new kernel did not pass its boot health check.",
 	"settings.updates.kernel.reason.interrupted": "The kernel update was interrupted.",
+	"settings.updates.kernel.reason.interruptedReconnect": "The kernel update was interrupted. If the device is offline, connect it to a network so it can finish recovering.",
 	"settings.updates.kernel.reason.generic": "The device could not confirm the kernel update. Open Settings → System Logs for details.",
 	"settings.updates.phase.kernelStaging": "Preparing kernel",
 	"settings.updates.phase.kernelStaged": "Kernel ready",

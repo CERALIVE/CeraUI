@@ -3001,6 +3001,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "चल रहा कर्नेल तैयार किए गए अपडेट से मेल नहीं खाता।",
 	"settings.updates.kernel.reason.bootFailed": "नया कर्नेल बूट स्वास्थ्य जांच में सफल नहीं हुआ।",
 	"settings.updates.kernel.reason.interrupted": "कर्नेल अपडेट बाधित हो गया।",
+	"settings.updates.kernel.reason.interruptedReconnect": "कर्नेल अपडेट बाधित हो गया। अगर डिवाइस ऑफ़लाइन है, तो उसे नेटवर्क से कनेक्ट करें ताकि वह रिकवरी पूरी कर सके।",
 	"settings.updates.kernel.reason.generic": "डिवाइस कर्नेल अपडेट की पुष्टि नहीं कर सका। विवरण के लिए सेटिंग्स → सिस्टम लॉग देखें।",
 	"settings.updates.phase.kernelStaging": "कर्नेल तैयार हो रहा है",
 	"settings.updates.phase.kernelStaged": "कर्नेल तैयार",

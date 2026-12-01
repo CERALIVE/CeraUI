@@ -3016,6 +3016,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "Le noyau en cours d'exécution ne correspond pas à la mise à jour préparée.",
 	"settings.updates.kernel.reason.bootFailed": "Le nouveau noyau n'a pas réussi le contrôle de santé au démarrage.",
 	"settings.updates.kernel.reason.interrupted": "La mise à jour du noyau a été interrompue.",
+	"settings.updates.kernel.reason.interruptedReconnect": "La mise à jour du noyau a été interrompue. Si l’appareil est hors ligne, connectez-le à un réseau pour qu’il puisse terminer la récupération.",
 	"settings.updates.kernel.reason.generic": "L'appareil n'a pas pu confirmer la mise à jour du noyau. Consultez Paramètres → Journaux système pour plus de détails.",
 	"settings.updates.phase.kernelStaging": "Préparation du noyau",
 	"settings.updates.phase.kernelStaged": "Noyau prêt",

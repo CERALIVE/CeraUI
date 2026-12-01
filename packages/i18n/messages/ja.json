@@ -2781,6 +2781,7 @@
 	"settings.updates.kernel.reason.identityMismatch": "実行中のカーネルが準備した更新と一致しません。",
 	"settings.updates.kernel.reason.bootFailed": "新しいカーネルが起動時のヘルスチェックに合格しませんでした。",
 	"settings.updates.kernel.reason.interrupted": "カーネルの更新が中断されました。",
+	"settings.updates.kernel.reason.interruptedReconnect": "カーネルの更新が中断されました。デバイスがオフラインの場合は、復旧を完了できるようにネットワークに接続してください。",
 	"settings.updates.kernel.reason.generic": "デバイスがカーネルの更新を確認できませんでした。詳細は 設定 → システムログ を確認してください。",
 	"settings.updates.phase.kernelStaging": "カーネルを準備中",
 	"settings.updates.phase.kernelStaged": "カーネルの準備完了",
