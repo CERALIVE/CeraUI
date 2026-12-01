@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { chmod, link, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import {
+	chmod,
+	link,
+	mkdir,
+	mkdtemp,
+	readdir,
+	rm,
+	symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOwnedOsStageGuard } from "../modules/system/update-orchestrator/os-stage-job.ts";
@@ -147,12 +155,20 @@ test("a publication stopped before its rename adds nothing to the private direct
 			env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
 			stderr: "ignore",
 		});
-		expect(await guard.exited).not.toBe(0);
+		expect(await guard.exited).toBe(1);
 		expect((await readdir(directory)).sort()).toEqual([
 			"job.json",
 			"release",
 			"token",
 		]);
+	}));
+
+test("a directory in place of ready ends the guard instead of keeping the lock", () =>
+	publication(async ({ directory, helper }) => {
+		await mkdir(join(directory, "ready"));
+		const guard = Bun.spawn([helper, token], { stderr: "ignore" });
+		expect(await guard.exited).toBe(1);
+		expect(await readdir(join(directory, "ready"))).toEqual([]);
 	}));
 
 function unit(active = true, status = 0): string {

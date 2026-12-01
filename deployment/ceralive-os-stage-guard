@@ -26,7 +26,7 @@ trap '' HUP INT TERM
 # file sits beside the private directory, whose entries recovery checks strictly.
 temporary=${directory%/*}/.os-stage-ready.$token
 printf '%s\n' "$token" > "$temporary"
-mv -f -- "$temporary" "$directory/ready"
+mv -fT -- "$temporary" "$directory/ready"
 while :; do
     if private_file "$directory/release" && [[ $(<"$directory/release") == "$token" ]]; then
         exit 0
