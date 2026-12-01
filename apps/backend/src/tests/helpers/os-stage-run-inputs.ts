@@ -2,23 +2,26 @@ import { osChannelManifestSchema } from "../../modules/system/update-orchestrato
 import type { RaucStageSnapshot } from "../../modules/system/update-orchestrator/os-stage-recovery.ts";
 import { rankTransports } from "../../modules/system/update-transport/core.ts";
 
-export function osStageFixtureValidity() {
+export function osStageFixtureValidity(
+	now: number,
+	state: "valid" | "expired" = "valid",
+) {
 	// The final dispatch fence uses wall time, not the harness's elapsed-time clock.
-	const now = Date.now();
+	const day = 24 * 60 * 60 * 1_000;
+	const expires = state === "valid" ? now + day : now - 1;
 	return {
-		published_at: new Date(now).toISOString(),
-		expires_at: new Date(now + 24 * 60 * 60 * 1_000).toISOString(),
+		published_at: new Date(expires - day).toISOString(),
+		expires_at: new Date(expires).toISOString(),
 	};
 }
 
-export const manifest = osChannelManifestSchema.parse({
+const stageManifest = {
 	schema: 1,
 	board: "rock-5b-plus",
 	compatible: "ceralive-rock-5b-plus",
 	channel: "stable",
 	version: "2026.10.51",
 	serial: 13,
-	...osStageFixtureValidity(),
 	os_version_id: "13",
 	min_ceraui_version: "2026.9.3",
 	bundle: {
@@ -34,7 +37,16 @@ export const manifest = osChannelManifestSchema.parse({
 	},
 	lock_url:
 		"https://images.ceralive.tv/releases/rock-5b-plus/2026.10.51/packages.lock.json",
-});
+};
+
+export function osStageManifestAt(now: number) {
+	return osChannelManifestSchema.parse({
+		...stageManifest,
+		...osStageFixtureValidity(now),
+	});
+}
+
+export const manifest = osStageManifestAt(Date.now());
 
 export const baseline: RaucStageSnapshot = {
 	instance: "659:10",

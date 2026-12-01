@@ -119,7 +119,7 @@ test.each(["enabled", "revoked", "override"] as const)(
 				failed: false,
 				rateLimited: false,
 				reason: "",
-				manifest: { ...candidate, ...osStageFixtureValidity() },
+				manifest: { ...candidate, ...osStageFixtureValidity(Date.now()) },
 			}),
 			stageOs: async (manifest, _progress, control) => {
 				if (!control) throw new Error("missing stage control");

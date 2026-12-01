@@ -11,20 +11,19 @@ import { runOsStageJob } from "../modules/system/update-orchestrator/os-stage-ru
 import { rankTransports } from "../modules/system/update-transport/core.ts";
 import { createUpdatePinController } from "../modules/system/update-transport/pin.ts";
 import { useSessionOwnerForFile } from "./helpers/bind-session-owner.ts";
+import { osStageFixtureValidity } from "./helpers/os-stage-run-inputs.ts";
 import { strictStageIo } from "./helpers/os-stage-strict-io.ts";
 import { acquireTestOsStageControl } from "./helpers/os-stage-test-control.ts";
 
 useSessionOwnerForFile();
 
-const offered = osChannelManifestSchema.parse({
+const stageOffer = {
 	schema: 1,
 	board: "rock-5b-plus",
 	compatible: "ceralive-rock-5b-plus",
 	channel: "stable",
 	version: "2026.10.51",
 	serial: 13,
-	published_at: "2026-10-01T00:00:00Z",
-	expires_at: "2026-12-01T00:00:00Z",
 	os_version_id: "13",
 	min_ceraui_version: "2026.9.3",
 	bundle: {
@@ -39,7 +38,14 @@ const offered = osChannelManifestSchema.parse({
 		raw_sha256: "c".repeat(64),
 	},
 	lock_url: "https://images.ceralive.tv/releases/packages.lock.json",
-});
+};
+
+function offeredAt(now: number) {
+	return osChannelManifestSchema.parse({
+		...stageOffer,
+		...osStageFixtureValidity(now),
+	});
+}
 afterEach(() => setOsStageEntryDepsForTest(null));
 
 test.each([
@@ -52,9 +58,11 @@ test.each([
 	"real stage entry handles %s through fresh strict admission",
 	async (kind, reason) => {
 		// Given a previously offered pointer and a different fresh admission context.
+		const now = Date.now();
+		const offered = offeredAt(now);
 		const pointer =
 			kind === "expired"
-				? { ...offered, expires_at: "2026-10-01T00:00:00Z" }
+				? { ...offered, ...osStageFixtureValidity(now, "expired") }
 				: offered;
 		const booted = kind === "current" ? offered.version : "2026.10.50";
 		let reads = 0;
@@ -80,7 +88,7 @@ test.each([
 						serial: kind === "replayed-newer" ? offered.serial : 12,
 						bootedVersion: booted,
 						installedVersion: "2026.9.3",
-						now: Date.parse("2026-10-02T00:00:00Z"),
+						now,
 					},
 					verification: {
 						verifyCms: async () => ({
@@ -135,6 +143,8 @@ test.each([
 
 test("real job refuses an expired replacement pointer after entry admission before installing", async () => {
 	// Given valid entry admission and private files for all fixed device reads.
+	const now = Date.now();
+	const offered = offeredAt(now);
 	await using io = await strictStageIo(offered);
 	let installs = 0;
 	const snapshot = {
@@ -179,7 +189,7 @@ test("real job refuses an expired replacement pointer after entry admission befo
 				serial: 12,
 				bootedVersion: "2026.10.50",
 				installedVersion: "2026.9.3",
-				now: Date.parse("2026-10-02T00:00:00Z"),
+				now,
 			},
 			verification: {
 				verifyCms: async () => ({
@@ -200,7 +210,7 @@ test("real job refuses an expired replacement pointer after entry admission befo
 		// The separate kernel sidecar suite owns this newly added admission step.
 		admitKernel: async () => {},
 		runJob: (manifest, control, deps) => {
-			io.expire();
+			io.expire(now);
 			return runOsStageJob(manifest, control, {
 				...deps,
 				acquireControl: acquireTestOsStageControl,
