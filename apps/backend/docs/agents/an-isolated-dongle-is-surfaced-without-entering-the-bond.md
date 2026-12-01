@@ -134,7 +134,7 @@ anonymous wired rows.
 
 The descriptors that identify them were there the whole time.
 `modules/network/usb-net-sysfs.ts` reads them, `usb-net-classifier.ts` classifies
-them, and the `router-cellular-scan.ts` cache feeds a `router_cellular` marker on the netif wire
+them, and the `usb-net-scan-state.ts` cache feeds a `router_cellular` marker on the netif wire
 projection, with NO dependency on the netns layer, ModemManager, or any spawn.
 
 **THE INTERFACE NAME IS NEVER AN INPUT.** Not a prefix, not a suffix, nowhere.
@@ -230,7 +230,7 @@ remedy, as `sources.ts`'s `hotplugRefreshGeneration`.
   newer ticket, and fences the earlier one out — coalescing on the ifname set
   alone would answer one question with another's data.
 - **The fence is scoped to THIS domain and must stay that way.** The counter
-  covers the three marker caches in `router-cellular-scan.ts` and nothing else;
+  covers the committed USB snapshot in `usb-net-scan-state.ts` and nothing else;
   putting the modem, dongle-metadata or policy-route sweeps behind one shared
   gate would let an unrelated slow read stall this one for no correctness gain.
 - **`resetUsbNetMarkers()` bumps the generation too**, so a sweep still reading
