@@ -2,6 +2,15 @@ import { osChannelManifestSchema } from "../../modules/system/update-orchestrato
 import type { RaucStageSnapshot } from "../../modules/system/update-orchestrator/os-stage-recovery.ts";
 import { rankTransports } from "../../modules/system/update-transport/core.ts";
 
+export function osStageFixtureValidity() {
+	// The final dispatch fence uses wall time, not the harness's elapsed-time clock.
+	const now = Date.now();
+	return {
+		published_at: new Date(now).toISOString(),
+		expires_at: new Date(now + 24 * 60 * 60 * 1_000).toISOString(),
+	};
+}
+
 export const manifest = osChannelManifestSchema.parse({
 	schema: 1,
 	board: "rock-5b-plus",
@@ -9,8 +18,7 @@ export const manifest = osChannelManifestSchema.parse({
 	channel: "stable",
 	version: "2026.10.51",
 	serial: 13,
-	published_at: "2026-10-01T00:00:00Z",
-	expires_at: "2026-12-01T00:00:00Z",
+	...osStageFixtureValidity(),
 	os_version_id: "13",
 	min_ceraui_version: "2026.9.3",
 	bundle: {
