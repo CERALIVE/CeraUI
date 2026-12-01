@@ -40,7 +40,7 @@ function harness({ withSurvivor = true } = {}) {
 	const controls: {
 		failure: "flush" | "remove" | undefined;
 		modemIdentity: string;
-		onCleanup: () => void;
+		onCleanup: (step: "flush" | "remove") => void;
 	} = {
 		failure: "flush",
 		modemIdentity,
@@ -64,6 +64,7 @@ function harness({ withSurvivor = true } = {}) {
 			if (route.mark === modemMark && controls.failure === "remove")
 				throw refusal;
 			support.delete(route.mark);
+			if (route.mark === modemMark) controls.onCleanup("remove");
 		},
 		applyRuleset: async (ruleset) => {
 			installed = ruleset;
@@ -74,7 +75,7 @@ function harness({ withSurvivor = true } = {}) {
 		flushConntrack: async (mark) => {
 			flushed.push(mark);
 			if (mark === modemMark) {
-				controls.onCleanup();
+				controls.onCleanup("flush");
 				if (controls.failure === "flush") throw refusal;
 			}
 		},
@@ -250,4 +251,56 @@ test("keeps survivor steering if the modem disappears during a live hard-down fl
 	expect(h.support.get(h.survivorMark)?.ifname).toBe(survivor);
 	expect(h.support.has(h.modemMark)).toBe(true);
 	expect(h.resets).toEqual([]);
+});
+
+test("does not announce a flow reset after the client zone is replaced during route removal", async () => {
+	const { InterfaceReplacedError } = await import(
+		"../modules/network/interface-effect.ts"
+	);
+	const h = harness();
+	h.controls.failure = undefined;
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	const next = await h.readState();
+	h.controls.onCleanup = (step) => {
+		if (step === "remove") retireNetdev(zone);
+	};
+
+	await expect(h.applier.apply(previous, next)).rejects.toBeInstanceOf(
+		InterfaceReplacedError,
+	);
+	expect(h.rules()).not.toContain(`iifname "${zone}"`);
+	expect(h.resets).toEqual([]);
+});
+
+test("retires deferred support once when the interface reread succeeds before the cleanup retry", async () => {
+	const { InterfaceReplacedError } = await import(
+		"../modules/network/interface-effect.ts"
+	);
+	const h = harness();
+	h.controls.failure = undefined;
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	const next = await h.readState();
+	h.controls.onCleanup = (step) => {
+		if (step === "flush") retireNetdev(zone);
+	};
+	await expect(h.applier.apply(previous, next)).rejects.toBeInstanceOf(
+		InterfaceReplacedError,
+	);
+	expect(h.support.has(h.modemMark)).toBe(true);
+
+	h.controls.onCleanup = () => {};
+	await h.applier.apply(previous, await h.readState());
+	await h.applier.retryPendingCleanup();
+
+	expect([...h.support.keys()]).toEqual([h.survivorMark]);
+	expect(h.flushed).toEqual([h.modemMark, h.modemMark]);
+	expect(h.resets).toEqual([
+		{ iface: modem, linkId: mintLinkId(`port:${modem}`) },
+	]);
 });

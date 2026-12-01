@@ -306,6 +306,7 @@ export class UplinkSteeringApplier {
 	): Promise<void> {
 		let invalidated: InterfaceReplacedError | undefined;
 		for (const route of routes) {
+			const key = retirementWorkKey(route);
 			try {
 				await interfaceEffect(current, () =>
 					this.#deps.flushConntrack(route.mark),
@@ -314,7 +315,6 @@ export class UplinkSteeringApplier {
 					this.#deps.removeRoute(route, current),
 				);
 			} catch (error) {
-				const key = retirementWorkKey(route);
 				if (
 					!this.#pendingRetirements.some(
 						(pending) => retirementWorkKey(pending) === key,
@@ -329,11 +329,16 @@ export class UplinkSteeringApplier {
 				this.#warnCleanupFailure(route, error);
 				continue;
 			}
+			this.#pendingRetirements = this.#pendingRetirements.filter(
+				(pending) => retirementWorkKey(pending) !== key,
+			);
 			if (route.notifyReset)
-				this.#deps.publishFlowsReset({
-					iface: route.ifname,
-					linkId: mintLinkId(route.identity),
-				});
+				interfaceEffect(current, () =>
+					this.#deps.publishFlowsReset({
+						iface: route.ifname,
+						linkId: mintLinkId(route.identity),
+					}),
+				);
 		}
 		if (invalidated) throw invalidated;
 	}
