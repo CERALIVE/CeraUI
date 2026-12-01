@@ -1051,6 +1051,11 @@ HIMI chain.
 
 ### First-sight USB bond admission [EXISTS]
 
+`netif-admission.ts` owns poll freshness, netif publication epochs and the
+covering-read wait. `netdev-lifetime.ts` remains the kernel lifetime authority;
+`network-interfaces.ts` still owns the row map, scan settlement subscriptions,
+and synchronous publication.
+
 Transport classification, scan coverage and admission are separate facts.
 The OS netif refresh issues an asynchronous read of
 `/sys/class/net/<if>/device/subsystem` for each unsettled name without positive
