@@ -68,9 +68,11 @@ export interface UplinkSteeringApplierDeps {
 	publishFlowsReset(event: UplinkFlowsResetEvent): void;
 }
 
+type RetiringRoute = UplinkRoutePlan & { readonly notifyReset?: true };
+
 export class UplinkSteeringApplier {
 	readonly #deps: UplinkSteeringApplierDeps;
-	#pendingRetirements: UplinkRoutePlan[] = [];
+	#pendingRetirements: RetiringRoute[] = [];
 	// Writes a failed check left in place, with the netdev their table route names.
 	#unrolled: Array<{
 		readonly effects: UnrolledRouteEffects;
@@ -92,6 +94,9 @@ export class UplinkSteeringApplier {
 			previous === undefined || isDesiredSteeringStateCurrent(previous);
 		const provisioned: RouteProvisioning[] = [];
 		const removedSupport: UplinkRoutePlan[] = [];
+		let deferredRoutes: readonly UplinkRoutePlan[] = [];
+		const canRestorePrevious = () =>
+			deferredRoutes.length === 0 && previousCurrent();
 		const wasActive = (previous?.clientZones.length ?? 0) > 0;
 		const isActive = next.clientZones.length > 0;
 		let activatedService = false;
@@ -116,13 +121,12 @@ export class UplinkSteeringApplier {
 				previous?.routes ?? [],
 				next.routes,
 			);
-			if (removedRoutes.length > 0 && previous !== undefined) {
-				const retain = previousCurrent();
-				const transition = retain
-					? transitionState(previous, next, removedRoutes)
-					: next;
-				const transitionCurrent = () =>
-					current() && (!retain || previousCurrent());
+			if (removedRoutes.length > 0 && !previousCurrent()) {
+				// No authorized transition exists; publish next before retiring stale support.
+				deferredRoutes = removedRoutes;
+			} else if (removedRoutes.length > 0 && previous !== undefined) {
+				const transition = transitionState(previous, next, removedRoutes);
+				const transitionCurrent = () => current() && previousCurrent();
 				await interfaceEffect(transitionCurrent, () =>
 					this.#deps.applyRuleset(
 						buildShareRuleset(transition),
@@ -132,13 +136,24 @@ export class UplinkSteeringApplier {
 					),
 				);
 				transitionPublished = true;
-				for (const route of removedRoutes) {
-					await interfaceEffect(current, () =>
-						this.#deps.flushConntrack(route.mark),
-					);
-					await interfaceEffect(current, () =>
-						this.#deps.removeRoute(route, current),
-					);
+				for (const [index, route] of removedRoutes.entries()) {
+					try {
+						await interfaceEffect(current, () =>
+							this.#deps.flushConntrack(route.mark),
+						);
+						await interfaceEffect(current, () =>
+							this.#deps.removeRoute(route, current),
+						);
+					} catch (error) {
+						if (
+							error instanceof InterfaceReplacedError ||
+							previousCurrent() ||
+							!current()
+						)
+							throw error;
+						deferredRoutes = removedRoutes.slice(index);
+						break;
+					}
 					removedSupport.push(route);
 					interfaceEffect(current, () =>
 						this.#deps.publishFlowsReset({
@@ -152,7 +167,7 @@ export class UplinkSteeringApplier {
 			if (!isActive) {
 				await interfaceEffect(current, () => this.#deps.deactivateSharing());
 				stateCommitted = true;
-				await this.#retireRecoveredRoutes(staleRecoveredRoutes);
+				await this.#retireStaleRoutes(staleRecoveredRoutes);
 				await this.#deps.setIpForwarding(false);
 			} else {
 				const mode = wasActive ? "reload" : "activate";
@@ -161,17 +176,30 @@ export class UplinkSteeringApplier {
 						buildShareRuleset(next),
 						mode,
 						current,
-						previousCurrent,
+						canRestorePrevious,
 					),
 				);
 				activatedService = mode === "activate";
-				stateCommitted = true;
-				await this.#retireRecoveredRoutes(staleRecoveredRoutes);
+				if (deferredRoutes.length > 0) {
+					// Withdraw this publication if its own authority is lost during cleanup.
+					transitionPublished = true;
+				} else {
+					stateCommitted = true;
+				}
+				await this.#retireStaleRoutes(staleRecoveredRoutes);
 				if (!wasActive)
 					await interfaceEffect(current, () =>
 						this.#deps.setIpForwarding(true),
 					);
 			}
+			if (deferredRoutes.length > 0)
+				await this.#retireStaleRoutes(
+					recoveredRoutePlans(deferredRoutes, next.routes).map((route) => ({
+						...route,
+						notifyReset: true,
+					})),
+					current,
+				);
 			interfaceEffect(current, () => {
 				this.#committedRoutes = next.routes;
 			});
@@ -199,8 +227,8 @@ export class UplinkSteeringApplier {
 			if (!stateCommitted) {
 				for (const route of removedSupport.reverse()) {
 					try {
-						if (previousCurrent())
-							await this.#deps.ensureRoute(route, previousCurrent);
+						if (canRestorePrevious())
+							await this.#deps.ensureRoute(route, canRestorePrevious);
 					} catch (restoreError) {
 						unroll(restoreError, previous);
 						rollbackErrors.push(restoreError);
@@ -208,8 +236,8 @@ export class UplinkSteeringApplier {
 				}
 				if (transitionPublished && previous !== undefined) {
 					try {
-						const restore = previousCurrent();
-						const guard = restore ? previousCurrent : undefined;
+						const restore = canRestorePrevious();
+						const guard = restore ? canRestorePrevious : undefined;
 						const rollback = restore
 							? previous
 							: { clientZones: [], uplinks: [] };
@@ -269,17 +297,22 @@ export class UplinkSteeringApplier {
 				this.#warnCleanupFailure(entry.effects.receipt.route, error);
 			}
 		}
-		await this.#retireRecoveredRoutes(routes);
+		await this.#retireStaleRoutes(routes);
 	}
 
-	async #retireRecoveredRoutes(
-		routes: readonly UplinkRoutePlan[],
+	async #retireStaleRoutes(
+		routes: readonly RetiringRoute[],
+		current?: InterfaceCheck,
 	): Promise<void> {
 		let invalidated: InterfaceReplacedError | undefined;
 		for (const route of routes) {
 			try {
-				await this.#deps.flushConntrack(route.mark);
-				await this.#deps.removeRoute(route);
+				await interfaceEffect(current, () =>
+					this.#deps.flushConntrack(route.mark),
+				);
+				await interfaceEffect(current, () =>
+					this.#deps.removeRoute(route, current),
+				);
 			} catch (error) {
 				const key = retirementWorkKey(route);
 				if (
@@ -294,7 +327,13 @@ export class UplinkSteeringApplier {
 					continue;
 				}
 				this.#warnCleanupFailure(route, error);
+				continue;
 			}
+			if (route.notifyReset)
+				this.#deps.publishFlowsReset({
+					iface: route.ifname,
+					linkId: mintLinkId(route.identity),
+				});
 		}
 		if (invalidated) throw invalidated;
 	}
@@ -324,10 +363,10 @@ function routeKey(route: UplinkRoutePlan): string {
 	return `${route.identity}\u0000${route.table}\u0000${route.mark}`;
 }
 
-function recoveredRoutePlans(
-	recovered: readonly UplinkRoutePlan[],
+function recoveredRoutePlans<T extends UplinkRoutePlan>(
+	recovered: readonly T[],
 	desired: readonly UplinkRoutePlan[],
-): UplinkRoutePlan[] {
+): T[] {
 	const retained = new Set(desired.map(recoveredRouteKey));
 	return recovered.filter((route) => !retained.has(recoveredRouteKey(route)));
 }

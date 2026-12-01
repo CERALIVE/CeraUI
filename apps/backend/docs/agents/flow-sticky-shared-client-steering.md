@@ -173,10 +173,16 @@ reconciles do not retry cleanup. A pending
 mark/table pair desired again by a successfully applied state is discarded without
 a flush. The cleanup
 snapshot advances only after forwarding succeeds and apply returns normally; a
-failed activation cannot discard pending work. Before commit, a failed transition
-restores removed support and reloads the previous ruleset when the previous
-interface snapshot still holds, and reloads an empty ruleset otherwise; new
-routes are rolled back after that.
+failed activation cannot discard pending work. If the previous plan has lost
+netdev authority, the applier publishes the validated next plan before retiring
+the stale support; a cleanup failure cannot roll back routes or rules for the
+survivors. This also applies if a cleanup refusal arrives after the previous
+plan lost authority during the drain but the next plan still holds. If the next
+plan loses authority during that cleanup, the applier withdraws its ruleset and
+requests a reread. Before commit, a failed transition restores removed support
+and reloads the previous ruleset when the previous interface snapshot still
+holds, and reloads an empty ruleset otherwise; new routes are rolled back after
+that.
 
 Interface-backed effects carry the snapshot through I/O preparation to the final
 kernel command or publication. The check combines the observed sysfs incarnation

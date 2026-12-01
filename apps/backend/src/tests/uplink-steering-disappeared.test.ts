@@ -1,0 +1,253 @@
+import { expect, test } from "bun:test";
+import { mintLinkId } from "../modules/modems/physical-identity.ts";
+import { retireNetdev } from "../modules/network/netdev-lifetime.ts";
+import type { NetworkInterface } from "../modules/network/network-interfaces.ts";
+import {
+	type UplinkRoutePlan,
+	UplinkSteeringApplier,
+} from "../modules/network/uplink-steering/applier.ts";
+import type { UplinkFlowsResetEvent } from "../modules/network/uplink-steering/contracts.ts";
+import { stableUplinkMark } from "../modules/network/uplink-steering/ruleset.ts";
+import { readReadySteeringState } from "./uplink-steering-test-fixtures.ts";
+
+const zone = "ethf2zone";
+const survivor = "ethf2stay";
+const modem = "wwanf2gone";
+
+function netif(ip: string): NetworkInterface {
+	return {
+		ip,
+		netmask: "255.255.255.0",
+		tp: 0,
+		txb: 0,
+		rxb: 0,
+		enabled: true,
+		error: 0,
+	};
+}
+
+function harness({ withSurvivor = true } = {}) {
+	const interfaces: Record<string, NetworkInterface> = {
+		[zone]: netif("10.90.0.1"),
+		...(withSurvivor ? { [survivor]: netif("192.0.2.14") } : {}),
+		[modem]: netif("198.51.100.2"),
+	};
+	const modemIdentity = `port:${modem}`;
+	const modemMark = stableUplinkMark(modemIdentity);
+	const survivorMark = stableUplinkMark(`port:${survivor}`);
+	const support = new Map<number, UplinkRoutePlan>();
+	const resets: UplinkFlowsResetEvent[] = [];
+	const controls: {
+		failure: "flush" | "remove" | undefined;
+		modemIdentity: string;
+		onCleanup: () => void;
+	} = {
+		failure: "flush",
+		modemIdentity,
+		onCleanup: () => {},
+	};
+	const refusal = new Error("fixture: conntrack cleanup denied");
+	const flushed: number[] = [];
+	let installed = "";
+	let forwarding = false;
+	const applier = new UplinkSteeringApplier({
+		discoverRoutes: async () => [],
+		ensureRoute: async (route) => {
+			const changed = !support.has(route.mark);
+			support.set(route.mark, route);
+			return { route, changed };
+		},
+		rollbackRoute: async ({ route }) => {
+			support.delete(route.mark);
+		},
+		removeRoute: async (route) => {
+			if (route.mark === modemMark && controls.failure === "remove")
+				throw refusal;
+			support.delete(route.mark);
+		},
+		applyRuleset: async (ruleset) => {
+			installed = ruleset;
+		},
+		deactivateSharing: async () => {
+			installed = "";
+		},
+		flushConntrack: async (mark) => {
+			flushed.push(mark);
+			if (mark === modemMark) {
+				controls.onCleanup();
+				if (controls.failure === "flush") throw refusal;
+			}
+		},
+		setIpForwarding: async (enabled) => {
+			forwarding = enabled;
+		},
+		publishFlowsReset: (event) => {
+			resets.push(event);
+		},
+	});
+	const readState = (down?: string) =>
+		readReadySteeringState({
+			interfaces: () => interfaces,
+			health: () =>
+				down === undefined
+					? []
+					: [
+							{
+								iface: down,
+								kind: "cellular",
+								state: "down",
+								weight: 0,
+								lastTransition: 1,
+								staleAt: 10,
+								probes: { successes: 0, failures: 0 },
+								signals: {},
+							},
+						],
+			wifiIdentity: () => undefined,
+			physicalIdentity: (ifname) =>
+				ifname === modem ? controls.modemIdentity : `port:${ifname}`,
+			markForIdentity: stableUplinkMark,
+			isBondCandidate: () => false,
+			isClientZone: (ifname) => ifname === zone,
+			planRoute: async (candidate) => ({
+				...candidate,
+				table: String(30_000 + ((candidate.mark >>> 8) & 0xffff)),
+				managed: true,
+			}),
+		});
+	return {
+		applier,
+		controls,
+		readState,
+		interfaces,
+		modemMark,
+		survivorMark,
+		refusal,
+		flushed,
+		support,
+		resets,
+		rules: () => installed,
+		forwarding: () => forwarding,
+	};
+}
+
+test("keeps the final survivor steering and NAT when a vanished modem's conntrack cleanup is refused", async () => {
+	const h = harness();
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	const next = await h.readState();
+	await h.applier.apply(previous, next).catch((error: unknown) => {
+		// Historical control rolled back on this error; the final rules are the contract.
+		if (error !== h.refusal) throw error;
+	});
+
+	expect(h.flushed).toEqual([h.modemMark]);
+	expect(h.rules()).toContain(
+		'vmap @uplink_verdicts comment "select client uplink"',
+	);
+	expect(h.rules()).toContain(`oifname "${survivor}" masquerade`);
+});
+
+test.each(["flush", "remove"] as const)(
+	"keeps the survivor's rules and new route through repeated %s failures and retires the modem once cleanup succeeds",
+	async (failure) => {
+		const h = harness({ withSurvivor: false });
+		h.controls.failure = failure;
+		const previous = await h.readState();
+		await h.applier.apply(undefined, previous);
+
+		h.interfaces[survivor] = netif("192.0.2.14");
+		delete h.interfaces[modem];
+		await h.applier.apply(previous, await h.readState());
+		await h.applier.retryPendingCleanup();
+		await h.applier.retryPendingCleanup();
+
+		const installed = h.rules();
+		expect(installed).toContain(
+			'vmap @uplink_verdicts comment "select client uplink"',
+		);
+		expect(installed).toContain(`oifname "${survivor}" masquerade`);
+		expect(installed).not.toContain(`oifname "${modem}"`);
+		expect(h.forwarding()).toBe(true);
+		expect(h.support.get(h.survivorMark)?.ifname).toBe(survivor);
+		expect(h.support.has(h.modemMark)).toBe(true);
+		expect(h.flushed).toEqual([h.modemMark, h.modemMark, h.modemMark]);
+		expect(h.resets).toEqual([]);
+
+		h.controls.failure = undefined;
+		await h.applier.retryPendingCleanup();
+		await h.applier.retryPendingCleanup();
+
+		expect(h.rules()).toBe(installed);
+		expect([...h.support.keys()]).toEqual([h.survivorMark]);
+		expect(h.flushed).toEqual(Array<number>(4).fill(h.modemMark));
+		expect(h.resets).toEqual([
+			{ iface: modem, linkId: mintLinkId(`port:${modem}`) },
+		]);
+	},
+);
+
+test("leaves no selection, flow restore, or NAT when the vanished modem was the only uplink", async () => {
+	const h = harness({ withSurvivor: false });
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	await h.applier.apply(previous, await h.readState());
+	await h.applier.retryPendingCleanup();
+
+	expect(h.rules()).not.toContain("vmap @uplink_verdicts");
+	expect(h.rules()).not.toContain("restore client flow");
+	expect(h.rules()).not.toContain("masquerade");
+	expect(h.flushed).toEqual([h.modemMark, h.modemMark]);
+});
+
+test("a modem replacement under the same name gets only its own rules and keeps its support", async () => {
+	const h = harness();
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	retireNetdev(modem);
+	h.controls.modemIdentity = "port:replacement";
+	const replacementMark = stableUplinkMark(h.controls.modemIdentity);
+	await h.applier.apply(previous, await h.readState());
+	const installed = h.rules();
+	const hex = (mark: number) => `0x${mark.toString(16)}`;
+	expect(installed).not.toContain(hex(h.modemMark));
+	expect(installed).toContain(
+		`${hex(replacementMark)} oifname "${modem}" masquerade`,
+	);
+	expect(installed).toContain(`oifname "${survivor}" masquerade`);
+
+	h.controls.failure = undefined;
+	await h.applier.retryPendingCleanup();
+
+	expect(h.rules()).toBe(installed);
+	expect(h.flushed).toEqual([h.modemMark, h.modemMark]);
+	expect([...h.support.keys()]).toEqual([h.survivorMark, replacementMark]);
+});
+
+test("keeps survivor steering if the modem disappears during a live hard-down flush", async () => {
+	const h = harness();
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	// The modem is no longer an uplink candidate, but its netdev is still current
+	// when the hard-down transition begins.
+	const next = await h.readState(modem);
+	h.controls.onCleanup = () => {
+		delete h.interfaces[modem];
+	};
+	await h.applier.apply(previous, next);
+
+	expect(h.rules()).toContain(
+		'vmap @uplink_verdicts comment "select client uplink"',
+	);
+	expect(h.rules()).toContain(`oifname "${survivor}" masquerade`);
+	expect(h.rules()).not.toContain(`oifname "${modem}"`);
+	expect(h.support.get(h.survivorMark)?.ifname).toBe(survivor);
+	expect(h.support.has(h.modemMark)).toBe(true);
+	expect(h.resets).toEqual([]);
+});

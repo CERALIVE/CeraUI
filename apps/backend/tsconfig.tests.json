@@ -13,6 +13,7 @@
 		"src/tests/engine-recovery-boot-cache.test.ts",
 		"src/tests/engine-recovery-evidence.test.ts",
 		"src/tests/uplink-steering-state.test.ts",
+		"src/tests/uplink-steering-disappeared.test.ts",
 		"src/tests/wifi-hotspot-terminal-outcomes.test.ts",
 		"src/tests/wifi-hotspot.test.ts",
 		"src/tests/wifi-radio-identity.test.ts",

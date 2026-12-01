@@ -188,7 +188,11 @@ fail-soft: the WebSocket server is already bound, boot continues through
 `guardNonCritical`, and the typed unavailable state remains visible.
 If an apply fails after publishing the transition but before committing the final
 state, the applier restores removed support and reloads the previous ruleset before
-rolling back newly provisioned routes.
+rolling back newly provisioned routes, only restoring the previous ruleset and
+support if its interface snapshot still holds. If the previous plan has lost
+interface authority but the next plan is valid, the applier publishes the next
+ruleset and its route support before attempting stale cleanup. Cleanup failures
+then use the pending-retirement path without taking surviving uplinks offline.
 
 ## Verification
 
