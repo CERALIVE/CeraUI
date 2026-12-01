@@ -78,7 +78,9 @@ export class UplinkSteeringApplier {
 		readonly effects: UnrolledRouteEffects;
 		readonly netdev: InterfaceCheck | undefined;
 	}> = [];
-	#committedRoutes: readonly UplinkRoutePlan[] = [];
+	#committedState?: PreparedSteeringState;
+	// A reread can still use the old plan after its route support was retired.
+	readonly #retiredBeforeCommit = new Set<string>();
 	readonly #cleanupFailures = new Set<string>();
 
 	constructor(deps: UplinkSteeringApplierDeps) {
@@ -96,7 +98,9 @@ export class UplinkSteeringApplier {
 		const removedSupport: UplinkRoutePlan[] = [];
 		let deferredRoutes: readonly UplinkRoutePlan[] = [];
 		const canRestorePrevious = () =>
-			deferredRoutes.length === 0 && previousCurrent();
+			deferredRoutes.length === 0 &&
+			this.#retiredBeforeCommit.size === 0 &&
+			previousCurrent();
 		const wasActive = (previous?.clientZones.length ?? 0) > 0;
 		const isActive = next.clientZones.length > 0;
 		let activatedService = false;
@@ -121,7 +125,7 @@ export class UplinkSteeringApplier {
 				previous?.routes ?? [],
 				next.routes,
 			);
-			if (removedRoutes.length > 0 && !previousCurrent()) {
+			if (removedRoutes.length > 0 && !canRestorePrevious()) {
 				// No authorized transition exists; publish next before retiring stale support.
 				deferredRoutes = removedRoutes;
 			} else if (removedRoutes.length > 0 && previous !== undefined) {
@@ -192,16 +196,22 @@ export class UplinkSteeringApplier {
 						this.#deps.setIpForwarding(true),
 					);
 			}
-			if (deferredRoutes.length > 0)
+			if (deferredRoutes.length > 0) {
+				for (const route of removedSupport)
+					this.#retiredBeforeCommit.add(retirementWorkKey(route));
 				await this.#retireStaleRoutes(
-					recoveredRoutePlans(deferredRoutes, next.routes).map((route) => ({
-						...route,
-						notifyReset: true,
-					})),
+					recoveredRoutePlans(deferredRoutes, next.routes)
+						.filter(
+							(route) =>
+								!this.#retiredBeforeCommit.has(retirementWorkKey(route)),
+						)
+						.map((route) => ({ ...route, notifyReset: true })),
 					current,
 				);
+			}
 			interfaceEffect(current, () => {
-				this.#committedRoutes = next.routes;
+				this.#committedState = next;
+				this.#retiredBeforeCommit.clear();
 			});
 		} catch (error) {
 			const rollbackErrors: unknown[] = [];
@@ -278,13 +288,15 @@ export class UplinkSteeringApplier {
 	}
 
 	async retryPendingCleanup(): Promise<void> {
+		const committed = this.#committedState;
+		const committedRoutes = committed?.routes ?? [];
 		const routes = recoveredRoutePlans(
 			this.#pendingRetirements,
-			this.#committedRoutes,
+			committedRoutes,
 		);
 		this.#pendingRetirements = [];
 		// A state committed since then adopted support it owns by mark and table.
-		const owned = new Set(this.#committedRoutes.map(recoveredRouteKey));
+		const owned = new Set(committedRoutes.map(recoveredRouteKey));
 		const unrolled = this.#unrolled.filter(
 			({ effects }) => !owned.has(recoveredRouteKey(effects.receipt.route)),
 		);
@@ -297,12 +309,17 @@ export class UplinkSteeringApplier {
 				this.#warnCleanupFailure(entry.effects.receipt.route, error);
 			}
 		}
-		await this.#retireStaleRoutes(routes);
+		await this.#retireStaleRoutes(
+			routes,
+			undefined,
+			committed && (() => isDesiredSteeringStateCurrent(committed)),
+		);
 	}
 
 	async #retireStaleRoutes(
 		routes: readonly RetiringRoute[],
 		current?: InterfaceCheck,
+		resetCurrent = current,
 	): Promise<void> {
 		let invalidated: InterfaceReplacedError | undefined;
 		for (const route of routes) {
@@ -332,13 +349,16 @@ export class UplinkSteeringApplier {
 			this.#pendingRetirements = this.#pendingRetirements.filter(
 				(pending) => retirementWorkKey(pending) !== key,
 			);
-			if (route.notifyReset)
-				interfaceEffect(current, () =>
-					this.#deps.publishFlowsReset({
-						iface: route.ifname,
-						linkId: mintLinkId(route.identity),
-					}),
-				);
+			if (current !== undefined) this.#retiredBeforeCommit.add(key);
+			if (!route.notifyReset) continue;
+			if (resetCurrent?.() === false) {
+				invalidated ??= new InterfaceReplacedError();
+				continue;
+			}
+			this.#deps.publishFlowsReset({
+				iface: route.ifname,
+				linkId: mintLinkId(route.identity),
+			});
 		}
 		if (invalidated) throw invalidated;
 	}

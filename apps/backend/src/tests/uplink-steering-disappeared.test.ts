@@ -13,6 +13,7 @@ import { readReadySteeringState } from "./uplink-steering-test-fixtures.ts";
 const zone = "ethf2zone";
 const survivor = "ethf2stay";
 const modem = "wwanf2gone";
+const sibling = "wwanf2sibling";
 
 function netif(ip: string): NetworkInterface {
 	return {
@@ -40,7 +41,7 @@ function harness({ withSurvivor = true } = {}) {
 	const controls: {
 		failure: "flush" | "remove" | undefined;
 		modemIdentity: string;
-		onCleanup: (step: "flush" | "remove") => void;
+		onCleanup: (step: "flush" | "remove", mark: number) => void;
 	} = {
 		failure: "flush",
 		modemIdentity,
@@ -64,7 +65,7 @@ function harness({ withSurvivor = true } = {}) {
 			if (route.mark === modemMark && controls.failure === "remove")
 				throw refusal;
 			support.delete(route.mark);
-			if (route.mark === modemMark) controls.onCleanup("remove");
+			controls.onCleanup("remove", route.mark);
 		},
 		applyRuleset: async (ruleset) => {
 			installed = ruleset;
@@ -74,10 +75,8 @@ function harness({ withSurvivor = true } = {}) {
 		},
 		flushConntrack: async (mark) => {
 			flushed.push(mark);
-			if (mark === modemMark) {
-				controls.onCleanup("flush");
-				if (controls.failure === "flush") throw refusal;
-			}
+			controls.onCleanup("flush", mark);
+			if (mark === modemMark && controls.failure === "flush") throw refusal;
 		},
 		setIpForwarding: async (enabled) => {
 			forwarding = enabled;
@@ -302,5 +301,61 @@ test("retires deferred support once when the interface reread succeeds before th
 	expect(h.flushed).toEqual([h.modemMark, h.modemMark]);
 	expect(h.resets).toEqual([
 		{ iface: modem, linkId: mintLinkId(`port:${modem}`) },
+	]);
+});
+
+test("does not announce a stale reset if a pending cleanup retry loses its client zone", async () => {
+	const { InterfaceReplacedError } = await import(
+		"../modules/network/interface-effect.ts"
+	);
+	const h = harness();
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	await h.applier.apply(previous, await h.readState());
+	h.controls.failure = undefined;
+	h.controls.onCleanup = (step) => {
+		if (step === "remove") retireNetdev(zone);
+	};
+
+	await expect(h.applier.retryPendingCleanup()).rejects.toBeInstanceOf(
+		InterfaceReplacedError,
+	);
+	expect(h.support.has(h.modemMark)).toBe(false);
+	expect(h.resets).toEqual([]);
+});
+
+test("does not reflush a completed retirement when a different retirement forces a reread", async () => {
+	const { InterfaceReplacedError } = await import(
+		"../modules/network/interface-effect.ts"
+	);
+	const h = harness();
+	const siblingMark = stableUplinkMark(`port:${sibling}`);
+	h.controls.failure = undefined;
+	h.interfaces[sibling] = netif("203.0.113.3");
+	const previous = await h.readState();
+	await h.applier.apply(undefined, previous);
+
+	delete h.interfaces[modem];
+	delete h.interfaces[sibling];
+	h.controls.onCleanup = (step, mark) => {
+		if (step === "flush" && mark === siblingMark) retireNetdev(zone);
+	};
+
+	const next = await h.readState();
+	await expect(h.applier.apply(previous, next)).rejects.toBeInstanceOf(
+		InterfaceReplacedError,
+	);
+	expect([...h.support.keys()]).toEqual([h.survivorMark, siblingMark]);
+	h.controls.onCleanup = () => {};
+	await h.applier.apply(previous, await h.readState());
+	await h.applier.retryPendingCleanup();
+
+	expect([...h.support.keys()]).toEqual([h.survivorMark]);
+	expect(h.flushed).toEqual([h.modemMark, siblingMark, siblingMark]);
+	expect(h.resets).toEqual([
+		{ iface: modem, linkId: mintLinkId(`port:${modem}`) },
+		{ iface: sibling, linkId: mintLinkId(`port:${sibling}`) },
 	]);
 });
