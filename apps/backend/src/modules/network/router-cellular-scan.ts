@@ -15,39 +15,6 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-/*
- * Reading the USB descriptors behind each enumerated network interface.
- *
- * This is the effectful half of the router-cellular classification; the rule
- * itself is the pure `usb-net-classifier.ts`. The split is the same one
- * `policy-route-check.ts` uses — an async read feeds a cache, and the
- * synchronous netif payload assembly reads that cache — because
- * `netIfBuildMsg()` cannot await anything.
- *
- * WHY SYSFS AND NOT `udevadm`. Everything the CLASSIFICATION needs is a handful
- * of small files under `/sys/class/net/<if>/device/..`: `idVendor`, `idProduct`,
- * the string descriptors, and one `bInterfaceClass`/`SubClass`/`Protocol` triple
- * per interface of the physical device. No process is spawned at all, so this
- * costs nothing on the 5 s netif cadence and cannot fail the way a spawn can. It
- * is also the SAME source the bench inventory sweep reads, so a fixture captured
- * from the board is byte-comparable with what this parses.
- *
- * The NAME resolution needs one thing sysfs does not hold — the usb.ids model
- * for a dongle that publishes a device-class string instead of a model — so
- * udev's own database file for the parent USB device is READ (never spawned),
- * see `readUdevDatabaseNames`.
- *
- * WHAT IS DELIBERATELY NOT READ: the interface NAME. It is used as a map key
- * and as the path segment that finds the device, and never as an input to any
- * decision — see `usb-net-classifier.ts`'s naming rule.
- *
- * FAILURE POSTURE: total. A missing `device` symlink (a PCIe NIC, loopback), an
- * unreadable attribute, a device with no `idVendor` (not USB) — each yields NO
- * marker for that interface and never throws into the netif loop.
- */
-
-import { readdir, readlink, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
 import {
 	canonicalModemIdPath,
 	deriveModemStableKey,
@@ -76,7 +43,6 @@ import {
 import {
 	classifyUsbNetDevice,
 	modelLabel,
-	type UsbInterfaceDescriptor,
 	type UsbNetClass,
 	type UsbNetClassification,
 	type UsbNetDevice,
@@ -84,6 +50,19 @@ import {
 	vendorLabel,
 	vidPidOf,
 } from "./usb-net-classifier.ts";
+import {
+	defaultListDir,
+	defaultReadAttr,
+	defaultReadLinkName,
+	defaultReadLinkResult,
+	defaultResolveLink,
+	type NetdevBus,
+	readNetdevBus as readNetdevBusFromSysfs,
+	readUsbNetDevice as readUsbNetDeviceFromSysfs,
+	type UsbNetSysfsDeps,
+} from "./usb-net-sysfs.ts";
+
+export type { LinkRead, NetdevBus } from "./usb-net-sysfs.ts";
 
 /**
  * Internal classification of a router-mode cellular dongle. The `netif` wire
@@ -112,74 +91,13 @@ export type RouterCellularMarker = {
 	serial?: string;
 };
 
-export type LinkRead =
-	| { readonly ok: true; readonly target: string }
-	| { readonly ok: false; readonly code: string };
-export type NetdevBus =
-	| { readonly kind: "bus"; readonly bus: string }
-	| { readonly kind: "no-device" | "vanished" }
-	| { readonly kind: "unreadable"; readonly code: string };
-
-export type RouterCellularScanDeps = {
-	readLinkResult?: (path: string) => Promise<LinkRead>;
+export type RouterCellularScanDeps = UsbNetSysfsDeps & {
 	/** Absent for isolated reader fixtures; production uses device config. */
 	sharedSerials?: {
 		load(): readonly string[];
 		save(hashes: string[]): void;
 	};
-	/** Root the sysfs paths are resolved under. `/` in production. */
-	sysfsRoot: string;
-	/** Directory udev persists its device database in. */
-	udevDataRoot: string;
-	listDir: (path: string) => Promise<string[]>;
-	readAttr: (path: string) => Promise<string | undefined>;
-	/** Resolve a symlink to its target path; used for `device` and `driver`. */
-	resolveLink: (path: string) => Promise<string | undefined>;
-	/** Read the basename a symlink points at (the bound driver's name). */
-	readLinkName: (path: string) => Promise<string | undefined>;
 };
-
-async function defaultListDir(path: string): Promise<string[]> {
-	return await readdir(path);
-}
-
-async function defaultReadAttr(path: string): Promise<string | undefined> {
-	try {
-		return (await Bun.file(path).text()).trim();
-	} catch {
-		return undefined;
-	}
-}
-
-async function defaultResolveLink(path: string): Promise<string | undefined> {
-	try {
-		return await realpath(path);
-	} catch {
-		return undefined;
-	}
-}
-
-async function defaultReadLinkName(path: string): Promise<string | undefined> {
-	try {
-		return basename(await readlink(path));
-	} catch {
-		return undefined;
-	}
-}
-
-async function defaultReadLinkResult(path: string): Promise<LinkRead> {
-	try {
-		return { ok: true, target: await readlink(path) };
-	} catch (error) {
-		const code =
-			error instanceof Error &&
-			"code" in error &&
-			typeof error.code === "string"
-				? error.code
-				: "UNKNOWN";
-		return { ok: false, code };
-	}
-}
 
 export const defaultRouterCellularScanDeps: RouterCellularScanDeps = {
 	sharedSerials: {
@@ -199,223 +117,18 @@ export const defaultRouterCellularScanDeps: RouterCellularScanDeps = {
 };
 
 /** Parse a sysfs hex-byte attribute (`"0a"`, `"ff"`); `undefined` when unusable. */
-function hexByte(raw: string | undefined): number | undefined {
-	if (raw === undefined) return undefined;
-	const digits = /^[0-9a-fA-F]{1,2}$/.exec(raw.trim())?.[0];
-	if (digits === undefined) return undefined;
-	const value = Number.parseInt(digits, 16);
-	return Number.isNaN(value) ? undefined : value;
-}
-
-/** Parse a sysfs 4-hex id (`idVendor`/`idProduct`); `undefined` when unusable. */
-function hexId(raw: string | undefined): string | undefined {
-	if (raw === undefined) return undefined;
-	const id = /^[0-9a-fA-F]{4}$/.exec(raw.trim())?.[0];
-	return id?.toLowerCase();
-}
-
-// A USB interface directory under a device: `<busid>:<config>.<interface>`,
-// e.g. `1-1.3.2:1.0`. Matching the SHAPE keeps unrelated sysfs entries
-// (`power/`, `ep_00`, `driver`) out without an allowlist of names to maintain.
-const USB_INTERFACE_DIR_RE = /^[\d-]+[\d.]*:\d+\.\d+$/;
-
-async function readInterfaceDescriptor(
-	dir: string,
-	deps: RouterCellularScanDeps,
-): Promise<UsbInterfaceDescriptor | undefined> {
-	const [cls, sub, proto] = await Promise.all([
-		deps.readAttr(join(dir, "bInterfaceClass")),
-		deps.readAttr(join(dir, "bInterfaceSubClass")),
-		deps.readAttr(join(dir, "bInterfaceProtocol")),
-	]);
-	const interfaceClass = hexByte(cls);
-	const interfaceSubClass = hexByte(sub);
-	const interfaceProtocol = hexByte(proto);
-	if (
-		interfaceClass === undefined ||
-		interfaceSubClass === undefined ||
-		interfaceProtocol === undefined
-	) {
-		// An interface whose descriptors cannot be read is SKIPPED, never
-		// defaulted to zeros — 0x00/0x00/0x00 is a real (per-interface class)
-		// value the classifier would then reason about.
-		return undefined;
-	}
-	const driver = await deps.readLinkName(join(dir, "driver"));
-	return {
-		interfaceClass,
-		interfaceSubClass,
-		interfaceProtocol,
-		...(driver !== undefined ? { driver } : {}),
-	};
-}
-
-/**
- * The udev database entry for a USB device is keyed by its CHARACTER-DEVICE
- * number, not by its bus id: `/run/udev/data/c<major>:<minor>`. usbfs is major
- * 189 and packs 128 devices per bus, which is what this arithmetic undoes.
- */
-const USBFS_MAJOR = 189;
-const USBFS_DEVICES_PER_BUS = 128;
-
-function decimal(raw: string | undefined): number | undefined {
-	if (raw === undefined) return undefined;
-	if (!/^\d+$/.test(raw.trim())) return undefined;
-	const value = Number.parseInt(raw.trim(), 10);
-	return Number.isSafeInteger(value) ? value : undefined;
-}
-
-/**
- * The hwdb-resolved vendor/model names udev recorded for a USB device.
- *
- * WHY THE DEVICE AND NOT THE NETDEV. On this bench the second Huawei HiLink's
- * netdev carries NO udev properties at all — its db entry is a bare
- * `E:ID_RENAMING=1`, because two physically distinct units ship ONE factory MAC
- * (`0c:5b:8f:27:9a:64`), so systemd's `73-usb-net-by-mac.link` tried to rename
- * BOTH to `enx0c5b8f279a64`, the second rename failed `-EEXIST`, and udev never
- * committed the rest of that device's properties. Its parent USB device is a
- * separate udev device whose entry is complete, so reading THERE is what makes
- * the name resolution immune to the collision rather than a victim of it.
- *
- * Parsed rather than spawned (`udevadm info`) to keep this module's zero-spawn
- * posture on the 5 s netif cadence: the entry is a small line-oriented text file
- * whose property lines are prefixed `E:`.
- */
-async function readUdevDeviceProperties(
-	deviceDir: string,
-	deps: RouterCellularScanDeps,
-): Promise<{
-	databaseVendor?: string;
-	databaseModel?: string;
-	idPath?: string;
-}> {
-	const [busRaw, devRaw] = await Promise.all([
-		deps.readAttr(join(deviceDir, "busnum")),
-		deps.readAttr(join(deviceDir, "devnum")),
-	]);
-	const busnum = decimal(busRaw);
-	const devnum = decimal(devRaw);
-	if (
-		busnum === undefined ||
-		devnum === undefined ||
-		busnum < 1 ||
-		devnum < 1
-	) {
-		return {};
-	}
-
-	const minor = (busnum - 1) * USBFS_DEVICES_PER_BUS + (devnum - 1);
-	const raw = await deps.readAttr(
-		join(deps.udevDataRoot, `c${USBFS_MAJOR}:${minor}`),
-	);
-	if (raw === undefined) return {};
-
-	let databaseVendor: string | undefined;
-	let databaseModel: string | undefined;
-	let idPath: string | undefined;
-	for (const line of raw.split("\n")) {
-		if (!line.startsWith("E:")) continue;
-		const eq = line.indexOf("=");
-		if (eq < 0) continue;
-		const key = line.slice(2, eq);
-		const value = line.slice(eq + 1).trim();
-		if (value === "") continue;
-		if (key === "ID_VENDOR_FROM_DATABASE") databaseVendor = value;
-		else if (key === "ID_MODEL_FROM_DATABASE") databaseModel = value;
-		else if (key === "ID_PATH") idPath = value;
-	}
-	return {
-		...(databaseVendor !== undefined ? { databaseVendor } : {}),
-		...(databaseModel !== undefined ? { databaseModel } : {}),
-		...(idPath !== undefined ? { idPath } : {}),
-	};
-}
-
-/**
- * Resolve the USB device behind one network interface.
- *
- * `/sys/class/net/<if>/device` points at the USB INTERFACE the netdev belongs
- * to; its parent directory is the physical DEVICE, and that is what carries the
- * vendor/product ids and every sibling interface. Reading only the netdev's own
- * interface would miss the mass-storage companion and the AT/QMI ports — i.e.
- * exactly the descriptors the classification turns on.
- */
-export async function readUsbNetDevice(
+export function readUsbNetDevice(
 	ifname: string,
 	deps: RouterCellularScanDeps = defaultRouterCellularScanDeps,
 ): Promise<(UsbNetDevice & { usbParent: string }) | undefined> {
-	const netIfaceLink = join(deps.sysfsRoot, "sys/class/net", ifname, "device");
-	const ifaceDir = await deps.resolveLink(netIfaceLink);
-	if (ifaceDir === undefined) return undefined;
-
-	const deviceDir = dirname(ifaceDir);
-	const [vendorRaw, productRaw] = await Promise.all([
-		deps.readAttr(join(deviceDir, "idVendor")),
-		deps.readAttr(join(deviceDir, "idProduct")),
-	]);
-	const vendorId = hexId(vendorRaw);
-	const productId = hexId(productRaw);
-	// No USB ids ⇒ not a USB device (a PCIe NIC, a virtual link). Not a failure.
-	if (vendorId === undefined || productId === undefined) return undefined;
-
-	const [
-		manufacturer,
-		product,
-		serialNumber,
-		deviceClassRaw,
-		entries,
-		udevProperties,
-	] = await Promise.all([
-		deps.readAttr(join(deviceDir, "manufacturer")),
-		deps.readAttr(join(deviceDir, "product")),
-		deps.readAttr(join(deviceDir, "serial")),
-		deps.readAttr(join(deviceDir, "bDeviceClass")),
-		deps.listDir(deviceDir).catch(() => [] as string[]),
-		readUdevDeviceProperties(deviceDir, deps).catch(() => ({})),
-	]);
-
-	const interfaces: UsbInterfaceDescriptor[] = [];
-	for (const entry of entries
-		.filter((e) => USB_INTERFACE_DIR_RE.test(e))
-		.sort()) {
-		const descriptor = await readInterfaceDescriptor(
-			join(deviceDir, entry),
-			deps,
-		);
-		if (descriptor) interfaces.push(descriptor);
-	}
-
-	return {
-		vendorId,
-		productId,
-		bDeviceClass: hexByte(deviceClassRaw) ?? 0,
-		...(manufacturer ? { manufacturer } : {}),
-		...(product ? { product } : {}),
-		...(serialNumber ? { serialNumber } : {}),
-		...udevProperties,
-		usbParent: deviceDir,
-		interfaces,
-	};
+	return readUsbNetDeviceFromSysfs(ifname, deps);
 }
 
-export async function readNetdevBus(
+export function readNetdevBus(
 	ifname: string,
 	deps: RouterCellularScanDeps = defaultRouterCellularScanDeps,
 ): Promise<NetdevBus> {
-	const read = deps.readLinkResult ?? defaultReadLinkResult;
-	const path = join(deps.sysfsRoot, "sys/class/net", ifname);
-	let result = await read(join(path, "device/subsystem"));
-	if (!result.ok && result.code !== "ENOENT")
-		result = await read(join(path, "device/subsystem"));
-	if (result.ok) return { kind: "bus", bus: basename(result.target) };
-	if (result.code !== "ENOENT")
-		return { kind: "unreadable", code: result.code };
-	let device = await read(path);
-	if (!device.ok && device.code !== "ENOENT") device = await read(path);
-	if (device.ok) return { kind: "no-device" };
-	return device.code === "ENOENT"
-		? { kind: "vanished" }
-		: { kind: "unreadable", code: device.code };
+	return readNetdevBusFromSysfs(ifname, deps);
 }
 
 /**

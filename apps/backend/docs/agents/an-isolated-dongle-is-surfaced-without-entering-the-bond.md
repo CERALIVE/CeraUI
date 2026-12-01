@@ -133,8 +133,8 @@ Operator-reported, and reproduced on the bench: three such dongles, three
 anonymous wired rows.
 
 The descriptors that identify them were there the whole time.
-`modules/network/usb-net-classifier.ts` (pure) + `router-cellular-scan.ts`
-(sysfs + cache) read them and stamp a `router_cellular` marker on the netif wire
+`modules/network/usb-net-sysfs.ts` reads them, `usb-net-classifier.ts` classifies
+them, and the `router-cellular-scan.ts` cache feeds a `router_cellular` marker on the netif wire
 projection, with NO dependency on the netns layer, ModemManager, or any spawn.
 
 **THE INTERFACE NAME IS NEVER AN INPUT.** Not a prefix, not a suffix, nowhere.
@@ -292,7 +292,7 @@ reading there makes the resolution immune to the collision instead of a victim o
   precisely because MAC and ifname are both unreliable here); nothing in this repo
   should try to rename an interface. Do NOT add a udev rule, a `.link` override, or
   an ifname remap to CeraUI.
-- **Read, never spawned.** `readUdevDatabaseNames` (`router-cellular-scan.ts`) parses
+- **Read, never spawned.** `readUdevDeviceProperties` (`usb-net-sysfs.ts`) parses
   `/run/udev/data/c<major>:<minor>` directly, keeping this module's zero-spawn posture
   on the 5 s netif cadence. USB devices are keyed by their CHARACTER-DEVICE number,
   not their bus id: usbfs is major 189 and packs 128 devices per bus, so
