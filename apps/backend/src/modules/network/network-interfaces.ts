@@ -45,6 +45,10 @@ import {
 	shouldMockNetwork,
 } from "../../mocks/providers/network.ts";
 import { isRuntimeConfigAvailable } from "../config.ts";
+import {
+	publishUsbDevices,
+	USB_DEVICE_POLL_INTERVAL_MS,
+} from "../devices/usb-devices-wire.ts";
 import { isMappableEntry } from "../streaming/bind-map.ts";
 import { isBondLinkMappable, peekBondKeys } from "../streaming/bond-entry.ts";
 // Type-only: erased at build time, so it adds no runtime edge back into
@@ -929,6 +933,10 @@ export function initNetworkInterfaceMonitoring() {
 	setInterval(() => {
 		void refreshUnclaimedAdapterState();
 	}, UNCLAIMED_ADAPTER_POLL_INTERVAL_MS);
+	void publishUsbDevices();
+	setInterval(() => {
+		void publishUsbDevices();
+	}, USB_DEVICE_POLL_INTERVAL_MS);
 }
 
 /**

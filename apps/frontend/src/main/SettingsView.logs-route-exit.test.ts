@@ -97,6 +97,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => ({
 	)),
 	getConfig: () => ({ autostart: false }),
 	getKiosk: () => undefined,
+	getStatus: () => undefined,
 	setLogFollowListener: vi.fn(),
 	setEventFeedListener: vi.fn(),
 }));

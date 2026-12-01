@@ -63,6 +63,7 @@ vi.mock("$lib/rpc/client", async (importOriginal) => ({
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfig: () => ({ autostart: state.autostart }),
 	getKiosk: () => undefined,
+	getStatus: () => undefined,
 }));
 
 vi.mock("svelte-sonner", () => ({
