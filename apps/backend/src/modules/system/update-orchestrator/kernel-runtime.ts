@@ -8,12 +8,14 @@ import type {
 	UpdateSettings,
 } from "@ceraui/rpc/schemas";
 import { ZodError } from "zod";
+import { logger } from "../../../helpers/logger.ts";
 import {
 	hasKernelAptStage,
 	hasKernelStageRecover,
 	readUpdateCapabilityFile,
 } from "../update-capabilities.ts";
 import { createSystemCellularConsentRead } from "../update-settings.ts";
+import { reportNoticeSafely } from "./download-paused-notices.ts";
 import { ensureHealthyStateForStage } from "./healthy-state-refresh.ts";
 import {
 	downloadKernelPackage,
@@ -36,6 +38,7 @@ import {
 	acknowledgeKernelState,
 	baseInstalledImageSchema,
 	KernelUpdateError,
+	kernelIdentityMatches,
 	kernelPending,
 	readKernelQuarantine,
 	readKernelState,
@@ -128,6 +131,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 	let candidate: KernelPackageRecord | null = null;
 	let flight: AbortController | null = null;
 	let record: Awaited<ReturnType<KernelEffects["readState"]>> = null;
+	let conflictingJournal = false;
 	let forced: string | null = null;
 	let reconciling: Promise<boolean> | null = null;
 	let cleanedRefusal: string | undefined;
@@ -165,6 +169,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		if (
 			flight ||
 			reconciling ||
+			conflictingJournal ||
 			port.busy() ||
 			!["idle", "available", "os-available"].includes(port.state().phase)
 		)
@@ -203,6 +208,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		if (
 			flight ||
 			reconciling ||
+			conflictingJournal ||
 			port.busy() ||
 			!["idle", "available", "os-available"].includes(port.state().phase)
 		)
@@ -345,10 +351,12 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		if (!ownsAttempt()) return true;
 		record = persisted;
 		if (observation.kind === "running") {
+			conflictingJournal = false;
 			publish("kernel-staging");
 			return true;
 		}
 		if (!record || (attempt && record.attempt !== attempt.id)) {
+			conflictingJournal = false;
 			if (
 				attempt?.deb &&
 				observation.kind === "terminal" &&
@@ -375,14 +383,26 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 				);
 			return openPhases.includes(port.state().phase);
 		}
+		const identityMismatch =
+			attempt !== undefined && !kernelIdentityMatches(record, attempt);
+		const holdConflict =
+			identityMismatch && hasKernelStageRecover(await port.capabilities());
+		if (!ownsAttempt()) return true;
+		conflictingJournal = holdConflict;
+		if (conflictingJournal) {
+			// A same-UUID contradiction is neither a missing record nor a settled attempt.
+			if (phase.startsWith("kernel-") || !port.busy())
+				publish("kernel-failed", "kernel_identity_mismatch");
+			return true;
+		}
 		if (record.acknowledged && !kernelPending(record)) {
 			if (phase.startsWith("kernel-")) publish("idle");
 			return false;
 		}
 		if (!phase.startsWith("kernel-") && port.busy())
 			return kernelPending(record);
-		// The mismatched attempt returned above. Only an owner with exact stage argv was inspected.
 		const recoveryOwner =
+			!identityMismatch &&
 			attempt?.deb &&
 			(record.state === "staging" || record.state === "staged") &&
 			hasKernelStageRecover(await port.capabilities())
@@ -419,7 +439,15 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		if (recoveryOwner) {
 			const unit = await effects
 				.inspectRecovery(recoveryOwner)
-				.catch(() => ({ kind: "unknown" as const }));
+				.catch((error: unknown) => {
+					reportNoticeSafely(() =>
+						logger.warn(
+							"update-orchestrator: kernel recovery unit probe failed",
+							{ error },
+						),
+					);
+					return { kind: "unknown" as const };
+				});
 			if (!ownsAttempt()) return true;
 			if (unit.kind === "unknown") {
 				publish("kernel-staging", "kernel_stage_ownership_unknown");
@@ -513,6 +541,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		},
 		busy: () =>
 			flight !== null ||
+			conflictingJournal ||
 			kernelPending(record) ||
 			openPhases.includes(port.state().phase),
 		summary: async (): Promise<NonNullable<UpdateDetails["kernel"]>> => {
@@ -560,6 +589,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			flight = null;
 			candidate = null;
 			record = null;
+			conflictingJournal = false;
 			forced = null;
 			cleanedRefusal = undefined;
 			failure = null;

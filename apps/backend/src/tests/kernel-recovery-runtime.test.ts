@@ -1,9 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UpdateCapabilities } from "@ceraui/rpc/schemas";
 import { SpawnTimeoutError } from "../helpers/bounded-spawn.ts";
+import { logger } from "../helpers/logger.ts";
 import {
 	defaultKernelEffects,
 	KERNEL_RECOVERY_RETRY_MS,
@@ -326,6 +327,75 @@ test("a legacy producer still refuses an owned staged record with an invalid ove
 	expect(device.arms).toEqual([]);
 });
 
+test.each([
+	["package", "linux-image-7.2.1-ceralive-rk3588"],
+	["version", "7.2.0-ceralive3"],
+	["deb_sha256", "b".repeat(64)],
+] as const)(
+	"a same-UUID staged journal with a different %s cannot authorize recovery or activation",
+	async (field, value) => {
+		await using device = await producer(recoverable);
+		const journal = { ...kernelState, [field]: value };
+		const journalPath = join(device.directory, "kernel-state.json");
+		await device.write("kernel-state.json", journal);
+		await writeFile(
+			join(device.directory, "slot-overlay-B.json"),
+			'{"status":',
+		);
+		device.stage({ kind: "terminal", exitCode: 137 });
+		const inspectRecovery = spyOn(device.kernel, "inspectRecovery");
+		const removeDownload = spyOn(device.kernel, "removeDownload");
+		adopt(device);
+
+		await runOrchestratorTick();
+
+		expect(device.recoveries).toEqual([]);
+		await device.write("slot-overlay-B.json", {
+			...kernelOverlay,
+			kernel: { ...kernelOverlay.kernel, [field]: value },
+		});
+		expect(await installUpdatesNow({ scope: "kernel" })).toEqual({
+			started: false,
+			reason: "busy",
+		});
+		expect(getOrchestratorState()).toMatchObject({
+			phase: "kernel-failed",
+			failureReason: "kernel_identity_mismatch",
+		});
+		expect(inspectRecovery).not.toHaveBeenCalled();
+		expect(device.recoveries).toEqual([]);
+		expect(device.arms).toEqual([]);
+		expect(removeDownload).not.toHaveBeenCalled();
+		expect(device.launches()).toBe(0);
+		expect(await readFile(journalPath, "utf8")).toBe(JSON.stringify(journal));
+	},
+);
+
+test("a same-UUID terminal journal with a different digest cannot authorize cleanup or reopen admission", async () => {
+	await using device = await producer(recoverable);
+	const journal = {
+		...kernelState,
+		state: "failed" as const,
+		reason: "kernel_staging_failed",
+		deb_sha256: "b".repeat(64),
+	};
+	await device.write("kernel-state.json", journal);
+	device.stage({ kind: "terminal", exitCode: 137 });
+	const removeDownload = spyOn(device.kernel, "removeDownload");
+	adopt(device);
+
+	await runOrchestratorTick();
+
+	expect(removeDownload).not.toHaveBeenCalled();
+	expect(await readKernelState(device.directory)).toEqual(journal);
+	expect(await checkUpdatesNow()).toEqual({ started: false, reason: "busy" });
+	expect(await installUpdatesNow({ scope: "kernel" })).toEqual({
+		started: false,
+		reason: "busy",
+	});
+	expect(device.launches()).toBe(0);
+});
+
 test("a staged overlay read failure is not evidence of damage that authorizes recovery", async () => {
 	await using device = await producer(recoverable);
 	await device.write("kernel-state.json", kernelState);
@@ -392,6 +462,7 @@ test("backend startup reconciliation launches the recovery for a persisted inter
 test.each([
 	new KernelUpdateError("kernel_stage_ownership_unknown"),
 	new SpawnTimeoutError("systemctl show"),
+	new TypeError("unexpected recovery probe fault"),
 ])(
 	"a recovery probe failure at startup holds the staged commit until a later positive probe (%s)",
 	async (probeError) => {
@@ -402,6 +473,7 @@ test.each([
 		device.kernel.inspectRecovery = async () => {
 			throw probeError;
 		};
+		const warn = spyOn(logger, "warn");
 		const runtime = runtimeFixture(device.deps);
 		try {
 			saveOrchestratorState(
@@ -419,6 +491,10 @@ test.each([
 				phase: "kernel-staging",
 				failureReason: "kernel_stage_ownership_unknown",
 			});
+			expect(warn).toHaveBeenCalledWith(
+				"update-orchestrator: kernel recovery unit probe failed",
+				{ error: probeError },
+			);
 			expect(await checkUpdatesNow()).toEqual({
 				started: false,
 				reason: "busy",
@@ -429,6 +505,7 @@ test.each([
 			await runOrchestratorTick();
 			expect(device.arms).toEqual([false]);
 		} finally {
+			warn.mockRestore();
 			runtime.cleanup();
 		}
 	},

@@ -157,6 +157,17 @@ export function acknowledgeKernelState(
 	syncOrchestratorDirectory(file);
 }
 
+export function kernelIdentityMatches(
+	left: KernelIdentity,
+	right: KernelIdentity,
+): boolean {
+	return (
+		left.package === right.package &&
+		left.version === right.version &&
+		left.deb_sha256 === right.deb_sha256
+	);
+}
+
 export function overlayMatches(
 	state: KernelState,
 	overlay: SlotOverlay | null,
@@ -165,8 +176,6 @@ export function overlayMatches(
 		overlay !== null &&
 		overlay.status !== "invalid" &&
 		overlay.attempt === state.attempt &&
-		overlay.kernel.package === state.package &&
-		overlay.kernel.version === state.version &&
-		overlay.kernel.deb_sha256 === state.deb_sha256
+		kernelIdentityMatches(overlay.kernel, state)
 	);
 }

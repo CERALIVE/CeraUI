@@ -299,8 +299,9 @@ succeeds. Damaged or unreadable state does not authorize removal.
 Interrupted `staging` without a live writer stays closed until
 the device's recovery invalidates the target and records failure. On an image
 that also declares `kernel-stage-recover`, CeraUI submits that recovery through
-the same lock: when the persisted attempt owns the record, its stage unit is
-proven absent or terminal, no recovery unit runs and no other update is busy, a
+the same lock: when the journal UUID, package, version and SHA-256 all match the
+persisted stage owner, its stage unit is proven absent or terminal, no recovery
+unit runs and no other update is busy, a
 `staging` record (or `staged` with a missing, mismatched or malformed overlay)
 starts `ceralive-kernel-recover-<UUID>.service` (`--collect`,
 `RemainAfterExit=yes`, 1800 s bound) running `/usr/bin/flock -n -E 75 -x
@@ -308,9 +309,11 @@ starts `ceralive-kernel-recover-<UUID>.service` (`--collect`,
 --recover`. The recoverer classifies whatever record is current once it holds
 the lock; CeraUI never treats its exit status as settlement and decides only
 from the next state/overlay read. While it runs, the phase is `kernel-staging`
-and no arming or other decision is taken. An unreadable or foreign recovery
-unit also holds the kernel lane with `kernel_stage_ownership_unknown` without
-blocking orchestrator startup; the next reconciliation probes it again. An
+and no arming or other decision is taken. A same-UUID identity contradiction
+holds admission without arming, recovery or cleanup. An unreadable or foreign
+recovery unit holds the kernel lane with `kernel_stage_ownership_unknown`
+without blocking orchestrator startup; its probe error is logged and the next
+reconciliation probes it again. An
 unresolved run (exit 75 for a busy
 lock, an offline untouched slot or an impossible revocation) keeps
 `kernel-failed` with the previous reason and admission closed, and is retried
