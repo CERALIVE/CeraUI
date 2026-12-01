@@ -37,7 +37,7 @@ export async function readOsStagePrivateOwner(input: {
 		for (const name of await readdir(input.directory)) {
 			if (
 				!["token", "job.json", "ready", "release"].includes(name) &&
-				!/^\.(?:token|job\.json|ready|release)\.[a-f0-9-]{36}$/.test(name)
+				!/^\.(?:token|job\.json|release)\.[a-f0-9-]{36}$/.test(name)
 			)
 				throw new OsStageError("rauc_recovery_unproven");
 			const file = await lstat(join(input.directory, name));
