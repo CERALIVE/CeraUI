@@ -931,7 +931,7 @@ export async function startHotspotLocked(
 	const recordChosenMode = (mode: WifiAdapterMode): void => {
 		recordIntent?.(mode);
 	};
-	const useConcurrentAp =
+	let useConcurrentAp =
 		concurrency === true && (deps.preferConcurrentAp?.(intentOwner) ?? true);
 	const profileMatches: ProfileMatches | undefined = binding?.bootRestore
 		? (uuid, allowRebind = true) =>
@@ -963,6 +963,15 @@ export async function startHotspotLocked(
 	if (binding && (!(await operation.check()) || !operation.current()))
 		return wifiOperationChanged;
 	if (!owned()) return { success: false, error: "activation-failed" };
+	// With no Wi-Fi link Hybrid has nothing to keep; only an explicit choice or a restore holds to it.
+	if (
+		channelRefusal?.subReason === "not-associated" &&
+		intent !== "hybrid" &&
+		!restoreAttempt &&
+		!binding?.bootRestore &&
+		!wifiInterface.concurrentHotspot
+	)
+		useConcurrentAp = false;
 	if (useConcurrentAp && deps.readHybridChannel && !hybridChannel) {
 		const active = wifiInterface.concurrentHotspot?.activeConn;
 		const stopped =

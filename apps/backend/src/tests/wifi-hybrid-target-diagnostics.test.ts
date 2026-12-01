@@ -769,8 +769,9 @@ test("operator Start reports an uninstrumented allocator refusal with null retry
 test("operator preselector rejection carries its own diagnostic path", async () => {
 	const f = await hybridFixture();
 	try {
-		overrideIw(f.target, (args, text) =>
-			args.at(-1) === "link" ? "Not connected." : text,
+		f.target.frequency(5180, "", 36);
+		f.target.reg(
+			"global\ncountry US: DFS-FCC\n (5150 - 5250 @ 80), (N/A, 20), (N/A), NO-IR",
 		);
 		const offset = getRecentLogLines().length;
 		await startHotspotLocked(MAC, f.row, f.activationDeps);
