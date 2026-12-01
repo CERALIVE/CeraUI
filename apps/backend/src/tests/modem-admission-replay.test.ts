@@ -226,6 +226,9 @@ test("replay first publication and retire an in-flight reading for the same name
 	let stale: Promise<boolean> | undefined;
 	let replacement: Promise<boolean> | undefined;
 	try {
+		// Drive admission by scan gates, not elapsed time. Bun leaves microtasks
+		// and setImmediate native, so the ordering checkpoints still observe them.
+		jest.useFakeTimers({ now: scan.clock.now });
 		addClient(socket);
 		setup.ips_file = ips;
 		setup.bind_map_file = bindMap;
@@ -366,6 +369,7 @@ test("replay first publication and retire an in-flight reading for the same name
 		removeClient(socket);
 		for (const stop of stops) stop();
 		jest.restoreAllMocks();
+		jest.useRealTimers();
 		resetNetifSnapshotForTest();
 		resetUsbNetMarkers();
 		resetBindMapWriter();
