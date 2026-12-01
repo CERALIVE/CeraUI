@@ -1140,7 +1140,8 @@ root-only `ceralive-os-stage-guard` helper under `flock -n -E 75 -x`.
 The install CLI takes no nested flock. A private 0700 directory and 0600
 token/ownership record identify the attempt, candidate, current pair, daemon
 baseline and observed process/resource identities before an install can launch.
-The service does not inherit a caller-owned pipe or scope.
+The service does not inherit a caller-owned pipe or scope. It publishes `ready` by
+renaming a finished temporary file, so a reader never sees a partial token.
 
 A CLI exit, backend death, missing heartbeat or six-minute recovery deadline
 never releases the guardian. The matching private token is acknowledged only

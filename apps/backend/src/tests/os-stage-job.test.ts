@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
-import { rm, symlink } from "node:fs/promises";
+import { chmod, link, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOwnedOsStageGuard } from "../modules/system/update-orchestrator/os-stage-job.ts";
 import {
 	OS_STAGE_GUARD_UNIT,
 	type OsStageJobRecord,
+	prepareOsStageJob,
 	readOsJobFile,
 	readOsStageJob,
 	writePrivateOsJobFile,
 } from "../modules/system/update-orchestrator/os-stage-job-files.ts";
 import { guardTest, guardUnit } from "./helpers/os-guard-harness.ts";
+import { createTestOsStageGuard } from "./helpers/os-stage-test-guard.ts";
 
 const token = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const baseline = {
@@ -99,6 +102,41 @@ guardTest(
 		).toBeNull();
 		expect(await h.contender()).toBe(75);
 		await h.owner.release(baseline, true);
+	},
+);
+
+test("the guard publishes ready by replacement, never by writing it in place", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ceraui-os-guard-publish-"));
+	try {
+		const directory = join(root, "job");
+		await prepareOsStageJob(record, directory, process.getuid?.());
+		// A pre-set release marker makes the guard exit as soon as it has published.
+		writePrivateOsJobFile("release", `${token}\n`, directory);
+		const ready = join(directory, "ready");
+		const witness = join(root, "witness");
+		await Bun.write(ready, "stale\n");
+		await link(ready, witness);
+		const helper = await createTestOsStageGuard(root, directory);
+		const guard = Bun.spawn([helper, token], { stderr: "inherit" });
+		expect(await guard.exited).toBe(0);
+		expect(await Bun.file(ready).text()).toBe(`${token}\n`);
+		// An in-place write would change the old inode, which a reader may hold.
+		expect(await Bun.file(witness).text()).toBe("stale\n");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+guardTest(
+	"an unfinished ready publication is not a foreign file in the private directory",
+	record,
+	async (h) => {
+		await h.owner.acquire();
+		const temporary = join(h.directory, `.ready.${token}`);
+		await Bun.write(temporary, "");
+		await chmod(temporary, 0o600);
+		await h.owner.release(baseline, true);
+		expect(await h.contender()).toBe(0);
 	},
 );
 
