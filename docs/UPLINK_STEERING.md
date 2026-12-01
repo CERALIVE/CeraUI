@@ -193,6 +193,9 @@ support if its interface snapshot still holds. If the previous plan has lost
 interface authority but the next plan is valid, the applier publishes the next
 ruleset and its route support before attempting stale cleanup. Cleanup failures
 then use the pending-retirement path without taking surviving uplinks offline.
+If a queued cleanup detects that a zone or uplink lost interface authority,
+sharing withdraws that name's rules before the coordinator rereads the model.
+Still-current zones and uplinks keep their steering, NAT, and route support.
 
 ## Verification
 

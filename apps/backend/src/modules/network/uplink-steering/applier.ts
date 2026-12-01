@@ -294,7 +294,7 @@ export class UplinkSteeringApplier {
 			this.#pendingRetirements,
 			committedRoutes,
 		);
-		this.#pendingRetirements = [];
+		this.#pendingRetirements = routes;
 		// A state committed since then adopted support it owns by mark and table.
 		const owned = new Set(committedRoutes.map(recoveredRouteKey));
 		const unrolled = this.#unrolled.filter(
@@ -309,11 +309,41 @@ export class UplinkSteeringApplier {
 				this.#warnCleanupFailure(entry.effects.receipt.route, error);
 			}
 		}
-		await this.#retireStaleRoutes(
-			routes,
-			undefined,
-			committed && (() => isDesiredSteeringStateCurrent(committed)),
-		);
+		try {
+			await this.#retireStaleRoutes(
+				routes,
+				undefined,
+				committed && (() => isDesiredSteeringStateCurrent(committed)),
+			);
+		} finally {
+			if (committed && !isDesiredSteeringStateCurrent(committed))
+				await this.#withdrawInvalidRules(committed);
+		}
+	}
+
+	async #withdrawInvalidRules(committed: PreparedSteeringState): Promise<void> {
+		const current = ({ ifname }: { readonly ifname: string }) =>
+			steeringRouteChecks(committed, ifname)?.current() !== false;
+		let { clientZones, uplinks } = committed;
+		for (;;) {
+			// If another witness fails during publication, shrink the same subset.
+			clientZones = clientZones.filter(current);
+			uplinks = clientZones.length === 0 ? [] : uplinks.filter(current);
+			const retainedCurrent = () =>
+				clientZones.every(current) && uplinks.every(current);
+			try {
+				await this.#deps.applyRuleset(
+					buildShareRuleset({ clientZones, uplinks }),
+					"reload",
+					retainedCurrent,
+					() => false,
+				);
+			} catch (error) {
+				if (!(error instanceof InterfaceReplacedError) || retainedCurrent())
+					throw error;
+			}
+			if (retainedCurrent()) return;
+		}
 	}
 
 	async #retireStaleRoutes(
@@ -353,6 +383,8 @@ export class UplinkSteeringApplier {
 			if (!route.notifyReset) continue;
 			if (resetCurrent?.() === false) {
 				invalidated ??= new InterfaceReplacedError();
+				// The remaining queued routes are still pending; withdraw first.
+				if (current === undefined) break;
 				continue;
 			}
 			this.#deps.publishFlowsReset({

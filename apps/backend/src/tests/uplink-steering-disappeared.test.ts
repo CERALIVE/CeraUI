@@ -14,6 +14,7 @@ const zone = "ethf2zone";
 const survivor = "ethf2stay";
 const modem = "wwanf2gone";
 const sibling = "wwanf2sibling";
+const otherZone = "ethf2lan";
 
 function netif(ip: string): NetworkInterface {
 	return {
@@ -42,10 +43,12 @@ function harness({ withSurvivor = true } = {}) {
 		failure: "flush" | "remove" | undefined;
 		modemIdentity: string;
 		onCleanup: (step: "flush" | "remove", mark: number) => void;
+		onRuleset: () => void;
 	} = {
 		failure: "flush",
 		modemIdentity,
 		onCleanup: () => {},
+		onRuleset: () => {},
 	};
 	const refusal = new Error("fixture: conntrack cleanup denied");
 	const flushed: number[] = [];
@@ -69,6 +72,7 @@ function harness({ withSurvivor = true } = {}) {
 		},
 		applyRuleset: async (ruleset) => {
 			installed = ruleset;
+			controls.onRuleset();
 		},
 		deactivateSharing: async () => {
 			installed = "";
@@ -108,7 +112,7 @@ function harness({ withSurvivor = true } = {}) {
 				ifname === modem ? controls.modemIdentity : `port:${ifname}`,
 			markForIdentity: stableUplinkMark,
 			isBondCandidate: () => false,
-			isClientZone: (ifname) => ifname === zone,
+			isClientZone: (ifname) => ifname === zone || ifname === otherZone,
 			planRoute: async (candidate) => ({
 				...candidate,
 				table: String(30_000 + ((candidate.mark >>> 8) & 0xffff)),
@@ -359,3 +363,111 @@ test("does not reflush a completed retirement when a different retirement forces
 		{ iface: sibling, linkId: mintLinkId(`port:${sibling}`) },
 	]);
 });
+
+test.each([
+	{
+		loss: "replaced client",
+		ifname: zone,
+		vanished: false,
+		duringReload: false,
+	},
+	{
+		loss: "vanished client",
+		ifname: zone,
+		vanished: true,
+		duringReload: false,
+	},
+	{
+		loss: "replaced uplink",
+		ifname: sibling,
+		vanished: false,
+		duringReload: false,
+	},
+	{
+		loss: "replaced client and then uplink",
+		ifname: zone,
+		vanished: false,
+		duringReload: true,
+	},
+])(
+	"withdraws a $loss during queued cleanup before the coordinator rereads",
+	async ({ ifname, vanished, duringReload }) => {
+		const { UplinkSteeringCoordinator } = await import(
+			"../modules/network/uplink-steering/coordinator.ts"
+		);
+		const { isDesiredSteeringStateCurrent } = await import(
+			"../modules/network/uplink-steering/state-builder.ts"
+		);
+		const h = harness();
+		h.interfaces[otherZone] = netif("10.91.0.1");
+		h.interfaces[sibling] = netif("203.0.113.3");
+		const scheduled: Array<() => Promise<void>> = [];
+		const coordinator = new UplinkSteeringCoordinator({
+			readDesiredState: () => h.readState(),
+			apply: (previous, next) => h.applier.apply(previous, next),
+			retryCleanup: () => h.applier.retryPendingCleanup(),
+			isCurrent: isDesiredSteeringStateCurrent,
+			publishAvailability: () => {},
+			schedule: (callback) => {
+				scheduled.push(callback);
+				return () => {};
+			},
+		});
+		await coordinator.requestReconcile();
+		delete h.interfaces[modem];
+		await coordinator.requestReconcile();
+
+		const ingress = `iifname "${ifname}"`;
+		const egress = `oifname "${ifname}"`;
+		const staleMatch = ifname === zone ? ingress : egress;
+		const staleMark = `0x${stableUplinkMark(`port:${sibling}`).toString(16)}`;
+		expect(h.rules()).toContain(staleMatch);
+		expect(h.support.has(h.modemMark)).toBe(true);
+
+		h.controls.failure = undefined;
+		h.controls.onCleanup = (step) => {
+			if (step !== "remove") return;
+			if (vanished) delete h.interfaces[ifname];
+			else retireNetdev(ifname);
+			if (duringReload)
+				h.controls.onRuleset = () => {
+					h.controls.onRuleset = () => {};
+					retireNetdev(sibling);
+				};
+		};
+		await coordinator.requestReconcile();
+
+		expect(scheduled).toHaveLength(1);
+		const restricted = h.rules();
+		expect(restricted).not.toContain(staleMatch);
+		if (ifname === sibling || duringReload) {
+			expect(restricted).not.toContain(`oifname "${sibling}"`);
+			expect(restricted).not.toContain(staleMark);
+		}
+		const healthyRules = restricted
+			.split("\n")
+			.filter((line) => line.includes(`iifname "${otherZone}"`));
+		expect(
+			healthyRules.some((rule) => rule.includes("vmap @uplink_verdicts")),
+		).toBe(true);
+		expect(
+			healthyRules.some((rule) =>
+				rule.includes(`oifname "${survivor}" masquerade`),
+			),
+		).toBe(true);
+		expect(h.support.get(h.survivorMark)?.ifname).toBe(survivor);
+		expect(h.forwarding()).toBe(true);
+		expect(h.resets).toEqual([]);
+
+		const reread = scheduled[0];
+		if (reread === undefined) throw new Error("missing coordinator reread");
+		await reread();
+
+		if (vanished) expect(h.rules()).not.toContain(staleMatch);
+		else expect(h.rules()).toContain(staleMatch);
+		if (duringReload) expect(h.rules()).toContain(`oifname "${sibling}"`);
+		expect(h.rules()).toContain(`oifname "${survivor}" masquerade`);
+		expect(h.support.has(h.modemMark)).toBe(false);
+		expect(scheduled).toHaveLength(1);
+	},
+);

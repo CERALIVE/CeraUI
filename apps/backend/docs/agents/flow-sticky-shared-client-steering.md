@@ -179,7 +179,10 @@ the stale support; a cleanup failure cannot roll back routes or rules for the
 survivors. This also applies if a cleanup refusal arrives after the previous
 plan lost authority during the drain but the next plan still holds. If the next
 plan loses authority during that cleanup, the applier withdraws its ruleset and
-requests a reread. Before commit, a failed transition restores removed support
+requests a reread. If queued cleanup detects lost authority in the committed
+plan, it reloads only the still-current zones and uplinks before the coordinator
+rereads, without reprovisioning routes or rolling back to the stale rules.
+Before commit, a failed transition restores removed support
 and reloads the previous ruleset when the previous interface snapshot still
 holds, and reloads an empty ruleset otherwise; new routes are rolled back after
 that.
