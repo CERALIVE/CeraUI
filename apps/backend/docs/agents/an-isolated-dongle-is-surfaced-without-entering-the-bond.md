@@ -133,8 +133,8 @@ Operator-reported, and reproduced on the bench: three such dongles, three
 anonymous wired rows.
 
 The descriptors that identify them were there the whole time.
-`modules/network/usb-net-classifier.ts` (pure) + `router-cellular-scan.ts`
-(sysfs + cache) read them and stamp a `router_cellular` marker on the netif wire
+`modules/network/usb-net-sysfs.ts` reads them, `usb-net-classifier.ts` classifies
+them, and the `usb-net-scan-state.ts` cache feeds a `router_cellular` marker on the netif wire
 projection, with NO dependency on the netns layer, ModemManager, or any spawn.
 
 **THE INTERFACE NAME IS NEVER AN INPUT.** Not a prefix, not a suffix, nowhere.
@@ -230,7 +230,7 @@ remedy, as `sources.ts`'s `hotplugRefreshGeneration`.
   newer ticket, and fences the earlier one out — coalescing on the ifname set
   alone would answer one question with another's data.
 - **The fence is scoped to THIS domain and must stay that way.** The counter
-  covers the three marker caches in `router-cellular-scan.ts` and nothing else;
+  covers the committed USB snapshot in `usb-net-scan-state.ts` and nothing else;
   putting the modem, dongle-metadata or policy-route sweeps behind one shared
   gate would let an unrelated slow read stall this one for no correctness gain.
 - **`resetUsbNetMarkers()` bumps the generation too**, so a sweep still reading
@@ -292,7 +292,7 @@ reading there makes the resolution immune to the collision instead of a victim o
   precisely because MAC and ifname are both unreliable here); nothing in this repo
   should try to rename an interface. Do NOT add a udev rule, a `.link` override, or
   an ifname remap to CeraUI.
-- **Read, never spawned.** `readUdevDatabaseNames` (`router-cellular-scan.ts`) parses
+- **Read, never spawned.** `readUdevDeviceProperties` (`usb-net-sysfs.ts`) parses
   `/run/udev/data/c<major>:<minor>` directly, keeping this module's zero-spawn posture
   on the 5 s netif cadence. USB devices are keyed by their CHARACTER-DEVICE number,
   not their bus id: usbfs is major 189 and packs 128 devices per bus, so
@@ -1050,6 +1050,11 @@ ifname fallback, the mmcli row's byte-identical `stable_key`, and the preserved
 HIMI chain.
 
 ### First-sight USB bond admission [EXISTS]
+
+`netif-admission.ts` owns poll freshness, netif publication epochs and the
+covering-read wait. `netdev-lifetime.ts` remains the kernel lifetime authority;
+`network-interfaces.ts` still owns the row map, scan settlement subscriptions,
+and synchronous publication.
 
 Transport classification, scan coverage and admission are separate facts.
 The OS netif refresh issues an asynchronous read of

@@ -28,6 +28,7 @@
 		"src/tests/wifi-hybrid-adoption-interleaving.test.ts",
 		"src/tests/wifi-target-review-regressions.test.ts",
 		"src/tests/bond-identity-scan-parity.test.ts",
+		"src/tests/modem-admission-replay.test.ts",
 		"src/tests/modem-credential-ownership.test.ts",
 		"src/tests/usb-net-committed-incarnation.test.ts",
 		"src/tests/usb-net-router-removal.test.ts",
