@@ -420,6 +420,7 @@
 	"hud.healthStable": "स्थिर",
 	"hud.healthStalled": "रुका हुआ",
 	"hud.healthUnknown": "अज्ञात",
+	"hud.moreLinks": "न दिखाए गए लिंक: {count}",
 	"hud.idle": "निष्क्रिय",
 	"hud.lastSeen": "अंतिम बार देखा गया",
 	"hud.lastUpdated": "अंतिम अपडेट",

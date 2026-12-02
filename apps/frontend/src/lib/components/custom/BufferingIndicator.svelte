@@ -24,15 +24,18 @@ const ariaLabel = $derived(spooled ? `${label}, ${spooled}` : label);
 		aria-label={ariaLabel}
 		title={m["hud.bufferingHint"]()}
 		class={cn(
-			"bg-muted text-muted-foreground inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.7rem] font-medium",
+			"bg-muted text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[0.7rem] font-medium sm:gap-1.5 sm:px-2.5",
 			className,
 		)}
 	>
 		<DatabaseBackupIcon class="size-3.5 shrink-0 motion-safe:animate-pulse" aria-hidden="true" />
-		<span class="font-semibold">{m["hud.buffering"]()}</span>
-		<span class="hidden sm:inline">· {m["hud.bufferingStoreForward"]()}</span>
+		<!-- Below `lg` the strip has no room for the words beside the verdict and
+		     the links: the icon and the amount show (below 360 px the icon alone), and
+		     the accessible name keeps it all. -->
+		<span class="sr-only font-semibold lg:not-sr-only">{m["hud.buffering"]()}</span>
+		<span class="hidden lg:inline">· {m["hud.bufferingStoreForward"]()}</span>
 		{#if spooled}
-			<span class="font-mono tabular-nums" data-testid="buffering-spooled">{spooled}</span>
+			<span class="hidden font-mono tabular-nums min-[360px]:inline" data-testid="buffering-spooled">{spooled}</span>
 		{/if}
 	</span>
 {/if}

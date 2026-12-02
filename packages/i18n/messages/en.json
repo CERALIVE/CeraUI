@@ -420,6 +420,7 @@
 	"hud.healthStable": "Stable",
 	"hud.healthStalled": "Stalled",
 	"hud.healthUnknown": "Unknown",
+	"hud.moreLinks": "Links not shown: {count}",
 	"hud.idle": "Idle",
 	"hud.lastSeen": "Last seen",
 	"hud.lastUpdated": "Last updated",

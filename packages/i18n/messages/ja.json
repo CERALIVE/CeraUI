@@ -405,6 +405,7 @@
 	"hud.healthStable": "安定",
 	"hud.healthStalled": "停滞",
 	"hud.healthUnknown": "不明",
+	"hud.moreLinks": "表示されていないリンク: {count}",
 	"hud.idle": "アイドル",
 	"hud.lastSeen": "最終確認",
 	"hud.lastUpdated": "最終更新",

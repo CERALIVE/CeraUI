@@ -424,6 +424,7 @@
 	"hud.healthStable": "مستقر",
 	"hud.healthStalled": "متعثر",
 	"hud.healthUnknown": "غير معروف",
+	"hud.moreLinks": "روابط غير معروضة: {count}",
 	"hud.idle": "خامل",
 	"hud.lastSeen": "آخر ظهور",
 	"hud.lastUpdated": "آخر تحديث",
