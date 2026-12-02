@@ -129,6 +129,7 @@ async function measure(page: Page) {
 			temp: { ...box(temp), text: temp.textContent ?? "" },
 			links: box(links),
 			badges: [...(links?.children ?? [])]
+				.filter((el) => getComputedStyle(el).visibility !== "hidden")
 				.map((el) => box(el))
 				.filter((b): b is Box => b != null && b.width > 0),
 		};

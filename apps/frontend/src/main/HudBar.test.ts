@@ -522,12 +522,23 @@ describe("HudBar health honesty (Todo 19) — idle dot + tri-state tiles", () =>
 
 	it("idle renders a calm idle dot (data-state=idle), never the dead cross", () => {
 		state.health = "idle";
-		state.hud = makeHud({ isStreaming: false });
+		state.hud = makeHud({ isStreaming: true });
 		render(HudBar);
 		const dot = screen.getByTestId("stream-health");
 		expect(dot.getAttribute("data-state")).toBe("idle");
 		expect(dot.getAttribute("data-state")).not.toBe("dead");
 		expect(dot.textContent).toContain("Idle");
+	});
+
+	it("leaves an idle verdict off the strip while not live: the lead badge says it", () => {
+		state.health = "idle";
+		state.hud = makeHud({ isStreaming: false });
+		render(HudBar);
+		expect(screen.queryByTestId("stream-health")).toBeNull();
+		const trigger = compactStrip().querySelector("button");
+		expect(trigger?.getAttribute("aria-labelledby")?.split(" ")).toHaveLength(
+			1,
+		);
 	});
 
 	it("idle rollup tiles render the unknown tri-state, not 'stalled'/'not running'", async () => {
@@ -716,14 +727,23 @@ describe("HudBar strip — the FOUR-fact budget is locked", () => {
 describe("HudBar strip — narrow widths keep the verdict and the bitrate apart", () => {
 	// jsdom lays nothing out; the rendered geometry is measured at 320–1024 px in
 	// tests/e2e/hud-narrow-strip.spec.ts. These lock the mechanisms it relies on.
-	it("keeps the verdict cluster and the bitrate from shrinking", () => {
+	it("lets only the health label give way; the badge and the bitrate never shrink", () => {
 		state.hud = makeHud({ isStreaming: true, bitrateKbps: 12500 });
-		state.health = "healthy";
+		state.health = "degraded";
 		render(HudBar);
 
-		expect(classesOf(screen.getByTestId("stream-verdict"))).toContain(
-			"shrink-0",
+		const verdict = classesOf(screen.getByTestId("stream-verdict"));
+		expect(verdict).toContain("min-w-0");
+		expect(verdict).not.toContain("shrink-0");
+		const badge = document.querySelector<HTMLElement>('[id$="-lifecycle"]');
+		if (!badge) throw Error("missing lead badge");
+		expect(classesOf(badge)).toContain("shrink-0");
+		const label = document.querySelector<HTMLElement>('[id$="-health"]');
+		if (!label) throw Error("missing health label");
+		expect(classesOf(label)).toEqual(
+			expect.arrayContaining(["min-w-0", "truncate"]),
 		);
+		expect(classesOf(screen.getByTestId("stream-health"))).toContain("min-w-0");
 		expect(classesOf(stripBitrate())).toContain("shrink-0");
 	});
 
@@ -753,5 +773,251 @@ describe("HudBar strip — narrow widths keep the verdict and the bitrate apart"
 		const name = stripBitrate().getAttribute("aria-label") ?? "";
 		expect(name).toContain("4.1 Mbps");
 		expect(name).toContain("6 Mbps");
+	});
+});
+
+describe("HUD strip trims", () => {
+	const healthWord = () =>
+		document.querySelector<HTMLElement>('[id$="-health"]');
+
+	const sixLinks = () =>
+		Array.from(
+			{ length: 6 },
+			(_, linkIndex): LinkSignal => ({
+				id: `wwan${linkIndex}`,
+				type: "modem",
+				linkIndex,
+				signal: 75,
+				label: `Modem ${linkIndex + 1}`,
+				isConnected: true,
+				isStale: false,
+				throughputKbps: 0,
+				rateTxKbps: 0,
+				rateRxKbps: 0,
+				enabled: true,
+				connectionState: "connected",
+			}),
+		);
+
+	it.each([
+		["healthy", "Healthy"],
+		["unknown", "Unknown"],
+	] as const)(
+		"shows a live %s verdict as its icon, the word as name and title",
+		(health, word) => {
+			state.health = health;
+			state.hud = makeHud({ isStreaming: true, bitrateKbps: 4100 });
+			render(HudBar);
+			const indicator = screen.getByTestId("stream-health");
+			expect(indicator.title).toContain(word);
+			expect(indicator.querySelector("svg")).not.toBeNull();
+			expect(classesOf(healthWord() as HTMLElement)).toEqual(["sr-only"]);
+			expect(healthWord()?.textContent).toBe(word);
+		},
+	);
+
+	it.each([
+		["degraded", true],
+		["dead", true],
+		["degraded", false],
+		["dead", false],
+	] as const)("shows the word for a %s verdict (live: %s)", (health, live) => {
+		state.health = health;
+		state.hud = makeHud({ isStreaming: live, bitrateKbps: 4100 });
+		render(HudBar);
+		const word = healthWord();
+		if (!word) throw Error("missing health word");
+		expect(classesOf(word)).not.toContain("sr-only");
+		expect(classesOf(word)).toContain("truncate");
+	});
+
+	it.each([
+		[19900, "19.9", "19.9 Mbps"],
+		[850, "0.9", "850 kbps"],
+		[4000, "4.0", "4 Mbps"],
+		[20, "<0.1", "20 kbps"],
+		[49, "<0.1", "49 kbps"],
+		[50, "0.1", "50 kbps"],
+		[0, "0.0", "0 kbps"],
+	] as const)(
+		"shows %i kbps on phones as an arrow and %s, always in Mbps",
+		(kbps, phone, full) => {
+			state.hud = makeHud({ isStreaming: true, bitrateKbps: kbps });
+			render(HudBar);
+			const chip = stripBitrate();
+			const short = chip.querySelector<HTMLElement>(".sm\\:hidden");
+			if (!short) throw Error("missing phone bitrate");
+			expect(short.textContent?.trim()).toBe(phone);
+			expect(short.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+				"true",
+			);
+			const long = chip.querySelector<HTMLElement>(".sm\\:inline");
+			expect(long?.textContent?.trim()).toBe(full);
+			expect(classesOf(long as HTMLElement)).toContain("hidden");
+			expect(chip.getAttribute("aria-label")).toContain(full);
+		},
+	);
+
+	it("shows no arrow while there is no bitrate", () => {
+		state.hud = makeHud({ isStreaming: false });
+		render(HudBar);
+		expect(stripBitrate().querySelector("svg")).toBeNull();
+		expect(stripBitrate().textContent?.trim()).toBe("—");
+	});
+
+	it("shows the temperature on phones without the unit", () => {
+		state.soc = { temp: 45.5, voltage: null, current: null, isStale: false };
+		state.hud = makeHud({ isStreaming: true, temperature: 45.5 });
+		render(HudBar);
+		const chip = compactStrip().querySelector<HTMLElement>(
+			'[role="img"][title="Temperature"]',
+		);
+		if (!chip) throw Error("missing temperature chip");
+		expect(chip.querySelector(".sm\\:hidden")?.textContent).toBe("45.5°");
+		const long = chip.querySelector<HTMLElement>(".sm\\:inline");
+		expect(long?.textContent).toBe("45.5 °C");
+		expect(classesOf(long as HTMLElement)).toContain("hidden");
+		expect(chip.getAttribute("aria-label")).toContain("°C");
+	});
+
+	it("counts the link badges that do not fit and hides them from the compact list", async () => {
+		state.hud = makeHud({
+			isStreaming: true,
+			bitrateKbps: 4100,
+			links: sixLinks(),
+		});
+		const rect = (top: number, width: number) =>
+			({
+				top,
+				width,
+				left: 0,
+				right: width,
+				bottom: top + 16,
+				height: 16,
+				x: 0,
+				y: top,
+				toJSON() {},
+			}) as DOMRect;
+		const spy = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockImplementation(function (this: HTMLElement) {
+				if (this.dataset.testid === "strip-links-area") return rect(0, 80);
+				if (this.dataset.linkBadge !== undefined) return rect(0, 30);
+				if (
+					this.getAttribute("aria-hidden") === "true" &&
+					this.textContent === "+6"
+				)
+					return rect(0, 14);
+				return rect(0, 0);
+			});
+		try {
+			render(HudBar);
+			const total = compactStrip().querySelectorAll("[data-link-badge]").length;
+			expect(total).toBe(6);
+			// 80 px less the count's 14 leaves room for two 30 px badges.
+			const chip = await screen.findByTestId("strip-links-more");
+			expect(chip.textContent?.trim()).toBe("+4");
+			expect(chip.getAttribute("aria-label")).toBe("Links not shown: 4");
+			expect(chip.getAttribute("role")).toBe("img");
+			expect(chip.getAttribute("dir")).toBe("ltr");
+			expect(chip.style.width).toBe("14px");
+			// The badges past the count are invisible, so the compact list names
+			// only the two that show before "Links not shown: 4".
+			const badges = [
+				...compactStrip().querySelectorAll<HTMLElement>("[data-link-badge]"),
+			];
+			expect(badges.map((b) => b.classList.contains("invisible"))).toEqual([
+				false,
+				false,
+				true,
+				true,
+				true,
+				true,
+			]);
+			// While badges are hidden the area keeps the count's room.
+			expect(screen.getByTestId("strip-links-area").style.minWidth).toBe(
+				"14px",
+			);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("drops the count once a resize makes room, and measures nothing after unmount", async () => {
+		const observers: { cb: () => void; targets: Element[]; off: boolean }[] =
+			[];
+		class FakeResizeObserver {
+			own: (typeof observers)[number];
+			constructor(cb: () => void) {
+				this.own = { cb, targets: [], off: false };
+				observers.push(this.own);
+			}
+			observe(el: Element) {
+				this.own.targets.push(el);
+			}
+			unobserve() {}
+			disconnect() {
+				this.own.off = true;
+			}
+		}
+		vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+		const observed = () =>
+			observers.filter((o) =>
+				o.targets.some(
+					(t) => (t as HTMLElement).dataset.testid === "strip-links-area",
+				),
+			);
+		let areaWidth = 80;
+		const spy = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockImplementation(function (this: HTMLElement) {
+				const isArea = this.dataset.testid === "strip-links-area";
+				const width = isArea
+					? areaWidth
+					: this.dataset.linkBadge !== undefined
+						? 30
+						: 0;
+				return { width, height: 16 } as DOMRect;
+			});
+		const namedBadges = () =>
+			[
+				...compactStrip().querySelectorAll<HTMLElement>("[data-link-badge]"),
+			].filter((b) => !b.classList.contains("invisible")).length;
+		try {
+			state.hud = makeHud({
+				isStreaming: true,
+				bitrateKbps: 4100,
+				links: sixLinks(),
+			});
+			const view = render(HudBar);
+			const chip = await screen.findByTestId("strip-links-more");
+			expect(chip.getAttribute("aria-label")).toBe("Links not shown: 4");
+			expect(namedBadges()).toBe(2);
+
+			areaWidth = 400;
+			for (const o of observed()) o.cb();
+			await waitFor(() =>
+				expect(screen.queryByTestId("strip-links-more")).toBeNull(),
+			);
+			expect(namedBadges()).toBe(6);
+			view.unmount();
+			expect(observed().every((o) => o.off)).toBe(true);
+
+			// Torn down before its first measurement: nothing left to observe.
+			const before = observed().length;
+			render(HudBar).unmount();
+			await Promise.resolve();
+			await new Promise((r) => setTimeout(r, 0));
+			expect(observed()).toHaveLength(before);
+		} finally {
+			spy.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("shows no count when every badge fits or nothing is laid out", () => {
+		state.hud = makeHud({ isStreaming: true, bitrateKbps: 4100 });
+		render(HudBar);
+		expect(screen.queryByTestId("strip-links-more")).toBeNull();
 	});
 });

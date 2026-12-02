@@ -33,6 +33,29 @@ describe("BufferingIndicator (Task 34)", () => {
 		).toContain("12");
 	});
 
+	it("gives up its words below lg and its amount below 360 px, not its name", () => {
+		const state: BufferingState = {
+			active: true,
+			spooledBytes: 1024 * 1024 * 12,
+			dataHeadroomBytes: null,
+			diskWarning: false,
+		};
+		const { container } = render(BufferingIndicator, { props: { state } });
+		const el = indicator(container);
+		const [word, detail, amount] = [...(el?.querySelectorAll("span") ?? [])];
+		expect([...(word?.classList ?? [])]).toEqual(
+			expect.arrayContaining(["sr-only", "lg:not-sr-only"]),
+		);
+		expect([...(detail?.classList ?? [])]).toEqual(
+			expect.arrayContaining(["hidden", "lg:inline"]),
+		);
+		expect([...(amount?.classList ?? [])]).toEqual(
+			expect.arrayContaining(["hidden", "min-[360px]:inline"]),
+		);
+		expect(el?.getAttribute("aria-label")).toContain("Buffering");
+		expect(el?.getAttribute("aria-label")).toContain("12");
+	});
+
 	it("renders nothing on recovery (active false)", () => {
 		const state: BufferingState = {
 			active: false,
