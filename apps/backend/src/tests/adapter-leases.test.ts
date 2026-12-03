@@ -23,8 +23,7 @@ import {
 	confirmAdapterLeases,
 	setAdapterKindResolverForTest,
 	setAdapterProcDirForTest,
-	verifiedLinkKind,
-	wireLinkKind,
+	wireLinkPresentation,
 } from "../modules/streaming/adapter-leases.ts";
 import { resetBindMapWriter } from "../modules/streaming/bind-map-writer.ts";
 import {
@@ -90,9 +89,32 @@ describe("adapter leases", () => {
 	test("a held adapter confirmed by the launched sender yields its class", async () => {
 		await launched();
 		const live = row("1");
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 		await confirmAdapterLeases([live], async () => stats(live));
-		expect(verifiedLinkKind(live)).toBe("wifi");
+		expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
+	});
+
+	test("does not publish a class read while its confirmed holder disappears", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapter-class-read-"));
+		const entry = join(dir, "lo");
+		try {
+			writeFileSync(entry, "");
+			setAdapterProcDirForTest(dir);
+			await launched();
+			const node = statSync(entry, { bigint: true });
+			const live = row("1", { dev: String(node.dev), inode: String(node.ino) });
+			await confirmAdapterLeases([live], async () => stats(live));
+			expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
+
+			setAdapterKindResolverForTest(() => {
+				renameSync(entry, `${entry}.retired`);
+				writeFileSync(entry, "");
+				return "ethernet";
+			});
+			expect(wireLinkPresentation(live, false).verified_kind).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("a reply from another sender, a missing reply or a changed proof confirms nothing", async () => {
@@ -107,10 +129,10 @@ describe("adapter leases", () => {
 		await confirmAdapterLeases([live], async () =>
 			stats(row("1", { generation: "2" })),
 		);
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 		// The same row recovers on the next attempt; nothing was latched.
 		await confirmAdapterLeases([live], async () => stats(live));
-		expect(verifiedLinkKind(live)).toBe("wifi");
+		expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
 	});
 
 	test("without a launched sender or a control client the class stays unknown", async () => {
@@ -120,7 +142,7 @@ describe("adapter leases", () => {
 		await confirmAdapterLeases([live], async () => stats(live));
 		bindAdapterLeasesToSender(PID);
 		await confirmAdapterLeases([live], undefined);
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 	});
 
 	test("a later or refused map keeps the incumbent socket's proof", async () => {
@@ -129,11 +151,11 @@ describe("adapter leases", () => {
 		await captureAdapterLeases(3, entries);
 		const incumbent = row("1");
 		await confirmAdapterLeases([incumbent], async () => stats(incumbent));
-		expect(verifiedLinkKind(incumbent)).toBe("wifi");
+		expect(wireLinkPresentation(incumbent, false).verified_kind).toBe("wifi");
 		// A socket born under the newest map is covered by the same holder.
 		const rebuilt = row("3", { generation: "2" });
 		await confirmAdapterLeases([rebuilt], async () => stats(rebuilt));
-		expect(verifiedLinkKind(rebuilt)).toBe("wifi");
+		expect(wireLinkPresentation(rebuilt, false).verified_kind).toBe("wifi");
 	});
 
 	test("a birth map this session never held is not confirmable", async () => {
@@ -141,13 +163,13 @@ describe("adapter leases", () => {
 		for (const birth of ["4", "6"]) {
 			const unheld = row(birth);
 			await confirmAdapterLeases([unheld], async () => stats(unheld));
-			expect(verifiedLinkKind(unheld)).toBeUndefined();
+			expect(wireLinkPresentation(unheld, false).verified_kind).toBeUndefined();
 		}
 		// A reissued earlier generation cannot acquire a holder after the fact.
 		await captureAdapterLeases(4, entries);
 		const late = row("4");
 		await confirmAdapterLeases([late], async () => stats(late));
-		expect(verifiedLinkKind(late)).toBeUndefined();
+		expect(wireLinkPresentation(late, false).verified_kind).toBeUndefined();
 	});
 
 	test("a proof that names another inode or interface is rejected", async () => {
@@ -158,7 +180,7 @@ describe("adapter leases", () => {
 			{ ...row("1"), iface: "eth0" },
 		]) {
 			await confirmAdapterLeases([other], async () => stats(other));
-			expect(verifiedLinkKind(other)).toBeUndefined();
+			expect(wireLinkPresentation(other, false).verified_kind).toBeUndefined();
 		}
 	});
 
@@ -192,24 +214,24 @@ describe("adapter leases", () => {
 			bindAdapterLeasesToSender(PID);
 			const original = bound(7, "1");
 			await confirmAdapterLeases([original], async () => stats(original));
-			expect(verifiedLinkKind(original)).toBe("wifi");
+			expect(wireLinkPresentation(original, false).verified_kind).toBe("wifi");
 
 			// Replugged: a new entry and number while the old holder is still open.
 			writeFileSync(`${entry}.new`, "");
 			renameSync(`${entry}.new`, entry);
 			index = 9;
-			expect(verifiedLinkKind(original)).toBeUndefined();
+			expect(wireLinkPresentation(original, false).verified_kind).toBeNull();
 
 			for (const refused of [bound(7, "2"), bound(9, "2", "5")]) {
 				await confirmAdapterLeases([refused], async () => stats(refused));
-				expect(verifiedLinkKind(refused)).toBeUndefined();
+				expect(wireLinkPresentation(refused, false).verified_kind).toBeNull();
 			}
 
 			// The sender rebuilt the socket in place, keeping its birth map.
 			const rebuilt = bound(9, "2");
 			await confirmAdapterLeases([rebuilt], async () => stats(rebuilt));
-			expect(verifiedLinkKind(rebuilt)).toBe("wifi");
-			expect(verifiedLinkKind(original)).toBeUndefined();
+			expect(wireLinkPresentation(rebuilt, false).verified_kind).toBe("wifi");
+			expect(wireLinkPresentation(original, false).verified_kind).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -220,7 +242,7 @@ describe("adapter leases", () => {
 		setAdapterKindResolverForTest(() => "other");
 		const live = row("1");
 		await confirmAdapterLeases([live], async () => stats(live));
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 	});
 
 	test("a class that settles after confirmation is read, not remembered", async () => {
@@ -229,7 +251,7 @@ describe("adapter leases", () => {
 		await confirmAdapterLeases([live], async () => stats(live));
 		// A modem named like a wired adapter, then recognised by the USB scan.
 		setAdapterKindResolverForTest(() => "cellular");
-		expect(verifiedLinkKind(live)).toBe("cellular");
+		expect(wireLinkPresentation(live, false).verified_kind).toBe("cellular");
 	});
 
 	test("a USB adapter the scan has not read yet stays unknown", async () => {
@@ -267,9 +289,9 @@ describe("adapter leases", () => {
 			};
 			await confirmAdapterLeases([live], async () => stats(live));
 			// The name alone says wired; the scan has not said what this is.
-			expect(verifiedLinkKind(live)).toBeUndefined();
+			expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 			netif.eth9 = { ...usb, identitySettled: true } as (typeof netif)[string];
-			expect(verifiedLinkKind(live)).toBe("ethernet");
+			expect(wireLinkPresentation(live, false).verified_kind).toBe("ethernet");
 		} finally {
 			if (previous) netif.eth9 = previous;
 			else delete netif.eth9;
@@ -281,13 +303,20 @@ describe("adapter leases", () => {
 		await launched();
 		const live = row("1");
 		// Never shown: the field stays absent, as with a sender without proof.
-		expect(wireLinkKind(live, false)).toBeUndefined();
+		expect(wireLinkPresentation(live, false)).not.toHaveProperty(
+			"verified_kind",
+		);
 		await confirmAdapterLeases([live], async () => stats(live));
-		expect(wireLinkKind(live, false)).toBe("wifi");
-		expect(wireLinkKind(live, true)).toBeNull();
-		expect(wireLinkKind({ link_id: "lnk_a", iface: "lo" }, false)).toBeNull();
+		expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
+		expect(wireLinkPresentation(live, true).verified_kind).toBeNull();
+		expect(
+			wireLinkPresentation({ link_id: "lnk_a", iface: "lo" }, false)
+				.verified_kind,
+		).toBeNull();
 		await closeAdapterLeases();
-		expect(wireLinkKind(live, false)).toBeUndefined();
+		expect(wireLinkPresentation(live, false)).not.toHaveProperty(
+			"verified_kind",
+		);
 	});
 
 	test("a confirmation overtaken by stop does not block the next session", async () => {
@@ -298,7 +327,7 @@ describe("adapter leases", () => {
 		await overtaken;
 		await launched();
 		await confirmAdapterLeases([live], async () => stats(live));
-		expect(verifiedLinkKind(live)).toBe("wifi");
+		expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
 	});
 
 	test("a link the sender has not listed yet keeps its holder", async () => {
@@ -313,7 +342,7 @@ describe("adapter leases", () => {
 		await confirmAdapterLeases([first], async () => stats(first));
 		const added = { ...row("2"), link_id: "lnk_b" };
 		await confirmAdapterLeases([added], async () => stats(added));
-		expect(verifiedLinkKind(added)).toBe("wifi");
+		expect(wireLinkPresentation(added, false).verified_kind).toBe("wifi");
 	});
 
 	test("a capture that failed at publication is retried for that publication only", async () => {
@@ -343,10 +372,10 @@ describe("adapter leases", () => {
 			});
 			const older = bound("2");
 			await confirmAdapterLeases([older], async () => stats(older));
-			expect(verifiedLinkKind(older)).toBeUndefined();
+			expect(wireLinkPresentation(older, false).verified_kind).toBeUndefined();
 			const live = bound("3");
 			await confirmAdapterLeases([live], async () => stats(live));
-			expect(verifiedLinkKind(live)).toBe("wifi");
+			expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -378,7 +407,7 @@ describe("adapter leases", () => {
 					},
 				};
 				await confirmAdapterLeases([live], async () => stats(live));
-				expect(verifiedLinkKind(live)).toBe("wifi");
+				expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -425,8 +454,8 @@ describe("adapter leases", () => {
 			for (const link of [incumbent, live]) {
 				await confirmAdapterLeases([incumbent, live], async () => stats(link));
 			}
-			expect(verifiedLinkKind(incumbent)).toBe("wifi");
-			expect(verifiedLinkKind(live)).toBe("wifi");
+			expect(wireLinkPresentation(incumbent, false).verified_kind).toBe("wifi");
+			expect(wireLinkPresentation(live, false).verified_kind).toBe("wifi");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -487,10 +516,10 @@ describe("adapter leases", () => {
 		const live = row("1");
 		await confirmAdapterLeases([live], async () => stats(live));
 		await closeAdapterLeases();
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 		// A new session cannot reuse the old confirmation for the same proof.
 		await launched();
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 	});
 
 	test("a confirmation that lands after stop is discarded", async () => {
@@ -502,6 +531,6 @@ describe("adapter leases", () => {
 		await launched();
 		reply.resolve(stats(live));
 		await pending;
-		expect(verifiedLinkKind(live)).toBeUndefined();
+		expect(wireLinkPresentation(live, false).verified_kind).toBeUndefined();
 	});
 });

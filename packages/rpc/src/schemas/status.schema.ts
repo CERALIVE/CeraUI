@@ -21,7 +21,7 @@ import {
 	updatingStatusSchema,
 } from './system.schema';
 import { updateOrchestratorWireStateSchema } from './update-orchestrator.schema';
-import { wifiStatusSchema } from './wifi.schema';
+import { wifiIncarnationSchema, wifiStatusSchema } from './wifi.schema';
 
 // Audio sources enum
 export const audioSourcesSchema = z.tuple([
@@ -172,13 +172,15 @@ export const linkTelemetryEntrySchema = z.object({
 	 */
 	serial: z.string().optional(),
 	/**
-	 * LOCAL-ONLY class of the adapter this uplink's socket is proven bound to:
-	 * the backend holds the adapter from before the bind and the launched sender
-	 * repeats the bind proof on a fresh read. Absent means UNKNOWN, never a
-	 * guess from the interface name; null means a class was shown and can no
-	 * longer be proven. Remote status never carries it.
+	 * Local display classification after socket confirmation. It may use the
+	 * interface name; null withdraws a previously shown class. Remote status
+	 * never carries it.
 	 */
 	verified_kind: uplinkKindSchema.nullable().optional(),
+	/** Local-only: equals the Wi-Fi roster incarnation of this socket's radio. */
+	wifi_incarnation: wifiIncarnationSchema.optional(),
+	/** Local-only non-Wi-Fi evidence, not the display fallback in verified_kind. */
+	summary_kind: z.enum(['ethernet', 'cellular']).optional(),
 	rtt_ms: z.number(),
 	nak_count: z.number(),
 	weight_percent: z.number(),
@@ -205,6 +207,10 @@ export type LinkTelemetryEntry = z.infer<typeof linkTelemetryEntrySchema>;
 
 export const linkTelemetryMessageSchema = z.object({
 	links: z.array(linkTelemetryEntrySchema),
+	/** Existing sender-read timestamp; absent on older snapshots and fixtures. */
+	lastReadMs: z.number().int().nonnegative().optional(),
+	/** Local-only: never infer Wi-Fi identity from a name when proof is missing. */
+	wifi_proof_required: z.literal(true).optional(),
 	/** The sender read was stale, even if the cached roster had zero rows. */
 	stale: z.literal(true).optional(),
 	/** Active links reported by the fresh sender control snapshot, not inferred from traffic or weight. */

@@ -13,16 +13,43 @@ export interface SessionLinkName {
 
 export function createSessionLinkNames() {
 	const names = new Map<string, { wifi: boolean; labels: string[] }>();
+	const unprovenWifi = new Set<string>();
+	const attestedWifi = new Set<string>();
+	function record(key: string, name: string | undefined, wifi: boolean) {
+		const seen = names.get(key);
+		// A late Wi-Fi witness replaces an earlier unclassified raw name.
+		if (!seen || seen.wifi !== wifi) {
+			names.set(key, { wifi, labels: name === undefined ? [] : [name] });
+		} else if (name !== undefined && seen.labels.at(-1) !== name) {
+			seen.labels.push(name);
+		}
+	}
 	return {
-		record(key: string, name: string | undefined, wifi = false) {
-			const seen = names.get(key);
-			// A late Wi-Fi witness replaces an earlier unclassified raw name.
-			// For legacy keys a different kind may instead mean ifname reuse.
-			if (!seen || seen.wifi !== wifi) {
-				names.set(key, { wifi, labels: name === undefined ? [] : [name] });
-			} else if (name !== undefined && seen.labels.at(-1) !== name) {
-				seen.labels.push(name);
+		requireWifiProof() {
+			for (const key of unprovenWifi) names.delete(key);
+			unprovenWifi.clear();
+		},
+		record(
+			key: string,
+			name: string | undefined,
+			wifi = false,
+			provedNonWifiLabel?: string,
+		) {
+			if (provedNonWifiLabel !== undefined) {
+				attestedWifi.delete(key);
+				unprovenWifi.delete(key);
+				record(key, provedNonWifiLabel, false);
+				return;
 			}
+			if (attestedWifi.has(key)) return;
+			record(key, name, wifi);
+			if (wifi) unprovenWifi.add(key);
+			else unprovenWifi.delete(key);
+		},
+		recordAttestedWifi(key: string, name: string) {
+			if (unprovenWifi.delete(key)) names.delete(key);
+			attestedWifi.add(key);
+			record(key, name, true);
 		},
 		snapshot(): ReadonlyMap<string, SessionLinkName> {
 			return new Map(

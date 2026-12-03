@@ -47,6 +47,22 @@ export function projectWifiRadioIncarnation(
 		: undefined;
 }
 
+type PublishedWifiIncarnation = (
+	ifname: string,
+	ifindex: number,
+) => string | undefined;
+let readIncarnation: PublishedWifiIncarnation | undefined;
+
+export function setPublishedWifiIncarnationReader(
+	reader: PublishedWifiIncarnation,
+) {
+	readIncarnation = reader;
+}
+
+export function publishedWifiIncarnation(ifname: string, ifindex: number) {
+	return readIncarnation?.(ifname, ifindex);
+}
+
 export function wifiDisplayMetadata(
 	permanentMac: string | undefined,
 	usb: boolean | undefined,

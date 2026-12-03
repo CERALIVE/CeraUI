@@ -147,8 +147,13 @@ async function prove(
 
 beforeEach(async () => {
 	jest.useFakeTimers();
-	// Only the first-discovery wdev witness read is faked; other platform reads are unchanged.
 	concurrent.setConcurrentInterfaceDepsForTest(async (command, args) => {
+		if (
+			command === "iw" &&
+			args.join(" ") === "dev wlan0 info" &&
+			row?.activeMode === "ap"
+		)
+			return "Interface wlan0\n ifindex 3\n wiphy 0\n type AP\n";
 		if (command === "iw" && args[1]?.startsWith("clap-") && args[2] === "info")
 			throw new Error("No platform wdev in this suite");
 		return command === "iw" ? runIw(args) : run(command, args);
@@ -691,6 +696,11 @@ for (const observed of ["station", "hotspot", "hybrid"] as const) {
 					row.conn = AP;
 					row.activeConn = AP;
 					row.activeMode = "ap";
+					if (
+						supported === true &&
+						(previous === undefined || previous === "station")
+					)
+						await wifiRadioIdentity.discover([{ ifname: row.ifname, row }]);
 				}
 				if (observed === "hybrid")
 					row.concurrentHotspot = { ifname: "clap-wlan0", activeConn: AP };

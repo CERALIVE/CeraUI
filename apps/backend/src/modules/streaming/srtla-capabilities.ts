@@ -148,3 +148,31 @@ export async function probeSrtlaSenderCapabilities(
 		return { bindMap: false, reason };
 	}
 }
+
+/**
+ * A missing capability reply cannot distinguish an older binary from a failed
+ * probe. The sender's existing -v also works on pre-capabilities releases.
+ */
+export async function probeLegacyWifiSender(
+	execPath: string,
+): Promise<boolean> {
+	try {
+		const { exitCode, stdout } = await spawnWithTimeout([execPath, "-v"], {
+			timeoutMs: CAPABILITY_PROBE_TIMEOUT_MS,
+		});
+		if (exitCode !== 0) return false;
+		const version =
+			/^(\d+)\.(\d+)\.\d+(?: \([^)\r\n]+\))? \[srtla_send\]$/.exec(
+				stdout.trim(),
+			);
+		const major = Number(version?.[1]);
+		const minor = Number(version?.[2]);
+		// Confirmed socket bind observations first shipped in v4.3.0.
+		return major === 3 || (major === 4 && minor < 3);
+	} catch (error) {
+		logger.debug("srtla_send version probe unavailable for Live Wi-Fi", {
+			error,
+		});
+		return false;
+	}
+}

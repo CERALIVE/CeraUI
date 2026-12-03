@@ -4,9 +4,11 @@
  * dialog never starts one before the exact credentials have been shown and
  * acknowledged. Asserted against the rendered DOM and the RPCs actually sent.
  */
+import { LOCALES, m, setLocale } from "@ceraui/i18n/svelte";
 import type { WifiInterface } from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
+import { toast } from "svelte-sonner";
 import {
 	afterEach,
 	beforeAll,
@@ -64,9 +66,10 @@ function q<T extends HTMLElement = HTMLElement>(testid: string): T | null {
 }
 
 function enableButton(): HTMLButtonElement {
+	const label = m["network.status.enableHotspot"]();
 	const button = [
 		...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-	].find((b) => b.textContent?.includes("Enable Hotspot"));
+	].find((b) => b.textContent?.trim() === label);
 	if (!button) throw new Error("no Enable Hotspot button");
 	return button;
 }
@@ -124,7 +127,40 @@ beforeEach(() => {
 afterEach(() => {
 	destroyAsyncOperations();
 	vi.clearAllMocks();
+	setLocale("en");
 });
+
+it.each(LOCALES.map(({ code }) => code))(
+	"shows a localized idle refusal with the exact retry control in %s",
+	async (locale) => {
+		setLocale(locale);
+		start.mockResolvedValueOnce({
+			success: false,
+			error: "activation-failed",
+			reason: "hotspot-radio-not-idle",
+		});
+		await openGate();
+		await acknowledge();
+		const activate = q("hotspot-confirm-activate");
+		if (!activate) throw new Error("Missing final hotspot confirmation button");
+		await fireEvent.click(activate);
+
+		const label = enableButton().textContent?.trim();
+		if (!label) throw new Error("Missing retry control label");
+		await vi.waitFor(() => {
+			const message = vi.mocked(toast.error).mock.calls.at(-1)?.[0];
+			expect(message).toEqual(expect.stringContaining(label));
+			expect(message).not.toBe(
+				m["network.wifiMode.error.hybridChannelNotPermitted"](),
+			);
+			expect(
+				[...document.querySelectorAll('[role="status"]')].some(
+					(status) => status.textContent?.trim() === message,
+				),
+			).toBe(true);
+		});
+	},
+);
 
 describe("HotspotDialog — no hotspot starts unseen (#413)", () => {
 	it("renders no editable form while off, so nothing typed can be silently ignored", () => {
