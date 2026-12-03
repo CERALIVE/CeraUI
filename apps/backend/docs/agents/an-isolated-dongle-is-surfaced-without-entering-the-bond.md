@@ -1070,11 +1070,12 @@ until `usbNetScanCovers(name)` or the shared `identityDeadlineExpired(name)`
 predicate permits admission. The existing 2 second scan publication bound and
 15 second clock from first netif publication are unchanged. The wire row reports
 `enabled:false` during this hold without overwriting the operator's choice.
-WAN bonding then applies the saved-exclusion rule: a known USB or unreadable-bus
-entry that still has no physical key stays out while any physical exclusion is
-saved. The deadline and weak scan coverage do not bypass that rule. A physical
-key (including an applicable legacy key) is checked against the saved
-preference; an identified nonmatching entry can join. The local-receiver
+WAN bonding then applies the saved-exclusion rule: while any physical
+exclusion is saved, a failed bus classification holds the link even with a
+nonmatching physical key. Known USB (or a bus read still pending) holds a weak
+identity under the same condition. An outstanding read is not an explicit
+failure; an already identified USB entry does not wait for it. The ordinary
+exact and compatible legacy key checks still apply. The local-receiver
 collector and shared-client steering do not use WAN bond preferences.
 
 `identitySettled` latches readiness on an addressed publication that is no longer
@@ -1088,15 +1089,18 @@ Later polls check withdrawn names too, including while they remain non-RUNNING.
 Per-name presence counters fence bus results issued before an observed create,
 delete or replacement. When names remain uncovered after the existing scan wait,
 the producer awaits one I/O turn to deliver ready classification callbacks.
-Reads still pending then count as unreadable. A changed presence counter causes
+A changed presence counter causes
 a fresh classification before publication, with a shared 250 ms budget for
 replacement re-reads and one I/O turn after each batch. Only the latest issued
-read owns its result; stale or pending replacement evidence holds the entry.
-The generation is checked again before publication. Covered publication adds no
-await or timer; the ordinary uncovered path adds no timer. These are scheduling
-budgets under a progressing event loop, not wall-clock progress guarantees.
-With a saved exclusion, polls also recheck settled entries whose bus is still
-unreadable. They do not start a new wait for that read. The settlement listener
+read owns its result; stale or pending evidence cannot authorize a weak entry
+while an exclusion is saved. The generation is checked again before
+publication. A covered first publication does not await classification.
+With a saved exclusion, a settled unreadable entry gets one I/O turn on a
+subsequent poll, but publication does not wait for it to finish. A pending read
+can survive publication for the current presence epoch and its result is
+consumed on a later current poll. A retirement or observed replacement
+discards it. These are scheduling budgets under a progressing event loop,
+not wall-clock progress guarantees. The settlement listener
 is installed once on the first publication, avoiding import-time calls through
 the network/scan/registry dependency cycle.
 
@@ -1225,16 +1229,16 @@ commits; surviving interfaces retain their coverage and identity.
 The classifier preserves error codes through the optional `readLinkResult`
 dependency; existing descriptor/driver reads still use `readLinkName`. A bus
 link returning a non-ENOENT error gets exactly one immediate retry. ENOENT
-probes the netdev class link: a present link means `no-device`; another ENOENT
-means `vanished`. A non-ENOENT class-link failure also gets one retry. Both
-absence outcomes retain the previous admission behavior. `no-device` does not
-prove a virtual interface: ordinary parent teardown can remove its subsystem
-link before unregistering the child netdev.
+probes the netdev class link: absence there means `vanished`. A non-ENOENT
+class-link failure also gets one retry. Only a class link under
+`/sys/devices/virtual/net` with an absent `device` link is `no-device`. A
+present hardware netdev with a missing subsystem is unreadable, whether its
+device link still exists or the parent was torn down.
 
 An uncovered entry whose own classification still fails or hangs is initially
 ineligible until scan coverage or the shared 15 second deadline from first netif
-publication. With a saved exclusion, an unreadable bus still holds a weak WAN
-identity after either event. This applies to non-USB links too: the wire row is
+publication. With a saved exclusion, a failed bus classification still holds
+the WAN link after either event. This applies to non-USB links too: the wire row is
 `enabled:false` while held, but the operator's choice is preserved. A fresh
 readable non-USB result releases the hold on publication, including an
 unchanged-counter release frame. Publications without classification evidence
@@ -1260,11 +1264,14 @@ There is no universal sysfs lifetime theorem or measured field failure rate in
 this contract. Host tests do not establish physical modem qualification.
 
 Coverage and deadline settlement publish the effective eligibility, not the
-raw enabled bit. A late committed descriptor and removal of the last saved
-exclusion can release a held row without a counter or topology change. The
-frontend uses the existing **Excluded** state and leaves the link out of Bonded
-Links. Duplicate frames are allowed. The session serializes netif and scan
-commits; the same applied publication owes one restart. A WAN start is refused
+raw enabled bit. A late committed descriptor, a successful bus read, or
+removal of the last saved exclusion can release a held row without a counter
+or topology change. The frontend uses the existing **Excluded** state and
+leaves the link out of Bonded Links. Include returns `bond_identity_held` if
+the requested change would leave the link held, without saving it. The switch
+and the Ethernet dialog explain that refusal using their existing feedback.
+The WAN session processes each scan commit once, through its scan listener,
+even when the same commit also publishes netif. A WAN start is refused
 if no eligible link remains. Live reloads with no eligible links still do not
 publish an empty list: this does not change the sender's existing last-good
 pool retention.

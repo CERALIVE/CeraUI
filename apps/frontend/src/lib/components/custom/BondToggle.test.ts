@@ -159,6 +159,27 @@ describe("BondToggle — confirm-gated pessimistic toggle (Task 26)", () => {
 });
 
 describe("BondToggle — osCommand composition (Task 20)", () => {
+	it("explains a saved-exclusion refusal and leaves Include off", async () => {
+		configure.mockResolvedValueOnce({
+			success: false,
+			error: "bond_identity_held",
+		});
+		const { getByRole } = render(BondToggle, {
+			props: { name: "wlan0", enabled: false },
+		});
+		const sw = getByRole("switch");
+
+		await fireEvent.click(sw);
+
+		expect(toastError.mock.calls).toEqual([
+			[
+				"This link stays out of the bond because an exclusion is saved and the device can't identify the link or read its connection type.",
+			],
+		]);
+		expect(toastSuccess).not.toHaveBeenCalled();
+		expect(sw.getAttribute("aria-checked")).toBe("false");
+	});
+
 	it("reverts and shows exactly ONE toast on a structured success:false reply", async () => {
 		// Enable path (no onBeforeDisable gate): backend refuses with success:false.
 		configure.mockResolvedValueOnce({ success: false, error: "netif_failed" });

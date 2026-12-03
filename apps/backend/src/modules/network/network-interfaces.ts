@@ -67,6 +67,7 @@ import {
 } from "../wifi/wifi-interface-creation.ts";
 import { scheduleWifiUpdate } from "../wifi/wifi-interfaces.ts";
 import {
+	type BondBusEvidence,
 	bondPhysicalId,
 	hasSavedBondExclusion,
 	isBondOptedOut,
@@ -74,6 +75,7 @@ import {
 	resetPersistentBondOptOutForTest,
 	resetSessionBondOptOutForTest,
 	setPersistentBondOptOut,
+	wouldRemainHeldOnInclude,
 } from "./bond-preference.ts";
 import {
 	type DongleMarker,
@@ -151,6 +153,7 @@ export { getNetifTopologyGeneration } from "./netif-topology-generation.ts";
 export type NetworkInterface = {
 	usb?: boolean;
 	busUnreadable?: boolean;
+	busReadFailed?: boolean;
 	busReadWarned?: boolean;
 	identitySettled?: boolean;
 	ip?: string;
@@ -256,7 +259,7 @@ function installScanSettlement(): void {
 			int.identitySettled = true;
 		}
 		if (admissionMayHaveChanged) {
-			triggerNetworkInterfacesChange();
+			triggerNetworkInterfacesChange("usb-scan");
 			broadcastNetif();
 		}
 	});
@@ -353,6 +356,11 @@ function mayHaveUsbIdentity(int: NetworkInterface): boolean {
 	return int.usb === true || int.busUnreadable === true;
 }
 
+function bondBusEvidence(int: NetworkInterface): BondBusEvidence {
+	if (int.busReadFailed) return "unreadable";
+	return mayHaveUsbIdentity(int) ? "maybe-usb" : "non-usb";
+}
+
 function bondIdentityPending(
 	name: string,
 	int: NetworkInterface,
@@ -389,7 +397,7 @@ function admitsBondLink(
 	int: NetworkInterface,
 	view: {
 		deadlineElapsed: (name: string) => boolean;
-		optedOut: (name: string, mayBeUsb: boolean) => boolean;
+		optedOut: (name: string, bus: BondBusEvidence) => boolean;
 		mappable: (name: string, ip: string) => boolean;
 	},
 ): boolean {
@@ -398,7 +406,7 @@ function admitsBondLink(
 	if (isConcurrentApIfname(name) || isToolCreatedWifiIfname(name)) return false;
 	if (isSharedLanPort(name)) return false;
 	if ((int.error & ~NETIF_ERR_DUPIPV4) !== 0) return false;
-	if (view.optedOut(name, mayHaveUsbIdentity(int))) return false;
+	if (view.optedOut(name, bondBusEvidence(int))) return false;
 	if (isDupIpOnly(int)) return view.mappable(name, int.ip);
 	return int.enabled;
 }
@@ -738,11 +746,15 @@ function syncNetifState(): void {
 	setNetifState(next);
 }
 
-export function triggerNetworkInterfacesChange() {
+type NetworkInterfacesChangeSource = "usb-scan";
+
+export function triggerNetworkInterfacesChange(
+	source?: NetworkInterfacesChangeSource,
+) {
 	// Reconcile + broadcast on any state mutation (poll, UI toggle, hotspot
 	// marking) — broadcast fires only when the diff is non-empty.
 	syncNetifState();
-	networkInterfacesEventEmitter.emit("change");
+	networkInterfacesEventEmitter.emit("change", source);
 }
 
 // `updateGwQueue` (gateways.ts) is ONE-SHOT: it is cleared after a successful
@@ -858,7 +870,9 @@ export function handleNetifMonitorEvent(event: MonitorEvent): void {
 	notifyTopologyChange();
 }
 
-export function onNetworkInterfacesChange(callback: () => void) {
+export function onNetworkInterfacesChange(
+	callback: (source?: NetworkInterfacesChangeSource) => void,
+) {
 	networkInterfacesEventEmitter.on("change", callback);
 
 	return () => {
@@ -1141,16 +1155,22 @@ function publishIfconfigEntries(
 			const usb =
 				previous?.usb === true ||
 				(fresh &&
-					evidence.result.kind === "bus" &&
+					evidence.result?.kind === "bus" &&
 					evidence.result.bus === "usb");
 			// Expiring the wait does not prove that an unreadable bus is non-USB.
 			const busUnreadable =
 				evidence !== undefined
-					? !fresh || evidence.result.kind === "unreadable"
+					? !fresh ||
+						evidence.result === undefined ||
+						evidence.result.kind === "unreadable"
 					: previous?.busUnreadable === true ||
 						(!previous?.identitySettled &&
 							(!hadRow || replaced) &&
 							netdevLifetime(name) !== undefined);
+			const busReadFailed =
+				fresh && evidence.result !== undefined
+					? evidence.result.kind === "unreadable"
+					: previous?.busReadFailed === true;
 			newInterfaces[name] = {
 				...(inetAddr !== undefined ? { ip: inetAddr } : {}),
 				...(netmask !== undefined ? { netmask } : {}),
@@ -1164,6 +1184,7 @@ function publishIfconfigEntries(
 				error,
 				...(usb ? { usb } : {}),
 				...(busUnreadable ? { busUnreadable } : {}),
+				...(busReadFailed ? { busReadFailed } : {}),
 				...(previous?.busReadWarned ? { busReadWarned: true } : {}),
 				...(previous?.identitySettled ? { identitySettled: true } : {}),
 			};
@@ -1175,9 +1196,9 @@ function publishIfconfigEntries(
 			) {
 				const code = !fresh
 					? "STALE"
-					: evidence.result.kind === "unreadable"
+					: evidence.result?.kind === "unreadable"
 						? evidence.result.code
-						: "UNKNOWN";
+						: "TIMEOUT";
 				logger.warn(
 					"netdev bus link unreadable; holding first-sight identity until scan coverage or deadline",
 					{ ifname: name, code },
@@ -1241,11 +1262,11 @@ function publishIfconfigEntries(
 
 	let released = false;
 	for (const [name, int] of Object.entries(netif)) {
+		const previous = previousNetif[name];
 		if (
 			int.ip &&
-			previousNetif[name]?.identitySettled &&
-			previousNetif[name]?.busUnreadable &&
-			!mayHaveUsbIdentity(int)
+			previous?.identitySettled &&
+			bondBusEvidence(previous) !== bondBusEvidence(int)
 		)
 			released = true;
 		if (int.ip && !int.identitySettled && !isBondIdentityPending(name, int)) {
@@ -1767,13 +1788,13 @@ function wouldRemoveLastBondCandidate(target: string): boolean {
 	};
 	const before = {
 		...projection,
-		optedOut: (name: string, mayBeUsb: boolean) =>
-			optedOut(name, keys(name), "before", mayBeUsb),
+		optedOut: (name: string, bus: BondBusEvidence) =>
+			optedOut(name, keys(name), "before", bus),
 	};
 	const after = {
 		...projection,
-		optedOut: (name: string, mayBeUsb: boolean) =>
-			optedOut(name, keys(name), "after", mayBeUsb),
+		optedOut: (name: string, bus: BondBusEvidence) =>
+			optedOut(name, keys(name), "after", bus),
 	};
 	for (const [name, int] of Object.entries(netif)) {
 		const readyAt = bondIdentityPending(name, int, () => false)
@@ -1864,6 +1885,15 @@ export function handleNetif(
 	}
 
 	if (msg.enabled === true || msg.enabled === false) {
+		if (
+			msg.enabled &&
+			wouldRemainHeldOnInclude(peekBondKeys(msg.name), bondBusEvidence(int))
+		) {
+			return finishBondMutation(msg, {
+				ok: false,
+				reason: "bond_identity_held",
+			});
+		}
 		// A duplicate-IP link's `enabled` is forced false by the flag itself, so a
 		// toggle on it can only be recorded as the operator's bond choice. The flag
 		// (and its warning band) is deliberately left standing: the link is still

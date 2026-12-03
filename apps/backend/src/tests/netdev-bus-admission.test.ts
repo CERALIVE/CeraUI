@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { logger } from "../helpers/logger.ts";
 import { getConfig } from "../modules/config.ts";
+import { bondPhysicalId } from "../modules/network/bond-preference.ts";
 import {
 	handleNetifMonitorEvent,
 	netIfBuildMsg,
@@ -16,6 +17,7 @@ import {
 	genSrtlaBondEntriesForLocalIpAddress,
 } from "../modules/streaming/srtla.ts";
 import * as websocket from "../modules/ui/websocket-server.ts";
+import { handleORPCMessage } from "../rpc/adapter.ts";
 import {
 	firstSightIfconfig,
 	firstSightPhysicalDevice,
@@ -23,6 +25,7 @@ import {
 	FIRST_SIGHT_IP as IP,
 	FIRST_SIGHT_IFACE as MODEM,
 } from "./helpers/bond-first-sight-fixture.ts";
+import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
 type Reply = { ok: true; target: string } | { ok: false; code: string };
 type Answer = Reply | Promise<Reply> | (() => Promise<Reply>);
@@ -62,7 +65,7 @@ function fixture(output: string, blocked: readonly string[]) {
 		const queue = answers.get(path);
 		const answer = queue?.length === 1 ? queue[0] : queue?.shift();
 		if (answer === undefined)
-			return path.endsWith("/device/subsystem")
+			return path.endsWith("/device/subsystem") || path.endsWith("/device")
 				? err("ENOENT")
 				: { ok: true, target: "/sys/devices/virtual/net/fixture" };
 		return typeof answer === "function" ? answer() : await answer;
@@ -79,6 +82,8 @@ function fixture(output: string, blocked: readonly string[]) {
 			answers.set(interfacePath(name), values),
 		setClass: (name: string, ...values: Answer[]) =>
 			answers.set(`/sys/class/net/${name}`, values),
+		setDevice: (name: string, value: Answer) =>
+			answers.set(`/sys/class/net/${name}/device`, [value]),
 		count: (name: string) =>
 			calls.filter((p) => p === interfacePath(name)).length,
 	};
@@ -449,6 +454,112 @@ test("covered Ethernet with an unreadable bus stays out until a readable platfor
 		}),
 		expect.any(Number),
 	]);
+});
+
+test("a successful covered Ethernet read that completes after publication is used on the next poll", async () => {
+	const f = fixture(firstSightIfconfig("eth9", "192.0.2.2"), []);
+	getConfig().bond_opt_out = { lnk_0123456789abcdef: true };
+	const first = Promise.withResolvers<Reply>();
+	const next = Promise.withResolvers<Reply>();
+	f.set("eth9", first.promise, next.promise);
+	await updateNetif();
+	expect(genSrtlaBondEntries()).toEqual([]);
+
+	first.resolve(ok("platform"));
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	f.clock.now = 5_000;
+	try {
+		await updateNetif();
+		expect(netIfBuildMsg().eth9?.enabled).toBe(true);
+		expect(genSrtlaBondEntries().map(({ ip }) => ip)).toEqual(["192.0.2.2"]);
+	} finally {
+		next.resolve(ok("platform"));
+	}
+});
+
+test("an old successful read cannot admit a same-name replacement", async () => {
+	const output = firstSightIfconfig("eth9", "192.0.2.2");
+	const f = fixture(output, []);
+	getConfig().bond_opt_out = { lnk_0123456789abcdef: true };
+	const old = Promise.withResolvers<Reply>();
+	f.set("eth9", old.promise);
+	await updateNetif();
+	try {
+		expect(genSrtlaBondEntries()).toEqual([]);
+		f.setOutput(`${output.replace("02:00:00:00:00:01", "02:00:00:00:00:02")}`);
+		f.set("eth9", err("EACCES"));
+		await updateNetif();
+		old.resolve(ok("platform"));
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		await updateNetif();
+		expect(netIfBuildMsg().eth9?.enabled).toBe(false);
+		expect(genSrtlaBondEntries()).toEqual([]);
+	} finally {
+		old.resolve(ok("platform"));
+	}
+});
+
+test("an explicit unreadable bus holds a nonmatching strong USB identity and Include is refused", async () => {
+	const f = fixture(firstSightIfconfig(MODEM, IP), []);
+	f.set(MODEM, err("EACCES"));
+	getConfig().bond_opt_out = { lnk_0123456789abcdef: true };
+	await updateNetif();
+	expect(bondPhysicalId(MODEM)).toBe(firstSightPhysicalDevice().linkId);
+	const wasEnabled = netIfBuildMsg()[MODEM]?.enabled;
+	const wan = genSrtlaBondEntries();
+	const sent: string[] = [];
+	await handleORPCMessage(makeRpcContext(sent).ws, {
+		id: "include",
+		path: ["network", "configure"],
+		input: { name: MODEM, ip: IP, enabled: true },
+	});
+	expect(JSON.parse(sent.at(-1) ?? "null")).toEqual({
+		id: "include",
+		result: { success: false, error: "bond_identity_held" },
+	});
+	expect(wasEnabled).toBe(false);
+	expect(wan).toEqual([]);
+
+	f.set(MODEM, ok("usb"));
+	await updateNetif();
+	expect(genSrtlaBondEntries().map(({ linkId }) => linkId)).toEqual([
+		firstSightPhysicalDevice().linkId,
+	]);
+});
+
+test("a readable class link without a subsystem distinguishes present hardware from virtual links", async () => {
+	const names = [
+		"eth9",
+		"eth10",
+		"br-test",
+		"vlan-test",
+		"tun-test",
+		"veth-test",
+	];
+	const f = fixture(
+		names
+			.map((name, i) => firstSightIfconfig(name, `192.0.2.${i + 2}`))
+			.join("\n\n"),
+		[],
+	);
+	getConfig().bond_opt_out = { lnk_0123456789abcdef: true };
+	f.setClass("eth9", {
+		ok: true,
+		target: "../../devices/platform/board/net/eth9",
+	});
+	f.setDevice("eth9", { ok: true, target: "../.." });
+	f.setClass("eth10", {
+		ok: true,
+		target: "../../devices/pci0000:00/0000:00:01.0/net/eth10",
+	});
+	for (const name of names.slice(2))
+		f.setClass(name, { ok: true, target: `../../devices/virtual/net/${name}` });
+	await updateNetif();
+	expect(genSrtlaBondEntries().map(({ iface }) => iface)).toEqual(
+		names.slice(2),
+	);
+	expect(netIfBuildMsg().eth9?.enabled).toBe(false);
+	expect(netIfBuildMsg().eth10?.enabled).toBe(false);
 });
 
 test("a late old USB completion cannot overwrite a fresh replacement PCI read", async () => {

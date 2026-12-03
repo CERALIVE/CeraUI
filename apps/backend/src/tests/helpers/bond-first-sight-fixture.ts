@@ -89,6 +89,7 @@ export function firstSightScan(
 	);
 	spyOn(defaultRouterCellularScanDeps, "readLinkResult").mockImplementation(
 		async (path) => {
+			if (path.endsWith("/device")) return { ok: false, code: "ENOENT" };
 			if (!path.endsWith("/device/subsystem"))
 				return { ok: true, target: "/sys/devices/virtual/net/fixture" };
 			const name = path.split("/").at(-3) ?? "";

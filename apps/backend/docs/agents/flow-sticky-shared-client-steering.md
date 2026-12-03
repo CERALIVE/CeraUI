@@ -130,8 +130,8 @@ The single identity deadline starts when a name first enters a published netif
 snapshot and expires after 15 monotonic seconds (`getms`, backed by
 `process.hrtime`), with one fallback warning per name. Wall-clock corrections
 cannot expire it early or revoke an expired deadline.
-WAN bond admission separately holds a weak USB or unreadable-bus identity while
-any physical bond exclusion is saved. That preference does not change this
+WAN bond admission separately holds weak USB identities and failed bus
+classifications while any physical bond exclusion is saved. That preference does not change this
 shared-client steering fallback.
 Before the first apply, any eligible uncovered non-Wi-Fi uplink holds the whole
 plan pending; after an apply, only uncovered candidates are omitted. A covering

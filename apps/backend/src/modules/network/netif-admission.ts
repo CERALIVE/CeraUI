@@ -45,9 +45,15 @@ const presenceEpoch = new Map<string, number>();
 const polledNames = new Set<string>();
 const flappingNames = new Set<string>();
 export type NetdevBusEvidence = {
-	readonly result: NetdevBus;
+	readonly result: NetdevBus | undefined;
 	readonly seen: number;
 };
+type NetdevBusRead = {
+	seen: number;
+	readonly result: Promise<NetdevBus>;
+	completed?: NetdevBus;
+};
+const pendingBusReads = new Map<string, NetdevBusRead>();
 let netifSnapshotReady = false;
 let netifRefreshGeneration = 0;
 const scanPublicationWarnings = new Set<string>();
@@ -62,12 +68,14 @@ export function resetNetifAdmissionForTest(): void {
 	advanceNetifTopologyGeneration();
 	scanPublicationWarnings.clear();
 	presenceEpoch.clear();
+	pendingBusReads.clear();
 	polledNames.clear();
 	flappingNames.clear();
 	resetNetdevLifetimesForTest();
 }
 
 export function bumpPresence(name: string): void {
+	pendingBusReads.delete(name);
 	presenceEpoch.set(name, advanceNetifTopologyGeneration());
 }
 
@@ -82,6 +90,7 @@ export function forgetRetiredNetif(
 ): void {
 	if (fencePoll) netifRefreshGeneration++;
 	presenceEpoch.set(name, epoch);
+	pendingBusReads.delete(name);
 	polledNames.delete(name);
 	flappingNames.delete(name);
 	scanPublicationWarnings.delete(name);
@@ -208,30 +217,29 @@ export async function refreshNetifFromOs(
 		// The retirements above belong to this sample, not a competing observer.
 		generation = netifRefreshGeneration;
 		const buses = new Map<string, NetdevBusEvidence>();
-		const reads = new Map<string, { seen: number; promise: Promise<void> }>();
+		const reads = new Map<string, NetdevBusRead>();
 		const issue = (name: string): void => {
-			buses.delete(name);
 			const seen = presenceEpoch.get(name) ?? 0;
-			const promise = ports.readNetdevBus(name).then(
-				(result) => {
-					if (reads.get(name)?.seen === seen) buses.set(name, { result, seen });
-				},
-				(error: unknown) => {
-					if (reads.get(name)?.seen === seen)
-						buses.set(name, {
-							result: { kind: "unreadable", code: "UNKNOWN" },
-							seen,
-						});
-					logger.debug("netdev bus read failed", { ifname: name, error });
-				},
-			);
-			reads.set(name, { seen, promise });
+			const carried = pendingBusReads.get(name);
+			if (carried?.seen === seen) {
+				reads.set(name, carried);
+				return;
+			}
+			const result = ports.readNetdevBus(name).catch((error: unknown) => {
+				logger.debug("netdev bus read failed", { ifname: name, error });
+				return { kind: "unreadable", code: "UNKNOWN" } as const;
+			});
+			const read: NetdevBusRead = { seen, result };
+			void result.then((completed) => {
+				read.completed = completed;
+			});
+			reads.set(name, read);
 		};
 		let recheckingUnreadableBus = false;
 		const hasSavedExclusion = ports.hasSavedBondExclusion();
 		for (const name of ifnames) {
 			const int = ports.getNetworkInterfaces()[name];
-			if (int?.usb) continue;
+			if (int?.usb && !int.busUnreadable) continue;
 			if (!int?.identitySettled) issue(name);
 			else if (int.busUnreadable && hasSavedExclusion) {
 				recheckingUnreadableBus = true;
@@ -301,7 +309,7 @@ export async function refreshNetifFromOs(
 					while (!expired && names.length > 0) {
 						for (const name of names) issue(name);
 						await Promise.race([
-							Promise.all(names.map((name) => reads.get(name)?.promise)),
+							Promise.all(names.map((name) => reads.get(name)?.result)),
 							deadline,
 						]);
 						await new Promise<void>((resolve) => setImmediate(resolve));
@@ -311,15 +319,6 @@ export async function refreshNetifFromOs(
 					clearTimeout(timer);
 				}
 			}
-		}
-		// Coverage can be weak. Do not mistake a still-pending classifier on a
-		// covered row for positive evidence that its bus is not USB.
-		for (const [name, read] of reads) {
-			if (!buses.has(name))
-				buses.set(name, {
-					result: { kind: "unreadable", code: "TIMEOUT" },
-					seen: read.seen,
-				});
 		}
 		if (generation !== netifRefreshGeneration) return;
 		// A name whose netdev was confirmed gone or replaced during the waits is
@@ -337,6 +336,15 @@ export async function refreshNetifFromOs(
 				withdrawn.add(name);
 			}
 		}
+		const carried = new Map<string, NetdevBusRead>();
+		for (const [name, read] of reads) {
+			const evidence = { result: read.completed, seen: read.seen };
+			buses.set(name, evidence);
+			if (!withdrawn.has(name) && isFreshNetdevBusEvidence(name, evidence)) {
+				if (read.completed === undefined) carried.set(name, read);
+				else pendingBusReads.delete(name);
+			}
+		}
 		ports.publishIfconfigEntries(
 			entries.filter((entry) => !withdrawn.has(entry.name)),
 			ipOverrides,
@@ -345,6 +353,13 @@ export async function refreshNetifFromOs(
 			undefined,
 			replaced,
 		);
+		// A first publication bumps presence itself. Adopt that epoch only after
+		// this sample passed the epoch and live-kernel checks above.
+		for (const [name, read] of carried) {
+			if (!ports.getNetworkInterfaces()[name]?.busUnreadable) continue;
+			read.seen = presenceEpoch.get(name) ?? 0;
+			pendingBusReads.set(name, read);
+		}
 	} catch (error: unknown) {
 		const message = error instanceof Error ? error.message : String(error);
 		logger.error(`Error getting ifconfig: ${message}`);

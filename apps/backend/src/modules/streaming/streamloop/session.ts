@@ -99,9 +99,9 @@ export function followNetworkChanges(
 			logger.warn("Failed to refresh SRTLA IP addresses", { error });
 		}
 	};
-	const removeNetifListener = onNetworkInterfacesChange(
-		refreshSrtlaIpAddresses,
-	);
+	const removeNetifListener = onNetworkInterfacesChange((source) => {
+		if (source !== "usb-scan") void refreshSrtlaIpAddresses();
+	});
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
 	sessionResources = {
 		generation,

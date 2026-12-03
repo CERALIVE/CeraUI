@@ -115,6 +115,9 @@ async function toggle(next: boolean) {
 		target: next,
 		confirmOnResolve: true,
 		rpc: () => rpc.network.configure({ name, ip, enabled: next }),
+		failMessage: (result) => result?.success === false && result.error === 'bond_identity_held'
+			? m["network.netifSave.error.bondIdentityHeld"]()
+			: m["network.os.operationFailed"](),
 	});
 	if (result?.success && result.applied?.enabled !== undefined) {
 		// Adopt the server-applied value; the lock is HELD until the matching netif

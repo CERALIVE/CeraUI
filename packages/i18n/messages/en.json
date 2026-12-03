@@ -2004,6 +2004,7 @@
 	"network.netifSave.error.unknownInterface": "The device could not find this interface, so nothing was changed.",
 	"network.netifSave.error.staleAddress": "This interface's address changed while the dialog was open, so the device discarded the request. Close it, open it again, then try once more.",
 	"network.netifSave.error.enableRefused": "The device refused to add this interface to the bond. The reason is shown on its row.",
+	"network.netifSave.error.bondIdentityHeld": "This link stays out of the bond because an exclusion is saved and the device can't identify the link or read its connection type.",
 	"network.netifSave.error.disableAllRefused": "This is the last link in the bond, so the device kept it. Add another link before removing this one.",
 	"network.netifSave.error.generic": "The device refused the change, so nothing was saved.",
 	"network.sharing.title": "Internet Sharing",

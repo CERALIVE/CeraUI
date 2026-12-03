@@ -1829,6 +1829,7 @@
 	"network.netifSave.error.unknownInterface": "本体がこのインターフェースを見つけられなかったため、何も変更されていません。",
 	"network.netifSave.error.staleAddress": "ダイアログを開いている間にこのインターフェースのアドレスが変わったため、本体は要求を破棄しました。いったん閉じて開き直し、もう一度お試しください。",
 	"network.netifSave.error.enableRefused": "本体はこのインターフェースをボンドに追加することを拒否しました。理由はその行に表示されています。",
+	"network.netifSave.error.bondIdentityHeld": "除外設定が保存されており、本体がこの接続を識別できないか接続の種類を読み取れないため、この接続はボンドに追加されません。",
 	"network.netifSave.error.disableAllRefused": "これはボンド内で最後の回線のため、本体はそのまま残しました。この回線を外す前に別の回線を追加してください。",
 	"network.netifSave.error.generic": "本体が変更を拒否したため、何も保存されませんでした。",
 	"network.sharing.title": "インターネット共有",

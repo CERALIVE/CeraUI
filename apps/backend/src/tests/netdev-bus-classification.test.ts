@@ -33,9 +33,9 @@ test("C9 real class symlink with no device differs from a vanished name", async 
 	const root = await mkdtemp(join(tmpdir(), "t18-c9-"));
 	try {
 		await mkdir(join(root, "sys/class/net"), { recursive: true });
-		await mkdir(join(root, "devices/virtual/net/br"), { recursive: true });
+		await mkdir(join(root, "sys/devices/virtual/net/br"), { recursive: true });
 		await symlink(
-			join(root, "devices/virtual/net/br"),
+			join(root, "sys/devices/virtual/net/br"),
 			join(root, "sys/class/net/br"),
 		);
 		const deps = { ...defaultRouterCellularScanDeps, sysfsRoot: root };
@@ -76,7 +76,7 @@ test("C9 the class-link probe also retries a non-ENOENT failure", async () => {
 		...defaultRouterCellularScanDeps,
 		readLinkResult: async (path): Promise<LinkRead> => {
 			paths.push(path);
-			if (path.endsWith("/device/subsystem"))
+			if (path.endsWith("/device/subsystem") || path.endsWith("/device"))
 				return { ok: false, code: "ENOENT" };
 			return paths.length === 2
 				? { ok: false, code: "EACCES" }
@@ -84,7 +84,12 @@ test("C9 the class-link probe also retries a non-ENOENT failure", async () => {
 		},
 	});
 	expect(result).toEqual({ kind: "no-device" });
-	expect(paths).toHaveLength(3);
+	expect(paths).toEqual([
+		"/sys/class/net/nic/device/subsystem",
+		"/sys/class/net/nic",
+		"/sys/class/net/nic",
+		"/sys/class/net/nic/device",
+	]);
 });
 
 for (const code of ["EIO", "ENOMEM", "ELOOP", "ENOTDIR", "EINVAL", "UNKNOWN"]) {
@@ -145,7 +150,10 @@ test("C9 parent teardown can remove subsystem while the netdev and device links 
 			bus: "usb",
 		});
 		await unlink(subsystem);
-		expect(await readNetdevBus("nic", deps)).toEqual({ kind: "no-device" });
+		expect(await readNetdevBus("nic", deps)).toEqual({
+			kind: "unreadable",
+			code: "ENOENT",
+		});
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

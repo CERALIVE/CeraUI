@@ -1829,6 +1829,7 @@
 	"network.netifSave.error.unknownInterface": "设备未找到此接口，未做任何更改。",
 	"network.netifSave.error.staleAddress": "对话框打开期间此接口的地址发生了变化，设备已丢弃该请求。请关闭后重新打开再试。",
 	"network.netifSave.error.enableRefused": "设备拒绝将此接口加入绑定。原因显示在它所在的行中。",
+	"network.netifSave.error.bondIdentityHeld": "已有排除项被保存，而设备无法识别此连接或读取其类型，因此此连接不会加入绑定。",
 	"network.netifSave.error.disableAllRefused": "这是绑定中的最后一条链路，设备予以保留。请先添加另一条链路，再移除这一条。",
 	"network.netifSave.error.generic": "设备拒绝了此更改，未保存任何内容。",
 	"network.sharing.title": "互联网共享",

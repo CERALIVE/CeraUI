@@ -184,9 +184,11 @@ for (const matches of [true, false]) {
 			expect(restart).not.toHaveBeenCalled();
 			expect(await Bun.file(setup.ips_file ?? "").text()).toBe("192.0.2.2");
 
+			const preparationsBeforeScan = pending.length;
 			scan.release();
 			await scan.settle();
 			await drain();
+			expect(pending).toHaveLength(preparationsBeforeScan + 1);
 			expect(restart).toHaveBeenCalledTimes(matches ? 0 : 1);
 			expect(await Bun.file(setup.ips_file ?? "").text()).toBe(
 				matches ? "192.0.2.2" : `192.0.2.2\n${IP}`,

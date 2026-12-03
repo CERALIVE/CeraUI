@@ -30,8 +30,10 @@ tears down recovered sharing. See `flow-sticky-shared-client-steering.md`.
 First-sight admission uses positive `usb` evidence or an unreadable result from
 each netdev's own sysfs bus link. Pending rows report `enabled:false` in `netif`
 and enter neither SRTLA collector. Coverage or the shared deadline settles
-readiness for the observed lifetime, but WAN bonding still holds weak USB or
-unreadable-bus rows while any physical exclusion is saved. The lazy scan
+readiness for the observed lifetime, but WAN bonding still holds weak USB
+identities and failed bus classifications while any physical exclusion is
+saved. A completed classification failure holds even if a descriptor is
+available. The lazy scan
 settlement listener is installed by the first netif publication, after module
 initialization.
 

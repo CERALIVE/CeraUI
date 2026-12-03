@@ -294,6 +294,7 @@ export const netifConfigErrorSchema = z.enum([
 	'enable_refused',
 	'disable_all_refused',
 	'bond_unmappable',
+	'bond_identity_held',
 ]);
 export type NetifConfigError = z.infer<typeof netifConfigErrorSchema>;
 

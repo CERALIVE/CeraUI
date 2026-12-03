@@ -1829,6 +1829,7 @@
 	"network.netifSave.error.unknownInterface": "기기가 이 인터페이스를 찾지 못해 아무것도 변경되지 않았습니다.",
 	"network.netifSave.error.staleAddress": "대화 상자를 열어 둔 사이에 이 인터페이스의 주소가 바뀌어 기기가 요청을 버렸습니다. 닫았다 다시 열고 시도하세요.",
 	"network.netifSave.error.enableRefused": "기기가 이 인터페이스를 본딩에 추가하기를 거부했습니다. 이유는 해당 행에 표시됩니다.",
+	"network.netifSave.error.bondIdentityHeld": "제외 설정이 저장되어 있고 기기가 이 연결을 식별하거나 연결 유형을 읽을 수 없어 본딩에 추가할 수 없습니다.",
 	"network.netifSave.error.disableAllRefused": "본딩의 마지막 링크이므로 기기가 그대로 두었습니다. 이 링크를 제거하기 전에 다른 링크를 추가하세요.",
 	"network.netifSave.error.generic": "기기가 변경을 거부해 아무것도 저장되지 않았습니다.",
 	"network.sharing.title": "인터넷 공유",

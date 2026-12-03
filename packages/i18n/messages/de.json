@@ -2004,6 +2004,7 @@
 	"network.netifSave.error.unknownInterface": "Das Gerät konnte diese Schnittstelle nicht finden, es wurde nichts geändert.",
 	"network.netifSave.error.staleAddress": "Die Adresse dieser Schnittstelle hat sich geändert, während der Dialog offen war, deshalb hat das Gerät die Anfrage verworfen. Schließen Sie ihn, öffnen Sie ihn erneut und versuchen Sie es noch einmal.",
 	"network.netifSave.error.enableRefused": "Das Gerät hat es abgelehnt, diese Schnittstelle ins Bündel aufzunehmen. Der Grund steht in ihrer Zeile.",
+	"network.netifSave.error.bondIdentityHeld": "Diese Verbindung bleibt außerhalb des Bündels, weil ein Ausschluss gespeichert ist und das Gerät die Verbindung nicht identifizieren oder ihren Typ nicht auslesen kann.",
 	"network.netifSave.error.disableAllRefused": "Dies ist die letzte Leitung im Bündel, deshalb hat das Gerät sie behalten. Fügen Sie eine weitere Leitung hinzu, bevor Sie diese entfernen.",
 	"network.netifSave.error.generic": "Das Gerät hat die Änderung abgelehnt, es wurde nichts gespeichert.",
 	"network.sharing.title": "Internetfreigabe",

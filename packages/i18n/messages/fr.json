@@ -2016,6 +2016,7 @@
 	"network.netifSave.error.unknownInterface": "L'appareil n'a pas trouvé cette interface, rien n'a été modifié.",
 	"network.netifSave.error.staleAddress": "L'adresse de cette interface a changé pendant que la fenêtre était ouverte, l'appareil a donc rejeté la demande. Fermez-la, rouvrez-la, puis réessayez.",
 	"network.netifSave.error.enableRefused": "L'appareil a refusé d'ajouter cette interface à l'agrégat. Le motif est indiqué sur sa ligne.",
+	"network.netifSave.error.bondIdentityHeld": "Cette connexion reste hors de l’agrégat parce qu’une exclusion est enregistrée et que l’appareil ne peut pas identifier la connexion ou lire son type.",
 	"network.netifSave.error.disableAllRefused": "C'est la dernière liaison de l'agrégat, l'appareil l'a donc conservée. Ajoutez-en une autre avant de retirer celle-ci.",
 	"network.netifSave.error.generic": "L'appareil a refusé le changement, rien n'a été enregistré.",
 	"network.sharing.title": "Partage de connexion",

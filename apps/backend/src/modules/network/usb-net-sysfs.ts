@@ -47,7 +47,7 @@
  */
 
 import { readdir, readlink, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type {
 	UsbInterfaceDescriptor,
 	UsbNetDevice,
@@ -334,10 +334,19 @@ export async function readNetdevBus(
 	if (result.ok) return { kind: "bus", bus: basename(result.target) };
 	if (result.code !== "ENOENT")
 		return { kind: "unreadable", code: result.code };
-	let device = await read(path);
-	if (!device.ok && device.code !== "ENOENT") device = await read(path);
-	if (device.ok) return { kind: "no-device" };
-	return device.code === "ENOENT"
-		? { kind: "vanished" }
-		: { kind: "unreadable", code: device.code };
+	let netdev = await read(path);
+	if (!netdev.ok && netdev.code !== "ENOENT") netdev = await read(path);
+	if (!netdev.ok)
+		return netdev.code === "ENOENT"
+			? { kind: "vanished" }
+			: { kind: "unreadable", code: netdev.code };
+
+	// Subsystem ENOENT can come from a physical parent being torn down.
+	const device = await read(join(path, "device"));
+	const virtualRoot = join(deps.sysfsRoot, "sys/devices/virtual/net");
+	return !device.ok &&
+		device.code === "ENOENT" &&
+		dirname(resolve(dirname(path), netdev.target)) === virtualRoot
+		? { kind: "no-device" }
+		: { kind: "unreadable", code: device.ok ? "ENOENT" : device.code };
 }

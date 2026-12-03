@@ -42,13 +42,15 @@ export function previewBondOptOut(
 		name: string,
 		peer: PhysicalBondKeys | undefined,
 		phase: "before" | "after",
-		mayBeUsb: boolean,
+		bus: BondBusEvidence,
 	) => {
 		if (sessionOptOut.has(name) || (phase === "after" && name === target))
 			return true;
-		return hasStoredOptOut(peer, phase === "after" ? next : stored, mayBeUsb);
+		return hasStoredOptOut(peer, phase === "after" ? next : stored, bus);
 	};
 }
+
+export type BondBusEvidence = "non-usb" | "maybe-usb" | "unreadable";
 
 type ExactOptOut = NonNullable<ReturnType<typeof getConfig>["bond_opt_out"]>;
 
@@ -63,17 +65,49 @@ export function hasSavedBondExclusion(): boolean {
 function hasStoredOptOut(
 	identity: PhysicalBondKeys | undefined,
 	stored: ExactOptOut | undefined,
-	mayBeUsb: boolean,
+	bus: BondBusEvidence,
 ): boolean {
-	// A weak USB identity cannot rule out a match with a saved exclusion.
-	if (identity === undefined || identity.anchor === "ifname") {
-		return mayBeUsb && hasSavedExclusion(stored);
-	}
+	if (heldBySavedExclusion(identity, stored, bus)) return true;
+	if (identity === undefined || identity.anchor === "ifname") return false;
 	return (
 		stored?.[identity.linkId] === true ||
 		(identity.legacyLinkId !== undefined &&
 			stored?.[identity.legacyLinkId] === true)
 	);
+}
+
+function heldBySavedExclusion(
+	identity: PhysicalBondKeys | undefined,
+	stored: ExactOptOut | undefined,
+	bus: BondBusEvidence,
+): boolean {
+	return (
+		(bus === "unreadable" ||
+			(bus === "maybe-usb" &&
+				(identity === undefined || identity.anchor === "ifname"))) &&
+		hasSavedExclusion(stored)
+	);
+}
+
+export function wouldRemainHeldOnInclude(
+	identity: PhysicalBondKeys | undefined,
+	bus: BondBusEvidence,
+): boolean {
+	const stored = getConfig().bond_opt_out;
+	if (!heldBySavedExclusion(identity, stored, bus)) return false;
+	const next =
+		identity === undefined || identity.anchor === "ifname"
+			? stored
+			: transitionExactOptOut(
+					stored,
+					{
+						exact: identity.linkId,
+						legacy: identity.legacyLinkId,
+						optOut: false,
+					},
+					listPresentPhysicalDevices(),
+				);
+	return heldBySavedExclusion(identity, next, bus);
 }
 
 function transitionExactOptOut(
@@ -104,11 +138,14 @@ function transitionExactOptOut(
 	return next;
 }
 
-export function isBondOptedOut(ifname: string, mayBeUsb = false): boolean {
+export function isBondOptedOut(
+	ifname: string,
+	bus: BondBusEvidence = "non-usb",
+): boolean {
 	if (sessionOptOut.has(ifname)) return true;
 	const identity = resolveBondPhysicalIdentity(ifname);
 	const stored = getConfig().bond_opt_out;
-	return hasStoredOptOut(identity, stored, mayBeUsb);
+	return hasStoredOptOut(identity, stored, bus);
 }
 
 export function setPersistentBondOptOut(
