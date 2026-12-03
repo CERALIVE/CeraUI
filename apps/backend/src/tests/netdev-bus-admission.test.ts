@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { logger } from "../helpers/logger.ts";
-import { getConfig } from "../modules/config.ts";
+import {
+	getConfig,
+	getConfigFilePath,
+	setConfigFilePath,
+} from "../modules/config.ts";
 import { bondPhysicalId } from "../modules/network/bond-preference.ts";
 import {
 	handleNetifMonitorEvent,
@@ -508,15 +515,25 @@ test("an explicit unreadable bus holds a nonmatching strong USB identity and Inc
 	const wasEnabled = netIfBuildMsg()[MODEM]?.enabled;
 	const wan = genSrtlaBondEntries();
 	const sent: string[] = [];
-	await handleORPCMessage(makeRpcContext(sent).ws, {
-		id: "include",
-		path: ["network", "configure"],
-		input: { name: MODEM, ip: IP, enabled: true },
-	});
-	expect(JSON.parse(sent.at(-1) ?? "null")).toEqual({
-		id: "include",
-		result: { success: false, error: "bond_identity_held" },
-	});
+	const directory = await mkdtemp(join(tmpdir(), "bond-held-include-"));
+	const previousConfigPath = getConfigFilePath();
+	const configPath = join(directory, "config.json");
+	setConfigFilePath(configPath);
+	try {
+		await handleORPCMessage(makeRpcContext(sent).ws, {
+			id: "include",
+			path: ["network", "configure"],
+			input: { name: MODEM, ip: IP, enabled: true },
+		});
+		expect(JSON.parse(sent.at(-1) ?? "null")).toEqual({
+			id: "include",
+			result: { success: false, error: "bond_identity_held" },
+		});
+		expect(await Bun.file(configPath).exists()).toBe(false);
+	} finally {
+		setConfigFilePath(previousConfigPath);
+		await rm(directory, { recursive: true, force: true });
+	}
 	expect(wasEnabled).toBe(false);
 	expect(wan).toEqual([]);
 
