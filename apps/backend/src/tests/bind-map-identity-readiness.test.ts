@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { logger } from "../helpers/logger.ts";
-import { getConfig, setConfigFilePath } from "../modules/config.ts";
+import { getConfig, loadConfig, setConfigFilePath } from "../modules/config.ts";
 import { modemCredentialKey } from "../modules/modems/modem-credentials.ts";
 import {
 	resetPhysicalIdentityRegistry,
@@ -12,7 +12,9 @@ import {
 import { resolveModemPhysicalIdentity } from "../modules/modems/physical-identity-source.ts";
 import { bondPhysicalId } from "../modules/network/bond-preference.ts";
 import {
+	getNetworkInterfaces,
 	handleNetifMonitorEvent,
+	isBondCandidate,
 	netIfBuildMsg,
 	onNetworkInterfacesChange,
 	processIfconfigOutput,
@@ -22,6 +24,7 @@ import {
 } from "../modules/network/network-interfaces.ts";
 import {
 	defaultRouterCellularScanDeps,
+	getIdentityDeadlineAt,
 	refreshUsbNetMarkers,
 	resetUsbNetMarkers,
 	usbNetScanCovers,
@@ -33,8 +36,10 @@ import {
 	resetBondIdentities,
 } from "../modules/streaming/link-registry.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
+import { prepareSrtlaIpAddresses } from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import * as wire from "../modules/ui/websocket-server.ts";
 import { stopWifiUpdateLoopForTest } from "../modules/wifi/wifi-interfaces.ts";
+import { handleORPCMessage } from "../rpc/adapter.ts";
 import {
 	firstSightIfconfig,
 	firstSightPhysicalDevice,
@@ -42,6 +47,7 @@ import {
 	FIRST_SIGHT_IP as IP,
 	FIRST_SIGHT_IFACE as MODEM,
 } from "./helpers/bond-first-sight-fixture.ts";
+import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import {
 	constructedTwinDeps,
 	constructedTwins,
@@ -60,6 +66,20 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const output = firstSightIfconfig(MODEM, IP);
 const addressless = (text: string) => text.replace(/ {8}inet .*?\n/g, "");
 const local = () => srtla.genSrtlaBondEntriesForLocalIpAddress("100.64.1.1");
+
+async function configure(name: string, ip: string, enabled: boolean) {
+	const input = { name, ip, enabled };
+	const sent: string[] = [];
+	await handleORPCMessage(makeRpcContext(sent).ws, {
+		id: "configure",
+		path: ["network", "configure"],
+		input,
+	});
+	expect(JSON.parse(sent.at(-1) ?? "null")).toEqual({
+		id: "configure",
+		result: { success: true, applied: input },
+	});
+}
 
 beforeEach(async () => {
 	resetNetifSnapshotForTest();
@@ -119,6 +139,167 @@ function expectHeld(name = MODEM) {
 	);
 	expect(local().filter((e) => e.iface === name)).toEqual([]);
 }
+
+for (const [lifecycle, serial] of [
+	["restart", false],
+	["replug", false],
+	["restart", true],
+] as const) {
+	test(`saved USB exclusion survives the identity deadline after ${lifecycle} (serial=${serial})`, async () => {
+		const peer = firstSightIfconfig("eth9", "192.0.2.2");
+		const both = `${output}\n\n${peer}`;
+		const devices = constructedTwins.map((device) =>
+			serial && device.ifname === MODEM
+				? { ...device, serial: "fixture-unique-serial" }
+				: device,
+		);
+		scan = firstSightScan(both, {
+			blocked: [],
+			buses: { [MODEM]: "usb", eth9: "platform" },
+			devices,
+		});
+		await updateNetif();
+		const savedId = bondPhysicalId(MODEM);
+		expect(resolveModemPhysicalIdentity(MODEM).anchor).toBe(
+			serial ? "usb-serial" : "id-path",
+		);
+		if (savedId === undefined)
+			throw new Error("no durable identity to exclude");
+		await configure(MODEM, IP, false);
+		expect(getNetworkInterfaces()[MODEM]?.enabled).toBe(false);
+		const saved = getConfig().bond_opt_out;
+		expect(Object.keys(saved ?? {})).toEqual([savedId]);
+
+		if (lifecycle === "restart") {
+			resetNetifSnapshotForTest();
+			resetUsbNetMarkers();
+			resetPhysicalIdentityRegistry();
+			resetBondOptOut();
+			await loadConfig();
+		} else {
+			scan.setOutput(peer);
+			await updateNetif(); // Observe actual removal; do not clear session manually.
+		}
+		expect(getConfig().bond_opt_out).toEqual(saved);
+
+		scan.setOutput(both);
+		scan.block(MODEM);
+		await publishAtBound();
+		expect(getNetworkInterfaces()[MODEM]?.enabled).toBe(true);
+		const deadline = getIdentityDeadlineAt(MODEM);
+		if (deadline === undefined) throw new Error("no first-publication clock");
+		// Both startup and live refresh use this function. Inspect the actual files
+		// passed to srtla_send; do not spawn or signal it.
+		const publish = async () => {
+			await prepareSrtlaIpAddresses("203.0.113.10");
+			return {
+				ips: (await Bun.file(setup.ips_file ?? "").text()).trim().split("\n"),
+				links: (await Bun.file(setup.bind_map_file ?? "").json()).links,
+			};
+		};
+		scan.clock.now = deadline - 1;
+		const before = await publish();
+		expect(before.ips).toEqual(["192.0.2.2"]);
+		expect(usbNetScanCovers(MODEM)).toBe(false);
+
+		scan.clock.now = deadline;
+		processIfconfigOutput(both);
+		const atDeadline = await publish();
+		expect(resolveModemPhysicalIdentity(MODEM).anchor).toBe("ifname");
+		expect(netIfBuildMsg()[MODEM]?.enabled).toBe(false);
+
+		scan.release();
+		await scan.settle();
+		expect(bondPhysicalId(MODEM)).toBe(savedId);
+		const after = await publish();
+		expect(netIfBuildMsg()[MODEM]?.enabled).toBe(false);
+		expect(after).toEqual(before);
+		expect(atDeadline).toEqual(before);
+	});
+}
+
+for (const bus of ["usb", "unreadable"] as const) {
+	test(`an unrelated exclusion can defer the only usable ${bus} link at the deadline`, async () => {
+		const absent = resolvePhysicalDevice({ ifname: "old", idPath: "usb-0:99" });
+		getConfig().bond_opt_out = { [absent.linkId]: true };
+		const broadcast = spyOn(wire, "broadcastMsg").mockImplementation(() => {});
+		scan = firstSightScan(output);
+		scan.setBus(MODEM, async () => {
+			if (bus === "unreadable") throw new Error("fixture unreadable bus");
+			return bus;
+		});
+		await publishAtBound();
+		const deadline = getIdentityDeadlineAt(MODEM);
+		if (deadline === undefined) throw new Error("no first-publication clock");
+		scan.clock.now = deadline;
+		processIfconfigOutput(output);
+		await expect(prepareSrtlaIpAddresses("203.0.113.10")).rejects.toThrow(
+			"no_available_network_connections",
+		);
+		scan.clock.now += 600_000;
+		await publishAtBound();
+		expect(usbNetScanCovers(MODEM)).toBe(false);
+		expect(netIfBuildMsg()[MODEM]?.enabled).toBe(false);
+		await expect(prepareSrtlaIpAddresses("203.0.113.10")).rejects.toThrow(
+			"no_available_network_connections",
+		);
+
+		broadcast.mockClear();
+		scan.release();
+		await scan.settle();
+		expect(broadcast.mock.calls).toContainEqual([
+			"netif",
+			expect.objectContaining({
+				[MODEM]: expect.objectContaining({ enabled: true }),
+			}),
+			expect.any(Number),
+		]);
+		await prepareSrtlaIpAddresses("203.0.113.10");
+		expect((await Bun.file(setup.ips_file ?? "").text()).trim()).toBe(IP);
+	});
+}
+
+test("weak completed USB scan does not defeat a saved exclusion, but removing the last one releases it", async () => {
+	const ownerIp = "192.0.2.2";
+	const owner = firstSightIfconfig(MODEM, ownerIp);
+	const unknown = "usb9";
+	const both = `${owner}\n\n${firstSightIfconfig(unknown, IP)}`;
+	scan = firstSightScan(owner, {
+		blocked: [],
+		buses: { [MODEM]: "usb", [unknown]: "usb" },
+	});
+	await updateNetif();
+	// An ordinary Ethernet peer permits saving the exclusion in the first place.
+	const peer = firstSightIfconfig("eth9", "198.51.100.2");
+	scan.setOutput(`${owner}\n\n${peer}`);
+	await updateNetif();
+	await configure(MODEM, ownerIp, false);
+	scan.setOutput(both);
+	await updateNetif();
+
+	expect(usbNetScanCovers(unknown)).toBe(true);
+	expect(resolveModemPhysicalIdentity(unknown).anchor).toBe("ifname");
+	expect(netIfBuildMsg()[unknown]?.enabled).toBe(false);
+	expect(srtla.genSrtlaBondEntries()).toEqual([]);
+	// This is a WAN bond policy, not a change to local-receiver routing.
+	expect(local().map(({ iface }) => iface)).toEqual([unknown]);
+	const broadcast = spyOn(wire, "broadcastMsg").mockImplementation(() => {});
+	await configure(MODEM, ownerIp, true);
+
+	expect(getConfig().bond_opt_out).toBeUndefined();
+	expect(broadcast.mock.calls).toContainEqual([
+		"netif",
+		expect.objectContaining({
+			[unknown]: expect.objectContaining({ enabled: true }),
+		}),
+		expect.any(Number),
+	]);
+	await prepareSrtlaIpAddresses("203.0.113.10");
+	expect(await Bun.file(setup.ips_file ?? "").text()).toBe(`${ownerIp}\n${IP}`);
+	const held = getNetworkInterfaces()[unknown];
+	if (held === undefined) throw new Error("missing USB fallback fixture");
+	expect(isBondCandidate(unknown, held)).toBe(true);
+});
 
 for (const name of [MODEM, "eth1", "wlan1"]) {
 	for (const optedOut of [false, true]) {

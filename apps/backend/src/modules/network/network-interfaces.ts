@@ -68,6 +68,7 @@ import {
 import { scheduleWifiUpdate } from "../wifi/wifi-interfaces.ts";
 import {
 	bondPhysicalId,
+	hasSavedBondExclusion,
 	isBondOptedOut,
 	previewBondOptOut,
 	resetPersistentBondOptOutForTest,
@@ -246,18 +247,15 @@ function installScanSettlement(): void {
 		}
 	});
 	const stopScanCommitted = onUsbNetScanCommitted(() => {
-		let released = false;
+		let admissionMayHaveChanged = false;
+		const hasSavedExclusion = hasSavedBondExclusion();
 		for (const [name, int] of Object.entries(netif)) {
-			if (
-				(int.usb || int.busUnreadable) &&
-				!int.identitySettled &&
-				usbNetScanCovers(name)
-			) {
-				int.identitySettled = true;
-				released = true;
-			}
+			if (!mayHaveUsbIdentity(int) || !usbNetScanCovers(name)) continue;
+			// A new descriptor can change admission even after readiness settled.
+			admissionMayHaveChanged ||= !int.identitySettled || hasSavedExclusion;
+			int.identitySettled = true;
 		}
-		if (released) {
+		if (admissionMayHaveChanged) {
 			triggerNetworkInterfacesChange();
 			broadcastNetif();
 		}
@@ -327,7 +325,17 @@ export function resetBondOptOutSession(): void {
 }
 
 export function setBondOptOut(ifname: string, optOut: boolean): void {
+	const hadSavedExclusion = hasSavedBondExclusion();
 	setPersistentBondOptOut(ifname, optOut);
+	// The first or last saved exclusion changes other rows without changing
+	// their raw enabled bits or counters.
+	if (
+		hadSavedExclusion !== hasSavedBondExclusion() &&
+		Object.entries(netif).some(
+			([name, int]) => name !== ifname && int.ip && mayHaveUsbIdentity(int),
+		)
+	)
+		broadcastNetif();
 }
 
 export function isDupIpOnly(int: NetworkInterface): boolean {
@@ -341,13 +349,17 @@ export function isBondIdentityPending(
 	return bondIdentityPending(name, int, identityDeadlineExpired);
 }
 
+function mayHaveUsbIdentity(int: NetworkInterface): boolean {
+	return int.usb === true || int.busUnreadable === true;
+}
+
 function bondIdentityPending(
 	name: string,
 	int: NetworkInterface,
 	deadlineElapsed: (name: string) => boolean,
 ): boolean {
 	return (
-		(int.usb === true || int.busUnreadable === true) &&
+		mayHaveUsbIdentity(int) &&
 		!int.identitySettled &&
 		!usbNetScanCovers(name) &&
 		!deadlineElapsed(name)
@@ -377,7 +389,7 @@ function admitsBondLink(
 	int: NetworkInterface,
 	view: {
 		deadlineElapsed: (name: string) => boolean;
-		optedOut: (name: string) => boolean;
+		optedOut: (name: string, mayBeUsb: boolean) => boolean;
 		mappable: (name: string, ip: string) => boolean;
 	},
 ): boolean {
@@ -386,7 +398,7 @@ function admitsBondLink(
 	if (isConcurrentApIfname(name) || isToolCreatedWifiIfname(name)) return false;
 	if (isSharedLanPort(name)) return false;
 	if ((int.error & ~NETIF_ERR_DUPIPV4) !== 0) return false;
-	if (view.optedOut(name)) return false;
+	if (view.optedOut(name, mayHaveUsbIdentity(int))) return false;
 	if (isDupIpOnly(int)) return view.mappable(name, int.ip);
 	return int.enabled;
 }
@@ -1009,6 +1021,7 @@ export function updateNetif() {
 		parseIpAddrShow,
 		publishIfconfigEntries,
 		readNetdevBus,
+		hasSavedBondExclusion,
 		refreshUsbNetMarkers,
 		usbNetScanCovers,
 	});
@@ -1130,12 +1143,14 @@ function publishIfconfigEntries(
 				(fresh &&
 					evidence.result.kind === "bus" &&
 					evidence.result.bus === "usb");
+			// Expiring the wait does not prove that an unreadable bus is non-USB.
 			const busUnreadable =
-				!previous?.identitySettled &&
-				(evidence !== undefined
+				evidence !== undefined
 					? !fresh || evidence.result.kind === "unreadable"
 					: previous?.busUnreadable === true ||
-						((!hadRow || replaced) && netdevLifetime(name) !== undefined));
+						(!previous?.identitySettled &&
+							(!hadRow || replaced) &&
+							netdevLifetime(name) !== undefined);
 			newInterfaces[name] = {
 				...(inetAddr !== undefined ? { ip: inetAddr } : {}),
 				...(netmask !== undefined ? { netmask } : {}),
@@ -1226,6 +1241,13 @@ function publishIfconfigEntries(
 
 	let released = false;
 	for (const [name, int] of Object.entries(netif)) {
+		if (
+			int.ip &&
+			previousNetif[name]?.identitySettled &&
+			previousNetif[name]?.busUnreadable &&
+			!mayHaveUsbIdentity(int)
+		)
+			released = true;
 		if (int.ip && !int.identitySettled && !isBondIdentityPending(name, int)) {
 			if (int.usb || previousNetif[name]?.busUnreadable) released = true;
 			int.identitySettled = true;
@@ -1745,11 +1767,13 @@ function wouldRemoveLastBondCandidate(target: string): boolean {
 	};
 	const before = {
 		...projection,
-		optedOut: (name: string) => optedOut(name, keys(name), "before"),
+		optedOut: (name: string, mayBeUsb: boolean) =>
+			optedOut(name, keys(name), "before", mayBeUsb),
 	};
 	const after = {
 		...projection,
-		optedOut: (name: string) => optedOut(name, keys(name), "after"),
+		optedOut: (name: string, mayBeUsb: boolean) =>
+			optedOut(name, keys(name), "after", mayBeUsb),
 	};
 	for (const [name, int] of Object.entries(netif)) {
 		const readyAt = bondIdentityPending(name, int, () => false)

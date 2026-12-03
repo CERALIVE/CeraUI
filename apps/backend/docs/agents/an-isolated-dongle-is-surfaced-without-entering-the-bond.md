@@ -1070,11 +1070,17 @@ until `usbNetScanCovers(name)` or the shared `identityDeadlineExpired(name)`
 predicate permits admission. The existing 2 second scan publication bound and
 15 second clock from first netif publication are unchanged. The wire row reports
 `enabled:false` during this hold without overwriting the operator's choice.
-Physical opt-outs still apply when coverage supplies the final identity.
+WAN bonding then applies the saved-exclusion rule: a known USB or unreadable-bus
+entry that still has no physical key stays out while any physical exclusion is
+saved. The deadline and weak scan coverage do not bypass that rule. A physical
+key (including an applicable legacy key) is checked against the saved
+preference; an identified nonmatching entry can join. The local-receiver
+collector and shared-client steering do not use WAN bond preferences.
 
-`identitySettled` latches admission on an addressed publication that is no longer
-pending, or synchronously at a covering scan commit. Losing coverage in a later
-scan never withdraws that entry. Classification and settlement die when removal
+`identitySettled` latches readiness on an addressed publication that is no longer
+pending, or synchronously at a covering scan commit. Losing coverage does not
+restart the first-sight wait, but does not authorize a weak WAN admission when
+there are saved exclusions. Classification and settlement die when removal
 is observed by the monitor or a poll cannot prove continuity for a withdrawn
 name. A non-RUNNING row leaves the published netif map, but keeps its lifetime
 like a monitor flap if the live kernel witness matches without contradictions.
@@ -1089,7 +1095,8 @@ read owns its result; stale or pending replacement evidence holds the entry.
 The generation is checked again before publication. Covered publication adds no
 await or timer; the ordinary uncovered path adds no timer. These are scheduling
 budgets under a progressing event loop, not wall-clock progress guarantees.
-Settled entries are never re-read. The settlement listener
+With a saved exclusion, polls also recheck settled entries whose bus is still
+unreadable. They do not start a new wait for that read. The settlement listener
 is installed once on the first publication, avoiding import-time calls through
 the network/scan/registry dependency cycle.
 
@@ -1224,20 +1231,22 @@ absence outcomes retain the previous admission behavior. `no-device` does not
 prove a virtual interface: ordinary parent teardown can remove its subsystem
 link before unregistering the child netdev.
 
-An uncovered entry whose own classification still fails or hangs is temporarily
+An uncovered entry whose own classification still fails or hangs is initially
 ineligible until scan coverage or the shared 15 second deadline from first netif
-publication. This accepted delay applies to non-USB links too: the effective wire
-row is `enabled:false` while held, but the operator's choice is preserved.
-Unreadable state is recomputed on fresh evidence; a readable non-USB result
-releases it on the next publication, including an unchanged-counter release
-frame. Publications without classification evidence retain the existing hold.
+publication. With a saved exclusion, an unreadable bus still holds a weak WAN
+identity after either event. This applies to non-USB links too: the wire row is
+`enabled:false` while held, but the operator's choice is preserved. A fresh
+readable non-USB result releases the hold on publication, including an
+unchanged-counter release frame. Publications without classification evidence
+retain the unreadable classification.
 One new unreadable-bus warning is emitted per observed entry lifetime, with the
 interface and error code. The existing shared deadline warning can also appear;
 this is not a promise of one total warning across all owners.
 
-A completed scan covers even a rejected descriptor read, so that commit can
-release a USB entry weakly before 15 seconds. A weak identity is still refused
-for durable bond preferences and modem credentials. Coverage, descriptors and
+A completed scan covers even a rejected descriptor read. It can release an
+otherwise eligible USB entry weakly before 15 seconds only if no physical
+exclusion is saved. A weak identity is still refused for durable bond
+preferences and modem credentials. Coverage, descriptors and
 the readiness clock remain name-keyed, but observed removal ends their lifetime.
 Rapid replug that is not observed within one poll cadence is outside the
 incarnation fence.
@@ -1250,12 +1259,15 @@ is not a hard recovery bound while commands, drivers or the event loop stall.
 There is no universal sysfs lifetime theorem or measured field failure rate in
 this contract. Host tests do not establish physical modem qualification.
 
-Both release points call `triggerNetworkInterfacesChange()` and `broadcastNetif()`.
-Thus a coverage-only or deadline-only release delivers a real `netif` frame with
-`enabled:true` for an otherwise eligible row even if counters and raw enabled
-state are unchanged. Duplicate frames are allowed. The session serializes the
-release event with its scan-commit refresh; the same applied publication owes
-one restart.
+Coverage and deadline settlement publish the effective eligibility, not the
+raw enabled bit. A late committed descriptor and removal of the last saved
+exclusion can release a held row without a counter or topology change. The
+frontend uses the existing **Excluded** state and leaves the link out of Bonded
+Links. Duplicate frames are allowed. The session serializes netif and scan
+commits; the same applied publication owes one restart. A WAN start is refused
+if no eligible link remains. Live reloads with no eligible links still do not
+publish an empty list: this does not change the sender's existing last-good
+pool retention.
 
 Coverage: `tests/bind-map-identity-readiness.test.ts`,
 `tests/bond-identity-scan-parity.test.ts`,
@@ -1455,10 +1467,12 @@ bond. The decision runs synchronously before changing state, publishing, or
 attempting a config save. The refusal itself does not consume pending markers.
 The existing notice tells the operator to include another uplink first.
 
-Both candidate views use one monotonic instant at the request decision. A USB
-identity becomes eligible for fallback at its first publication plus 15 s,
-inclusive. A peer can reach that deadline after a refusal; retrying then can
-succeed. Wire and sender refreshes still use live time.
+Both candidate views use one monotonic instant at the request decision. The
+readiness deadline is first publication plus 15 s, inclusive, but a weak USB
+or unreadable-bus peer can only fall back when that view has no saved
+exclusions. Saving the first physical exclusion can therefore hold an otherwise
+usable weak peer; the veto does not count it as a remaining uplink. Wire and
+sender refreshes still use live time.
 
 The old input checks and raw-count refusal still apply. Before monitor selection,
 with a simulated provider, in live dev/mock/test/scenario/hwsim or explicit

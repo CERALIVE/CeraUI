@@ -118,6 +118,7 @@ type Topology =
 	| "raw-last"
 	| "overlap"
 	| "deadline"
+	| "first-saved-exclusion"
 	| "marker"
 	| "alias"
 	| "alias-survivor"
@@ -195,7 +196,14 @@ function seed(topology: Topology) {
 						`fixture:${topology === "shared-key" && name === "eth1" ? "eth0" : name}`,
 					),
 	);
-	if (topology === "deadline") {
+	if (topology === "first-saved-exclusion") {
+		setBondIdentityResolverForTest((name) =>
+			name === "eth0"
+				? physicalRecord(name, "fixture:eth0")
+				: resolvePhysicalDevice({ ifname: name }),
+		);
+		add("wwu0", { usb: true, identitySettled: true });
+	} else if (topology === "deadline") {
 		add("wwu0", { usb: true });
 		add("wwu1");
 		netif.setBondOptOut("wwu1", true);
@@ -945,6 +953,19 @@ test("a stable identity deadline is inclusive and does not release a peer early"
 		expect(ready.after.bond.map(({ iface }) => iface)).toEqual(["wwu0"]);
 	}
 	expectVeto(before);
+});
+
+test("saving the first exclusion is refused if it would also hold the only weak USB peer", async () => {
+	const row = await replay(
+		"first-saved-exclusion",
+		"REAL",
+		"none",
+		"first-saved-exclusion",
+		[off],
+	);
+	expect(row.before.preferences).toBeUndefined();
+	expect(row.before.bond.map(({ iface }) => iface)).toEqual(["eth0", "wwu0"]);
+	expectVeto(row);
 });
 
 test("an ineligible alias is vetoed only if the actual legacy migration leaves no candidate", async () => {

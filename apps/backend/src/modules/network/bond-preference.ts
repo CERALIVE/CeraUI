@@ -42,25 +42,37 @@ export function previewBondOptOut(
 		name: string,
 		peer: PhysicalBondKeys | undefined,
 		phase: "before" | "after",
+		mayBeUsb: boolean,
 	) => {
 		if (sessionOptOut.has(name) || (phase === "after" && name === target))
 			return true;
-		return hasStoredOptOut(peer, phase === "after" ? next : stored);
+		return hasStoredOptOut(peer, phase === "after" ? next : stored, mayBeUsb);
 	};
 }
 
 type ExactOptOut = NonNullable<ReturnType<typeof getConfig>["bond_opt_out"]>;
 
+function hasSavedExclusion(stored: ExactOptOut | undefined): boolean {
+	return Object.values(stored ?? {}).some((value) => value === true);
+}
+
+export function hasSavedBondExclusion(): boolean {
+	return hasSavedExclusion(getConfig().bond_opt_out);
+}
+
 function hasStoredOptOut(
 	identity: PhysicalBondKeys | undefined,
 	stored: ExactOptOut | undefined,
+	mayBeUsb: boolean,
 ): boolean {
+	// A weak USB identity cannot rule out a match with a saved exclusion.
+	if (identity === undefined || identity.anchor === "ifname") {
+		return mayBeUsb && hasSavedExclusion(stored);
+	}
 	return (
-		identity !== undefined &&
-		identity.anchor !== "ifname" &&
-		(stored?.[identity.linkId] === true ||
-			(identity.legacyLinkId !== undefined &&
-				stored?.[identity.legacyLinkId] === true))
+		stored?.[identity.linkId] === true ||
+		(identity.legacyLinkId !== undefined &&
+			stored?.[identity.legacyLinkId] === true)
 	);
 }
 
@@ -92,12 +104,11 @@ function transitionExactOptOut(
 	return next;
 }
 
-export function isBondOptedOut(ifname: string): boolean {
+export function isBondOptedOut(ifname: string, mayBeUsb = false): boolean {
 	if (sessionOptOut.has(ifname)) return true;
 	const identity = resolveBondPhysicalIdentity(ifname);
-	if (identity === undefined || identity.anchor === "ifname") return false;
 	const stored = getConfig().bond_opt_out;
-	return hasStoredOptOut(identity, stored);
+	return hasStoredOptOut(identity, stored, mayBeUsb);
 }
 
 export function setPersistentBondOptOut(

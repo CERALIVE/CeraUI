@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { logger } from "../helpers/logger.ts";
+import { getConfig } from "../modules/config.ts";
 import {
 	handleNetifMonitorEvent,
 	netIfBuildMsg,
@@ -418,6 +419,36 @@ test("an unreadable bus that becomes platform releases on the wire with unchange
 		await p;
 		await f.settle();
 	}
+});
+
+test("covered Ethernet with an unreadable bus stays out until a readable platform result", async () => {
+	const output = firstSightIfconfig("eth9", "192.0.2.2");
+	const f = fixture(output, []);
+	f.set("eth9", err("EACCES"));
+	getConfig().bond_opt_out = { lnk_0123456789abcdef: true };
+	const broadcast = spyOn(websocket, "broadcastMsg").mockImplementation(
+		() => {},
+	);
+	await updateNetif();
+	expect(scanModule.usbNetScanCovers("eth9")).toBe(true);
+	expect(netIfBuildMsg().eth9?.enabled).toBe(false);
+	expect(genSrtlaBondEntries()).toEqual([]);
+
+	f.clock.now = 15_000;
+	await updateNetif();
+	expect(genSrtlaBondEntries()).toEqual([]);
+	broadcast.mockClear();
+	f.set("eth9", ok("platform"));
+	await updateNetif();
+
+	expect(genSrtlaBondEntries().map(({ iface }) => iface)).toEqual(["eth9"]);
+	expect(broadcast.mock.calls).toContainEqual([
+		"netif",
+		expect.objectContaining({
+			eth9: expect.objectContaining({ enabled: true }),
+		}),
+		expect.any(Number),
+	]);
 });
 
 test("a late old USB completion cannot overwrite a fresh replacement PCI read", async () => {

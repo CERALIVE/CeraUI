@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { logger } from "../helpers/logger.ts";
+import { getConfig } from "../modules/config.ts";
+import { resolvePhysicalDevice } from "../modules/modems/physical-identity.ts";
 import {
 	processIfconfigOutput,
 	resetBondOptOut,
@@ -83,7 +85,7 @@ afterEach(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
 
-async function startLive() {
+function mockStreamLaunch() {
 	let live = false;
 	spyOn(streaming, "getIsStreaming").mockImplementation(() => live);
 	spyOn(streaming, "updateConfig").mockResolvedValue({
@@ -103,11 +105,102 @@ async function startLive() {
 	});
 	spyOn(launch, "startStream").mockResolvedValue({ success: true });
 	const restart = spyOn(srtla, "restartSrtla").mockImplementation(() => {});
-	expect(await session.start(WebSocket.prototype, {}, GENERATION)).toEqual({
+	return {
+		start: () => session.start(WebSocket.prototype, {}, GENERATION),
+		setLive: () => {
+			live = true;
+		},
+		restart,
+	};
+}
+
+async function startLive() {
+	const stream = mockStreamLaunch();
+	expect(await stream.start()).toEqual({
 		success: true,
 	});
-	live = true;
-	return restart;
+	stream.setLive();
+	return stream.restart;
+}
+
+test("stream start refuses an unidentified USB-only bond when an exclusion is saved", async () => {
+	const output = firstSightIfconfig(MODEM, IP);
+	const scan = firstSightScan(output, {
+		blocked: [],
+		devices: [],
+		buses: { [MODEM]: "usb" },
+	});
+	getConfig().bond_opt_out = { [firstSightPhysicalDevice().linkId]: true };
+	await updateNetif();
+	scan.clock.now = 15_000;
+	const stream = mockStreamLaunch();
+	await expect(stream.start()).rejects.toMatchObject({
+		failure: expect.objectContaining({
+			message: "no_available_network_connections",
+		}),
+	});
+	expect(launch.startStream).not.toHaveBeenCalled();
+});
+
+for (const matches of [true, false]) {
+	test(`live reload only adds a late USB identity when it does not match the saved exclusion (matches=${matches})`, async () => {
+		jest.useFakeTimers();
+		const onlyPeer = firstSightIfconfig("eth9", "192.0.2.2");
+		const output = `${onlyPeer}\n\n${firstSightIfconfig(MODEM, IP)}`;
+		const scan = firstSightScan(onlyPeer, {
+			buses: { [MODEM]: "usb", eth9: "platform" },
+		});
+		const excluded = matches
+			? firstSightPhysicalDevice()
+			: resolvePhysicalDevice({ ifname: "old", idPath: "usb-0:99" });
+		getConfig().bond_opt_out = { [excluded.linkId]: true };
+		await updateNetif();
+		const restart = await startLive();
+		const realPrepare = preparation.prepareSrtlaIpAddresses;
+		const pending: Promise<unknown>[] = [];
+		spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
+			(address) => {
+				const result = realPrepare(address);
+				pending.push(result);
+				return result;
+			},
+		);
+		const drain = async () => {
+			for (let seen = -1; seen !== pending.length; ) {
+				seen = pending.length;
+				await Promise.all(pending);
+				await new Promise<void>((resolve) => setImmediate(resolve));
+			}
+		};
+		scan.setOutput(output);
+		const publication = updateNetif();
+		try {
+			await scan.entered;
+			jest.advanceTimersByTime(2000);
+			await publication;
+			scan.clock.now = 15_000;
+			processIfconfigOutput(output);
+			await drain();
+			expect(restart).not.toHaveBeenCalled();
+			expect(await Bun.file(setup.ips_file ?? "").text()).toBe("192.0.2.2");
+
+			scan.release();
+			await scan.settle();
+			await drain();
+			expect(restart).toHaveBeenCalledTimes(matches ? 0 : 1);
+			expect(await Bun.file(setup.ips_file ?? "").text()).toBe(
+				matches ? "192.0.2.2" : `192.0.2.2\n${IP}`,
+			);
+			expect(identityForIface(MODEM)?.linkId).toBe(
+				matches ? undefined : firstSightPhysicalDevice().linkId,
+			);
+		} finally {
+			scan.release();
+			await publication;
+			await scan.settle();
+			await drain();
+		}
+	});
 }
 
 for (const refusal of ["returned", "thrown", "unprepared"] as const) {

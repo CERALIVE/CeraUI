@@ -154,6 +154,7 @@ type NetifAdmissionPorts = {
 	>;
 	readonly isNetifRosterName: (name: string) => boolean;
 	readonly readNetdevBus: typeof readNetdevBus;
+	readonly hasSavedBondExclusion: () => boolean;
 	readonly refreshUsbNetMarkers: typeof refreshUsbNetMarkers;
 	readonly usbNetScanCovers: typeof usbNetScanCovers;
 	readonly parseIfconfigEntries: (stdout: string) => readonly IfconfigEntry[];
@@ -226,12 +227,16 @@ export async function refreshNetifFromOs(
 			);
 			reads.set(name, { seen, promise });
 		};
+		let recheckingUnreadableBus = false;
+		const hasSavedExclusion = ports.hasSavedBondExclusion();
 		for (const name of ifnames) {
-			if (
-				!ports.getNetworkInterfaces()[name]?.identitySettled &&
-				!ports.getNetworkInterfaces()[name]?.usb
-			)
+			const int = ports.getNetworkInterfaces()[name];
+			if (int?.usb) continue;
+			if (!int?.identitySettled) issue(name);
+			else if (int.busUnreadable && hasSavedExclusion) {
+				recheckingUnreadableBus = true;
 				issue(name);
+			}
 		}
 		if (
 			replaced.size === 0 &&
@@ -269,7 +274,10 @@ export async function refreshNetifFromOs(
 				}
 			}
 		}
-		if (ifnames.some((name) => !ports.usbNetScanCovers(name))) {
+		if (
+			recheckingUnreadableBus ||
+			ifnames.some((name) => !ports.usbNetScanCovers(name))
+		) {
 			await new Promise<void>((resolve) => setImmediate(resolve));
 			const stale = () =>
 				[...reads]
@@ -303,13 +311,15 @@ export async function refreshNetifFromOs(
 					clearTimeout(timer);
 				}
 			}
-			for (const [name, read] of reads) {
-				if (!buses.has(name) && !ports.usbNetScanCovers(name))
-					buses.set(name, {
-						result: { kind: "unreadable", code: "TIMEOUT" },
-						seen: read.seen,
-					});
-			}
+		}
+		// Coverage can be weak. Do not mistake a still-pending classifier on a
+		// covered row for positive evidence that its bus is not USB.
+		for (const [name, read] of reads) {
+			if (!buses.has(name))
+				buses.set(name, {
+					result: { kind: "unreadable", code: "TIMEOUT" },
+					seen: read.seen,
+				});
 		}
 		if (generation !== netifRefreshGeneration) return;
 		// A name whose netdev was confirmed gone or replaced during the waits is

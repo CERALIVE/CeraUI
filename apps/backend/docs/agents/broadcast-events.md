@@ -28,18 +28,20 @@ snapshot; if classification never succeeds and no zone is known, that bypass
 tears down recovered sharing. See `flow-sticky-shared-client-steering.md`.
 
 First-sight admission uses positive `usb` evidence or an unreadable result from
-each netdev's own sysfs bus link. Held rows report `enabled:false` in `netif` and enter neither SRTLA
-collector. Coverage or the shared deadline settles the entry permanently for
-its observed lifetime. The lazy scan settlement listener is installed by the
-first `processIfconfigOutput` call, after module initialization.
+each netdev's own sysfs bus link. Pending rows report `enabled:false` in `netif`
+and enter neither SRTLA collector. Coverage or the shared deadline settles
+readiness for the observed lifetime, but WAN bonding still holds weak USB or
+unreadable-bus rows while any physical exclusion is saved. The lazy scan
+settlement listener is installed by the first netif publication, after module
+initialization.
 
 A settlement calls both `triggerNetworkInterfacesChange()` and
 `broadcastNetif()`, including a coverage-only commit with no subsequent poll.
 An otherwise eligible row therefore reaches `broadcastMsg("netif", ...)` with
-`enabled:true` even when raw enabled state and counters are unchanged. At least
-one release frame is delivered; counter reconciliation may also send an identical
-frame. Failed or pending bus reads hold an uncovered entry until coverage or the
-shared deadline; a fresh readable non-USB result also releases it on publication.
+`enabled:true` even when raw enabled state and counters are unchanged. A late
+physical identity, a fresh readable non-USB bus result, or clearing the last
+saved exclusion can also release the WAN hold and publish the resulting
+eligibility. Counter reconciliation may send an identical frame.
 Absent bus links with a present netdev, and vanished netdevs, keep the previous
 admission behavior. Readable Ethernet and covered entries retain their timing.
 See the first-sight USB contract in
