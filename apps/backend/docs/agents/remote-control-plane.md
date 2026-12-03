@@ -42,6 +42,13 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   behaviour it had before — no import-site change beyond the re-export. The
   package's un-suffixed alias for a colliding name resolves to the STRICT (hub)
   variant, so the device MUST use the `*Tolerant*` schema (which `protocol.ts` does).
+- **Downstream is not the full wire registry.** The `2026.11.0` pin adds
+  `relaySessionPrepare` to `WIRE_COMMAND_REGISTRY` as device-to-hub only. The
+  ordered `DOWNSTREAM_COMMAND_TYPES` projection (operator-to-device, then
+  hub-to-device) drives `device.hello` and admission before any delivery ACK
+  or dispatch. Platform release parity reads that projection under its
+  historical `COMMAND_REGISTRY` name. The managed-slot store still validates
+  only the slot fields it consumes. This pin does not enable relay prepare.
 - **`tolerantParse*` helpers** (`tolerantParseFrame`, `tolerantParseCommand`, …,
   `tolerantParseSetProfilePayload`, `parseHandshakeDeviceBody/HubBody`) are
   re-exported alongside so new call sites can name the device-posture parser

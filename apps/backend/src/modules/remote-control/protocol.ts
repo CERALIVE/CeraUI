@@ -50,7 +50,7 @@ export type {
 export {
 	// constants / closed registries (§3, §5, §8, §13)
 	ACTIVE_PROFILE_STATUS,
-	COMMAND_REGISTRY,
+	COMMAND_REGISTRY as WIRE_COMMAND_REGISTRY,
 	// shared schemas (no strict/tolerant split — byte-identical on both sides)
 	DeviceCapsSchema,
 	EnvelopeSchema,
@@ -89,6 +89,7 @@ import type {
 // `ingest.slots` fields, any-string `commandId`) exactly as before.
 import {
 	AckTolerantSchema,
+	COMMAND_DIRECTIONS,
 	CommandTolerantSchema,
 	DeliveryAckTolerantSchema,
 	FrameTolerantSchema,
@@ -100,6 +101,15 @@ import {
 	ResultTolerantSchema,
 	StatusTolerantSchema,
 } from "@ceralive/control-protocol/schemas";
+
+/** Ordered command types this device can advertise and receive. */
+export const DOWNSTREAM_COMMAND_TYPES = [
+	...COMMAND_DIRECTIONS.operator_to_device,
+	...COMMAND_DIRECTIONS.hub_to_device,
+] as const;
+
+// The platform release parity gate reads this historical device export.
+export { DOWNSTREAM_COMMAND_TYPES as COMMAND_REGISTRY };
 
 /** `command` frame — device-tolerant (`type` any non-empty string, §5). */
 export const CommandSchema = CommandTolerantSchema;
