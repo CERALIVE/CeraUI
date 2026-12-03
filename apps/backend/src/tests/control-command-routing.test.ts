@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { routeCommand } from "../modules/remote-control/command-router.ts";
-import type { Command, Result } from "../modules/remote-control/protocol.ts";
+import type {
+	Command,
+	DeliveryAck,
+	Result,
+} from "../modules/remote-control/protocol.ts";
 import {
 	type NonRevertibleOp,
 	type RevertibleOp,
@@ -94,6 +98,53 @@ describe("control command routing", () => {
 			error: "unknown_command",
 		});
 	});
+
+	test.each([
+		["owner", { role: "owner" }],
+		["no role", {}],
+	] as const)(
+		"rejects downstream relaySessionPrepare before delivery ACK or dispatch (%s)",
+		async (_label, authority) => {
+			const { sink, frames } = capture();
+			const acks: DeliveryAck[] = [];
+			let dispatched = false;
+			await routeCommand(
+				{
+					v: 1,
+					kind: "command",
+					type: "relaySessionPrepare",
+					cid: "11111111-1111-4111-8111-111111111111",
+					...authority,
+				},
+				{
+					sendResult: sink,
+					sendDeliveryAck: (frame) => {
+						acks.push(frame);
+						return true;
+					},
+					dispatch: {
+						relaySessionPrepare: async () => {
+							dispatched = true;
+							return {};
+						},
+					},
+				},
+			);
+
+			expect(acks).toEqual([]);
+			expect(dispatched).toBe(false);
+			expect(frames).toEqual([
+				{
+					v: 1,
+					kind: "result",
+					type: "relaySessionPrepare",
+					cid: "11111111-1111-4111-8111-111111111111",
+					...authority,
+					payload: { ok: false, applied: null, error: "unknown_command" },
+				},
+			]);
+		},
+	);
 
 	test("non-owner role is rejected with unauthorized", async () => {
 		const { sink, frames } = capture();

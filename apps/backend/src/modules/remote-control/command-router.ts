@@ -34,9 +34,9 @@ import {
 import { buildControlContext } from "./control-context.ts";
 import { routeInternalCommand } from "./internal-command-router.ts";
 import {
-	COMMAND_REGISTRY,
 	type Command,
 	type DeliveryAck,
+	DOWNSTREAM_COMMAND_TYPES,
 	isInternalCommand,
 	NEVER_REMOTE,
 	PROTOCOL_VERSION,
@@ -61,7 +61,9 @@ import {
  */
 const SELF_FENCING_TYPES_SET: ReadonlySet<string> = new Set(SELF_FENCING_TYPES);
 
-const COMMAND_REGISTRY_SET: ReadonlySet<string> = new Set(COMMAND_REGISTRY);
+const DOWNSTREAM_COMMAND_TYPES_SET: ReadonlySet<string> = new Set(
+	DOWNSTREAM_COMMAND_TYPES,
+);
 const NEVER_REMOTE_SET: ReadonlySet<string> = new Set(NEVER_REMOTE);
 
 const REMOTE_ACTIVITY_WINDOW_MINUTES = 5;
@@ -212,8 +214,9 @@ export async function routeCommand(
 		return;
 	}
 
-	// 2. Only registered command types are invocable (spec §5 closed registry).
-	if (!COMMAND_REGISTRY_SET.has(frame.type)) {
+	// 2. Only downstream types are invocable, even when the wire registry knows
+	//    the type. Check before acknowledging, including for internal commands.
+	if (!DOWNSTREAM_COMMAND_TYPES_SET.has(frame.type)) {
 		emit(deps, frame, { ok: false, applied: null, error: "unknown_command" });
 		return;
 	}

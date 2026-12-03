@@ -58,8 +58,8 @@ import { getLastCapabilities } from "../streaming/capabilities.ts";
 import { isRealDevice } from "../system/device-detection.ts";
 import { reportActiveProfile } from "./active-profile-reporter.ts";
 import {
-	COMMAND_REGISTRY,
 	CommandSchema,
+	DOWNSTREAM_COMMAND_TYPES,
 	type Frame,
 	type Handshake,
 	PROTOCOL_VERSION,
@@ -271,7 +271,7 @@ function buildDeviceHello(deps: ControlChannelDeps): Handshake {
 		cid: deps.uuid(),
 		payload: {
 			v: PROTOCOL_VERSION,
-			supportedTypes: [...COMMAND_REGISTRY],
+			supportedTypes: [...DOWNSTREAM_COMMAND_TYPES],
 			deviceCaps,
 		},
 	};

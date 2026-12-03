@@ -32,10 +32,30 @@
  * without touching `config.json`.
  */
 
+import type { z } from "zod";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
-import { type IngestSlot, IngestSlotsPayloadSchema } from "./protocol.ts";
+import { IngestSlotSchema, IngestSlotsPayloadSchema } from "./protocol.ts";
+
+// Unused producer fields must not affect admission of a legacy slot.
+const ManagedIngestSlotsSchema = IngestSlotsPayloadSchema.extend({
+	slots: IngestSlotSchema.pick({
+		endpointId: true,
+		obsInstanceId: true,
+		instanceLabel: true,
+		region: true,
+		state: true,
+		host: true,
+		port: true,
+		protocol: true,
+		streamId: true,
+		default: true,
+	}).array(),
+});
+type ManagedIngestSlot = z.output<
+	typeof ManagedIngestSlotsSchema
+>["slots"][number];
 
 /**
  * A platform ingest slot mapped into the device's relay/receiver model. `key` is
@@ -92,7 +112,7 @@ interface IngestSlotsState {
 let state: IngestSlotsState = { accounts: [], deps: defaultDeps() };
 const listeners = new Set<IngestSlotsListener>();
 
-function mapSlotToAccount(slot: IngestSlot): ManagedIngestAccount {
+function mapSlotToAccount(slot: ManagedIngestSlot): ManagedIngestAccount {
 	return {
 		endpointId: slot.endpointId,
 		host: slot.host,
@@ -133,7 +153,7 @@ function notifyListeners(): void {
 export function handleIngestSlots(
 	payload: unknown,
 ): readonly ManagedIngestAccount[] | null {
-	const parsed = IngestSlotsPayloadSchema.safeParse(payload);
+	const parsed = ManagedIngestSlotsSchema.safeParse(payload);
 	if (!parsed.success) {
 		logger.debug("ingest-slots: dropped malformed ingest.slots payload");
 		return null;

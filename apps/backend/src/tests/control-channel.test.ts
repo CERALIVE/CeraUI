@@ -154,6 +154,32 @@ describe("control channel when paired", () => {
 		socket?.fireOpen();
 
 		expect(socket?.sent.length).toBe(1);
+		expect(JSON.parse(socket?.sent[0] ?? "{}")).toEqual({
+			v: 1,
+			kind: "handshake",
+			type: "device.hello",
+			cid: FIXED_CID,
+			payload: {
+				v: 1,
+				supportedTypes: [
+					"streaming.start",
+					"streaming.stop",
+					"streaming.setBitrate",
+					"streaming.setConfig",
+					"streaming.getConfig",
+					"streaming.getPipelines",
+					"network.reconfig",
+					"modem.reconfig",
+					"device.remoteKeyChange",
+					"system.reboot",
+					"device.factoryReset",
+					"self_fencing.confirm",
+					"ingest.slots",
+					"device.setProfile",
+				],
+				deviceCaps: {},
+			},
+		});
 		const frame = HandshakeSchema.parse(JSON.parse(socket?.sent[0] ?? "{}"));
 		expect(frame.kind).toBe("handshake");
 		expect(frame.type).toBe("device.hello");

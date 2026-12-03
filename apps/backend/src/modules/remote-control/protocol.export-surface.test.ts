@@ -16,6 +16,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import {
+	COMMAND_DIRECTIONS,
+	COMMAND_REGISTRY as PRODUCER_COMMAND_REGISTRY,
+} from "@ceralive/control-protocol/schemas";
 
 import * as protocol from "./protocol.ts";
 
@@ -174,5 +178,22 @@ describe("protocol.ts export-surface snapshot (regression lock)", () => {
 		expect(protocol.isInternalCommand("ingest.slots")).toBe(true);
 		expect(protocol.isInternalCommand("device.setProfile")).toBe(true);
 		expect(protocol.isInternalCommand("streaming.start")).toBe(false);
+	});
+
+	it("retains the full producer wire registry without granting downstream direction to prepare", () => {
+		expect(protocol.WIRE_COMMAND_REGISTRY).toBe(PRODUCER_COMMAND_REGISTRY);
+		expect([...protocol.WIRE_COMMAND_REGISTRY]).toEqual([
+			...protocol.COMMAND_REGISTRY,
+			"relaySessionPrepare",
+		]);
+		expect([...COMMAND_DIRECTIONS.device_to_hub]).toEqual([
+			"relaySessionPrepare",
+		]);
+		expect([...COMMAND_DIRECTIONS.operator_to_device]).not.toContain(
+			"relaySessionPrepare",
+		);
+		expect([...COMMAND_DIRECTIONS.hub_to_device]).not.toContain(
+			"relaySessionPrepare",
+		);
 	});
 });

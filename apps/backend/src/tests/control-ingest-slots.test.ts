@@ -316,6 +316,28 @@ describe("ingest.slots — inbound command routing", () => {
 		expect(cap.results[0]?.payload.applied).toHaveLength(1);
 	});
 
+	test("an inbound ingest.slots command ignores unused relay metadata", async () => {
+		const cap = capture();
+		await routeCommand(
+			makeIngestCommand({
+				slots: [
+					makeSlot({
+						edgeCandidates: null,
+						latencyBudgetMs: null,
+						pinnedLocationSlug: "",
+						automaticHost: "",
+						automaticLocationSlug: "",
+					}),
+				],
+			}),
+			{ sendResult: cap.sendResult, sendDeliveryAck: cap.sendDeliveryAck },
+		);
+
+		expect(cap.acks).toHaveLength(1);
+		expect(cap.results[0]?.payload.ok).toBe(true);
+		expect(getManagedIngestAccounts()[0]?.endpointId).toBe("ep-1");
+	});
+
 	test("a malformed inbound ingest.slots command is ignored with an ok:false result", async () => {
 		const cap = capture();
 		handleIngestSlots({ slots: [makeSlot()] });
