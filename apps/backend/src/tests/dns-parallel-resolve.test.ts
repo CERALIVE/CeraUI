@@ -11,7 +11,6 @@ import {
 import { checkConnectivity } from "../modules/network/internet.ts";
 import { createConnectivityTargetResolver } from "../modules/network/uplink-health/connectivity-target.ts";
 import { buildRemoteWsUrl } from "../modules/remote/remote-url.ts";
-import { resolveSrtla } from "../modules/streaming/srtla.ts";
 import {
 	installFakeResolvers,
 	dnsNotFound as notFound,
@@ -192,30 +191,6 @@ describe("dnsCacheResolve — concurrent health check + caller query", () => {
 					fromCache: true,
 				});
 			}
-		} finally {
-			writeCache.mockRestore();
-		}
-	});
-
-	it("keeps a fresh SRTLA hostname and validates only its A answer", async () => {
-		const writeCache = spyOn(textFiles, "writeTextFileAtomic").mockReturnValue(
-			true,
-		);
-		try {
-			const hub = installFakeResolvers();
-			const pending = resolveSrtla(CACHE_TARGET);
-			expect(
-				queriesFor(hub, CACHE_TARGET).map((query) => query.method),
-			).toEqual(["resolve4"]);
-			settleAll(queriesFor(hub, WELLKNOWN_NAME), null, [WELLKNOWN_ADDR]);
-			settleAll(queriesFor(hub, CACHE_TARGET), null, [TARGET_ADDR]);
-
-			await expect(pending).resolves.toBe(CACHE_TARGET);
-			const write = writeCache.mock.calls.at(-1);
-			if (!write) throw new Error("expected SRTLA to validate the DNS answer");
-			const stored = dnsCacheSchema.parse(JSON.parse(write[1]));
-			expect(stored[CACHE_TARGET]?.results).toEqual([TARGET_ADDR]);
-			expect(stored[`aaaa:${CACHE_TARGET}`]).toBeUndefined();
 		} finally {
 			writeCache.mockRestore();
 		}

@@ -43,18 +43,29 @@ deadline-cancelled retry. They now fly concurrently and the call costs
 - **`setDnsResolverFactoryForTest(factory | null)`** is the test seam (mirrors
   `setIfaceResolverForTest` / the `set*Runner` seams) — a `DnsResolverLike`
   double, no process-wide `mock.module` on `node:dns`.
-- **Pending validation is keyed by lookup type.** Typed lookups only return
-  the requested family, including on fallback. On disk, A uses the bare
-  hostname so a rollback can read new IPv4 answers and a re-upgrade can read
-  any replacement written during rollback. Changed validated A answers bypass
-  the normal write throttle. AAAA uses `aaaa:<name>` and falls back to the IPv6
-  part of a legacy bare entry. If a typed A write replaces a mixed legacy
-  entry, its IPv6 answers are kept separately unless a typed AAAA entry
-  already exists. Untyped lookups still read and update the bare entry. A
-  fresh AAAA-only result is returned as-is, but validating it keeps any
-  previously cached IPv4 addresses ahead of the fresh IPv6 addresses. A
-  later A lookup can still use those IPv4 addresses if DNS fails. SRTLA keeps
-  the hostname on fresh A results and can select a cached A address on failure.
+- **Pending validation is keyed by lookup type.** The untyped cache keeps the
+  last validated untyped list in its original order, even when only AAAA
+  answered. Typed A and SRTLA can still use retained IPv4 without adding it
+  to that list. Typed AAAA uses `aaaa:<name>` and otherwise filters the
+  untyped or legacy answer. Changed validated A answers bypass the normal
+  write throttle. Without a separate untyped answer, typed A can replace the
+  legacy default; any older IPv6 answers remain available to typed AAAA.
+- **The same atomic cache file serves both releases.** The bare hostname
+  keeps IPv4 when available for the `v2026.11.7` reader. The current writer
+  saves the ordered untyped answer and its throttle timestamp under
+  `untyped:<name>`, bound to the bare entry's timestamp and addresses by
+  `untyped-base:<name>`. Legacy mixed entries are split on load and keep
+  their original list under `mixed:<name>`. If rollback replaces the bare
+  entry, re-upgrade ignores the mismatched companion and uses the replacement.
+  IPv6-only entries stay readable by older releases.
+- **Rollback safety is conditional on a successful atomic write.** A failed
+  startup write does not block startup or change the in-memory view. Healthy
+  validation retries the startup snapshot even for an unchanged answer,
+  unless a normal write can persist the compatible format instead. The retry
+  does not flush throttled live changes. Rolling back before the compatible
+  write succeeds may still read legacy mixed bytes and select IPv6 even when
+  IPv4 is cached. Current SRTLA keeps the hostname on fresh A results and
+  only selects a cached A address on failure.
 - **Unscoped IPv4 and IPv6 literals skip both queries.** An explicit record type
   that does not match the literal is rejected before DNS. IPv6 literals with a
   zone ID stay on the existing lookup path; they cannot be used in legacy

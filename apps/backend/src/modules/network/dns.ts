@@ -26,7 +26,13 @@ import { loadCacheFile } from "../../helpers/config-loader.ts";
 import { type DnsCache, dnsCacheSchema } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
 import { writeTextFileAtomic } from "../../helpers/text-files.ts";
-import { haveSameElements } from "./dns-cache.ts";
+import {
+	decodeDnsCache,
+	encodeDnsCache,
+	haveSameElements,
+	splitLegacyMixedEntries,
+	untypedKey,
+} from "./dns-cache.ts";
 
 const DNS_CACHE_FILE = "dns_cache.json";
 /* Minimum age of an updated record to trigger a persistent DNS cache update (in ms)
@@ -159,7 +165,22 @@ function resolveP(hostname: string, rrtype: ResolveType | undefined) {
 	});
 }
 
-const dnsCache: DnsCache = await loadCacheFile(DNS_CACHE_FILE, dnsCacheSchema);
+let pendingCompatibilityWrite: string | undefined;
+
+async function readDnsCache(): Promise<DnsCache> {
+	const disk = await loadCacheFile(DNS_CACHE_FILE, dnsCacheSchema);
+	// Protect rollback even if the device never validates another live answer.
+	const compatible = splitLegacyMixedEntries(disk);
+	if (Object.keys(compatible).some((key) => compatible[key] !== disk[key])) {
+		const contents = JSON.stringify(compatible);
+		if (!writeTextFileAtomic(DNS_CACHE_FILE, contents)) {
+			pendingCompatibilityWrite = contents;
+		}
+	}
+	return decodeDnsCache(compatible);
+}
+
+const dnsCache = await readDnsCache();
 const dnsResults: Record<string, ResolveResult> = {};
 const dirtyEntries = new Set<string>();
 
@@ -168,7 +189,12 @@ export function setDnsCacheEntryForTest(
 	name: string,
 	results: readonly string[] | null,
 ): void {
-	for (const key of [name, cacheKey(name, "a"), cacheKey(name, "aaaa")]) {
+	for (const key of [
+		name,
+		untypedKey(name),
+		cacheKey(name, "a"),
+		cacheKey(name, "aaaa"),
+	]) {
 		delete dnsResults[key];
 		delete dnsCache[key];
 		dirtyEntries.delete(key);
@@ -181,9 +207,9 @@ function cacheKey(name: string, rrtype: ResolveType | undefined): string {
 	return rrtype === undefined ? name : `${rrtype}:${name}`;
 }
 
-function diskKey(name: string, rrtype: ResolveType | undefined): string {
-	// The rollback reader only knows the bare hostname. Don't split IPv4 authority.
-	return rrtype === "aaaa" ? cacheKey(name, rrtype) : name;
+function validatedKey(name: string, rrtype: ResolveType | undefined): string {
+	if (rrtype === undefined) return untypedKey(name);
+	return rrtype === "a" ? name : cacheKey(name, rrtype);
 }
 
 function filterFamily(addresses: readonly string[], rrtype: ResolveType) {
@@ -264,7 +290,10 @@ export async function dnsCacheResolve(name: string, rrtype_?: string) {
 		logger.error(`dns error ${answer.err}`);
 	}
 
-	const cachedEntry = dnsCache[diskKey(name, rrtype)] ?? dnsCache[name];
+	const cachedEntry =
+		dnsCache[validatedKey(name, rrtype)] ??
+		(rrtype === "aaaa" ? dnsCache[untypedKey(name)] : undefined) ??
+		dnsCache[name];
 	if (cachedEntry) {
 		if (rrtype === undefined) {
 			return { addrs: cachedEntry.results, fromCache: true };
@@ -284,21 +313,38 @@ export async function dnsCacheValidate(name: string, rrtype_?: string) {
 		return;
 	}
 
-	const key = diskKey(name, rrtype);
-	const cachedEntry = dnsCache[key];
-	// A successful AAAA query doesn't make the cached A addresses obsolete.
-	const results =
-		rrtype === undefined &&
-		cachedEntry &&
-		!fresh.some((address) => isIP(address) === 4)
-			? [...filterFamily(cachedEntry.results, "a"), ...fresh]
-			: fresh;
+	const key = validatedKey(name, rrtype);
+	const cachedEntry =
+		dnsCache[key] ?? (rrtype === undefined ? dnsCache[name] : undefined);
 	const changed =
-		!cachedEntry || !haveSameElements(results, cachedEntry.results);
-	if (!changed && !(rrtype === "a" && dirtyEntries.has(key))) return;
+		!cachedEntry ||
+		!haveSameElements(
+			fresh,
+			rrtype === "a"
+				? filterFamily(cachedEntry.results, "a")
+				: cachedEntry.results,
+		);
+	const updateCache = changed || (rrtype === "a" && dirtyEntries.has(key));
+	const now = Date.now();
+	const writeFile =
+		updateCache &&
+		(rrtype === "a" ||
+			!(cachedEntry?.ts && now - cachedEntry.ts < DNS_MIN_AGE));
+	// Retry the startup snapshot without persisting live changes ahead of the throttle.
+	if (
+		!writeFile &&
+		pendingCompatibilityWrite !== undefined &&
+		writeTextFileAtomic(DNS_CACHE_FILE, pendingCompatibilityWrite)
+	) {
+		pendingCompatibilityWrite = undefined;
+	}
+	if (!updateCache) {
+		if (rrtype === undefined && cachedEntry) dnsCache[key] = cachedEntry;
+		return;
+	}
 
-	if (rrtype === "a" && cachedEntry) {
-		const aaaaKey = diskKey(name, "aaaa");
+	if (rrtype === "a" && cachedEntry && !dnsCache[untypedKey(name)]) {
+		const aaaaKey = validatedKey(name, "aaaa");
 		// The old A reader doesn't filter; retain any older AAAA only under its own key.
 		if (!dnsCache[aaaaKey]) {
 			const aaaa = filterFamily(cachedEntry.results, "aaaa");
@@ -307,15 +353,29 @@ export async function dnsCacheValidate(name: string, rrtype_?: string) {
 		}
 	}
 
-	const now = Date.now();
-	const writeFile =
-		rrtype === "a" || !(cachedEntry?.ts && now - cachedEntry.ts < DNS_MIN_AGE);
-	dnsCache[key] = { ts: writeFile ? now : cachedEntry.ts, results };
+	const ts = writeFile ? now : cachedEntry.ts;
+	dnsCache[key] = { ts, results: fresh };
 	dirtyEntries.add(key);
+	if (rrtype === undefined) {
+		const ipv4 = filterFamily(fresh, "a");
+		const bare = dnsCache[name];
+		// If only AAAA answered, keep known IPv4 for typed A and rollback.
+		const retained =
+			ipv4.length > 0 ? ipv4 : filterFamily(bare?.results ?? [], "a");
+		const results = retained.length > 0 ? retained : fresh;
+		if (!bare || !haveSameElements(results, bare.results)) {
+			dnsCache[name] = { ts, results };
+			dirtyEntries.add(name);
+		}
+	}
 	if (
 		writeFile &&
-		writeTextFileAtomic(DNS_CACHE_FILE, JSON.stringify(dnsCache))
+		writeTextFileAtomic(
+			DNS_CACHE_FILE,
+			JSON.stringify(encodeDnsCache(dnsCache)),
+		)
 	) {
+		pendingCompatibilityWrite = undefined;
 		dirtyEntries.clear();
 	}
 }
