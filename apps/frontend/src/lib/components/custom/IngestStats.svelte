@@ -36,6 +36,7 @@ import {
 import { Button } from '$lib/components/ui/button';
 import { wifiObservationLabel } from '$lib/helpers/link-names';
 import { createSessionLinkNames, type SessionLinkName } from '$lib/helpers/session-link-names';
+import { sameIngestMeasurement } from '$lib/streaming/ingest-measurement';
 import {
 	computeSessionRollup,
 	createSample,
@@ -119,27 +120,21 @@ const EMPTY_SAMPLES: readonly Sample[] = [];
 
 let history = $state<Record<string, Sample[]>>({});
 
-// Append the current frame's per-link sample, dropping the oldest past capacity.
-// Reads only `telemetry` (tracked); the ring write is untracked so it can never
-// feed back into its own dependency set.
-$effect(() => {
-	const current = telemetry?.links ?? [];
+function appendLinkSamples(current: readonly LinkTelemetryEntry[]) {
 	if (current.length === 0) return;
-	untrack(() => {
-		const next: Record<string, Sample[]> = { ...history };
-		for (const link of current) {
-			const key = ingestLinkKey(link);
-			const prev = next[key] ?? [];
-			const buf = [
-				...prev,
-				{ rtt: link.rtt_ms, nak: link.nak_count, weight: link.weight_percent },
-			];
-			if (buf.length > RING_CAPACITY) buf.splice(0, buf.length - RING_CAPACITY);
-			next[key] = buf;
-		}
-		history = next;
-	});
-});
+	const next: Record<string, Sample[]> = { ...history };
+	for (const link of current) {
+		const key = ingestLinkKey(link);
+		const prev = next[key] ?? [];
+		const buf = [
+			...prev,
+			{ rtt: link.rtt_ms, nak: link.nak_count, weight: link.weight_percent },
+		];
+		if (buf.length > RING_CAPACITY) buf.splice(0, buf.length - RING_CAPACITY);
+		next[key] = buf;
+	}
+	history = next;
+}
 
 type LinkView = LinkViewComputed & IngestLink;
 
@@ -163,15 +158,17 @@ const anyDegraded = $derived(linkViews.some((v) => v.degraded));
 // the samples fold into a summary; nothing here transmits (see session-rollup.ts).
 let sessionSamples: SessionSample[] = [];
 let wasStreaming = false;
+let previousFrame: LinkTelemetryMessage | null | undefined;
 let rollup = $state<SessionRollup | null>(null);
 // Keep names as observed, not as a lookup against a later roster.
 let sessionNames = createSessionLinkNames();
 let summaryNames = $state.raw<ReadonlyMap<string, SessionLinkName>>(new Map());
 
 function recordNames() {
-	for (const { link, observedLabel, kind } of projected) {
-		if (link.stale || (kind === undefined && observedLabel === undefined)) continue;
-		sessionNames.record(sessionLinkKey(link), observedLabel, kind === 'wifi');
+	for (const { link, observedLabel, kind, wifiAttested, nonWifiSummaryLabel } of projected) {
+		if (link.stale || wifiAttested ||
+			(kind === undefined && observedLabel === undefined && nonWifiSummaryLabel === undefined)) continue;
+		sessionNames.record(sessionLinkKey(link), observedLabel, kind === 'wifi', nonWifiSummaryLabel);
 	}
 }
 
@@ -183,13 +180,23 @@ $effect(() => {
 		sessionSamples = [];
 		sessionNames = createSessionLinkNames();
 		rollup = null;
+		previousFrame = undefined;
 	}
-	if (streaming && frame) {
-		// A standalone inventory or bitrate update is not a telemetry sample.
+	if (frame?.wifi_proof_required) sessionNames.requireWifiProof();
+	if (frame) {
+		// The same read can carry new name evidence without adding a measurement.
+		const measured = !sameIngestMeasurement(previousFrame, frame);
 		untrack(() => {
-			sessionSamples.push(createSample(bitrateKbps, frame.links, Date.now(), frame.bytes_sent_total));
-			if (!frame.stale) recordNames();
+			if (measured) {
+				appendLinkSamples(frame.links);
+				if (streaming) sessionSamples.push(createSample(bitrateKbps, frame.links, Date.now(), frame.bytes_sent_total));
+			}
+			if (streaming && !frame.stale) recordNames();
 		});
+		if (measured) previousFrame = frame;
+	} else if (frame === null || !streaming || previousFrame?.lastReadMs === undefined) {
+		// No current-socket delivery yet is not a new timestamped sender read.
+		previousFrame = frame;
 	}
 	if (!streaming && wasStreaming) {
 		rollup = sessionSamples.length > 0 ? computeSessionRollup(sessionSamples) : null;
@@ -199,6 +206,16 @@ $effect(() => {
 		history = {};
 	}
 	wasStreaming = streaming;
+});
+
+// A matching roster update can supply a name without adding a telemetry sample.
+$effect(() => {
+	if (!isStreaming || !telemetry?.wifi_proof_required || telemetry.stale) return;
+	for (const { link, observedLabel, wifiAttested } of projected) {
+		if (wifiAttested && observedLabel !== undefined) {
+			sessionNames.recordAttestedWifi(sessionLinkKey(link), observedLabel);
+		}
+	}
 });
 
 function formatDuration(ms: number): string {

@@ -1791,6 +1791,7 @@
 	"network.wifiMode.error.capabilityUnproven": "この無線で Wi-Fi とアクセスポイントの同時動作は確認されていないため、デバイスは変更を拒否しました。",
 	"network.wifiMode.error.activationFailed": "アダプターは要求されたモードを有効にできず、以前のモードを維持しました。",
 	"network.wifiMode.error.hybridChannelNotPermitted": "接続中の Wi-Fi のチャンネルではホットスポットを開始できないため、ハイブリッドは利用できません。Wi-Fi 接続は維持されます。",
+	"network.wifiMode.error.hotspotRadioNotIdle": "Wi-Fi アダプターがビジー状態か、状態を確認できなかったため、ホットスポットを開始できませんでした。少し待ってから、もう一度「{button}」を選択してください。",
 	"network.wifiMode.error.notConfirmed": "デバイスから結果が報告されなかったため、アダプターのモードは不明です。",
 	"network.wifiMode.error.deactivationFailed": "アダプターは以前のモードを終了できなかったため、何も変更されていません。",
 	"network.wifiMode.error.generic": "デバイスが変更を拒否したため、アダプターは以前のモードを維持しました。",

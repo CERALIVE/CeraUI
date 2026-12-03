@@ -1978,6 +1978,7 @@
 	"network.wifiMode.error.capabilityUnproven": "No se ha comprobado que esta radio pueda usar Wi-Fi y un punto de acceso a la vez, así que el dispositivo rechazó el cambio.",
 	"network.wifiMode.error.activationFailed": "El adaptador no pudo activar el modo solicitado y mantuvo el anterior.",
 	"network.wifiMode.error.hybridChannelNotPermitted": "No se puede iniciar el hotspot porque el canal de la red Wi-Fi conectada no lo permite. Wi-Fi sigue conectado.",
+	"network.wifiMode.error.hotspotRadioNotIdle": "El hotspot no se inició porque el adaptador Wi-Fi está ocupado o no se pudo verificar su estado. Espera un momento y vuelve a seleccionar «{button}».",
 	"network.wifiMode.error.notConfirmed": "El dispositivo nunca informó del resultado, así que el modo del adaptador es desconocido.",
 	"network.wifiMode.error.deactivationFailed": "El adaptador no pudo salir de su modo anterior, así que nada cambió.",
 	"network.wifiMode.error.generic": "El dispositivo rechazó el cambio, así que el adaptador mantuvo su modo anterior.",

@@ -176,6 +176,8 @@ const stationLockReason = $derived(stationLock.reasonKey === undefined
 const configuring = $derived(getOperationPhase(configKey) === 'pending');
 const configFailure = $derived(getOperationReason(configKey));
 const toggleFailure = $derived(getOperationReason(toggleKey));
+const radioNotIdleMessage = () =>
+	m['network.wifiMode.error.hotspotRadioNotIdle']({ button: m['network.status.enableHotspot']() });
 const followsStationChannel = $derived(
 	modeView?.desiredMode === 'hybrid' && iface?.capabilities?.staApCombo.sameChannelOnly === true,
 );
@@ -497,10 +499,14 @@ async function startConfirmed(incarnation: string) {
 				if (startRefused === 'radio-changed') reopenStartGate();
 			}
 		},
-		failMessage: (result) => wifiFailureReason(result ?? {}) === 'hybrid-channel-not-permitted'
-			? m['network.wifiMode.error.hybridChannelNotPermitted']()
-			: result?.error === 'radio-unverified'
-			? m['hotspotConfirm.radioUnverified']() : m["network.os.operationFailed"](),
+		failMessage: (result) => {
+			switch (wifiFailureReason(result ?? {})) {
+				case 'hotspot-radio-not-idle': return radioNotIdleMessage();
+				case 'hybrid-channel-not-permitted': return m['network.wifiMode.error.hybridChannelNotPermitted']();
+				case 'radio-unverified': return m['hotspotConfirm.radioUnverified']();
+				default: return m["network.os.operationFailed"]();
+			}
+		},
 		busyMessage: () => m["network.os.deviceBusy"](),
 	});
 	if (startAdmission?.controller === controller) startAdmission = undefined;
@@ -559,7 +565,9 @@ async function copyPassword() {
 				{radioReason ? m['hotspotConfigurator.radioUnverified']() : m['hotspotConfirm.bindingUnsupported']()}
 			</p>
 		{/if}
-		{#if configFailure === 'hybrid-channel-not-permitted' || toggleFailure === 'hybrid-channel-not-permitted'}
+		{#if toggleFailure === 'hotspot-radio-not-idle'}
+			<p class="text-muted-foreground text-xs" role="status">{radioNotIdleMessage()}</p>
+		{:else if configFailure === 'hybrid-channel-not-permitted' || toggleFailure === 'hybrid-channel-not-permitted'}
 			<p class="text-muted-foreground text-xs" role="status">{m['network.wifiMode.error.hybridChannelNotPermitted']()}</p>
 		{:else if configFailure === 'radio-unverified'}
 			<p class="text-muted-foreground text-xs" role="status">{m['hotspotConfigurator.radioUnverified']()}</p>

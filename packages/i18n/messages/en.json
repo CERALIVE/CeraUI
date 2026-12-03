@@ -1966,6 +1966,7 @@
 	"network.wifiMode.error.capabilityUnproven": "Running Wi-Fi and an access point together has not been proven on this radio, so the device refused the change.",
 	"network.wifiMode.error.activationFailed": "The adapter could not activate the requested mode and kept its previous one.",
 	"network.wifiMode.error.hybridChannelNotPermitted": "Hybrid is unavailable because the connected Wi-Fi channel does not permit starting a hotspot. Wi-Fi stays connected.",
+	"network.wifiMode.error.hotspotRadioNotIdle": "The hotspot did not start because the Wi-Fi adapter is busy or its status could not be verified. Wait a moment, then select “{button}” again.",
 	"network.wifiMode.error.notConfirmed": "The device never reported the result, so the adapter's mode is unknown.",
 	"network.wifiMode.error.deactivationFailed": "The adapter could not leave its previous mode, so nothing changed.",
 	"network.wifiMode.error.generic": "The device refused the change, so the adapter kept its previous mode.",
