@@ -2,7 +2,7 @@
 
 ## DNS ON THE STREAM-START CRITICAL PATH [EXISTS]
 
-`dnsCacheResolve` (`modules/network/dns.ts`) sits INSIDE the per-attempt launch
+For hostnames, `dnsCacheResolve` (`modules/network/dns.ts`) sits INSIDE the per-attempt launch
 deadline: `streaming.start` → `session.start` → `updateConfig` → `resolveSrtla`
 → `dnsCacheResolve`, all before the sender spawn and any engine IPC. It is the
 only network round-trip CeraUI itself adds to a start.
@@ -17,10 +17,10 @@ start then no longer had, turning a start that would have succeeded into a
 deadline-cancelled retry. They now fly concurrently and the call costs
 `max(check, query)` instead of `check + query`.
 
-- **The gate is byte-identical.** The caller's answer is used ONLY when the
+- **The health gate is unchanged.** The caller's answer is used ONLY when the
   well-known name resolved to `DNS_WELLKNOWN_ADDR`. A speculative answer from a
-  network that failed the check is discarded unread and `dnsResults[name]` is
-  deleted, exactly as before. Its error is deliberately NOT logged — the serial
+  network that failed the check is discarded unread and the pending answer for
+  that lookup key is deleted. Its error is deliberately NOT logged — the serial
   version never issued that query, so logging it would invent a new failure line.
 - **Separate `Resolver` instances are REQUIRED, not an optimisation.** A c-ares
   channel's `cancel()` on timeout aborts every pending query on that channel, so
@@ -43,8 +43,22 @@ deadline-cancelled retry. They now fly concurrently and the call costs
 - **`setDnsResolverFactoryForTest(factory | null)`** is the test seam (mirrors
   `setIfaceResolverForTest` / the `set*Runner` seams) — a `DnsResolverLike`
   double, no process-wide `mock.module` on `node:dns`.
-- Unchanged: the literal-IPv4 short-circuit (a raw-IP relay address still issues
-  ZERO queries), the `DNS_TIMEOUT`, and the persisted-cache fallback.
+- **Pending validation is keyed by lookup type.** Typed lookups only return
+  the requested family, including on fallback. On disk, A uses the bare
+  hostname so a rollback can read new IPv4 answers and a re-upgrade can read
+  any replacement written during rollback. Changed validated A answers bypass
+  the normal write throttle. AAAA uses `aaaa:<name>` and falls back to the IPv6
+  part of a legacy bare entry. If a typed A write replaces a mixed legacy
+  entry, its IPv6 answers are kept separately unless a typed AAAA entry
+  already exists. Untyped lookups still read and update the bare entry. A
+  fresh AAAA-only result is returned as-is, but validating it keeps any
+  previously cached IPv4 addresses ahead of the fresh IPv6 addresses. A
+  later A lookup can still use those IPv4 addresses if DNS fails. SRTLA keeps
+  the hostname on fresh A results and can select a cached A address on failure.
+- **Unscoped IPv4 and IPv6 literals skip both queries.** An explicit record type
+  that does not match the literal is rejected before DNS. IPv6 literals with a
+  zone ID stay on the existing lookup path; they cannot be used in legacy
+  remote WebSocket URLs. This does not enable IPv6 streaming.
 
 Do NOT re-serialise these two lookups, and do NOT "simplify" the two resolvers
 back into one shared instance.
@@ -53,5 +67,7 @@ Coverage: `tests/dns-parallel-resolve.test.ts` (the caller's query is dispatched
 before the health check settles, distinct resolver ids per leg, both bad-DNS
 branches discard the speculative answer, query-failure falls back, the IPv4
 short-circuit, AAAA-first/A-first/one-family outcomes, both-family cache
-retention, and IPv6 URL handling at all three consumers).
+retention, typed isolation and old entries, literal mismatch, SRTLA A
+validation, and IPv6 URL handling at all three consumers). Also see
+`dns-cache-rollback.test.ts` and `remote-scoped-endpoint.test.ts`.
 

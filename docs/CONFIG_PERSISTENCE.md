@@ -279,7 +279,7 @@ they used the non-atomic `writeTextFile` (plain `Bun.write`).
 
 | File | Writer | Atomicity | Load-time tolerance |
 |------|--------|-----------|----------------------|
-| `dns_cache.json` | `dnsCacheValidate` (`modules/network/dns.ts:230`) | Atomic (`writeTextFileAtomic`) | `loadCacheFile` returns an empty cache on missing/invalid JSON — never throws. |
+| `dns_cache.json` | `dnsCacheValidate` (`modules/network/dns.ts`) | Atomic (`writeTextFileAtomic`) | `loadCacheFile` returns an empty cache on missing/invalid JSON. IPv4 stays under the bare hostname for rollback; see the [DNS cache key and family rules](../apps/backend/docs/agents/dns-on-the-stream-start-critical-path.md). |
 | `gsm_operator_cache.json` | `writeGsmOperatorsCache` (`modules/modems/gsm-operators-cache.ts:36`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
 | `relays_cache.json` | `updateCachedRelays` (`modules/remote/remote-relays.ts:153`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
 
