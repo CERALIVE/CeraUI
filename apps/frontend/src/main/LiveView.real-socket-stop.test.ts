@@ -1763,6 +1763,241 @@ it("a device already stopping keeps the Live bar Stop inert", async () => {
 	expect(sentCount("streaming.stop")).toBe(0);
 });
 
+it("does not combine a stopping push after reconnect with the previous link's live flag", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+
+	await reconnectAwaitingHydrate();
+	deliverStatus({ stream_lifecycle: "stopping" });
+
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+	const stop = getByTestId(container, "live-bar-stop");
+	// Still not authorized to open the dialog on stale live evidence.
+	expect(stop.getAttribute("aria-disabled")).toBe("true");
+	await fireEvent.click(stop);
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ is_streaming: true });
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+	await fireEvent.click(stop);
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+});
+
+it.each(["idle", "starting"] as const)(
+	"does not carry live Stop evidence through a lifecycle-only %s boundary",
+	(boundary) => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		deliverStatus({ stream_lifecycle: boundary });
+		deliverStatus({ stream_lifecycle: "stopping" });
+
+		expect(header(container)).not.toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stop Stream", disabled: false },
+		]);
+		deliverStatus({ is_streaming: true });
+		expect(header(container)).toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stopping...", disabled: true },
+		]);
+	},
+);
+
+it("does not reuse a retired stream's stopping phase for a replacement live flag", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "stopping" });
+	expect(header(container)).toContain("Stopping...");
+	deliverStatus({ is_streaming: false });
+	expect(header(container)).not.toContain("Stopping...");
+
+	deliverStatus({ is_streaming: true });
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+	await fireEvent.click(getByTestId(container, "live-bar-stop"));
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ stream_lifecycle: "stopping" });
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+});
+
+it.each(["missing", "older", "newer"] as const)(
+	"uses only admitted pending Stop facts after two superseded hydrates (false receipt: %s)",
+	async (falseReceipt) => {
+		const { container } = render(LiveView);
+		const pending = { is_streaming: true, stream_lifecycle: "stopping" };
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const read = pullStatusEvidence();
+		answer("status.getStatus", pending);
+		const oldLink = await read;
+		if (oldLink === undefined)
+			throw new Error("old-link reply was not buffered");
+
+		await reconnectAwaitingHydrate();
+		answer("streaming.getConfig", {});
+		if (falseReceipt === "older")
+			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		deliverStatus({ stream_lifecycle: "stopping" });
+		ingestPulledStatus(oldLink.status, oldLink.receipt);
+		await settle();
+		expect(header(container)).not.toContain("Stopping...");
+
+		answer("status.getStatus", pending);
+		await settle();
+		expect(outstanding("status.getStatus")).toHaveLength(1);
+		deliverStatus({ stream_lifecycle: "stopping" });
+		if (falseReceipt === "newer") deliverStatus({ is_streaming: false });
+		answer("status.getStatus", pending);
+		await settle();
+		expect(header(container)).not.toContain("Stopping...");
+		expect(outstanding("status.getStatus")).toHaveLength(0);
+		expect(sentCount("status.getStatus")).toBe(3); // One old link, two new.
+		if (falseReceipt === "missing") {
+			expect(header(container)).toContain("Streaming");
+			const stop = getByTestId(container, "live-bar-stop");
+			expect(stop.getAttribute("aria-disabled")).toBe("true");
+			await fireEvent.click(stop);
+			expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+		} else {
+			expect(header(container)).toContain("Not streaming");
+		}
+
+		deliverStatus({ is_streaming: true });
+		if (falseReceipt === "newer") {
+			expect(header(container)).not.toContain("Stopping...");
+			expect(controls(container)).toEqual([
+				{ label: "Stop Stream", disabled: false },
+			]);
+			deliverStatus({ stream_lifecycle: "stopping" });
+		}
+		expect(header(container)).toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stopping...", disabled: true },
+		]);
+		expect(sentCount("streaming.stop")).toBe(0);
+	},
+);
+
+it.each(["false", "true", 1, null])(
+	"does not project or announce pending Stop from malformed live flag %j",
+	(is_streaming) => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		deliverStatus({ is_streaming, stream_lifecycle: "stopping" });
+
+		expect(header(container)).not.toContain("Stopping...");
+		expect(getByTestId(container, "live-stop-status").textContent).toBe("");
+	},
+);
+
+it("announces pending Stop once in an existing polite region", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	const announcement = getByTestId(container, "live-stop-status");
+	expect(announcement.getAttribute("role")).toBe("status");
+	expect(announcement.getAttribute("aria-live")).toBe("polite");
+	expect(announcement.textContent).toBe("");
+	const updates: string[] = [];
+	const observer = new MutationObserver(() => {
+		updates.push(announcement.textContent ?? "");
+	});
+	observer.observe(announcement, {
+		characterData: true,
+		childList: true,
+		subtree: true,
+	});
+	try {
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+		expect(announcement.textContent).toBe("Stopping...");
+		const pendingAnnouncements = [
+			...container.querySelectorAll(
+				'[role="status"], [role="alert"], [role="log"], [aria-live]',
+			),
+		].filter((region) => region.textContent?.includes("Stopping..."));
+		expect(pendingAnnouncements).toEqual([announcement]);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "stopping" });
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+		expect(getByTestId(container, "live-stop-status")).toBe(announcement);
+		expect(updates).toEqual(["Stopping..."]);
+		expect(
+			within(container).getByRole("heading", { level: 1, name: "Live" }),
+		).toBeDefined();
+	} finally {
+		observer.disconnect();
+	}
+});
+
+it("restores pending Stop controls from reconnect hydration without resending Stop", async () => {
+	const { container } = render(LiveView);
+	const pending = { is_streaming: true, stream_lifecycle: "stopping" };
+	deliverStatus(pending);
+
+	await reconnectAwaitingHydrate();
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+
+	answer("streaming.getConfig", {});
+	answer("status.getStatus", pending);
+	await settle();
+
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+	await fireEvent.click(getByTestId(container, "live-bar-stop"));
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+	expect(header(container)).toContain("Not streaming");
+	await fireEvent.click(getByTestId(container, "summary-done"));
+	expect(controls(container)).toEqual(START_ONLY);
+	expect(sentCount("streaming.stop")).toBe(0);
+});
+
+it.each(["Stop button", "main landmark"] as const)(
+	"a pending Stop push preserves focus ownership from the %s",
+	async (focused) => {
+		const main = document.createElement("main");
+		main.id = "main-content";
+		main.tabIndex = -1;
+		document.body.append(main);
+		const { container } = render(LiveView, {}, { baseElement: main });
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const stop = button(container, "Stop Stream");
+		const heading = within(container).getByRole("heading", { level: 1 });
+		const initialFocus = focused === "Stop button" ? stop : main;
+		initialFocus.focus();
+		expect(document.activeElement).toBe(initialFocus);
+		expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+
+		expect(stop.disabled).toBe(true);
+		expect(document.activeElement).toBe(
+			focused === "Stop button" ? heading : main,
+		);
+	},
+);
+
 it("updates the live link after a standalone modems frame and records the next sample", () => {
 	const roster = (network: string): ModemList => ({
 		"31": {
