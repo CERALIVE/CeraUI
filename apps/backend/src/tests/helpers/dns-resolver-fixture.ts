@@ -19,9 +19,11 @@ export type DnsResolverHub = {
 	cancels: Array<number>;
 };
 
-export function installFakeResolvers(): DnsResolverHub {
+export function installFakeResolvers(
+	setResolverFactory = setDnsResolverFactoryForTest,
+): DnsResolverHub {
 	const hub: DnsResolverHub = { queries: [], resolverCount: 0, cancels: [] };
-	setDnsResolverFactoryForTest((): DnsResolverLike => {
+	setResolverFactory((): DnsResolverLike => {
 		const resolverId = ++hub.resolverCount;
 		const record =
 			(method: "resolve4" | "resolve6") =>
