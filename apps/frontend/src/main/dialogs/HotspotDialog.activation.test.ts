@@ -43,7 +43,7 @@ vi.mock("$lib/rpc/client", () => ({
 	},
 }));
 vi.mock("svelte-sonner", () => ({
-	toast: { error: vi.fn(), success: vi.fn() },
+	toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "") } }));
 
@@ -74,10 +74,14 @@ function enableButton(): HTMLButtonElement {
 	return button;
 }
 
-async function openGate(): Promise<HTMLElement> {
+function openGate(): Promise<HTMLElement> {
 	render(HotspotDialog, {
 		props: { open: true, deviceId: "0", iface: STATION },
 	});
+	return pressEnable();
+}
+
+async function pressEnable(): Promise<HTMLElement> {
 	await fireEvent.click(enableButton());
 	return vi.waitFor(() => {
 		const gate = q("hotspot-activation-confirm");
@@ -161,6 +165,65 @@ it.each(LOCALES.map(({ code }) => code))(
 		});
 	},
 );
+
+it("a successful retry retires the refusal toast it supersedes, and nothing else", async () => {
+	start.mockResolvedValueOnce({
+		success: false,
+		error: "activation-failed",
+		reason: "hotspot-radio-not-idle",
+	});
+	vi.mocked(toast.error).mockReturnValueOnce("refusal");
+	await openGate();
+	await acknowledge();
+	await fireEvent.click(q("hotspot-confirm-activate") as HTMLElement);
+	await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+	// The refusal stays the current outcome until a newer attempt replaces it.
+	expect(toast.dismiss).not.toHaveBeenCalled();
+
+	await pressEnable();
+	await acknowledge();
+	await fireEvent.click(q("hotspot-confirm-activate") as HTMLElement);
+
+	await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+	expect(toast.dismiss).toHaveBeenCalledTimes(1);
+	expect(toast.dismiss).toHaveBeenCalledWith("refusal");
+	expect(toast.error).toHaveBeenCalledTimes(1);
+});
+
+it("another radio's start leaves the first radio's refusal toast alone", async () => {
+	const radioB = {
+		...STATION,
+		incarnation: "radio-B",
+		ifname: "wlan1",
+		hw: "58:02:05:e1:79:2d",
+	} as WifiInterface;
+	start.mockResolvedValueOnce({
+		success: false,
+		error: "activation-failed",
+		reason: "hotspot-radio-not-idle",
+	});
+	vi.mocked(toast.error).mockReturnValueOnce("refusal-A");
+	const view = render(HotspotDialog, {
+		props: { open: true, deviceId: "0", iface: STATION },
+	});
+	await pressEnable();
+	await acknowledge();
+	await fireEvent.click(q("hotspot-confirm-activate") as HTMLElement);
+	await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+
+	// The section keeps this one dialog mounted while the operator picks radio B.
+	await view.rerender({ open: false, deviceId: "0", iface: STATION });
+	await view.rerender({ open: true, deviceId: "1", iface: radioB });
+	await pressEnable();
+	await acknowledge();
+	await fireEvent.click(q("hotspot-confirm-activate") as HTMLElement);
+
+	await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+	expect(start).toHaveBeenLastCalledWith(
+		expect.objectContaining({ device: "1", incarnation: "radio-B" }),
+	);
+	expect(toast.dismiss).not.toHaveBeenCalled();
+});
 
 describe("HotspotDialog — no hotspot starts unseen (#413)", () => {
 	it("renders no editable form while off, so nothing typed can be silently ignored", () => {
