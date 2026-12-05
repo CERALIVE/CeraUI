@@ -44,6 +44,7 @@ import {
 	Wifi,
 } from '@lucide/svelte';
 import { onDestroy, untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 
 import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
@@ -118,6 +119,9 @@ let admissionOwner: WifiRadioBinding | undefined;
 let saveReceiptOwner: WifiRadioBinding | undefined;
 let configAdmissionKey = $state<string>();
 let startAdmission = $state.raw<{ readonly key: string; readonly controller: AbortController }>();
+// A start's failure toast is retired with its inline refusal by the next start
+// on the same radio (op key); this dialog stays mounted across radio picks.
+const startRefusalToasts = new SvelteMap<string, ReturnType<typeof toast.error>>();
 
 function capture(): WifiRadioBinding {
 	return { device: deviceId, incarnation: radioToken, link: getLinkEpoch(), session: ownerSession };
@@ -464,6 +468,9 @@ async function startConfirmed(incarnation: string) {
 	startRefused = undefined;
 	const controller = beginAdmission(original);
 	const key = wifiHotspotOpKey(original.device, incarnation);
+	const priorRefusal = startRefusalToasts.get(key);
+	if (priorRefusal !== undefined) toast.dismiss(priorRefusal);
+	startRefusalToasts.delete(key);
 	let correlated = false;
 	let replaced = false;
 	const ownsStart = () => admission === controller && !controller.signal.aborted && ownsAdmission(original);
@@ -508,6 +515,7 @@ async function startConfirmed(incarnation: string) {
 			}
 		},
 		busyMessage: () => m["network.os.deviceBusy"](),
+		onFailureToast: (id) => { startRefusalToasts.set(key, id); },
 	});
 	if (startAdmission?.controller === controller) startAdmission = undefined;
 }
