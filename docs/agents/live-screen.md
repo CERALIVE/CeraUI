@@ -262,7 +262,18 @@ rollup visible after Stop even if Details was never opened.
   watchdog read, once the connection is up. A newer live flag can precede the
   lifecycle update at the start edge, and live reconfiguration can still be
   stopped. An explicit `true` on this connection keeps Stop usable while the
-  device reports `stop_failed` or `reconciling`; a reported `stopping` withholds it.
+  device reports `stop_failed` or `reconciling`. A live flag and a `stopping`
+  report from the current link show **Stopping...** in the header and disable
+  the Live bar's Stop, even if this tab did not send the request. Reconnect
+  hydration restores that display without sending a Stop. Neither fact
+  can be carried over from the previous connection. Both receipts must
+  follow the last explicit false, `idle` or `starting` receipt. A missing
+  pair does not show pending. Hydration allows at most one fresh read
+  after supersession and never takes stream facts from discarded replies.
+  One persistent polite status region announces **Stopping...**
+  without repeating it on unchanged status.
+  If pending Stop disables the focused button, focus moves to the
+  Live heading unless it has already moved elsewhere.
   Applying a live setting or repeating the current uncertain phase keeps an
   open question. Entry into an uncertain phase, `idle`, `starting`, `stopping`,
   loss of the live flag, or a connection drop invalidates it.

@@ -198,6 +198,7 @@ $effect(() => {
 // the pre-reset snapshot when its hydrate failed (FIX-16-FRONT3 R1). The record
 // lives outside this component, which navigation replaces.
 const streamLifecycle = $derived(getStatus()?.stream_lifecycle);
+const deviceStopping = $derived(getIsStreaming(true) && getStatus(true)?.stream_lifecycle === 'stopping');
 $effect(() => {
 	if (streamingOptimismState !== 'starting') return;
 	const generation = getStreamingAttemptGeneration();
@@ -290,15 +291,22 @@ function closeSummary() {
 const showLiveCockpit = $derived(optimisticIsStreaming || showingSummary);
 let liveRoot: HTMLDivElement | undefined = $state();
 
-// The idle bar unmounts on a local Start or an incoming live fact.
+// Capture focus before Start removes the idle bar or pending Stop disables its button.
 $effect.pre(() => {
 	if (!showLiveCockpit) return;
+	const stopping = deviceStopping;
 	const root = liveRoot;
-	const bar = document.activeElement?.closest('[data-testid="live-bar"]');
+	const active = document.activeElement;
+	const bar = active?.closest('[data-testid="live-bar"]');
 	if (!bar || !root?.contains(bar)) return;
+	const stop = stopping && active instanceof HTMLButtonElement &&
+		active.dataset.testid === 'live-bar-stop' && !active.disabled ? active : undefined;
 	void tick().then(() => {
-		if (root.isConnected && showLiveCockpit && !bar.isConnected &&
-			document.activeElement === document.body) {
+		if (!root.isConnected || !showLiveCockpit) return;
+		const now = document.activeElement;
+		if ((!bar.isConnected && now === document.body) ||
+			(deviceStopping && stop?.isConnected && stop.disabled &&
+				(now === stop || now === document.body))) {
 			focusLiveHeading(root);
 		}
 	});
@@ -1248,7 +1256,8 @@ const configRows = $derived<ConfigRow[]>([
 </script>
 
 <div bind:this={liveRoot} class="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-6xl" class:short-live={isStreaming}>
-	<LiveHeader {isStreaming} unconfirmed={streamOutcomeUnknown} />
+	<LiveHeader {isStreaming} stopping={deviceStopping} unconfirmed={streamOutcomeUnknown} />
+	<span role="status" aria-live="polite" class="sr-only" data-testid="live-stop-status">{deviceStopping ? m["live.stopping"]() : ''}</span>
 
 	<!-- Capability-tier state: calm banner when the engine is offline/starting or
 	     reports a schema mismatch. Renders nothing in the normal tier. -->
@@ -1360,7 +1369,7 @@ const configRows = $derived<ConfigRow[]>([
 			{audioSourceLost}
 			{videoSignalLost}
 			{isStreaming}
-			optimismState={streamingOptimismState}
+			optimismState={deviceStopping ? 'stopping' : streamingOptimismState}
 			{summaryMode}
 			onStop={handleStop}
 			onCloseSummary={closeSummary}

@@ -278,6 +278,40 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 		});
 	}
 
+	for (const [width, focusOwner] of [
+		[1024, "Stop"],
+		[1024, "bitrate"],
+		[390, "Stop"],
+		[390, "bitrate"],
+	] as const) {
+		test(`device pending Stop preserves focus ownership from ${focusOwner} at ${width}px`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 800 });
+			sendConfig();
+			desiredStreaming = true;
+			pushStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+			const bar = page.getByTestId("live-bar");
+			const stop = bar.getByTestId("live-bar-stop");
+			const bitrate = width === 390
+				? bar.getByRole("button", { name: /change bitrate limit/i })
+				: bar.getByRole("slider", { name: "Adjust Bitrate" });
+			const heading = page.getByRole("heading", { level: 1, name: "Live" });
+			const announcement = page.getByTestId("live-stop-status");
+			await expect(stop).toBeEnabled();
+			await expect(announcement).toHaveText("");
+			const active = focusOwner === "Stop" ? stop : bitrate;
+			await active.focus();
+			await expect(active).toBeFocused();
+
+			pushStatus({ stream_lifecycle: "stopping" });
+
+			await expect(stop).toHaveJSProperty("disabled", true);
+			await expect(announcement).toHaveText("Stopping...");
+			await expect(focusOwner === "Stop" ? heading : bitrate).toBeFocused();
+			await expect(page.getByTestId("live-stop-confirm")).toHaveCount(0);
+			expect(stopRequests).toBe(0);
+		});
+	}
+
 	test("Live entry retains the title on idle and unconfirmed phones @mobile-only", async ({ page }) => {
 		const title = page.getByRole("heading", { level: 1, name: "Live" });
 		await expect.poll(async () => (await title.boundingBox())?.height ?? 0).toBeGreaterThan(1);

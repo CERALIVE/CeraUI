@@ -201,6 +201,7 @@ let statusState = $state.raw<
 // Individual status components
 let isStreamingState = $state<boolean>(false);
 let streamingStatusReceipt = $state.raw<Receipt>();
+let pendingStopBoundary = $state(0);
 let sshState = $state.raw<StatusResponse["ssh"] | undefined>(undefined);
 let availableUpdatesState = $state.raw<
 	StatusResponse["available_updates"] | undefined
@@ -412,8 +413,23 @@ export function clearPasswordSetup(): void {
 	}
 }
 
-export function getIsStreaming() {
-	return isStreamingState;
+/**
+ * Pending Stop pairs an admitted explicit true and a stopping phase only if
+ * both are from the current link and follow the last false, idle or starting
+ * receipt. An earlier false does not retire a later stopping observation; a
+ * later false does. Superseded replies never supply either fact.
+ */
+export function getIsStreaming(confirmedForPendingStop = false): boolean {
+	if (!confirmedForPendingStop) return isStreamingState;
+	const link = getLinkEpoch();
+	const lifecycle = getLifecycleDelivery();
+	return (
+		isStreamingState === true &&
+		streamingStatusReceipt?.link === link &&
+		streamingStatusReceipt.at > pendingStopBoundary &&
+		lifecycle.link === link &&
+		lifecycle.seq > pendingStopBoundary
+	);
 }
 
 /** Only this socket's admitted stream facts can authorize a Live-bar Stop. */
@@ -729,6 +745,12 @@ function handleMessage(
 				statusData.is_streaming !== undefined &&
 				statusData.is_streaming !== isStreamingState;
 			const lifecycle = statusData.stream_lifecycle;
+			if (
+				statusData.is_streaming === false ||
+				lifecycle === "idle" ||
+				lifecycle === "starting"
+			)
+				pendingStopBoundary = received.at;
 			const repeatedUncertainPhase =
 				(lifecycle === "reconciling" || lifecycle === "stop_failed") &&
 				lifecycle === getStatus(true)?.stream_lifecycle;
@@ -1563,7 +1585,7 @@ async function runReconnectReauth(link: number): Promise<void> {
 			});
 		},
 		getConfig: () => rpc.streaming.getConfig(),
-		getStatus: () => pullStatusEvidence(),
+		getStatus: () => pullStatusEvidence(isCurrent),
 		dispatch: (type, data) => {
 			if (type === "status") {
 				const answer = data as ReceivedStatus | undefined;
