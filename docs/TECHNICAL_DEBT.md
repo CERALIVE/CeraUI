@@ -227,6 +227,20 @@ the SPA splits the catalog into lazy namespace chunks where the federation bundl
 so the SPA pays the ten-locale tax per namespace rather than all at once. It is recorded
 separately because the remedies and the exit measurements differ.
 
+**2026-12-05: Verified Live Wi-Fi names and hotspot start refusal (#806),
+approved cap increase.** With Bun 1.4.5, `CERAUI_BUILD_ID=ci-e2e bun run
+build:frontend` and the unchanged report command, the exact PR base
+`9d8866f2` measured **1,290,260 B total SPA gzip / 1,490,060 B precache**.
+Reviewed head `4d4b1f2e` measured **1,291,939 B / 1,491,739 B**, adding
+**1,679 B** to each aggregate. The largest changes were the ten-locale
+hotspot refusal message and the Live link evidence code. Hosted Build Check
+`47442141519` measured **1,291,713 B / 1,491,512 B**, exceeding the old
+caps by **188 B / 194 B**. The approved **1 KiB** increase changes only
+the two absolute caps, from **1,291,525 to 1,292,549 B** total SPA and
+from **1,491,318 to 1,492,342 B** precache. That leaves **610 B / 603 B**
+against the reviewed local build. Baselines, ratios, other limits and precache
+selection stay fixed; the debt remains open.
+
 **2026-11-30: Short radio names and Live link labels (#784), approved cap
 increase.** With Bun 1.4.5 and the same local build and report commands, main
 `94511dcb` measures **1,285,711 B total SPA gzip / 1,485,509 B precache** and
