@@ -12,7 +12,11 @@ const MAC_NAMED = /^(wl|en|ww)x[0-9a-f]{12}$/;
 const INDEXED = /^(wlan|eth|wwan|usb)(\d+)$/;
 
 /** Four hex digits are a display hint, not a unique adapter identifier. */
-export function interfaceLabel(ifname: string, kind?: UplinkKind): string {
+export function interfaceLabel(
+	ifname: string,
+	kind?: UplinkKind,
+	mode?: "proved",
+): string {
 	const mac = MAC_NAMED.exec(ifname);
 	const indexed = mac ? null : INDEXED.exec(ifname);
 	const family = mac?.[1] ?? indexed?.[1];
@@ -21,6 +25,12 @@ export function interfaceLabel(ifname: string, kind?: UplinkKind): string {
 		: indexed
 			? ` ${Number(indexed[2]) + 1}`
 			: "";
+	if (mode === "proved") {
+		if (kind === "ethernet" && family !== "en" && family !== "eth")
+			return `${m["networking.types.ethernet"]()} · ${ifname}`;
+		if (kind === "cellular" && family !== "ww" && family !== "wwan")
+			return `${m["networking.types.modem"]()} · ${ifname}`;
+	}
 	switch (family) {
 		case "wl":
 		case "wlan":
@@ -86,6 +96,7 @@ interface InventoryName {
 export interface LinkNames {
 	readonly label: (ifname: string, kind?: UplinkKind) => string;
 	readonly inventoryKind?: (ifname: string) => "wifi" | "cellular" | undefined;
+	readonly wifiIncarnation?: (ifname: string) => string | undefined;
 	readonly wifiRadioLabel?: (ifname: string) => string | undefined;
 	/** Visible correlation is needed even when the primary label has a port hint. */
 	readonly correlation: (ifname: string) => string | undefined;
@@ -131,6 +142,13 @@ export function createLinkNameProjection() {
 		}
 
 		const wifiNames = wifiLinkNames(Object.values(wifi ?? {}));
+		const incarnations = new Map<string, string | undefined>();
+		for (const { ifname, incarnation } of Object.values(wifi ?? {})) {
+			incarnations.set(
+				ifname,
+				incarnations.has(ifname) ? undefined : incarnation,
+			);
+		}
 
 		for (const modem of Object.values(modems ?? {})) {
 			const { ifname } = modem;
@@ -206,6 +224,7 @@ export function createLinkNameProjection() {
 						? "cellular"
 						: undefined,
 			wifiRadioLabel: (ifname) => wifiNames.radios.get(ifname),
+			wifiIncarnation: (ifname) => incarnations.get(ifname),
 			correlation: (ifname) =>
 				!wifiNames.links.has(ifname) && correlation.has(ifname)
 					? ifname

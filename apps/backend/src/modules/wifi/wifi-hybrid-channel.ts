@@ -9,7 +9,11 @@
 */
 
 import { argMatch, ID_RE } from "../../helpers/run.ts";
-import { nmDeviceProp } from "../network/network-manager.ts";
+import {
+	nmConnsGet,
+	nmcliParseSep,
+	nmDeviceProp,
+} from "../network/network-manager.ts";
 import { deriveApChannels, parseRegulatoryDomain } from "./regdomain.ts";
 import {
 	fittingApStaCombination,
@@ -17,6 +21,7 @@ import {
 } from "./wifi-ap-sta-capability.ts";
 import { parseInterfaceCombination } from "./wifi-capabilities.ts";
 import { runConcurrentInterface as interfaceRunner } from "./wifi-concurrent-interface-io.ts";
+import { observeHotspotActivation } from "./wifi-hotspot-activity.ts";
 import {
 	type HybridChannelEvidence,
 	type HybridChannelRefusal,
@@ -24,7 +29,9 @@ import {
 	hybridFrequencyBand,
 } from "./wifi-hybrid-target-diagnostics.ts";
 import { sameLifetime } from "./wifi-hybrid-target-record.ts";
+import { sampleWifiOperationRadio } from "./wifi-operation-binding.ts";
 import {
+	type RadioLifetime,
 	radioIdentityReaders,
 	wifiRadioIdentity,
 } from "./wifi-radio-identity.ts";
@@ -32,6 +39,7 @@ import { sampleRadio } from "./wifi-radio-read-budget.ts";
 import { parseRegulatoryRules, rulesForPhy } from "./wifi-regulatory-rules.ts";
 
 export const HYBRID_CHANNEL_REFUSAL = "hybrid-channel-not-permitted";
+export const HOTSPOT_RADIO_NOT_IDLE = "hotspot-radio-not-idle";
 
 export type HybridStationChannel = {
 	readonly identity: string;
@@ -39,6 +47,106 @@ export type HybridStationChannel = {
 	readonly sameChannelOnly: boolean;
 	readonly fields: Record<string, string>;
 };
+
+function parentInterfaceType(
+	info: string,
+	parent: string,
+	lifetime: RadioLifetime,
+): string | undefined {
+	return /^\s*Interface\s+(\S+)\s*$/m.exec(info)?.[1] === parent &&
+		Number(/^\s*ifindex\s+(\d+)\s*$/m.exec(info)?.[1]) === lifetime.ifindex &&
+		Number(/^\s*wiphy\s+(\d+)\s*$/m.exec(info)?.[1]) === lifetime.wiphy
+		? /^\s*type\s+(\S+)\s*$/m.exec(info)?.[1]
+		: undefined;
+}
+
+const IW_DISCONNECTED = "Not connected.";
+
+export async function confirmPlainParentHotspot(
+	parent: string,
+	uuid: string,
+): Promise<boolean> {
+	try {
+		const radio = wifiRadioIdentity.state.rows.get(parent);
+		const before = await sampleWifiOperationRadio(parent);
+		if (!before || !sameLifetime(before.lifetime, radio?.lifetime))
+			return false;
+		const info = await interfaceRunner("iw", ["dev", parent, "info"]);
+		if (parentInterfaceType(info, parent, before.lifetime) !== "AP")
+			return false;
+		const after = await sampleWifiOperationRadio(parent);
+		const active = await observeHotspotActivation(uuid, parent);
+		return (
+			active?.connected === true &&
+			sameLifetime(after?.lifetime, before.lifetime) &&
+			wifiRadioIdentity.state.rows.get(parent)?.incarnation ===
+				radio?.incarnation
+		);
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		return false;
+	}
+}
+
+/** An exclusive fallback needs positive idle evidence, not failure to read a channel. */
+export async function readIdleHybridParent(parent: string): Promise<boolean> {
+	try {
+		const radio = wifiRadioIdentity.state.rows.get(parent);
+		const before = await sampleWifiOperationRadio(parent);
+		if (!before || !sameLifetime(before.lifetime, radio?.lifetime))
+			return false;
+		const info = await interfaceRunner("iw", ["dev", parent, "info"]);
+		if (parentInterfaceType(info, parent, before.lifetime) !== "managed")
+			return false;
+		const link = await interfaceRunner("iw", ["dev", parent, "link"]);
+		if (link.trim() !== IW_DISCONNECTED) return false;
+		// The device's current activation does not include NM's separately queued request.
+		const profiles = await nmConnsGet("type,device,state");
+		const absent = (value: string | undefined) =>
+			value === "" || value === "--";
+		if (!profiles?.length) return false;
+		for (const raw of profiles) {
+			if (raw === "") continue;
+			const fields = nmcliParseSep(raw);
+			const [type, devices, state] = fields;
+			if (
+				fields.length !== 3 ||
+				!type ||
+				type === "--" ||
+				devices === undefined ||
+				state === undefined
+			)
+				return false;
+			if (state === "deactivated" || state === "deactivating") continue;
+			if (absent(state) && absent(devices)) continue;
+			// A failed or unreadable device association cannot prove the join is elsewhere.
+			if (
+				(state !== "activating" && state !== "activated") ||
+				devices.split(",").includes(parent) ||
+				(absent(devices) && (type === "802-11-wireless" || type === "wifi"))
+			)
+				return false;
+		}
+		const after = await sampleWifiOperationRadio(parent);
+		const nm = await nmDeviceProp(
+			parent,
+			"GENERAL.STATE,GENERAL.NM-MANAGED,GENERAL.CON-UUID,GENERAL.CON-PATH",
+		);
+		return (
+			nm?.length === 4 &&
+			nm[0] === "30 (disconnected)" &&
+			nm[1] === "yes" &&
+			absent(nm[2]) &&
+			absent(nm[3]) &&
+			sameLifetime(after?.lifetime, before.lifetime) &&
+			wifiRadioIdentity.state.rows.get(parent)?.incarnation ===
+				radio?.incarnation
+		);
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		return false;
+	}
+}
 
 /** Fresh association and exact-phy legality; cached scan/country data cannot admit up. */
 export async function readHybridStationChannel(
@@ -71,30 +179,27 @@ export async function readHybridStationChannel(
 		const frequency = Number(
 			/^\s*freq:\s*(\d+(?:\.\d+)?)\s*$/m.exec(link)?.[1],
 		);
-		evidence.stationAssociated = Boolean(bssid && bssid[2] === parent);
+		const disconnected = link.trim() === IW_DISCONNECTED;
+		evidence.stationAssociated = bssid
+			? bssid[2] === parent
+			: disconnected
+				? false
+				: null;
 		evidence.frequencyBand = hybridFrequencyBand(frequency);
 		const channelInfo = /^\s*channel\s+(\d+)\s+\((\d+(?:\.\d+)?) MHz\)/m.exec(
 			info,
 		);
+		const managed =
+			parentInterfaceType(info, parent, before.lifetime) === "managed";
+		if (disconnected && managed) return refuse("not-associated");
+		if (!bssid) return refuse("station-link-mismatch");
+		if (!uuid || uuid === "--") return refuse("station-connection-unavailable");
 		if (
-			!uuid ||
-			uuid === "--" ||
-			!bssid ||
+			!managed ||
 			bssid[2] !== parent ||
-			!/^\s*type\s+managed\s*$/m.test(info) ||
-			Number(channelInfo?.[2]) !== frequency ||
-			Number(/^\s*ifindex\s+(\d+)\s*$/m.exec(info)?.[1]) !==
-				before.lifetime.ifindex ||
-			/^\s*Interface\s+(\S+)\s*$/m.exec(info)?.[1] !== parent ||
-			Number(/^\s*wiphy\s+(\d+)\s*$/m.exec(info)?.[1]) !== before.lifetime.wiphy
+			Number(channelInfo?.[2]) !== frequency
 		)
-			return refuse(
-				!bssid
-					? "not-associated"
-					: !uuid || uuid === "--"
-						? "station-connection-unavailable"
-						: "station-link-mismatch",
-			);
+			return refuse("station-link-mismatch");
 		const phy = `phy${before.lifetime.wiphy}`;
 		const phyDump = await interfaceRunner("iw", ["phy", phy, "info"]);
 		const combination = fittingApStaCombination(

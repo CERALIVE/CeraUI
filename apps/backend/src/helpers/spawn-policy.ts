@@ -1176,6 +1176,23 @@ export const SPAWN_POLICY: readonly SpawnSite[] = [
 			"spawnWithTimeout(CAPABILITY_PROBE_TIMEOUT_MS); the ADR-003 §7 caller contract turns a timeout — like any non-zero exit or unparseable output — into 'no bind-map support' and a legacy spawn, never a failed start",
 	},
 	{
+		id: "srtlaSend.liveWifiVersion",
+		file: "modules/streaming/srtla-capabilities.ts",
+		symbol: "probeLegacyWifiSender",
+		command: "[srtla_send, -v]",
+		class: "bounded-probe",
+		contract: {
+			timed: true,
+			startupTimeout: false,
+			lifetimeTimeoutExempt: false,
+			shutdownAbort: false,
+			shutdownCleanup: false,
+		},
+		status: "enforced",
+		mechanism:
+			"Bounded read-only probe; unknown keeps Live Wi-Fi proof required.",
+	},
+	{
 		id: "aptReachability.probe",
 		file: "modules/system/apt-reachability.ts",
 		symbol: "probeAptReachability",

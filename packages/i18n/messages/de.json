@@ -1966,6 +1966,7 @@
 	"network.wifiMode.error.capabilityUnproven": "Der gleichzeitige Betrieb von WLAN und Zugangspunkt ist für dieses Funkmodul nicht nachgewiesen, daher hat das Gerät die Änderung abgelehnt.",
 	"network.wifiMode.error.activationFailed": "Der Adapter konnte den angeforderten Modus nicht aktivieren und behielt den vorherigen bei.",
 	"network.wifiMode.error.hybridChannelNotPermitted": "Hybrid ist nicht verfügbar, weil der Kanal des verbundenen WLANs keinen Hotspot erlaubt. Das WLAN bleibt verbunden.",
+	"network.wifiMode.error.hotspotRadioNotIdle": "Der Hotspot wurde nicht gestartet, weil der WLAN-Adapter beschäftigt ist oder sein Status nicht überprüft werden konnte. Warten Sie kurz und wählen Sie dann erneut „{button}“.",
 	"network.wifiMode.error.notConfirmed": "Das Gerät hat das Ergebnis nie gemeldet, daher ist der Modus des Adapters unbekannt.",
 	"network.wifiMode.error.deactivationFailed": "Der Adapter konnte seinen vorherigen Modus nicht verlassen, daher hat sich nichts geändert.",
 	"network.wifiMode.error.generic": "Das Gerät hat die Änderung abgelehnt, daher behielt der Adapter seinen vorherigen Modus.",

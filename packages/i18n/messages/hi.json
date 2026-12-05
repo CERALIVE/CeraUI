@@ -1966,6 +1966,7 @@
 	"network.wifiMode.error.capabilityUnproven": "इस रेडियो पर Wi-Fi और ऐक्सेस पॉइंट एक साथ चलना सिद्ध नहीं हुआ है, इसलिए डिवाइस ने बदलाव अस्वीकार कर दिया।",
 	"network.wifiMode.error.activationFailed": "अडैप्टर अनुरोधित मोड सक्रिय नहीं कर सका और उसने पिछला मोड बनाए रखा।",
 	"network.wifiMode.error.hybridChannelNotPermitted": "हाइब्रिड उपलब्ध नहीं है क्योंकि जुड़े हुए Wi-Fi नेटवर्क का चैनल हॉटस्पॉट शुरू करने की अनुमति नहीं देता। Wi-Fi जुड़ा रहता है।",
+	"network.wifiMode.error.hotspotRadioNotIdle": "हॉटस्पॉट शुरू नहीं हुआ क्योंकि Wi-Fi अडैप्टर व्यस्त है या उसकी स्थिति की पुष्टि नहीं हो सकी। थोड़ी देर रुकें, फिर “{button}” दोबारा चुनें।",
 	"network.wifiMode.error.notConfirmed": "डिवाइस ने परिणाम कभी नहीं बताया, इसलिए अडैप्टर का मोड अज्ञात है।",
 	"network.wifiMode.error.deactivationFailed": "अडैप्टर अपने पिछले मोड से बाहर नहीं निकल सका, इसलिए कुछ भी नहीं बदला।",
 	"network.wifiMode.error.generic": "डिवाइस ने बदलाव अस्वीकार कर दिया, इसलिए अडैप्टर ने अपना पिछला मोड बनाए रखा।",

@@ -58,12 +58,13 @@ import {
 	watchTelemetry,
 } from "@ceraui/srtla-send/telemetry";
 import { logger } from "../../helpers/logger.ts";
-import { broadcastMsg } from "../ui/websocket-server.ts";
+import { projectRemoteStatus } from "../remote/remote-status.ts";
+import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 import {
 	bindAdapterLeasesToSender,
 	closeAdapterLeases,
 	confirmAdapterLeases,
-	wireLinkKind,
+	wireLinkPresentation,
 } from "./adapter-leases.ts";
 import type { BondEntry } from "./bind-map.ts";
 import { onBindMapReportChange } from "./bind-map-disposition.ts";
@@ -90,6 +91,7 @@ import {
 	registerSrtlaIpList,
 	resetConnIdRegistry,
 } from "./link-telemetry-rows.ts";
+import { probeLegacyWifiSender } from "./srtla-capabilities.ts";
 
 export type {
 	LinkTelemetryEntry,
@@ -177,6 +179,8 @@ export interface StartLinkTelemetryOptions {
 	controlSocket?: string;
 	/** The launched sender; only it may confirm a held adapter's class. */
 	senderPid?: number;
+	/** The launched executable, used only for a read-only legacy version check. */
+	senderExecutable?: string;
 }
 
 // Cleanup for the active stats subscription (control-socket cutover). Non-null
@@ -185,6 +189,7 @@ let subscriptionCleanup: (() => void) | null = null;
 const CONTROL_RETRY_MS = 1_000;
 let controlRetry: ReturnType<typeof setTimeout> | undefined;
 let controlSession = 0;
+let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
@@ -227,10 +232,17 @@ function ingestTelemetry(
 	activeLinks?: number,
 ): void {
 	if (telemetry) {
+		const now = nowFn();
+		if (
+			lastSnapshot &&
+			now - Math.min(lastReadMs, lastSnapshot.last_updated_ms) >
+				SENDER_TELEMETRY_STALE_MS
+		)
+			void confirmAdapterLeases([], undefined);
 		lastSnapshot = telemetry;
 		observedActiveLinks = activeLinks;
 		lastTickFresh = true;
-		lastReadMs = nowFn();
+		lastReadMs = now;
 		if (activeLinks === undefined) {
 			if (healthyBond) healthyBond = { at: null, confirmed: false };
 		} else if (
@@ -260,6 +272,7 @@ function ingestTelemetry(
 		void confirmAdapterLeases(telemetry.connections, liveGetStats);
 	} else {
 		lastTickFresh = false;
+		void confirmAdapterLeases([], undefined);
 		if (healthyBond) healthyBond = { at: null, confirmed: false };
 	}
 }
@@ -298,6 +311,18 @@ export function startLinkTelemetry(
 	lastTickFresh = false;
 	lastReadMs = 0;
 	bindAdapterLeasesToSender(opts.senderPid);
+	wifiProofRequired =
+		opts.senderPid !== undefined || opts.senderExecutable !== undefined;
+	if (opts.senderExecutable !== undefined) {
+		const session = controlSession;
+		const probePath =
+			process.platform === "linux" && opts.senderPid !== undefined
+				? `/proc/${opts.senderPid}/exe`
+				: opts.senderExecutable;
+		void probeLegacyWifiSender(probePath).then((legacy) => {
+			if (legacy && session === controlSession) wifiProofRequired = false;
+		});
+	}
 
 	if (bindMapReportCleanup) bindMapReportCleanup();
 	bindMapReportCleanup = onBindMapReportChange(() => {
@@ -516,13 +541,14 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 		lastSnapshot,
 		stale,
 		isBondMappingActive(),
-		(conn) => wireLinkKind(conn, stale),
+		(conn) => wireLinkPresentation(conn, stale),
 	);
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.
 	const bondBytesSentTotal = lastSnapshot.bytes_sent_total;
 	return {
 		links,
+		...(wifiProofRequired ? { wifi_proof_required: true } : {}),
 		...(stale
 			? { stale: true }
 			: observedActiveLinks === undefined || healthyBond?.confirmed === false
@@ -553,9 +579,11 @@ export function linkTelemetryStatus() {
 }
 
 let lastBroadcastJson: string | null = null;
+let lastSharedJson: string | null = null;
 
 export function resetLinkTelemetryBroadcastState(): void {
 	lastBroadcastJson = null;
+	lastSharedJson = null;
 }
 
 /**
@@ -565,14 +593,14 @@ export function resetLinkTelemetryBroadcastState(): void {
  */
 export function broadcastLinkTelemetryIfChanged(): LinkTelemetryMessage | null {
 	const telemetry = linkTelemetryStatus();
-	const bondMapping = buildBondMapping();
-	const json = JSON.stringify({ ...telemetry, bondMapping });
+	const payload = { ...telemetry, bond_mapping: buildBondMapping() };
+	const json = JSON.stringify(payload);
 	if (json !== lastBroadcastJson) {
 		lastBroadcastJson = json;
-		broadcastMsg("status", {
-			...telemetry,
-			bond_mapping: bondMapping,
-		});
+		const shared = JSON.stringify(projectRemoteStatus(payload));
+		if (shared === lastSharedJson) broadcastMsgLocal("status", payload);
+		else broadcastMsg("status", payload);
+		lastSharedJson = shared;
 	}
 	return telemetry.linkTelemetry;
 }

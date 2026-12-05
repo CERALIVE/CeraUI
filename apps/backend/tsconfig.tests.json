@@ -17,6 +17,8 @@
 		"src/tests/wifi-hotspot-terminal-outcomes.test.ts",
 		"src/tests/wifi-hotspot.test.ts",
 		"src/tests/wifi-radio-identity.test.ts",
+		"src/tests/live-wifi-name-proof.test.ts",
+		"src/tests/live-wifi-version-session.test.ts",
 		"src/tests/wifi-concurrent-interface.test.ts",
 		"src/tests/wifi-target-allocator.test.ts",
 		"src/tests/wifi-profile-activation-serialization.test.ts",

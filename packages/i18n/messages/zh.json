@@ -1791,6 +1791,7 @@
 	"network.wifiMode.error.capabilityUnproven": "尚未在此无线设备上验证 Wi-Fi 与接入点同时运行，因此设备拒绝了此更改。",
 	"network.wifiMode.error.activationFailed": "适配器无法启用所请求的模式，保持了之前的模式。",
 	"network.wifiMode.error.hybridChannelNotPermitted": "已连接 Wi-Fi 网络的信道不允许启动热点，因此混合模式不可用。Wi-Fi 保持连接。",
+	"network.wifiMode.error.hotspotRadioNotIdle": "Wi-Fi 适配器正忙或无法确认其状态，热点未启动。请稍等片刻，再选择“{button}”。",
 	"network.wifiMode.error.notConfirmed": "设备从未报告结果，因此适配器的模式未知。",
 	"network.wifiMode.error.deactivationFailed": "适配器无法退出之前的模式，因此未做任何更改。",
 	"network.wifiMode.error.generic": "设备拒绝了此更改，因此适配器保持了之前的模式。",

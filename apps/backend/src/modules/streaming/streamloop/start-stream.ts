@@ -342,6 +342,7 @@ export async function startStream(
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
 			senderPid: sender.proc.pid,
+			senderExecutable: srtlaSendExec,
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 

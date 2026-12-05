@@ -24,7 +24,8 @@ type WifiMutationResult = Readonly<
 export function wifiFailureReason(
 	result: Pick<WifiMutationResult, "error" | "reason">,
 ): string | undefined {
-	return result.reason === "hybrid-channel-not-permitted"
+	return result.reason === "hybrid-channel-not-permitted" ||
+		result.reason === "hotspot-radio-not-idle"
 		? result.reason
 		: result.error;
 }
