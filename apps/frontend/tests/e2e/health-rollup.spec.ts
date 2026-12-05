@@ -22,6 +22,9 @@ import { ensureAuthenticated, evidencePath, navigateTo } from "./helpers/index.j
  */
 
 const HEALTH_INDICATOR = "[data-testid='stream-health']";
+// Not live, an idle or unknown verdict stays off the strip; wait for the strip
+// itself, then the first emitted verdict brings the indicator in.
+const HUD_STRIP = "[data-hud-region]";
 
 type HealthState = "healthy" | "degraded" | "dead";
 
@@ -110,7 +113,7 @@ test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
 		await page.goto("/");
 		await ensureAuthenticated(page);
 		await navigateTo(page, "live");
-		await expect(page.locator(HEALTH_INDICATOR).first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator(HUD_STRIP).first()).toBeVisible({ timeout: 15_000 });
 		await settleBackendHealthBroadcast(pageRpc);
 
 		await driveHealth(page, pageRpc, "degraded");
@@ -142,7 +145,7 @@ test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
 		await page.goto("/?display=eink");
 		await ensureAuthenticated(page);
 		await navigateTo(page, "live");
-		await expect(page.locator(HEALTH_INDICATOR).first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator(HUD_STRIP).first()).toBeVisible({ timeout: 15_000 });
 		await settleBackendHealthBroadcast(pageRpc);
 
 		// Seed healthy and pull it into the frozen snapshot via a manual refresh.
@@ -179,7 +182,7 @@ test.describe("stream-health dead-state cue (non-color, mono-legible)", () => {
 		await page.goto("/?display=mono");
 		await ensureAuthenticated(page);
 		await navigateTo(page, "live");
-		await expect(page.locator(HEALTH_INDICATOR).first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator(HUD_STRIP).first()).toBeVisible({ timeout: 15_000 });
 		await settleBackendHealthBroadcast(pageRpc);
 
 		await driveHealth(page, pageRpc, "dead");

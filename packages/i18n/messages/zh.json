@@ -405,6 +405,7 @@
 	"hud.healthStable": "稳定",
 	"hud.healthStalled": "停滞",
 	"hud.healthUnknown": "未知",
+	"hud.moreLinks": "未显示的链接：{count}",
 	"hud.idle": "空闲",
 	"hud.lastSeen": "上次在线",
 	"hud.lastUpdated": "最后更新",

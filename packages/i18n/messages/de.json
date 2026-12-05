@@ -420,6 +420,7 @@
 	"hud.healthStable": "Stabil",
 	"hud.healthStalled": "Stockt",
 	"hud.healthUnknown": "Unbekannt",
+	"hud.moreLinks": "Nicht angezeigte Links: {count}",
 	"hud.idle": "Leerlauf",
 	"hud.lastSeen": "Zuletzt gesehen",
 	"hud.lastUpdated": "Zuletzt aktualisiert",

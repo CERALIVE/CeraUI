@@ -421,6 +421,7 @@
 	"hud.healthStable": "Estável",
 	"hud.healthStalled": "Travado",
 	"hud.healthUnknown": "Desconhecido",
+	"hud.moreLinks": "Links não exibidos: {count}",
 	"hud.idle": "Ocioso",
 	"hud.lastSeen": "Visto pela última vez",
 	"hud.lastUpdated": "Última atualização",
