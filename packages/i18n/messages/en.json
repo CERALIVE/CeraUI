@@ -740,6 +740,8 @@
 	"live.preview.error": "Preview unavailable",
 	"live.preview.noSignal": "No signal",
 	"live.preview.off": "Preview off — start to view the incoming signal",
+	"live.preview.offShort": "Off",
+	"live.preview.settings": "Preview settings",
 	"live.preview.reconnecting": "Reconnecting…",
 	"live.preview.reconnectingAttempt": "Reconnecting… (attempt {attempt})",
 	"live.preview.resume": "Resume preview",

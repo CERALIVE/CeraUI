@@ -19,6 +19,7 @@ test.describe('preview hardware encode — incapable board', () => {
 	test('an explicit preview_hw_capability:false renders no control at all', async ({ page }) => {
 		await bootstrapPreviewEncode(page, { capability: false });
 
+		await expect(page.getByTestId('preview-settings')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-control')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-switch')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-active')).toHaveCount(0);

@@ -743,6 +743,8 @@
 	"live.preview.error": "Aperçu indisponible",
 	"live.preview.noSignal": "Pas de signal",
 	"live.preview.off": "Aperçu désactivé — démarrez pour voir le signal entrant",
+	"live.preview.offShort": "Désactivé",
+	"live.preview.settings": "Réglages de l'aperçu",
 	"live.preview.reconnecting": "Reconnexion…",
 	"live.preview.reconnectingAttempt": "Reconnexion… (tentative {attempt})",
 	"live.preview.resume": "Reprendre l'aperçu",

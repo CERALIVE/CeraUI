@@ -743,6 +743,8 @@
 	"live.preview.error": "Pré-visualização indisponível",
 	"live.preview.noSignal": "Sem sinal",
 	"live.preview.off": "Pré-visualização desativada — inicie para ver o sinal recebido",
+	"live.preview.offShort": "Desligada",
+	"live.preview.settings": "Configurações da pré-visualização",
 	"live.preview.reconnecting": "Reconectando…",
 	"live.preview.reconnectingAttempt": "Reconectando… (tentativa {attempt})",
 	"live.preview.resume": "Retomar pré-visualização",

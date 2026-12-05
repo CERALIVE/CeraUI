@@ -34,6 +34,9 @@ test.describe('preview hardware encode — factory-missing fallback', () => {
 		await expect(page.getByTestId('preview-encode-fallback-message')).toContainText(
 			"isn't installed",
 		);
+		// With the popover closed the settings button still says it.
+		await expect(page.getByTestId('preview-settings')).toHaveAttribute('data-fallback', 'true');
+		await expect(page.getByTestId('preview-settings-attention')).toBeVisible();
 	});
 
 	test('the toggle stays ON while the active line reports the SOFTWARE element', async ({

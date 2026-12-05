@@ -695,6 +695,8 @@
 	"live.preview.error": "预览不可用",
 	"live.preview.noSignal": "无信号",
 	"live.preview.off": "预览已关闭 — 开始后即可查看输入信号",
+	"live.preview.offShort": "已关闭",
+	"live.preview.settings": "预览设置",
 	"live.preview.reconnecting": "重新连接中…",
 	"live.preview.reconnectingAttempt": "重新连接中…（第 {attempt} 次尝试）",
 	"live.preview.resume": "恢复预览",

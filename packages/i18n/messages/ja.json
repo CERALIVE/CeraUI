@@ -695,6 +695,8 @@
 	"live.preview.error": "プレビュー利用不可",
 	"live.preview.noSignal": "信号なし",
 	"live.preview.off": "プレビューはオフです — 開始すると入力信号を確認できます",
+	"live.preview.offShort": "オフ",
+	"live.preview.settings": "プレビュー設定",
 	"live.preview.reconnecting": "再接続中…",
 	"live.preview.reconnectingAttempt": "再接続中…（試行 {attempt}）",
 	"live.preview.resume": "プレビューを再開",

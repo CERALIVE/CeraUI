@@ -740,6 +740,8 @@
 	"live.preview.error": "पूर्वावलोकन अनुपलब्ध",
 	"live.preview.noSignal": "कोई सिग्नल नहीं",
 	"live.preview.off": "पूर्वावलोकन बंद है — आने वाला सिग्नल देखने के लिए शुरू करें",
+	"live.preview.offShort": "बंद",
+	"live.preview.settings": "पूर्वावलोकन सेटिंग्स",
 	"live.preview.reconnecting": "पुनः कनेक्ट हो रहा है…",
 	"live.preview.reconnectingAttempt": "पुनः कनेक्ट हो रहा है… (प्रयास {attempt})",
 	"live.preview.resume": "पूर्वावलोकन फिर से शुरू करें",

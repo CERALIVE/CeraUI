@@ -740,6 +740,8 @@
 	"live.preview.error": "Vorschau nicht verfügbar",
 	"live.preview.noSignal": "Kein Signal",
 	"live.preview.off": "Vorschau aus — starten, um das Eingangssignal zu sehen",
+	"live.preview.offShort": "Aus",
+	"live.preview.settings": "Vorschau-Einstellungen",
 	"live.preview.reconnecting": "Verbinde erneut…",
 	"live.preview.reconnectingAttempt": "Verbinde erneut… (Versuch {attempt})",
 	"live.preview.resume": "Vorschau fortsetzen",

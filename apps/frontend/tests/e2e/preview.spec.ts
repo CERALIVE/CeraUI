@@ -172,7 +172,8 @@ test.describe('PreviewCanvas — WebCodecs tier + idle copy', () => {
 		// Off by default: the calm off-copy is shown; no media surface, no dial.
 		await expect(preview).toHaveAttribute('data-status', 'idle');
 		await expect(page.getByTestId('preview-off')).toBeVisible();
-		await expect(page.getByTestId('preview-off')).toContainText(/preview off/i);
+		// The card head already says Preview; the row just says Off.
+		await expect(page.getByTestId('preview-off')).toHaveText('Off');
 		await expect(page.getByTestId('preview-canvas')).toBeHidden();
 	});
 
