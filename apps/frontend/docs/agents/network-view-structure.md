@@ -95,9 +95,9 @@ interface leaves Ethernet when it carries `router_cellular`, `usb_modem_net` or
 interface only through `modemRowEntry`, the same rule, so a stale modem frame
 cannot arm a second switch on an unmarked interface that reuses a retired veth's
 name. Names wrap across the whole destination, Bonded Links' `LinkBadge` row
-included, and a Network switch adds `RTL_SWITCH_THUMB`
-(`lib/components/custom/rtl-switch.ts`) so its checked thumb stays inside the
-track in Arabic; the switch primitive itself is CLI-managed and never edited.
+included. The shared RTL thumb rule in [`src/app.css`](../../src/app.css)
+(`html[dir='rtl'] [data-slot='switch-thumb'][data-state='checked']`) keeps checked
+switch thumbs inside their tracks in Arabic. The switch primitive is CLI-managed.
 The row hooks `data-net-row`, `data-net-row-title`, `data-net-row-dot`,
 `data-net-row-status`, `data-net-row-bond`, `data-net-row-body`,
 `data-net-row-actions` and `data-net-row-wide` are what
