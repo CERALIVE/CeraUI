@@ -82,9 +82,14 @@ export function startRefusedBeforeAdmission(
 	);
 }
 
+/** The engine's typed answer that it cancelled this Start itself. */
+export function startCancelledByEngine(error: unknown): boolean {
+	return hasStartRpcCode(error, codes["cerastream.state.start_cancelled"]);
+}
+
 export function scopedStartRefused(error: unknown): boolean {
 	return (
 		hasStartRpcCode(error, codes["cerastream.state.not_owner"]) ||
-		hasStartRpcCode(error, codes["cerastream.state.start_cancelled"])
+		startCancelledByEngine(error)
 	);
 }

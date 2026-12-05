@@ -46,6 +46,7 @@ export type Scenario =
 	| "legacy"
 	| "legacy-deadline"
 	| "legacy-success"
+	| "legacy-cancelled"
 	| "old"
 	| "success"
 	| "unknown";
@@ -135,7 +136,8 @@ export async function scopedStartPeer(scenario: Scenario) {
 									features:
 										scenario === "legacy" ||
 										scenario === "legacy-deadline" ||
-										scenario === "legacy-success"
+										scenario === "legacy-success" ||
+										scenario === "legacy-cancelled"
 											? []
 											: [ATTEMPT_SCOPED_START_FEATURE],
 								});
@@ -175,7 +177,14 @@ export async function scopedStartPeer(scenario: Scenario) {
 							else if (scenario === "foreign") refuse(busy);
 							else if (scenario === "malformed") refuse("cerastream.internal");
 							else if (scenario === "cancelled") refuse(cancelled);
-							else if (scenario === "capacity") refuse(capacity);
+							else if (scenario === "legacy-cancelled") {
+								// Models the unreleased slice-one engine: a Stop from another connection cancels
+								// this Start and a successor takes the device. Released engines (v2026.11.2) mark a
+								// Start cancelled only on a cancel-start naming it or on its own connection closing;
+								// a Stop from another connection waits on the lifecycle lock.
+								physical = "foreign";
+								refuse(cancelled);
+							} else if (scenario === "capacity") refuse(capacity);
 							else if (scenario === "not-owner") socket.end();
 							else if (scenario === "foreign-ambiguous")
 								refuse("cerastream.internal");

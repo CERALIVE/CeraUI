@@ -328,6 +328,7 @@ export function createStreamSessionOrchestrator(
 	const finishCancelled = async (
 		attempt: ActiveAttempt,
 		liveness: "idle" | "unknown",
+		byEngine = false,
 	): Promise<StartResult> => {
 		if (active !== attempt)
 			return { result: "cancelled", attemptId: attempt.attemptId };
@@ -338,6 +339,20 @@ export function createStreamSessionOrchestrator(
 		if (active !== attempt)
 			return { result: "cancelled", attemptId: attempt.attemptId };
 		const owner = ownership.capture();
+		if (byEngine) {
+			// The engine ended this Start: only a Stop already ours may settle it, never a second one.
+			if (
+				parkedResult?.result === "stopped" ||
+				(await attempt.cancelStop) === true
+			) {
+				if (active === attempt && ownership.commit(owner, "idle", "idle"))
+					active = undefined;
+			} else if (ownership.owns(owner)) {
+				if (ownership.state === "stopping") transition("stop_failed");
+				if (ownership.commit(owner, "reconciling", "unknown")) void reconcile();
+			}
+			return { result: "cancelled", attemptId: attempt.attemptId };
+		}
 		try {
 			if (
 				parkedResult?.result !== "stopped" &&
@@ -594,6 +609,7 @@ export function createStreamSessionOrchestrator(
 			return await finishCancelled(
 				attempt,
 				launchResult.result === "cancelled" ? launchResult.liveness : "unknown",
+				launchResult.result === "cancelled" && launchResult.byEngine === true,
 			);
 		}
 		if (launchResult.result === "failed") {

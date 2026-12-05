@@ -150,6 +150,7 @@ import { resolveCerastreamError } from "./cerastream-error-mapping.ts";
 import {
 	cancelScopedStart,
 	scopedStartRefused,
+	startCancelledByEngine,
 	startRefusedBeforeAdmission,
 	supportsScopedStart,
 } from "./cerastream-start-attempt.ts";
@@ -174,6 +175,7 @@ import {
 import { asRawRequestClient } from "./raw-request.ts";
 import {
 	classifyStartFailure,
+	StreamStartCancelled,
 	StreamStartFailure,
 } from "./start-failure-taxonomy.ts";
 import {
@@ -847,6 +849,7 @@ export class CerastreamBackend implements StreamingBackend {
 		const ownsLaunch = currentStreamLaunchOwner();
 		let dispatched = false;
 		let refusedBeforeAdmission = false;
+		let engineCancelled = false;
 		let scoped = false;
 		let negotiatingCapabilities = false;
 		let attempt: CancelStart | undefined;
@@ -927,7 +930,8 @@ export class CerastreamBackend implements StreamingBackend {
 				assertStreamLaunchOwnership();
 				this.subscription = subscription;
 				launchTransaction.register(async () => {
-					if (refusedBeforeAdmission) return;
+					// An engine-cancelled Start owns no stream; a device-wide Stop could end a successor.
+					if (refusedBeforeAdmission || engineCancelled) return;
 					if (scoped) {
 						if (attempt !== undefined)
 							await cancelScopedStart(
@@ -1003,6 +1007,7 @@ export class CerastreamBackend implements StreamingBackend {
 					},
 					(error) => {
 						// runPhase only classifies the error that wins the phase deadline.
+						engineCancelled = startCancelledByEngine(error);
 						refusedBeforeAdmission =
 							startRefusedBeforeAdmission(
 								error,
@@ -1043,6 +1048,8 @@ export class CerastreamBackend implements StreamingBackend {
 							error,
 							"backend-start",
 						);
+			if (engineCancelled)
+				throw new StreamStartCancelled(failure, "unknown", true);
 			throw new StreamStartFailure(
 				failure,
 				negotiatingCapabilities || scoped || (dispatched && !confirmedIdle)
@@ -1304,6 +1311,7 @@ export class CerastreamBackend implements StreamingBackend {
 			// The first status subscription fixes this socket's mode.
 			const snapshot = capabilities.features?.includes(STATUS_SNAPSHOT_FEATURE);
 			let latestStatus: Extract<EventParams, { type: "status" }> | undefined;
+			let openTransition: Extract<EventParams, { type: "status" }> | undefined;
 			const observed = Promise.withResolvers<void>();
 			subscription = await client.subscribeEvents(
 				{ topics: ["status"], ...(snapshot ? { snapshot: true } : {}) },
@@ -1317,6 +1325,12 @@ export class CerastreamBackend implements StreamingBackend {
 					// A socket read can deliver several frames before the waiter resumes.
 					// The temporary subscription observes; only settlement can publish.
 					latestStatus = event;
+					// Only Idle or a reported encode decides whether a capture transition is open.
+					if (event.state === "idle" || event.active_encode !== undefined)
+						openTransition =
+							event.active_encode?.capture?.transition === undefined
+								? undefined
+								: event;
 					observed.resolve();
 				},
 			);
@@ -1350,6 +1364,9 @@ export class CerastreamBackend implements StreamingBackend {
 					this.deps.getConfig()
 				).delay;
 				adopted = true;
+				// A later bare heartbeat in the same read must not erase an open transition edge.
+				if (openTransition !== undefined && openTransition !== status)
+					this.handleEvent(openTransition, ownsSession);
 				this.handleEvent(status, ownsSession);
 				return runtimeState;
 			}
