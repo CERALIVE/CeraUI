@@ -1,6 +1,10 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
 import WebSocket from "ws";
 import { getConfig } from "../modules/config.ts";
+import {
+	deliverUsbDevicesWire,
+	mockUsbDevicesWire,
+} from "../modules/devices/usb-devices-wire.ts";
 import * as modemStatus from "../modules/modems/modem-status.ts";
 import { sendInitialStatus } from "../modules/ui/status.ts";
 import {
@@ -20,8 +24,23 @@ import { StubRemoteSocket } from "./helpers/status-client.ts";
 
 usePrivacyConfig();
 useRemotePrivacySocket();
+
+/** The USB tree is local only: the remote copy of a status frame drops it. */
+function withoutLocalUsb(
+	frame: Record<string, unknown>,
+): Record<string, unknown> {
+	if (typeof frame.status !== "object" || frame.status === null) return frame;
+	const {
+		usb_devices: _tree,
+		usb_events: _events,
+		...status
+	} = frame.status as Record<string, unknown>;
+	return { ...frame, status };
+}
 beforeEach(() => {
 	spyOn(modemStatus, "buildModemsWireMessage").mockReturnValue({ lte: modem });
+	// A finished walk, so local hydration carries a tree for the remote copy to drop.
+	deliverUsbDevicesWire(mockUsbDevicesWire(), () => {});
 });
 
 for (const provider of ["ceralive", "belabox", "custom"] as const) {
@@ -45,13 +64,15 @@ for (const provider of ["ceralive", "belabox", "custom"] as const) {
 		expect(remote.sent).toEqual(
 			before.map((bytes) => {
 				const frame = JSON.parse(bytes);
-				return expectedBytes(frame, frame.config);
+				return expectedBytes(withoutLocalUsb(frame), frame.config);
 			}),
 		);
 		expectNoPairingSecret(remote.sent.join("\n"));
 		expect(remote.sent.join("\n")).toContain(AUTH_KEY);
 		expect(before.join("\n")).toContain(secrets.ssh_pass);
 		expect(before.join("\n")).toContain(APN_PASSWORD);
+		expect(before.join("\n")).toContain("usb_devices");
+		expect(remote.sent.join("\n")).not.toContain("usb_devices");
 		local.sent.length = 0;
 		sendInitialStatus(local);
 		expect(local.sent).toEqual(before);

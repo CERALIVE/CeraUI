@@ -1,7 +1,7 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
 import type { Modem, NetifEntry, NetifMessage, WifiInterface, WifiStatus } from '@ceraui/rpc/schemas';
-import { Network as NetworkIcon } from '@lucide/svelte';
+import { ChevronRight, Network as NetworkIcon, Usb } from '@lucide/svelte';
 import { untrack } from 'svelte';
 import { LazyDialog, lazyDialog } from '$lib/components/dialogs';
 import { Skeleton } from '$lib/components/ui/skeleton';
@@ -31,6 +31,9 @@ import BondedLinksSection from './network/BondedLinksSection.svelte';
 import CellularSection from './network/CellularSection.svelte';
 import CollisionBands from './network/CollisionBands.svelte';
 import { activeSimLock, isBlockingSimLock } from './network/cellular-row';
+import { deviceCountSentence } from './network/device-counts';
+import { devicesSummary } from './network/devices-model';
+import { openDevicesFrom } from './network/devices-open.svelte';
 import EthernetSection from './network/EthernetSection.svelte';
 import HotspotSection from './network/HotspotSection.svelte';
 import { MutationRecovery } from './network/mutation-recovery.svelte';
@@ -91,6 +94,27 @@ const hotspotTarget = $derived(
 
 let hotspotDialogOpen = $state(false);
 let wifiCountryOpen = $state(false);
+const deviceCounts = $derived(devicesSummary(getStatus()?.usb_devices));
+
+function entryCounts(): string {
+	const counts = deviceCounts;
+	if (counts === null) return m['network.devices.lede']();
+	return deviceCountSentence(counts);
+}
+
+function entrySub(): string {
+	const counts = deviceCounts;
+	if (counts === null) return m['network.devices.lede']();
+	const parts: string[] = [];
+	if (counts.resting > 0) {
+		parts.push(m['network.devices.entry.resting']({ count: counts.resting }));
+	}
+	if (counts.off > 0) parts.push(m['network.devices.entry.off']({ count: counts.off }));
+	if (counts.unresponsive > 0) {
+		parts.push(m['network.devices.entry.bad']({ count: counts.unresponsive }));
+	}
+	return parts.length > 0 ? parts.join(' · ') : m['network.devices.lede']();
+}
 
 const modemEntries = $derived(Object.entries(modems ?? {}) as [string, Modem][]);
 
@@ -291,6 +315,27 @@ function openModemConfig(id: string) {
 		/>
 		<HotspotSection {hotspotInterfaces} {hotspotTarget} wifiRadioLabel={getLinkNames().wifiRadioLabel} onSetup={() => (hotspotDialogOpen = true)} />
 		<BluetoothSection status={bluetooth} {audioBackend} />
+		<button
+			type="button"
+			data-testid="open-devices"
+			class="bg-card hover:bg-accent focus-visible:ring-ring flex min-h-11 w-full items-center gap-3 rounded-xl border p-4 text-left focus-visible:ring-2 focus-visible:outline-none"
+			onclick={() => void openDevicesFrom('network')}
+		>
+			<Usb aria-hidden="true" class="text-primary size-5 shrink-0" />
+			<span class="min-w-0 flex-1">
+				<span class="flex items-baseline justify-between gap-2">
+					<span class="text-sm font-semibold">{m['network.devices.open']()}</span>
+					{#if getStatus()?.usb_devices?.board === 'rock-5b-plus'}
+						<span class="text-muted-foreground text-xs">ROCK 5B+</span>
+					{/if}
+				</span>
+				<span class="text-muted-foreground block text-sm">{entryCounts()}</span>
+				{#if entrySub() !== m['network.devices.lede']()}
+					<span class="text-muted-foreground block text-sm">{entrySub()}</span>
+				{/if}
+			</span>
+			<ChevronRight aria-hidden="true" class="text-muted-foreground size-4 shrink-0" />
+		</button>
 	{/if}
 </div>
 

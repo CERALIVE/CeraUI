@@ -121,3 +121,33 @@ test("the local verified link class never reaches remote status, with or without
 	const unlabelled = { linkTelemetry: expected };
 	expect(projectRemoteStatus(unlabelled)).toBe(unlabelled);
 });
+
+test("the USB tree and its events never reach either remote path", () => {
+	const local = {
+		usb_devices: {
+			status: "ok",
+			board: "rock-5b-plus",
+			nodes: [{ controller: "fc000000.usb", product: "Modem", portPath: "1" }],
+		},
+		usb_events: [{ at: 1, reason: "left", socketName: "Upper black port" }],
+		is_streaming: true,
+	};
+	const original = structuredClone(local);
+	const frames: unknown[] = [];
+	setControlChannel({
+		isConnected: () => true,
+		sendFrame: (frame) => frames.push(frame),
+	});
+	relayStatusToGateway("status", local, 4);
+	const socket = JSON.stringify(projectRemoteStatus(local));
+	for (const serialized of [JSON.stringify(frames[0]), socket]) {
+		expect(serialized).not.toContain("usb_devices");
+		expect(serialized).not.toContain("usb_events");
+		expect(serialized).not.toContain("fc000000");
+		expect(serialized).not.toContain("Upper black port");
+		expect(serialized).toContain("is_streaming");
+	}
+	expect(local).toStrictEqual(original);
+	const plain = { is_streaming: false };
+	expect(projectRemoteStatus(plain)).toBe(plain);
+});

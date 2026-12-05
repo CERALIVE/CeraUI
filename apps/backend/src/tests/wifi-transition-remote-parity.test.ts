@@ -31,6 +31,12 @@ import {
 
 const cid = "00000000-0000-4000-8000-000000000001";
 
+/** The legacy remote sees the local snapshot without the local-only USB tree. */
+function withoutLocalUsb(status: StatusResponseMessage): StatusResponseMessage {
+	const { usb_devices: _tree, ...remote } = status;
+	return remote;
+}
+
 test("cleanup debt keeps all legacy Wi-Fi status bytes without relocking local peers", async () => {
 	const f = await firstAp();
 	// Exercise the compat bridge and both real remote status senders, with no socket or DNS I/O.
@@ -167,7 +173,9 @@ test("cleanup debt keeps all legacy Wi-Fi status bytes without relocking local p
 				}),
 			),
 			legacy: [1, 2].map(() =>
-				JSON.stringify({ status: { ...initialWire, wifi: { 0: legacy } } }),
+				JSON.stringify({
+					status: { ...withoutLocalUsb(initialWire), wifi: { 0: legacy } },
+				}),
 			),
 		});
 	} finally {
@@ -305,7 +313,9 @@ test("profile rejection keeps ordered legacy status bytes but retires the local 
 				}),
 			),
 			legacy: [1, 2].map(() =>
-				JSON.stringify({ status: { ...initial, wifi: { 0: legacy } } }),
+				JSON.stringify({
+					status: { ...withoutLocalUsb(initial), wifi: { 0: legacy } },
+				}),
 			),
 		});
 	} finally {
