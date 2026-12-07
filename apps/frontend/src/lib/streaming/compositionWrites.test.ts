@@ -81,7 +81,8 @@ function heldLane() {
 	return {
 		log,
 		start: () => sendSessionTransition("live", held("start")),
-		stop: () => sendSessionTransition("idle", held("stop")),
+		stop: (intent: "idle" | "stop-resend" = "idle") =>
+			sendSessionTransition(intent, held("stop")),
 		answer: async (result: unknown, logged: number) => {
 			answers.shift()?.(result);
 			await vi.waitFor(() => expect(log).toHaveLength(logged));
@@ -318,6 +319,28 @@ describe("compositionWrites with Start and Stop", () => {
 		await second;
 		await lane.settle(SAVED);
 		expect(lane.log[2]).toEqual(["setConfig", { composition_rect: A }]);
+	});
+
+	it("a Stop resend leaves an edit queued after the press eligible to apply live", async () => {
+		session.streaming = true;
+		const lane = heldLane();
+		const stopped = lane.stop();
+		const queued = sendCompositionWrite({ composition_rect: A });
+		const resent = lane.stop("stop-resend");
+		const failed = { success: false, result: "stop_failed" };
+
+		await lane.answer(failed, 2);
+		await stopped;
+		await lane.answer(failed, 3);
+		await resent;
+		await lane.settle(SAVED);
+		await queued;
+
+		expect(lane.log).toEqual([
+			["stop", undefined],
+			["stop", undefined],
+			["setConfig", { composition_rect: A, apply_now: true }],
+		]);
 	});
 
 	it("the session when a write is sent decides, not the one when it was made", async () => {

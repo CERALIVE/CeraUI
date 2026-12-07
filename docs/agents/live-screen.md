@@ -613,10 +613,15 @@ must keep that ABI.
   It does not change a write already sent, or let Stop overtake a write that
   would otherwise go first. A Start or a Stop waits only for a write, never for an
   earlier Start or Stop, so a redispatched Stop still reaches a device that has
-  not answered the first. Only a newer composition write drops a waiting
-  placement, the round-2 rule, wherever the transitions fall.
+  not answered the first, but does not mark more edits as save-only. Only a
+  newer composition write drops a waiting placement, the round-2 rule, wherever
+  the transitions fall.
 - A save-only entry never sends `apply_now`, even if a Start answers before the
-  entry is sent. For other writes the lane decides when it SENDS them:
+  entry is sent. If reconnect withdraws Stop before it is sent, or Stop fails,
+  the entries marked at the press still only save. If the stream keeps running,
+  the controls can show the new saved value while the video still uses the old
+  one, until the operator edits the control again or the stream restarts.
+  For other writes the lane decides when it SENDS them:
   `apply_now: true` while the device reports a live stream
   (`getIsStreaming`) or right after this tab's Start was answered, before that
   status arrives. Callers pass no directive. Sending `apply_now` to an idle
