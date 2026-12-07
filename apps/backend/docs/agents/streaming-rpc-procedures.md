@@ -221,3 +221,8 @@ validation leaves it absent so cerastream applies its engine default; an explici
 stated codec is still checked against the supported codec registry. Keep the merge
 below the RPC layer so every start origin receives identical behavior.
 
+A profile push saves its settings even when an operator Stop is pending. Only
+the push that owns and settles its own reconfigure Stop may restart, and only
+while its original operator intent and stream generation still hold at Start
+admission. Retries of the same command share one application and acknowledgement.
+
