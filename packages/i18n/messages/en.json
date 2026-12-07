@@ -3312,7 +3312,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "Stopped because the streaming engine was lost.",
 	"timeline.stream_stopped.detail.reconfigure": "Stopped to apply new settings.",
 	"timeline.stream_stop_failed.title": "Stream stop not confirmed",
-	"timeline.stream_stop_failed.detail": "The streaming engine did not confirm the stop.",
+	"timeline.stream_stop_failed.detail": "The device couldn't finish stopping the stream.",
 	"timeline.stream_start_retrying.title": "Stream start retried",
 	"timeline.stream_start_retrying.detail": "Attempt {attempt} of {maxAttempts}.",
 	"timeline.stream_start_failed.title": "Stream didn't start",

@@ -3327,7 +3327,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "Arrêtée, car le moteur de diffusion a été perdu.",
 	"timeline.stream_stopped.detail.reconfigure": "Arrêtée pour appliquer de nouveaux réglages.",
 	"timeline.stream_stop_failed.title": "Arrêt de la diffusion non confirmé",
-	"timeline.stream_stop_failed.detail": "Le moteur de diffusion n'a pas confirmé l'arrêt.",
+	"timeline.stream_stop_failed.detail": "L'appareil n'a pas pu terminer l'arrêt de la diffusion.",
 	"timeline.stream_start_retrying.title": "Démarrage de la diffusion relancé",
 	"timeline.stream_start_retrying.detail": "Tentative {attempt} sur {maxAttempts}.",
 	"timeline.stream_start_failed.title": "La diffusion n'a pas démarré",

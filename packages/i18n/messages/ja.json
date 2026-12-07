@@ -3092,7 +3092,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "ストリーミングエンジンが失われたため停止しました。",
 	"timeline.stream_stopped.detail.reconfigure": "新しい設定を適用するため停止しました。",
 	"timeline.stream_stop_failed.title": "配信の停止を確認できませんでした",
-	"timeline.stream_stop_failed.detail": "ストリーミングエンジンが停止を確認しませんでした。",
+	"timeline.stream_stop_failed.detail": "デバイスは配信の停止処理を完了できませんでした。",
 	"timeline.stream_start_retrying.title": "配信の開始を再試行しました",
 	"timeline.stream_start_retrying.detail": "試行 {attempt} / {maxAttempts}。",
 	"timeline.stream_start_failed.title": "配信を開始できませんでした",

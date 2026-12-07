@@ -3312,7 +3312,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "रोकी गई क्योंकि स्ट्रीमिंग इंजन खो गया।",
 	"timeline.stream_stopped.detail.reconfigure": "नई सेटिंग्स लागू करने के लिए रोकी गई।",
 	"timeline.stream_stop_failed.title": "स्ट्रीम रुकने की पुष्टि नहीं हुई",
-	"timeline.stream_stop_failed.detail": "स्ट्रीमिंग इंजन ने रुकने की पुष्टि नहीं की।",
+	"timeline.stream_stop_failed.detail": "डिवाइस स्ट्रीम रोकने की प्रक्रिया पूरी नहीं कर सका।",
 	"timeline.stream_start_retrying.title": "स्ट्रीम शुरू करने का फिर प्रयास हुआ",
 	"timeline.stream_start_retrying.detail": "{maxAttempts} में से प्रयास {attempt}।",
 	"timeline.stream_start_failed.title": "स्ट्रीम शुरू नहीं हुई",

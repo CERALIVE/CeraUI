@@ -3327,7 +3327,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "Se detuvo porque se perdió el motor de streaming.",
 	"timeline.stream_stopped.detail.reconfigure": "Se detuvo para aplicar una nueva configuración.",
 	"timeline.stream_stop_failed.title": "Detención de la transmisión sin confirmar",
-	"timeline.stream_stop_failed.detail": "El motor de streaming no confirmó la detención.",
+	"timeline.stream_stop_failed.detail": "El dispositivo no pudo terminar de detener la transmisión.",
 	"timeline.stream_start_retrying.title": "Se reintentó iniciar la transmisión",
 	"timeline.stream_start_retrying.detail": "Intento {attempt} de {maxAttempts}.",
 	"timeline.stream_start_failed.title": "La transmisión no se inició",

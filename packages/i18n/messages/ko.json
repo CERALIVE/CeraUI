@@ -3092,7 +3092,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "스트리밍 엔진이 끊겨 중지되었습니다.",
 	"timeline.stream_stopped.detail.reconfigure": "새 설정을 적용하려고 중지했습니다.",
 	"timeline.stream_stop_failed.title": "스트림 중지 확인 안 됨",
-	"timeline.stream_stop_failed.detail": "스트리밍 엔진이 중지를 확인하지 않았습니다.",
+	"timeline.stream_stop_failed.detail": "기기가 스트림 중지 절차를 끝내지 못했습니다.",
 	"timeline.stream_start_retrying.title": "스트림 시작 재시도됨",
 	"timeline.stream_start_retrying.detail": "시도 {attempt}/{maxAttempts}.",
 	"timeline.stream_start_failed.title": "스트림이 시작되지 않음",

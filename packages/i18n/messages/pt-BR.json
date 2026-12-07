@@ -3327,7 +3327,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "Interrompida porque o mecanismo de transmissão foi perdido.",
 	"timeline.stream_stopped.detail.reconfigure": "Interrompida para aplicar novas configurações.",
 	"timeline.stream_stop_failed.title": "Parada da transmissão não confirmada",
-	"timeline.stream_stop_failed.detail": "O mecanismo de transmissão não confirmou a parada.",
+	"timeline.stream_stop_failed.detail": "O dispositivo não conseguiu concluir a parada da transmissão.",
 	"timeline.stream_start_retrying.title": "Nova tentativa de iniciar a transmissão",
 	"timeline.stream_start_retrying.detail": "Tentativa {attempt} de {maxAttempts}.",
 	"timeline.stream_start_failed.title": "A transmissão não começou",

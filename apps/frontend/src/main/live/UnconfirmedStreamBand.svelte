@@ -80,7 +80,7 @@ const visible = $derived(
 
 // Only the device's idle commit confirms the Stop. Not the band leaving the
 // screen: the backend publishes `stopping` BEFORE the engine answers and then
-// `stop_failed` if it never does, and a confirmed operation cannot fail. Not a
+// `stop_failed` if confirmation or cleanup fails. Not a
 // `stopped` reply either: the backend can answer it without committing idle.
 // Without that evidence the reply decides `failed`, or the shared TTL valve
 // flips the operation to `timed_out` and the band says so. Pending or not, the

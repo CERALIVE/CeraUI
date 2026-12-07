@@ -3092,7 +3092,7 @@
 	"timeline.stream_stopped.detail.engine_loss": "由于推流引擎丢失而停止。",
 	"timeline.stream_stopped.detail.reconfigure": "为应用新设置而停止。",
 	"timeline.stream_stop_failed.title": "直播停止未确认",
-	"timeline.stream_stop_failed.detail": "推流引擎没有确认停止。",
+	"timeline.stream_stop_failed.detail": "设备未能完成停止直播的操作。",
 	"timeline.stream_start_retrying.title": "已重试开始直播",
 	"timeline.stream_start_retrying.detail": "第 {attempt} 次尝试，共 {maxAttempts} 次。",
 	"timeline.stream_start_failed.title": "直播未能开始",
