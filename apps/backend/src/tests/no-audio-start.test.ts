@@ -16,6 +16,7 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ import type {
 	GetCapabilitiesResult,
 	ReloadConfigParams,
 	SetAudioMixParams,
+	StartParams,
 } from "@ceralive/cerastream";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
@@ -32,7 +34,10 @@ import {
 	connect,
 	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
-import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
+import {
+	type CaptureStreamSource,
+	COMPOSITION_FEATURE,
+} from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {
 	getConfig,
@@ -65,8 +70,17 @@ import {
 	CerastreamBackend,
 	cerastreamBackend,
 } from "../modules/streaming/cerastream-backend.ts";
-import { commitStagedConfigChange } from "../modules/streaming/config-change-persistence.ts";
-import { stageConfigChange } from "../modules/streaming/config-change-staging.ts";
+import {
+	commitStagedConfigChange,
+	reconcileInflightConfigChange,
+} from "../modules/streaming/config-change-persistence.ts";
+import {
+	defaultStagingDeps,
+	readInflightMarker,
+	releaseStagedConfigChange,
+	type StagedConfigFields,
+	stageConfigChange,
+} from "../modules/streaming/config-change-staging.ts";
 import {
 	initPipelines,
 	type Pipeline,
@@ -1572,7 +1586,9 @@ function liveEngine(
 				reloads.push(params);
 				return { applied: await answer(params) };
 			},
-			setBitrate: async (params: object) => params,
+			setBitrate: async (params: { max_bitrate: number }) => ({
+				applied: params,
+			}),
 			rawRequest: async (method: string, params: { audio_input_id: string }) =>
 				method === "switch-audio"
 					? {
@@ -1606,6 +1622,11 @@ const liveEdit = async (id: string, edit: object) =>
 	});
 const delayLive = (delay_ms: number) =>
 	call(reloadAudioDelayProcedure, { delay_ms }, context());
+/** Only an engine before 0.4.0 applies a live delay: it gets the unsigned delay_ms. */
+function unsignedDelayEngine() {
+	engine.dispose();
+	engine = evidenceHarness(false, { schemaVersion: "0.3.0" });
+}
 const switchLive = (audio_input_id: string) =>
 	call(switchAudioProcedure, { audio_input_id }, context());
 async function running(asrc: string, shape: Shape) {
@@ -1824,7 +1845,8 @@ test.each([
 	["switch to silence", "single", () => switchLive("silence")],
 ] as const)(
 	"a %s of the stream before is not restored into this one",
-	async (_name, shape, change) => {
+	async (name, shape, change) => {
+		if (name === "delay") unsignedDelayEngine();
 		let held = true;
 		liveEngine(async (asked) => {
 			if (held) {
@@ -1844,14 +1866,28 @@ test.each([
 	},
 );
 
-test("a live delay reload the engine acknowledged is still on after an engine restart", async () => {
+test("a live delay reload the engine applied is still on after an engine restart", async () => {
+	unsignedDelayEngine();
 	liveEngine();
 	await running("Primary", "mix");
 	expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
 	expect(await restart()).toEqual({ ...PRESSED.Primary.mix, delay_ms: 150 });
 });
 
+// cerastream's reload with no live target applies only delay_ms and echoes delay_ms_signed.
+test("a signed live delay the engine only echoed is neither restated nor restored", async () => {
+	const reloads = liveEngine();
+	await running("Primary", "mix");
+	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
+	expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
+	engine.backend.reloadConfig();
+	await engine.backend.settle();
+	expect(reloads.at(-1)?.audio).toEqual({ delay_ms_signed: 0 });
+	expect(await restart()).toEqual(PRESSED.Primary.mix);
+});
+
 test("a live reload restates the running delay, not the one saved for the next Start", async () => {
+	unsignedDelayEngine();
 	const reloads = liveEngine();
 	await running("Primary", "mix");
 	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
@@ -1861,9 +1897,9 @@ test("a live reload restates the running delay, not the one saved for the next S
 		return reloads.at(-1)?.audio;
 	};
 	await call(setConfigProcedure, { delay: 120 }, context());
-	expect(await reload()).toEqual({ delay_ms_signed: 0 });
+	expect(await reload()).toEqual({ delay_ms: 0 });
 	await delayLive(150);
-	expect(await reload()).toEqual({ delay_ms_signed: 150 });
+	expect(await reload()).toEqual({ delay_ms: 150 });
 	expect(await disk()).toMatchObject({ delay: 120 });
 });
 
@@ -1873,6 +1909,7 @@ test.each([
 ])(
 	"a live reload of a stream adopted %s restates its running delay",
 	async (_when, adopted) => {
+		unsignedDelayEngine();
 		const reloads = liveEngine();
 		await running("Primary", "mix");
 		spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
@@ -1881,7 +1918,7 @@ test.each([
 		await adopted();
 		engine.backend.reloadConfig();
 		await engine.backend.settle();
-		expect(reloads.at(-1)?.audio).toEqual({ delay_ms_signed: 150 });
+		expect(reloads.at(-1)?.audio).toEqual({ delay_ms: 150 });
 	},
 );
 
@@ -1895,7 +1932,8 @@ test.each([
 	["switch to silence", "single", () => switchLive("silence"), silent],
 ] as const)(
 	"a live %s made after a backend restart is still on after an engine restart",
-	async (_name, shape, change, restored) => {
+	async (name, shape, change, restored) => {
+		if (name === "delay") unsignedDelayEngine();
 		liveEngine();
 		await running("Primary", shape);
 		await restartBackend();
@@ -1967,6 +2005,21 @@ test.each(
 	},
 );
 
+/** An apply-now change the engine answered `applied`, committed as the save does. */
+function applyLive(candidate: StagedConfigFields) {
+	expect(
+		stageConfigChange(
+			{ attemptId: "change", startedAt: 1, candidate, previous: {} },
+			{
+				markerPath: "unused",
+				readMarker: () => undefined,
+				writeMarker: () => {},
+				removeMarker: () => {},
+			},
+		),
+	).toBe(true);
+	return commitStagedConfigChange("change");
+}
 // Live changes of the stream that are not its audio, with another pick saved.
 const OTHER_LIVE_CHANGES: Record<string, () => Promise<void> | void> = {
 	"the bitrate": async () => {
@@ -1986,21 +2039,7 @@ const OTHER_LIVE_CHANGES: Record<string, () => Promise<void> | void> = {
 		expect(getConfig().source).toBe("hdmi-rx");
 	},
 	"an encoder setting": () => {
-		stageConfigChange(
-			{
-				attemptId: "change",
-				startedAt: 1,
-				candidate: { resolution: "720p" },
-				previous: {},
-			},
-			{
-				markerPath: "unused",
-				readMarker: () => undefined,
-				writeMarker: () => {},
-				removeMarker: () => {},
-			},
-		);
-		expect(commitStagedConfigChange("change")).toEqual({ resolution: "720p" });
+		expect(applyLive({ resolution: "720p" })).toEqual({ resolution: "720p" });
 	},
 	"the stream profile": async () => {
 		await setProfile();
@@ -2034,6 +2073,498 @@ test.each(Object.keys(OTHER_LIVE_CHANGES))(
 		expect(await disk()).toMatchObject({ asrc: "No audio" });
 	},
 );
+
+// ─── The rest of the stream an engine restart restores ──────────────────────
+// The marker is the request the launch sent, kept current by the changes the
+// engine acknowledged; a save for the next Start never reaches it.
+
+async function launch(saved: Partial<ReturnType<typeof getConfig>>) {
+	Object.assign(getConfig(), saved);
+	saveConfig();
+	expect(await start()).toMatchObject({ success: true });
+}
+async function streaming(saved: Partial<ReturnType<typeof getConfig>>) {
+	keepMarker();
+	await launch(saved);
+}
+const onTheAir = () => engine.startRequests.at(-1);
+const forNextStart = (input: object) =>
+	call(setConfigProcedure, input, context());
+const crashedChange = (staging: typeof defaultStagingDeps) =>
+	stageConfigChange(
+		{
+			attemptId: "crashed",
+			startedAt: 1,
+			candidate: { resolution: "720p" },
+			previous: { resolution: "1080p" },
+		},
+		staging,
+	);
+
+test("a resolution applied live is what an engine restart restores, and the restart after it", async () => {
+	await streaming({ resolution: "1080p" });
+	expect(applyLive({ resolution: "720p" })).toEqual({ resolution: "720p" });
+	await restart();
+	await restart();
+	expect(engine.startRequests.map(({ resolution }) => resolution)).toEqual([
+		"1920x1080",
+		"1280x720",
+		"1280x720",
+	]);
+});
+
+test("a resolution saved for the next Start is not what a second engine restart restores", async () => {
+	await streaming({ resolution: "1080p" });
+	expect(await forNextStart({ resolution: "2160p" })).toMatchObject({
+		success: true,
+	});
+	await restart();
+	await restart();
+	expect(engine.startRequests.map(({ resolution }) => resolution)).toEqual([
+		"1920x1080",
+		"1920x1080",
+		"1920x1080",
+	]);
+	expect(await disk()).toMatchObject({ resolution: "2160p" });
+});
+
+test("a resolution the stream was started without is not taken from the next Start's save by an engine restart", async () => {
+	await streaming({});
+	expect(await forNextStart({ resolution: "2160p" })).toMatchObject({
+		success: true,
+	});
+	await restart();
+	expect(onTheAir()).not.toHaveProperty("resolution");
+});
+
+test("a resolution cleared only in storage stays as launched, not the next Start's save", async () => {
+	await streaming({ resolution: "1080p" });
+	// change-config never sends a resolution clear, so the engine keeps 1080p.
+	applyLive({ resolution: null });
+	expect(await forNextStart({ resolution: "2160p" })).toMatchObject({
+		success: true,
+	});
+	await restart();
+	expect(onTheAir()?.resolution).toBe("1920x1080");
+});
+
+test("the layout the stream ran with is what an engine restart restores, until it is disabled live", async () => {
+	clearCapabilitiesCache();
+	await initPipelines({
+		fetchEngineCapabilities: async () => ({
+			caps: { ...CAPS, features: [COMPOSITION_FEATURE] },
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	const layout = {
+		secondary_input_id: "camera-b",
+		layout: "pip-top-right",
+	} as const;
+	await streaming({ composition: layout });
+	await restart();
+	applyLive({ composition: null });
+	await restart();
+	expect(engine.startRequests.map(({ composition }) => composition)).toEqual([
+		layout,
+		layout,
+		undefined,
+	]);
+});
+
+test("a video source switched live is what an engine restart restores", async () => {
+	await streaming({ selected_video_input: "/dev/video9" });
+	await OTHER_LIVE_CHANGES["the video source"]?.();
+	const switched = getConfig().selected_video_input;
+	expect(switched).not.toBe("/dev/video9");
+	await restart();
+	expect(engine.startRequests.map(({ input_id }) => input_id)).toEqual([
+		"/dev/video9",
+		switched,
+	]);
+});
+
+test("a video source picked while the engine is down is the next Start's, not the restoration's", async () => {
+	await streaming({ selected_video_input: "/dev/video9" });
+	await loseEngine();
+	updateStatus(false);
+	await OTHER_LIVE_CHANGES["the video source"]?.();
+	expect((await restore()).result).toBe("recovered");
+	expect(onTheAir()?.input_id).toBe("/dev/video9");
+	expect(await disk()).toMatchObject({ source: "hdmi-rx" });
+});
+
+test("a bitrate changed live is what an engine restart restores", async () => {
+	liveEngine();
+	await streaming({});
+	await OTHER_LIVE_CHANGES["the bitrate"]?.();
+	await restart();
+	expect(
+		engine.startRequests.map(({ bitrate }) => bitrate.max_bitrate),
+	).toEqual([8000, 4000]);
+});
+
+test("a change proven by reconciliation after a backend restart is what an engine restart restores", async () => {
+	await streaming({ resolution: "1080p" });
+	const staging = {
+		...defaultStagingDeps,
+		markerPath: join(directory, "config.inflight.json"),
+	};
+	expect(crashedChange(staging)).toBe(true);
+	// The backend that staged it dies; the engine keeps running the change.
+	releaseStagedConfigChange();
+	await restartBackend();
+	expect(
+		reconcileInflightConfigChange(
+			{
+				streaming: true,
+				resolution: "720p",
+				pipelinePlaying: true,
+				framesEmitted: 1,
+			},
+			staging,
+		),
+	).toBe("persisted_candidate");
+	await restart();
+	expect(onTheAir()?.resolution).toBe("1280x720");
+	expect(await disk()).toMatchObject({ resolution: "720p" });
+});
+
+test("an applied change whose config.json write fails is still what an engine restart restores, and stays for reconciliation", async () => {
+	await streaming({ resolution: "1080p" });
+	const staging = {
+		...defaultStagingDeps,
+		markerPath: join(directory, "config.inflight.json"),
+	};
+	expect(crashedChange(staging)).toBe(true);
+	setConfigFilePath(join(directory, "unwritable", "config.json"));
+	try {
+		expect(() => commitStagedConfigChange("crashed")).toThrow();
+	} finally {
+		setConfigFilePath(join(directory, "config.json"));
+	}
+	expect(readInflightMarker(staging)?.candidate).toEqual({
+		resolution: "720p",
+	});
+	await restart();
+	expect(onTheAir()?.resolution).toBe("1280x720");
+});
+
+// ─── Only what the engine acknowledged, from the request actually sent ────────
+
+const sentBitrates = () =>
+	engine.startRequests.map(({ bitrate }) => bitrate.max_bitrate);
+/** The running engine answers live bitrates with `answer`. */
+const answerBitrate = (answer: (max_bitrate: number) => Promise<unknown>) =>
+	Object.assign(Reflect.get(engine.backend, "client"), {
+		setBitrate: ({ max_bitrate }: { max_bitrate: number }) =>
+			answer(max_bitrate),
+	});
+
+test.each([
+	[
+		"refused",
+		async (_max_bitrate: number): Promise<never> => {
+			throw new CerastreamRpcError(
+				-32602,
+				"invalid params",
+				"cerastream.params.invalid",
+				1,
+			);
+		},
+	],
+	[
+		"left to the source",
+		async (max_bitrate: number) => ({
+			applied: { max_bitrate },
+			bitrate_control: "source-fixed",
+			reason: "passthrough",
+		}),
+	],
+] as const)(
+	"a live bitrate the engine %s is not what an engine restart restores",
+	async (_how, answer) => {
+		await streaming({});
+		answerBitrate(answer);
+		await OTHER_LIVE_CHANGES["the bitrate"]?.();
+		await restart();
+		expect(sentBitrates()).toEqual([8000, 8000]);
+	},
+);
+
+test("a live bitrate the engine had not answered when it died is not what the restart restores", async () => {
+	await streaming({});
+	const answered = Promise.withResolvers<void>();
+	answerBitrate(async (max_bitrate) => {
+		await answered.promise;
+		return { applied: { max_bitrate } };
+	});
+	expect(engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
+	await loseEngine();
+	answered.resolve();
+	await engine.backend.settle();
+	expect((await restore()).result).toBe("recovered");
+	expect(sentBitrates()).toEqual([8000, 8000]);
+});
+
+test("two live bitrates the engine applied in turn restore the second", async () => {
+	await streaming({});
+	answerBitrate(async (max_bitrate) => ({
+		applied: { max_bitrate },
+		bitrate_control: "encoder",
+	}));
+	expect(engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
+	expect(engine.backend.setBitrate({ max_br: 5000 })).toBe(5000);
+	await engine.backend.settle();
+	await restart();
+	expect(sentBitrates()).toEqual([8000, 5000]);
+});
+
+/** The engine (again) reports the failover-rate-policy feature. */
+const advertise = async () => {
+	clearCapabilitiesCache();
+	await initPipelines({
+		fetchEngineCapabilities: async () => ({
+			caps: { ...CAPS, features: ["failover-rate-policy"] },
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+};
+
+test("a bitrate, balancer and failover policy saved while the engine prepares the Start are not what a restart restores", async () => {
+	await advertise();
+	keepMarker();
+	Object.assign(getConfig(), {
+		balancer: "adaptive",
+		failover_rate_policy: "retime",
+	});
+	saveConfig();
+	await AWAITS["engine start preparation"]?.();
+	const started = start();
+	await reached.promise;
+	expect(
+		await forNextStart({
+			max_br: 4000,
+			balancer: "fixed",
+			failover_rate_policy: "adapt",
+		}),
+	).toMatchObject({ success: true });
+	gate.resolve();
+	expect(await started).toMatchObject({ success: true });
+	await loseEngine();
+	// The reconnect heal reads the engine's capabilities again before restoring.
+	await advertise();
+	expect((await restore()).result).toBe("recovered");
+	expect(
+		engine.startRequests.map(({ bitrate, failover_rate_policy }) => [
+			bitrate.max_bitrate,
+			bitrate.balancer,
+			failover_rate_policy,
+		]),
+	).toEqual([
+		[8000, "adaptive", "retime"],
+		[8000, "adaptive", "retime"],
+	]);
+});
+
+/**
+ * cerastream's reload as CeraUI sends it (no live target): it applies the encoder
+ * ceiling and the failover policy, echoes everything it was sent, and answers
+ * `next-session` for an audio backend alone.
+ */
+const reloadLikeCerastream = async (params: ReloadConfigParams) => ({
+	applied: params,
+	bitrate_control: "encoder",
+	...(params.audio?.backend === undefined ? {} : { applies: "next-session" }),
+});
+test.each([
+	["without", {}],
+	["with", { audio_backend: "pipewire" }],
+] as const)(
+	"a reload %s an audio backend restores only the bitrate and failover policy it applied",
+	async (_with, backend) => {
+		await advertise();
+		await streaming({ balancer: "adaptive", failover_rate_policy: "retime" });
+		Object.assign(Reflect.get(engine.backend, "client"), {
+			reloadConfig: reloadLikeCerastream,
+		});
+		spyOn(Reflect.get(engine.backend, "deps"), "getConfig").mockImplementation(
+			getConfig,
+		);
+		Object.assign(getConfig(), {
+			max_br: 4000,
+			balancer: "fixed",
+			srt_latency: 3000,
+			failover_rate_policy: "adapt",
+			...backend,
+		});
+		engine.backend.reloadConfig();
+		await engine.backend.settle();
+		await loseEngine();
+		await advertise();
+		expect((await restore()).result).toBe("recovered");
+		const restored = onTheAir();
+		expect([
+			restored?.bitrate.max_bitrate,
+			restored?.failover_rate_policy,
+			restored?.bitrate.balancer,
+			restored?.srt.latency_ms,
+		]).toEqual([4000, "adapt", "adaptive", 2000]);
+	},
+);
+
+test("a live switch to an input of another pipeline restores that input on the pipeline that ran", async () => {
+	clearCapabilitiesCache();
+	await initPipelines({
+		fetchEngineCapabilities: async () => ({
+			caps: {
+				...CAPS,
+				sources: [
+					...CAPS.sources,
+					{
+						id: "other",
+						supports_audio: true,
+						supports_resolution_override: true,
+						supports_framerate_override: true,
+						default_resolution: "1080p",
+						default_framerate: 30,
+					},
+				],
+			},
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	await streaming({ selected_video_input: "/dev/video9" });
+	setStreamingProcedureDepsForTest({
+		getSourcesMessage: () =>
+			({ sources: [{ ...HDMI, pipelineId: "other" }] }) as never,
+	});
+	try {
+		applySwitchInputFollow("hdmi-rx", { success: true });
+	} finally {
+		setStreamingProcedureDepsForTest(null);
+	}
+	expect(getConfig().pipeline).toBe("other");
+	await restart();
+	expect(
+		engine.startRequests.map(({ pipeline, input_id }) => [pipeline, input_id]),
+	).toEqual([
+		["test", "/dev/video9"],
+		["test", "hdmi-rx"],
+	]);
+});
+
+/** The production marker file, in a directory a test can make unwritable. */
+function markerFile() {
+	const dir = join(directory, "marker");
+	mkdirSync(dir);
+	const deps = defaultArmedStreamMarkerDeps;
+	const previous = deps.markerPath;
+	const path = join(dir, "stream.armed.json");
+	Object.defineProperty(deps, "markerPath", { value: path });
+	spyOn(deps, "readBootId").mockReturnValue("boot");
+	spyOn(streamSessionProductionDeps, "onStreamArmed").mockImplementation(() => {
+		armStreamRestoration();
+	});
+	return {
+		dir,
+		path,
+		release: () => {
+			chmodSync(dir, 0o700);
+			if (existsSync(path)) chmodSync(path, 0o600);
+			Object.defineProperty(deps, "markerPath", { value: previous });
+		},
+	};
+}
+
+test("a marker that cannot follow an applied change is retired, never restored stale", async () => {
+	const marker = markerFile();
+	try {
+		await launch({ resolution: "1080p" });
+		chmodSync(marker.dir, 0o500);
+		expect(applyLive({ resolution: "720p" })).toEqual({ resolution: "720p" });
+		await loseEngine();
+		expect(await restore()).toEqual({ result: "blocked", reason: "no_marker" });
+		expect(engine.startRequests).toHaveLength(1);
+	} finally {
+		marker.release();
+	}
+});
+
+test("an operator Stop whose marker cannot be deleted leaves nothing any restart could restore", async () => {
+	const marker = markerFile();
+	try {
+		await launch({});
+		chmodSync(marker.dir, 0o500);
+		await stop();
+		expect(await Bun.file(marker.path).text()).toBe("");
+		expect(await restore()).toEqual({ result: "blocked", reason: "no_marker" });
+		expect(engine.startRequests).toHaveLength(1);
+	} finally {
+		marker.release();
+	}
+});
+
+test("an operator Stop whose marker can be neither deleted nor emptied is never restored by this process", async () => {
+	const marker = markerFile();
+	try {
+		await launch({});
+		chmodSync(marker.path, 0o400);
+		chmodSync(marker.dir, 0o500);
+		await stop();
+		expect(await restore()).toEqual({ result: "blocked", reason: "no_marker" });
+		expect(engine.startRequests).toHaveLength(1);
+	} finally {
+		marker.release();
+	}
+});
+
+test("a layout the engine refuses on restoration restores the primary input alone", async () => {
+	clearCapabilitiesCache();
+	await initPipelines({
+		fetchEngineCapabilities: async () => ({
+			caps: { ...CAPS, features: [COMPOSITION_FEATURE] },
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	const layout = {
+		secondary_input_id: "camera-b",
+		layout: "pip-top-right",
+	} as const;
+	await streaming({ composition: layout });
+	// The second camera is unplugged before the engine comes back.
+	wrapClient((client) => {
+		const raw = Reflect.get(client, "rawRequest");
+		return {
+			rawRequest: async (method: string, params: StartParams) => {
+				if (method === "start" && params.composition !== undefined)
+					throw new CerastreamRpcError(
+						-32602,
+						"invalid params: secondary-unavailable: capture input 'camera-b' is not available",
+						"cerastream.params.invalid",
+						null,
+						{
+							code: "cerastream.params.invalid",
+							capture_causes: [
+								{ device: "camera-b", cause: "secondary-unavailable" },
+							],
+						},
+					);
+				return raw(method, params);
+			},
+		};
+	});
+	await restart();
+	await restart();
+	expect(engine.startRequests.map(({ composition }) => composition)).toEqual([
+		layout,
+		undefined,
+		undefined,
+	]);
+});
 
 const RESTORE_AWAITS: typeof AWAITS = {
 	...AWAITS,

@@ -56,6 +56,7 @@ import {
 	recaptureAdapterLeases,
 } from "./adapter-leases.ts";
 import {
+	ARMED_STREAM_FIELDS,
 	type ArmedStreamConfig,
 	type ArmedStreamMarker,
 	type ArmedStreamMarkerDeps,
@@ -80,27 +81,26 @@ import {
 import type { EngineRuntimeState } from "./streaming-backend.ts";
 
 /**
- * The stream-defining slice of the live config, captured verbatim.
+ * The stream-defining slice of the launched config, captured verbatim.
  *
  * It is the RUNNING configuration, which is not the same thing as `config.json`:
  * a save with no `apply_now` writes a restart-requiring field to disk while the
  * engine keeps encoding the previous one. Restoring from disk would therefore
  * apply an edit the operator explicitly deferred to their next start. The
  * snapshot is what makes restoration restore the stream that was interrupted.
+ * The saved config stands in only when no launch of this process is pinned.
  */
 export function captureArmedStreamConfig(): ArmedStreamConfig {
-	const config = getConfig();
+	const launched = pinnedLaunchedAudio();
+	const config = launched ?? getConfig();
 	const snapshot: Record<string, unknown> = {};
 	const copy = (key: keyof ArmedStreamConfig): void => {
 		const value = (config as unknown as Record<string, unknown>)[key];
 		if (value !== undefined) snapshot[key] = value;
 	};
-	const launched = pinnedLaunchedAudio();
-	const audio = launched ?? config;
-	for (const key of ["delay", "acodec", "asrc", "audio_backend"] as const) {
-		if (audio[key] !== undefined) snapshot[key] = audio[key];
-	}
-	snapshot.audio_inputs = audio.audio_inputs ?? null;
+	for (const key of ["delay", "acodec", "asrc", "audio_backend"] as const)
+		copy(key);
+	snapshot.audio_inputs = config.audio_inputs ?? null;
 	if (launched?.audio_physical_ids !== undefined)
 		snapshot.audio_physical_ids = launched.audio_physical_ids;
 	if (launched?.audio_unverified_ids !== undefined)
@@ -125,6 +125,9 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("source_stable_id");
 	copy("selected_video_input");
 	copy("input_mode");
+	copy("composition");
+	copy("balancer");
+	copy("failover_rate_policy");
 	return snapshot as ArmedStreamConfig;
 }
 
@@ -254,7 +257,10 @@ async function defaultLaunch(
 
 	if (!current()) return { ok: false, reason: "start_cancelled" };
 	const startAudio = restoredStartAudio(config);
-	const launchConfig = { ...config, ...startAudio.config };
+	const unset = Object.fromEntries(
+		ARMED_STREAM_FIELDS.map((field) => [field, undefined]),
+	) as Partial<ArmedStreamConfig>;
+	const launchConfig = { ...unset, ...config, ...startAudio.config };
 	let resolved: Awaited<ReturnType<typeof validateConfig>>;
 	try {
 		resolved = await validateConfig(launchConfig, startAudio);
@@ -281,19 +287,37 @@ async function defaultLaunch(
 			const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
 			// Without this a restored stream never adds a network plugged in later.
 			followNetworkChanges(resolved.srtlaAddr, generation);
-			const launched = await startStream(
-				resolved.pipeline,
-				srtlaAddr,
-				resolved.srtlaPort,
-				resolved.streamid,
-				{},
-				attemptId,
-				launchConfig,
-				startAudio,
-			).catch((error: unknown) => {
-				stopFollowingNetworkChanges(generation);
-				throw error;
-			});
+			const send = (config: typeof launchConfig) =>
+				startStream(
+					resolved.pipeline,
+					srtlaAddr,
+					resolved.srtlaPort,
+					resolved.streamid,
+					{},
+					attemptId,
+					config,
+					startAudio,
+				);
+			const launched = await send(launchConfig)
+				.catch((error: unknown) => {
+					// Never lose the primary: a layout the engine refuses (its second
+					// camera unplugged meanwhile) restores the primary input alone.
+					const cause =
+						error instanceof StreamStartFailure
+							? error.failure.captureCause
+							: undefined;
+					if (
+						launchConfig.composition === undefined ||
+						(cause !== "secondary-unavailable" &&
+							cause !== "composition-unsupported")
+					)
+						throw error;
+					return send({ ...launchConfig, composition: undefined });
+				})
+				.catch((error: unknown) => {
+					stopFollowingNetworkChanges(generation);
+					throw error;
+				});
 			if (!launched.success) {
 				stopFollowingNetworkChanges(generation);
 				throw new StreamStartFailure(

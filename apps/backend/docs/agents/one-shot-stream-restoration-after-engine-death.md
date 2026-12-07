@@ -6,7 +6,7 @@ Failed stop IPC now completes through an optional failure callback. Local sender
 and listener cleanup runs on both outcomes, but a failure never publishes a false
 idle acknowledgement. Restoration queries through the orchestrator's reconciliation
 seam, so authoritative engine idle retires `stop_failed` before new admission.
-Its snapshot cannot inherit persisted composition, and successful recovery retracts
+Its snapshot records the launched composition and never inherits a persisted one, and successful recovery retracts
 an earlier recovery-failed notification. Hardware and mutation evidence are in
 [`docs/COMPOSITION-LIFECYCLE.md`](../../../../docs/COMPOSITION-LIFECYCLE.md).
 
@@ -30,11 +30,17 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   encoding the previous one, so restoring from disk would apply an edit the
   operator explicitly deferred to their next start. `startStream` therefore takes
   an optional `configOverride` (absent for every other caller — byte-identical
-  behaviour) and restoration passes the snapshot.
+  behaviour) and restoration passes the snapshot. Arming reads it from the launch
+  pin, the request the launch actually sent to the engine (composition, balancer
+  and failover policy included), so a restoration re-arms what it relaunched and
+  never a value saved since; a field the snapshot omits launches unset rather than
+  from `config.json`. The one exception is a marker from before the mix was
+  recorded, which takes the saved mix and backend (below).
 - **Its audio is the running audio.** The marker is written once, so a live audio
   change the engine acknowledged is written into it and into the launch pin that a
   later arming reads (`followLiveAudio`): gain, mute and delay of the mix
-  (`setAudioMix`), the live delay (`reloadAudioDelay`) and a switch to or from the
+  (`setAudioMix`), the live delay (`reloadAudioDelay`, only the unsigned `delay_ms`
+  the engine applied) and a switch to or from the
   silence leg (`switchAudio`, restored without audio). A refused change, or an answer
   that arrives for the session before, changes nothing. A save for the next Start
   never reaches it, and a live `reload-config` restates the running delay. After a
@@ -55,9 +61,33 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   later is published and the sender reloaded. A refused launch or a retired
   session removes it. A backend restart that only adopts a running stream does
   not register it.
-- **Video and network fields are not followed.** A live bitrate, source or encoder
-  change leaves the marker's value from arming, as before. The audio part is covered
-  by `tests/no-audio-start.test.ts` through the real marker, runner and launch.
+- **Only fields the engine proves it applied follow it** (per cerastream source):
+  `set-bitrate`, the ceiling unless `source-fixed`; `reload-config` as CeraUI sends
+  it (no live target), the ceiling only when `bitrate_control` is `encoder`, and the
+  failover policy and the unsigned delay `delay_ms` (it echoes balancer, SRT latency
+  and `delay_ms_signed`, sent from 0.4.0, without applying them, and `applies`
+  speaks only for the audio backend); `set-audio-mix`, the per-input
+  values it wrote; `switch-audio`, the leg it rebound; `switch-input`, the active
+  input (the pipeline stays as launched); `change-config` `applied` and a proven
+  reconciliation, exactly the delta sent (`changeConfigDelta`). Every other field
+  stays as launched. A reply counts only for the launch it answers
+  (`launchedStreamToken`: a launch or a Stop moves it, a follow never) on the same
+  engine client. Apply-now, reconciliation and the switch write the marker BEFORE
+  `config.json`; a crash between leaves `config.inflight.json` for apply-now,
+  whose reconciliation writes both again. Limit: if the backend dies between an
+  acknowledgement and the marker write, the marker keeps the previous acknowledged
+  value; closing that needs an acknowledgement journal per live writer.
+- **A marker that cannot be kept true is retired.** A failed marker write (arming,
+  a follow, the attempt stamp, the shutdown stamp) clears it rather than leaving an
+  older stream to restore. Clearing deletes the file; an undeletable one is emptied
+  in place, which reads as no marker after any restart; if that fails too, this
+  process never restores it and logs an error. So an operator Stop is not restored
+  by a same-boot backend restart unless the filesystem refuses both.
+- **A refused layout never loses the primary.** If the engine refuses the restored
+  layout (`secondary-unavailable`, `composition-unsupported`), the same single
+  attempt launches the primary input alone, and the re-armed marker records that.
+  Covered by `tests/no-audio-start.test.ts` through the real marker, writers,
+  runner and launch; the schedule model is in the restore-marker evidence.
 - **It is schema-parsed on WRITE, not only on read.** The snapshot is built by
   copying from the runtime config, which also holds `password_hash`, `ssh_pass`
   and `remote_key`; Zod strips everything outside the declared shape so a future

@@ -65,6 +65,7 @@ import {
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
+import { followLiveAudio } from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
@@ -101,6 +102,7 @@ import {
 import { stageApplyNowFields } from "../../modules/streaming/config-change-candidate.ts";
 import {
 	abandonStagedConfigChange,
+	changeConfigDelta,
 	commitStagedConfigChange,
 } from "../../modules/streaming/config-change-persistence.ts";
 import { stageConfigChange } from "../../modules/streaming/config-change-staging.ts";
@@ -1212,27 +1214,7 @@ export const setConfigProcedure = liveWriteProcedure
 			return { success: false, applied, configChange: { result: "busy" } };
 		const staged = marker.candidate;
 		const outcome = await getApplyNowGate()
-			.dispatch({
-				...(staged.resolution == null ? {} : { resolution: staged.resolution }),
-				...(staged.framerate == null ? {} : { framerate: staged.framerate }),
-				...(staged.video_codec === undefined
-					? {}
-					: { video_codec: staged.video_codec }),
-				...(staged.selected_video_input === undefined
-					? {}
-					: { input_id: staged.selected_video_input }),
-				// Only a source switch hands the engine a pipeline; a mode switch is the
-				// engine's own transaction, and the pipeline it routes to is ours to save.
-				...(staged.source === undefined || staged.pipeline === undefined
-					? {}
-					: { pipeline: staged.pipeline }),
-				...(staged.input_mode === undefined
-					? {}
-					: { input_mode: staged.input_mode }),
-				...(staged.composition === undefined
-					? {}
-					: { composition: staged.composition }),
-			})
+			.dispatch(changeConfigDelta(staged))
 			.catch((error: unknown) => {
 				// The stage is exclusive, so a dispatch that throws must still release it.
 				abandonStagedConfigChange(marker.attemptId);
@@ -1429,6 +1411,9 @@ export function applySwitchInputFollow(
 	config.pipeline = routed.pipeline;
 	config.selected_video_input = routed.selected_video_input;
 	noteSourceSelectionWrite(inputId);
+	// The engine acknowledged this input and nothing else of the switch: the pipeline
+	// it runs stays as launched. The marker follows before config.json.
+	if (getIsStreaming()) followLiveAudio({ selected_video_input: inputId });
 	saveConfig();
 	broadcastConfig(config);
 
