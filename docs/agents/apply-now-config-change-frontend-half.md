@@ -32,8 +32,9 @@ reconciliation) is documented in
   refusal — never the `rollback_failed` "and the stream stopped" sentence, which
   would describe a healthy live stream as dead. Backend contract:
   [`apps/backend/AGENTS.md`](../../apps/backend/AGENTS.md) → "THE ENGINE SPEAKS PIXELS".
-- **The composition card is the second writer.** While live, `CompositionCard`
-  sends layout, opacity and second-input changes with `apply_now: true`, holds
+- **The composition card is the second writer.** While live, the composition
+  lane sends layout, opacity and second-input changes with `apply_now: true`,
+  except edits still queued when the operator presses Stop. `CompositionCard` holds
   its controls while any change is `applying`, and renders a refused or reverted
   outcome inline through the same `configChangeReport`, in an alert below its
   controls. Turning composition on or off stays a next-start change. Contract:

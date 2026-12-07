@@ -22,24 +22,24 @@ import {
  * write arrives is dropped unsent (its promise resolves `undefined`): sending it
  * later would undo the operator's newer choice. A Start or a Stop drops nothing,
  * because it is not a composition choice: a write made before it is sent before
- * it (idle before a Start, so the Start runs it; live before a Stop, so the
- * stream ends with it and the next Start begins from it), and one made after it
- * is sent after its answer. A Start or a Stop waits only for a write, never for
- * another Start or Stop: a Stop must still reach a device whose earlier Stop or
- * Start has not answered (the stop watchdog's redispatch, a retry).
+ * it, and one made after it is sent after its answer. An operator Stop marks
+ * only the writes still waiting at the press as save-only, without moving them.
+ * A Start or a Stop never waits for another Start or Stop: a Stop must still
+ * reach a device that has not answered the first one (a watchdog resend).
  *
- * Whether a write changes the running stream (`apply_now`) is decided when it
- * is SENT, from the session at that moment, never when it is made: a write
+ * For other writes, whether they change the running stream (`apply_now`) is
+ * decided when they are SENT, from the session at that moment: a write
  * made idle but sent after a Start must reach the running stream, or the
  * device would only save it for the next Start while the engine keeps the
  * older one. A session that ends or starts by itself (an engine failure, a
  * dropped socket, another tab) reaches the lane through the device's status.
  */
 type CompositionInput = Omit<StreamingSetConfigInput, "apply_now">;
-type Session = "live" | "idle";
+type SessionTransition = "live" | "idle" | "stop-resend";
 type Write = {
 	kind: "write";
 	input: CompositionInput;
+	readonly saveOnly: boolean;
 	streaming: () => boolean;
 	resolve: (result: StreamingSetConfigOutput | undefined) => void;
 	reject: (error: unknown) => void;
@@ -81,26 +81,31 @@ export function sendCompositionWrite(
 	return new Promise((resolve, reject) => {
 		waiting = [
 			...waiting.filter((entry) => !isPlacement(entry)),
-			{ kind: "write", input, streaming, resolve, reject },
+			{ kind: "write", input, saveOnly: false, streaming, resolve, reject },
 		];
 		pump();
 	});
 }
 
-/** Start (`live`) or Stop (`idle`), in order with this tab's composition writes. */
+/** Start, a new Stop, or a resend, in order with this tab's composition writes. */
 export function sendSessionTransition<T>(
-	to: Session,
+	to: SessionTransition,
 	run: () => Promise<T>,
 ): Promise<T>;
 /** Returning undefined from dispatch cancels the intent without a device transition. */
 export function sendSessionTransition<T>(
-	to: Session,
+	to: SessionTransition,
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined>;
 export function sendSessionTransition<T>(
-	to: Session,
+	to: SessionTransition,
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
+	if (to === "idle") {
+		waiting = waiting.map((entry) =>
+			entry.kind === "write" ? { ...entry, saveOnly: true } : entry,
+		);
+	}
 	// Nothing ahead of it: the device's own answer, untouched.
 	if (writing === undefined) return launchTransition(to, run);
 	return new Promise<T | undefined>((resolve, reject) => {
@@ -117,7 +122,7 @@ export function sendSessionTransition<T>(
 }
 
 function launchTransition<T>(
-	to: Session,
+	to: SessionTransition,
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
 	const answer = run();
@@ -164,9 +169,10 @@ function pump(): void {
 async function write(entry: Write): Promise<void> {
 	writing = entry;
 	try {
-		if (entry.streaming()) startedAhead = false;
+		const streaming = entry.streaming();
+		if (streaming) startedAhead = false;
 		const input: StreamingSetConfigInput =
-			entry.streaming() || startedAhead
+			!entry.saveOnly && (streaming || startedAhead)
 				? { ...entry.input, apply_now: true }
 				: entry.input;
 		entry.resolve(await rpc.streaming.setConfig(input));

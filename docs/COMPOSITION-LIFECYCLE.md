@@ -125,10 +125,12 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
 - In the browser, every composition write, Start and Stop of a tab go through
-  one ordered lane (`compositionWrites`), and each write asks for `apply_now`
-  only when it is sent, from the session at that moment. A placement made
-  before a Start is saved before the Start reads the saved composition; one
-  made after it waits for the answer and changes the running stream.
+  one ordered lane (`compositionWrites`). Pressing Stop marks only writes
+  still waiting in that lane as save-only, without moving them. Already-sent
+  writes are unchanged. Other writes ask for `apply_now` from the session at
+  send time. A placement sent before a Start is saved before the Start reads
+  the saved composition; one sent after a successful Start can change the
+  running stream.
 - Before anything is written, a rectangle or a custom layout is refused with
   `composition_geometry_unsupported` when the engine does not advertise
   `composition-geometry`, and with `composition_rect_invalid` when it comes

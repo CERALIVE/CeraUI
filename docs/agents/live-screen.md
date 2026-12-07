@@ -608,14 +608,16 @@ must keep that ABI.
   toast host all use, and `UnconfirmedStreamBand`'s Stop). One rule holds at
   every session change: a Start or a Stop drops nothing; a write made before it
   is sent before it and one made after it is sent after its answer. So a
-  placement released just before Start is saved first and Start runs it; one
-  released just before Stop changes the running stream first and the next
-  Start begins from it. A Start or a Stop waits only for a write, never for an
+  placement released just before Start is saved first and Start runs it. An
+  operator Stop marks only the writes still waiting at the press as save-only.
+  It does not change a write already sent, or let Stop overtake a write that
+  would otherwise go first. A Start or a Stop waits only for a write, never for an
   earlier Start or Stop, so a redispatched Stop still reaches a device that has
   not answered the first. Only a newer composition write drops a waiting
   placement, the round-2 rule, wherever the transitions fall.
-- Whether a write changes the running stream is decided when the lane SENDS
-  it: `apply_now: true` while the device reports a live stream
+- A save-only entry never sends `apply_now`, even if a Start answers before the
+  entry is sent. For other writes the lane decides when it SENDS them:
+  `apply_now: true` while the device reports a live stream
   (`getIsStreaming`) or right after this tab's Start was answered, before that
   status arrives. Callers pass no directive. Sending `apply_now` to an idle
   device only saves; a live write without it would be saved for the next Start

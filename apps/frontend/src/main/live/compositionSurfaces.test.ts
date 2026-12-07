@@ -5,8 +5,8 @@
  * while an earlier one is unanswered waits; a newer change on the card (a
  * layout tap, turning composition off) drops that waiting drag, so it is never
  * sent after the operator's newer choice. A Start or a Stop drops nothing: what
- * was made before it is sent before it, and every write's `apply_now` follows
- * the session when the write is sent, not when it was made.
+ * was made before it is sent before it. Writes still queued at Stop save only;
+ * other writes' `apply_now` follows the session when the write is sent.
  */
 import type {
 	CaptureStreamSource,
@@ -313,7 +313,7 @@ describe("Start and Stop wait in the same lane", () => {
 		expect(device.log()[1]).toEqual(["setConfig", { composition_rect: FIRST }]);
 	});
 
-	it("live: drags released before Stop change the running stream before it, and a drag after Stop only saves", async () => {
+	it("live: an in-flight drag applies, the waiting drag saves before Stop, and a drag after Stop saves while idle", async () => {
 		const device = renderBoth(true);
 		await drag(-256, 0, 1);
 		await drag(0, 144, 2);
@@ -321,7 +321,7 @@ describe("Start and Stop wait in the same lane", () => {
 
 		device.answer(APPLIED);
 		await waitFor(() => expect(device.log()).toHaveLength(2));
-		device.answer(APPLIED);
+		device.answer(SAVED);
 		await waitFor(() => expect(device.log()).toHaveLength(3));
 		session.streaming = false;
 		device.answer(STOPPED);
@@ -331,7 +331,7 @@ describe("Start and Stop wait in the same lane", () => {
 		device.answer(SAVED);
 		expect(device.log()).toEqual([
 			["setConfig", { composition_rect: FIRST, apply_now: true }],
-			["setConfig", { composition_rect: SECOND, apply_now: true }],
+			["setConfig", { composition_rect: SECOND }],
 			["stop", undefined],
 			[
 				"setConfig",
