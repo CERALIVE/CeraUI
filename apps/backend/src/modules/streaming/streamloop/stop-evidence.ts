@@ -1,5 +1,3 @@
-import { STOP_LOCAL_CLEANUP_FAILED } from "@ceraui/rpc/schemas";
-import { logger } from "../../../helpers/logger.ts";
 import { queryEngineRuntimeStreaming } from "../engine-runtime-state.ts";
 import type { StreamingBackend } from "../streaming-backend.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
@@ -7,22 +5,6 @@ import { getStreamingBackend } from "../streaming-engine.ts";
 export type StopEvidenceOutcome =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly error: unknown };
-
-export async function retireAfterStop(
-	retire: () => Promise<void>,
-	outcome: StopEvidenceOutcome | undefined,
-): Promise<void> {
-	try {
-		await retire();
-	} catch (error) {
-		if (outcome?.ok !== true) throw error;
-		logger.error("local cleanup failed after engine Stop confirmation", {
-			error,
-		});
-		throw new Error(STOP_LOCAL_CLEANUP_FAILED, { cause: error });
-	}
-	if (outcome?.ok === false) throw outcome.error;
-}
 
 export function confirmUnownedEngineStop(
 	finish: (outcome: StopEvidenceOutcome) => Promise<void>,

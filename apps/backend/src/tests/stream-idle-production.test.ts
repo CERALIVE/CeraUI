@@ -66,7 +66,7 @@ test("S2 acknowledged Stop then silent reconcile retains idle and admits Start",
 	expect(await h.start()).toMatchObject({ result: "started" });
 });
 
-test("an acknowledged Stop identifies failure in CeraUI cleanup", async () => {
+test("a Stop reply followed by failed cleanup keeps protection and returns the cleanup error", async () => {
 	boot();
 	expect(await h.start()).toMatchObject({ result: "started" });
 	const clear = spyOn(bindMap, "clearBindMapReport").mockImplementationOnce(
@@ -77,11 +77,66 @@ test("an acknowledged Stop identifies failure in CeraUI cleanup", async () => {
 	try {
 		const result = await h.session.stop("operator");
 		expect(h.calls().filter((call) => call === "stop")).toEqual(["stop"]);
-		expect(clear).toHaveBeenCalledTimes(1);
 		expect(h.session.snapshot().state).toBe("stop_failed");
+		expect(streamLiveness()).toBe("unknown");
+		expect(existsSync(marker)).toBe(true);
 		expect(result).toEqual({
 			result: "stop_failed",
-			reason: "stop_local_cleanup_failed",
+			reason: "local bind map cleanup failed",
+		});
+	} finally {
+		clear.mockRestore();
+	}
+});
+
+test("idempotent Idle Stop reply does not establish release if local cleanup then fails", async () => {
+	boot();
+	expect(await h.start()).toMatchObject({ result: "started" });
+	// The adapter still owns the session when the engine has already gone Idle.
+	// The same Stop reply is possible whether native retirement is done or not.
+	h.engine.setEngine("idle");
+	const clear = spyOn(bindMap, "clearBindMapReport").mockImplementationOnce(
+		() => {
+			throw new Error("local bind map cleanup failed");
+		},
+	);
+	try {
+		const result = await h.session.stop("operator");
+
+		expect(h.calls().filter((call) => call === "stop")).toEqual(["stop"]);
+		expect(h.session.snapshot().state).toBe("stop_failed");
+		expect(streamLiveness()).toBe("unknown");
+		expect(existsSync(marker)).toBe(true);
+		expect(result).toEqual({
+			result: "stop_failed",
+			reason: "local bind map cleanup failed",
+		});
+	} finally {
+		clear.mockRestore();
+	}
+});
+
+test("Idle while engine retirement is outstanding does not confirm Stop if local cleanup fails", async () => {
+	writeFileSync(marker, "");
+	boot();
+	const clear = spyOn(bindMap, "clearBindMapReport").mockImplementationOnce(
+		() => {
+			throw new Error("local bind map cleanup failed");
+		},
+	);
+	try {
+		const stop = h.session.stop("operator");
+		await h.engine.probeSubscribed;
+		// The released engine can emit Idle before returning capture ownership.
+		h.engine.status(0, false);
+		const result = await stop;
+
+		expect(h.calls()).not.toContain("stop");
+		expect(streamLiveness()).toBe("unknown");
+		expect(existsSync(marker)).toBe(true);
+		expect(result).toEqual({
+			result: "stop_failed",
+			reason: "local bind map cleanup failed",
 		});
 	} finally {
 		clear.mockRestore();

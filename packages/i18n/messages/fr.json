@@ -1017,7 +1017,6 @@
 	"live.unconfirmedStream.title": "État de la diffusion non confirmé",
 	"live.unconfirmedStream.body": "L'appareil ne peut pas confirmer si une diffusion est toujours en cours : le démarrage d'une diffusion et l'installation des mises à jour sont donc suspendus. Arrêtez la diffusion pour mettre fin à tout ce qui pourrait encore tourner ; les deux reprennent dès que l'appareil confirme l'arrêt.",
 	"live.unconfirmedStream.stopFailed": "L'appareil n'a pas confirmé l'arrêt. Réessayez d'arrêter la diffusion.",
-	"live.stopLocalCleanupFailed": "Le moteur a arrêté la diffusion, mais CeraUI n'a pas pu terminer le nettoyage. Réessayez d'arrêter la diffusion.",
 	"live.unconfirmedStream.stopNotConfirmed": "L'arrêt a été envoyé, mais l'appareil ne l'a pas encore confirmé. Vous pouvez réessayer.",
 	"locale.selectLanguage": "Sélectionner la langue",
 	"navigation.advanced": "Avancé",

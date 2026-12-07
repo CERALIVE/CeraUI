@@ -215,38 +215,40 @@ describe("UnconfirmedStreamBand — the Stop it offers", () => {
 		expect(getOperationPhase("stream-stop-unconfirmed")).toBe("confirmed");
 	});
 
-	it("shows the refusal inline and re-enables Stop when the device answers stop_failed", async () => {
-		stop.mockResolvedValueOnce({
-			result: "stop_failed",
-			reason: "stop_timeout",
-			success: false,
-		} as never);
-		const { container } = render(UnconfirmedStreamBand, {
-			props: {
-				lifecycle: "stop_failed",
-				isStreaming: false,
-				optimismState: "idle",
-			},
-		});
-		await fireEvent.click(stopButton(container));
-		await waitFor(() =>
-			expect(band(container)?.getAttribute("data-phase")).toBe("failed"),
-		);
-		expect(
-			container
-				.querySelector('[data-testid="unconfirmed-stream-failed"]')
-				?.textContent?.trim(),
-		).toBe(FAILED);
-		// The raw reason token is never rendered.
-		expect(band(container)?.textContent).not.toContain("stop_timeout");
-		expect(stopButton(container).disabled).toBe(false);
-		expect(stopButton(container).textContent?.trim()).toBe("Stop Stream");
-		expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+	it.each(["stop_timeout", "local bind map cleanup failed"])(
+		"shows the neutral refusal inline and re-enables Stop for %s",
+		async (reason) => {
+			stop.mockResolvedValueOnce({
+				result: "stop_failed",
+				reason,
+				success: false,
+			});
+			const { container } = render(UnconfirmedStreamBand, {
+				props: {
+					lifecycle: "stop_failed",
+					isStreaming: false,
+					optimismState: "idle",
+				},
+			});
+			await fireEvent.click(stopButton(container));
+			await waitFor(() =>
+				expect(band(container)?.getAttribute("data-phase")).toBe("failed"),
+			);
+			expect(
+				container
+					.querySelector('[data-testid="unconfirmed-stream-failed"]')
+					?.textContent?.trim(),
+			).toBe(FAILED);
+			expect(band(container)?.textContent).not.toContain(reason);
+			expect(stopButton(container).disabled).toBe(false);
+			expect(stopButton(container).textContent?.trim()).toBe("Stop Stream");
+			expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
 
-		stop.mockResolvedValueOnce({ result: "stopped", success: true } as never);
-		await fireEvent.click(stopButton(container));
-		expect(stop).toHaveBeenCalledTimes(2);
-	});
+			stop.mockResolvedValueOnce({ result: "stopped", success: true });
+			await fireEvent.click(stopButton(container));
+			expect(stop).toHaveBeenCalledTimes(2);
+		},
+	);
 
 	it("treats a thrown RPC as a failure, inline", async () => {
 		stop.mockRejectedValueOnce(new Error("socket closed"));
@@ -266,7 +268,7 @@ describe("UnconfirmedStreamBand — the Stop it offers", () => {
 		expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
 	});
 
-	it("shows a separate message for cleanup failure after an acknowledged Stop", async () => {
+	it("does not claim an engine Stop even if a backend sends the cleanup-specific reason", async () => {
 		stop.mockResolvedValueOnce({
 			result: "stop_failed",
 			reason: "stop_local_cleanup_failed",
@@ -282,10 +284,8 @@ describe("UnconfirmedStreamBand — the Stop it offers", () => {
 		await fireEvent.click(stopButton(container));
 		expect(
 			(await findByTestId("unconfirmed-stream-failed")).textContent?.trim(),
-		).toBe(
-			"The stream has stopped, but CeraUI couldn't finish cleaning up. Stop the stream again to finish.",
-		);
-		expect(band(container)?.textContent).not.toContain(BODY);
+		).toBe(FAILED);
+		expect(band(container)?.textContent).toContain(BODY);
 		expect(stopButton(container).disabled).toBe(false);
 	});
 

@@ -21,7 +21,7 @@ vi.mock("svelte-sonner", () => ({ toast: { error: vi.fn() } }));
 
 import { startStreaming, stopStreaming } from "./SystemHelper";
 
-it("reports local cleanup failure after the regular Stop", async () => {
+it("does not announce an engine Stop on an ambiguous cleanup failure", async () => {
 	stop.mockResolvedValueOnce({
 		result: "stop_failed",
 		reason: "stop_local_cleanup_failed",
@@ -30,10 +30,8 @@ it("reports local cleanup failure after the regular Stop", async () => {
 
 	await stopStreaming();
 
-	expect(stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
-	expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-		"The stream has stopped, but CeraUI couldn't finish cleaning up. Stop the stream again to finish.",
-	);
+	expect(stop).toHaveBeenCalledTimes(1);
+	expect(toast.error).not.toHaveBeenCalled();
 });
 
 describe("startStreaming — relay field forwarding (Task 19)", () => {

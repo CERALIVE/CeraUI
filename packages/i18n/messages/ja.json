@@ -910,7 +910,6 @@
 	"live.unconfirmedStream.title": "ストリームの状態を確認できません",
 	"live.unconfirmedStream.body": "デバイスはストリームがまだ実行中かどうかを確認できないため、ストリームの開始とアップデートのインストールを一時停止しています。実行中の可能性があるものを終了するには、ストリームを停止してください。デバイスが停止を確認すると、どちらも再開されます。",
 	"live.unconfirmedStream.stopFailed": "デバイスは停止を確認しませんでした。もう一度ストリームを停止してください。",
-	"live.stopLocalCleanupFailed": "エンジンは配信を停止しましたが、CeraUI は終了処理を完了できませんでした。もう一度停止をお試しください。",
 	"live.unconfirmedStream.stopNotConfirmed": "停止を送信しましたが、デバイスはまだ確認していません。もう一度お試しください。",
 	"locale.selectLanguage": "言語を選択",
 	"navigation.advanced": "詳細設定",

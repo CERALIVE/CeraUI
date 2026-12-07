@@ -56,11 +56,7 @@ import { getStreamingProcesses, stopProcessAndWait } from "./process-runner.ts";
 import { reportSessionInvariant } from "./resource-invariant.ts";
 import { prepareSrtlaIpAddresses } from "./srtla-ip-preparation.ts";
 import { type StartStreamResult, startStream } from "./start-stream.ts";
-import {
-	confirmUnownedEngineStop,
-	retireAfterStop,
-	type StopEvidenceOutcome,
-} from "./stop-evidence.ts";
+import { confirmUnownedEngineStop } from "./stop-evidence.ts";
 
 export {
 	prepareSrtlaIpAddresses,
@@ -257,13 +253,13 @@ export function stopGeneration(
 	setPendingAudioFollowAsrc(null);
 	return new Promise((resolve, reject) => {
 		let finishPromise: Promise<void> | undefined;
-		const finish = (outcome?: StopEvidenceOutcome) => {
+		const finish = (
+			outcome: { ok: true } | { ok: false; error: unknown } = { ok: true },
+		) => {
 			if (finishPromise !== undefined) return finishPromise;
 			finishPromise = (async () => {
-				await retireAfterStop(
-					() => retireGenerationResources(generation),
-					outcome,
-				);
+				await retireGenerationResources(generation);
+				if (!outcome.ok) throw outcome.error;
 				updateStatus(false);
 			})();
 			void finishPromise.then(resolve, reject);
@@ -288,7 +284,7 @@ export function stopGeneration(
 		// then sweep the rest once it has exited.
 		const foundEngine = getStreamingBackend().stop(
 			() => {
-				void finish({ ok: true });
+				void finish();
 			},
 			(error) => {
 				void finish({ ok: false, error });
