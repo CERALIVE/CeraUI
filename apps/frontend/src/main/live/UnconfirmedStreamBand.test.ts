@@ -266,6 +266,29 @@ describe("UnconfirmedStreamBand — the Stop it offers", () => {
 		expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
 	});
 
+	it("shows a separate message for cleanup failure after an acknowledged Stop", async () => {
+		stop.mockResolvedValueOnce({
+			result: "stop_failed",
+			reason: "stop_local_cleanup_failed",
+			success: false,
+		});
+		const { container, findByTestId } = render(UnconfirmedStreamBand, {
+			props: {
+				lifecycle: "stop_failed",
+				isStreaming: false,
+				optimismState: "idle",
+			},
+		});
+		await fireEvent.click(stopButton(container));
+		expect(
+			(await findByTestId("unconfirmed-stream-failed")).textContent?.trim(),
+		).toBe(
+			"The stream has stopped, but CeraUI couldn't finish cleaning up. Stop the stream again to finish.",
+		);
+		expect(band(container)?.textContent).not.toContain(BODY);
+		expect(stopButton(container).disabled).toBe(false);
+	});
+
 	it("says the stop is not confirmed yet when the shared TTL lapses with no lifecycle push", async () => {
 		stop.mockResolvedValueOnce({ result: "stopped", success: true } as never);
 		const { container } = render(UnconfirmedStreamBand, {

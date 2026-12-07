@@ -155,6 +155,8 @@ export type StartResult = z.infer<typeof startResultSchema>;
 
 // ─── (a) Stop-result wire union — stopping → stopped | stop_failed ───────────
 
+export const STOP_LOCAL_CLEANUP_FAILED = 'stop_local_cleanup_failed';
+
 export const stopResultSchema = z.discriminatedUnion('result', [
 	z.object({ result: z.literal('stopping') }),
 	z.object({ result: z.literal('stopped') }),

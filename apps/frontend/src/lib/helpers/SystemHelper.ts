@@ -1,13 +1,15 @@
-import type {
-	AudioCodecs,
-	ConfigMessage,
-	CustomProviderInput,
-	ProviderSelection,
-	StreamingConfigInput,
+import { m } from "@ceraui/i18n/svelte";
+import {
+	type AudioCodecs,
+	type ConfigMessage,
+	type CustomProviderInput,
+	type ProviderSelection,
+	STOP_LOCAL_CLEANUP_FAILED,
+	type StreamingConfigInput,
 } from "@ceraui/rpc/schemas";
+import { toast } from "svelte-sonner";
 
 import { rpc } from "$lib/rpc/client";
-import { NotSentError } from "$lib/rpc/rpc-error";
 import { createPassword } from "$lib/stores/auth-status.svelte";
 import { sendSessionTransition } from "$lib/streaming/compositionWrites.svelte";
 
@@ -130,11 +132,16 @@ export const stopStreaming = async (
 	onSent?: () => void,
 ) => {
 	try {
-		await sendSessionTransition("idle", () =>
+		const result = await sendSessionTransition("idle", () =>
 			prepareDispatch?.() === false
 				? undefined
 				: rpc.streaming.stop(undefined, onSent),
 		);
+		if (
+			result?.result === "stop_failed" &&
+			result.reason === STOP_LOCAL_CLEANUP_FAILED
+		)
+			toast.error(m["live.stopLocalCleanupFailed"]());
 	} catch (error) {
 		console.error("Failed to stop streaming:", error);
 		throw error;

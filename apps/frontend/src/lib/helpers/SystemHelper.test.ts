@@ -7,16 +7,34 @@
  * ConfigMessage → StreamingConfigInput mapping carries both fields (Task 19).
  */
 import type { ConfigMessage } from "@ceraui/rpc/schemas";
+import { toast } from "svelte-sonner";
 import { describe, expect, it, vi } from "vitest";
 
 const start = vi.hoisted(() =>
 	vi.fn(async (_input: unknown) => ({ success: true })),
 );
+const stop = vi.hoisted(() => vi.fn());
 vi.mock("$lib/rpc/client", () => ({
-	rpc: { streaming: { start } },
+	rpc: { streaming: { start, stop } },
 }));
+vi.mock("svelte-sonner", () => ({ toast: { error: vi.fn() } }));
 
-import { startStreaming } from "./SystemHelper";
+import { startStreaming, stopStreaming } from "./SystemHelper";
+
+it("reports local cleanup failure after the regular Stop", async () => {
+	stop.mockResolvedValueOnce({
+		result: "stop_failed",
+		reason: "stop_local_cleanup_failed",
+		success: false,
+	});
+
+	await stopStreaming();
+
+	expect(stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
+	expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+		"The stream has stopped, but CeraUI couldn't finish cleaning up. Stop the stream again to finish.",
+	);
+});
 
 describe("startStreaming — relay field forwarding (Task 19)", () => {
 	it("carries relay_streamid_override and relay_protocol into the start input", async () => {

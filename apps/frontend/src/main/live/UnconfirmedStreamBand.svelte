@@ -29,13 +29,14 @@
 -->
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
-import type { LifecycleState } from '@ceraui/rpc/schemas';
+import { type LifecycleState, STOP_LOCAL_CLEANUP_FAILED } from '@ceraui/rpc/schemas';
 import { CircleHelp, Loader2, Square } from '@lucide/svelte';
 
 import { Button } from '$lib/components/ui/button';
 import {
 	confirmOperation,
 	getOperationPhase,
+	getOperationReason,
 	isOperationPending,
 	osCommand,
 } from '$lib/rpc/async-operation.svelte';
@@ -65,6 +66,9 @@ interface Props {
 let { lifecycle, isStreaming, optimismState }: Props = $props();
 
 const phase = $derived(getOperationPhase(UNCONFIRMED_STOP_OPERATION));
+const cleanupFailed = $derived(
+	phase === 'failed' && getOperationReason(UNCONFIRMED_STOP_OPERATION) === STOP_LOCAL_CLEANUP_FAILED,
+);
 const pending = $derived(phase === 'pending');
 const unresolved = $derived(operatorStopUnresolved());
 const visible = $derived(
@@ -80,7 +84,7 @@ const visible = $derived(
 
 // Only the device's idle commit confirms the Stop. Not the band leaving the
 // screen: the backend publishes `stopping` BEFORE the engine answers and then
-// `stop_failed` if it never does, and a confirmed operation cannot fail. Not a
+// `stop_failed` if confirmation or cleanup fails. Not a
 // `stopped` reply either: the backend can answer it without committing idle.
 // Without that evidence the reply decides `failed`, or the shared TTL valve
 // flips the operation to `timed_out` and the band says so. Pending or not, the
@@ -136,11 +140,15 @@ function handleStop() {
 		<div class="flex items-start gap-2.5">
 			<CircleHelp aria-hidden="true" class="text-status-warning mt-0.5 size-4 shrink-0" />
 			<div class="min-w-0 space-y-0.5">
-				<p class="text-sm font-medium">{m['live.unconfirmedStream.title']()}</p>
-				<p class="text-muted-foreground text-sm">{m['live.unconfirmedStream.body']()}</p>
+				{#if !cleanupFailed}
+					<p class="text-sm font-medium">{m['live.unconfirmedStream.title']()}</p>
+					<p class="text-muted-foreground text-sm">{m['live.unconfirmedStream.body']()}</p>
+				{/if}
 				{#if phase === 'failed'}
 					<p class="text-sm font-medium" data-testid="unconfirmed-stream-failed">
-						{m['live.unconfirmedStream.stopFailed']()}
+						{cleanupFailed
+							? m['live.stopLocalCleanupFailed']()
+							: m['live.unconfirmedStream.stopFailed']()}
 					</p>
 				{:else if phase === 'timed_out'}
 					<p class="text-sm font-medium" data-testid="unconfirmed-stream-timed-out">

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
 	existsSync,
 	mkdirSync,
@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArmedStreamMarkerDeps } from "../modules/streaming/armed-stream-marker.ts";
+import * as bindMap from "../modules/streaming/bind-map-disposition.ts";
 import {
 	bindStreamLiveness,
 	streamLiveness,
@@ -63,6 +64,28 @@ test("S2 acknowledged Stop then silent reconcile retains idle and admits Start",
 	expect(streamLiveness()).toBe("idle");
 	expect(existsSync(marker)).toBe(false);
 	expect(await h.start()).toMatchObject({ result: "started" });
+});
+
+test("an acknowledged Stop identifies failure in CeraUI cleanup", async () => {
+	boot();
+	expect(await h.start()).toMatchObject({ result: "started" });
+	const clear = spyOn(bindMap, "clearBindMapReport").mockImplementationOnce(
+		() => {
+			throw new Error("local bind map cleanup failed");
+		},
+	);
+	try {
+		const result = await h.session.stop("operator");
+		expect(h.calls().filter((call) => call === "stop")).toEqual(["stop"]);
+		expect(clear).toHaveBeenCalledTimes(1);
+		expect(h.session.snapshot().state).toBe("stop_failed");
+		expect(result).toEqual({
+			result: "stop_failed",
+			reason: "stop_local_cleanup_failed",
+		});
+	} finally {
+		clear.mockRestore();
+	}
 });
 
 test("S3 engine loss Stop then production restoration relaunches a silent engine", async () => {
