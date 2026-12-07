@@ -126,6 +126,7 @@ import {
 } from "../ui/notifications.ts";
 import {
 	followLiveAudio,
+	launchedStreamToken,
 	pinnedLaunchedAudio,
 	readArmedStreamMarker,
 } from "./armed-stream-marker.ts";
@@ -1203,8 +1204,18 @@ export class CerastreamBackend implements StreamingBackend {
 			this.deps.saveConfig();
 			const client = this.client;
 			if (client) {
+				const launch = launchedStreamToken();
 				void this.enqueue(
-					() => client.setBitrate({ max_bitrate: maxBr }).then(() => undefined),
+					() =>
+						client.setBitrate({ max_bitrate: maxBr }).then((reply) => {
+							// cerastream applies it unless the source fixes the bitrate.
+							if (
+								reply.bitrate_control !== "source-fixed" &&
+								this.client === client &&
+								launchedStreamToken() === launch
+							)
+								followLiveAudio({ max_br: reply.applied.max_bitrate });
+						}),
 					"set-bitrate",
 					client,
 				);
@@ -1224,8 +1235,25 @@ export class CerastreamBackend implements StreamingBackend {
 			{ ...this.deps.getConfig(), delay: this.runningDelay },
 			client.hello.schema_version,
 		);
+		const launch = launchedStreamToken();
 		void this.enqueue(
-			() => client.reloadConfig(params).then(() => undefined),
+			() =>
+				client.reloadConfig(params).then(({ applied, bitrate_control }) => {
+					if (this.client !== client || launchedStreamToken() !== launch)
+						return;
+					// cerastream applies the encoder ceiling and the failover policy; it
+					// echoes balancer and SRT latency unapplied, and `applies` speaks only
+					// for the audio backend.
+					followLiveAudio({
+						...(bitrate_control !== "encoder" ||
+						applied.bitrate?.max_bitrate === undefined
+							? {}
+							: { max_br: applied.bitrate.max_bitrate }),
+						...(applied.failover_rate_policy === undefined
+							? {}
+							: { failover_rate_policy: applied.failover_rate_policy }),
+					});
+				}),
 			"reload-config",
 			client,
 		);
@@ -1571,8 +1599,8 @@ export class CerastreamBackend implements StreamingBackend {
 	async reloadAudioDelay(delayMs: number): Promise<ReloadConfigResult> {
 		const client = this.client;
 		const result = await this.sendAudioDelay(delayMs);
-		const { audio } = result.applied;
-		const delay = audio?.delay_ms_signed ?? audio?.delay_ms;
+		// With no live target cerastream applies only delay_ms; delay_ms_signed is echoed unapplied.
+		const delay = result.applied.audio?.delay_ms;
 		if (delay !== undefined && this.client === client) {
 			this.runningDelay = delay;
 			followLiveAudio({ delay });

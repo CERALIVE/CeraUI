@@ -61,10 +61,13 @@ uses `reconcileStreamSession`, which adopts authoritative idle before admission
 and preserves unknown/in-flight states. It remains one-shot, with no new retry
 or widened deadline.
 
-The restoration snapshot intentionally has no composition. Its merge with
-persisted config previously reintroduced that omitted value. The launch merge
-now preserves the snapshot's absence, returning to switching without changing
-ordinary starts. A successful recovery also retracts an earlier persistent
+The restoration snapshot records the composition the stream launched with and
+follows a live disable; it never takes the persisted one. Its merge with
+persisted config previously reintroduced an omitted value. The launch merge
+now preserves the snapshot's absence, so a stream disabled live returns to
+switching, without changing ordinary starts. A restored layout the engine refuses
+(its secondary unplugged meanwhile) falls back to the primary input alone within
+the same attempt, so recording the layout never costs the primary. A successful recovery also retracts an earlier persistent
 `stream_recovery_failed` band.
 
 ## Verification

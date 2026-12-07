@@ -345,11 +345,14 @@ export async function startStream(
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 
-		await startStreamDeps.getStreamingBackend().start(
-			// The bitrate is live: a change made while starting still applies.
+		// The request this launch sends. The bitrate is live: a change made while
+		// starting still applies.
+		const dispatched =
 			configOverride === undefined
 				? { ...launchConfig, max_br: saved.max_br }
-				: launchConfig,
+				: launchConfig;
+		await startStreamDeps.getStreamingBackend().start(
+			dispatched,
 			{
 				pipeline: pipeline.source,
 				host: "127.0.0.1",
@@ -384,7 +387,9 @@ export async function startStream(
 								AUDIO_SOURCE_PROBE_FAILED,
 							),
 						);
+					// The request actually sent, never a value saved since.
 					pinLaunchedAudio({
+						...dispatched,
 						...audio,
 						asrc:
 							wasAuto && autoEvidence === undefined
