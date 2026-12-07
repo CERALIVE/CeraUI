@@ -430,31 +430,45 @@ describe("#436 startup readiness", () => {
 		spyOn(runner, "run").mockImplementation(async (bin) =>
 			bin === "ifconfig" ? output : "",
 		);
-		let publishedIdentity: string | undefined;
-		let coveredAtPublication = false;
+		let firstPublication:
+			| { readonly covered: boolean; readonly identity: string }
+			| undefined;
 		const unsubscribe = onNetworkInterfacesChange(() => {
-			if (!getNetworkInterfaces().wwu1c2) return;
-			coveredAtPublication = usbNetScanCovers("wwu1c2");
-			publishedIdentity = resolveModemPhysicalIdentity("wwu1c2").identityKey;
+			if (firstPublication !== undefined || !getNetworkInterfaces().wwu1c2)
+				return;
+			firstPublication = {
+				covered: usbNetScanCovers("wwu1c2"),
+				identity: resolveModemPhysicalIdentity("wwu1c2").identityKey,
+			};
 		});
-		const publication = updateNetif();
-		await entered.promise;
-		const cadence = refreshRouterCellularState();
-		expect(getNetworkInterfaces().wwu1c2).toBeUndefined();
-		gate.resolve();
+		let publication: Promise<void> | undefined;
+		let cadence: Promise<void> | undefined;
+		let coordinator: UplinkSteeringCoordinator | undefined;
 		try {
+			publication = Promise.resolve(updateNetif());
+			const first = await Promise.race([
+				entered.promise.then(() => "scan"),
+				publication.then(() => "publication"),
+			]);
+			expect(first).toBe("scan");
+			cadence = refreshRouterCellularState();
+			expect(getNetworkInterfaces().wwu1c2).toBeUndefined();
+			// Let a publisher that skipped the scan wait run while coverage is held.
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			gate.resolve();
 			await Promise.all([publication, cadence]);
-			expect(coveredAtPublication).toBe(true);
-			expect(publishedIdentity).toStartWith("id-path:");
-			const { coordinator } = recoveredSharing(true);
+			expect(firstPublication?.covered).toBe(true);
+			expect(firstPublication?.identity).toStartWith("id-path:");
+			coordinator = recoveredSharing(true).coordinator;
 			await coordinator.requestReconcile();
 			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
-				publishedIdentity,
+				firstPublication?.identity,
 			);
-			coordinator.stop();
 		} finally {
-			gate.resolve();
 			unsubscribe();
+			coordinator?.stop();
+			gate.resolve();
+			await Promise.allSettled([publication, cadence]);
 		}
 	});
 

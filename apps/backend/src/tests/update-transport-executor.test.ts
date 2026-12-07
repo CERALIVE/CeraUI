@@ -1,24 +1,36 @@
 import { expect, spyOn, test } from "bun:test";
 import { logger } from "../helpers/logger.ts";
-import { UPDATE_INVENTORY_NMCLI_FIELDS } from "../modules/system/update-transport/candidate-inventory.ts";
 import { selectUpdateTransport } from "../modules/system/update-transport/executor.ts";
 import { assertNmDeviceShowFields } from "./helpers/nm-device-show-fixture.ts";
 
-const inventoryFields =
-	"GENERAL.DEVICE,GENERAL.IP-IFACE,GENERAL.TYPE,GENERAL.STATE,GENERAL.METERED";
+// Shaped like the Rock NM 1.52.1 capture; GSM stays metered even with a "no" guess.
+const modemInventory =
+	"GENERAL.DEVICE:cdc-wdm0\nGENERAL.IP-IFACE:wwan0\nGENERAL.TYPE:gsm\nGENERAL.STATE:100 (connected)\nGENERAL.METERED:no (guessed)";
 
-function assertInventoryQuery(argv: string[]): void {
-	expect(UPDATE_INVENTORY_NMCLI_FIELDS).toBe(inventoryFields);
-	assertNmDeviceShowFields(UPDATE_INVENTORY_NMCLI_FIELDS);
-	assertNmDeviceShowFields(argv[3] ?? "");
-	expect(argv).toEqual([
-		"nmcli",
-		"-t",
-		"-f",
-		inventoryFields,
-		"device",
-		"show",
-	]);
+function assertInventoryQuery(argv: readonly string[]): void {
+	const [command, terse, flag, fields = "", ...target] = argv;
+	expect([command, terse, flag]).toEqual(["nmcli", "-t", "-f"]);
+	expect(target).toEqual(["device", "show"]);
+	assertNmDeviceShowFields(fields);
+	const labels = modemInventory
+		.split("\n")
+		.map((line) => line.slice(0, line.indexOf(":")));
+	expect(fields.split(",").sort()).toEqual(labels.sort());
+}
+
+function expectCurlBoundTo(calls: readonly string[][], ifname: string): void {
+	const curlCalls = calls.filter(([command]) => command === "curl");
+	expect(curlCalls).not.toEqual([]);
+	for (const [, config, family, flag, operand, ...tail] of curlCalls) {
+		// Bind before any operand-taking option or option terminator.
+		expect(config).toBe("-q");
+		expect(["-4", "-6"]).toContain(family ?? "");
+		expect([flag, operand]).toEqual(["--interface", `if!${ifname}`]);
+		const extraBindings = tail.filter(
+			(arg) => arg === "--interface" || arg.startsWith("--interface="),
+		);
+		expect(extraBindings).toEqual([]);
+	}
 }
 
 test("an OS selection logs every failed cellular interface and family once", async () => {
@@ -115,7 +127,10 @@ test.each(["eth0", "wwan0"])(
 							assertInventoryQuery(argv);
 							return {
 								exitCode: 0,
-								stdout: `GENERAL.DEVICE:${ifname === "wwan0" ? "cdc-wdm0" : ifname}\nGENERAL.IP-IFACE:${ifname}\nGENERAL.TYPE:${ifname === "wwan0" ? "gsm" : "ethernet"}\nGENERAL.STATE:100 (connected)\nGENERAL.METERED:no (guessed)`,
+								stdout:
+									ifname === "wwan0"
+										? modemInventory
+										: "GENERAL.DEVICE:eth0\nGENERAL.IP-IFACE:eth0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nGENERAL.METERED:no (guessed)",
 								stderr: "",
 							};
 						}
@@ -178,11 +193,7 @@ test.each(["eth0", "wwan0"])(
 		expect(
 			calls.some((argv) => argv.includes("--cert") && argv.includes("--key")),
 		).toBe(true);
-		expect(
-			calls.some(
-				(argv) => argv.includes("--interface") && argv.includes(`if!${ifname}`),
-			),
-		).toBe(true);
+		expectCurlBoundTo(calls, ifname);
 		expect(
 			calls.some(
 				(argv) =>
@@ -206,11 +217,7 @@ test.each(["eth0", "wwan0"])(
 		expect(calls.some((argv) => argv.at(-1)?.includes("apt.ceralive.tv"))).toBe(
 			false,
 		);
-		expect(
-			calls
-				.filter((argv) => argv[0] === "curl")
-				.every((argv) => argv.includes(`if!${ifname}`)),
-		).toBe(true);
+		expectCurlBoundTo(calls, ifname);
 	},
 );
 
