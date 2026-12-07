@@ -140,6 +140,7 @@ import {
 	broadcastLinkTelemetryIfChanged,
 	setMockLinkTelemetryProvider,
 } from "./modules/streaming/link-telemetry.ts";
+import { captureOperatorStopIntent } from "./modules/streaming/operator-stop-intent.ts";
 import { getPipelineList } from "./modules/streaming/pipelines.ts";
 import { setMockPreviewEncoderRealizedProvider } from "./modules/streaming/preview-encoder-status.ts";
 import { beginRecoveryBarrier } from "./modules/streaming/recovery-barrier.ts";
@@ -309,6 +310,7 @@ void initUiBuildIdentity(readBuildIdentity);
 // could fail OR hang. It is the operator's only lifeline to the device, so it
 // must come up even when identity, the cloud channel, or the engine never do
 // (S6 — a top-level-await failure here previously bricked boot in the field).
+const bootAutostartIntent = captureOperatorStopIntent();
 await runCritical("ws-control-server", initServer);
 setEventSink((event) =>
 	broadcastMsgLocal(EVENT_PUSH, { append: [event] }, 0, undefined, true),
@@ -684,7 +686,7 @@ onHeartbeatTick(() => {
 startTelemetryRecorder();
 onHeartbeatTick(recordTelemetryTick);
 
-void checkAutoStartStream();
+void checkAutoStartStream(bootAutostartIntent);
 
 // Engine protocol-compatibility probe (T-skew): fire-and-forget. A protocol-major
 // mismatch (e.g. a newer engine .deb against older baked-in bindings) raises a
