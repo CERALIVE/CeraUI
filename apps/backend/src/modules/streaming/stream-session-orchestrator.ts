@@ -1,3 +1,4 @@
+// allow: SIZE_OK — the lifecycle state machine shares one ownership boundary.
 import {
 	type EventParams,
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
@@ -45,7 +46,10 @@ import {
 } from "./stream-launch-ownership.ts";
 import { bindStreamLiveness } from "./stream-liveness.ts";
 import { createSessionCleanup } from "./stream-session-cleanup.ts";
-import { createSessionOwnership } from "./stream-session-ownership.ts";
+import {
+	createSessionOwnership,
+	type SessionOwner,
+} from "./stream-session-ownership.ts";
 import { streamSessionProductionDeps } from "./stream-session-production.ts";
 import {
 	runStartWithRetry,
@@ -76,6 +80,8 @@ export type StreamLaunchContext = {
 export type StreamStartRequest = {
 	readonly origin: StreamLaunchOrigin;
 	readonly launch: (context: StreamLaunchContext) => Promise<void>;
+	/** Fence for intent accepted before the request reaches this owner. */
+	readonly admissionCurrent?: () => boolean;
 };
 
 export type StreamSessionSnapshot = {
@@ -246,9 +252,12 @@ type ActiveConfigChange = {
 	readonly settle: (outcome: EngineConfigChangeOutcome) => void;
 };
 
+type ClaimRestart = (owner: SessionOwner) => void;
+
 type QueuedStop = {
 	readonly promise: Promise<StopResult>;
 	readonly cause: StreamStopCause;
+	readonly claimRestart: ClaimRestart | undefined;
 	readonly release: (result: StopResult | Promise<StopResult>) => void;
 	readonly cancelDeadline: () => void;
 };
@@ -257,6 +266,10 @@ export type StreamSessionOrchestrator = {
 	readonly streamLiveness: () => "streaming" | "idle" | "unknown";
 	readonly start: (request: StreamStartRequest) => Promise<StartResult>;
 	readonly stop: (cause: StreamStopCause) => Promise<StopResult>;
+	readonly stopForProfileRestart: () => {
+		readonly stopped: Promise<StopResult>;
+		readonly current: () => boolean;
+	};
 	readonly retireLostSession: () => Promise<void>;
 	readonly reconcileLostSession: (current: () => boolean) => Promise<void>;
 	readonly reconcile: (current?: () => boolean) => Promise<LifecycleState>;
@@ -423,7 +436,8 @@ export function createStreamSessionOrchestrator(
 		)
 			await reconcile();
 
-		if (!currentIntent()) return { result: "cancelled", attemptId };
+		if (!currentIntent() || request.admissionCurrent?.() === false)
+			return { result: "cancelled", attemptId };
 		if (
 			ownership.state !== "idle" ||
 			ownership.streamLiveness() !== "idle" ||
@@ -665,7 +679,10 @@ export function createStreamSessionOrchestrator(
 	 * journal carried not one line about it. Unbounded and unlogged, that
 	 * silence had no ceiling at all.
 	 */
-	const parkStop = (cause: StreamStopCause): QueuedStop => {
+	const parkStop = (
+		cause: StreamStopCause,
+		claimRestart: ClaimRestart | undefined,
+	): QueuedStop => {
 		let release!: (result: StopResult | Promise<StopResult>) => void;
 		const promise = new Promise<StopResult>((resolve) => {
 			release = resolve;
@@ -701,6 +718,7 @@ export function createStreamSessionOrchestrator(
 		return {
 			promise,
 			cause,
+			claimRestart,
 			release,
 			cancelDeadline: () => cancelTimeout(timer),
 		};
@@ -711,7 +729,7 @@ export function createStreamSessionOrchestrator(
 		if (pending === undefined) return;
 		engineQueuedStop = undefined;
 		pending.cancelDeadline();
-		pending.release(stop(pending.cause));
+		pending.release(stop(pending.cause, pending.claimRestart));
 	};
 
 	const clearEngineTransition = (): void => {
@@ -763,7 +781,10 @@ export function createStreamSessionOrchestrator(
 		}
 	};
 
-	const parkEngineStop = (cause: StreamStopCause): QueuedStop => {
+	const parkEngineStop = (
+		cause: StreamStopCause,
+		claimRestart: ClaimRestart | undefined,
+	): QueuedStop => {
 		let resolveStop:
 			| ((result: StopResult | Promise<StopResult>) => void)
 			| undefined;
@@ -779,6 +800,7 @@ export function createStreamSessionOrchestrator(
 		return {
 			promise,
 			cause,
+			claimRestart,
 			release: (result) => resolveStop?.(result),
 			cancelDeadline: () => cancelTimeout(timer),
 		};
@@ -804,7 +826,10 @@ export function createStreamSessionOrchestrator(
 		}
 	};
 
-	const stop = (cause: StreamStopCause): Promise<StopResult> => {
+	const stop = (
+		cause: StreamStopCause,
+		claimRestart?: ClaimRestart,
+	): Promise<StopResult> => {
 		if (cause === "operator") noteOperatorStopIntent();
 		deps.onStreamStopped?.(cause);
 		if (cause === "operator") {
@@ -819,7 +844,7 @@ export function createStreamSessionOrchestrator(
 		const retire = () => {
 			if (stopFlight === reserved.promise) stopFlight = undefined;
 		};
-		void runStop(cause).then(
+		void runStop(cause, claimRestart).then(
 			(result) => {
 				retire();
 				reserved.resolve(result);
@@ -831,7 +856,10 @@ export function createStreamSessionOrchestrator(
 		);
 		return reserved.promise;
 	};
-	const runStop = async (cause: StreamStopCause): Promise<StopResult> => {
+	const runStop = async (
+		cause: StreamStopCause,
+		claimRestart: ClaimRestart | undefined,
+	): Promise<StopResult> => {
 		if (lossRetirement !== undefined) {
 			try {
 				await lossRetirement;
@@ -850,13 +878,13 @@ export function createStreamSessionOrchestrator(
 		// answered against whatever state the transaction actually settled into.
 		if (ownership.state === "reconfiguring") {
 			stopFlight = undefined;
-			if (queuedStop === undefined) queuedStop = parkStop(cause);
+			if (queuedStop === undefined) queuedStop = parkStop(cause, claimRestart);
 			return queuedStop.promise;
 		}
 		if (engineTransitionLatched) {
 			stopFlight = undefined;
 			if (engineQueuedStop === undefined)
-				engineQueuedStop = parkEngineStop(cause);
+				engineQueuedStop = parkEngineStop(cause, claimRestart);
 			return engineQueuedStop.promise;
 		}
 		if (ownership.state === "idle" && ownership.streamLiveness() !== "idle")
@@ -914,8 +942,10 @@ export function createStreamSessionOrchestrator(
 					() => false,
 				);
 			await stopping;
-			if (!cancellingStart && ownership.commit(owner, "idle", "idle"))
+			if (!cancellingStart && ownership.commit(owner, "idle", "idle")) {
 				active = undefined;
+				if (cause === "reconfigure") claimRestart?.(owner);
+			}
 			return { result: "stopped" };
 		} catch (error) {
 			ownership.commit(owner, "stop_failed", "unknown");
@@ -1002,7 +1032,7 @@ export function createStreamSessionOrchestrator(
 		if (pending === undefined) return false;
 		queuedStop = undefined;
 		pending.cancelDeadline();
-		pending.release(stop(pending.cause));
+		pending.release(stop(pending.cause, pending.claimRestart));
 		return true;
 	};
 
@@ -1159,6 +1189,22 @@ export function createStreamSessionOrchestrator(
 		streamLiveness: ownership.streamLiveness,
 		start,
 		stop,
+		stopForProfileRestart: () => {
+			const currentIntent = captureOperatorStopIntent();
+			const generation = ownership.generation;
+			let settledOwner: SessionOwner | undefined;
+			// A joined Stop shares settlement, not the right to restart.
+			const stopped = stop("reconfigure", (owner) => {
+				if (owner.generation === generation) settledOwner = owner;
+			});
+			return {
+				stopped,
+				current: () =>
+					settledOwner !== undefined &&
+					currentIntent() &&
+					ownership.owns(settledOwner),
+			};
+		},
 		retireLostSession,
 		reconcileLostSession,
 		reconcile,
@@ -1190,6 +1236,9 @@ export function startStreamSession(
 export function stopStreamSession(cause: StreamStopCause): Promise<StopResult> {
 	return productionOrchestrator.stop(cause);
 }
+
+export const stopForProfileRestart =
+	productionOrchestrator.stopForProfileRestart;
 
 export function retireLostStreamSession(): Promise<void> {
 	return productionOrchestrator.retireLostSession();

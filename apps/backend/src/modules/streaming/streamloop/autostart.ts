@@ -28,6 +28,7 @@ import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
+import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
@@ -53,21 +54,24 @@ export function setAutostart(value: boolean): boolean {
 	return config.autostart;
 }
 
-export async function checkAutoStartStream() {
+export async function checkAutoStartStream(current: () => boolean) {
 	// Don't autostart when restarting CeraLive after a software update or after a crash
 	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		void autoStartStream();
+		void autoStartStream(1, current);
 	}
 	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
 }
 
-export async function autoStartStream(linkAttempt = 1): Promise<void> {
+export async function autoStartStream(
+	linkAttempt = 1,
+	current = captureOperatorStopIntent(),
+): Promise<void> {
 	// Autostart records a failed result and never retries, so it is invoked only
 	// once modem-mutation replay has finished — a refusal here is not a deferral,
 	// it is the whole boot intent being discarded.
 	await awaitRecoveryBarrier();
 
-	if (getIsStreaming() || isUpdating()) {
+	if (!current() || getIsStreaming() || isUpdating()) {
 		logger.info("autostart aborted");
 		return;
 	}
@@ -77,7 +81,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 	if (genSrtlaIpList().length < 1) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
-				() => void autoStartStream(linkAttempt + 1),
+				() => void autoStartStream(linkAttempt + 1, current),
 				AUTOSTART_RETRY_DELAY,
 			);
 			return;
@@ -126,6 +130,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 	try {
 		c = await validateConfig(config);
 	} catch (err) {
+		if (!current()) return;
 		logger.error("autostart failed", { err });
 		try {
 			emitEvent("stream_autostart_failed", { reason: "start_invalid" });
@@ -152,6 +157,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 
 	const starting = startStreamSession({
 		origin: "autostart",
+		admissionCurrent: current,
 		launch: async ({ attemptId }) => {
 			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
 			const launched = await startStream(

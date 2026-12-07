@@ -36,7 +36,6 @@ import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
-import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
 import { acceptStartAudio } from "../streaming/start-audio.ts";
 import {
 	classifyStartFailure,
@@ -45,7 +44,7 @@ import {
 } from "../streaming/start-failure-taxonomy.ts";
 import {
 	startStreamSession,
-	stopStreamSession,
+	stopForProfileRestart,
 } from "../streaming/stream-session-orchestrator.ts";
 import { getIsStreaming } from "../streaming/streaming.ts";
 import { start as startStream } from "../streaming/streamloop.ts";
@@ -64,20 +63,17 @@ function projectCaps(): SetProfileCaps {
 }
 
 async function reconnect(): Promise<void> {
-	const currentIntent = captureOperatorStopIntent();
 	if (!getIsStreaming()) return;
 	const startAudio = acceptStartAudio();
-	// `reconfigure`, not `operator`: this stop is the first half of a restart the
-	// platform asked for, so the armed-stream marker must survive it. Clearing it
-	// here would silently disarm restoration for the rest of the session.
-	const stopped = await stopStreamSession("reconfigure");
+	const restart = stopForProfileRestart();
+	const stopped = await restart.stopped;
 	if (stopped.result !== "stopped") {
 		logger.warn(
 			"set-profile: stream stop failed; persisted config applies on next start",
 		);
 		return;
 	}
-	if (!currentIntent()) return;
+	if (!restart.current()) return;
 	// The control channel has no UI socket; a no-op stub satisfies the session's
 	// status/error sends. Empty params → the start reads the just-persisted config.
 	const stubConn = {
@@ -88,6 +84,7 @@ async function reconnect(): Promise<void> {
 	} as unknown as import("ws").default;
 	const starting = startStreamSession({
 		origin: "set-profile",
+		admissionCurrent: restart.current,
 		launch: async ({ attemptId, generation }) => {
 			const result = await startStream(
 				stubConn,

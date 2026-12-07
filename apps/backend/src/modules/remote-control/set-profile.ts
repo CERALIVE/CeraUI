@@ -43,6 +43,7 @@
 import {
 	PRESET_CONFIGS,
 	type SetProfileAck,
+	type SetProfilePayload,
 	SRTLA_MIN_LATENCY_MS,
 	type StreamProfileId,
 	type StreamProfilePreset,
@@ -87,8 +88,8 @@ export interface SetProfileDeps {
 
 interface SetProfileState {
 	deps: SetProfileDeps;
-	/** commandId → emitted ack, so a re-send is a no-op returning the same ack. */
-	acks: Map<string, SetProfileAck>;
+	/** A retry shares the same acknowledgement before and after settlement. */
+	acks: Map<string, Promise<SetProfileAck>>;
 }
 
 const DEFAULT_PRESETS: readonly string[] = Object.keys(PRESET_CONFIGS);
@@ -161,13 +162,26 @@ export async function handleSetProfile(
 		return null;
 	}
 
-	const { commandId, config } = parsed.data;
-
-	const cached = state.acks.get(commandId);
+	const { commandId } = parsed.data;
+	const { acks, deps } = state;
+	const cached = acks.get(commandId);
 	if (cached !== undefined) return cached;
 
-	const caps = state.deps.getCaps();
-	const active = state.deps.readActive();
+	const ack = Promise.withResolvers<SetProfileAck>();
+	acks.set(commandId, ack.promise);
+	void applyProfile(parsed.data, deps).then(ack.resolve, (error: unknown) => {
+		acks.delete(commandId);
+		ack.reject(error);
+	});
+	return ack.promise;
+}
+
+async function applyProfile(
+	{ commandId, config, decidedBy }: SetProfilePayload,
+	deps: SetProfileDeps,
+): Promise<SetProfileAck> {
+	const caps = deps.getCaps();
+	const active = deps.readActive();
 
 	if (
 		config.presetId !== "custom" &&
@@ -175,15 +189,11 @@ export async function handleSetProfile(
 		caps.supportedProfiles.length > 0 &&
 		!caps.supportedProfiles.includes(config.presetId)
 	) {
-		const ack = reject(commandId, "profile_unsupported", active);
-		state.acks.set(commandId, ack);
-		return ack;
+		return reject(commandId, "profile_unsupported", active);
 	}
 
 	if (config.fecEnabled && !caps.supportsFec) {
-		const ack = reject(commandId, "fec_unsupported", active);
-		state.acks.set(commandId, ack);
-		return ack;
+		return reject(commandId, "fec_unsupported", active);
 	}
 
 	const { value: latencyMs, clamped } = clampLatency(
@@ -194,19 +204,17 @@ export async function handleSetProfile(
 		? config.presetId
 		: "custom";
 
-	state.deps.persist({
+	deps.persist({
 		presetId,
 		latencyMs,
 		fecEnabled: config.fecEnabled,
 		recoveryMode: config.recoveryMode,
-		...(parsed.data.decidedBy !== undefined
-			? { decidedBy: parsed.data.decidedBy }
-			: {}),
+		...(decidedBy !== undefined ? { decidedBy } : {}),
 	});
 
-	if (state.deps.isStreaming()) {
+	if (deps.isStreaming()) {
 		try {
-			await state.deps.reconnect();
+			await deps.reconnect();
 		} catch (err) {
 			logger.warn(
 				`set-profile: reconnect failed after applying ${presetId}: ${
@@ -216,15 +224,13 @@ export async function handleSetProfile(
 		}
 	}
 
-	const ack: SetProfileAck = {
+	return {
 		commandId,
 		status: "applied",
 		...(clamped ? { reason: "latency_clamped" } : {}),
 		effectiveActiveProfile: presetId,
 		effectiveLatencyMs: latencyMs,
 	};
-	state.acks.set(commandId, ack);
-	return ack;
 }
 
 /** Test seam: override the injected collaborators. */
