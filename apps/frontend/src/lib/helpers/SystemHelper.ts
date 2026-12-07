@@ -7,7 +7,6 @@ import type {
 } from "@ceraui/rpc/schemas";
 
 import { rpc } from "$lib/rpc/client";
-import { NotSentError } from "$lib/rpc/rpc-error";
 import { createPassword } from "$lib/stores/auth-status.svelte";
 import { sendSessionTransition } from "$lib/streaming/compositionWrites.svelte";
 
@@ -128,9 +127,10 @@ export const setBitrate = async (bitrate: number) => {
 export const stopStreaming = async (
 	prepareDispatch?: () => boolean,
 	onSent?: () => void,
+	to: "idle" | "stop-resend" = "idle",
 ) => {
 	try {
-		await sendSessionTransition("idle", () =>
+		await sendSessionTransition(to, () =>
 			prepareDispatch?.() === false
 				? undefined
 				: rpc.streaming.stop(undefined, onSent),

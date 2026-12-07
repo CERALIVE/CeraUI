@@ -461,7 +461,7 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		});
 	});
 
-	test("Stop pressed while live placements wait for the device ends the stream on the newest of them, and the next move only saves", async ({
+	test("Stop waits for the queued placement to be saved without applying it live", async ({
 		page,
 		backendRpc,
 		workerBackend,
@@ -493,17 +493,19 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		});
 		const [first, second] = wire.calls("streaming.setConfig").slice(before);
 		const stop = wire.calls("streaming.stop").at(-1);
-		for (const placement of [first, second]) {
-			expect(placement?.input).toMatchObject({ apply_now: true });
-			expect(placement?.result).toMatchObject({ success: true, configChange: { result: "applied" } });
-		}
+		expect(first?.input).toMatchObject({ apply_now: true });
+		expect(first?.result).toMatchObject({ success: true, configChange: { result: "applied" } });
 		const newest = second?.input.composition_rect as Rect;
 		expect(near(newest, { x: 0.25, y: 0.25, width: 0.5, height: 0.5 })).toBe(true);
-		// The stream ended on the newest placement: Stop left only after the engine applied it.
+		expect(first?.delivered).toBeLessThan(second?.sent ?? 0);
 		expect(second?.delivered).toBeLessThan(stop?.sent ?? 0);
-		expect(near((await savedComposition(backendRpc))?.rect, newest)).toBe(true);
+		const savedAtStop = await savedComposition(backendRpc);
+		expect(near(savedAtStop?.rect, newest)).toBe(true);
 		expect(atStop?.streaming).toBe(true);
-		expect(atStop?.composition).toEqual(await savedComposition(backendRpc));
+		expect(atStop?.composition).toEqual({ ...savedAtStop, rect: first?.input.composition_rect });
+		expect(second?.input).not.toHaveProperty("apply_now");
+		expect(second?.result).toMatchObject({ success: true });
+		expect(second?.result).not.toHaveProperty("configChange");
 		await expect.poll(async () => (await workerBackend.mockEngine()).streaming).toBe(false);
 
 		// The ended session's summary first; Done returns to the idle cockpit.

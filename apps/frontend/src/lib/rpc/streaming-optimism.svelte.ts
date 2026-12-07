@@ -357,6 +357,7 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 				directStopStreaming(
 					canRedispatch,
 					afterConfirm ? checkJoinedResend : undefined,
+					"stop-resend",
 				),
 			]);
 		}
