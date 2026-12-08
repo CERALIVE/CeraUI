@@ -25,6 +25,7 @@ import {
 	type LinkNames,
 } from "$lib/helpers/link-names";
 import type { StreamingOptimismState } from "$lib/rpc/streaming-optimism.svelte";
+import * as subscriptions from "$lib/rpc/subscriptions.svelte";
 import type { ActiveSummary } from "$lib/streaming/sourceSummary";
 import LiveCockpit from "./LiveCockpit.svelte";
 
@@ -58,6 +59,8 @@ function cockpit(
 		telemetry: LinkTelemetryMessage | null;
 		telemetryConnected: boolean;
 		isStreaming: boolean;
+		measuredBitrateKbps: number;
+		onStop: () => void;
 		optimismState: StreamingOptimismState;
 		linkNames: LinkNames;
 		currentNetif: NetifMessage;
@@ -82,7 +85,8 @@ function cockpit(
 			telemetryConnected: over.telemetryConnected ?? true,
 			isStreaming: over.isStreaming ?? false,
 			optimismState: over.optimismState ?? ("idle" as StreamingOptimismState),
-			onStop: () => {},
+			onStop: over.onStop ?? (() => {}),
+			measuredBitrateKbps: over.measuredBitrateKbps,
 			summaryMode: over.summaryMode ?? false,
 			onCloseSummary: over.onCloseSummary,
 			...(over.linkNames ? { linkNames: over.linkNames } : {}),
@@ -97,6 +101,23 @@ const ETH9_NETIF: NetifMessage = {
 	[ETH9]: { enabled: true, ip: ETH9_IP, tp: 0, ethRole: "uplink" },
 };
 
+function wifiRoster(incarnation: string, ssid: string, iface = ETH9) {
+	return {
+		wifi: {
+			"1": {
+				ifname: iface,
+				incarnation,
+				conn: "saved",
+				hw: "",
+				saved: {},
+				available: [
+					{ active: true, ssid, signal: 80, security: "WPA2", freq: 2437 },
+				],
+			},
+		},
+	};
+}
+
 function eth9Link(link_id: string, rtt_ms: number, stale = false) {
 	return {
 		iface: ETH9,
@@ -108,6 +129,344 @@ function eth9Link(link_id: string, rtt_ms: number, stale = false) {
 		weight_percent: 100,
 	};
 }
+
+function proofFrame(link: LinkTelemetryMessage["links"][number]) {
+	return {
+		wifi_proof_required: true,
+		links: [link],
+	} satisfies LinkTelemetryMessage;
+}
+
+it.each([
+	{
+		outcome: "fresh Ethernet proof",
+		stale: false,
+		connected: true,
+		verified: "ethernet",
+		summaryKind: "ethernet",
+		display: "Ethernet 10",
+		title: "Ethernet 10",
+		wifi: false,
+	},
+	{
+		outcome: "Ethernet proof on a modem-shaped interface",
+		iface: "wwan0",
+		stale: false,
+		connected: true,
+		verified: "cellular",
+		summaryKind: "ethernet",
+		display: "Modem 1",
+		title: "Ethernet · wwan0",
+		wifi: false,
+	},
+	{
+		outcome: "repeated Ethernet proof while the Live display changes to Modem",
+		stale: false,
+		connected: true,
+		verified: "ethernet",
+		summaryKind: "ethernet",
+		display: "Ethernet 10",
+		repeat: { verified: "cellular", display: "Modem" },
+		title: "Ethernet 10",
+		wifi: false,
+	},
+	{
+		outcome: "Ethernet proof on a USB-tether-shaped interface",
+		iface: "usb0",
+		stale: false,
+		connected: true,
+		verified: "ethernet",
+		summaryKind: "ethernet",
+		display: "USB tether (usb0)",
+		title: "Ethernet · usb0",
+		wifi: false,
+	},
+	{
+		outcome: "withdrawn proof",
+		stale: false,
+		connected: true,
+		verified: null,
+		summaryKind: undefined,
+		title: "Wi-Fi · Studio",
+		wifi: true,
+	},
+	{
+		outcome: "Ethernet display classification without replacement proof",
+		stale: false,
+		connected: true,
+		verified: "ethernet",
+		summaryKind: undefined,
+		display: "Ethernet 10",
+		title: "Wi-Fi · Studio",
+		wifi: true,
+	},
+	{
+		outcome: "stale Ethernet proof",
+		stale: true,
+		connected: true,
+		verified: "ethernet",
+		summaryKind: "ethernet",
+		title: "Wi-Fi · Studio",
+		wifi: true,
+	},
+	{
+		outcome: "disconnected Ethernet proof",
+		stale: false,
+		connected: false,
+		verified: "ethernet",
+		summaryKind: "ethernet",
+		title: "Wi-Fi · Studio",
+		wifi: true,
+	},
+] as const)(
+	"Stop uses the correct summary title after $outcome",
+	async ({
+		stale,
+		connected,
+		verified,
+		summaryKind,
+		title,
+		wifi,
+		...expected
+	}) => {
+		using _confirmed = vi
+			.spyOn(subscriptions, "getConfirmedLiveStopEpoch")
+			.mockReturnValue(1);
+		const names = createLinkNameProjection();
+		const onStop = vi.fn();
+		const iface = expected.iface ?? ETH9;
+		const { container, getByTestId, rerender } = cockpit({
+			isStreaming: true,
+			linkNames: names(wifiRoster("radio", "Studio", iface)),
+			telemetry: proofFrame({
+				...eth9Link("same-port", 20),
+				iface,
+				wifi_incarnation: "radio",
+			}),
+			onStop,
+		});
+		expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+			"Wi-Fi · Studio",
+		);
+		await rerender({
+			linkNames: names({}),
+			telemetry: proofFrame({
+				...eth9Link("same-port", 21, stale),
+				iface,
+				verified_kind: verified,
+				summary_kind: summaryKind,
+			}),
+			telemetryConnected: connected,
+		});
+		if (expected.display !== undefined) {
+			expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+				expected.display,
+			);
+		}
+		if (expected.repeat !== undefined) {
+			await rerender({
+				telemetry: proofFrame({
+					...eth9Link("same-port", 22),
+					iface,
+					verified_kind: expected.repeat.verified,
+					summary_kind: summaryKind,
+				}),
+			});
+			expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+				expected.repeat.display,
+			);
+		}
+		await fireEvent.click(getByTestId("live-bar-stop"));
+		await fireEvent.click(getByTestId("live-stop-end"));
+		expect(onStop).toHaveBeenCalledOnce();
+		await rerender({ isStreaming: false, telemetry: null, summaryMode: true });
+		const contribution = getByTestId("ingest-contribution-row");
+		expect(
+			contribution.querySelector("[data-session-link-name]")?.textContent,
+		).toBe(title);
+		expect(contribution.querySelector("details bdi")?.textContent).toBe(
+			wifi ? iface : undefined,
+		);
+		if (!wifi) expect(contribution.querySelector("details")).toBeNull();
+	},
+);
+
+it("recovers the Wi-Fi name on a proof-only frame without resampling the rate or sparkline", async () => {
+	const names = createLinkNameProjection();
+	const link = eth9Link("same-port", 20);
+	const first = {
+		...proofFrame(link),
+		lastReadMs: 1000,
+		measured_bps: 1000000,
+	};
+	const settled = { ...first, links: [{ ...link, wifi_incarnation: "radio" }] };
+	const { container, getByTestId, rerender } = cockpit({
+		isStreaming: true,
+		linkNames: names(wifiRoster("radio", "Studio")),
+		telemetry: first,
+		measuredBitrateKbps: 1000,
+	});
+	expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+		`Link · ${ETH9}`,
+	);
+	await rerender({ telemetry: settled });
+	expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+		"Wi-Fi · Studio",
+	);
+	const samplesOnProof =
+		getByTestId("ingest-sparkline").getAttribute("data-samples");
+	await rerender({ telemetry: { ...settled, lastReadMs: 2000 } });
+	const samplesAfterNextRead =
+		getByTestId("ingest-sparkline").getAttribute("data-samples");
+	await rerender({
+		telemetry: { ...settled, lastReadMs: 3000, measured_bps: 7000000 },
+		measuredBitrateKbps: 7000,
+	});
+	await rerender({ isStreaming: false, telemetry: null, summaryMode: true });
+	expect({
+		samplesOnProof,
+		samplesAfterNextRead,
+		avg: getByTestId("ingest-summary-avg").textContent?.trim(),
+		name: container.querySelector("[data-session-link-name]")?.textContent,
+	}).toEqual({
+		samplesOnProof: "1",
+		samplesAfterNextRead: "2",
+		avg: "3 Mbps",
+		name: "Wi-Fi · Studio",
+	});
+});
+
+it("records a freshness drop and recovery even when the last successful read timestamp is unchanged", async () => {
+	const link = eth9Link("same-port", 20);
+	const first = { ...proofFrame(link), lastReadMs: 1000 };
+	const { getByTestId, rerender } = cockpit({
+		isStreaming: true,
+		telemetry: first,
+	});
+	await rerender({
+		telemetry: { ...first, stale: true, links: [{ ...link, stale: true }] },
+	});
+	await rerender({ telemetry: first });
+	expect(getByTestId("ingest-sparkline").getAttribute("data-samples")).toBe(
+		"3",
+	);
+	await rerender({ isStreaming: false, telemetry: null, summaryMode: true });
+	expect(getByTestId("ingest-summary-drops").textContent?.trim()).toBe("1");
+});
+
+for (const first of ["roster", "sender"] as const) {
+	it(`does not attach the replacement Wi-Fi network when ${first} crosses first`, async () => {
+		const names = createLinkNameProjection();
+		const old = { ...eth9Link("same-port", 20), wifi_incarnation: "old-radio" };
+		const next = {
+			...eth9Link("same-port", 21),
+			wifi_incarnation: "new-radio",
+		};
+		const replacement = names(wifiRoster("new-radio", "Field"));
+		const { container, rerender } = cockpit({
+			isStreaming: true,
+			linkNames: names(wifiRoster("old-radio", "Studio")),
+			telemetry: proofFrame(old),
+		});
+		const name = () => container.querySelector("[data-link-name]")?.textContent;
+		expect(name()).toBe("Wi-Fi · Studio");
+		// Also take a fresh sample in the crossed state so it could poison history.
+		await rerender(
+			first === "roster"
+				? {
+						telemetry: proofFrame({ ...old, rtt_ms: 22 }),
+						linkNames: replacement,
+					}
+				: { telemetry: proofFrame(next) },
+		);
+		expect(name()).toBe(`Link · ${ETH9}`);
+		expect(
+			container.querySelector('[data-testid="ingest-row"] details'),
+		).toBeNull();
+
+		await rerender(
+			first === "roster"
+				? { telemetry: proofFrame(next) }
+				: { linkNames: replacement },
+		);
+		expect(name()).toBe("Wi-Fi · Field");
+		await rerender({ isStreaming: false, summaryMode: true });
+		expect(
+			container.querySelector("[data-session-link-name]")?.textContent,
+		).toBe("Wi-Fi · Studio → Wi-Fi · Field");
+	});
+}
+
+for (const withdrawal of ["explicit", "omitted"] as const) {
+	it(`withdraws ${withdrawal} Wi-Fi proof and admits fresh association on the same radio`, async () => {
+		const names = createLinkNameProjection();
+		const link = eth9Link("same-port", 20);
+		const proven = { ...link, wifi_incarnation: "same-radio" };
+		const { container, rerender } = cockpit({
+			isStreaming: true,
+			linkNames: names(wifiRoster("same-radio", "Studio")),
+			telemetry: proofFrame(proven),
+		});
+		const name = () => container.querySelector("[data-link-name]")?.textContent;
+		expect(name()).toBe("Wi-Fi · Studio");
+		await rerender({
+			telemetry: proofFrame(
+				withdrawal === "explicit" ? { ...link, verified_kind: null } : link,
+			),
+			linkNames: names(wifiRoster("same-radio", "Unobserved")),
+		});
+		expect(name()).toBe(`Link · ${ETH9}`);
+		await rerender({
+			telemetry: proofFrame(proven),
+			linkNames: names(wifiRoster("same-radio", "Studio")),
+		});
+		await rerender({ linkNames: names(wifiRoster("same-radio", "Field")) });
+		expect(name()).toBe("Wi-Fi · Field");
+		await rerender({ isStreaming: false, summaryMode: true });
+		expect(
+			container.querySelector("[data-session-link-name]")?.textContent,
+		).toBe("Wi-Fi · Studio → Wi-Fi · Field");
+	});
+}
+
+it("removes a previously retained unproven Wi-Fi label and class when proof is required", async () => {
+	const names = createLinkNameProjection();
+	const linkNames = names(wifiRoster("replacement", "Unrelated"));
+	const { container, rerender } = cockpit({
+		isStreaming: true,
+		linkNames,
+		telemetry: { links: [eth9Link("old-port", 20)] },
+	});
+	expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+		"Wi-Fi · Unrelated",
+	);
+	await rerender({ telemetry: proofFrame(eth9Link("old-port", 21)) });
+	await rerender({ isStreaming: false, summaryMode: true });
+	expect(container.querySelector("[data-session-link-name]")?.textContent).toBe(
+		`Link · ${ETH9}`,
+	);
+	expect(
+		container.querySelector('[data-testid="ingest-contribution-row"] details'),
+	).toBeNull();
+});
+
+it("keeps legacy Wi-Fi summary attribution when sender version arrives after the first sample", async () => {
+	const names = createLinkNameProjection();
+	const link = eth9Link("legacy", 20);
+	const { container, rerender } = cockpit({
+		isStreaming: true,
+		linkNames: names(wifiRoster("legacy-radio", "Studio")),
+		telemetry: proofFrame(link),
+	});
+	expect(container.querySelector("[data-link-name]")?.textContent).toBe(
+		`Link · ${ETH9}`,
+	);
+	await rerender({ telemetry: { links: [link] } });
+	await rerender({ isStreaming: false, summaryMode: true });
+	expect(container.querySelector("[data-session-link-name]")?.textContent).toBe(
+		"Wi-Fi · Studio",
+	);
+});
 
 async function expectFoldedInterface(row: Element | null, iface: string) {
 	if (!row) throw new Error("Link row is missing");

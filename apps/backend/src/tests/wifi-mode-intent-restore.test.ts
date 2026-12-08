@@ -57,6 +57,7 @@ import {
 	resetWifiCapabilitiesForTest,
 	setWifiCapabilityDepsForTest,
 } from "../modules/wifi/wifi-capabilities.ts";
+import * as interfaceIo from "../modules/wifi/wifi-concurrent-interface-io.ts";
 import {
 	addWifiInterface,
 	getWifiInterfacesByMacAddress,
@@ -671,6 +672,16 @@ for (const mode of ["station", "hotspot", "hybrid"] as const) {
 	test(`the already-${mode} shortcut records only a proven mode choice under the lock`, async () => {
 		seed(radio(true));
 		observed(mode);
+		if (mode === "hotspot") {
+			await publishFixtureRadio();
+			const runInterface = interfaceIo.runConcurrentInterface;
+			spyOn(interfaceIo, "runConcurrentInterface").mockImplementation(
+				async (command, args) =>
+					command === "iw" && args.join(" ") === `dev ${IFNAME} info`
+						? `Interface ${IFNAME}\n ifindex 10\n wiphy 1\n type AP\n`
+						: runInterface(command, args),
+			);
+		}
 		const result =
 			mode === "station"
 				? await wifiHotspotStop({ device: 0 })

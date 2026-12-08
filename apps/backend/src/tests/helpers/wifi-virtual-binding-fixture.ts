@@ -162,7 +162,19 @@ export async function virtualBindingFixture() {
 		throw new Error(`Unexpected binding fixture command ${bin}`);
 	});
 	concurrent.setConcurrentInterfaceDepsForTest(
-		async () => "Interface clap-wlan0\n ifindex 4\n wdev 0x4\n type managed\n",
+		async (command, args) => {
+			const radio = radios.find((r) => r.ifname === args[1]);
+			if (
+				command === "iw" &&
+				args[0] === "dev" &&
+				args[2] === "info" &&
+				radio &&
+				!radio.ifname.startsWith("clap-") &&
+				active.has(radio.active)
+			)
+				return `Interface ${radio.ifname}\n ifindex ${radio.ifindex}\n wiphy ${radio.phy}\n type AP\n`;
+			return "Interface clap-wlan0\n ifindex 4\n wdev 0x4\n type managed\n";
+		},
 		async () => true,
 	);
 	const row = () => {

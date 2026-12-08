@@ -24,6 +24,7 @@ import {
 	ipForConnId,
 	isLinkTelemetryActive,
 	linkTelemetryStatus,
+	registerSrtlaBond,
 	registerSrtlaIpList,
 	resetLinkTelemetryBroadcastState,
 	setControlClientFactoryForTest,
@@ -32,6 +33,7 @@ import {
 	startLinkTelemetry,
 	stopLinkTelemetry,
 } from "../modules/streaming/link-telemetry.ts";
+import { buildLinkRows } from "../modules/streaming/link-telemetry-rows.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
 
@@ -284,6 +286,34 @@ describe("watch lifecycle + null propagation", () => {
 });
 
 describe("ingestion + mapping + payload shape", () => {
+	test.each([
+		{ iface: "eth9", linkId: "old-port", attested: true },
+		{ iface: "eth10", linkId: "old-port", attested: false },
+		{ iface: "eth9", linkId: "new-port", attested: false },
+	])(
+		"keeps class authority on the exact sender identity: $iface $linkId",
+		({ iface, linkId, attested }) => {
+			registerSrtlaBond([{ ip: "192.0.2.9", iface, linkId }]);
+			const presentation = {
+				verified_kind: "ethernet",
+				summary_kind: "ethernet",
+			} as const;
+			const [row] = buildLinkRows(
+				snapshot([{ iface: "eth9", link_id: "old-port" }]),
+				false,
+				false,
+				() => presentation,
+			);
+			expect(row).toMatchObject({
+				iface,
+				link_id: linkId,
+				verified_kind: "ethernet",
+			});
+			if (attested) expect(row).toHaveProperty("summary_kind", "ethernet");
+			else expect(row).not.toHaveProperty("summary_kind");
+		},
+	);
+
 	test("live snapshot maps conn_id to the correct iface name", () => {
 		const w = captureWatch();
 		const ipToIface: Record<string, string> = {
@@ -983,8 +1013,10 @@ describe("verified link class", () => {
 		// Shown earlier, unprovable now: said explicitly, not left absent.
 		expect(kind()).toBeNull();
 		fake.emit(reading(true));
+		expect(kind()).toBeNull();
+		await flushCutover();
 		expect(kind()).toBe("wifi");
-		expect(getStatsCalls).toBe(1);
+		expect(getStatsCalls).toBe(2);
 
 		now += SENDER_TELEMETRY_STALE_MS + 1;
 		expect(buildLinkTelemetry()?.links[0]?.stale).toBe(true);

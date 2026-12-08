@@ -7,6 +7,38 @@ import {
 	statusResponseSchema,
 } from './status.schema';
 
+test('status preserves the local Live Wi-Fi proof policy with or without row proof', () => {
+	const link = {
+		conn_id: '0',
+		link_id: 'radio',
+		iface: 'wlan0',
+		rtt_ms: 20,
+		nak_count: 0,
+		weight_percent: 100,
+		stale: false,
+	};
+	for (const linkTelemetry of [
+		{ links: [link] },
+		{ lastReadMs: 31415, wifi_proof_required: true, links: [link] },
+		{
+			lastReadMs: 31415,
+			wifi_proof_required: true,
+			links: [{ ...link, wifi_incarnation: 'radio-a' }],
+		},
+		{ links: [{ ...link, verified_kind: 'ethernet', summary_kind: 'ethernet' }] },
+	]) {
+		expect(statusResponseSchema.parse({ linkTelemetry }).linkTelemetry).toEqual(linkTelemetry);
+	}
+	expect(
+		statusResponseSchema.safeParse({
+			linkTelemetry: {
+				wifi_proof_required: true,
+				links: [{ ...link, wifi_incarnation: 'raw:inode' }],
+			},
+		}).success,
+	).toBe(false);
+});
+
 describe('activeEncodeSchema (Todo 19 — realized runtime encode)', () => {
 	test('route_reason is optional and survives status response parsing', () => {
 		const encode = { codec: 'h265', resolution: '1920x1080', framerate: 30 };

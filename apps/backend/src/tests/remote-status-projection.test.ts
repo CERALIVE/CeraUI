@@ -94,12 +94,12 @@ test("an undefined status payload stays undefined", () => {
 	expect(projectRemoteStatus(undefined)).toBeUndefined();
 });
 
-test("the local verified link class never reaches remote status, with or without Wi-Fi", () => {
+test("the local display and summary classes never reach remote status, with or without Wi-Fi", () => {
 	const link = { conn_id: "0", link_id: "lnk_a", iface: "wlan0", rtt_ms: 1 };
 	const linkTelemetry = {
 		links: [
 			{ ...link, verified_kind: "wifi" },
-			{ ...link, conn_id: "1" },
+			{ ...link, conn_id: "1", summary_kind: "ethernet" },
 			{ ...link, conn_id: "2", verified_kind: null },
 		],
 		lastReadMs: 5,
@@ -116,8 +116,26 @@ test("the local verified link class never reaches remote status, with or without
 		const remote = projectRemoteStatus(local) as Record<string, unknown>;
 		expect(remote.linkTelemetry).toStrictEqual(expected);
 		expect(JSON.stringify(remote)).not.toContain("verified_kind");
+		expect(JSON.stringify(remote)).not.toContain("summary_kind");
 		expect(local).toStrictEqual(original);
 	}
 	const unlabelled = { linkTelemetry: expected };
 	expect(projectRemoteStatus(unlabelled)).toBe(unlabelled);
+});
+
+test("Live Wi-Fi join evidence leaves remote telemetry byte-identical", () => {
+	const link = { conn_id: "0", link_id: "lnk_a", iface: "wlan0", rtt_ms: 1 };
+	const legacy = { links: [link, { ...link, conn_id: "1" }], lastReadMs: 5 };
+	const local = {
+		linkTelemetry: {
+			...legacy,
+			wifi_proof_required: true,
+			links: [{ ...link, wifi_incarnation: "radio-a" }, legacy.links[1]],
+		},
+	};
+	const original = structuredClone(local);
+	expect(JSON.stringify(projectRemoteStatus(local))).toBe(
+		JSON.stringify({ linkTelemetry: legacy }),
+	);
+	expect(local).toStrictEqual(original);
 });
