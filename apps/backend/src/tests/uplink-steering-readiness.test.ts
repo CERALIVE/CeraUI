@@ -430,16 +430,16 @@ describe("#436 startup readiness", () => {
 		spyOn(runner, "run").mockImplementation(async (bin) =>
 			bin === "ifconfig" ? output : "",
 		);
-		let firstPublication:
-			| { readonly covered: boolean; readonly identity: string }
-			| undefined;
+		const publications: {
+			readonly covered: boolean;
+			readonly identity: string;
+		}[] = [];
 		const unsubscribe = onNetworkInterfacesChange(() => {
-			if (firstPublication !== undefined || !getNetworkInterfaces().wwu1c2)
-				return;
-			firstPublication = {
+			if (!getNetworkInterfaces().wwu1c2) return;
+			publications.push({
 				covered: usbNetScanCovers("wwu1c2"),
 				identity: resolveModemPhysicalIdentity("wwu1c2").identityKey,
-			};
+			});
 		});
 		let publication: Promise<void> | undefined;
 		let cadence: Promise<void> | undefined;
@@ -457,12 +457,19 @@ describe("#436 startup readiness", () => {
 			await new Promise<void>((resolve) => setImmediate(resolve));
 			gate.resolve();
 			await Promise.all([publication, cadence]);
+			const firstPublication = publications[0];
+			const lastPublication = publications.at(-1);
 			expect(firstPublication?.covered).toBe(true);
 			expect(firstPublication?.identity).toStartWith("id-path:");
+			expect(lastPublication?.covered).toBe(true);
+			expect(lastPublication?.identity).toStartWith("id-path:");
 			coordinator = recoveredSharing(true).coordinator;
 			await coordinator.requestReconcile();
 			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
 				firstPublication?.identity,
+			);
+			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
+				lastPublication?.identity,
 			);
 		} finally {
 			unsubscribe();

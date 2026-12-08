@@ -21,7 +21,8 @@ function assertInventoryQuery(argv: readonly string[]): void {
 function expectCurlBoundTo(calls: readonly string[][], ifname: string): void {
 	const curlCalls = calls.filter(([command]) => command === "curl");
 	expect(curlCalls).not.toEqual([]);
-	for (const [, config, family, flag, operand, ...tail] of curlCalls) {
+	for (const argv of curlCalls) {
+		const [, config, family, flag, operand, ...tail] = argv;
 		// Bind before any operand-taking option or option terminator.
 		expect(config).toBe("-q");
 		expect(["-4", "-6"]).toContain(family ?? "");
@@ -30,6 +31,14 @@ function expectCurlBoundTo(calls: readonly string[][], ifname: string): void {
 			(arg) => arg === "--interface" || arg.startsWith("--interface="),
 		);
 		expect(extraBindings).toEqual([]);
+		// An explicit config file can supply another interface after this binding.
+		const configFlags = argv.filter(
+			(arg) =>
+				arg === "--config" ||
+				arg.startsWith("--config=") ||
+				/^-[a-zA-Z0-9]*K/.test(arg),
+		);
+		expect(configFlags).toEqual([]);
 	}
 }
 
