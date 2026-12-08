@@ -313,6 +313,47 @@ describe("UnconfirmedStreamBand — the Stop it offers", () => {
 	});
 });
 
+describe("UnconfirmedStreamBand — a release still running answers stopping", () => {
+	it("a stopping answer settles nothing: the lapsed wait leaves Stop usable, and only idle confirms", async () => {
+		stop.mockResolvedValueOnce({ result: "stopping", success: true });
+		const { container, rerender } = render(UnconfirmedStreamBand, {
+			props: {
+				lifecycle: "reconciling",
+				isStreaming: false,
+				optimismState: "idle",
+			},
+		});
+		await fireEvent.click(stopButton(container));
+		await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+		noteLifecycleDelivered();
+		await rerender({
+			lifecycle: "stopping",
+			isStreaming: false,
+			optimismState: "idle",
+		});
+		flushSync();
+		expect(getOperationPhase("stream-stop-unconfirmed")).toBe("pending");
+
+		sweepOperations(Date.now() + 15_001);
+		flushSync();
+		expect(
+			container
+				.querySelector('[data-testid="unconfirmed-stream-timed-out"]')
+				?.textContent?.trim(),
+		).toBe(NOT_CONFIRMED);
+		expect(stopButton(container).disabled).toBe(false);
+
+		noteLifecycleDelivered();
+		await rerender({
+			lifecycle: "idle",
+			isStreaming: false,
+			optimismState: "idle",
+		});
+		flushSync();
+		expect(band(container)).toBeNull();
+	});
+});
+
 describe("UnconfirmedStreamBand — the band's disappearance is not a confirmation", () => {
 	it("stop_failed -> stopping keeps the Stop pending and on screen; the stop_failed reply fails it", async () => {
 		const reply = deferred<unknown>();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import { routeCommand } from "../modules/remote-control/command-router.ts";
 import type {
@@ -12,6 +12,7 @@ import {
 	resetSelfFencingState,
 	type SelfFencingOps,
 } from "../modules/remote-control/self-fencing.ts";
+import * as orchestrator from "../modules/streaming/stream-session-orchestrator.ts";
 
 function capture(): { sink: (frame: Result) => boolean; frames: Result[] } {
 	const frames: Result[] = [];
@@ -145,6 +146,27 @@ describe("control command routing", () => {
 			]);
 		},
 	);
+
+	test("a Stop whose release is still running answers stop_pending, never ok", async () => {
+		const { sink, frames } = capture();
+		// Production dispatch and procedure; only the device's own Stop answer is scripted.
+		const stop = spyOn(orchestrator, "stopStreamSessionForCaller")
+			.mockResolvedValueOnce({ result: "stopping" })
+			.mockResolvedValueOnce({ result: "stopped" });
+		try {
+			for (const cid of ["stop-pending", "stop-settled"])
+				await routeCommand(makeCommand({ type: "streaming.stop", cid }), {
+					sendResult: sink,
+				});
+			expect(stop).toHaveBeenCalledTimes(2);
+			expect(frames.map((frame) => frame.payload)).toEqual([
+				{ ok: false, applied: null, error: "stop_pending" },
+				{ ok: true, applied: null },
+			]);
+		} finally {
+			stop.mockRestore();
+		}
+	});
 
 	test("non-owner role is rejected with unauthorized", async () => {
 		const { sink, frames } = capture();

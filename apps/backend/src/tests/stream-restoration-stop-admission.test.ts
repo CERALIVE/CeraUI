@@ -47,7 +47,10 @@ test("operator Stop cancels internal Start waiting for recovery admission", asyn
 	recovery.resolve();
 	const outcome = await starting;
 	// Then waiting intent is cancelled, not admitted after Stop.
-	expect(outcome).toMatchObject({ result: "cancelled" });
+	expect(outcome).toMatchObject({
+		result: "cancelled",
+		stopCause: "operator",
+	});
 	expect(launches).toBe(0);
 	expect(existsSync(join(directory, "streaming"))).toBe(false);
 });

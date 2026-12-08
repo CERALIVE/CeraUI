@@ -36,7 +36,11 @@ import {
 } from '@ceralive/cerastream/dist/types.js';
 import { z } from 'zod';
 import { configChangeResultSchema } from './config-change.schema';
-import { startFailureSchema, stopResultSchema } from './streaming-lifecycle.schema';
+import {
+	startFailureSchema,
+	stopResultSchema,
+	streamStopCauseSchema,
+} from './streaming-lifecycle.schema';
 import { regulatoryCountrySchema } from './wifi.schema';
 
 export {
@@ -1220,6 +1224,7 @@ export const streamingStartOutputSchemaExtended = z.union([
 	streamingStartLegacyOutputSchema.extend({
 		result: z.literal('cancelled'),
 		attemptId: z.string(),
+		stopCause: streamStopCauseSchema.optional(),
 	}),
 	// Terminal failure echoes the typed StartFailure (phase/class/retriable) +
 	// attemptId beside the legacy `error`; the UI renders it and fences stale

@@ -22,7 +22,10 @@ import {
 	getStreamHealth,
 	HEALTH_EVENT_TYPE,
 } from "../modules/streaming/health.ts";
-import { getStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
+import {
+	getStreamLifecycleState,
+	getStreamStopAuthority,
+} from "../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../modules/streaming/streaming.ts";
 import { CPU_EVENT } from "../modules/system/cpu.ts";
 import { getDeviceStatsSnapshot } from "../modules/system/device-stats-snapshot.ts";
@@ -234,6 +237,7 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	sendToClient(ws, "status", {
 		is_streaming: streaming,
 		stream_lifecycle: getStreamLifecycleState(),
+		...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
 	const initialStatus = buildInitialStatus();

@@ -134,6 +134,55 @@ typed refusal and rendered Stop availability are owner/integration decisions, no
 closed by this core correction. Production-path host tests cover these transitions;
 cross-connection Stop versus in-flight Start and real media remain unqualified.
 
+### Lifecycle-authority Stop [PARTIAL]
+
+When the engine advertises `lifecycle-authority` (bindings `2026.12.0`, schema
+`0.30.0`), `authority-stop.ts` settles Stop. Start binds the stream identity; Stop
+sends one targeted Stop with its cause, and a person's press joining a profile or
+loss Stop upgrades it with one `operator` write. Authority is sticky for the
+admitted flight: a reconnect to a peer without the feature never falls back to
+bare-Idle rules. That first failure (`authority_lost`, after the local sweep) keeps
+protection, drops the binding and reconciles, so the next press uses the
+replacement peer's own Stop. The backend remembers whether its peer speaks the
+feature (Start, every runtime probe, a refused legacy Stop; forgotten on
+control-socket loss). A Stop's facts are fixed at its press, before any await:
+its cause (a person's press upgrades every admitted Stop at once, even one still
+waiting on loss retirement), whether its peer spoke the feature, and the bound
+stream it may target. Park decisions, the backstop, restart grants and the
+caller's wait read that record, never the latest capability or binding, and a
+parked Stop is released on it, never re-admitted. A Stop admitted with no target
+only observes: another live stream is adopted through reconcile, and only a
+fresh press may stop it. No untargeted Stop goes out without the carrying
+socket's own negotiation: an engine whose hello has no instance id (0.26) gets
+exactly today's hello and Stop; any other answers capabilities first, and one
+that speaks the feature gets no write (`authority_negotiated`), keeps protection
+and is learned through reconcile. A runtime probe never adopts over
+a Stop that is settling. The target's own Idle is not release proof. Vacancy needs the
+engine's admission read with a real launch fence; the local sweep runs after it,
+and admission is read again before Idle commits. While the same target stays live
+(a profile Stop behind camera recovery) the wait is the engine's worst-case
+transition bound; once it ends, a separate 25 s bound covers release and sweep,
+and a sweep past it publishes nothing late. A Stop answered while its sweep still
+runs (a lost peer, another stream, a deadline) keeps protection: reconcile, the
+passive observer, an Idle frame and Start wait until that sweep ends, so learning
+a replacement engine never clears protection while the old sender may hold its
+port. Right after a CeraUI restart, before startup reconcile binds a live stream
+on such an engine, a press has no target and writes nothing; a second press after
+adoption stops it (an old engine still stops on the first). Another stream
+confirmed live is adopted through `stopping -> reconciling`. Engine-ended streams and failed Applies
+get one passive observer; a parked Stop is released first, and an Apply terminal
+is never release proof. `streaming.stop` answers within `STOP_DEADLINE_MS`; a
+release still running answers `stopping`. A person's Stop is never parked behind
+a camera recovery (the engine cuts it in); a parked machine Stop shares its
+answer, never a restart. A lost socket's local retirement holds a Stop back at
+most `LOSS_HANDOFF_BOUND_MS`. Status carries `stop_authority: true` beside the
+lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
+never resends by itself for its whole life, even after a rollback clears it. An
+older open tab keeps its one automatic resend: an accepted limit (owner,
+2026-12-07). Peers without the feature keep the
+untargeted Stop and the browser watchdog unchanged. Proof is host tests against a
+fake engine; the SDK is unpublished and hardware is unqualified.
+
 ### Engine status snapshot [EXISTS]
 
 Cerastream bindings `2026.11.4` (schema `0.26.0`) expose opt-in hydration.

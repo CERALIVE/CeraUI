@@ -150,7 +150,7 @@ import {
 } from "../../modules/streaming/start-failure-taxonomy.ts";
 import {
 	startStreamSession,
-	stopStreamSession,
+	stopStreamSessionForCaller,
 } from "../../modules/streaming/stream-session-orchestrator.ts";
 import { getIsStreaming } from "../../modules/streaming/streaming.ts";
 import {
@@ -498,7 +498,7 @@ export const streamingStopProcedure = authedProcedure
 			setPendingAudioFollowAsrc(null);
 			setStreamingState(false);
 		}
-		const result = await stopStreamSession("operator");
+		const result = await stopStreamSessionForCaller("operator");
 		return { ...result, success: result.result !== "stop_failed" };
 	});
 

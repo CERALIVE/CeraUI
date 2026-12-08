@@ -63,7 +63,10 @@ import { AUDIO_CODECS } from "../streaming/pipeline-sources.ts";
 import { getPipelinesMessage } from "../streaming/pipelines.ts";
 import { getPreviewEncoderRealizedStatus } from "../streaming/preview-encoder-status.ts";
 import { getSourcesMessage } from "../streaming/sources.ts";
-import { getStreamLifecycleState } from "../streaming/stream-lifecycle-status.ts";
+import {
+	getStreamLifecycleState,
+	getStreamStopAuthority,
+} from "../streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../streaming/streaming.ts";
 import { CPU_EVENT, getCpuInfo } from "../system/cpu.ts";
 import { ENCODER_LOAD_EVENT, getEncoderLoad } from "../system/encoder-load.ts";
@@ -87,6 +90,7 @@ export type StatusResponseMessage = {
 	audio_mix_excluded?: AudioMixExcludedInput[];
 	audio_off_active?: boolean | undefined;
 	stream_lifecycle?: ReturnType<typeof getStreamLifecycleState>;
+	stop_authority?: boolean;
 	available_updates?: ReturnType<typeof getAvailableUpdates>;
 	updating?: ReturnType<typeof getSoftUpdateStatus>;
 	update_state?: ReturnType<typeof getUpdateState>;
@@ -127,6 +131,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),

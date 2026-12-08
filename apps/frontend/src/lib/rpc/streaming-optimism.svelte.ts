@@ -281,6 +281,11 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 	let busyRetryAction = $state<number>();
 	let startWatchdogTimer: ReturnType<typeof setTimeout> | undefined;
 	let startWatchdogRunning: number | undefined;
+	/** The Stop action that met a device settling its own Stop: sticky for that Stop. */
+	let authorityStop: number | undefined;
+	const noteStopAuthority = (action: number): void => {
+		if (getStatus(true)?.stop_authority === true) authorityStop = action;
+	};
 
 	function clearWatchdogTimer(): void {
 		if (watchdogTimer !== undefined) {
@@ -342,12 +347,17 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 			const requested = cycle.operatorRetry;
 			const canRedispatch = () => {
 				if (!isCurrent() || !liveReadAuthorizesResend) return false;
+				noteStopAuthority(action);
 				const lifecycle = getStatus(true)?.stream_lifecycle;
+				// A device that settles its own Stop may have adopted another stream:
+				// only a person's press sends to it, even after a rollback hides it.
 				return (
 					lifecycle !== "reconfiguring" &&
 					lifecycle !== "stopping" &&
 					(requested ||
-						(lifecycle !== "reconciling" && lifecycle !== "stop_failed"))
+						(authorityStop !== action &&
+							lifecycle !== "reconciling" &&
+							lifecycle !== "stop_failed"))
 				);
 			};
 			if (!canRedispatch()) return;
@@ -500,6 +510,7 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 		},
 		transitionToStopping: () => {
 			const action = ++lifetime;
+			noteStopAuthority(action);
 			markStreamIntent();
 			clearStartWatchdogTimer();
 			clearWatchdogTimer();

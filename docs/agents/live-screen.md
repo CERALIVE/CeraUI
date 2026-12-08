@@ -616,6 +616,13 @@ must keep that ABI.
   not answered the first, but does not mark more edits as save-only. Only a
   newer composition write drops a waiting placement, the round-2 rule, wherever
   the transitions fall.
+- When status carries `stop_authority: true` at the press or at any read during
+  that Stop, the device settles its own Stop and may adopt another live stream
+  when the target ends. The stop watchdog then only reads for the rest of that
+  Stop, even if a rollback later clears the field: it never resends by itself,
+  and only its Retry (a person's press) sends again. The field travels with
+  `stream_lifecycle`: a lifecycle frame or full pull without it clears it.
+  Without the field the watchdog keeps its one resend.
 - A save-only entry never sends `apply_now`, even if a Start answers before the
   entry is sent. If reconnect withdraws Stop before it is sent, or Stop fails,
   the entries marked at the press still only save. If the stream keeps running,

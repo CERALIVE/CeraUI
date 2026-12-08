@@ -76,6 +76,11 @@ export async function dispatchStart(
 			return;
 		}
 		if (getIsStreaming()) return;
+		// A person's Stop ended this Start: the Stop explains it, not a failure.
+		if ("stopCause" in startResult && startResult.stopCause === "operator") {
+			supersedeStartingOptimism(attempt);
+			return;
+		}
 		if (!startResult.success) {
 			if ("failure" in startResult && startResult.failure) {
 				if (attempt === getStreamingAttemptGeneration())

@@ -137,6 +137,9 @@ export function evidenceHarness(
 			start,
 			prepareStart: unused,
 			cancelStart: unused,
+			getAudioMix: unused,
+			setMeterTargets: unused,
+			switchAudio: unused,
 			// Newer schemas send Start through the raw request path.
 			...(schemaVersion === "0.1.0"
 				? {}

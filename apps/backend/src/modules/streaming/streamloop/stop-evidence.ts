@@ -22,7 +22,8 @@ export function confirmUnownedEngineStop(
 				: backend.confirmStop();
 		},
 	},
-	confirmUnknown = false,
+	/** Read when the engine answers unknown: a person may have joined meanwhile. */
+	confirmUnknown: () => boolean = () => false,
 ): void {
 	const fail = (error: unknown) => {
 		void finish({ ok: false, error });
@@ -41,7 +42,7 @@ export function confirmUnownedEngineStop(
 					fail(new Error("engine_stop_unknown"));
 				break;
 			case "unknown":
-				if (!confirmUnknown || deps.confirmStop === undefined)
+				if (!confirmUnknown() || deps.confirmStop === undefined)
 					fail(new Error("engine_stop_unknown"));
 				else void deps.confirmStop().then(() => finish({ ok: true }), fail);
 				break;
