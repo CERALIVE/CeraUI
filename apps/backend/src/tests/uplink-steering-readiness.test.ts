@@ -13,6 +13,7 @@ import {
 	resetNetifSnapshotForTest,
 	updateNetif,
 } from "../modules/network/network-interfaces.ts";
+import * as usbScan from "../modules/network/router-cellular-scan.ts";
 import {
 	defaultRouterCellularScanDeps,
 	identityDeadlineExpired,
@@ -406,57 +407,127 @@ describe("#436 startup readiness", () => {
 		coordinator.stop();
 	});
 
-	test("publishes a new modem only after coverage, even when cadence asks about the old set", async () => {
-		processIfconfigOutput(ifconfig("wlan0", "10.42.0.1"));
-		const gate = Promise.withResolvers<void>();
-		const entered = Promise.withResolvers<void>();
-		const fixture = constructedTwinDeps();
-		spyOn(defaultRouterCellularScanDeps, "resolveLink").mockImplementation(
-			async (path) => {
-				entered.resolve();
-				await gate.promise;
-				return fixture.resolveLink(path);
-			},
-		);
-		spyOn(defaultRouterCellularScanDeps, "readAttr").mockImplementation(
-			fixture.readAttr,
-		);
-		spyOn(defaultRouterCellularScanDeps, "listDir").mockImplementation(
-			fixture.listDir,
-		);
-		spyOn(defaultRouterCellularScanDeps, "readLinkName").mockImplementation(
-			fixture.readLinkName,
-		);
-		spyOn(runner, "run").mockImplementation(async (bin) =>
-			bin === "ifconfig" ? output : "",
-		);
-		let publishedIdentity: string | undefined;
-		let coveredAtPublication = false;
-		const unsubscribe = onNetworkInterfacesChange(() => {
-			if (!getNetworkInterfaces().wwu1c2) return;
-			coveredAtPublication = usbNetScanCovers("wwu1c2");
-			publishedIdentity = resolveModemPhysicalIdentity("wwu1c2").identityKey;
-		});
-		const publication = updateNetif();
-		await entered.promise;
-		const cadence = refreshRouterCellularState();
-		expect(getNetworkInterfaces().wwu1c2).toBeUndefined();
-		gate.resolve();
-		try {
-			await Promise.all([publication, cadence]);
-			expect(coveredAtPublication).toBe(true);
-			expect(publishedIdentity).toStartWith("id-path:");
-			const { coordinator } = recoveredSharing(true);
-			await coordinator.requestReconcile();
-			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
-				publishedIdentity,
+	// Each row keeps one earlier handoff and reads the last event at its own cutoff.
+	test.each([
+		["every read", "direct"],
+		["every read", "race and yield"],
+		["modem read", "race and yield"],
+	] as const)(
+		"publishes a new modem only after coverage, even when cadence asks about the old set (%s held, %s handoff)",
+		async (held, handoff) => {
+			processIfconfigOutput(ifconfig("wlan0", "10.42.0.1"));
+			const gate = Promise.withResolvers<void>();
+			const entered = Promise.withResolvers<void>();
+			const fixture = constructedTwinDeps();
+			spyOn(defaultRouterCellularScanDeps, "resolveLink").mockImplementation(
+				async (path) => {
+					if (
+						held === "every read" ||
+						path === "/sys/class/net/wwu1c2/device"
+					) {
+						entered.resolve();
+						await gate.promise;
+					}
+					return fixture.resolveLink(path);
+				},
 			);
-			coordinator.stop();
-		} finally {
-			gate.resolve();
-			unsubscribe();
-		}
-	});
+			spyOn(defaultRouterCellularScanDeps, "readAttr").mockImplementation(
+				fixture.readAttr,
+			);
+			spyOn(defaultRouterCellularScanDeps, "listDir").mockImplementation(
+				fixture.listDir,
+			);
+			spyOn(defaultRouterCellularScanDeps, "readLinkName").mockImplementation(
+				fixture.readLinkName,
+			);
+			spyOn(runner, "run").mockImplementation(async (bin) =>
+				bin === "ifconfig" ? output : "",
+			);
+			const scanRequests: {
+				readonly ifnames: readonly string[];
+				readonly result: Promise<boolean>;
+			}[] = [];
+			const realRefresh = usbScan.refreshUsbNetMarkers;
+			spyOn(usbScan, "refreshUsbNetMarkers").mockImplementation(
+				(ifnames, deps, options) => {
+					const result = realRefresh(ifnames, deps, options);
+					scanRequests.push({ ifnames: [...ifnames].sort(), result });
+					return result;
+				},
+			);
+			const publications: {
+				readonly covered: boolean;
+				readonly identity: string;
+			}[] = [];
+			const unsubscribe = onNetworkInterfacesChange(() => {
+				if (!getNetworkInterfaces().wwu1c2) return;
+				publications.push({
+					covered: usbNetScanCovers("wwu1c2"),
+					identity: resolveModemPhysicalIdentity("wwu1c2").identityKey,
+				});
+			});
+			let publication: Promise<void> | undefined;
+			let cadence: Promise<void> | undefined;
+			let coordinator: UplinkSteeringCoordinator | undefined;
+			try {
+				publication = Promise.resolve(updateNetif());
+				if (handoff === "direct") {
+					// The original handoff: cadence starts in the turn after the first read.
+					void publication.then(
+						() =>
+							entered.reject(new Error("publication preceded the USB scan")),
+						entered.reject,
+					);
+					await entered.promise;
+				} else {
+					const first = await Promise.race([
+						entered.promise.then(() => "scan"),
+						publication.then(() => "publication"),
+					]);
+					expect(first).toBe("scan");
+				}
+				const producerScan = scanRequests.at(-1);
+				expect(producerScan?.ifnames).toEqual(["wlan0", "wwu1c2"]);
+				const beforeCadence = scanRequests.length;
+				cadence = refreshRouterCellularState();
+				// The original roster check comes first, right after the cadence call.
+				expect(getNetworkInterfaces().wwu1c2).toBeUndefined();
+				const cadenceScans = scanRequests.slice(beforeCadence);
+				expect(cadenceScans.map(({ ifnames }) => ifnames)).toEqual([["wlan0"]]);
+				expect(cadenceScans[0]?.result).toBe(producerScan?.result);
+				if (handoff === "race and yield") {
+					// Let a publisher that skipped the scan wait run while coverage is held.
+					await new Promise<void>((resolve) => setImmediate(resolve));
+				}
+				gate.resolve();
+				// This row's cutoff: the publication and its one cadence call.
+				await Promise.all([publication, cadence]);
+				const firstPublication = publications[0];
+				const lastPublication = publications.at(-1);
+				expect(firstPublication?.covered).toBe(true);
+				expect(firstPublication?.identity).toStartWith("id-path:");
+				expect(lastPublication?.covered).toBe(true);
+				expect(lastPublication?.identity).toStartWith("id-path:");
+				coordinator = recoveredSharing(true).coordinator;
+				await coordinator.requestReconcile();
+				expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
+					firstPublication?.identity,
+				);
+				expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
+					lastPublication?.identity,
+				);
+				// Reconcile can yield while the change listener is still collecting.
+				expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
+					publications.at(-1)?.identity,
+				);
+			} finally {
+				unsubscribe();
+				coordinator?.stop();
+				gate.resolve();
+				await Promise.allSettled([publication, cadence]);
+			}
+		},
+	);
 
 	test("a slow older OS refresh cannot overwrite a newer snapshot", async () => {
 		const older = Promise.withResolvers<string>();
