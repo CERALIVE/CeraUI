@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { logger } from "../helpers/logger.ts";
+import { UPDATE_INVENTORY_NMCLI_FIELDS } from "../modules/system/update-transport/candidate-inventory.ts";
 import { selectUpdateTransport } from "../modules/system/update-transport/executor.ts";
 import { assertNmDeviceShowFields } from "./helpers/nm-device-show-fixture.ts";
 
@@ -8,38 +9,85 @@ const modemInventory =
 	"GENERAL.DEVICE:cdc-wdm0\nGENERAL.IP-IFACE:wwan0\nGENERAL.TYPE:gsm\nGENERAL.STATE:100 (connected)\nGENERAL.METERED:no (guessed)";
 
 function assertInventoryQuery(argv: readonly string[]): void {
-	const [command, terse, flag, fields = "", ...target] = argv;
-	expect([command, terse, flag]).toEqual(["nmcli", "-t", "-f"]);
-	expect(target).toEqual(["device", "show"]);
-	assertNmDeviceShowFields(fields);
-	const labels = modemInventory
+	const inventoryFields = modemInventory
 		.split("\n")
-		.map((line) => line.slice(0, line.indexOf(":")));
-	expect(fields.split(",").sort()).toEqual(labels.sort());
+		.map((line) => line.slice(0, line.indexOf(":")))
+		.join(",");
+	expect(UPDATE_INVENTORY_NMCLI_FIELDS).toBe(inventoryFields);
+	assertNmDeviceShowFields(UPDATE_INVENTORY_NMCLI_FIELDS);
+	assertNmDeviceShowFields(argv[3] ?? "");
+	expect(argv).toEqual([
+		"nmcli",
+		"-t",
+		"-f",
+		inventoryFields,
+		"device",
+		"show",
+	]);
 }
 
-function expectCurlBoundTo(calls: readonly string[][], ifname: string): void {
+const aptHttp = [
+	"http://apt.ceralive.tv/generate_204",
+	"apt.ceralive.tv:80",
+] as const;
+const aptTls = [
+	"https://apt.ceralive.tv/__tls-probe",
+	"apt.ceralive.tv:443",
+	"--cert",
+	"/tmp/client.crt",
+	"--key",
+	"/tmp/client.key",
+] as const;
+const debianRelease = [
+	"https://deb.debian.org/debian/dists/trixie/InRelease",
+	"deb.debian.org:443",
+] as const;
+const osHttp = [
+	"http://images.ceralive.tv/generate_204",
+	"images.ceralive.tv:80",
+] as const;
+const osSignature = [
+	"https://images.ceralive.tv/channels/stable/rock-5b-plus.json.sig",
+	"images.ceralive.tv:443",
+	"-I",
+] as const;
+
+function expectedCurl(
+	ifname: string,
+	family: 4 | 6,
+	[url, authority, ...options]: readonly [string, string, ...string[]],
+): string[] {
+	return [
+		"curl",
+		"-q",
+		`-${family}`,
+		"--interface",
+		`if!${ifname}`,
+		"--noproxy",
+		"*",
+		"--resolve",
+		`${authority}:${family === 4 ? "192.0.2.1" : "[2001:db8::1]"}`,
+		"--connect-timeout",
+		"2",
+		"--max-time",
+		"3",
+		"--max-filesize",
+		"2097152",
+		"-sS",
+		...options,
+		"-w",
+		"\n<<<update-probe>>>%{http_code} %{time_total}",
+		url,
+	];
+}
+
+function expectCurlArgv(
+	calls: readonly string[][],
+	expected: readonly string[][],
+): void {
+	// Probes run concurrently. Ignore order between calls, not within any argv.
 	const curlCalls = calls.filter(([command]) => command === "curl");
-	expect(curlCalls).not.toEqual([]);
-	for (const argv of curlCalls) {
-		const [, config, family, flag, operand, ...tail] = argv;
-		// Bind before any operand-taking option or option terminator.
-		expect(config).toBe("-q");
-		expect(["-4", "-6"]).toContain(family ?? "");
-		expect([flag, operand]).toEqual(["--interface", `if!${ifname}`]);
-		const extraBindings = tail.filter(
-			(arg) => arg === "--interface" || arg.startsWith("--interface="),
-		);
-		expect(extraBindings).toEqual([]);
-		// An explicit config file can supply another interface after this binding.
-		const configFlags = argv.filter(
-			(arg) =>
-				arg === "--config" ||
-				arg.startsWith("--config=") ||
-				/^-[a-zA-Z0-9]*K/.test(arg),
-		);
-		expect(configFlags).toEqual([]);
-	}
+	expect(curlCalls.sort()).toEqual([...expected].sort());
 }
 
 test("an OS selection logs every failed cellular interface and family once", async () => {
@@ -202,7 +250,18 @@ test.each(["eth0", "wwan0"])(
 		expect(
 			calls.some((argv) => argv.includes("--cert") && argv.includes("--key")),
 		).toBe(true);
-		expectCurlBoundTo(calls, ifname);
+		expectCurlArgv(calls, [
+			expectedCurl(ifname, 4, aptHttp),
+			expectedCurl(ifname, 4, aptTls),
+			expectedCurl(ifname, 4, debianRelease),
+			expectedCurl(ifname, 6, aptHttp),
+			expectedCurl(ifname, 6, debianRelease),
+		]);
+		expect(
+			calls.some(
+				(argv) => argv.includes("--interface") && argv.includes(`if!${ifname}`),
+			),
+		).toBe(true);
 		expect(
 			calls.some(
 				(argv) =>
@@ -226,7 +285,16 @@ test.each(["eth0", "wwan0"])(
 		expect(calls.some((argv) => argv.at(-1)?.includes("apt.ceralive.tv"))).toBe(
 			false,
 		);
-		expectCurlBoundTo(calls, ifname);
+		expectCurlArgv(calls, [
+			expectedCurl(ifname, 4, osHttp),
+			expectedCurl(ifname, 4, osSignature),
+			expectedCurl(ifname, 6, osHttp),
+		]);
+		expect(
+			calls
+				.filter((argv) => argv[0] === "curl")
+				.every((argv) => argv.includes(`if!${ifname}`)),
+		).toBe(true);
 	},
 );
 
@@ -281,6 +349,13 @@ async function probeOsSignature(input: {
 						};
 			},
 		},
+	);
+	expectCurlArgv(
+		calls,
+		["eth0", "wwan0"].flatMap((ifname) => [
+			expectedCurl(ifname, 4, osHttp),
+			expectedCurl(ifname, 4, osSignature),
+		]),
 	);
 	return { selection, calls };
 }
