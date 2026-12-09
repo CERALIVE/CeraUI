@@ -202,8 +202,7 @@ test("an OS selection logs every failed cellular interface and family once", asy
 test.each(["eth0", "wwan0"])(
 	"APT and OS profiles probe only their configured hosts, on both families, bound to %s",
 	async (ifname) => {
-		const selection = async (profile: "apt" | "os") => {
-			const calls: string[][] = [];
+		const selection = async (profile: "apt" | "os", calls: string[][]) => {
 			const tlsAfterCertificate: boolean[] = [];
 			let certificateCompleted = false;
 			const result = await selectUpdateTransport(
@@ -278,14 +277,19 @@ test.each(["eth0", "wwan0"])(
 					dongleIfnames: () => [],
 				},
 			);
-			// Snapshot this invocation at settlement; later work is not asserted.
+			// Snapshot this invocation's transcript at settlement.
 			return {
 				result,
 				calls: [...calls],
 				tlsAfterCertificate: [...tlsAfterCertificate],
 			};
 		};
-		const { result: apt, calls, tlsAfterCertificate } = await selection("apt");
+		const aptRecorder: string[][] = [];
+		const {
+			result: apt,
+			calls,
+			tlsAfterCertificate,
+		} = await selection("apt", aptRecorder);
 		expect(apt.status).toBe("selected");
 		if (apt.status === "selected") {
 			expect(apt.selected.family).toBe(4);
@@ -351,7 +355,8 @@ test.each(["eth0", "wwan0"])(
 				argv.some((value) => value.includes("deb.debian.org/generate_204")),
 			),
 		).toBe(false);
-		const { result: os, calls: osCalls } = await selection("os");
+		const aptCallsBeforeOs = aptRecorder.length;
+		const { result: os, calls: osCalls } = await selection("os", []);
 		expect(os.status).toBe("selected");
 		expect(orderedCalls(osCalls)).toEqual(
 			orderedCalls([
@@ -376,6 +381,8 @@ test.each(["eth0", "wwan0"])(
 				.filter((argv) => argv[0] === "curl")
 				.every((argv) => argv.includes(`if!${ifname}`)),
 		).toBe(true);
+		// A deferred APT call would still use its original recorder.
+		expect(aptRecorder.length).toBe(aptCallsBeforeOs);
 	},
 );
 
