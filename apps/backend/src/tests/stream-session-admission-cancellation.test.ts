@@ -46,7 +46,11 @@ test("Stop cancels a held D8 admission before launch or OTA marking and releases
 	const result = await start;
 	// Then the old generation cannot create media or a later OTA sentinel.
 	expect(stop).toEqual({ result: "stopped" });
-	expect(result).toEqual({ result: "cancelled", attemptId: "held-admission" });
+	expect(result).toEqual({
+		result: "cancelled",
+		attemptId: "held-admission",
+		stopCause: "operator",
+	});
 	expect(launches).toBe(0);
 	expect(marks).not.toContain("mark");
 	expect(session.snapshot().state).toBe("idle");

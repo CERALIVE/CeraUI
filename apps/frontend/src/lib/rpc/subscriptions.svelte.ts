@@ -824,6 +824,11 @@ function handleMessage(
 				...statusState,
 				...(streamingChanged ? { audio_off_active: undefined } : {}),
 				...statusData,
+				// Stop authority travels with its lifecycle: a lifecycle frame without it has none.
+				...("stream_lifecycle" in statusData &&
+				!("stop_authority" in statusData)
+					? { stop_authority: undefined }
+					: {}),
 				is_streaming: isStreamingState,
 				wifi: wifiState ?? {},
 				modems: modemsState ?? {},

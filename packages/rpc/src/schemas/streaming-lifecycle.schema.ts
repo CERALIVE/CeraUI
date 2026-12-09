@@ -141,10 +141,19 @@ export type StartFailure = z.infer<typeof startFailureSchema>;
 
 // ─── (a) StartResult wire union — every variant echoes attemptId ─────────────
 
+export const STREAM_STOP_CAUSES = ['operator', 'engine_loss', 'reconfigure'] as const;
+export const streamStopCauseSchema = z.enum(STREAM_STOP_CAUSES);
+export type StreamStopCause = z.infer<typeof streamStopCauseSchema>;
+
 export const startResultSchema = z.discriminatedUnion('result', [
 	z.object({ result: z.literal('started'), attemptId: z.string() }),
 	z.object({ result: z.literal('busy'), attemptId: z.string() }),
-	z.object({ result: z.literal('cancelled'), attemptId: z.string() }),
+	// `stopCause` is present only when a Stop cut the Start short.
+	z.object({
+		result: z.literal('cancelled'),
+		attemptId: z.string(),
+		stopCause: streamStopCauseSchema.optional(),
+	}),
 	z.object({
 		result: z.literal('failed'),
 		attemptId: z.string(),
@@ -216,6 +225,7 @@ export const LEGAL_LIFECYCLE_TRANSITIONS: ReadonlyArray<readonly [LifecycleState
 		// stopping outcomes
 		['stopping', 'idle'], // stopped
 		['stopping', 'stop_failed'], // stop did not settle within the bound
+		['stopping', 'reconciling'], // the target ended but release was not proved, or another stream holds the device
 		// stop recovery
 		['stop_failed', 'stopping'], // retry the stop
 		['stop_failed', 'idle'], // reconciled/abandoned to idle

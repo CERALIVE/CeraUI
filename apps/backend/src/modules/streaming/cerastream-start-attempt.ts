@@ -5,6 +5,7 @@ import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	compositionLayoutSchema,
+	LIFECYCLE_AUTHORITY_FEATURE,
 	RPC_ERROR_NUMERIC,
 	type RpcErrorCode,
 	rpcErrorCodeSchema,
@@ -25,13 +26,27 @@ export function hasStartRpcCode(error: unknown, code: RpcErrorCode): boolean {
 export async function supportsScopedStart(
 	client: CerastreamClient,
 ): Promise<boolean> {
+	return (await negotiateStart(client)).scoped;
+}
+
+/** Scoped Start and lifecycle authority, read from this connection's own peer. */
+export async function negotiateStart(
+	client: CerastreamClient,
+): Promise<{ readonly scoped: boolean; readonly authority: boolean }> {
 	// Known older schemas predate Prepare/Cancel; preserve their launch traffic.
 	// A newer or unrecognized version still needs affirmative socket evidence.
 	if (Bun.semver.satisfies(client.hello.schema_version, "<0.25.0"))
-		return false;
+		return { scoped: false, authority: false };
 	try {
 		const { features } = await client.getCapabilities();
-		return features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
+		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
+		return {
+			scoped,
+			authority:
+				scoped &&
+				client.hello.instance_id !== undefined &&
+				features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true,
+		};
 	} catch (error) {
 		throw new CerastreamConnectionError(
 			"Could not confirm streaming engine capabilities",
@@ -66,12 +81,14 @@ export function startRefusedBeforeAdmission(
 	)
 		return true;
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
-	// Wire decode and the two audited geometry shapes precede admission.
+	// Wire decode and the two audited geometry shapes precede admission
+	// (0.30.0 audited at cerastream 43915884: every Start route validates first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
 		schemaVersion !== "0.25.0" &&
-		schemaVersion !== "0.26.0"
+		schemaVersion !== "0.26.0" &&
+		schemaVersion !== "0.30.0"
 	)
 		return false;
 	const composition = params.composition;

@@ -48,7 +48,10 @@ import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
 import { getPipelinesMessage } from "../../modules/streaming/pipelines.ts";
 import { getPreviewEncoderRealizedStatus } from "../../modules/streaming/preview-encoder-status.ts";
 import { getSourcesMessage } from "../../modules/streaming/sources.ts";
-import { getStreamLifecycleState } from "../../modules/streaming/stream-lifecycle-status.ts";
+import {
+	getStreamLifecycleState,
+	getStreamStopAuthority,
+} from "../../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../../modules/streaming/streaming.ts";
 import { getCpuInfo } from "../../modules/system/cpu.ts";
 import { getEncoderLoad } from "../../modules/system/encoder-load.ts";
@@ -92,6 +95,7 @@ export const getStatusProcedure = authedProcedure
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),
@@ -145,6 +149,7 @@ export function buildInitialStatus() {
 			audio_mix_excluded: excludedAudioInputs(config),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),

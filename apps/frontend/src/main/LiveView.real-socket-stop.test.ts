@@ -1258,6 +1258,110 @@ describe.each(["stop_failed", "reconciling"] as const)(
 	},
 );
 
+describe("a device that settles its own Stop", () => {
+	it.each([false, true])(
+		"the watchdog never resends onto a stream the device adopted (lifecycle authority=%s)",
+		async (authority) => {
+			const { container } = render(LiveView);
+			const live = {
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				...(authority ? { stop_authority: true } : {}),
+			};
+			deliverStatus(live);
+			await endLiveStream(container);
+			await settle();
+			expect(sentCount("streaming.stop")).toBe(1);
+			// The target ended, another stream went live, and the device adopted it.
+			// The adoption's pushes are lost: only the watchdog's own read sees it.
+			answer("streaming.stop", {
+				success: false,
+				result: "stop_failed",
+				reason: "another_stream_live",
+			});
+			await settle();
+
+			await elapse(15_000);
+			answer("status.getStatus", live);
+			await settle();
+			await elapse(2_000);
+			answer("status.getStatus", live);
+			await settle();
+			// Legacy keeps today's one automatic resend; a device that settles its own
+			// Stop is only observed.
+			expect(sentCount("streaming.stop")).toBe(authority ? 1 : 2);
+			expect(queryByTestId(container, "stop-stuck-banner")).not.toBeNull();
+			if (!authority) return;
+
+			// A new press may still target the adopted stream.
+			button(container, "Retry").click();
+			await settle();
+			answer("status.getStatus", live);
+			await settle();
+			expect(sentCount("streaming.stop")).toBe(2);
+		},
+	);
+
+	it("stays observation-only for the whole Stop, even after a rollback reports no authority", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: true,
+		});
+		await endLiveStream(container);
+		await settle();
+		answer("streaming.stop", {
+			success: false,
+			result: "stop_failed",
+			reason: "authority_lost",
+		});
+		await settle();
+		// The replacement engine is live and does not settle its own Stop.
+		const rolledBack = {
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: false,
+		};
+		deliverStatus(rolledBack);
+		await elapse(15_000);
+		answer("status.getStatus", rolledBack);
+		await settle();
+		await elapse(2_000);
+		answer("status.getStatus", rolledBack);
+		await settle();
+		expect(sentCount("streaming.stop")).toBe(1);
+		expect(queryByTestId(container, "stop-stuck-banner")).not.toBeNull();
+	});
+
+	it("a later lifecycle frame without the field clears a stale authority, so a legacy device keeps its resend", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: true,
+		});
+		// The engine was replaced by one without lifecycle authority before the press.
+		const live = { is_streaming: true, stream_lifecycle: "streaming" };
+		deliverStatus(live);
+		await endLiveStream(container);
+		await settle();
+		answer("streaming.stop", {
+			success: false,
+			result: "stop_failed",
+			reason: "another_stream_live",
+		});
+		await settle();
+		await elapse(15_000);
+		answer("status.getStatus", live);
+		await settle();
+		await elapse(2_000);
+		answer("status.getStatus", live);
+		await settle();
+		expect(sentCount("streaming.stop")).toBe(2);
+	});
+});
+
 describe("Stop Retry ownership across read and dispatch", () => {
 	const live = { is_streaming: true, stream_lifecycle: "reconciling" };
 	const idle = { is_streaming: false, stream_lifecycle: "idle" };
@@ -2176,6 +2280,30 @@ describe("start refusal presentation across the socket", () => {
 			);
 		},
 	);
+
+	// One test, three attempts: the once-per-attempt toast claim outlives a test.
+	it("a Start a person's Stop cut short ends quietly; any other cancel still reports it", async () => {
+		const { container } = render(LiveView);
+		const cancelStart = async (stopCause?: "operator" | "engine_loss") => {
+			await fireEvent.click(button(container, "Start Stream"));
+			await settle();
+			answer("streaming.start", {
+				success: false,
+				result: "cancelled",
+				attemptId: `cancelled-by-${stopCause}`,
+				error: "START_CANCELLED",
+				...(stopCause === undefined ? {} : { stopCause }),
+			});
+			await settle();
+		};
+		await cancelStart("operator");
+		expect(toast.error).not.toHaveBeenCalled();
+		await cancelStart("engine_loss");
+		expect(toast.error).toHaveBeenCalledTimes(1);
+		await cancelStart();
+		expect(toast.error).toHaveBeenCalledTimes(2);
+		expect(sentCount("streaming.start")).toBe(3);
+	});
 
 	it("keeps an unpaired device failure when the local Start reply is lost", async () => {
 		render(LayoutToastHost);

@@ -33,6 +33,7 @@ import {
 	reportStartTerminalFailure,
 } from "./stream-start-retry-reporting.ts";
 import { getIsStreaming, updateStatus } from "./streaming.ts";
+import { getStreamingBackend } from "./streaming-engine.ts";
 import {
 	retireGenerationResources,
 	stopGeneration,
@@ -56,6 +57,9 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	stopRuntime: stopGeneration,
 	retireRuntime: retireGenerationResources,
 	queryRuntime: queryEngineRuntimeStreaming,
+	streamAuthority: () => getStreamingBackend().authorityPeer(),
+	stopTarget: () => getStreamingBackend().stopTarget(),
+	upgradeStop: () => getStreamingBackend().upgradeBoundStop(),
 	onEngineUnavailable: () => requestEngineReachabilityCheck("start"),
 	seedLifecycleState: (state) => {
 		streamStartedAt = undefined;
@@ -63,7 +67,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	},
 	setLifecycleState: (state) => {
 		const previous = getStreamLifecycleState();
-		updateStreamLifecycleState(state);
+		updateStreamLifecycleState(state, getStreamingBackend().authorityPeer());
 		if (previous === "starting" && state === "streaming") {
 			streamStartedAt = Date.now();
 			recordEvent(() => emitEvent("stream_started", {}));

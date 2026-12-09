@@ -45,7 +45,7 @@ attempt on it.
 |---------|-------|---------|
 | `started` | `{ result:'started', attemptId }` | The engine confirmed the stream reached PLAYING. |
 | `busy` | `{ result:'busy', attemptId }` | A concurrent start was already in flight (Todo 26 returns this for concurrent entry). |
-| `cancelled` | `{ result:'cancelled', attemptId }` | A stop arrived during start and cleanly cancelled this attempt (Todo 26). |
+| `cancelled` | `{ result:'cancelled', attemptId, stopCause? }` | A stop arrived during start and cleanly cancelled this attempt (Todo 26). `stopCause` names that Stop's cause; the Live view reports no start failure for an `operator` cancel. |
 | `failed` | `{ result:'failed', attemptId, failure: StartFailure }` | The attempt failed; `failure` carries the taxonomy. |
 
 **`busy` and `cancelled` are FIRST-CLASS results, not failure classes.** They are
@@ -127,6 +127,28 @@ A stop that cancels an in-flight start produces a first-class **`cancelled`
 StartResult** for that attempt (above); the stop call itself returns a
 `StopResult`. Todo 27 makes stop return a bounded `stopping → stopped | stop_failed`.
 
+On an engine that advertises `lifecycle-authority`, `streaming.stop` answers
+within `STOP_DEADLINE_MS` (12 s), the same bound a legacy Stop answers in:
+settled, or `stopping` while the release runs on. The device keeps observing
+until it proves release, and a later press joins that same Stop. The remote
+control channel reports `stopping` as `{ ok:false, error:'stop_pending' }`.
+A Stop's cause, peer class and target are fixed when it is pressed. With no
+target it only observes, and another live stream is adopted for a fresh press to
+stop. So right after a CeraUI restart, before startup reconcile has bound a live
+stream, the first press on such an engine writes nothing and a second press stops
+it; an old engine still stops on the first press. A Stop answered while its local
+sweep still runs keeps protection, and nothing learns the engine or admits Start
+until the old sender has exited. A legacy untargeted Stop goes out only after its own socket shows the
+engine does not settle its own Stop; an old engine still receives exactly
+today's request.
+A person's Stop is never parked behind a camera recovery on such an engine: it is
+sent at once and the engine cuts it in; a parked machine Stop shares its answer,
+never a restart. After a lost control socket, local retirement holds a Stop back
+at most `LOSS_HANDOFF_BOUND_MS` (11 s). Status carries `stop_authority: true` for
+such a device. For the whole life of a Stop that saw it, the browser watchdog
+only observes and never resends without a person's press, even after a rollback
+clears the field.
+
 The generation is registered as `starting` before awaiting D8 admission, including
 on an idle update runtime. Stop invalidates that pending generation before any
 sender/engine launch or OTA marking. An allowed admission arriving afterward
@@ -176,7 +198,7 @@ from before Start cannot establish current idle. No fresh evidence is UNKNOWN.
 | `starting` | confirmed launch → `streaming`; rolled-back failure/refusal → `idle`; Stop → `stopping`; unknown cleanup → `reconciling` | Unknown once launch is submitted |
 | `streaming` | Stop → `stopping`; query → `reconciling`; config → `reconfiguring` | Last confirmed live |
 | `reconfiguring` | applied/reverted → `streaming`; engine-confirmed rollback idle → `idle`; deadline/socket loss → `reconciling` | Live until positive contrary evidence |
-| `stopping` | acknowledged cleanup → `idle`; timeout/rejection → `stop_failed` | Unknown; last confirmed status retained |
+| `stopping` | acknowledged cleanup → `idle`; timeout/rejection → `stop_failed`; `lifecycle-authority`: another stream confirmed live, or release unproved → `reconciling` | Unknown; last confirmed status retained |
 | `stop_failed` | retry → `stopping`; authoritative query → `reconciling` | Unknown |
 | `reconciling` | authoritative idle/live → `idle`/`streaming`; unknown → remain | Unknown; last confirmed status retained |
 
@@ -517,6 +539,7 @@ streaming   → stopping      (stop requested)
 streaming   → reconciling   (backend reconnect while streaming)
 stopping    → idle          (stopped)
 stopping    → stop_failed   (stop did not settle within the bound)
+stopping    → reconciling   (target ended, release unproved or another stream holds the device)
 stop_failed → stopping      (retry the stop)
 stop_failed → idle          (reconciled / abandoned to idle)
 reconciling → streaming     (engine was streaming — adopt)

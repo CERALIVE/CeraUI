@@ -29,6 +29,7 @@ import { sendStatus } from "../../ui/status.ts";
 import { getSocketSenderId } from "../../ui/websocket-server.ts";
 import { closeAdapterLeases } from "../adapter-leases.ts";
 import { clearAsrcProbeReject, isAsrcProbeRejectResolved } from "../audio.ts";
+import type { StopRequest } from "../authority-stop.ts";
 import { setPendingAudioFollowAsrc } from "../auto-audio.ts";
 import { clearBindMapReport } from "../bind-map-disposition.ts";
 import { announceBindMapReport } from "../bind-map-notification.ts";
@@ -249,8 +250,14 @@ export async function retireGenerationResources(
 export function stopGeneration(
 	generation: number,
 	confirmUnknown = false,
+	request: StopRequest = {},
 ): Promise<void> {
 	setPendingAudioFollowAsrc(null);
+	const backend = getStreamingBackend();
+	const sweep = () => retireGenerationResources(generation);
+	// Authority settlement owns the sweep and publishes nothing itself.
+	const settled = backend.settleStop(request, sweep);
+	if (settled !== undefined) return settled;
 	return new Promise((resolve, reject) => {
 		let finishPromise: Promise<void> | undefined;
 		const finish = (
@@ -282,7 +289,7 @@ export function stopGeneration(
 
 		// Bring the engine down first (it owns the engine-first shutdown ordering),
 		// then sweep the rest once it has exited.
-		const foundEngine = getStreamingBackend().stop(
+		const foundEngine = backend.stop(
 			() => {
 				void finish();
 			},
@@ -301,7 +308,12 @@ export function stopGeneration(
 					"engine session missing while generation-owned resources remained",
 				);
 			}
-			confirmUnownedEngineStop(finish, undefined, confirmUnknown);
+			// The Stop's own facts decide when the probe answers, not a copy made before it.
+			confirmUnownedEngineStop(
+				finish,
+				undefined,
+				() => confirmUnknown || request.facts?.cause === "operator",
+			);
 		}
 	});
 }
