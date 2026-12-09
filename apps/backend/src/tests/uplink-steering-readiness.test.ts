@@ -492,6 +492,10 @@ describe("#436 startup readiness", () => {
 			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
 				lastPublication?.identity,
 			);
+			// Reconcile can yield while the change listener is still collecting.
+			expect(coordinator.appliedState()?.uplinks[0]?.identity).toBe(
+				publications.at(-1)?.identity,
+			);
 		} finally {
 			unsubscribe();
 			coordinator?.stop();

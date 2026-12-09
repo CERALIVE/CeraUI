@@ -112,6 +112,11 @@ function orderedCalls<T>(calls: readonly (readonly T[])[]): (readonly T[])[] {
 	});
 }
 
+type RecordedCall = {
+	readonly argv: readonly string[];
+	readonly submitted: readonly string[];
+};
+
 test("an OS selection logs every failed cellular interface and family once", async () => {
 	const calls: string[][] = [];
 	const logged: unknown[][] = [];
@@ -202,7 +207,7 @@ test("an OS selection logs every failed cellular interface and family once", asy
 test.each(["eth0", "wwan0"])(
 	"APT and OS profiles probe only their configured hosts, on both families, bound to %s",
 	async (ifname) => {
-		const selection = async (profile: "apt" | "os", calls: string[][]) => {
+		const selection = async (profile: "apt" | "os", log: RecordedCall[]) => {
 			const tlsAfterCertificate: boolean[] = [];
 			let certificateCompleted = false;
 			const result = await selectUpdateTransport(
@@ -216,7 +221,7 @@ test.each(["eth0", "wwan0"])(
 						key: "/tmp/client.key",
 					}),
 					run: async (argv) => {
-						calls.push([...argv]);
+						log.push({ argv, submitted: [...argv] });
 						if (argv[0] === "nmcli") {
 							assertInventoryQuery(argv);
 							return {
@@ -280,11 +285,11 @@ test.each(["eth0", "wwan0"])(
 			// Snapshot this invocation's transcript at settlement.
 			return {
 				result,
-				calls: [...calls],
+				calls: log.map(({ submitted }) => submitted),
 				tlsAfterCertificate: [...tlsAfterCertificate],
 			};
 		};
-		const aptRecorder: string[][] = [];
+		const aptRecorder: RecordedCall[] = [];
 		const {
 			result: apt,
 			calls,
@@ -355,8 +360,8 @@ test.each(["eth0", "wwan0"])(
 				argv.some((value) => value.includes("deb.debian.org/generate_204")),
 			),
 		).toBe(false);
-		const aptCallsBeforeOs = aptRecorder.length;
-		const { result: os, calls: osCalls } = await selection("os", []);
+		const osRecorder: RecordedCall[] = [];
+		const { result: os, calls: osCalls } = await selection("os", osRecorder);
 		expect(os.status).toBe("selected");
 		expect(orderedCalls(osCalls)).toEqual(
 			orderedCalls([
@@ -381,8 +386,9 @@ test.each(["eth0", "wwan0"])(
 				.filter((argv) => argv[0] === "curl")
 				.every((argv) => argv.includes(`if!${ifname}`)),
 		).toBe(true);
-		// A deferred APT call would still use its original recorder.
-		expect(aptRecorder.length).toBe(aptCallsBeforeOs);
+		// Check membership and argv through both handoffs, not just at settlement.
+		expect(aptRecorder.map(({ argv }) => argv)).toEqual(calls);
+		expect(osRecorder.map(({ argv }) => argv)).toEqual(osCalls);
 	},
 );
 
@@ -392,7 +398,7 @@ async function probeOsSignature(input: {
 	readonly httpsCode?: number;
 	readonly httpsExit?: number;
 }) {
-	const calls: string[][] = [];
+	const live: RecordedCall[] = [];
 	const selection = await selectUpdateTransport(
 		{ profile: "os", board: "rock-5b-plus", channel: "stable" },
 		{
@@ -403,7 +409,7 @@ async function probeOsSignature(input: {
 			routerIfnames: () => [],
 			dongleIfnames: () => [],
 			run: async (argv) => {
-				calls.push([...argv]);
+				live.push({ argv, submitted: [...argv] });
 				if (argv[0] === "nmcli") {
 					assertInventoryQuery(argv);
 					return {
@@ -438,6 +444,7 @@ async function probeOsSignature(input: {
 			},
 		},
 	);
+	const calls = live.map(({ submitted }) => submitted);
 	expect(orderedCalls(calls)).toEqual(
 		orderedCalls([
 			inventoryArgv,
@@ -448,13 +455,13 @@ async function probeOsSignature(input: {
 			]),
 		]),
 	);
-	return { selection, calls };
+	return { selection, calls, live };
 }
 
 test.each([404, 410])(
 	"a verified images.ceralive.tv signature %i keeps the healthy eth0/IPv4 selectable",
 	async (httpsCode) => {
-		const { selection, calls } = await probeOsSignature({ httpsCode });
+		const { selection, calls, live } = await probeOsSignature({ httpsCode });
 		expect(selection.status).toBe("selected");
 		if (selection.status !== "selected") return;
 		expect(selection.selected.candidate.ifname).toBe("eth0");
@@ -473,6 +480,7 @@ test.each([404, 410])(
 				["-k", "--insecure", "-L", "--location"].includes(arg),
 			),
 		).toBe(false);
+		expect(live.map(({ argv }) => argv)).toEqual(calls);
 	},
 );
 
