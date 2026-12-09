@@ -360,6 +360,7 @@ test.each(["eth0", "wwan0"])(
 				argv.some((value) => value.includes("deb.debian.org/generate_204")),
 			),
 		).toBe(false);
+		expect(aptRecorder.map(({ argv }) => argv)).toEqual(calls);
 		const osRecorder: RecordedCall[] = [];
 		const { result: os, calls: osCalls } = await selection("os", osRecorder);
 		expect(os.status).toBe("selected");
@@ -455,6 +456,7 @@ async function probeOsSignature(input: {
 			]),
 		]),
 	);
+	expect(live.map(({ argv }) => argv)).toEqual(calls);
 	return { selection, calls, live };
 }
 
