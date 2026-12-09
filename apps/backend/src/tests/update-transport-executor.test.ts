@@ -117,6 +117,11 @@ type RecordedCall = {
 	readonly submitted: readonly string[];
 };
 
+type SettledCalls = {
+	calls: readonly (readonly string[])[];
+	tlsAfterCertificate: readonly boolean[];
+};
+
 test("an OS selection logs every failed cellular interface and family once", async () => {
 	const calls: string[][] = [];
 	const logged: unknown[][] = [];
@@ -204,13 +209,23 @@ test("an OS selection logs every failed cellular interface and family once", asy
 	}
 });
 
-test.each(["eth0", "wwan0"])(
-	"APT and OS profiles probe only their configured hosts, on both families, bound to %s",
-	async (ifname) => {
-		const selection = async (profile: "apt" | "os", log: RecordedCall[]) => {
+// Each caller handoff keeps one earlier checkpoint for the live argv checks.
+test.each([
+	["eth0", "adopted"],
+	["eth0", "awaited"],
+	["wwan0", "adopted"],
+	["wwan0", "awaited"],
+] as const)(
+	"APT and OS profiles probe only their configured hosts, on both families, bound to %s (%s caller handoff)",
+	async (ifname, handoff) => {
+		const selection = async (
+			profile: "apt" | "os",
+			log: RecordedCall[],
+			settled: SettledCalls,
+		) => {
 			const tlsAfterCertificate: boolean[] = [];
 			let certificateCompleted = false;
-			const result = await selectUpdateTransport(
+			const result = selectUpdateTransport(
 				{ profile, board: "rock-5b-plus", channel: "stable" },
 				{
 					listIfnames: () => [ifname],
@@ -282,19 +297,25 @@ test.each(["eth0", "wwan0"])(
 					dongleIfnames: () => [],
 				},
 			);
-			// Snapshot this invocation's transcript at settlement.
-			return {
-				result,
-				calls: log.map(({ submitted }) => submitted),
-				tlsAfterCertificate: [...tlsAfterCertificate],
+			// Both handoffs snapshot the transcript when the selector settles.
+			const snapshot = () => {
+				settled.calls = log.map(({ submitted }) => submitted);
+				settled.tlsAfterCertificate = [...tlsAfterCertificate];
 			};
+			if (handoff === "awaited") {
+				// Settle here, then hand the caller a plain value one turn earlier.
+				const selected = await result;
+				snapshot();
+				return selected;
+			}
+			// The caller adopts the selector promise, as the original fixture did.
+			void result.then(snapshot, () => {}); // Rejection still reaches the caller.
+			return result;
 		};
 		const aptRecorder: RecordedCall[] = [];
-		const {
-			result: apt,
-			calls,
-			tlsAfterCertificate,
-		} = await selection("apt", aptRecorder);
+		const aptSettled: SettledCalls = { calls: [], tlsAfterCertificate: [] };
+		const apt = await selection("apt", aptRecorder, aptSettled);
+		const { calls, tlsAfterCertificate } = aptSettled;
 		expect(apt.status).toBe("selected");
 		if (apt.status === "selected") {
 			expect(apt.selected.family).toBe(4);
@@ -362,7 +383,9 @@ test.each(["eth0", "wwan0"])(
 		).toBe(false);
 		expect(aptRecorder.map(({ argv }) => argv)).toEqual(calls);
 		const osRecorder: RecordedCall[] = [];
-		const { result: os, calls: osCalls } = await selection("os", osRecorder);
+		const osSettled: SettledCalls = { calls: [], tlsAfterCertificate: [] };
+		const os = await selection("os", osRecorder, osSettled);
+		const { calls: osCalls } = osSettled;
 		expect(os.status).toBe("selected");
 		expect(orderedCalls(osCalls)).toEqual(
 			orderedCalls([
@@ -499,7 +522,7 @@ test.each([302, 303, 307])(
 	},
 );
 
-test("a 200-with-body on the HTTP connectivity probe remains captive", async () => {
+test("an HTTP 204 with a body on the connectivity probe remains captive", async () => {
 	const { selection } = await probeOsSignature({ httpBody: "portal" });
 	expect(selection.status).toBe("none");
 	expect(
