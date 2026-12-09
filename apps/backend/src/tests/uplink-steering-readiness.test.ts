@@ -13,6 +13,7 @@ import {
 	resetNetifSnapshotForTest,
 	updateNetif,
 } from "../modules/network/network-interfaces.ts";
+import * as usbScan from "../modules/network/router-cellular-scan.ts";
 import {
 	defaultRouterCellularScanDeps,
 	identityDeadlineExpired,
@@ -413,8 +414,10 @@ describe("#436 startup readiness", () => {
 		const fixture = constructedTwinDeps();
 		spyOn(defaultRouterCellularScanDeps, "resolveLink").mockImplementation(
 			async (path) => {
-				entered.resolve();
-				await gate.promise;
+				if (path === "/sys/class/net/wwu1c2/device") {
+					entered.resolve();
+					await gate.promise;
+				}
 				return fixture.resolveLink(path);
 			},
 		);
@@ -429,6 +432,18 @@ describe("#436 startup readiness", () => {
 		);
 		spyOn(runner, "run").mockImplementation(async (bin) =>
 			bin === "ifconfig" ? output : "",
+		);
+		const scanRequests: {
+			readonly ifnames: readonly string[];
+			readonly result: Promise<boolean>;
+		}[] = [];
+		const realRefresh = usbScan.refreshUsbNetMarkers;
+		spyOn(usbScan, "refreshUsbNetMarkers").mockImplementation(
+			(ifnames, deps, options) => {
+				const result = realRefresh(ifnames, deps, options);
+				scanRequests.push({ ifnames: [...ifnames].sort(), result });
+				return result;
+			},
 		);
 		const publications: {
 			readonly covered: boolean;
@@ -451,7 +466,13 @@ describe("#436 startup readiness", () => {
 				publication.then(() => "publication"),
 			]);
 			expect(first).toBe("scan");
+			const producerScan = scanRequests.at(-1);
+			expect(producerScan?.ifnames).toEqual(["wlan0", "wwu1c2"]);
+			const beforeCadence = scanRequests.length;
 			cadence = refreshRouterCellularState();
+			const cadenceScans = scanRequests.slice(beforeCadence);
+			expect(cadenceScans.map(({ ifnames }) => ifnames)).toEqual([["wlan0"]]);
+			expect(cadenceScans[0]?.result).toBe(producerScan?.result);
 			expect(getNetworkInterfaces().wwu1c2).toBeUndefined();
 			// Let a publisher that skipped the scan wait run while coverage is held.
 			await new Promise<void>((resolve) => setImmediate(resolve));
