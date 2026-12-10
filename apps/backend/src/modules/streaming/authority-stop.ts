@@ -4,12 +4,17 @@ import {
 	type EventParams,
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	LIFECYCLE_AUTHORITY_FEATURE,
+	STATUS_SNAPSHOT_FEATURE,
 	type StopCause,
 	type Subscription,
 } from "@ceralive/cerastream";
 import type { StopResult } from "@ceraui/rpc/schemas";
 import type { StreamStopCause } from "./armed-stream-marker.ts";
 import { STOP_DEADLINE_MS } from "./start-lifecycle-timing.ts";
+import {
+	RETIREMENT_OBSERVER_LIMIT_MS,
+	retirementStep,
+} from "./stop-retirement-state.ts";
 
 /** Release and local sweep, once the engine no longer reports the stream live. */
 export const STOP_RELEASE_DEADLINE_MS = 25_000;
@@ -25,6 +30,11 @@ export const AUTHORITY_STOP_BACKSTOP_MS =
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000] as const;
 const RECONNECT_MAX_DELAY_MS = 5_000;
 
+export type LegacyStopProof = {
+	readonly attempt: string;
+	readonly instance: string | undefined;
+};
+
 /** A Stop's facts, fixed when it is admitted; only a person's press upgrades `cause`. */
 export type StopFacts = {
 	cause: StreamStopCause | undefined;
@@ -32,12 +42,39 @@ export type StopFacts = {
 	readonly authority: boolean;
 	/** The stream this Stop may write to; without one it only observes and adopts. */
 	readonly target: BoundStream | undefined;
+	/** This ticket admitted a confirmed live session, not an idle resend. */
+	retiringLive?: boolean;
+	failureReported?: boolean;
+	stopAnswered?: true;
+	/** The legacy peer that received Stop, including one with no UUID. */
+	legacy?: {
+		readonly instance: string | undefined;
+		readonly settleAdmission?: (
+			request: StopRequest,
+			sweep: () => Promise<void>,
+		) => Promise<void> | undefined;
+		retirement?: LegacyStopProof;
+		settlement?: "released";
+	};
+	/** Terminal on the original instance, even if local cleanup also fails. */
+	quarantined?: boolean;
+	/** A replacement cannot clear this hold or start another passive flight. */
+	replacement?: boolean;
+	/** Once a peer calls this retirement, reconnect never reverts to bare vacancy. */
+	matchingRequired?: boolean;
+	/** A successful sweep is not repeated just to re-read release. */
+	swept?: boolean;
 };
 
 export type StopRequest = {
 	/** Absent: a Stop admitted without authority, on the legacy route. */
 	readonly facts?: StopFacts;
 	readonly observeOnly?: boolean;
+	readonly requireRelease?: boolean;
+	readonly recoverAdmission?: boolean;
+	readonly noteAdmissionHandback?: () => void;
+	readonly noteRetiring?: () => void;
+	readonly noteQuarantined?: () => void;
 };
 
 export class StreamStopUnconfirmed extends Error {
@@ -47,6 +84,46 @@ export class StreamStopUnconfirmed extends Error {
 		super(reason);
 		this.retiring = retiring;
 	}
+}
+
+export class LocalStopCleanupFailed extends StreamStopUnconfirmed {
+	constructor(error: unknown) {
+		super(error instanceof Error ? error.message : "local_cleanup_failed");
+	}
+}
+
+export class StreamStopQuarantined extends StreamStopUnconfirmed {
+	constructor(retiring?: Promise<void>) {
+		super("quarantined", retiring);
+	}
+}
+
+/** Transport loss may recover; a different producer is not a transport loss. */
+export class StopPeerReplaced extends StreamStopUnconfirmed {
+	constructor(retiring?: Promise<void>) {
+		super("authority_lost", retiring);
+	}
+}
+
+export function needsMatchingStopRelease(
+	error: unknown,
+	target?: BoundStream,
+): boolean {
+	return (
+		error instanceof LocalStopCleanupFailed ||
+		(target !== undefined &&
+			error instanceof Error &&
+			(error.message === "release_deadline" ||
+				error.message === "launch_unfenced" ||
+				error.message === "transaction_deadline" ||
+				error.message === "stop_timeout")) ||
+		(error instanceof StreamStopUnconfirmed &&
+			(error.message === "authority_lost" ||
+				error.message === "local_cleanup_failed" ||
+				error.message === "sweep_deadline" ||
+				error.message === "retirement_unconfirmed" ||
+				error.message === "quarantined"))
+	);
 }
 export class StreamReplacedDuringStop extends Error {
 	readonly retiring: Promise<void> | undefined;
@@ -94,7 +171,6 @@ export type BoundStream = {
 	readonly id: string;
 	dispatched: boolean;
 	launchAnswered: boolean;
-	stopAnswered: boolean;
 	stopWritten: boolean;
 };
 
@@ -108,7 +184,6 @@ export function newBoundStream(
 		id,
 		dispatched: false,
 		launchAnswered: adopted,
-		stopAnswered: false,
 		stopWritten: false,
 	};
 }
@@ -138,6 +213,24 @@ export function engineStopCause(cause: StreamStopCause | undefined): StopCause {
 	return cause === "operator" || cause === "reconfigure" ? cause : "client";
 }
 
+export function quarantineTarget(
+	instance: string | undefined,
+	frame: Status,
+): BoundStream | undefined {
+	const id = frame.stream_id;
+	if (
+		instance !== undefined &&
+		id !== undefined &&
+		frame.vacant === false &&
+		frame.state === "stopping" &&
+		!frame.streaming &&
+		frame.last_end?.stream_id === id &&
+		frame.last_end.outcome === "quarantined"
+	)
+		return newBoundStream(instance, id, true);
+	return undefined;
+}
+
 /** One authority frame, judged alone: a missed or replayed frame only delays. */
 export function admissionDecision(
 	frame: Status,
@@ -165,6 +258,18 @@ export type BoundFlight = {
 	readonly upgrade: () => void;
 };
 
+/** Only admission can trust legacy Idle; the old Stop is never confirmed here. */
+function canReadStopHandback(
+	instance: string | undefined,
+	authority: boolean,
+	facts: StopFacts,
+): boolean {
+	if (facts.authority && !authority) return false;
+	if (instance === undefined) return !authority;
+	const old = facts.target?.instance ?? facts.legacy?.instance;
+	return old !== undefined ? instance !== old : facts.legacy !== undefined;
+}
+
 /**
  * Settle one Stop from its admitted facts: write at most one targeted Stop (a
  * person's later press adds one `operator` write), then read authority
@@ -178,38 +283,56 @@ export function settleBound(
 	facts: StopFacts,
 	observeOnly: boolean,
 	sweep: () => Promise<void>,
+	request: Pick<
+		StopRequest,
+		| "requireRelease"
+		| "noteRetiring"
+		| "noteQuarantined"
+		| "recoverAdmission"
+		| "noteAdmissionHandback"
+	> = {},
 ): BoundFlight {
 	const target = facts.target;
+	const checkingHandback = request.recoverAdmission === true;
+	let replacement: { readonly instance: string | undefined } | undefined;
 	const settled = Promise.withResolvers<void>();
 	let done = false;
 	let phase: "A" | "B" | undefined;
 	let deadline: Timer | undefined;
 	let reconnect: Timer | undefined;
+	let opening: object | undefined;
 	let client: CerastreamClient | undefined;
+	let upgradeClient: CerastreamClient | undefined;
+	let upgrading = false;
 	let subscription: Subscription | undefined;
 	let attempts = 0;
 	/** The cause this flight put on the wire. */
 	let written: StopCause | undefined;
 	/** An open already passed its write point: a later upgrade writes itself. */
 	let decided = false;
-	let processChanged = false;
+	let retiring = false;
+	let retirementDeadline: Timer | undefined;
 	let swept: "no" | "running" | "done" = "no";
 	let sweeping: Promise<void> | undefined;
 	let after: Outcome | undefined;
 	// Read at write time, so a press that joins before the write makes it the person's.
+	const readOnlyRecovery =
+		checkingHandback ||
+		facts.quarantined === true ||
+		(request.requireRelease === true && facts.matchingRequired === true);
 	const wanted = (): StopCause | undefined => {
-		if (target === undefined || processChanged) return undefined;
+		if (target === undefined || readOnlyRecovery) return undefined;
 		if (facts.cause === "operator") return "operator";
 		return observeOnly ? undefined : engineStopCause(facts.cause);
 	};
 	const fenced = () =>
-		processChanged ||
 		target === undefined ||
 		!target.dispatched ||
 		target.launchAnswered ||
-		target.stopAnswered;
+		facts.stopAnswered === true;
 
 	const detach = () => {
+		opening = undefined;
 		subscription?.close();
 		subscription = undefined;
 		const stale = client;
@@ -221,13 +344,24 @@ export function settleBound(
 		done = true;
 		if (deadline !== undefined) io.cancel(deadline);
 		if (reconnect !== undefined) io.cancel(reconnect);
+		if (retirementDeadline !== undefined) io.cancel(retirementDeadline);
 		detach();
+		const upgrade = upgradeClient;
+		upgradeClient = undefined;
+		void upgrade?.close().catch(() => undefined);
 		// The peer's answer is final here; local retirement may not be.
 		const retiring = swept === "running" ? sweeping : undefined;
 		if (outcome.kind === "released") settled.resolve();
 		else if (outcome.kind === "replaced")
 			settled.reject(new StreamReplacedDuringStop(retiring));
-		else settled.reject(new StreamStopUnconfirmed(outcome.reason, retiring));
+		else
+			settled.reject(
+				facts.quarantined
+					? new StreamStopQuarantined(retiring)
+					: outcome.reason === "authority_lost" && facts.replacement
+						? new StopPeerReplaced(retiring)
+						: new StreamStopUnconfirmed(outcome.reason, retiring),
+			);
 	};
 	const expiryReason = () => {
 		// An outcome already decided, waiting only on the sweep, keeps its reason.
@@ -241,15 +375,28 @@ export function settleBound(
 		phase = next;
 		if (deadline !== undefined) io.cancel(deadline);
 		deadline = io.schedule(
-			() => finish({ kind: "unconfirmed", reason: expiryReason() }),
+			() => {
+				deadline = undefined;
+				if (retiring && client !== undefined && swept === "no") return;
+				finish({ kind: "unconfirmed", reason: expiryReason() });
+			},
 			next === "A"
 				? INTERNAL_TRANSITION_WORST_CASE_BOUND_MS
 				: STOP_RELEASE_DEADLINE_MS,
 		);
 	};
 	const retry = () => {
-		if (done) return;
+		if (checkingHandback) {
+			finish({ kind: "unconfirmed", reason: "release_unproven" });
+			return;
+		}
+		if (done || reconnect !== undefined || facts.replacement) return;
 		detach();
+		retiring = false;
+		if (deadline === undefined) {
+			phase = undefined;
+			arm("B");
+		}
 		const delay = RECONNECT_DELAYS_MS[attempts] ?? RECONNECT_MAX_DELAY_MS;
 		attempts += 1;
 		reconnect = io.schedule(() => {
@@ -257,16 +404,36 @@ export function settleBound(
 			void open();
 		}, delay);
 	};
+	const noteRetirement = () => {
+		retiring = true;
+		facts.matchingRequired = true;
+		request.noteRetiring?.();
+		retirementDeadline ??= io.schedule(() => {
+			finish({ kind: "unconfirmed", reason: "retirement_unconfirmed" });
+		}, RETIREMENT_OBSERVER_LIMIT_MS);
+	};
 	const startSweep = () => {
+		if (deadline === undefined) {
+			phase = undefined;
+			arm("B");
+		}
 		swept = "running";
-		sweeping = sweep();
+		try {
+			sweeping = facts.swept ? Promise.resolve() : sweep();
+		} catch (error) {
+			sweeping = Promise.reject(error);
+		}
 		void sweeping.then(
 			() => {
+				// Cleanup retains the Stop's ownership until its sweep retires.
+				facts.swept = true;
 				if (done) return;
 				swept = "done";
 				if (after !== undefined) finish(after);
 				else {
 					// Only a subscription opened after the sweep may confirm vacancy.
+					if (reconnect !== undefined) io.cancel(reconnect);
+					reconnect = undefined;
 					detach();
 					void open();
 				}
@@ -282,28 +449,101 @@ export function settleBound(
 		if (swept === "done") finish(outcome);
 		else if (swept === "no") startSweep();
 	};
-	const judge = (frame: Status, afterSweep: boolean) => {
+	const quarantine = () => {
+		facts.quarantined = true;
+		facts.matchingRequired = true;
+		request.noteQuarantined?.();
+		settleAfterSweep({ kind: "unconfirmed", reason: "quarantined" });
+	};
+	const judge = (
+		frame: Status,
+		afterSweep: boolean,
+		authority: boolean,
+		sameAuthority: boolean,
+		instance: string | undefined,
+	) => {
+		if (done || (facts.quarantined && !checkingHandback)) return;
+		if (checkingHandback) {
+			if (
+				(authority && frame.vacant !== true) ||
+				frame.vacant === false ||
+				frame.state !== "idle" ||
+				frame.streaming ||
+				frame.stream_id !== undefined ||
+				(sameAuthority &&
+					(!fenced() ||
+						frame.last_end?.stream_id !== target?.id ||
+						frame.last_end?.outcome !== "released"))
+			) {
+				finish({ kind: "unconfirmed", reason: "release_unproven" });
+				return;
+			}
+			const step =
+				retirementStep[swept === "done" ? "swept" : "waiting"].matching;
+			if (step === "release" && afterSweep) {
+				const legacy = facts.legacy?.retirement;
+				const sameLegacyRelease =
+					!authority &&
+					legacy !== undefined &&
+					instance === legacy.instance &&
+					frame.stop_settlement?.attempt_id === legacy.attempt &&
+					frame.stop_settlement.outcome === "released";
+				// Only the initial verifier already has a successful reply from this peer.
+				const sameLegacyReply =
+					request.requireRelease !== true &&
+					!authority &&
+					facts.legacy !== undefined &&
+					instance === facts.legacy.instance;
+				if (!sameAuthority && !sameLegacyRelease && !sameLegacyReply)
+					request.noteAdmissionHandback?.();
+				finish({ kind: "released" });
+			} else if (step === "sweep" && swept === "no") startSweep();
+			return;
+		}
 		const decision = admissionDecision(frame, target?.id);
 		if (decision === undefined || done) return;
 		switch (decision) {
 			case "target_live":
+				retiring = false;
 				arm("A");
 				return;
 			case "ending":
+				noteRetirement();
+				arm("B");
+				return;
 			case "pending":
 				arm("B");
 				return;
 			case "quarantined":
-				settleAfterSweep({ kind: "unconfirmed", reason: "quarantined" });
+				quarantine();
 				return;
 			case "other_live":
 				settleAfterSweep({ kind: "replaced" });
 				return;
-			case "vacant":
+			case "vacant": {
+				if (
+					target !== undefined &&
+					frame.last_end?.stream_id === target.id &&
+					frame.last_end.outcome === "quarantined"
+				) {
+					quarantine();
+					return;
+				}
+				if (
+					(request.requireRelease === true ||
+						facts.matchingRequired === true) &&
+					(target === undefined ||
+						frame.last_end?.stream_id !== target.id ||
+						frame.last_end.outcome !== "released")
+				)
+					return;
 				arm("B");
 				if (!fenced()) return;
-				if (swept === "no") startSweep();
-				else if (swept === "done" && afterSweep) finish({ kind: "released" });
+				const next =
+					retirementStep[swept === "done" ? "swept" : "waiting"].matching;
+				if (next === "sweep" && swept === "no") startSweep();
+				else if (next === "release" && afterSweep) finish({ kind: "released" });
+			}
 		}
 	};
 	const writeStop = async (
@@ -311,47 +551,98 @@ export function settleBound(
 		stream: BoundStream,
 		cause: StopCause,
 	) => {
+		const ownsSocket = () =>
+			!done && (client === next || upgradeClient === next);
+		if (!ownsSocket()) return false;
 		written = cause;
 		stream.stopWritten = true;
 		try {
 			const reply = await next.stop({ attempt_id: stream.id, cause });
-			stream.stopAnswered = true;
-			if (reply.outcome === "quarantined")
-				settleAfterSweep({ kind: "unconfirmed", reason: "quarantined" });
+			if (!ownsSocket()) return false;
+			facts.stopAnswered = true;
+			if (reply.outcome === "retiring" && reply.attempt_id === stream.id) {
+				noteRetirement();
+			}
+			if (reply.outcome === "quarantined" && reply.attempt_id === stream.id)
+				quarantine();
 			return true;
 		} catch (error) {
 			// A typed refusal is still the engine's answer to this Stop.
-			if (error instanceof CerastreamRpcError) {
-				stream.stopAnswered = true;
+			if (ownsSocket() && error instanceof CerastreamRpcError) {
+				facts.stopAnswered = true;
 				return true;
 			}
 			return false;
 		}
 	};
 	const open = async () => {
+		const attempt = {};
+		opening = attempt;
 		let next: CerastreamClient;
 		try {
 			next = await io.connect();
 		} catch {
-			retry();
+			if (opening === attempt) retry();
 			return;
 		}
-		if (done) {
+		if (done || opening !== attempt) {
 			void next.close().catch(() => undefined);
 			return;
 		}
+		opening = undefined;
 		client = next;
 		try {
 			const instance = next.hello.instance_id;
-			if (instance === undefined || instance !== target?.instance) {
+			let authority = true;
+			let snapshot = true;
+			let sameAuthority = false;
+			if (checkingHandback) {
+				const { features } = await next.getCapabilities();
+				if (done || client !== next) return;
+				authority = features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true;
+				sameAuthority =
+					authority && instance !== undefined && instance === target?.instance;
+				if (
+					(replacement !== undefined && instance !== replacement.instance) ||
+					(sameAuthority
+						? facts.quarantined === true || facts.replacement === true
+						: !canReadStopHandback(instance, authority, facts) &&
+							(authority ||
+								facts.quarantined ||
+								facts.replacement ||
+								instance !== facts.legacy?.instance))
+				) {
+					finish({ kind: "unconfirmed", reason: "release_unproven" });
+					return;
+				}
+				replacement = { instance };
+				snapshot =
+					authority || features?.includes(STATUS_SNAPSHOT_FEATURE) === true;
+			} else if (instance === undefined || instance !== target?.instance) {
 				// This socket's own negotiation decides; a stale binding never does.
-				if (!(await speaksAuthority(next))) {
-					// The stream lived in a process that is gone: retire its local side first.
+				const speaks = await speaksAuthority(next);
+				if (done || client !== next) return;
+				if (!speaks) {
+					// Retire only the local sender. The peer cannot confirm this Stop.
+					facts.replacement = true;
 					settleAfterSweep({ kind: "unconfirmed", reason: "authority_lost" });
 					return;
 				}
 				// The target lived in a process that has since been replaced.
-				if (target !== undefined) processChanged = true;
+				if (target !== undefined) {
+					const previous = next.hello.previous_stream;
+					if (
+						previous?.instance_id === target.instance &&
+						previous.stream_id === target.id &&
+						previous.end?.outcome === "quarantined"
+					) {
+						quarantine();
+						return;
+					}
+					facts.replacement = true;
+					settleAfterSweep({ kind: "unconfirmed", reason: "authority_lost" });
+					return;
+				}
 			}
 			if (done || client !== next) return;
 			decided = true;
@@ -362,16 +653,21 @@ export function settleBound(
 				written === undefined &&
 				!(await writeStop(next, target, cause))
 			) {
-				retry();
+				if (client === next) retry();
 				return;
 			}
 			if (done || client !== next) return;
 			const afterSweep = swept === "done";
-			subscription = await next.subscribeEvents(
-				{ topics: ["status"], snapshot: true, authority: true },
+			const observed = await next.subscribeEvents(
+				{
+					topics: ["status"],
+					...(snapshot && { snapshot: true }),
+					...(authority && { authority: true }),
+				},
 				(event) => {
-					if (client === next && event.type === "status")
-						judge(event, afterSweep);
+					if (client !== next || event.type !== "status") return;
+					if (checkingHandback && snapshot && event.snapshot !== true) return;
+					judge(event, afterSweep, authority, sameAuthority, instance);
 				},
 				{
 					onDisconnect: () => {
@@ -379,30 +675,44 @@ export function settleBound(
 					},
 				},
 			);
+			if (done || client !== next) observed.close();
+			else subscription = observed;
 		} catch {
 			if (client === next) retry();
 		}
 	};
 	const upgrade = () => {
-		if (done || processChanged || target === undefined) return;
-		if (written === "operator") return;
+		if (done || target === undefined || readOnlyRecovery || facts.quarantined)
+			return;
+		if (written === "operator" || upgrading) return;
 		// Not at its write point yet: the open reads the person's cause itself.
 		if (written === undefined && !decided) return;
-		written = "operator";
-		target.stopWritten = true;
+		upgrading = true;
 		void (async () => {
 			const next = await io.connect();
-			try {
-				if (next.hello.instance_id !== target.instance) return;
-				await next.stop({ attempt_id: target.id, cause: "operator" });
-				target.stopAnswered = true;
-			} finally {
+			if (
+				done ||
+				facts.quarantined ||
+				facts.replacement ||
+				next.hello.instance_id !== target.instance
+			) {
 				await next.close();
+				return;
+			}
+			upgradeClient = next;
+			try {
+				await writeStop(next, target, "operator");
+			} finally {
+				if (upgradeClient === next) {
+					upgradeClient = undefined;
+					await next.close();
+				}
 			}
 		})().catch((error: unknown) =>
 			io.warn("authority stop: operator upgrade failed", { error }),
 		);
 	};
+	if (checkingHandback && facts.swept) swept = "done";
 	arm("B");
 	void open();
 	return { settled: settled.promise, upgrade };

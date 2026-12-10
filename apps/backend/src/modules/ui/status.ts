@@ -66,6 +66,7 @@ import { getSourcesMessage } from "../streaming/sources.ts";
 import {
 	getStreamLifecycleState,
 	getStreamStopAuthority,
+	streamStopRestartStatus,
 } from "../streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../streaming/streaming.ts";
 import { CPU_EVENT, getCpuInfo } from "../system/cpu.ts";
@@ -91,6 +92,9 @@ export type StatusResponseMessage = {
 	audio_off_active?: boolean | undefined;
 	stream_lifecycle?: ReturnType<typeof getStreamLifecycleState>;
 	stop_authority?: boolean;
+	stop_restart_required?: boolean;
+	stop_restart_recovered?: boolean;
+	stop_outcome_id?: string | null;
 	available_updates?: ReturnType<typeof getAvailableUpdates>;
 	updating?: ReturnType<typeof getSoftUpdateStatus>;
 	update_state?: ReturnType<typeof getUpdateState>;
@@ -132,6 +136,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),

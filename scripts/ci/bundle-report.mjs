@@ -352,6 +352,8 @@ function check(label, actual, allowed, baseline) {
 	process.stdout.write(
 		`${verdict.padEnd(5)} ${label.padEnd(34)} ${kib(actual).padStart(11)} of ${kib(allowed).padStart(11)}${delta}\n`,
 	);
+	if (process.argv.includes('--exact'))
+		process.stdout.write(`bytes ${label}: ${actual} / ${allowed}\n`);
 	if (actual > allowed) {
 		failures.push(`${label}: ${actual} B exceeds the ${allowed} B budget by ${actual - allowed} B`);
 	}

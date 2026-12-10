@@ -24,6 +24,7 @@ if (process.env.CI === 'true') {
 export default defineConfig({
 	plugins: [persistPlugin(), svelte({ compilerOptions: { hmr: false } })],
 	define: {
+		__DEVICE_AUDIO_DELAY__: 'true',
 		__APP_VERSION__: JSON.stringify('0.0.0-test'),
 		__BRAND_CONFIG__: JSON.stringify({
 			siteName: BUILD_BRAND.siteName,

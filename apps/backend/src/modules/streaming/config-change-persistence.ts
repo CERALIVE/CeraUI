@@ -76,8 +76,7 @@ function writeFields(fields: StagedConfigFields): void {
 
 /**
  * `applied` is the ONLY path that touches `config.json`. Every other outcome
- * leaves the persisted values exactly as they were, because those values are
- * still what the engine is running.
+ * leaves the persisted values alone without asserting what is on air.
  *
  * Both retire only `attemptId`'s stage: an attempt that never held it has
  * nothing to commit or abandon, whatever another attempt has staged.

@@ -4,8 +4,8 @@
  * lane (`compositionWrites`). With the device's answers held, a drag released
  * while an earlier one is unanswered waits; a newer change on the card (a
  * layout tap, turning composition off) drops that waiting drag, so it is never
- * sent after the operator's newer choice. A Start or a Stop drops nothing: what
- * was made before it is sent before it. Writes still queued at Stop save only;
+ * sent after the operator's newer choice. A Start follows earlier edits; a Stop
+ * sends before any held reply. Writes still queued at Stop save only;
  * other writes' `apply_now` follows the session when the write is sent.
  */
 import type {
@@ -43,6 +43,7 @@ const session = vi.hoisted(() => ({ streaming: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfigChange: () => undefined,
 	getIsStreaming: () => session.streaming,
+	getStatus: () => undefined,
 }));
 
 import { startStreaming, stopStreaming } from "$lib/helpers/SystemHelper";
@@ -313,26 +314,30 @@ describe("Start and Stop wait in the same lane", () => {
 		expect(device.log()[1]).toEqual(["setConfig", { composition_rect: FIRST }]);
 	});
 
-	it("live: an in-flight drag applies, the waiting drag saves before Stop, and a drag after Stop saves while idle", async () => {
+	it("live: Stop cuts the in-flight drag and the waiting drag saves only after Stop", async () => {
 		const device = renderBoth(true);
 		await drag(-256, 0, 1);
 		await drag(0, 144, 2);
 		const stopped = stopStreaming();
+		expect(device.log()).toEqual([
+			["setConfig", { composition_rect: FIRST, apply_now: true }],
+			["stop", undefined],
+		]);
 
 		device.answer(APPLIED);
-		await waitFor(() => expect(device.log()).toHaveLength(2));
-		device.answer(SAVED);
-		await waitFor(() => expect(device.log()).toHaveLength(3));
 		session.streaming = false;
 		device.answer(STOPPED);
 		await stopped;
+		await waitFor(() => expect(device.log()).toHaveLength(3));
+		device.answer(SAVED);
+		await waitFor(() => expect(device.waiting()).toBe(0));
 		await drag(-128, 0, 3);
 		await waitFor(() => expect(device.log()).toHaveLength(4));
 		device.answer(SAVED);
 		expect(device.log()).toEqual([
 			["setConfig", { composition_rect: FIRST, apply_now: true }],
-			["setConfig", { composition_rect: SECOND }],
 			["stop", undefined],
+			["setConfig", { composition_rect: SECOND }],
 			[
 				"setConfig",
 				{ composition_rect: { x: 0.25, y: 0.05, width: 0.5, height: 0.5 } },

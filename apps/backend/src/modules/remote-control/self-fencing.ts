@@ -116,7 +116,7 @@ async function defaultSubsystemReady(type: SelfFencingType): Promise<boolean> {
  */
 export interface SelfFencingDeps {
 	/** Best-effort result-frame sink (spec §6). Defaults to the live channel. */
-	sendResult: (frame: Result) => boolean;
+	sendResult: (frame: Result) => void;
 	/** Resource-mutation handlers, one per self_fencing op type. */
 	ops: SelfFencingOps;
 	/** Watchdog window in milliseconds (spec §7 — defaults to 30s, not negotiated). */

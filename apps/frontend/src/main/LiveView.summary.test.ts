@@ -42,6 +42,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 	return {
 		getConfig: () => ({ relay_server: "fra", max_br: 6000, pipeline: "hdmi" }),
 		getIsStreaming: () => streamingFlag.value,
+		getDeviceStopProgress: () => false,
 		getSensors: () => ({}),
 		getLinkTelemetry: () => null,
 		getAudioLevel: () => undefined,

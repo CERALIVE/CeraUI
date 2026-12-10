@@ -2,6 +2,7 @@ import {
 	isLegalLifecycleTransition,
 	type LifecycleState,
 } from "@ceraui/rpc/schemas";
+import type { StreamProfile } from "./stream-profile.ts";
 import type { StreamSessionOrchestratorDeps } from "./stream-session-orchestrator.ts";
 
 export type SessionOwner = {
@@ -39,14 +40,21 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 		epoch++;
 		return capture();
 	};
-	const transition = (next: LifecycleState): boolean => {
-		if (state === next && published) return true;
+	const canTransition = (next: LifecycleState): boolean => {
 		if (state !== next && !isLegalLifecycleTransition(state, next)) {
 			deps.invariantViolation?.(state, next);
 			return false;
 		}
+		return true;
+	};
+	const transition = (
+		next: LifecycleState,
+		profile?: StreamProfile,
+	): boolean => {
+		if (state === next && published) return true;
+		if (!canTransition(next)) return false;
 		state = next;
-		deps.setLifecycleState?.(state);
+		deps.setLifecycleState?.(state, profile);
 		published = true;
 		return true;
 	};
@@ -63,8 +71,24 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 		owner: SessionOwner,
 		next: LifecycleState,
 		liveness: SessionLiveness,
+		profile?: StreamProfile,
 	): boolean => {
-		if (!owns(owner) || !transition(next)) return false;
+		if (!owns(owner) || !canTransition(next)) return false;
+		if (liveness === "idle") {
+			try {
+				protectionRequired = deps.unmarkStreamingForOta?.() === false;
+			} catch {
+				protectionRequired = true;
+			}
+			if (!protectionRequired) protectedForOta = false;
+		}
+		if (
+			!transition(
+				liveness === "idle" && protectionRequired ? "reconciling" : next,
+				profile,
+			)
+		)
+			return false;
 		confirmedLiveness = liveness;
 		switch (liveness) {
 			case "unknown":
@@ -76,13 +100,6 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 				break;
 			case "idle":
 				deps.setStreamingStatus(false);
-				try {
-					protectionRequired = deps.unmarkStreamingForOta?.() === false;
-				} catch {
-					protectionRequired = true;
-				}
-				if (protectionRequired) transition("reconciling");
-				else protectedForOta = false;
 				break;
 		}
 		return true;

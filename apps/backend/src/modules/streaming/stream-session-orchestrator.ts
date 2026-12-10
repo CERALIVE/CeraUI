@@ -5,10 +5,13 @@ import {
 } from "@ceralive/cerastream";
 import {
 	CONFIG_CHANGE_REASON_DEADLINE,
+	CONFIG_CHANGE_REASON_ENGINE_LOST,
+	type CONFIG_CHANGE_REASON_REJECTED,
 	type ConfigChangePhase,
 	type ConfigChangeResult,
-	isTerminalConfigChangePhase,
+	type ConfigChangeState,
 	type LifecycleState,
+	type StartFailure,
 	type StartFailureClass,
 	type StartResult,
 	type StopResult,
@@ -21,12 +24,17 @@ import {
 	AUTHORITY_STOP_BACKSTOP_MS,
 	answerStopWithin,
 	type BoundStream,
+	needsMatchingStopRelease,
 	peerChanged,
 	type StopFacts,
+	StopPeerReplaced,
 	type StopRequest,
 	StreamReplacedDuringStop,
+	StreamStopQuarantined,
+	StreamStopUnconfirmed,
 } from "./authority-stop.ts";
 import { classifyConfigChangeDispatchError as classifyDispatchError } from "./config-change-bridge.ts";
+import { stagedChangeSettled } from "./config-change-staging.ts";
 import { withRuntimeObservationOwner } from "./engine-runtime-observation.ts";
 import {
 	type LifecycleAdmission,
@@ -50,11 +58,14 @@ import {
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "./start-lifecycle-timing.ts";
+import { retirementState, retirementStep } from "./stop-retirement-state.ts";
 import {
+	type ConfirmedLaunchSource,
 	type LaunchRollback,
 	withStreamLaunchOwnership,
 } from "./stream-launch-ownership.ts";
 import { bindStreamLiveness } from "./stream-liveness.ts";
+import type { StreamProfile } from "./stream-profile.ts";
 import { createSessionCleanup } from "./stream-session-cleanup.ts";
 import {
 	createSessionOwnership,
@@ -85,13 +96,24 @@ export type StreamLaunchContext = {
 	readonly origin: StreamLaunchOrigin;
 	readonly cancelled: () => boolean;
 	readonly registerRollback?: (rollback: LaunchRollback) => void;
+	readonly confirmSource?: (source: ConfirmedLaunchSource) => void;
+	readonly acceptProfile?: (profile: StreamProfile) => void;
+	/** Shared by every launch retry of an admitted profile restart. */
+	readonly profileRestart?: { firstWritten?: StreamProfile };
+};
+
+type SessionStartResult = StartResult & {
+	readonly acceptedProfile?: StreamProfile;
 };
 
 export type StreamStartRequest = {
 	readonly origin: StreamLaunchOrigin;
 	readonly launch: (context: StreamLaunchContext) => Promise<void>;
+	/** Validate an admitted automatic start before arming any launch deadline. */
+	readonly prepare?: (attemptId: string) => Promise<StartFailure | undefined>;
 	/** Fence for intent accepted before the request reaches this owner. */
 	readonly admissionCurrent?: () => boolean;
+	readonly onAdmitted?: () => void;
 };
 
 export type StreamSessionSnapshot = {
@@ -119,15 +141,23 @@ export type StreamConfigChangeDelta = {
 	readonly input_mode?: import("@ceralive/cerastream").ChangeConfigParams["input_mode"];
 };
 
-export type EngineConfigChangeOutcome = {
-	readonly phase: ConfigChangePhase;
-	readonly reason?: string;
-};
+export type EngineConfigChangeOutcome =
+	| {
+			readonly phase: Exclude<ConfigChangePhase, "applying">;
+			readonly reason?: string;
+			readonly legacyReply?: true;
+	  }
+	| {
+			readonly phase: "rejected";
+			readonly reason: typeof CONFIG_CHANGE_REASON_REJECTED;
+	  };
 
 export type ConfigChangePhaseEvent = {
 	readonly attemptId: string;
 	readonly phase: ConfigChangePhase;
 	readonly reason?: string;
+	/** An unscoped producer phase, not evidence for a CeraUI save. */
+	readonly legacyEpoch?: number;
 };
 
 export type { StartRetryDiagnostic } from "./stream-start-retry.ts";
@@ -136,6 +166,9 @@ export type StreamSessionOrchestratorDeps = {
 	readonly initialLiveness?: "idle" | "unknown" | (() => "idle" | "unknown");
 	readonly createAttemptId: () => string;
 	readonly setStreamingStatus: (streaming: boolean) => void;
+	readonly setStopRestartRequired?: (required: boolean) => void;
+	readonly noteStopHandback?: () => void;
+	readonly clearStopOutcome?: () => void;
 	readonly getStreamingStatus?: () => boolean;
 	readonly stopRuntime: (
 		generation: number,
@@ -150,8 +183,13 @@ export type StreamSessionOrchestratorDeps = {
 	readonly upgradeStop?: () => void;
 	readonly retireRuntime?: (generation: number) => Promise<void>;
 	readonly queryRuntime: () => Promise<EngineRuntimeState>;
+	readonly onRuntimeObserved?: () => void;
+	readonly hasRuntimeObservation?: () => boolean;
 	readonly seedLifecycleState?: (state: LifecycleState) => void;
-	readonly setLifecycleState?: (state: LifecycleState) => void;
+	readonly setLifecycleState?: (
+		state: LifecycleState,
+		profile?: StreamProfile,
+	) => void;
 	readonly invariantViolation?: (
 		from: LifecycleState,
 		to: LifecycleState,
@@ -161,8 +199,10 @@ export type StreamSessionOrchestratorDeps = {
 	readonly changeRuntimeConfig?: (
 		delta: StreamConfigChangeDelta,
 		attemptId: string,
-	) => Promise<EngineConfigChangeOutcome>;
-	readonly publishConfigChangePhase?: (event: ConfigChangePhaseEvent) => void;
+		/** The attempt is still CeraUI's: false once its verdict was given up. */
+		current: () => boolean,
+	) => Promise<EngineConfigChangeOutcome | undefined>;
+	readonly publishConfigChangePhase?: (event: ConfigChangeState) => void;
 	readonly scheduleTimeout?: (
 		callback: () => void,
 		delayMs: number,
@@ -191,7 +231,10 @@ export type StreamSessionOrchestratorDeps = {
 	 * deliberately NOT called from `reconcile()`: adopting a session the engine
 	 * was already running is not a new commitment to anything.
 	 */
-	readonly onStreamCommitted?: (current: () => boolean) => void;
+	readonly onStreamCommitted?: (
+		current: () => boolean,
+		source: ConfirmedLaunchSource | undefined,
+	) => void;
 	/**
 	 * Called at that same commit point to ARM the restoration marker. It is a
 	 * second hook rather than more work inside `onStreamCommitted` because the
@@ -207,6 +250,11 @@ export type StreamSessionOrchestratorDeps = {
 	 * restart a stream the operator deliberately ended.
 	 */
 	readonly onStreamStopped?: (cause: StreamStopCause) => void;
+	readonly onStopConfirmed?: (
+		cause: StreamStopCause,
+		durationSec?: number,
+	) => void;
+	readonly onStopFailed?: () => void;
 	/**
 	 * The LifecycleInterlock acquisition (`lifecycle-admission.ts`). ABSENT means
 	 * "no interlock" — the lease is PROCESS-WIDE and `bun test` runs one process,
@@ -262,10 +310,15 @@ type ActiveAttempt = {
 	cancelFacts?: StopFacts;
 	cancelStop?: Promise<boolean>;
 	cancelRetryWait?: () => void;
+	/** The cancelling Stop's restart claim, granted at this Start's Idle. */
+	claimRestart?: ClaimRestart | undefined;
+	/** Settles once this Start returned and released its lifecycle lease. */
+	readonly retired: Promise<void>;
 };
 
 type ActiveConfigChange = {
 	readonly attemptId: string;
+	admitted: boolean;
 	settled: boolean;
 	readonly settle: (outcome: EngineConfigChangeOutcome) => void;
 };
@@ -280,24 +333,33 @@ type QueuedStop = {
 	readonly cancelDeadline: () => void;
 };
 
+/** A profile switch's Stop, and whether its release still grants the one restart. */
+export type ProfileRestart = {
+	readonly stopped: Promise<StopResult>;
+	readonly current: () => boolean;
+	/** The newest switch's restart returned: this release grants nothing more. */
+	readonly retire: () => void;
+};
+
 export type StreamSessionOrchestrator = {
 	readonly streamLiveness: () => "streaming" | "idle" | "unknown";
-	readonly start: (request: StreamStartRequest) => Promise<StartResult>;
+	readonly start: (request: StreamStartRequest) => Promise<SessionStartResult>;
 	readonly stop: (cause: StreamStopCause) => Promise<StopResult>;
 	/** A press, and whether the Stop it joined was admitted on an authority peer. */
 	readonly stopForCaller: (cause: StreamStopCause) => {
 		readonly flight: Promise<StopResult>;
 		readonly authority: boolean;
 	};
-	readonly stopForProfileRestart: () => {
-		readonly stopped: Promise<StopResult>;
-		readonly current: () => boolean;
-	};
+	/** Undefined means confirmed idle. Unknown is not permission to retry a Stop. */
+	readonly stopForProfileRestart: () =>
+		| ProfileRestart
+		| "unconfirmed"
+		| undefined;
 	readonly retireLostSession: () => Promise<void>;
 	readonly reconcileLostSession: (current: () => boolean) => Promise<void>;
 	readonly reconcile: (current?: () => boolean) => Promise<LifecycleState>;
 	readonly snapshot: () => StreamSessionSnapshot;
-	readonly captureLiveWriteFence: () => () => boolean;
+	readonly captureLiveWriteFence: (requirement?: "settled") => () => boolean;
 	readonly changeConfig: (
 		delta: StreamConfigChangeDelta,
 	) => Promise<ConfigChangeResult>;
@@ -323,19 +385,71 @@ export function createStreamSessionOrchestrator(
 	let runtimeObservations = 0;
 	let currentObservation: (() => boolean) | undefined;
 	let activeChange: ActiveConfigChange | undefined;
-	let queuedStop: QueuedStop | undefined;
-	let engineTransitionLatched = false;
-	let engineTransitionTimer:
-		| ReturnType<typeof globalThis.setTimeout>
-		| number
-		| undefined;
-	let engineQueuedStop: QueuedStop | undefined;
-	let stopFlight: Promise<StopResult> | undefined;
-	/** The running flight's facts; a person's press upgrades them in place. */
-	let stopFacts: StopFacts | undefined;
-	let reconcileAfterFlight = false;
-	let lossRetirement: Promise<void> | undefined;
-	let currentLoss: (() => boolean) | undefined;
+	type LiveStream = {
+		readonly startedAt?: number;
+		readonly binding?: Pick<BoundStream, "instance" | "id"> | undefined;
+	};
+	type StreamRun = {
+		live?: LiveStream;
+		legacyIndicator?: { readonly id: string; readonly cancel: () => void };
+		queuedStop?: QueuedStop;
+		capture?: {
+			readonly timer: ReturnType<typeof globalThis.setTimeout> | number;
+			parked?: QueuedStop;
+		};
+		loss?: {
+			readonly ownsIntent: () => boolean;
+			readonly live: LiveStream | undefined;
+			retirement?: Promise<void>;
+			cleaned: boolean;
+		};
+	};
+	let stream: StreamRun = {};
+	const finishLegacyApply = (
+		run: StreamRun,
+		outcome: Omit<ConfigChangeState, "attemptId"> = { phase: "retired" },
+	): void => {
+		const ticket = run.legacyIndicator;
+		if (ticket === undefined) return;
+		delete run.legacyIndicator;
+		ticket.cancel();
+		deps.publishConfigChangePhase?.({ attemptId: ticket.id, ...outcome });
+	};
+	const newStream = () => {
+		const retired = stream;
+		stream = {};
+		if (retired.capture !== undefined) cancelTimeout(retired.capture.timer);
+		for (const parked of [retired.capture?.parked, retired.queuedStop]) {
+			parked?.cancelDeadline();
+			parked?.release({
+				result: "stop_failed",
+				reason: "release_unproven",
+				confirmation: "unconfirmed",
+			});
+		}
+		finishLegacyApply(retired);
+	};
+	type StopRecord = {
+		readonly facts: StopFacts;
+		readonly stream: StreamRun;
+		flight?: Promise<StopResult>;
+		held?: true;
+		probing?: true;
+		reconcile?: true;
+	};
+	let stopRecord: StopRecord | undefined;
+	const flight = () => stopRecord?.flight;
+	const hold = () => (stopRecord?.held === true ? stopRecord.facts : undefined);
+	const ownStop = (facts: StopFacts): StopRecord => {
+		if (stopRecord?.facts !== facts) stopRecord = { facts, stream };
+		return stopRecord;
+	};
+	const quarantineResult = {
+		result: "stop_failed",
+		reason: "quarantined",
+		confirmation: "restart_required",
+	} as const satisfies StopResult;
+	const lossRetirement = () => stream.loss?.retirement;
 	const stopDeadlineMs = deps.stopDeadlineMs ?? STOP_DEADLINE_MS;
 	const reconfigureDeadlineMs =
 		deps.reconfigureDeadlineMs ?? RECONFIGURE_DEADLINE_MS;
@@ -370,7 +484,17 @@ export function createStreamSessionOrchestrator(
 		cleanup.run(
 			generation,
 			confirmUnknown,
-			request,
+			{
+				...request,
+				noteQuarantined: () => {
+					if (
+						request.facts !== undefined &&
+						stopRecord?.facts === request.facts &&
+						stopRecord.stream === stream
+					)
+						retainQuarantine(request.facts);
+				},
+			},
 			// Authority settlement bounds itself; this is only its backstop.
 			request.facts?.authority === true
 				? AUTHORITY_STOP_BACKSTOP_MS
@@ -379,11 +503,82 @@ export function createStreamSessionOrchestrator(
 	const transition = ownership.transition;
 
 	/** A Stop's facts, fixed at admission: everything later reads these, never the latest. */
-	const admitStop = (cause: StreamStopCause | undefined): StopFacts => ({
-		cause,
-		authority: deps.streamAuthority?.() === true,
-		target: deps.stopTarget?.(),
-	});
+	const admitStop = (cause: StreamStopCause | undefined): StopFacts => {
+		const held = hold();
+		if (held !== undefined) {
+			held.cause = cause;
+			return held;
+		}
+		return {
+			cause,
+			authority: deps.streamAuthority?.() === true,
+			target: deps.stopTarget?.(),
+			retiringLive:
+				deps.getStreamingStatus?.() === true ||
+				ownership.state === "streaming" ||
+				ownership.state === "reconfiguring",
+		};
+	};
+	const reportStopFailure = (facts: StopFacts): void => {
+		if (facts.failureReported) return;
+		facts.failureReported = true;
+		deps.onStopFailed?.();
+	};
+	const reportEnd = (cause: StreamStopCause, stream: LiveStream): void => {
+		const duration =
+			stream.startedAt === undefined
+				? undefined
+				: Math.max(0, ((deps.now ?? Date.now)() - stream.startedAt) / 1000);
+		deps.onStopConfirmed?.(cause, duration);
+	};
+	const reportStopRelease = ({ facts, stream: stopped }: StopRecord): void => {
+		if (stream !== stopped) return;
+		newStream();
+		if (!facts.retiringLive) return;
+		facts.retiringLive = false;
+		reportEnd(facts.cause ?? "engine_loss", stopped.live ?? {});
+	};
+	const commitStopHandback = (
+		record: StopRecord,
+		owner: SessionOwner,
+	): boolean => {
+		if (
+			stopRecord !== record ||
+			record.stream !== stream ||
+			!ownership.owns(owner)
+		)
+			return false;
+		reportStopFailure(record.facts);
+		// Historical verdict first; Idle only reopens admission.
+		deps.noteStopHandback?.();
+		if (
+			!ownership.commit(owner, "idle", "idle") ||
+			ownership.streamLiveness() !== "idle"
+		)
+			return false;
+		stopRecord = undefined;
+		active = undefined;
+		newStream();
+		deps.onRuntimeObserved?.();
+		deps.setStopRestartRequired?.(false);
+		return true;
+	};
+	const retainStopEvidence = (facts: StopFacts, error: unknown): void => {
+		if (error instanceof StreamStopQuarantined) retainQuarantine(facts);
+		if (error instanceof StopPeerReplaced) facts.replacement = true;
+		if (
+			needsMatchingStopRelease(error, facts.target) ||
+			facts.legacy !== undefined
+		)
+			ownStop(facts).held = true;
+		reportStopFailure(facts);
+	};
+	const retainQuarantine = (facts: StopFacts): void => {
+		facts.quarantined = true;
+		ownStop(facts).held = true;
+		deps.setStopRestartRequired?.(true);
+		reportStopFailure(facts);
+	};
 
 	/** The Stop that cancelled a Start travels with its result. */
 	const cancelledStart = (attempt: ActiveAttempt): StartResult => {
@@ -395,6 +590,15 @@ export function createStreamSessionOrchestrator(
 		};
 	};
 
+	/** A cut Start's Idle is release proof: a profile switch's own Stop may restart from it. */
+	const idleCancelled = (attempt: ActiveAttempt, owner: SessionOwner): void => {
+		if (active !== attempt || !ownership.commit(owner, "idle", "idle")) return;
+		active = undefined;
+		newStream();
+		if (attempt.cancelFacts?.cause === "reconfigure")
+			attempt.claimRestart?.(owner);
+	};
+
 	const finishCancelled = async (
 		attempt: ActiveAttempt,
 		liveness: "idle" | "unknown",
@@ -403,7 +607,7 @@ export function createStreamSessionOrchestrator(
 		const cancelled = (): StartResult => cancelledStart(attempt);
 		if (active !== attempt) return cancelled();
 		// Cancellation must not race the engine mutex that parked the operator Stop.
-		const parked = engineQueuedStop ?? queuedStop;
+		const parked = stream.capture?.parked ?? stream.queuedStop;
 		const parkedResult =
 			parked === undefined ? undefined : await parked.promise;
 		if (active !== attempt) return cancelled();
@@ -413,10 +617,9 @@ export function createStreamSessionOrchestrator(
 			if (
 				parkedResult?.result === "stopped" ||
 				(await attempt.cancelStop) === true
-			) {
-				if (active === attempt && ownership.commit(owner, "idle", "idle"))
-					active = undefined;
-			} else if (ownership.owns(owner)) {
+			)
+				idleCancelled(attempt, owner);
+			else if (active === attempt && ownership.owns(owner)) {
 				if (ownership.state === "stopping") transition("stop_failed");
 				if (ownership.commit(owner, "reconciling", "unknown")) void reconcile();
 			}
@@ -428,19 +631,25 @@ export function createStreamSessionOrchestrator(
 				// The Stop that cancelled this Start owns its cleanup: never a second one.
 				if ((await attempt.cancelStop) !== true)
 					throw new Error("stop_unconfirmed");
-			} else if (
-				parkedResult?.result !== "stopped" &&
-				(liveness !== "idle" || (await attempt.cancelStop) !== true)
-			)
-				await stopWithinDeadline(
-					attempt.generation,
-					cancelFacts?.cause === "operator",
-					{ facts: cancelFacts ?? admitStop(undefined) },
-				);
-			if (active === attempt && ownership.commit(owner, "idle", "idle"))
-				active = undefined;
+			} else if (parkedResult?.result !== "stopped") {
+				// An unsettled launch joins its already-running cleanup. Waiting for
+				// that cleanup to leave first would turn the join into another Stop.
+				const joining = liveness !== "idle" && cleanup.pending;
+				const stopped = joining ? undefined : await attempt.cancelStop;
+				if (active !== attempt || !ownership.owns(owner)) return cancelled();
+				if (liveness !== "idle" || stopped !== true) {
+					if (hold()?.legacy !== undefined)
+						throw new StreamStopUnconfirmed("release_unproven");
+					await stopWithinDeadline(
+						attempt.generation,
+						cancelFacts?.cause === "operator",
+						{ facts: cancelFacts ?? admitStop(undefined) },
+					);
+				}
+			}
+			idleCancelled(attempt, owner);
 		} catch (error) {
-			if (ownership.owns(owner)) {
+			if (active === attempt && ownership.owns(owner)) {
 				if (ownership.state === "stopping") transition("stop_failed");
 				ownership.commit(owner, "reconciling", "unknown");
 			}
@@ -462,7 +671,9 @@ export function createStreamSessionOrchestrator(
 		failure: typedStartFailure(attemptId, "params", failureClass, code),
 	});
 
-	const start = async (request: StreamStartRequest): Promise<StartResult> => {
+	const start = async (
+		request: StreamStartRequest,
+	): Promise<SessionStartResult> => {
 		const currentIntent = captureOperatorStopIntent();
 		const attemptId = deps.createAttemptId();
 
@@ -488,17 +699,27 @@ export function createStreamSessionOrchestrator(
 			ownership.state === "reconciling" &&
 			runtimeObservations === 0 &&
 			!cleanup.pending &&
-			stopFlight === undefined
+			flight() === undefined
 		)
 			await reconcile();
 		if (
 			!cleanup.pending &&
-			stopFlight === undefined &&
+			flight() === undefined &&
 			!ownership.launchPending &&
 			ownership.state === "streaming" &&
 			deps.getStreamingStatus?.() === false
 		)
 			await reconcile();
+		// A Stop can leave a cut change's verdict owed, whichever path idled. A Start
+		// that carries a person's values (Go Live, a dashboard Start, their retries)
+		// is refused until it settles, never merged with it; an internal start sends
+		// no values and reads the settled config after waiting.
+		const changeSettled = stagedChangeSettled();
+		if (changeSettled !== undefined && ownership.state === "idle") {
+			if (request.origin === "ui" || request.origin === "remote-control")
+				return { result: "busy", attemptId, reason: "change_settling" };
+			await changeSettled;
+		}
 
 		if (!currentIntent())
 			return { result: "cancelled", attemptId, stopCause: "operator" };
@@ -508,8 +729,9 @@ export function createStreamSessionOrchestrator(
 		if (
 			ownership.state !== "idle" ||
 			ownership.streamLiveness() !== "idle" ||
+			hold() !== undefined ||
 			cleanup.pending ||
-			stopFlight !== undefined ||
+			flight() !== undefined ||
 			ownership.launchPending
 		)
 			return { result: "busy", attemptId };
@@ -521,8 +743,13 @@ export function createStreamSessionOrchestrator(
 		// a modem re-enumeration admitted alongside it would tear a bond link out
 		// from under a launch that has already spawned the sender.
 		const admitLifecycle = deps.admitLifecycle;
+		// A cut Start retires once its lease is free; a profile restart waits for that.
+		const retirement = Promise.withResolvers<void>();
+		const ticket = { attemptId, retired: retirement.promise };
 		if (admitLifecycle === undefined)
-			return await admittedStart(attemptId, request, currentIntent);
+			return await admittedStart(ticket, request, currentIntent).finally(
+				retirement.resolve,
+			);
 
 		const admission = admitLifecycle();
 		if (!admission.admitted) {
@@ -544,8 +771,8 @@ export function createStreamSessionOrchestrator(
 			};
 		}
 		return await releasingLease(admission.lease, () =>
-			admittedStart(attemptId, request, currentIntent),
-		);
+			admittedStart(ticket, request, currentIntent),
+		).finally(retirement.resolve);
 	};
 
 	/**
@@ -555,8 +782,8 @@ export function createStreamSessionOrchestrator(
 	 */
 	const releasingLease = async (
 		lease: LifecycleLease,
-		run: () => Promise<StartResult>,
-	): Promise<StartResult> => {
+		run: () => Promise<SessionStartResult>,
+	): Promise<SessionStartResult> => {
 		try {
 			return await run();
 		} finally {
@@ -565,18 +792,26 @@ export function createStreamSessionOrchestrator(
 	};
 
 	const admittedStart = async (
-		attemptId: string,
+		{
+			attemptId,
+			retired,
+		}: { readonly attemptId: string; readonly retired: Promise<void> },
 		request: StreamStartRequest,
 		currentIntent: () => boolean,
-	): Promise<StartResult> => {
+	): Promise<SessionStartResult> => {
 		const owner = ownership.begin();
+		stopRecord = undefined;
+		newStream();
+		deps.clearStopOutcome?.();
 		const attempt: ActiveAttempt = {
 			attemptId,
 			generation: owner.generation,
 			cancelled: false,
 			launchAdmitted: false,
+			retired,
 		};
 		active = attempt;
+		request.onAdmitted?.();
 		transition("starting");
 		// D8 may yield even on an idle device. Stop must own this generation
 		// before that await, and a cancelled admission must never mark or launch.
@@ -592,6 +827,13 @@ export function createStreamSessionOrchestrator(
 					failure: typedUpdateInProgressFailure(attemptId, updateAdmission),
 				};
 			}
+			if (request.prepare !== undefined) {
+				const failure = await request.prepare(attemptId);
+				if (attempt.cancelled || active !== attempt || !ownership.owns(owner))
+					return cancelledStart(attempt);
+				if (failure !== undefined)
+					return { result: "failed", attemptId, failure };
+			}
 			attempt.launchAdmitted = true;
 		} finally {
 			if (
@@ -605,15 +847,22 @@ export function createStreamSessionOrchestrator(
 		ownership.protect();
 		const deadlineCancelledLaunches = new Set<number>();
 		let launchRollback: LaunchRollback | undefined;
+		let confirmedSource: ConfirmedLaunchSource | undefined;
+		let acceptedProfile: StreamProfile | undefined;
+		const profileRestart: StreamLaunchContext["profileRestart"] =
+			request.origin === "set-profile" ? {} : undefined;
 
 		const launchResult = await runStartWithRetry({
 			attemptId,
 			launch: (launchNumber) => {
 				launchRollback = undefined;
+				confirmedSource = undefined;
+				acceptedProfile = undefined;
 				const context: StreamLaunchContext = {
 					attemptId,
 					generation: attempt.generation,
 					origin: request.origin,
+					...(profileRestart !== undefined && { profileRestart }),
 					cancelled: () =>
 						attempt.cancelled ||
 						active !== attempt ||
@@ -621,6 +870,12 @@ export function createStreamSessionOrchestrator(
 					registerRollback: (rollback) => {
 						if (!deadlineCancelledLaunches.has(launchNumber))
 							launchRollback = rollback;
+					},
+					confirmSource: (source) => {
+						confirmedSource = source;
+					},
+					acceptProfile: (profile) => {
+						if (!context.cancelled()) acceptedProfile = profile;
 					},
 				};
 				return ownership.trackLaunch(
@@ -711,14 +966,19 @@ export function createStreamSessionOrchestrator(
 		}
 		if (
 			active !== attempt ||
-			!ownership.commit(owner, "streaming", "streaming")
+			!ownership.commit(owner, "streaming", "streaming", acceptedProfile)
 		)
 			return cancelledStart(attempt);
+		stream.live = {
+			startedAt: (deps.now ?? Date.now)(),
+			binding: deps.stopTarget?.(),
+		};
 		// Never let a bookkeeping failure turn a stream that IS live into a
 		// reported start failure.
 		try {
 			deps.onStreamCommitted?.(
 				() => currentIntent() && active === attempt && ownership.owns(owner),
+				confirmedSource,
 			);
 		} catch (error) {
 			logger.warn("stream commit bookkeeping failed", { attemptId, error });
@@ -730,7 +990,11 @@ export function createStreamSessionOrchestrator(
 		} catch (error) {
 			logger.warn("stream restoration arming failed", { attemptId, error });
 		}
-		return { result: "started", attemptId };
+		return {
+			result: "started",
+			attemptId,
+			...(acceptedProfile === undefined ? {} : { acceptedProfile }),
+		};
 	};
 
 	/**
@@ -755,13 +1019,15 @@ export function createStreamSessionOrchestrator(
 			release = resolve;
 		});
 		const attemptId = activeChange?.attemptId;
+		const parkedBy = stream;
 		const owner = ownership.capture();
 		const budgetMs = reconfigureDeadlineMs + stopDeadlineMs;
 
 		const timer = scheduleTimeout(() => {
 			// Settle the waiter even when its owner moved: it must never strand.
-			if (queuedStop?.promise !== promise) return;
-			queuedStop = undefined;
+			if (stream !== parkedBy || parkedBy.queuedStop?.promise !== promise)
+				return;
+			delete parkedBy.queuedStop;
 			logger.error(
 				"stream stop parked behind a config change was never released",
 				{
@@ -792,19 +1058,12 @@ export function createStreamSessionOrchestrator(
 		};
 	};
 
-	const releaseEngineStop = (): void => {
-		const pending = engineQueuedStop;
-		if (pending === undefined) return;
-		engineQueuedStop = undefined;
-		releaseParked(pending);
-	};
-
 	const clearEngineTransition = (): void => {
-		engineTransitionLatched = false;
-		if (engineTransitionTimer !== undefined)
-			cancelTimeout(engineTransitionTimer);
-		engineTransitionTimer = undefined;
-		releaseEngineStop();
+		const capture = stream.capture;
+		if (capture === undefined) return;
+		delete stream.capture;
+		cancelTimeout(capture.timer);
+		if (capture.parked !== undefined) releaseParked(capture.parked);
 	};
 
 	const noteEngineStatus = (
@@ -812,8 +1071,9 @@ export function createStreamSessionOrchestrator(
 	): void => {
 		if (event.state === "idle" && event.streaming === false) {
 			// On an authority peer an Idle frame starts release observation, not Idle.
-			if (deps.streamAuthority?.() === true) {
-				observeRelease();
+			if (hold() !== undefined || deps.streamAuthority?.() === true) {
+				if (hold() !== undefined) void reconcileStopHold(() => true);
+				else observeRelease();
 				clearEngineTransition();
 				return;
 			}
@@ -829,8 +1089,17 @@ export function createStreamSessionOrchestrator(
 				if (
 					transition("reconciling") &&
 					ownership.commit(owner, "idle", "idle")
-				)
+				) {
+					// This current legacy frame settled the run; no Stop was sent.
+					const capture = stream.capture;
+					if (capture?.parked?.facts.authority === false) {
+						capture.parked.cancelDeadline();
+						capture.parked.release({ result: "stopped" });
+						delete capture.parked;
+					}
 					active = undefined;
+					newStream();
+				}
 			}
 			clearEngineTransition();
 			return;
@@ -842,12 +1111,13 @@ export function createStreamSessionOrchestrator(
 		)
 			ownership.protect();
 		if (event.active_encode?.capture?.transition !== undefined) {
-			if (!engineTransitionLatched) {
-				engineTransitionLatched = true;
+			if (stream.capture === undefined) {
+				const observed = stream;
 				const timer = scheduleTimeout(() => {
-					if (engineTransitionTimer === timer) clearEngineTransition();
+					if (stream === observed && observed.capture?.timer === timer)
+						clearEngineTransition();
 				}, INTERNAL_TRANSITION_WORST_CASE_BOUND_MS);
-				engineTransitionTimer = timer;
+				observed.capture = { timer };
 			}
 		} else if (event.streaming && event.active_encode !== undefined) {
 			clearEngineTransition();
@@ -858,6 +1128,7 @@ export function createStreamSessionOrchestrator(
 		facts: StopFacts,
 		claimRestart: ClaimRestart | undefined,
 	): QueuedStop => {
+		const observed = stream;
 		let resolveStop:
 			| ((result: StopResult | Promise<StopResult>) => void)
 			| undefined;
@@ -865,7 +1136,8 @@ export function createStreamSessionOrchestrator(
 			resolveStop = resolve;
 		});
 		const timer = scheduleTimeout(() => {
-			if (engineQueuedStop?.promise === promise) clearEngineTransition();
+			if (stream === observed && observed.capture?.parked?.promise === promise)
+				clearEngineTransition();
 		}, ENGINE_TRANSITION_STOP_DEADLINE_MS);
 		logger.warn("stream stop parked behind an engine capture transition", {
 			budgetMs: ENGINE_TRANSITION_STOP_DEADLINE_MS,
@@ -880,22 +1152,32 @@ export function createStreamSessionOrchestrator(
 	};
 
 	const retireLostSession = async (): Promise<void> => {
-		if (lossRetirement !== undefined) return lossRetirement;
-		if (stopFlight !== undefined || cleanup.pending || ownership.launchPending)
+		if (lossRetirement() !== undefined) return lossRetirement();
+		if (flight() !== undefined || cleanup.pending || ownership.launchPending)
 			return;
 		const owner = ownership.invalidate();
 		if (!ownership.commit(owner, "reconciling", "unknown")) return;
-		currentLoss = captureOperatorStopIntent();
+		const lost = stream;
+		const loss: NonNullable<StreamRun["loss"]> = {
+			ownsIntent: captureOperatorStopIntent(),
+			live: lost.loss?.live ?? lost.live,
+			cleaned: false,
+		};
+		lost.loss = loss;
+		finishLegacyApply(lost);
 		deps.onStreamStopped?.("engine_loss");
 		const retirement = deps.retireRuntime?.(owner.generation);
-		lossRetirement = retirement;
+		if (retirement !== undefined) loss.retirement = retirement;
 		try {
 			await retirement;
+			loss.cleaned = true;
 		} finally {
-			lossRetirement = undefined;
-			// A parked explicit Stop still belongs to the operator, not to recovery.
-			clearEngineTransition();
-			releaseQueuedStop();
+			delete loss.retirement;
+			if (stream === lost) {
+				// A parked explicit Stop still belongs to the operator, not to recovery.
+				clearEngineTransition();
+				releaseQueuedStop();
+			}
 		}
 	};
 
@@ -904,9 +1186,9 @@ export function createStreamSessionOrchestrator(
 		if (cause === "operator") {
 			noteOperatorStopIntent();
 			for (const facts of [
-				stopFacts,
-				queuedStop?.facts,
-				engineQueuedStop?.facts,
+				stopRecord?.facts,
+				stream.queuedStop?.facts,
+				stream.capture?.parked?.facts,
 				active?.cancelFacts,
 			])
 				if (facts !== undefined) facts.cause = "operator";
@@ -927,11 +1209,34 @@ export function createStreamSessionOrchestrator(
 		cause: StreamStopCause,
 		claimRestart?: ClaimRestart,
 	): { readonly flight: Promise<StopResult>; readonly authority: boolean } => {
-		noteStop(cause);
-		if (stopFlight !== undefined)
+		const held = hold();
+		if (held?.quarantined)
 			return {
-				flight: joinFlight(stopFlight, cause),
-				authority: stopFacts?.authority === true,
+				flight: Promise.resolve(quarantineResult),
+				authority: held.authority,
+			};
+		// A retry is another reader of the unresolved Stop, not another Stop
+		// dispatch. Never reinterpret the original legacy reply as current Idle.
+		if (held?.legacy !== undefined) {
+			noteStop(cause);
+			const flight = reconcileStopHold(() => true).then(
+				(kind): StopResult =>
+					kind === "matched"
+						? { result: "stopped" }
+						: {
+								result: "stop_failed",
+								reason: "release_unproven",
+								confirmation: "unconfirmed",
+							},
+			);
+			return { flight, authority: false };
+		}
+		noteStop(cause);
+		const pending = flight();
+		if (pending !== undefined)
+			return {
+				flight: joinFlight(pending, cause),
+				authority: stopRecord?.facts.authority === true,
 			};
 		const facts = admitStop(cause);
 		return { flight: fly(facts, claimRestart), authority: facts.authority };
@@ -943,20 +1248,21 @@ export function createStreamSessionOrchestrator(
 
 	/** The flight and its facts leave together. */
 	const clearFlight = (): void => {
-		stopFlight = undefined;
-		stopFacts = undefined;
+		if (stopRecord === undefined) return;
+		delete stopRecord.flight;
+		if (!stopRecord.held && !stopRecord.reconcile) stopRecord = undefined;
 	};
 	const fly = (
 		facts: StopFacts,
 		claimRestart: ClaimRestart | undefined,
 	): Promise<StopResult> => {
 		const reserved = Promise.withResolvers<StopResult>();
-		stopFlight = reserved.promise;
-		stopFacts = facts;
+		const record = ownStop(facts);
+		record.flight = reserved.promise;
 		const retire = () => {
-			if (stopFlight === reserved.promise) clearFlight();
+			if (flight() === reserved.promise) clearFlight();
 		};
-		void runStop(facts, claimRestart).then(
+		void runStop(record, claimRestart, reserved.promise).then(
 			(result) => {
 				retire();
 				reserved.resolve(result);
@@ -974,22 +1280,39 @@ export function createStreamSessionOrchestrator(
 		pending.cancelDeadline();
 		const { cause } = pending.facts;
 		if (cause !== undefined) noteStop(cause);
+		const running = flight();
 		pending.release(
-			stopFlight === undefined
+			running === undefined
 				? fly(pending.facts, pending.claimRestart)
-				: joinFlight(stopFlight, cause),
+				: joinFlight(running, cause),
 		);
 	};
 	const runStop = async (
-		facts: StopFacts,
+		record: StopRecord,
 		claimRestart: ClaimRestart | undefined,
+		/** This flight's settlement, which every Stop it takes over shares. */
+		ownFlight: Promise<StopResult>,
 	): Promise<StopResult> => {
-		if (lossRetirement !== undefined) {
+		const { facts } = record;
+		const ownsRun = () =>
+			stopRecord === record &&
+			record.flight === ownFlight &&
+			stream === record.stream;
+		const unconfirmed = {
+			result: "stop_failed",
+			reason: "release_unproven",
+			confirmation: "unconfirmed",
+		} as const satisfies StopResult;
+		if (hold()?.quarantined) return quarantineResult;
+		if (stopRecord?.probing) return unconfirmed;
+		if (hold() === undefined) deps.clearStopOutcome?.();
+		const retiring = lossRetirement();
+		if (retiring !== undefined) {
 			// A hung local retirement must not keep this Stop from the engine.
 			let timer: ReturnType<typeof scheduleTimeout> | undefined;
 			try {
 				await Promise.race([
-					lossRetirement,
+					retiring,
 					new Promise<void>((resolve) => {
 						timer = scheduleTimeout(() => {
 							logger.warn("local retirement outlived its bound before Stop", {
@@ -1006,33 +1329,45 @@ export function createStreamSessionOrchestrator(
 				if (timer !== undefined) cancelTimeout(timer);
 			}
 		}
+		if (!ownsRun()) return unconfirmed;
 		const intentOwner = ownership.capture();
 		void import("./capture-resilience.ts").then(({ noteCaptureStatus }) => {
 			if (ownership.owns(intentOwner)) noteCaptureStatus(undefined, false);
 		});
-		// A change transaction already owns the engine's lifecycle mutex and the
-		// capture hardware. Racing a 12 s stop deadline against it would report a
-		// healthy 65 s transaction as `stop_failed`, so the stop WAITS and is then
-		// answered against whatever state the transaction actually settled into.
-		if (ownership.state === "reconfiguring") {
+		// The browser submits immediately. Only the scoped producer can cut
+		// an admitted Apply; legacy gives it the full ordered transaction budget.
+		const cutsIntoChange =
+			facts.authority &&
+			facts.target !== undefined &&
+			(facts.cause === "operator" || facts.cause === "reconfigure");
+		if (ownership.state === "reconfiguring" && !cutsIntoChange) {
 			clearFlight();
-			if (queuedStop === undefined) queuedStop = parkStop(facts, claimRestart);
-			return queuedStop.promise;
+			stream.queuedStop ??= parkStop(facts, claimRestart);
+			return stream.queuedStop.promise;
 		}
-		if (engineTransitionLatched) {
-			// A person's Stop cuts into a camera recovery on an engine that settles
-			// its own Stop; a parked machine Stop shares its answer, never a restart.
+		const capture = stream.capture;
+		if (capture !== undefined) {
+			// Only an authority peer can arbitrate a Stop inside camera recovery.
+			// A parked machine Stop shares the operator's answer, never a restart.
 			if (facts.cause !== "operator" || !facts.authority) {
 				clearFlight();
-				if (engineQueuedStop === undefined)
-					engineQueuedStop = parkEngineStop(facts, claimRestart);
-				return engineQueuedStop.promise;
+				capture.parked ??= parkEngineStop(facts, claimRestart);
+				return capture.parked.promise;
 			}
-			const parked = engineQueuedStop;
-			engineQueuedStop = undefined;
+			const parked = capture.parked;
+			delete capture.parked;
 			parked?.cancelDeadline();
-			if (parked !== undefined && stopFlight !== undefined)
-				parked.release(stopFlight);
+			parked?.release(ownFlight);
+		}
+		if (ownership.state === "reconfiguring") {
+			// A Stop parked behind the change rides on this one; a person's makes it theirs.
+			const parked = stream.queuedStop;
+			delete stream.queuedStop;
+			if (parked !== undefined) {
+				parked.cancelDeadline();
+				if (parked.facts.cause === "operator") facts.cause = "operator";
+				parked.release(ownFlight);
+			}
 		}
 		if (ownership.state === "idle" && ownership.streamLiveness() !== "idle")
 			ownership.commit(ownership.capture(), "reconciling", "unknown");
@@ -1040,24 +1375,48 @@ export function createStreamSessionOrchestrator(
 			ownership.commit(ownership.capture(), "idle", "idle");
 			return { result: "stopped" };
 		}
+		let handback = false;
+		const stopRequest: StopRequest = {
+			facts,
+			requireRelease: hold() !== undefined,
+			noteAdmissionHandback: () => {
+				handback = true;
+			},
+		};
+		const settleHandback = (owner: SessionOwner): StopResult => {
+			if (!commitStopHandback(record, owner) && ownsRun()) record.held = true;
+			return unconfirmed;
+		};
 		if (ownership.state === "reconciling") {
 			reconciliationEpoch += 1;
 			const owner = ownership.invalidate();
+			if (!facts.authority) finishLegacyApply(record.stream);
 			try {
 				await stopWithinDeadline(
 					active?.generation ?? ownership.generation,
 					facts.cause === "operator",
-					{ facts },
+					stopRequest,
 				);
 			} catch (error) {
-				if (error instanceof StreamReplacedDuringStop || peerChanged(error))
-					reconcileAfterFlight = true;
+				if (!ownsRun()) return unconfirmed;
+				retainStopEvidence(facts, error);
+				if (
+					error instanceof StreamReplacedDuringStop ||
+					(peerChanged(error) && !facts.replacement)
+				)
+					record.reconcile = true;
 				const reason = error instanceof Error ? error.message : "stop_failed";
 				logger.error("stream stop failed during reconciliation", { reason });
+				if (facts.quarantined) return quarantineResult;
 				return { result: "stop_failed", reason };
 			}
-			if (!ownership.launchPending && ownership.commit(owner, "idle", "idle"))
+			if (!ownsRun()) return unconfirmed;
+			if (handback) return settleHandback(owner);
+			delete record.held;
+			if (!ownership.launchPending && ownership.commit(owner, "idle", "idle")) {
 				active = undefined;
+				reportStopRelease(record);
+			}
 			return { result: "stopped" };
 		}
 
@@ -1066,10 +1425,16 @@ export function createStreamSessionOrchestrator(
 		if (cancellingStart && active !== undefined) {
 			active.cancelled = true;
 			active.cancelFacts = facts;
+			active.claimRestart = claimRestart;
 			active.cancelRetryWait?.();
 			if (!active.launchAdmitted) {
-				ownership.invalidate();
-				if (transition("idle")) active = undefined;
+				const idle = ownership.invalidate();
+				if (transition("idle")) {
+					active = undefined;
+					newStream();
+					// Nothing was dispatched: this Idle is the release.
+					if (facts.cause === "reconfigure") claimRestart?.(idle);
+				}
 				return { result: "stopped" };
 			}
 		}
@@ -1082,32 +1447,39 @@ export function createStreamSessionOrchestrator(
 		const owner = ownership.invalidate();
 
 		try {
+			if (!facts.authority) finishLegacyApply(record.stream);
 			const stopping = stopWithinDeadline(
 				stoppedGeneration,
 				facts.cause === "operator",
-				{ facts },
+				stopRequest,
 			);
 			if (cancellingStart && active !== undefined)
 				active.cancelStop = stopping.then(
-					() => true,
+					() => !handback,
 					() => false,
 				);
 			await stopping;
+			if (!ownsRun()) return unconfirmed;
+			if (handback) return settleHandback(owner);
+			delete record.held;
 			if (!cancellingStart && ownership.commit(owner, "idle", "idle")) {
 				active = undefined;
+				reportStopRelease(record);
 				if (facts.cause === "reconfigure") claimRestart?.(owner);
 			}
 			return { result: "stopped" };
 		} catch (error) {
+			if (!ownsRun()) return unconfirmed;
+			retainStopEvidence(facts, error);
 			if (error instanceof StreamReplacedDuringStop) {
 				// The target ended but another stream holds the device: adopt it.
 				ownership.commit(owner, "reconciling", "unknown");
-				reconcileAfterFlight = true;
+				record.reconcile = true;
 				return { result: "stop_failed", reason: error.message };
 			}
 			ownership.commit(owner, "stop_failed", "unknown");
 			// Protection holds once; then the replacement peer's own state is learned.
-			if (peerChanged(error)) reconcileAfterFlight = true;
+			if (peerChanged(error) && !facts.replacement) record.reconcile = true;
 			const reason = error instanceof Error ? error.message : "stop_failed";
 			logger.error(
 				reason === "stop_timeout"
@@ -1119,22 +1491,28 @@ export function createStreamSessionOrchestrator(
 					reason,
 				},
 			);
+			if (facts.quarantined) return quarantineResult;
 			return { result: "stop_failed", reason };
 		}
 	};
 
 	const reconcile = async (
 		current: () => boolean = () => true,
+		preserveProjectedIdle = false,
 	): Promise<LifecycleState> => {
 		if (
 			!current() ||
 			currentObservation?.() === true ||
-			stopFlight !== undefined ||
-			lossRetirement !== undefined ||
+			flight() !== undefined ||
+			lossRetirement() !== undefined ||
 			cleanup.pending ||
 			ownership.launchPending
 		)
 			return ownership.state;
+		if (hold() !== undefined) {
+			await reconcileStopHold(current);
+			return ownership.state;
+		}
 		// `stop_failed` is included deliberately: a stop we could not confirm
 		// leaves the engine's real state UNKNOWN to us, and adopting its truth is
 		// the only way out. Without this the state latches — `start` refuses while
@@ -1147,10 +1525,14 @@ export function createStreamSessionOrchestrator(
 		)
 			return ownership.state;
 		const owner = ownership.invalidate();
-		if (!ownership.commit(owner, "reconciling", "unknown"))
+		if (
+			!preserveProjectedIdle &&
+			!ownership.commit(owner, "reconciling", "unknown")
+		)
 			return ownership.state;
 		const epoch = ++reconciliationEpoch;
 		const currentIntent = captureOperatorStopIntent();
+		let adopted = false;
 		const ownsObservation = () =>
 			current() && currentIntent() && ownership.owns(owner);
 		currentObservation = ownsObservation;
@@ -1158,9 +1540,27 @@ export function createStreamSessionOrchestrator(
 		let runtimeState: EngineRuntimeState;
 		try {
 			runtimeState = await withRuntimeObservationOwner(
-				ownsObservation,
+				{
+					current: ownsObservation,
+					uncertainStatus: ownership.protect,
+					quarantine: (target) =>
+						retainQuarantine({ cause: undefined, authority: true, target }),
+					adopt: (binding) => {
+						if (
+							binding !== undefined &&
+							stream.live?.binding?.instance === binding.instance &&
+							stream.live.binding.id === binding.id &&
+							stream.loss === undefined
+						)
+							return;
+						// Retire before delivering the new binding's first capture/Apply frame.
+						active = undefined;
+						newStream();
+						stream.live = { binding };
+						adopted = true;
+					},
+				},
 				deps.queryRuntime,
-				ownership.protect,
 			).catch(() => "unknown" as const);
 		} finally {
 			runtimeObservations--;
@@ -1171,17 +1571,44 @@ export function createStreamSessionOrchestrator(
 			epoch !== reconciliationEpoch ||
 			!ownsObservation() ||
 			cleanup.pending ||
-			lossRetirement !== undefined ||
-			stopFlight !== undefined
+			lossRetirement() !== undefined ||
+			flight() !== undefined
 		)
 			return ownership.state;
+		// A passive boot probe yields to Go Live, but a current engine answer
+		// (including a frame that required protection) still settles normally.
+		if (
+			preserveProjectedIdle &&
+			(runtimeState !== "unknown" || ownership.streamLiveness() !== "idle") &&
+			!ownership.commit(owner, "reconciling", "unknown")
+		)
+			return ownership.state;
+		if (runtimeState !== "unknown") deps.onRuntimeObserved?.();
 		if (
 			runtimeState !== "unknown" &&
-			ownership.commit(owner, runtimeState, runtimeState) &&
-			runtimeState === "idle"
-		)
-			active = undefined;
+			ownership.commit(owner, runtimeState, runtimeState)
+		) {
+			if (runtimeState === "idle") {
+				const loss = stream.loss;
+				active = undefined;
+				newStream();
+				if (
+					ownership.streamLiveness() === "idle" &&
+					loss?.cleaned &&
+					loss.live !== undefined &&
+					loss.ownsIntent()
+				)
+					reportEnd("engine_loss", loss.live);
+			} else if (stream.live === undefined || stream.loss !== undefined) {
+				active = undefined;
+				newStream();
+				stream.live = {};
+				adopted = true;
+			}
+			if (adopted) deps.clearStopOutcome?.();
+		}
 		if (runtimeState === "unknown") {
+			if (hold() !== undefined) return ownership.state;
 			ownership.settleUnprotectedObservation(owner);
 			observeRelease();
 		}
@@ -1193,20 +1620,92 @@ export function createStreamSessionOrchestrator(
 	 * reconcile; the request is kept while a flight or a cleanup owns the device.
 	 */
 	const reconcileAfterStop = (): void => {
-		if (!reconcileAfterFlight || stopFlight !== undefined || cleanup.pending)
+		if (!stopRecord?.reconcile || flight() !== undefined || cleanup.pending)
 			return;
-		reconcileAfterFlight = false;
+		delete stopRecord.reconcile;
+		if (!stopRecord.held) stopRecord = undefined;
 		void reconcile();
+	};
+
+	/** This retires an admission hold, not the outcome of the original Stop. */
+	const reconcileStopHold = async (
+		current: () => boolean,
+	): Promise<"matched" | "handback" | undefined> => {
+		const record = stopRecord;
+		if (
+			!current() ||
+			!record?.held ||
+			record.probing ||
+			record.flight !== undefined ||
+			lossRetirement() !== undefined ||
+			cleanup.pending ||
+			ownership.launchPending
+		)
+			return;
+		const { facts } = record;
+		if (
+			!facts.quarantined &&
+			facts.target === undefined &&
+			facts.legacy === undefined
+		) {
+			observeRelease();
+			return;
+		}
+		const owner = ownership.capture();
+		let handback = false;
+		record.probing = true;
+		try {
+			await stopWithinDeadline(owner.generation, false, {
+				facts,
+				observeOnly: true,
+				requireRelease: true,
+				recoverAdmission: true,
+				noteAdmissionHandback: () => {
+					handback = true;
+				},
+			});
+		} catch {
+			return;
+		} finally {
+			delete record.probing;
+		}
+		if (
+			current() &&
+			stopRecord === record &&
+			record.stream === stream &&
+			ownership.owns(owner)
+		) {
+			if (handback)
+				return commitStopHandback(record, owner) ? "handback" : undefined;
+			if (
+				ownership.commit(owner, "idle", "idle") &&
+				ownership.streamLiveness() === "idle"
+			) {
+				stopRecord = undefined;
+				active = undefined;
+				reportStopRelease(record);
+				deps.onRuntimeObserved?.();
+				deps.setStopRestartRequired?.(false);
+				return "matched";
+			}
+		}
+		return undefined;
 	};
 
 	/** One owner observes an engine-ended stream until its release is proved. */
 	const observeRelease = (): void => {
+		const held = hold();
 		if (
-			stopFlight !== undefined ||
-			lossRetirement !== undefined ||
+			flight() !== undefined ||
+			lossRetirement() !== undefined ||
 			cleanup.pending ||
 			ownership.launchPending ||
-			deps.streamAuthority?.() !== true
+			held?.quarantined ||
+			(held !== undefined &&
+				retirementStep[retirementState(held)].disconnect === "fence") ||
+			(held !== undefined
+				? !held.authority && held.legacy?.retirement === undefined
+				: deps.streamAuthority?.() !== true)
 		)
 			return;
 		if (ownership.state === "streaming") {
@@ -1220,18 +1719,36 @@ export function createStreamSessionOrchestrator(
 		const generation = active?.generation ?? ownership.generation;
 		const reserved = Promise.withResolvers<StopResult>();
 		const facts = admitStop(undefined);
-		stopFlight = reserved.promise;
-		stopFacts = facts;
-		void stopWithinDeadline(generation, false, { facts, observeOnly: true })
+		const record = ownStop(facts);
+		record.flight = reserved.promise;
+		const ownsRelease = () => stopRecord === record && record.stream === stream;
+		void stopWithinDeadline(generation, false, {
+			facts,
+			observeOnly: true,
+			requireRelease: held !== undefined,
+		})
 			.then(
 				(): StopResult => {
-					if (ownership.commit(owner, "idle", "idle")) active = undefined;
+					if (!ownsRelease())
+						return { result: "stop_failed", reason: "release_unproven" };
+					delete record.held;
+					if (ownership.commit(owner, "idle", "idle")) {
+						active = undefined;
+						reportStopRelease(record);
+					}
 					return { result: "stopped" };
 				},
 				(error: unknown): StopResult => {
-					if (error instanceof StreamReplacedDuringStop || peerChanged(error))
-						reconcileAfterFlight = true;
+					if (!ownsRelease())
+						return { result: "stop_failed", reason: "release_unproven" };
+					retainStopEvidence(facts, error);
+					if (
+						error instanceof StreamReplacedDuringStop ||
+						(peerChanged(error) && !facts.replacement)
+					)
+						record.reconcile = true;
 					ownership.commit(owner, "reconciling", "unknown");
+					if (facts.quarantined) return quarantineResult;
 					return {
 						result: "stop_failed",
 						reason: error instanceof Error ? error.message : "stop_failed",
@@ -1239,16 +1756,16 @@ export function createStreamSessionOrchestrator(
 				},
 			)
 			.then((result) => {
-				if (stopFlight === reserved.promise) clearFlight();
+				if (flight() === reserved.promise) clearFlight();
 				reserved.resolve(result);
 				reconcileAfterStop();
 			});
 	};
 
 	const releaseQueuedStop = (): boolean => {
-		const pending = queuedStop;
+		const pending = stream.queuedStop;
 		if (pending === undefined) return false;
-		queuedStop = undefined;
+		delete stream.queuedStop;
 		releaseParked(pending);
 		return true;
 	};
@@ -1256,35 +1773,82 @@ export function createStreamSessionOrchestrator(
 	const reconcileLostSession = async (
 		current: () => boolean,
 	): Promise<void> => {
-		const loss = currentLoss;
-		if (loss === undefined) {
-			// Boot can observe a transition without adopting an engine session
-			// that could later report control loss.
-			if (ownership.state === "reconciling")
-				await reconcile(() => current() && currentLoss === undefined);
+		if (hold() !== undefined) {
+			await reconcileStopHold(current);
 			return;
 		}
-		if (!loss() || runtimeObservations > 0) return;
-		await lossRetirement;
+		const session = stream;
+		const loss = session.loss;
+		if (loss === undefined) {
+			// A silent boot can leave projected idle, which is not engine evidence.
+			const projectedIdle =
+				ownership.state === "idle" && deps.hasRuntimeObservation?.() === false;
+			if (ownership.state === "reconciling" || projectedIdle)
+				await reconcile(
+					current,
+					projectedIdle && ownership.streamLiveness() === "idle",
+				);
+			return;
+		}
+		if (!loss.ownsIntent() || runtimeObservations > 0) return;
+		await loss.retirement;
 		if (
 			!current() ||
-			!loss() ||
-			currentLoss !== loss ||
+			!loss.ownsIntent() ||
+			stream !== session ||
+			session.loss !== loss ||
 			runtimeObservations > 0
 		)
 			return;
 		if (ownership.state === "reconciling" || ownership.state === "stop_failed")
-			await reconcile(() => current() && loss() && currentLoss === loss);
-		if (currentLoss === loss && ownership.streamLiveness() !== "unknown")
-			currentLoss = undefined;
+			await reconcile(() => current() && loss.ownsIntent());
 	};
 
 	const noteConfigChangePhase = (event: ConfigChangePhaseEvent): void => {
+		if (event.legacyEpoch !== undefined) {
+			// Legacy engines reuse their counter on restart. This view has a
+			// session-scoped ID and cannot settle or alter any local transaction.
+			const id = `legacy-${event.legacyEpoch}-${event.attemptId}`;
+			const displayed = stream;
+			if (event.phase === "applying") {
+				if (displayed.legacyIndicator?.id === id) return;
+				finishLegacyApply(displayed);
+				const ticket = { id, cancel: () => cancelTimeout(timer) };
+				const timer = scheduleTimeout(() => {
+					if (stream !== displayed || displayed.legacyIndicator !== ticket)
+						return;
+					finishLegacyApply(displayed, {
+						phase: "rollback_failed",
+						reason: CONFIG_CHANGE_REASON_DEADLINE,
+					});
+				}, reconfigureDeadlineMs);
+				displayed.legacyIndicator = ticket;
+			} else {
+				if (displayed.legacyIndicator?.id !== id) return;
+				finishLegacyApply(displayed, {
+					phase: event.phase,
+					...(event.reason === undefined ? {} : { reason: event.reason }),
+				});
+				return;
+			}
+			deps.publishConfigChangePhase?.({
+				attemptId: id,
+				phase: event.phase,
+				...(event.reason === undefined ? {} : { reason: event.reason }),
+			});
+			return;
+		}
 		const change = activeChange;
 		// Fence on attempt id: a phase from a superseded transaction must never
 		// settle the current one.
 		if (change === undefined || change.attemptId !== event.attemptId) return;
-		if (!isTerminalConfigChangePhase(event.phase)) return;
+		if (event.phase === "applying") {
+			if (!change.admitted && !change.settled) {
+				change.admitted = true;
+				deps.publishConfigChangePhase?.(event);
+			}
+			return;
+		}
 		change.settle(
 			event.reason === undefined
 				? { phase: event.phase }
@@ -1300,11 +1864,11 @@ export function createStreamSessionOrchestrator(
 			return ownership.state;
 		}
 		if (
+			outcome.phase === "rejected" ||
 			outcome.reason === CONFIG_CHANGE_REASON_DEADLINE ||
 			outcome.reason === "engine_connection_lost"
 		) {
-			// The transaction outlived its own declared bound, so the engine's state
-			// is genuinely unknown to us — adopt its truth rather than assert one.
+			// No verdict here proves liveness or release. Ask the engine.
 			ownership.commit(ownership.capture(), "reconciling", "unknown");
 			return ownership.state;
 		}
@@ -1332,13 +1896,14 @@ export function createStreamSessionOrchestrator(
 			ownership.state !== "streaming" ||
 			activeChange !== undefined ||
 			cleanup.pending ||
-			stopFlight !== undefined
+			flight() !== undefined
 		)
 			return { result: "busy" };
 
 		const attemptId = deps.createAttemptId();
 		if (!transition("reconfiguring")) return { result: "busy" };
 		const owner = ownership.invalidate();
+		const changedStream = stream;
 
 		let settleObserved!: (outcome: EngineConfigChangeOutcome) => void;
 		const observed = new Promise<EngineConfigChangeOutcome>((resolve) => {
@@ -1346,51 +1911,89 @@ export function createStreamSessionOrchestrator(
 		});
 		const change: ActiveConfigChange = {
 			attemptId,
+			admitted: false,
 			settled: false,
+			// The verdict is the engine's, even after a Stop took the lifecycle.
 			settle: (outcome) => {
-				if (change.settled || activeChange !== change || !ownership.owns(owner))
-					return;
+				if (change.settled || activeChange !== change) return;
 				change.settled = true;
 				settleObserved(outcome);
 			},
 		};
 		activeChange = change;
-		deps.publishConfigChangePhase?.({ attemptId, phase: "applying" });
 
 		let timer: ReturnType<typeof globalThis.setTimeout> | number | undefined;
-		const deadline = new Promise<EngineConfigChangeOutcome>((resolve) => {
+		type Settlement = EngineConfigChangeOutcome & { readonly local?: true };
+		const deadline = new Promise<Settlement>((resolve) => {
 			timer = scheduleTimeout(
 				() =>
 					resolve({
 						phase: "rollback_failed",
 						reason: CONFIG_CHANGE_REASON_DEADLINE,
+						local: true,
 					}),
 				reconfigureDeadlineMs,
 			);
 		});
 
-		const dispatched = (async () => runChange(delta, attemptId))().then(
-			(outcome) => outcome,
-			(error: unknown): EngineConfigChangeOutcome => {
+		const dispatched = (async () =>
+			runChange(delta, attemptId, () => activeChange === change))().then(
+			(outcome) => outcome ?? observed,
+			(error: unknown): Settlement => {
 				// A dead control socket rejects every in-flight call, so a rejection
 				// is NOT authoritative once the bus already reported a terminal phase
 				// — the race below has already picked that honest reason.
 				logger.warn("config change dispatch rejected", { attemptId, error });
-				return classifyDispatchError(error);
+				return { ...classifyDispatchError(error), local: true };
 			},
 		);
 
-		let outcome: EngineConfigChangeOutcome;
+		let outcome: Settlement;
 		try {
 			outcome = await Promise.race([observed, dispatched, deadline]);
 		} finally {
 			if (timer !== undefined) cancelTimeout(timer);
 			if (activeChange === change) activeChange = undefined;
 		}
+		const reason =
+			outcome.reason === undefined ? {} : { reason: outcome.reason };
+		const publishVerdict = () => {
+			if (
+				outcome.phase === "rejected" ||
+				outcome.legacyReply === true ||
+				(outcome.local === true &&
+					(!change.admitted ||
+						(outcome.reason !== CONFIG_CHANGE_REASON_DEADLINE &&
+							outcome.reason !== CONFIG_CHANGE_REASON_ENGINE_LOST)))
+			) {
+				if (change.admitted)
+					deps.publishConfigChangePhase?.({ attemptId, phase: "retired" });
+				return;
+			}
+			deps.publishConfigChangePhase?.({
+				attemptId,
+				phase: outcome.phase,
+				...reason,
+			});
+		};
+		const verdict = ((): ConfigChangeResult => {
+			switch (outcome.phase) {
+				case "rejected":
+					return { result: "rejected", reason: outcome.reason };
+				case "applied":
+					return { result: "applied", attemptId };
+				case "reverted":
+					return { result: "reverted", attemptId, ...reason };
+				case "rollback_failed":
+					return { result: "rollback_failed", attemptId, ...reason };
+			}
+		})();
 		if (!ownership.owns(owner)) {
+			// A Stop owns the lifecycle now; the change still has the engine's verdict.
+			publishVerdict();
 			// Whoever moved ownership may not hold the parked Stop: never strand it.
-			releaseQueuedStop();
-			return { result: "busy" };
+			if (stream === changedStream) releaseQueuedStop();
+			return verdict;
 		}
 
 		const releasing =
@@ -1399,11 +2002,7 @@ export function createStreamSessionOrchestrator(
 			outcome.reason !== CONFIG_CHANGE_REASON_DEADLINE &&
 			outcome.reason !== "engine_connection_lost";
 		const settled = settleConfigChangeState(outcome);
-		deps.publishConfigChangePhase?.({
-			attemptId,
-			phase: outcome.phase,
-			...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
-		});
+		publishVerdict();
 
 		// One ordered handoff: verdict published, then the parked Stop owns the
 		// release, else a passive observer does.
@@ -1413,35 +2012,78 @@ export function createStreamSessionOrchestrator(
 			else await reconcile();
 		}
 
-		if (outcome.phase === "applied") return { result: "applied", attemptId };
-		return {
-			result: outcome.phase === "reverted" ? "reverted" : "rollback_failed",
-			attemptId,
-			...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
-		};
+		return verdict;
 	};
+
+	/** The one restart a profile switch may earn; a newer switch joins it until it is spent. */
+	let profileRestart:
+		| { readonly restart: ProfileRestart; readonly open: () => boolean }
+		| undefined;
+	const stopForProfileRestart: StreamSessionOrchestrator["stopForProfileRestart"] =
+		() => {
+			if (profileRestart?.open() === true) return profileRestart.restart;
+			const cut = ownership.state === "starting" ? active : undefined;
+			if (cut === undefined && flight() === undefined) {
+				switch (ownership.state) {
+					case "idle":
+						return ownership.streamLiveness() === "idle" &&
+							deps.getStreamingStatus?.() !== true
+							? undefined
+							: "unconfirmed";
+					case "stop_failed":
+						return "unconfirmed";
+					case "reconciling":
+						// A Stop can join an owned retirement. An unknown remainder,
+						// without such a handoff, is not an idle save or a fresh cut.
+						if (lossRetirement() === undefined) return "unconfirmed";
+						break;
+					case "starting":
+					case "stopping":
+					case "streaming":
+					case "reconfiguring":
+						break;
+				}
+			}
+			const currentIntent = captureOperatorStopIntent();
+			const generation = ownership.generation;
+			let settledOwner: SessionOwner | undefined;
+			let settled = false;
+			let spent = false;
+			// A joined Stop shares settlement, not the right to restart.
+			const profileStop = stop("reconfigure", (owner) => {
+				if (owner.generation === generation) settledOwner = owner;
+			});
+			// A cut Start grants at its own Idle and frees its lease after that.
+			const stopped = Promise.all([profileStop, cut?.retired])
+				.then(([result]) => result)
+				.finally(() => {
+					settled = true;
+				});
+			const current = () =>
+				!spent &&
+				settledOwner !== undefined &&
+				currentIntent() &&
+				ownership.owns(settledOwner) &&
+				ownership.streamLiveness() === "idle";
+			profileRestart = {
+				restart: {
+					stopped,
+					current,
+					retire: () => {
+						spent = true;
+					},
+				},
+				open: () => currentIntent() && (!settled || current()),
+			};
+			return profileRestart.restart;
+		};
 
 	return {
 		streamLiveness: ownership.streamLiveness,
 		start,
 		stop,
 		stopForCaller: (cause) => press(cause),
-		stopForProfileRestart: () => {
-			const currentIntent = captureOperatorStopIntent();
-			const generation = ownership.generation;
-			let settledOwner: SessionOwner | undefined;
-			// A joined Stop shares settlement, not the right to restart.
-			const stopped = stop("reconfigure", (owner) => {
-				if (owner.generation === generation) settledOwner = owner;
-			});
-			return {
-				stopped,
-				current: () =>
-					settledOwner !== undefined &&
-					currentIntent() &&
-					ownership.owns(settledOwner),
-			};
-		},
+		stopForProfileRestart,
 		retireLostSession,
 		reconcileLostSession,
 		reconcile,
@@ -1449,9 +2091,15 @@ export function createStreamSessionOrchestrator(
 			state: ownership.state,
 			generation: ownership.generation,
 		}),
-		captureLiveWriteFence: () => {
+		captureLiveWriteFence: (requirement) => {
 			const owner = ownership.capture();
-			return () => ownership.owns(owner);
+			return () =>
+				ownership.owns(owner) &&
+				(requirement !== "settled" ||
+					(ownership.state === "streaming" &&
+						flight() === undefined &&
+						stream.queuedStop === undefined &&
+						stream.capture === undefined));
 		},
 		changeConfig,
 		noteConfigChangePhase,
@@ -1466,7 +2114,7 @@ bindStreamLiveness(productionOrchestrator.streamLiveness);
 
 export function startStreamSession(
 	request: StreamStartRequest,
-): Promise<StartResult> {
+): Promise<SessionStartResult> {
 	return productionOrchestrator.start(request);
 }
 
@@ -1474,18 +2122,16 @@ export function stopStreamSession(cause: StreamStopCause): Promise<StopResult> {
 	return productionOrchestrator.stop(cause);
 }
 
-/** A caller's answer: settled, or `stopping` while an authority release runs on. */
+/** A caller's answer: settled, or `stopping` while a release runs on. */
 export function stopStreamSessionForCaller(
 	cause: StreamStopCause,
 ): Promise<StopResult> {
-	const { flight, authority } = productionOrchestrator.stopForCaller(cause);
-	return authority
-		? answerStopWithin(
-				flight,
-				(callback, delayMs) => setTimeout(callback, delayMs),
-				(timer) => clearTimeout(timer),
-			)
-		: flight;
+	const { flight } = productionOrchestrator.stopForCaller(cause);
+	return answerStopWithin(
+		flight,
+		(callback, delayMs) => setTimeout(callback, delayMs),
+		(timer) => clearTimeout(timer),
+	);
 }
 
 export const stopForProfileRestart =
@@ -1511,8 +2157,8 @@ export function getStreamSessionSnapshot(): StreamSessionSnapshot {
 	return productionOrchestrator.snapshot();
 }
 
-export function captureLiveWriteFence(): () => boolean {
-	return productionOrchestrator.captureLiveWriteFence();
+export function captureLiveWriteFence(requirement?: "settled"): () => boolean {
+	return productionOrchestrator.captureLiveWriteFence(requirement);
 }
 
 export function streamLiveness(): "streaming" | "idle" | "unknown" {

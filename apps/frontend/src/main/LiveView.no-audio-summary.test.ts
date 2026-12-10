@@ -35,6 +35,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 			asrc: view.asrc,
 		}),
 		getIsStreaming: () => streamingFlag.value,
+		getDeviceStopProgress: () => false,
 		getSensors: () => ({}),
 		getLinkTelemetry: () => null,
 		getAudioLevel: () => undefined,

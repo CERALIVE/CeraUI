@@ -25,6 +25,7 @@ import {
 import {
 	getStreamLifecycleState,
 	getStreamStopAuthority,
+	streamStopRestartStatus,
 } from "../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../modules/streaming/streaming.ts";
 import { CPU_EVENT } from "../modules/system/cpu.ts";
@@ -238,6 +239,7 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 		is_streaming: streaming,
 		stream_lifecycle: getStreamLifecycleState(),
 		...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
 	const initialStatus = buildInitialStatus();

@@ -1464,18 +1464,38 @@ export const switchAudioOutputSchema = z.object({
 });
 export type SwitchAudioOutput = z.infer<typeof switchAudioOutputSchema>;
 
-// Live audio delay re-config (Phase 1.5) — hot-applies the audio delay via the
-// engine's `reload-config.audio.delay_ms` (no stream restart). The bound mirrors
-// the canonical AUDIO_DELAY_MAX; the engine clamps and echoes the applied value.
+// Live audio delay re-config (Phase 1.5) — hot-applies a signed audio delay to
+// the running stream via the engine's `reload-config` (no stream restart). A
+// success's `delay_ms` is what the engine applied to that stream, never the ask.
+// The next-start-only errors mean the running engine cannot prove a live
+// application, so nothing was sent. `RELOAD_FAILED` means no signed applied
+// value came back from the stream that owned the write.
+// `SAVE_FAILED`: the stream applied the delay but it was not persisted.
+export const RELOAD_AUDIO_DELAY_ERRORS = {
+	NEGATIVE_NEXT_START_ONLY: 'NEGATIVE_NEXT_START_ONLY',
+	LIVE_NEXT_START_ONLY: 'LIVE_NEXT_START_ONLY',
+	RELOAD_FAILED: 'RELOAD_FAILED',
+	SAVE_FAILED: 'SAVE_FAILED',
+} as const;
+export const reloadAudioDelayErrorSchema = z.enum([
+	RELOAD_AUDIO_DELAY_ERRORS.NEGATIVE_NEXT_START_ONLY,
+	RELOAD_AUDIO_DELAY_ERRORS.LIVE_NEXT_START_ONLY,
+	RELOAD_AUDIO_DELAY_ERRORS.RELOAD_FAILED,
+	RELOAD_AUDIO_DELAY_ERRORS.SAVE_FAILED,
+]);
+export type ReloadAudioDelayError = z.infer<typeof reloadAudioDelayErrorSchema>;
+
 export const reloadAudioDelayInputSchema = z.object({
-	delay_ms: z.number().int().min(0).max(AUDIO_DELAY_MAX),
+	delay_ms: z.number().int().min(AUDIO_DELAY_MIN).max(AUDIO_DELAY_MAX),
+	confirm_persisted: z.literal(true).optional(),
 });
 export type ReloadAudioDelayInput = z.infer<typeof reloadAudioDelayInputSchema>;
 
 export const reloadAudioDelayOutputSchema = z.object({
 	success: z.boolean(),
-	delay_ms: z.number().int().nonnegative().optional(),
-	error: z.string().optional(),
+	delay_ms: z.number().int().optional(),
+	applied_and_saved: z.literal(true).optional(),
+	error: reloadAudioDelayErrorSchema.optional(),
 });
 export type ReloadAudioDelayOutput = z.infer<typeof reloadAudioDelayOutputSchema>;
 

@@ -28,6 +28,8 @@ export function idleProductionHarness(
 	directory: string,
 	ports: Partial<StreamSessionOrchestratorDeps> = {},
 ) {
+	const savedMarker = process.env.CERALIVE_STREAMING_MARKER;
+	process.env.CERALIVE_STREAMING_MARKER = join(directory, "streaming");
 	const engine = evidenceHarness();
 	const selector = spyOn(registry, "getStreamingBackend").mockReturnValue(
 		engine.backend,
@@ -82,9 +84,9 @@ export function idleProductionHarness(
 		...ports,
 	});
 	engine.setStatusSink(session.noteEngineStatus);
-	const start = () =>
+	const start = (origin: "ui" | "set-profile" = "ui") =>
 		session.start({
-			origin: "ui",
+			origin,
 			launch: async (context) => {
 				const result = await startStream(
 					{
@@ -143,6 +145,9 @@ export function idleProductionHarness(
 			setStartStreamDepsForTest(null);
 			engine.dispose();
 			await Promise.all(children.map((child) => child.exited));
+			if (savedMarker === undefined)
+				delete process.env.CERALIVE_STREAMING_MARKER;
+			else process.env.CERALIVE_STREAMING_MARKER = savedMarker;
 		},
 	};
 }

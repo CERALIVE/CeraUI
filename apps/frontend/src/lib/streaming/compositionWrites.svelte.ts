@@ -15,17 +15,14 @@ import {
 /**
  * One ordered lane for this tab: every composition write (the layout card's
  * enable, presets, second input and opacity; the layout designer's placements)
- * and every Start and Stop it sends.
+ * and every Start it sends. An operator Stop cuts this lane.
  *
  * Writes go out one at a time, in the order they were made, each after every
  * earlier entry's answer. A placement still waiting when a newer composition
  * write arrives is dropped unsent (its promise resolves `undefined`): sending it
- * later would undo the operator's newer choice. A Start or a Stop drops nothing,
- * because it is not a composition choice: a write made before it is sent before
- * it, and one made after it is sent after its answer. An operator Stop marks
- * only the writes still waiting at the press as save-only, without moving them.
- * A Start or a Stop never waits for another Start or Stop: a Stop must still
- * reach a device that has not answered the first one (a watchdog resend).
+ * later would undo the operator's newer choice. A Start waits for earlier writes.
+ * A Stop sends immediately, retires the in-flight edit's reply, and keeps the
+ * unsent writes as save-only. An older queued transition cannot follow that Stop.
  *
  * For other writes, whether they change the running stream (`apply_now`) is
  * decided when they are SENT, from the session at that moment: a write
@@ -47,12 +44,15 @@ type Write = {
 type Transition = {
 	kind: "transition";
 	launch: () => void;
+	cancel: () => void;
 };
 type Entry = Write | Transition;
 
 let waiting = $state.raw<Entry[]>([]);
 let writing = $state.raw<Write | undefined>(undefined);
 let transitions = 0;
+let transitionEpoch = 0;
+let operatorStopEpoch = 0;
 // Set by a Start this lane had answered, until the device's status says it is
 // streaming: that status can land after the answer, and a write in between
 // still belongs to the running stream. `apply_now` to an idle device only saves.
@@ -67,6 +67,12 @@ export function pendingPlacement(): CompositionRect | undefined {
 		waiting.findLast(isPlacement) ??
 		(isPlacement(writing) ? writing : undefined);
 	return newest?.input.composition_rect;
+}
+
+/** An edit may not report an outcome after an operator Stop from this tab. */
+export function captureStreamingEdit(): () => boolean {
+	const epoch = operatorStopEpoch;
+	return () => epoch === operatorStopEpoch;
 }
 
 /**
@@ -87,7 +93,7 @@ export function sendCompositionWrite(
 	});
 }
 
-/** Start, a new Stop, or a resend, in order with this tab's composition writes. */
+/** Start and legacy watchdog resends keep their ordering; an operator Stop cuts in. */
 export function sendSessionTransition<T>(
 	to: SessionTransition,
 	run: () => Promise<T>,
@@ -102,9 +108,16 @@ export function sendSessionTransition<T>(
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
 	if (to === "idle") {
-		waiting = waiting.map((entry) =>
-			entry.kind === "write" ? { ...entry, saveOnly: true } : entry,
-		);
+		const answer = run();
+		if (answer === undefined) return Promise.resolve(undefined);
+		operatorStopEpoch += 1;
+		startedAhead = false;
+		waiting = waiting.flatMap((entry) => {
+			if (entry.kind === "write") return [{ ...entry, saveOnly: true }];
+			entry.cancel();
+			return [];
+		});
+		return observeTransition(to, answer);
 	}
 	// Nothing ahead of it: the device's own answer, untouched.
 	if (writing === undefined) return launchTransition(to, run);
@@ -116,6 +129,7 @@ export function sendSessionTransition<T>(
 				launch: () => {
 					launchTransition(to, run).then(resolve, reject);
 				},
+				cancel: () => resolve(undefined),
 			},
 		];
 	});
@@ -127,17 +141,26 @@ function launchTransition<T>(
 ): Promise<T | undefined> {
 	const answer = run();
 	if (answer === undefined) return Promise.resolve(undefined);
+	return observeTransition(to, answer);
+}
+
+function observeTransition<T>(
+	to: SessionTransition,
+	answer: Promise<T>,
+): Promise<T> {
+	const epoch = ++transitionEpoch;
 	transitions += 1;
 	answer.then(
 		(result) => {
-			startedAhead =
-				to === "live" &&
-				(result as { success?: boolean } | undefined)?.success !== false;
+			if (epoch === transitionEpoch)
+				startedAhead =
+					to === "live" &&
+					(result as { success?: boolean } | undefined)?.success !== false;
 			transitionDone();
 		},
 		(error) => {
-			// A Start whose answer was lost may be running; a Stop ends it either way.
-			if (!(error instanceof NotSentError)) startedAhead = to === "live";
+			if (epoch === transitionEpoch && !(error instanceof NotSentError))
+				startedAhead = to === "live";
 			transitionDone();
 		},
 	);
@@ -168,6 +191,7 @@ function pump(): void {
 
 async function write(entry: Write): Promise<void> {
 	writing = entry;
+	const current = captureStreamingEdit();
 	try {
 		const streaming = entry.streaming();
 		if (streaming) startedAhead = false;
@@ -175,9 +199,11 @@ async function write(entry: Write): Promise<void> {
 			!entry.saveOnly && (streaming || startedAhead)
 				? { ...entry.input, apply_now: true }
 				: entry.input;
-		entry.resolve(await rpc.streaming.setConfig(input));
+		const result = await rpc.streaming.setConfig(input);
+		entry.resolve(current() ? result : undefined);
 	} catch (error) {
-		entry.reject(error);
+		if (current()) entry.reject(error);
+		else entry.resolve(undefined);
 	} finally {
 		writing = undefined;
 		pump();

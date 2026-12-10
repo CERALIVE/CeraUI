@@ -59,7 +59,7 @@ import * as Card from '$lib/components/ui/card';
 import { Label } from '$lib/components/ui/label';
 import * as Select from '$lib/components/ui/select';
 import { Switch } from '$lib/components/ui/switch';
-import { getConfigChange, getIsStreaming } from '$lib/rpc/subscriptions.svelte';
+import { getConfigChange, getIsStreaming, getStatus } from '$lib/rpc/subscriptions.svelte';
 import { compositionRefusal, sendCompositionWrite } from '$lib/streaming/compositionWrites.svelte';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
 
@@ -150,7 +150,9 @@ let saving = $state(false);
 // Any apply-now change in flight, this card's or another surface's, holds the
 // controls: the engine runs one change at a time.
 const applying = $derived(
-	isStreaming && isConfigChangeInFlight(getConfigChange()),
+	isStreaming &&
+		(getStatus(true)?.stream_lifecycle === 'reconfiguring' ||
+			isConfigChangeInFlight(getConfigChange())),
 );
 const busy = $derived(saving || applying);
 

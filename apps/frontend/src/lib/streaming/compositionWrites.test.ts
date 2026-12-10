@@ -249,24 +249,31 @@ describe("compositionWrites with Start and Stop", () => {
 		]);
 	});
 
-	it("live, a Stop waits for the in-flight write and the save-only placement; a write made after Stop saves while idle", async () => {
+	it("live, a Stop cuts the in-flight write and preserves the queued save-only placement", async () => {
 		session.streaming = true;
 		const lane = heldLane();
-		void sendCompositionWrite({ composition_rect: A });
-		void sendCompositionWrite({ composition_rect: B });
+		const held = sendCompositionWrite({ composition_rect: A });
+		const queued = sendCompositionWrite({ composition_rect: B });
 		const stopped = lane.stop();
+		expect(lane.log).toEqual([
+			["setConfig", { composition_rect: A, apply_now: true }],
+			["stop", undefined],
+		]);
 		await lane.answer(SAVED, 2);
-		await lane.answer(SAVED, 3);
+		await expect(held).resolves.toBeUndefined();
 		session.streaming = false;
-		await lane.settle({ success: true, result: "stopped" });
-		await stopped;
+		const reply = { success: true, result: "stopped" };
+		await lane.answer(reply, 3);
+		await expect(stopped).resolves.toEqual(reply);
+		await lane.settle(SAVED);
+		await expect(queued).resolves.toEqual(SAVED);
 		void sendCompositionWrite({ composition_patch: { alpha: 0.4 } });
 		await vi.waitFor(() => expect(lane.log).toHaveLength(4));
 		await lane.settle(SAVED);
 		expect(lane.log).toEqual([
 			["setConfig", { composition_rect: A, apply_now: true }],
-			["setConfig", { composition_rect: B }],
 			["stop", undefined],
+			["setConfig", { composition_rect: B }],
 			["setConfig", { composition_patch: { alpha: 0.4 } }],
 		]);
 	});

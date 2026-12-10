@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
 	ALL_LOCALES,
@@ -10,8 +10,15 @@ import {
 import { resolveFederationI18n } from "../../vite.federation-i18n";
 
 const output = resolve(import.meta.dirname, "../../node_modules/.cache/federation-i18n");
+const importCatalog = () => import(/* @vite-ignore */ join(output, "messages.js"));
 
 describe("federation locale-module catalog", () => {
+	// The cold import of the whole catalog runs once, outside each rendering test's budget.
+	let messages: Awaited<ReturnType<typeof importCatalog>>;
+	beforeAll(async () => {
+		messages = await importCatalog();
+	}, 60_000);
+
 	it("routes message bindings and locale state to the same isolated output", () => {
 		const generated = resolve(import.meta.dirname, "../../../../packages/i18n/generated");
 		expect(resolveFederationI18n("../../src/paraglide/messages/example.js", join(generated, "namespaces/live.js")))
@@ -27,10 +34,9 @@ describe("federation locale-module catalog", () => {
 	});
 
 	for (const locale of ALL_LOCALES) {
-		it(`preserves every frozen rendering in ${locale}`, async () => {
+		it(`preserves every frozen rendering in ${locale}`, () => {
 			const fixture = readRenderedOracle(locale);
 			const params = readOracleParams(locale);
-			const messages = await import(/* @vite-ignore */ join(output, "messages.js"));
 			for (const [key, expected] of Object.entries(fixture)) {
 				expect(typeof messages[key], key).toBe("function");
 				const spec = params.keys[key];

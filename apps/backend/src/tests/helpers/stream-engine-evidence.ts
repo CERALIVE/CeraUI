@@ -39,9 +39,14 @@ export function evidenceHarness(
 	{
 		schemaVersion = "0.1.0",
 		connectPeer,
+		configStore,
 	}: {
 		readonly schemaVersion?: string;
 		readonly connectPeer?: CerastreamBackendDeps["connect"];
+		readonly configStore?: Pick<
+			CerastreamBackendDeps,
+			"getConfig" | "saveConfig"
+		>;
 	} = {},
 ) {
 	let engine: "idle" | "streaming" = "idle";
@@ -51,8 +56,10 @@ export function evidenceHarness(
 	let connection = 0;
 	let failedStart = false;
 	let startRefusal: Error | undefined;
+	let rejectStartWrite: (() => Error) | undefined;
 	let lostStartReply: Error | undefined;
 	let failedStop = false;
+	let stoppedBy: number | undefined;
 	let connectGate: Promise<void> | undefined;
 	let startGate: Promise<void> | undefined;
 	const started = Promise.withResolvers<void>();
@@ -110,6 +117,9 @@ export function evidenceHarness(
 		const closed = Promise.withResolvers<void>();
 		const start = async (params: StartParams) => {
 			try {
+				const rejected = rejectStartWrite;
+				rejectStartWrite = undefined;
+				if (rejected !== undefined) throw rejected();
 				calls.push("start");
 				startRequests.push(params);
 				startDispatched.resolve();
@@ -154,6 +164,7 @@ export function evidenceHarness(
 				calls.push("stop");
 				if (failedStop) throw new Error("stop-ack-unavailable");
 				engine = "idle";
+				stoppedBy = index;
 				return { state: "idle" };
 			},
 			subscribeEvents: async (params, callback) => {
@@ -161,7 +172,24 @@ export function evidenceHarness(
 				listener = callback;
 				if (index === 0) firstSubscription.resolve();
 				if (index === 0) await subscribeGate;
-				if (params?.topics?.includes("status")) probeSubscribed.resolve();
+				if (params?.topics?.includes("status")) {
+					probeSubscribed.resolve();
+					// The legacy peer sends an ordinary status heartbeat on the fresh
+					// post-Stop subscription; the old RPC reply isn't that heartbeat.
+					if (
+						stoppedBy !== undefined &&
+						index > stoppedBy &&
+						engine === "idle"
+					) {
+						stoppedBy = undefined;
+						callback({
+							type: "status",
+							seq: 1,
+							state: "idle",
+							streaming: false,
+						});
+					}
+				}
 				return {
 					result: { subscribed: ["status"] },
 					close: () => {
@@ -211,6 +239,7 @@ export function evidenceHarness(
 		connectOptions: {},
 		getConfig: () => config,
 		saveConfig: () => undefined,
+		...configStore,
 		logger: {
 			debug: () => undefined,
 			info: () => undefined,
@@ -335,8 +364,11 @@ export function evidenceHarness(
 		refuseStart: (code: number, dataCode?: string) => {
 			startRefusal = new CerastreamRpcError(code, "refused", dataCode, 1);
 		},
-		loseStartReply: (error: Error) => {
+		loseStartReply: (error: Error | undefined) => {
 			lostStartReply = error;
+		},
+		rejectNextStartWrite: (error: () => Error) => {
+			rejectStartWrite = error;
 		},
 		failStop: () => {
 			failedStop = true;

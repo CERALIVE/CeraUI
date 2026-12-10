@@ -81,7 +81,10 @@ import {
 	type ManagedIngestAccount,
 	parseIngestSlots,
 } from "$lib/streaming/receiver-experience";
-import { settleStartRecoveryEvidence } from "$lib/streaming/unresolved-stream-actions.svelte";
+import {
+	noteStopHandbackEvidence,
+	settleStartRecoveryEvidence,
+} from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
 	wifiHotspotConfigOpKey,
 	wifiModeOpKey,
@@ -405,6 +408,14 @@ export function getStatus(currentLifecycleOnly = false) {
 	return !currentLifecycleOnly || getLifecycleDelivery().link === getLinkEpoch()
 		? statusState
 		: undefined;
+}
+
+let stopProgressLink = $state<number | undefined>();
+export function getDeviceStopProgress(): boolean {
+	return (
+		stopProgressLink === getLinkEpoch() &&
+		getStatus(true)?.stream_lifecycle === "stopping"
+	);
 }
 
 export function clearPasswordSetup(): void {
@@ -822,7 +833,11 @@ function handleMessage(
 			// Update aggregated status
 			const nextStatus = {
 				...statusState,
-				...(streamingChanged ? { audio_off_active: undefined } : {}),
+				// The engine's audio/encode status is a full sample of these facts.
+				...(streamingChanged ||
+				("active_encode" in statusData && "audio_mix_active" in statusData)
+					? { audio_off_active: undefined }
+					: {}),
 				...statusData,
 				// Stop authority travels with its lifecycle: a lifecycle frame without it has none.
 				...("stream_lifecycle" in statusData &&
@@ -834,8 +849,15 @@ function handleMessage(
 				modems: modemsState ?? {},
 			} as Exclude<typeof statusState, undefined>;
 			statusState = preserveWireIdentity(statusState, nextStatus);
+			noteStopHandbackEvidence(statusData, received);
 			if ("stream_lifecycle" in statusData) {
 				noteLifecycleDelivered(received);
+				const flag = (data as StatusResponse).is_streaming;
+				stopProgressLink =
+					lifecycle === "stopping" &&
+					(flag === undefined || typeof flag === "boolean")
+						? received.link
+						: undefined;
 				// Invalidate even if a replacement live frame arrives before render
 				// or the device has not published is_streaming=false yet. A live
 				// apply-now edit, by contrast, keeps the same stream and Stop intent.
@@ -1538,7 +1560,14 @@ export function ingestPulledConfig(config: unknown): void {
 export function ingestPulledStatus(status: unknown, receipt?: Receipt): void {
 	const snapshot =
 		typeof status === "object" && status !== null
-			? { stream_lifecycle: undefined, audio_off_active: undefined, ...status }
+			? {
+					stream_lifecycle: undefined,
+					audio_off_active: undefined,
+					stop_restart_required: undefined,
+					stop_restart_recovered: undefined,
+					stop_outcome_id: undefined,
+					...status,
+				}
 			: status;
 	handleMessage("status", snapshot, undefined, receipt);
 }

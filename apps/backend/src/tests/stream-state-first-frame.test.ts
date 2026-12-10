@@ -22,7 +22,11 @@ import * as modemStatus from "../modules/modems/modem-status.ts";
 import { setup } from "../modules/setup.ts";
 import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
-import { seedStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
+import {
+	seedStreamLifecycleState,
+	setStreamStopRestartRequired,
+	updateStreamLifecycleState,
+} from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
 import { getDeviceStatsSnapshot } from "../modules/system/device-stats-snapshot.ts";
 import { createWebSocketHandler } from "../rpc/adapter.ts";
@@ -76,6 +80,11 @@ const streamFacts = (frames: Frame[]) =>
 			status !== null &&
 			("is_streaming" in status || "stream_lifecycle" in status),
 	);
+
+const noStopWarning = {
+	stop_restart_required: false,
+	stop_restart_recovered: false,
+};
 
 beforeAll(() => {
 	savedHash = getPasswordHash();
@@ -142,7 +151,11 @@ describe("the first frame after a sign-in", () => {
 					result: { success: true },
 				});
 				expect(page.frames[1]).toEqual({
-					status: { is_streaming: true, stream_lifecycle: "streaming" },
+					status: {
+						is_streaming: true,
+						stream_lifecycle: "streaming",
+						...noStopWarning,
+					},
 				});
 				expect(streamFacts(page.frames)).toHaveLength(1);
 			} finally {
@@ -150,6 +163,42 @@ describe("the first frame after a sign-in", () => {
 			}
 		},
 	);
+
+	test("reports the old Stop as unconfirmed even if the recovered device's inventory cannot hydrate", async () => {
+		seedStreamLifecycleState("stop_failed");
+		setStreamStopRestartRequired(true);
+		updateStreamLifecycleState("idle");
+		setStreamStopRestartRequired(false);
+		const inventory = spyOn(
+			modemStatus,
+			"buildModemsWireMessage",
+		).mockImplementation(() => {
+			throw new Error("unreadable modem row");
+		});
+		try {
+			const page = await connect();
+			await page.call("login", ["auth", "login"], {
+				token: issueKioskSessionToken(),
+				persistent_token: true,
+			});
+			await page.drain();
+			expect(page.frames[0]).toMatchObject({
+				id: "login",
+				result: { success: true },
+			});
+			expect(page.frames[1]).toEqual({
+				status: {
+					is_streaming: false,
+					stream_lifecycle: "idle",
+					stop_restart_required: false,
+					stop_restart_recovered: true,
+				},
+			});
+			expect(streamFacts(page.frames)).toHaveLength(1);
+		} finally {
+			inventory.mockRestore();
+		}
+	});
 
 	test.each([
 		{
@@ -214,6 +263,7 @@ describe("the first frame after a sign-in", () => {
 					status: {
 						is_streaming: true,
 						stream_lifecycle: "streaming",
+						...noStopWarning,
 						...(audioOff === undefined ? {} : { audio_off_active: audioOff }),
 					},
 				});
@@ -255,7 +305,9 @@ describe("the first frame after a sign-in", () => {
 				await page.drain();
 
 				expect(verify).toHaveBeenCalledTimes(1);
-				expect(page.frames[1]).toEqual({ status: current });
+				expect(page.frames[1]).toEqual({
+					status: { ...current, ...noStopWarning },
+				});
 				for (const { status } of streamFacts(page.frames))
 					expect(status).toMatchObject(current);
 			} finally {
@@ -279,7 +331,11 @@ describe("the first frame after a sign-in", () => {
 			(frame) => !("id" in frame) && !("seq" in frame) && !("addons" in frame),
 		);
 		expect(first).toEqual({
-			status: { is_streaming: true, stream_lifecycle: "streaming" },
+			status: {
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				...noStopWarning,
+			},
 		});
 		const snapshot = JSON.parse(JSON.stringify(buildInitialStatus()));
 		expect(hydration.map((frame) => Object.keys(frame)[0])).toEqual([

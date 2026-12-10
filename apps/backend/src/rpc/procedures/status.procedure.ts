@@ -51,6 +51,7 @@ import { getSourcesMessage } from "../../modules/streaming/sources.ts";
 import {
 	getStreamLifecycleState,
 	getStreamStopAuthority,
+	streamStopRestartStatus,
 } from "../../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../../modules/streaming/streaming.ts";
 import { getCpuInfo } from "../../modules/system/cpu.ts";
@@ -96,6 +97,7 @@ export const getStatusProcedure = authedProcedure
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),
@@ -150,6 +152,7 @@ export function buildInitialStatus() {
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),

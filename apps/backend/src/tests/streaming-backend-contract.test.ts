@@ -7,9 +7,11 @@ import type {
 	StartResult,
 } from "@ceralive/cerastream";
 import {
+	ATTEMPT_SCOPED_START_FEATURE,
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
+	LIFECYCLE_AUTHORITY_FEATURE,
 } from "@ceralive/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
@@ -35,6 +37,7 @@ import {
 	getStreamingBackend,
 	resolveStreamingBackend,
 } from "../modules/streaming/streaming-engine.ts";
+import { INSTANCE_A, STREAM_X } from "./helpers/authority-engine-peer.ts";
 import { manualReconciliationDeadline } from "./helpers/reconciliation-deadline.ts";
 
 // StreamingBackend contract suite for the cerastream engine (the only engine):
@@ -1128,21 +1131,73 @@ describe("CerastreamBackend RPC passthroughs", () => {
 		expect(fake.calls.some((c) => c.op === "switch-audio")).toBe(true);
 	});
 
-	test("reloadAudioDelay applies the audio delay via reload-config", async () => {
+	test("reloadAudioDelay applies a signed delay to the sampled playing stream", async () => {
 		const { backend, fake } = makeBackend();
+		const { client } = fake;
+		const capabilities = await client.getCapabilities();
+		const reload = client.reloadConfig;
+		const subscribe = client.subscribeEvents;
+		Object.assign(client, {
+			hello: { ...client.hello, instance_id: INSTANCE_A },
+			getCapabilities: async () => ({
+				...capabilities,
+				features: [ATTEMPT_SCOPED_START_FEATURE, LIFECYCLE_AUTHORITY_FEATURE],
+			}),
+			prepareStart: async () => ({
+				attempt_id: STREAM_X,
+				expires_in_ms: 10_000,
+			}),
+			start: async (params: Parameters<CerastreamClient["start"]>[0]) => {
+				fake.calls.push({ op: "start", params });
+				return { session_id: "s1", state: "streaming", attempt_id: STREAM_X };
+			},
+			subscribeEvents: async (
+				...args: Parameters<CerastreamClient["subscribeEvents"]>
+			) => {
+				const subscription = await subscribe(...args);
+				if (args[0].authority === true)
+					args[1]({
+						type: "status",
+						seq: 1,
+						snapshot: true,
+						stream_id: STREAM_X,
+						vacant: false,
+						state: "streaming",
+						streaming: true,
+						capture_transition_active: false,
+						active_encode: {
+							codec: "h264",
+							resolution: "1920x1080",
+							framerate: 30,
+							pipeline_playing: true,
+						},
+					});
+				return subscription;
+			},
+			reloadConfig: async (
+				params: Parameters<CerastreamClient["reloadConfig"]>[0],
+			) => {
+				await reload(params);
+				return {
+					live: "applied",
+					applied: { audio: { delay_ms_signed: 121 } },
+				};
+			},
+		});
 		await backend.start(STREAM_CONFIG, RUN_OPTS);
 		await backend.settle();
 
-		const applied = await backend.reloadAudioDelay(120);
-		expect(applied.applied.audio?.delay_ms).toBe(120);
-		expect(
-			fake.calls.some(
-				(c) =>
-					c.op === "reload-config" &&
-					(c.params as { audio?: { delay_ms?: number } }).audio?.delay_ms ===
-						120,
-			),
-		).toBe(true);
+		expect(await backend.reloadAudioDelay(120)).toEqual({ delay_ms: 121 });
+		expect(fake.calls.filter(({ op }) => op === "reload-config")).toEqual([
+			{
+				op: "reload-config",
+				params: {
+					live_only: true,
+					stream_id: STREAM_X,
+					audio: { delay_ms_signed: 120 },
+				},
+			},
+		]);
 	});
 });
 

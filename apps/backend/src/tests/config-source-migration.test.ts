@@ -394,9 +394,15 @@ describe("source routing stays isolated from cerastream-backend.ts", () => {
 
 // session.start stand-in: records every launch so we can prove it is skipped on a
 // rejected source and dispatches the resolved pipeline on a known one.
-const startSpy = mock(async (_conn: unknown, _params: unknown) => ({
-	success: true as const,
-}));
+const startSpy = mock(
+	async (
+		..._args: Parameters<
+			typeof import("../modules/streaming/streamloop/session.ts").start
+		>
+	) => ({
+		success: true as const,
+	}),
+);
 
 describe("streaming procedures — device-first source resolution", () => {
 	const savedMockMode = process.env.MOCK_MODE;
@@ -423,6 +429,7 @@ describe("streaming procedures — device-first source resolution", () => {
 		config.source = undefined;
 		config.pipeline = undefined;
 		config.selected_video_input = undefined;
+		config.source_stable_id = undefined;
 		setStreamingProcedureDepsForTest({
 			getSourcesMessage: () => ({
 				hardware: "rk3588",
@@ -530,52 +537,44 @@ describe("streaming procedures — device-first source resolution", () => {
 		expect(startSpy).toHaveBeenCalledTimes(0);
 	});
 
-	test("start({source:'test'}) dispatches pipeline 'test' to session.start", async () => {
-		const result = await call(
-			streamingStartProcedure,
-			{ source: "test" },
-			{ context: makeContext() },
-		);
-		expect(result.success).toBe(true);
-		expect(startSpy).toHaveBeenCalledTimes(1);
-		const dispatched = startSpy.mock.calls[0]?.[1] as {
-			pipeline?: string;
-			source?: string;
-			selected_video_input?: string;
-		};
-		expect(dispatched.pipeline).toBe("test");
-		expect(dispatched.source).toBe("test");
-		expect(dispatched.selected_video_input).toBeUndefined();
-	});
-
-	// F2 Bug 1: with no persisted config.source, asserting dispatched.source (the
-	// value updateConfig persists as config.source) — not merely dispatched.pipeline
-	// — is the point; the pre-fix stream still got the right pipeline yet never
-	// persisted the source.
-	test("a sole-camera Start ({source:'video0'}, no persisted source) dispatches source→pipeline→input to session.start", async () => {
-		const config = getConfig();
-		config.source = undefined;
-		config.pipeline = undefined;
-		config.selected_video_input = undefined;
-
+	test("a saved virtual source dispatches its route, not the Start echo", async () => {
+		getConfig().source = "test";
 		const result = await call(
 			streamingStartProcedure,
 			{ source: "video0" },
 			{ context: makeContext() },
 		);
+		expect(result.success).toBe(true);
+		expect(startSpy).toHaveBeenCalledTimes(1);
+		expect(startSpy.mock.calls[0]?.[5]?.routing).toEqual({
+			pipeline: "test",
+			source: "test",
+			selected_video_input: undefined,
+			source_stable_id: undefined,
+		});
+		expect(result.applied).toMatchObject({ pipeline: "test", source: "test" });
+		expect(result.applied?.selected_video_input).toBeUndefined();
+	});
+
+	test("a blank Start derives source, pipeline and input from discovery", async () => {
+		const result = await call(
+			streamingStartProcedure,
+			{},
+			{ context: makeContext() },
+		);
 
 		expect(result.success).toBe(true);
 		expect(startSpy).toHaveBeenCalledTimes(1);
-		const dispatched = startSpy.mock.calls[0]?.[1] as {
-			pipeline?: string;
-			source?: string;
-			selected_video_input?: string;
-		};
-		expect(dispatched.source).toBe("video0");
-		expect(dispatched.pipeline).toBe("hdmi");
-		expect(dispatched.selected_video_input).toBe("video0");
-		expect(result.applied?.source).toBe("video0");
-		expect(result.applied?.pipeline).toBe("hdmi");
-		expect(result.applied?.selected_video_input).toBe("video0");
+		expect(startSpy.mock.calls[0]?.[5]?.routing).toEqual({
+			source: "video0",
+			pipeline: "hdmi",
+			selected_video_input: "video0",
+			source_stable_id: undefined,
+		});
+		expect(result.applied).toMatchObject({
+			source: "video0",
+			pipeline: "hdmi",
+			selected_video_input: "video0",
+		});
 	});
 });
