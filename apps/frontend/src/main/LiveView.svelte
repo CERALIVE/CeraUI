@@ -1373,7 +1373,7 @@ function handleStop() {
 		/* dismiss is best-effort */
 	}
 
-	// Claim this Stop before sending it outside the composition write lane.
+	// Claim this Stop now and recheck the claim when the layout lane can send it.
 	const prepareDispatch = stopStreamingOptimism();
 
 	if (typeof window !== 'undefined' && window.stopStreamingWithNotificationClear) {

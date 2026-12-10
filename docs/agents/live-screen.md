@@ -616,13 +616,13 @@ must keep that ABI.
   or the engine's outcome; the designer then falls back to the device's saved
   rectangle, in an alert over the picture that is mounted for the whole
   session.
-- Start waits for earlier composition writes; an operator Stop sends without
-  waiting for any edit or reply. The same cut applies through the Live bar,
-  the toast host, and the unconfirmed-stream Retry. It drops feedback from
-  the held edit and marks waiting placements and layout edits save-only, so
-  they cannot reach the running graph after the press. It never undoes an
-  engine commit already proved. A watchdog read or resend is not a new
-  operator intent and does not reclassify queued edits.
+- Start waits for earlier composition writes. A confirmed End through the
+  Live bar, the toast host, or unconfirmed-stream Retry waits for the layout
+  RPC's reply or 30-second timeout and saves the layouts already waiting at
+  the press without applying them live. It drops feedback from the held edit,
+  and newer queued transitions cannot send ahead of Stop. This does not delay
+  Stop behind other live setting changes. A watchdog read or resend is not a
+  new operator intent and does not reclassify queued edits.
 - When status carries `stop_authority: true` at the press or at any read during
   that Stop, the device settles its own Stop and may adopt another live stream
   when the target ends. The stop watchdog then only reads for the rest of that

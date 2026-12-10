@@ -180,6 +180,7 @@ import {
 } from "../lib/rpc/async-operation.svelte";
 import { rpcClient } from "../lib/rpc/client";
 import { pullStatusEvidence } from "../lib/rpc/pulled-status";
+import { RPC_CALL_TIMEOUT_MS } from "../lib/rpc/rpc-timeouts";
 import { getRestoredSessions } from "../lib/rpc/session-epoch.svelte";
 import {
 	destroyStreamingOptimism,
@@ -778,7 +779,7 @@ describe("Live bar Stop confirmation over the real socket", () => {
 		{ host: true, replaced: true },
 		{ host: true, replaced: false },
 	])(
-		"dispatches a confirmed End immediately and never replays it against a replacement (toast host=$host, replaced=$replaced)",
+		"waits for layout before dispatching End and never sends it against a replacement (toast host=$host, replaced=$replaced)",
 		async ({ host, replaced }) => {
 			vi.stubGlobal("stopStreamingWithNotificationClear", undefined);
 			try {
@@ -796,11 +797,10 @@ describe("Live bar Stop confirmation over the real socket", () => {
 				deliverStatus({ stream_lifecycle: "reconfiguring" });
 				await fireEvent.click(getByTestId(dialog, "live-stop-end"));
 				await settle();
-				expect(sentCount("streaming.stop")).toBe(1);
+				expect(sentCount("streaming.stop")).toBe(0);
 				expect(getStreamingOptimismState()).toBe("stopping");
 				unmount();
 
-				deliverStatus({ stream_lifecycle: "stopping" });
 				if (replaced) {
 					deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 					deliverStatus({ stream_lifecycle: "starting" });
@@ -811,7 +811,7 @@ describe("Live bar Stop confirmation over the real socket", () => {
 				await settle();
 				if (outstanding("streaming.stop").length)
 					answer("streaming.stop", { success: true, result: "stopped" });
-				expect(sentCount("streaming.stop")).toBe(1);
+				expect(sentCount("streaming.stop")).toBe(replaced ? 0 : 1);
 				if (replaced) {
 					expect(getStreamingOptimismState()).toBe("idle");
 					await elapse(15_000);
@@ -875,7 +875,7 @@ describe("Live bar Stop confirmation over the real socket", () => {
 		{ composition_patch: { secondary_input_id: "/dev/video1" } },
 		{ composition_rect: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 } },
 	])(
-		"End cuts a held composition edit (%j) without consuming the queued save",
+		"End waits for a held composition edit (%j) and its queued save-only edit",
 		async (input) => {
 			const { container } = render(LiveView);
 			deliverStatus({
@@ -893,28 +893,50 @@ describe("Live bar Stop confirmation over the real socket", () => {
 
 			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
 			await settle();
-			expect(sentCount("streaming.stop")).toBe(1);
+			expect(sentCount("streaming.stop")).toBe(0);
 			expect(sentCount("streaming.setConfig")).toBe(1);
-			const stopped = { success: true, result: "stopped" };
-			answer("streaming.stop", stopped);
-			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 			answer("streaming.setConfig", {
 				success: true,
 				applied: {},
-				configChange: { result: "applied", attemptId: "cut-edit" },
+				configChange: { result: "applied", attemptId: "held-edit" },
 			});
 			await expect(held).resolves.toBeUndefined();
 			await settle();
 			expect(
 				outstanding("streaming.setConfig").map(({ input }) => input),
 			).toEqual([next]);
+			expect(sentCount("streaming.stop")).toBe(0);
 			const saved = { success: true, applied: {} };
 			answer("streaming.setConfig", saved);
 			await expect(queued).resolves.toEqual(saved);
 			expect(sentCount("streaming.stop")).toBe(1);
+			answer("streaming.stop", { success: true, result: "stopped" });
+			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+			await settle();
 			expect(getStreamingOptimismState()).toBe("idle");
 		},
 	);
+
+	it("sends Stop at the real RPC timeout when an in-flight layout never answers", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const dialog = await openLiveStopConfirmation(container);
+		const write = sendCompositionWrite(
+			{ composition_patch: { alpha: 0.5 } },
+			() => true,
+		);
+		expect(outstanding("streaming.setConfig")).toHaveLength(1);
+		await fireEvent.click(getByTestId(dialog, "live-stop-end"));
+		await settle();
+		await elapse(RPC_CALL_TIMEOUT_MS - 1);
+		expect(sentCount("streaming.stop")).toBe(0);
+		await elapse(1);
+		await expect(write).resolves.toBeUndefined();
+		expect(sentCount("streaming.stop")).toBe(1);
+		answer("streaming.stop", { success: true, result: "stopped" });
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		await settle();
+	});
 
 	it("an external idle commit disarms End and returns focus to main content", async () => {
 		const main = document.createElement("main");
@@ -1879,34 +1901,39 @@ it.each([
 		host: false,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "reconciling" },
+		stopSends: 1,
 	},
 	{
 		name: "a reconciling snapshot through the toast host",
 		host: true,
 		before: "reconciling",
 		receipt: { is_streaming: true, stream_lifecycle: "reconciling" },
+		stopSends: 1,
 	},
 	{
 		name: "entry into reconciliation from stop_failed",
 		host: true,
 		before: "stop_failed",
 		receipt: { stream_lifecycle: "reconciling" },
+		stopSends: 0,
 	},
 	{
 		name: "idle before the live flag clears",
 		host: false,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "idle" },
+		stopSends: 0,
 	},
 	{
 		name: "a newer Start",
 		host: true,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "starting" },
+		stopSends: 0,
 	},
 ])(
-	"an End confirmed in an uncertain phase cuts composition: $name cannot replay it",
-	async ({ host, before, receipt }) => {
+	"an End in an uncertain phase waits for composition: $name cannot replay it",
+	async ({ host, before, receipt, stopSends }) => {
 		vi.stubGlobal("stopStreamingWithNotificationClear", undefined);
 		try {
 			if (host) render(LayoutToastHost);
@@ -1922,22 +1949,24 @@ it.each([
 			).toEqual([{ apply_now: true, composition_patch: { alpha: 0.5 } }]);
 			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
 			await settle();
-			expect(sentCount("streaming.stop")).toBe(1);
+			expect(sentCount("streaming.stop")).toBe(0);
 
 			deliverStatus(receipt);
 			answer("streaming.setConfig", { success: true });
 			await expect(write).resolves.toBeUndefined();
 			await settle();
-			answer("streaming.stop", { success: true, result: "stopped" });
-			await settle();
-			expect(sentCount("streaming.stop")).toBe(1);
+			expect(sentCount("streaming.stop")).toBe(stopSends);
+			if (stopSends !== 0) {
+				answer("streaming.stop", { success: true, result: "stopped" });
+				await settle();
+			}
 		} finally {
 			vi.unstubAllGlobals();
 		}
 	},
 );
 
-it("an End in reconciliation cuts the edit and is not resent on a replacement authority link", async () => {
+it("an End held behind layout in reconciliation cannot send on a replacement authority link", async () => {
 	const { container } = render(LiveView);
 	const live = {
 		is_streaming: true,
@@ -1951,7 +1980,7 @@ it("an End in reconciliation cuts the edit and is not resent on a replacement au
 	);
 	await endLiveStream(container);
 	await settle();
-	expect(sentCount("streaming.stop")).toBe(1);
+	expect(sentCount("streaming.stop")).toBe(0);
 
 	await reconnectAwaitingHydrate();
 	await expect(write).resolves.toBeUndefined();
@@ -1960,13 +1989,13 @@ it("an End in reconciliation cuts the edit and is not resent on a replacement au
 	await settle();
 	await elapse(15_000);
 	expect(sentCount("status.getStatus")).toBeGreaterThanOrEqual(1);
-	expect(sentCount("streaming.stop")).toBe(1);
+	expect(sentCount("streaming.stop")).toBe(0);
 
 	deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 	deliverStatus(live);
 	await endLiveStream(container);
 	await settle();
-	expect(sentCount("streaming.stop")).toBe(2);
+	expect(sentCount("streaming.stop")).toBe(1);
 	answer("streaming.stop", { success: true, result: "stopped" });
 	await settle();
 });

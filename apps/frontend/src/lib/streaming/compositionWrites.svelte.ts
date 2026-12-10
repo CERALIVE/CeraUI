@@ -15,14 +15,15 @@ import {
 /**
  * One ordered lane for this tab: every composition write (the layout card's
  * enable, presets, second input and opacity; the layout designer's placements)
- * and every Start it sends. An operator Stop cuts this lane.
+ * and every Start it sends.
  *
  * Writes go out one at a time, in the order they were made, each after every
  * earlier entry's answer. A placement still waiting when a newer composition
  * write arrives is dropped unsent (its promise resolves `undefined`): sending it
  * later would undo the operator's newer choice. A Start waits for earlier writes.
- * A Stop sends immediately, retires the in-flight edit's reply, and keeps the
- * unsent writes as save-only. An older queued transition cannot follow that Stop.
+ * Stop waits for the in-flight write and saves the edits already waiting
+ * without applying them live. The RPC's reply timeout also releases the lane.
+ * Older queued transitions are canceled and newer ones queue behind Stop.
  *
  * For other writes, whether they change the running stream (`apply_now`) is
  * decided when they are SENT, from the session at that moment: a write
@@ -93,7 +94,7 @@ export function sendCompositionWrite(
 	});
 }
 
-/** Start and legacy watchdog resends keep their ordering; an operator Stop cuts in. */
+/** Keep session transitions ordered with the composition writes in this tab. */
 export function sendSessionTransition<T>(
 	to: SessionTransition,
 	run: () => Promise<T>,
@@ -108,8 +109,9 @@ export function sendSessionTransition<T>(
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
 	if (to === "idle") {
-		const answer = run();
-		if (answer === undefined) return Promise.resolve(undefined);
+		const held = writing !== undefined;
+		const answer = held ? undefined : run();
+		if (!held && answer === undefined) return Promise.resolve(undefined);
 		operatorStopEpoch += 1;
 		startedAhead = false;
 		waiting = waiting.flatMap((entry) => {
@@ -117,7 +119,7 @@ export function sendSessionTransition<T>(
 			entry.cancel();
 			return [];
 		});
-		return observeTransition(to, answer);
+		if (answer !== undefined) return observeTransition(to, answer);
 	}
 	// Nothing ahead of it: the device's own answer, untouched.
 	if (writing === undefined) return launchTransition(to, run);

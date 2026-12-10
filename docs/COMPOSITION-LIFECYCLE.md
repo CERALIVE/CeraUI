@@ -128,9 +128,10 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
 - In the browser, every composition write, Start and Stop of a tab go through
-  one ordered lane (`compositionWrites`). Pressing Stop marks only writes
-  still waiting in that lane as save-only, without moving them. Already-sent
-  writes are unchanged. Other writes ask for `apply_now` from the session at
+  one ordered lane (`compositionWrites`). Stop waits for the in-flight write's
+  reply or 30-second RPC timeout, and for the edits already waiting at the
+  press to save without applying live. Later queued transitions cannot send
+  ahead of Stop. Already-sent writes are unchanged. Other writes ask for `apply_now` from the session at
   send time. A placement sent before a Start is saved before the Start reads
   the saved composition; one sent after a successful Start can change the
   running stream.
