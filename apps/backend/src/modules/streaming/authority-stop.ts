@@ -700,17 +700,23 @@ export function settleBound(
 				return;
 			}
 			upgradeClient = next;
+			const previousCause = written;
 			try {
-				await writeStop(next, target, "operator");
+				if (!(await writeStop(next, target, "operator")))
+					written = previousCause;
 			} finally {
 				if (upgradeClient === next) {
 					upgradeClient = undefined;
 					await next.close();
 				}
 			}
-		})().catch((error: unknown) =>
-			io.warn("authority stop: operator upgrade failed", { error }),
-		);
+		})()
+			.finally(() => {
+				upgrading = false;
+			})
+			.catch((error: unknown) =>
+				io.warn("authority stop: operator upgrade failed", { error }),
+			);
 	};
 	if (checkingHandback && facts.swept) swept = "done";
 	arm("B");

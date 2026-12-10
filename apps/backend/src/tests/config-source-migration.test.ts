@@ -556,25 +556,29 @@ describe("streaming procedures — device-first source resolution", () => {
 		expect(result.applied?.selected_video_input).toBeUndefined();
 	});
 
-	test("a blank Start derives source, pipeline and input from discovery", async () => {
-		const result = await call(
-			streamingStartProcedure,
-			{},
-			{ context: makeContext() },
-		);
+	test.each([
+		["a blank Start", {}],
+		["an explicit-source Start with nothing saved", { source: "video0" }],
+	] as const)(
+		"%s derives source, pipeline and input from discovery",
+		async (_case, input) => {
+			const result = await call(streamingStartProcedure, input, {
+				context: makeContext(),
+			});
 
-		expect(result.success).toBe(true);
-		expect(startSpy).toHaveBeenCalledTimes(1);
-		expect(startSpy.mock.calls[0]?.[5]?.routing).toEqual({
-			source: "video0",
-			pipeline: "hdmi",
-			selected_video_input: "video0",
-			source_stable_id: undefined,
-		});
-		expect(result.applied).toMatchObject({
-			source: "video0",
-			pipeline: "hdmi",
-			selected_video_input: "video0",
-		});
-	});
+			expect(result.success).toBe(true);
+			expect(startSpy).toHaveBeenCalledTimes(1);
+			expect(startSpy.mock.calls[0]?.[5]?.routing).toEqual({
+				source: "video0",
+				pipeline: "hdmi",
+				selected_video_input: "video0",
+				source_stable_id: undefined,
+			});
+			expect(result.applied).toMatchObject({
+				source: "video0",
+				pipeline: "hdmi",
+				selected_video_input: "video0",
+			});
+		},
+	);
 });

@@ -46,13 +46,19 @@ export function changeConfigDelta(
 }
 
 function writeFields(fields: StagedConfigFields): void {
-	// The engine applied exactly the delta it was sent, so only that follows into the
-	// restoration marker, first: a crash before config.json is written leaves
-	// config.inflight.json, whose reconciliation writes both again.
+	// Preserve the applied delta and its source identity before writing config.json.
+	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
 	const { input_id, input_mode, composition, ...sent } =
 		changeConfigDelta(fields);
+	const { source_stable_id, ...values } = fields;
 	followLiveAudio({
 		...sent,
+		...(fields.source === undefined
+			? {}
+			: {
+					source: fields.source,
+					source_stable_id: source_stable_id ?? undefined,
+				}),
 		...(input_id === undefined
 			? {}
 			: { selected_video_input: input_id ?? undefined }),
@@ -64,7 +70,6 @@ function writeFields(fields: StagedConfigFields): void {
 			: { composition: composition ?? undefined }),
 	} as Parameters<typeof followLiveAudio>[0]);
 	const config = getConfig() as unknown as MutableConfig;
-	const { source_stable_id, ...values } = fields;
 	for (const [key, value] of Object.entries(values)) {
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;

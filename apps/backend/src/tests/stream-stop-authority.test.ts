@@ -142,6 +142,8 @@ async function stage(
 		readonly legacyRetiring?: boolean;
 		readonly legacyUntypedRefusal?: boolean;
 		readonly instance?: string | undefined;
+		readonly beforeConnect?: () => void;
+		readonly onConnect?: (client: Awaited<ReturnType<typeof connect>>) => void;
 		readonly retire?: Promise<void>;
 		readonly sweep?: () => Promise<void>;
 		/** One local sender: loss retirement and the Stop's sweep both wait for its exit. */
@@ -185,9 +187,14 @@ async function stage(
 	let session!: StreamSessionOrchestrator;
 	const backend = new CerastreamBackend({
 		connectOptions: { socketPath: engine.path },
-		connect: async (options) => {
-			const client = await connect({ ...options, socketPath: engine.path });
+		connect: async (connectOptions) => {
+			options.beforeConnect?.();
+			const client = await connect({
+				...connectOptions,
+				socketPath: engine.path,
+			});
 			clients.push(client);
+			options.onConnect?.(client);
 			return client;
 		},
 		getConfig: () => config,
@@ -1722,6 +1729,65 @@ test("a person's press overrides a profile Stop with one operator write and no d
 		{ attempt_id: STREAM_X, cause: "operator" },
 	]);
 });
+
+test.each(["connection", "write"] as const)(
+	"a second operator press retries an upgrade after a %s failure",
+	async (failure) => {
+		let rejectUpgrade = false;
+		let connections = 0;
+		const closed = Promise.withResolvers<void>();
+		const s = await stage({
+			beforeConnect: () => {
+				connections++;
+				if (!rejectUpgrade || failure !== "connection") return;
+				rejectUpgrade = false;
+				throw new Error("upgrade socket unavailable");
+			},
+			onConnect: (client) => {
+				if (!rejectUpgrade) return;
+				const close = client.close.bind(client);
+				spyOn(client, "close").mockImplementation(async () => {
+					await close();
+					closed.resolve();
+				});
+			},
+		});
+		await s.start();
+		s.engine.handleStop((params, reply, drop) => {
+			if (rejectUpgrade && params?.cause === "operator") {
+				rejectUpgrade = false;
+				drop();
+			} else reply("retiring");
+		});
+		const watching = s.engine.nextAuthoritySubscribe();
+		const profile = s.session.stop("reconfigure");
+		await watching;
+		const before = connections;
+
+		rejectUpgrade = true;
+		const press = s.session.stop("operator");
+		if (failure === "write") await closed.promise;
+		// Let the failed upgrade unwind before a later press joins the flight.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(connections).toBe(before + 1);
+		const upgrade = { attempt_id: STREAM_X, cause: "operator" };
+		const firstWrites = [{ attempt_id: STREAM_X, cause: "reconfigure" }];
+		if (failure === "write") firstWrites.push(upgrade);
+		expect(s.engine.stops()).toEqual(firstWrites);
+
+		const upgraded = s.engine.nextStop();
+		const again = s.session.stop("operator");
+		expect(connections).toBe(before + 2);
+		await upgraded;
+		expect(s.engine.stops()).toEqual([...firstWrites, upgrade]);
+		s.engine.setFacts(releasedX);
+		expect(await Promise.all([profile, press, again])).toEqual([
+			{ result: "stopped" },
+			{ result: "stopped" },
+			{ result: "stopped" },
+		]);
+	},
+);
 
 test("a delayed operator upgrade cannot write into the next Stop for the same stream", async () => {
 	const s = await stage();
