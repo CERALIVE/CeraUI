@@ -1,24 +1,52 @@
+// allow: SIZE_OK — one fixture owns both ends of the link-drop handshake and its routing assertions.
 import { join } from "node:path";
 import { prepareUpdateTransportSetup } from "./update-transport-setup.ts";
 
 const [phase, root, address, index] = process.argv.slice(2);
 if (!root) throw new Error("fixture root missing");
+const releaseSocket = join(root, "release.sock");
+const firstBody = "FIRST_UPLINK";
+const tail = "_TAIL";
+const firstTransferSeconds = 25;
 
 if (phase === "server") {
 	if (!address || !index) throw new Error("fixture peer missing");
+	let finishResponse: (() => void) | undefined;
+	if (index === "0") {
+		// This control path stays reachable even when the veth is down.
+		Bun.serve({
+			unix: releaseSocket,
+			fetch: () => {
+				if (!finishResponse) return new Response(null, { status: 409 });
+				finishResponse();
+				finishResponse = undefined;
+				return new Response(null, { status: 204 });
+			},
+		});
+	}
+	const encoder = new TextEncoder();
 	Bun.serve({
 		hostname: address,
 		port: 8088,
+		idleTimeout: 0,
 		fetch: () => {
 			if (index === "1") return new Response("SECOND_UPLINK");
 			return new Response(
 				new ReadableStream({
 					start(controller) {
-						controller.enqueue(new TextEncoder().encode("FIRST_UPLINK"));
+						controller.enqueue(encoder.encode(firstBody));
+						finishResponse = () => {
+							controller.enqueue(encoder.encode(tail));
+							controller.close();
+						};
 					},
-					pull: () => Bun.sleep(120_000),
+					cancel() {
+						finishResponse = undefined;
+					},
 				}),
-				{ headers: { "Content-Length": "100000" } },
+				{
+					headers: { "Content-Length": String(firstBody.length + tail.length) },
+				},
 			);
 		},
 	});
@@ -73,6 +101,24 @@ if (phase === "server") {
 		})),
 	);
 	const attempts: string[] = [];
+	const curl = (destination: string, seconds: number, ...flags: string[]) => [
+		"setpriv",
+		"--reuid",
+		String(uid),
+		"--regid",
+		String(uid),
+		"--clear-groups",
+		"curl",
+		"--disable",
+		"--noproxy",
+		"*",
+		"-sS",
+		"--no-buffer",
+		"--max-time",
+		String(seconds),
+		...flags,
+		`http://${destination}:8088/`,
+	];
 	const result = await controller.run(
 		"apt",
 		chosen,
@@ -81,99 +127,101 @@ if (phase === "server") {
 			if (flags.join(" ") !== "-o Acquire::ForceIPv4=true")
 				throw new Error("apt family flag missing");
 			await rules(`DURING_${candidate.ifname}`);
-			const destination =
-				candidate.ifname === "eth0" ? "192.0.2.2" : "198.51.100.2";
+			const first = candidate.ifname === "eth0";
+			const destination = first ? "192.0.2.2" : "198.51.100.2";
 			process.stdout.write(
 				`UID route: ${await ip(["route", "get", destination, "uid", String(uid)])}`,
 			);
-			const own = Bun.spawn(
-				[
-					"setpriv",
-					"--reuid",
-					String(uid),
-					"--regid",
-					String(uid),
-					"--clear-groups",
-					"curl",
-					"--noproxy",
-					"*",
-					"--no-buffer",
-					"--max-time",
-					"5",
-					"-sS",
-					`http://${destination}:8088/`,
-				],
-				{ stdout: "pipe", stderr: "pipe" },
-			);
-			const err = new Response(own.stderr).text();
-			if (candidate.ifname === "eth0") {
-				// curl buffers a non-tty stdout; --no-buffer makes the first body
-				// bytes arrive here instead of after the transfer settles.
-				const reader = own.stdout.getReader();
-				const decoder = new TextDecoder();
-				let firstBody = "";
-				for (;;) {
-					const { done, value } = await reader.read();
-					if (value) firstBody += decoder.decode(value, { stream: true });
-					if (firstBody.includes("FIRST_UPLINK")) break;
-					if (done) {
-						const [status, stderr] = await Promise.all([own.exited, err]);
-						throw new Error(
-							`first uplink never began transfer: curl=${status} stdout=${firstBody} stderr=${stderr}`,
-						);
-					}
+			const transferSeconds = first ? firstTransferSeconds : 5;
+			const started = performance.now();
+			const own = Bun.spawn(curl(destination, transferSeconds), {
+				env: process.env,
+				stdin: "ignore",
+				stdout: "pipe",
+				stderr: "pipe",
+				timeout: (transferSeconds + 5) * 1_000,
+				killSignal: "SIGKILL",
+			});
+			const ready = Promise.withResolvers<boolean>();
+			const body = (async () => {
+				let text = "";
+				for await (const chunk of own.stdout.pipeThrough(
+					new TextDecoderStream(),
+				)) {
+					text += chunk;
+					if (text.includes(firstBody)) ready.resolve(true);
 				}
-				const other = Bun.spawn(
-					[
-						"setpriv",
-						"--reuid",
-						String(uid),
-						"--regid",
-						String(uid),
-						"--clear-groups",
-						"curl",
-						"--noproxy",
-						"*",
-						"--connect-timeout",
-						"1",
-						"--max-time",
-						"2",
-						"-sS",
-						"http://198.51.100.2:8088/",
-					],
-					{ stdout: "pipe", stderr: "pipe" },
-				);
-				const otherOut = new Response(other.stdout).text();
-				const otherErr = new Response(other.stderr).text();
-				if ((await other.exited) === 0)
-					throw new Error(`unpinned uplink leaked to UID: ${await otherOut}`);
-				await otherErr;
-				process.stdout.write("OTHER_UPLINK_UNREACHABLE=PASS\n");
-				// An already-expired transfer must not count as mid-transfer failover.
-				if (own.exitCode !== null || own.signalCode !== null)
-					throw new Error(
-						`first uplink transfer ended before failover: curl=${own.exitCode} signal=${own.signalCode}`,
+				return text;
+			})().finally(() => ready.resolve(false));
+			const settled = Promise.allSettled([
+				own.exited,
+				body,
+				new Response(own.stderr).text(),
+			]);
+			let failure: { readonly cause: unknown } | undefined;
+			try {
+				if (first) {
+					if (!(await ready.promise))
+						throw new Error("first uplink never began transfer");
+					const other = await spawnWithTimeout(
+						curl("198.51.100.2", 2, "--connect-timeout", "1"),
+						{ timeoutMs: 3_000 },
 					);
-				await ip(["link", "set", "eth0", "down"]);
-				const afterDrop = await spawnWithTimeout(
-					["ip", "route", "get", "198.51.100.2", "uid", String(uid)],
-					{ timeoutMs: 5_000 },
-				);
-				if (afterDrop.exitCode === 0)
-					throw new Error(
-						`main table leaked after link loss: ${afterDrop.stdout}`,
+					if (other.exitCode === 0)
+						throw new Error(`unpinned uplink leaked to UID: ${other.stdout}`);
+					process.stdout.write("OTHER_UPLINK_UNREACHABLE=PASS\n");
+					await ip(["link", "set", "eth0", "down"]);
+					if (await ip(["-o", "link", "show", "dev", "eth0", "up"]))
+						throw new Error("eth0 is still up after link drop");
+					if (own.exitCode !== null || own.signalCode !== null)
+						throw new Error(
+							"first uplink transfer ended before link-down was confirmed",
+						);
+
+					const release = await fetch("http://localhost/release", {
+						unix: releaseSocket,
+						method: "POST",
+						signal: AbortSignal.timeout(5_000),
+					});
+					if (release.status !== 204)
+						throw new Error(
+							`first uplink peer did not release its tail: HTTP ${release.status}`,
+						);
+					// A healthy socket must have time to receive the released tail.
+					if (performance.now() - started >= (transferSeconds - 3) * 1_000)
+						throw new Error(
+							"too little transfer time left after releasing the tail",
+						);
+
+					const afterDrop = await spawnWithTimeout(
+						["ip", "route", "get", "198.51.100.2", "uid", String(uid)],
+						{ timeoutMs: 5_000 },
 					);
-				process.stdout.write("NO_FALLTHROUGH_AFTER_LINK_DROP=PASS\n");
+					if (afterDrop.exitCode === 0)
+						throw new Error(
+							`main table leaked after link loss: ${afterDrop.stdout}`,
+						);
+					process.stdout.write("NO_FALLTHROUGH_AFTER_LINK_DROP=PASS\n");
+				}
+			} catch (cause) {
+				failure = { cause };
+				own.kill("SIGKILL");
 			}
-			const exit = await own.exited;
-			// eth0's stdout is consumed by the readiness read above.
-			const text =
-				candidate.ifname === "eth0"
-					? ""
-					: await new Response(own.stdout).text();
-			await err;
-			if (exit !== 0) throw new UpdateTransferError("blocked");
-			return text;
+			const [exit, stdout, stderr] = await settled;
+			if (exit.status === "rejected") throw exit.reason;
+			if (stdout.status === "rejected") throw stdout.reason;
+			if (stderr.status === "rejected") throw stderr.reason;
+			const details = `curl=${exit.value} stdout=${JSON.stringify(stdout.value)} stderr=${stderr.value}`;
+			if (failure)
+				throw new Error(`${String(failure.cause)}: ${details}`, failure);
+			if (own.signalCode !== null)
+				throw new Error(`curl terminated by ${own.signalCode}: ${details}`);
+			if (first && (stdout.value !== firstBody || exit.value === 0))
+				throw new Error(
+					`first uplink did not stop at the initial bytes: ${details}`,
+				);
+			if (exit.value !== 0) throw new UpdateTransferError("blocked");
+			return stdout.value;
 		},
 	);
 	if (
