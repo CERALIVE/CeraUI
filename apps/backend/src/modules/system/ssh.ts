@@ -38,6 +38,11 @@ import {
 	resetDisruptiveActionReservationForTest,
 } from "./disruptive-action-reservation.ts";
 import { withServiceReservation } from "./disruptive-service-reservation.ts";
+import {
+	armSshBootAdoptionFence,
+	canAdoptSshBootState,
+	clearSshBootAdoptionFence,
+} from "./ssh-persistence-adoption.ts";
 
 type SshStatus = {
 	user: string;
@@ -457,13 +462,27 @@ export function setSshPersistent(
 				if (previous !== "enabled" && previous !== "disabled")
 					return { saved: false, observedEnabled: false };
 
+				let ownedFence: string | undefined;
+				try {
+					getConfig();
+					ownedFence = armSshBootAdoptionFence();
+				} catch (err) {
+					logger.error("Could not protect SSH boot preference", {
+						err,
+					});
+					return { saved: false, observedEnabled: previous === "enabled" };
+				}
+
 				const requested = enabled ? "enabled" : "disabled";
 				let confirmed: string | undefined;
+				let commandsSettled = false;
 				try {
 					await sshPersistenceRunner(action);
+					commandsSettled = true;
 					confirmed = await readEnabledState();
 					if (confirmed === requested) {
 						saveSshPersistenceChoice(enabled);
+						clearSshBootAdoptionFence(ownedFence);
 						return { saved: true, observedEnabled: enabled };
 					}
 				} catch (err) {
@@ -480,6 +499,7 @@ export function setSshPersistent(
 							previous === "enabled" ? "enable" : "disable",
 						);
 					} catch (err) {
+						commandsSettled = false;
 						logger.error("Could not roll back SSH boot persistence", {
 							err,
 						});
@@ -487,6 +507,8 @@ export function setSshPersistent(
 				}
 				try {
 					const observed = await readEnabledState();
+					if (commandsSettled && observed === previous)
+						clearSshBootAdoptionFence(ownedFence);
 					if (observed !== previous)
 						logger.error("SSH boot persistence rollback unconfirmed", {
 							previous,
@@ -519,8 +541,8 @@ export function setSshPersistent(
 
 /**
  * Restore the /data-backed boot choice on this slot, after password sync.
- * An absent choice adopts only an enabled/disabled unit; masks and unknown
- * states are left alone. Boot must continue after any probe, command or save error.
+ * An absent choice adopts an enabled/disabled unit only if it is safe to learn
+ * from this slot. Boot must continue after any probe, command or save error.
  */
 export function reconcileSshPersistence(
 	passwordSynced: boolean,
@@ -536,7 +558,11 @@ export function reconcileSshPersistence(
 			const config = getConfig();
 			const enabled = state === "enabled";
 			if (config.ssh_persistent === undefined) {
-				saveSshPersistenceChoice(enabled);
+				if (canAdoptSshBootState()) {
+					saveSshPersistenceChoice(enabled);
+				} else {
+					logger.warn("SSH boot preference not learned from this slot");
+				}
 				return;
 			}
 			if (config.ssh_persistent === enabled) return;

@@ -366,15 +366,23 @@ saved field reflect the last request. The candidate reaches live config only
 after the write completes, so a failed change or boot adoption is not included
 in an unrelated save. A rejection does not poison the queue.
 
+Before trying to mutate the unit, the setter durably records
+`ssh-persistence.pending` beside the shared config. Without that protection it
+refuses the command. It clears only a fence it created, after saving the new
+choice or confirming a settled rollback. An inherited fence may be evidence
+about another slot, so a later explicit save does not remove it. The fence
+contains no preference and does not override a value in `config.json`.
+
 At boot, `main.ts` awaits provisioning, then password sync, then
 `reconcileSshPersistence(passwordSynced)` before the status probe. The explicit
 sync outcome prevents enabling and starting SSH with a password that did not
 reach this slot. Reconciliation reads the raw unit state, because the boolean
 wire status intentionally maps both masks and probe failures to false:
 
-- With no saved choice, record only an exact `enabled` or `disabled` reading
-  without changing the unit. Damaged-config recovery discards non-credential
-  fields, so a rebuilt config follows the same adoption path.
+- With no saved choice and no fence, record only an exact `enabled` or
+  `disabled` reading without changing the unit. An existing or unreadable
+  fence blocks adoption even after a damaged-config rebuild. The unit is left
+  alone and the operator can save an explicit choice.
 - Saved true plus disabled runs `enable ssh`, then `start ssh`, only with a
   persisted `ssh_pass` and successful password sync on this boot.
 - Saved false plus enabled runs `disable ssh` and leaves any running session
@@ -384,8 +392,8 @@ wire status intentionally maps both masks and probe failures to false:
   reconciliation performs no probe, command or write.
 
 The boot restore uses the existing service/persistence runners. It needs no
-image change, RAUC hook or extra state file. This is host-tested behavior, not
-physical slot-update qualification.
+image change or RAUC hook. This is host-tested behavior, not physical
+slot-update qualification.
 
 The RPC is `system.sshSetPersistent` (`.strict()` input, same `authedProcedure` +
 streaming/updating gate as its sibling SSH mutations). Operator surface and its

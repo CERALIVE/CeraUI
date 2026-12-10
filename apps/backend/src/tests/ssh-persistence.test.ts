@@ -448,6 +448,134 @@ describe("setSshPersistent — the enable/disable verb", () => {
 		expect(storedChoice()).toBe(false);
 	});
 
+	test.each([
+		["command", "reload"],
+		["save", "reload"],
+		["command", "damaged rebuild"],
+		["save", "damaged rebuild"],
+	] as const)(
+		"a rejected enable with failed rollback cannot be adopted after %s failure and %s",
+		async (fault, restart) => {
+			enterProd();
+			const configPath = getConfigFilePath();
+			if (restart === "damaged rebuild") {
+				getConfig().ssh_persistent = false;
+				saveConfig();
+			} else {
+				expect(storedChoice()).toBeUndefined();
+			}
+			if (fault === "save") {
+				const blockedPath = join(configRoot, "blocked.json");
+				mkdirSync(blockedPath);
+				setConfigFilePath(blockedPath);
+			}
+
+			let unitEnabled = false;
+			const commands: string[] = [];
+			setSshPersistenceRunner(async (action) => {
+				commands.push(action);
+				if (action === "disable") throw new Error("inverse refused");
+				unitEnabled = true;
+				if (fault === "command") throw new Error("failed after enabling");
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => ({
+					stdout: unitEnabled ? "enabled" : "disabled",
+					stderr: "",
+				}),
+			};
+			expect(await setSshPersistent(true, deps)).toBe(false);
+			expect(commands).toEqual(["enable", "disable"]);
+			expect(unitEnabled).toBe(true);
+
+			setConfigFilePath(configPath);
+			saveConfig();
+			expect(storedChoice()).toBe(
+				restart === "damaged rebuild" ? false : undefined,
+			);
+			if (restart === "damaged rebuild")
+				writeFileSync(
+					configPath,
+					'{"autostart":"damaged","ssh_persistent":false}',
+				);
+			expect(
+				await bootRuntimeConfig({
+					onDamagedReset: () => {},
+					sleep: async () => {},
+				}),
+			).toBe(restart === "reload" ? "loaded" : "first-run-after-damage");
+			expect(getConfig().ssh_persistent).toBeUndefined();
+
+			await reconcileSshPersistence(true, deps);
+			expect(storedChoice()).toBeUndefined();
+			expect(getConfig().ssh_persistent).toBeUndefined();
+			expect(commands).toEqual(["enable", "disable"]);
+
+			// A new, explicit choice can still commit; boot must not invent one.
+			setSshPersistenceRunner(async (action) => {
+				unitEnabled = action === "enable";
+			});
+			expect(await setSshPersistent(false, deps)).toBe(true);
+			expect(storedChoice()).toBe(false);
+			expect(unitEnabled).toBe(false);
+
+			// The explicit save may have run on another slot. It is not proof the
+			// first slot recovered, even if the shared config is later rebuilt.
+			unitEnabled = true;
+			writeFileSync(configPath, '{"autostart":"damaged"}');
+			expect(
+				await bootRuntimeConfig({
+					onDamagedReset: () => {},
+					sleep: async () => {},
+				}),
+			).toBe("first-run-after-damage");
+			await reconcileSshPersistence(true, deps);
+			expect(storedChoice()).toBeUndefined();
+		},
+	);
+
+	test("boot can still adopt the unit after a confirmed rollback", async () => {
+		enterProd();
+		const configPath = getConfigFilePath();
+		const blockedPath = join(configRoot, "blocked.json");
+		mkdirSync(blockedPath);
+		setConfigFilePath(blockedPath);
+
+		let unitEnabled = false;
+		setSshPersistenceRunner(async (action) => {
+			unitEnabled = action === "enable";
+		});
+		const deps = {
+			...statusDeps(),
+			systemctlIsEnabled: async () => ({
+				stdout: unitEnabled ? "enabled" : "disabled",
+				stderr: "",
+			}),
+		};
+		expect(await setSshPersistent(true, deps)).toBe(false);
+		expect(unitEnabled).toBe(false);
+		setConfigFilePath(configPath);
+		expect(storedChoice()).toBeUndefined();
+		await reconcileSshPersistence(true, deps);
+		expect(storedChoice()).toBe(false);
+	});
+
+	test("refuses to change the unit if restart protection cannot be written", async () => {
+		enterProd();
+		mkdirSync(join(configRoot, "ssh-persistence.pending"));
+		const calls: string[] = [];
+		setSshPersistenceRunner(async (action) => {
+			calls.push(action);
+		});
+
+		expect(await setSshPersistent(true, statusDeps({ enabled: false }))).toBe(
+			false,
+		);
+		expect(calls).toEqual([]);
+		expect(storedChoice()).toBeUndefined();
+	});
+
 	test("refuses to change a runtime-only unit that enable/disable cannot restore", async () => {
 		enterProd();
 		let unitState = "enabled-runtime";

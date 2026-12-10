@@ -89,11 +89,13 @@ notification obligation or cross-process exactly-once guarantee.
 
 The optional `ssh_persistent` boolean in `config.json` stores the operator's
 SSH-at-boot choice across OS slots. `setSshPersistent` saves it after the unit
-confirms the change. Boot adopts the unit's enabled/disabled state when the
-field is absent; otherwise it reconciles the saved choice after SSH password
-sync. A mask is never changed, errors do not block boot, and temporary SSH
-Start/Stop never writes this field. A damaged-config rebuild loses the choice
-and adopts the current unit without changing it. See the
+confirms the change. Boot adopts the unit's enabled/disabled state only when the
+field and the separate `/data`-backed `ssh-persistence.pending` fence are both
+absent. The fence is flushed before the setter changes the unit, and survives
+a damaged-config rebuild, so no later startup can adopt an unresolved rejected
+change. A saved choice still wins and is reconciled after SSH password sync.
+A mask is never changed, errors do not block boot, and temporary SSH Start/Stop
+never writes this field. See the
 [SSH module contract](../apps/backend/docs/agents/dev-mock-seams.md#ssh-boot-persistence-is-a-second-axis-not-a-side-effect-exists).
 
 Streaming format settings keep their existing saved keys and defaults.
