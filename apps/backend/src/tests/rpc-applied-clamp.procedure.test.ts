@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -403,6 +403,11 @@ describe("streaming.setBitrate — applied (post-clamp) state", () => {
 				return { bitrate_control: "encoder", applied: { max_bitrate } };
 			};
 			updateStatus(true);
+			saveConfig();
+			// Let the seed save's queued config notification finish before subscribing.
+			await Promise.resolve();
+			const configPath = getConfigFilePath();
+			const persistedBeforeRequest = readFileSync(configPath, "utf8");
 			addClient(client);
 			const previous = getConfig().max_br;
 			const pending = call(
@@ -413,6 +418,8 @@ describe("streaming.setBitrate — applied (post-clamp) state", () => {
 			await dispatched.promise;
 			const beforeReply = {
 				ceiling: getConfig().max_br,
+				diskChanged:
+					readFileSync(configPath, "utf8") !== persistedBeforeRequest,
 				pushed: received.some((raw) =>
 					Object.hasOwn(JSON.parse(raw), "config"),
 				),
@@ -420,7 +427,11 @@ describe("streaming.setBitrate — applied (post-clamp) state", () => {
 			acknowledge.resolve();
 			const result = await pending;
 
-			expect(beforeReply).toEqual({ ceiling: previous, pushed: false });
+			expect(beforeReply).toEqual({
+				ceiling: previous,
+				diskChanged: false,
+				pushed: false,
+			});
 			expect(result.success).toBe(true);
 			expect(result.applied).toBe(HOT_ADJUST_BITRATE);
 			expect(getConfig().max_br).toBe(HOT_ADJUST_BITRATE);
