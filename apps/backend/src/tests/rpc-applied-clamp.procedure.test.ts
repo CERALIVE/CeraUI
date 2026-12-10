@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import {
 	getConfig,
 	getConfigFilePath,
 	loadConfig,
+	saveConfig,
 	setConfigFilePath,
 } from "../modules/config.ts";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../modules/network/network-interfaces.ts";
 import { clampBitrate } from "../modules/streaming/encoder.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import * as streamingEngine from "../modules/streaming/streaming-engine.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { configureNetworkInterfaceProcedure } from "../rpc/procedures/network.procedure.ts";
 import {
@@ -25,6 +27,7 @@ import {
 	setConfigProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
+import { evidenceHarness } from "./helpers/stream-engine-evidence.ts";
 
 const configDir = mkdtempSync(join(tmpdir(), "rpc-applied-clamp-"));
 const priorConfigPath = getConfigFilePath();
@@ -377,18 +380,47 @@ describe("streaming.setBitrate — applied (post-clamp) state", () => {
 	// nothing, so every client kept the pre-adjust bitrate and the Live control
 	// re-seeded from it on remount — the operator's change vanished on screen.
 	test("echoes the hot-adjusted max_br on a config broadcast while streaming", async () => {
+		const engine = evidenceHarness(false, {
+			configStore: { getConfig, saveConfig },
+		});
+		const backend = spyOn(
+			streamingEngine,
+			"getStreamingBackend",
+		).mockReturnValue(engine.backend);
 		const received: string[] = [];
 		const client = captureClient(received);
-		updateStatus(true);
-		addClient(client);
+		const dispatched = Promise.withResolvers<void>();
+		const acknowledge = Promise.withResolvers<void>();
 
 		try {
-			const result = await call(
+			await engine.start();
+			const peer = engine.clients[0]?.client;
+			if (peer === undefined)
+				throw new Error("stream did not open an engine client");
+			peer.setBitrate = async ({ max_bitrate }) => {
+				dispatched.resolve();
+				await acknowledge.promise;
+				return { bitrate_control: "encoder", applied: { max_bitrate } };
+			};
+			updateStatus(true);
+			addClient(client);
+			const previous = getConfig().max_br;
+			const pending = call(
 				setBitrateProcedure,
 				{ max_br: HOT_ADJUST_BITRATE },
 				{ context: makeContext() },
 			);
+			await dispatched.promise;
+			const beforeReply = {
+				ceiling: getConfig().max_br,
+				pushed: received.some((raw) =>
+					Object.hasOwn(JSON.parse(raw), "config"),
+				),
+			};
+			acknowledge.resolve();
+			const result = await pending;
 
+			expect(beforeReply).toEqual({ ceiling: previous, pushed: false });
 			expect(result.success).toBe(true);
 			expect(result.applied).toBe(HOT_ADJUST_BITRATE);
 			expect(getConfig().max_br).toBe(HOT_ADJUST_BITRATE);
@@ -406,8 +438,15 @@ describe("streaming.setBitrate — applied (post-clamp) state", () => {
 				HOT_ADJUST_BITRATE,
 			);
 		} finally {
+			acknowledge.resolve();
 			removeClient(client);
 			updateStatus(false);
+			backend.mockRestore();
+			try {
+				await engine.session.stop("operator");
+			} finally {
+				engine.dispose();
+			}
 		}
 	});
 });

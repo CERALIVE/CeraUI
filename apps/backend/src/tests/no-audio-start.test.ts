@@ -123,6 +123,7 @@ import {
 } from "../rpc/procedures/status.procedure.ts";
 import {
 	applySwitchInputFollow,
+	getConfigProcedure,
 	reloadAudioDelayProcedure,
 	setConfigProcedure,
 	setStreamingProcedureDepsForTest,
@@ -2313,29 +2314,45 @@ test("a live bitrate the engine had not answered when it died is not what the re
 	expect(sentBitrates()).toEqual([8000, 8000]);
 });
 
-test("a late live acknowledgement does not overwrite an explicit same-value preference save", async () => {
-	await streaming({});
-	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
-	const sent = Promise.withResolvers<void>();
-	const answered = Promise.withResolvers<void>();
-	answerBitrate(async (max_bitrate) => {
-		sent.resolve();
-		await answered.promise;
-		return { applied: { max_bitrate }, bitrate_control: "encoder" };
-	});
+test.each([8000, 7000])(
+	"recovery restores the acknowledged live ceiling without overwriting a newer %i kbps preference",
+	async (savedCeiling) => {
+		engine.dispose();
+		engine = evidenceHarness(false, {
+			schemaVersion: "0.24.0",
+			configStore: { getConfig, saveConfig },
+		});
+		await streaming({});
+		const sent = Promise.withResolvers<void>();
+		const answered = Promise.withResolvers<void>();
+		answerBitrate(async (max_bitrate) => {
+			sent.resolve();
+			await answered.promise;
+			return { applied: { max_bitrate }, bitrate_control: "encoder" };
+		});
 
-	const pending = engine.backend.setBitrate({ max_br: 4000 });
-	await sent.promise;
-	const preference = await forNextStart({ max_br: 8000 });
-	answered.resolve();
+		const pending = engine.backend.setBitrate({ max_br: 4000 });
+		await sent.promise;
+		const preference = await forNextStart({ max_br: savedCeiling });
+		answered.resolve();
 
-	expect(preference).toMatchObject({
-		success: true,
-		applied: { max_br: 8000 },
-	});
-	expect(await pending).toBeUndefined();
-	expect(await disk()).toMatchObject({ max_br: 8000 });
-});
+		expect(preference).toMatchObject({
+			success: true,
+			applied: { max_br: savedCeiling },
+		});
+		expect(await pending).toBeUndefined();
+		expect(await disk()).toMatchObject({ max_br: savedCeiling });
+
+		await restart();
+
+		expect(sentBitrates()).toEqual([8000, 4000]);
+		const freshConfig = await call(getConfigProcedure, undefined, context());
+		expect({
+			disk: (await disk()).max_br,
+			browser: freshConfig.max_br,
+		}).toEqual({ disk: savedCeiling, browser: savedCeiling });
+	},
+);
 
 test("two live bitrates the engine applied in turn restore the second", async () => {
 	await streaming({});
