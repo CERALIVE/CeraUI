@@ -1,5 +1,7 @@
 // allow: SIZE_OK — one fixture owns both ends of the link-drop handshake and its routing assertions.
+
 import { join } from "node:path";
+import type { Socket } from "bun";
 import { prepareUpdateTransportSetup } from "./update-transport-setup.ts";
 
 const [phase, root, address, index] = process.argv.slice(2);
@@ -9,47 +11,113 @@ const firstBody = "FIRST_UPLINK";
 const tail = "_TAIL";
 const firstTransferSeconds = 25;
 
-if (phase === "server") {
-	if (!address || !index) throw new Error("fixture peer missing");
-	let finishResponse: (() => void) | undefined;
-	if (index === "0") {
-		// This control path stays reachable even when the veth is down.
-		Bun.serve({
-			unix: releaseSocket,
-			fetch: () => {
-				if (!finishResponse) return new Response(null, { status: 409 });
-				finishResponse();
-				finishResponse = undefined;
-				return new Response(null, { status: 204 });
-			},
-		});
+type PeerState = {
+	request: string;
+	pending?: {
+		readonly bytes: Uint8Array;
+		offset: number;
+		readonly done: PromiseWithResolvers<boolean>;
+	};
+};
+type Peer = Socket<PeerState>;
+
+function finishWrite(socket: Peer, accepted: boolean) {
+	const pending = socket.data.pending;
+	delete socket.data.pending;
+	pending?.done.resolve(accepted);
+}
+
+function flushWrite(socket: Peer) {
+	const pending = socket.data.pending;
+	if (!pending) return;
+	if (socket.readyState !== 1) {
+		finishWrite(socket, false);
+		return;
 	}
+	try {
+		const written = socket.write(pending.bytes.subarray(pending.offset));
+		if (written < 0) finishWrite(socket, false);
+		else {
+			pending.offset += written;
+			if (pending.offset === pending.bytes.length) finishWrite(socket, true);
+		}
+	} catch (cause) {
+		delete socket.data.pending;
+		pending.done.reject(cause);
+	}
+}
+
+function writePeer(socket: Peer, bytes: Uint8Array): Promise<boolean> {
+	if (socket.data.pending) throw new Error("previous peer write is pending");
+	const done = Promise.withResolvers<boolean>();
+	socket.data.pending = { bytes, offset: 0, done };
+	flushWrite(socket);
+	return done.promise;
+}
+
+function startFirstPeer(hostname: string) {
 	const encoder = new TextEncoder();
+	const headers = `HTTP/1.1 200 OK\r\nContent-Length: ${firstBody.length + tail.length}\r\nConnection: close\r\n\r\n`;
+	let original: Peer | undefined;
+	let release: Peer | undefined;
+	const disconnect = (socket: Peer) => {
+		if (release === socket) release = undefined;
+		finishWrite(socket, false);
+	};
 	Bun.serve({
-		hostname: address,
-		port: 8088,
-		idleTimeout: 0,
-		fetch: () => {
-			if (index === "1") return new Response("SECOND_UPLINK");
-			return new Response(
-				new ReadableStream({
-					start(controller) {
-						controller.enqueue(encoder.encode(firstBody));
-						finishResponse = () => {
-							controller.enqueue(encoder.encode(tail));
-							controller.close();
-						};
-					},
-					cancel() {
-						finishResponse = undefined;
-					},
-				}),
-				{
-					headers: { "Content-Length": String(firstBody.length + tail.length) },
-				},
-			);
+		unix: releaseSocket,
+		fetch: async () => {
+			const socket = release;
+			release = undefined;
+			// A full raw write count proves acceptance into the send buffer, not delivery.
+			if (!socket || !(await writePeer(socket, encoder.encode(tail))))
+				return new Response(null, { status: 409 });
+			return new Response(null, { status: 204 });
 		},
 	});
+	Bun.listen<PeerState>({
+		hostname,
+		port: 8088,
+		socket: {
+			open(socket) {
+				socket.data = { request: "" };
+			},
+			async data(socket, bytes) {
+				if (original) return;
+				socket.data.request += bytes.toString("latin1");
+				// The shell's TCP-only readiness probe must not claim the transfer.
+				if (!socket.data.request.includes("\r\n\r\n")) return;
+				original = socket;
+				try {
+					if (await writePeer(socket, encoder.encode(headers + firstBody)))
+						release = socket;
+					else socket.terminate();
+				} catch (cause) {
+					socket.terminate();
+					throw cause;
+				}
+			},
+			drain: flushWrite,
+			end: disconnect,
+			close: disconnect,
+			error: (socket) => {
+				disconnect(socket);
+				socket.terminate();
+			},
+		},
+	});
+}
+
+if (phase === "server") {
+	if (!address || !index) throw new Error("fixture peer missing");
+	if (index === "0") startFirstPeer(address);
+	else {
+		Bun.serve({
+			hostname: address,
+			port: 8088,
+			fetch: () => new Response("SECOND_UPLINK"),
+		});
+	}
 	await Bun.sleep(120_000);
 } else if (phase === "client") {
 	const file = join(root, "update-capabilities.json");
@@ -143,22 +211,22 @@ if (phase === "server") {
 				killSignal: "SIGKILL",
 			});
 			const ready = Promise.withResolvers<boolean>();
-			const body = (async () => {
-				let text = "";
-				for await (const chunk of own.stdout.pipeThrough(
+			const output = { stdout: "", stderr: "" };
+			const drain = async (pipe: "stdout" | "stderr") => {
+				for await (const chunk of own[pipe].pipeThrough(
 					new TextDecoderStream(),
 				)) {
-					text += chunk;
-					if (text.includes(firstBody)) ready.resolve(true);
+					output[pipe] += chunk;
+					if (pipe === "stdout" && output.stdout.includes(firstBody))
+						ready.resolve(true);
 				}
-				return text;
-			})().finally(() => ready.resolve(false));
+			};
 			const settled = Promise.allSettled([
 				own.exited,
-				body,
-				new Response(own.stderr).text(),
+				drain("stdout").finally(() => ready.resolve(false)),
+				drain("stderr"),
 			]);
-			let failure: { readonly cause: unknown } | undefined;
+			const failures: unknown[] = [];
 			try {
 				if (first) {
 					if (!(await ready.promise))
@@ -187,7 +255,7 @@ if (phase === "server") {
 						throw new Error(
 							`first uplink peer did not release its tail: HTTP ${release.status}`,
 						);
-					// A healthy socket must have time to receive the released tail.
+					// Fail the fixture if the send acknowledgment used up its time reserve.
 					if (performance.now() - started >= (transferSeconds - 3) * 1_000)
 						throw new Error(
 							"too little transfer time left after releasing the tail",
@@ -204,24 +272,43 @@ if (phase === "server") {
 					process.stdout.write("NO_FALLTHROUGH_AFTER_LINK_DROP=PASS\n");
 				}
 			} catch (cause) {
-				failure = { cause };
-				own.kill("SIGKILL");
+				failures.push(cause);
+				try {
+					own.kill("SIGKILL");
+				} catch (killError) {
+					failures.push(
+						new Error(`could not kill curl: ${String(killError)}`, {
+							cause: killError,
+						}),
+					);
+				}
 			}
 			const [exit, stdout, stderr] = await settled;
-			if (exit.status === "rejected") throw exit.reason;
-			if (stdout.status === "rejected") throw stdout.reason;
-			if (stderr.status === "rejected") throw stderr.reason;
-			const details = `curl=${exit.value} stdout=${JSON.stringify(stdout.value)} stderr=${stderr.value}`;
-			if (failure)
-				throw new Error(`${String(failure.cause)}: ${details}`, failure);
+			const details = `curl=${exit.status === "fulfilled" ? exit.value : "unknown"} stdout=${JSON.stringify(output.stdout)} stderr=${output.stderr}`;
+			for (const [name, result] of [
+				["exit", exit],
+				["stdout", stdout],
+				["stderr", stderr],
+			] as const) {
+				if (result.status === "rejected")
+					failures.push(
+						new Error(`${name} rejected: ${String(result.reason)}`, {
+							cause: result.reason,
+						}),
+					);
+			}
+			if (exit.status === "rejected" || failures.length)
+				throw new Error(`${failures.map(String).join("; ")}: ${details}`, {
+					cause: new AggregateError(failures),
+				});
 			if (own.signalCode !== null)
 				throw new Error(`curl terminated by ${own.signalCode}: ${details}`);
-			if (first && (stdout.value !== firstBody || exit.value === 0))
+			if (first && (output.stdout !== firstBody || exit.value === 0))
 				throw new Error(
 					`first uplink did not stop at the initial bytes: ${details}`,
 				);
 			if (exit.value !== 0) throw new UpdateTransferError("blocked");
-			return stdout.value;
+			return output.stdout;
 		},
 	);
 	if (
