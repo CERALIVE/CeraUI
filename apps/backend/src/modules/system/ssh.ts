@@ -17,6 +17,7 @@
 
 /* SSH control */
 
+import { SpawnTimeoutError } from "../../helpers/bounded-spawn.ts";
 import { randomBase64 } from "../../helpers/crypto.ts";
 import { execFileP } from "../../helpers/exec.ts";
 import { logger } from "../../helpers/logger.ts";
@@ -156,8 +157,12 @@ async function readSshEnabledState(
 	systemctlIsEnabled: SshStatusDeps["systemctlIsEnabled"],
 ): Promise<string> {
 	try {
-		return (await systemctlIsEnabled()).stdout.trim();
+		const state = (await systemctlIsEnabled()).stdout.trim();
+		if (state === "") throw new Error("Empty SSH boot persistence status");
+		return state;
 	} catch (err) {
+		// A timed-out command only supplies partial stdout, not an exit verdict.
+		if (err instanceof SpawnTimeoutError) throw err;
 		// Disabled/masked units exit non-zero but still supply an authoritative word.
 		if (
 			err instanceof Error &&
@@ -220,8 +225,15 @@ export function setSshStatusDepsForTest(deps: Partial<SshStatusDeps>): void {
 	sshStatusDepsForTest = deps;
 }
 
-export async function getSshStatus(
+export function getSshStatus(
 	deps: Partial<SshStatusDeps> = {},
+): Promise<SshStatus | undefined> {
+	return refreshSshStatus(deps);
+}
+
+async function refreshSshStatus(
+	deps: Partial<SshStatusDeps>,
+	observedEnabled?: boolean,
 ): Promise<SshStatus | undefined> {
 	const { systemctlIsActive, systemctlIsEnabled, readShadow, broadcast } = {
 		...defaultSshStatusDeps,
@@ -233,7 +245,7 @@ export async function getSshStatus(
 
 	const [active, enabled, hash] = await Promise.all([
 		probeSshActive(systemctlIsActive),
-		probeSshEnabled(systemctlIsEnabled),
+		observedEnabled ?? probeSshEnabled(systemctlIsEnabled),
 		probeSshUserHash(readShadow, ssh_user),
 	]);
 
@@ -404,8 +416,8 @@ function queueSshPersistence<T>(operation: () => Promise<T>): Promise<T> {
  * saying so — measured on the bench board as `is-active: active` beside
  * `is-enabled: disabled`, which cost a multi-hour board-access outage.
  *
- * Succeeds only after unit confirmation and a /data config save. If saving
- * fails, restore the pre-request unit state before refreshing operator status.
+ * Succeeds only after unit confirmation and a /data config save. Once the
+ * command is attempted, set or restore the unit before publishing its status.
  */
 export function setSshPersistent(
 	enabled: boolean,
@@ -432,63 +444,76 @@ export function setSshPersistent(
 					sshStatusDepsForTest.systemctlIsEnabled ??
 					defaultSshStatusDeps.systemctlIsEnabled,
 			);
-		let saved: boolean;
-		try {
-			saved = await withServiceReservation(
-				async () => {
-					let previous: string;
-					try {
-						previous = await readEnabledState();
-					} catch (err) {
-						logger.error("Could not read SSH boot persistence", { err });
-						return false;
-					}
-					// The inverse command can only restore a persistent enable/disable.
-					if (previous !== "enabled" && previous !== "disabled") return false;
+		const result = await withServiceReservation(
+			async () => {
+				let previous: string;
+				try {
+					previous = await readEnabledState();
+				} catch (err) {
+					logger.error("Could not read SSH boot persistence", { err });
+					return { saved: false };
+				}
+				// The inverse command can only restore a persistent enable/disable.
+				if (previous !== "enabled" && previous !== "disabled")
+					return { saved: false, observedEnabled: false };
 
+				const requested = enabled ? "enabled" : "disabled";
+				let confirmed: string | undefined;
+				try {
 					await sshPersistenceRunner(action);
-					const requested = enabled ? "enabled" : "disabled";
-					try {
-						if ((await readEnabledState()) !== requested) return false;
+					confirmed = await readEnabledState();
+					if (confirmed === requested) {
 						saveSshPersistenceChoice(enabled);
-						return true;
+						return { saved: true, observedEnabled: enabled };
+					}
+				} catch (err) {
+					logger.error("Could not apply and save SSH boot persistence", {
+						action,
+						err,
+					});
+				}
+
+				// systemctl can fail after changing unit files, before it returns.
+				if (confirmed !== previous) {
+					try {
+						await sshPersistenceRunner(
+							previous === "enabled" ? "enable" : "disable",
+						);
 					} catch (err) {
-						logger.error("Could not confirm or save SSH boot persistence", {
+						logger.error("Could not roll back SSH boot persistence", {
 							err,
 						});
-						if (previous !== requested) {
-							try {
-								await sshPersistenceRunner(
-									previous === "enabled" ? "enable" : "disable",
-								);
-								if ((await readEnabledState()) !== previous)
-									logger.error("SSH boot persistence rollback unconfirmed", {
-										previous,
-									});
-							} catch (err) {
-								logger.error("Could not roll back SSH boot persistence", {
-									err,
-								});
-							}
-						}
-						return false;
 					}
-				},
-				{ unit: "ssh.service", decision: getDisruptiveActionDecision },
-			);
-		} catch (err) {
-			if (err instanceof DisruptiveActionRefusal) throw err;
-			logger.error(
-				`Error running systemctl ${action} ssh: ${describeCliError(err)}`,
-			);
-			return false;
+				}
+				try {
+					const observed = await readEnabledState();
+					if (observed !== previous)
+						logger.error("SSH boot persistence rollback unconfirmed", {
+							previous,
+							observed,
+						});
+					return {
+						saved: false,
+						observedEnabled: parseSystemctlIsEnabled(observed),
+					};
+				} catch (err) {
+					logger.error("SSH boot persistence is unknown after failed change", {
+						previous,
+						err,
+					});
+					return { saved: false };
+				}
+			},
+			{ unit: "ssh.service", decision: getDisruptiveActionDecision },
+		);
+		if (result.observedEnabled !== undefined) {
+			try {
+				await refreshSshStatus(statusDeps, result.observedEnabled);
+			} catch (err) {
+				logger.error("Could not refresh SSH status", { err });
+			}
 		}
-		try {
-			await getSshStatus(statusDeps);
-		} catch (err) {
-			logger.error("Could not refresh SSH status", { err });
-		}
-		return saved;
+		return result.saved;
 	});
 }
 

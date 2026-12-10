@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type WebSocket from "ws";
 
+import { SpawnTimeoutError } from "../helpers/bounded-spawn.ts";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
 import { initMockService, shouldUseMocks } from "../mocks/mock-service.ts";
 import {
@@ -232,6 +233,117 @@ describe("setSshPersistent — the enable/disable verb", () => {
 		expect(storedChoice()).toBe(true);
 		expect(unitEnabled).toBe(true);
 	});
+
+	test.each([
+		["command error", false],
+		["command error", true],
+		["command timeout", false],
+		["command timeout", true],
+		["confirmation timeout", true],
+		["partial effect", true],
+	] as const)(
+		"restores the unit after %s changes enabled=%p",
+		async (fault, initiallyEnabled) => {
+			enterProd();
+			getConfig().ssh_persistent = initiallyEnabled;
+			saveConfig();
+			const previous = initiallyEnabled ? "enabled" : "disabled";
+			const requested = initiallyEnabled ? "disabled" : "enabled";
+			let state: string = previous;
+			let forwardAttempted = false;
+			let faultReached = false;
+			setSshPersistenceRunner(async (action) => {
+				if (forwardAttempted) {
+					state = action === "enable" ? "enabled" : "disabled";
+					return;
+				}
+				forwardAttempted = true;
+				state = fault === "partial effect" ? "enabled-runtime" : requested;
+				if (fault === "command error") {
+					faultReached = true;
+					throw Object.assign(new Error("reload failed after link change"), {
+						code: 1,
+					});
+				}
+				if (fault === "command timeout") {
+					faultReached = true;
+					throw new SpawnTimeoutError(`systemctl ${action} ssh`);
+				}
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => {
+					if (fault === "confirmation timeout" && state === requested) {
+						faultReached = true;
+						throw Object.assign(
+							new SpawnTimeoutError("systemctl is-enabled ssh", requested),
+							{ stdout: requested },
+						);
+					}
+					if (state === "enabled-runtime") faultReached = true;
+					return { stdout: state, stderr: "" };
+				},
+			};
+
+			const success = await setSshPersistent(!initiallyEnabled, deps);
+			saveConfig();
+			expect({
+				faultReached,
+				success,
+				state,
+				enabled: getCachedSshStatus()?.enabled,
+				saved: storedChoice(),
+			}).toEqual({
+				faultReached: true,
+				success: false,
+				state: previous,
+				enabled: initiallyEnabled,
+				saved: initiallyEnabled,
+			});
+		},
+	);
+
+	test.each([false, true])(
+		"after a failed command and rollback, publishes only a readable unit status (unreadable=%p)",
+		async (unreadable) => {
+			enterProd();
+			getConfig().ssh_persistent = true;
+			saveConfig();
+			let unitEnabled = true;
+			let rollbackAttempted = false;
+			const broadcasts: boolean[] = [];
+			setSshPersistenceRunner(async (action) => {
+				if (action === "enable") {
+					rollbackAttempted = true;
+					throw new Error("could not restore the unit");
+				}
+				unitEnabled = false;
+				throw Object.assign(new Error("reload failed after link removal"), {
+					code: 1,
+				});
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => ({
+					stdout:
+						rollbackAttempted && unreadable
+							? ""
+							: unitEnabled
+								? "enabled"
+								: "disabled",
+					stderr: "",
+				}),
+				broadcast: ({ enabled }: { enabled: boolean }) =>
+					broadcasts.push(enabled),
+			};
+			await getSshStatus(deps);
+			expect(await setSshPersistent(false, deps)).toBe(false);
+			expect(rollbackAttempted).toBe(true);
+			expect(broadcasts).toEqual(unreadable ? [true] : [true, false]);
+			saveConfig();
+			expect(storedChoice()).toBe(true);
+		},
+	);
 
 	test.each([
 		[false, false],

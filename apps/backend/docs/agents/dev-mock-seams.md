@@ -350,9 +350,13 @@ one session never writes the choice. These rules carry it:
 - **Success requires both confirmation and a completed config write.** The
   setter reads the previous unit state before changing it and refuses states
   other than `enabled` and `disabled`, which the inverse command can restore.
-  On write failure it attempts to restore that previous unit state, not the
-  previously saved choice. If restore fails or cannot be confirmed, the backend
-  logs it and still refreshes status from the unit.
+  An enable/disable error or timeout can happen after systemd changes the unit
+  files. After any failed attempt (including confirmation or save), the setter
+  tries to restore the previous unit state unless the confirmation already
+  showed that state. It then re-probes. If rollback did not restore the unit,
+  the backend logs the discrepancy and publishes the observed state. If the
+  final probe is unreadable, it logs the unknown outcome and does not publish
+  a guessed boot state. Partial stdout from a timed-out probe is not confirmation.
 
 The setter's complete command, confirmation/status probe and config save share
 one FIFO promise chain with boot reconciliation. The next writer starts only
