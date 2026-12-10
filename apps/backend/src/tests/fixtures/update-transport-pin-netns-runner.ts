@@ -15,7 +15,6 @@ if (phase === "server") {
 				new ReadableStream({
 					start(controller) {
 						controller.enqueue(new TextEncoder().encode("FIRST_UPLINK"));
-						void Bun.write(join(root, "started"), "first chunk sent");
 					},
 					pull: () => Bun.sleep(120_000),
 				}),
@@ -98,6 +97,7 @@ if (phase === "server") {
 					"curl",
 					"--noproxy",
 					"*",
+					"--no-buffer",
 					"--max-time",
 					"5",
 					"-sS",
@@ -105,20 +105,23 @@ if (phase === "server") {
 				],
 				{ stdout: "pipe", stderr: "pipe" },
 			);
-			const body = new Response(own.stdout).text();
 			const err = new Response(own.stderr).text();
 			if (candidate.ifname === "eth0") {
-				const until = Date.now() + 4000;
-				while (
-					!(await Bun.file(join(root, "started")).exists()) &&
-					Date.now() < until
-				)
-					await Bun.sleep(20);
-				if (!(await Bun.file(join(root, "started")).exists())) {
-					own.kill();
-					throw new Error(
-						`first uplink never began transfer: curl=${await own.exited} stdout=${await body} stderr=${await err}`,
-					);
+				// curl buffers a non-tty stdout; --no-buffer makes the first body
+				// bytes arrive here instead of after the transfer settles.
+				const reader = own.stdout.getReader();
+				const decoder = new TextDecoder();
+				let firstBody = "";
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (value) firstBody += decoder.decode(value, { stream: true });
+					if (firstBody.includes("FIRST_UPLINK")) break;
+					if (done) {
+						const [status, stderr] = await Promise.all([own.exited, err]);
+						throw new Error(
+							`first uplink never began transfer: curl=${status} stdout=${firstBody} stderr=${stderr}`,
+						);
+					}
 				}
 				const other = Bun.spawn(
 					[
@@ -146,6 +149,11 @@ if (phase === "server") {
 					throw new Error(`unpinned uplink leaked to UID: ${await otherOut}`);
 				await otherErr;
 				process.stdout.write("OTHER_UPLINK_UNREACHABLE=PASS\n");
+				// An already-expired transfer must not count as mid-transfer failover.
+				if (own.exitCode !== null || own.signalCode !== null)
+					throw new Error(
+						`first uplink transfer ended before failover: curl=${own.exitCode} signal=${own.signalCode}`,
+					);
 				await ip(["link", "set", "eth0", "down"]);
 				const afterDrop = await spawnWithTimeout(
 					["ip", "route", "get", "198.51.100.2", "uid", String(uid)],
@@ -158,7 +166,11 @@ if (phase === "server") {
 				process.stdout.write("NO_FALLTHROUGH_AFTER_LINK_DROP=PASS\n");
 			}
 			const exit = await own.exited;
-			const text = await body;
+			// eth0's stdout is consumed by the readiness read above.
+			const text =
+				candidate.ifname === "eth0"
+					? ""
+					: await new Response(own.stdout).text();
 			await err;
 			if (exit !== 0) throw new UpdateTransferError("blocked");
 			return text;
