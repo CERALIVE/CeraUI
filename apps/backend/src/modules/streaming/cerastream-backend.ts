@@ -148,6 +148,7 @@ import {
 	type BoundFlight,
 	type BoundStream,
 	newBoundStream,
+	noteBoundStreamOwner,
 	quarantineTarget,
 	type StopFacts,
 	StopPeerReplaced,
@@ -1482,9 +1483,10 @@ export class CerastreamBackend implements StreamingBackend {
 		const lost = authorityLost(error);
 		const over =
 			error === undefined || error instanceof StreamReplacedDuringStop || lost;
-		// The peer that held this binding is gone: the next Stop learns its replacement.
+		// Loss is not a new binding: an explicit retry may reconnect to the
+		// original instance. Only release or a confirmed successor retires it.
 		if (lost) this.peerAuthority = false;
-		if (over && bound !== undefined && this.boundStream === bound)
+		if (over && !lost && bound !== undefined && this.boundStream === bound)
 			this.boundStream = undefined;
 		if (over && observeOnly) this.retireSessionObservers();
 		if (over || !observeOnly) this.closeSessionClient(session);
@@ -1492,6 +1494,7 @@ export class CerastreamBackend implements StreamingBackend {
 
 	private authorityIo(): AuthorityIo {
 		return {
+			ownsTarget: (target) => this.boundStream === target,
 			connect: () =>
 				this.deps.connect({
 					...this.deps.connectOptions,
@@ -1765,6 +1768,8 @@ export class CerastreamBackend implements StreamingBackend {
 					return;
 				}
 				if (!acceptingEvents || !ownsProbe() || event.type !== "status") return;
+				if (authority && this.boundStream === target)
+					noteBoundStreamOwner(target, event);
 				// A later frame in the same read can withdraw the first proof.
 				latestStatus = event;
 				if (afterRefusal && event.vacant !== true && !targetLive(event)) return;
@@ -2371,6 +2376,8 @@ export class CerastreamBackend implements StreamingBackend {
 			case "status": {
 				const classified = classifyRuntimeState(event.state, event.streaming);
 				const authority = this.authorityPeer();
+				if (authority && current())
+					noteBoundStreamOwner(this.boundStream, event);
 				const previous = this.runtimeEvidence;
 				const legacyUnproven =
 					!authority &&

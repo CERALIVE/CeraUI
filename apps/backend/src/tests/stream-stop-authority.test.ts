@@ -326,6 +326,7 @@ async function stage(
 	});
 	return {
 		engine,
+		probe: () => backend.reconcileRuntimeState(),
 		clock,
 		session,
 		lifecycle,
@@ -1786,6 +1787,109 @@ test.each(["connection", "write"] as const)(
 			{ result: "stopped" },
 			{ result: "stopped" },
 		]);
+	},
+);
+
+test("an operator joining before the first Stop write can retry its lost reply", async () => {
+	let connections = 0;
+	const s = await stage({
+		beforeConnect: () => {
+			connections++;
+		},
+	});
+	await s.start();
+	s.engine.handleStop((_params, _reply, drop) => drop());
+	const hello = s.engine.holdNextHello();
+	const profile = s.session.stop("reconfigure");
+	await hello.seen;
+	const joined = s.session.stop("operator");
+	hello.release();
+	await s.clock.whenArmed(1_000);
+	const operator = { attempt_id: STREAM_X, cause: "operator" };
+	expect(s.engine.stops()).toEqual([operator]);
+
+	s.engine.handleStop((_params, reply) => reply("retiring"));
+	const before = connections;
+	const sent = s.engine.nextStop();
+	const retry = s.session.stop("operator");
+	expect(connections).toBe(before + 1);
+	await sent;
+	expect(s.engine.stops()).toEqual([operator, operator]);
+
+	const observing = s.engine.nextAuthoritySubscribe();
+	s.clock.fire(1_000);
+	await observing;
+	s.engine.setFacts(releasedX);
+	expect(await Promise.all([profile, joined, retry])).toEqual([
+		{ result: "stopped" },
+		{ result: "stopped" },
+		{ result: "stopped" },
+	]);
+});
+
+test.each([
+	"after replacement",
+	"hello already pending",
+	"successor seen before settlement proof",
+	"successor first seen by runtime probe",
+] as const)(
+	"an operator cannot write for the replaced attempt during cleanup / %s",
+	async (order) => {
+		let connections = 0;
+		const s = await stage({
+			beforeConnect: () => {
+				connections++;
+			},
+		});
+		await s.start();
+		s.engine.handleStop((_params, reply) => reply("retiring"));
+		const watching = s.engine.nextAuthoritySubscribe();
+		const finishSweep = s.holdSweep();
+		const profile = s.session.stop("reconfigure");
+		await watching;
+		await s.clock.whenArmed(INTERNAL_TRANSITION_WORST_CASE_BOUND_MS);
+		const hello =
+			order === "hello already pending" ? s.engine.holdNextHello() : undefined;
+		const joined = hello === undefined ? undefined : s.session.stop("operator");
+		await hello?.seen;
+		const beforeProof = order === "successor seen before settlement proof";
+		const probeFirst = order === "successor first seen by runtime probe";
+		s.engine.setFacts(
+			{
+				state: "streaming",
+				stream_id: STREAM_Y,
+				vacant: false,
+				settled: true,
+			},
+			beforeProof,
+		);
+		if (probeFirst) expect(await s.probe()).toBe("streaming");
+		else if (beforeProof) await s.clock.whenArmed(STOP_RELEASE_DEADLINE_MS);
+		else {
+			s.engine.authoritySnapshot();
+			await s.sweepStarted;
+		}
+
+		const before = connections;
+		const retry = s.session.stop("operator");
+		expect(connections).toBe(before);
+		hello?.release();
+		await hello?.closed;
+		expect(s.engine.stops()).toEqual([
+			{ attempt_id: STREAM_X, cause: "reconfigure" },
+		]);
+		if (beforeProof || probeFirst) {
+			s.engine.authoritySnapshot();
+			await s.sweepStarted;
+		}
+		finishSweep();
+		const replaced = {
+			result: "stop_failed",
+			reason: "another_stream_live",
+		} as const;
+		expect(await profile).toEqual(replaced);
+		expect(await retry).toEqual(replaced);
+		if (joined !== undefined) expect(await joined).toEqual(replaced);
 	},
 );
 

@@ -342,6 +342,33 @@ export function followLiveAudio(
 	);
 }
 
+/** Keep the confirmed capture identity together, including clearing an old anchor. */
+export function followLiveVideo(
+	change: Partial<
+		Pick<
+			ArmedStreamConfig,
+			| "pipeline"
+			| "selected_video_input"
+			| "input_mode"
+			| "resolution"
+			| "framerate"
+			| "video_codec"
+			| "composition"
+		>
+	>,
+	selection?: { readonly source: string; readonly stableId: string | null },
+): void {
+	followLiveAudio(
+		selection === undefined
+			? change
+			: {
+					...change,
+					source: selection.source,
+					source_stable_id: selection.stableId ?? undefined,
+				},
+	);
+}
+
 export function clearArmedStreamMarker(
 	deps: ArmedStreamMarkerDeps = defaultArmedStreamMarkerDeps,
 ): void {

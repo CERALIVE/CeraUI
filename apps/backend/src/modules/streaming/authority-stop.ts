@@ -172,6 +172,7 @@ export type BoundStream = {
 	dispatched: boolean;
 	launchAnswered: boolean;
 	stopWritten: boolean;
+	superseded?: true;
 };
 
 export function newBoundStream(
@@ -190,6 +191,21 @@ export function newBoundStream(
 
 type Timer = ReturnType<typeof setTimeout>;
 type Status = Extract<EventParams, { type: "status" }>;
+
+/** An occupied successor fences writes before its encode is ready to settle Stop. */
+export function noteBoundStreamOwner(
+	target: BoundStream | undefined,
+	frame: Status,
+): void {
+	if (
+		target !== undefined &&
+		frame.vacant === false &&
+		frame.stream_id !== undefined &&
+		frame.stream_id !== target.id
+	)
+		target.superseded = true;
+}
+
 type Decision =
 	| "vacant"
 	| "target_live"
@@ -204,6 +220,7 @@ type Outcome =
 
 export type AuthorityIo = {
 	readonly connect: () => Promise<CerastreamClient>;
+	readonly ownsTarget: (target: BoundStream) => boolean;
 	readonly schedule: (callback: () => void, delayMs: number) => Timer;
 	readonly cancel: (timer: Timer) => void;
 	readonly warn: (message: string, meta: Record<string, unknown>) => void;
@@ -254,7 +271,7 @@ export function admissionDecision(
 
 export type BoundFlight = {
 	readonly settled: Promise<void>;
-	/** A person's press joined this flight: write `operator` unless the open still will. */
+	/** Record the person's intent and deliver it if the initial writer has passed. */
 	readonly upgrade: () => void;
 };
 
@@ -271,8 +288,9 @@ function canReadStopHandback(
 }
 
 /**
- * Settle one Stop from its admitted facts: write at most one targeted Stop (a
- * person's later press adds one `operator` write), then read authority
+ * Settle one Stop from its admitted facts: send the initial targeted Stop,
+ * then read authority. Only a person's press can request another write,
+ * and only until the engine answers the operator cause. Read authority
  * snapshots until the device is vacant behind a launch fence, the local sweep
  * ran and a subscription opened after it confirms vacancy again. Without a
  * target it only observes. Authority is sticky: a reconnect to a peer without
@@ -306,10 +324,9 @@ export function settleBound(
 	let upgrading = false;
 	let subscription: Subscription | undefined;
 	let attempts = 0;
-	/** The cause this flight put on the wire. */
-	let written: StopCause | undefined;
-	/** An open already passed its write point: a later upgrade writes itself. */
-	let decided = false;
+	// Reconnecting the observer never initiates a second write.
+	let initialWritePassed = false;
+	let operatorWrite: "unsent" | "pending" | "answered" = "unsent";
 	let retiring = false;
 	let retirementDeadline: Timer | undefined;
 	let swept: "no" | "running" | "done" = "no";
@@ -320,11 +337,17 @@ export function settleBound(
 		checkingHandback ||
 		facts.quarantined === true ||
 		(request.requireRelease === true && facts.matchingRequired === true);
-	const wanted = (): StopCause | undefined => {
-		if (target === undefined || readOnlyRecovery) return undefined;
-		if (facts.cause === "operator") return "operator";
-		return observeOnly ? undefined : engineStopCause(facts.cause);
-	};
+	const writableTarget = (): BoundStream | undefined =>
+		target !== undefined &&
+		!done &&
+		!readOnlyRecovery &&
+		!facts.quarantined &&
+		!target.superseded &&
+		after === undefined &&
+		swept === "no" &&
+		io.ownsTarget(target)
+			? target
+			: undefined;
 	const fenced = () =>
 		target === undefined ||
 		!target.dispatched ||
@@ -500,6 +523,7 @@ export function settleBound(
 			} else if (step === "sweep" && swept === "no") startSweep();
 			return;
 		}
+		if (authority) noteBoundStreamOwner(target, frame);
 		const decision = admissionDecision(frame, target?.id);
 		if (decision === undefined || done) return;
 		switch (decision) {
@@ -548,31 +572,44 @@ export function settleBound(
 	};
 	const writeStop = async (
 		next: CerastreamClient,
-		stream: BoundStream,
 		cause: StopCause,
-	) => {
+	): Promise<"skipped" | "answered" | "lost"> => {
 		const ownsSocket = () =>
 			!done && (client === next || upgradeClient === next);
-		if (!ownsSocket()) return false;
-		written = cause;
+		const stream = writableTarget();
+		if (
+			stream === undefined ||
+			!ownsSocket() ||
+			next.hello.instance_id !== stream.instance ||
+			(cause === "operator" && operatorWrite !== "unsent")
+		)
+			return "skipped";
+		if (cause === "operator") operatorWrite = "pending";
+		const noteAnswer = () => {
+			facts.stopAnswered = true;
+			if (cause === "operator") operatorWrite = "answered";
+		};
 		stream.stopWritten = true;
 		try {
 			const reply = await next.stop({ attempt_id: stream.id, cause });
-			if (!ownsSocket()) return false;
-			facts.stopAnswered = true;
+			if (!ownsSocket()) return "lost";
+			noteAnswer();
 			if (reply.outcome === "retiring" && reply.attempt_id === stream.id) {
 				noteRetirement();
 			}
 			if (reply.outcome === "quarantined" && reply.attempt_id === stream.id)
 				quarantine();
-			return true;
+			return "answered";
 		} catch (error) {
 			// A typed refusal is still the engine's answer to this Stop.
 			if (ownsSocket() && error instanceof CerastreamRpcError) {
-				facts.stopAnswered = true;
-				return true;
+				noteAnswer();
+				return "answered";
 			}
-			return false;
+			return "lost";
+		} finally {
+			if (cause === "operator" && operatorWrite === "pending")
+				operatorWrite = "unsent";
 		}
 	};
 	const open = async () => {
@@ -645,16 +682,16 @@ export function settleBound(
 				}
 			}
 			if (done || client !== next) return;
-			decided = true;
-			const cause = wanted();
-			if (
-				target !== undefined &&
-				cause !== undefined &&
-				written === undefined &&
-				!(await writeStop(next, target, cause))
-			) {
-				if (client === next) retry();
-				return;
+			if (!initialWritePassed) {
+				initialWritePassed = true;
+				const cause = facts.cause;
+				if (
+					(!observeOnly || cause === "operator") &&
+					(await writeStop(next, engineStopCause(cause))) === "lost"
+				) {
+					if (client === next) retry();
+					return;
+				}
 			}
 			if (done || client !== next) return;
 			const afterSweep = swept === "done";
@@ -682,28 +719,15 @@ export function settleBound(
 		}
 	};
 	const upgrade = () => {
-		if (done || target === undefined || readOnlyRecovery || facts.quarantined)
-			return;
-		if (written === "operator" || upgrading) return;
-		// Not at its write point yet: the open reads the person's cause itself.
-		if (written === undefined && !decided) return;
+		if (writableTarget() === undefined) return;
+		facts.cause = "operator";
+		if (!initialWritePassed || operatorWrite !== "unsent" || upgrading) return;
 		upgrading = true;
 		void (async () => {
 			const next = await io.connect();
-			if (
-				done ||
-				facts.quarantined ||
-				facts.replacement ||
-				next.hello.instance_id !== target.instance
-			) {
-				await next.close();
-				return;
-			}
 			upgradeClient = next;
-			const previousCause = written;
 			try {
-				if (!(await writeStop(next, target, "operator")))
-					written = previousCause;
+				await writeStop(next, "operator");
 			} finally {
 				if (upgradeClient === next) {
 					upgradeClient = undefined;

@@ -1,7 +1,8 @@
+import { framerateSchema, resolutionSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
-import { followLiveAudio } from "./armed-stream-marker.ts";
+import { followLiveVideo } from "./armed-stream-marker.ts";
 import {
 	clearStagedConfigChange,
 	defaultStagingDeps,
@@ -19,9 +20,7 @@ import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 type MutableConfig = Record<string, unknown>;
 
 /** The change-config delta a staged change sends: all that ever reaches the engine. */
-export function changeConfigDelta(
-	staged: StagedConfigFields,
-): StreamConfigChangeDelta {
+export function changeConfigDelta(staged: StagedConfigFields) {
 	return {
 		...(staged.resolution == null ? {} : { resolution: staged.resolution }),
 		...(staged.framerate == null ? {} : { framerate: staged.framerate }),
@@ -42,40 +41,47 @@ export function changeConfigDelta(
 		...(staged.composition === undefined
 			? {}
 			: { composition: staged.composition }),
-	};
+	} satisfies StreamConfigChangeDelta;
 }
 
 function writeFields(fields: StagedConfigFields): void {
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
-	const { input_id, input_mode, composition, ...sent } =
+	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
 	const { source_stable_id, ...values } = fields;
-	followLiveAudio({
-		...sent,
-		...(fields.source === undefined
-			? {}
-			: {
-					source: fields.source,
-					source_stable_id: source_stable_id ?? undefined,
-				}),
-		...(input_id === undefined
-			? {}
-			: { selected_video_input: input_id ?? undefined }),
-		...(input_mode === undefined
-			? {}
-			: { input_mode: input_mode ?? undefined }),
-		...(composition === undefined
-			? {}
-			: { composition: composition ?? undefined }),
-	} as Parameters<typeof followLiveAudio>[0]);
+	followLiveVideo(
+		{
+			...sent,
+			...(resolution === undefined
+				? {}
+				: { resolution: resolutionSchema.safeParse(resolution).data }),
+			...(framerate === undefined
+				? {}
+				: { framerate: framerateSchema.safeParse(framerate).data }),
+			...(input_id === undefined
+				? {}
+				: { selected_video_input: input_id ?? undefined }),
+			...(input_mode === undefined
+				? {}
+				: { input_mode: input_mode ?? undefined }),
+			...(composition === undefined
+				? {}
+				: { composition: composition ?? undefined }),
+		},
+		fields.source === undefined
+			? undefined
+			: { source: fields.source, stableId: source_stable_id ?? null },
+	);
 	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
-	if (fields.source !== undefined && source_stable_id !== undefined)
-		noteSourceSelectionWrite(fields.source, { stableId: source_stable_id });
+	if (fields.source !== undefined)
+		noteSourceSelectionWrite(fields.source, {
+			stableId: source_stable_id ?? null,
+		});
 	saveConfig();
 }
 

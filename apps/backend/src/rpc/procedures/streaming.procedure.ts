@@ -67,7 +67,7 @@ import {
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
-import { followLiveAudio } from "../../modules/streaming/armed-stream-marker.ts";
+import { followLiveVideo } from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
@@ -1504,15 +1504,14 @@ export const listDevicesProcedure = authedProcedure
  * only broadcast the pending target and hint the caller. NEVER a switchAudio call.
  */
 export function applySwitchInputFollow(
-	inputId: string,
+	requestedId: string,
 	result: SwitchInputOutput,
 ): SwitchInputOutput {
 	if (!result.success) return result;
 
-	const routed = resolveSourceRouting(
-		inputId,
-		streamingProcedureDeps.getSourcesMessage().sources,
-	);
+	const inputId = result.active_input ?? requestedId;
+	const { sources } = streamingProcedureDeps.getSourcesMessage();
+	const routed = resolveSourceRouting(inputId, sources);
 	if (!routed.ok) {
 		logger.debug(
 			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
@@ -1525,10 +1524,15 @@ export function applySwitchInputFollow(
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId);
+	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
+	noteSourceSelectionWrite(inputId, { stableId });
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
-	if (getIsStreaming()) followLiveAudio({ selected_video_input: inputId });
+	if (getIsStreaming())
+		followLiveVideo(
+			{ selected_video_input: inputId },
+			{ source: inputId, stableId },
+		);
 	saveConfig();
 	broadcastConfig(config);
 

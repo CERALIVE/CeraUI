@@ -4,6 +4,12 @@ Stop admits a producer and a release target once. Closing the browser or the
 engine observer does not change that admission. A browser can ask again, but
 does not supply release evidence or authorize another engine mutation.
 
+The authority flight keeps the strongest requested cause until the engine
+answers it. A later press can retry an unanswered `operator` cause; an
+observer reconnect alone cannot. Every write rechecks the admitted binding.
+A known successor fences writes immediately, even while local cleanup or
+the upgrade socket's hello is pending.
+
 The released legacy engine serializes Stop behind an admitted Apply. Give that
 Apply its full budget, preserve its actual verdict, and give the subsequent
 Stop a fresh budget. The authority engine can arbitrate a targeted cut while
@@ -64,6 +70,9 @@ qualify a newly delivered recovery flag, not a flag the claim inherited.
 Stop intent disarms restoration immediately. System Events report the Stop's
 terminal outcome separately; a repeated Stop on Idle is not another stream
 end. The duration may be absent for a session adopted after backend startup.
+While restoration is armed, an acknowledged camera switch updates the same
+restore record whether it came from Live's picker or Apply. The source and
+stable ID move together; the picker does not overwrite the running pipeline.
 Timing belongs to the local stream generation, not the Events emitter.
 Passive loss retains that generation's timing while it waits for cleanup and
 positive end evidence, including across Apply. An externally adopted
