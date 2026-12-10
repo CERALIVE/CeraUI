@@ -103,10 +103,13 @@ export interface StreamingBackend {
 	/** Explicit operator Stop for an unowned/unknown engine, never a passive probe. */
 	confirmStop?(): Promise<void>;
 	/**
-	 * Hot-adjust the max bitrate while streaming: persist it and signal a reload.
-	 * Returns the applied value, or `undefined` when the input fails validation.
+	 * Save an offline preference, or wait for the live engine to apply a ceiling
+	 * before saving it. A live request must not fall back to an offline save.
 	 */
-	setBitrate(params: BitrateParams): number | undefined;
+	setBitrate(
+		params: BitrateParams,
+		mode?: "live" | "preference",
+	): number | undefined | Promise<number | undefined>;
 	/** Signal the running engine to re-read its config. */
 	reloadConfig(): void;
 

@@ -39,9 +39,14 @@ export function evidenceHarness(
 	{
 		schemaVersion = "0.1.0",
 		connectPeer,
+		configStore,
 	}: {
 		readonly schemaVersion?: string;
 		readonly connectPeer?: CerastreamBackendDeps["connect"];
+		readonly configStore?: Pick<
+			CerastreamBackendDeps,
+			"getConfig" | "saveConfig"
+		>;
 	} = {},
 ) {
 	let engine: "idle" | "streaming" = "idle";
@@ -211,6 +216,7 @@ export function evidenceHarness(
 		connectOptions: {},
 		getConfig: () => config,
 		saveConfig: () => undefined,
+		...configStore,
 		logger: {
 			debug: () => undefined,
 			info: () => undefined,
