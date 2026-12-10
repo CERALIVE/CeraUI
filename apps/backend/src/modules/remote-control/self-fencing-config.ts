@@ -11,6 +11,8 @@ const configPatches = {
 			wifi_modes: true,
 			eth_roles: true,
 			bond_opt_out: true,
+			// The legacy owner SSH config save uses this command envelope.
+			ssh_pass: true,
 		})
 		.extend({
 			iface: z.string().optional(),
