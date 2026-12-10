@@ -11,3 +11,7 @@ Both are unset by default, so the control channel stays gated until provisioned.
 `PASETO_PUBLIC_KEY` here is the raw-base64 encoding (node:crypto), never a PASERK
 `k4.public.…` string.
 
+The commit-confirm watchdog restores only settings written by the unconfirmed
+network, modem or remote-key command. It does not restore the whole config:
+camera picks and other independent saves made during the confirm window stay saved.
+
