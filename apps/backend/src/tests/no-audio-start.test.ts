@@ -2024,7 +2024,7 @@ function applyLive(candidate: StagedConfigFields) {
 const OTHER_LIVE_CHANGES: Record<string, () => Promise<void> | void> = {
 	"the bitrate": async () => {
 		spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
-		expect(engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
+		expect(await engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
 		await engine.backend.settle();
 	},
 	"the video source": () => {
@@ -2286,7 +2286,9 @@ test.each([
 	async (_how, answer) => {
 		await streaming({});
 		answerBitrate(answer);
-		await OTHER_LIVE_CHANGES["the bitrate"]?.();
+		spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
+		expect(await engine.backend.setBitrate({ max_br: 4000 })).toBeUndefined();
+		expect(await disk()).toMatchObject({ max_br: 8000 });
 		await restart();
 		expect(sentBitrates()).toEqual([8000, 8000]);
 	},
@@ -2294,17 +2296,45 @@ test.each([
 
 test("a live bitrate the engine had not answered when it died is not what the restart restores", async () => {
 	await streaming({});
+	const sent = Promise.withResolvers<void>();
 	const answered = Promise.withResolvers<void>();
 	answerBitrate(async (max_bitrate) => {
+		sent.resolve();
 		await answered.promise;
 		return { applied: { max_bitrate } };
 	});
-	expect(engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
+	const pending = engine.backend.setBitrate({ max_br: 4000 });
+	await sent.promise;
 	await loseEngine();
 	answered.resolve();
+	expect(await pending).toBeUndefined();
 	await engine.backend.settle();
 	expect((await restore()).result).toBe("recovered");
 	expect(sentBitrates()).toEqual([8000, 8000]);
+});
+
+test("a late live acknowledgement does not overwrite an explicit same-value preference save", async () => {
+	await streaming({});
+	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
+	const sent = Promise.withResolvers<void>();
+	const answered = Promise.withResolvers<void>();
+	answerBitrate(async (max_bitrate) => {
+		sent.resolve();
+		await answered.promise;
+		return { applied: { max_bitrate }, bitrate_control: "encoder" };
+	});
+
+	const pending = engine.backend.setBitrate({ max_br: 4000 });
+	await sent.promise;
+	const preference = await forNextStart({ max_br: 8000 });
+	answered.resolve();
+
+	expect(preference).toMatchObject({
+		success: true,
+		applied: { max_br: 8000 },
+	});
+	expect(await pending).toBeUndefined();
+	expect(await disk()).toMatchObject({ max_br: 8000 });
 });
 
 test("two live bitrates the engine applied in turn restore the second", async () => {
@@ -2313,8 +2343,10 @@ test("two live bitrates the engine applied in turn restore the second", async ()
 		applied: { max_bitrate },
 		bitrate_control: "encoder",
 	}));
-	expect(engine.backend.setBitrate({ max_br: 4000 })).toBe(4000);
-	expect(engine.backend.setBitrate({ max_br: 5000 })).toBe(5000);
+	const writes = [4000, 5000].map((max_br) =>
+		engine.backend.setBitrate({ max_br }),
+	);
+	expect(await Promise.all(writes)).toEqual([4000, 5000]);
 	await engine.backend.settle();
 	await restart();
 	expect(sentBitrates()).toEqual([8000, 5000]);

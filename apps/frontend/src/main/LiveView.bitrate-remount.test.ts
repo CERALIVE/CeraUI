@@ -12,11 +12,19 @@
  * `config` echo (fixed backend-side). This locks the frontend half: whatever the
  * store holds at mount is what the control shows.
  */
-import { BITRATE_DEFAULT_MIN } from "@ceraui/rpc/schemas";
-import { render } from "@testing-library/svelte";
+import { BITRATE_DEFAULT_MIN, type BitrateOutput } from "@ceraui/rpc/schemas";
+import { fireEvent, render } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ maxBr: 6000 as number | undefined }));
+const state = vi.hoisted(() => ({
+	maxBr: 6000 as number | undefined,
+	setBitrate: vi.fn<() => Promise<BitrateOutput>>(),
+}));
+
+vi.mock("$lib/rpc", () => ({
+	rpc: { streaming: { setBitrate: state.setBitrate } },
+}));
 
 vi.mock("$lib/config", () => ({
 	navElements: { network: { label: "Network" } },
@@ -95,6 +103,7 @@ function draftOf(container: HTMLElement): string | null {
 
 beforeEach(() => {
 	state.maxBr = 6000;
+	state.setBitrate.mockReset();
 });
 
 describe("LiveView — live bitrate draft across remount", () => {
@@ -120,5 +129,28 @@ describe("LiveView — live bitrate draft across remount", () => {
 		state.maxBr = BITRATE_DEFAULT_MIN + 1500;
 		const { container } = render(LiveView);
 		expect(draftOf(container)).toBe(String(BITRATE_DEFAULT_MIN + 1500));
+	});
+
+	it("a refusal from an older edit cannot reset the latest slider draft", async () => {
+		const older = Promise.withResolvers<BitrateOutput>();
+		const latest = Promise.withResolvers<BitrateOutput>();
+		state.setBitrate
+			.mockReturnValueOnce(older.promise)
+			.mockReturnValueOnce(latest.promise);
+		const { container, getByRole } = render(LiveView);
+		const raise = getByRole("button", { name: "Raise bitrate" });
+		await fireEvent.click(raise);
+		await fireEvent.click(raise);
+		expect(draftOf(container)).toBe("6500");
+
+		older.resolve({ success: false });
+		await older.promise;
+		await tick();
+		expect(draftOf(container)).toBe("6500");
+
+		latest.resolve({ success: false });
+		await latest.promise;
+		await tick();
+		expect(draftOf(container)).toBe("6000");
 	});
 });

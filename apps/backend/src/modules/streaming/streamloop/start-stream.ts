@@ -244,7 +244,7 @@ export async function startStream(
 			? new Map(startAudio.audioEvidence).set(chosen, autoEvidence)
 			: startAudio.audioEvidence;
 	const audioOff = config.asrc === NO_AUDIO_ID;
-	startStreamDeps.getStreamingBackend().setBitrate(launchConfig);
+	startStreamDeps.getStreamingBackend().setBitrate(launchConfig, "preference");
 
 	// A fresh stream start clears any prior unexpected-exit health flag so the
 	// health rollup tracks this new session (ADR-0005 observe-and-notify). The

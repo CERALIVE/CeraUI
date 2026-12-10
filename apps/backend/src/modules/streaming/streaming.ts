@@ -54,7 +54,7 @@ import { getAudioDevices } from "./audio.ts";
 import { getAudioMixActive, getAudioOffActive } from "./audio-mix-status.ts";
 import { getLastCapabilities, getSupportedTransports } from "./capabilities.ts";
 import { isCompositionSupported } from "./composition.ts";
-import { validateBitrate } from "./encoder.ts";
+import { noteBitratePreferenceWrite, validateBitrate } from "./encoder.ts";
 import { AUDIO_CODECS } from "./pipeline-sources.ts";
 import { searchPipelines } from "./pipelines.ts";
 import { noteSourceSelectionWrite } from "./sources.ts";
@@ -301,6 +301,7 @@ export async function updateConfig(
 	const config = getConfig();
 	// Save the updated config
 	config.pipeline = params.pipeline;
+	noteBitratePreferenceWrite(config);
 	config.max_br = params.max_br;
 	config.srt_latency = params.srt_latency;
 	config.bitrate_overlay = params.bitrate_overlay;
