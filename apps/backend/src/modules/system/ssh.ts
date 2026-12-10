@@ -23,7 +23,7 @@ import { logger } from "../../helpers/logger.ts";
 import { runWithStdin } from "../../helpers/run.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
-import { getConfig, saveConfig } from "../config.ts";
+import { getConfig, saveConfig, saveSshPersistenceChoice } from "../config.ts";
 import { setup } from "../setup.ts";
 import type { MessageSocket } from "../ui/message-socket.ts";
 import {
@@ -404,9 +404,8 @@ function queueSshPersistence<T>(operation: () => Promise<T>): Promise<T> {
  * saying so — measured on the bench board as `is-active: active` beside
  * `is-enabled: disabled`, which cost a multi-hour board-access outage.
  *
- * Returns whether the device's own re-probe confirms the requested state, so a
- * caller never reports a persistence change the unit did not take. Only then is
- * the choice saved in the /data-backed config for the next OS slot.
+ * Succeeds only after unit confirmation and a /data config save. If saving
+ * fails, restore the pre-request unit state before refreshing operator status.
  */
 export function setSshPersistent(
 	enabled: boolean,
@@ -427,20 +426,56 @@ export function setSshPersistent(
 		const { getDisruptiveActionDecision } = await import(
 			"./disruptive-action-runtime.ts"
 		);
-		try {
-			await withServiceReservation(() => sshPersistenceRunner(action), {
-				unit: "ssh.service",
-				decision: getDisruptiveActionDecision,
-			});
-			const state = await readSshEnabledState(
+		const readEnabledState = () =>
+			readSshEnabledState(
 				statusDeps.systemctlIsEnabled ??
+					sshStatusDepsForTest.systemctlIsEnabled ??
 					defaultSshStatusDeps.systemctlIsEnabled,
 			);
-			await getSshStatus(statusDeps);
-			if (state !== (enabled ? "enabled" : "disabled")) return false;
-			getConfig().ssh_persistent = enabled;
-			saveConfig();
-			return true;
+		let saved: boolean;
+		try {
+			saved = await withServiceReservation(
+				async () => {
+					let previous: string;
+					try {
+						previous = await readEnabledState();
+					} catch (err) {
+						logger.error("Could not read SSH boot persistence", { err });
+						return false;
+					}
+					// The inverse command can only restore a persistent enable/disable.
+					if (previous !== "enabled" && previous !== "disabled") return false;
+
+					await sshPersistenceRunner(action);
+					const requested = enabled ? "enabled" : "disabled";
+					try {
+						if ((await readEnabledState()) !== requested) return false;
+						saveSshPersistenceChoice(enabled);
+						return true;
+					} catch (err) {
+						logger.error("Could not confirm or save SSH boot persistence", {
+							err,
+						});
+						if (previous !== requested) {
+							try {
+								await sshPersistenceRunner(
+									previous === "enabled" ? "enable" : "disable",
+								);
+								if ((await readEnabledState()) !== previous)
+									logger.error("SSH boot persistence rollback unconfirmed", {
+										previous,
+									});
+							} catch (err) {
+								logger.error("Could not roll back SSH boot persistence", {
+									err,
+								});
+							}
+						}
+						return false;
+					}
+				},
+				{ unit: "ssh.service", decision: getDisruptiveActionDecision },
+			);
 		} catch (err) {
 			if (err instanceof DisruptiveActionRefusal) throw err;
 			logger.error(
@@ -448,6 +483,12 @@ export function setSshPersistent(
 			);
 			return false;
 		}
+		try {
+			await getSshStatus(statusDeps);
+		} catch (err) {
+			logger.error("Could not refresh SSH status", { err });
+		}
+		return saved;
 	});
 }
 
@@ -470,8 +511,7 @@ export function reconcileSshPersistence(
 			const config = getConfig();
 			const enabled = state === "enabled";
 			if (config.ssh_persistent === undefined) {
-				config.ssh_persistent = enabled;
-				saveConfig();
+				saveSshPersistenceChoice(enabled);
 				return;
 			}
 			if (config.ssh_persistent === enabled) return;

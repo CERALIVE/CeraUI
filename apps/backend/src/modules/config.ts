@@ -107,11 +107,21 @@ export async function loadConfig() {
 }
 
 export function saveConfig() {
+	writeConfigSnapshot(config);
+}
+
+export function saveSshPersistenceChoice(enabled: boolean): void {
+	// An unrelated whole-config save must not pick up a rejected SSH choice.
+	writeConfigSnapshot({ ...config, ssh_persistent: enabled });
+	config.ssh_persistent = enabled;
+}
+
+function writeConfigSnapshot(snapshot: RuntimeConfig): void {
 	if (authorityFailure) throw authorityFailure;
-	// Before the write: a save that fails leaves the device on the new values too.
+	// Listeners observe the live config, not an uncommitted snapshot.
 	announceConfigSave(config);
 	const dataToSave: RuntimeConfig = {
-		...config,
+		...snapshot,
 		password_hash: getPasswordHash(),
 		ssh_pass_hash: getSshPasswordHash(),
 	};

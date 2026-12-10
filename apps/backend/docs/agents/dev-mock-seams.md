@@ -347,16 +347,20 @@ one session never writes the choice. These rules carry it:
 - **The probe rides `getSshStatus`'s existing `Promise.all`** beside the
   active/hash probes, and `enabled` joins the broadcast change key — so a boot
   arming that changes with nothing else re-broadcasts exactly once.
-- **The outcome is DEVICE-CONFIRMED.** `setSshPersistent` returns whether the
-  re-probe agrees, so a runner that resolved against a unit that did not take is
-  reported as a failure rather than a silent success.
+- **Success requires both confirmation and a completed config write.** The
+  setter reads the previous unit state before changing it and refuses states
+  other than `enabled` and `disabled`, which the inverse command can restore.
+  On write failure it attempts to restore that previous unit state, not the
+  previously saved choice. If restore fails or cannot be confirmed, the backend
+  logs it and still refreshes status from the unit.
 
 The setter's complete command, confirmation/status probe and config save share
 one FIFO promise chain with boot reconciliation. The next writer starts only
 after the previous writer settles, so an older delayed status probe cannot save
 over a later confirmed choice. After successful queued requests, the unit and
-saved field reflect the last request. Failed or unconfirmed requests do not
-save; a rejection remains visible to its caller without poisoning the queue.
+saved field reflect the last request. The candidate reaches live config only
+after the write completes, so a failed change or boot adoption is not included
+in an unrelated save. A rejection does not poison the queue.
 
 At boot, `main.ts` awaits provisioning, then password sync, then
 `reconcileSshPersistence(passwordSynced)` before the status probe. The explicit
