@@ -3105,6 +3105,7 @@
 	"timeline.unknown.detail": "このバージョンの画面では内容を説明できません。この時刻付近の生ログで何が起きたかを確認できます。",
 	"timeline.stream_started.title": "配信を開始しました",
 	"timeline.stream_stopped.title": "配信を停止しました",
+	"timeline.stream_config_change_ended.title": "設定の変更に失敗し、配信が終了しました",
 	"timeline.stream_stopped.detail.operator": "操作により停止しました。",
 	"timeline.stream_stopped.detail.engine_loss": "ストリーミングエンジンが失われたため停止しました。",
 	"timeline.stream_stopped.detail.reconfigure": "新しい設定を適用するため停止しました。",

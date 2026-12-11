@@ -3340,6 +3340,7 @@
 	"timeline.unknown.detail": "Cette version de l'écran ne peut pas le décrire. Les journaux bruts autour de ce moment montrent ce qui s'est passé.",
 	"timeline.stream_started.title": "Diffusion démarrée",
 	"timeline.stream_stopped.title": "Diffusion arrêtée",
+	"timeline.stream_config_change_ended.title": "La modification des réglages a échoué et la diffusion s'est arrêtée",
 	"timeline.stream_stopped.detail.operator": "Arrêtée depuis les commandes.",
 	"timeline.stream_stopped.detail.engine_loss": "Arrêtée, car le moteur de diffusion a été perdu.",
 	"timeline.stream_stopped.detail.reconfigure": "Arrêtée pour appliquer de nouveaux réglages.",

@@ -73,6 +73,7 @@ describe("eventCopy: a detail sentence for every code", () => {
 			{},
 			"The device couldn't finish stopping the stream.",
 		],
+		["stream_config_change_ended", {}, null],
 		[
 			"stream_start_retrying",
 			{

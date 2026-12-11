@@ -45,6 +45,16 @@ Errors, warnings and `device_started` request sync at most once per second.
 append without sync and do not consume that allowance. Journal levels are
 error, warn and info (for both info and success).
 
+`emitEventOnce(code, params, key)` stores at most one record per key in the
+ring. Its ID is the code and a SHA-256 digest of the key, so the key (a stream
+ID) never enters the record. The stored row is its own receipt: the emitter
+reads the ring for that ID first, so a crash between appending and
+remembering can neither duplicate nor lose it. It first publishes any open
+window for its subject, is never folded itself, takes the next sequence
+number and always requests sync. It returns `true` once the row is stored,
+now or earlier, and `false` when the store reports the write failed, so the
+caller can retry. `stream_config_change_ended` is its only producer.
+
 `resetEventEmitterForTest(overrides?)` cancels timers, clears the sink and state,
 and provides clock, scheduler, boot reader, store and logger seams. The tests
 in `src/tests/events-emit.test.ts` drive expiry without sleeps and round-trip
