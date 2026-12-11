@@ -236,16 +236,19 @@ async function write(entry: Write): Promise<void> {
 		const result = await rpc.streaming.setConfig(input);
 		if (afterStopTimeoutLink !== undefined && !result.success) {
 			// The preview may already be closed when this save answers.
-			toast.error(m["live.layout.notSaved"]());
+			toast.error(m["live.composition.layout"](), {
+				description: m["settings.modemCapabilities.saveFailed"](),
+			});
 			entry.resolve(undefined);
 		} else entry.resolve(current() ? result : undefined);
 	} catch (error) {
 		if (afterStopTimeoutLink !== undefined) {
-			toast.error(
-				error instanceof NotSentError
-					? m["live.layout.notSaved"]()
-					: m["live.layout.saveUnconfirmed"](),
-			);
+			toast.error(m["live.composition.layout"](), {
+				description:
+					error instanceof NotSentError
+						? m["settings.modemCapabilities.saveFailed"]()
+						: m["settings.updates.save.unconfirmedBody"](),
+			});
 			entry.resolve(undefined);
 		} else {
 			if (error instanceof CallTimeoutError) releaseStopAtTimeout(link);

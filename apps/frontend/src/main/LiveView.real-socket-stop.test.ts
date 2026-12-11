@@ -939,8 +939,12 @@ describe("Live bar Stop confirmation over the real socket", () => {
 	});
 
 	it.each([
-		{ outcome: "busy", notice: "Layout not saved. Try again." },
-		{ outcome: "timeout", notice: "Layout may not have been saved." },
+		{ outcome: "busy", notice: "Couldn't save that change. Please try again." },
+		{
+			outcome: "timeout",
+			notice:
+				"The device did not confirm whether it saved this change. The settings shown are the last ones it reported.",
+		},
 	])(
 		"reports a queued layout save's $outcome without retrying after Stop",
 		async ({ outcome, notice }) => {
@@ -1012,7 +1016,9 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			}
 			expect(sentCount("streaming.setConfig")).toBe(2);
 			expect(outstanding("streaming.setConfig")).toEqual([]);
-			expect(toast.error).toHaveBeenCalledExactlyOnceWith(notice);
+			expect(toast.error).toHaveBeenCalledExactlyOnceWith("Layout", {
+				description: notice,
+			});
 			expect(sentCount("streaming.stop")).toBe(1);
 			expect(sentCount("streaming.start")).toBe(1);
 			answer("streaming.start", { success: true });
