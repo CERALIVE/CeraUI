@@ -18,6 +18,7 @@ import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { broadcastMsg, broadcastMsgExcept } from "../rpc/compat.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
+import { disconnectRemote } from "./helpers/remote-privacy-socket.ts";
 import {
 	OTHER_PASSWORD,
 	HOTSPOT_PASSWORD as PASSWORD,
@@ -63,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	disconnectRemote();
 	for (const result of intervalSpy.mock.results) {
 		if (result.type === "return") clearInterval(result.value);
 	}
