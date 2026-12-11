@@ -938,6 +938,71 @@ describe("Live bar Stop confirmation over the real socket", () => {
 		await settle();
 	});
 
+	it("saves the queued placement for Start when the first layout outlives its RPC timeout", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: true,
+		});
+		const dialog = await openLiveStopConfirmation(container);
+		const first = { x: 0.1, y: 0.1, width: 0.4, height: 0.4 };
+		const last = { ...first, x: 0.2 };
+		const held = sendCompositionWrite({ composition_rect: first }, () => true);
+		const edit = sendCompositionWrite({ composition_rect: last }, () => true);
+		const staged = outstanding("streaming.setConfig")[0];
+		expect(staged?.input).toEqual({ composition_rect: first, apply_now: true });
+
+		await fireEvent.click(getByTestId(dialog, "live-stop-end"));
+		await settle();
+		await elapse(RPC_CALL_TIMEOUT_MS - 1);
+		expect(sentCount("streaming.stop")).toBe(0);
+		expect(sentCount("streaming.setConfig")).toBe(1);
+		await elapse(1);
+		await expect(held).resolves.toBeUndefined();
+		const stopsAtTimeout = sentCount("streaming.stop");
+		expect(
+			outstanding("streaming.setConfig").map(({ input }) => input),
+		).toEqual([{ composition_rect: last }]);
+		// The device still owns A's stage even though the client forgot A's reply.
+		answer("streaming.setConfig", {
+			success: false,
+			applied: {},
+			configChange: { result: "busy" },
+		});
+		await settle();
+		expect(sentCount("streaming.stop")).toBe(1);
+		answer("streaming.stop", { success: true, result: "stopped" });
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		await settle();
+		await fireEvent.click(getByTestId(container, "summary-done"));
+		await fireEvent.click(button(container, "Start Stream"));
+		await settle();
+		const startsBeforeSave = sentCount("streaming.start");
+
+		// Now A commits. A late reply cannot satisfy the save of B.
+		socket().deliver({
+			id: staged?.id,
+			result: {
+				success: true,
+				configChange: { result: "applied", attemptId: "first" },
+			},
+		});
+		await elapse(1_000);
+		expect(
+			outstanding("streaming.setConfig").map(({ input }) => input),
+		).toEqual([{ composition_rect: last }]);
+		const saved = { success: true, applied: {} };
+		answer("streaming.setConfig", saved);
+		await expect(edit).resolves.toEqual(saved);
+		await settle();
+		expect(stopsAtTimeout).toBe(1);
+		expect(startsBeforeSave).toBe(0);
+		expect(sentCount("streaming.start")).toBe(1);
+		answer("streaming.start", { success: true });
+		await settle();
+	});
+
 	it("an external idle commit disarms End and returns focus to main content", async () => {
 		const main = document.createElement("main");
 		main.id = "main-content";
