@@ -233,7 +233,7 @@ density. It is not a redesign.
   `log-row-device`, `log-row-system`, `log-download-device`,
   `log-download-system`, `log-download-error`, `log-download-retry`; copy
   `advanced.ceraliveLog`, `advanced.ceraliveLogTooltip`, `advanced.systemLog`,
-  `advanced.systemLogTooltip`, `advanced.download`, `advanced.downloading`,
+  `advanced.systemLogDownloadHint`, `advanced.download`, `advanced.downloading`,
   `advanced.downloadFailed`, `advanced.retryDownload`). Each download action
   carries its button variant in `data-variant`. The Downloads region renders
   immediately with the legacy rows; the Sharing group renders only once the
