@@ -5,8 +5,8 @@
  * while an earlier one is unanswered waits; a newer change on the card (a
  * layout tap, turning composition off) drops that waiting drag, so it is never
  * sent after the operator's newer choice. A Start follows earlier edits; a Stop
- * sends before any held reply. Writes still queued at Stop save only;
- * other writes' `apply_now` follows the session when the write is sent.
+ * waits for the write in flight and the writes still queued at Stop, which save
+ * only; other writes' `apply_now` follows the session when the write is sent.
  */
 import type {
 	CaptureStreamSource,
@@ -314,30 +314,36 @@ describe("Start and Stop wait in the same lane", () => {
 		expect(device.log()[1]).toEqual(["setConfig", { composition_rect: FIRST }]);
 	});
 
-	it("live: Stop cuts the in-flight drag and the waiting drag saves only after Stop", async () => {
+	it("live: Stop waits for the in-flight drag, and the drag waiting at the press saves before Stop is sent", async () => {
 		const device = renderBoth(true);
 		await drag(-256, 0, 1);
 		await drag(0, 144, 2);
 		const stopped = stopStreaming();
 		expect(device.log()).toEqual([
 			["setConfig", { composition_rect: FIRST, apply_now: true }],
-			["stop", undefined],
 		]);
 
 		device.answer(APPLIED);
+		// Still live on the device: the waiting drag goes out save-only anyway.
+		await waitFor(() => expect(device.log()).toHaveLength(2));
+		expect(device.log()[1]).toEqual([
+			"setConfig",
+			{ composition_rect: SECOND },
+		]);
+		device.answer(SAVED);
+		await waitFor(() => expect(device.log()).toHaveLength(3));
+		expect(device.log()[2]).toEqual(["stop", undefined]);
 		session.streaming = false;
 		device.answer(STOPPED);
 		await stopped;
-		await waitFor(() => expect(device.log()).toHaveLength(3));
-		device.answer(SAVED);
 		await waitFor(() => expect(device.waiting()).toBe(0));
 		await drag(-128, 0, 3);
 		await waitFor(() => expect(device.log()).toHaveLength(4));
 		device.answer(SAVED);
 		expect(device.log()).toEqual([
 			["setConfig", { composition_rect: FIRST, apply_now: true }],
-			["stop", undefined],
 			["setConfig", { composition_rect: SECOND }],
+			["stop", undefined],
 			[
 				"setConfig",
 				{ composition_rect: { x: 0.25, y: 0.05, width: 0.5, height: 0.5 } },
