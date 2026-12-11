@@ -3,7 +3,10 @@ import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { followLiveVideo } from "./armed-stream-marker.ts";
-import { noteCompositionWrite } from "./composition-revision.ts";
+import {
+	type CompositionGrant,
+	noteCompositionWrite,
+} from "./composition-revision.ts";
 import {
 	clearStagedConfigChange,
 	defaultStagingDeps,
@@ -21,7 +24,7 @@ import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 type MutableConfig = Record<string, unknown>;
 type CompositionCommit = {
 	readonly keepSavedComposition: boolean;
-	readonly next?: string | undefined;
+	readonly grant?: CompositionGrant;
 };
 
 /** The change-config delta a staged change sends: all that ever reaches the engine. */
@@ -51,7 +54,7 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 
 function writeFields(
 	fields: StagedConfigFields,
-	{ keepSavedComposition, next }: CompositionCommit,
+	{ keepSavedComposition, grant }: CompositionCommit,
 ): void {
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
@@ -93,7 +96,7 @@ function writeFields(
 		});
 	saveConfig();
 	if (composition !== undefined && !keepSavedComposition)
-		noteCompositionWrite(getConfig(), next);
+		noteCompositionWrite(getConfig(), grant);
 }
 
 /**

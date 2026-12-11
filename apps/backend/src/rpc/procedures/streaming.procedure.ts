@@ -101,8 +101,8 @@ import {
 	resolveCompositionWrite,
 } from "../../modules/streaming/composition.ts";
 import {
-	acceptsCompositionWrite,
 	compositionRevision,
+	compositionWriteGrant,
 	noteCompositionWrite,
 	STALE_COMPOSITION,
 } from "../../modules/streaming/composition-revision.ts";
@@ -1016,8 +1016,8 @@ export const setConfigProcedure = liveWriteProcedure
 		// placement is composed here, in this synchronous stretch, on the
 		// composition the device has saved now, so placements serialize.
 		const expected = compositionRevision(config);
-		const compositionIntent = input.composition_write;
-		if (!acceptsCompositionWrite(config, input)) return STALE_COMPOSITION;
+		const compositionGrant = compositionWriteGrant(config, input);
+		if (compositionGrant === undefined) return STALE_COMPOSITION;
 		const compositionWrite = resolveCompositionWrite(
 			input,
 			config.composition,
@@ -1313,7 +1313,7 @@ export const setConfigProcedure = liveWriteProcedure
 
 		saveConfig();
 		if (input.composition !== undefined)
-			noteCompositionWrite(config, compositionIntent?.next);
+			noteCompositionWrite(config, compositionGrant);
 		broadcastConfig(config);
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
@@ -1370,7 +1370,7 @@ export const setConfigProcedure = liveWriteProcedure
 			stagesComposition && compositionRevision(getConfig()) !== expected;
 		commitStagedConfigChange(marker.attemptId, {
 			keepSavedComposition,
-			next: compositionIntent?.next,
+			grant: compositionGrant,
 		});
 		const persisted = getConfig();
 		if (staged.composition !== undefined)

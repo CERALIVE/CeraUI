@@ -141,7 +141,8 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   revision or the exact preceding write from the same editing lane. An
   intervening change to the protected fields invalidates both, so even a lost
   first reply cannot make another tab's newer layout disappear. A geometry-only
-  edit still merges onto a newer opacity. The precondition travels in the
+  edit still merges onto a newer opacity, but such a save cannot vouch for a
+  queued edit that needs the whole layout, so that edit is refused. The precondition travels in the
   socket envelope without changing the layout RPC payload. A stale write uses the existing
   not-saved notice. The device also checks the revision a staged Apply was
   derived from, including after a preparation wait and before writing the

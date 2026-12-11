@@ -397,6 +397,133 @@ test("a stale placement preserves another tab's opacity without blocking the pla
 	);
 });
 
+const SUCCESSORS = {
+	alpha: { kind: "alpha", value: 0.8 },
+	second: { kind: "second", id: "camera-c" },
+	disable: { kind: "disable" },
+} as const satisfies Record<string, Op>;
+
+test.each([
+	{ live: false, competitor: true, successor: "alpha" },
+	{ live: false, competitor: true, successor: "second" },
+	{ live: false, competitor: true, successor: "disable" },
+	{ live: true, competitor: true, successor: "alpha" },
+	{ live: false, competitor: false, successor: "alpha" },
+	{ live: true, competitor: false, successor: "alpha" },
+] as const)(
+	"a placement saved onto another tab's newer opacity cannot vouch for tab 1's queued $successor edit (another tab saved: $competitor, live: $live)",
+	async ({ live, competitor, successor }) => {
+		const tab1 = { context: makeRpcContext() };
+		const tab2 = { context: makeRpcContext() };
+		const initial = model(undefined, { kind: "enable" });
+		await call(setConfigProcedure, { composition: initial }, tab1);
+		const readRevision = async () =>
+			(await call(getConfigProcedure, undefined, tab1)).composition_revision ??
+			"missing";
+		// Tab 1 drags and then edits before either reaches the device.
+		const expected = await readRevision();
+		let streaming = live;
+		let engineWrites = 0;
+		setApplyNowGateForTest({
+			isStreamLive: () => streaming,
+			dispatch: async () => {
+				engineWrites += 1;
+				return { result: "applied", attemptId: "step" };
+			},
+		});
+		const hidden = { kind: "alpha", value: 0 } as const;
+		if (competitor) {
+			const saved = await call(
+				setConfigProcedure,
+				{
+					...wireInput(hidden, live),
+					composition_write: { expected: await readRevision(), next: "tab-2" },
+				},
+				tab2,
+			);
+			expect(saved.success).toBe(true);
+		}
+		const place = {
+			kind: "place",
+			rect: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 },
+		} as const;
+		const placed = await call(
+			setConfigProcedure,
+			{
+				...wireInput(place, live),
+				composition_write: { expected, next: "tab-1-drag" },
+			},
+			tab1,
+		);
+		expect(placed.success).toBe(true);
+		streaming = false; // Stop went first; the queued edit is only saved.
+		const op = SUCCESSORS[successor];
+		const queued = await call(
+			setConfigProcedure,
+			{
+				...wireInput(op, false),
+				composition_write: {
+					expected,
+					after: "tab-1-drag",
+					next: "tab-1-queued",
+				},
+			},
+			tab1,
+		);
+		const placedOnto = model(
+			competitor ? model(initial, hidden) : initial,
+			place,
+		);
+		expect(savedOnDisk()).toEqual(
+			competitor ? placedOnto : model(placedOnto, op),
+		);
+		expect(getConfig().composition).toEqual(savedOnDisk());
+		expect(engineWrites).toBe(live ? (competitor ? 2 : 1) : 0);
+		if (competitor) {
+			expect(queued.success).toBe(false);
+			expect(queued.error).toBe("composition_stale");
+			expect(queued.applied?.composition).toBeUndefined();
+		} else expect(queued.success).toBe(true);
+	},
+);
+
+test("one tab's own placements and opacity edits, all sent before any reply, all save", async () => {
+	const tab1 = { context: makeRpcContext() };
+	const initial = model(undefined, { kind: "enable" });
+	await call(setConfigProcedure, { composition: initial }, tab1);
+	const expected =
+		(await call(getConfigProcedure, undefined, tab1)).composition_revision ??
+		"missing";
+	const chain: readonly [Op, string | undefined, string][] = [
+		[
+			{ kind: "place", rect: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 } },
+			undefined,
+			"drag",
+		],
+		[{ kind: "alpha", value: 0.5 }, "drag", "opacity"],
+		[
+			{ kind: "place", rect: { x: 0.5, y: 0.5, width: 0.3, height: 0.3 } },
+			"opacity",
+			"second-drag",
+		],
+		[{ kind: "alpha", value: 0.25 }, "second-drag", "second-opacity"],
+	];
+	let device: Composition = initial;
+	for (const [op, after, next] of chain) {
+		const result = await call(
+			setConfigProcedure,
+			{
+				...wireInput(op, false),
+				composition_write: { expected, ...(after ? { after } : {}), next },
+			},
+			tab1,
+		);
+		expect(result.success, next).toBe(true);
+		device = model(device, op);
+		expect(savedOnDisk(), next).toEqual(device);
+	}
+});
+
 for (const seed of [7, 1337, 20261115]) {
 	test(`seed ${seed}: two clients with stale views, idle and live, always match the reference model`, async () => {
 		const next = generator(seed);
