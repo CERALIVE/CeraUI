@@ -100,6 +100,7 @@ afterEach(async () => {
 	release?.();
 	await poll;
 	await wifiRadioObservation.settled;
+	await wifiRadioIdentity.discover([]);
 	resetWifiCapabilitiesForTest();
 	setControlChannel(channel);
 	restoreWifiRegistry(registry);
