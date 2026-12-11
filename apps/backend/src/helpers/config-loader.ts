@@ -309,8 +309,16 @@ export function writeFileAtomicSync(filePath: string, contents: string): void {
 		throw err;
 	}
 
+	syncParentDirectory(filePath);
+}
+
+/**
+ * fsync the directory holding `filePath`, so a rename into it survives a power
+ * cut. Throws if the directory cannot be opened or flushed.
+ */
+export function syncParentDirectory(filePath: string): void {
 	const dirFd = fs.openSync(
-		dir,
+		path.dirname(filePath),
 		fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
 	);
 	try {

@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { modemSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
+import { logger } from "../helpers/logger.ts";
 import * as verify from "../modules/modems/modem-credential-verify.ts";
 import {
 	initModemCredentials,
 	readModemCredential,
 	resetModemCredentialsForTest,
+	writeModemCredential,
 } from "../modules/modems/modem-credentials.ts";
 import { resetModemLockSessionsForTest } from "../modules/modems/modem-lock-state.ts";
 import { resolvePhysicalDevice } from "../modules/modems/physical-identity.ts";
@@ -249,5 +251,54 @@ describe("portal credential persistence on the captured ZTE target", () => {
 		expect(outcome.success).toBe(false);
 		expect(readModemCredential(target.device)).toBeUndefined();
 		expect(await readdir(root)).toEqual([]);
+	});
+
+	it("flushes the secret before publishing it and the store directory after the rename", () => {
+		// Given an empty real store and a recorder for every flushed inode.
+		const native = fs.fsyncSync;
+		const synced: Array<{ dev: number; ino: number; published: boolean }> = [];
+		const sync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			const { dev, ino } = fs.fstatSync(fd);
+			synced.push({ dev, ino, published: fs.existsSync(file) });
+			native(fd);
+		});
+		restores.push(() => sync.mockRestore());
+		// When a verified login is stored.
+		expect(writeModemCredential(target.device, credential)).toBe(true);
+		// Then the published inode was flushed before the rename and the directory after it.
+		const published = fs.statSync(file);
+		const directory = fs.statSync(root);
+		expect(synced).toEqual([
+			{ dev: published.dev, ino: published.ino, published: false },
+			{ dev: directory.dev, ino: directory.ino, published: true },
+		]);
+		expect(published.mode & 0o777).toBe(0o600);
+	});
+
+	it("reports a failed directory flush without the secret and keeps the published login", async () => {
+		// Given storage whose directory flush fails after the rename.
+		const native = fs.fsyncSync;
+		const sync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			if (fs.fstatSync(fd).isDirectory())
+				throw Object.assign(new Error("directory sync failed"), {
+					code: "EIO",
+				});
+			native(fd);
+		});
+		const warn = spyOn(logger, "warn").mockImplementation(() => logger);
+		restores.push(
+			() => sync.mockRestore(),
+			() => warn.mockRestore(),
+		);
+		// When a verified login is stored.
+		expect(writeModemCredential(target.device, credential)).toBe(true);
+		// Then the failure is logged once, never with the password, and the login stays usable.
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(warn.mock.calls)).not.toContain(credential.password);
+		expect(readModemCredential(target.device)).toMatchObject(credential);
+		expect(await readdir(root)).toEqual(["modem-credentials.json"]);
+		resetModemCredentialsForTest();
+		await initModemCredentials(file);
+		expect(readModemCredential(target.device)).toMatchObject(credential);
 	});
 });
