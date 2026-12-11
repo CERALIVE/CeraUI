@@ -7,23 +7,25 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
-import { CerastreamRpcError } from "@ceralive/cerastream";
+import { CerastreamRpcError, RPC_ERROR_NUMERIC } from "@ceralive/cerastream";
 import {
 	CHANGE_CONFIG_WORST_CASE_BOUND_MS,
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_REJECTED,
 	CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT,
+	type ConfigChangeState,
 	type LifecycleState,
 	type StopResult,
+	type StreamStopCause,
 } from "@ceraui/rpc/schemas";
 
 import { logger } from "../helpers/logger.ts";
+import { newBoundStream } from "../modules/streaming/authority-stop.ts";
 import {
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "../modules/streaming/start-lifecycle-timing.ts";
 import {
-	type ConfigChangePhaseEvent,
 	createStreamSessionOrchestrator,
 	type EngineConfigChangeOutcome,
 	RECONFIGURE_STOP_TIMEOUT_REASON,
@@ -82,7 +84,7 @@ async function settleMicrotasks(): Promise<void> {
 type Harness = {
 	readonly orchestrator: StreamSessionOrchestrator;
 	readonly clock: FakeClock;
-	readonly phases: ConfigChangePhaseEvent[];
+	readonly phases: ConfigChangeState[];
 	readonly lifecycle: LifecycleState[];
 	readonly stopCalls: number[];
 	readonly streamingStatus: boolean[];
@@ -95,7 +97,7 @@ type Harness = {
 
 function harness(): Harness {
 	const clock = new FakeClock();
-	const phases: ConfigChangePhaseEvent[] = [];
+	const phases: ConfigChangeState[] = [];
 	const lifecycle: LifecycleState[] = [];
 	const stopCalls: number[] = [];
 	const streamingStatus: boolean[] = [];
@@ -154,9 +156,9 @@ async function bringToStreaming(h: Harness): Promise<void> {
 }
 
 function changeAttemptId(h: Harness): string {
-	const applying = h.phases.find((phase) => phase.phase === "applying");
-	expect(applying).toBeDefined();
-	return applying?.attemptId ?? "";
+	const attemptId = h.changeCalls.at(-1);
+	if (attemptId === undefined) throw new Error("Apply did not dispatch");
+	return attemptId;
 }
 
 describe("apply-now config change — admission", () => {
@@ -230,6 +232,8 @@ describe("apply-now config change — typed outcomes", () => {
 		await settleMicrotasks();
 		expect(h.orchestrator.snapshot().state).toBe("reconfiguring");
 		const attemptId = changeAttemptId(h);
+		expect(h.phases).toEqual([]);
+		h.orchestrator.noteConfigChangePhase({ attemptId, phase: "applying" });
 		expect(h.phases).toEqual([{ attemptId, phase: "applying" }]);
 
 		h.settleChange({ phase: "applied" });
@@ -308,7 +312,7 @@ describe("apply-now config change — typed outcomes", () => {
 
 		// Then nothing settles — the state and published phases are untouched.
 		expect(h.orchestrator.snapshot().state).toBe("reconfiguring");
-		expect(h.phases.map((phase) => phase.phase)).toEqual(["applying"]);
+		expect(h.phases).toEqual([]);
 
 		h.settleChange({ phase: "applied" });
 		await pending;
@@ -321,7 +325,7 @@ describe("stop during a config-change transaction", () => {
 		h = harness();
 	});
 
-	test("stop-during-applying QUEUES — the 12 s stop deadline never fires stop_failed", async () => {
+	test("a profile Stop during Apply queues without arming the 12 s Stop deadline", async () => {
 		// Given a live stream with a change applying.
 		await bringToStreaming(h);
 		const change = h.orchestrator.changeConfig({ resolution: "3840x2160" });
@@ -329,7 +333,7 @@ describe("stop during a config-change transaction", () => {
 
 		// When a stop is requested mid-transaction.
 		let stopSettled = false;
-		const stop = h.orchestrator.stop("operator").then((result) => {
+		const stop = h.orchestrator.stop("reconfigure").then((result) => {
 			stopSettled = true;
 			return result;
 		});
@@ -423,7 +427,7 @@ describe("a parked stop is bounded and announced", () => {
 		void h.orchestrator.changeConfig({ resolution: "3840x2160" });
 		await settleMicrotasks();
 		let settled: StopResult | undefined;
-		const stop = h.orchestrator.stop("operator").then((result) => {
+		const stop = h.orchestrator.stop("reconfigure").then((result) => {
 			settled = result;
 			return result;
 		});
@@ -453,7 +457,7 @@ describe("a parked stop is bounded and announced", () => {
 		await settleMicrotasks();
 
 		// When a stop is parked behind the transaction.
-		void h.orchestrator.stop("operator");
+		void h.orchestrator.stop("reconfigure");
 		await settleMicrotasks();
 
 		// Then the wait is named, with the budget it is allowed.
@@ -522,10 +526,11 @@ describe("engine escalation during reconfiguring", () => {
 		await bringToStreaming(h);
 		const change = h.orchestrator.changeConfig({ resolution: "3840x2160" });
 		await settleMicrotasks();
-		const stop = h.orchestrator.stop("operator");
+		const stop = h.orchestrator.stop("reconfigure");
 		await settleMicrotasks();
 		expect(h.orchestrator.snapshot().state).toBe("reconfiguring");
 		const attemptId = changeAttemptId(h);
+		h.orchestrator.noteConfigChangePhase({ attemptId, phase: "applying" });
 
 		// When the engine publishes the supervisor escalation on the BUS and THEN
 		// exits, so the in-flight RPC rejects on a dead control socket.
@@ -572,7 +577,7 @@ describe("engine escalation during reconfiguring", () => {
 		// Then the transaction still terminates rather than stranding the UI.
 		expect(result.result).toBe("rollback_failed");
 		expect(h.orchestrator.snapshot().state).toBe("idle");
-		expect(h.phases.at(-1)?.phase).toBe("rollback_failed");
+		expect(h.phases).toEqual([]);
 	});
 
 	test("a REFUSED transaction reverts and keeps streaming — it is not a failed rollback", async () => {
@@ -606,11 +611,31 @@ describe("engine escalation during reconfiguring", () => {
 		// ...the stream is still live, never torn down...
 		expect(h.orchestrator.snapshot().state).toBe("streaming");
 		expect(h.stopCalls).toHaveLength(0);
-		// ...and the UI sees exactly the honest phase pair.
-		expect(h.phases).toEqual([
-			{ attemptId, phase: "applying" },
-			{ attemptId, phase: "reverted", reason: CONFIG_CHANGE_REASON_REJECTED },
-		]);
+		// ...and the UI saw no producer admission for these rejected parameters.
+		expect(h.phases).toEqual([]);
+	});
+
+	test("not_streaming without an owned Stop asks for lifecycle evidence instead of claiming a rollback", async () => {
+		await bringToStreaming(h);
+		h.runtimeState = "idle";
+		const change = h.orchestrator.changeConfig({ framerate: 60 });
+		h.rejectChange(
+			new CerastreamRpcError(
+				RPC_ERROR_NUMERIC["cerastream.state.not_streaming"],
+				"not streaming",
+				"cerastream.state.not_streaming",
+				null,
+			),
+		);
+
+		expect(await change).toEqual({
+			result: "rejected",
+			reason: CONFIG_CHANGE_REASON_REJECTED,
+		});
+		expect(h.lifecycle).toEqual(["reconfiguring", "reconciling", "idle"]);
+		expect(h.orchestrator.streamLiveness()).toBe("idle");
+		expect(h.phases).toEqual([]);
+		expect(h.stopCalls).toEqual([]);
 	});
 
 	test("a transaction that outlives the declared bound reconciles against engine truth", async () => {
@@ -644,5 +669,57 @@ describe("reconfigure deadline sizing", () => {
 		);
 		expect(RECONFIGURE_DEADLINE_MS).toBe(77_000);
 		expect(RECONFIGURE_DEADLINE_MS).toBeGreaterThan(STOP_DEADLINE_MS);
+	});
+});
+
+describe("a Stop that cuts into a change on an engine that settles its own Stop", () => {
+	test("an operator takes over a parked profile Stop: one immediate write, one answer for both, and no restart", async () => {
+		const clock = new FakeClock();
+		let target: ReturnType<typeof newBoundStream> | undefined;
+		const written: Array<StreamStopCause | undefined> = [];
+		let release: () => void = () => {};
+		const orchestrator = createStreamSessionOrchestrator({
+			createAttemptId: () => "attempt-1",
+			setStreamingStatus: () => {},
+			stopRuntime: (_generation, _confirmUnknown, request) => {
+				written.push(request?.facts?.cause);
+				return new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			},
+			queryRuntime: async () => "idle",
+			scheduleTimeout: clock.schedule,
+			cancelTimeout: clock.cancel,
+			scheduleLaunchDeadline: clock.schedule,
+			cancelLaunchDeadline: clock.cancel,
+			streamAuthority: () => true,
+			stopTarget: () => target,
+			changeRuntimeConfig: () =>
+				new Promise<EngineConfigChangeOutcome>(() => {}),
+		});
+		await orchestrator.start({ origin: "ui", launch: async () => {} });
+		void orchestrator.changeConfig({ resolution: "1280x720" });
+		const parkedFor = RECONFIGURE_DEADLINE_MS + STOP_DEADLINE_MS;
+
+		// An unbound profile Stop cannot claim the engine's change transaction.
+		const profile = orchestrator.stopForProfileRestart();
+		if (profile === undefined || profile === "unconfirmed")
+			throw new Error("Expected a parked profile Stop");
+		expect(clock.pending(parkedFor)).toHaveLength(1);
+		expect(written).toEqual([]);
+
+		// The operator's Stop takes it over even while the change is held.
+		target = newBoundStream("instance-a", "stream-x", false);
+		const press = orchestrator.stop("operator");
+		await settleMicrotasks();
+		expect(written).toEqual(["operator"]);
+		expect(clock.pending(parkedFor)).toHaveLength(0);
+
+		release();
+		expect(await Promise.all([press, profile.stopped])).toEqual([
+			{ result: "stopped" },
+			{ result: "stopped" },
+		]);
+		expect(profile.current()).toBe(false);
 	});
 });

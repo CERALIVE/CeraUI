@@ -55,7 +55,52 @@ asserts the total, so shrinking a phase budget fails the build instead of
 silently invalidating the published bound. It is **not 60 000** — the intuitive
 `attempt × 2` reading, which a healthy transaction can legitimately exceed.
 
-**A stop during `reconfiguring` is QUEUED, never raced.** The ~12 s stop deadline
+**A person's or a profile switch's Stop cuts in on an engine that settles its
+own Stop.** When the Stop names the bound stream (`lifecycle-authority` and a
+target, fixed at the press), `reconfiguring -> stopping` is taken at once and
+the engine gives the change its verdict: `applied` if it installed first
+(saved), or `rollback_failed` / `stopped` if an admitted Apply was cut short
+(not saved, and the browser reports nothing). If Stop wins before Apply can
+begin, the dedicated request can instead receive `cerastream.state.not_streaming`.
+This is `rejected` with neutral save-failure copy, not a rollback or proof of
+release. The server broadcasts `applying` only after the producer sends it for
+the current attempt. A refusal before that boundary owes no phase to subscribers
+and abandons only its own stage. Every Stop parked behind the change rides on
+that flight; an operator press makes it theirs and drops the profile restart.
+On such a session
+`change-config` names `stream_id` and CeraUI's `attempt_id` and is answered on
+its own connection whose request bound is `RECONFIGURE_DEADLINE_MS`, so neither
+the SDK's 10 s request timer nor the Stop closing the session socket ends its
+receipt. The reply must carry the requested nested `attempt_id` and a terminal
+phase; the JSON-RPC exchange ID is not enough. A mismatched or nonterminal
+reply leaves the matching `config-change` event and deadline eligible to settle.
+A lost connection is `engine_connection_lost` and a request timeout
+`change_deadline_exceeded`; neither is saved. The connection checks that the
+attempt is still CeraUI's immediately before it writes, so a connection that
+opens after the change's deadline sends nothing. Release proof commits Idle as
+for any Stop. Until the stage is committed or abandoned (bounded by the
+change's own deadline), whichever path idled (this Stop, reconcile, the
+passive observer, a later Stop), a Start that carries a person's values (Go
+Live, a dashboard Start, their retries: origins `ui` and `remote-control`) is
+refused `busy` with reason `change_settling` and writes nothing; the browser
+shows `live.startFailed.change_settling` ("still finishing the last settings
+change"). An internal start sends no values and waits at its entry instead
+(`stagedChangeSettled`): the profile switch's restart, autostart and
+restoration. Autostart prepares its launch inputs after admission, and
+restoration rereads and checks the eligible marker after admission. A save that writes a
+field the held change commits is refused `busy` (`writesStagedFields`), so a
+late `applied` never lands after a newer save or under a new Start.
+
+On a pre-authority engine, observer progress uses the engine's own Apply ID
+within the current session connection, not the save's local ID. The existing
+legacy RPC carries no caller ID. An admitted phase and its matching terminal
+event or decoded reply can update the observer indicator; they do not settle
+an unrelated save or judge lifecycle. A missing verdict ends the indicator
+at the observation deadline as unknown, and a refusal before admission emits
+no phase. The local RPC verdict is not broadcast again under a CeraUI ID.
+This preserves progress for retained tabs without changing legacy request bytes.
+
+**Any other stop during `reconfiguring` is QUEUED, never raced.** The ~12 s stop deadline
 is ~5× shorter than a legitimate worst-case change, so applying it to a
 transaction reports healthy hardware as `stop_failed`. `stop()` therefore returns
 a deferred promise while `reconfiguring` and is answered against whatever state
@@ -99,9 +144,11 @@ a dead control socket. `noteStreamSessionConfigChangePhase` (fed from
 `handleEvent`'s `config-change` case) settles the transaction with the HONEST bus
 reason, which wins the race against the dead-socket rejection. Both are fenced on
 `attemptId`, so a phase from a superseded transaction can never settle the
-current one. Every outcome LEAVES `reconfiguring` — `applied`/`reverted` →
-`streaming`, `rollback_failed` → `idle`, deadline → `reconciling` (adopt the
-engine's truth) — so there is no stuck `applying` state.
+current one. Every outcome leaves `reconfiguring`: `applied`/`reverted` return
+to `streaming`; deadlines or loss go to `reconciling`; on a scoped engine an
+admitted `rollback_failed` hands off to release observation, not direct Idle.
+An admitted observer can receive the unknown-outcome deadline/loss reason;
+local pre-admission errors and timeouts do not broadcast an engine phase.
 
 **THE ENGINE SPEAKS PIXELS, AND A REFUSAL IS NOT A FAILED ROLLBACK.** Both halves
 of this paragraph were green across the whole automated suite and failed on the
@@ -116,12 +163,28 @@ CeraUI sends. Only a board could disprove them.
   through the ONE map. A token outside the ladder is forwarded VERBATIM rather
   than dropped — the engine is the authority on what it supports, and silently
   omitting an axis would apply a change the operator did not request.
-- **A structured engine rejection settles as `reverted`, never
-  `rollback_failed`.** The engine returns a JSON-RPC error ONLY when the
-  transaction never began, so a `CerastreamRpcError` proves the live session was
-  never touched — nothing was torn down, so there was no rollback to fail.
-  `classifyConfigChangeDispatchError` splits it out; every OTHER rejection (dead
-  socket, timeout, unknown fault) leaves the engine's state unprovable and keeps
+- **A typed `not_streaming` is a refusal, not a rollback.** It proves that this
+  request never began Apply work, not that the previous settings are on air. When
+  Apply still owns the lifecycle, the refused request invalidates the retained
+  client/session's cached observations. A new authority subscription is the
+  bounded, read-only path to matching live proof. Only a fresh authority
+  snapshot for the same engine instance, stream, client epoch and owner can
+  prove production: its `active_encode.pipeline_playing` must be `true`, with
+  no active capture transition. This is the producer's sampled pipeline and
+  egress-liveness check; a bare authority lifecycle edge does not carry it.
+  The reader can re-ask on the same read-only socket within its observation
+  bound because production can change without a lifecycle edge. A missing,
+  transitional, negative or unrelated answer does not establish Streaming.
+  Scoped vacancy goes through the existing release owner. On legacy, the
+  current session's Idle can reach the existing owner after refusal. If the
+  SDK delivers Idle before it resumes the refused request, reconciliation can
+  still use it when it is the latest observation, arrived after dispatch and
+  belongs to that session's client and epoch. No new socket or Stop is needed.
+  Without qualifying Idle, the owner stays unknown: no legacy Streaming frame
+  can identify the refused stream. Refusal leaves an active Stop owner alone.
+  Other structured refusals
+  retain the existing RPC mapping. `classifyConfigChangeDispatchError` keeps a dead
+  socket, timeout or unknown fault distinct from a proved refusal, using
   `rollback_failed{engine_connection_lost}` as the fail-safe DEFAULT. Collapsing
   both told the operator their broadcast may be dead while the engine kept
   encoding without a dropped frame. The reason is the typed
@@ -130,9 +193,10 @@ CeraUI sends. Only a board could disprove them.
 
 Coverage: `tests/config-change-engine-contract.test.ts` (the wire value per
 ladder rung, the untouched sibling axes, the verbatim unknown token, and the
-three classification branches) + the orchestrator's
-`a REFUSED transaction reverts and keeps streaming` case, which asserts the
-lifecycle stays `streaming` and `stopRuntime` is never called.
+three classification branches), `tests/config-change-orchestrator.test.ts`
+(the no-Stop refusal consumes the query's evidence), and
+`tests/stream-stop-authority.test.ts` (legacy late Idle, scoped fresh producing
+proof, nested reply identity/terminality and settings on disk).
 
 **STAGED PERSISTENCE — `config.json` describes what the ENGINE IS RUNNING.**
 `config-change-staging.ts` holds the apply-now candidate in memory plus an

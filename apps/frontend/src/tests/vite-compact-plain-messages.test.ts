@@ -223,9 +223,10 @@ it("delivers the shared production runtime and preserves every compacted catalog
 }, 90_000);
 
 const dollars = [
-	{ key: "double", en: "Show $$", de: "Zeige $$", ja: "$$ を表示" },
+	{ key: "double", en: 'Show "$$ | help"', de: "Zeige $$", ja: "$$ を表示" },
 	{ key: "match", en: "Use $&", de: "Nutze $&", ja: "$& を使用" },
 	{ key: "capture", en: "Keep $1", de: "Behalte $1", ja: "$1 を保持" },
+	{ key: "packed", en: "Show $$", de: "Zeige $$", ja: "$$ を表示" },
 ] as const;
 
 it("preserves real Paraglide dollar literals and locale precedence in executable ESM", async () => {
@@ -288,6 +289,11 @@ it("preserves real Paraglide dollar literals and locale precedence in executable
 				runtime,
 			);
 			expect(after.compacted.has(path)).toBe(true);
+			expect(compactPlainMessages().load(path)).toContain(
+				[en, de, ja].some((text) => text.includes("|"))
+					? "plainMessage(["
+					: 'plainMessage("',
+			);
 			for (const [locale, expected] of [
 				["en", en],
 				["de", de],
@@ -343,6 +349,56 @@ it("preserves real Paraglide dollar literals and locale precedence in executable
 					options,
 				),
 			).toBe("USB の日本語");
+		}
+	});
+}, 90_000);
+
+it("packs newline, backslash, \\u and U+2028 escapes in every locale in executable ESM", async () => {
+	await withScratch(async (dir) => {
+		const root = join(dir, "packages/i18n");
+		const project = join(root, "project.inlang");
+		const catalogs = join(root, "messages");
+		const output = join(root, "src/paraglide");
+		const fixtureLocales = locales.filter((locale) => locale !== "unknown");
+		mkdirSync(catalogs, { recursive: true });
+		cpSync(PARAGLIDE_PROJECT, project, { recursive: true });
+		const settings: unknown = JSON.parse(
+			readFileSync(join(project, "settings.json"), "utf8"),
+		);
+		if (typeof settings !== "object" || settings === null)
+			throw new Error("Invalid Paraglide settings");
+		writeFileSync(
+			join(project, "settings.json"),
+			JSON.stringify({ ...settings, locales: fixtureLocales }),
+		);
+		// A catalog \\ is one rendered backslash; BEL compiles to a \u escape.
+		for (const locale of fixtureLocales)
+			writeFileSync(
+				join(catalogs, `${locale}.json`),
+				JSON.stringify({ escapes: `${locale}:\n\\\\ \u0007\u2028end` }),
+			);
+		await compile({
+			project,
+			outdir: output,
+			outputStructure: "message-modules",
+		});
+		const path = join(output, "messages", "escapes.js");
+		const packed = compactPlainMessages().load(path);
+		expect(packed).toContain('plainMessage("');
+		expect(packed).toContain(String.raw`\u0007`);
+		const runtime = join(output, "runtime.js");
+		const before = await bundle(join(dir, "original"), [path], [], runtime);
+		const after = await bundle(
+			join(dir, "production"),
+			[path],
+			[await productionPlugin()],
+			runtime,
+		);
+		expect(after.compacted.has(path)).toBe(true);
+		for (const locale of locales) {
+			const expected = `${locale === "unknown" ? "en" : locale}:\n\\ \u0007\u2028end`;
+			expect(render(before.modules[0], "escapes", locale)).toBe(expected);
+			expect(render(after.modules[0], "escapes", locale)).toBe(expected);
 		}
 	});
 }, 90_000);

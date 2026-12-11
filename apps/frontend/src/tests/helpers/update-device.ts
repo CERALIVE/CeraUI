@@ -18,6 +18,7 @@ export interface SentRequest {
 	readonly id: string;
 	readonly path: string;
 	readonly input: unknown;
+	readonly composition_write?: unknown;
 }
 
 export class FakeWebSocket {
@@ -46,12 +47,16 @@ export class FakeWebSocket {
 			id?: string;
 			path?: string[];
 			input?: unknown;
+			composition_write?: unknown;
 		};
 		if (frame.id === undefined || !Array.isArray(frame.path)) return;
 		const request = {
 			id: frame.id,
 			path: frame.path.join("."),
 			input: frame.input,
+			...(frame.composition_write === undefined
+				? {}
+				: { composition_write: frame.composition_write }),
 		};
 		this.sent.push(request);
 		FakeWebSocket.log.push(request);

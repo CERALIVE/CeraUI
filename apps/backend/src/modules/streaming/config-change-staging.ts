@@ -89,9 +89,28 @@ export const defaultStagingDeps: StagingDeps = {
 };
 
 let staged: InflightConfigMarker | undefined;
+let freed:
+	| { readonly promise: Promise<void>; readonly resolve: () => void }
+	| undefined;
 
 export function getStagedConfigChange(): InflightConfigMarker | undefined {
 	return staged;
+}
+
+/**
+ * Settles when the held change is committed or abandoned; undefined when none
+ * is held. Bounded by that change's own verdict deadline.
+ */
+export function stagedChangeSettled(): Promise<void> | undefined {
+	if (staged === undefined) return undefined;
+	freed ??= Promise.withResolvers<void>();
+	return freed.promise;
+}
+
+function freeStage(): void {
+	staged = undefined;
+	freed?.resolve();
+	freed = undefined;
 }
 
 /**
@@ -126,13 +145,13 @@ export function stageConfigChange(
  * owning it any more, reconciliation judges that marker like a crash leftover.
  */
 export function releaseStagedConfigChange(): void {
-	staged = undefined;
+	freeStage();
 }
 
 export function clearStagedConfigChange(
 	deps: StagingDeps = defaultStagingDeps,
 ): void {
-	staged = undefined;
+	freeStage();
 	deps.removeMarker(deps.markerPath);
 }
 

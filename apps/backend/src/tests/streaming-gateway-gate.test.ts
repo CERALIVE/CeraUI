@@ -145,9 +145,10 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("the gateway check precedes the mock early-success branch (fires under shouldUseMocks)", async () => {
+		getConfig().pipeline = "rtmp";
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 		expect(result).toMatchObject({
@@ -174,9 +175,10 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("starting an rtmp pipeline while the gateway is inactive returns the structured rejection", async () => {
+		getConfig().pipeline = "rtmp";
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 
@@ -188,9 +190,10 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("starting an srt pipeline while the gateway is inactive returns the structured rejection", async () => {
+		getConfig().pipeline = "srt";
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "srt" },
+			{},
 			{ context: makeContext() },
 		);
 
@@ -202,11 +205,12 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("with the rtmp gateway active (mock) the start proceeds to the backend seam", async () => {
+		getConfig().pipeline = "rtmp";
 		setMockGatewayActive("rtmp", true);
 
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 
@@ -216,11 +220,12 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("an active rtmp gateway does not unblock a still-inactive srt gateway (per-kind)", async () => {
+		getConfig().pipeline = "srt";
 		setMockGatewayActive("rtmp", true);
 
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "srt" },
+			{},
 			{ context: makeContext() },
 		);
 
@@ -232,9 +237,10 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 	});
 
 	test("a non-ingest pipeline (hdmi) is never gateway-gated", async () => {
+		getConfig().pipeline = "hdmi";
 		const result = await call(
 			streamingStartProcedure,
-			{ pipeline: "hdmi" },
+			{},
 			{ context: makeContext() },
 		);
 
@@ -271,7 +277,8 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 			});
 		});
 
-		test("the gateway gate's three-mirror parity still holds on the pipeline path: {pipeline:rtmp} + rtmp disabled-in-Settings + unit flag ON → GATEWAY_INACTIVE_ERROR", async () => {
+		test("a saved rtmp pipeline with no source still checks gateway desired state", async () => {
+			getConfig().pipeline = "rtmp";
 			getConfig().network_ingest = { rtmp_enabled: false, srt_enabled: true };
 			// Flip the mock UNIT flag ON: desired-state must still override it, so the
 			// mock gate can never diverge from the real probe (buildGatewayProbe). The
@@ -281,7 +288,7 @@ describe("streaming.start — network-ingest gateway gate (Task 17)", () => {
 
 			const result = await call(
 				streamingStartProcedure,
-				{ pipeline: "rtmp" },
+				{},
 				{ context: makeContext() },
 			);
 

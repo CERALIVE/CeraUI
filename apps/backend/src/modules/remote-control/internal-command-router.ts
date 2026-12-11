@@ -9,7 +9,7 @@ import {
 import { handleSetProfile } from "./set-profile.ts";
 
 export interface InternalCommandDeps {
-	readonly sendResult: (frame: Result) => boolean;
+	readonly sendResult: (frame: Result) => void;
 }
 
 function resultFrame(frame: Command, payload: ResultPayload): Result {
@@ -43,6 +43,11 @@ async function routeSetProfile(
 				applied: null,
 				error: "invalid_set_profile",
 			});
+			return;
+		}
+		if (ack.status === "unapplied") {
+			// Saved, not proven live: no effective profile to report.
+			emit(deps, frame, { ok: false, applied: null, error: ack.reason });
 			return;
 		}
 		emit(deps, frame, {

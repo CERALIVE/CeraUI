@@ -127,13 +127,27 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   absolute. A patch to `custom` keeps a saved custom rectangle, else takes the
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
-- In the browser, every composition write, Start and Stop of a tab go through
-  one ordered lane (`compositionWrites`). Pressing Stop marks only writes
-  still waiting in that lane as save-only, without moving them. Already-sent
-  writes are unchanged. Other writes ask for `apply_now` from the session at
-  send time. A placement sent before a Start is saved before the Start reads
-  the saved composition; one sent after a successful Start can change the
-  running stream.
+- In the browser, composition writes, Start and Stop share a tab-local lane
+  (`compositionWrites`). Stop waits for the in-flight write's reply, then for
+  queued edits to save without applying live. If the write reaches the
+  30-second RPC timeout, Stop goes first. Queued edits then get one save-only
+  attempt on the same link. A refusal says the layout was not saved; a lost
+  reply says it may not have been saved. There is no automatic retry. Start
+  waits for the save attempt, not for it to succeed. Later queued transitions
+  cannot send ahead of Stop. Other writes ask for `apply_now` based on the
+  session at send time.
+- A layout intent keeps the saved composition revision it was made against,
+  even if a newer snapshot arrives before dispatch. The device accepts that
+  revision or the exact preceding write from the same editing lane. An
+  intervening change to the protected fields invalidates both, so even a lost
+  first reply cannot make another tab's newer layout disappear. A geometry-only
+  edit still merges onto a newer opacity, but such a save cannot vouch for a
+  queued edit that needs the whole layout, so that edit is refused. The precondition travels in the
+  socket envelope without changing the layout RPC payload. A stale write uses the existing
+  not-saved notice. The device also checks the revision a staged Apply was
+  derived from, including after a preparation wait and before writing the
+  saved half of an acknowledged live change. The running snapshot still
+  records what the engine actually applied.
 - Before anything is written, a rectangle or a custom layout is refused with
   `composition_geometry_unsupported` when the engine does not advertise
   `composition-geometry`, and with `composition_rect_invalid` when it comes

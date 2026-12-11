@@ -14,12 +14,16 @@
  * The two cockpits are stubbed to their identifying testids so the switch is
  * asserted without mounting the GoLiveCard/SourceSection subtree.
  */
+import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { render } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConfigChangeView } from "../lib/streaming/configChangePhase";
 
 const state = vi.hoisted(() => ({
 	isStreaming: false,
 	optimismState: "idle" as "idle" | "starting" | "stopping",
+	lifecycle: undefined as LifecycleState | undefined,
+	change: undefined as ConfigChangeView,
 }));
 
 // LiveView statically imports `navElements` from `$lib/config`, which transitively
@@ -33,6 +37,7 @@ vi.mock("$lib/config", () => ({
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfig: () => ({ relay_server: "fra", max_br: 6000, pipeline: "hdmi" }),
 	getIsStreaming: () => state.isStreaming,
+	getDeviceStopProgress: () => false,
 	getSensors: () => ({}),
 	getLinkTelemetry: () => null,
 	getAudioLevel: () => undefined,
@@ -41,11 +46,11 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConnectionState: () => "connected",
 	getIsConnected: () => true,
 	getCapabilities: () => undefined,
-	getConfigChange: () => undefined,
+	getConfigChange: () => state.change,
 	getNetif: () => ({}),
 	getRelays: () => undefined,
 	getManagedIngestAccounts: () => [],
-	getStatus: () => ({}),
+	getStatus: () => ({ stream_lifecycle: state.lifecycle }),
 	getPipelines: () => ({ pipelines: {} }),
 	getSources: () => undefined,
 }));
@@ -97,6 +102,31 @@ import LiveView from "./LiveView.svelte";
 beforeEach(() => {
 	state.isStreaming = false;
 	state.optimismState = "idle";
+	state.lifecycle = undefined;
+	state.change = undefined;
+});
+
+describe("LiveView Apply progress", () => {
+	it("shows pending dispatch without an admitted restart on a passive view", () => {
+		state.isStreaming = true;
+		state.lifecycle = "reconfiguring";
+		const { getByTestId, queryByTestId } = render(LiveView);
+		expect(getByTestId("config-change-pending").getAttribute("role")).toBe(
+			"status",
+		);
+		expect(queryByTestId("config-change-applying")).toBeNull();
+	});
+
+	it("keeps admitted progress visible when Stop owns lifecycle", () => {
+		state.isStreaming = true;
+		state.lifecycle = "stopping";
+		state.change = { attemptId: "engine-apply", phase: "applying" };
+		const { getByTestId, queryByTestId } = render(LiveView);
+		expect(getByTestId("config-change-applying").getAttribute("role")).toBe(
+			"status",
+		);
+		expect(queryByTestId("config-change-pending")).toBeNull();
+	});
 });
 
 describe("LiveView — idle/live cockpit split", () => {

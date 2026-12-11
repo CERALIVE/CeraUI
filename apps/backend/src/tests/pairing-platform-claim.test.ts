@@ -11,6 +11,7 @@ import {
 	platformClaimErrorForStatus,
 } from "../modules/pairing/platform-claim.ts";
 import { getRemoteWebSocket } from "../modules/remote/remote.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { createContext } from "../rpc/context.ts";
 import { completePairingProcedure } from "../rpc/procedures/pairing.procedure.ts";
 import type { RPCContext, SocketData } from "../rpc/types.ts";
@@ -332,6 +333,9 @@ describe("completePlatformPairing — real POST /api/claim", () => {
 		);
 
 		const rpc = await openRpcContext();
+		// The claim tells clients its config and reconnects the remote; a failed
+		// connect queues a retry. Both would otherwise outlive this file.
+		const retry = spyOn(globalThis, "setTimeout");
 		try {
 			const result = await call(
 				completePairingProcedure,
@@ -349,6 +353,11 @@ describe("completePlatformPairing — real POST /api/claim", () => {
 			expect(getConfig().device_id).toBe(CLAIM_RESPONSE.deviceId);
 			expect(canDialControlChannel()).toBe(true);
 		} finally {
+			for (const result of retry.mock.results)
+				if (result.type === "return") clearTimeout(result.value);
+			retry.mockRestore();
+			// beforeEach clears the token's keys, so forget them as told.
+			broadcastConfig({});
 			rpc.close();
 		}
 	});

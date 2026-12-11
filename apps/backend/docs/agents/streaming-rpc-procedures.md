@@ -36,10 +36,11 @@ The `streaming` router exposes these procedures:
 
 | Procedure | Purpose |
 |-----------|---------|
-| `start(config)` | Overlay optional fields on persisted stream config, validate, launch, persist |
+| `start(config)` | Launch a snapshot of saved video settings; accept the existing non-video overrides |
 | `stop()` | Stop active stream |
 | `setConfig(fields)` | Persist config fields **without** starting the stream (added Task 19) |
 | `setBitrate({ max_br })` | Hot-adjust bitrate while streaming |
+| `reloadAudioDelay({ delay_ms })` | Hot-apply and persist the engine-confirmed global audio delay |
 | `getPipelines()` | List available capture sources, derived from the capability contract (`getCapabilities`) — NOT the `pipeline-sources.ts` tables directly |
 | `getAudioCodecs()` | List available audio codecs |
 | `getConfig()` | Return current config snapshot |
@@ -54,6 +55,50 @@ an applied value. The Live slider keeps its pending draft separate from the
 shared, server-owned config snapshot.
 
 `setConfig` writes the provided fields onto the running config (same relay/manual mutual-exclusion logic as `updateConfig`, minus DNS/pipeline validation), then calls `saveConfig` and broadcasts a `config` message. Use this for all config-only dialogs that must not start the stream.
+
+On a stream with audio, Audio Settings sends only `reloadAudioDelay`. The
+procedure admits one delay write at a time and checks that the same live
+session still owns the receipt. After reattaching to a legacy peer, a cached
+streaming snapshot can establish ownership but cannot authorize a delay
+write. The current socket must report a non-snapshot producing status. A
+locally confirmed Start still qualifies unless later status contradicts it.
+A scoped engine must confirm `live: "applied"` with
+`applied.audio.delay_ms_signed`; a legacy peer must return `applied.audio.delay_ms`.
+Only a confirmed in-range value is atomically saved to `config.delay` and
+broadcast. Other tabs and reconnect snapshots read that saved value. An
+unconfirmed or refused write does not save; legacy negative requests are
+refused unsent, and the operator must stop and save the setting for the next
+Start. `SAVE_FAILED` means the engine applied the delay, but the previous saved
+value was kept. On a known No Audio launch or an unconfirmed running audio
+mode, `reloadAudioDelay` refuses before sending anything to the engine.
+Adoption uses the engine's reported audio mode or the same-boot marker for
+the exact Start UUID, never the saved input. The dialog instead labels and performs a
+delay-only `setConfig` save for the next Start with audio. That save does not
+follow the running delay into the restoration marker.
+
+Save video settings before calling `start`. A Start never writes a configured
+video tuple back. It resolves the saved source with its saved identity anchor
+and validates the launch snapshot after admission. A later save or discovery
+migration persists for the next Start. Ordinary Start and autostart read the
+current bitrate when submitting to the engine adapter. Restoration submits the
+recorded bitrate instead. Neither dispatch writes that bitrate back to saved
+settings. A legacy saved pipeline without a source still works.
+The only video write at Start is the first-start convenience: a device with no
+saved routing can remember its sole camera after fresh discovery confirms the
+same camera, the probe is still authoritative, and neither the launch nor the
+blank selection has been superseded. Bootstrap, hotplug and signal rechecks
+share the video discovery order. A late answer cannot replace a newer device
+view or authorize a selection at a recycled input ID. A plug or unplug that
+Start's camera probe overtakes still reaches the Source list, even when that
+probe fails.
+
+Only a confirmed launch updates the last-streamed source. It records the
+routed input and stable identity carried by that attempt, including on
+restoration, without changing the camera saved for the next Start.
+
+Stop still interrupts a settings change. If a client calls Start while its
+verdict is outstanding, it receives `busy` / `change_settling` and must ask
+again. A queued automatic restoration checks its marker again after admission.
 
 ### Cleared settings and out-of-date pages [EXISTS]
 

@@ -48,6 +48,12 @@ via `bun run build:federation` from the CeraUI root (delegates to the frontend
   Tailwind's scan of `federation.css`. Hosted dialogs and their shared
   dependencies remain scanned. The same exclusion list rejects imports from
   those directories so a new component cannot silently lose its utility styles.
+- **Device-only code**: `__DEVICE_AUDIO_DELAY__` is `true` in the SPA and unit-test
+  configs and `false` here. `AudioDialog` builds its live-delay controller
+  (`audio/liveAudioDelay.svelte.ts`) and `AudioDialogContent` renders its live
+  markup only behind the raw global, so Rolldown drops both, templates included,
+  before linking. A re-exported constant folds only after chunking and leaves the
+  dead Svelte templates in `audio.js`.
 - **CI ordering caveat**: the backend `build` script does `rm -rf ../../dist/`, so
   `build:federation` MUST run AFTER `bun run build` (the full SPA/backend build) — never before,
   or its output is wiped.

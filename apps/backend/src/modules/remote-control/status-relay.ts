@@ -11,10 +11,8 @@
  * socket (`modules/remote/remote.ts`) are entirely untouched — this is a second,
  * independent outbound path.
  *
- * The control channel itself (the WS dialer, Task 13) is injected via
- * {@link setControlChannel}. Until it is wired, {@link relayStatusToGateway} is a
- * safe no-op (no channel set, or channel reports disconnected), so broadcasting
- * never throws or blocks the local path.
+ * Active-profile uses the outbound control socket; other statuses retain the
+ * injected-channel contract. Disconnection does not block local broadcast.
  */
 
 import { advanceSeq } from "../../rpc/events.ts";
@@ -22,7 +20,12 @@ import {
 	projectRemoteConfig,
 	projectRemoteStatus,
 } from "../remote/remote-status.ts";
-import { PROTOCOL_VERSION, type Status } from "./protocol.ts";
+import { isConnected, sendFrame } from "./channel.ts";
+import {
+	ACTIVE_PROFILE_STATUS,
+	PROTOCOL_VERSION,
+	type Status,
+} from "./protocol.ts";
 
 /**
  * Structural seam for the control-channel WS (Task 13 provides the concrete
@@ -32,8 +35,8 @@ import { PROTOCOL_VERSION, type Status } from "./protocol.ts";
 export interface ControlChannel {
 	/** True when the control WS is open and the handshake has completed. */
 	isConnected(): boolean;
-	/** Serialize and send a single control frame. Best-effort (spec §8). */
-	sendFrame(frame: unknown): void;
+	/** Only `true` confirms that the channel accepted this frame for sending. */
+	sendFrame(frame: Status): unknown;
 }
 
 /**
@@ -72,6 +75,7 @@ export function isRelayable(type: string): boolean {
  * null the relay is a no-op so the local broadcast path is unaffected.
  */
 let channel: ControlChannel | null = null;
+const activeProfileChannel = { isConnected, sendFrame };
 
 /** Wire (or clear) the control channel. Task 13 calls this once the WS is up. */
 export function setControlChannel(next: ControlChannel | null): void {
@@ -112,9 +116,12 @@ export function relayStatusToGateway(
 	type: string,
 	payload: unknown,
 	seq: number,
-): void {
-	if (!channel?.isConnected()) {
-		return;
+): boolean | Promise<boolean> {
+	// Active-profile is seeded by the outbound channel itself on every open.
+	const target =
+		channel ?? (type === ACTIVE_PROFILE_STATUS ? activeProfileChannel : null);
+	if (!target?.isConnected()) {
+		return false;
 	}
 
 	const remotePayload =
@@ -132,7 +139,9 @@ export function relayStatusToGateway(
 			: { payload: remotePayload as Record<string, unknown> }),
 	};
 
-	channel.sendFrame(frame);
+	return target === activeProfileChannel
+		? sendFrame(frame)
+		: target.sendFrame(frame) === true;
 }
 
 /**

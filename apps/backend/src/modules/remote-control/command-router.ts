@@ -104,9 +104,9 @@ export function resetRemoteCommandActivityForTest(): void {
  */
 export interface CommandRouterDeps {
 	/** Best-effort result-frame sink (spec §6). Defaults to the live channel. */
-	sendResult: (frame: Result) => boolean;
+	sendResult: (frame: Result) => void;
 	/** Best-effort delivery-ack sink (spec §6.1). Defaults to the live channel. */
-	sendDeliveryAck: (frame: DeliveryAck) => boolean;
+	sendDeliveryAck: (frame: DeliveryAck) => void;
 	/** Seen-cid store backing command idempotency (spec §6.1 de-dup of replays). */
 	seenCids: SeenCidStore;
 	/** Command-type → procedure dispatch table. */

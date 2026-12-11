@@ -77,7 +77,14 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
 - **Authenticated remote configuration [EXISTS].** The config projection omits
   only the internal `pairing_secret` from legacy initial config, v2 config
   wrappers, command results and self-fencing apply/commit/rollback results.
-  Device-side rollback snapshots stay complete. The seed has no UI consumer;
+  Result snapshots still carry the complete projected config. The watchdog
+  rolls back only the unconfirmed command's fields, leaving camera picks and
+  other independent saves in place. Overlapping provisional writes to a field
+  cannot restore an expired value; a confirmed write becomes the rollback
+  baseline for later writes. `network.reconfig` still accepts `ssh_pass` for the
+  legacy owner SSH config save, but unchanged fields in that full config do not
+  confirm pending writes. An explicit `device.remoteKeyChange` may confirm a
+  rotation to an already provisional key. The seed has no UI consumer;
   its dedicated registration through `POST /api/device/pairing-secret` is
   unchanged. Previously received copies are NOT erased.
 - **Owner control and trusted delegates [EXISTS].** All other existing config

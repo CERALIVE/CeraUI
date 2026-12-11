@@ -76,8 +76,13 @@ export async function dispatchStart(
 			return;
 		}
 		if (getIsStreaming()) return;
-		// A person's Stop ended this Start: the Stop explains it, not a failure.
-		if ("stopCause" in startResult && startResult.stopCause === "operator") {
+		// A person's Stop, or a profile switch the device restarts from, ended this
+		// Start: that explains it, not a failure.
+		if (
+			"stopCause" in startResult &&
+			(startResult.stopCause === "operator" ||
+				startResult.stopCause === "reconfigure")
+		) {
 			supersedeStartingOptimism(attempt);
 			return;
 		}

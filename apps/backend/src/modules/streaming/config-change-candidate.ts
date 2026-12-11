@@ -26,6 +26,18 @@ const APPLY_NOW_FIELDS = [
 	"composition",
 ] as const;
 
+/** Every field a held change commits when the engine answers. */
+export const STAGED_INPUT_FIELDS = [
+	...APPLY_NOW_FIELDS,
+	"pipeline",
+	"selected_video_input",
+] as const;
+
+/** This save writes a field a held change would overwrite at its commit. */
+export function writesStagedFields(input: StreamingSetConfigInput): boolean {
+	return STAGED_INPUT_FIELDS.some((field) => input[field] !== undefined);
+}
+
 /**
  * Move the restart-requiring fields off `input` and into a marker for this
  * attempt, returning `undefined` when this save is an ordinary "apply on next

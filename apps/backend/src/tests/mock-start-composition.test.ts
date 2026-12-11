@@ -102,7 +102,9 @@ beforeEach(() => {
 	previousComposition = getConfig().composition;
 });
 
-afterEach(() => {
+afterEach(async () => {
+	// Each Start leaves the production session streaming; a later file sees it.
+	await call(streamingStopProcedure, undefined, { context: makeRpcContext() });
 	pinLaunchedAudio(undefined);
 	setStreamingState(false);
 	updateStatus(false);
@@ -160,7 +162,7 @@ test("Start records the launch, so a live layout edit moves the running inset; S
 			dispatch: async (delta) => {
 				const outcome = await changeEngineRuntimeConfig(delta, "mock-live");
 				return {
-					result: outcome.phase === "applied" ? "applied" : "reverted",
+					result: outcome?.phase === "applied" ? "applied" : "reverted",
 					attemptId: "mock-live",
 				};
 			},

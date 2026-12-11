@@ -21,7 +21,7 @@ import { expect, test } from './fixtures/index.js';
 import { btMicPairedStatus } from './helpers/bluetooth-wire.js';
 import { isBackendSocket } from './helpers/backend-socket.js';
 import { measureHitAreas } from './helpers/hit-area.js';
-import { navigateTo, setLocale, setTheme } from './helpers/index.js';
+import { ensureAuthenticated, navigateTo, setLocale, setTheme } from './helpers/index.js';
 import { healthyThreeUplinks, SHARED_LAN_IFNAME, withSharedLan } from './helpers/sharing-wire.js';
 
 const STATION_SSID = 'CeraLiveFieldUplinkNetwork5GHzXY';
@@ -153,8 +153,15 @@ async function installRowFixture(page: Page, throughput = 0, collision = false):
 
 async function openNetwork(page: Page, locale: string, throughput = 0, collision = false): Promise<void> {
 	const publish = await installRowFixture(page, throughput, collision);
-	await setLocale(page, locale);
-	await page.reload();
+	if (page.url() === 'about:blank') {
+		// A page that has not loaded yet takes the locale before its only boot.
+		await page.addInitScript((code) => localStorage.setItem('locale', JSON.stringify({ code })), locale);
+		await page.goto('/');
+		await ensureAuthenticated(page);
+	} else {
+		await setLocale(page, locale);
+		await page.reload();
+	}
 	await navigateTo(page, 'network');
 	publish();
 	await expect(page.getByTestId('modem-row')).toHaveCount(5);
@@ -430,17 +437,17 @@ test('German totals and controls stay inside their cards with real throughput', 
 	expect(violations).toEqual([]);
 });
 
-test('names stay whole across the destination at 320 and 390 px', async ({ authedPage: page }) => {
-	const violations: string[] = [];
-	for (const locale of ['en', 'de', 'ar', 'fr', 'pt-BR', 'ja']) {
+for (const locale of ['en', 'de', 'ar', 'fr', 'pt-BR', 'ja']) {
+	test(`names stay whole across the destination at 320 and 390 px (${locale})`, async ({ page }) => {
+		const violations: string[] = [];
 		await openNetwork(page, locale);
 		for (const width of [320, 390]) {
 			await atWidth(page, width);
 			violations.push(...(await page.evaluate(truncatedText)).map((v) => `${locale}@${width} ${v}`));
 		}
-	}
-	expect(violations).toEqual([]);
-});
+		expect(violations).toEqual([]);
+	});
+}
 
 test('Tab follows the reading order of every row, wide and on a phone', async ({ authedPage: page }) => {
 	// Its three Tab walks took 22.4 to 29.9 s of the default 30 s on eight hosted runs, and a ninth timed out twice.

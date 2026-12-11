@@ -12,6 +12,11 @@ import { join } from "node:path";
 import type { ArmedStreamMarkerDeps } from "../modules/streaming/armed-stream-marker.ts";
 import * as bindMap from "../modules/streaming/bind-map-disposition.ts";
 import {
+	initEngineConnection,
+	settleEngineReconnect,
+	stopEngineReconnect,
+} from "../modules/streaming/engine-reconnect.ts";
+import {
 	bindStreamLiveness,
 	streamLiveness,
 } from "../modules/streaming/stream-liveness.ts";
@@ -55,6 +60,63 @@ test("S1 fresh silent boot admits Start and leaf grants update idle", async () =
 	expect(await h.start()).toMatchObject({ result: "started" });
 	expect(h.calls().filter((call) => call === "stop")).toHaveLength(0);
 });
+
+test.each([false, true])(
+	"Go Live can overtake a silent-boot monitor probe and discard its late streaming=%s frame",
+	async (streaming) => {
+		let observed = false;
+		h = idleProductionHarness(directory, {
+			hasRuntimeObservation: () => observed,
+			onRuntimeObserved: () => {
+				observed = true;
+			},
+		});
+		bindStreamLiveness(h.session.streamLiveness);
+		let tick: (() => void) | undefined;
+		try {
+			expect(await silentProbe()).toBe("idle");
+			await initEngineConnection({
+				refreshCapabilities: async () => undefined,
+				isEngineReachable: () => true,
+				monitorControl: async () => true,
+				reconcileLoss: h.session.reconcileLostSession,
+				setTimer: (callback) => {
+					tick = callback;
+					const timer = setTimeout(callback, 0);
+					clearTimeout(timer);
+					return timer;
+				},
+				clearTimer: () => {
+					tick = undefined;
+				},
+			});
+			if (tick === undefined) throw new Error("missing engine monitor");
+			tick();
+			await flushEvidence();
+			expect(h.engine.clients[1]?.calls).toEqual(["subscribe"]);
+			const whilePending = streamLiveness();
+			const starting = await h.start();
+			const startedSession = h.session.snapshot();
+			h.engine.status(1, streaming);
+			await h.expireProbe();
+			await settleEngineReconnect();
+			expect(starting).toMatchObject({ result: "started" });
+			expect(whilePending).toBe("idle");
+			expect(h.session.snapshot()).toEqual(startedSession);
+			expect(streamLiveness()).toBe("streaming");
+			expect(observed).toBe(false);
+			expect(existsSync(marker)).toBe(true);
+			expect(
+				h.calls().filter((call) => call === "start" || call === "stop"),
+			).toEqual(["start"]);
+			expect(h.engine.clients[1]?.calls).toContain("close");
+			expect(h.engine.clients[2]?.calls).not.toContain("close");
+		} finally {
+			stopEngineReconnect();
+			await h.expireProbe();
+		}
+	},
+);
 
 test("S2 acknowledged Stop then silent reconcile retains idle and admits Start", async () => {
 	boot();

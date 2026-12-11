@@ -35,6 +35,7 @@ import { CircleHelp, Loader2, Square } from '@lucide/svelte';
 import { Button } from '$lib/components/ui/button';
 import {
 	confirmOperation,
+	failOperation,
 	getOperationPhase,
 	isOperationPending,
 	osCommand,
@@ -54,21 +55,27 @@ import {
 	operatorStopUnresolved,
 	settleOperatorStop,
 	startRecoveryUnknown,
+	stopHandbackForClaim,
 } from '$lib/streaming/unresolved-stream-actions.svelte';
 
 interface Props {
 	lifecycle: LifecycleState | undefined;
 	isStreaming: boolean;
 	optimismState: StreamingOptimismState;
+	stopRestartRequired?: boolean;
+	stopHandback?: boolean;
+	stopOutcomeId?: string | null;
+	announce?: boolean;
 }
 
-let { lifecycle, isStreaming, optimismState }: Props = $props();
+let { lifecycle, isStreaming, optimismState, stopRestartRequired, stopHandback, stopOutcomeId, announce = true }: Props = $props();
 
 const phase = $derived(getOperationPhase(UNCONFIRMED_STOP_OPERATION));
 const pending = $derived(phase === 'pending');
+let confirmation = $state<'unconfirmed' | undefined>();
 const unresolved = $derived(operatorStopUnresolved());
 const visible = $derived(
-	showUnconfirmedStreamStop({
+	!stopRestartRequired && showUnconfirmedStreamStop({
 		lifecycle,
 		isStreaming,
 		optimismState,
@@ -88,9 +95,13 @@ const visible = $derived(
 // pending retry pressed over an idle that a failed hydrate retained from an
 // older link would otherwise be confirmed before its own reply (FIX-16-F4 C4-1).
 $effect(() => {
-	if (!stopConfirmedByDevice({ lifecycle, isStreaming })) return;
 	if (!lifecycleSinceStopClaim()) return;
-	if (phase === 'pending') confirmOperation(UNCONFIRMED_STOP_OPERATION);
+	if (!stopConfirmedByDevice({ lifecycle, isStreaming })) return;
+	if (stopRestartRequired && !stopHandback) return;
+	if (phase === 'pending') {
+		if (stopHandbackForClaim()) failOperation(UNCONFIRMED_STOP_OPERATION, 'stop_unconfirmed');
+		else confirmOperation(UNCONFIRMED_STOP_OPERATION);
+	}
 	const owner = latestStopOwner();
 	if (owner !== undefined) settleOperatorStop(owner);
 });
@@ -99,7 +110,8 @@ function handleStop() {
 	// The button is disabled while pending; osCommand would drop the dispatch,
 	// so a claim made here would own a request that was never sent.
 	if (isOperationPending(UNCONFIRMED_STOP_OPERATION)) return;
-	const owner = claimOperatorStop();
+	confirmation = undefined;
+	const owner = claimOperatorStop(stopHandback ? (stopOutcomeId ?? true) : undefined);
 	const generation = getStreamingAttemptGeneration();
 	void osCommand({
 		key: UNCONFIRMED_STOP_OPERATION,
@@ -112,6 +124,10 @@ function handleStop() {
 		// anyway), and a reply that arrives after a retry settles nothing: the
 		// newer claim is not its own (FIX-16-F4 C4-2).
 		onResult: (r) => {
+			if (r.result === 'stop_failed' && latestStopOwner() === owner) {
+				if (r.confirmation === 'restart_required') settleOperatorStop(owner);
+				else confirmation = r.confirmation;
+			}
 			if (r.success && r.result === 'stopped' && latestStopOwner() === owner) {
 				settleOperatorStop(owner);
 				supersedeStartingOptimism(generation);
@@ -126,23 +142,23 @@ function handleStop() {
 
 {#if visible}
 	<div
-		aria-live="polite"
+		aria-live={announce ? 'polite' : undefined}
 		class="border-status-warning/40 bg-status-warning/10 space-y-3 rounded-lg border px-4 py-3"
 		data-lifecycle={lifecycle}
 		data-phase={phase}
 		data-testid="unconfirmed-stream-band"
-		role="status"
+		role={announce ? 'status' : undefined}
 	>
 		<div class="flex items-start gap-2.5">
 			<CircleHelp aria-hidden="true" class="text-status-warning mt-0.5 size-4 shrink-0" />
 			<div class="min-w-0 space-y-0.5">
 				<p class="text-sm font-medium">{m['live.unconfirmedStream.title']()}</p>
 				<p class="text-muted-foreground text-sm">{m['live.unconfirmedStream.body']()}</p>
-				{#if phase === 'failed'}
+				{#if phase === 'failed' && confirmation !== 'unconfirmed'}
 					<p class="text-sm font-medium" data-testid="unconfirmed-stream-failed">
 						{m['live.unconfirmedStream.stopFailed']()}
 					</p>
-				{:else if phase === 'timed_out'}
+				{:else if phase === 'timed_out' || confirmation === 'unconfirmed'}
 					<p class="text-sm font-medium" data-testid="unconfirmed-stream-timed-out">
 						{m['live.unconfirmedStream.stopNotConfirmed']()}
 					</p>

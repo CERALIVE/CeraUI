@@ -15,6 +15,7 @@ import {
 	type RelaysCache,
 	relaysCacheSchema,
 } from "../helpers/config-schemas.ts";
+import { logger } from "../helpers/logger.ts";
 import { writeTextFileAtomic } from "../helpers/text-files.ts";
 
 const sampleTokens: AuthTokens = {
@@ -72,7 +73,7 @@ describe("durable/cache atomic writers", () => {
 		}
 	});
 
-	it("closes the directory and reports a failed sync after publishing the file", () => {
+	it("closes the directory and logs, without throwing, a failed sync after publishing the file", () => {
 		const filePath = path.join(tempDir, "config.json");
 		const error = Object.assign(new Error("directory sync failed"), {
 			code: "EIO",
@@ -86,9 +87,12 @@ describe("durable/cache atomic writers", () => {
 			}
 			fsync(fd);
 		});
+		const logged = spyOn(logger, "error").mockImplementation(() => logger);
 
 		try {
-			expect(() => writeFileAtomicSync(filePath, "{}")).toThrow(error);
+			// A throw would tell callers the target is unchanged, so they could undo a saved file.
+			writeFileAtomicSync(filePath, "{}");
+			expect(logged).toHaveBeenCalledTimes(1);
 			expect(directoryFd).toBeGreaterThanOrEqual(0);
 			expect(() => fs.fstatSync(directoryFd)).toThrow(
 				expect.objectContaining({ code: "EBADF" }),
@@ -97,7 +101,33 @@ describe("durable/cache atomic writers", () => {
 			expect(fs.readdirSync(tempDir)).toEqual(["config.json"]);
 		} finally {
 			sync.mockRestore();
+			logged.mockRestore();
 		}
+	});
+
+	it("sets a requested mode on the temp file before the rename publishes it", () => {
+		// Given a leftover temp file that kept a world-readable mode.
+		const filePath = path.join(tempDir, "secret.json");
+		const tmpPath = path.join(tempDir, `.secret.json.${process.pid}.tmp`);
+		fs.writeFileSync(tmpPath, "stale");
+		fs.chmodSync(tmpPath, 0o644);
+		const fsync = fs.fsyncSync;
+		const modesAtFlush: number[] = [];
+		const sync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			const stat = fs.fstatSync(fd);
+			if (stat.isFile()) modesAtFlush.push(stat.mode & 0o777);
+			fsync(fd);
+		});
+		// When a secret is written with mode 0600.
+		try {
+			writeFileAtomicSync(filePath, '{"secret":true}', { mode: 0o600 });
+		} finally {
+			sync.mockRestore();
+		}
+		// Then the unpublished temp already had 0600, and so does the published file.
+		expect(modesAtFlush).toEqual([0o600]);
+		expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
+		expect(fs.readdirSync(tempDir)).toEqual(["secret.json"]);
 	});
 
 	describe("auth_tokens.json", () => {

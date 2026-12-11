@@ -453,39 +453,39 @@ describe("supportsSignedReloadDelay — schema_version gate", () => {
 	});
 });
 
-describe("reloadAudioDelay — delay routing by engine hello version", () => {
-	test("a >= 0.4.0 engine receives delay_ms_signed verbatim", async () => {
-		const { backend, fake } = makeBackend(FULL_CONFIG, {
-			schemaVersion: "0.4.0",
-		});
-		await backend.start(FULL_CONFIG, RUN_OPTS);
-		await backend.settle();
-		await backend.reloadAudioDelay(-500);
-		const reload = fake.calls.find((c) => c.op === "reload-config");
-		const audio = (
-			reload?.params as { audio?: Record<string, unknown> } | undefined
-		)?.audio;
-		expect(audio?.delay_ms_signed).toBe(-500);
-		expect(audio).not.toHaveProperty("delay_ms");
-	});
+// Without lifecycle authority an unscoped reload applies only `delay_ms`; the
+// signed member is echoed unapplied whatever the hello version says.
+describe("reloadAudioDelay — live delay routing without lifecycle authority", () => {
+	test.each(["0.4.0", "0.3.0"])(
+		"a %s engine refuses an unprovable live delay without sending a reload",
+		async (schemaVersion) => {
+			const { backend, fake } = makeBackend(FULL_CONFIG, { schemaVersion });
+			await backend.start(FULL_CONFIG, RUN_OPTS);
+			await backend.settle();
+			expect(await backend.reloadAudioDelay(250)).toEqual({
+				error: "LIVE_NEXT_START_ONLY",
+			});
+			expect(fake.calls.filter((c) => c.op === "reload-config")).toEqual([]);
+		},
+	);
 
-	test("a 0.3.0 engine receives legacy delay_ms=max(0,delay) + one log line", async () => {
-		const logger = recordingLogger();
-		const { backend, fake } = makeBackend(FULL_CONFIG, {
-			schemaVersion: "0.3.0",
-			logger,
-		});
-		await backend.start(FULL_CONFIG, RUN_OPTS);
-		await backend.settle();
-		await backend.reloadAudioDelay(-500);
-		const reload = fake.calls.find((c) => c.op === "reload-config");
-		const audio = (
-			reload?.params as { audio?: Record<string, unknown> } | undefined
-		)?.audio;
-		expect(audio?.delay_ms).toBe(0);
-		expect(audio).not.toHaveProperty("delay_ms_signed");
-		expect(logger.infos.length).toBe(1);
-	});
+	test.each(["0.4.0", "0.3.0"])(
+		"a %s engine is sent no negative delay + one log line",
+		async (schemaVersion) => {
+			const logger = recordingLogger();
+			const { backend, fake } = makeBackend(FULL_CONFIG, {
+				schemaVersion,
+				logger,
+			});
+			await backend.start(FULL_CONFIG, RUN_OPTS);
+			await backend.settle();
+			expect(await backend.reloadAudioDelay(-500)).toEqual({
+				error: "NEGATIVE_NEXT_START_ONLY",
+			});
+			expect(fake.calls.some((c) => c.op === "reload-config")).toBe(false);
+			expect(logger.infos.length).toBe(1);
+		},
+	);
 });
 
 describe("toReloadParams — general reload carries the signed delay", () => {
