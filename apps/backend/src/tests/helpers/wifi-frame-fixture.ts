@@ -1,6 +1,14 @@
 import { jest, mock, spyOn } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WifiMessage } from "@ceraui/rpc/schemas";
 import * as mocks from "../../mocks/mock-service.ts";
+import {
+	getConfig,
+	getConfigFilePath,
+	setConfigFilePath,
+} from "../../modules/config.ts";
 import { resetHotspotCredentialsForTest } from "../../modules/wifi/hotspot-credentials.ts";
 import { addWifiInterface } from "../../modules/wifi/wifi-connections.ts";
 import type { WifiInterfaceWithHotspot } from "../../modules/wifi/wifi-hotspot-types.ts";
@@ -23,6 +31,12 @@ export async function wifiFrameFixture(
 	jest.useFakeTimers();
 	jest.setSystemTime(0);
 	resetHotspotCredentialsForTest();
+	// Real Start and Stop paths persist adapter modes: keep them in this fixture's own config.
+	const previousConfigPath = getConfigFilePath();
+	const previousModes = getConfig().wifi_modes;
+	const configScratch = await mkdtemp(join(tmpdir(), "wifi-frame-config-"));
+	setConfigFilePath(join(configScratch, "config.json"));
+	getConfig().wifi_modes = {};
 	const registry = isolateWifiRegistry();
 	const ids = getWifiIdToMacAddress();
 	const previousIds = { ...ids };
@@ -100,6 +114,9 @@ export async function wifiFrameFixture(
 			for (const key of Object.keys(ids)) delete ids[Number(key)];
 			Object.assign(ids, previousIds);
 			resetHotspotCredentialsForTest();
+			getConfig().wifi_modes = previousModes;
+			setConfigFilePath(previousConfigPath);
+			await rm(configScratch, { recursive: true, force: true });
 			mocks.stopMockService();
 			mocks.resetMockState();
 			mock.restore();

@@ -193,12 +193,13 @@ async function withRenamedRadio(portPinned: boolean) {
 		operatorStart: () => wifiHotspotStart({ device: f.row.id }),
 		close: async () => {
 			cancelWifiAdapterReconciliation();
-			await f.restore();
-			capabilities.resetWifiCapabilitiesForTest();
-			keyfile.close();
+			// Undo this test's config redirect before the fixture undoes its own.
 			await writeFile(configPath, "{}");
 			await loadConfig();
 			setConfigFilePath(previousPath);
+			await f.restore();
+			capabilities.resetWifiCapabilitiesForTest();
+			keyfile.close();
 			await rm(root, { recursive: true, force: true });
 		},
 	};

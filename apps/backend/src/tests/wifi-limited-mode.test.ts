@@ -1224,6 +1224,7 @@ test("round two: production discovery does not repeat accepted restore after unr
 		await staleDiscovery;
 		wifiRadioObservation.stop();
 		await wifiRadioObservation.settled;
+		interfaces.resetWifiInterfaceDiscoveryForTest();
 		await wifiRadioIdentity.discover([]);
 		interfaces.stopWifiUpdateLoopForTest();
 		connections.wifiCancelScanRefresh();
