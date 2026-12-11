@@ -327,6 +327,7 @@ const REFUSAL_TOKENS = new Set([
 	"composition_unsupported",
 	"composition_geometry_unsupported",
 	"composition_rect_invalid",
+	"composition_running_unknown",
 ]);
 
 /** The keyed copy for a composition write the device or the engine did not apply. */

@@ -67,7 +67,11 @@ import {
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
-import { followLiveVideo } from "../../modules/streaming/armed-stream-marker.ts";
+import {
+	followLiveVideo,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
+} from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
@@ -96,6 +100,7 @@ import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
+	COMPOSITION_RUNNING_UNKNOWN_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
 	resolveCompositionWrite,
@@ -111,6 +116,7 @@ import {
 	supportsCaptureSelectionClear,
 } from "../../modules/streaming/config-change-bridge.ts";
 import {
+	changesRunningStream,
 	STAGED_INPUT_FIELDS,
 	stageApplyNowFields,
 	writesStagedFields,
@@ -551,6 +557,8 @@ export const streamingStartProcedure = authedProcedure
 							),
 						);
 					}
+					// The launch record a real start keeps, so a live layout edit has one.
+					pinLaunchedAudio({ ...config, composition });
 					noteConfirmedLaunchSource(config);
 					broadcastMsg("status", {
 						is_streaming: true,
@@ -1029,6 +1037,36 @@ export const setConfigProcedure = liveWriteProcedure
 		const expected = compositionRevision(config);
 		const compositionGrant = compositionWriteGrant(config, input);
 		if (compositionGrant === undefined) return STALE_COMPOSITION;
+		// A layout-only edit of the running inset (no camera named) keeps the camera
+		// it runs: merged onto the composition this process launched and followed,
+		// as the saved one is merged onto its own. The running stream answers
+		// first, so a saved composition another client cleared cannot speak for it.
+		// A stream with no launch record (adopted after CeraUI restarted) runs an
+		// inset nobody here knows, so the edit is refused; a Stop and a Start
+		// record one.
+		const layoutOnlyLive =
+			input.composition === undefined &&
+			(input.composition_patch !== undefined ||
+				input.composition_rect !== undefined) &&
+			input.composition_patch?.secondary_input_id === undefined &&
+			changesRunningStream(input);
+		const launched = layoutOnlyLive ? pinnedLaunchedAudio() : undefined;
+		const runningWrite = !layoutOnlyLive
+			? undefined
+			: launched === undefined
+				? { error: COMPOSITION_RUNNING_UNKNOWN_ERROR }
+				: resolveCompositionWrite(
+						input,
+						launched.composition,
+						getLastCapabilities(),
+					);
+		if (runningWrite && "error" in runningWrite) {
+			logger.warn("setConfig: the running stream cannot take this layout", {
+				module: "streaming",
+				error: runningWrite.error,
+			});
+			return { success: false, error: runningWrite.error, applied: {} };
+		}
 		const compositionWrite = resolveCompositionWrite(
 			input,
 			config.composition,
@@ -1089,6 +1127,7 @@ export const setConfigProcedure = liveWriteProcedure
 			inputMode: effectiveInputMode,
 			sources: sourcesSnapshot,
 			derivedClears: staleOverrides,
+			runningComposition: runningWrite?.composition ?? undefined,
 		});
 		if (
 			marker !== undefined &&

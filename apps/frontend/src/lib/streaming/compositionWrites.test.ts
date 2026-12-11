@@ -8,6 +8,7 @@
  * running stream (`apply_now`) follows the session when the write is sent,
  * except that edits still waiting when Stop is pressed only save.
  */
+import { m, resolveMessageKey } from "@ceraui/i18n/svelte";
 import type { StreamingSetConfigOutput } from "@ceraui/rpc/schemas";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -179,6 +180,7 @@ describe("compositionWrites", () => {
 			"composition_unsupported",
 			"composition_geometry_unsupported",
 			"composition_rect_invalid",
+			"composition_running_unknown",
 		]) {
 			const copy = compositionRefusal({
 				success: false,
@@ -187,6 +189,8 @@ describe("compositionWrites", () => {
 			})?.message;
 			expect(copy).toBeTruthy();
 			expect(copy).not.toContain(error);
+			expect(copy).toBe(resolveMessageKey(`live.layout.error.${error}`));
+			expect(copy).not.toBe(m["notifications.saveFailed"]());
 		}
 		expect(compositionRefusal(SAVED)).toBeUndefined();
 	});

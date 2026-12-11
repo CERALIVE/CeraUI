@@ -6,6 +6,7 @@ import {
 	LIFECYCLE_AUTHORITY_FEATURE,
 	STATUS_SNAPSHOT_FEATURE,
 	type StopCause,
+	type StreamEnd,
 	type Subscription,
 } from "@ceralive/cerastream";
 import type { StopResult } from "@ceraui/rpc/schemas";
@@ -64,6 +65,10 @@ export type StopFacts = {
 	matchingRequired?: boolean;
 	/** A successful sweep is not repeated just to re-read release. */
 	swept?: boolean;
+	/** The target instance's own record of how the target ended, as last read. */
+	end?: StreamEnd;
+	/** A failed live settings change's Events row tells this end; no `stream_stopped` row is added. */
+	endClaimed?: boolean;
 };
 
 export type StopRequest = {
@@ -486,6 +491,12 @@ export function settleBound(
 		instance: string | undefined,
 	) => {
 		if (done || (facts.quarantined && !checkingHandback)) return;
+		if (
+			target !== undefined &&
+			frame.last_end?.stream_id === target.id &&
+			(!checkingHandback || sameAuthority)
+		)
+			facts.end = frame.last_end;
 		if (checkingHandback) {
 			if (
 				(authority && frame.vacant !== true) ||

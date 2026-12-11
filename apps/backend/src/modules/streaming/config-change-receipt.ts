@@ -182,7 +182,9 @@ function lookup(key: ChangeReceiptKey): Promise<ReceiptEvidence | undefined> {
 function retireUnconfirmed(marker: InflightConfigMarker): void {
 	retireUnknowableReceipt(marker);
 	retryFields = Object.entries(marker.candidate)
-		.filter(([, value]) => value !== undefined)
+		.filter(
+			([key, value]) => key !== "saved_composition" && value !== undefined,
+		)
 		.map(([key]) => key);
 	reportUnconfirmed(true);
 }
