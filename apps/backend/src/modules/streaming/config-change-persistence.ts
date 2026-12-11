@@ -60,7 +60,8 @@ function writeFields(
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
 	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
-	const { source_stable_id, ...values } = fields;
+	const { source_stable_id, saved_composition, ...values } = fields;
+	if (saved_composition !== undefined) values.composition = saved_composition;
 	followLiveVideo(
 		{
 			...sent,

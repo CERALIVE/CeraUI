@@ -14,6 +14,7 @@
  *     quarter of it, so even the smallest inset keeps its middle for moving;
  *   • Escape during a pointer drag puts the inset back and sends nothing.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type {
 	CompositionConfig,
 	StreamingSetConfigOutput,
@@ -367,6 +368,22 @@ describe("LayoutDesigner", () => {
 		);
 		expect(screen.getByRole("alert").textContent).not.toContain(
 			"composition_geometry_unsupported",
+		);
+		expect(shownRect()).toEqual({ x: 0.45, y: 0.05, width: 0.5, height: 0.5 });
+	});
+
+	it("live: a placement the device refuses for a stream it did not launch goes back and says to restart", async () => {
+		setConfig.mockResolvedValue({
+			success: false,
+			error: "composition_running_unknown",
+			applied: {},
+		});
+		renderDesigner(PRESET, true);
+		await drag(inset(), -256, 144);
+		await waitFor(() =>
+			expect(screen.getByRole("alert").textContent?.trim()).toBe(
+				m["live.layout.error.composition_running_unknown"](),
+			),
 		);
 		expect(shownRect()).toEqual({ x: 0.45, y: 0.05, width: 0.5, height: 0.5 });
 	});
