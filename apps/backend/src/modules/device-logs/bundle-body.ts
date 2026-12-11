@@ -5,12 +5,20 @@ import {
 } from "@ceraui/rpc/schemas";
 import { collectBundleData } from "./bundle-data.ts";
 import { collectBundleJournal } from "./bundle-journal.ts";
+import {
+	clipJournalMessage,
+	journalTextBeforeCut,
+	toLogEntry,
+} from "./parse.ts";
 import { BundleReadError, buildRedactor } from "./redaction.ts";
 import { getLogState } from "./settings.ts";
 
 const MAX_PLAIN = 32 * 1024 * 1024;
 const MAX_COMPRESSED = 8 * 1024 * 1024;
 const TAIL_RESERVE = 512;
+// shortcut: cap the additional scan of pre-cut messages; a larger limit needs
+// a redactor that does not rescan the text for each distinct credential.
+const MAX_PRE_CUT_UNITS = 32 * 1024;
 export const BUNDLE_TIME_MS = 60_000;
 type Section = LogBundleManifest["sections"][number]["id"];
 // sd_journal_get_cursor's exact output: SD_ID128 strings for s and b, PRIx64
@@ -56,6 +64,8 @@ export async function buildBundle(
 	readonly filename: string;
 }> {
 	const snapshot = await collectBundleData();
+	// Keep uncut text out of the page entries and all public record shapes.
+	const preCut = new WeakMap<LogEntry, string | null>();
 	// Register the objects that own boot identity fields, never arbitrary values.
 	const bootFields = new WeakMap<object, string>();
 	const current = snapshot.journalBoots[0];
@@ -133,13 +143,20 @@ export async function buildBundle(
 			spans?: ReturnType<typeof bootSpans>,
 		): unknown {
 			if (typeof value === "string") {
+				const original = message && entry ? preCut.get(entry) : undefined;
+				if (original === null) {
+					redactions++;
+					return "[REDACTED:truncated]";
+				}
 				// A held secret refuses first, so any remaining mask is a pattern.
 				if (!message) redactor.structured(value);
-				const masked = redactor.text(value, spans);
+				const masked = redactor.text(original ?? value, spans);
 				if (!message && masked.redactions !== 0)
 					throw new BundleReadError("pattern");
 				redactions += masked.redactions;
-				return masked.text;
+				return original === undefined
+					? masked.text
+					: clipJournalMessage(masked.text);
 			}
 			if (
 				typeof value === "number" ||
@@ -231,7 +248,19 @@ export async function buildBundle(
 	if (incomplete === null) {
 		const coverage = await collectBundleJournal(
 			snapshot.journalBoots,
-			{ epoch, signal, stopped, deadline: createdAt + BUNDLE_TIME_MS },
+			{
+				epoch,
+				signal,
+				stopped,
+				deadline: createdAt + BUNDLE_TIME_MS,
+				project(record) {
+					const entry = toLogEntry(record);
+					const text = journalTextBeforeCut(record)?.message;
+					if (text !== undefined)
+						preCut.set(entry, text.length <= MAX_PRE_CUT_UNITS ? text : null);
+					return entry;
+				},
+			},
 			(entry, isCurrent, boot) => {
 				if (entry.bootId === boot) bootFields.set(entry, boot);
 				return append(
