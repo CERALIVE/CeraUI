@@ -7,10 +7,10 @@
  * on). Two shapes, keyed off whether the op can be rolled back:
  *
  *   - **Revertible** (`network.reconfig`, `modem.reconfig`, `device.remoteKeyChange`):
- *     snapshot → apply → start a 30s watchdog. A `self_fencing.confirm` carrying the
- *     original `cid` commits the change; otherwise the watchdog fires and the snapshot
- *     is restored. The first result frame carries the new state with `self_fencing:true`
- *     to tell the operator a confirm is owed; the terminal frame reports committed
+ *     prepare rollback → apply → start a 30s watchdog. A `self_fencing.confirm` carrying
+ *     the original `cid` commits the change; otherwise the watchdog undoes the op's
+ *     changes without replacing newer saves. The first result carries the applied
+ *     state with `self_fencing:true`; the terminal frame reports committed
  *     (`reverted:false`) or rolled-back (`reverted:true`).
  *
  *   - **Non-revertible** (`system.reboot`, `device.factoryReset`): there is no rollback,
@@ -31,8 +31,8 @@
  *
  * The actual resource mutations are an injected seam ({@link SelfFencingOps}) so the
  * watchdog is unit-testable with a fake clock and fake ops — the same DI posture as
- * `channel.ts` / `command-router.ts`. The default ops persist+restore config (the safe
- * reversible floor) and spawn the real lifecycle command; richer per-resource wiring is
+ * `channel.ts` / `command-router.ts`. The default ops apply and undo scoped config
+ * writes or spawn the real lifecycle command; richer per-resource wiring is
  * injected, not hardcoded here.
  */
 
@@ -60,13 +60,15 @@ type CommandPayload = Command["payload"];
 
 /**
  * A revertible self_fencing op (spec §7). `snapshot` prepares rollback state;
- * `apply` performs the change. On timeout, `revert` restores the change and can
+ * `apply` performs the change and `commit` can retire its undo state.
+ * On timeout, `revert` undoes the change and can
  * return the resulting state if the prepared value is not the result to echo.
  */
 export interface RevertibleOp {
 	revertible: true;
 	snapshot: (payload: CommandPayload) => Promise<unknown>;
 	apply: (payload: CommandPayload) => Promise<unknown>;
+	commit?: () => void;
 	revert: (snapshot: unknown) => Promise<unknown>;
 }
 
@@ -160,7 +162,7 @@ interface PendingOp {
 	deps: SelfFencingDeps;
 	op: SelfFencingOp;
 	timer: TimerHandle;
-	/** Pre-change state to restore on auto-revert (revertible ops only). */
+	/** State prepared for auto-revert (revertible ops only). */
 	snapshot: unknown;
 	/** Post-apply state echoed on commit (revertible ops only). */
 	applied: unknown;
@@ -323,8 +325,8 @@ function errorMessage(err: unknown): string {
 }
 
 /**
- * Restore the snapshot for a revertible op whose watchdog fired with no confirm, then
- * emit the rolled-back result (`ok:true, applied:<old-state>, reverted:true`, spec §7).
+ * Undo an unconfirmed op whose watchdog fired, then emit the resulting state
+ * (`ok:true, reverted:true`, spec §7), including any independent saves.
  * A no-op if the entry was already resolved (confirm raced the timer).
  */
 async function autoRevert(cid: string): Promise<void> {
@@ -458,8 +460,7 @@ export async function handleSelfFencingOp(
 	const lease = acquired.lease;
 
 	if (op.revertible) {
-		// Snapshot → apply → arm the watchdog. On any failure before the timer is armed
-		// the op simply did not take effect, so report the error and arm nothing.
+		// Prepare rollback state, then apply. Arm the watchdog only on success.
 		try {
 			const snapshot = await op.snapshot(frame.payload);
 			const applied = await op.apply(frame.payload);
@@ -536,6 +537,7 @@ export async function handleSelfFencingConfirm(cid: string): Promise<void> {
 
 	try {
 		if (op.revertible) {
+			op.commit?.();
 			deps.logger.info(
 				`self_fencing: ${frame.type} (${cid}) confirmed, committed`,
 			);
@@ -610,6 +612,7 @@ export function resetSelfFencingState(): void {
 	resetDisruptiveActionReservationForTest();
 	for (const entry of pending.values()) {
 		entry.deps.clearTimer(entry.timer);
+		if (entry.op.revertible) entry.op.commit?.();
 		releaseLease(entry);
 	}
 	pending.clear();

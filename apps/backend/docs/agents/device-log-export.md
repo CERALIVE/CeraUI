@@ -97,9 +97,9 @@ Limits:
   header, after page reads and at delivery boundaries. An observed change stops
   it with `# incomplete: CREDENTIALS_CHANGED`; retry the export. Already sent
   bytes cannot be recalled. Earlier or transient values absent at every
-  comparison are not covered. The inventory deliberately excludes SIM PINs
-  (loaded on demand), login and SSH hash verifiers, transient preview, UI, kiosk
-  and dongle-admin tokens/session material, derived pairing claim codes, and
+  comparison are not covered. The inventory includes the currently held UI and
+  SSH password hashes but excludes SIM PINs (loaded on demand), transient
+  preview, UI, kiosk and dongle-admin tokens/session material, derived pairing claim codes, and
   Wi-Fi station passwords held by NetworkManager. Review new credential owners
   for inventory coverage; an inventoried new kind refuses by default when short.
 - **Representations.** The matcher checks whole-value literals,
@@ -124,8 +124,10 @@ Limits:
 - **Header boundaries.** Individual values and array values are checked, not
   arbitrary combinations across header lines or fixed JSON member names.
 
-The support bundle uses the same held list and exact matcher but none of the
-export-only normalization, store states, short-value refusal or header line.
+The support bundle uses the same held list, exact matcher and credential-store
+readiness authority, but not the export-only normalization, short-value refusal
+or header line. Unlike the text export, it also masks recognized historical
+credential fields in journal messages.
 The held list includes every currently pushed managed slot key. It collects
 `relay_streamid_override` as `relay`, so the bundle marks it
 `[REDACTED:relay]` instead of `[REDACTED:stream]` (unless the same value is

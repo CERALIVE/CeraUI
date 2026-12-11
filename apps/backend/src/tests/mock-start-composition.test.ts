@@ -23,7 +23,10 @@ import { getConfig } from "../modules/config.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
-import { streamingStartProcedure } from "../rpc/procedures/streaming.procedure.ts";
+import {
+	streamingStartProcedure,
+	streamingStopProcedure,
+} from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
 const CAPS: GetCapabilitiesResult = {
@@ -77,7 +80,9 @@ beforeEach(() => {
 	previousComposition = getConfig().composition;
 });
 
-afterEach(() => {
+afterEach(async () => {
+	// Each Start leaves the production session streaming; a later file sees it.
+	await call(streamingStopProcedure, undefined, { context: makeRpcContext() });
 	setStreamingState(false);
 	updateStatus(false);
 	resetMockState();
