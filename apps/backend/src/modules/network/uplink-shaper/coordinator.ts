@@ -29,11 +29,20 @@ export class UplinkShaperCoordinator {
 		this.#deps = deps;
 	}
 
-	update(update: ShaperUpdate): Promise<void> {
+	update(
+		update: ShaperUpdate | (() => Promise<ShaperUpdate | undefined>),
+	): Promise<void> {
+		return this.run(async () => {
+			const next = typeof update === "function" ? await update() : update;
+			if (next !== undefined) await this.#applyUpdate(next);
+		});
+	}
+
+	run(effect: () => Promise<void>): Promise<void> {
 		// The caller gets this update's own outcome, rejection included. The
 		// serialization tail only waits for it to SETTLE: one failed ownership
 		// read must not reject every later update before it can read again.
-		const result = this.#running.then(() => this.#applyUpdate(update));
+		const result = this.#running.then(effect);
 		this.#running = result.catch(() => undefined);
 		return result;
 	}
@@ -69,12 +78,18 @@ export class UplinkShaperCoordinator {
 			);
 			uplinks.push({
 				ifname: shared.ifname,
-				mark: shared.mark,
+				...(shared.mark === undefined ? {} : { mark: shared.mark }),
 				capBps: state.capBps,
 			});
 		}
 		if (this.#applicationPending) {
-			await this.#deps.apply({ mode, uplinks });
+			await this.#deps.apply({
+				mode,
+				uplinks,
+				...(update.collision === undefined
+					? {}
+					: { collision: update.collision }),
+			});
 			this.#applicationPending = false;
 			this.#streaming = update.streaming;
 		}

@@ -1,4 +1,9 @@
 import {
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
+import {
 	SHAPER_CONFIG,
 	type ShaperAlgorithm,
 	type ShaperApplyRequest,
@@ -41,26 +46,35 @@ export class UplinkShaperApplier {
 	async apply(request: ShaperApplyRequest): Promise<ShaperAlgorithm> {
 		await this.#loadRecordedRoots();
 		const ifnames = request.uplinks.map((uplink) => uplink.ifname);
-		await this.#inventory(ifnames);
-		await this.#restoreOmitted(ifnames);
+		const current = request.collision?.current;
+		await this.#inventory(ifnames, current);
+		await this.#restoreOmitted(ifnames, current);
 		if (request.mode === "idle") {
 			await this.#runPlan(
 				buildShaperPlan({ ...request, cakeAvailable: false }),
+				current,
 			);
 			return this.#algorithm;
 		}
 		try {
-			await this.#runPlan(buildShaperPlan({ ...request, cakeAvailable: true }));
+			await this.#runPlan(
+				buildShaperPlan({ ...request, cakeAvailable: true }),
+				current,
+			);
 			this.#algorithm = "cake";
 			return this.#algorithm;
 		} catch (cakeError) {
+			if (cakeError instanceof InterfaceReplacedError) throw cakeError;
 			try {
 				await this.#runPlan(
 					buildShaperPlan({ ...request, cakeAvailable: false }),
+					current,
 				);
 				this.#algorithm = "htb-fq_codel";
 				return this.#algorithm;
 			} catch (fallbackError) {
+				if (fallbackError instanceof InterfaceReplacedError)
+					throw fallbackError;
 				throw new ShaperUnavailableError(
 					"tc_apply_failed",
 					`CAKE probe failed: ${messageOf(cakeError)}; HTB fallback failed: ${messageOf(fallbackError)}`,
@@ -86,13 +100,16 @@ export class UplinkShaperApplier {
 		for (const [ifname, root] of [...this.#recorded.entries()].sort(
 			([left], [right]) => left.localeCompare(right),
 		)) {
-			await this.#deps.runTc(restoreRootArgv(ifname, root));
+			await this.#restoreRoot(ifname, root);
 		}
 		this.#recorded.clear();
 		await this.#persistRecordedRoots();
 	}
 
-	async #inventory(ifnames: readonly string[]): Promise<void> {
+	async #inventory(
+		ifnames: readonly string[],
+		current?: InterfaceCheck,
+	): Promise<void> {
 		const unseen = [...new Set(ifnames)].filter(
 			(ifname) => !this.#recorded.has(ifname),
 		);
@@ -119,6 +136,7 @@ export class UplinkShaperApplier {
 				);
 			}
 		}
+		interfaceEffect(current, () => undefined);
 		for (const [ifname, root] of roots) {
 			if (root.handle !== SHAPER_CONFIG.rootHandle)
 				this.#recorded.set(ifname, root);
@@ -126,14 +144,44 @@ export class UplinkShaperApplier {
 		if (roots.length > 0) await this.#persistRecordedRoots();
 	}
 
-	async #restoreOmitted(retainedIfnames: readonly string[]): Promise<void> {
+	async #restoreOmitted(
+		retainedIfnames: readonly string[],
+		current?: InterfaceCheck,
+	): Promise<void> {
 		const retained = new Set(retainedIfnames);
 		for (const [ifname, root] of [...this.#recorded.entries()]) {
 			if (retained.has(ifname)) continue;
-			await this.#deps.runTc(restoreRootArgv(ifname, root));
+			await this.#restoreRoot(ifname, root, current);
 			this.#recorded.delete(ifname);
 		}
 		await this.#persistRecordedRoots();
+	}
+
+	async #restoreRoot(
+		ifname: string,
+		root: RootQdisc,
+		current?: InterfaceCheck,
+	): Promise<void> {
+		try {
+			await interfaceEffect(current, () =>
+				this.#deps.runTc(restoreRootArgv(ifname, root)),
+			);
+		} catch (error) {
+			// Linux already removed the qdisc when it removed this netdev.
+			if (
+				!(
+					error instanceof Error &&
+					"code" in error &&
+					error.code === 1 &&
+					"stdout" in error &&
+					error.stdout === "" &&
+					"stderr" in error &&
+					typeof error.stderr === "string" &&
+					error.stderr.trim() === `Cannot find device "${ifname}"`
+				)
+			)
+				throw error;
+		}
 	}
 
 	async #loadRecordedRoots(): Promise<void> {
@@ -149,8 +197,48 @@ export class UplinkShaperApplier {
 		await this.#deps.writeRecordedRoots?.(this.recordedRoots());
 	}
 
-	async #runPlan(plan: readonly TcCommand[]): Promise<void> {
-		for (const command of plan) await this.#deps.runTc(command.argv);
+	async #runPlan(
+		plan: readonly TcCommand[],
+		current?: InterfaceCheck,
+	): Promise<void> {
+		for (const { argv } of plan) {
+			try {
+				await interfaceEffect(current, () => this.#deps.runTc(argv));
+			} catch (error) {
+				const ifname = argv[3];
+				if (
+					error instanceof InterfaceReplacedError ||
+					!ifname ||
+					argv[0] !== "qdisc" ||
+					argv[1] !== "replace" ||
+					argv[4] !== "root" ||
+					argv[6] !== SHAPER_CONFIG.rootHandle
+				)
+					throw error;
+				// The kernel cannot replace a root with a different kind at the same handle.
+				const root = await this.#deps.readRoot(ifname);
+				if (
+					root.handle !== SHAPER_CONFIG.rootHandle ||
+					!(
+						(root.kind === "prio" && argv[7] === "fq_codel") ||
+						(root.kind === "fq_codel" && argv[7] === "prio")
+					)
+				)
+					throw error;
+				await interfaceEffect(current, () =>
+					this.#deps.runTc([
+						"qdisc",
+						"del",
+						"dev",
+						ifname,
+						"root",
+						"handle",
+						root.handle,
+					]),
+				);
+				await interfaceEffect(current, () => this.#deps.runTc(argv));
+			}
+		}
 	}
 }
 

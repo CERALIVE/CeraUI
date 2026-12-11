@@ -67,24 +67,28 @@ function streamingPlan(
 			"ca10:",
 			"fq_codel",
 		),
-		command(
-			"filter",
-			"replace",
-			"dev",
-			uplink.ifname,
-			"parent",
-			root,
-			"protocol",
-			"all",
-			"priority",
-			"10",
-			"handle",
-			`${hexMark(uplink.mark)}/${hexMark(SHAPER_CONFIG.markMask)}`,
-			"fw",
-			"flowid",
-			`${root}2`,
-		),
 	];
+	if (uplink.mark !== undefined) {
+		commands.push(
+			command(
+				"filter",
+				"replace",
+				"dev",
+				uplink.ifname,
+				"parent",
+				root,
+				"protocol",
+				"all",
+				"priority",
+				"10",
+				"handle",
+				`${hexMark(uplink.mark)}/${hexMark(SHAPER_CONFIG.markMask)}`,
+				"fw",
+				"flowid",
+				`${root}2`,
+			),
+		);
+	}
 	if (cakeAvailable) {
 		commands.push(
 			command(
