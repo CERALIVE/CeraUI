@@ -847,6 +847,32 @@ test("a reopened receipt fences a Live camera switch until the installed camera 
 	});
 });
 
+test("the dedicated receipt-capacity refusal leaves the live session and its restore config unchanged", async () => {
+	const app = await fixture();
+	app.engine.handleChange((_params, _reply, _drop, refuse) =>
+		refuse("cerastream.state.change_receipt_capacity"),
+	);
+	expect(await app.open("capacity").message).toMatchObject({
+		saved: {
+			success: false,
+			configChange: { result: "rejected", reason: CHANGE_RECEIPT_CAPACITY },
+		},
+		state: "streaming",
+	});
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	expect((await app.readState("stream.armed.json")).config.resolution).toBe(
+		"1080p",
+	);
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(app.engine.starts()).toHaveLength(1);
+	expect(app.engine.changes().map(({ params }) => params?.receipt)).toEqual([
+		true,
+	]);
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
 test("a full table refuses CeraUI without claiming rollback; a durable Apply frees its own slot", async () => {
 	const app = await fixture();
 	app.engine.handleChange((params, reply) => {

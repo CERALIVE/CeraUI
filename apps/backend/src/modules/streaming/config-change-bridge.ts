@@ -144,11 +144,12 @@ export function classifyConfigChangeDispatchError(
 		if (error.dataCode === "cerastream.state.not_streaming")
 			return { phase: "rejected", reason: CONFIG_CHANGE_REASON_REJECTED };
 		if (
-			error.dataCode === "cerastream.state.attempt_capacity" &&
-			typeof error.data === "object" &&
-			error.data !== null &&
-			"reason" in error.data &&
-			error.data.reason === CHANGE_RECEIPT_CAPACITY
+			error.dataCode === "cerastream.state.change_receipt_capacity" ||
+			(error.dataCode === "cerastream.state.attempt_capacity" &&
+				typeof error.data === "object" &&
+				error.data !== null &&
+				"reason" in error.data &&
+				error.data.reason === CHANGE_RECEIPT_CAPACITY)
 		)
 			return { phase: "rejected", reason: CHANGE_RECEIPT_CAPACITY };
 		if (
