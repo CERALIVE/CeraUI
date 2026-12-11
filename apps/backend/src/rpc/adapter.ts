@@ -25,6 +25,7 @@ import {
 import {
 	getStreamLifecycleState,
 	getStreamStopAuthority,
+	streamStopRestartStatus,
 } from "../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../modules/streaming/streaming.ts";
 import { CPU_EVENT } from "../modules/system/cpu.ts";
@@ -34,7 +35,7 @@ import {
 	isPreviewSocket,
 } from "../modules/ui/preview-proxy.ts";
 import type { StatusResponseMessage } from "../modules/ui/status.ts";
-import { rememberConfigSent } from "./config-broadcast.ts";
+import { configMessage, rememberConfigSent } from "./config-broadcast.ts";
 import {
 	closeSocketSession,
 	createContext,
@@ -87,6 +88,7 @@ export function parseMessage(
 		// Keep a malformed RPC request dispatchable so its caller gets a reply.
 		if ("path" in parsed && Object.hasOwn(parsed, "path")) {
 			const { path } = parsed;
+			const input = "input" in parsed ? parsed.input : undefined;
 			return {
 				// Echo a JSON string or finite number unchanged; never coerce anything else.
 				id:
@@ -101,7 +103,17 @@ export function parseMessage(
 					path.every((segment: unknown) => typeof segment === "string")
 						? path
 						: null,
-				input: "input" in parsed ? parsed.input : undefined,
+				input:
+					Array.isArray(path) &&
+					path.length === 2 &&
+					path[0] === "streaming" &&
+					path[1] === "setConfig" &&
+					typeof input === "object" &&
+					input !== null &&
+					!Array.isArray(input) &&
+					"composition_write" in parsed
+						? { ...input, composition_write: parsed.composition_write }
+						: input,
 			};
 		}
 
@@ -234,11 +246,12 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 		is_streaming: streaming,
 		stream_lifecycle: getStreamLifecycleState(),
 		...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
 	const initialStatus = buildInitialStatus();
 
-	sendToClient(ws, "config", initialStatus.config);
+	sendToClient(ws, "config", configMessage(initialStatus.config));
 	rememberConfigSent(initialStatus.config);
 	void sendAddonSnapshot((snapshot) =>
 		sendToClient(ws, "addons", snapshot),

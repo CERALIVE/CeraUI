@@ -169,12 +169,22 @@ a replacement engine never clears protection while the old sender may hold its
 port. Right after a CeraUI restart, before startup reconcile binds a live stream
 on such an engine, a press has no target and writes nothing; a second press after
 adoption stops it (an old engine still stops on the first). Another stream
-confirmed live is adopted through `stopping -> reconciling`. Engine-ended streams and failed Applies
+confirmed live is adopted through `stopping -> reconciling`. Adopting a different
+native stream retires the previous run's clock, capture transition and parked
+requests before the new subscription publishes status. A legacy Apply display
+that loses its owner sends `config-change` with the matching attempt and phase
+`retired`; this withdraws progress without claiming a transaction result.
+An upgrade socket may
+send Stop only while its own flight is current. Engine-ended streams and failed Applies
 get one passive observer; a parked Stop is released first, and an Apply terminal
 is never release proof. `streaming.stop` answers within `STOP_DEADLINE_MS`; a
 release still running answers `stopping`. A person's Stop is never parked behind
 a camera recovery (the engine cuts it in); a parked machine Stop shares its
-answer, never a restart. A lost socket's local retirement holds a Stop back at
+answer, never a restart. A person's or profile Stop naming the stream also cuts
+into an apply-now change; that change goes out on its own connection naming
+`stream_id` and `attempt_id`, with the change deadline as its request bound,
+and rechecks the attempt before it writes. Until that change is committed or
+abandoned, a Start waits and a save of its fields is refused. A lost socket's local retirement holds a Stop back at
 most `LOSS_HANDOFF_BOUND_MS`. Status carries `stop_authority: true` beside the
 lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
 never resends by itself for its whole life, even after a rollback clears it. An

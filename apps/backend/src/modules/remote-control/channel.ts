@@ -88,7 +88,7 @@ type IntervalHandle = ReturnType<typeof setInterval>;
  * The default factory wraps `ws`; tests inject a controllable fake.
  */
 export interface ControlSocket {
-	send(data: string): void;
+	send(data: string, complete: (error?: Error) => void): void;
 	ping(): void;
 	close(): void;
 	onOpen(listener: () => void): void;
@@ -151,7 +151,11 @@ function defaultCreateSocket(url: string, authToken?: string): ControlSocket {
 				})
 			: new WebSocket(url);
 	return {
-		send: (data) => ws.send(data),
+		send: (data, complete) => {
+			if (ws.readyState !== WebSocket.OPEN)
+				throw new Error("control socket is not open");
+			ws.send(data, complete);
+		},
 		ping: () => ws.ping(),
 		close: () => ws.close(),
 		onOpen: (listener) => ws.on("open", listener),
@@ -315,7 +319,7 @@ function handleOpen(): void {
 	state.reconnectAttempt = 0;
 
 	deps.logger.info("control-channel: connected, sending device.hello");
-	sendFrame(buildDeviceHello(deps));
+	void sendFrame(buildDeviceHello(deps));
 	// Re-seed the hub with the device's EFFECTIVE active profile on every
 	// (re)connect (cloud Todo 15): the hub loses the snapshot on disconnect, so
 	// force past the de-dup even when the config is unchanged.
@@ -410,10 +414,19 @@ function dial(): void {
 	const socket = deps.createSocket(endpoint.url, authToken);
 	state.socket = socket;
 
-	socket.onOpen(handleOpen);
-	socket.onClose(handleClose);
-	socket.onMessage(handleMessage);
-	socket.onError(handleError);
+	const current = () => state?.socket === socket;
+	socket.onOpen(() => {
+		if (current()) handleOpen();
+	});
+	socket.onClose(() => {
+		if (current()) handleClose();
+	});
+	socket.onMessage((data) => {
+		if (current()) handleMessage(data);
+	});
+	socket.onError((error) => {
+		if (current()) handleError(error);
+	});
 }
 
 /**
@@ -426,14 +439,15 @@ function teardown(): void {
 		state.deps.clearTimer(state.reconnectTimer);
 	}
 	stopKeepalive();
-	if (state.socket !== undefined) {
+	const socket = state.socket;
+	state = undefined;
+	if (socket !== undefined) {
 		try {
-			state.socket.close();
+			socket.close();
 		} catch {
 			// best-effort close
 		}
 	}
-	state = undefined;
 }
 
 /**
@@ -442,21 +456,34 @@ function teardown(): void {
  * underlying send fails. Other modules (status relay, command results) call this
  * after checking {@link isConnected}.
  */
-export function sendFrame(frame: Frame): boolean {
-	if (!state || state.socket === undefined || !state.connected) {
-		return false;
-	}
-	try {
-		state.socket.send(JSON.stringify(frame));
-		return true;
-	} catch (err) {
-		state.deps.logger.warn(
-			`control-channel: sendFrame failed: ${
-				err instanceof Error ? err.message : String(err)
-			}`,
-		);
-		return false;
-	}
+export function sendFrame(frame: Frame): Promise<boolean> {
+	const current = state;
+	const socket = current?.socket;
+	if (current?.connected !== true || socket === undefined)
+		return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const complete = (error?: unknown) => {
+			const sent = error === undefined || error === null;
+			if (!sent) {
+				current.deps.logger.warn(
+					`control-channel: sendFrame failed: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				);
+			}
+			resolve(
+				sent &&
+					state === current &&
+					current.socket === socket &&
+					current.connected,
+			);
+		};
+		try {
+			socket.send(JSON.stringify(frame), complete);
+		} catch (error) {
+			complete(error);
+		}
+	});
 }
 
 /** Whether the control channel is currently connected to the hub. */

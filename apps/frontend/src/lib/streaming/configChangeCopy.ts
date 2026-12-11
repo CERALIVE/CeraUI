@@ -3,12 +3,23 @@ import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
 	CONFIG_CHANGE_REASON_REJECTED,
+	CONFIG_CHANGE_REASON_STOPPED,
 	CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT,
 	type ConfigChangeResult,
 } from "@ceraui/rpc/schemas";
 
 /** The subset of the facade's `m` these pure helpers need: keyed lookup only. */
-type Messages = Readonly<Record<MessageKey, MessageFn>>;
+type Messages = Readonly<
+	Pick<
+		Record<MessageKey, MessageFn>,
+		| ReturnType<typeof reasonKey>
+		| "live.encoder.applyPhase.applied"
+		| "live.encoder.applyPhase.reverted"
+		| "live.encoder.applyPhase.rollbackFailed"
+		| "live.encoder.applyPhase.unconfirmed"
+		| "notifications.saveFailed"
+	>
+>;
 
 export type ConfigChangeReport = {
 	level: "success" | "warning" | "error";
@@ -25,7 +36,7 @@ export type ConfigChangeReport = {
  * paths, unit names) have shipped to an audience with no console. An unmapped
  * reason therefore points at the in-app log viewer rather than leaking itself.
  */
-function reasonKey(reason: string | undefined): MessageKey {
+function reasonKey(reason: string | undefined) {
 	if (reason === CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT)
 		return "live.encoder.applyPhase.reasonTeardownTimeout";
 	if (reason === CONFIG_CHANGE_REASON_DEADLINE)
@@ -37,10 +48,16 @@ function reasonKey(reason: string | undefined): MessageKey {
 	return "live.encoder.applyPhase.reasonUnknown";
 }
 
+/** No report for a change a Stop cut short: the Stop is the outcome, and nothing was saved. */
 export function configChangeReport(
 	change: ConfigChangeResult,
 	msg: Messages,
-): ConfigChangeReport {
+): ConfigChangeReport | undefined {
+	if (
+		change.result === "rollback_failed" &&
+		change.reason === CONFIG_CHANGE_REASON_STOPPED
+	)
+		return undefined;
 	if (change.result === "applied") {
 		return {
 			level: "success",
@@ -57,13 +74,18 @@ export function configChangeReport(
 	}
 	if (change.result === "rollback_failed") {
 		const key = reasonKey(change.reason);
+		// A local timeout or disconnect is not a terminal verdict from the engine.
+		const headline =
+			change.reason === CONFIG_CHANGE_REASON_DEADLINE ||
+			change.reason === CONFIG_CHANGE_REASON_ENGINE_LOST
+				? "live.encoder.applyPhase.unconfirmed"
+				: "live.encoder.applyPhase.rollbackFailed";
 		return {
 			level: "error",
-			message: `${msg["live.encoder.applyPhase.rollbackFailed"]()} ${msg[key]()}`,
+			message: `${msg[headline]()} ${msg[key]()}`,
 			reasonKey: key,
 		};
 	}
-	// `busy` / `rejected` mean the transaction never started, so nothing about
-	// the running stream changed — report it as a plain failed save.
+	// `busy` / `rejected` say the save didn't start, not whether a stream is live.
 	return { level: "error", message: msg["notifications.saveFailed"]() };
 }

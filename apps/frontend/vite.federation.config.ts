@@ -49,13 +49,14 @@ const DIALOG_ENTRIES = {
 const STYLE_ENTRY = normalizePath(path.resolve(__dirname, "src/lib/federation/federation.css"));
 // The same directories must be excluded by Tailwind and absent from the module graph.
 const DEVICE_STYLE_SOURCES = [
+	"../../main/LiveView.svelte",
 	"../../main/layout",
 	"../../main/live",
 	"../../main/settings",
 	"../../main/system-logs",
 ];
 const deviceStyleRoots = DEVICE_STYLE_SOURCES.map(
-	(source) => `${normalizePath(path.resolve(path.dirname(STYLE_ENTRY), source))}/`,
+	(source) => normalizePath(path.resolve(path.dirname(STYLE_ENTRY), source)),
 );
 
 // https://vitejs.dev/config/
@@ -84,7 +85,7 @@ export default defineConfig({
 			},
 			generateBundle() {
 				for (const id of this.getModuleIds()) {
-					if (deviceStyleRoots.some((root) => id.startsWith(root))) {
+					if (deviceStyleRoots.some((root) => id === root || id.startsWith(`${root}/`))) {
 						this.error(`Federation imports an excluded CSS source: ${id}`);
 					}
 				}
@@ -100,6 +101,7 @@ export default defineConfig({
 		}),
 	],
 	define: {
+		__DEVICE_AUDIO_DELAY__: "false",
 		__APP_VERSION__: JSON.stringify(`federation-${CERAUI_VERSION}`),
 		__BRAND_CONFIG__: JSON.stringify({
 			siteName: BUILD_BRAND.siteName,

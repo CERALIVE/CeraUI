@@ -80,37 +80,30 @@ export function isTerminalConfigChangePhase(phase: ConfigChangePhase): boolean {
  */
 export const CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT = 'teardown_timeout';
 
+/**
+ * The engine's reason for a change a Stop cut short. The Stop is the outcome:
+ * the change was not saved, and there is nothing to report about it.
+ */
+export const CONFIG_CHANGE_REASON_STOPPED = 'stopped';
+
 /** CeraUI's own reason for a transaction that outlived the declared bound. */
 export const CONFIG_CHANGE_REASON_DEADLINE = 'change_deadline_exceeded';
 
 /** CeraUI's own reason for a transaction whose engine connection died mid-flight. */
 export const CONFIG_CHANGE_REASON_ENGINE_LOST = 'engine_connection_lost';
 
-/**
- * CeraUI's own reason for a transaction the engine REFUSED before starting it.
- *
- * The engine answers `Ok` for every phase it actually reached and returns a
- * JSON-RPC ERROR only when the transaction never began — so a structured engine
- * rejection means the live session was never touched and the PREVIOUS config is
- * still running. That is `reverted`, not `rollback_failed`: nothing was torn
- * down, so there was no rollback to fail. Reporting it as `rollback_failed` (and
- * worse, as `engine_connection_lost`) tells the operator their broadcast may be
- * dead when it is streaming normally — the exact dishonesty this contract
- * exists to prevent. Confirmed live on a board, where an unsupported encode
- * parameter surfaced as `rollback_failed{engine_connection_lost}` while the
- * engine kept encoding without interruption.
- */
+/** CeraUI's reason for a structured refusal, not proof of liveness. */
 export const CONFIG_CHANGE_REASON_REJECTED = 'change_rejected';
 
 export const CONFIG_CHANGE_EVENT = 'config-change';
 
 /**
- * A config-change phase as broadcast to the UI. `attemptId` is what the frontend
- * store fences on — a phase from a superseded attempt is ignored, never rendered.
+ * A config-change phase as broadcast to the UI. `retired` withdraws a pending
+ * display for this attempt without asserting an engine verdict.
  */
 export const configChangeStateSchema = z.object({
 	attemptId: z.string(),
-	phase: configChangePhaseSchema,
+	phase: z.union([configChangePhaseSchema, z.literal('retired')]),
 	reason: z.string().optional(),
 });
 export type ConfigChangeState = z.infer<typeof configChangeStateSchema>;

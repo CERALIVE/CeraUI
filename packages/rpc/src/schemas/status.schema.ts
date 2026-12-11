@@ -84,6 +84,9 @@ export const statusMessageSchema = z.object({
 	stream_lifecycle: lifecycleStateSchema.optional(),
 	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
 	stop_authority: z.boolean().optional(),
+	stop_restart_required: z.boolean().optional(),
+	stop_restart_recovered: z.boolean().optional(),
+	stop_outcome_id: z.string().nullable().optional(),
 	available_updates: availableUpdatesFieldSchema,
 	updating: updatingStatusSchema,
 	update_state: updateStateSchema.optional(),
@@ -484,6 +487,9 @@ export const statusResponseSchema = z.object({
 	stream_lifecycle: lifecycleStateSchema.optional(),
 	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
 	stop_authority: z.boolean().optional(),
+	stop_restart_required: z.boolean().optional(),
+	stop_restart_recovered: z.boolean().optional(),
+	stop_outcome_id: z.string().nullable().optional(),
 	available_updates: availableUpdatesFieldSchema.optional(),
 	updating: updatingStatusSchema.optional(),
 	update_state: updateStateSchema.optional(),

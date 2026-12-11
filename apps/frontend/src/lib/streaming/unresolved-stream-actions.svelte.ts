@@ -43,6 +43,11 @@ interface StopClaim {
 	 * the idle commit that follows.
 	 */
 	readonly open: boolean;
+	readonly lastHandback: string | boolean | undefined;
+	readonly handback?: {
+		readonly receipt: Receipt;
+		readonly id: string | boolean;
+	};
 }
 
 let lostStart = $state.raw<LostStartReply | undefined>(undefined);
@@ -117,15 +122,43 @@ export function lifecycleSinceLostStartReply(generation: number): boolean {
  * and its recovery surface stays on screen, until the device settles it.
  * Returns the owner token that press's reply must present to settle it.
  */
-export function claimOperatorStop(): number {
+export function claimOperatorStop(lastHandback?: string | boolean): number {
 	markStreamIntent();
 	stopOwners += 1;
 	stopClaim = {
 		owner: stopOwners,
 		mark: evidenceClock(),
 		open: true,
+		lastHandback,
 	};
 	return stopOwners;
+}
+
+export function noteStopHandbackEvidence(
+	status: Pick<
+		Partial<StatusResponse>,
+		"stop_restart_recovered" | "stop_outcome_id"
+	>,
+	receipt: Receipt,
+): void {
+	const claim = stopClaim;
+	if (
+		!claim?.open ||
+		(receipt.dispatch?.at ?? receipt.at) <= claim.mark ||
+		receipt.link !== getLinkEpoch()
+	)
+		return;
+	if (status.stop_restart_recovered === false) {
+		stopClaim = { ...claim, handback: undefined };
+	} else if (status.stop_restart_recovered === true) {
+		const id = status.stop_outcome_id ?? true;
+		if (claim.lastHandback !== id)
+			stopClaim = { ...claim, handback: { receipt, id } };
+	}
+}
+
+export function stopHandbackForClaim(): boolean {
+	return stopClaim?.handback?.receipt.link === getLinkEpoch();
 }
 
 export function operatorStopUnresolved(): boolean {

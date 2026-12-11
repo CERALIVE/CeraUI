@@ -1,7 +1,12 @@
+import { framerateSchema, resolutionSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
-import { followLiveAudio } from "./armed-stream-marker.ts";
+import { followLiveVideo } from "./armed-stream-marker.ts";
+import {
+	type CompositionGrant,
+	noteCompositionWrite,
+} from "./composition-revision.ts";
 import {
 	clearStagedConfigChange,
 	defaultStagingDeps,
@@ -17,11 +22,13 @@ import { noteSourceSelectionWrite } from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
+type CompositionCommit = {
+	readonly keepSavedComposition: boolean;
+	readonly grant?: CompositionGrant;
+};
 
 /** The change-config delta a staged change sends: all that ever reaches the engine. */
-export function changeConfigDelta(
-	staged: StagedConfigFields,
-): StreamConfigChangeDelta {
+export function changeConfigDelta(staged: StagedConfigFields) {
 	return {
 		...(staged.resolution == null ? {} : { resolution: staged.resolution }),
 		...(staged.framerate == null ? {} : { framerate: staged.framerate }),
@@ -42,53 +49,71 @@ export function changeConfigDelta(
 		...(staged.composition === undefined
 			? {}
 			: { composition: staged.composition }),
-	};
+	} satisfies StreamConfigChangeDelta;
 }
 
-function writeFields(fields: StagedConfigFields): void {
-	// The engine applied exactly the delta it was sent, so only that follows into the
-	// restoration marker, first: a crash before config.json is written leaves
-	// config.inflight.json, whose reconciliation writes both again.
-	const { input_id, input_mode, composition, ...sent } =
+function writeFields(
+	fields: StagedConfigFields,
+	{ keepSavedComposition, grant }: CompositionCommit,
+): void {
+	// Preserve the applied delta and its source identity before writing config.json.
+	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
+	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
-	followLiveAudio({
-		...sent,
-		...(input_id === undefined
-			? {}
-			: { selected_video_input: input_id ?? undefined }),
-		...(input_mode === undefined
-			? {}
-			: { input_mode: input_mode ?? undefined }),
-		...(composition === undefined
-			? {}
-			: { composition: composition ?? undefined }),
-	} as Parameters<typeof followLiveAudio>[0]);
-	const config = getConfig() as unknown as MutableConfig;
 	const { source_stable_id, ...values } = fields;
+	followLiveVideo(
+		{
+			...sent,
+			...(resolution === undefined
+				? {}
+				: { resolution: resolutionSchema.safeParse(resolution).data }),
+			...(framerate === undefined
+				? {}
+				: { framerate: framerateSchema.safeParse(framerate).data }),
+			...(input_id === undefined
+				? {}
+				: { selected_video_input: input_id ?? undefined }),
+			...(input_mode === undefined
+				? {}
+				: { input_mode: input_mode ?? undefined }),
+			...(composition === undefined
+				? {}
+				: { composition: composition ?? undefined }),
+		},
+		fields.source === undefined
+			? undefined
+			: { source: fields.source, stableId: source_stable_id ?? null },
+	);
+	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
+		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
-	if (fields.source !== undefined && source_stable_id !== undefined)
-		noteSourceSelectionWrite(fields.source, { stableId: source_stable_id });
+	if (fields.source !== undefined)
+		noteSourceSelectionWrite(fields.source, {
+			stableId: source_stable_id ?? null,
+		});
 	saveConfig();
+	if (composition !== undefined && !keepSavedComposition)
+		noteCompositionWrite(getConfig(), grant);
 }
 
 /**
  * `applied` is the ONLY path that touches `config.json`. Every other outcome
- * leaves the persisted values exactly as they were, because those values are
- * still what the engine is running.
+ * leaves the persisted values alone without asserting what is on air.
  *
  * Both retire only `attemptId`'s stage: an attempt that never held it has
  * nothing to commit or abandon, whatever another attempt has staged.
  */
 export function commitStagedConfigChange(
 	attemptId: string,
+	write: CompositionCommit = { keepSavedComposition: false },
 ): StagedConfigFields | undefined {
 	const marker = getStagedConfigChange();
 	if (marker?.attemptId !== attemptId) return undefined;
 	try {
-		writeFields(marker.candidate);
+		writeFields(marker.candidate, write);
 	} catch (err) {
 		// The engine already runs the candidate and the in-memory config holds it;
 		// only the disk write failed. The finished attempt must not keep the stage,
@@ -146,7 +171,13 @@ export function reconcileInflightConfigChange(
 	// per crashed transaction and is the only record that a config write was
 	// completed (or deliberately not) on the operator's behalf.
 	if (verdict.action === "persist_candidate") {
-		writeFields(marker.candidate);
+		const keepSavedComposition =
+			marker.previous.composition !== undefined &&
+			!Bun.deepEquals(
+				getConfig().composition ?? null,
+				marker.previous.composition,
+			);
+		writeFields(marker.candidate, { keepSavedComposition });
 		broadcastConfig(getConfig());
 		logger.warn("config-change marker resolved — candidate persisted", {
 			module: "streaming",

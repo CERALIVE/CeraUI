@@ -38,6 +38,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 		pipeline: "hdmi",
 	}),
 	getIsStreaming: () => false,
+	getDeviceStopProgress: () => false,
 	getSensors: () => ({}),
 	getLinkTelemetry: () => null,
 	getAudioLevel: () => undefined,

@@ -43,5 +43,6 @@ Read the contract for the subsystem you touch before making changes. Every origi
 | THE BT MICROPHONE IS A SOURCE, NOT A SPECIAL CASE [EXISTS] | [the-bt-microphone-is-a-source-not-a-special-case.md](the-bt-microphone-is-a-source-not-a-special-case.md) | `cerastream/AGENTS.md`, `docs/RELIABILITY-FINDINGS.md` |
 | ANTI-PATTERNS | [anti-patterns.md](anti-patterns.md) | `@ceralive/srtla`, `@ceraui/srtla-send`, `packages/srtla-send`, `@ceralive/cerastream`, `@ceralive/control-protocol`, `@ceralive/modem-control`, `lib/components/ui/`, `lib/components/custom/` |
 | UVC package identity | [uvc-package-identity.md](uvc-package-identity.md) | UVC package identity |
+| Stop retirement | [stop-retirement.md](stop-retirement.md) | `apps/backend/src/modules/streaming/`, `apps/frontend/src/main/live/` |
 | THE DEVICE UPDATE SYSTEM [EXISTS; capable-image paths PARTIAL] | [the-device-update-system.md](the-device-update-system.md) | Update-system contract |
 | LIVE SCREEN: CONTRACT AND DESIGN BRIEF [PARTIAL] | [live-screen.md](live-screen.md) | `apps/frontend/src/main/live/`, `apps/frontend/src/main/LiveView.svelte`, `apps/frontend/src/lib/components/custom/SourceSection.svelte`, `apps/frontend/src/lib/streaming/go-live-readiness.ts`, `ceraui.live.previewOpen` |
