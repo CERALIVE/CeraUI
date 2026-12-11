@@ -30,8 +30,8 @@ owner's validated readers without migrating or writing settings.
 
 Held config, relay, hotspot, APN and router credentials and the held UI and
 SSH password hashes are inputs to redaction only. Before collecting data,
-both preview and creation require the hotspot
-and modem stores to be ready, as reported by `credentialStoresState()`, the
+both preview and creation require the hotspot and modem stores to be ready,
+as reported by `credentialStoresState()`, the
 same authority used by filtered export. A missing file counts as ready once
 initialization has checked it. A store that is still loading or could not be
 read refuses with bare `READ_FAILED`, without a manifest or a new ticket.
@@ -57,9 +57,12 @@ masking when no whole-address mask applies.
 Bracketed endpoints keep their port, as in `[IP]:9000`. Link-local IPv6
 (`fe80::/10`), unique local IPv6 (`fc00::/7`), and `::1` remain visible.
 The first three MAC octets and private IPv4 remain useful diagnostics.
-`credential-members.ts` also masks credential values by the key they sit
-under, so journal lines written before the logger redacted a key stay out even
-when the backend no longer holds the value. When the text, or its first `{` to
+`credential-members.ts` also masks recognized credential values by the key they
+sit under, even when the backend no longer holds the value. The actual relay
+ingest key field, `relay_streamid_override`, is sensitive regardless of its name;
+an ordinary `srt_streamid` is not masked by name. The obsolete payload `preview`
+in an `rpc.adapter` unrecognized-frame record is withheld in full because the old
+producer could have clipped it before storage. When the text, or its first `{` to
 last `}`, parses as a JSON object or array, it is walked with the logger's
 `isSensitiveKey` rule, parent keys included, following JSON strings that hold
 JSON up to four levels: every string under a sensitive key (directly, in an
@@ -74,11 +77,20 @@ values stay linear. Known limits of the parse: text whose JSON does not parse
 objects), a root JSON string, nesting deeper than four levels, the first of
 two duplicate keys and `\/`-escaped values. There, only keys whose own name
 is a credential word are caught by the member scan; parent-qualified values
-such as `{ "remote": { "key": … } }` are not. Credentials outside such JSON, under keys the rules do not
-name, or no longer held by the backend in plain text, and arbitrary personal
-text, are not guaranteed to be recognized.
+such as `{ "remote": { "key": … } }` are not. Unrecognized credentials and
+arbitrary personal text are not guaranteed to be masked. This does not rewrite
+stored journal entries or extend historical matching to the plain-text export.
 Literal matching is case-sensitive and does not normalize Unicode; case-folded
 or differently normalized spellings are outside the exact-occurrence contract.
+
+Bundle preparation uses the sharing projection to check full journal messages
+before the reader's 16 KiB display cut. It clips the sanitized text to that
+limit for messages the reader clipped; these keep their original `truncated`
+flag. For a pre-cut message longer than 32,768 JavaScript string units, it
+keeps the entry metadata and replaces the entire message with
+`[REDACTED:truncated]` rather than scanning a large message or emitting a fragment.
+Redactions are counted before the output clip. This does not change the raw
+viewer or restore bytes a producer cut before logging.
 
 Accepted secret values have a cumulative 64 KiB UTF-8 compilation budget.
 An oversized held dictionary refuses the operation with `READ_FAILED` before

@@ -27,6 +27,7 @@ const CONFIG_CREDENTIAL_KEYS = [
 	"password",
 	"password_hash",
 	"pairing_secret",
+	"relay_streamid_override",
 	"remote_key",
 	"ssh_pass",
 	"ssh_pass_hash",
@@ -42,6 +43,7 @@ const CREDENTIAL_CONFIG = {
 	ssh_pass_hash: SSH_HASH,
 	remote_key: REMOTE_KEY,
 	pairing_secret: "pairing-secret-7f3a",
+	relay_streamid_override: "synthetic-active-relay-7f3a",
 	ssh_persistent: true,
 	video_passthrough: "auto",
 	autostart: false,
@@ -53,6 +55,7 @@ const SECRET_VALUES = [
 	"sshhashvalue7f3a",
 	REMOTE_KEY,
 	"pairing-secret-7f3a",
+	"synthetic-active-relay-7f3a",
 ];
 
 describe("credential key words", () => {
@@ -167,6 +170,7 @@ describe("config credentials", () => {
 			expect(line).toContain('"ssh_pass":"[REDACTED]"');
 			expect(line).toContain('"ssh_pass_hash":"[REDACTED]"');
 			expect(line).toContain('"remote_key":"[REDACTED]"');
+			expect(line).toContain('"relay_streamid_override":"[REDACTED]"');
 			expect(line).toContain('"video_passthrough":"auto"');
 		}
 	});
