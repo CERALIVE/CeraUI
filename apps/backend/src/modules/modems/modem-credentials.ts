@@ -55,10 +55,8 @@
   The parent directory is flushed after the rename. Until then a power cut can
   undo the rename and bring back the previous login after reboot.
 
-  It is a local write rather than `config-loader.ts`'s `writeFileAtomicSync`
-  precisely because of that mode contract: the generic helper deliberately does
-  not touch permissions (it writes ordinary config), and widening it would make
-  every caller pay for a guarantee only a secret needs.
+  `config-loader.ts`'s `writeFileAtomicSync` does all of this when given
+  `{ mode: 0o600 }`: it sets the mode on the temp file before any bytes land.
 
   ── KEYED BY THE PHYSICAL UNIT, NEVER BY A NAME OR AN ADDRESS ─────────────
 
@@ -91,7 +89,7 @@ import { z } from "zod";
 
 import {
 	loadCacheFileWithStatus,
-	syncParentDirectory,
+	writeFileAtomicSync,
 } from "../../helpers/config-loader.ts";
 import { setCredentialStoreState } from "../../helpers/credential-store-state.ts";
 import { logger } from "../../helpers/logger.ts";
@@ -211,49 +209,14 @@ export function modemCredentialKey(
 	return device.anchor === "ifname" ? undefined : device.linkId;
 }
 
-/** temp(0600) → fsync → chmod(0600) → atomic rename → dir fsync. Throws before the rename publishes; a failed dir fsync is only logged. */
-function writeSecretFileAtomicSync(target: string, contents: string): void {
-	const dir = path.dirname(target);
-	fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-
-	const tmpPath = path.join(
-		dir,
-		`.${path.basename(target)}.${process.pid}.tmp`,
-	);
-
-	const fd = fs.openSync(tmpPath, "w", FILE_MODE);
-	try {
-		fs.writeFileSync(fd, contents);
-		fs.fsyncSync(fd);
-	} finally {
-		fs.closeSync(fd);
-	}
-
-	// `open` honours the umask, and a temp left by an earlier run under a
-	// different umask keeps its old mode — so the mode is RE-ASSERTED here
-	// rather than assumed, and it happens before the rename publishes the file.
-	fs.chmodSync(tmpPath, FILE_MODE);
-
-	try {
-		fs.renameSync(tmpPath, target);
-	} catch (err) {
-		try {
-			fs.unlinkSync(tmpPath);
-		} catch {
-			// Temp already gone; nothing to clean up.
-		}
-		throw err;
-	}
-
-	syncParentDirectory(target);
-}
-
 function persist(): void {
 	if (!initialized || filePath === undefined) return;
 	try {
-		writeSecretFileAtomicSync(
+		fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: DIR_MODE });
+		writeFileAtomicSync(
 			filePath,
 			JSON.stringify({ version: STORE_VERSION, devices: entries }),
+			{ mode: FILE_MODE },
 		);
 	} catch (err) {
 		// A failed credential write must never take a modem surface down with it:

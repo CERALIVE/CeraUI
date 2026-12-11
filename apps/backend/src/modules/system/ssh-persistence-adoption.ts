@@ -1,13 +1,9 @@
-import {
-	closeSync,
-	constants,
-	fsyncSync,
-	lstatSync,
-	openSync,
-	unlinkSync,
-} from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
+import {
+	syncParentDirectory,
+	writeFileAtomicSync,
+} from "../../helpers/config-loader.ts";
 import { logger } from "../../helpers/logger.ts";
 import { getConfigFilePath } from "../config.ts";
 
@@ -24,15 +20,7 @@ export function armSshBootAdoptionFence(): string | undefined {
 	const path = fencePath();
 	const existing = lstatSync(path, { throwIfNoEntry: false });
 	writeFileAtomicSync(path, "SSH boot state may not reflect a saved choice.\n");
-	const parent = openSync(
-		dirname(path),
-		constants.O_RDONLY | constants.O_DIRECTORY,
-	);
-	try {
-		fsyncSync(parent);
-	} finally {
-		closeSync(parent);
-	}
+	syncParentDirectory(path);
 	// An older fence may describe a rejected request on a different slot.
 	return existing === undefined ? path : undefined;
 }

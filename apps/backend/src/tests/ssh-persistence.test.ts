@@ -638,6 +638,36 @@ describe("setSshPersistent — the enable/disable verb", () => {
 		expect(storedChoice()).toBeUndefined();
 	});
 
+	test("refuses to change the unit if restart protection cannot be flushed", async () => {
+		// Given storage whose directory flush fails.
+		enterProd();
+		const calls: string[] = [];
+		setSshPersistenceRunner(async (action) => {
+			calls.push(action);
+		});
+		const native = fs.fsyncSync;
+		const sync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			if (fs.fstatSync(fd).isDirectory())
+				throw Object.assign(new Error("directory sync failed"), {
+					code: "EIO",
+				});
+			native(fd);
+		});
+		// When the operator enables SSH at boot.
+		let saved: boolean;
+		try {
+			saved = await setSshPersistent(true, statusDeps({ enabled: false }));
+		} finally {
+			sync.mockRestore();
+		}
+		// Then an undurable fence stops the change before the unit is touched.
+		expect({ saved, calls, stored: storedChoice() }).toEqual({
+			saved: false,
+			calls: [],
+			stored: undefined,
+		});
+	});
+
 	test("refuses to change a runtime-only unit that enable/disable cannot restore", async () => {
 		enterProd();
 		let unitState = "enabled-runtime";

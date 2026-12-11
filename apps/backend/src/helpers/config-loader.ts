@@ -279,20 +279,27 @@ export async function saveJsonConfigAsync<T>(
 /**
  * Atomically write a string to disk: fsync the sibling temp file, rename it
  * over the target, then fsync the parent directory to persist the rename.
- * A throw means the target was left unchanged; a failed directory sync after
- * the rename is only logged (see {@link syncParentDirectory}). Synchronous
- * because config save callers (setBitrate/setAutostart) depend on the write
- * completing before they return.
+ * `mode` is set on the temp file before any bytes land, so the published file
+ * never has the umask's mode. A throw means the target was left unchanged; a
+ * failed directory sync after the rename is only logged, because the new file
+ * is already the saved state. Synchronous because config save callers
+ * (setBitrate/setAutostart) depend on the write completing before they return.
  */
-export function writeFileAtomicSync(filePath: string, contents: string): void {
+export function writeFileAtomicSync(
+	filePath: string,
+	contents: string,
+	options: { mode?: number } = {},
+): void {
 	const dir = path.dirname(filePath);
 	const tmpPath = path.join(
 		dir,
 		`.${path.basename(filePath)}.${process.pid}.tmp`,
 	);
 
-	const fd = fs.openSync(tmpPath, "w");
+	const fd = fs.openSync(tmpPath, "w", options.mode);
 	try {
+		// open() honours the umask and a reused temp keeps its old mode.
+		if (options.mode !== undefined) fs.fchmodSync(fd, options.mode);
 		fs.writeFileSync(fd, contents);
 		fs.fsyncSync(fd);
 	} finally {
@@ -310,30 +317,28 @@ export function writeFileAtomicSync(filePath: string, contents: string): void {
 		throw err;
 	}
 
-	syncParentDirectory(filePath);
-}
-
-/**
- * fsync the directory holding `filePath`, so a rename into it survives a power
- * cut. The rename has already published the file, so a failure is logged, not
- * thrown: callers that undo state on a write error must not undo a saved file.
- */
-export function syncParentDirectory(filePath: string): void {
-	const dir = path.dirname(filePath);
 	try {
-		const dirFd = fs.openSync(
-			dir,
-			fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
-		);
-		try {
-			fs.fsyncSync(dirFd);
-		} finally {
-			fs.closeSync(dirFd);
-		}
+		syncParentDirectory(filePath);
 	} catch (err) {
 		logger.error(
 			`Could not flush ${dir} after replacing ${path.basename(filePath)}; the change may not survive a power cut: ${err}`,
 		);
+	}
+}
+
+/**
+ * fsync the directory holding `filePath`, so a rename into it survives a power
+ * cut. Throws, for callers that must not continue until the rename is durable.
+ */
+export function syncParentDirectory(filePath: string): void {
+	const dirFd = fs.openSync(
+		path.dirname(filePath),
+		fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
+	);
+	try {
+		fs.fsyncSync(dirFd);
+	} finally {
+		fs.closeSync(dirFd);
 	}
 }
 
