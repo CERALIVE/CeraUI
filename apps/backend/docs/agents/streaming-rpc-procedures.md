@@ -70,9 +70,11 @@ more of `layout`, `secondary_input_id` and `alpha` onto the saved composition
 the same way (a patch to `custom` takes the saved preset's rectangle).
 Refusals, before any write: `composition_unsupported`,
 `composition_geometry_unsupported`, `composition_rect_invalid` (also for a
-rectangle beside an explicit preset layout) and `composition_off` (a placement
-or patch with no saved composition). With `apply_now`, the composed
-composition is the staged change;
+rectangle beside an explicit preset layout), `composition_off` (a placement
+or patch with no saved composition) and, live with `apply_now`,
+`composition_running_unknown` (a placement or a patch naming no second input,
+on a stream this process adopted instead of launching). With `apply_now`, the
+composed composition is the staged change;
 [composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md).
 
 ### Format settings [EXISTS]

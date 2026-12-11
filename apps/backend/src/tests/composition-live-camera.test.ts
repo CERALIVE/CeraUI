@@ -9,6 +9,11 @@
  * turning composition off still takes the inset off. Each case reads back what
  * reached the engine, what is saved (memory and `config.json`) and the launch
  * record a restoration would bring back.
+ *
+ * A stream with no launch record (adopted after CeraUI restarted while it ran)
+ * runs an inset nobody here knows, so a layout-only edit is refused and changes
+ * nothing. Naming a camera, a whole composition, turning composition off and
+ * any idle edit do not depend on that record and still go through.
  */
 import {
 	afterEach,
@@ -236,6 +241,83 @@ test("naming a camera still replaces the one the stream runs", async () => {
 	expect(pinnedLaunchedAudio()?.composition?.secondary_input_id).toBe(
 		"camera-c",
 	);
+});
+
+for (const edit of EDITS) {
+	test(`no launch record: ${edit.name} is refused and changes nothing`, async () => {
+		pinLaunchedAudio(undefined);
+		const engine = engineWith(["camera-a", "camera-b"]);
+		expect(await save({ ...edit.input, apply_now: true })).toMatchObject({
+			success: false,
+			error: "composition_running_unknown",
+		});
+		expect(engine.sent).toEqual([]);
+		expect(engine.running).toEqual(RUNNING);
+		expect(getConfig().composition).toEqual(NEXT);
+		expect((await disk()).composition).toEqual(NEXT);
+	});
+}
+
+const NOT_LAYOUT_ONLY: readonly {
+	readonly name: string;
+	readonly input: StreamingSetConfigInput;
+	readonly runs: CompositionConfig | undefined;
+}[] = [
+	{
+		name: "naming a camera",
+		input: { composition_patch: { secondary_input_id: "camera-c" } },
+		runs: { ...NEXT, secondary_input_id: "camera-c" },
+	},
+	{
+		name: "a whole composition",
+		input: { composition: { ...RUNNING, alpha: 0.5 } },
+		runs: { ...RUNNING, alpha: 0.5 },
+	},
+	{
+		name: "turning composition off",
+		input: { composition: null },
+		runs: undefined,
+	},
+];
+
+for (const change of NOT_LAYOUT_ONLY) {
+	test(`no launch record: ${change.name} still changes the running stream`, async () => {
+		pinLaunchedAudio(undefined);
+		const engine = engineWith(["camera-a", "camera-b", "camera-c"]);
+		expect(await save({ ...change.input, apply_now: true })).toMatchObject({
+			success: true,
+			configChange: { result: "applied" },
+		});
+		expect(engine.running).toEqual(change.runs);
+		expect(getConfig().composition).toEqual(change.runs);
+	});
+}
+
+test("no launch record: a live save that changes no composition is not refused", async () => {
+	pinLaunchedAudio(undefined);
+	const engine = engineWith(["camera-a", "camera-b"]);
+	expect(await save({ srt_latency: 2500, apply_now: true })).toMatchObject({
+		success: true,
+	});
+	expect(engine.sent).toEqual([]);
+	expect(getConfig().srt_latency).toBe(2500);
+});
+
+test("no launch record, idle: a layout edit is saved for the next start", async () => {
+	pinLaunchedAudio(undefined);
+	setApplyNowGateForTest({
+		isStreamLive: () => false,
+		dispatch: async () => {
+			throw new Error("an idle save never reaches the engine");
+		},
+	});
+	const engine = engineWith(["camera-a", "camera-b"]);
+	expect(
+		await save({ composition_patch: { alpha: 0.6 }, apply_now: true }),
+	).toMatchObject({ success: true });
+	expect(engine.sent).toEqual([]);
+	expect(getConfig().composition).toEqual({ ...NEXT, alpha: 0.6 });
+	expect((await disk()).composition).toEqual({ ...NEXT, alpha: 0.6 });
 });
 
 test("turning composition off still takes the inset off the running stream", async () => {

@@ -590,8 +590,10 @@ must keep that ABI.
   (`compositionRectFits` in `@ceraui/rpc/schemas`); a rectangle sent with an
   explicit preset layout is a contradiction and is refused. Every refusal
   happens before anything is written: `composition_geometry_unsupported`,
-  `composition_rect_invalid`, `composition_unsupported`, or `composition_off`
-  for a change to a composition the device no longer has.
+  `composition_rect_invalid`, `composition_unsupported`, `composition_off`
+  for a change to a composition the device no longer has, or, live,
+  `composition_running_unknown` for a layout-only change to a stream CeraUI
+  adopted after a restart (its copy says to stop and start the stream).
 - Every composition write of a tab, from the card and the designer alike,
   goes through one ordered lane (`lib/streaming/compositionWrites.svelte.ts`):
   one write in flight at a time, in the order made. A placement released
@@ -642,8 +644,8 @@ must keep that ABI.
   radio, `composition-layout-custom`. Choosing it sends `custom` alone; the
   device takes the rectangle of the preset it has saved. With the preview
   closed the radio is described by `live.layout.openPreviewToPlace`.
-- Under mocks, a live layout-only change reaches the mock engine
-  (`changeMockComposition`), as `set-audio-mix` does.
+- Under mocks, Start records the launch, and a live layout-only change
+  reaches the mock engine (`changeMockComposition`), as `set-audio-mix` does.
 
 #### The final design pass [EXISTS]
 

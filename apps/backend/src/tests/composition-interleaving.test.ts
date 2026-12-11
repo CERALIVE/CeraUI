@@ -41,6 +41,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { setApplyNowGateForTest } from "../modules/streaming/config-change-bridge.ts";
 import {
@@ -48,6 +49,7 @@ import {
 	defaultStagingDeps,
 } from "../modules/streaming/config-change-staging.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
+import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
@@ -218,6 +220,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	pinLaunchedAudio(undefined);
 	setApplyNowGateForTest(null);
 	clearStagedConfigChange();
 	spyOn(defaultStagingDeps, "writeMarker").mockRestore();
@@ -256,6 +259,12 @@ for (const seed of [7, 1337, 20261115]) {
 			if (next() < 0.1) {
 				live = !live;
 				running = live ? getConfig().composition : undefined;
+				// A Start records the launch it ran; a Stop clears the record.
+				pinLaunchedAudio(
+					live
+						? { ...acceptStartAudio().config, composition: running }
+						: undefined,
+				);
 			}
 			const client = next() < 0.5 ? 0 : 1;
 			const op = pickOp(views[client], live, next);

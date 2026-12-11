@@ -15,6 +15,7 @@
  *     enable switch stays locked, with the locked text beside it;
  *   • idle, the same tap is the unchanged plain save (no `apply_now`).
  */
+import { m } from "@ceraui/i18n/svelte";
 import type {
 	CaptureStreamSource,
 	ConfigMessage,
@@ -229,6 +230,24 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 			"The device couldn't use those settings.",
 		);
 		expect(reason.closest('[role="alert"]')).not.toBeNull();
+	});
+
+	it("streaming: a layout the device refuses for a stream it did not launch checks the previous radio again and says to restart", async () => {
+		setConfig.mockResolvedValue({
+			success: false,
+			error: "composition_running_unknown",
+			applied: {},
+		});
+		renderCard(true);
+
+		await fireEvent.click(radio("pbp-left-right"));
+
+		const reason = await screen.findByText(
+			m["live.layout.error.composition_running_unknown"](),
+		);
+		expect(reason.closest('[role="alert"]')).not.toBeNull();
+		expect(radio("pip-top-right").getAttribute("aria-checked")).toBe("true");
+		expect(radio("pbp-left-right").getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("streaming: a refusal whose reason the device did not name offers View logs in its band", async () => {

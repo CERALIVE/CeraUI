@@ -154,21 +154,25 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   `saved_composition`). So a second input saved for the next start never
   reaches the running stream this way, and the running one never overwrites
   the saved one. With no inset running, the change is refused as
-  `composition_off`. Naming a second input, a whole composition and `null` are
-  unchanged. A stream with no launch record (one this process adopted instead
-  of launching, or any stream under mocks) still merges onto the saved
-  composition.
-- Under mocks, a layout-only live change goes to `changeMockComposition`, so
-  the mock stack applies it; other live changes still go to the engine client.
+  `composition_off`. A stream with no launch record (one this process adopted
+  after CeraUI restarted while it ran, as the `streaming-active` mock scenario
+  boots) runs an inset nobody here knows, so the change is refused as
+  `composition_running_unknown` before anything is written; the card and the
+  designer tell the operator to stop and start the stream. Naming a second
+  input, a whole composition, `null` and every idle change are unchanged.
+- Under mocks, Start records the launch as a real start does, and a
+  layout-only live change goes to `changeMockComposition`, so the mock stack
+  applies it; other live changes still go to the engine client.
 
 Proof: `composition-geometry.test.ts`, `composition-interleaving.test.ts`
 (two clients with stale views, seeded and timer-free, idle and live with
 Starts and Stops between the writes, against a reference model after every
 step, and while live the engine runs exactly what is saved),
+`composition-live-camera.test.ts`, `mock-start-composition.test.ts`,
 `mock-composition-live.test.ts`,
 `compositionWrites.test.ts`, `compositionSurfaces.test.ts`,
-`LayoutDesigner.test.ts`, `layoutRect.test.ts` and
-`apps/frontend/tests/e2e/layout-designer.spec.ts`. Owed on a board: a live
+`CompositionCard.live.test.ts`, `LayoutDesigner.test.ts`,
+`layoutRect.test.ts` and `apps/frontend/tests/e2e/layout-designer.spec.ts`. Owed on a board: a live
 rectangle change through the RK3588 compositor, checked in a decoded output.
 
 Initial candidate failures and harness errors are retained in private bundle

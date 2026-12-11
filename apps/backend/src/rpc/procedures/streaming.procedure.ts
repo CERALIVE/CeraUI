@@ -67,6 +67,7 @@ import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
 import {
 	followLiveAudio,
+	pinLaunchedAudio,
 	pinnedLaunchedAudio,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
@@ -94,6 +95,7 @@ import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
+	COMPOSITION_RUNNING_UNKNOWN_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
 	resolveCompositionWrite,
@@ -452,6 +454,8 @@ export const streamingStartProcedure = authedProcedure
 							),
 						);
 					}
+					// The launch record a real start keeps, so a live layout edit has one.
+					pinLaunchedAudio({ ...config, composition });
 					broadcastMsg("status", {
 						is_streaming: true,
 						audio_mix_active: getAudioMixActive(),
@@ -925,20 +929,24 @@ export const setConfigProcedure = liveWriteProcedure
 		// A layout-only edit of the running inset (no camera named) keeps the camera
 		// it runs: merged onto the composition this process launched and followed,
 		// as the saved one is merged onto its own. A stream with no launch record
-		// (adopted after a restart, or under mocks) takes the saved one, as before.
-		const launched =
+		// (adopted after CeraUI restarted) runs an inset nobody here knows, so the
+		// edit is refused; a Stop and a Start record one.
+		const layoutOnlyLive =
 			input.composition === undefined &&
+			(input.composition_patch !== undefined ||
+				input.composition_rect !== undefined) &&
 			input.composition_patch?.secondary_input_id === undefined &&
-			changesRunningStream(input)
-				? pinnedLaunchedAudio()
-				: undefined;
-		const runningWrite =
-			launched &&
-			resolveCompositionWrite(
-				input,
-				launched.composition,
-				getLastCapabilities(),
-			);
+			changesRunningStream(input);
+		const launched = layoutOnlyLive ? pinnedLaunchedAudio() : undefined;
+		const runningWrite = !layoutOnlyLive
+			? undefined
+			: launched === undefined
+				? { error: COMPOSITION_RUNNING_UNKNOWN_ERROR }
+				: resolveCompositionWrite(
+						input,
+						launched.composition,
+						getLastCapabilities(),
+					);
 		if (runningWrite && "error" in runningWrite) {
 			logger.warn("setConfig: the running stream cannot take this layout", {
 				module: "streaming",

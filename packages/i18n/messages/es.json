@@ -2861,6 +2861,7 @@
 	"live.layout.error.composition_geometry_unsupported": "Este dispositivo solo ofrece las disposiciones predefinidas, así que la posición no cambió.",
 	"live.layout.error.composition_rect_invalid": "El dispositivo no pudo usar esa posición. Revisa que las dos entradas estén combinadas e inténtalo de nuevo.",
 	"live.layout.error.composition_off": "Las dos entradas ya no están combinadas en el dispositivo, así que no cambió nada.",
+	"live.layout.error.composition_running_unknown": "Detén e inicia la transmisión para mover la segunda entrada o cambiar su tamaño.",
 	"live.startFailure.class.capture_source_unavailable.composition-unsupported": "Este dispositivo no puede combinar dos entradas. Desactiva Composición y vuelve a empezar.",
 	"live.startFailure.class.capture_source_unavailable.secondary-unavailable": "La segunda entrada no está disponible. Vuelve a conectarla o elige otra y empieza de nuevo.",
 	"notifications.streamStartCompositionUnsupportedFailed": "No se pudo iniciar: este dispositivo no puede combinar dos entradas. Desactiva Composición y vuelve a empezar.",
