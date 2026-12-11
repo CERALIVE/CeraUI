@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { dnsCacheSchema } from "../helpers/config-schemas.ts";
+import * as textFiles from "../helpers/text-files.ts";
 import { buildDeviceBoundProbeArgv } from "../modules/network/device-bound-probe.ts";
 import {
 	dnsCacheResolve,
@@ -103,6 +105,97 @@ describe("dnsCacheResolve — concurrent health check + caller query", () => {
 		);
 	});
 
+	it("does not use a cached IPv6 answer when an A lookup fails", async () => {
+		setDnsCacheEntryForTest(CACHE_TARGET, [TARGET_IPV6_ADDR]);
+		const hub = installFakeResolvers();
+		const pending = dnsCacheResolve(CACHE_TARGET, "a");
+
+		settleAll(queriesFor(hub, WELLKNOWN_NAME), null, [WELLKNOWN_ADDR]);
+		settleAll(queriesFor(hub, CACHE_TARGET), notFound(), []);
+
+		await expect(pending).rejects.toBe(
+			"DNS query failed and no cached value is available",
+		);
+	});
+
+	it.each([
+		["A", [TARGET_ADDR]],
+		["AAAA", [TARGET_IPV6_ADDR]],
+		[undefined, [TARGET_ADDR, TARGET_IPV6_ADDR]],
+	] as const)(
+		"reads a legacy mixed entry with record type %s",
+		async (rrtype, expected) => {
+			setDnsCacheEntryForTest(CACHE_TARGET, [TARGET_ADDR, TARGET_IPV6_ADDR]);
+			const hub = installFakeResolvers();
+			const pending = dnsCacheResolve(CACHE_TARGET, rrtype);
+
+			settleAll(queriesFor(hub, WELLKNOWN_NAME), notFound(), []);
+			settleAll(queriesFor(hub, CACHE_TARGET), notFound(), []);
+
+			await expect(pending).resolves.toEqual({
+				addrs: [...expected],
+				fromCache: true,
+			});
+		},
+	);
+
+	it("validates concurrent typed results independently and keeps a rollback-readable A entry", async () => {
+		const legacy = ["192.0.2.1", "2001:db8::1"];
+		setDnsCacheEntryForTest(CACHE_TARGET, legacy);
+		const writeCache = spyOn(textFiles, "writeTextFileAtomic").mockReturnValue(
+			true,
+		);
+		try {
+			const hub = installFakeResolvers();
+			const a = dnsCacheResolve(CACHE_TARGET, "A");
+			const aaaa = dnsCacheResolve(CACHE_TARGET, "aaaa");
+			settleAll(queriesFor(hub, WELLKNOWN_NAME), null, [WELLKNOWN_ADDR]);
+			for (const query of queriesFor(hub, CACHE_TARGET)) {
+				query.settle(null, [
+					query.method === "resolve4" ? TARGET_ADDR : TARGET_IPV6_ADDR,
+				]);
+			}
+			await expect(a).resolves.toEqual({
+				addrs: [TARGET_ADDR],
+				fromCache: false,
+			});
+			await expect(aaaa).resolves.toEqual({
+				addrs: [TARGET_IPV6_ADDR],
+				fromCache: false,
+			});
+
+			await dnsCacheValidate(CACHE_TARGET, "a");
+			await dnsCacheValidate(CACHE_TARGET, "AAAA");
+
+			const write = writeCache.mock.calls.at(-1);
+			if (!write)
+				throw new Error("expected the validated DNS cache to be written");
+			expect(write[0]).toBe("dns_cache.json");
+			const stored = dnsCacheSchema.parse(JSON.parse(write[1]));
+			expect(stored[CACHE_TARGET]?.results).toEqual([TARGET_ADDR]);
+			expect(stored[`aaaa:${CACHE_TARGET}`]?.results).toEqual([
+				TARGET_IPV6_ADDR,
+			]);
+
+			for (const [rrtype, expected] of [
+				["a", [TARGET_ADDR]],
+				["aaaa", [TARGET_IPV6_ADDR]],
+				[undefined, [TARGET_ADDR]],
+			] as const) {
+				const failedHub = installFakeResolvers();
+				const cached = dnsCacheResolve(CACHE_TARGET, rrtype);
+				settleAll(queriesFor(failedHub, WELLKNOWN_NAME), notFound(), []);
+				settleAll(queriesFor(failedHub, CACHE_TARGET), notFound(), []);
+				await expect(cached).resolves.toEqual({
+					addrs: [...expected],
+					fromCache: true,
+				});
+			}
+		} finally {
+			writeCache.mockRestore();
+		}
+	});
+
 	it("still short-circuits a literal IPv4 address with zero queries", async () => {
 		const hub = installFakeResolvers();
 
@@ -113,6 +206,34 @@ describe("dnsCacheResolve — concurrent health check + caller query", () => {
 		expect(hub.queries).toHaveLength(0);
 		expect(hub.resolverCount).toBe(0);
 	});
+
+	it.each(["AAAA", undefined])(
+		"short-circuits an IPv6 literal with record type %s",
+		async (rrtype) => {
+			const hub = installFakeResolvers();
+
+			await expect(dnsCacheResolve(TARGET_IPV6_ADDR, rrtype)).resolves.toEqual({
+				addrs: [TARGET_IPV6_ADDR],
+				fromCache: false,
+			});
+			expect(hub.resolverCount).toBe(0);
+		},
+	);
+
+	it.each([
+		[TARGET_ADDR, "AAAA"],
+		[TARGET_IPV6_ADDR, "A"],
+	])(
+		"rejects literal %s for record type %s without DNS",
+		async (address, rrtype) => {
+			const hub = installFakeResolvers();
+
+			await expect(dnsCacheResolve(address, rrtype)).rejects.toBeInstanceOf(
+				TypeError,
+			);
+			expect(hub.resolverCount).toBe(0);
+		},
+	);
 
 	it("keeps the explicit AAAA path single-family", async () => {
 		const hub = installFakeResolvers();
@@ -125,6 +246,18 @@ describe("dnsCacheResolve — concurrent health check + caller query", () => {
 		]);
 		await expect(pending).resolves.toEqual({
 			addrs: [TARGET_IPV6_ADDR],
+			fromCache: false,
+		});
+	});
+
+	it("filters a wrong-family address out of a typed fresh answer", async () => {
+		const hub = installFakeResolvers();
+		const pending = dnsCacheResolve(TARGET, "a");
+		settleAll(queriesFor(hub, WELLKNOWN_NAME), null, [WELLKNOWN_ADDR]);
+		settleAll(queriesFor(hub, TARGET), null, [TARGET_IPV6_ADDR, TARGET_ADDR]);
+
+		await expect(pending).resolves.toEqual({
+			addrs: [TARGET_ADDR],
 			fromCache: false,
 		});
 	});

@@ -81,7 +81,7 @@ export async function resolveSrtla(addr: string) {
 		/* At the moment we don't check that the SRTLA connection was established before
        validating the DNS result. The caching DNS resolver checks for invalid
        results from captive portals, etc, so all results *should* be good already */
-		void dnsCacheValidate(addr);
+		void dnsCacheValidate(addr, "a");
 	}
 
 	return srtlaAddr;

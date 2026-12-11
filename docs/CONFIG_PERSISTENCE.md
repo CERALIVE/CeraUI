@@ -291,7 +291,7 @@ they used the non-atomic `writeTextFile` (plain `Bun.write`).
 
 | File | Writer | Atomicity | Load-time tolerance |
 |------|--------|-----------|----------------------|
-| `dns_cache.json` | `dnsCacheValidate` (`modules/network/dns.ts:230`) | Atomic (`writeTextFileAtomic`) | `loadCacheFile` returns an empty cache on missing/invalid JSON — never throws. |
+| `dns_cache.json` | DNS startup and `dnsCacheValidate` (`modules/network/dns.ts`) | Atomic (`writeTextFileAtomic`) | `loadCacheFile` returns an empty cache on missing/invalid JSON. Compatible writes keep rollback's IPv4 entry separate from the exact untyped answer in one file. Rollback before a successful compatible atomic write may still read legacy mixed bytes. This does not add IPv6 streaming. See the [DNS cache key and family rules](../apps/backend/docs/agents/dns-on-the-stream-start-critical-path.md). |
 | `gsm_operator_cache.json` | `writeGsmOperatorsCache` (`modules/modems/gsm-operators-cache.ts:36`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
 | `relays_cache.json` | `updateCachedRelays` (`modules/remote/remote-relays.ts:153`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
 
