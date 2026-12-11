@@ -24,6 +24,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { cerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import {
@@ -35,6 +36,7 @@ import {
 	defaultStagingDeps,
 } from "../modules/streaming/config-change-staging.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
+import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
@@ -94,7 +96,12 @@ beforeEach(async () => {
 	await engineFeatures(GEOMETRY);
 });
 
+/** The stream this process launched with the saved composition, as Start records it. */
+const launchedWithSaved = () =>
+	pinLaunchedAudio({ ...acceptStartAudio().config, composition: { ...SAVED } });
+
 afterEach(async () => {
+	pinLaunchedAudio(undefined);
 	setApplyNowGateForTest(null);
 	clearStagedConfigChange();
 	spyOn(defaultStagingDeps, "writeMarker").mockRestore();
@@ -284,6 +291,7 @@ test("without the composition feature a placement is refused as composition_unsu
 });
 
 test("live, a placement is one apply-now change carrying the composed rectangle to the engine", async () => {
+	launchedWithSaved();
 	const sent: ChangeConfigParams[] = [];
 	const dispatch = spyOn(cerastreamBackend, "changeConfig").mockImplementation(
 		async (params) => {
@@ -322,6 +330,7 @@ test("live, a placement is one apply-now change carrying the composed rectangle 
 });
 
 test("live, a refused placement leaves the running composition saved", async () => {
+	launchedWithSaved();
 	setApplyNowGateForTest({
 		isStreamLive: () => true,
 		dispatch: async () => ({

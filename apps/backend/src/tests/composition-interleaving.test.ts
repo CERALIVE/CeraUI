@@ -41,6 +41,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import * as audio from "../modules/streaming/audio.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { setApplyNowGateForTest } from "../modules/streaming/config-change-bridge.ts";
@@ -49,6 +50,7 @@ import {
 	defaultStagingDeps,
 } from "../modules/streaming/config-change-staging.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
+import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
 import {
 	getConfigProcedure,
 	setConfigProcedure,
@@ -223,6 +225,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	pinLaunchedAudio(undefined);
 	setApplyNowGateForTest(null);
 	clearStagedConfigChange();
 	spyOn(defaultStagingDeps, "writeMarker").mockRestore();
@@ -247,6 +250,8 @@ test.each([
 		const tab2 = { context: makeRpcContext() };
 		const initial = model(undefined, { kind: "enable" });
 		await call(setConfigProcedure, { composition: initial }, tab1);
+		// The live stream these writes edit was launched with that composition.
+		pinLaunchedAudio({ ...acceptStartAudio().config, composition: initial });
 		const readRevision = async () =>
 			(await call(getConfigProcedure, undefined, tab1)).composition_revision;
 		const expected = (await readRevision()) ?? "missing";
@@ -321,6 +326,8 @@ test("an unversioned Apply waiting for audio refresh cannot overwrite a newer ca
 	const tab2 = { context: makeRpcContext() };
 	const initial = model(undefined, { kind: "enable" });
 	await call(setConfigProcedure, { composition: initial }, tab1);
+	// The live stream the Apply edits was launched with that composition.
+	pinLaunchedAudio({ ...acceptStartAudio().config, composition: initial });
 	const refreshing = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
 	const refresh = spyOn(
@@ -417,6 +424,9 @@ test.each([
 		const tab2 = { context: makeRpcContext() };
 		const initial = model(undefined, { kind: "enable" });
 		await call(setConfigProcedure, { composition: initial }, tab1);
+		// A live stream was launched with that composition.
+		if (live)
+			pinLaunchedAudio({ ...acceptStartAudio().config, composition: initial });
 		const readRevision = async () =>
 			(await call(getConfigProcedure, undefined, tab1)).composition_revision ??
 			"missing";
@@ -549,6 +559,12 @@ for (const seed of [7, 1337, 20261115]) {
 			if (next() < 0.1) {
 				live = !live;
 				running = live ? getConfig().composition : undefined;
+				// A Start records the launch it ran; a Stop clears the record.
+				pinLaunchedAudio(
+					live
+						? { ...acceptStartAudio().config, composition: running }
+						: undefined,
+				);
 			}
 			const client = next() < 0.5 ? 0 : 1;
 			const op = pickOp(views[client], live, next);
