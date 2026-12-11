@@ -3340,6 +3340,7 @@
 	"timeline.unknown.detail": "Esta versión de la pantalla no puede describirlo. Los logs de este momento muestran lo que pasó.",
 	"timeline.stream_started.title": "Transmisión iniciada",
 	"timeline.stream_stopped.title": "Transmisión detenida",
+	"timeline.stream_config_change_ended.title": "No se pudo cambiar la configuración y la transmisión terminó",
 	"timeline.stream_stopped.detail.operator": "Se detuvo desde los controles.",
 	"timeline.stream_stopped.detail.engine_loss": "Se detuvo porque se perdió el motor de streaming.",
 	"timeline.stream_stopped.detail.reconfigure": "Se detuvo para aplicar una nueva configuración.",

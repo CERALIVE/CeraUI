@@ -3105,6 +3105,7 @@
 	"timeline.unknown.detail": "此版本的界面无法描述该事件。此时间附近的原始日志会显示发生了什么。",
 	"timeline.stream_started.title": "直播已开始",
 	"timeline.stream_stopped.title": "直播已停止",
+	"timeline.stream_config_change_ended.title": "设置更改失败，直播已结束",
 	"timeline.stream_stopped.detail.operator": "已通过控制界面停止。",
 	"timeline.stream_stopped.detail.engine_loss": "由于推流引擎丢失而停止。",
 	"timeline.stream_stopped.detail.reconfigure": "为应用新设置而停止。",

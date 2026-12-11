@@ -19,6 +19,7 @@ import { currentBootId } from "../modules/device-logs/boot-id.ts";
 import {
 	type EventEmitterDeps,
 	emitEvent,
+	emitEventOnce,
 	resetEventEmitterForTest,
 	setEventSink,
 } from "../modules/events/emit.ts";
@@ -367,6 +368,42 @@ test("device_started synchronizes its first append", () => {
 	emitEvent("device_started", sample("device_started"));
 	expect(h.stored).toHaveLength(1);
 	expect(h.stored[0]?.sync).toBe(true);
+});
+
+test("a keyed event flushes the open stream window, is stored synchronously, and only once per key", () => {
+	const h = harness({
+		readEvents: () => h.stored.map(({ event }) => event),
+	});
+	emitEvent("stream_started", {});
+	emitEvent("stream_reconfigured", { outcome: "streaming" });
+	expect(emitEventOnce("stream_config_change_ended", {}, "stream-a")).toBe(
+		true,
+	);
+	expect(emitEventOnce("stream_config_change_ended", {}, "stream-a")).toBe(
+		true,
+	);
+	expect(emitEventOnce("stream_config_change_ended", {}, "stream-b")).toBe(
+		true,
+	);
+	expect(
+		h.stored.map(({ event, sync }) => [event.code, event.params, sync]),
+	).toEqual([
+		["stream_started", {}, false],
+		["stream_reconfigured", { outcome: "streaming" }, false],
+		["stream_config_change_ended", {}, true],
+		["stream_config_change_ended", {}, true],
+	]);
+	expect(h.stored[2]?.event.id).not.toContain("stream-a");
+});
+
+test("a keyed event whose append fails reports it unstored", () => {
+	harness({
+		readEvents: () => [],
+		appendEvent: () => false,
+	});
+	expect(emitEventOnce("stream_config_change_ended", {}, "stream-a")).toBe(
+		false,
+	);
 });
 
 test("sync is limited to one per second with shutdown and service stop always synced", () => {

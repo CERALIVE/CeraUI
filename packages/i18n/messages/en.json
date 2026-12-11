@@ -3325,6 +3325,7 @@
 	"timeline.unknown.detail": "This version of the screen can't describe it. The raw logs around this time show what happened.",
 	"timeline.stream_started.title": "Stream started",
 	"timeline.stream_stopped.title": "Stream stopped",
+	"timeline.stream_config_change_ended.title": "Settings change failed and the stream ended",
 	"timeline.stream_stopped.detail.operator": "Stopped from the controls.",
 	"timeline.stream_stopped.detail.engine_loss": "Stopped because the streaming engine was lost.",
 	"timeline.stream_stopped.detail.reconfigure": "Stopped to apply new settings.",
