@@ -12,7 +12,7 @@ import hi from "../../../../packages/i18n/messages/hi.json" with { type: "json" 
 import ptBR from "../../../../packages/i18n/messages/pt-BR.json" with { type: "json" };
 import { expect, type Locator, test } from "./fixtures/index.js";
 import { endStream, ensureAuthenticated, evidencePath, navigateTo, openLiveDetails } from "./helpers/index.js";
-import { gridFitProblems, readGridFit } from "./helpers/grid-fit.js";
+import { gridFitProblems, readGridFits } from "./helpers/grid-fit.js";
 import { measureHitAreas } from "./helpers/hit-area.js";
 
 /**
@@ -535,57 +535,57 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 	});
 
 	for (const [locale, messages] of Object.entries(SUMMARY_LOCALES)) {
-		test(`${locale}: large and unknown readings fit at every width`, async ({ page }) => {
-			// Two real sessions and a nine-step sweep each.
-			test.slow();
-			let socket: WebSocketRoute | undefined;
-			await page.routeWebSocket(/:(3002|31\d\d|6173|8090|8091)\//, (ws) => {
-				socket = ws;
-				const server = ws.connectToServer();
-				ws.onMessage((message) => server.send(message));
-				server.onMessage((message) => {
-					// The mock never runs the sender, so its frames carry no telemetry; drop
-					// the key so the injected reading stands. Stream state stays the backend's.
-					// The roster is the test's, so the modem link carries the long carrier name.
-					const frame: unknown = typeof message === "string" ? JSON.parse(message) : undefined;
-					if (!isRecord(frame)) {
-						ws.send(message);
-						return;
-					}
-					if (isRecord(frame.status)) {
-						delete frame.status.linkTelemetry;
-						delete frame.status.link_telemetry_waiting;
-						if ("modems" in frame.status) frame.status.modems = SUMMARY_ROSTER;
-					}
-					if ("uplinks" in frame) delete frame.uplinks;
-					if ("modems" in frame) frame.modems = SUMMARY_ROSTER;
-					if (isRecord(frame.netif)) frame.netif = {
-						...frame.netif,
-						[SUMMARY_WIRED]: SUMMARY_WIRED_NETIF,
-						wwan3: { ip: "192.0.2.3", enabled: true, tp: 0 },
-					};
-					ws.send(JSON.stringify(frame));
+		for (const [reading, telemetry] of SUMMARY_READINGS) {
+			test(`${locale}: ${reading} readings fit at every width`, async ({ page }) => {
+				// One real session and a nine-step sweep each.
+				test.slow();
+				let socket: WebSocketRoute | undefined;
+				await page.routeWebSocket(/:(3002|31\d\d|6173|8090|8091)\//, (ws) => {
+					socket = ws;
+					const server = ws.connectToServer();
+					ws.onMessage((message) => server.send(message));
+					server.onMessage((message) => {
+						// The mock never runs the sender, so its frames carry no telemetry; drop
+						// the key so the injected reading stands. Stream state stays the backend's.
+						// The roster is the test's, so the modem link carries the long carrier name.
+						const frame: unknown = typeof message === "string" ? JSON.parse(message) : undefined;
+						if (!isRecord(frame)) {
+							ws.send(message);
+							return;
+						}
+						if (isRecord(frame.status)) {
+							delete frame.status.linkTelemetry;
+							delete frame.status.link_telemetry_waiting;
+							if ("modems" in frame.status) frame.status.modems = SUMMARY_ROSTER;
+						}
+						if ("uplinks" in frame) delete frame.uplinks;
+						if ("modems" in frame) frame.modems = SUMMARY_ROSTER;
+						if (isRecord(frame.netif)) frame.netif = {
+							...frame.netif,
+							[SUMMARY_WIRED]: SUMMARY_WIRED_NETIF,
+							wwan3: { ip: "192.0.2.3", enabled: true, tp: 0 },
+						};
+						ws.send(JSON.stringify(frame));
+					});
 				});
-			});
-			await page.addInitScript((code) => {
-				localStorage.setItem("locale", JSON.stringify({ code }));
-				// Hold the summary window open for the whole sweep.
-				Object.assign(window, { __ceraSummaryWindowMs: 600_000 });
-			}, locale);
-			await page.goto("/");
-			await ensureAuthenticated(page);
-			await navigateTo(page, "live");
-			await expect(page.locator("html")).toHaveAttribute("lang", locale);
-			// A touch browser is offered the install banner over the Live bar first.
-			const installPrompt = page.getByRole("button", { name: messages["pwa.installIosGotIt"], exact: true });
-			await installPrompt.click();
-			await expect(installPrompt).toHaveCount(0);
-			if (!socket) throw new Error("Live control socket was not routed");
-			socket.send(JSON.stringify({ modems: SUMMARY_ROSTER }));
-			const rtl = locale === "ar";
-			const problems: string[] = [];
+				await page.addInitScript((code) => {
+					localStorage.setItem("locale", JSON.stringify({ code }));
+					// Hold the summary window open for the whole sweep.
+					Object.assign(window, { __ceraSummaryWindowMs: 600_000 });
+				}, locale);
+				await page.goto("/");
+				await ensureAuthenticated(page);
+				await navigateTo(page, "live");
+				await expect(page.locator("html")).toHaveAttribute("lang", locale);
+				// A touch browser is offered the install banner over the Live bar first.
+				const installPrompt = page.getByRole("button", { name: messages["pwa.installIosGotIt"], exact: true });
+				await installPrompt.click();
+				await expect(installPrompt).toHaveCount(0);
+				if (!socket) throw new Error("Live control socket was not routed");
+				socket.send(JSON.stringify({ modems: SUMMARY_ROSTER }));
+				const rtl = locale === "ar";
+				const problems: string[] = [];
 
-			for (const [reading, telemetry] of SUMMARY_READINGS) {
 				await page.setViewportSize({ width: 1280, height: 800 });
 				await page.getByTestId("live-bar").getByRole("button", { name: messages["live.startStream"], exact: true }).click();
 				const cockpit = page.getByTestId("live-cockpit");
@@ -618,10 +618,8 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 						panel.getByTestId("ingest-totals"),
 					];
 					const found: string[] = [];
-					for (const line of lines) found.push(...gridFitProblems(where, await readGridFit(line, panel), { minFontPx: 12 }));
-					for (const row of rows) {
-						found.push(...gridFitProblems(where, await readGridFit(row.locator(":scope > div").nth(1), panel), { minFontPx: 12 }));
-					}
+					const readings = rows.map((row) => row.locator(":scope > div").nth(1));
+					for (const fit of await readGridFits([...lines, ...readings], panel)) found.push(...gridFitProblems(where, fit, { minFontPx: 12 }));
 					found.push(...columnProblems(where, await Promise.all(lines.map((line) => line.locator(":scope > :last-child").boundingBox()))));
 					if (beside) {
 						// A desktop card keeps each line's readings beside its name; a long
@@ -662,8 +660,8 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 					const header = summary.getByTestId("ingest-contribution-header");
 					const rows = await summary.getByTestId("ingest-contribution-row").all();
 					const found: string[] = [];
-					for (const line of [header, ...rows]) {
-						found.push(...gridFitProblems(where, await readGridFit(line, panel), { minFontPx: 12, wordsMayBreak }));
+					for (const fit of await readGridFits([header, ...rows], panel)) {
+						found.push(...gridFitProblems(where, fit, { minFontPx: 12, wordsMayBreak }));
 					}
 					for (const [column, cell] of [[0, "[data-session-link-name-cell]"], [2, "[data-testid=ingest-link-nak]"], [3, "[data-testid=ingest-link-rtt]"]] as const) {
 						const boxes = [header.locator(":scope > *").nth(column), ...rows.map((row) => row.locator(cell))];
@@ -715,8 +713,8 @@ test.describe("session summary tiles keep their text inside each tile @desktop-o
 
 				await page.getByTestId("summary-done").click();
 				await expect(page.getByTestId("idle-cockpit")).toBeVisible();
-			}
-			expect(problems).toEqual([]);
-		});
+				expect(problems).toEqual([]);
+			});
+		}
 	}
 });
