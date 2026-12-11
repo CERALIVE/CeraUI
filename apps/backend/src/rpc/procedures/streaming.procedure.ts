@@ -121,12 +121,14 @@ import {
 	stageApplyNowFields,
 	writesStagedFields,
 } from "../../modules/streaming/config-change-candidate.ts";
+import { changeConfigDelta } from "../../modules/streaming/config-change-persistence.ts";
 import {
-	abandonStagedConfigChange,
-	changeConfigDelta,
-	commitStagedConfigChange,
-} from "../../modules/streaming/config-change-persistence.ts";
+	finishLiveConfigChange,
+	noteIdleConfigSave,
+} from "../../modules/streaming/config-change-receipt.ts";
 import {
+	captureWritePending,
+	duringInputSwitch,
 	getStagedConfigChange,
 	stageConfigChange,
 } from "../../modules/streaming/config-change-staging.ts";
@@ -793,6 +795,15 @@ function resolveInputModeChoice(
 	config: RuntimeConfig,
 	sources: readonly StreamSource[],
 ): InputModeChoice {
+	// A layout (or other independent save) must not re-route a saved camera
+	// that can be different from the one in the running graph.
+	if (
+		input.source === undefined &&
+		input.input_mode === undefined &&
+		input.resolution === undefined &&
+		input.framerate === undefined
+	)
+		return { ok: true, inputMode: config.input_mode };
 	const sourceId = input.source ?? config.source;
 	const source =
 		sourceId === undefined
@@ -1142,12 +1153,14 @@ export const setConfigProcedure = liveWriteProcedure
 		const stagesComposition = marker?.candidate.composition !== undefined;
 		if (stagesComposition && compositionRevision(getConfig()) !== expected)
 			return STALE_COMPOSITION;
-		// A held change commits its fields when the engine answers, which would
-		// silently overwrite this save's: refuse it until that change settles.
+		// Only fence writes that happen now. The staged half has its own admission
+		// check after independent immediate fields have been saved.
 		if (
-			marker === undefined &&
-			getStagedConfigChange() !== undefined &&
-			writesStagedFields(input)
+			(writesStagedFields(input) ||
+				(marker === undefined &&
+					(effectiveInputMode !== config.input_mode ||
+						staleOverrides.length !== 0))) &&
+			captureWritePending()
 		)
 			return { success: false, applied: {}, configChange: { result: "busy" } };
 
@@ -1219,7 +1232,8 @@ export const setConfigProcedure = liveWriteProcedure
 			config.composition !== undefined &&
 			!stagesComposition &&
 			getStagedConfigChange()?.candidate.composition === undefined &&
-			compositionResidueShouldClear(getLastCapabilities())
+			compositionResidueShouldClear(getLastCapabilities()) &&
+			!captureWritePending()
 		) {
 			logger.warn(
 				"setConfig: clearing stale composition — engine no longer advertises the feature",
@@ -1376,28 +1390,46 @@ export const setConfigProcedure = liveWriteProcedure
 			syncAudioMeterPreference();
 		}
 
-		if (marker === undefined) return { success: true, applied };
+		if (marker === undefined) {
+			noteIdleConfigSave(input);
+			return { success: true, applied };
+		}
 
-		// Staged in the same synchronous stretch as the orchestrator's admission,
-		// after every await above, so of two overlapping saves the later one is
-		// busy before it can touch the other's stage, as admission would answer it.
 		if (stagesComposition && compositionRevision(getConfig()) !== expected)
 			return STALE_COMPOSITION;
-		if (!stageConfigChange(marker))
+		const receiptKey = shouldUseMocks()
+			? undefined
+			: getStreamingBackend().changeReceiptKey(marker.attemptId);
+		if (!stageConfigChange(marker, undefined, receiptKey))
 			return { success: false, applied, configChange: { result: "busy" } };
 		const staged = marker.candidate;
-		const outcome = await getApplyNowGate()
-			.dispatch(changeConfigDelta(staged))
-			.catch((error: unknown) => {
-				// The stage is exclusive, so a dispatch that throws must still release it.
-				abandonStagedConfigChange(marker.attemptId);
-				throw error;
-			});
+		let keepSavedComposition = false;
+		const outcome = await finishLiveConfigChange(
+			marker.attemptId,
+			await getApplyNowGate()
+				.dispatch(changeConfigDelta(staged), marker.attemptId)
+				.catch(async (error: unknown) => {
+					const kept = getStagedConfigChange()?.receipt;
+					if (kept === undefined) {
+						await finishLiveConfigChange(marker.attemptId, { result: "busy" });
+						throw error;
+					}
+					return {
+						result: "rollback_failed",
+						attemptId: kept.key.attempt_id,
+						reason: "engine_connection_lost",
+					} as const;
+				}),
+			() => {
+				keepSavedComposition =
+					stagesComposition && compositionRevision(getConfig()) !== expected;
+				return { keepSavedComposition, grant: compositionGrant };
+			},
+		);
 
 		if (outcome.result !== "applied") {
 			// Only Applied can write these fields. A refusal says nothing about
 			// which settings are on air or whether the stream has ended.
-			abandonStagedConfigChange(marker.attemptId);
 			return {
 				success: outcome.result === "reverted",
 				applied,
@@ -1405,17 +1437,10 @@ export const setConfigProcedure = liveWriteProcedure
 			};
 		}
 
-		const keepSavedComposition =
-			stagesComposition && compositionRevision(getConfig()) !== expected;
-		commitStagedConfigChange(marker.attemptId, {
-			keepSavedComposition,
-			grant: compositionGrant,
-		});
+		if (keepSavedComposition) return STALE_COMPOSITION;
 		const persisted = getConfig();
 		if (staged.composition !== undefined)
 			applied.composition = persisted.composition ?? null;
-		broadcastConfig(persisted);
-		if (keepSavedComposition) return STALE_COMPOSITION;
 		// Post-clamp echo for the staged half, same rule as the merge above.
 		if (staged.resolution !== undefined)
 			applied.resolution = persisted.resolution;
@@ -1575,7 +1600,19 @@ export function applySwitchInputFollow(
 
 	const inputId = result.active_input ?? requestedId;
 	const { sources } = streamingProcedureDeps.getSourcesMessage();
-	const routed = resolveSourceRouting(inputId, sources);
+	const config = getConfig();
+	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
+	const inputMode =
+		stableId !== null && stableId === config.source_stable_id
+			? config.input_mode
+			: undefined;
+	const routed = resolveSourceRouting(
+		inputId,
+		sources,
+		undefined,
+		undefined,
+		inputMode,
+	);
 	if (!routed.ok) {
 		logger.debug(
 			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
@@ -1584,11 +1621,10 @@ export function applySwitchInputFollow(
 		return result;
 	}
 
-	const config = getConfig();
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
+	config.input_mode = inputMode;
 	config.selected_video_input = routed.selected_video_input;
-	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
 	noteSourceSelectionWrite(inputId, { stableId });
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
@@ -1618,16 +1654,21 @@ export const switchInputProcedure = liveWriteProcedure
 	.handler(async ({ input }) => {
 		const backend = getStreamingBackend();
 		try {
-			return await switchSessionInput(input.input_id, {
-				isStreaming: () => !shouldUseMocks() && getIsStreaming(),
-				listTargets: () => backend.listSwitchTargets(),
-				switchTarget: (id) =>
-					backend.switchInput({ input_id: id, mode: "manual" }),
-				legacySwitch: async (id) =>
-					applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
-				captureFollow: applySwitchInputFollow,
-				now: () => performance.now(),
-			});
+			const result = await duringInputSwitch(() =>
+				switchSessionInput(input.input_id, {
+					isStreaming: () => !shouldUseMocks() && getIsStreaming(),
+					listTargets: () => backend.listSwitchTargets(),
+					switchTarget: (id) =>
+						backend.switchInput({ input_id: id, mode: "manual" }),
+					legacySwitch: async (id) =>
+						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
+					captureFollow: applySwitchInputFollow,
+					now: () => performance.now(),
+				}),
+			);
+			return (
+				result ?? { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED }
+			);
 		} catch (error) {
 			logger.error("session input switch failed", { error });
 			return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };

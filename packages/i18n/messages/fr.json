@@ -499,6 +499,7 @@
 	"live.encoder.applyPhase.reverted": "Impossible d'appliquer — vos réglages précédents sont toujours actifs",
 	"live.encoder.applyPhase.rollbackFailed": "Impossible d'appliquer, et le flux s'est arrêté",
 	"live.encoder.applyPhase.unconfirmed": "Modification non confirmée.",
+	"live.encoder.applyPhase.unconfirmedRetry": "Votre dernière modification n’a pas été confirmée. Vous pouvez refaire ce réglage.",
 	"live.encoder.axisDeviceMax": "Maximum de l'appareil",
 	"live.encoder.axisSelected": "Sélectionné",
 	"live.encoder.bitrateClamped": "Ajusté à la plage prise en charge",

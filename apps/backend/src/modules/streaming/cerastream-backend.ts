@@ -71,8 +71,10 @@ import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
+	CHANGE_RECEIPT_FEATURE,
 	type ChangeConfigParams,
 	type ChangeConfigResult,
+	type ChangeReceiptKey,
 	type ConnectOptions,
 	changeConfigResultSchema,
 	connect,
@@ -864,6 +866,7 @@ export class CerastreamBackend implements StreamingBackend {
 	private queue: Promise<void> = Promise.resolve();
 	private interrupt: Promise<void> = Promise.resolve();
 	private boundStream: BoundStream | undefined;
+	private receiptStream: BoundStream | undefined;
 	private boundFlight: BoundFlight | undefined;
 	/** What the last negotiation learned: the peer speaks lifecycle authority. */
 	private peerAuthority: boolean | undefined;
@@ -1057,7 +1060,12 @@ export class CerastreamBackend implements StreamingBackend {
 						if (scoped) {
 							attempt = await client.prepareStart();
 							assertStreamLaunchOwnership();
-							if (authority) this.bindStream(client, attempt.attempt_id, false);
+							if (authority) {
+								this.bindStream(client, attempt.attempt_id, false);
+								this.receiptStream = negotiated.changeReceipts
+									? this.boundStream
+									: undefined;
+							}
 						}
 						if (opts.latencyAtDispatch !== undefined)
 							params = {
@@ -1920,8 +1928,14 @@ export class CerastreamBackend implements StreamingBackend {
 				).delay;
 				adopted = true;
 				this.boundStream = undefined;
-				if (authority && status.stream_id !== undefined)
+				if (authority && status.stream_id !== undefined) {
 					this.bindStream(client, status.stream_id, true);
+					this.receiptStream = capabilities.features?.includes(
+						CHANGE_RECEIPT_FEATURE,
+					)
+						? this.boundStream
+						: undefined;
+				}
 				reportRuntimeAdoption(this.boundStream);
 				// A later bare heartbeat in the same read must not erase an open transition edge.
 				if (openTransition !== undefined && openTransition !== status)
@@ -2072,14 +2086,35 @@ export class CerastreamBackend implements StreamingBackend {
 		);
 	}
 
+	changeReceiptKey(attemptId: string): ChangeReceiptKey | undefined {
+		const bound = this.boundStream;
+		if (bound === undefined || bound !== this.receiptStream) return undefined;
+		return {
+			instance_id: bound.instance,
+			stream_id: bound.id,
+			attempt_id: attemptId,
+		};
+	}
+
 	async changeConfig(
 		params: ChangeConfigParams,
 		clearComposition = false,
 		attemptId?: string,
 		/** False once CeraUI gave the attempt up; checked right before the write. */
 		current?: () => boolean,
+		dispatchReceipt?: (key: ChangeReceiptKey) => void,
 	): Promise<(ChangeConfigResult & { legacyReply?: true }) | undefined> {
 		const bound = this.boundStream;
+		const receipt =
+			dispatchReceipt === undefined || attemptId === undefined
+				? undefined
+				: this.changeReceiptKey(attemptId);
+		if (dispatchReceipt !== undefined && receipt === undefined)
+			throw new CerastreamConnectionError(
+				"prepared Apply lost its stream binding",
+				undefined,
+				"lost",
+			);
 		const session = this.client;
 		const epoch = this.clientEpoch;
 		const ownsSession = () =>
@@ -2169,10 +2204,12 @@ export class CerastreamBackend implements StreamingBackend {
 				);
 			// Opening this connection can outlast the change's own deadline.
 			if (current?.() === false) throw new Error("change_attempt_abandoned");
+			if (receipt !== undefined) dispatchReceipt?.(receipt);
 			const result = await send(client, {
 				...params,
 				stream_id: bound.id,
 				...(attemptId === undefined ? {} : { attempt_id: attemptId }),
+				...(receipt === undefined ? {} : { receipt: true }),
 			});
 			// JSON-RPC's exchange ID is not the nested producer transaction ID.
 			if (result.attempt_id !== attemptId || result.phase === "applying")

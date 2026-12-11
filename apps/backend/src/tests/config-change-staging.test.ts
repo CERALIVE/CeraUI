@@ -81,6 +81,27 @@ describe("staging holds the candidate off disk", () => {
 		expect(deps.file()).toBeUndefined();
 	});
 
+	test("a camera Apply cannot take the stage when its recovery marker cannot be written", () => {
+		const writeError = new Error("fixture: marker write failed");
+		const camera = marker({
+			candidate: {
+				source: "/dev/video2",
+				selected_video_input: "/dev/video2",
+				pipeline: "libuvch264",
+			},
+		});
+		expect(() =>
+			stageConfigChange(camera, {
+				...deps,
+				writeMarker: () => {
+					throw writeError;
+				},
+			}),
+		).toThrow(writeError);
+		expect(getStagedConfigChange()).toBeUndefined();
+		expect(deps.file()).toBeUndefined();
+	});
+
 	test("a second attempt cannot take the stage, and retiring it leaves the first intact", () => {
 		// Given an accepted attempt holding the stage while its change applies.
 		stageConfigChange(marker({ attemptId: "accepted-A" }), deps);

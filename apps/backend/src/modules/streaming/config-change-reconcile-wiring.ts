@@ -76,9 +76,11 @@ import {
 	type InflightReconciliation,
 	reconcileInflightConfigChange,
 } from "./config-change-persistence.ts";
+import { recoverConfigChangeReceipt } from "./config-change-receipt.ts";
 import {
 	defaultStagingDeps,
 	type EngineEncodeSnapshot,
+	getStagedConfigChange,
 	readInflightMarker,
 	type StagingDeps,
 } from "./config-change-staging.ts";
@@ -251,7 +253,13 @@ export function runInflightConfigChangeReconciliation(
 		attemptId: marker.attemptId,
 	});
 
-	const run = pollUntilDecisive(deps)
+	const run = (
+		marker.receipt === undefined
+			? pollUntilDecisive(deps)
+			: marker.attemptId === getStagedConfigChange()?.attemptId
+				? Promise.resolve("no_marker" as const)
+				: recoverConfigChangeReceipt(marker, marker.receipt.key)
+	)
 		.then((verdict) => {
 			if (verdict === "deferred") {
 				deps.logger.warn(

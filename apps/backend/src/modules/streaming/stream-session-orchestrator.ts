@@ -6,7 +6,6 @@ import {
 import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
-	type CONFIG_CHANGE_REASON_REJECTED,
 	type ConfigChangePhase,
 	type ConfigChangeResult,
 	type ConfigChangeState,
@@ -34,7 +33,12 @@ import {
 	StreamStopUnconfirmed,
 } from "./authority-stop.ts";
 import { classifyConfigChangeDispatchError as classifyDispatchError } from "./config-change-bridge.ts";
-import { stagedChangeSettled } from "./config-change-staging.ts";
+import {
+	captureRecoveryPending,
+	getStagedConfigChange,
+	inputSwitchPending,
+	stagedChangeSettled,
+} from "./config-change-staging.ts";
 import { withRuntimeObservationOwner } from "./engine-runtime-observation.ts";
 import { createFailedApplyEnds } from "./failed-apply-end.ts";
 import {
@@ -150,7 +154,7 @@ export type EngineConfigChangeOutcome =
 	  }
 	| {
 			readonly phase: "rejected";
-			readonly reason: typeof CONFIG_CHANGE_REASON_REJECTED;
+			readonly reason: string;
 	  };
 
 export type ConfigChangePhaseEvent = {
@@ -202,6 +206,7 @@ export type StreamSessionOrchestratorDeps = {
 		attemptId: string,
 		/** The attempt is still CeraUI's: false once its verdict was given up. */
 		current: () => boolean,
+		stageId?: string,
 	) => Promise<EngineConfigChangeOutcome | undefined>;
 	readonly publishConfigChangePhase?: (event: ConfigChangeState) => void;
 	readonly scheduleTimeout?: (
@@ -365,6 +370,7 @@ export type StreamSessionOrchestrator = {
 	readonly captureLiveWriteFence: (requirement?: "settled") => () => boolean;
 	readonly changeConfig: (
 		delta: StreamConfigChangeDelta,
+		stageId?: string,
 	) => Promise<ConfigChangeResult>;
 	/**
 	 * Terminal-phase events observed on the ENGINE EVENT BUS, fed in so a
@@ -736,9 +742,25 @@ export function createStreamSessionOrchestrator(
 				return { result: "busy", attemptId, reason: "change_settling" };
 			await changeSettled;
 		}
+		if (captureRecoveryPending()) {
+			const verdict = await import("./config-change-reconcile-wiring.ts").then(
+				({ runInflightConfigChangeReconciliation }) =>
+					runInflightConfigChangeReconciliation(),
+			);
+			// A proved install can supersede the values a caller already
+			// submitted. Only permanent uncertainty leaves that intent intact.
+			if (
+				captureRecoveryPending() ||
+				((request.origin === "ui" || request.origin === "remote-control") &&
+					verdict === "persisted_candidate")
+			)
+				return { result: "busy", attemptId, reason: "change_settling" };
+		}
 
 		if (!currentIntent())
 			return { result: "cancelled", attemptId, stopCause: "operator" };
+		if (inputSwitchPending())
+			return { result: "busy", attemptId, reason: "change_settling" };
 		// The caller's own fence is not necessarily a Stop.
 		if (request.admissionCurrent?.() === false)
 			return { result: "cancelled", attemptId };
@@ -1905,6 +1927,7 @@ export function createStreamSessionOrchestrator(
 
 	const changeConfig = async (
 		delta: StreamConfigChangeDelta,
+		stageId?: string,
 	): Promise<ConfigChangeResult> => {
 		const runChange = deps.changeRuntimeConfig;
 		if (runChange === undefined)
@@ -1917,7 +1940,12 @@ export function createStreamSessionOrchestrator(
 		)
 			return { result: "busy" };
 
-		const attemptId = deps.createAttemptId();
+		const staged = getStagedConfigChange();
+		const preparedAttempt =
+			staged?.attemptId === stageId
+				? staged?.receipt?.key.attempt_id
+				: undefined;
+		const attemptId = preparedAttempt ?? deps.createAttemptId();
 		if (!transition("reconfiguring")) return { result: "busy" };
 		const owner = ownership.invalidate();
 		const changedStream = stream;
@@ -1955,14 +1983,26 @@ export function createStreamSessionOrchestrator(
 		});
 
 		const dispatched = (async () =>
-			runChange(delta, attemptId, () => activeChange === change))().then(
+			runChange(
+				delta,
+				attemptId,
+				() => activeChange === change,
+				stageId,
+			))().then(
 			(outcome) => outcome ?? observed,
 			(error: unknown): Settlement => {
 				// A dead control socket rejects every in-flight call, so a rejection
 				// is NOT authoritative once the bus already reported a terminal phase
 				// — the race below has already picked that honest reason.
 				logger.warn("config change dispatch rejected", { attemptId, error });
-				return { ...classifyDispatchError(error), local: true };
+				const marker = getStagedConfigChange();
+				return {
+					...classifyDispatchError(
+						error,
+						marker?.attemptId === stageId && marker?.receipt !== undefined,
+					),
+					local: true,
+				};
 			},
 		);
 
@@ -2189,8 +2229,9 @@ export function streamLiveness(): "streaming" | "idle" | "unknown" {
 
 export function changeStreamSessionConfig(
 	delta: StreamConfigChangeDelta,
+	stageId?: string,
 ): Promise<ConfigChangeResult> {
-	return productionOrchestrator.changeConfig(delta);
+	return productionOrchestrator.changeConfig(delta, stageId);
 }
 
 export function noteStreamSessionConfigChangePhase(

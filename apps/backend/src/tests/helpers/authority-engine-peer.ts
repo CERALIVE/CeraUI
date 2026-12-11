@@ -1,9 +1,13 @@
 import { onTestFinished } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
+	CHANGE_RECEIPT_CAPACITY,
+	CHANGE_RECEIPT_FEATURE,
+	type ChangeReceipt,
+	changeReceiptKeySchema,
 	EVENT_TOPICS,
 	type GetCapabilitiesResult,
 	LIFECYCLE_AUTHORITY_FEATURE,
@@ -101,6 +105,12 @@ export async function authorityEnginePeer(
 		readonly authority?: boolean;
 		readonly legacyRetiring?: boolean;
 		readonly legacyUntypedRefusal?: boolean;
+		readonly receipts?: boolean;
+		/** Capture legs a live `switch-input` may select; each switch succeeds. */
+		readonly captureTargets?: readonly string[];
+		readonly onSwitch?: (reply: () => void) => void;
+		/** Further advertised features, e.g. the nullable capture-selection clear. */
+		readonly features?: readonly string[];
 		/** Absent on a pre-authority (0.26) engine's hello. */
 		readonly instance?: string | undefined;
 	} = {},
@@ -121,6 +131,8 @@ export async function authorityEnginePeer(
 	let enforceStartVacancy = false;
 	let onStop: StopHandler | undefined;
 	let onChange: ChangeHandler | undefined;
+	let receiptLookupDrops = false;
+	const keptReceipts = new Map<string, ChangeReceipt>();
 	let heldSnapshots: Array<() => void> | undefined;
 	/** The next connection's hello, unanswered until the test releases it. */
 	let heldHello:
@@ -137,6 +149,7 @@ export async function authorityEnginePeer(
 	const authoritySeen: Array<() => void> = [];
 	const ordinarySeen: Array<() => void> = [];
 	const changeClosed: Array<() => void> = [];
+	const receiptAcked: Array<() => void> = [];
 
 	const frame = (socket: Bun.Socket<Peer>, snapshot = false) => {
 		const authorityFrame = socket.data.status === "authority";
@@ -266,6 +279,10 @@ export async function authorityEnginePeer(
 									ATTEMPT_SCOPED_START_FEATURE,
 									STATUS_SNAPSHOT_FEATURE,
 									...(authority ? [LIFECYCLE_AUTHORITY_FEATURE] : []),
+									...(options.receipts && instance !== undefined
+										? [CHANGE_RECEIPT_FEATURE]
+										: []),
+									...(options.features ?? []),
 								],
 							});
 							break;
@@ -366,6 +383,22 @@ export async function authorityEnginePeer(
 						}
 						case "change-config":
 							changeSeen.shift()?.();
+							if (params?.receipt === true && keptReceipts.size === 32) {
+								send({
+									id: request.id,
+									error: {
+										code: RPC_ERROR_NUMERIC[
+											"cerastream.state.attempt_capacity"
+										],
+										message: "receipt table full",
+										data: {
+											code: "cerastream.state.attempt_capacity",
+											reason: CHANGE_RECEIPT_CAPACITY,
+										},
+									},
+								});
+								break;
+							}
 							// The engine names an attempt the caller did not name `cc-N`.
 							onChange?.(
 								params,
@@ -380,9 +413,51 @@ export async function authorityEnginePeer(
 								refuse,
 							);
 							break;
+						case "get-change-receipt":
+						case "ack-change-receipt": {
+							if (!options.receipts) {
+								refuse("cerastream.internal");
+								break;
+							}
+							const key = changeReceiptKeySchema.parse(params);
+							const encoded = JSON.stringify(key);
+							const verdict = keptReceipts.get(encoded);
+							if (request.method === "ack-change-receipt") {
+								const retired =
+									key.instance_id === instance && verdict?.status === "settled";
+								if (retired) keptReceipts.delete(encoded);
+								reply({ retired });
+								if (retired) receiptAcked.shift()?.();
+							} else {
+								if (receiptLookupDrops) {
+									socket.end();
+									break;
+								}
+								reply(
+									key.instance_id !== instance
+										? { status: "instance_mismatch" }
+										: (verdict ?? { status: "not_found" }),
+								);
+							}
+							break;
+						}
 						case "cancel-start":
 							refuse("cerastream.state.not_owner");
 							break;
+						case "list-switch-targets":
+							reply({
+								switch_targets: (options.captureTargets ?? []).map(
+									(input_id) => ({ input_id, kind: "capture" }),
+								),
+							});
+							break;
+						case "switch-input": {
+							const switched = () =>
+								reply({ active_input: params?.input_id, mode: "manual" });
+							if (options.onSwitch === undefined) switched();
+							else options.onSwitch(switched);
+							break;
+						}
 						default:
 							refuse("cerastream.internal");
 					}
@@ -467,7 +542,20 @@ export async function authorityEnginePeer(
 			instance = nextInstance;
 			authority = nextAuthority;
 			previousStream = history;
+			keptReceipts.clear();
 			for (const socket of sockets) socket.end();
+		},
+		/** Kill the existing connections and remove the dial target until restart. */
+		disconnect: async () => {
+			const offline = join(dir, "offline.sock");
+			await rename(path, offline);
+			for (const socket of sockets) socket.end();
+			return async (replacement: string) => {
+				instance = replacement;
+				keptReceipts.clear();
+				setFacts(vacantFacts, false);
+				await rename(offline, path);
+			};
 		},
 		/** Hold ordinary status snapshots (a runtime probe's first frame) until released. */
 		holdOrdinarySnapshots: () => {
@@ -511,6 +599,23 @@ export async function authorityEnginePeer(
 		handleChange: (handler: ChangeHandler) => {
 			onChange = handler;
 		},
+		keepVerdict: (params: Request["params"], verdict: ChangeReceipt) => {
+			if (params?.receipt !== true) return;
+			const key = changeReceiptKeySchema.parse({
+				instance_id: instance,
+				stream_id: params.stream_id,
+				attempt_id: params.attempt_id,
+			});
+			keptReceipts.set(JSON.stringify(key), verdict);
+		},
+		receiptCount: () => keptReceipts.size,
+		dropReceiptLookups: () => {
+			receiptLookupDrops = true;
+		},
+		nextReceiptAck: () =>
+			new Promise<void>((resolve) => {
+				receiptAcked.push(resolve);
+			}),
 		nextStop: () =>
 			new Promise<void>((resolve) => {
 				stopSeen.push(resolve);
@@ -537,5 +642,7 @@ export async function authorityEnginePeer(
 		},
 		cancels: () => requests.filter(({ method }) => method === "cancel-start"),
 		changes: () => requests.filter(({ method }) => method === "change-config"),
+		receiptRequests: () =>
+			requests.filter(({ method }) => method.endsWith("-change-receipt")),
 	};
 }
