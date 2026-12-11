@@ -50,9 +50,12 @@ to persist the new directory entry. The rename atomically publishes the complete
 file. A directory `fsync` failure after the rename is logged, not thrown: the new
 file is already the saved state, so a throw from the writer always means the
 target was left unchanged and callers may safely undo their own state. Writers
-that need a confirmed durable rename (the update orchestrator, the SSH boot
-fence) still run their own throwing parent-directory `fsync`. The exact
-temp-file name is:
+that need a confirmed durable rename run a parent-directory `fsync` that
+throws: the SSH boot fence through `syncParentDirectory`, the update
+orchestrator through its own `syncOrchestratorDirectory`. An optional
+`mode` is set on the temp file before any bytes are written, so the modem
+credential store, the FCC unlock policy and the Bluetooth preference are never
+published at the umask's mode. The exact temp-file name is:
 
 ```
 .<basename>.<pid>.tmp
@@ -236,8 +239,8 @@ transient behavior.
 
 Portal logins retain the existing `/data/ceralive/modem-credentials.json` store
 (`modules/modems/modem-credentials.ts`): permission-protected plaintext, mode
-0600, written through its temp/fsync/chmod/rename sequence, then a parent
-directory `fsync` so a saved login survives a power cut. A failed directory
+0600, written through `writeFileAtomicSync` with mode 0600 (set on the temp
+file before the rename publishes it), then a parent directory `fsync` so a saved login survives a power cut. A failed directory
 `fsync` is logged without the secret; the device keeps the published login.
 This is not encryption and does not introduce a new storage abstraction.
 
