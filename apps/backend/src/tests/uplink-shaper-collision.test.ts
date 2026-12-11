@@ -4,6 +4,10 @@ import type { NetworkInterface } from "../modules/network/network-interfaces.ts"
 import { UplinkShaperApplier } from "../modules/network/uplink-shaper/applier.ts";
 import type { ShaperApplyRequest } from "../modules/network/uplink-shaper/contracts.ts";
 import * as steering from "../modules/network/uplink-steering/state-builder.ts";
+import {
+	publishUplinkSteeringAvailability,
+	resetUplinkSteeringStatusForTest,
+} from "../modules/network/uplink-steering/status.ts";
 import * as lifecycle from "../modules/streaming/stream-lifecycle-status.ts";
 import * as detection from "../modules/system/device-detection.ts";
 
@@ -20,16 +24,25 @@ function netif(ip: string): NetworkInterface {
 }
 
 test("starting during a steering mark collision applies the client bootstrap cap", async () => {
+	await exerciseStart(false);
+});
+
+test("an unrelated modem awaiting identity does not hide an established collision from the shaper", async () => {
+	await exerciseStart(true);
+});
+
+async function exerciseStart(warm: boolean) {
 	const deps: steering.SteeringStateBuilderDeps = {
 		netifReady: () => true,
 		zonesReady: () => true,
-		identityCovered: () => true,
+		identityCovered: (ifname) => ifname !== "wwan3",
 		identityDeadlineExpired: () => false,
 		interfaces: () => ({
 			"clap-wlan0": netif("10.42.0.1"),
 			wwan0: netif("192.0.2.2"),
 			wwan1: netif("198.51.100.2"),
 			wwan2: netif("203.0.113.2"),
+			...(warm ? { wwan3: netif("192.0.3.2") } : {}),
 		}),
 		health: () => [
 			{
@@ -53,7 +66,14 @@ test("starting during a steering mark collision applies the client bootstrap cap
 		},
 	};
 	const readDesired = steering.readDesiredSteeringState;
-	await expect(readDesired(deps)).rejects.toMatchObject({
+	if (warm)
+		expect(await readDesired(deps)).toMatchObject({
+			pending: true,
+			reason: "identity",
+		});
+	await expect(
+		readDesired(deps, { hasAppliedState: warm }),
+	).rejects.toMatchObject({
 		reason: "mark_collision",
 	});
 	const requests: ShaperApplyRequest[] = [];
@@ -81,8 +101,13 @@ test("starting during a steering mark collision applies the client bootstrap cap
 		),
 	];
 	try {
+		if (warm)
+			publishUplinkSteeringAvailability({
+				available: false,
+				reason: "mark_collision",
+			});
 		const runtime = await import(
-			`../modules/network/uplink-shaper/runtime.ts?case=${encodeURIComponent("collision-start")}`
+			`../modules/network/uplink-shaper/runtime.ts?case=${warm ? "warm" : "cold"}`
 		);
 		await runtime.initUplinkShaper();
 		live.mockReturnValue("streaming");
@@ -94,6 +119,7 @@ test("starting during a steering mark collision applies the client bootstrap cap
 			["wwan0", 4_000_000],
 			["wwan1", 4_000_000],
 			["wwan2", 4_000_000],
+			...(warm ? [["wwan3", 4_000_000]] : []),
 		]);
 		expect(nft.at(-1)).toContain('iifname "clap-wlan0" ip saddr 10.42.0.0/24');
 		expect(runtime.getUplinkShaperMode()).toBe("streaming");
@@ -104,6 +130,7 @@ test("starting during a steering mark collision applies the client bootstrap cap
 			"add table ip ceralive_shaper\ndelete table ip ceralive_shaper\n",
 		);
 	} finally {
+		resetUplinkSteeringStatusForTest();
 		for (const mock of mocks) mock.mockRestore();
 	}
-});
+}

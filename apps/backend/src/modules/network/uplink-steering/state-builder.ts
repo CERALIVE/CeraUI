@@ -83,6 +83,12 @@ const defaultDeps: SteeringStateBuilderDeps = {
 export interface SteeringReadinessContext {
 	readonly hasAppliedState?: boolean;
 	readonly zonesReadyBypass?: boolean;
+	/** Shaper only: look for a reported collision without releasing identity readiness. */
+	readonly checkKnownMarkCollision?: boolean;
+	/** Shaper only: refresh an already installed classifier on validated inputs. */
+	readonly refreshFallback?:
+		| ((inputs: CollisionShapingInputs) => void)
+		| undefined;
 }
 
 export interface PendingSteeringState {
@@ -151,12 +157,18 @@ export async function readDesiredSteeringState(
 	const collected = collectUplinkCandidates(interfaces, zones, health, deps);
 	if ("pending" in collected) return collected;
 	const { candidates, identityPending } = collected;
-	if (!context.hasAppliedState && identityPending)
+	const identityHeld = !context.hasAppliedState && identityPending;
+	const collision =
+		!identityHeld || context.checkKnownMarkCollision
+			? describeMarkCollision(candidates)
+			: undefined;
+	if (identityHeld && collision === undefined)
 		return { pending: true, netifReady: true, reason: "identity" };
 	assertNoOverlap(zones, candidates);
-	assertDistinctMarks(candidates, () =>
-		collisionShapingInputs(interfaces, zones, deps),
-	);
+	if (collision !== undefined)
+		throw new SteeringMarkCollisionError(collision, () =>
+			collisionShapingInputs(interfaces, zones, deps),
+		);
 	const netdevs = [
 		...zones.map(({ ifname }) => ({ ifname, wifiIdentity: undefined })),
 		...candidates.map(({ uplink, wifiIdentity }) => ({
@@ -209,6 +221,7 @@ export async function readDesiredSteeringState(
 			return replaced;
 	}
 	if (!current()) return replaced;
+	context.refreshFallback?.(collisionShapingInputs(interfaces, zones, deps));
 	const state: PreparedSteeringState = {
 		clientZones: zones,
 		uplinks: candidates.map((candidate) => candidate.uplink),
@@ -376,21 +389,18 @@ function assertClientZonesDisjoint(zones: readonly ClientZone[]): void {
 	}
 }
 
-function assertDistinctMarks(
+function describeMarkCollision(
 	candidates: readonly UplinkCandidate[],
-	shapingInputs: () => CollisionShapingInputs,
-): void {
+): string | undefined {
 	const owners = new Map<number, string>();
 	for (const candidate of candidates) {
 		const prior = owners.get(candidate.uplink.mark);
 		if (prior !== undefined) {
-			throw new SteeringMarkCollisionError(
-				`${prior} and ${candidate.uplink.ifname} resolve to one steering mark`,
-				shapingInputs,
-			);
+			return `${prior} and ${candidate.uplink.ifname} resolve to one steering mark`;
 		}
 		owners.set(candidate.uplink.mark, candidate.uplink.ifname);
 	}
+	return undefined;
 }
 
 function collisionShapingInputs(

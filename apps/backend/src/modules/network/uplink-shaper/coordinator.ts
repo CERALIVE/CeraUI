@@ -29,17 +29,22 @@ export class UplinkShaperCoordinator {
 		this.#deps = deps;
 	}
 
-	update(update: ShaperUpdate): Promise<void> {
+	update(
+		update: ShaperUpdate | (() => Promise<ShaperUpdate | undefined>),
+	): Promise<void> {
+		return this.run(async () => {
+			const next = typeof update === "function" ? await update() : update;
+			if (next !== undefined) await this.#applyUpdate(next);
+		});
+	}
+
+	run(effect: () => Promise<void>): Promise<void> {
 		// The caller gets this update's own outcome, rejection included. The
 		// serialization tail only waits for it to SETTLE: one failed ownership
 		// read must not reject every later update before it can read again.
-		const result = this.#running.then(() => this.#applyUpdate(update));
+		const result = this.#running.then(effect);
 		this.#running = result.catch(() => undefined);
 		return result;
-	}
-
-	stop(teardown: () => Promise<void>): Promise<void> {
-		return this.#running.then(teardown);
 	}
 
 	async #applyUpdate(update: ShaperUpdate): Promise<void> {

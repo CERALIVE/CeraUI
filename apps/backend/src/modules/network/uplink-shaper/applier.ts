@@ -100,7 +100,7 @@ export class UplinkShaperApplier {
 		for (const [ifname, root] of [...this.#recorded.entries()].sort(
 			([left], [right]) => left.localeCompare(right),
 		)) {
-			await this.#deps.runTc(restoreRootArgv(ifname, root));
+			await this.#restoreRoot(ifname, root);
 		}
 		this.#recorded.clear();
 		await this.#persistRecordedRoots();
@@ -151,12 +151,37 @@ export class UplinkShaperApplier {
 		const retained = new Set(retainedIfnames);
 		for (const [ifname, root] of [...this.#recorded.entries()]) {
 			if (retained.has(ifname)) continue;
-			await interfaceEffect(current, () =>
-				this.#deps.runTc(restoreRootArgv(ifname, root)),
-			);
+			await this.#restoreRoot(ifname, root, current);
 			this.#recorded.delete(ifname);
 		}
 		await this.#persistRecordedRoots();
+	}
+
+	async #restoreRoot(
+		ifname: string,
+		root: RootQdisc,
+		current?: InterfaceCheck,
+	): Promise<void> {
+		try {
+			await interfaceEffect(current, () =>
+				this.#deps.runTc(restoreRootArgv(ifname, root)),
+			);
+		} catch (error) {
+			// Linux already removed the qdisc when it removed this netdev.
+			if (
+				!(
+					error instanceof Error &&
+					"code" in error &&
+					error.code === 1 &&
+					"stdout" in error &&
+					error.stdout === "" &&
+					"stderr" in error &&
+					typeof error.stderr === "string" &&
+					error.stderr.trim() === `Cannot find device "${ifname}"`
+				)
+			)
+				throw error;
+		}
 	}
 
 	async #loadRecordedRoots(): Promise<void> {
@@ -176,8 +201,44 @@ export class UplinkShaperApplier {
 		plan: readonly TcCommand[],
 		current?: InterfaceCheck,
 	): Promise<void> {
-		for (const command of plan)
-			await interfaceEffect(current, () => this.#deps.runTc(command.argv));
+		for (const { argv } of plan) {
+			try {
+				await interfaceEffect(current, () => this.#deps.runTc(argv));
+			} catch (error) {
+				const ifname = argv[3];
+				if (
+					error instanceof InterfaceReplacedError ||
+					!ifname ||
+					argv[0] !== "qdisc" ||
+					argv[1] !== "replace" ||
+					argv[4] !== "root" ||
+					argv[6] !== SHAPER_CONFIG.rootHandle
+				)
+					throw error;
+				// The kernel cannot replace a root with a different kind at the same handle.
+				const root = await this.#deps.readRoot(ifname);
+				if (
+					root.handle !== SHAPER_CONFIG.rootHandle ||
+					!(
+						(root.kind === "prio" && argv[7] === "fq_codel") ||
+						(root.kind === "fq_codel" && argv[7] === "prio")
+					)
+				)
+					throw error;
+				await interfaceEffect(current, () =>
+					this.#deps.runTc([
+						"qdisc",
+						"del",
+						"dev",
+						ifname,
+						"root",
+						"handle",
+						root.handle,
+					]),
+				);
+				await interfaceEffect(current, () => this.#deps.runTc(argv));
+			}
+		}
 	}
 }
 

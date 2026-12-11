@@ -9,6 +9,7 @@ import {
 	readDesiredSteeringState,
 	SteeringMarkCollisionError,
 } from "../uplink-steering/state-builder.ts";
+import { getUplinkSteeringStatus } from "../uplink-steering/status.ts";
 import { type RootQdisc, UplinkShaperApplier } from "./applier.ts";
 import { CollisionClassifier } from "./collision-classifier.ts";
 import { SHAPER_OWNERSHIP_PATH } from "./contracts.ts";
@@ -35,8 +36,9 @@ const coordinator = new UplinkShaperCoordinator({
 	apply: async (request) => {
 		const collision =
 			request.mode === "streaming" ? request.collision : undefined;
+		if (collision === undefined) await classifier.apply();
 		const algorithm = await applier.apply(request);
-		await classifier.apply(collision);
+		if (collision !== undefined) await classifier.apply(collision);
 		mode = request.mode;
 		publishShaperAvailable(request.mode, algorithm);
 	},
@@ -51,32 +53,52 @@ export async function initUplinkShaper(): Promise<void> {
 export async function tickUplinkShaper(): Promise<void> {
 	if (!enabled) return;
 	try {
-		const steering = await readDesiredSteeringState().catch(
-			(error: unknown): CollisionShapingInputs => {
+		await coordinator.update(async () => {
+			if (!enabled) return;
+			const live = getStreamLifecycleState() === "streaming";
+			// Withdraw on idle even if the network model is not ready yet.
+			if (!live) await classifier.apply();
+			// Resumed steering only marks new connections; established unmarked
+			// traffic still needs the fallback for the rest of this stream.
+			const keepFallback = live && (await classifier.retained());
+			let refreshed: CollisionShapingInputs | undefined;
+			const status = getUplinkSteeringStatus();
+			const steering = await readDesiredSteeringState(undefined, {
+				checkKnownMarkCollision:
+					status.state === "steering_unavailable" &&
+					status.reason === "mark_collision",
+				refreshFallback: keepFallback
+					? (inputs) => {
+							refreshed = inputs;
+						}
+					: undefined,
+			}).catch((error: unknown): CollisionShapingInputs => {
 				if (!(error instanceof SteeringMarkCollisionError)) throw error;
 				return error.shapingInputs();
-			},
-		);
-		if (!enabled || "pending" in steering) return;
-		const collision = "ifnames" in steering ? steering : undefined;
-		const telemetry = buildLinkTelemetry()?.links ?? [];
-		await coordinator.update({
-			streaming: getStreamLifecycleState() === "streaming",
-			sharedUplinks:
-				"ifnames" in steering
-					? steering.ifnames.map((ifname) => ({ identity: ifname, ifname }))
-					: steering.uplinks,
-			...(collision === undefined ? {} : { collision }),
-			telemetry: telemetry.map((sample) => ({
-				iface: sample.iface,
-				rttMs: sample.rtt_ms,
-				nakCount: sample.nak_count,
-				stale: sample.stale,
-			})),
+			});
+			if (!enabled || "pending" in steering) return;
+			const fallback = "ifnames" in steering ? steering : refreshed;
+			const telemetry = buildLinkTelemetry()?.links ?? [];
+			return {
+				streaming: getStreamLifecycleState() === "streaming",
+				sharedUplinks:
+					fallback !== undefined
+						? fallback.ifnames.map((ifname) => ({ identity: ifname, ifname }))
+						: "uplinks" in steering
+							? steering.uplinks
+							: [],
+				...(fallback === undefined ? {} : { collision: fallback }),
+				telemetry: telemetry.map((sample) => ({
+					iface: sample.iface,
+					rttMs: sample.rtt_ms,
+					nakCount: sample.nak_count,
+					stale: sample.stale,
+				})),
+			};
 		});
 	} catch (error) {
 		publishShaperUnavailable(error);
-		logger.warn("uplink shaper unavailable; client sharing remains unshaped", {
+		logger.warn("uplink shaper unavailable", {
 			err: error,
 		});
 	}
@@ -85,7 +107,7 @@ export async function tickUplinkShaper(): Promise<void> {
 export async function stopUplinkShaper(): Promise<void> {
 	if (!enabled) return;
 	enabled = false;
-	await coordinator.stop(async () => {
+	await coordinator.run(async () => {
 		try {
 			await classifier.apply();
 		} finally {

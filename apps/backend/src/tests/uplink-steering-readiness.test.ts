@@ -610,6 +610,7 @@ describe("#436 startup readiness", () => {
 	test("the shaping consumer preserves its published state while netif readiness is pending", async () => {
 		resetNetifSnapshotForTest();
 		spyOn(deviceDetection, "isRealDevice").mockResolvedValue(true);
+		spyOn(runner, "runWithStdin").mockResolvedValue("");
 		shaperStatus.publishShaperAvailable("streaming", "htb-fq_codel");
 		const previous = shaperStatus.getUplinkShaperStatus();
 		const runtime = await import(
