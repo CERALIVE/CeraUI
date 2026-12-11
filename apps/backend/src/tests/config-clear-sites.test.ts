@@ -106,8 +106,19 @@ const named = () =>
 				(frame.config_clear as { keys: string[] } | undefined)?.keys ?? [],
 		),
 	);
-/** The last config the tab was sent, and the one the device holds. */
-const told = () => frames().findLast((frame) => "config" in frame)?.config;
+/** The last config the tab was sent, excluding the checked wire-only revision. */
+const told = () => {
+	const frame = frames().findLast((message) => "config" in message)?.config;
+	if (
+		typeof frame !== "object" ||
+		frame === null ||
+		!("composition_revision" in frame)
+	)
+		throw new Error("Expected a revision-bearing config frame");
+	const { composition_revision, ...config } = frame;
+	expect(composition_revision).toEqual(expect.any(String));
+	return config;
+};
 const stored = () => JSON.parse(JSON.stringify(getConfig()));
 const setConfig = (input: StreamingSetConfigInput) => () =>
 	call(setConfigProcedure, input, { context: makeRpcContext() });
