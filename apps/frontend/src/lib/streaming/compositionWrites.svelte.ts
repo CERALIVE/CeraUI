@@ -1,10 +1,10 @@
 import { m, resolveMessageKey } from "@ceraui/i18n/svelte";
-import {
-	CHANGE_CONFIG_WORST_CASE_BOUND_MS,
-	type CompositionRect,
-	type StreamingSetConfigInput,
-	type StreamingSetConfigOutput,
+import type {
+	CompositionRect,
+	StreamingSetConfigInput,
+	StreamingSetConfigOutput,
 } from "@ceraui/rpc/schemas";
+import { toast } from "svelte-sonner";
 
 import { rpc } from "$lib/rpc/client";
 import { NotSentError } from "$lib/rpc/rpc-error";
@@ -25,8 +25,8 @@ import {
  * write arrives is dropped unsent (its promise resolves `undefined`): sending it
  * later would undo the operator's newer choice. A Start waits for earlier writes.
  * Stop waits for the in-flight write and saves the edits already waiting
- * without applying them live. At the RPC timeout Stop goes first, and the
- * deferred saves can wait for the stage without holding up Stop.
+ * without applying them live. At the RPC timeout Stop goes first, and
+ * each queued save gets one attempt without holding up Stop.
  * Older queued transitions are canceled and newer ones queue behind Stop.
  *
  * For other writes, whether they change the running stream (`apply_now`) is
@@ -42,7 +42,7 @@ type Write = {
 	kind: "write";
 	input: CompositionInput;
 	readonly saveOnly: boolean;
-	readonly deferredLink?: number;
+	readonly afterStopTimeoutLink?: number;
 	streaming: () => boolean;
 	resolve: (result: StreamingSetConfigOutput | undefined) => void;
 	reject: (error: unknown) => void;
@@ -114,7 +114,8 @@ export function sendSessionTransition<T>(
 	to: SessionTransition,
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
-	const held = writing !== undefined && writing.deferredLink === undefined;
+	const held =
+		writing !== undefined && writing.afterStopTimeoutLink === undefined;
 	if (to === "idle") {
 		const answer = held ? undefined : run();
 		if (!held && answer === undefined) return Promise.resolve(undefined);
@@ -190,7 +191,7 @@ function pump(): void {
 		const head = waiting[0] as Entry;
 		const next =
 			head.kind === "write" &&
-			head.deferredLink === undefined &&
+			head.afterStopTimeoutLink === undefined &&
 			transitions > 0
 				? waiting.find((entry) => entry.kind === "transition")
 				: head;
@@ -211,50 +212,46 @@ function releaseStopAtTimeout(link: number): void {
 		if (entry === stop) return [];
 		return [
 			entry.kind === "write" && entry.saveOnly
-				? { ...entry, deferredLink: link }
+				? { ...entry, afterStopTimeoutLink: link }
 				: entry,
 		];
 	});
 	stop.launch();
 }
 
-async function saveAfterTimeout(
-	input: CompositionInput,
-	link: number,
-): Promise<StreamingSetConfigOutput> {
-	// The old change can outlive its browser call by less than this full
-	// engine budget, even with the backend's additional Stop allowance.
-	const deadline = Date.now() + CHANGE_CONFIG_WORST_CASE_BOUND_MS;
-	for (;;) {
-		if (getLinkEpoch() !== link) throw new NotSentError();
-		const result = await rpc.streaming.setConfig(input);
-		if (result.configChange?.result !== "busy" || Date.now() >= deadline)
-			return result;
-		await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
-	}
-}
-
 async function write(entry: Write): Promise<void> {
 	writing = entry;
 	const link = getLinkEpoch();
+	const afterStopTimeoutLink = entry.afterStopTimeoutLink;
 	const current = captureStreamingEdit();
 	try {
+		if (afterStopTimeoutLink !== undefined && afterStopTimeoutLink !== link)
+			throw new NotSentError();
 		const streaming = entry.streaming();
 		if (streaming) startedAhead = false;
 		const input: StreamingSetConfigInput =
 			!entry.saveOnly && (streaming || startedAhead)
 				? { ...entry.input, apply_now: true }
 				: entry.input;
-		const result =
-			entry.deferredLink === undefined
-				? await rpc.streaming.setConfig(input)
-				: await saveAfterTimeout(entry.input, entry.deferredLink);
-		entry.resolve(current() ? result : undefined);
+		const result = await rpc.streaming.setConfig(input);
+		if (afterStopTimeoutLink !== undefined && !result.success) {
+			// The preview may already be closed when this save answers.
+			toast.error(m["live.layout.notSaved"]());
+			entry.resolve(undefined);
+		} else entry.resolve(current() ? result : undefined);
 	} catch (error) {
-		if (error instanceof CallTimeoutError && entry.deferredLink === undefined)
-			releaseStopAtTimeout(link);
-		if (current()) entry.reject(error);
-		else entry.resolve(undefined);
+		if (afterStopTimeoutLink !== undefined) {
+			toast.error(
+				error instanceof NotSentError
+					? m["live.layout.notSaved"]()
+					: m["live.layout.saveUnconfirmed"](),
+			);
+			entry.resolve(undefined);
+		} else {
+			if (error instanceof CallTimeoutError) releaseStopAtTimeout(link);
+			if (current()) entry.reject(error);
+			else entry.resolve(undefined);
+		}
 	} finally {
 		writing = undefined;
 		pump();

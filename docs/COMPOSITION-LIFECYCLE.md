@@ -127,14 +127,15 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   absolute. A patch to `custom` keeps a saved custom rectangle, else takes the
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
-- In the browser, every composition write, Start and Stop of a tab go through
-  one ordered lane (`compositionWrites`). Stop waits for the in-flight write's
-  reply or 30-second RPC timeout, and for the edits already waiting at the
-  press to save without applying live. Later queued transitions cannot send
-  ahead of Stop. Already-sent writes are unchanged. Other writes ask for `apply_now` from the session at
-  send time. A placement sent before a Start is saved before the Start reads
-  the saved composition; one sent after a successful Start can change the
-  running stream.
+- In the browser, composition writes, Start and Stop share a tab-local lane
+  (`compositionWrites`). Stop waits for the in-flight write's reply, then for
+  queued edits to save without applying live. If the write reaches the
+  30-second RPC timeout, Stop goes first. Queued edits then get one save-only
+  attempt on the same link. A refusal says the layout was not saved; a lost
+  reply says it may not have been saved. There is no automatic retry. Start
+  waits for the save attempt, not for it to succeed. Later queued transitions
+  cannot send ahead of Stop. Already-sent writes are unchanged, and other
+  writes ask for `apply_now` based on the session at send time.
 - Before anything is written, a rectangle or a custom layout is refused with
   `composition_geometry_unsupported` when the engine does not advertise
   `composition-geometry`, and with `composition_rect_invalid` when it comes

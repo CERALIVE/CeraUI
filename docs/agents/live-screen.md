@@ -620,9 +620,9 @@ must keep that ABI.
   Live bar, the toast host, or unconfirmed-stream Retry waits for the layout
   RPC's reply or 30-second timeout and saves the layouts already waiting at
   the press without applying them live. If the first write times out, Stop is
-  sent first. On the same link, the save retries a `busy` response within the
-  engine change budget, without holding up Stop, and Start waits for the save.
-  Stop drops feedback from the held edit,
+  sent first. Queued saves are attempted once on the same link. A refusal or
+  unconfirmed save appears in a toast even if the preview is closed. Start
+  waits only for that attempt to settle. Stop drops feedback from the held edit,
   and newer queued transitions cannot send ahead of Stop. This does not delay
   Stop behind other live setting changes. A watchdog read or resend is not a
   new operator intent and does not reclassify queued edits.
