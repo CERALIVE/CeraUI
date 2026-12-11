@@ -78,8 +78,10 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   only the internal `pairing_secret` from legacy initial config, v2 config
   wrappers, command results and self-fencing apply/commit/rollback results.
   Result snapshots still carry the complete projected config. The watchdog
-  restores only fields the unconfirmed command wrote; camera picks and other
-  independent saves remain. `network.reconfig` still accepts `ssh_pass` for the
+  rolls back only the unconfirmed command's fields, leaving camera picks and
+  other independent saves in place. Overlapping provisional writes to a field
+  cannot restore an expired value; a confirmed write becomes the rollback
+  baseline for later writes. `network.reconfig` still accepts `ssh_pass` for the
   legacy owner SSH config save. The seed has no UI consumer;
   its dedicated registration through `POST /api/device/pairing-secret` is
   unchanged. Previously received copies are NOT erased.
