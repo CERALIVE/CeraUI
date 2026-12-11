@@ -371,6 +371,32 @@ test("an unversioned Apply waiting for audio refresh cannot overwrite a newer ca
 	expect(result.error).toBe("composition_stale");
 });
 
+test("a stale placement preserves another tab's opacity without blocking the placement", async () => {
+	const tab1 = { context: makeRpcContext() };
+	const tab2 = { context: makeRpcContext() };
+	const initial = model(undefined, { kind: "enable" });
+	await call(setConfigProcedure, { composition: initial }, tab1);
+	const snapshot = await call(getConfigProcedure, undefined, tab1);
+	const opacity = await call(
+		setConfigProcedure,
+		{ composition_patch: { alpha: 0 } },
+		tab2,
+	);
+	expect(opacity.success).toBe(true);
+	const rect = { x: 0.1, y: 0.1, width: 0.4, height: 0.4 };
+	const late = {
+		composition_rect: rect,
+		composition_write: {
+			expected: snapshot.composition_revision ?? "missing",
+			next: "placement",
+		},
+	};
+	expect((await call(setConfigProcedure, late, tab1)).success).toBe(true);
+	expect(savedOnDisk()).toEqual(
+		model(model(initial, { kind: "alpha", value: 0 }), { kind: "place", rect }),
+	);
+});
+
 for (const seed of [7, 1337, 20261115]) {
 	test(`seed ${seed}: two clients with stale views, idle and live, always match the reference model`, async () => {
 		const next = generator(seed);

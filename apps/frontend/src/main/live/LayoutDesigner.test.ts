@@ -26,6 +26,7 @@ import {
 	waitFor,
 } from "@testing-library/svelte";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { noteCompositionRevision } from "$lib/rpc/session-epoch.svelte";
 
 const setConfig = vi.hoisted(() =>
 	vi.fn<
@@ -38,12 +39,8 @@ vi.mock("$lib/rpc/client", () => ({
 }));
 // The device's own word on the session, which the composition lane reads when
 // it sends a placement.
-const session = vi.hoisted(() => ({
-	streaming: false,
-	revision: undefined as string | undefined,
-}));
+const session = vi.hoisted(() => ({ streaming: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
-	getConfig: () => ({ composition_revision: session.revision }),
 	getIsStreaming: () => session.streaming,
 }));
 
@@ -76,7 +73,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	setConfig.mockReset();
-	session.revision = undefined;
+	noteCompositionRevision(undefined);
 });
 
 const PRESET: CompositionConfig = {
@@ -160,7 +157,7 @@ const sent = () => setConfig.mock.calls.map(([input]) => input);
 describe("LayoutDesigner", () => {
 	it("sends a held drag against its starting revision even after a newer layout is shown", async () => {
 		setConfig.mockResolvedValue(SAVED);
-		session.revision = "layout-before-drag";
+		noteCompositionRevision("layout-before-drag");
 		const designer = renderDesigner();
 		await fireEvent.pointerDown(inset(), {
 			pointerId: 1,
@@ -173,7 +170,7 @@ describe("LayoutDesigner", () => {
 			clientX: -156,
 			clientY: 244,
 		});
-		session.revision = "newer-layout";
+		noteCompositionRevision("newer-layout");
 		await designer.rerender({
 			composition: { ...PRESET, layout: "pip-bottom-right" },
 		});

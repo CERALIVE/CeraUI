@@ -1017,8 +1017,7 @@ export const setConfigProcedure = liveWriteProcedure
 		// composition the device has saved now, so placements serialize.
 		const expected = compositionRevision(config);
 		const compositionIntent = input.composition_write;
-		if (!acceptsCompositionWrite(config, compositionIntent))
-			return STALE_COMPOSITION;
+		if (!acceptsCompositionWrite(config, input)) return STALE_COMPOSITION;
 		const compositionWrite = resolveCompositionWrite(
 			input,
 			config.composition,

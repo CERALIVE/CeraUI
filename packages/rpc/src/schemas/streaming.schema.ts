@@ -562,7 +562,7 @@ export const streamingSetConfigInputSchema = streamingConfigInputSchema.extend({
 	apply_now: z.boolean().optional(),
 	composition_write: z
 		.object({
-			expected: z.string().min(1).max(64),
+			expected: z.string().min(1).max(96),
 			after: z.string().min(1).max(64).optional(),
 			next: z.string().min(1).max(64),
 		})

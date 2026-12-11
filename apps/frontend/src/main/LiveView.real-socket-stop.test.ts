@@ -966,7 +966,6 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			const last = { ...first, x: 0.2 };
 			const versioned = outcome === "stale" || outcome === "saved";
 			if (versioned) {
-				device.usePushedConfig = true;
 				socket().deliver({
 					config: {
 						composition_revision: "original-layout",
@@ -990,8 +989,8 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			expect(staged?.input).toEqual({
 				composition_rect: first,
 				apply_now: true,
-				...(versioned ? { composition_write: firstWrite } : {}),
 			});
+			expect(staged?.composition_write).toEqual(firstWrite);
 
 			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
 			await settle();
@@ -1023,24 +1022,22 @@ describe("Live bar Stop confirmation over the real socket", () => {
 					),
 			).toEqual(["streaming.stop", "streaming.setConfig"]);
 			expect(sentCount("streaming.stop")).toBe(1);
-			const firstId = streamingSetConfigInputSchema.parse(staged?.input)
-				.composition_write?.next;
-			expect(
-				outstanding("streaming.setConfig").map(({ input }) => input),
-			).toEqual([
-				{
-					composition_rect: last,
-					...(versioned
-						? {
-								composition_write: {
-									expected: "original-layout",
-									after: firstId,
-									next: expect.any(String),
-								},
-							}
-						: {}),
-				},
+			const firstId = streamingSetConfigInputSchema.parse({
+				composition_write: staged?.composition_write,
+			}).composition_write?.next;
+			const queued = outstanding("streaming.setConfig");
+			expect(queued.map(({ input }) => input)).toEqual([
+				{ composition_rect: last },
 			]);
+			expect(queued[0]?.composition_write).toEqual(
+				versioned
+					? {
+							expected: "original-layout",
+							after: firstId,
+							next: expect.any(String),
+						}
+					: undefined,
+			);
 			// The device still owns A's stage even though the client forgot A's reply.
 			if (outcome === "busy") {
 				answer("streaming.setConfig", {
@@ -1070,7 +1067,6 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			answer("streaming.stop", { success: true, result: "stopped" });
 			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 			await settle();
-			device.usePushedConfig = false;
 			await fireEvent.click(getByTestId(container, "summary-done"));
 			await fireEvent.click(button(container, "Start Stream"));
 			await settle();

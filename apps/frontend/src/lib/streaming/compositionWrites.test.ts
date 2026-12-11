@@ -20,9 +20,6 @@ vi.mock("$lib/rpc/client", () => ({
 	rpc: { streaming: { setConfig } },
 	rpcClient: {},
 }));
-vi.mock("$lib/rpc/subscriptions.svelte", () => ({
-	getConfig: () => undefined,
-}));
 
 import {
 	compositionRefusal,

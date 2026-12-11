@@ -9,8 +9,10 @@ import { toast } from "svelte-sonner";
 import { rpc } from "$lib/rpc/client";
 import { NotSentError } from "$lib/rpc/rpc-error";
 import { CallTimeoutError } from "$lib/rpc/rpc-timeouts";
-import { getLinkEpoch } from "$lib/rpc/session-epoch.svelte";
-import { getConfig } from "$lib/rpc/subscriptions.svelte";
+import {
+	getCompositionRevision,
+	getLinkEpoch,
+} from "$lib/rpc/session-epoch.svelte";
 import {
 	type ConfigChangeReport,
 	configChangeReport,
@@ -103,7 +105,7 @@ export function captureCompositionEdit(): EditBasis {
 	);
 	return {
 		link,
-		expected: getConfig()?.composition_revision,
+		expected: getCompositionRevision(),
 		after:
 			ahead?.kind === "write" && ahead.basis.link === link
 				? ahead.id

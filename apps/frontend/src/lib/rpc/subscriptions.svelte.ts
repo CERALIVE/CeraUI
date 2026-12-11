@@ -120,6 +120,7 @@ import {
 	getLinkEpoch,
 	getStreamSessionEpoch,
 	noteAuthenticatedLink,
+	noteCompositionRevision,
 	noteLifecycleDelivered,
 	noteLinkState,
 	noteSessionRestored,
@@ -1450,6 +1451,8 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 			? configHeard.by
 			: undefined;
 	const partial = heard === "push" || heard === by;
+	if (incoming.composition_revision !== undefined || !partial)
+		noteCompositionRevision(incoming.composition_revision);
 	const spokenFor = (key: string) =>
 		!partial &&
 		(by === "push" || GET_CONFIG_KEYS.some((listed) => listed === key));
@@ -1733,6 +1736,7 @@ export function resetState(): void {
 	logFollowListener = undefined;
 	authState = undefined;
 	configState = undefined;
+	noteCompositionRevision(undefined);
 	configHeard = undefined;
 	deferredConfig = {};
 	startConfigGeneration += 1;

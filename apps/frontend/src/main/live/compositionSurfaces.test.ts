@@ -41,7 +41,6 @@ vi.mock("$lib/rpc/client", () => ({
 }));
 const session = vi.hoisted(() => ({ streaming: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
-	getConfig: () => undefined,
 	getConfigChange: () => undefined,
 	getIsStreaming: () => session.streaming,
 	getStatus: () => undefined,

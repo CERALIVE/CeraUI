@@ -88,6 +88,7 @@ export function parseMessage(
 		// Keep a malformed RPC request dispatchable so its caller gets a reply.
 		if ("path" in parsed && Object.hasOwn(parsed, "path")) {
 			const { path } = parsed;
+			const input = "input" in parsed ? parsed.input : undefined;
 			return {
 				// Echo a JSON string or finite number unchanged; never coerce anything else.
 				id:
@@ -102,7 +103,17 @@ export function parseMessage(
 					path.every((segment: unknown) => typeof segment === "string")
 						? path
 						: null,
-				input: "input" in parsed ? parsed.input : undefined,
+				input:
+					Array.isArray(path) &&
+					path.length === 2 &&
+					path[0] === "streaming" &&
+					path[1] === "setConfig" &&
+					typeof input === "object" &&
+					input !== null &&
+					!Array.isArray(input) &&
+					"composition_write" in parsed
+						? { ...input, composition_write: parsed.composition_write }
+						: input,
 			};
 		}
 
