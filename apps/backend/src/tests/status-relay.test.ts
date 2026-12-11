@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { StatusSchema } from "../modules/remote-control/protocol.ts";
 import {
 	type ControlChannel,
@@ -33,6 +33,11 @@ function makeClient(sent: string[]): AppWebSocket {
 		},
 	} as unknown as AppWebSocket;
 }
+
+// Other files' broadcasts advance the per-type relay seq counters.
+beforeEach(() => {
+	resetStatusRelay();
+});
 
 afterEach(() => {
 	resetStatusRelay();
