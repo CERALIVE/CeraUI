@@ -55,7 +55,10 @@ import type {
 	HotspotActivationDeps,
 	WifiInterfaceWithHotspot,
 } from "../modules/wifi/wifi-hotspot-types.ts";
-import type { WifiInterface } from "../modules/wifi/wifi-interfaces.ts";
+import {
+	stopWifiUpdateLoopForTest,
+	type WifiInterface,
+} from "../modules/wifi/wifi-interfaces.ts";
 import { mockQualifiedHybridDriver } from "./helpers/wifi-hybrid-qualification.ts";
 
 const MAC = "dc:a6:32:aa:bb:c0";
@@ -174,6 +177,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	// A reconcile retry schedules a real rediscovery that would run in a later file.
+	stopWifiUpdateLoopForTest();
 	driver?.mockRestore();
 	getConfig().wifi_modes = undefined;
 	setConfigFilePath(previousConfigFile);

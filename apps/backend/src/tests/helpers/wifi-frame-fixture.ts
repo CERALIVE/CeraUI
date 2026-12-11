@@ -13,9 +13,13 @@ import { resetHotspotCredentialsForTest } from "../../modules/wifi/hotspot-crede
 import {
 	addWifiInterface,
 	resetWifiScanStampsForTest,
+	wifiCancelScanRefresh,
 } from "../../modules/wifi/wifi-connections.ts";
 import type { WifiInterfaceWithHotspot } from "../../modules/wifi/wifi-hotspot-types.ts";
-import { getWifiIdToMacAddress } from "../../modules/wifi/wifi-interfaces.ts";
+import {
+	getWifiIdToMacAddress,
+	stopWifiUpdateLoopForTest,
+} from "../../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../../modules/wifi/wifi-radio-identity.ts";
 import { projectWifiRadioIncarnation } from "../../modules/wifi/wifi-radio-publication.ts";
 import * as compat from "../../rpc/compat.ts";
@@ -126,6 +130,9 @@ export async function wifiFrameFixture(
 			mocks.resetMockState();
 			mock.restore();
 			jest.useRealTimers();
+			// A caller back on real timers before restore gets a real rescan or rediscovery from the Stop.
+			wifiCancelScanRefresh();
+			stopWifiUpdateLoopForTest();
 		},
 	};
 }

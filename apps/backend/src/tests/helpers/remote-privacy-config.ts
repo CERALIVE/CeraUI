@@ -7,6 +7,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../../modules/config.ts";
+import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { AUTH_KEY, secrets } from "./remote-privacy-cases.ts";
 
 export function usePrivacyConfig(): void {
@@ -23,6 +24,9 @@ export function usePrivacyConfig(): void {
 	afterEach(async () => {
 		for (const key of Object.keys(getConfig()))
 			Reflect.deleteProperty(getConfig(), key);
+		// Forget the keys a save told clients, or a later save re-broadcasts the
+		// ones the restored config lacks.
+		broadcastConfig(getConfig());
 		Object.assign(getConfig(), original);
 		setConfigFilePath(originalConfigPath);
 		await rm(scratch, { recursive: true, force: true });
