@@ -160,11 +160,16 @@ export function armStreamRestoration(
 	}
 	const capture = options.captureConfig ?? captureArmedStreamConfig;
 	const now = options.now ?? Date.now;
+	const engineAttemptId =
+		options.captureConfig === undefined
+			? pinnedLaunchedAudio()?.engineAttemptId
+			: undefined;
 	writeArmedStreamMarker(
 		{
 			armedAt: now(),
 			bootId,
 			config: capture(),
+			...(engineAttemptId === undefined ? {} : { engineAttemptId }),
 			...(options.diagnostics === undefined
 				? {}
 				: { diagnostics: options.diagnostics }),
@@ -200,6 +205,7 @@ export interface StreamRestorationDeps {
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
+		readEligibleConfig: () => ArmedStreamConfig | undefined,
 	) => Promise<RestorationLaunchOutcome>;
 	readonly publish: (outcome: RestorationRunOutcome) => void;
 	readonly wait: (ms: number) => Promise<void>;
@@ -230,8 +236,9 @@ async function releaseUnownedHolders(): Promise<void> {
  * upstream of the orchestrator that imports this module.
  */
 async function defaultLaunch(
-	config: ArmedStreamConfig,
+	_config: ArmedStreamConfig,
 	current: () => boolean,
+	readEligibleConfig: () => ArmedStreamConfig | undefined,
 ): Promise<RestorationLaunchOutcome> {
 	const [
 		{ validateConfig },
@@ -255,92 +262,133 @@ async function defaultLaunch(
 		import("./start-failure-taxonomy.ts"),
 	]);
 
-	if (!current()) return { ok: false, reason: "start_cancelled" };
-	const startAudio = restoredStartAudio(config);
-	const unset = Object.fromEntries(
-		ARMED_STREAM_FIELDS.map((field) => [field, undefined]),
-	) as Partial<ArmedStreamConfig>;
-	const launchConfig = { ...unset, ...config, ...startAudio.config };
-	let resolved: Awaited<ReturnType<typeof validateConfig>>;
-	try {
-		resolved = await validateConfig(launchConfig, startAudio);
-		if (!current()) return { ok: false, reason: "start_cancelled" };
-		await prepareSrtlaIpAddresses(resolved.srtlaAddr);
-	} catch (error) {
-		defaultLogger.warn("stream restoration: the saved config is not usable", {
-			error,
-		});
-		await releaseUnownedHolders();
-		return { ok: false, reason: "config_invalid" };
-	}
-
-	if (!current()) {
-		await releaseUnownedHolders();
-		return { ok: false, reason: "start_cancelled" };
-	}
+	let invalidConfig = false;
+	let cancelled = false;
+	let preparedAddress: string | undefined;
 	const starting = startStreamSession({
 		origin: "restoration",
+		admissionCurrent: () => current() && readEligibleConfig() !== undefined,
 		launch: async ({ attemptId, generation }) => {
-			// A refused attempt rolls link telemetry back, releasing the holders.
-			// Reopened without rewriting the map: labels must not risk the bond.
-			await recaptureAdapterLeases();
-			const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
-			// Without this a restored stream never adds a network plugged in later.
-			followNetworkChanges(resolved.srtlaAddr, generation);
-			const send = (config: typeof launchConfig) =>
-				startStream(
-					resolved.pipeline,
-					srtlaAddr,
-					resolved.srtlaPort,
-					resolved.streamid,
-					{},
-					attemptId,
-					config,
-					startAudio,
-				);
-			const launched = await send(launchConfig)
-				.catch((error: unknown) => {
-					// Never lose the primary: a layout the engine refuses (its second
-					// camera unplugged meanwhile) restores the primary input alone.
-					const cause =
-						error instanceof StreamStartFailure
-							? error.failure.captureCause
-							: undefined;
-					if (
-						launchConfig.composition === undefined ||
-						(cause !== "secondary-unavailable" &&
-							cause !== "composition-unsupported")
-					)
-						throw error;
-					return send({ ...launchConfig, composition: undefined });
-				})
-				.catch((error: unknown) => {
-					stopFollowingNetworkChanges(generation);
-					throw error;
-				});
-			if (!launched.success) {
-				stopFollowingNetworkChanges(generation);
+			const admittedConfig = current() ? readEligibleConfig() : undefined;
+			if (admittedConfig === undefined) {
+				cancelled = true;
 				throw new StreamStartFailure(
-					launched.failureClass !== undefined
-						? typedStartFailure(
-								attemptId,
-								launched.phase,
-								launched.failureClass,
-								launched.error,
-							)
-						: classifyStartFailure(launched.phase, launched.error, attemptId),
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"start_cancelled",
+					),
+					"idle",
 				);
 			}
+			const startAudio = restoredStartAudio(admittedConfig);
+			const unset = Object.fromEntries(
+				ARMED_STREAM_FIELDS.map((field) => [field, undefined]),
+			) as Partial<ArmedStreamConfig>;
+			const launchConfig = {
+				...unset,
+				...admittedConfig,
+				...startAudio.config,
+			};
+			const resolved = await validateConfig(launchConfig, startAudio).catch(
+				(error: unknown) => {
+					invalidConfig = true;
+					throw new StreamStartFailure(
+						typedStartFailure(
+							attemptId,
+							"params",
+							"start_invalid",
+							String(error),
+						),
+					);
+				},
+			);
+			if (preparedAddress !== resolved.srtlaAddr) {
+				await prepareSrtlaIpAddresses(resolved.srtlaAddr);
+				preparedAddress = resolved.srtlaAddr;
+			}
+			if (!current() || readEligibleConfig() === undefined) {
+				cancelled = true;
+				throw new StreamStartFailure(
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"start_cancelled",
+					),
+					"idle",
+				);
+			}
+			return startAudio.whileInFlight(
+				(async () => {
+					// A refused attempt rolls link telemetry back, releasing the holders.
+					// Reopened without rewriting the map: labels must not risk the bond.
+					await recaptureAdapterLeases();
+					const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
+					// Without this a restored stream never adds a network plugged in later.
+					followNetworkChanges(resolved.srtlaAddr, generation);
+					const send = (config: typeof launchConfig) =>
+						startStream(
+							resolved.pipeline,
+							srtlaAddr,
+							resolved.srtlaPort,
+							resolved.streamid,
+							{},
+							attemptId,
+							config,
+							startAudio,
+						);
+					const launched = await send(launchConfig)
+						.catch((error: unknown) => {
+							// Never lose the primary: a layout the engine refuses (its second
+							// camera unplugged meanwhile) restores the primary input alone.
+							const cause =
+								error instanceof StreamStartFailure
+									? error.failure.captureCause
+									: undefined;
+							if (
+								launchConfig.composition === undefined ||
+								(cause !== "secondary-unavailable" &&
+									cause !== "composition-unsupported")
+							)
+								throw error;
+							return send({ ...launchConfig, composition: undefined });
+						})
+						.catch((error: unknown) => {
+							stopFollowingNetworkChanges(generation);
+							throw error;
+						});
+					if (!launched.success) {
+						stopFollowingNetworkChanges(generation);
+						throw new StreamStartFailure(
+							launched.failureClass !== undefined
+								? typedStartFailure(
+										attemptId,
+										launched.phase,
+										launched.failureClass,
+										launched.error,
+									)
+								: classifyStartFailure(
+										launched.phase,
+										launched.error,
+										attemptId,
+									),
+						);
+					}
+				})(),
+			);
 		},
 	});
 
-	const result = await startAudio.whileInFlight(starting);
+	const result = await starting;
 	if (result.result === "started") return { ok: true };
 	// Busy means another session owns the holders.
 	if (result.result === "busy") return { ok: false, reason: "start_busy" };
 	await releaseUnownedHolders();
-	if (result.result === "cancelled")
+	if (result.result === "cancelled" || cancelled)
 		return { ok: false, reason: "start_cancelled" };
+	if (invalidConfig) return { ok: false, reason: "config_invalid" };
 	return { ok: false, reason: "start_failed" };
 }
 
@@ -511,8 +559,21 @@ async function runOnce(
 
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
 
-		const launched = await deps.launch(marker.config, current);
-		if (!current()) return { result: "blocked", reason: "start_cancelled" };
+		const launched = await deps.launch(marker.config, current, () => {
+			const latest = readArmedStreamMarker(deps.marker);
+			if (latest?.armedAt !== marker.armedAt) return undefined;
+			// Session admission independently owns the engine/lifecycle gate.
+			const eligible = decideStreamRestoration({
+				marker: latest,
+				currentBootId: deps.marker.readBootId(),
+				runtimeState: "idle",
+				lifecycleState: "idle",
+				elapsedMs: deps.now() - startedAt,
+			});
+			return eligible.action === "restore" ? latest.config : undefined;
+		});
+		if (!current() || (!launched.ok && launched.reason === "start_cancelled"))
+			return { result: "blocked", reason: "start_cancelled" };
 		const attemptElapsedMs = deps.now() - startedAt;
 		if (launched.ok) {
 			recordAttempt(deps, marker, "recovered", attemptElapsedMs);

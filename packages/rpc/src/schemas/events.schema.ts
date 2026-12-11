@@ -117,7 +117,7 @@ export const EVENT_REGISTRY = {
 	),
 	stream_stopped: entry(
 		'stream',
-		z.strictObject({ cause: streamStopCauseSchema, durationSec: duration }),
+		z.strictObject({ cause: streamStopCauseSchema, durationSec: duration.optional() }),
 		(params) => (params.cause === 'operator' ? 'info' : 'warning'),
 		streamSubject,
 	),

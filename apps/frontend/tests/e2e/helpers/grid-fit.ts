@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { type ElementHandle, expect, type Locator } from '@playwright/test';
 
 /** One cell of a dense readout as drawn. */
 export interface CellFit {
@@ -34,7 +34,19 @@ export interface GridFit {
  * and an element held across that swap would be measured detached.
  */
 export async function readGridFit(grid: Locator, card?: Locator): Promise<GridFit> {
-	await grid.page().evaluate(async () => {
+	const [fit] = await readGridFits([grid], card);
+	return fit;
+}
+
+/**
+ * {@link readGridFit} for several readouts drawn in one layout: the page settles
+ * once, then each readout is resolved and measured as before, so a sweep pays
+ * one settle per layout instead of one per readout.
+ */
+export async function readGridFits(grids: readonly Locator[], card?: Locator): Promise<GridFit[]> {
+	if (grids.length === 0) return [];
+	const page = grids[0].page();
+	await page.evaluate(async () => {
 		await document.fonts.ready;
 		const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 		await frame();
@@ -47,67 +59,72 @@ export async function readGridFit(grid: Locator, card?: Locator): Promise<GridFi
 			await frame();
 		}
 	});
-	await expect(grid).toBeVisible();
-	await expect.poll(async () => (await grid.boundingBox())?.width ?? 0).toBeGreaterThan(0);
-	const cardHandle = card ? await card.elementHandle() : null;
-	return grid.evaluate((root, cardEl) => {
-		if (!root.isConnected || (cardEl instanceof Element && !cardEl.isConnected)) {
-			throw new Error('readGridFit: the readout was replaced while it was being measured');
-		}
-		const px = (value: string) => Number.parseFloat(value) || 0;
-		const paddedBox = (el: Element) => {
-			const box = el.getBoundingClientRect();
-			const style = getComputedStyle(el);
-			return {
-				left: box.left + px(style.borderLeftWidth) + px(style.paddingLeft),
-				right: box.right - px(style.borderRightWidth) - px(style.paddingRight),
-			};
-		};
-		const beyond = (rects: DOMRect[], edge: { left: number; right: number }) =>
-			Math.max(0, ...rects.map((rect) => Math.max(edge.left - rect.left, rect.right - edge.right)));
-		const rowEdge = paddedBox(root);
-		const cardEdge = cardEl instanceof Element ? paddedBox(cardEl) : null;
-		const style = getComputedStyle(root);
-		const range = new Range();
-		const cells = [...root.children].map((cell) => {
-			const cellEdge = paddedBox(cell);
-			let smallestFontPx = Number.POSITIVE_INFINITY;
-			const brokenWords: string[] = [];
-			const lineBoxes: DOMRect[] = [];
-			const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-				if (!(node instanceof Text) || !node.data.trim() || !node.parentElement) continue;
-				smallestFontPx = Math.min(smallestFontPx, px(getComputedStyle(node.parentElement).fontSize));
-				range.selectNodeContents(node);
-				const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
-				lineBoxes.push(...lines);
-				const words = node.data.trim().split(/\s+/).length;
-				if (new Set(lines.map((rect) => Math.round(rect.top))).size > words) brokenWords.push(node.data.trim());
+	let cardHandle: ElementHandle | null | undefined;
+	const fits: GridFit[] = [];
+	for (const grid of grids) {
+		await expect(grid).toBeVisible();
+		await expect.poll(async () => (await grid.boundingBox())?.width ?? 0).toBeGreaterThan(0);
+		if (cardHandle === undefined) cardHandle = card ? await card.elementHandle() : null;
+		fits.push(await grid.evaluate((root, cardEl) => {
+			if (!root.isConnected || (cardEl instanceof Element && !cardEl.isConnected)) {
+				throw new Error('readGridFit: the readout was replaced while it was being measured');
 			}
-			const own = [cell.getBoundingClientRect(), ...lineBoxes];
-			const clipped = [cell, ...cell.querySelectorAll('*')]
-				.filter((el): el is HTMLElement => el instanceof HTMLElement)
-				.filter((el) => {
-					const elStyle = getComputedStyle(el);
-					return (
-						(elStyle.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) ||
-						(elStyle.overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1)
-					);
-				})
-				.map((el) => (el.textContent ?? '').trim());
-			return {
-				text: (cell.textContent ?? '').replace(/\s+/g, ' ').trim(),
-				spill: beyond(lineBoxes, cellEdge),
-				rowSpill: beyond(own, rowEdge),
-				cardSpill: cardEdge ? beyond(own, cardEdge) : 0,
-				clipped,
-				brokenWords,
-				smallestFontPx: Number.isFinite(smallestFontPx) ? smallestFontPx : 0,
+			const px = (value: string) => Number.parseFloat(value) || 0;
+			const paddedBox = (el: Element) => {
+				const box = el.getBoundingClientRect();
+				const style = getComputedStyle(el);
+				return {
+					left: box.left + px(style.borderLeftWidth) + px(style.paddingLeft),
+					right: box.right - px(style.borderRightWidth) - px(style.paddingRight),
+				};
 			};
-		});
-		const columns = style.display === 'grid' ? style.gridTemplateColumns.split(' ').length : 0;
-		return { columns, cells };
-	}, cardHandle);
+			const beyond = (rects: DOMRect[], edge: { left: number; right: number }) =>
+				Math.max(0, ...rects.map((rect) => Math.max(edge.left - rect.left, rect.right - edge.right)));
+			const rowEdge = paddedBox(root);
+			const cardEdge = cardEl instanceof Element ? paddedBox(cardEl) : null;
+			const style = getComputedStyle(root);
+			const range = new Range();
+			const cells = [...root.children].map((cell) => {
+				const cellEdge = paddedBox(cell);
+				let smallestFontPx = Number.POSITIVE_INFINITY;
+				const brokenWords: string[] = [];
+				const lineBoxes: DOMRect[] = [];
+				const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					if (!(node instanceof Text) || !node.data.trim() || !node.parentElement) continue;
+					smallestFontPx = Math.min(smallestFontPx, px(getComputedStyle(node.parentElement).fontSize));
+					range.selectNodeContents(node);
+					const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+					lineBoxes.push(...lines);
+					const words = node.data.trim().split(/\s+/).length;
+					if (new Set(lines.map((rect) => Math.round(rect.top))).size > words) brokenWords.push(node.data.trim());
+				}
+				const own = [cell.getBoundingClientRect(), ...lineBoxes];
+				const clipped = [cell, ...cell.querySelectorAll('*')]
+					.filter((el): el is HTMLElement => el instanceof HTMLElement)
+					.filter((el) => {
+						const elStyle = getComputedStyle(el);
+						return (
+							(elStyle.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) ||
+							(elStyle.overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1)
+						);
+					})
+					.map((el) => (el.textContent ?? '').trim());
+				return {
+					text: (cell.textContent ?? '').replace(/\s+/g, ' ').trim(),
+					spill: beyond(lineBoxes, cellEdge),
+					rowSpill: beyond(own, rowEdge),
+					cardSpill: cardEdge ? beyond(own, cardEdge) : 0,
+					clipped,
+					brokenWords,
+					smallestFontPx: Number.isFinite(smallestFontPx) ? smallestFontPx : 0,
+				};
+			});
+			const columns = style.display === 'grid' ? style.gridTemplateColumns.split(' ').length : 0;
+			return { columns, cells };
+		}, cardHandle));
+	}
+	return fits;
 }
 
 /** Every way a readout breaks the fit rule, as readable lines; empty when it fits. */

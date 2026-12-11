@@ -13,7 +13,7 @@
  * the static device getters (config, sources, network) and heavy leaves are
  * scripted. Expectations are literal control lists and optimism states.
  */
-import { fireEvent, render, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import {
 	afterEach,
@@ -206,6 +206,17 @@ async function pressStartAndLoseReply(container: HTMLElement): Promise<void> {
 		{ label: "Starting...", disabled: true },
 	]);
 }
+
+it("only offers live Audio Settings after Start confirms playback", () => {
+	render(LiveView);
+
+	push(transport, { is_streaming: true, stream_lifecycle: "starting" });
+	expect(screen.getByTestId("live-cockpit")).toBeDefined();
+	expect(screen.queryByRole("button", { name: "Audio Settings" })).toBeNull();
+
+	push(transport, { is_streaming: true, stream_lifecycle: "streaming" });
+	expect(screen.getByRole("button", { name: "Audio Settings" })).toBeDefined();
+});
 
 describe("R1: a lost start reply is settled only by current-link lifecycle evidence", () => {
 	it("a failed status hydrate never settles a lost start", async () => {

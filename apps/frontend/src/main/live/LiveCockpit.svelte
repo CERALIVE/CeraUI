@@ -80,6 +80,7 @@ interface Props {
 	audioCurrent?: string | undefined;
 	audioPending?: string | undefined;
 	audioEmbedded?: boolean;
+	onOpenAudioSettings?: () => void;
 	// ── LiveSourceSwitch (live capture-source switch card) ─────────────────────
 	sources?: SourcesMessage | undefined;
 	config?: ConfigMessage | undefined;
@@ -162,6 +163,7 @@ const {
 	audioCurrent = undefined,
 	audioPending = undefined,
 	audioEmbedded = false,
+	onOpenAudioSettings,
 	sources = undefined,
 	config = undefined,
 	activeEncode = undefined,
@@ -471,6 +473,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				{audioCurrent}
 				{audioPending}
 				{audioEmbedded}
+				{onOpenAudioSettings}
 			/>
 
 			<!-- Live capture-source switch: the ONLY reachable surface for a live input

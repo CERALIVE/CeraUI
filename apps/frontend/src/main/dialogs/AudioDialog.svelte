@@ -17,13 +17,8 @@
   `resolveAudioGateState`) applies only to codec/delay; backend visibility follows
   the engine's independent `audio_backends` capability.
 
-  Persistence: Save persists the audio fields via `rpc.streaming.setConfig`
-  (no stream restart) and also commits them optimistically to the caller via
-  `onSave` so the Live summary updates immediately. `handleSave` writes ONLY
-  `acodec`/`delay` — `asrc` is never in its payload. Audio is locked while
-  streaming (the Live row's lock policy hides the Edit trigger mid-stream, so
-  Save only runs while idle). Federation tolerance: the dialog mounts and saves
-  with `asrc` absent from config.
+  Idle Save persists codec and delay via `setConfig`. While live on the device,
+  only delay is editable. A No Audio launch saves delay for next Start only.
 -->
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
@@ -41,17 +36,13 @@ import {
 	audioCodecAllowedForTransport,
 	streamingConstraints,
 } from '$lib/components/streaming/ValidationAdapter';
-import {
-	type FederationHostAdapter,
-	requireAppliedConfig,
-} from '$lib/federation/host-contract';
+import { type FederationHostAdapter, requireAppliedConfig } from '$lib/federation/host-contract';
 import { rpc } from '$lib/rpc';
 import { markPending, onRpcResolved } from '$lib/rpc/dirty-registry.svelte';
 import {
 	getAudioCodecs,
 	getCapabilities,
 	getConfig,
-	getIsStreaming,
 	getSources,
 	getStatus,
 } from '$lib/rpc/subscriptions.svelte';
@@ -60,10 +51,7 @@ import {
 	canSelectAudioBackend,
 	deriveAudioBackendView,
 } from '$lib/streaming/audioBackend';
-import {
-	resolveAudioGateState,
-	resolveAudioPipelineKey,
-} from '$lib/streaming/audioGate';
+import { resolveAudioGateState, resolveAudioPipelineKey } from '$lib/streaming/audioGate';
 import {
 	AUDIO_SOURCE_NO_AUDIO,
 	audioSourceLabel,
@@ -73,6 +61,7 @@ import {
 } from '$lib/streaming/sourceSummary';
 import { pipelinesFromSources } from '$lib/streaming/sources-view-model';
 import AudioDialogContent from './audio/AudioDialogContent.svelte';
+import { createLiveAudioDelay } from './audio/liveAudioDelay.svelte';
 
 export interface AudioConfigValues {
 	/**
@@ -105,6 +94,8 @@ interface Props {
 	 * direct jump instead of leaving the operator to hunt for it.
 	 */
 	onOpenEncoder?: () => void;
+	liveReady?: boolean;
+	returnFocus?: () => HTMLElement | null;
 	hostAdapter?: FederationHostAdapter;
 	/**
 	 * The host's engine-capability snapshot, for a FEDERATED mount (Todo 20).
@@ -131,6 +122,8 @@ let {
 	effectivePipeline,
 	onSave,
 	onOpenEncoder,
+	liveReady,
+	returnFocus,
 	hostAdapter,
 	capabilities: capabilitiesOverride,
 	audioBackend,
@@ -148,14 +141,11 @@ const audioCodecs = $derived(getAudioCodecs());
 const audioSources = $derived(getStatus()?.asrcs ?? []);
 const audioSourceList = $derived(getStatus()?.audio_sources);
 const capabilities = $derived(capabilitiesOverride ?? getCapabilities());
-const isStreaming = $derived(getIsStreaming());
 
 // Gate follows the DRAFTED encoder pipeline first, the saved config second —
 // so picking an audio-capable pipeline in the Encoder dialog clears the gate
 // immediately, without waiting for a stream (re)start to persist it.
-const pipelineKey = $derived(
-	resolveAudioPipelineKey(effectivePipeline, config?.pipeline),
-);
+const pipelineKey = $derived(resolveAudioPipelineKey(effectivePipeline, config?.pipeline));
 const gateState = $derived(resolveAudioGateState(pipelineKey, pipelines));
 const hasAudioSupport = $derived(hostAdapter !== undefined || gateState === 'enabled');
 // ONE gate, applied to BOTH the Save button and the content it saves.
@@ -167,6 +157,23 @@ const hasAudioSupport = $derived(hostAdapter !== undefined || gateState === 'ena
 // no controls at all, the Todo-20 backend selector included. A DEVICE mount is
 // byte-identical: there `hasAudioSupport` IS `gateState === 'enabled'`.
 const contentGateState = $derived(hasAudioSupport ? 'enabled' : gateState);
+// Federation defines this false, so the device-only live delay compiles out of audio.js.
+const live = __DEVICE_AUDIO_DELAY__
+	? createLiveAudioDelay({
+			get open() {
+				return open;
+			},
+			get liveReady() {
+				return liveReady !== false;
+			},
+			get hosted() {
+				return hostAdapter !== undefined;
+			},
+			get config() {
+				return config;
+			},
+		})
+	: undefined;
 
 // Typed audio-source model (Task 13): pseudo-sources translated + grouped last,
 // device entries keep their hardware name + backend order. Used ONLY to resolve
@@ -230,7 +237,8 @@ const backendView = $derived(
 async function handleBackendChange(backend: AudioBackend): Promise<void> {
 	// The device's own gate, mirrored: a click can never spend a round-trip to be
 	// refused for something the offering already knew.
-	if (!canSelectAudioBackend(backendView, backend) || backendPending !== undefined) return;
+	if (live?.streaming || !canSelectAudioBackend(backendView, backend) || backendPending !== undefined)
+		return;
 	backendPending = backend;
 	backendError = undefined;
 	try {
@@ -246,7 +254,7 @@ async function handleBackendChange(backend: AudioBackend): Promise<void> {
 		// Release to what the DEVICE applied, never to the typed value.
 		backendApplied = result.applied?.audio_backend ?? backend;
 	} catch {
-		backendError = m["notifications.saveFailed"]();
+		backendError = m['notifications.saveFailed']();
 	} finally {
 		backendPending = undefined;
 	}
@@ -254,6 +262,7 @@ async function handleBackendChange(backend: AudioBackend): Promise<void> {
 
 $effect(() => {
 	if (open && !wasOpen) {
+		live?.onOpen();
 		// Opening: seed the draft from the effective current values.
 		draftCodec = coerceIncomingCodec(audioCodec);
 		draftDelay = clampDelay(audioDelay ?? 0);
@@ -287,18 +296,16 @@ function updateCodec(codec: string): void {
 // Federation-tolerant: `undefined` when `asrc` is absent from config.
 const activeAudioSource = $derived(audioSource);
 
-// Save gate: the audio-support gate + streaming lock. Source selection is no
-// longer validated here (the Source section owns it), so no source-missing block.
-const saveDisabled = $derived(!hasAudioSupport || isStreaming);
+const saveDisabled = $derived(!hasAudioSupport || live?.locked === true);
 
 // Reason for the locked codec select: streaming (cannot apply without a restart)
 // or no active source yet. Mirrors the Select.Root `disabled` condition.
 const codecHasSource = $derived(audioEmbeddedActive || Boolean(activeAudioSource));
 const codecDisabledReason = $derived(
-	isStreaming
-		? m["settings.codecDisabledReason.streaming"]()
+	live?.streaming
+		? m['settings.codecDisabledReason.streaming']()
 		: !codecHasSource
-			? m["settings.codecDisabledReason.noSource"]()
+			? m['settings.codecDisabledReason.noSource']()
 			: undefined,
 );
 
@@ -322,27 +329,31 @@ const resolvedAudio = $derived(
 // backend), the resolved device/pseudo-source label, or a calm "none" fallback
 // when `asrc` is absent (federation tolerance).
 const activeAudioSourceLabel = $derived.by(() => {
+	const liveSourceLabel = live?.sourceLabel(activeAudioSource);
+	if (liveSourceLabel !== undefined) return liveSourceLabel;
 	// An explicit "No audio" sends nothing, so it outranks the source's own sound.
 	if (
 		activeAudioSource !== AUDIO_SOURCE_NO_AUDIO &&
 		(audioEmbeddedActive || resolvedAudio.embedded)
 	)
-		return m["live.source.audioEmbedded"]();
+		return m['live.source.audioEmbedded']();
 	if (resolvedAudio.current) return resolvedAudio.current;
 	if (activeAudioSource === AUDIO_SOURCE_AUTO) return '\u2014';
-	if (!activeAudioSource) return m["settings.noAudioSourceSelected"]();
+	if (!activeAudioSource) return m['settings.noAudioSourceSelected']();
 	return activeAudioEntry ? audioSourceLabel(activeAudioEntry, t) : activeAudioSource;
 });
 const codecTriggerLabel = $derived(
 	draftCodec && audioCodecs
-		? (audioCodecs[draftCodec]?.name ?? m["settings.selectAudioCodec"]())
-		: m["settings.selectAudioCodec"](),
+		? (audioCodecs[draftCodec]?.name ?? m['settings.selectAudioCodec']())
+		: m['settings.selectAudioCodec'](),
 );
 
 // The active entry backs the read-only detail tooltip and the External badge.
 // Both are informational: there is NO rename affordance anywhere in this dialog.
 const activeAudioEntry = $derived(
-	audioSourceEntries.find((entry) => entry.id === activeAudioSource),
+	live?.hidesSource(activeAudioSource)
+		? undefined
+		: audioSourceEntries.find((entry) => entry.id === activeAudioSource),
 );
 const activeAudioSourceDetail = $derived(activeAudioEntry?.detail);
 const activeAudioSourceExternal = $derived(
@@ -354,6 +365,10 @@ const activeAudioSourceExternal = $derived(
 
 async function handleSave() {
 	if (saveDisabled) return;
+	if (live?.streaming) {
+		await live.save();
+		return;
+	}
 	// Codec + delay ONLY — `asrc` is NEVER in this payload (the Source section
 	// is the sole `asrc` writer).
 	const values: AudioConfigValues = {
@@ -372,25 +387,40 @@ async function handleSave() {
 		const result = await (hostAdapter?.setConfig(input) ?? rpc.streaming.setConfig(input));
 		requireAppliedConfig(result);
 	} catch {
-		toast.error(m["notifications.saveFailed"]());
+		toast.error(m['notifications.saveFailed']());
 	} finally {
 		for (const [field] of fields) onRpcResolved(field);
 	}
+}
+
+const displayedDelay = $derived(live?.value ?? draftDelay);
+
+function updateDelay(value: number): void {
+	if (live?.streaming) live.edit(value);
+	else draftDelay = value;
 }
 </script>
 
 <AppDialog
 	bind:open
+	closeOnPrimary={!live?.streaming}
 	icon={Volume2}
 	onPrimary={handleSave}
 	primaryDisabled={saveDisabled}
-	primaryLabel={m["dialogs.save"]()}
-	title={m["general.audioSettings"]()}
+	primaryLoading={live?.pending}
+	{returnFocus}
+	primaryLabel={live?.primaryLabel ?? m['dialogs.save']()}
+	title={m['general.audioSettings']()}
 >
 	<AudioDialogContent
 		gateState={contentGateState}
-		{isStreaming}
-		onOpenEncoder={onOpenEncoder ? () => { open = false; onOpenEncoder(); } : undefined}
+		isStreaming={live?.streaming === true}
+		onOpenEncoder={!live?.streaming && onOpenEncoder
+			? () => {
+					open = false;
+					onOpenEncoder();
+				}
+			: undefined}
 		{audioEmbeddedComingSoon}
 		{activeAudioSourceLabel}
 		{activeAudioSourceDetail}
@@ -402,11 +432,12 @@ async function handleSave() {
 		{codecTriggerLabel}
 		isCodecAllowed={codecAllowedForTransport}
 		onCodecChange={updateCodec}
-		{draftDelay}
+		draftDelay={displayedDelay}
 		delayMin={DELAY_MIN}
 		delayMax={DELAY_MAX}
 		delayStep={DELAY_STEP}
-		onDelayChange={(value) => (draftDelay = value)}
+		{live}
+		onDelayChange={updateDelay}
 		{backendView}
 		{backendPending}
 		{backendError}

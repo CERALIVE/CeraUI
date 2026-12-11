@@ -233,14 +233,22 @@ for (const [locale, theme] of [
 }
 
 for (const theme of ['dark', 'light'] as const) {
-	test(`${theme}: the notice, each of its answers and its confirmation pass axe`, async ({ page }) => {
+	const openNotice = async (page: Page) => {
 		const wire = await attachMutationBlocks(page);
 		wire.device.set(MODEM, { checkable: true, matches: false });
+		// The theme is in storage before the first load, so no second boot applies it.
+		await page.addInitScript((mode) => {
+			localStorage.setItem('theme', JSON.stringify(mode));
+			localStorage.setItem('mode-watcher-mode', mode);
+		}, theme);
 		await page.goto('/');
 		await ensureAuthenticated(page);
-		await setTheme(page, theme);
-		await page.reload();
 		await navigateTo(page, 'network');
+		return wire;
+	};
+
+	test(`${theme}: the refused notice and its confirmation pass axe`, async ({ page }) => {
+		await openNotice(page);
 		await action(page, MODEM, 'check').press('Enter');
 		await expect(outcome(page, MODEM)).toHaveAttribute('data-outcome', 'refused');
 		expect(await runAxe(page, { include: ['[data-testid="mutation-block"]'] })).toEqual([]);
@@ -249,7 +257,10 @@ for (const theme of ['dark', 'light'] as const) {
 		expect(await runAxe(page, { include: ['[data-testid="mutation-block-confirm"]'] })).toEqual([]);
 		await page.keyboard.press('Escape');
 		await expect(confirmation(page)).toBeHidden();
+	});
 
+	test(`${theme}: an unanswered check and its applied answer pass axe`, async ({ page }) => {
+		const wire = await openNotice(page);
 		const release = wire.hold();
 		await action(page, MODEM, 'check').press('Enter');
 		await expect(notice(page, MODEM).getByTestId('mutation-block-working')).not.toBeEmpty();

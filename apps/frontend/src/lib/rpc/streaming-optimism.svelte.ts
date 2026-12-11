@@ -348,10 +348,12 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 			const canRedispatch = () => {
 				if (!isCurrent() || !liveReadAuthorizesResend) return false;
 				noteStopAuthority(action);
+				const status = getStatus();
 				const lifecycle = getStatus(true)?.stream_lifecycle;
 				// A device that settles its own Stop may have adopted another stream:
 				// only a person's press sends to it, even after a rollback hides it.
 				return (
+					status?.stop_restart_required !== true &&
 					lifecycle !== "reconfiguring" &&
 					lifecycle !== "stopping" &&
 					(requested ||
@@ -556,7 +558,12 @@ function createReactiveOptimismStore(): ReactiveOptimismStore {
 		},
 		isRetryBusy: () => busyRetryAction === lifetime,
 		retryStop: () => {
-			if (!stopStuckBannerState || busyRetryAction === lifetime) return;
+			if (
+				!stopStuckBannerState ||
+				busyRetryAction === lifetime ||
+				getStatus()?.stop_restart_required
+			)
+				return;
 			busyRetryAction = lifetime;
 			if (watchdogRunning?.action === lifetime)
 				watchdogRunning.operatorRetry = true;

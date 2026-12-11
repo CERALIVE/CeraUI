@@ -1,6 +1,59 @@
 import { expect, mock, test } from "bun:test";
 import { initControlChannel, isConnected, sendFrame } from "./channel.ts";
-import type { Frame } from "./protocol.ts";
+import { type Frame, StatusSchema } from "./protocol.ts";
+
+test("a connected real control socket confirms the write and delivers the status frame", async () => {
+	const opened = Promise.withResolvers<void>();
+	const received = Promise.withResolvers<unknown>();
+	const frame: Frame = {
+		v: 1,
+		kind: "status",
+		type: "status",
+		cid: crypto.randomUUID(),
+		seq: 1,
+		payload: {},
+	};
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request, server) {
+			if (server.upgrade(request)) return;
+			return new Response(null, { status: 400 });
+		},
+		websocket: {
+			message(_socket, data) {
+				const message: unknown = JSON.parse(String(data));
+				const status = StatusSchema.safeParse(message);
+				if (status.success && status.data.cid === frame.cid)
+					received.resolve(status.data);
+			},
+		},
+	});
+	try {
+		await initControlChannel({
+			canDial: () => true,
+			resolveEndpoint: () => ({
+				url: `ws://127.0.0.1:${server.port}`,
+				host: "127.0.0.1",
+				pinned: true,
+			}),
+			getControlToken: () => undefined,
+			logger: {
+				info: (message) => {
+					if (message.includes("sending device.hello")) opened.resolve();
+				},
+				warn() {},
+				error() {},
+			},
+		});
+		await opened.promise;
+		expect(await sendFrame(frame)).toBe(true);
+		expect(await received.promise).toEqual(frame);
+	} finally {
+		await initControlChannel({ canDial: () => false });
+		await server.stop(true);
+	}
+}, 2000);
 
 test("a refused real control socket handles error and close without an uncaught exception or a disconnected send", async () => {
 	const listener = Bun.listen({
@@ -54,14 +107,14 @@ test("a refused real control socket handles error and close without an uncaught 
 				return setTimeout(fn, ms);
 			},
 		});
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
 		await closed.promise;
 		expect(uncaught).not.toHaveBeenCalled();
 		expect(events).toEqual(["error", "close"]);
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toStartWith("control-channel: socket error:");
 		expect(isConnected()).toBe(false);
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
 	} finally {
 		clearTimeout(deadline);
 		await initControlChannel({ canDial: () => false });

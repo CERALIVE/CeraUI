@@ -1,5 +1,10 @@
 import { logger } from "../../helpers/logger.ts";
 import { emitEvent } from "../events/emit.ts";
+import { reportActiveProfile } from "../remote-control/active-profile-reporter.ts";
+import {
+	hasStreamRuntimeObservation,
+	noteStreamRuntimeObserved,
+} from "../system/stream-reconciliation-latch.ts";
 import { admitAndPrepareStreamStart } from "../system/update-orchestrator/runtime.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { noteStreamStopped } from "./armed-stream-marker.ts";
@@ -22,8 +27,11 @@ import {
 import { awaitRecoveryBarrier, isRecoveryPending } from "./recovery-barrier.ts";
 import { newAttemptId } from "./start-failure-taxonomy.ts";
 import {
+	clearStreamStopOutcome,
 	getStreamLifecycleState,
+	noteStreamStopHandback,
 	seedStreamLifecycleState,
+	setStreamStopRestartRequired,
 	updateStreamLifecycleState,
 } from "./stream-lifecycle-status.ts";
 import type { StreamSessionOrchestratorDeps } from "./stream-session-orchestrator.ts";
@@ -43,42 +51,58 @@ function recordEvent(publish: () => void): void {
 	try {
 		publish();
 	} catch {
-		// Event history must not alter stream control or later hooks.
+		// A record of the transition must not alter stream control or later hooks.
 	}
 }
 
-let streamStartedAt: number | undefined;
+function reportStreamEnded(
+	cause: Parameters<typeof noteStreamStopped>[0],
+	durationSec?: number,
+): void {
+	recordEvent(() =>
+		emitEvent("stream_stopped", {
+			cause,
+			...(durationSec === undefined ? {} : { durationSec }),
+		}),
+	);
+}
 
 export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	initialLiveness: initialOtaStreamLiveness,
 	createAttemptId: newAttemptId,
 	setStreamingStatus: updateStatus,
+	noteStopHandback: noteStreamStopHandback,
+	clearStopOutcome: clearStreamStopOutcome,
+	setStopRestartRequired: setStreamStopRestartRequired,
 	getStreamingStatus: getIsStreaming,
 	stopRuntime: stopGeneration,
 	retireRuntime: retireGenerationResources,
 	queryRuntime: queryEngineRuntimeStreaming,
+	onRuntimeObserved: noteStreamRuntimeObserved,
+	hasRuntimeObservation: hasStreamRuntimeObservation,
 	streamAuthority: () => getStreamingBackend().authorityPeer(),
 	stopTarget: () => getStreamingBackend().stopTarget(),
 	upgradeStop: () => getStreamingBackend().upgradeBoundStop(),
 	onEngineUnavailable: () => requestEngineReachabilityCheck("start"),
-	seedLifecycleState: (state) => {
-		streamStartedAt = undefined;
-		seedStreamLifecycleState(state);
-	},
-	setLifecycleState: (state) => {
+	seedLifecycleState: seedStreamLifecycleState,
+	setLifecycleState: (state, profile) => {
 		const previous = getStreamLifecycleState();
-		updateStreamLifecycleState(state, getStreamingBackend().authorityPeer());
+		updateStreamLifecycleState(
+			state,
+			getStreamingBackend().authorityPeer(),
+			profile,
+		);
 		if (previous === "starting" && state === "streaming") {
-			streamStartedAt = Date.now();
 			recordEvent(() => emitEvent("stream_started", {}));
 		}
-		if (previous !== "stop_failed" && state === "stop_failed")
-			recordEvent(() => emitEvent("stream_stop_failed", {}));
 		if (
 			previous === "reconfiguring" &&
 			(state === "streaming" || state === "idle" || state === "reconciling")
 		)
 			recordEvent(() => emitEvent("stream_reconfigured", { outcome: state }));
+		// Settled again: a hub that reconnected meanwhile hears the profile now.
+		if (state === "idle" || state === "streaming")
+			recordEvent(() => reportActiveProfile());
 	},
 	invariantViolation: (from, to) => {
 		logger.error("stream-session illegal lifecycle transition", { from, to });
@@ -98,10 +122,11 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	changeRuntimeConfig: changeEngineRuntimeConfig,
 	publishConfigChangePhase: broadcastConfigChangePhase,
 	// Lazy graph edges retain initialization order; ownership is checked after import.
-	onStreamCommitted: (current) => {
+	onStreamCommitted: (current, source) => {
+		if (source === undefined) return;
 		void import("./sources.ts")
 			.then(({ noteStreamedSourceCommitted }) => {
-				if (current()) noteStreamedSourceCommitted();
+				if (current()) noteStreamedSourceCommitted(source);
 			})
 			.catch((error) =>
 				logger.warn("stream commit bookkeeping failed", { error }),
@@ -125,15 +150,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	unmarkStreamingForOta: clearOtaStreamingMarker,
 	onStreamStopped: (cause) => {
 		noteStreamStopped(cause);
-		recordEvent(() =>
-			emitEvent("stream_stopped", {
-				cause,
-				durationSec:
-					streamStartedAt === undefined
-						? 0
-						: Math.max(0, (Date.now() - streamStartedAt) / 1000),
-			}),
-		);
-		streamStartedAt = undefined;
 	},
+	onStopConfirmed: reportStreamEnded,
+	onStopFailed: () => recordEvent(() => emitEvent("stream_stop_failed", {})),
 };

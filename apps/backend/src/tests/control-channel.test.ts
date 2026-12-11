@@ -47,7 +47,10 @@ function makeFakeSocket(
 	const closeListeners: Array<() => void> = [];
 	const sent: string[] = [];
 	const socket: ControlSocket = {
-		send: (data) => sent.push(data),
+		send: (data, complete) => {
+			sent.push(data);
+			complete();
+		},
 		ping: () => {},
 		close: () => {},
 		onOpen: (listener) => openListeners.push(listener),
@@ -221,13 +224,27 @@ describe("control channel when paired", () => {
 			payload: {},
 		};
 
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
 
 		h.sockets[0]?.fireOpen();
-		expect(sendFrame(frame)).toBe(true);
+		expect(await sendFrame(frame)).toBe(true);
 
 		h.sockets[0]?.fireClose();
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
+	});
+
+	test("a late close from the retired socket does not disconnect its replacement", async () => {
+		const retired = harness();
+		await initControlChannel(retired.deps);
+		retired.sockets[0]?.fireOpen();
+
+		const replacement = harness();
+		await initControlChannel(replacement.deps);
+		replacement.sockets[0]?.fireOpen();
+		retired.sockets[0]?.fireClose();
+
+		expect(isConnected()).toBe(true);
+		expect(replacement.timers).toEqual([]);
 	});
 });
 

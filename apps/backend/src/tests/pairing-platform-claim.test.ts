@@ -1,9 +1,19 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	spyOn,
+	test,
+} from "bun:test";
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { call } from "@orpc/server";
 import { getConfig } from "../modules/config.ts";
 import { canDialControlChannel } from "../modules/identity/index.ts";
+import * as dns from "../modules/network/dns.ts";
 import {
 	completePlatformPairing,
 	getPlatformUrl,
@@ -14,6 +24,8 @@ import { getRemoteWebSocket } from "../modules/remote/remote.ts";
 import { createContext } from "../rpc/context.ts";
 import { completePairingProcedure } from "../rpc/procedures/pairing.procedure.ts";
 import type { RPCContext, SocketData } from "../rpc/types.ts";
+import { disconnectRemote } from "./helpers/remote-privacy-socket.ts";
+import { StubRemoteSocket } from "./helpers/status-client.ts";
 
 const SERIAL = "CERATESTSERIAL22";
 const PLATFORM_URL = "https://platform.test.example";
@@ -33,6 +45,38 @@ let savedDeviceType: string | undefined;
 let fetchSpy: ReturnType<typeof spyOn> | undefined;
 let savedConfigFile: string | undefined;
 
+// The claim reconnects the remote; no timeout it queues may outlive this file.
+const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+const { setTimeout: startTimer, clearTimeout: cancelTimer } = globalThis;
+
+beforeAll(() => {
+	globalThis.setTimeout = ((
+		run: (...args: unknown[]) => void,
+		ms?: number,
+		...args: unknown[]
+	) => {
+		const timer = startTimer(() => {
+			pendingTimers.delete(timer);
+			run(...args);
+		}, ms);
+		pendingTimers.add(timer);
+		return timer;
+	}) as typeof setTimeout;
+	globalThis.clearTimeout = ((timer?: ReturnType<typeof setTimeout>) => {
+		if (timer !== undefined) pendingTimers.delete(timer);
+		cancelTimer(timer);
+	}) as typeof clearTimeout;
+});
+
+afterAll(() => {
+	globalThis.setTimeout = startTimer;
+	globalThis.clearTimeout = cancelTimer;
+	const left = [...pendingTimers];
+	for (const timer of left) cancelTimer(timer);
+	expect(left).toEqual([]);
+	expect(getRemoteWebSocket()).toBeUndefined();
+});
+
 beforeEach(() => {
 	savedPlatformUrl = process.env.PLATFORM_URL;
 	savedNodeEnv = process.env.NODE_ENV;
@@ -49,7 +93,6 @@ beforeEach(() => {
 
 afterEach(() => {
 	fetchSpy?.mockRestore();
-	getRemoteWebSocket()?.terminate();
 	if (savedPlatformUrl === undefined) delete process.env.PLATFORM_URL;
 	else process.env.PLATFORM_URL = savedPlatformUrl;
 	if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -331,6 +374,12 @@ describe("completePlatformPairing — real POST /api/claim", () => {
 			),
 		);
 
+		// The claim reconnects the remote: answer its lookup so it opens the stub.
+		const lookup = spyOn(dns, "dnsCacheResolve").mockResolvedValue({
+			addrs: ["127.0.0.1"],
+			fromCache: false,
+		});
+
 		const rpc = await openRpcContext();
 		try {
 			const result = await call(
@@ -348,7 +397,11 @@ describe("completePlatformPairing — real POST /api/claim", () => {
 			expect(getConfig().remote_key).toBe(CLAIM_RESPONSE.deviceToken);
 			expect(getConfig().device_id).toBe(CLAIM_RESPONSE.deviceId);
 			expect(canDialControlChannel()).toBe(true);
+			expect(getRemoteWebSocket()).toBeInstanceOf(StubRemoteSocket);
 		} finally {
+			// Also forgets the token's keys as told; beforeEach clears them.
+			disconnectRemote();
+			lookup.mockRestore();
 			rpc.close();
 		}
 	});

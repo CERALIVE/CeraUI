@@ -61,10 +61,12 @@ const configChange = vi.hoisted(() => ({
 }));
 // The device's own word on the session, which the composition lane reads when
 // it sends a write.
-const session = vi.hoisted(() => ({ streaming: false }));
+const session = vi.hoisted(() => ({ streaming: false, reconfiguring: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfigChange: () => configChange.view,
 	getIsStreaming: () => session.streaming,
+	getStatus: () =>
+		session.reconfiguring ? { stream_lifecycle: "reconfiguring" } : undefined,
 }));
 vi.mock("$lib/stores/navigation-lazy", () => ({
 	navigateToDestination: () => undefined,
@@ -87,6 +89,7 @@ afterEach(() => {
 	cleanup();
 	setConfig.mockReset();
 	configChange.view = undefined;
+	session.reconfiguring = false;
 });
 
 function capture(id: string, displayName: string): CaptureStreamSource {
@@ -491,6 +494,14 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 				.getByTestId("composition-layout-selector")
 				.getAttribute("aria-busy"),
 		).toBe("true");
+		expect(radio("pbp-left-right").hasAttribute("disabled")).toBe(true);
+		await fireEvent.click(radio("pbp-left-right"));
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+
+	it("streaming: the current lifecycle also holds writes before engine admission", async () => {
+		session.reconfiguring = true;
+		renderCard(true);
 		expect(radio("pbp-left-right").hasAttribute("disabled")).toBe(true);
 		await fireEvent.click(radio("pbp-left-right"));
 		expect(setConfig).not.toHaveBeenCalled();
