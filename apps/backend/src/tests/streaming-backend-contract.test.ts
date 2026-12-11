@@ -900,16 +900,76 @@ describe("CerastreamBackend behavioural contract", () => {
 		await backend.start(STREAM_CONFIG, RUN_OPTS);
 		await backend.settle();
 
-		const applied = backend.setBitrate({ max_br: 9000 });
-		expect(applied).toBe(9000);
+		fake.client.setBitrate = async (params) => {
+			fake.calls.push({ op: "set-bitrate", params });
+			return { applied: { max_bitrate: 8500 }, bitrate_control: "encoder" };
+		};
+		const applied = await backend.setBitrate({ max_br: 9000 });
+		expect(applied).toBe(8500);
 		await backend.settle();
 
-		expect(config.max_br).toBe(9000);
+		expect(config.max_br).toBe(8500);
 		expect(saveCount()).toBeGreaterThan(0);
 		const sb = fake.calls.find((c) => c.op === "set-bitrate");
 		expect(
 			(sb?.params as { max_bitrate: number } | undefined)?.max_bitrate,
 		).toBe(9000);
+	});
+
+	test.each(["refused", "source-fixed"] as const)(
+		"setBitrate does not save a live ceiling the engine reports as %s",
+		async (outcome) => {
+			const { backend, fake, config, saveCount } = makeBackend();
+			await backend.start(STREAM_CONFIG, RUN_OPTS);
+			const reached = deferred<void>();
+			const answer = deferred<void>();
+			fake.client.setBitrate = async ({ max_bitrate }) => {
+				reached.resolve(undefined);
+				await answer.promise;
+				if (outcome === "refused")
+					throw new CerastreamRpcError(-32602, "graph unavailable", "", 1);
+				return { applied: { max_bitrate }, bitrate_control: "source-fixed" };
+			};
+
+			const pending = backend.setBitrate({ max_br: 9000 });
+			await reached.promise;
+			const whilePending = config.max_br;
+			answer.resolve(undefined);
+			const result = await pending;
+			await backend.settle();
+
+			expect({
+				whilePending,
+				saved: config.max_br,
+				writes: saveCount(),
+				result,
+			}).toEqual({
+				whilePending: 8000,
+				saved: 8000,
+				writes: 0,
+				result: undefined,
+			});
+		},
+	);
+
+	test("a queued reload cannot undo the ceiling a pending live write applies", async () => {
+		const { backend, fake } = makeBackend();
+		await backend.start(STREAM_CONFIG, RUN_OPTS);
+		const gate = deferred<void>();
+		fake.client.setBitrate = async () => {
+			await gate.promise;
+			return { applied: { max_bitrate: 8500 }, bitrate_control: "encoder" };
+		};
+
+		const pending = backend.setBitrate({ max_br: 9000 });
+		backend.reloadConfig();
+		gate.resolve(undefined);
+		expect(await pending).toBe(8500);
+		await backend.settle();
+
+		expect(
+			fake.calls.find((call) => call.op === "reload-config")?.params,
+		).toMatchObject({ bitrate: { max_bitrate: 8500 } });
 	});
 
 	test("setBitrate persists without IPC when not streaming", async () => {

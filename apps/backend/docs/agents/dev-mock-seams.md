@@ -347,16 +347,31 @@ one session never writes the choice. These rules carry it:
 - **The probe rides `getSshStatus`'s existing `Promise.all`** beside the
   active/hash probes, and `enabled` joins the broadcast change key — so a boot
   arming that changes with nothing else re-broadcasts exactly once.
-- **The outcome is DEVICE-CONFIRMED.** `setSshPersistent` returns whether the
-  re-probe agrees, so a runner that resolved against a unit that did not take is
-  reported as a failure rather than a silent success.
+- **Success requires both confirmation and a completed config write.** The
+  setter reads the previous unit state before changing it and refuses states
+  other than `enabled` and `disabled`, which the inverse command can restore.
+  An enable/disable error or timeout can happen after systemd changes the unit
+  files. After any failed attempt (including confirmation or save), the setter
+  tries to restore the previous unit state unless the confirmation already
+  showed that state. It then re-probes. If rollback did not restore the unit,
+  the backend logs the discrepancy and publishes the observed state. If the
+  final probe is unreadable, it logs the unknown outcome and does not publish
+  a guessed boot state. Partial stdout from a timed-out probe is not confirmation.
 
 The setter's complete command, confirmation/status probe and config save share
 one FIFO promise chain with boot reconciliation. The next writer starts only
 after the previous writer settles, so an older delayed status probe cannot save
 over a later confirmed choice. After successful queued requests, the unit and
-saved field reflect the last request. Failed or unconfirmed requests do not
-save; a rejection remains visible to its caller without poisoning the queue.
+saved field reflect the last request. The candidate reaches live config only
+after the write completes, so a failed change or boot adoption is not included
+in an unrelated save. A rejection does not poison the queue.
+
+Before trying to mutate the unit, the setter durably records
+`ssh-persistence.pending` beside the shared config. Without that protection it
+refuses the command. It clears only a fence it created, after saving the new
+choice or confirming a settled rollback. An inherited fence may be evidence
+about another slot, so a later explicit save does not remove it. The fence
+contains no preference and does not override a value in `config.json`.
 
 At boot, `main.ts` awaits provisioning, then password sync, then
 `reconcileSshPersistence(passwordSynced)` before the status probe. The explicit
@@ -364,9 +379,10 @@ sync outcome prevents enabling and starting SSH with a password that did not
 reach this slot. Reconciliation reads the raw unit state, because the boolean
 wire status intentionally maps both masks and probe failures to false:
 
-- With no saved choice, record only an exact `enabled` or `disabled` reading
-  without changing the unit. Damaged-config recovery discards non-credential
-  fields, so a rebuilt config follows the same adoption path.
+- With no saved choice and no fence, record only an exact `enabled` or
+  `disabled` reading without changing the unit. An existing or unreadable
+  fence blocks adoption even after a damaged-config rebuild. The unit is left
+  alone and the operator can save an explicit choice.
 - Saved true plus disabled runs `enable ssh`, then `start ssh`, only with a
   persisted `ssh_pass` and successful password sync on this boot.
 - Saved false plus enabled runs `disable ssh` and leaves any running session
@@ -376,8 +392,8 @@ wire status intentionally maps both masks and probe failures to false:
   reconciliation performs no probe, command or write.
 
 The boot restore uses the existing service/persistence runners. It needs no
-image change, RAUC hook or extra state file. This is host-tested behavior, not
-physical slot-update qualification.
+image change or RAUC hook. This is host-tested behavior, not physical
+slot-update qualification.
 
 The RPC is `system.sshSetPersistent` (`.strict()` input, same `authedProcedure` +
 streaming/updating gate as its sibling SSH mutations). Operator surface and its

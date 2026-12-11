@@ -44,10 +44,18 @@ board. Changing pacing/start-limit policy remains an owner/image decision.
 
 Every file CeraUI's backend writes at runtime, grouped by durability
 category. "Atomic" means the write goes through `writeFileAtomicSync`
-(`apps/backend/src/helpers/config-loader.ts:278`): write to a sibling temp
-file, `fsync`, then `rename` over the target — a crash mid-write can never
-leave a truncated or half-written file on disk, because POSIX `rename` is
-atomic. The exact temp-file name is:
+(`apps/backend/src/helpers/config-loader.ts`): write to a sibling temp file,
+`fsync` the file, `rename` it over the target, then `fsync` the parent directory
+to persist the new directory entry. The rename atomically publishes the complete
+file. A directory `fsync` failure after the rename is logged, not thrown: the new
+file is already the saved state, so a throw from the writer always means the
+target was left unchanged and callers may safely undo their own state. Writers
+that need a confirmed durable rename run a parent-directory `fsync` that
+throws: the SSH boot fence through `syncParentDirectory`, the update
+orchestrator through its own `syncOrchestratorDirectory`. An optional
+`mode` is set on the temp file before any bytes are written, so the modem
+credential store, the FCC unlock policy and the Bluetooth preference are never
+published at the umask's mode. The exact temp-file name is:
 
 ```
 .<basename>.<pid>.tmp
@@ -89,11 +97,13 @@ notification obligation or cross-process exactly-once guarantee.
 
 The optional `ssh_persistent` boolean in `config.json` stores the operator's
 SSH-at-boot choice across OS slots. `setSshPersistent` saves it after the unit
-confirms the change. Boot adopts the unit's enabled/disabled state when the
-field is absent; otherwise it reconciles the saved choice after SSH password
-sync. A mask is never changed, errors do not block boot, and temporary SSH
-Start/Stop never writes this field. A damaged-config rebuild loses the choice
-and adopts the current unit without changing it. See the
+confirms the change. Boot adopts the unit's enabled/disabled state only when the
+field and the separate `/data`-backed `ssh-persistence.pending` fence are both
+absent. The fence is flushed before the setter changes the unit, and survives
+a damaged-config rebuild, so no later startup can adopt an unresolved rejected
+change. A saved choice still wins and is reconciled after SSH password sync.
+A mask is never changed, errors do not block boot, and temporary SSH Start/Stop
+never writes this field. See the
 [SSH module contract](../apps/backend/docs/agents/dev-mock-seams.md#ssh-boot-persistence-is-a-second-axis-not-a-side-effect-exists).
 
 Streaming format settings keep their existing saved keys and defaults.
@@ -197,9 +207,9 @@ transient behavior.
 **Durability guarantees.**
 
 - **Atomic write** — every `recordDismissal` re-serializes the whole set and writes
-  it through `writeFileAtomicSync` (temp file → `fsync` → `rename`), so a crash
-  mid-write leaves the previously-committed file intact; a torn write can never
-  corrupt the committed dismissals.
+  it through `writeFileAtomicSync` (temp file → file `fsync` → `rename` →
+  directory `fsync`). Readers see complete records, and a successful write
+  persists the new directory entry.
 - **Ordinary-key LRU bound** — ordinary keys are capped
   (`DEFAULT_MAX_DISMISSALS = 256`). Recording past the cap evicts the oldest ordinary
   dismissal; re-recording an existing key refreshes its recency. The same cap applies
@@ -229,8 +239,10 @@ transient behavior.
 
 Portal logins retain the existing `/data/ceralive/modem-credentials.json` store
 (`modules/modems/modem-credentials.ts`): permission-protected plaintext, mode
-0600, written through its existing temp/fsync/chmod/rename sequence. This is not
-encryption and does not introduce a new storage abstraction.
+0600, written through `writeFileAtomicSync` with mode 0600 (set on the temp
+file before the rename publishes it), then a parent directory `fsync` so a saved login survives a power cut. A failed directory
+`fsync` is logged without the secret; the device keeps the published login.
+This is not encryption and does not introduce a new storage abstraction.
 
 `modems.setCredentials` verifies its request-local candidate before writing.
 Rejected, unreachable, unsupported-profile and locked-out attempts never enter
