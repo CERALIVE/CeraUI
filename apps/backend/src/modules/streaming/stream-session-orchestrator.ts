@@ -36,6 +36,7 @@ import {
 import { classifyConfigChangeDispatchError as classifyDispatchError } from "./config-change-bridge.ts";
 import { stagedChangeSettled } from "./config-change-staging.ts";
 import { withRuntimeObservationOwner } from "./engine-runtime-observation.ts";
+import { createFailedApplyEnds } from "./failed-apply-end.ts";
 import {
 	type LifecycleAdmission,
 	type LifecycleLease,
@@ -255,6 +256,8 @@ export type StreamSessionOrchestratorDeps = {
 		durationSec?: number,
 	) => void;
 	readonly onStopFailed?: () => void;
+	/** Stores the Events row for a failed live settings change; `true` once stored. */
+	readonly onFailedApplyStreamEnd?: (stream: string) => boolean;
 	/**
 	 * The LifecycleInterlock acquisition (`lifecycle-admission.ts`). ABSENT means
 	 * "no interlock" — the lease is PROCESS-WIDE and `bun test` runs one process,
@@ -476,12 +479,15 @@ export function createStreamSessionOrchestrator(
 		deadlineMs: stopDeadlineMs,
 		onRetired: () => reconcileAfterStop(),
 	});
+	const applyEnds = createFailedApplyEnds(
+		(id) => deps.onFailedApplyStreamEnd?.(id) ?? true,
+	);
 	const stopWithinDeadline = (
 		generation: number,
 		confirmUnknown = false,
 		request: StopRequest = {},
-	) =>
-		cleanup.run(
+	) => {
+		const settled = cleanup.run(
 			generation,
 			confirmUnknown,
 			{
@@ -500,6 +506,16 @@ export function createStreamSessionOrchestrator(
 				? AUTHORITY_STOP_BACKSTOP_MS
 				: undefined,
 		);
+		const { facts } = request;
+		if (facts !== undefined) {
+			// Registered before any caller's continuation, so reportStopRelease sees the claim.
+			const read = () => {
+				if (applyEnds.ended(facts)) facts.endClaimed = true;
+			};
+			void settled.then(read, read);
+		}
+		return settled;
+	};
 	const transition = ownership.transition;
 
 	/** A Stop's facts, fixed at admission: everything later reads these, never the latest. */
@@ -534,7 +550,7 @@ export function createStreamSessionOrchestrator(
 	const reportStopRelease = ({ facts, stream: stopped }: StopRecord): void => {
 		if (stream !== stopped) return;
 		newStream();
-		if (!facts.retiringLive) return;
+		if (!facts.retiringLive || facts.endClaimed) return;
 		facts.retiringLive = false;
 		reportEnd(facts.cause ?? "engine_loss", stopped.live ?? {});
 	};
@@ -1069,6 +1085,7 @@ export function createStreamSessionOrchestrator(
 	const noteEngineStatus = (
 		event: Extract<EventParams, { type: "status" }>,
 	): void => {
+		applyEnds.retry();
 		if (event.state === "idle" && event.streaming === false) {
 			// On an authority peer an Idle frame starts release observation, not Idle.
 			if (hold() !== undefined || deps.streamAuthority?.() === true) {
@@ -1904,6 +1921,7 @@ export function createStreamSessionOrchestrator(
 		if (!transition("reconfiguring")) return { result: "busy" };
 		const owner = ownership.invalidate();
 		const changedStream = stream;
+		const reportApplyEnd = applyEnds.arm(deps.stopTarget?.());
 
 		let settleObserved!: (outcome: EngineConfigChangeOutcome) => void;
 		const observed = new Promise<EngineConfigChangeOutcome>((resolve) => {
@@ -1955,6 +1973,10 @@ export function createStreamSessionOrchestrator(
 			if (timer !== undefined) cancelTimeout(timer);
 			if (activeChange === change) activeChange = undefined;
 		}
+		// Only the engine's verdict confirms a failure; a local deadline or lost reply does not.
+		reportApplyEnd(
+			outcome.phase === "rollback_failed" && outcome.local !== true,
+		);
 		const reason =
 			outcome.reason === undefined ? {} : { reason: outcome.reason };
 		const publishVerdict = () => {

@@ -71,6 +71,7 @@ export const DETAILS: { readonly [C in EventCode]: Detail<C> | null } = {
 	stream_started: null,
 	stream_stopped: (params) => variant("stream_stopped", params.cause),
 	stream_stop_failed: () => plain("stream_stop_failed"),
+	stream_config_change_ended: null,
 	stream_start_retrying: (params, locale) =>
 		withValues("stream_start_retrying", {
 			attempt: number(params.attempt, locale),

@@ -3385,6 +3385,7 @@
 	"timeline.unknown.detail": "لا يستطيع هذا الإصدار من الشاشة وصفه. تُظهر السجلات الخام حول هذا الوقت ما حدث.",
 	"timeline.stream_started.title": "بدأ البث",
 	"timeline.stream_stopped.title": "توقف البث",
+	"timeline.stream_config_change_ended.title": "تعذّر تغيير الإعدادات وانتهى البث",
 	"timeline.stream_stopped.detail.operator": "أُوقف من عناصر التحكم.",
 	"timeline.stream_stopped.detail.engine_loss": "أُوقف لأن محرك البث فُقد.",
 	"timeline.stream_stopped.detail.reconfigure": "أُوقف لتطبيق إعدادات جديدة.",

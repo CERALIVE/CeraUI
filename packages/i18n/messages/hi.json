@@ -3325,6 +3325,7 @@
 	"timeline.unknown.detail": "स्क्रीन का यह संस्करण इसका वर्णन नहीं कर सकता। इस समय के आसपास के रॉ लॉग दिखाते हैं कि क्या हुआ।",
 	"timeline.stream_started.title": "स्ट्रीम शुरू हुई",
 	"timeline.stream_stopped.title": "स्ट्रीम रुकी",
+	"timeline.stream_config_change_ended.title": "सेटिंग्स नहीं बदली जा सकीं और स्ट्रीम खत्म हो गई",
 	"timeline.stream_stopped.detail.operator": "कंट्रोल से रोकी गई।",
 	"timeline.stream_stopped.detail.engine_loss": "रोकी गई क्योंकि स्ट्रीमिंग इंजन खो गया।",
 	"timeline.stream_stopped.detail.reconfigure": "नई सेटिंग्स लागू करने के लिए रोकी गई।",

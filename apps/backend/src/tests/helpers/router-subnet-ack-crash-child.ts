@@ -7,8 +7,9 @@ import {
 	setMutationJournalDeps,
 } from "../../modules/modems/mutation-journal.ts";
 import { routerUsbSysfs } from "../../modules/modems/router-subnet-recovery-device.ts";
+import { importReadyInput } from "./import-ready-child.ts";
 
-const [dir, key, mode] = process.argv.slice(2);
+const [dir, key, mode]: string[] = JSON.parse(await importReadyInput());
 if (!dir || !key)
 	throw new Error("crash fixture needs a private journal and key");
 if (mode === "gone") {

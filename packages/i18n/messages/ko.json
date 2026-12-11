@@ -3105,6 +3105,7 @@
 	"timeline.unknown.detail": "이 화면 버전으로는 설명할 수 없습니다. 이 시점 근처의 원본 로그에서 무슨 일이 있었는지 확인할 수 있습니다.",
 	"timeline.stream_started.title": "스트림 시작됨",
 	"timeline.stream_stopped.title": "스트림 중지됨",
+	"timeline.stream_config_change_ended.title": "설정 변경 실패로 스트림 종료됨",
 	"timeline.stream_stopped.detail.operator": "컨트롤에서 중지했습니다.",
 	"timeline.stream_stopped.detail.engine_loss": "스트리밍 엔진이 끊겨 중지되었습니다.",
 	"timeline.stream_stopped.detail.reconfigure": "새 설정을 적용하려고 중지했습니다.",
