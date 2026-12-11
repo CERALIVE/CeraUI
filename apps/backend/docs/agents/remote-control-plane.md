@@ -77,7 +77,10 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
 - **Authenticated remote configuration [EXISTS].** The config projection omits
   only the internal `pairing_secret` from legacy initial config, v2 config
   wrappers, command results and self-fencing apply/commit/rollback results.
-  Device-side rollback snapshots stay complete. The seed has no UI consumer;
+  Result snapshots still carry the complete projected config. The watchdog
+  restores only fields the unconfirmed command wrote; camera picks and other
+  independent saves remain. `network.reconfig` still accepts `ssh_pass` for the
+  legacy owner SSH config save. The seed has no UI consumer;
   its dedicated registration through `POST /api/device/pairing-secret` is
   unchanged. Previously received copies are NOT erased.
 - **Owner control and trusted delegates [EXISTS].** All other existing config
