@@ -65,7 +65,10 @@ import {
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
-import { followLiveAudio } from "../../modules/streaming/armed-stream-marker.ts";
+import {
+	followLiveAudio,
+	pinnedLaunchedAudio,
+} from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
@@ -99,7 +102,10 @@ import {
 	getApplyNowGate,
 	supportsCaptureSelectionClear,
 } from "../../modules/streaming/config-change-bridge.ts";
-import { stageApplyNowFields } from "../../modules/streaming/config-change-candidate.ts";
+import {
+	changesRunningStream,
+	stageApplyNowFields,
+} from "../../modules/streaming/config-change-candidate.ts";
 import {
 	abandonStagedConfigChange,
 	changeConfigDelta,
@@ -916,6 +922,30 @@ export const setConfigProcedure = liveWriteProcedure
 			});
 			return { success: false, error: compositionWrite.error, applied: {} };
 		}
+		// A layout-only edit of the running inset (no camera named) keeps the camera
+		// it runs: merged onto the composition this process launched and followed,
+		// as the saved one is merged onto its own. A stream with no launch record
+		// (adopted after a restart, or under mocks) takes the saved one, as before.
+		const launched =
+			input.composition === undefined &&
+			input.composition_patch?.secondary_input_id === undefined &&
+			changesRunningStream(input)
+				? pinnedLaunchedAudio()
+				: undefined;
+		const runningWrite =
+			launched &&
+			resolveCompositionWrite(
+				input,
+				launched.composition,
+				getLastCapabilities(),
+			);
+		if (runningWrite && "error" in runningWrite) {
+			logger.warn("setConfig: the running stream cannot take this layout", {
+				module: "streaming",
+				error: runningWrite.error,
+			});
+			return { success: false, error: runningWrite.error, applied: {} };
+		}
 		if (compositionWrite.composition !== undefined)
 			input.composition = compositionWrite.composition;
 		delete input.composition_rect;
@@ -963,6 +993,7 @@ export const setConfigProcedure = liveWriteProcedure
 			inputMode: effectiveInputMode,
 			sources: sourcesSnapshot,
 			derivedClears: staleOverrides,
+			runningComposition: runningWrite?.composition ?? undefined,
 		});
 		if (
 			marker !== undefined &&

@@ -146,6 +146,18 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
 - Live, the composed composition is staged as one apply-now change and kept
   only once the engine reports it applied; a refusal leaves the running
   composition saved.
+- Live, a layout-only change (a preset, `custom`, the opacity or a placement;
+  no second input named) is merged onto the composition the running stream
+  was launched with, kept current by every applied live change, and
+  separately onto the saved composition. The engine and the restoration
+  record get the running result; `config.json` gets the saved one (the staged
+  `saved_composition`). So a second input saved for the next start never
+  reaches the running stream this way, and the running one never overwrites
+  the saved one. With no inset running, the change is refused as
+  `composition_off`. Naming a second input, a whole composition and `null` are
+  unchanged. A stream with no launch record (one this process adopted instead
+  of launching, or any stream under mocks) still merges onto the saved
+  composition.
 - Under mocks, a layout-only live change goes to `changeMockComposition`, so
   the mock stack applies it; other live changes still go to the engine client.
 

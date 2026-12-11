@@ -64,7 +64,8 @@ function writeFields(fields: StagedConfigFields): void {
 			: { composition: composition ?? undefined }),
 	} as Parameters<typeof followLiveAudio>[0]);
 	const config = getConfig() as unknown as MutableConfig;
-	const { source_stable_id, ...values } = fields;
+	const { source_stable_id, saved_composition, ...values } = fields;
+	if (saved_composition !== undefined) values.composition = saved_composition;
 	for (const [key, value] of Object.entries(values)) {
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;

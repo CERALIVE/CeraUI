@@ -16,6 +16,9 @@ export const INFLIGHT_MARKER_FILE = "config.inflight.json";
 
 const stagedFieldsSchema = z.object({
 	composition: compositionConfigSchema.nullable().optional(),
+	// A live layout-only edit keeps each camera: `composition` is what the
+	// running stream gets, this the saved composition written instead. Never sent.
+	saved_composition: compositionConfigSchema.nullable().optional(),
 	source: z.string().optional(),
 	pipeline: z.string().optional(),
 	selected_video_input: z.string().nullable().optional(),
@@ -38,7 +41,12 @@ export type StagedConfigFields = z.infer<typeof stagedFieldsSchema>;
  * `null` clear exists only in a candidate, never in the preceding running state.
  */
 const previousFieldsSchema = stagedFieldsSchema
-	.omit({ resolution: true, framerate: true, selected_video_input: true })
+	.omit({
+		resolution: true,
+		framerate: true,
+		selected_video_input: true,
+		saved_composition: true,
+	})
 	.extend({
 		resolution: z.string().optional(),
 		framerate: z.number().optional(),
