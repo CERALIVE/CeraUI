@@ -28,7 +28,10 @@ import type {
 	UnclaimedAdapter,
 } from "@ceraui/rpc/schemas";
 import type WebSocket from "ws";
-import { rememberConfigSent } from "../../rpc/config-broadcast.ts";
+import {
+	configMessage,
+	rememberConfigSent,
+} from "../../rpc/config-broadcast.ts";
 import {
 	BLUETOOTH_EVENT,
 	getBluetoothStatusMessage,
@@ -167,7 +170,7 @@ export function sendInitialStatus(
 	audience: "local" | "legacy-remote" = "local",
 ) {
 	const config = getConfig();
-	conn.send(buildMsg("config", config));
+	conn.send(buildMsg("config", configMessage(config)));
 	rememberConfigSent(config);
 	conn.send(buildMsg("pipelines", getPipelinesMessage()));
 	conn.send(buildMsg("sources", getSourcesMessage()));

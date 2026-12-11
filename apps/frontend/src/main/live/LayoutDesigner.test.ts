@@ -38,8 +38,12 @@ vi.mock("$lib/rpc/client", () => ({
 }));
 // The device's own word on the session, which the composition lane reads when
 // it sends a placement.
-const session = vi.hoisted(() => ({ streaming: false }));
+const session = vi.hoisted(() => ({
+	streaming: false,
+	revision: undefined as string | undefined,
+}));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
+	getConfig: () => ({ composition_revision: session.revision }),
 	getIsStreaming: () => session.streaming,
 }));
 
@@ -72,6 +76,7 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	setConfig.mockReset();
+	session.revision = undefined;
 });
 
 const PRESET: CompositionConfig = {
@@ -153,6 +158,37 @@ async function drag(
 const sent = () => setConfig.mock.calls.map(([input]) => input);
 
 describe("LayoutDesigner", () => {
+	it("sends a held drag against its starting revision even after a newer layout is shown", async () => {
+		setConfig.mockResolvedValue(SAVED);
+		session.revision = "layout-before-drag";
+		const designer = renderDesigner();
+		await fireEvent.pointerDown(inset(), {
+			pointerId: 1,
+			button: 0,
+			clientX: 100,
+			clientY: 100,
+		});
+		await fireEvent.pointerMove(inset(), {
+			pointerId: 1,
+			clientX: -156,
+			clientY: 244,
+		});
+		session.revision = "newer-layout";
+		await designer.rerender({
+			composition: { ...PRESET, layout: "pip-bottom-right" },
+		});
+		await fireEvent.pointerUp(inset(), { pointerId: 1 });
+		expect(sent()).toEqual([
+			{
+				composition_rect: { x: 0.05, y: 0.45, width: 0.5, height: 0.5 },
+				composition_write: {
+					expected: "layout-before-drag",
+					next: expect.any(String),
+				},
+			},
+		]);
+	});
+
 	it("starts from the active preset's rectangle", () => {
 		renderDesigner();
 		expect(shownRect()).toEqual({ x: 0.45, y: 0.05, width: 0.5, height: 0.5 });

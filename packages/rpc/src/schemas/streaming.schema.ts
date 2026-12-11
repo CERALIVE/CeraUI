@@ -560,6 +560,13 @@ export type StreamingConfigInput = z.infer<typeof streamingConfigInputSchema>;
  */
 export const streamingSetConfigInputSchema = streamingConfigInputSchema.extend({
 	apply_now: z.boolean().optional(),
+	composition_write: z
+		.object({
+			expected: z.string().min(1).max(64),
+			after: z.string().min(1).max(64).optional(),
+			next: z.string().min(1).max(64),
+		})
+		.optional(),
 });
 export type StreamingSetConfigInput = z.infer<typeof streamingSetConfigInputSchema>;
 
@@ -1089,6 +1096,7 @@ export const configMessageSchema = z.object({
 	// The persisted composition selection, echoed so the card renders the saved
 	// secondary/layout/alpha on reload. Absent means composition is off.
 	composition: compositionConfigSchema.optional(),
+	composition_revision: z.string().optional(),
 	// SRT receive-profile tuning, echoed back so the card reflects the saved
 	// values on reload (Tasks 18/19).
 	fec_enabled: z.boolean().optional(),
@@ -1153,6 +1161,7 @@ export const GET_CONFIG_KEYS = [
 	'input_mode',
 	'previewEncode',
 	'composition',
+	'composition_revision',
 	'source_preference',
 	'sources_visibility',
 	'srtla_addr',

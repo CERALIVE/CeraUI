@@ -10,6 +10,7 @@ import { rpc } from "$lib/rpc/client";
 import { NotSentError } from "$lib/rpc/rpc-error";
 import { CallTimeoutError } from "$lib/rpc/rpc-timeouts";
 import { getLinkEpoch } from "$lib/rpc/session-epoch.svelte";
+import { getConfig } from "$lib/rpc/subscriptions.svelte";
 import {
 	type ConfigChangeReport,
 	configChangeReport,
@@ -36,11 +37,21 @@ import {
  * older one. A session that ends or starts by itself (an engine failure, a
  * dropped socket, another tab) reaches the lane through the device's status.
  */
-type CompositionInput = Omit<StreamingSetConfigInput, "apply_now">;
+type CompositionInput = Omit<
+	StreamingSetConfigInput,
+	"apply_now" | "composition_write"
+>;
+type EditBasis = {
+	readonly link: number;
+	readonly expected: string | undefined;
+	readonly after: string | undefined;
+};
 type SessionTransition = "live" | "idle" | "stop-resend";
 type Write = {
 	kind: "write";
 	input: CompositionInput;
+	readonly basis: EditBasis;
+	readonly id: string | undefined;
 	readonly saveOnly: boolean;
 	readonly afterStopTimeoutLink?: number;
 	streaming: () => boolean;
@@ -60,6 +71,7 @@ let writing = $state.raw<Write | undefined>(undefined);
 let transitions = 0;
 let transitionEpoch = 0;
 let operatorStopEpoch = 0;
+let lastDispatched: { readonly link: number; readonly id: string } | undefined;
 // Set by a Start this lane had answered, until the device's status says it is
 // streaming: that status can land after the answer, and a write in between
 // still belongs to the running stream. `apply_now` to an idle device only saves.
@@ -82,6 +94,25 @@ export function captureStreamingEdit(): () => boolean {
 	return () => epoch === operatorStopEpoch;
 }
 
+/** A draft must not adopt a newer device revision when it is finally sent. */
+export function captureCompositionEdit(): EditBasis {
+	const link = getLinkEpoch();
+	const ahead = waiting.findLast(
+		(entry) =>
+			entry.kind === "write" && entry.input.composition_rect === undefined,
+	);
+	return {
+		link,
+		expected: getConfig()?.composition_revision,
+		after:
+			ahead?.kind === "write" && ahead.basis.link === link
+				? ahead.id
+				: lastDispatched?.link === link
+					? lastDispatched.id
+					: undefined,
+	};
+}
+
 /**
  * Send one composition write in order. `streaming` reads whether the device
  * reports a live stream (`getIsStreaming`), and is read when the write is sent.
@@ -89,12 +120,26 @@ export function captureStreamingEdit(): () => boolean {
 export function sendCompositionWrite(
 	input: CompositionInput,
 	streaming: () => boolean,
+	basis = captureCompositionEdit(),
 ): Promise<StreamingSetConfigOutput | undefined> {
+	const id =
+		basis.expected === undefined
+			? undefined
+			: crypto.getRandomValues(new Uint32Array(4)).join("-");
 	for (const entry of waiting) if (isPlacement(entry)) entry.resolve(undefined);
 	return new Promise((resolve, reject) => {
 		waiting = [
 			...waiting.filter((entry) => !isPlacement(entry)),
-			{ kind: "write", input, saveOnly: false, streaming, resolve, reject },
+			{
+				kind: "write",
+				input,
+				basis,
+				id,
+				saveOnly: false,
+				streaming,
+				resolve,
+				reject,
+			},
 		];
 		pump();
 	});
@@ -225,16 +270,30 @@ async function write(entry: Write): Promise<void> {
 	const afterStopTimeoutLink = entry.afterStopTimeoutLink;
 	const current = captureStreamingEdit();
 	try {
-		if (afterStopTimeoutLink !== undefined && afterStopTimeoutLink !== link)
+		if (
+			entry.basis.link !== link ||
+			(afterStopTimeoutLink !== undefined && afterStopTimeoutLink !== link)
+		)
 			throw new NotSentError();
 		const streaming = entry.streaming();
 		if (streaming) startedAhead = false;
-		const input: StreamingSetConfigInput =
+		const input =
 			!entry.saveOnly && (streaming || startedAhead)
 				? { ...entry.input, apply_now: true }
 				: entry.input;
-		const result = await rpc.streaming.setConfig(input);
-		if (afterStopTimeoutLink !== undefined && !result.success) {
+		const { expected, after } = entry.basis;
+		const next = entry.id;
+		if (next !== undefined) lastDispatched = { link, id: next };
+		const result = await rpc.streaming.setConfig({
+			...input,
+			...(expected !== undefined && next !== undefined
+				? { composition_write: { expected, after, next } }
+				: {}),
+		});
+		if (
+			result.error === "composition_stale" ||
+			(afterStopTimeoutLink !== undefined && !result.success)
+		) {
 			// The preview may already be closed when this save answers.
 			toast.error(m["live.composition.layout"](), {
 				description: m["settings.modemCapabilities.saveFailed"](),

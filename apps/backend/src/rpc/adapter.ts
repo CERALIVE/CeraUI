@@ -35,7 +35,7 @@ import {
 	isPreviewSocket,
 } from "../modules/ui/preview-proxy.ts";
 import type { StatusResponseMessage } from "../modules/ui/status.ts";
-import { rememberConfigSent } from "./config-broadcast.ts";
+import { configMessage, rememberConfigSent } from "./config-broadcast.ts";
 import {
 	closeSocketSession,
 	createContext,
@@ -244,7 +244,7 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	} satisfies StatusResponseMessage);
 	const initialStatus = buildInitialStatus();
 
-	sendToClient(ws, "config", initialStatus.config);
+	sendToClient(ws, "config", configMessage(initialStatus.config));
 	rememberConfigSent(initialStatus.config);
 	void sendAddonSnapshot((snapshot) =>
 		sendToClient(ws, "addons", snapshot),

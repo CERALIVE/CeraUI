@@ -63,6 +63,7 @@ const configChange = vi.hoisted(() => ({
 // it sends a write.
 const session = vi.hoisted(() => ({ streaming: false, reconfiguring: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
+	getConfig: () => undefined,
 	getConfigChange: () => configChange.view,
 	getIsStreaming: () => session.streaming,
 	getStatus: () =>

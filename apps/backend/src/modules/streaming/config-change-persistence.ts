@@ -3,6 +3,7 @@ import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { followLiveVideo } from "./armed-stream-marker.ts";
+import { noteCompositionWrite } from "./composition-revision.ts";
 import {
 	clearStagedConfigChange,
 	defaultStagingDeps,
@@ -18,6 +19,10 @@ import { noteSourceSelectionWrite } from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
+type CompositionCommit = {
+	readonly keepSavedComposition: boolean;
+	readonly next?: string | undefined;
+};
 
 /** The change-config delta a staged change sends: all that ever reaches the engine. */
 export function changeConfigDelta(staged: StagedConfigFields) {
@@ -44,7 +49,10 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 	} satisfies StreamConfigChangeDelta;
 }
 
-function writeFields(fields: StagedConfigFields): void {
+function writeFields(
+	fields: StagedConfigFields,
+	{ keepSavedComposition, next }: CompositionCommit,
+): void {
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
 	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
@@ -75,6 +83,7 @@ function writeFields(fields: StagedConfigFields): void {
 	);
 	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
+		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
@@ -83,6 +92,8 @@ function writeFields(fields: StagedConfigFields): void {
 			stableId: source_stable_id ?? null,
 		});
 	saveConfig();
+	if (composition !== undefined && !keepSavedComposition)
+		noteCompositionWrite(getConfig(), next);
 }
 
 /**
@@ -94,11 +105,12 @@ function writeFields(fields: StagedConfigFields): void {
  */
 export function commitStagedConfigChange(
 	attemptId: string,
+	write: CompositionCommit = { keepSavedComposition: false },
 ): StagedConfigFields | undefined {
 	const marker = getStagedConfigChange();
 	if (marker?.attemptId !== attemptId) return undefined;
 	try {
-		writeFields(marker.candidate);
+		writeFields(marker.candidate, write);
 	} catch (err) {
 		// The engine already runs the candidate and the in-memory config holds it;
 		// only the disk write failed. The finished attempt must not keep the stage,
@@ -156,7 +168,13 @@ export function reconcileInflightConfigChange(
 	// per crashed transaction and is the only record that a config write was
 	// completed (or deliberately not) on the operator's behalf.
 	if (verdict.action === "persist_candidate") {
-		writeFields(marker.candidate);
+		const keepSavedComposition =
+			marker.previous.composition !== undefined &&
+			!Bun.deepEquals(
+				getConfig().composition ?? null,
+				marker.previous.composition,
+			);
+		writeFields(marker.candidate, { keepSavedComposition });
 		broadcastConfig(getConfig());
 		logger.warn("config-change marker resolved — candidate persisted", {
 			module: "streaming",

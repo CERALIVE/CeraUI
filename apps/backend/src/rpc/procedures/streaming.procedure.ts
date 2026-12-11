@@ -101,6 +101,12 @@ import {
 	resolveCompositionWrite,
 } from "../../modules/streaming/composition.ts";
 import {
+	acceptsCompositionWrite,
+	compositionRevision,
+	noteCompositionWrite,
+	STALE_COMPOSITION,
+} from "../../modules/streaming/composition-revision.ts";
+import {
 	getApplyNowGate,
 	supportsCaptureSelectionClear,
 } from "../../modules/streaming/config-change-bridge.ts";
@@ -718,6 +724,7 @@ export const getConfigProcedure = authedProcedure
 			input_mode: config.input_mode,
 			previewEncode: config.previewEncode,
 			composition: config.composition,
+			composition_revision: compositionRevision(config),
 			source_preference: config.source_preference,
 			sources_visibility: config.sources_visibility,
 			srtla_addr: config.srtla_addr,
@@ -1008,6 +1015,10 @@ export const setConfigProcedure = liveWriteProcedure
 		// must stay reachable on an engine that no longer advertises the token. A
 		// placement is composed here, in this synchronous stretch, on the
 		// composition the device has saved now, so placements serialize.
+		const expected = compositionRevision(config);
+		const compositionIntent = input.composition_write;
+		if (!acceptsCompositionWrite(config, compositionIntent))
+			return STALE_COMPOSITION;
 		const compositionWrite = resolveCompositionWrite(
 			input,
 			config.composition,
@@ -1090,6 +1101,9 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 		}
 		if (marker !== undefined) sourceRouting = undefined;
+		const stagesComposition = marker?.candidate.composition !== undefined;
+		if (stagesComposition && compositionRevision(getConfig()) !== expected)
+			return STALE_COMPOSITION;
 		// A held change commits its fields when the engine answers, which would
 		// silently overwrite this save's: refuse it until that change settles.
 		if (
@@ -1165,6 +1179,8 @@ export const setConfigProcedure = liveWriteProcedure
 			config.composition = input.composition ?? undefined;
 		else if (
 			config.composition !== undefined &&
+			!stagesComposition &&
+			getStagedConfigChange()?.candidate.composition === undefined &&
 			compositionResidueShouldClear(getLastCapabilities())
 		) {
 			logger.warn(
@@ -1297,6 +1313,8 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 
 		saveConfig();
+		if (input.composition !== undefined)
+			noteCompositionWrite(config, compositionIntent?.next);
 		broadcastConfig(config);
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
@@ -1325,6 +1343,8 @@ export const setConfigProcedure = liveWriteProcedure
 		// Staged in the same synchronous stretch as the orchestrator's admission,
 		// after every await above, so of two overlapping saves the later one is
 		// busy before it can touch the other's stage, as admission would answer it.
+		if (stagesComposition && compositionRevision(getConfig()) !== expected)
+			return STALE_COMPOSITION;
 		if (!stageConfigChange(marker))
 			return { success: false, applied, configChange: { result: "busy" } };
 		const staged = marker.candidate;
@@ -1347,11 +1367,17 @@ export const setConfigProcedure = liveWriteProcedure
 			};
 		}
 
-		commitStagedConfigChange(marker.attemptId);
+		const keepSavedComposition =
+			stagesComposition && compositionRevision(getConfig()) !== expected;
+		commitStagedConfigChange(marker.attemptId, {
+			keepSavedComposition,
+			next: compositionIntent?.next,
+		});
 		const persisted = getConfig();
 		if (staged.composition !== undefined)
 			applied.composition = persisted.composition ?? null;
 		broadcastConfig(persisted);
+		if (keepSavedComposition) return STALE_COMPOSITION;
 		// Post-clamp echo for the staged half, same rule as the merge above.
 		if (staged.resolution !== undefined)
 			applied.resolution = persisted.resolution;

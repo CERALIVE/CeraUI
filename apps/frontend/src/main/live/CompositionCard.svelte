@@ -60,7 +60,7 @@ import { Label } from '$lib/components/ui/label';
 import * as Select from '$lib/components/ui/select';
 import { Switch } from '$lib/components/ui/switch';
 import { getConfigChange, getIsStreaming, getStatus } from '$lib/rpc/subscriptions.svelte';
-import { compositionRefusal, sendCompositionWrite } from '$lib/streaming/compositionWrites.svelte';
+import { captureCompositionEdit, compositionRefusal, sendCompositionWrite } from '$lib/streaming/compositionWrites.svelte';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
 
 import { previewDisclosure } from './previewDisclosure.svelte';
@@ -107,6 +107,7 @@ let liveAnsweredAt = $state<number>();
 // Held keys are tracked by the physical key (event.code): a keyup can report a
 // different key than its keydown (Shift turns Numpad4's ArrowLeft into "4").
 let draggedAlpha = $state<number | undefined>(undefined);
+let alphaBasis: ReturnType<typeof captureCompositionEdit> | undefined;
 const ADJUSTING_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 let heldKeys: string[] = [];
 
@@ -171,13 +172,17 @@ async function save(input: StreamingSetConfigInput): Promise<void> {
 }
 
 // `next` is only what the controls show until the device answers.
-async function applyLive(next: CompositionConfig, input: StreamingSetConfigInput): Promise<void> {
+async function applyLive(
+	next: CompositionConfig,
+	input: StreamingSetConfigInput,
+	basis?: ReturnType<typeof captureCompositionEdit>,
+): Promise<void> {
 	if (busy) return;
 	saving = true;
 	pending = next;
 	liveRefusal = undefined;
 	try {
-		const result = await sendCompositionWrite(input, getIsStreaming);
+		const result = await sendCompositionWrite(input, getIsStreaming, basis);
 		liveAnsweredAt = Date.now();
 		liveRefusal = result === undefined ? undefined : compositionRefusal(result);
 	} catch {
@@ -199,10 +204,13 @@ function toggle(on: boolean): void {
 	void save({ composition: { secondary_input_id: first.id, layout, alpha } });
 }
 
-function patch(fields: NonNullable<StreamingSetConfigInput['composition_patch']>): void {
+function patch(
+	fields: NonNullable<StreamingSetConfigInput['composition_patch']>,
+	basis?: ReturnType<typeof captureCompositionEdit>,
+): void {
 	if (secondaryId === undefined) return;
 	const next = { secondary_input_id: secondaryId, layout, alpha, ...fields };
-	if (isStreaming) void applyLive(next, { composition_patch: fields });
+	if (isStreaming) void applyLive(next, { composition_patch: fields }, basis);
 	else void save({ composition_patch: fields });
 }
 
@@ -211,15 +219,19 @@ function chooseCustom(): void {
 }
 
 function previewAlpha(value: number): void {
-	if (isStreaming) draggedAlpha = value;
-	else patch({ alpha: value });
+	if (isStreaming) {
+		alphaBasis ??= captureCompositionEdit();
+		draggedAlpha = value;
+	} else patch({ alpha: value });
 }
 
 function releaseAlpha(): void {
-	if (!isStreaming || draggedAlpha === undefined) return;
 	const value = draggedAlpha;
+	const basis = alphaBasis;
 	draggedAlpha = undefined;
-	if (value !== alpha) patch({ alpha: value });
+	alphaBasis = undefined;
+	if (isStreaming && value !== undefined && value !== alpha)
+		patch({ alpha: value }, basis);
 }
 
 function commitAlpha(): void {

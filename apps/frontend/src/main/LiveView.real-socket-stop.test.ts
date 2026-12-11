@@ -17,6 +17,7 @@ import {
 	COMPOSITION_FEATURE,
 	type LinkTelemetryMessage,
 	type ModemList,
+	streamingSetConfigInputSchema,
 	type UplinksMessage,
 } from "@ceraui/rpc/schemas";
 import {
@@ -941,6 +942,11 @@ describe("Live bar Stop confirmation over the real socket", () => {
 	it.each([
 		{ outcome: "busy", notice: "Couldn't save that change. Please try again." },
 		{
+			outcome: "stale",
+			notice: "Couldn't save that change. Please try again.",
+		},
+		{ outcome: "saved", notice: undefined },
+		{
 			outcome: "timeout",
 			notice:
 				"The device did not confirm whether it saved this change. The settings shown are the last ones it reported.",
@@ -958,28 +964,83 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			const dialog = await openLiveStopConfirmation(container);
 			const first = { x: 0.1, y: 0.1, width: 0.4, height: 0.4 };
 			const last = { ...first, x: 0.2 };
+			const versioned = outcome === "stale" || outcome === "saved";
+			if (versioned) {
+				device.usePushedConfig = true;
+				socket().deliver({
+					config: {
+						composition_revision: "original-layout",
+						composition: {
+							layout: "pip-top-right",
+							secondary_input_id: "camera-b",
+						},
+					},
+				});
+				await settle();
+			}
 			const held = sendCompositionWrite(
 				{ composition_rect: first },
 				() => true,
 			);
 			void sendCompositionWrite({ composition_rect: last }, () => true);
 			const staged = outstanding("streaming.setConfig")[0];
+			const firstWrite = versioned
+				? { expected: "original-layout", next: expect.any(String) }
+				: undefined;
 			expect(staged?.input).toEqual({
 				composition_rect: first,
 				apply_now: true,
+				...(versioned ? { composition_write: firstWrite } : {}),
 			});
 
 			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
 			await settle();
 			await elapse(RPC_CALL_TIMEOUT_MS - 1);
+			if (outcome === "stale") {
+				socket().deliver({
+					config: {
+						composition_revision: "another-tab-layout",
+						composition: {
+							layout: "pip-bottom-left",
+							secondary_input_id: "camera-b",
+						},
+					},
+				});
+				await settle();
+			}
 			expect(sentCount("streaming.stop")).toBe(0);
 			expect(sentCount("streaming.setConfig")).toBe(1);
+			const beforeDeadline = socket().sent.length;
 			await elapse(1);
 			await expect(held).resolves.toBeUndefined();
+			expect(
+				socket()
+					.sent.slice(beforeDeadline)
+					.map(({ path }) => path)
+					.filter(
+						(path) =>
+							path === "streaming.stop" || path === "streaming.setConfig",
+					),
+			).toEqual(["streaming.stop", "streaming.setConfig"]);
 			expect(sentCount("streaming.stop")).toBe(1);
+			const firstId = streamingSetConfigInputSchema.parse(staged?.input)
+				.composition_write?.next;
 			expect(
 				outstanding("streaming.setConfig").map(({ input }) => input),
-			).toEqual([{ composition_rect: last }]);
+			).toEqual([
+				{
+					composition_rect: last,
+					...(versioned
+						? {
+								composition_write: {
+									expected: "original-layout",
+									after: firstId,
+									next: expect.any(String),
+								},
+							}
+						: {}),
+				},
+			]);
 			// The device still owns A's stage even though the client forgot A's reply.
 			if (outcome === "busy") {
 				answer("streaming.setConfig", {
@@ -987,15 +1048,33 @@ describe("Live bar Stop confirmation over the real socket", () => {
 					applied: {},
 					configChange: { result: "busy" },
 				});
+			} else if (outcome === "stale") {
+				answer("streaming.setConfig", {
+					success: false,
+					applied: {},
+					error: "composition_stale",
+				});
+			} else if (outcome === "saved") {
+				answer("streaming.setConfig", {
+					success: true,
+					applied: {
+						composition: {
+							layout: "custom",
+							secondary_input_id: "camera-b",
+							rect: last,
+						},
+					},
+				});
 			}
 			await settle();
 			answer("streaming.stop", { success: true, result: "stopped" });
 			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 			await settle();
+			device.usePushedConfig = false;
 			await fireEvent.click(getByTestId(container, "summary-done"));
 			await fireEvent.click(button(container, "Start Stream"));
 			await settle();
-			expect(sentCount("streaming.start")).toBe(outcome === "busy" ? 1 : 0);
+			expect(sentCount("streaming.start")).toBe(outcome === "timeout" ? 0 : 1);
 			if (outcome === "timeout") {
 				expect(toast.error).not.toHaveBeenCalled();
 			}
@@ -1016,9 +1095,11 @@ describe("Live bar Stop confirmation over the real socket", () => {
 			}
 			expect(sentCount("streaming.setConfig")).toBe(2);
 			expect(outstanding("streaming.setConfig")).toEqual([]);
-			expect(toast.error).toHaveBeenCalledExactlyOnceWith("Layout", {
-				description: notice,
-			});
+			if (notice === undefined) expect(toast.error).not.toHaveBeenCalled();
+			else
+				expect(toast.error).toHaveBeenCalledExactlyOnceWith("Layout", {
+					description: notice,
+				});
 			expect(sentCount("streaming.stop")).toBe(1);
 			expect(sentCount("streaming.start")).toBe(1);
 			answer("streaming.start", { success: true });

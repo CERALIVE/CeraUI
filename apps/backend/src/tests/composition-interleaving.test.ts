@@ -41,6 +41,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import * as audio from "../modules/streaming/audio.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { setApplyNowGateForTest } from "../modules/streaming/config-change-bridge.ts";
 import {
@@ -48,7 +49,10 @@ import {
 	defaultStagingDeps,
 } from "../modules/streaming/config-change-staging.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
-import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
+import {
+	getConfigProcedure,
+	setConfigProcedure,
+} from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
 const CAPS: GetCapabilitiesResult = {
@@ -63,6 +67,7 @@ const CAPS: GetCapabilitiesResult = {
 	},
 	sources: [],
 	features: ["composition", "composition-geometry"],
+	audio_backends: { supported: ["alsa", "pipewire"], active: "alsa" },
 };
 const FIRST_CANDIDATE = "camera-b";
 const SECOND_INPUTS = ["camera-b", "camera-c", "camera-d"];
@@ -229,6 +234,141 @@ afterEach(async () => {
 	Object.assign(getConfig(), previousConfig);
 	setConfigFilePath(previousPath);
 	await rm(directory, { recursive: true, force: true });
+});
+
+test.each([
+	{ newer: true, firstApplies: true },
+	{ newer: false, firstApplies: true },
+	{ newer: false, firstApplies: false },
+])(
+	"one late save protects another tab's newer layout ($newer); earlier Apply committed ($firstApplies)",
+	async ({ newer, firstApplies }) => {
+		const tab1 = { context: makeRpcContext() };
+		const tab2 = { context: makeRpcContext() };
+		const initial = model(undefined, { kind: "enable" });
+		await call(setConfigProcedure, { composition: initial }, tab1);
+		const readRevision = async () =>
+			(await call(getConfigProcedure, undefined, tab1)).composition_revision;
+		const expected = (await readRevision()) ?? "missing";
+		const firstRect = { x: 0.1, y: 0.1, width: 0.4, height: 0.4 };
+		const queuedRect = { ...firstRect, x: 0.2 };
+		const entered = Promise.withResolvers<void>();
+		const answer = Promise.withResolvers<void>();
+		let engineWrites = 0;
+		let live = true;
+		setApplyNowGateForTest({
+			isStreamLive: () => live,
+			dispatch: async () => {
+				engineWrites += 1;
+				entered.resolve();
+				await answer.promise;
+				return firstApplies
+					? { result: "applied", attemptId: "first" }
+					: { result: "rejected", reason: "change_config_unsupported" };
+			},
+		});
+		const first = {
+			composition_rect: firstRect,
+			apply_now: true,
+			composition_write: { expected, next: "tab-1-first" },
+		};
+		const applying = call(setConfigProcedure, first, tab1);
+		await entered.promise;
+		answer.resolve();
+		await applying; // The device finishes A, but tab 1 has yet to receive its reply.
+		live = false;
+		if (newer) {
+			const competing = {
+				composition_patch: { layout: "pip-bottom-left" },
+				composition_write: {
+					expected: (await readRevision()) ?? "missing",
+					next: "tab-2",
+				},
+			} as const;
+			expect((await call(setConfigProcedure, competing, tab2)).success).toBe(
+				true,
+			);
+		}
+		const queued = {
+			composition_rect: queuedRect,
+			composition_write: {
+				expected,
+				after: "tab-1-first",
+				next: "tab-1-queued",
+			},
+		};
+		const result = await call(setConfigProcedure, queued, tab1);
+		expect(savedOnDisk()).toEqual(
+			model(
+				initial,
+				newer
+					? { kind: "preset", layout: "pip-bottom-left" }
+					: { kind: "place", rect: queuedRect },
+			),
+		);
+		expect(getConfig().composition).toEqual(savedOnDisk());
+		expect(engineWrites).toBe(1);
+		if (newer) {
+			expect(result.success).toBe(false);
+			expect(result.error).toBe("composition_stale");
+			expect(result.applied?.composition).toBeUndefined();
+		} else expect(result.success).toBe(true);
+	},
+);
+
+test("an unversioned Apply waiting for audio refresh cannot overwrite a newer camera save", async () => {
+	const tab1 = { context: makeRpcContext() };
+	const tab2 = { context: makeRpcContext() };
+	const initial = model(undefined, { kind: "enable" });
+	await call(setConfigProcedure, { composition: initial }, tab1);
+	const refreshing = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const refresh = spyOn(
+		audio,
+		"refreshBluetoothAudioDevices",
+	).mockImplementation(async () => {
+		refreshing.resolve();
+		await release.promise;
+	});
+	let dispatched = 0;
+	setApplyNowGateForTest({
+		isStreamLive: () => true,
+		dispatch: async () => {
+			dispatched += 1;
+			return { result: "applied", attemptId: "layout" };
+		},
+	});
+	const applying = call(
+		setConfigProcedure,
+		{
+			composition_patch: { layout: "pip-bottom-left" },
+			audio_backend: "pipewire",
+			apply_now: true,
+		},
+		tab1,
+	);
+	try {
+		await refreshing.promise;
+		const pick = await call(
+			setConfigProcedure,
+			{
+				composition_patch: { secondary_input_id: "camera-c" },
+			},
+			tab2,
+		);
+		expect(pick.success).toBe(true);
+	} finally {
+		release.resolve();
+		refresh.mockRestore();
+	}
+	const result = await applying;
+	expect(savedOnDisk()).toEqual(
+		model(initial, { kind: "second", id: "camera-c" }),
+	);
+	expect(getConfig().composition).toEqual(savedOnDisk());
+	expect(dispatched).toBe(0);
+	expect(result.success).toBe(false);
+	expect(result.error).toBe("composition_stale");
 });
 
 for (const seed of [7, 1337, 20261115]) {

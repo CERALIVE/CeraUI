@@ -1457,6 +1457,13 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 		if (spokenFor(key)) delete deferredConfig[key];
 	const merged: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(configState ?? {})) {
+		// A revision describes the composition in this same snapshot, including off.
+		if (
+			key === "composition" &&
+			incoming.composition_revision !== undefined &&
+			incoming.composition === undefined
+		)
+			continue;
 		const listed = Object.hasOwn(incoming, key);
 		if (!spokenFor(key)) merged[key] = value;
 		else if (listed ? isPending(key) : holdsValueReactive(key)) {
