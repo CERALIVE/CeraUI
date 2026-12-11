@@ -144,6 +144,99 @@ async function download() {
 	return handleLogBundleRequest(new Request(`http://device${created.url}`));
 }
 
+test("bundle masks retired relay keys in parsed startup records without masking ordinary stream IDs", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const message = JSON.stringify({
+		ts: "2026-01-01T00:00:00Z",
+		msg: "config loaded",
+		meta: {
+			relay_streamid_override: "synthetic-retired-relay",
+			srt_streamid: "studio-camera",
+		},
+	});
+	fixture.scan.mockImplementation(journal([record(1, { MESSAGE: message })]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			message:
+				'config loaded {"relay_streamid_override":"[REDACTED:relay]","srt_streamid":"studio-camera"}',
+		},
+	});
+});
+
+test("bundle masks credentials before the journal text cutoff and keeps adjacent diagnostics", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const log = (meta: Record<string, unknown>) =>
+		JSON.stringify({ ts: "2026-01-01T00:00:00Z", msg: "config loaded", meta });
+	const input = record(1, {
+		MESSAGE: log({
+			ssh_pass: `synthetic-clipped-credential-${"x".repeat(17_000)}`,
+			autostart: false,
+		}),
+	});
+	const ordinary = record(2, {
+		MESSAGE: log({ description: "x".repeat(17_000) }),
+	});
+	expect(input.truncated).toBe(true);
+	expect(ordinary.truncated).toBe(true);
+	fixture.scan.mockImplementation(journal([input, ordinary]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.filter((line) => line.section === "journal")).toMatchObject([
+		{ entry: { cursor: ordinary.cursor, message: ordinary.message } },
+		{
+			entry: {
+				cursor: input.cursor,
+				truncated: true,
+				message:
+					'config loaded {"ssh_pass":"[REDACTED:ssh]","autostart":false}',
+			},
+		},
+	]);
+});
+
+test("bundle withholds the old WebSocket payload preview while keeping diagnostic counts", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const message = JSON.stringify({
+		ts: "2026-01-01T00:00:00Z",
+		msg: "rpc: unrecognised frame",
+		module: "rpc.adapter",
+		meta: { bytes: 105, preview: "synthetic-partial-payload" },
+	});
+	fixture.scan.mockImplementation(journal([record(1, { MESSAGE: message })]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			message:
+				'[rpc.adapter] rpc: unrecognised frame {"bytes":105,"preview":"[REDACTED:preview]"}',
+		},
+	});
+});
+
+test("bundle withholds clipped messages above the redaction work limit", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const input = record(1, {
+		MESSAGE: `synthetic-long-message-${"x".repeat(33_000)}`,
+	});
+	expect(input.truncated).toBe(true);
+	fixture.scan.mockImplementation(journal([input]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			cursor: input.cursor,
+			truncated: true,
+			message: "[REDACTED:truncated]",
+		},
+	});
+});
+
 test("dotted versions and a numeric digest run do not block compact-offer support bundles", async () => {
 	const offer = Array.from(
 		{ length: 40 },

@@ -212,10 +212,11 @@ number, device login). `logger-config-credentials.test.ts` pins the set of `runt
 fields the logger redacts. Value-shaped secrets (PASETO `v4.public.*`, JWT `eyJ…`, Bearer
 credentials) are also scrubbed from string values. The `logRedact(value)` helper is exported for
 call sites building metadata objects. `loadConfig()` logs only the key names of `config.json`,
-and an unrecognised WebSocket frame logs its key names and size, never a payload. Support
-bundles also parse JSON in journal text and mask string values under keys `isSensitiveKey`
-accepts (`device-logs/credential-members.ts`, see `device-log-bundle.md` for the exact
-guarantee), so older journal lines whose values the backend no longer holds stay out of them.
+and an unrecognised WebSocket frame logs its key names and size, without a value preview.
+Support bundles also mask recognized historical credential fields in journal messages
+and withhold the old WebSocket payload preview. The
+[bundle contract](../../apps/backend/docs/agents/device-log-bundle.md) describes
+exact coverage and limits.
 
 **Loop visibility:**
 Streaming and ingest loop modules log entry/exit and error paths via `logger.debug`/`logger.warn`

@@ -30,6 +30,7 @@ export interface CredentialSpan {
 }
 
 const MARKER = /^\[REDACTED(?::[a-z0-9_]+)?\]$/;
+const LEGACY_FRAME = "[rpc.adapter] rpc: unrecognised frame ";
 
 /** JSON strings that hold JSON are followed this many levels deep. */
 const MAX_DEPTH = 4;
@@ -49,6 +50,7 @@ const MEMBER_HINT = /"\s*:/;
 
 function credentialKind(...keys: readonly string[]): string {
 	const words = keys.flatMap((key) => keyWords(key));
+	if (words.slice(-3).join("_") === "relay_streamid_override") return "relay";
 	if (words.includes("ssh")) return "ssh";
 	if (words.includes("remote")) return "remote_key";
 	if (words.includes("pairing")) return "pairing";
@@ -134,6 +136,17 @@ function structuredSpans(text: string): CredentialSpan[] {
 	}
 	if (root === undefined) return [];
 	const found: Found[] = [];
+	// The old adapter cut this field before logging it, so it may not be JSON.
+	if (
+		text.startsWith(LEGACY_FRAME) &&
+		typeof root === "object" &&
+		root !== null &&
+		"preview" in root &&
+		Object.hasOwn(root, "preview") &&
+		typeof root.preview === "string"
+	) {
+		leaves(root.preview, 1, "preview", found);
+	}
 	walk(root, undefined, 1, found);
 	// One scan per distinct value and depth: a line repeating one value
 	// thousands of times must not rescan itself once per copy.

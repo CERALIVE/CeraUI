@@ -86,6 +86,8 @@ const MATERIAL_WORDS: ReadonlySet<string> = new Set<string>([
  * `{ video: { key } }` stay readable.
  */
 export function isSecretWordKey(key: string, parentKey?: string): boolean {
+	// The relay account stores an ingest key in this field, not an ordinary ID.
+	if (key === "relay_streamid_override") return true;
 	const words = keyWords(key);
 	if (words.some((word) => SECRET_KEY_WORDS.has(word))) return true;
 	let index = words.length - 1;
