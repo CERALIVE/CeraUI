@@ -2,7 +2,10 @@ import { jest, mock, spyOn } from "bun:test";
 import type { WifiMessage } from "@ceraui/rpc/schemas";
 import * as mocks from "../../mocks/mock-service.ts";
 import { resetHotspotCredentialsForTest } from "../../modules/wifi/hotspot-credentials.ts";
-import { addWifiInterface } from "../../modules/wifi/wifi-connections.ts";
+import {
+	addWifiInterface,
+	resetWifiScanStampsForTest,
+} from "../../modules/wifi/wifi-connections.ts";
 import type { WifiInterfaceWithHotspot } from "../../modules/wifi/wifi-hotspot-types.ts";
 import { getWifiIdToMacAddress } from "../../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../../modules/wifi/wifi-radio-identity.ts";
@@ -97,6 +100,8 @@ export async function wifiFrameFixture(
 		restore: async () => {
 			await restoreShadow();
 			restoreWifiRegistry(registry);
+			// A Stop can complete a rescan; its MAC-keyed stamp outlives the registry.
+			resetWifiScanStampsForTest();
 			for (const key of Object.keys(ids)) delete ids[Number(key)];
 			Object.assign(ids, previousIds);
 			resetHotspotCredentialsForTest();
