@@ -103,9 +103,7 @@ afterEach(() => {
 	else writeFileSync("config.json", savedConfigFile);
 });
 
-function headerRecord(
-	headers: HeadersInit | undefined,
-): Record<string, string> {
+function headerRecord(headers: RequestInit["headers"]): Record<string, string> {
 	const out: Record<string, string> = {};
 	new Headers(headers).forEach((value, key) => {
 		out[key] = value;
@@ -119,14 +117,14 @@ function stubFetch(response: Response): {
 	calls: {
 		url: string;
 		body: unknown;
-		redirect: RequestRedirect | undefined;
+		redirect: RequestInit["redirect"];
 		headers: Record<string, string>;
 	}[];
 } {
 	const calls: {
 		url: string;
 		body: unknown;
-		redirect: RequestRedirect | undefined;
+		redirect: RequestInit["redirect"];
 		headers: Record<string, string>;
 	}[] = [];
 	const fetchImpl: PlatformFetch = async (input, init) => {
