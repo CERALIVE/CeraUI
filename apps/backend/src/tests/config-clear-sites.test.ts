@@ -1091,16 +1091,38 @@ describe("through the device's other writers", () => {
 			expect(told()).toEqual(stored());
 		});
 
-	for (const [name, payload, heard] of [
-		["a value", { max_br: 6000 }, ["config"]],
+	for (const [name, payload, heard, newer] of [
+		["a value", { country: "US" }, ["config"], {}],
+		["a setting that was absent", { dhcp: false }, cleared("dhcp"), {}],
 		[
-			"a setting that was absent",
-			{ video_codec: "h264" },
-			cleared("video_codec"),
+			"two settings, one written again locally",
+			{ country: "US", dhcp: false },
+			cleared("dhcp"),
+			{ country: "CA" },
 		],
 	] as const)
-		test(`a self-fencing change of ${name}, and the watchdog that reverts it unconfirmed`, async () => {
-			Object.assign(getConfig(), { max_br: 5000 });
+		test(`an unconfirmed network change of ${name} reverts without undoing newer camera picks`, async () => {
+			const previous = {
+				max_br: 5000,
+				country: "BO",
+				source: "video0",
+				selected_video_input: "video0",
+				pipeline: "libuvch264",
+				input_mode: "uvc_h264",
+			} as const;
+			const picks = {
+				source: "video2",
+				selected_video_input: "video2",
+				source_stable_id: "usb:2ca3:0023:SN-B",
+				pipeline: "usb_mjpeg",
+				input_mode: "mjpeg",
+				composition: {
+					secondary_input_id: "video3",
+					layout: "pip-top-left",
+					alpha: 1,
+				},
+			} as const;
+			Object.assign(getConfig(), previous);
 			const reverted = Promise.withResolvers<void>();
 			let watchdog = () => {};
 			let results = 0;
@@ -1137,13 +1159,21 @@ describe("through the device's other writers", () => {
 				).toEqual(["config"]);
 				expect(told()).toMatchObject(payload);
 
+				// The local picks are for the next Start; the remote watchdog is still armed.
+				Object.assign(getConfig(), picks, newer);
+				saveConfig();
+
 				expect(
 					await heardFrom(async () => {
 						watchdog();
 						await reverted.promise;
 					}),
 				).toEqual([...heard]);
-				expect(told()).toEqual({ max_br: 5000 });
+				expect(stored()).toEqual({ ...previous, ...picks, ...newer });
+				expect(told()).toEqual(stored());
+				expect(
+					await Bun.file(join(tab.directory, "config.json")).json(),
+				).toEqual(stored());
 			} finally {
 				resetSelfFencingState();
 			}

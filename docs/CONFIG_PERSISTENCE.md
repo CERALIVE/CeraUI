@@ -47,8 +47,12 @@ category. "Atomic" means the write goes through `writeFileAtomicSync`
 (`apps/backend/src/helpers/config-loader.ts`): write to a sibling temp file,
 `fsync` the file, `rename` it over the target, then `fsync` the parent directory
 to persist the new directory entry. The rename atomically publishes the complete
-file. A failure after rename is reported even though the new file is already
-visible. The exact temp-file name is:
+file. A directory `fsync` failure after the rename is logged, not thrown: the new
+file is already the saved state, so a throw from the writer always means the
+target was left unchanged and callers may safely undo their own state. Writers
+that need a confirmed durable rename (the update orchestrator, the SSH boot
+fence) still run their own throwing parent-directory `fsync`. The exact
+temp-file name is:
 
 ```
 .<basename>.<pid>.tmp

@@ -53,20 +53,21 @@ import {
 	SELF_FENCING_WATCHDOG_MS,
 	type SelfFencingType,
 } from "./protocol.ts";
+import { configPatchOp } from "./self-fencing-config.ts";
 
 type TimerHandle = ReturnType<typeof setTimeout>;
 type CommandPayload = Command["payload"];
 
 /**
- * A revertible self_fencing op (spec §7). `snapshot` captures the pre-change state,
- * `apply` performs the change and returns the new state, `revert` restores the snapshot
- * if the watchdog fires before a confirm arrives.
+ * A revertible self_fencing op (spec §7). `snapshot` prepares rollback state;
+ * `apply` performs the change. On timeout, `revert` restores the change and can
+ * return the resulting state if the prepared value is not the result to echo.
  */
 export interface RevertibleOp {
 	revertible: true;
 	snapshot: (payload: CommandPayload) => Promise<unknown>;
 	apply: (payload: CommandPayload) => Promise<unknown>;
-	revert: (snapshot: unknown) => Promise<void>;
+	revert: (snapshot: unknown) => Promise<unknown>;
 }
 
 /**
@@ -191,48 +192,11 @@ function releaseLease(entry: PendingOp): void {
  */
 function defaultSelfFencingOps(): SelfFencingOps {
 	return {
-		"network.reconfig": configSnapshotOp(),
-		"modem.reconfig": configSnapshotOp(),
-		"device.remoteKeyChange": configSnapshotOp(),
+		"network.reconfig": configPatchOp("network.reconfig"),
+		"modem.reconfig": configPatchOp("modem.reconfig"),
+		"device.remoteKeyChange": configPatchOp("device.remoteKeyChange"),
 		"system.reboot": spawnOp(["reboot"]),
 		"device.factoryReset": spawnOp(["ceralive-factory-reset"]),
-	};
-}
-
-/**
- * The safe reversible floor for a connectivity/lifecycle reconfig: snapshot the full
- * runtime config, persist the requested fields, and restore the snapshot verbatim on
- * timeout. Persisted config is the device's source of truth, so a config restore is a
- * correct, conservative revert — the low-level interface bring-up is layered by
- * injecting a richer op rather than guessing driver semantics here.
- */
-function configSnapshotOp(): RevertibleOp {
-	return {
-		revertible: true,
-		snapshot: async () => {
-			const { getConfig } = await import("../config.ts");
-			return structuredClone(getConfig());
-		},
-		apply: async (payload) => {
-			const { getConfig, saveConfig } = await import("../config.ts");
-			const { broadcastConfig } = await import("../../rpc/config-broadcast.ts");
-			const config = getConfig() as Record<string, unknown>;
-			Object.assign(config, payload ?? {});
-			saveConfig();
-			broadcastConfig(config);
-			return structuredClone(config);
-		},
-		revert: async (snapshot) => {
-			const { getConfig, saveConfig } = await import("../config.ts");
-			const { broadcastConfig } = await import("../../rpc/config-broadcast.ts");
-			const config = getConfig() as Record<string, unknown>;
-			for (const key of Object.keys(config)) {
-				delete config[key];
-			}
-			Object.assign(config, snapshot as Record<string, unknown>);
-			saveConfig();
-			broadcastConfig(config);
-		},
 	};
 }
 
@@ -372,12 +336,16 @@ async function autoRevert(cid: string): Promise<void> {
 	// Released only AFTER the revert has run — the rollback is itself a mutation.
 	try {
 		try {
-			await op.revert(snapshot);
+			const reverted = await op.revert(snapshot);
 			deps.logger.warn(
 				`self_fencing: ${frame.type} (${cid}) unconfirmed within watchdog, auto-reverted`,
 			);
 			deps.sendResult(
-				resultFrame(frame, { ok: true, applied: snapshot, reverted: true }),
+				resultFrame(frame, {
+					ok: true,
+					applied: reverted === undefined ? snapshot : reverted,
+					reverted: true,
+				}),
 			);
 		} catch (err) {
 			const message = errorMessage(err);

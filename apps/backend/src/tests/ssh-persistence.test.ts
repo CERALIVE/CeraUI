@@ -18,8 +18,8 @@
  * default runner builds, which no seam can observe because the seam is what
  * replaces it.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import {
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import fs, {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -415,6 +415,68 @@ describe("setSshPersistent — the enable/disable verb", () => {
 			}
 		},
 	);
+
+	test("a choice whose directory flush fails after the rename stays saved through the next boot", async () => {
+		// Given a disabled unit and storage that fails the flush after the config rename.
+		enterProd();
+		getConfig().ssh_persistent = false;
+		saveConfig();
+		let unitEnabled = false;
+		let commanded = false;
+		const commands: string[] = [];
+		setSshPersistenceRunner(async (action) => {
+			commands.push(action);
+			commanded = true;
+			unitEnabled = action === "enable";
+		});
+		setSshServiceRunner(async (action) => {
+			commands.push(action);
+		});
+		const deps = {
+			...statusDeps({ active: true }),
+			systemctlIsEnabled: async () => ({
+				stdout: unitEnabled ? "enabled" : "disabled",
+				stderr: "",
+			}),
+		};
+		const native = fs.fsyncSync;
+		const sync = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			if (commanded && fs.fstatSync(fd).isDirectory())
+				throw Object.assign(new Error("directory sync failed"), {
+					code: "EIO",
+				});
+			native(fd);
+		});
+		// When the operator enables SSH at boot.
+		let saved: boolean;
+		try {
+			saved = await setSshPersistent(true, deps);
+		} finally {
+			sync.mockRestore();
+		}
+		const unitAfterSave = unitEnabled;
+		// Then the answer, the stored choice and the unit after a reboot all agree.
+		expect(
+			await bootRuntimeConfig({
+				onDamagedReset: () => {},
+				sleep: async () => {},
+			}),
+		).toBe("loaded");
+		await reconcileSshPersistence(true, deps);
+		expect({
+			saved,
+			unitAfterSave,
+			stored: storedChoice(),
+			unitAfterBoot: unitEnabled,
+			commands,
+		}).toEqual({
+			saved: true,
+			unitAfterSave: true,
+			stored: true,
+			unitAfterBoot: true,
+			commands: ["enable"],
+		});
+	});
 
 	test("a failed rollback reports the actual unit state without saving it", async () => {
 		enterProd();
