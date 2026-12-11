@@ -10,8 +10,7 @@ import { describe, expect, it } from "vitest";
 function localStylesheetGraph(entry: URL): Map<string, string> {
 	const sheets = new Map<string, string>();
 	const pending = [entry];
-	while (pending.length > 0) {
-		const url = pending.pop() as URL;
+	for (let url = pending.pop(); url !== undefined; url = pending.pop()) {
 		if (sheets.has(url.href)) continue;
 		const css = readFileSync(url, "utf8");
 		sheets.set(url.href, css);
