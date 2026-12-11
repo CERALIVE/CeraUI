@@ -279,9 +279,10 @@ export async function saveJsonConfigAsync<T>(
 /**
  * Atomically write a string to disk: fsync the sibling temp file, rename it
  * over the target, then fsync the parent directory to persist the rename.
- * A directory sync failure throws even though the new file is already visible.
- * Synchronous because config save callers (setBitrate/setAutostart) depend on
- * the write completing before they return.
+ * A throw means the target was left unchanged; a failed directory sync after
+ * the rename is only logged (see {@link syncParentDirectory}). Synchronous
+ * because config save callers (setBitrate/setAutostart) depend on the write
+ * completing before they return.
  */
 export function writeFileAtomicSync(filePath: string, contents: string): void {
 	const dir = path.dirname(filePath);
@@ -314,17 +315,25 @@ export function writeFileAtomicSync(filePath: string, contents: string): void {
 
 /**
  * fsync the directory holding `filePath`, so a rename into it survives a power
- * cut. Throws if the directory cannot be opened or flushed.
+ * cut. The rename has already published the file, so a failure is logged, not
+ * thrown: callers that undo state on a write error must not undo a saved file.
  */
 export function syncParentDirectory(filePath: string): void {
-	const dirFd = fs.openSync(
-		path.dirname(filePath),
-		fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
-	);
+	const dir = path.dirname(filePath);
 	try {
-		fs.fsyncSync(dirFd);
-	} finally {
-		fs.closeSync(dirFd);
+		const dirFd = fs.openSync(
+			dir,
+			fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
+		);
+		try {
+			fs.fsyncSync(dirFd);
+		} finally {
+			fs.closeSync(dirFd);
+		}
+	} catch (err) {
+		logger.error(
+			`Could not flush ${dir} after replacing ${path.basename(filePath)}; the change may not survive a power cut: ${err}`,
+		);
 	}
 }
 
