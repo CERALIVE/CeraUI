@@ -45,26 +45,27 @@ for (const scheme of ['dark', 'light'] as const) {
 }
 
 /**
- * The page tells the browser it draws its own themes, so browser auto dark
- * modes and the Dark Reader extension leave it alone: the root's colour scheme
- * matches the painted theme even after mode-watcher writes its inline one, and
- * a light theme says `only light`, which Chromium's auto dark mode honours.
+ * The mounted device shell declares its own theme, not the browser preference.
+ * E-ink stays light even when the app's color mode is dark.
  */
-for (const [scheme, display, expected] of [
-	['dark', 'lcd', 'dark'],
-	['light', 'lcd', 'light only'],
-	['dark', 'eink', 'light only'],
+for (const [system, scheme, display, expected] of [
+	['light', 'dark', 'lcd', 'dark'],
+	['dark', 'light', 'lcd', 'light only'],
+	['dark', 'dark', 'eink', 'light only'],
 ] as const) {
-	test(`the root declares ${expected} for the ${scheme} mode on ${display}`, async ({ page }) => {
-		await page.emulateMedia({ colorScheme: scheme });
-		await page.addInitScript((mode) => localStorage.setItem('mode-watcher-mode', mode), scheme);
+	test(`the root declares ${expected} for ${scheme} app mode on ${display} with a ${system} browser`, async ({ page }) => {
+		await page.emulateMedia({ colorScheme: system });
+		await page.addInitScript((mode) => {
+			localStorage.setItem('theme', JSON.stringify(mode));
+			localStorage.setItem('mode-watcher-mode', mode);
+		}, scheme);
 		await page.goto(`/?display=${display}`);
 		await ensureAuthenticated(page);
 		const html = page.locator('html');
 		await expect(html).toHaveAttribute('data-display', display);
-		await expect.poll(() => html.evaluate((root) => root.style.colorScheme)).toBe(scheme);
-
-		expect(await html.evaluate((root) => getComputedStyle(root).colorScheme)).toBe(expected);
+		if (display === 'eink') await expect(html).toHaveAttribute('data-theme', 'eink');
+		await (scheme === 'dark' ? expect(html).toHaveClass(/\bdark\b/) : expect(html).not.toHaveClass(/\bdark\b/));
+		await expect.poll(() => html.evaluate((root) => getComputedStyle(root).colorScheme)).toBe(expected);
 		await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'light dark');
 		await expect(page.locator('meta[name="darkreader-lock"]')).toHaveCount(1);
 	});

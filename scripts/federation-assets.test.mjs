@@ -67,6 +67,15 @@ describe('federation asset contract', () => {
 		expect(css).not.toContain(String.raw`.pb-\(--live-bar-height\)`);
 	});
 
+	it('ships federation styles without setting the host color scheme', () => {
+		const assets = discoverFederationAssets(OUTPUT);
+		assertFederationAssetSet(assets);
+		for (const { filename } of assets.filter((asset) => asset.kind === 'style')) {
+			const css = readFileSync(join(OUTPUT, filename), 'utf8');
+			expect(css, filename).not.toMatch(/(?:^|[;{])\s*color-scheme\s*:/);
+		}
+	});
+
 	it('rejects executable chunks outside the entry graph', () => {
 		expect(() =>
 			assertFederationAssetSet([
