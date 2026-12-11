@@ -211,7 +211,7 @@ export function modemCredentialKey(
 	return device.anchor === "ifname" ? undefined : device.linkId;
 }
 
-/** temp(0600) → fsync → chmod(0600) → atomic rename → dir fsync. Throws on any step. */
+/** temp(0600) → fsync → chmod(0600) → atomic rename → dir fsync. Throws before the rename publishes; a failed dir fsync is only logged. */
 function writeSecretFileAtomicSync(target: string, contents: string): void {
 	const dir = path.dirname(target);
 	fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });

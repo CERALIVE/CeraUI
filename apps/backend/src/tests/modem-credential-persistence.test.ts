@@ -285,16 +285,21 @@ describe("portal credential persistence on the captured ZTE target", () => {
 				});
 			native(fd);
 		});
+		const error = spyOn(logger, "error").mockImplementation(() => logger);
 		const warn = spyOn(logger, "warn").mockImplementation(() => logger);
 		restores.push(
 			() => sync.mockRestore(),
+			() => error.mockRestore(),
 			() => warn.mockRestore(),
 		);
 		// When a verified login is stored.
 		expect(writeModemCredential(target.device, credential)).toBe(true);
-		// Then the failure is logged once, never with the password, and the login stays usable.
-		expect(warn).toHaveBeenCalledTimes(1);
-		expect(JSON.stringify(warn.mock.calls)).not.toContain(credential.password);
+		// Then only the flush is logged, never with the password, and the login stays usable.
+		expect(error).toHaveBeenCalledTimes(1);
+		expect(warn).not.toHaveBeenCalled();
+		expect(
+			JSON.stringify([...error.mock.calls, ...warn.mock.calls]),
+		).not.toContain(credential.password);
 		expect(readModemCredential(target.device)).toMatchObject(credential);
 		expect(await readdir(root)).toEqual(["modem-credentials.json"]);
 		resetModemCredentialsForTest();
