@@ -92,7 +92,13 @@ export function configPatchOp(type: keyof typeof configPatches): RevertibleOp {
 				const previous: unknown = Reflect.get(config, key);
 				const latest = fields.get(key)?.at(-1);
 				const unchanged = hadKey && Bun.deepEquals(previous, written);
-				if (unchanged && !Bun.deepEquals(latest?.written, written)) continue;
+				// Only the dedicated key rotation expresses intent to keep a value it echoes.
+				if (
+					unchanged &&
+					(type !== "device.remoteKeyChange" ||
+						!Bun.deepEquals(latest?.written, written))
+				)
+					continue;
 				changes.set(key, {
 					previous: { hadKey, value: structuredClone(previous) },
 					written,
