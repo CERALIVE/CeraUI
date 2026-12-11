@@ -756,7 +756,10 @@ export function resetMockState(): void {
 	lastEmittedModemFingerprint = null;
 	lastEmittedWifiFingerprint = null;
 	if (!pristineSnapshot) return;
-	Object.assign(mockState, structuredClone(pristineSnapshot));
+	// Seeded state only: a reset after stopMockService() must not restart the mocks.
+	Object.assign(mockState, structuredClone(pristineSnapshot), {
+		initialized: mockState.initialized,
+	});
 }
 
 /**

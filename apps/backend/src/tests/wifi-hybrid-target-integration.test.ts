@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as exec from "../helpers/exec.ts";
 import * as runner from "../helpers/run.ts";
@@ -32,6 +32,7 @@ import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import { isHotspotActive } from "../modules/wifi/wifi-hotspot-types.ts";
 import {
 	resetWifiConnectionModeCache,
+	resetWifiInterfaceDiscoveryForTest,
 	wifiUpdateDevices,
 } from "../modules/wifi/wifi-interfaces.ts";
 import * as limitedRestore from "../modules/wifi/wifi-limited-hotspot-restore.ts";
@@ -46,6 +47,9 @@ import {
 	encodeProfile,
 } from "./helpers/wifi-first-ap-keyfile-codec.ts";
 import { hybridFixture, MAC } from "./helpers/wifi-hybrid-start.ts";
+
+// An earlier file's discovery leaves the row id counter above 0.
+beforeEach(resetWifiInterfaceDiscoveryForTest);
 
 function discoveryFixture(
 	f: Awaited<ReturnType<typeof hybridFixture>>,

@@ -304,6 +304,7 @@ export async function virtualBindingFixture() {
 			connections.wifiCancelScanRefresh();
 			interfaces.stopWifiUpdateLoopForTest();
 			connections.clearWifiInterfacesForTest();
+			connections.resetWifiScanStampsForTest();
 			credentials.resetHotspotCredentialsForTest();
 			concurrent.resetConcurrentInterfaceDepsForTest();
 			onWifiChange(() => undefined);

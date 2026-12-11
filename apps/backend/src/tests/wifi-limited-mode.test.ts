@@ -243,6 +243,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	// A reconcile retry schedules a real rediscovery that would run in a later file.
+	interfaces.stopWifiUpdateLoopForTest();
 	mock.restore();
 	concurrent.resetConcurrentInterfaceDepsForTest();
 	setWifiJoinNmcliRunner(null);
