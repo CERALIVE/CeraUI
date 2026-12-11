@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, jest, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -58,6 +58,7 @@ import {
 	rebaselineMutationProcedure,
 } from "../rpc/procedures/modems.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
+import { useImportReadyChild } from "./helpers/import-ready-child.ts";
 import { useReplayHarness } from "./helpers/journal-replay-harness.ts";
 import { retirementFault } from "./helpers/journal-retirement-harness.ts";
 
@@ -1294,46 +1295,40 @@ test("startup archives a durably acknowledged subnet decision without probing or
 	expect(unit.posts).not.toHaveBeenCalled();
 });
 
-async function killOperatorChild(db: string, mode: "keep" | "gone") {
-	const bin = await mkdtemp(join(tmpdir(), "router-recovery-udev-"));
-	try {
-		const fake = join(bin, "udevadm");
-		await Bun.write(
-			fake,
-			'#!/bin/sh\n[ "$*" = "info --export-db" ] || exit 2\nprintf "%s" "$RECOVERY_TEST_UDEV"\n',
-		);
-		await chmod(fake, 0o700);
-		const child = Bun.spawn({
-			cmd: [
-				process.execPath,
-				new URL("./helpers/router-subnet-ack-crash-child.ts", import.meta.url)
-					.pathname,
-				harness.root(),
-				KEY,
-				mode,
-			],
+const udevBin = await mkdtemp(join(tmpdir(), "router-recovery-udev-"));
+afterAll(() => rm(udevBin, { recursive: true }));
+await Bun.write(
+	join(udevBin, "udevadm"),
+	'#!/bin/sh\n[ "$*" = "info --export-db" ] || exit 2\nprintf "%s" "$RECOVERY_TEST_UDEV"\n',
+);
+await chmod(join(udevBin, "udevadm"), 0o700);
+
+async function operatorChild(db: string, mode: "keep" | "gone") {
+	const run = await useImportReadyChild(
+		[
+			new URL("./helpers/router-subnet-ack-crash-child.ts", import.meta.url)
+				.pathname,
+		],
+		{
 			env: {
 				...process.env,
-				PATH: `${bin}:${process.env.PATH ?? ""}`,
+				PATH: `${udevBin}:${process.env.PATH ?? ""}`,
 				RECOVERY_TEST_UDEV: db,
 			},
-			stderr: "pipe",
-			stdout: "ignore",
-			timeout: 3000,
-		});
-		const [, stderr] = await Promise.all([
-			child.exited,
-			new Response(child.stderr).text(),
-		]);
-		expect(child.signalCode, stderr).toBe("SIGKILL");
-	} finally {
-		await rm(bin, { recursive: true });
-	}
+		},
+	);
+	return async () => {
+		const { signalCode, stderr } = await run(
+			JSON.stringify([harness.root(), KEY, mode]),
+		);
+		expect(signalCode, stderr).toBe("SIGKILL");
+	};
 }
 
+const killKeepOperator = await operatorChild(SUCCESSOR_UDEV, "keep");
 test("restart after SIGKILL at the subnet acknowledgement archive resumes the durable decision", async () => {
 	const unit = await recovery({ witness: "legacy" });
-	await killOperatorChild(SUCCESSOR_UDEV, "keep");
+	await killKeepOperator();
 	expect(await readMutationEntry(KEY)).toMatchObject({
 		state: "acknowledged",
 		acknowledgedMode: "force-rebaseline",
@@ -1348,13 +1343,14 @@ test("restart after SIGKILL at the subnet acknowledgement archive resumes the du
 	expect(unit.launches()).toBe(1);
 });
 
+const killGoneOperator = await operatorChild(NO_ROUTER_UDEV, "gone");
 test("restart between the two Gone commits leaves quarantine until absence is confirmed again", async () => {
 	const unit = await recovery({ witness: "legacy" });
 	const entry = await readMutationEntry(KEY);
 	if (entry === undefined) throw new Error("missing fixture entry");
 	await commitMutationEntry({ ...entry, kind: "band-lock" });
 	unit.absent();
-	await killOperatorChild(NO_ROUTER_UDEV, "gone");
+	await killGoneOperator();
 	expect(
 		(await readMutationEntry(KEY))?.history.map(({ state }) => state),
 	).toEqual(["failed", "device-absent-quarantine"]);
