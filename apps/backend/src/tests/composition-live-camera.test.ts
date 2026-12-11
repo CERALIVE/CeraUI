@@ -10,10 +10,17 @@
  * reached the engine, what is saved (memory and `config.json`) and the launch
  * record a restoration would bring back.
  *
+ * A save for the next start that lands while such an edit waits for the engine
+ * (a camera pick, a whole composition, turning composition off) is refused as
+ * busy before anything is written, so the edit's late commit cannot put the
+ * older camera back; once the edit settles, the same save goes through and stays.
+ *
  * A stream with no launch record (adopted after CeraUI restarted while it ran)
  * runs an inset nobody here knows, so a layout-only edit is refused and changes
- * nothing. Naming a camera, a whole composition, turning composition off and
- * any idle edit do not depend on that record and still go through.
+ * nothing, also when another client has cleared the saved composition: nothing
+ * saved says nothing about the inset an adopted stream runs. Naming a camera, a
+ * whole composition, turning composition off and any idle edit do not depend on
+ * that record and still go through.
  */
 import {
 	afterEach,
@@ -42,8 +49,11 @@ import {
 	setConfigFilePath,
 } from "../modules/config.ts";
 import {
+	defaultArmedStreamMarkerDeps,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
+	readArmedStreamMarker,
+	writeArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { cerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
@@ -168,7 +178,7 @@ beforeEach(async () => {
 		dispatch: async (delta) => {
 			const outcome = await changeEngineRuntimeConfig(delta, "live-edit");
 			return {
-				result: outcome.phase === "applied" ? "applied" : "reverted",
+				result: outcome?.phase === "applied" ? "applied" : "reverted",
 				attemptId: "live-edit",
 			};
 		},
@@ -215,6 +225,104 @@ for (const cameras of [["camera-a", "camera-b"], ["camera-a"]]) {
 	}
 }
 
+const OVERLAPPING: readonly {
+	readonly name: string;
+	readonly input: StreamingSetConfigInput;
+	readonly saves: (
+		composition: CompositionConfig,
+	) => CompositionConfig | undefined;
+}[] = [
+	{
+		name: "a camera pick",
+		input: { composition_patch: { secondary_input_id: "camera-c" } },
+		saves: (composition) => ({
+			...composition,
+			secondary_input_id: "camera-c",
+		}),
+	},
+	{
+		name: "a whole composition",
+		input: { composition: { ...NEXT, secondary_input_id: "camera-c" } },
+		saves: () => ({ ...NEXT, secondary_input_id: "camera-c" }),
+	},
+	{
+		name: "turning composition off",
+		input: { composition: null },
+		saves: () => undefined,
+	},
+];
+
+for (const overlapping of OVERLAPPING) {
+	test(`while a layout Apply waits for the engine, ${overlapping.name} for the next start is refused before any write and sticks once it settles`, async () => {
+		const engine = engineWith(["camera-a", "camera-b", "camera-c"]);
+		const markerPath = defaultArmedStreamMarkerDeps.markerPath;
+		Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+			value: join(directory, "armed.json"),
+		});
+		const entered = Promise.withResolvers<void>();
+		const answer = Promise.withResolvers<void>();
+		setApplyNowGateForTest({
+			isStreamLive: () => true,
+			dispatch: async (delta) => {
+				entered.resolve();
+				await answer.promise;
+				const outcome = await changeEngineRuntimeConfig(delta, "live-edit");
+				return {
+					result: outcome?.phase === "applied" ? "applied" : "reverted",
+					attemptId: "live-edit",
+				};
+			},
+		});
+		try {
+			writeArmedStreamMarker({
+				armedAt: 1,
+				bootId: "test-boot",
+				config: { composition: RUNNING },
+			});
+			const running = { ...RUNNING, alpha: 0.6 };
+			const saved = { ...NEXT, alpha: 0.6 };
+			const applying = save({
+				composition_patch: { alpha: 0.6 },
+				apply_now: true,
+			});
+			await entered.promise;
+
+			expect(await save(overlapping.input)).toMatchObject({
+				success: false,
+				configChange: { result: "busy" },
+			});
+			expect(getConfig().composition).toEqual(NEXT);
+			expect((await disk()).composition).toEqual(NEXT);
+
+			answer.resolve();
+			expect(await applying).toMatchObject({
+				success: true,
+				applied: { composition: saved },
+				configChange: { result: "applied" },
+			});
+			expect(engine.sent).toEqual([
+				{ params: { composition: running }, clear: false },
+			]);
+			expect(pinnedLaunchedAudio()?.composition).toEqual(running);
+			expect(readArmedStreamMarker()?.config.composition).toEqual(running);
+			expect(getConfig().composition).toEqual(saved);
+			expect((await disk()).composition).toEqual(saved);
+
+			expect(await save(overlapping.input)).toMatchObject({ success: true });
+			expect(getConfig().composition).toEqual(overlapping.saves(saved));
+			expect((await disk()).composition).toEqual(overlapping.saves(saved));
+			expect(engine.sent).toHaveLength(1);
+			expect(pinnedLaunchedAudio()?.composition).toEqual(running);
+			expect(readArmedStreamMarker()?.config.composition).toEqual(running);
+		} finally {
+			answer.resolve();
+			Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+				value: markerPath,
+			});
+		}
+	});
+}
+
 test("a layout edit while the running stream has no inset is refused and sends nothing", async () => {
 	pinLaunchedAudio(acceptStartAudio().config);
 	const engine = engineWith(["camera-a", "camera-b"]);
@@ -257,6 +365,34 @@ for (const edit of EDITS) {
 		expect((await disk()).composition).toEqual(NEXT);
 	});
 }
+
+for (const edit of EDITS) {
+	test(`no launch record, saved composition cleared: ${edit.name} is refused as running unknown`, async () => {
+		pinLaunchedAudio(undefined);
+		const engine = engineWith(["camera-a", "camera-b"]);
+		// Another client turns composition off for the next start only.
+		expect(await save({ composition: null })).toMatchObject({ success: true });
+		expect(await save({ ...edit.input, apply_now: true })).toMatchObject({
+			success: false,
+			error: "composition_running_unknown",
+		});
+		expect(engine.sent).toEqual([]);
+		expect(engine.running).toEqual(RUNNING);
+		expect(getConfig().composition).toBeUndefined();
+		expect((await disk()).composition).toBeUndefined();
+	});
+}
+
+test("a launched stream with no inset and nothing saved still refuses a layout edit as composition off", async () => {
+	pinLaunchedAudio(acceptStartAudio().config);
+	const engine = engineWith(["camera-a", "camera-b"]);
+	expect(await save({ composition: null })).toMatchObject({ success: true });
+	expect(
+		await save({ composition_patch: { alpha: 0.6 }, apply_now: true }),
+	).toMatchObject({ success: false, error: "composition_off" });
+	expect(engine.sent).toEqual([]);
+	expect((await disk()).composition).toBeUndefined();
+});
 
 const NOT_LAYOUT_ONLY: readonly {
 	readonly name: string;

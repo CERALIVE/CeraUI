@@ -118,7 +118,8 @@ Refusals, before any write: `composition_unsupported`,
 rectangle beside an explicit preset layout), `composition_off` (a placement
 or patch with no saved composition) and, live with `apply_now`,
 `composition_running_unknown` (a placement or a patch naming no second input,
-on a stream this process adopted instead of launching). With `apply_now`, the
+on a stream this process adopted instead of launching, checked before the
+saved composition, so also when none is saved). With `apply_now`, the
 composed composition is the staged change;
 [composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md).
 

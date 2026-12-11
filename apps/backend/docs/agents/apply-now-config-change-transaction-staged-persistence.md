@@ -213,7 +213,7 @@ onto the composition the running stream was launched with, is what the engine
 and the restoration record get; `saved_composition`, the same edit merged onto
 the saved composition, is what `config.json` gets. Neither camera changes.
 With no launch record (a stream adopted after a restart) nothing is staged:
-the edit is refused as `composition_running_unknown`.
+the edit is refused as `composition_running_unknown`, whatever is saved.
 The engine delta carries a
 pipeline only for a source switch. Non-restart fields in the same save persist
 immediately, unchanged. `config.json` is written ONLY on `applied`

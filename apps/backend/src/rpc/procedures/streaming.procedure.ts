@@ -1026,24 +1026,13 @@ export const setConfigProcedure = liveWriteProcedure
 		const expected = compositionRevision(config);
 		const compositionGrant = compositionWriteGrant(config, input);
 		if (compositionGrant === undefined) return STALE_COMPOSITION;
-		const compositionWrite = resolveCompositionWrite(
-			input,
-			config.composition,
-			getLastCapabilities(),
-		);
-		if ("error" in compositionWrite) {
-			logger.warn("setConfig: engine cannot take this composition", {
-				module: "streaming",
-				error: compositionWrite.error,
-				features: getLastCapabilities()?.features,
-			});
-			return { success: false, error: compositionWrite.error, applied: {} };
-		}
 		// A layout-only edit of the running inset (no camera named) keeps the camera
 		// it runs: merged onto the composition this process launched and followed,
-		// as the saved one is merged onto its own. A stream with no launch record
-		// (adopted after CeraUI restarted) runs an inset nobody here knows, so the
-		// edit is refused; a Stop and a Start record one.
+		// as the saved one is merged onto its own. The running stream answers
+		// first, so a saved composition another client cleared cannot speak for it.
+		// A stream with no launch record (adopted after CeraUI restarted) runs an
+		// inset nobody here knows, so the edit is refused; a Stop and a Start
+		// record one.
 		const layoutOnlyLive =
 			input.composition === undefined &&
 			(input.composition_patch !== undefined ||
@@ -1066,6 +1055,19 @@ export const setConfigProcedure = liveWriteProcedure
 				error: runningWrite.error,
 			});
 			return { success: false, error: runningWrite.error, applied: {} };
+		}
+		const compositionWrite = resolveCompositionWrite(
+			input,
+			config.composition,
+			getLastCapabilities(),
+		);
+		if ("error" in compositionWrite) {
+			logger.warn("setConfig: engine cannot take this composition", {
+				module: "streaming",
+				error: compositionWrite.error,
+				features: getLastCapabilities()?.features,
+			});
+			return { success: false, error: compositionWrite.error, applied: {} };
 		}
 		if (compositionWrite.composition !== undefined)
 			input.composition = compositionWrite.composition;

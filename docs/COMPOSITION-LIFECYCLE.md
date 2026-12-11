@@ -167,11 +167,13 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   record get the running result; `config.json` gets the saved one (the staged
   `saved_composition`). So a second input saved for the next start never
   reaches the running stream this way, and the running one never overwrites
-  the saved one. With no inset running, the change is refused as
-  `composition_off`. A stream with no launch record (one this process adopted
-  after CeraUI restarted while it ran, as the `streaming-active` mock scenario
-  boots) runs an inset nobody here knows, so the change is refused as
-  `composition_running_unknown` before anything is written; the card and the
+  the saved one. The running stream is checked before the saved composition:
+  with no inset running, the change is refused as `composition_off`. A stream
+  with no launch record (one this process adopted after CeraUI restarted while
+  it ran, as the `streaming-active` mock scenario boots) runs an inset nobody
+  here knows, so the change is refused as `composition_running_unknown` before
+  anything is written, also when another client has cleared the saved
+  composition; the card and the
   designer tell the operator to stop and start the stream. Naming a second
   input, a whole composition, `null` and every idle change are unchanged.
 - Under mocks, Start records the launch as a real start does, and a
