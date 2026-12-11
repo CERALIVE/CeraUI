@@ -43,7 +43,7 @@
   (`image-building-pipeline/docs/partition-contract.md`), which is the same
   reason `mutation-journal.ts` pins its journal there.
 
-  ── THE WRITE IS temp → chmod(0600) → rename, IN THAT ORDER ───────────────
+  ── THE WRITE IS temp → chmod(0600) → rename → dir fsync, IN THAT ORDER ──
 
   The mode is asserted on the TEMP file, BEFORE the rename publishes it. Doing
   it the other way round — rename first, chmod after — leaves a real window in
@@ -51,6 +51,9 @@
   that window leaves it readable forever. Because `rename` replaces the inode,
   this also CORRECTS a pre-existing world-readable file on the next write rather
   than inheriting its mode.
+
+  The parent directory is flushed after the rename. Until then a power cut can
+  undo the rename and bring back the previous login after reboot.
 
   It is a local write rather than `config-loader.ts`'s `writeFileAtomicSync`
   precisely because of that mode contract: the generic helper deliberately does
@@ -86,7 +89,10 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { loadCacheFileWithStatus } from "../../helpers/config-loader.ts";
+import {
+	loadCacheFileWithStatus,
+	syncParentDirectory,
+} from "../../helpers/config-loader.ts";
 import { setCredentialStoreState } from "../../helpers/credential-store-state.ts";
 import { logger } from "../../helpers/logger.ts";
 import type { PhysicalDeviceRecord } from "./physical-identity.ts";
@@ -205,7 +211,7 @@ export function modemCredentialKey(
 	return device.anchor === "ifname" ? undefined : device.linkId;
 }
 
-/** temp(0600) → fsync → chmod(0600) → atomic rename. Throws on any step. */
+/** temp(0600) → fsync → chmod(0600) → atomic rename → dir fsync. Throws on any step. */
 function writeSecretFileAtomicSync(target: string, contents: string): void {
 	const dir = path.dirname(target);
 	fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
@@ -238,6 +244,8 @@ function writeSecretFileAtomicSync(target: string, contents: string): void {
 		}
 		throw err;
 	}
+
+	syncParentDirectory(target);
 }
 
 function persist(): void {

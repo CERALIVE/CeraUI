@@ -230,8 +230,10 @@ transient behavior.
 
 Portal logins retain the existing `/data/ceralive/modem-credentials.json` store
 (`modules/modems/modem-credentials.ts`): permission-protected plaintext, mode
-0600, written through its existing temp/fsync/chmod/rename sequence. This is not
-encryption and does not introduce a new storage abstraction.
+0600, written through its temp/fsync/chmod/rename sequence, then a parent
+directory `fsync` so a saved login survives a power cut. A failed directory
+`fsync` is logged without the secret; the device keeps the published login.
+This is not encryption and does not introduce a new storage abstraction.
 
 `modems.setCredentials` verifies its request-local candidate before writing.
 Rejected, unreachable, unsupported-profile and locked-out attempts never enter
