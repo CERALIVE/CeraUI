@@ -499,6 +499,7 @@
 	"live.encoder.applyPhase.reverted": "No se pudo aplicar — tu configuración anterior sigue activa",
 	"live.encoder.applyPhase.rollbackFailed": "No se pudo aplicar y la transmisión se detuvo",
 	"live.encoder.applyPhase.unconfirmed": "Cambio sin confirmar.",
+	"live.encoder.applyPhase.unconfirmedRetry": "No se confirmó tu último cambio. Puedes volver a configurarlo.",
 	"live.encoder.axisDeviceMax": "Máximo del dispositivo",
 	"live.encoder.axisSelected": "Seleccionado",
 	"live.encoder.bitrateClamped": "Ajustado al rango admitido",

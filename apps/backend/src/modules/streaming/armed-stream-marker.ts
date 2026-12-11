@@ -229,6 +229,30 @@ const armedStreamMarkerSchema = z.object({
 });
 export type ArmedStreamMarker = z.infer<typeof armedStreamMarkerSchema>;
 
+/** Unlike restoration hints, a failed receipt read must not mean "disarmed". */
+function readArmedForReceipt(): ArmedStreamMarker | undefined {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT")
+			return undefined;
+		throw error;
+	}
+	if (raw === "") return undefined;
+	const marker = armedStreamMarkerSchema.parse(JSON.parse(raw));
+	return marker.armedAt === retiredArmedAt ? undefined : marker;
+}
+
+export function armedStreamReceiptIdentity():
+	| Pick<ArmedStreamMarker, "armedAt" | "bootId">
+	| undefined {
+	const marker = readArmedForReceipt();
+	return marker === undefined
+		? undefined
+		: { armedAt: marker.armedAt, bootId: marker.bootId };
+}
+
 /** File I/O seam — mirrors `config-change-staging.ts` `StagingDeps`. */
 export type ArmedStreamMarkerDeps = {
 	readonly markerPath: string;
@@ -357,8 +381,9 @@ export function followLiveVideo(
 		>
 	>,
 	selection?: { readonly source: string; readonly stableId: string | null },
+	follow: (change: Partial<LaunchedAudio>) => void = followLiveAudio,
 ): void {
-	followLiveAudio(
+	follow(
 		selection === undefined
 			? change
 			: {
@@ -367,6 +392,36 @@ export function followLiveVideo(
 					source_stable_id: selection.stableId ?? undefined,
 				},
 	);
+}
+
+/** A receipt may follow only the eligible marker this Apply was staged against. */
+export function followReceiptedChange(
+	change: Partial<LaunchedAudio>,
+	identity: Pick<ArmedStreamMarker, "armedAt" | "bootId"> | undefined,
+): void {
+	if (identity === undefined || Object.keys(change).length === 0) return;
+	const deps = defaultArmedStreamMarkerDeps;
+	const marker = readArmedForReceipt();
+	if (
+		marker === undefined ||
+		marker.armedAt !== identity.armedAt ||
+		marker.bootId !== identity.bootId ||
+		marker.bootId !== deps.readBootId() ||
+		marker.attempt !== undefined ||
+		marker.plannedShutdown !== undefined
+	)
+		return;
+	deps.writeMarker(
+		deps.markerPath,
+		JSON.stringify(
+			armedStreamMarkerSchema.parse({
+				...marker,
+				config: { ...marker.config, ...change },
+			}),
+		),
+	);
+	if (launchedAudio !== undefined)
+		launchedAudio = { ...launchedAudio, ...change };
 }
 
 export function clearArmedStreamMarker(

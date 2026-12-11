@@ -498,6 +498,7 @@
 	"live.encoder.applyPhase.reverted": "Konnte nicht angewendet werden — deine bisherigen Einstellungen laufen weiter",
 	"live.encoder.applyPhase.rollbackFailed": "Konnte nicht angewendet werden, der Stream wurde beendet",
 	"live.encoder.applyPhase.unconfirmed": "Änderung nicht bestätigt.",
+	"live.encoder.applyPhase.unconfirmedRetry": "Deine letzte Änderung wurde nicht bestätigt. Du kannst sie erneut vornehmen.",
 	"live.encoder.axisDeviceMax": "Geräte-Maximum",
 	"live.encoder.axisSelected": "Ausgewählt",
 	"live.encoder.bitrateClamped": "An den unterstützten Bereich angepasst",

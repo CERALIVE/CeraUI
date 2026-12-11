@@ -483,6 +483,7 @@
 	"live.encoder.applyPhase.reverted": "適用できませんでした — 以前の設定のまま動作しています",
 	"live.encoder.applyPhase.rollbackFailed": "適用できず、ストリームが停止しました",
 	"live.encoder.applyPhase.unconfirmed": "変更は未確認です。",
+	"live.encoder.applyPhase.unconfirmedRetry": "前回の変更は確認できませんでした。もう一度設定できます。",
 	"live.encoder.axisDeviceMax": "デバイス最大",
 	"live.encoder.axisSelected": "選択中",
 	"live.encoder.bitrateClamped": "対応範囲に調整しました",

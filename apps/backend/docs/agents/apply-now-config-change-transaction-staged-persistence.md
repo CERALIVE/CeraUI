@@ -91,6 +91,41 @@ restoration rereads and checks the eligible marker after admission. A save that 
 field the held change commits is refused `busy` (`writesStagedFields`), so a
 late `applied` never lands after a newer save or under a new Start.
 
+On a receipt-capable engine, the first stage write stores the exact key as
+prepared, before opening the Apply socket. The legacy snapshot judge cannot
+mistake an unchanged live encode for an installed Apply if the process dies
+during that handshake. Only an installed verdict saves the candidate. A lost reply
+can recover the verdict without resending Apply. Acknowledgement follows the
+config write and stage removal; a legacy unlink failure still releases the
+in-process waiter.
+
+Apply and Live Switch do not prove an engine order by socket write order.
+The backend refuses a Switch while an Apply owns its stage (including receipt
+recovery), and a Switch holds the same fence from admission through the save.
+Apply or a conflicting settings write during that interval is refused rather than
+queued. Stop does not take this fence. After an installed Apply, a subsequent
+acknowledged capture switch saves the new next-start route, but changes only the
+capture identity in the armed record: moving an input selector does not rebuild
+the pipeline. Recovery starts with the pipeline and format actually acknowledged
+by Apply, not the next-start preference from the later switch.
+
+Receipt qualification covers backend process loss; a failed directory flush after
+rename is reported by the common writer but is not proof of power-loss durability.
+
+Recovery can also retire a stage without a verdict: the key was still marked
+prepared, the engine instance was replaced, or an exact lookup missed after
+authority proved the old stream could no longer admit that Apply. A first
+`not_found` on another socket can overtake a queued request; it is not enough.
+Connection failures and pending receipts keep the stage. Retirement leaves
+saved settings alone, notifies the operator to set the change again, and does
+not arm restoration after an operator Stop.
+
+An eligible automatic restore keeps its one-shot owner while the engine and the
+Apply receipt are unresolved, within the existing readiness window. It waits
+behind the write fence, then rechecks runtime state and rereads the armed
+config. Reconnect can resolve the receipt but cannot issue its own Start.
+Operator Stop cancels the restore without waiting for the receipt.
+
 On a pre-authority engine, observer progress uses the engine's own Apply ID
 within the current session connection, not the save's local ID. The existing
 legacy RPC carries no caller ID. An admitted phase and its matching terminal
@@ -340,7 +375,7 @@ refused at the stage. Before this, it was treated as idle, saved those fields as
 a next-start edit and reported success, leaving them on disk if the running
 change reverted, or overwritten if it applied the same field.
 
-**A FINISHED ATTEMPT NEVER KEEPS THE STAGE, EVEN WHEN ITS WRITE FAILS.** If
+**LEGACY ATTEMPTS RELEASE THEIR IN-MEMORY STAGE EVEN WHEN THE WRITE FAILS.** If
 `config.json` cannot be written after `applied`, the error still reaches the
 caller, but `commitStagedConfigChange` first releases the in-memory stage
 (`releaseStagedConfigChange`) and leaves the marker on disk. The engine runs the
@@ -351,7 +386,7 @@ a crash leftover and completes the write. The next apply-now save is admitted
 normally; its own marker replaces the old one, and its commit writes the whole
 in-memory config, the earlier candidate included.
 
-**CRASH-WINDOW RECONCILIATION IS MARKER-ONLY.** `reconcileInflightConfigChange`
+**LEGACY CRASH-WINDOW RECONCILIATION IS MARKER-ONLY.** `reconcileInflightConfigChange`
 does nothing at all without the marker. A bare params-vs-config mismatch WITHOUT
 a marker is a legitimate "apply on next start" the operator chose, and
 reconciling it would silently overwrite their intent on every boot. With the
@@ -381,6 +416,25 @@ Unchanged capture settings still permit proven geometry, codec or input recovery
 The local nullable geometry clears remain storage intent, never engine
 measurements; their existing deferral gate precedes both live verdicts.
 Authoritative idle still retains the previous config and retires the marker.
+
+**RECEIPTS FOR A SURVIVING ENGINE.** On a bound stream whose own engine
+advertised `change-receipt`, CeraUI atomically records the exact instance,
+stream and change attempt before sending `receipt: true`. Boot, reconnect and
+lost live delivery use the original key. Engine Idle never settles an exact-key
+stage. A settled `applied` follows the candidate into the same eligible armed
+marker (boot ID and `armedAt` must still match), then saves `config.json`.
+A settled non-installation keeps the prior config. The stage is retired before
+the best-effort acknowledgement; Stop does not wait for any of these writes.
+An operator Stop disarms restoration and recovery never re-creates that marker.
+
+Pending, missing, wrong-instance and failed reads are unconfirmed, as are failures
+to finish required local writes. The stage stays on disk, blocking another live
+Apply, conflicting next-start saves, and launch preparation. Restoration waits
+for this recovery before it judges the armed marker. A full engine receipt table
+refuses before touching the graph; CeraUI does not claim rollback, retry without
+the receipt or retain a stage for that refusal. Engines without the feature
+keep the legacy request and reconciliation paths. There is no guarantee across
+engine death or power loss.
 
 **AND IT IS ARMED — `config-change-reconcile-wiring.ts` is what calls it.** For
 one wave the paragraph above described behaviour that could not happen: the only

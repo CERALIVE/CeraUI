@@ -498,6 +498,7 @@
 	"live.encoder.applyPhase.reverted": "लागू नहीं हो सका — आपकी पिछली सेटिंग्स अब भी चल रही हैं",
 	"live.encoder.applyPhase.rollbackFailed": "लागू नहीं हो सका, और स्ट्रीम रुक गई",
 	"live.encoder.applyPhase.unconfirmed": "बदलाव की पुष्टि नहीं हुई।",
+	"live.encoder.applyPhase.unconfirmedRetry": "आपके पिछले बदलाव की पुष्टि नहीं हुई। आप उसे फिर से सेट कर सकते हैं।",
 	"live.encoder.axisDeviceMax": "डिवाइस अधिकतम",
 	"live.encoder.axisSelected": "चयनित",
 	"live.encoder.bitrateClamped": "समर्थित सीमा में समायोजित",

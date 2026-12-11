@@ -118,7 +118,12 @@ export const CONFIG_CHANGE_FIELDS = ['source', 'resolution', 'framerate', 'video
 export type ConfigChangeField = (typeof CONFIG_CHANGE_FIELDS)[number];
 
 export const configChangeResultSchema = z.discriminatedUnion('result', [
-	z.object({ result: z.literal('applied'), attemptId: z.string() }),
+	z.object({
+		result: z.literal('applied'),
+		attemptId: z.string(),
+		// A receipt proves the save, not that the stream is still on air.
+		confirmation: z.literal('saved').optional(),
+	}),
 	z.object({ result: z.literal('reverted'), attemptId: z.string(), reason: z.string().optional() }),
 	z.object({
 		result: z.literal('rollback_failed'),

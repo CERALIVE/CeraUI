@@ -7,9 +7,9 @@ CeraUI consumes THREE npm producers whose wire data is Zod-validated:
 A pin is a version boundary as well as a path boundary, and the failure mode on
 the wrong side of it is SILENT.
 
-Both cerastream consumers pin published `2026.12.0` (schema `0.30.0`,
+Both cerastream consumers pin published `2026.12.1` (schema `0.30.0`,
 protocol `cerastream-ipc/1`, npm registry `gitHead`
-`f447600120db4cf05e330dff1609fe38e95cde01`). Attempt-scoped Start requires
+`07403d88def27b17a67175702c53868365bc48af`). Attempt-scoped Start requires
 `ATTEMPT_SCOPED_START_FEATURE` from the launch socket itself. No package, schema
 version, or cached capability can grant that authority.
 The runtime observer opts into status hydration only when the live engine

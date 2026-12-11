@@ -54,7 +54,7 @@ test("both consumer packages resolve the exact installed registry version inside
 		const manifest = await Bun.file(
 			join(dirname(entry), "../package.json"),
 		).json();
-		expect(manifest.version).toBe("2026.12.0");
+		expect(manifest.version).toBe("2026.12.1");
 	}
 	expect(SCHEMA_VERSION).toBe("0.30.0");
 });

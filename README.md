@@ -695,8 +695,9 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-CeraUI pins the published `@ceralive/cerastream@2026.12.0` in both
-the backend and shared RPC package. It adds the `lifecycle-authority` Stop
+CeraUI pins the published `@ceralive/cerastream@2026.12.1` in both
+the backend and shared RPC package. It adds the keyed Apply change receipt
+(2026.12.1, schema 0.30.0), the `lifecycle-authority` Stop
 (2026.12.0, schema 0.30.0), the opt-in status snapshot on
 subscribe (2026.11.4) and attempt-scoped Start and Cancel (2026.11.3) to
 schema 0.23.0's optional
