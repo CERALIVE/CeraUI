@@ -19,11 +19,18 @@
  * replaces it.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type WebSocket from "ws";
 
+import { SpawnTimeoutError } from "../helpers/bounded-spawn.ts";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
 import { initMockService, shouldUseMocks } from "../mocks/mock-service.ts";
 import {
@@ -36,6 +43,7 @@ import { bootRuntimeConfig } from "../modules/config-boot.ts";
 import { setup } from "../modules/setup.ts";
 import {
 	ensureSshPasswordSynced,
+	getCachedSshStatus,
 	getSshPasswordHash,
 	getSshStatus,
 	parseSystemctlIsEnabled,
@@ -203,17 +211,385 @@ describe("setSshPersistent — the enable/disable verb", () => {
 		enterProd();
 		getConfig().ssh_persistent = true;
 		saveConfig();
-		setSshPersistenceRunner(async () => {});
+		let unitEnabled = true;
+		let probeFailed = false;
+		setSshPersistenceRunner(async (action) => {
+			unitEnabled = action === "enable";
+		});
 
 		const ok = await setSshPersistent(false, {
 			...statusDeps(),
 			systemctlIsEnabled: async () => {
-				throw new Error("systemctl unavailable");
+				if (!unitEnabled && !probeFailed) {
+					probeFailed = true;
+					throw new Error("systemctl unavailable");
+				}
+				return { stdout: unitEnabled ? "enabled" : "disabled", stderr: "" };
 			},
 		});
 
+		expect(probeFailed).toBe(true);
 		expect(ok).toBe(false);
 		expect(storedChoice()).toBe(true);
+		expect(unitEnabled).toBe(true);
+	});
+
+	test.each([
+		["command error", false],
+		["command error", true],
+		["command timeout", false],
+		["command timeout", true],
+		["confirmation timeout", true],
+		["partial effect", true],
+	] as const)(
+		"restores the unit after %s changes enabled=%p",
+		async (fault, initiallyEnabled) => {
+			enterProd();
+			getConfig().ssh_persistent = initiallyEnabled;
+			saveConfig();
+			const previous = initiallyEnabled ? "enabled" : "disabled";
+			const requested = initiallyEnabled ? "disabled" : "enabled";
+			let state: string = previous;
+			let forwardAttempted = false;
+			let faultReached = false;
+			setSshPersistenceRunner(async (action) => {
+				if (forwardAttempted) {
+					state = action === "enable" ? "enabled" : "disabled";
+					return;
+				}
+				forwardAttempted = true;
+				state = fault === "partial effect" ? "enabled-runtime" : requested;
+				if (fault === "command error") {
+					faultReached = true;
+					throw Object.assign(new Error("reload failed after link change"), {
+						code: 1,
+					});
+				}
+				if (fault === "command timeout") {
+					faultReached = true;
+					throw new SpawnTimeoutError(`systemctl ${action} ssh`);
+				}
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => {
+					if (fault === "confirmation timeout" && state === requested) {
+						faultReached = true;
+						throw Object.assign(
+							new SpawnTimeoutError("systemctl is-enabled ssh", requested),
+							{ stdout: requested },
+						);
+					}
+					if (state === "enabled-runtime") faultReached = true;
+					return { stdout: state, stderr: "" };
+				},
+			};
+
+			const success = await setSshPersistent(!initiallyEnabled, deps);
+			saveConfig();
+			expect({
+				faultReached,
+				success,
+				state,
+				enabled: getCachedSshStatus()?.enabled,
+				saved: storedChoice(),
+			}).toEqual({
+				faultReached: true,
+				success: false,
+				state: previous,
+				enabled: initiallyEnabled,
+				saved: initiallyEnabled,
+			});
+		},
+	);
+
+	test.each([false, true])(
+		"after a failed command and rollback, publishes only a readable unit status (unreadable=%p)",
+		async (unreadable) => {
+			enterProd();
+			getConfig().ssh_persistent = true;
+			saveConfig();
+			let unitEnabled = true;
+			let rollbackAttempted = false;
+			const broadcasts: boolean[] = [];
+			setSshPersistenceRunner(async (action) => {
+				if (action === "enable") {
+					rollbackAttempted = true;
+					throw new Error("could not restore the unit");
+				}
+				unitEnabled = false;
+				throw Object.assign(new Error("reload failed after link removal"), {
+					code: 1,
+				});
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => ({
+					stdout:
+						rollbackAttempted && unreadable
+							? ""
+							: unitEnabled
+								? "enabled"
+								: "disabled",
+					stderr: "",
+				}),
+				broadcast: ({ enabled }: { enabled: boolean }) =>
+					broadcasts.push(enabled),
+			};
+			await getSshStatus(deps);
+			expect(await setSshPersistent(false, deps)).toBe(false);
+			expect(rollbackAttempted).toBe(true);
+			expect(broadcasts).toEqual(unreadable ? [true] : [true, false]);
+			saveConfig();
+			expect(storedChoice()).toBe(true);
+		},
+	);
+
+	test.each([
+		[false, false],
+		[true, true],
+		[undefined, false],
+		[true, false],
+	] as const)(
+		"a failed config write keeps saved choice %p and restores unit enabled=%p",
+		async (savedChoice, initiallyEnabled) => {
+			enterProd();
+			const config = getConfig();
+			config.ssh_persistent = savedChoice;
+			saveConfig();
+			const configPath = getConfigFilePath();
+			const before = readFileSync(configPath, "utf8");
+			const blockedPath = join(configRoot, "blocked.json");
+			mkdirSync(blockedPath); // The atomic writer cannot rename a file over a directory.
+			setConfigFilePath(blockedPath);
+
+			let unitEnabled = initiallyEnabled;
+			const serviceCalls: string[] = [];
+			setSshServiceRunner(async (action) => {
+				serviceCalls.push(action);
+			});
+			setSshPersistenceRunner(async (action) => {
+				unitEnabled = action === "enable";
+			});
+			const deps = {
+				...statusDeps({ active: true }),
+				systemctlIsEnabled: async () => ({
+					stdout: unitEnabled ? "enabled" : "disabled",
+					stderr: "",
+				}),
+			};
+			const success = await setSshPersistent(!initiallyEnabled, deps);
+			const choiceAfterFailure = getConfig().ssh_persistent;
+			const statusAfterFailure = getCachedSshStatus();
+
+			setConfigFilePath(configPath);
+			expect(readFileSync(configPath, "utf8")).toBe(before);
+			const autostart = config.autostart;
+			try {
+				config.autostart = !autostart;
+				saveConfig();
+				const saved = runtimeConfigSchema.parse(
+					JSON.parse(readFileSync(configPath, "utf8")),
+				);
+				expect({
+					success,
+					choiceAfterFailure,
+					unitEnabled,
+					statusEnabled: statusAfterFailure?.enabled,
+					statusActive: statusAfterFailure?.active,
+					serviceCalls,
+					saved: saved.ssh_persistent,
+					autostart: saved.autostart,
+				}).toEqual({
+					success: false,
+					choiceAfterFailure: savedChoice,
+					unitEnabled: initiallyEnabled,
+					statusEnabled: initiallyEnabled,
+					statusActive: true,
+					serviceCalls: [],
+					saved: savedChoice,
+					autostart: !autostart,
+				});
+			} finally {
+				config.autostart = autostart;
+			}
+		},
+	);
+
+	test("a failed rollback reports the actual unit state without saving it", async () => {
+		enterProd();
+		getConfig().ssh_persistent = false;
+		saveConfig();
+		const configPath = getConfigFilePath();
+		const blockedPath = join(configRoot, "blocked.json");
+		mkdirSync(blockedPath);
+		setConfigFilePath(blockedPath);
+
+		let unitEnabled = false;
+		const calls: string[] = [];
+		setSshPersistenceRunner(async (action) => {
+			calls.push(action);
+			if (action === "disable") throw new Error("rollback failed");
+			unitEnabled = true;
+		});
+		const deps = {
+			...statusDeps(),
+			systemctlIsEnabled: async () => ({
+				stdout: unitEnabled ? "enabled" : "disabled",
+				stderr: "",
+			}),
+		};
+
+		expect(await setSshPersistent(true, deps)).toBe(false);
+		expect(calls).toEqual(["enable", "disable"]);
+		expect(getCachedSshStatus()?.enabled).toBe(true);
+		setConfigFilePath(configPath);
+		saveConfig();
+		expect(storedChoice()).toBe(false);
+	});
+
+	test.each([
+		["command", "reload"],
+		["save", "reload"],
+		["command", "damaged rebuild"],
+		["save", "damaged rebuild"],
+	] as const)(
+		"a rejected enable with failed rollback cannot be adopted after %s failure and %s",
+		async (fault, restart) => {
+			enterProd();
+			const configPath = getConfigFilePath();
+			if (restart === "damaged rebuild") {
+				getConfig().ssh_persistent = false;
+				saveConfig();
+			} else {
+				expect(storedChoice()).toBeUndefined();
+			}
+			if (fault === "save") {
+				const blockedPath = join(configRoot, "blocked.json");
+				mkdirSync(blockedPath);
+				setConfigFilePath(blockedPath);
+			}
+
+			let unitEnabled = false;
+			const commands: string[] = [];
+			setSshPersistenceRunner(async (action) => {
+				commands.push(action);
+				if (action === "disable") throw new Error("inverse refused");
+				unitEnabled = true;
+				if (fault === "command") throw new Error("failed after enabling");
+			});
+			const deps = {
+				...statusDeps(),
+				systemctlIsEnabled: async () => ({
+					stdout: unitEnabled ? "enabled" : "disabled",
+					stderr: "",
+				}),
+			};
+			expect(await setSshPersistent(true, deps)).toBe(false);
+			expect(commands).toEqual(["enable", "disable"]);
+			expect(unitEnabled).toBe(true);
+
+			setConfigFilePath(configPath);
+			saveConfig();
+			expect(storedChoice()).toBe(
+				restart === "damaged rebuild" ? false : undefined,
+			);
+			if (restart === "damaged rebuild")
+				writeFileSync(
+					configPath,
+					'{"autostart":"damaged","ssh_persistent":false}',
+				);
+			expect(
+				await bootRuntimeConfig({
+					onDamagedReset: () => {},
+					sleep: async () => {},
+				}),
+			).toBe(restart === "reload" ? "loaded" : "first-run-after-damage");
+			expect(getConfig().ssh_persistent).toBeUndefined();
+
+			await reconcileSshPersistence(true, deps);
+			expect(storedChoice()).toBeUndefined();
+			expect(getConfig().ssh_persistent).toBeUndefined();
+			expect(commands).toEqual(["enable", "disable"]);
+
+			// A new, explicit choice can still commit; boot must not invent one.
+			setSshPersistenceRunner(async (action) => {
+				unitEnabled = action === "enable";
+			});
+			expect(await setSshPersistent(false, deps)).toBe(true);
+			expect(storedChoice()).toBe(false);
+			expect(unitEnabled).toBe(false);
+
+			// The explicit save may have run on another slot. It is not proof the
+			// first slot recovered, even if the shared config is later rebuilt.
+			unitEnabled = true;
+			writeFileSync(configPath, '{"autostart":"damaged"}');
+			expect(
+				await bootRuntimeConfig({
+					onDamagedReset: () => {},
+					sleep: async () => {},
+				}),
+			).toBe("first-run-after-damage");
+			await reconcileSshPersistence(true, deps);
+			expect(storedChoice()).toBeUndefined();
+		},
+	);
+
+	test("boot can still adopt the unit after a confirmed rollback", async () => {
+		enterProd();
+		const configPath = getConfigFilePath();
+		const blockedPath = join(configRoot, "blocked.json");
+		mkdirSync(blockedPath);
+		setConfigFilePath(blockedPath);
+
+		let unitEnabled = false;
+		setSshPersistenceRunner(async (action) => {
+			unitEnabled = action === "enable";
+		});
+		const deps = {
+			...statusDeps(),
+			systemctlIsEnabled: async () => ({
+				stdout: unitEnabled ? "enabled" : "disabled",
+				stderr: "",
+			}),
+		};
+		expect(await setSshPersistent(true, deps)).toBe(false);
+		expect(unitEnabled).toBe(false);
+		setConfigFilePath(configPath);
+		expect(storedChoice()).toBeUndefined();
+		await reconcileSshPersistence(true, deps);
+		expect(storedChoice()).toBe(false);
+	});
+
+	test("refuses to change the unit if restart protection cannot be written", async () => {
+		enterProd();
+		mkdirSync(join(configRoot, "ssh-persistence.pending"));
+		const calls: string[] = [];
+		setSshPersistenceRunner(async (action) => {
+			calls.push(action);
+		});
+
+		expect(await setSshPersistent(true, statusDeps({ enabled: false }))).toBe(
+			false,
+		);
+		expect(calls).toEqual([]);
+		expect(storedChoice()).toBeUndefined();
+	});
+
+	test("refuses to change a runtime-only unit that enable/disable cannot restore", async () => {
+		enterProd();
+		let unitState = "enabled-runtime";
+		setSshPersistenceRunner(async (action) => {
+			unitState = action === "enable" ? "enabled" : "disabled";
+		});
+		const deps = {
+			...statusDeps(),
+			systemctlIsEnabled: async () => ({ stdout: unitState, stderr: "" }),
+		};
+
+		expect(await setSshPersistent(true, deps)).toBe(false);
+		expect(unitState).toBe("enabled-runtime");
+		expect(storedChoice()).toBeUndefined();
 	});
 
 	test("(dev) flips the mock flag with NO systemctl spawn", async () => {
@@ -498,6 +874,20 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 			expect(calls).toEqual([]);
 		},
 	);
+
+	test("failed boot adoption does not leak into another config save", async () => {
+		const configPath = getConfigFilePath();
+		const blockedPath = join(configRoot, "blocked.json");
+		mkdirSync(blockedPath);
+		setConfigFilePath(blockedPath);
+
+		await reconcileSshPersistence(true, statusDeps({ enabled: true }));
+		setConfigFilePath(configPath);
+		saveConfig();
+
+		expect(storedChoice()).toBeUndefined();
+		expect(calls).toEqual([]);
+	});
 
 	test.each([
 		[true, false, ["enable", "start"]],

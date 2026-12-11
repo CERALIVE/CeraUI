@@ -45,6 +45,15 @@ The `streaming` router exposes these procedures:
 | `getAudioCodecs()` | List available audio codecs |
 | `getConfig()` | Return current config snapshot |
 
+While live, `setBitrate` publishes and saves only the ceiling acknowledged by
+the current engine session. An engine refusal or a `source-fixed` echo returns a
+failed result without changing the saved preference. A reply cannot overwrite an
+explicit preference saved while it was in flight. A queued `reload-config`
+reads the ceiling at dispatch rather than replaying a value from before the
+preceding live write settled. An echoed ceiling on reload does not establish
+an applied value. The Live slider keeps its pending draft separate from the
+shared, server-owned config snapshot.
+
 `setConfig` writes the provided fields onto the running config (same relay/manual mutual-exclusion logic as `updateConfig`, minus DNS/pipeline validation), then calls `saveConfig` and broadcasts a `config` message. Use this for all config-only dialogs that must not start the stream.
 
 On a stream with audio, Audio Settings sends only `reloadAudioDelay`. The

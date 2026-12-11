@@ -124,7 +124,10 @@ import {
 	verifySaveDeviceMode,
 } from "../../modules/streaming/device-mode-guard.ts";
 import { deviceRegistry } from "../../modules/streaming/devices.ts";
-import { clampBitrate } from "../../modules/streaming/encoder.ts";
+import {
+	clampBitrate,
+	noteBitratePreferenceWrite,
+} from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
 import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
@@ -613,26 +616,22 @@ export const streamingStopProcedure = authedProcedure
 export const setBitrateProcedure = authedProcedure
 	.input(bitrateInputSchema)
 	.output(bitrateOutputSchema)
-	.handler(({ input }) => {
+	.handler(async ({ input }) => {
 		const applied = clampBitrate(input.max_br);
 		if (getIsStreaming()) {
-			const newBitrate = getStreamingBackend().setBitrate({ max_br: applied });
-			if (newBitrate) {
+			const newBitrate = await getStreamingBackend().setBitrate(
+				{ max_br: applied },
+				shouldUseMocks() ? "preference" : "live",
+			);
+			if (newBitrate !== undefined) {
 				if (shouldUseMocks()) {
 					setMockEncoderConfig({ max_br: newBitrate });
 				}
-				// The engine backend persisted config.max_br but nothing published
-				// it — the one config write in the backend with no `config` echo.
-				// Clients kept the pre-adjust bitrate cached, and the Live bitrate
-				// control re-seeds from that cache on every mount (a destination
-				// switch unmounts LiveView), so a hot-adjust visibly reverted on
-				// tab-return while the device streamed on at the new rate.
+				// Other clients and remounts seed their controls from this snapshot.
 				broadcastConfig(getConfig());
 				return { success: true, applied: newBitrate };
 			}
-			// Streaming, but the engine refused the change — report a failure so the
-			// client keeps its field lock instead of releasing to a bitrate the
-			// engine never applied.
+			// The request did not produce a saved live ceiling.
 			return {
 				success: false,
 				error: { message: "Engine rejected the bitrate change" },
@@ -1127,7 +1126,10 @@ export const setConfigProcedure = liveWriteProcedure
 		// "next-session"`, so this can only ever take effect at the next start.
 		if (input.audio_backend !== undefined)
 			config.audio_backend = input.audio_backend;
-		if (input.max_br !== undefined) config.max_br = clampBitrate(input.max_br);
+		if (input.max_br !== undefined) {
+			noteBitratePreferenceWrite(config);
+			config.max_br = clampBitrate(input.max_br);
+		}
 		if (input.balancer !== undefined) config.balancer = input.balancer;
 		if (input.resolution !== undefined) config.resolution = input.resolution;
 		if (input.framerate !== undefined) config.framerate = input.framerate;

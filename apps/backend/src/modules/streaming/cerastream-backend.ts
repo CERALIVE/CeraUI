@@ -180,7 +180,11 @@ import {
 import { SRTLA_LISTEN_PORT } from "./constants.ts";
 import { deviceRegistry } from "./devices.ts";
 import { isEmbeddedAudioPipeline } from "./embedded-audio.ts";
-import { validateBitrate } from "./encoder.ts";
+import {
+	bitratePreferenceToken,
+	noteBitratePreferenceWrite,
+	validateBitrate,
+} from "./encoder.ts";
 import {
 	closeEngineControl,
 	isEngineControlLoss,
@@ -1546,34 +1550,60 @@ export class CerastreamBackend implements StreamingBackend {
 		this.clearSessionScopedTelemetry();
 	}
 
-	setBitrate(params: BitrateParams): number | undefined {
+	setBitrate(
+		params: BitrateParams,
+		mode: "live" | "preference" = this.client === undefined
+			? "preference"
+			: "live",
+	): number | undefined | Promise<number | undefined> {
 		const maxBr = validateBitrate(params);
 		if (maxBr === undefined) return undefined;
 
 		const config = this.deps.getConfig();
+		if (mode === "preference") {
+			this.persistBitrate(config, maxBr);
+			noteBitratePreferenceWrite(config);
+			return maxBr;
+		}
+		const client = this.client;
+		if (client === undefined) return undefined;
+		const launch = launchedStreamToken();
+		const preference = bitratePreferenceToken(config);
+		const current = () =>
+			this.client === client && launchedStreamToken() === launch;
+		return this.enqueue(
+			async () => {
+				if (!current()) return undefined;
+				let reply: Awaited<ReturnType<CerastreamClient["setBitrate"]>>;
+				try {
+					reply = await client.setBitrate({ max_bitrate: maxBr });
+				} catch (error) {
+					this.handleOpFailure("set-bitrate", error, client);
+					return undefined;
+				}
+				if (!current() || reply.bitrate_control === "source-fixed")
+					return undefined;
+
+				const applied = reply.applied.max_bitrate;
+				followLiveAudio({ max_br: applied });
+				if (
+					this.deps.getConfig() !== config ||
+					bitratePreferenceToken(config) !== preference
+				)
+					return undefined;
+				this.persistBitrate(config, applied);
+				return applied;
+			},
+			"save-bitrate",
+			client,
+		);
+	}
+
+	private persistBitrate(config: RuntimeConfig, maxBr: number): void {
 		const previous = config.max_br;
 		try {
 			config.max_br = maxBr;
 			this.deps.saveConfig();
-			const client = this.client;
-			if (client) {
-				const launch = launchedStreamToken();
-				void this.enqueue(
-					() =>
-						client.setBitrate({ max_bitrate: maxBr }).then((reply) => {
-							// cerastream applies it unless the source fixes the bitrate.
-							if (
-								reply.bitrate_control !== "source-fixed" &&
-								this.client === client &&
-								launchedStreamToken() === launch
-							)
-								followLiveAudio({ max_br: reply.applied.max_bitrate });
-						}),
-					"set-bitrate",
-					client,
-				);
-			}
-			return maxBr;
 		} catch (err) {
 			config.max_br = previous;
 			this.deps.logger.error("cerastream: failed to set bitrate", { err });
@@ -1584,29 +1614,32 @@ export class CerastreamBackend implements StreamingBackend {
 	reloadConfig(): void {
 		const client = this.client;
 		if (!client) return;
-		const params = this.toReloadParams(
-			{ ...this.deps.getConfig(), delay: this.runningDelay },
-			client.hello.schema_version,
-		);
 		const launch = launchedStreamToken();
+		const current = () =>
+			this.client === client && launchedStreamToken() === launch;
 		void this.enqueue(
-			() =>
-				client.reloadConfig(params).then(({ applied, bitrate_control }) => {
-					if (this.client !== client || launchedStreamToken() !== launch)
-						return;
-					// cerastream applies the encoder ceiling and the failover policy; it
-					// echoes balancer and SRT latency unapplied, and `applies` speaks only
-					// for the audio backend.
-					followLiveAudio({
-						...(bitrate_control !== "encoder" ||
-						applied.bitrate?.max_bitrate === undefined
-							? {}
-							: { max_br: applied.bitrate.max_bitrate }),
-						...(applied.failover_rate_policy === undefined
-							? {}
-							: { failover_rate_policy: applied.failover_rate_policy }),
-					});
-				}),
+			async () => {
+				if (!current()) return;
+				// A queued live bitrate write may have committed since reload was requested.
+				const params = this.toReloadParams(
+					{ ...this.deps.getConfig(), delay: this.runningDelay },
+					client.hello.schema_version,
+				);
+				const { applied, bitrate_control } = await client.reloadConfig(params);
+				if (!current()) return;
+				// cerastream applies the encoder ceiling and the failover policy; it
+				// echoes balancer and SRT latency unapplied, and `applies` speaks only
+				// for the audio backend.
+				followLiveAudio({
+					...(bitrate_control !== "encoder" ||
+					applied.bitrate?.max_bitrate === undefined
+						? {}
+						: { max_br: applied.bitrate.max_bitrate }),
+					...(applied.failover_rate_policy === undefined
+						? {}
+						: { failover_rate_policy: applied.failover_rate_policy }),
+				});
+			},
 			"reload-config",
 			client,
 		);
@@ -2591,14 +2624,15 @@ export class CerastreamBackend implements StreamingBackend {
 		});
 	}
 
-	private enqueue(
-		op: () => Promise<void>,
+	private enqueue<T>(
+		op: () => Promise<T>,
 		label: string,
 		client?: CerastreamClient,
-	): Promise<void> {
+	): Promise<T> {
 		const operation = this.queue.then(op);
-		this.queue = operation.catch((err) =>
-			this.handleOpFailure(label, err, client),
+		this.queue = operation.then(
+			() => undefined,
+			(err) => this.handleOpFailure(label, err, client),
 		);
 		return operation;
 	}

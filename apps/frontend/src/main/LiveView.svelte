@@ -21,7 +21,7 @@ import { getPipelineDisplayName } from '$lib/helpers/PipelineHelper';
 import { stopStreaming } from '$lib/helpers/SystemHelper';
 import { rpc } from '$lib/rpc';
 import { osCommand } from '$lib/rpc/async-operation.svelte';
-import { markPending, onRpcAppliedReactive, onRpcResolved } from '$lib/rpc/dirty-registry.svelte';
+import { markPending, onRpcResolved } from '$lib/rpc/dirty-registry.svelte';
 import {
 	beginFieldSync,
 	markFieldApplied,
@@ -1119,11 +1119,23 @@ const BITRATE_STEP = 250;
 let interacting = $state(false);
 // Seeded from the schema default; the $effect below mirrors the live config value.
 let bitrateDraft = $state<number>(BITRATE_DEFAULT_MIN);
+let bitrateWrite = $state.raw<{ link: number; stream: number }>();
 
 // Mirror the authoritative server value while the operator isn't dragging.
 $effect(() => {
+	if (
+		bitrateWrite &&
+		(bitrateWrite.link !== getLinkEpoch() ||
+			bitrateWrite.stream !== getStreamingAttemptGeneration() ||
+			!isStreaming)
+	) {
+		bitrateWrite = undefined;
+		bitrateDraft = config?.max_br ?? BITRATE_DEFAULT_MIN;
+	}
+});
+$effect(() => {
 	const serverBr = config?.max_br;
-	if (!interacting && typeof serverBr === 'number') {
+	if (!interacting && !untrack(() => bitrateWrite) && typeof serverBr === 'number') {
 		bitrateDraft = serverBr;
 	}
 });
@@ -1139,28 +1151,27 @@ function clampBitrate(kbps: number): number {
 // owner per mode: live → setBitrate here, idle → EncoderDialog.
 async function commitBitrate(kbps: number) {
 	const clamped = clampBitrate(kbps);
+	const write = { link: getLinkEpoch(), stream: getStreamingAttemptGeneration() };
+	const current = () =>
+		bitrateWrite === write && write.link === getLinkEpoch() &&
+		write.stream === getStreamingAttemptGeneration() && isStreaming;
+	// Shield only the slider draft. The config cache must receive other clients'
+	// accepted writes even while this request is pending.
+	bitrateWrite = write;
 	bitrateDraft = clamped;
-	// Lock max_br before the RPC so a stale config echo of the prior bitrate can't
-	// flicker the slider back; release after settle.
-	markPending('max_br', clamped);
 	try {
 		const res = await rpc.streaming.setBitrate({ max_br: clamped });
-		onRpcResolved('max_br');
-		// Release the field-lock to the SERVER-APPLIED value (T9 envelope), never
-		// the optimistic value we sent. On success:false reconcile to the last
-		// known server value so a rejected write never sticks on the slider.
-		const applied = resolveAppliedBitrate(res, clamped, config?.max_br);
-		onRpcAppliedReactive('max_br', applied);
-		bitrateDraft = applied;
+		if (!current()) return;
+		bitrateDraft = resolveAppliedBitrate(
+			res, res.success ? clamped : BITRATE_DEFAULT_MIN, config?.max_br,
+		);
 		if (!res.success) toast.error(m['notifications.saveFailed']());
 	} catch {
-		// RPC rejected: clear the optimistic lock and reconcile to server truth so
-		// the slider is never stuck on the unconfirmed optimistic value.
-		onRpcResolved('max_br');
-		const authoritative = config?.max_br ?? clamped;
-		onRpcAppliedReactive('max_br', authoritative);
-		bitrateDraft = authoritative;
+		if (!current()) return;
+		bitrateDraft = config?.max_br ?? BITRATE_DEFAULT_MIN;
 		toast.error(m['notifications.saveFailed']());
+	} finally {
+		if (current()) bitrateWrite = undefined;
 	}
 }
 

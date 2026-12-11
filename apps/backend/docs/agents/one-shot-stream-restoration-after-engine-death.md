@@ -33,8 +33,10 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   behaviour) and restoration passes the snapshot. Arming reads it from the launch
   pin, the request the launch actually sent to the engine (composition, balancer
   and failover policy included), so a restoration re-arms what it relaunched and
-  never a value saved since; a field the snapshot omits launches unset rather than
-  from `config.json`. The one exception is a marker from before the mix was
+  never a value saved since. The restored ceiling is sent to the engine but
+  does not replace a bitrate preference saved for the next manual Start.
+  A field the snapshot omits launches unset rather than from `config.json`.
+  The one exception is a marker from before the mix was
   recorded, which takes the saved mix and backend (below).
 - **Its audio is the running audio.** The marker is written once, so a live audio
   change the engine acknowledged is written into it and into the launch pin that a
