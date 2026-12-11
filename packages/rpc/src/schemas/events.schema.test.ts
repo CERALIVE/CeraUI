@@ -45,6 +45,7 @@ const samples = {
 	stream_started: {},
 	stream_stopped: { cause: 'operator', durationSec: 12 },
 	stream_stop_failed: {},
+	stream_config_change_ended: {},
 	stream_start_retrying: {
 		class: 'engine_unavailable',
 		phase: 'connect',

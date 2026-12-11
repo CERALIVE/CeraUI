@@ -82,13 +82,14 @@ export function startRefusedBeforeAdmission(
 		return true;
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
 	// Wire decode and the two audited geometry shapes precede admission
-	// (0.30.0 audited at cerastream 43915884: every Start route validates first).
+	// (0.30.0 audited at 43915884 and 0.31.0 at 4506b1ff: every Start route validates first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
 		schemaVersion !== "0.25.0" &&
 		schemaVersion !== "0.26.0" &&
-		schemaVersion !== "0.30.0"
+		schemaVersion !== "0.30.0" &&
+		schemaVersion !== "0.31.0"
 	)
 		return false;
 	const composition = params.composition;

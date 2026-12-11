@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -41,6 +41,9 @@ import { probeLegacyWifiSender } from "../modules/streaming/srtla-capabilities.t
 import { wifiBuildMsg } from "../modules/wifi/wifi.ts";
 import { radioEquivalenceCases } from "./fixtures/wifi/radio-equivalence-cases.ts";
 import { radioEquivalenceTranscript } from "./helpers/wifi-radio-equivalence.ts";
+
+// These fixtures start a new sender's publication sequence at generation 1.
+beforeEach(closeAdapterLeases);
 
 test("local telemetry joins only a confirmed socket and the current published netdev across replug", async () => {
 	const original = radioEquivalenceCases[0]?.frames[0]?.[0];

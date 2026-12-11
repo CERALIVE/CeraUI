@@ -122,6 +122,7 @@ export const EVENT_REGISTRY = {
 		streamSubject,
 	),
 	stream_stop_failed: entry('stream', empty, 'error', streamSubject),
+	stream_config_change_ended: entry('stream', empty, 'error', streamSubject),
 	stream_start_retrying: entry('stream', startAttempt, 'info', streamSubject),
 	stream_start_failed: entry(
 		'stream',

@@ -1,5 +1,5 @@
 import { logger } from "../../helpers/logger.ts";
-import { emitEvent } from "../events/emit.ts";
+import { emitEvent, emitEventOnce } from "../events/emit.ts";
 import { reportActiveProfile } from "../remote-control/active-profile-reporter.ts";
 import {
 	hasStreamRuntimeObservation,
@@ -153,4 +153,11 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	},
 	onStopConfirmed: reportStreamEnded,
 	onStopFailed: () => recordEvent(() => emitEvent("stream_stop_failed", {})),
+	onFailedApplyStreamEnd: (stream) => {
+		let stored = false;
+		recordEvent(() => {
+			stored = emitEventOnce("stream_config_change_ended", {}, stream);
+		});
+		return stored;
+	},
 };

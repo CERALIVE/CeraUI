@@ -54,6 +54,8 @@ export async function fakeShadowSysfs(radios: () => readonly RadioFixture[]) {
 	return async () => {
 		wifiRadioObservation.stop();
 		await wifiRadioObservation.settled;
+		// Stopping preserves the last physical witnesses for the next sample.
+		wifiRadioObservation.reopenForTest();
 		await wifiRadioIdentity.discover([]);
 		realpath.mockRestore();
 		text.mockRestore();

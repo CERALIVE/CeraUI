@@ -1,4 +1,5 @@
 import { expect, jest, onTestFinished, spyOn, test } from "bun:test";
+import fs from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,11 +9,13 @@ import {
 	type GetCapabilitiesResult,
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	SCHEMA_VERSION,
+	type StreamEnd,
 } from "@ceralive/cerastream";
 import {
 	configChangePhaseSchema,
 	type LifecycleState,
 	type StreamingSetConfigInput,
+	type StreamStopCause,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {
@@ -25,6 +28,8 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { resetEventEmitterForTest } from "../modules/events/emit.ts";
+import { appendEvent, readEvents, tailSeq } from "../modules/events/store.ts";
 import {
 	answerStopWithin,
 	LocalStopCleanupFailed,
@@ -60,7 +65,9 @@ import {
 	createStreamSessionOrchestrator,
 	RECONFIGURE_STOP_TIMEOUT_REASON,
 	type StreamSessionOrchestrator,
+	type StreamSessionOrchestratorDeps,
 } from "../modules/streaming/stream-session-orchestrator.ts";
+import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
@@ -148,6 +155,10 @@ async function stage(
 		readonly sweep?: () => Promise<void>;
 		/** One local sender: loss retirement and the Stop's sweep both wait for its exit. */
 		readonly sender?: Promise<void>;
+		readonly onFailedApplyStreamEnd?: (stream: string) => boolean;
+		readonly onStopConfirmed?: StreamSessionOrchestratorDeps["onStopConfirmed"];
+		/** Read back the last streaming status, as production's `getIsStreaming` does. */
+		readonly readsStreamingStatus?: boolean;
 	} = {},
 ) {
 	const engine = await authorityEnginePeer(options);
@@ -180,6 +191,7 @@ async function stage(
 	const sweepStarted = Promise.withResolvers<void>();
 	let sweepGate: Promise<void> | undefined;
 	let marked = false;
+	let streaming = false;
 	let nextChangeId = 0;
 	onTestFinished(async () => {
 		for (const client of clients) await client.close();
@@ -273,13 +285,20 @@ async function stage(
 				? `att_ui_${nextChangeId}`
 				: "att_ui_1",
 		initialLiveness: () => "idle",
-		setStreamingStatus: (streaming) => note(`streaming:${streaming}`),
+		setStreamingStatus: (status) => {
+			streaming = status;
+			note(`streaming:${status}`);
+		},
+		...(options.readsStreamingStatus === true
+			? { getStreamingStatus: () => streaming }
+			: {}),
 		setStopRestartRequired: (required) => note(`restart-required:${required}`),
 		noteStopHandback: () => note("handback-unconfirmed"),
 		now: () => now,
 		onStopConfirmed: (cause, duration) => {
 			confirmedStops.push({ cause, duration });
 			note(`${cause}-stop-confirmed`);
+			options.onStopConfirmed?.(cause, duration);
 		},
 		onStopFailed: () => note("stop-failed"),
 		markStreamingForOta: () => {
@@ -304,6 +323,9 @@ async function stage(
 		stopRuntime: (_generation, _confirmUnknown, request = {}) =>
 			backend.settleStop(request, sweep) ?? legacyStop(request),
 		...(retire === undefined ? {} : { retireRuntime: () => retire }),
+		...(options.onFailedApplyStreamEnd === undefined
+			? {}
+			: { onFailedApplyStreamEnd: options.onFailedApplyStreamEnd }),
 		streamAuthority: () => backend.authorityPeer(),
 		stopTarget: () => backend.stopTarget(),
 		upgradeStop: () => backend.upgradeBoundStop(),
@@ -550,6 +572,235 @@ test("a failed Apply publishes its verdict, then hands the parked Stop the relea
 	expect(await stopped).toEqual({ result: "stopped" });
 	expect(s.engine.stops()).toEqual([{ attempt_id: STREAM_X, cause: "client" }]);
 	expect(s.atIdle).toEqual([releasedX]);
+});
+
+/** The engine's record of who ended the stream (the first recorded cause wins). */
+const endedBy = (
+	cause: StreamEnd["cause"],
+	outcome: StreamEnd["outcome"] = "released",
+): StreamEnd => ({ ...releasedEnd(STREAM_X), cause, outcome });
+
+/** The production Events emitter over a private ring whose disk writes can fail. */
+async function eventRing() {
+	const dir = await mkdtemp(join(tmpdir(), "apply-end-events-"));
+	let failing = false;
+	const failingFs = {
+		...fs,
+		appendFileSync: () => {
+			throw new Error("EIO");
+		},
+	};
+	const restart = () =>
+		resetEventEmitterForTest({
+			bootId: () => "0123456789abcdef0123456789abcdef",
+			tailSeq: () => tailSeq({ baseDir: dir }),
+			readEvents: () => readEvents({ baseDir: dir }),
+			appendEvent: (row, options) =>
+				appendEvent(row, {
+					...options,
+					baseDir: dir,
+					...(failing ? { fs: failingFs } : {}),
+				}),
+		});
+	restart();
+	onTestFinished(async () => {
+		resetEventEmitterForTest();
+		await rm(dir, { recursive: true, force: true });
+	});
+	return {
+		/** A restarted emitter: no sequence or window memory, the same ring. */
+		restart,
+		failAppends: (fail: boolean) => {
+			failing = fail;
+		},
+		rows: () =>
+			readEvents({ baseDir: dir }).map(({ code, params }) => [code, params]),
+	};
+}
+
+async function changing(s: Awaited<ReturnType<typeof stage>>) {
+	await s.start();
+	let answer: ((phase: string, reason?: string) => void) | undefined;
+	s.engine.handleChange((_params, reply) => {
+		answer = reply;
+	});
+	const changeSeen = s.engine.nextChange();
+	const change = s.session.changeConfig({ resolution: "720p" });
+	await changeSeen;
+	return {
+		change,
+		answer: (phase: string, reason?: string) => answer?.(phase, reason),
+	};
+}
+
+/** Production's Events rows for a stream end (the Stop's own and the failed change's), over its streaming status. */
+const productionEvents = {
+	readsStreamingStatus: true,
+	onStopConfirmed: streamSessionProductionDeps.onStopConfirmed,
+	onFailedApplyStreamEnd: (stream: string) =>
+		streamSessionProductionDeps.onFailedApplyStreamEnd?.(stream) ?? false,
+};
+
+test.each(["after", "before"] as const)(
+	"a settings change that fails records one Events row when the engine ends its stream (end %s the verdict)",
+	async (order) => {
+		const ring = await eventRing();
+		const s = await stage(productionEvents);
+		const { change, answer } = await changing(s);
+		const idle = s.until("idle");
+		s.engine.setFacts(stoppingX);
+		if (order === "before")
+			s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+		answer("rollback_failed", "internal_error");
+		expect(await change).toMatchObject({ result: "rollback_failed" });
+		if (order === "after") {
+			expect(ring.rows()).toEqual([]);
+			s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+		}
+		await idle;
+		expect(ring.rows()).toEqual([["stream_config_change_ended", {}]]);
+		expect(s.engine.stops()).toEqual([]);
+	},
+);
+
+/** A Stop pressed around a failed change; the engine records `ender` as the one who ended the stream. */
+async function stopAroundFailedChange(
+	cause: StreamStopCause,
+	when:
+		| "cuts into the change"
+		| "follows its failed verdict"
+		| "waits behind the change",
+	ender: StreamEnd["cause"],
+) {
+	const ring = await eventRing();
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	s.engine.handleStop((_params, reply) => {
+		// The engine cuts the change when it accepts the Stop, and answers it first.
+		if (when === "cuts into the change") answer("rollback_failed", "stopped");
+		reply("retiring");
+	});
+	if (when === "follows its failed verdict") {
+		answer("rollback_failed", "internal_error");
+		expect(await change).toMatchObject({ result: "rollback_failed" });
+	}
+	const written = s.engine.nextStop();
+	const stopped = s.session.stop(cause);
+	// A Stop that cannot cut in parks; the failed verdict hands it the release.
+	if (when === "waits behind the change")
+		answer("rollback_failed", "internal_error");
+	await written;
+	expect(await change).toMatchObject({ result: "rollback_failed" });
+	s.engine.setFacts(stoppingX);
+	s.engine.setFacts({ ...vacantFacts, last_end: endedBy(ender) });
+	expect(await stopped).toEqual({ result: "stopped" });
+	return { stops: s.engine.stops(), rows: ring.rows() };
+}
+
+test.each([
+	["operator", "cuts into the change", "operator"],
+	["operator", "follows its failed verdict", "operator"],
+	["reconfigure", "cuts into the change", "reconfigure"],
+	["engine_loss", "waits behind the change", "client"],
+] as const)(
+	"%s Stop that %s ends the stream as its own (engine cause %s): its Stop row and no settings-change row",
+	async (cause, when, written) => {
+		expect(await stopAroundFailedChange(cause, when, written)).toEqual({
+			stops: [{ attempt_id: STREAM_X, cause: written }],
+			rows: [["stream_stopped", { cause, durationSec: 0 }]],
+		});
+	},
+);
+
+test.each([
+	["operator", "follows its failed verdict", "operator"],
+	["engine_loss", "waits behind the change", "client"],
+] as const)(
+	"%s Stop that %s after the engine already ended the stream adds no Stop row beside the settings-change row (written as %s)",
+	async (cause, when, written) => {
+		// The engine recorded its own end first; a later Stop does not change that cause.
+		expect(await stopAroundFailedChange(cause, when, "engine")).toEqual({
+			stops: [{ attempt_id: STREAM_X, cause: written }],
+			rows: [["stream_config_change_ended", {}]],
+		});
+	},
+);
+
+test.each(["reverted", "applied"] as const)(
+	"a settings change that is %s adds no settings-change row when the engine later ends its stream",
+	async (verdict) => {
+		const ring = await eventRing();
+		const s = await stage(productionEvents);
+		const { change, answer } = await changing(s);
+		answer(verdict);
+		expect(await change).toMatchObject({ result: verdict });
+		const idle = s.until("idle");
+		s.engine.setFacts(stoppingX);
+		s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+		await idle;
+		expect(ring.rows()).toEqual([
+			["stream_stopped", { cause: "engine_loss", durationSec: 0 }],
+		]);
+	},
+);
+
+test("a settings change that fails records no row when the engine quarantines its stream", async () => {
+	const ring = await eventRing();
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	answer("rollback_failed", "internal_error");
+	expect(await change).toMatchObject({ result: "rollback_failed" });
+	// Joins the release observation the failed verdict started, without a write.
+	const observed = s.session.stop("engine_loss");
+	s.engine.setFacts({
+		...stoppingX,
+		last_end: endedBy("engine", "quarantined"),
+	});
+	expect(await observed).toMatchObject({
+		result: "stop_failed",
+		reason: "quarantined",
+	});
+	expect(s.engine.stops()).toEqual([]);
+	expect(ring.rows()).toEqual([]);
+});
+
+test("a failed append keeps the settings-change row for the next engine status", async () => {
+	const ring = await eventRing();
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	answer("rollback_failed", "internal_error");
+	expect(await change).toMatchObject({ result: "rollback_failed" });
+	ring.failAppends(true);
+	const idle = s.until("idle");
+	s.engine.setFacts(stoppingX);
+	s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+	await idle;
+	expect(ring.rows()).toEqual([]);
+	ring.failAppends(false);
+	const status = {
+		type: "status",
+		seq: 90,
+		state: "idle",
+		streaming: false,
+		vacant: true,
+		last_end: endedBy("engine"),
+	} as const;
+	s.session.noteEngineStatus(status);
+	s.session.noteEngineStatus({ ...status, seq: 91 });
+	expect(ring.rows()).toEqual([["stream_config_change_ended", {}]]);
+});
+
+test("the settings-change row is stored once per stream, even after the emitter restarts", async () => {
+	const ring = await eventRing();
+	const publish = productionEvents.onFailedApplyStreamEnd;
+	expect(publish(STREAM_X)).toBe(true);
+	ring.restart();
+	expect(publish(STREAM_X)).toBe(true);
+	expect(publish(STREAM_Y)).toBe(true);
+	expect(ring.rows()).toEqual([
+		["stream_config_change_ended", {}],
+		["stream_config_change_ended", {}],
+	]);
 });
 
 test("a released reply while the engine still holds the slot waits for vacancy", async () => {

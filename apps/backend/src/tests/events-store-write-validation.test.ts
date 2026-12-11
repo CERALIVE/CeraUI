@@ -30,7 +30,8 @@ test.each(invalidRecords)(
 			result = Reflect.apply(append, undefined, [value, options]);
 		}).not.toThrow();
 
-		expect(result).toBeUndefined();
+		// appendEvent reports the unwritten record; appendBoot returns nothing.
+		expect(result).toBe(kind === "events" ? false : undefined);
 		expect(persistenceCalls).toBe(0);
 		expect(fs.readFileSync(file, "utf8")).toBe(original);
 		expect(fs.readdirSync(deps.baseDir)).toEqual([`${kind}.jsonl`]);

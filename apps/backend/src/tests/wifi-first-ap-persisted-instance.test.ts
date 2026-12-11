@@ -12,7 +12,7 @@ import {
 import { wifiAdapterModeRecorder } from "../modules/wifi/wifi-adapter-mode.ts";
 import { cancelWifiAdapterReconciliation } from "../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
-import { replayFirstApState } from "./helpers/wifi-first-ap-instances.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 test("an unpersisted creation-instance binding cannot reach activation", async () => {
 	const f = await firstAp();
@@ -36,6 +36,7 @@ test("an unpersisted creation-instance binding cannot reach activation", async (
 });
 
 for (const replacement of ["settings-path", "settings-fingerprint"] as const) {
+	const replayFirstApState = await useFirstApRestart();
 	test(`persisted first-start authority drops a replacement with changed ${replacement}`, async () => {
 		const f = await firstAp();
 		const modes = config.getConfig().wifi_modes;
