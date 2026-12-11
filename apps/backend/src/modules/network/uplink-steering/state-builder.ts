@@ -93,6 +93,21 @@ export interface PendingSteeringState {
 
 export type DesiredSteeringState = PreparedSteeringState | PendingSteeringState;
 
+export interface CollisionShapingInputs {
+	readonly zones: readonly ClientZone[];
+	readonly ifnames: readonly string[];
+	readonly current: InterfaceCheck;
+}
+
+export class SteeringMarkCollisionError extends SteeringUnavailableError {
+	constructor(
+		detail: string,
+		readonly shapingInputs: () => CollisionShapingInputs,
+	) {
+		super("mark_collision", detail);
+	}
+}
+
 const stateNetdevs = new WeakMap<PreparedSteeringState, () => boolean>();
 const routeChecks = new WeakMap<
 	PreparedSteeringState,
@@ -139,7 +154,9 @@ export async function readDesiredSteeringState(
 	if (!context.hasAppliedState && identityPending)
 		return { pending: true, netifReady: true, reason: "identity" };
 	assertNoOverlap(zones, candidates);
-	assertDistinctMarks(candidates);
+	assertDistinctMarks(candidates, () =>
+		collisionShapingInputs(interfaces, zones, deps),
+	);
 	const netdevs = [
 		...zones.map(({ ifname }) => ({ ifname, wifiIdentity: undefined })),
 		...candidates.map(({ uplink, wifiIdentity }) => ({
@@ -359,18 +376,58 @@ function assertClientZonesDisjoint(zones: readonly ClientZone[]): void {
 	}
 }
 
-function assertDistinctMarks(candidates: readonly UplinkCandidate[]): void {
+function assertDistinctMarks(
+	candidates: readonly UplinkCandidate[],
+	shapingInputs: () => CollisionShapingInputs,
+): void {
 	const owners = new Map<number, string>();
 	for (const candidate of candidates) {
 		const prior = owners.get(candidate.uplink.mark);
 		if (prior !== undefined) {
-			throw new SteeringUnavailableError(
-				"mark_collision",
+			throw new SteeringMarkCollisionError(
 				`${prior} and ${candidate.uplink.ifname} resolve to one steering mark`,
+				shapingInputs,
 			);
 		}
 		owners.set(candidate.uplink.mark, candidate.uplink.ifname);
 	}
+}
+
+function collisionShapingInputs(
+	interfaces: NetworkSnapshot,
+	zones: readonly ClientZone[],
+	deps: SteeringStateBuilderDeps,
+): CollisionShapingInputs {
+	// A rejected steer keeps the old kernel plan, or uses the default route.
+	// Health may exclude an interface from a new plan while it is still egress.
+	const ifnames = Object.keys(interfaces)
+		.filter((ifname) => {
+			const entry = interfaces[ifname];
+			return (
+				entry?.ip &&
+				isSupportedUplink(ifname) &&
+				!deps.isClientZone(ifname, entry)
+			);
+		})
+		.sort((a, b) => a.localeCompare(b));
+	const checks = [...zones.map(({ ifname }) => ifname), ...ifnames].map(
+		(ifname) => {
+			const before = interfaces[ifname];
+			const zone = zones.some((entry) => entry.ifname === ifname);
+			return captureInterface(ifname, () => {
+				const live = deps.interfaces()[ifname];
+				return (
+					live !== undefined &&
+					before !== undefined &&
+					live.ip === before.ip &&
+					live.netmask === before.netmask &&
+					deps.isClientZone(ifname, live) === zone &&
+					(!zone || !deps.isBondCandidate(ifname, live))
+				);
+			});
+		},
+	);
+	return { zones, ifnames, current: () => checks.every((check) => check()) };
 }
 
 function wifiIdentity(ifname: string): string | null | undefined {

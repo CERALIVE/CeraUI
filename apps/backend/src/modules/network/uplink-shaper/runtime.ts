@@ -4,8 +4,13 @@ import { buildLinkTelemetry } from "../../streaming/link-telemetry.ts";
 import { getStreamLifecycleState } from "../../streaming/stream-lifecycle-status.ts";
 import { isRealDevice } from "../../system/device-detection.ts";
 import { applyTrafficControl } from "../uplink-sharing.ts";
-import { readDesiredSteeringState } from "../uplink-steering/state-builder.ts";
+import {
+	type CollisionShapingInputs,
+	readDesiredSteeringState,
+	SteeringMarkCollisionError,
+} from "../uplink-steering/state-builder.ts";
 import { type RootQdisc, UplinkShaperApplier } from "./applier.ts";
+import { CollisionClassifier } from "./collision-classifier.ts";
 import { SHAPER_OWNERSHIP_PATH } from "./contracts.ts";
 import { UplinkShaperCoordinator } from "./coordinator.ts";
 import { readShaperOwnership } from "./ownership-authority.ts";
@@ -21,13 +26,17 @@ const applier = new UplinkShaperApplier({
 	readRecordedRoots,
 	writeRecordedRoots,
 });
+const classifier = new CollisionClassifier();
 
 let enabled = false;
 let mode: "idle" | "streaming" = "idle";
 
 const coordinator = new UplinkShaperCoordinator({
 	apply: async (request) => {
+		const collision =
+			request.mode === "streaming" ? request.collision : undefined;
 		const algorithm = await applier.apply(request);
+		await classifier.apply(collision);
 		mode = request.mode;
 		publishShaperAvailable(request.mode, algorithm);
 	},
@@ -42,16 +51,22 @@ export async function initUplinkShaper(): Promise<void> {
 export async function tickUplinkShaper(): Promise<void> {
 	if (!enabled) return;
 	try {
-		const steering = await readDesiredSteeringState();
-		if ("pending" in steering) return;
+		const steering = await readDesiredSteeringState().catch(
+			(error: unknown): CollisionShapingInputs => {
+				if (!(error instanceof SteeringMarkCollisionError)) throw error;
+				return error.shapingInputs();
+			},
+		);
+		if (!enabled || "pending" in steering) return;
+		const collision = "ifnames" in steering ? steering : undefined;
 		const telemetry = buildLinkTelemetry()?.links ?? [];
 		await coordinator.update({
 			streaming: getStreamLifecycleState() === "streaming",
-			sharedUplinks: steering.uplinks.map((uplink) => ({
-				identity: uplink.identity,
-				ifname: uplink.ifname,
-				mark: uplink.mark,
-			})),
+			sharedUplinks:
+				"ifnames" in steering
+					? steering.ifnames.map((ifname) => ({ identity: ifname, ifname }))
+					: steering.uplinks,
+			...(collision === undefined ? {} : { collision }),
 			telemetry: telemetry.map((sample) => ({
 				iface: sample.iface,
 				rttMs: sample.rtt_ms,
@@ -70,7 +85,13 @@ export async function tickUplinkShaper(): Promise<void> {
 export async function stopUplinkShaper(): Promise<void> {
 	if (!enabled) return;
 	enabled = false;
-	await applier.teardown();
+	await coordinator.stop(async () => {
+		try {
+			await classifier.apply();
+		} finally {
+			await applier.teardown();
+		}
+	});
 }
 
 export function getUplinkShaperMode(): "idle" | "streaming" {

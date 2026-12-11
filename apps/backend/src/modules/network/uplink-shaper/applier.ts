@@ -1,4 +1,9 @@
 import {
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../interface-effect.ts";
+import {
 	SHAPER_CONFIG,
 	type ShaperAlgorithm,
 	type ShaperApplyRequest,
@@ -41,26 +46,35 @@ export class UplinkShaperApplier {
 	async apply(request: ShaperApplyRequest): Promise<ShaperAlgorithm> {
 		await this.#loadRecordedRoots();
 		const ifnames = request.uplinks.map((uplink) => uplink.ifname);
-		await this.#inventory(ifnames);
-		await this.#restoreOmitted(ifnames);
+		const current = request.collision?.current;
+		await this.#inventory(ifnames, current);
+		await this.#restoreOmitted(ifnames, current);
 		if (request.mode === "idle") {
 			await this.#runPlan(
 				buildShaperPlan({ ...request, cakeAvailable: false }),
+				current,
 			);
 			return this.#algorithm;
 		}
 		try {
-			await this.#runPlan(buildShaperPlan({ ...request, cakeAvailable: true }));
+			await this.#runPlan(
+				buildShaperPlan({ ...request, cakeAvailable: true }),
+				current,
+			);
 			this.#algorithm = "cake";
 			return this.#algorithm;
 		} catch (cakeError) {
+			if (cakeError instanceof InterfaceReplacedError) throw cakeError;
 			try {
 				await this.#runPlan(
 					buildShaperPlan({ ...request, cakeAvailable: false }),
+					current,
 				);
 				this.#algorithm = "htb-fq_codel";
 				return this.#algorithm;
 			} catch (fallbackError) {
+				if (fallbackError instanceof InterfaceReplacedError)
+					throw fallbackError;
 				throw new ShaperUnavailableError(
 					"tc_apply_failed",
 					`CAKE probe failed: ${messageOf(cakeError)}; HTB fallback failed: ${messageOf(fallbackError)}`,
@@ -92,7 +106,10 @@ export class UplinkShaperApplier {
 		await this.#persistRecordedRoots();
 	}
 
-	async #inventory(ifnames: readonly string[]): Promise<void> {
+	async #inventory(
+		ifnames: readonly string[],
+		current?: InterfaceCheck,
+	): Promise<void> {
 		const unseen = [...new Set(ifnames)].filter(
 			(ifname) => !this.#recorded.has(ifname),
 		);
@@ -119,6 +136,7 @@ export class UplinkShaperApplier {
 				);
 			}
 		}
+		interfaceEffect(current, () => undefined);
 		for (const [ifname, root] of roots) {
 			if (root.handle !== SHAPER_CONFIG.rootHandle)
 				this.#recorded.set(ifname, root);
@@ -126,11 +144,16 @@ export class UplinkShaperApplier {
 		if (roots.length > 0) await this.#persistRecordedRoots();
 	}
 
-	async #restoreOmitted(retainedIfnames: readonly string[]): Promise<void> {
+	async #restoreOmitted(
+		retainedIfnames: readonly string[],
+		current?: InterfaceCheck,
+	): Promise<void> {
 		const retained = new Set(retainedIfnames);
 		for (const [ifname, root] of [...this.#recorded.entries()]) {
 			if (retained.has(ifname)) continue;
-			await this.#deps.runTc(restoreRootArgv(ifname, root));
+			await interfaceEffect(current, () =>
+				this.#deps.runTc(restoreRootArgv(ifname, root)),
+			);
 			this.#recorded.delete(ifname);
 		}
 		await this.#persistRecordedRoots();
@@ -149,8 +172,12 @@ export class UplinkShaperApplier {
 		await this.#deps.writeRecordedRoots?.(this.recordedRoots());
 	}
 
-	async #runPlan(plan: readonly TcCommand[]): Promise<void> {
-		for (const command of plan) await this.#deps.runTc(command.argv);
+	async #runPlan(
+		plan: readonly TcCommand[],
+		current?: InterfaceCheck,
+	): Promise<void> {
+		for (const command of plan)
+			await interfaceEffect(current, () => this.#deps.runTc(command.argv));
 	}
 }
 

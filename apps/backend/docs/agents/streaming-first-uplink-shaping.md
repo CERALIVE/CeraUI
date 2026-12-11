@@ -4,8 +4,11 @@ Retirement (image-building-pipeline PR #115): the dispatcher rules and policy-ro
 
 ## STREAMING-FIRST UPLINK SHAPING [PARTIAL — backend complete; image backstop + board drill pending]
 
-`modules/network/uplink-shaper/` consumes `readDesiredSteeringState()` as the single
-authority for which uplinks currently carry shared client traffic. Its explicit
+`modules/network/uplink-shaper/` consumes `readDesiredSteeringState()` for the
+normal shared uplink set. On `mark_collision`, steering still refuses the plan.
+The shaper can instead use the validated client zones and addressed uplinks
+returned with that refusal. A separate forward-only classifier assigns the
+client qdisc class without setting a routing or conntrack mark. Its explicit
 idle/streaming machine is lifecycle-edge driven: stream start installs a conservative
 bootstrap client cap before telemetry, stale telemetry holds, and stream stop removes
 ceilings without waiting for telemetry absence.
@@ -16,7 +19,7 @@ do not reapply. Failed application stays pending until success.
 
 The streaming hierarchy is root `prio`: tc band 1 is the design's zero-indexed
 local band 0 and carries only `fq_codel`; tc band 2 is selected by the steering
-`CLIENT_FLOW` fwmark/mask and alone receives CAKE `bandwidth`, or HTB `rate == ceil`
+`CLIENT_FLOW` fwmark/mask or by the collision classifier and alone receives CAKE `bandwidth`, or HTB `rate == ceil`
 plus an `fq_codel` leaf when the bounded CAKE child apply is refused. AIMD uses RTT
 inflation, NAK delta, and sustained client-child backlog on a 5 s cadence. All
 constants are in `SHAPER_CONFIG`; current `bitrate_bps` is never treated as capacity.

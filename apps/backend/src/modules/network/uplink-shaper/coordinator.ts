@@ -38,6 +38,10 @@ export class UplinkShaperCoordinator {
 		return result;
 	}
 
+	stop(teardown: () => Promise<void>): Promise<void> {
+		return this.#running.then(teardown);
+	}
+
 	async #applyUpdate(update: ShaperUpdate): Promise<void> {
 		const edge = update.streaming !== this.#streaming;
 		this.#applicationPending ||=
@@ -69,12 +73,18 @@ export class UplinkShaperCoordinator {
 			);
 			uplinks.push({
 				ifname: shared.ifname,
-				mark: shared.mark,
+				...(shared.mark === undefined ? {} : { mark: shared.mark }),
 				capBps: state.capBps,
 			});
 		}
 		if (this.#applicationPending) {
-			await this.#deps.apply({ mode, uplinks });
+			await this.#deps.apply({
+				mode,
+				uplinks,
+				...(update.collision === undefined
+					? {}
+					: { collision: update.collision }),
+			});
 			this.#applicationPending = false;
 			this.#streaming = update.streaming;
 		}

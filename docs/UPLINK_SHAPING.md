@@ -7,8 +7,7 @@ deployment/hardware work.
 ## Contract
 
 `apps/backend/src/modules/network/uplink-shaper/` consumes the uplink set produced by
-`uplink-steering`; it never discovers or expands that set independently. It has two
-edge-driven states:
+`uplink-steering` in normal operation. It has two edge-driven states:
 
 - **idle** — a reserved root `fq_codel` supplies fair queuing and no rate ceiling;
 - **streaming** — a two-band `prio` root maps ordinary locally-originated traffic to
@@ -17,6 +16,18 @@ edge-driven states:
   `fq_codel` child and no rate, ceil, police, or bandwidth token. The client child is
   CAKE with a bandwidth cap when `sch_cake` accepts the generated child qdisc, else
   HTB `rate == ceil` with an `fq_codel` leaf.
+
+If steering refuses a `mark_collision`, its routes, rules, marks and NAT are
+unchanged. Shaping uses the already validated client zones and keeps coverage
+on addressed, supported uplinks, including an uplink that health would omit
+from a new steering plan but the kernel can still use. A separate IPv4 nftables
+table selects `ca00:2` by **queue priority**, not by a packet or conntrack mark.
+It only runs in `forward`, after routing, and matches the zone ingress, its
+source CIDR, and a shaped egress. This covers both unmarked NetworkManager
+fallback traffic and clients still using the old steering plan. No local
+stream enters the forwarding hook, and replies do not match the ingress and
+source checks. The shaper removes the classifier when
+returning to normal or idle, and on shutdown.
 
 The runtime publishes `uplink-shaper`. An available state states `mode` and the
 realized `algorithm` (`cake` or `htb-fq_codel`). A failed inventory/apply publishes
@@ -64,8 +75,9 @@ backstop and is intentionally not authored in this repository.
 - Ownership tests cover all recognized defaults, module-owned restart recovery,
   foreign-root refusal, fallback, and restoration order.
 - `uplink-shaper-netns.test.ts` issues the generated nft/tc commands under
-  `unshare -rn`; forwarded marked traffic increments the capped client leaf while
-  unmarked local traffic increments the uncapped local leaf.
+  `unshare -rn`. Both steered clients and unmarked clients behind the ordinary
+  NAT fallback increment the capped leaf. Local traffic and traffic from
+  outside the client's source prefix in the fallback case miss that leaf.
 - Same `CERALIVE_NETNS_ISOLATED` gate as `uplink-steering-netns.test.ts` (see
   `docs/UPLINK_STEERING.md` → Verification) — it skips inside the bundled `Unit
   tests (bun)` step and runs in the shared dedicated `netns-semantics` CI step

@@ -1,4 +1,5 @@
 import { UPLINK_MARK_MASK } from "../uplink-steering/contracts.ts";
+import type { CollisionShapingInputs } from "../uplink-steering/state-builder.ts";
 
 export const SHAPER_CONFIG = {
 	tickMs: 5_000,
@@ -26,18 +27,19 @@ export type ShaperAlgorithm = "cake" | "htb-fq_codel";
 export interface SharedShaperUplink {
 	readonly identity: string;
 	readonly ifname: string;
-	readonly mark: number;
+	readonly mark?: number;
 }
 
 export interface ShapedUplink {
 	readonly ifname: string;
-	readonly mark: number;
+	readonly mark?: number;
 	readonly capBps: number;
 }
 
 export interface ShaperApplyRequest {
 	readonly mode: ShaperMode;
 	readonly uplinks: readonly ShapedUplink[];
+	readonly collision?: CollisionShapingInputs;
 }
 
 export interface ShaperTelemetry {
@@ -51,6 +53,7 @@ export interface ShaperUpdate {
 	readonly streaming: boolean;
 	readonly sharedUplinks: readonly SharedShaperUplink[];
 	readonly telemetry: readonly ShaperTelemetry[];
+	readonly collision?: CollisionShapingInputs;
 }
 
 export type ShaperUnavailableReason =
