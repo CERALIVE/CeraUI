@@ -44,6 +44,33 @@ for (const scheme of ['dark', 'light'] as const) {
 	});
 }
 
+/**
+ * The mounted device shell declares its own theme, not the browser preference.
+ * E-ink stays light even when the app's color mode is dark.
+ */
+for (const [system, scheme, display, expected] of [
+	['light', 'dark', 'lcd', 'dark'],
+	['dark', 'light', 'lcd', 'light only'],
+	['dark', 'dark', 'eink', 'light only'],
+] as const) {
+	test(`the root declares ${expected} for ${scheme} app mode on ${display} with a ${system} browser`, async ({ page }) => {
+		await page.emulateMedia({ colorScheme: system });
+		await page.addInitScript((mode) => {
+			localStorage.setItem('theme', JSON.stringify(mode));
+			localStorage.setItem('mode-watcher-mode', mode);
+		}, scheme);
+		await page.goto(`/?display=${display}`);
+		await ensureAuthenticated(page);
+		const html = page.locator('html');
+		await expect(html).toHaveAttribute('data-display', display);
+		if (display === 'eink') await expect(html).toHaveAttribute('data-theme', 'eink');
+		await (scheme === 'dark' ? expect(html).toHaveClass(/\bdark\b/) : expect(html).not.toHaveClass(/\bdark\b/));
+		await expect.poll(() => html.evaluate((root) => getComputedStyle(root).colorScheme)).toBe(expected);
+		await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'light dark');
+		await expect(page.locator('meta[name="darkreader-lock"]')).toHaveCount(1);
+	});
+}
+
 test('a toast is set in the app typeface', async ({ page, pageRpc }) => {
 	await page.goto('/');
 	await ensureAuthenticated(page);
