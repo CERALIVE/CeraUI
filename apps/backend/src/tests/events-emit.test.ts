@@ -204,6 +204,28 @@ test("rapid Stop, Start, Stop records all three rows at their emission timestamp
 	expect(immediate).toEqual(expected);
 });
 
+test("a Start publishes the folded retry before itself", () => {
+	const h = harness();
+	const retry = {
+		class: "engine_unavailable",
+		phase: "connect",
+		maxAttempts: 5,
+	} as const;
+	emitEvent("stream_start_retrying", { ...retry, attempt: 1 });
+	h.setNow(12_100);
+	emitEvent("stream_start_retrying", { ...retry, attempt: 2 });
+	h.setNow(18_500);
+	emitEvent("stream_started", {});
+	h.advance(40_000);
+	expect(
+		h.stored.map(({ event }) => [event.code, event.at, event.suppressed]),
+	).toEqual([
+		["stream_start_retrying", 10_000, undefined],
+		["stream_start_retrying", 18_500, 1],
+		["stream_started", 18_500, undefined],
+	]);
+});
+
 test("three link_down occurrences fold to the latest trailing record with suppressed two", () => {
 	const h = harness();
 	emitEvent("link_down", { ...link, downSec: 1 });

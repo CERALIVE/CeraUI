@@ -14,14 +14,15 @@ line and the sink registered with `setEventSink(fn | null)`. Failures in those
 outputs are contained independently so one failed output does not stop the next.
 No UI, socket or RPC module is imported.
 
-`stream_started` and `stream_stopped` publish immediately at their emission
-timestamps, without opening or joining a window. They record distinct
-transitions, not updates to the same state. Start retries before going live
-still emit folded diagnostic rows; adopting an already-live stream emits no
-Start. In an engine crash/restore loop, a failed restore cannot rearm the
-marker; a successful restore can. The shipped cerastream service waits at
-least 5 seconds before restarting and limits admissions to 5 per 60-second
-systemd window. Even ignoring that burst limit, at most 12 new engine
+`stream_started` and `stream_stopped` first close any open stream window,
+publishing its pending row at the flush time if there is one. They then publish
+immediately at their emission timestamps without opening or joining a window.
+They record distinct transitions, not updates to the same state. Start retries
+before going live still emit folded diagnostic rows; adopting an already-live
+stream emits no Start. In an engine crash/restore loop, a failed restore cannot
+rearm the marker; a successful restore can. The shipped cerastream service
+waits at least 5 seconds before restarting and limits admissions to 5 per
+60-second systemd window. Even ignoring that burst limit, at most 12 new engine
 instances plus one carried-in session can contribute to a half-open minute:
 at most 26 Start/Stop rows for the automatic loop (one pair per instance).
 
