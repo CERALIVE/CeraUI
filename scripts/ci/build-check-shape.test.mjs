@@ -198,8 +198,8 @@ const mutations = [
 		apply: (source) =>
 			replaceExactly(
 				source,
-				'          - project: mobile\n            shard: 1\n            total: 1',
-				'          # project: mobile\n          - project: desktop\n            shard: 1\n            total: 3',
+				'          - project: mobile\n            shard: 1\n            total: 3\n          - project: mobile\n            shard: 2\n            total: 3\n          - project: mobile\n            shard: 3\n            total: 3',
+				'          # project: mobile\n          - project: desktop\n            shard: 1\n            total: 5',
 			),
 	},
 	{

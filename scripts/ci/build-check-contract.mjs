@@ -13,10 +13,14 @@ const FE_SHARD_SPEC = `${matrixShard}/${FE_SHARDS.length}`;
 const FE_BLOB_ARTIFACT = `vitest-blob-${matrixShard}`;
 const FE_BLOB_DIR = 'apps/frontend/.vitest/blob';
 const E2E_MATRIX = [
-	{ project: 'desktop', shard: 1, total: 3 },
-	{ project: 'desktop', shard: 2, total: 3 },
-	{ project: 'desktop', shard: 3, total: 3 },
-	{ project: 'mobile', shard: 1, total: 1 },
+	{ project: 'desktop', shard: 1, total: 5 },
+	{ project: 'desktop', shard: 2, total: 5 },
+	{ project: 'desktop', shard: 3, total: 5 },
+	{ project: 'desktop', shard: 4, total: 5 },
+	{ project: 'desktop', shard: 5, total: 5 },
+	{ project: 'mobile', shard: 1, total: 3 },
+	{ project: 'mobile', shard: 2, total: 3 },
+	{ project: 'mobile', shard: 3, total: 3 },
 ];
 const E2E_REPORT_SUFFIX = `${matrixProject}-${matrixShard}-of-${matrixTotal}`;
 // `-v2-` retires a cache entry that was missing chromium_headless_shell. Bumping
