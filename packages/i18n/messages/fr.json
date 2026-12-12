@@ -2180,6 +2180,7 @@
 	"notifications.captureRateAdapted": "La diffusion utilise la qualité disponible de la caméra de secours ; vos réglages reviendront avec la caméra principale.",
 	"notifications.captureStandby": "Toutes les caméras sont perdues — la diffusion est en veille et reprend automatiquement dès qu'une caméra revient.",
 	"notifications.captureStandbyLong": "La diffusion est en veille depuis plus de 10 minutes. Elle reprendra dès qu'une caméra reviendra.",
+	"notifications.networkInputStandby": "La vidéo entrante s'est arrêtée et ne reprendra pas toute seule. Appuyez sur Arrêter la diffusion, puis sur Démarrer la diffusion.",
 	"notifications.bootconfigUpdating": "Ne réinitialisez pas et ne débranchez pas le système. Le chargeur d'amorçage est en cours de mise à jour en arrière-plan, et toute interruption pourrait rendre votre carte inutilisable…",
 	"notifications.ceraliveUpdateAvailable": "Une mise à jour CeraLive est disponible. Ouvrez Paramètres → Mises à jour logicielles pour l'installer.",
 	"notifications.ceraliveUpdateFailed": "La mise à jour logicielle a échoué. Ouvrez Paramètres → Mises à jour logicielles pour voir la raison et réessayer.",

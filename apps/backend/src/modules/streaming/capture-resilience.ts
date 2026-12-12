@@ -1,5 +1,9 @@
 import type { CaptureStatus } from "@ceralive/cerastream";
-import type { StreamSource } from "@ceraui/rpc/schemas";
+import {
+	isNetworkSourceSelected,
+	type StreamSource,
+} from "@ceraui/rpc/schemas";
+import { getConfig } from "../config.ts";
 import { emitEvent } from "../events/emit.ts";
 import {
 	notificationBroadcast,
@@ -11,6 +15,8 @@ export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
 export interface CaptureResilienceDeps {
 	readonly sources: () => readonly StreamSource[];
+	/** The running stream reads a network input, which the engine never reopens. */
+	readonly networkInput: () => boolean;
 	readonly notify: typeof notificationBroadcast;
 	readonly removeNotification: (name: string) => void;
 	readonly emitEvent?: typeof emitEvent;
@@ -25,6 +31,7 @@ export interface CaptureResilienceDeps {
 function defaultDeps(): Required<CaptureResilienceDeps> {
 	return {
 		sources: () => getSourcesMessage().sources,
+		networkInput: () => isNetworkSourceSelected(getConfig()),
 		notify: notificationBroadcast,
 		removeNotification: notificationRemove,
 		emitEvent,
@@ -156,17 +163,25 @@ export function noteCaptureStatus(
 	}
 
 	if (capture.state === "standby") {
+		// A camera rejoins on its own; an ended network input returns only through
+		// Stop and Start, which its standing notice already asks for, so it gets no reminder.
+		const network = deps.networkInput();
 		raise(
 			"capture-standby",
-			"All cameras lost — the stream is on standby and resumes automatically when a camera returns",
-			"notifications.captureStandby",
+			network
+				? "The incoming video stopped and won't resume by itself. Press Stop Stream, then Start Stream."
+				: "All cameras lost — the stream is on standby and resumes automatically when a camera returns",
+			network
+				? "notifications.networkInputStandby"
+				: "notifications.captureStandby",
 		);
 		if (standbySince === undefined) {
 			standbySince = capture.standby_since_ms ?? deps.now();
 			deps.emitEvent("capture_standby_entered", {
 				durationSec: Math.max(0, (deps.now() - standbySince) / 1000),
+				...(network ? { input: "network" as const } : {}),
 			});
-			longStandby();
+			if (!network) longStandby();
 		}
 	} else {
 		if (standbySince !== undefined)

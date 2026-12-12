@@ -1961,6 +1961,7 @@
 	"notifications.captureRateAdapted": "予備カメラで利用可能な画質で配信中です。メインカメラが戻ると設定を自動的に復元します。",
 	"notifications.captureStandby": "すべてのカメラが使えません。配信は待機映像で継続し、カメラが戻ると自動的に再開します。",
 	"notifications.captureStandbyLong": "配信は10分以上待機状態です。カメラが戻ると再開します。",
+	"notifications.networkInputStandby": "受信中の映像が止まり、自動では再開しません。「ストリーム停止」を押してから「ストリーム開始」を押してください。",
 	"notifications.bootconfigUpdating": "システムをリセットしたり、電源を抜いたりしないでください。バックグラウンドでブートローダーを更新中のため、中断するとボードが起動しなくなるおそれがあります。",
 	"notifications.ceraliveUpdateAvailable": "CeraLive のアップデートがあります。設定 → ソフトウェア更新 を開いてインストールしてください。",
 	"notifications.ceraliveUpdateFailed": "ソフトウェア更新に失敗しました。設定 → ソフトウェア更新 を開いて理由を確認し、再試行してください。",

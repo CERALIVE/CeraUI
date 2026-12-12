@@ -2180,6 +2180,7 @@
 	"notifications.captureRateAdapted": "A transmissão usa a qualidade disponível da câmera reserva; suas configurações voltarão quando a câmera principal retornar.",
 	"notifications.captureStandby": "Todas as câmeras foram perdidas — a transmissão está em espera e recomeça automaticamente quando uma câmera voltar.",
 	"notifications.captureStandbyLong": "A transmissão está em espera há mais de 10 minutos. Ela recomeçará quando uma câmera voltar.",
+	"notifications.networkInputStandby": "O vídeo de entrada parou e não volta sozinho. Pressione Parar transmissão e depois Iniciar transmissão.",
 	"notifications.bootconfigUpdating": "Não reinicie nem desconecte o sistema. O bootloader está sendo atualizado em segundo plano e isso pode inutilizar sua placa...",
 	"notifications.ceraliveUpdateAvailable": "Há uma atualização do CeraLive disponível. Abra Configurações → Atualizações de software para instalá-la.",
 	"notifications.ceraliveUpdateFailed": "A atualização de software falhou. Abra Configurações → Atualizações de software para ver o motivo e tentar novamente.",

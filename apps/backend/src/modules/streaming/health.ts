@@ -1,10 +1,12 @@
 import type { CaptureStatus } from "@ceralive/cerastream";
-import type {
-	StreamHealthOutput,
-	StreamHealthReason,
+import {
+	isNetworkSourceSelected,
+	type StreamHealthOutput,
+	type StreamHealthReason,
 } from "@ceraui/rpc/schemas";
 import { getMockHealth, shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcast } from "../../rpc/events.ts";
+import { getConfig } from "../config.ts";
 import { getActiveEncodeStatus } from "./active-encode-status.ts";
 import { getActiveEncodeLiveness } from "./active-passthrough.ts";
 import { reportAllLinksDown } from "./lifecycle-indicators.ts";
@@ -22,6 +24,8 @@ import { getIsStreaming } from "./streaming.ts";
  */
 export interface LivenessSources {
 	captureState?: CaptureStatus["state"];
+	/** The stream reads a network input, so standby means no camera was lost. */
+	networkInput?: true;
 	isStreaming: boolean;
 	processAlive: boolean | null;
 	framesAdvancing: boolean | null;
@@ -85,7 +89,9 @@ function deriveReason(s: LivenessSources): StreamHealthReason | undefined {
 	if (s.captureState === "standby") {
 		return {
 			component: "capture",
-			detail: "All cameras lost — stream on standby",
+			detail: s.networkInput
+				? "Network video stopped, stream on standby"
+				: "All cameras lost — stream on standby",
 		};
 	}
 	if (s.framesAdvancing !== true) {
@@ -257,6 +263,7 @@ function collectRealLiveness(): LivenessSources {
 	return {
 		isStreaming: true,
 		...(captureState !== undefined ? { captureState } : {}),
+		...(isNetworkSourceSelected(getConfig()) ? { networkInput: true } : {}),
 		processAlive,
 		framesAdvancing,
 		frameCount,

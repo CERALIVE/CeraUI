@@ -133,6 +133,36 @@ describe("LiveCockpit — capture standby band", () => {
 		expect(band.textContent).toContain(en.live.capture.standbyBody);
 	});
 
+	it("names the stopped network video and the restart, never a camera return, while cameras are attached", async () => {
+		for (const config of [
+			{ source: "rtmp" },
+			{ source: "srt" },
+			{ pipeline: "srt" },
+		]) {
+			const { getByTestId, unmount } = render(
+				LiveCockpit,
+				baseProps({
+					...twoCameras,
+					config,
+					activeEncode: activeEncode(
+						"standby",
+						captureBlock({ state: "standby", live_inputs: [] }),
+						[],
+					),
+				}),
+			);
+			await tick();
+			const band = getByTestId("capture-standby-banner");
+			expect(band.textContent).toContain(
+				en.live.source.signalLostStreamingTitle,
+			);
+			expect(band.textContent).toContain(en.notifications.networkInputStandby);
+			expect(band.textContent).not.toContain(en.live.capture.standbyTitle);
+			expect(band.textContent).not.toContain(en.live.capture.standbyBody);
+			unmount();
+		}
+	});
+
 	it("HIDES the source-lost and video-signal-lost bands while on standby — one outage, one sentence", async () => {
 		const { queryByTestId } = render(
 			LiveCockpit,
