@@ -1,12 +1,8 @@
 /**
  * A schema_version skew between the engine and the bindings CeraUI was built
  * against is the same fact for every probe and capability read, so repeated
- * observations of the same skew are logged once. The warning comes back after
- * an observed boundary: a probe that finds the engine unreachable, a current
- * capability read that finds it unreachable, a retired session connection, or
- * an observed matching schema. A different pair of versions logs at once. An
- * engine restart with the same versions that CeraUI never sees fail is not a
- * boundary: the hello carries versions, not a process identity.
+ * observations of the same skew are logged once per engine instance. For older
+ * peers without an instance ID, observed control loss re-arms the warning.
  *
  * A lost or unreachable connection starts a new connection generation; a
  * matching schema only clears the reported pair. A probe or read takes the
@@ -19,6 +15,7 @@ interface SkewLogger {
 }
 
 let reported: string | undefined;
+let instanceId: string | undefined;
 let generation = 0;
 
 /** The engine connection generation a probe or read starts under. */
@@ -29,10 +26,21 @@ export function engineSchemaGeneration(): number {
 /** Record the engine schema seen on a live connection; warn on a new skew. */
 export function observeEngineSchema(
 	logger: SkewLogger,
-	versions: { engine: string; bindings: string; engineVersion?: string },
+	versions: {
+		readonly engine: string;
+		readonly bindings: string;
+		readonly engineVersion?: string;
+		readonly instanceId?: string;
+	},
 	seenIn: number = generation,
 ): void {
 	if (seenIn !== generation) return;
+	if (versions.instanceId !== instanceId) {
+		// A reply still in flight from the replaced peer must not reclaim ownership.
+		if (instanceId !== undefined) generation += 1;
+		instanceId = versions.instanceId;
+		reported = undefined;
+	}
 	if (versions.engine === versions.bindings) {
 		reported = undefined;
 		return;
@@ -56,5 +64,11 @@ export function observeEngineSchema(
 export function forgetEngineSchemaSkew(seenIn: number = generation): void {
 	if (seenIn !== generation) return;
 	generation += 1;
+	if (instanceId === undefined) reported = undefined;
+}
+
+export function resetEngineSchemaSkew(): void {
+	forgetEngineSchemaSkew();
+	instanceId = undefined;
 	reported = undefined;
 }

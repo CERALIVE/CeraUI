@@ -60,6 +60,7 @@ import {
 	engineSchemaGeneration,
 	forgetEngineSchemaSkew,
 	observeEngineSchema,
+	resetEngineSchemaSkew,
 } from "./engine-schema-skew.ts";
 
 /**
@@ -98,6 +99,7 @@ export interface EngineCapabilitiesSnapshot {
 	schemaVersion: string;
 	/** The engine release from the same hello, for the schema skew log. */
 	engineVersion?: string;
+	instanceId?: string;
 	/** Relay transports advertised by the engine (additive; "srtla" implied). */
 	transports?: string[];
 	/** Embedded network-ingest audio capability (additive; read before the strip). */
@@ -242,11 +244,13 @@ async function defaultFetchEngineCapabilities(
 			.network_embedded_audio;
 		const network_embedded_audio =
 			typeof rawEmbeddedAudio === "boolean" ? rawEmbeddedAudio : undefined;
-		const engineVersion = client.hello.engine_version;
+		const { engine_version: engineVersion, instance_id: instanceId } =
+			client.hello;
 		return {
 			caps,
 			schemaVersion,
 			...(engineVersion !== undefined ? { engineVersion } : {}),
+			...(instanceId !== undefined ? { instanceId } : {}),
 			...(transports !== undefined ? { transports } : {}),
 			...(network_embedded_audio !== undefined
 				? { network_embedded_audio }
@@ -406,7 +410,7 @@ let lastKnownGood: GetCapabilitiesResult | undefined;
 /** Drop the cached snapshot. Test seam + a hook for an engine-incompatible boot. */
 export function clearCapabilitiesCache(): void {
 	capabilityEpoch += 1;
-	forgetEngineSchemaSkew();
+	resetEngineSchemaSkew();
 	acceptedCapabilityEpoch = undefined;
 	lastKnownGood = undefined;
 	lastTransports = [...BASE_TRANSPORTS];
@@ -467,9 +471,11 @@ export async function getCapabilities(
 			caps: rawCaps,
 			schemaVersion,
 			engineVersion,
+			instanceId,
 			transports,
 			network_embedded_audio: networkEmbeddedAudio,
 		} = await deps.fetchEngineCapabilities();
+		if (!current() || epoch !== capabilityEpoch) return retainedCapabilities();
 		// Additive-only within the protocol major (ADR-0002): warn + flag, but
 		// still serve: degrade, never crash, on version skew.
 		const mismatch = schemaVersion !== deps.bindingsSchemaVersion;
@@ -482,6 +488,7 @@ export async function getCapabilities(
 				engine: schemaVersion,
 				bindings: deps.bindingsSchemaVersion,
 				...(engineVersion !== undefined ? { engineVersion } : {}),
+				...(instanceId !== undefined ? { instanceId } : {}),
 			},
 			skewGeneration,
 		);

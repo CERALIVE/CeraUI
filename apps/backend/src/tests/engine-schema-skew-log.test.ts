@@ -6,6 +6,7 @@ import {
 	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
 import {
+	beginCapabilitiesEpoch,
 	type CapabilitiesLogger,
 	clearCapabilitiesCache,
 	getCapabilities,
@@ -31,12 +32,16 @@ function logSpy() {
 	};
 }
 
-function helloClient(schemaVersion: string): CerastreamClient {
+function helloClient(
+	schemaVersion: string,
+	instanceId?: string,
+): CerastreamClient {
 	return {
 		hello: {
 			protocol: "cerastream-ipc/1",
 			schema_version: schemaVersion,
 			engine_version: "2026.9.8",
+			...(instanceId !== undefined ? { instance_id: instanceId } : {}),
 		},
 		close: async () => {},
 	} as unknown as CerastreamClient;
@@ -105,6 +110,24 @@ test("the settled engine's control liveness probes do not repeat the skew", asyn
 	expect(spy.skewWarnings()).toHaveLength(1);
 });
 
+test("logs the same schema skew again when a new engine answers without an observed outage", async () => {
+	const spy = logSpy();
+	let instance = "engine-a";
+	const backend = new CerastreamBackend({
+		connect: async () => helloClient(ENGINE_SCHEMA, instance),
+		logger: spy.logger,
+	});
+
+	await backend.probeEngine(true);
+	await backend.probeEngine(true);
+	expect(spy.skewWarnings()).toHaveLength(1);
+
+	instance = "engine-b";
+	await backend.probeEngine(true);
+	await backend.probeEngine(true);
+	expect(spy.skewWarnings()).toHaveLength(2);
+});
+
 test("an engine that comes back after a failed probe logs the skew again", async () => {
 	const spy = logSpy();
 	let reachable = true;
@@ -162,7 +185,7 @@ test("a different engine schema is logged at once", async () => {
 	});
 });
 
-function pendingRead(logger: CapabilitiesLogger) {
+function pendingRead(logger: CapabilitiesLogger, current?: () => boolean) {
 	let settle!: {
 		resolve: (schemaVersion: string) => void;
 		reject: (error: Error) => void;
@@ -170,7 +193,7 @@ function pendingRead(logger: CapabilitiesLogger) {
 	const answer = new Promise<string>((resolve, reject) => {
 		settle = { resolve, reject };
 	});
-	const read = getCapabilities({
+	const deps = {
 		fetchEngineCapabilities: async () => ({
 			caps: {
 				platform: {
@@ -189,9 +212,56 @@ function pendingRead(logger: CapabilitiesLogger) {
 		fetchEngineDevices: async () => ({ devices: [] }),
 		bindingsSchemaVersion: SCHEMA_VERSION,
 		logger,
-	});
+	} satisfies NonNullable<Parameters<typeof getCapabilities>[0]>;
+	const read = getCapabilities(deps, current);
 	return { read, ...settle };
 }
+
+test("a capability read superseded by a new epoch cannot consume the schema warning", async () => {
+	const spy = logSpy();
+	const retired = pendingRead(spy.logger);
+	beginCapabilitiesEpoch();
+	retired.resolve(ENGINE_SCHEMA);
+	await retired.read;
+	expect(spy.skewWarnings()).toHaveLength(0);
+
+	await readCapabilities(spy.logger, ENGINE_SCHEMA);
+	expect(spy.skewWarnings()).toHaveLength(1);
+});
+
+test("a capability read whose caller retired cannot consume the schema warning", async () => {
+	const spy = logSpy();
+	let current = true;
+	const retired = pendingRead(spy.logger, () => current);
+	current = false;
+	retired.resolve(ENGINE_SCHEMA);
+	await retired.read;
+	expect(spy.skewWarnings()).toHaveLength(0);
+
+	await readCapabilities(spy.logger, ENGINE_SCHEMA);
+	expect(spy.skewWarnings()).toHaveLength(1);
+});
+
+test("a late probe from the replaced engine cannot re-arm the current instance's warning", async () => {
+	const spy = logSpy();
+	const first = new CerastreamBackend({
+		connect: async () => helloClient(ENGINE_SCHEMA, "engine-a"),
+		logger: spy.logger,
+	});
+	await first.probeEngine(true);
+	const stale = pendingProbe(spy.logger);
+	const replacement = new CerastreamBackend({
+		connect: async () => helloClient(ENGINE_SCHEMA, "engine-b"),
+		logger: spy.logger,
+	});
+
+	await replacement.probeEngine(true);
+	stale.resolve(helloClient(ENGINE_SCHEMA, "engine-a"));
+	await stale.probe;
+	await replacement.probeEngine(true);
+
+	expect(spy.skewWarnings()).toHaveLength(2);
+});
 
 test("a read from a retired connection does not use up the next connection's warning", async () => {
 	const spy = logSpy();
@@ -263,7 +333,7 @@ test("an inconclusive liveness probe keeps the skew warning used up", async () =
 	await backend.probeEngine(true);
 	// A hello timeout is not proof the engine is gone; the monitor treats the
 	// engine as still reachable.
-	fail = new CerastreamTimeoutError("hello timed out");
+	fail = new CerastreamTimeoutError("hello", 2_000);
 	expect((await backend.probeEngine(true)).status).toBe("error");
 	fail = undefined;
 	await backend.probeEngine(true);
@@ -359,7 +429,7 @@ test("a capability read that times out keeps the skew warning used up", async ()
 	// The request exceeded its deadline; that does not prove the engine is gone.
 	const caps = await getCapabilities({
 		fetchEngineCapabilities: async () => {
-			throw new CerastreamTimeoutError("get-capabilities timed out");
+			throw new CerastreamTimeoutError("get-capabilities", 2_000);
 		},
 		bindingsSchemaVersion: SCHEMA_VERSION,
 		logger: spy.logger,

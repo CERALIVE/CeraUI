@@ -2038,6 +2038,9 @@ export class CerastreamBackend implements StreamingBackend {
 					engine: hello.schema_version,
 					bindings: SCHEMA_VERSION,
 					engineVersion: hello.engine_version,
+					...(hello.instance_id !== undefined
+						? { instanceId: hello.instance_id }
+						: {}),
 				},
 				skewGeneration,
 			);
@@ -2054,7 +2057,7 @@ export class CerastreamBackend implements StreamingBackend {
 					: classifyEngineProbeError(err);
 			// Only a probe that found no engine re-arms the skew warning; an
 			// inconclusive one (the monitor treats it as reachable) keeps it.
-			if (probe.status === "unreachable")
+			if (probe.status === "unreachable" && isEngineControlLoss(err))
 				forgetEngineSchemaSkew(skewGeneration);
 			return probe;
 		} finally {

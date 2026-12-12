@@ -362,9 +362,10 @@ Named Follow-ups below).
 ### `engine-schema-skew`
 **Current indicator:** `getCapabilities` in `apps/backend/src/modules/streaming/capabilities.ts`
 compares the engine's reported `schema_version` against the binding's expected
-version and sets a `schemaVersionMismatch` flag. The skew warning is logged
-once per engine connection (`modules/streaming/engine-schema-skew.ts`, shared
-with the startup and liveness probes), not on every read.
+version and sets a `schemaVersionMismatch` flag. Startup and liveness probes
+share the warning with capability reads. A new engine instance re-arms it even
+if the restart happened between probes. For older peers without an instance ID,
+observed control loss re-arms it; an inconclusive timeout does not.
 `apps/frontend/src/lib/streaming/go-live-readiness.ts` surfaces the flag as an
 advisory (non-blocking) readiness warning.
 **Status: EXISTS**
