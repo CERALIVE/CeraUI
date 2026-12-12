@@ -2,7 +2,9 @@
 
 Run `bun run test:journal-conformance` from the repository root after
 `bun install --frozen-lockfile`, with Docker and an existing `debian:trixie`
-image. The runner refuses to pull an image. CI provides both prerequisites.
+image. The runner refuses to pull an image. CI provides both prerequisites;
+its pull (`scripts/ci/pull-image.sh`) retries a Docker Hub 500, 502, 503 or
+504 up to three attempts and fails at once on any other error.
 `CONFORMANCE_SELFTEST=1 bun run test:journal-conformance` deliberately reverses
 the first paging expectation and must fail.
 
