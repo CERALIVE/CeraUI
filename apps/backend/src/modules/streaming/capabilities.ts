@@ -57,9 +57,10 @@ import {
 	reportEngineControlLoss,
 } from "./engine-control-loss.ts";
 import {
-	engineSchemaGeneration,
-	forgetEngineSchemaSkew,
+	beginEngineSchemaObservation,
+	noteEngineSchemaLoss,
 	observeEngineSchema,
+	recordEngineSchemaSocket,
 	resetEngineSchemaSkew,
 } from "./engine-schema-skew.ts";
 
@@ -156,7 +157,6 @@ export function beginCapabilitiesEpoch(): void {
 /** Retain display data while revoking evidence from a retired engine connection. */
 export function invalidateCapabilities(): void {
 	beginCapabilitiesEpoch();
-	forgetEngineSchemaSkew();
 	if (lastCapabilities !== undefined)
 		lastCapabilities = { ...lastCapabilities, engineUnavailable: true };
 }
@@ -217,9 +217,13 @@ export const MINIMAL_SAFE_CAPABILITIES: GetCapabilitiesResult = {
  * The default connection is a short-lived probe; a supplied session client is
  * borrowed and never closed here. Neither path spawns or stops the engine.
  */
-async function defaultFetchEngineCapabilities(
-	sessionClient?: CerastreamClient,
-): Promise<EngineCapabilitiesSnapshot> {
+async function defaultFetchEngineCapabilities(owner: {
+	readonly current: () => boolean;
+	readonly session?: CerastreamClient;
+	readonly onSessionReply?: () => void;
+	readonly logger: CapabilitiesLogger;
+	readonly bindings: string;
+}): Promise<EngineCapabilitiesSnapshot> {
 	// Lazy import keeps the setup graph out of this module's load path; the
 	// socket override is only needed for the real on-device fetch.
 	const { setup } = await import("../setup.ts");
@@ -227,12 +231,19 @@ async function defaultFetchEngineCapabilities(
 		? { socketPath: setup.cerastream_socket }
 		: {};
 
-	let client: CerastreamClient | undefined = sessionClient;
+	let client: CerastreamClient | undefined = owner.session;
 	const epoch = capabilityEpoch;
+	const attempt =
+		owner.session === undefined ? beginEngineSchemaObservation() : undefined;
 	try {
 		client ??= await connect(connectOptions);
-		const schemaVersion = client.hello.schema_version;
+		const hello = client.hello;
+		// Borrowed clients already supplied their hello when the session adopted them.
+		if (attempt !== undefined && owner.current())
+			recordEngineSchemaSocket(client, attempt, owner.logger, owner.bindings);
+		const schemaVersion = hello.schema_version;
 		const raw = await client.getCapabilities();
+		owner.onSessionReply?.();
 		const caps = getCapabilitiesResultSchema.parse(raw);
 		// `transports` is additive and not on the frozen result schema (which
 		// strips unknowns), so read it from the raw response before the parse drop.
@@ -244,27 +255,26 @@ async function defaultFetchEngineCapabilities(
 			.network_embedded_audio;
 		const network_embedded_audio =
 			typeof rawEmbeddedAudio === "boolean" ? rawEmbeddedAudio : undefined;
-		const { engine_version: engineVersion, instance_id: instanceId } =
-			client.hello;
 		return {
 			caps,
 			schemaVersion,
-			...(engineVersion !== undefined ? { engineVersion } : {}),
-			...(instanceId !== undefined ? { instanceId } : {}),
 			...(transports !== undefined ? { transports } : {}),
 			...(network_embedded_audio !== undefined
 				? { network_embedded_audio }
 				: {}),
 		};
 	} catch (error) {
-		if (sessionClient === undefined)
+		if (attempt !== undefined) {
+			if (owner.current()) noteEngineSchemaLoss(client ?? attempt, error);
 			reportEngineControlLoss(error, {
 				site: "get-capabilities",
+				...(client === undefined ? {} : { client }),
 				current: () => epoch === capabilityEpoch,
 			});
+		}
 		throw error;
 	} finally {
-		if (sessionClient === undefined) {
+		if (owner.session === undefined) {
 			try {
 				if (client !== undefined) await closeEngineControl(client);
 			} catch {
@@ -281,7 +291,9 @@ async function defaultFetchEngineCapabilities(
  * seam has no `listDevices`, and the concrete backend's passthrough throws when
  * no stream is active, so a fresh probe is the only idle-safe path.
  */
-export async function defaultFetchEngineDevices(): Promise<ListDevicesResult> {
+export async function defaultFetchEngineDevices(
+	current: () => boolean = () => true,
+): Promise<ListDevicesResult> {
 	// Under MOCK_SCENARIO there is no engine socket, so this probe can only fail —
 	// and the callers reaching it through DEFAULT deps (the hotplug refresh, the
 	// 5 s signal recheck) then fall back to the dev HOST's own v4l2/ALSA scan,
@@ -300,12 +312,18 @@ export async function defaultFetchEngineDevices(): Promise<ListDevicesResult> {
 
 	let client: CerastreamClient | undefined;
 	const epoch = capabilityEpoch;
+	const attempt = beginEngineSchemaObservation();
 	try {
 		client = await connect(connectOptions);
+		if (epoch === capabilityEpoch && current())
+			recordEngineSchemaSocket(client, attempt, defaultLogger);
 		return await client.listDevices();
 	} catch (error) {
+		if (epoch === capabilityEpoch && current())
+			noteEngineSchemaLoss(client ?? attempt, error);
 		reportEngineControlLoss(error, {
 			site: "list-devices",
+			...(client === undefined ? {} : { client }),
 			current: () => epoch === capabilityEpoch,
 		});
 		throw error;
@@ -316,15 +334,6 @@ export async function defaultFetchEngineDevices(): Promise<ListDevicesResult> {
 			// Best-effort disconnect of a probe connection; never respawns the engine.
 		}
 	}
-}
-
-function defaultDeps(): CapabilitiesServiceDeps {
-	return {
-		fetchEngineCapabilities: defaultFetchEngineCapabilities,
-		fetchEngineDevices: defaultFetchEngineDevices,
-		bindingsSchemaVersion: SCHEMA_VERSION,
-		logger: defaultLogger,
-	};
 }
 
 /**
@@ -438,18 +447,13 @@ function retainedCapabilities(): CapabilitiesResult {
 export async function refreshCapabilitiesFromClient(
 	client: CerastreamClient,
 	onFailure: (error: unknown) => void,
+	onReply?: () => void,
 ): Promise<void> {
-	await getCapabilities({
-		fetchEngineCapabilities: async () => {
-			try {
-				return await defaultFetchEngineCapabilities(client);
-			} catch (error) {
-				onFailure(error);
-				throw error;
-			}
-		},
-		fetchEngineDevices: async () => undefined,
-	});
+	await resolveCapabilities(
+		{ fetchEngineDevices: async () => undefined },
+		() => true,
+		{ client, onFailure, onReply },
+	);
 }
 
 /**
@@ -458,13 +462,48 @@ export async function refreshCapabilitiesFromClient(
  * {@link CapabilitiesResult}; it never rejects on an engine outage or a
  * `schema_version` skew.
  */
-export async function getCapabilities(
+export function getCapabilities(
 	overrides: Partial<CapabilitiesServiceDeps> = {},
 	current: () => boolean = () => true,
 ): Promise<CapabilitiesResult> {
-	const deps: CapabilitiesServiceDeps = { ...defaultDeps(), ...overrides };
+	return resolveCapabilities(overrides, current);
+}
+
+async function resolveCapabilities(
+	overrides: Partial<CapabilitiesServiceDeps>,
+	current: () => boolean,
+	session?: {
+		readonly client: CerastreamClient;
+		readonly onFailure: (error: unknown) => void;
+		readonly onReply: (() => void) | undefined;
+	},
+): Promise<CapabilitiesResult> {
 	const epoch = capabilityEpoch;
-	const skewGeneration = engineSchemaGeneration();
+	const ownsRead = () => current() && epoch === capabilityEpoch;
+	const logger = overrides.logger ?? defaultLogger;
+	const bindings = overrides.bindingsSchemaVersion ?? SCHEMA_VERSION;
+	const injected = overrides.fetchEngineCapabilities;
+	const attempt =
+		injected === undefined ? undefined : beginEngineSchemaObservation();
+	const deps: CapabilitiesServiceDeps = {
+		fetchEngineCapabilities:
+			injected ??
+			(() =>
+				defaultFetchEngineCapabilities({
+					current: ownsRead,
+					logger,
+					bindings,
+					...(session === undefined ? {} : { session: session.client }),
+					...(session?.onReply === undefined
+						? {}
+						: { onSessionReply: session.onReply }),
+				})),
+		fetchEngineDevices:
+			overrides.fetchEngineDevices ??
+			(() => defaultFetchEngineDevices(ownsRead)),
+		bindingsSchemaVersion: bindings,
+		logger,
+	};
 
 	try {
 		const {
@@ -475,23 +514,23 @@ export async function getCapabilities(
 			transports,
 			network_embedded_audio: networkEmbeddedAudio,
 		} = await deps.fetchEngineCapabilities();
-		if (!current() || epoch !== capabilityEpoch) return retainedCapabilities();
+		if (!ownsRead()) return retainedCapabilities();
 		// Additive-only within the protocol major (ADR-0002): warn + flag, but
 		// still serve: degrade, never crash, on version skew.
 		const mismatch = schemaVersion !== deps.bindingsSchemaVersion;
-		// Report the schema now, in the order the engine answered, not after the
-		// device scan below; the generation ignores a read whose connection was
-		// retired meanwhile.
-		observeEngineSchema(
-			deps.logger,
-			{
-				engine: schemaVersion,
-				bindings: deps.bindingsSchemaVersion,
-				...(engineVersion !== undefined ? { engineVersion } : {}),
-				...(instanceId !== undefined ? { instanceId } : {}),
-			},
-			skewGeneration,
-		);
+		// Synthetic fetchers do not negotiate a socket. The live path already
+		// recorded the hello before any further RPC.
+		if (attempt !== undefined)
+			observeEngineSchema(
+				deps.logger,
+				{
+					engine: schemaVersion,
+					bindings: deps.bindingsSchemaVersion,
+					...(engineVersion !== undefined ? { engineVersion } : {}),
+					...(instanceId !== undefined ? { instanceId } : {}),
+				},
+				attempt,
+			);
 		// Speak kbps everywhere downstream: the engine may report the bitrate range
 		// in bps, so normalize it once here — the single unit-conversion seam.
 		const caps: GetCapabilitiesResult = {
@@ -505,7 +544,7 @@ export async function getCapabilities(
 			},
 		};
 		const deviceModes = await resolveDeviceModes(deps);
-		if (!current() || epoch !== capabilityEpoch) return retainedCapabilities();
+		if (!ownsRead()) return retainedCapabilities();
 		lastKnownGood = caps;
 		lastTransports = deriveTransports(transports);
 		lastNetworkEmbeddedAudio = networkEmbeddedAudio;
@@ -522,10 +561,9 @@ export async function getCapabilities(
 		acceptedCapabilityEpoch = epoch;
 		return lastCapabilities;
 	} catch (err) {
-		if (!current() || epoch !== capabilityEpoch) return retainedCapabilities();
-		// A lost engine connection re-arms the skew warning; a timeout or an
-		// engine error is not proof the connection is gone.
-		if (isEngineControlLoss(err)) forgetEngineSchemaSkew(skewGeneration);
+		session?.onFailure(err);
+		if (!ownsRead()) return retainedCapabilities();
+		if (attempt !== undefined) noteEngineSchemaLoss(attempt, err);
 		if (lastKnownGood) {
 			deps.logger.warn(
 				"capabilities: engine unavailable; serving last-known-good snapshot",

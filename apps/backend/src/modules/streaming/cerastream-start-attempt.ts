@@ -31,7 +31,10 @@ export async function supportsScopedStart(
 }
 
 /** Scoped Start and lifecycle authority, read from this connection's own peer. */
-export async function negotiateStart(client: CerastreamClient): Promise<{
+export async function negotiateStart(
+	client: CerastreamClient,
+	onFailure?: (error: unknown) => void,
+): Promise<{
 	readonly scoped: boolean;
 	readonly authority: boolean;
 	readonly changeReceipts: boolean;
@@ -52,6 +55,7 @@ export async function negotiateStart(client: CerastreamClient): Promise<{
 				features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true,
 		};
 	} catch (error) {
+		onFailure?.(error);
 		throw new CerastreamConnectionError(
 			"Could not confirm streaming engine capabilities",
 			error,

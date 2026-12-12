@@ -92,7 +92,6 @@ import {
 	type PartialCerastreamConfig,
 	type ReloadConfigParams,
 	type RuntimeErrorEvent,
-	SCHEMA_VERSION,
 	type SetAudioMixParams,
 	type SetAudioMixResult,
 	STATUS_SNAPSHOT_FEATURE,
@@ -201,9 +200,11 @@ import {
 	reportRuntimeQuarantine,
 } from "./engine-runtime-observation.ts";
 import {
-	engineSchemaGeneration,
-	forgetEngineSchemaSkew,
-	observeEngineSchema,
+	beginEngineSchemaObservation,
+	confirmEngineSchemaSession,
+	noteEngineSchemaLoss,
+	observeEngineHello,
+	recordEngineSchemaSocket,
 } from "./engine-schema-skew.ts";
 import {
 	createLaunchTransaction,
@@ -962,6 +963,7 @@ export class CerastreamBackend implements StreamingBackend {
 					confirmStreaming = resolve;
 				});
 				beginCapabilitiesEpoch();
+				const schemaAttempt = beginEngineSchemaObservation();
 				const client = await launchTransaction.acquirePhase(
 					"connect",
 					() =>
@@ -970,57 +972,72 @@ export class CerastreamBackend implements StreamingBackend {
 							autoReconnect: false,
 						}),
 					(client) => client.close(),
-					classifyConnectHandshakePhase,
+					(error) => {
+						if (ownsLaunch() && this.active)
+							noteEngineSchemaLoss(schemaAttempt, error);
+						return classifyConnectHandshakePhase(error);
+					},
 				);
 				acquiredClient = client;
 				assertStreamLaunchOwnership();
 				beginCapabilitiesEpoch();
+				recordEngineSchemaSocket(client, schemaAttempt, this.deps.logger);
 				this.client = client;
 				const clientEpoch = ++this.clientEpoch;
+				const ownsClient = () =>
+					this.client === client && this.clientEpoch === clientEpoch;
+				const observeLaunchLoss = (error: unknown) => {
+					if (ownsClient() && this.active && ownsLaunch())
+						noteEngineSchemaLoss(client, error);
+				};
 				this.runtimeEvidence = undefined;
 				this.telemetry = {};
 				this.lastPolicyReloadRequested = undefined;
 				// A negotiation failure gives us no evidence about device liveness.
 				negotiatingCapabilities = true;
 				const negotiated = await launchTransaction.runPhase("start-rpc", () =>
-					negotiateStart(client),
+					negotiateStart(client, observeLaunchLoss),
 				);
 				scoped = negotiated.scoped;
 				authority = negotiated.authority;
 				this.peerAuthority = authority;
 				negotiatingCapabilities = false;
 				assertStreamLaunchOwnership();
+				const onEvent = (event: EventParams) => {
+					if (
+						!ownsClient() ||
+						!ownsLaunch() ||
+						(scoped &&
+							!startConfirmed &&
+							event.type === "status" &&
+							(attempt === undefined ||
+								event.attempt_id !== attempt.attempt_id))
+					)
+						return;
+					if (this.active && event.type === "status")
+						this.confirmSchemaSocketContinuity(client);
+					this.handleEvent(event, () => ownsClient() && ownsLaunch());
+					if (
+						event.type === "status" &&
+						classifyRuntimeState(event.state, event.streaming) === "streaming"
+					) {
+						confirmStreaming?.();
+					}
+				};
 				const subscription = await launchTransaction.acquirePhase(
 					"subscribe",
 					() =>
-						client.subscribeEvents({}, (event) => {
-							if (
-								this.client !== client ||
-								this.clientEpoch !== clientEpoch ||
-								!ownsLaunch() ||
-								(scoped &&
-									!startConfirmed &&
-									event.type === "status" &&
-									(attempt === undefined ||
-										event.attempt_id !== attempt.attempt_id))
-							)
-								return;
-							this.handleEvent(
-								event,
-								() =>
-									this.client === client &&
-									this.clientEpoch === clientEpoch &&
-									ownsLaunch(),
-							);
-							if (
-								event.type === "status" &&
-								classifyRuntimeState(event.state, event.streaming) ===
-									"streaming"
-							) {
-								confirmStreaming?.();
-							}
+						client.subscribeEvents({}, onEvent, {
+							onDisconnect: (error) => {
+								if (ownsClient() && this.active)
+									noteEngineSchemaLoss(client, error);
+							},
 						}),
 					(subscription) => subscription.close(),
+					(error) => {
+						observeLaunchLoss(error);
+						return "subscribe";
+					},
 				);
 				acquiredSubscription = subscription;
 				assertStreamLaunchOwnership();
@@ -1058,6 +1075,7 @@ export class CerastreamBackend implements StreamingBackend {
 						);
 					}
 				});
+				const startEvidenceAttempt = beginEngineSchemaObservation();
 				const result = await launchTransaction.runPhase(
 					"start-rpc",
 					async () => {
@@ -1166,6 +1184,12 @@ export class CerastreamBackend implements StreamingBackend {
 				);
 				await launchTransaction.runPhase("playing-wait", async () => {
 					const parsed = startResultSchema.parse(result);
+					if (ownsClient() && this.active && ownsLaunch())
+						confirmEngineSchemaSession(
+							client,
+							startEvidenceAttempt,
+							this.deps.logger,
+						);
 					if (parsed.state !== "streaming") await streamingStatus;
 				});
 				if (scoped) {
@@ -1593,6 +1617,7 @@ export class CerastreamBackend implements StreamingBackend {
 				let reply: Awaited<ReturnType<CerastreamClient["setBitrate"]>>;
 				try {
 					reply = await client.setBitrate({ max_bitrate: maxBr });
+					this.confirmSchemaSocketContinuity(client);
 				} catch (error) {
 					this.handleOpFailure("set-bitrate", error, client);
 					return undefined;
@@ -1642,6 +1667,7 @@ export class CerastreamBackend implements StreamingBackend {
 					client.hello.schema_version,
 				);
 				const { applied, bitrate_control } = await client.reloadConfig(params);
+				this.confirmSchemaSocketContinuity(client);
 				if (!current()) return;
 				// cerastream applies the encoder ceiling and the failover policy; it
 				// echoes balancer and SRT latency unapplied, and `applies` speaks only
@@ -1745,6 +1771,7 @@ export class CerastreamBackend implements StreamingBackend {
 			status.snapshot === true &&
 			status.capture_transition_active !== true &&
 			status.active_encode?.pipeline_playing === true;
+		const schemaAttempt = beginEngineSchemaObservation();
 		try {
 			client = await this.deps.connect({
 				...this.deps.connectOptions,
@@ -1755,6 +1782,7 @@ export class CerastreamBackend implements StreamingBackend {
 				await client.close();
 				return "unknown";
 			}
+			recordEngineSchemaSocket(client, schemaAttempt, this.deps.logger);
 			const capabilities = await client.getCapabilities();
 			if (!ownsProbe()) {
 				await client.close();
@@ -1777,7 +1805,11 @@ export class CerastreamBackend implements StreamingBackend {
 			const observed = Promise.withResolvers<void>();
 			const observe = (event: EventParams): void => {
 				if (adopted) {
-					if (ownsSession()) this.handleEvent(event, ownsSession);
+					if (ownsSession()) {
+						if (this.active && event.type === "status")
+							this.confirmSchemaSocketContinuity(probeClient);
+						this.handleEvent(event, ownsSession);
+					}
 					return;
 				}
 				if (!acceptingEvents || !ownsProbe() || event.type !== "status") return;
@@ -1802,6 +1834,7 @@ export class CerastreamBackend implements StreamingBackend {
 				authority: true,
 			} satisfies Parameters<CerastreamClient["subscribeEvents"]>[0];
 			const probeClient = client;
+			const statusEvidenceAttempt = beginEngineSchemaObservation();
 			const ask = () => probeClient.subscribeEvents(authorityStatus, observe);
 			subscription = await (afterRefusal
 				? ask()
@@ -1811,6 +1844,15 @@ export class CerastreamBackend implements StreamingBackend {
 							...(snapshot ? { snapshot: true } : {}),
 						},
 						observe,
+						{
+							onDisconnect: (error) => {
+								if (
+									(adopted && ownsSession() && this.active) ||
+									(!adopted && acceptingEvents && ownsProbe())
+								)
+									noteEngineSchemaLoss(probeClient, error);
+							},
+						},
 					));
 			if (!ownsProbe()) {
 				subscription.close();
@@ -1900,6 +1942,11 @@ export class CerastreamBackend implements StreamingBackend {
 				runtimeState === "streaming"
 			) {
 				beginCapabilitiesEpoch();
+				confirmEngineSchemaSession(
+					client,
+					statusEvidenceAttempt,
+					this.deps.logger,
+				);
 				this.client = client;
 				adoptedEpoch = ++this.clientEpoch;
 				const attemptId = status.stream_id ?? status.attempt_id;
@@ -1963,6 +2010,7 @@ export class CerastreamBackend implements StreamingBackend {
 			return runtimeState;
 		} catch (error) {
 			acceptingEvents = false;
+			if (ownsProbe()) noteEngineSchemaLoss(client ?? schemaAttempt, error);
 			reportEngineControlLoss(error, {
 				site: "runtime-state",
 				current: ownsProbe,
@@ -2028,22 +2076,11 @@ export class CerastreamBackend implements StreamingBackend {
 	 */
 	async probeEngine(transportOnly = false): Promise<EngineProbe> {
 		let client: CerastreamClient | undefined;
-		const skewGeneration = engineSchemaGeneration();
+		const schemaAttempt = beginEngineSchemaObservation();
 		try {
 			client = await this.deps.connect(this.deps.connectOptions);
 			const hello = client.hello;
-			observeEngineSchema(
-				this.deps.logger,
-				{
-					engine: hello.schema_version,
-					bindings: SCHEMA_VERSION,
-					engineVersion: hello.engine_version,
-					...(hello.instance_id !== undefined
-						? { instanceId: hello.instance_id }
-						: {}),
-				},
-				skewGeneration,
-			);
+			observeEngineHello(this.deps.logger, hello, schemaAttempt);
 			return {
 				status: "compatible",
 				protocol: hello.protocol,
@@ -2057,8 +2094,8 @@ export class CerastreamBackend implements StreamingBackend {
 					: classifyEngineProbeError(err);
 			// Only a probe that found no engine re-arms the skew warning; an
 			// inconclusive one (the monitor treats it as reachable) keeps it.
-			if (probe.status === "unreachable" && isEngineControlLoss(err))
-				forgetEngineSchemaSkew(skewGeneration);
+			if (probe.status === "unreachable")
+				noteEngineSchemaLoss(client ?? schemaAttempt, err);
 			return probe;
 		} finally {
 			try {
@@ -2099,8 +2136,10 @@ export class CerastreamBackend implements StreamingBackend {
 	async refreshCapabilities(): Promise<void> {
 		const client = this.client;
 		if (client === undefined || getCurrentCapabilities() !== undefined) return;
-		await refreshCapabilitiesFromClient(client, (error) =>
-			this.noteConnectionLoss(client, error, "get-capabilities"),
+		await refreshCapabilitiesFromClient(
+			client,
+			(error) => this.noteConnectionLoss(client, error, "get-capabilities"),
+			() => this.confirmSchemaSocketContinuity(client),
 		);
 	}
 
@@ -2249,7 +2288,9 @@ export class CerastreamBackend implements StreamingBackend {
 		const client = this.client;
 		if (!client) return null;
 		try {
-			return await client.listDevices();
+			const devices = await client.listDevices();
+			this.confirmSchemaSocketContinuity(client);
+			return devices;
 		} catch (err) {
 			this.deps.logger.debug("cerastream: registry listDevices failed", {
 				err,
@@ -2725,11 +2766,18 @@ export class CerastreamBackend implements StreamingBackend {
 	): Promise<Result> {
 		const client = this.requireClient();
 		try {
-			return await op(client);
+			const result = await op(client);
+			this.confirmSchemaSocketContinuity(client);
+			return result;
 		} catch (error) {
 			this.noteConnectionLoss(client, error, site);
 			throw error;
 		}
+	}
+
+	private confirmSchemaSocketContinuity(client: CerastreamClient): void {
+		if (!this.active || this.client !== client) return;
+		confirmEngineSchemaSession(client);
 	}
 
 	/**
@@ -2756,6 +2804,7 @@ export class CerastreamBackend implements StreamingBackend {
 		if (!isEngineControlLoss(error, client)) return;
 		if (client === undefined || client !== this.client) return;
 		if (!this.active) return;
+		noteEngineSchemaLoss(client, error);
 		invalidateCapabilities();
 		// The engine may come back as another build: learn it again.
 		this.peerAuthority = undefined;
