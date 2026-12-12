@@ -270,6 +270,7 @@ test.each(["pending", "disconnected"] as const)(
 		expect(await app.open("reopen", "try-save").message).toMatchObject({
 			verdict: "unconfirmed",
 			restore: { result: "blocked" },
+			restorationWaited: false,
 			state: "idle",
 			manual: { result: "busy", reason: "change_settling" },
 			saveResult: { success: false },
@@ -292,7 +293,6 @@ test.each(["pending", "disconnected"] as const)(
 				.filter(({ method }) => method === "ack-change-receipt"),
 		).toEqual([]);
 	},
-	10_000,
 );
 
 test("an old authority engine applies normally without a receipt request or opt-in", async () => {
