@@ -3,7 +3,10 @@ import { call } from "@orpc/server";
 import { getConfig, loadConfig } from "../../modules/config.ts";
 import { STREAMING_DISPATCH } from "../../modules/remote-control/streaming-command-dispatch.ts";
 import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-status.ts";
-import { noteStreamStopped } from "../../modules/streaming/armed-stream-marker.ts";
+import {
+	noteStreamStopped,
+	RESTORATION_UNKNOWN_DEADLINE_MS,
+} from "../../modules/streaming/armed-stream-marker.ts";
 import { cerastreamBackend as engine } from "../../modules/streaming/cerastream-backend.ts";
 import {
 	changeEngineRuntimeConfig,
@@ -352,10 +355,20 @@ if (mode === "reopen-live") {
 		snapshot: () =>
 			session.snapshot().state === "idle" ? { streaming: false } : undefined,
 	});
+	let restorationWaited = false;
+	let restorationNow = Date.now();
 	const restore = await runStreamRestoration({
-		// The unavailable-receipt checks observe the bounded exit without waiting
-		// for the production readiness deadline to elapse.
-		...(process.argv[3] === "try-save" ? { unknownDeadlineMs: 0 } : {}),
+		...(process.argv[3] === "try-save"
+			? {
+					unknownDeadlineMs: 0,
+					now: () => restorationNow,
+					wait: async () => {
+						restorationWaited = true;
+						// Let an unexpected wait reach the deadline without a real timer.
+						restorationNow += RESTORATION_UNKNOWN_DEADLINE_MS;
+					},
+				}
+			: {}),
 		runtimeState: () => engine.reconcileRuntimeState(),
 		lifecycleState: () => session.snapshot().state,
 		launch: async (_initial, _current, eligible) => {
@@ -399,6 +412,7 @@ if (mode === "reopen-live") {
 		process.argv[3] === "apply-again" ? await save(true, "720p") : undefined;
 	peer({
 		restore,
+		restorationWaited,
 		verdict,
 		state,
 		manual,
