@@ -34,13 +34,14 @@
  * component owns no RPC and writes no config.
  */
 import { m } from '@ceraui/i18n/svelte';
-import type {
-	ActiveEncode,
-	CapabilitiesMessage,
-	ConfigMessage,
-	LinkTelemetryMessage,
-	NetifMessage,
-	SourcesMessage,
+import {
+	type ActiveEncode,
+	type CapabilitiesMessage,
+	type ConfigMessage,
+	isNetworkSourceSelected,
+	type LinkTelemetryMessage,
+	type NetifMessage,
+	type SourcesMessage,
 } from '@ceraui/rpc/schemas';
 import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert } from '@lucide/svelte';
 import { untrack } from 'svelte';
@@ -287,6 +288,8 @@ const captureBands = $derived(
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
 );
+// The engine never reopens an ended network input, so its standby asks for a restart.
+const networkInput = $derived(config !== undefined && isNetworkSourceSelected(config));
 const showSourceLost = $derived(activeSourceLost && !onStandby);
 
 // Fresh sender connection state can establish an outage; stale rates cannot.
@@ -345,8 +348,12 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 					<div class={BAND_CLASS} data-testid="capture-standby-banner" role="status">
 						<MonitorOff aria-hidden={true} class={BAND_ICON_CLASS} />
 						<div class="min-w-0 space-y-0.5">
-							<p class="text-status-warning text-sm font-medium">{m["live.capture.standbyTitle"]()}</p>
-							<p class="text-muted-foreground text-xs">{m["live.capture.standbyBody"]()}</p>
+							<p class="text-status-warning text-sm font-medium">
+								{networkInput ? m["live.source.signalLostStreamingTitle"]() : m["live.capture.standbyTitle"]()}
+							</p>
+							<p class="text-muted-foreground text-xs">
+								{networkInput ? m["notifications.networkInputStandby"]() : m["live.capture.standbyBody"]()}
+							</p>
 						</div>
 					</div>
 				{:else if band.kind === 'composition-suspended'}

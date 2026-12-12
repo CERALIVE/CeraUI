@@ -138,7 +138,7 @@ const samples = {
 	audio_source_recovered: {},
 	capture_input_lost: { name: 'Camera', activeCamera: true },
 	capture_input_returned: { name: 'Camera', activeCamera: false },
-	capture_standby_entered: { durationSec: 0 },
+	capture_standby_entered: { durationSec: 0, input: 'network' },
 	capture_standby_exited: { durationSec: 12 },
 } satisfies { [C in EventCode]: EventParams<C> };
 const samplesByCode: Readonly<Record<string, DeviceEvent['params']>> = samples;
@@ -177,6 +177,12 @@ describe('event producer registry', () => {
 				}).params,
 			).toEqual(params);
 		}
+	});
+
+	test('a standby entry may name only a network input', () => {
+		const entered = EVENT_REGISTRY.capture_standby_entered.params;
+		expect(entered.safeParse({ durationSec: 0 }).success).toBe(true);
+		expect(entered.safeParse({ durationSec: 0, input: 'camera' }).success).toBe(false);
 	});
 
 	test('each params boundary rejects undeclared and sensitive keys instead of stripping them', () => {

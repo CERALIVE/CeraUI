@@ -117,6 +117,7 @@ function sample<C extends EventCode>(code: C): EventParams<C> {
 		"clean",
 		"reboot",
 		"SIGTERM",
+		"network",
 		null,
 	];
 	const fields = Object.entries(EVENT_REGISTRY[code].params.shape).map(
