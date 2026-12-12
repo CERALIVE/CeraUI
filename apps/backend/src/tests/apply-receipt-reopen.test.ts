@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,9 @@ import {
 	STREAM_Y,
 	vacantFacts,
 } from "./helpers/authority-engine-peer.ts";
+
+// Budget for cold Bun imports as well as the receipt and restart assertions.
+setDefaultTimeout(15_000);
 
 async function fixture(
 	receipts = true,
@@ -185,7 +188,6 @@ test.each(["restore", "operator Stop"] as const)(
 			code: "ENOENT",
 		});
 	},
-	15_000,
 );
 
 test.each(["profile", "operator"] as const)(
@@ -268,6 +270,7 @@ test.each(["pending", "disconnected"] as const)(
 		expect(await app.open("reopen", "try-save").message).toMatchObject({
 			verdict: "unconfirmed",
 			restore: { result: "blocked" },
+			restorationWaited: false,
 			state: "idle",
 			manual: { result: "busy", reason: "change_settling" },
 			saveResult: { success: false },
@@ -290,7 +293,6 @@ test.each(["pending", "disconnected"] as const)(
 				.filter(({ method }) => method === "ack-change-receipt"),
 		).toEqual([]);
 	},
-	10_000,
 );
 
 test("an old authority engine applies normally without a receipt request or opt-in", async () => {

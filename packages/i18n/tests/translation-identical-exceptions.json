@@ -27,7 +27,7 @@
 	"devtools.log": {
 		"value": "Log",
 		"locales": ["de", "pt-BR"],
-		"reason": "Labels the console.log test button; de advanced.downloadDeviceLog reads \"CeraLive-Logdatei herunterladen\"; pt-BR advanced.ceraliveLog reads \"Log do CeraLive\", keeping the term untranslated."
+		"reason": "Labels the console.log test button; de advanced.ceraliveLogTooltip reads \"Laden Sie Logdatei zur Fehlerbehebung herunter.\"; pt-BR advanced.ceraliveLog reads \"Log do CeraLive\", keeping the term untranslated."
 	},
 	"devtools.mbps": {
 		"value": "Mbps",
@@ -77,7 +77,7 @@
 	"devtools.total": {
 		"value": "Total",
 		"locales": ["es", "fr", "pt-BR"],
-		"reason": "\"Total\" is the French word; fr devtools.screenshotCount reads \"Bureau + Mobile (5 onglets, 2 thèmes chacun) + Hors ligne (2 thèmes) = 22 total\". es: Total is the Spanish word; es network.summary.networksActive reads \"{count} redes, {active} activas • Total: {total} Kbps\"; pt-BR network.summary.networksActive reads \"... • Total: {total} Kbps\"; \"Total\" is the Portuguese word."
+		"reason": "\"Total\" is the French word; fr devtools.screenshotCount reads \"Bureau + Mobile (5 onglets, 2 thèmes chacun) + Hors ligne (2 thèmes) = 22 total\". es: Total is the Spanish word; es network.view.totalBandwidth reads \"Ancho de banda total\"; pt-BR network.view.totalBandwidth reads \"Largura de banda total\"; \"Total\" is the Portuguese word."
 	},
 	"devtools.type": {
 		"value": "Type",
@@ -104,11 +104,6 @@
 		"locales": ["de", "pt-BR"],
 		"reason": "de devtools.screenshotUtilityDescription says \"Offline-Modus\"; offline is a standard German adjective; pt-BR devtools.screenshotCount reads \"... + Offline (2 temas)\", keeping the term untranslated."
 	},
-	"general.pageTitle": {
-		"value": "Dashboard",
-		"locales": ["de"],
-		"reason": "de settings.dialogs.getYourKey reads \"Cloud-Dashboard öffnen\"."
-	},
 	"general.port": {
 		"value": "Port",
 		"locales": ["de", "fr"],
@@ -122,7 +117,7 @@
 	"general.streaming": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"general.updates": {
 		"value": "Updates",
@@ -172,7 +167,7 @@
 	"hud.live": {
 		"value": "Live",
 		"locales": ["de", "es"],
-		"reason": "de navigation.live reads \"Live\" and general.liveMetrics \"Live-Metriken\". es: HUD live-state pill shown next to \"Desconectado\" and \"Inactivo\"; ceralive-docs pins \"Live\" in its quoted-label baseline and spanish-style.test.ts."
+		"reason": "de navigation.live reads \"Live\" and live.preview.canvasAria \"Live-Videovorschau\". es: HUD live-state pill shown next to \"Desconectado\" and \"Inactivo\"; ceralive-docs pins \"Live\" in its quoted-label baseline and spanish-style.test.ts."
 	},
 	"hud.offline": {
 		"value": "Offline",
@@ -187,7 +182,7 @@
 	"hud.streaming": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"live.audioCard.title": {
 		"value": "Audio",
@@ -237,12 +232,12 @@
 	"live.encoder.accelerated": {
 		"value": "Hardware",
 		"locales": ["de", "es", "pt-BR"],
-		"reason": "es live.education.field.codec.body uses \"codificador por hardware\", retaining the engineering term in translated prose. de general.hardwareSensors reads \"Hardware-Sensoren\"; pt-BR general.hardwareSensors reads \"Sensores de Hardware\", keeping the term untranslated."
+		"reason": "es live.education.field.codec.body uses \"codificador por hardware\", retaining the engineering term in translated prose. de live.preview.encode.label reads \"Hardware-Vorschaukodierung\"; pt-BR timeline.hardware_identity_drift.title reads \"Hardware diferente das configurações\", keeping the term untranslated."
 	},
 	"live.encoder.passthrough.title": {
 		"value": "Passthrough",
 		"locales": ["de", "es", "fr", "pt-BR"],
-		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.passthrough.disclosurePassthrough starts \"Passthrough — a câmera controla o bitrate\", keeping the term untranslated."
+		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.route.reason.passthrough-off reads \"O passthrough está desativado nas configurações salvas.\", keeping the term untranslated."
 	},
 	"live.encoder.probedCapAudio": {
 		"value": "Audio",
@@ -297,7 +292,7 @@
 	"live.ingest.total": {
 		"value": "Total",
 		"locales": ["es", "fr", "pt-BR"],
-		"reason": "\"Total\" is the French word; fr devtools.screenshotCount reads \"Bureau + Mobile (5 onglets, 2 thèmes chacun) + Hors ligne (2 thèmes) = 22 total\". es: Total is the Spanish word; es network.summary.networksActive reads \"{count} redes, {active} activas • Total: {total} Kbps\"; pt-BR network.summary.networksActive reads \"... • Total: {total} Kbps\"; \"Total\" is the Portuguese word."
+		"reason": "\"Total\" is the French word; fr devtools.screenshotCount reads \"Bureau + Mobile (5 onglets, 2 thèmes chacun) + Hors ligne (2 thèmes) = 22 total\". es: Total is the Spanish word; es network.view.totalBandwidth reads \"Ancho de banda total\"; pt-BR network.view.totalBandwidth reads \"Largura de banda total\"; \"Total\" is the Portuguese word."
 	},
 	"live.ingest.trend": {
 		"value": "Trend",
@@ -362,17 +357,17 @@
 	"live.modes.streaming": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"live.passthrough.activeChip": {
 		"value": "Passthrough",
 		"locales": ["de", "es", "fr", "pt-BR"],
-		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.passthrough.disclosurePassthrough starts \"Passthrough — a câmera controla o bitrate\", keeping the term untranslated."
+		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.route.reason.passthrough-off reads \"O passthrough está desativado nas configurações salvas.\", keeping the term untranslated."
 	},
 	"live.preview.encode.activeHardware": {
 		"value": "{element} — hardware",
 		"locales": ["es", "pt-BR"],
-		"reason": "Only interpolation plus hardware; es live.education.field.codec.body likewise uses \"por hardware\" in translated prose; Only interpolation plus hardware; pt-BR general.hardwareSensors reads \"Sensores de Hardware\"."
+		"reason": "Only interpolation plus hardware; es live.education.field.codec.body likewise uses \"por hardware\" in translated prose; Only interpolation plus hardware; pt-BR timeline.hardware_identity_drift.title reads \"Hardware diferente das configurações\"."
 	},
 	"live.preview.encode.activeSoftware": {
 		"value": "{element} — software",
@@ -402,7 +397,7 @@
 	"live.source.activeLive": {
 		"value": "Live",
 		"locales": ["de"],
-		"reason": "de navigation.live reads \"Live\" and general.liveMetrics \"Live-Metriken\"."
+		"reason": "de navigation.live reads \"Live\" and live.preview.canvasAria \"Live-Videovorschau\"."
 	},
 	"live.source.audioQualityNegotiated": {
 		"value": "{khz} kHz mono",
@@ -417,7 +412,7 @@
 	"live.streamingActive": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"live.title": {
 		"value": "Live",
@@ -437,7 +432,7 @@
 	"navigation.streaming": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"network.bluetooth.enableLabel": {
 		"value": "Bluetooth",
@@ -462,12 +457,12 @@
 	"network.deviceCount.modem": {
 		"value": "modem",
 		"locales": ["fr", "pt-BR"],
-		"reason": "\"modem\" is the French word; fr network.modem.noSim reads \"Aucune carte SIM détectée\"; pt-BR network.emptyStates.noDevicesDescription reads \"Nenhum adaptador WiFi ou modem celular detectado\"; \"modem\" is the Portuguese word."
+		"reason": "\"modem\" is the French word; fr network.modem.noSim reads \"Aucune carte SIM détectée\"; pt-BR network.modem.detail.reason.unreachable reads \"O modem não respondeu\"; \"modem\" is the Portuguese word."
 	},
 	"network.deviceCount.modems": {
 		"value": "modems",
 		"locales": ["fr", "pt-BR"],
-		"reason": "\"modems\" is the French plural; fr network.cellular.initializingBody reads \"Le service modem est encore en cours de démarrage. Les modems et leurs réglages apparaîtront ici dès qu'il sera prêt.\"; pt-BR network.pageDescription reads \"Gerencie suas conexões WiFi, hotspots, modems celulares e interfaces de rede\"; \"modems\" is the Portuguese plural."
+		"reason": "\"modems\" is the French plural; fr network.cellular.initializingBody reads \"Le service modem est encore en cours de démarrage. Les modems et leurs réglages apparaîtront ici dès qu'il sera prêt.\"; pt-BR network.cellular.initializingBody includes \"Os modems e suas configurações\"; \"modems\" is the Portuguese plural."
 	},
 	"network.ethRole.uplink": {
 		"value": "Uplink",
@@ -577,7 +572,7 @@
 	"network.modem.sections.diagnostics.interface": {
 		"value": "Interface",
 		"locales": ["fr", "pt-BR"],
-		"reason": "\"Interface\" is the French word; fr advanced.lanPassword reads \"Mot de passe de l'interface Web LAN\"; pt-BR network.sections.networkInterfaces reads \"Interfaces de Rede\"; \"Interface\" is the Portuguese word."
+		"reason": "\"Interface\" is the French word; fr network.routerCellular.detail.webVersion reads \"Version de l'interface web\"; pt-BR network.sections.networkInterfaces reads \"Interfaces de Rede\"; \"Interface\" is the Portuguese word."
 	},
 	"network.modem.sections.diagnostics.transport": {
 		"value": "Transport",
@@ -637,7 +632,7 @@
 	"network.routerCellular.diagnosticsTitle": {
 		"value": "Diagnostics",
 		"locales": ["fr"],
-		"reason": "\"Diagnostics\" is the French plural; fr advanced.applicationLogsDescription reads \"Journaux d'application et diagnostics\"."
+		"reason": "\"Diagnostics\" is the French plural of fr systemLogs.events.diagnostics \"Diagnostic\"."
 	},
 	"network.routerCellular.firmwareLabel": {
 		"value": "Firmware",
@@ -647,7 +642,7 @@
 	"network.routerCellular.hardwareLabel": {
 		"value": "Hardware",
 		"locales": ["de", "es", "pt-BR"],
-		"reason": "es live.education.field.codec.body uses \"codificador por hardware\", retaining the engineering term in translated prose. de general.hardwareSensors reads \"Hardware-Sensoren\"; pt-BR general.hardwareSensors reads \"Sensores de Hardware\", keeping the term untranslated."
+		"reason": "es live.education.field.codec.body uses \"codificador por hardware\", retaining the engineering term in translated prose. de live.preview.encode.label reads \"Hardware-Vorschaukodierung\"; pt-BR timeline.hardware_identity_drift.title reads \"Hardware diferente das configurações\", keeping the term untranslated."
 	},
 	"network.routerCellular.iccidLabel": {
 		"value": "ICCID",
@@ -702,7 +697,7 @@
 	"network.sharing.diagnostics.disclosure": {
 		"value": "Diagnostics",
 		"locales": ["fr"],
-		"reason": "\"Diagnostics\" is the French plural; fr advanced.applicationLogsDescription reads \"Journaux d'application et diagnostics\"."
+		"reason": "\"Diagnostics\" is the French plural of fr systemLogs.events.diagnostics \"Diagnostic\"."
 	},
 	"network.sharing.kind.ethernet": {
 		"value": "Ethernet",
@@ -872,7 +867,7 @@
 	"networking.types.modem": {
 		"value": "Modem",
 		"locales": ["de", "fr", "pt-BR"],
-		"reason": "\"Modem\" is the French word; fr network.modem.noSim reads \"Aucune carte SIM détectée\". de live.startFailure.class.modem_transition_active reads \"Ein Modem wechselt gerade den USB-Modus\"; pt-BR network.emptyStates.noDevicesDescription reads \"Nenhum adaptador WiFi ou modem celular detectado\"; \"Modem\" is the Portuguese word."
+		"reason": "\"Modem\" is the French word; fr network.modem.noSim reads \"Aucune carte SIM détectée\". de live.startFailure.class.modem_transition_active reads \"Ein Modem wechselt gerade den USB-Modus\"; pt-BR network.modem.detail.reason.unreachable reads \"O modem não respondeu\"; \"Modem\" is the Portuguese word."
 	},
 	"networking.types.usb": {
 		"value": "USB",
@@ -947,12 +942,12 @@
 	"settings.index.groups.streaming": {
 		"value": "Streaming",
 		"locales": ["de"],
-		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and general.pleaseConfigureServer says \"mit dem Streaming zu beginnen\"."
+		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
 	},
 	"settings.index.groups.system": {
 		"value": "System",
 		"locales": ["de"],
-		"reason": "de notifications.updateSlotsCurrent reads \"Beide System-Slots sind aktuell.\" and advanced.downloadSystemLog \"System-Logdatei herunterladen\"."
+		"reason": "de notifications.updateSlotsCurrent reads \"Beide System-Slots sind aktuell.\" and settings.index.description \"Geräte-, System- und Entwicklerkonfiguration\"."
 	},
 	"settings.onDeviceDisplay.profiles.eink": {
 		"value": "E-ink",
@@ -1077,7 +1072,7 @@
 	"systemLogs.level.debug": {
 		"value": "Debug",
 		"locales": ["de"],
-		"reason": "Journal priority name; de advanced.logManagementDescription reads \"System-Logs für Fehlerbehebung und Debugging herunterladen\", keeping the term untranslated."
+		"reason": "Journal priority name; de systemLogs.storage.deleteLegacy reads \"Verbliebene Debug-Dateien löschen ({size})\", keeping the term untranslated."
 	},
 	"systemLogs.level.error": {
 		"value": "Error",
@@ -1107,7 +1102,7 @@
 	"systemLogs.severity.info": {
 		"value": "Information",
 		"locales": ["de", "fr"],
-		"reason": "Information is the German noun, as in de advanced.versionInformation \"Versionsinformationen\"; \"Information\" is the French word, as in fr devtools.info."
+		"reason": "Information is the German noun, as in de devtools.buildInformation \"Build-Informationen\"; \"Information\" is the French word, as in fr devtools.info."
 	},
 	"systemLogs.sharing.bundleSectionVersions": {
 		"value": "Versions",
@@ -1152,7 +1147,7 @@
 	"theme.system": {
 		"value": "System",
 		"locales": ["de"],
-		"reason": "de notifications.updateSlotsCurrent reads \"Beide System-Slots sind aktuell.\" and advanced.downloadSystemLog \"System-Logdatei herunterladen\"."
+		"reason": "de notifications.updateSlotsCurrent reads \"Beide System-Slots sind aktuell.\" and settings.index.description \"Geräte-, System- und Entwicklerkonfiguration\"."
 	},
 	"timeline.family.stream": {
 		"value": "Stream",
