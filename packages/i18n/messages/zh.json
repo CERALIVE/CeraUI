@@ -483,6 +483,7 @@
 	"live.encoder.applyPhase.reverted": "无法应用 — 仍在使用你之前的设置",
 	"live.encoder.applyPhase.rollbackFailed": "无法应用，推流已停止",
 	"live.encoder.applyPhase.unconfirmed": "更改未确认。",
+	"live.encoder.applyPhase.unconfirmedRetry": "上次更改未得到确认。你可以重新设置。",
 	"live.encoder.axisDeviceMax": "设备上限",
 	"live.encoder.axisSelected": "已选",
 	"live.encoder.bitrateClamped": "已调整到支持范围",

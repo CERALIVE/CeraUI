@@ -18,6 +18,7 @@ type Messages = Readonly<
 		| "live.encoder.applyPhase.rollbackFailed"
 		| "live.encoder.applyPhase.unconfirmed"
 		| "notifications.saveFailed"
+		| "notifications.saved"
 	>
 >;
 
@@ -61,7 +62,10 @@ export function configChangeReport(
 	if (change.result === "applied") {
 		return {
 			level: "success",
-			message: msg["live.encoder.applyPhase.applied"](),
+			message:
+				change.confirmation === "saved"
+					? msg["notifications.saved"]()
+					: msg["live.encoder.applyPhase.applied"](),
 		};
 	}
 	if (change.result === "reverted") {

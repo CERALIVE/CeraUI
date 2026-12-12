@@ -502,6 +502,7 @@
 	"live.encoder.applyPhase.reverted": "تعذّر التطبيق — لا تزال إعداداتك السابقة قيد التشغيل",
 	"live.encoder.applyPhase.rollbackFailed": "تعذّر التطبيق، وتوقف البث",
 	"live.encoder.applyPhase.unconfirmed": "التغيير غير مؤكد.",
+	"live.encoder.applyPhase.unconfirmedRetry": "لم يتأكد تغييرك الأخير. يمكنك ضبطه من جديد.",
 	"live.encoder.axisDeviceMax": "الحد الأقصى للجهاز",
 	"live.encoder.axisSelected": "المحدد",
 	"live.encoder.bitrateClamped": "تم الضبط إلى النطاق المدعوم",

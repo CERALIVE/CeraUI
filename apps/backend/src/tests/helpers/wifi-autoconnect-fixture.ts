@@ -10,6 +10,7 @@ import {
 } from "../../modules/config.ts";
 import * as nm from "../../modules/network/network-manager.ts";
 import * as streaming from "../../modules/streaming/streaming.ts";
+import { resetBootReadiness } from "../../modules/system/readiness.ts";
 import {
 	hotspotCredentialsStore,
 	rememberHotspotCredentials,
@@ -35,6 +36,7 @@ import {
 import {
 	addWifiInterface,
 	getWifiInterfacesByMacAddress,
+	resetWifiScanStampsForTest,
 	wifiCancelScanRefresh,
 } from "../../modules/wifi/wifi-connections.ts";
 import {
@@ -48,6 +50,7 @@ import type {
 	WifiInterfaceWithHotspot,
 } from "../../modules/wifi/wifi-hotspot-types.ts";
 import {
+	getWifiIdToMacAddress,
 	resetWifiConnectionModeCache,
 	resetWifiInterfaceDiscoveryForTest,
 	wifiUpdateDevices,
@@ -76,6 +79,7 @@ export function autoconnectFixture() {
 	const { profiles, witnesses, effects, publications, reads, activations } =
 		network;
 	let inherited: ReturnType<typeof isolateWifiRegistry>;
+	let inheritedIds: ReturnType<typeof getWifiIdToMacAddress>;
 	let previousConfigPath: string;
 	let previousModes: ReturnType<typeof getConfig>["wifi_modes"];
 	let scratch: string;
@@ -130,6 +134,7 @@ export function autoconnectFixture() {
 			},
 		};
 		addWifiInterface(MAC, row);
+		getWifiIdToMacAddress()[row.id] = MAC;
 		witnesses.set("wlan0", {
 			ifindex: 3,
 			phy: "/sys/devices/policy/phy0",
@@ -199,8 +204,15 @@ export function autoconnectFixture() {
 	}
 
 	beforeEach(async () => {
+		// Earlier files can leave a degraded marker for the same fixture MAC, and
+		// these suites assert readiness at the end of each case.
+		resetBootReadiness();
 		mockQualifiedHybridDriver();
 		inherited = isolateWifiRegistry();
+		// Device-id paths (Stop) resolve through this map, not the registry.
+		const ids = getWifiIdToMacAddress();
+		inheritedIds = { ...ids };
+		for (const id of Object.keys(ids)) delete ids[Number(id)];
 		wifiRadioObservation.stop();
 		await wifiRadioObservation.settled;
 		resetWifiInterfaceDiscoveryForTest();
@@ -239,6 +251,7 @@ export function autoconnectFixture() {
 		resetWifiInterfaceDiscoveryForTest();
 		resetWifiConnectionModeCache();
 		wifiCancelScanRefresh();
+		resetWifiScanStampsForTest();
 		resetWifiCapabilitiesForTest();
 		resetHotspotCredentialsForTest();
 		onWifiChange(() => undefined);
@@ -246,6 +259,9 @@ export function autoconnectFixture() {
 		mock.restore();
 		network.close();
 		restoreWifiRegistry(inherited);
+		const ids = getWifiIdToMacAddress();
+		for (const id of Object.keys(ids)) delete ids[Number(id)];
+		Object.assign(ids, inheritedIds);
 		getConfig().wifi_modes = previousModes;
 		setConfigFilePath(previousConfigPath);
 		await rm(scratch, { recursive: true, force: true });

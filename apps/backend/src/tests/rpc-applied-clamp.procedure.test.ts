@@ -19,6 +19,7 @@ import {
 import { clampBitrate } from "../modules/streaming/encoder.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
 import * as streamingEngine from "../modules/streaming/streaming-engine.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { configureNetworkInterfaceProcedure } from "../rpc/procedures/network.procedure.ts";
 import {
@@ -35,6 +36,8 @@ beforeAll(() => setConfigFilePath(join(configDir, "config.json")));
 afterAll(() => {
 	setConfigFilePath(priorConfigPath);
 	rmSync(configDir, { recursive: true, force: true });
+	// Forget the keys a save told clients, or a later file's save re-broadcasts them.
+	broadcastConfig({});
 });
 
 // A bitrate inside the zod validation window (500–50000) but above the encoder

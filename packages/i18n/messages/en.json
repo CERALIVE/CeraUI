@@ -498,6 +498,7 @@
 	"live.encoder.applyPhase.reverted": "Couldn't apply — your previous settings are still running",
 	"live.encoder.applyPhase.rollbackFailed": "Couldn't apply, and the stream stopped",
 	"live.encoder.applyPhase.unconfirmed": "Change not confirmed.",
+	"live.encoder.applyPhase.unconfirmedRetry": "Your last change wasn’t confirmed. You can set it again.",
 	"live.encoder.axisDeviceMax": "Device max",
 	"live.encoder.axisSelected": "Selected",
 	"live.encoder.bitrateClamped": "Adjusted to the supported range",

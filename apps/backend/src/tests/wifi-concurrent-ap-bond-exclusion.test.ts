@@ -29,6 +29,7 @@ import {
 	netIfBuildMsg,
 	processIfconfigOutput,
 	resetBondOptOut,
+	resetNetifSnapshotForTest,
 	setNetifDupIpSuppression,
 	setQueueUpdateGwHook,
 } from "../modules/network/network-interfaces.ts";
@@ -39,6 +40,7 @@ import {
 	UplinkHealthRuntime,
 } from "../modules/network/uplink-health/index.ts";
 import { genSrtlaIpList } from "../modules/streaming/srtla.ts";
+import { stopWifiUpdateLoopForTest } from "../modules/wifi/wifi-interfaces.ts";
 import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 const CONCURRENT_AP = "clap-wlan0";
@@ -84,8 +86,9 @@ function iface(over: Partial<NetworkInterface> = {}): NetworkInterface {
 }
 
 beforeEach(() => {
-	const netif = getNetworkInterfaces();
-	for (const name of Object.keys(netif)) delete netif[name];
+	// Also forgets the eth9 lifetime a retirement case records, which would
+	// otherwise hold a later fresh eth9 row for first-sight bus identity.
+	resetNetifSnapshotForTest();
 	setNetifState({});
 	for (const name of [CONCURRENT_AP, "wlan0", "eth0"]) {
 		setNetifDupIpSuppression(name, false);
@@ -93,7 +96,11 @@ beforeEach(() => {
 	resetBondOptOut();
 	setQueueUpdateGwHook(null);
 });
-afterEach(() => mock.restore());
+afterEach(() => {
+	mock.restore();
+	// Publishing a changed Wi-Fi device list schedules a real rediscovery.
+	stopWifiUpdateLoopForTest();
+});
 
 test("a reserved clap name without a Hybrid owner stays out of ingest", () => {
 	const name = "clap-orphan";

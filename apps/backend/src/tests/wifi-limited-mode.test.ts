@@ -243,6 +243,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	// A reconcile retry schedules a real rediscovery that would run in a later file.
+	interfaces.stopWifiUpdateLoopForTest();
 	mock.restore();
 	concurrent.resetConcurrentInterfaceDepsForTest();
 	setWifiJoinNmcliRunner(null);
@@ -1224,6 +1226,7 @@ test("round two: production discovery does not repeat accepted restore after unr
 		await staleDiscovery;
 		wifiRadioObservation.stop();
 		await wifiRadioObservation.settled;
+		interfaces.resetWifiInterfaceDiscoveryForTest();
 		await wifiRadioIdentity.discover([]);
 		interfaces.stopWifiUpdateLoopForTest();
 		connections.wifiCancelScanRefresh();

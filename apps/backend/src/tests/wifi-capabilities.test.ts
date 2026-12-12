@@ -32,7 +32,7 @@
   injected, so a test run can never read or move the host's own radios.
 */
 
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wifiInterfaceSchema } from "@ceraui/rpc/schemas";
@@ -153,6 +153,8 @@ beforeEach(() => {
 	resetWifiCapabilitiesForTest();
 	clearWifiInterfaces();
 });
+
+afterEach(clearWifiInterfaces);
 
 // ─── (a) the shipped board: a REAL RTL8852BE capture ─────────────────────────
 

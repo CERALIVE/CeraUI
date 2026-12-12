@@ -2,7 +2,10 @@ import { framerateSchema, resolutionSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
-import { followLiveVideo } from "./armed-stream-marker.ts";
+import {
+	followLiveVideo,
+	followReceiptedChange,
+} from "./armed-stream-marker.ts";
 import {
 	type CompositionGrant,
 	noteCompositionWrite,
@@ -12,6 +15,7 @@ import {
 	defaultStagingDeps,
 	type EngineEncodeSnapshot,
 	getStagedConfigChange,
+	type InflightConfigMarker,
 	judgeInflightMarker,
 	readInflightMarker,
 	releaseStagedConfigChange,
@@ -22,10 +26,23 @@ import { noteSourceSelectionWrite } from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
-type CompositionCommit = {
+export type CompositionCommit = {
 	readonly keepSavedComposition: boolean;
 	readonly grant?: CompositionGrant;
 };
+
+function reopenedCompositionCommit(
+	marker: InflightConfigMarker,
+): CompositionCommit {
+	return {
+		keepSavedComposition:
+			marker.previous.composition !== undefined &&
+			!Bun.deepEquals(
+				getConfig().composition ?? null,
+				marker.previous.composition,
+			),
+	};
+}
 
 /** The change-config delta a staged change sends: all that ever reaches the engine. */
 export function changeConfigDelta(staged: StagedConfigFields) {
@@ -53,13 +70,15 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 }
 
 function writeFields(
-	fields: StagedConfigFields,
+	marker: InflightConfigMarker,
 	{ keepSavedComposition, grant }: CompositionCommit,
 ): void {
+	const fields = marker.candidate;
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
 	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
+	const { receipt } = marker;
 	const { source_stable_id, saved_composition, ...values } = fields;
 	if (saved_composition !== undefined) values.composition = saved_composition;
 	followLiveVideo(
@@ -84,6 +103,9 @@ function writeFields(
 		fields.source === undefined
 			? undefined
 			: { source: fields.source, stableId: source_stable_id ?? null },
+		receipt === undefined
+			? undefined
+			: (change) => followReceiptedChange(change, receipt.armed),
 	);
 	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
@@ -114,27 +136,45 @@ export function commitStagedConfigChange(
 	const marker = getStagedConfigChange();
 	if (marker?.attemptId !== attemptId) return undefined;
 	try {
-		writeFields(marker.candidate, write);
-	} catch (err) {
-		// The engine already runs the candidate and the in-memory config holds it;
-		// only the disk write failed. The finished attempt must not keep the stage,
-		// but its marker stays so reconciliation can still complete the write.
+		writeFields(marker, write);
+		clearStagedConfigChange();
+	} finally {
+		// The legacy waiter is done even if its disk marker needs reconciliation.
 		releaseStagedConfigChange();
-		throw err;
 	}
-	clearStagedConfigChange();
+	// Publish in the same turn as the save, before the clear listener can echo it.
+	broadcastConfig(getConfig());
 	return marker.candidate;
+}
+
+/** Boot passes the original parsed marker; a live settlement still owns its stage. */
+export function settleReceiptedConfigChange(
+	marker: InflightConfigMarker,
+	outcome:
+		| { readonly installed: false }
+		| { readonly installed: true; readonly write?: CompositionCommit },
+): void {
+	if (outcome.installed)
+		writeFields(marker, outcome.write ?? reopenedCompositionCommit(marker));
+	clearStagedConfigChange();
+	if (outcome.installed) broadcastConfig(getConfig());
 }
 
 export function abandonStagedConfigChange(attemptId: string): void {
 	if (getStagedConfigChange()?.attemptId !== attemptId) return;
-	clearStagedConfigChange();
+	try {
+		clearStagedConfigChange();
+	} finally {
+		releaseStagedConfigChange();
+	}
 }
 
 export type InflightReconciliation =
 	| "no_marker"
 	| "persisted_candidate"
 	| "retained_previous"
+	| "unconfirmed"
+	| "retired_unconfirmed"
 	| "deferred";
 
 /**
@@ -172,13 +212,7 @@ export function reconcileInflightConfigChange(
 	// per crashed transaction and is the only record that a config write was
 	// completed (or deliberately not) on the operator's behalf.
 	if (verdict.action === "persist_candidate") {
-		const keepSavedComposition =
-			marker.previous.composition !== undefined &&
-			!Bun.deepEquals(
-				getConfig().composition ?? null,
-				marker.previous.composition,
-			);
-		writeFields(marker.candidate, { keepSavedComposition });
+		writeFields(marker, reopenedCompositionCommit(marker));
 		broadcastConfig(getConfig());
 		logger.warn("config-change marker resolved — candidate persisted", {
 			module: "streaming",

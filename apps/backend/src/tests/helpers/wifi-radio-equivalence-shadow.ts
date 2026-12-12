@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test";
+import { resetConcurrentDiscoveryWitnessForTest } from "../../modules/wifi/wifi-concurrent-interface.ts";
 import {
 	radioIdentityReaders,
 	wifiRadioIdentity,
@@ -56,6 +57,8 @@ export async function fakeShadowSysfs(radios: () => readonly RadioFixture[]) {
 		await wifiRadioObservation.settled;
 		// Stopping preserves the last physical witnesses for the next sample.
 		wifiRadioObservation.reopenForTest();
+		// Discovery through this sysfs also recorded the hybrid first-discovery witness.
+		resetConcurrentDiscoveryWitnessForTest();
 		await wifiRadioIdentity.discover([]);
 		realpath.mockRestore();
 		text.mockRestore();
