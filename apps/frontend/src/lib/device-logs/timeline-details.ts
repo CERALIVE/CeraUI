@@ -188,7 +188,9 @@ export const DETAILS: { readonly [C in EventCode]: Detail<C> | null } = {
 		withValues("capture_input_lost", { name: params.name }),
 	capture_input_returned: (params) =>
 		withValues("capture_input_returned", { name: params.name }),
-	capture_standby_entered: () => plain("capture_standby_entered"),
+	// The detail promises a camera return, which never ends a network input's standby.
+	capture_standby_entered: (params) =>
+		params.input === "network" ? null : plain("capture_standby_entered"),
 	capture_standby_exited: (params, locale) =>
 		withValues("capture_standby_exited", {
 			duration: duration(params.durationSec, locale),
@@ -202,6 +204,7 @@ export const DIAGNOSTIC_PARAMS: {
 	readonly [C in EventCode]?: readonly string[];
 } = {
 	stream_started: ["origin"],
+	capture_standby_entered: ["input"],
 	stream_start_retrying: ["class", "phase"],
 	stream_start_failed: ["class", "phase"],
 	stream_autostart_failed: ["reason"],

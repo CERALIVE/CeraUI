@@ -497,6 +497,9 @@ async function runOnce(
 ): Promise<RestorationRunOutcome> {
 	const current = captureOperatorStopIntent();
 	await deps.awaitRecovery();
+	const { captureRecoveryPending, inputSwitchPending } = await import(
+		"./config-change-staging.ts"
+	);
 	const startedAt = deps.now();
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
@@ -534,6 +537,22 @@ async function runOnce(
 			return { result: "blocked", reason: decision.reason };
 		}
 
+		// Keep the one-shot owner through the readiness window. A disconnected
+		// engine cannot settle an Apply, and reconnect may retire it independently.
+		if (captureRecoveryPending() || inputSwitchPending()) {
+			if (decision.action === "restore" && captureRecoveryPending()) {
+				const { runInflightConfigChangeReconciliation } = await import(
+					"./config-change-reconcile-wiring.ts"
+				);
+				await runInflightConfigChangeReconciliation();
+				// Settlement can update the armed config or race an operator Stop.
+				if (!captureRecoveryPending()) continue;
+			}
+			if (deps.now() - startedAt >= deps.unknownDeadlineMs)
+				return { result: "blocked", reason: "change_settling" };
+			await deps.wait(deps.pollIntervalMs);
+			continue;
+		}
 		if (decision.action === "wait") {
 			await deps.wait(deps.pollIntervalMs);
 			continue;

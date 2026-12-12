@@ -1,5 +1,9 @@
 import fs from "node:fs";
-import { compositionConfigSchema } from "@ceralive/cerastream";
+import {
+	type ChangeReceiptKey,
+	changeReceiptKeySchema,
+	compositionConfigSchema,
+} from "@ceralive/cerastream";
 
 import {
 	inputModeSchema,
@@ -11,6 +15,7 @@ import { z } from "zod";
 
 import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
 import { logger } from "../../helpers/logger.ts";
+import { armedStreamReceiptIdentity } from "./armed-stream-marker.ts";
 
 export const INFLIGHT_MARKER_FILE = "config.inflight.json";
 
@@ -59,6 +64,13 @@ const inflightMarkerSchema = z.object({
 	startedAt: z.number(),
 	candidate: stagedFieldsSchema,
 	previous: previousFieldsSchema,
+	receipt: z
+		.object({
+			key: changeReceiptKeySchema,
+			armed: z.object({ armedAt: z.number(), bootId: z.string() }).optional(),
+			prepared: z.literal(true).optional(),
+		})
+		.optional(),
 });
 export type InflightConfigMarker = z.infer<typeof inflightMarkerSchema>;
 
@@ -74,27 +86,43 @@ export const defaultStagingDeps: StagingDeps = {
 	readMarker: (path) => {
 		try {
 			return fs.readFileSync(path, "utf8");
-		} catch {
-			return undefined;
+		} catch (error) {
+			if (missingFile(error)) return undefined;
+			throw error;
 		}
 	},
 	writeMarker: writeFileAtomicSync,
 	removeMarker: (path) => {
 		try {
 			fs.unlinkSync(path);
-		} catch {
-			// Already gone — clearing an absent marker is the desired end state.
+		} catch (error) {
+			if (!missingFile(error)) throw error;
 		}
 	},
 };
 
+function missingFile(error: unknown): boolean {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 let staged: InflightConfigMarker | undefined;
+let switching = false;
+let retiredReceipt: InflightConfigMarker | undefined;
 let freed:
 	| { readonly promise: Promise<void>; readonly resolve: () => void }
 	| undefined;
 
 export function getStagedConfigChange(): InflightConfigMarker | undefined {
 	return staged;
+}
+
+export function changesCaptureRoute(fields: StagedConfigFields): boolean {
+	return (
+		fields.source !== undefined ||
+		fields.pipeline !== undefined ||
+		fields.input_mode !== undefined ||
+		fields.selected_video_input !== undefined
+	);
 }
 
 /**
@@ -127,17 +155,95 @@ function freeStage(): void {
 export function stageConfigChange(
 	marker: InflightConfigMarker,
 	deps: StagingDeps = defaultStagingDeps,
+	receiptKey?: ChangeReceiptKey,
 ): boolean {
-	if (staged !== undefined) return false;
-	staged = marker;
+	if (captureWritePending(deps)) return false;
+	const armed =
+		receiptKey === undefined ? undefined : armedStreamReceiptIdentity();
+	const prepared: InflightConfigMarker =
+		receiptKey === undefined
+			? marker
+			: {
+					...marker,
+					receipt: {
+						key: changeReceiptKeySchema.parse(receiptKey),
+						prepared: true,
+						...(armed === undefined ? {} : { armed }),
+					},
+				};
 	try {
-		deps.writeMarker(deps.markerPath, JSON.stringify(marker));
+		deps.writeMarker(deps.markerPath, JSON.stringify(prepared));
 	} catch (err) {
-		// The in-memory stage is what this transaction runs on; the marker only
-		// buys crash recovery, so failing to write it must not fail the change.
+		// An ambiguous camera Apply needs a disk fence even without receipts.
+		if (
+			prepared.receipt !== undefined ||
+			changesCaptureRoute(prepared.candidate)
+		)
+			throw err;
 		logger.warn("could not write the config-change in-flight marker", { err });
 	}
+	staged = prepared;
 	return true;
+}
+
+/** Record possible delivery only on the socket that matches the prepared key. */
+export function dispatchConfigChangeReceipt(
+	attemptId: string,
+	key: ChangeReceiptKey,
+): void {
+	const prepared = staged?.receipt;
+	if (
+		staged?.attemptId !== attemptId ||
+		prepared?.prepared !== true ||
+		prepared.key.instance_id !== key.instance_id ||
+		prepared.key.stream_id !== key.stream_id ||
+		prepared.key.attempt_id !== key.attempt_id
+	)
+		throw new Error("Apply dispatch does not match the prepared receipt");
+	const { prepared: _, ...receipt } = prepared;
+	const marker = { ...staged, receipt };
+	defaultStagingDeps.writeMarker(
+		defaultStagingDeps.markerPath,
+		JSON.stringify(marker),
+	);
+	staged = marker;
+}
+
+/**
+ * Unlike socket write order, this fence holds across dispatch, acknowledgement
+ * and persistence, including Apply recovery in a reopened backend.
+ */
+export function captureRecoveryPending(deps = defaultStagingDeps): boolean {
+	try {
+		const marker = readInflightMarker(deps);
+		return (
+			marker !== undefined &&
+			(marker.receipt !== undefined || changesCaptureRoute(marker.candidate))
+		);
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		return true;
+	}
+}
+
+export function captureWritePending(deps = defaultStagingDeps): boolean {
+	return switching || staged !== undefined || captureRecoveryPending(deps);
+}
+
+export async function duringInputSwitch<T>(
+	run: () => Promise<T>,
+): Promise<T | undefined> {
+	if (captureWritePending()) return undefined;
+	switching = true;
+	try {
+		return await run();
+	} finally {
+		switching = false;
+	}
+}
+
+export function inputSwitchPending(): boolean {
+	return switching;
 }
 
 /**
@@ -151,8 +257,34 @@ export function releaseStagedConfigChange(): void {
 export function clearStagedConfigChange(
 	deps: StagingDeps = defaultStagingDeps,
 ): void {
-	freeStage();
 	deps.removeMarker(deps.markerPath);
+	freeStage();
+}
+
+/** The exact marker may outlive a terminal, unknowable receipt in this process. */
+export function retireUnknowableReceipt(marker: InflightConfigMarker): void {
+	retiredReceipt = marker;
+	try {
+		defaultStagingDeps.removeMarker(defaultStagingDeps.markerPath);
+		retiredReceipt = undefined;
+	} catch (error) {
+		logger.warn("could not remove the permanently unconfirmed Apply marker", {
+			attemptId: marker.attemptId,
+			error,
+		});
+	} finally {
+		if (staged?.attemptId === marker.attemptId) freeStage();
+	}
+}
+
+/** The disk fence remains after a crash, or after a live waiter returns unknown. */
+export function receiptRecoveryPending(deps = defaultStagingDeps): boolean {
+	try {
+		return readInflightMarker(deps)?.receipt !== undefined;
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		return true;
+	}
 }
 
 export function readInflightMarker(
@@ -161,7 +293,20 @@ export function readInflightMarker(
 	const raw = deps.readMarker(deps.markerPath);
 	if (raw === undefined) return undefined;
 	try {
-		return inflightMarkerSchema.parse(JSON.parse(raw));
+		const marker = inflightMarkerSchema.parse(JSON.parse(raw));
+		const key = marker.receipt?.key;
+		const retiredKey = retiredReceipt?.receipt?.key;
+		if (
+			deps.markerPath === defaultStagingDeps.markerPath &&
+			retiredReceipt?.attemptId === marker.attemptId &&
+			retiredReceipt.startedAt === marker.startedAt &&
+			key !== undefined &&
+			retiredKey?.instance_id === key.instance_id &&
+			retiredKey.stream_id === key.stream_id &&
+			retiredKey.attempt_id === key.attempt_id
+		)
+			return undefined;
+		return marker;
 	} catch (err) {
 		logger.warn("discarding an unreadable config-change in-flight marker", {
 			err,
@@ -278,6 +423,7 @@ export function judgeInflightMarker(
 	marker: InflightConfigMarker,
 	engine: EngineEncodeSnapshot | undefined,
 ): ReconciliationVerdict {
+	if (marker.receipt !== undefined) return { action: "wait" };
 	if (engine === undefined) return { action: "wait" };
 	if (!engine.streaming) return { action: "retain_previous" };
 

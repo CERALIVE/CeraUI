@@ -28,6 +28,8 @@ export async function targetFixture(
 		readonly distinctSentinel?: boolean;
 	} = {},
 ) {
+	// A target an earlier file stored for this leg would refuse the first selection.
+	concurrent.resetConcurrentInterfaceDepsForTest();
 	const parentIfname = options.parentIfname ?? "wlan0";
 	const legIfname = `clap-${parentIfname}`;
 	const objects = new Map([

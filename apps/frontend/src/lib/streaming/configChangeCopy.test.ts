@@ -18,6 +18,7 @@ const LL = {
 		"The device could not use those settings.",
 	"live.encoder.applyPhase.reasonUnknown": () => "Check the system logs.",
 	"notifications.saveFailed": () => "Save failed",
+	"notifications.saved": () => "Saved",
 } satisfies Parameters<typeof configChangeReport>[1];
 
 describe("config-change operator copy", () => {
@@ -27,6 +28,18 @@ describe("config-change operator copy", () => {
 		).toEqual({
 			level: "success",
 			message: "New settings are live",
+		});
+	});
+
+	it("confirms a receipted save without claiming the settings are live", () => {
+		const change = {
+			result: "applied",
+			attemptId: "a1",
+			confirmation: "saved",
+		} as const;
+		expect(configChangeReport(change, LL)).toEqual({
+			level: "success",
+			message: "Saved",
 		});
 	});
 

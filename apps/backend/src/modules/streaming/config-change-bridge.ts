@@ -2,6 +2,8 @@ import {
 	CAPTURE_SELECTION_CLEAR_FEATURE,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
+	CHANGE_RECEIPT_CAPACITY,
+	CHANGE_RECEIPT_DUPLICATE,
 	type ChangeConfigResult,
 } from "@ceralive/cerastream";
 import {
@@ -23,6 +25,10 @@ import { changeMockComposition } from "../../mocks/providers/streaming.ts";
 import { broadcastMsg } from "../../rpc/compat.ts";
 import { getCurrentCapabilities } from "./capabilities.ts";
 import type { CerastreamBackend } from "./cerastream-backend.ts";
+import {
+	dispatchConfigChangeReceipt,
+	getStagedConfigChange,
+} from "./config-change-staging.ts";
 import {
 	changeStreamSessionConfig,
 	type EngineConfigChangeOutcome,
@@ -66,6 +72,7 @@ export async function changeEngineRuntimeConfig(
 	delta: StreamConfigChangeDelta,
 	attemptId: string,
 	current?: () => boolean,
+	stageId?: string,
 ): Promise<EngineConfigChangeOutcome | undefined> {
 	const params = {
 		...(delta.resolution === undefined
@@ -93,12 +100,18 @@ export async function changeEngineRuntimeConfig(
 		const dispatch = backend.changeConfig;
 		if (dispatch === undefined)
 			throw new Error("engine does not support change-config");
+		const staged = getStagedConfigChange();
 		result = await dispatch.call(
 			backend,
 			params,
 			delta.composition === null,
 			attemptId,
 			current,
+			stageId !== undefined &&
+				staged?.attemptId === stageId &&
+				staged.receipt !== undefined
+				? (key) => dispatchConfigChangeReceipt(stageId, key)
+				: undefined,
 		);
 	}
 
@@ -120,17 +133,44 @@ export async function changeEngineRuntimeConfig(
 }
 
 /**
- * A typed `not_streaming` means Apply never reached engine work. It says
- * nothing about release or whether the previous settings are still on air.
- * Preserve other structured refusals' existing handling and distinguish an
- * unknown outcome (lost connection or deadline) from a definite refusal.
+ * The SDK correlates this reply with the actual change-config call. Only codes
+ * that cannot come from applying the change prove a refusal, not on-air state.
  */
 export function classifyConfigChangeDispatchError(
 	error: unknown,
+	keepsReceipt = false,
 ): EngineConfigChangeOutcome {
 	if (error instanceof CerastreamRpcError) {
 		if (error.dataCode === "cerastream.state.not_streaming")
 			return { phase: "rejected", reason: CONFIG_CHANGE_REASON_REJECTED };
+		if (
+			error.dataCode === "cerastream.state.change_receipt_capacity" ||
+			(error.dataCode === "cerastream.state.attempt_capacity" &&
+				typeof error.data === "object" &&
+				error.data !== null &&
+				"reason" in error.data &&
+				error.data.reason === CHANGE_RECEIPT_CAPACITY)
+		)
+			return { phase: "rejected", reason: CHANGE_RECEIPT_CAPACITY };
+		if (
+			keepsReceipt &&
+			(error.dataCode === "cerastream.state.already_streaming" ||
+				error.dataCode === "cerastream.state.start_cancelled" ||
+				error.dataCode === "cerastream.device.not_found" ||
+				(error.dataCode === "cerastream.params.invalid" &&
+					!error.message.startsWith(
+						`invalid params: ${CHANGE_RECEIPT_DUPLICATE}`,
+					) &&
+					!error.message.startsWith(CHANGE_RECEIPT_DUPLICATE)))
+		)
+			return { phase: "rejected", reason: CONFIG_CHANGE_REASON_REJECTED };
+		// A duplicate is a refusal of this delivery, but the exact key has
+		// evidence from an earlier delivery. Use the lookup path.
+		if (keepsReceipt)
+			return {
+				phase: "rollback_failed",
+				reason: CONFIG_CHANGE_REASON_ENGINE_LOST,
+			};
 		return { phase: "reverted", reason: CONFIG_CHANGE_REASON_REJECTED };
 	}
 	if (error instanceof CerastreamTimeoutError)
@@ -143,6 +183,7 @@ export type ApplyNowGate = {
 	readonly prepareCaptureSelectionClear?: () => Promise<void>;
 	readonly dispatch: (
 		delta: StreamConfigChangeDelta,
+		stageId?: string,
 	) => Promise<ConfigChangeResult>;
 };
 
@@ -186,14 +227,14 @@ export function createApplyNowGate(
 		...(prepareCaptureSelectionClear === undefined
 			? {}
 			: { prepareCaptureSelectionClear }),
-		dispatch: (delta) =>
+		dispatch: (delta, stageId) =>
 			(delta.input_mode === null || delta.input_id === null) &&
 			!supportsCaptureSelectionClear()
 				? Promise.resolve({
 						result: "rejected",
 						reason: "change_config_unsupported",
 					})
-				: session.changeConfig(delta),
+				: session.changeConfig(delta, stageId),
 	};
 }
 

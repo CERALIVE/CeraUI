@@ -81,6 +81,7 @@ import {
 	type CaptureDegradedSnapshot,
 	getSelectedCaptureDegraded,
 } from "./capture-degraded.ts";
+import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
 import { releasesV4l2Node } from "./held-devices.ts";
 import { applyOnboardVideoDisplayRule } from "./onboard-display-names.ts";
@@ -1791,6 +1792,7 @@ export function reconcileConfiguredSourceIdentity(
 		return false;
 	}
 
+	if (captureWritePending()) return false;
 	config.source = successor;
 	if (config.selected_video_input === configured) {
 		config.selected_video_input = successor;

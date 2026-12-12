@@ -49,6 +49,10 @@ reconciliation) is documented in
   with the localized reason, without claiming the stream stopped or that either
   set of settings is on air. This applies to the encoder toast and inline
   composition messages.
+  A receipted `applied` result confirms **Saved**, not that the settings are
+  still live. If recovery retires a receipt it can never establish, the notice
+  says **Your last change wasn’t confirmed. You can set it again.** It does not
+  say whether the change was applied.
   A `rollback_failed` with reason `stopped` (a Stop cut the change short) has
   no report at all: the Stop is the outcome and the change was not saved, so
   the encoder save and the composition card both stay quiet.

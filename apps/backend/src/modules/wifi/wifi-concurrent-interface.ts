@@ -30,6 +30,7 @@ export {
 } from "./wifi-hybrid-target-policy.ts";
 export {
 	observeConcurrentInterfacesAtFirstDiscovery,
+	resetConcurrentDiscoveryWitnessForTest,
 	resetConcurrentInterfaceDepsForTest,
 } from "./wifi-hybrid-target-record.ts";
 export { selectConcurrentApInterface } from "./wifi-hybrid-target-selector.ts";

@@ -59,6 +59,7 @@ import {
 	updateStatus,
 } from "../modules/streaming/streaming.ts";
 import * as websocket from "../modules/ui/websocket-server.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
 import * as procedures from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
@@ -288,6 +289,8 @@ afterEach(async () => {
 	clearCapabilitiesCache();
 	for (const key of Object.keys(getConfig()))
 		Reflect.deleteProperty(getConfig(), key);
+	// Forget the keys a save told clients, or a later file's save re-broadcasts them.
+	broadcastConfig(getConfig());
 	Object.assign(getConfig(), previousConfig);
 	setConfigFilePath(previousPath);
 	updateStatus(previousStreaming);

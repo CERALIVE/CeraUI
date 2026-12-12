@@ -30,6 +30,7 @@ import * as hotspotConfig from "../modules/wifi/wifi-hotspot-config.ts";
 import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import {
 	resetWifiConnectionModeCache,
+	stopWifiUpdateLoopForTest,
 	wifiUpdateDevices,
 } from "../modules/wifi/wifi-interfaces.ts";
 import { constructedTwinDeps } from "./helpers/constructed-usb-twins.ts";
@@ -145,6 +146,8 @@ async function restore(f: Awaited<ReturnType<typeof hybridFixture>>) {
 	await f.restore();
 	resetNetworkIngestState();
 	processIfconfigOutput("");
+	// Publishing the emptied device list schedules a real Wi-Fi rediscovery.
+	stopWifiUpdateLoopForTest();
 	resetNetifSnapshotForTest();
 	resetUsbNetMarkers();
 }

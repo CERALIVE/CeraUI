@@ -4,6 +4,7 @@ import { logger } from "../helpers/logger.ts";
 import * as mockService from "../mocks/mock-service.ts";
 import { MockMonitorEmitter } from "../modules/network/monitor/mock-monitor.ts";
 import * as websocket from "../modules/ui/websocket-server.ts";
+import { onWifiChange } from "../modules/wifi/state/wifi-state.ts";
 import {
 	broadcastWifiState,
 	currentHotspotApIfnames,
@@ -159,6 +160,8 @@ function hybridBroadcastHarness() {
 			return wifiStateInit(monitor, timers);
 		},
 		dispose: () => {
+			// wifiStateInit's broadcasting callback would otherwise outlive this file.
+			onWifiChange(() => undefined);
 			resetHotspotClientsForTest();
 			monitor.reset();
 			link.mockRestore();
@@ -859,6 +862,7 @@ for (const hybrid of [false, true]) {
 			stopHotspotClientsPoll();
 			expect(callbacks.size).toBe(0);
 		} finally {
+			onWifiChange(() => undefined);
 			resetHotspotClientsForTest();
 			monitor.reset();
 			link.mockRestore();

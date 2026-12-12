@@ -4,6 +4,7 @@ import {
 	type CerastreamClient,
 	CerastreamConnectionError,
 	CerastreamRpcError,
+	CHANGE_RECEIPT_FEATURE,
 	compositionLayoutSchema,
 	LIFECYCLE_AUTHORITY_FEATURE,
 	RPC_ERROR_NUMERIC,
@@ -30,18 +31,21 @@ export async function supportsScopedStart(
 }
 
 /** Scoped Start and lifecycle authority, read from this connection's own peer. */
-export async function negotiateStart(
-	client: CerastreamClient,
-): Promise<{ readonly scoped: boolean; readonly authority: boolean }> {
+export async function negotiateStart(client: CerastreamClient): Promise<{
+	readonly scoped: boolean;
+	readonly authority: boolean;
+	readonly changeReceipts: boolean;
+}> {
 	// Known older schemas predate Prepare/Cancel; preserve their launch traffic.
 	// A newer or unrecognized version still needs affirmative socket evidence.
 	if (Bun.semver.satisfies(client.hello.schema_version, "<0.25.0"))
-		return { scoped: false, authority: false };
+		return { scoped: false, authority: false, changeReceipts: false };
 	try {
 		const { features } = await client.getCapabilities();
 		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
 		return {
 			scoped,
+			changeReceipts: features?.includes(CHANGE_RECEIPT_FEATURE) === true,
 			authority:
 				scoped &&
 				client.hello.instance_id !== undefined &&
@@ -82,13 +86,14 @@ export function startRefusedBeforeAdmission(
 		return true;
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
 	// Wire decode and the two audited geometry shapes precede admission
-	// (0.30.0 audited at cerastream 43915884: every Start route validates first).
+	// (0.30.0 audited at 43915884 and 0.31.0 at 4506b1ff: every Start route validates first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
 		schemaVersion !== "0.25.0" &&
 		schemaVersion !== "0.26.0" &&
-		schemaVersion !== "0.30.0"
+		schemaVersion !== "0.30.0" &&
+		schemaVersion !== "0.31.0"
 	)
 		return false;
 	const composition = params.composition;

@@ -72,6 +72,8 @@ const disk = z.strictObject({ freeBytes: duration });
 const source = z.strictObject({ name: text.optional() });
 const input = z.strictObject({ name: text, activeCamera: z.boolean() });
 const standby = z.strictObject({ durationSec: duration });
+// An ended network input is never reopened, so its standby waits for no camera.
+const standbyEntered = standby.extend({ input: z.literal('network').optional() });
 const updateIdentity = z.strictObject({ id: text });
 const updateVersion = updateIdentity.extend({ version: text });
 
@@ -283,7 +285,7 @@ export const EVENT_REGISTRY = {
 	audio_source_recovered: entry('capture', empty, 'success', () => 'capture:audio'),
 	capture_input_lost: entry('capture', input, 'warning', inputSubject),
 	capture_input_returned: entry('capture', input, 'success', inputSubject),
-	capture_standby_entered: entry('capture', standby, 'error', () => 'capture:standby'),
+	capture_standby_entered: entry('capture', standbyEntered, 'error', () => 'capture:standby'),
 	capture_standby_exited: entry('capture', standby, 'success', () => 'capture:standby'),
 } as const;
 

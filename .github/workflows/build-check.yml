@@ -433,7 +433,8 @@ jobs:
           bun-version: 1.4.5
 
       - name: Prepare Debian trixie image
-        run: docker pull debian:trixie
+        working-directory: CeraUI
+        run: bash scripts/ci/pull-image.sh debian:trixie
 
       - name: Cache Bun install
         uses: actions/cache@v6

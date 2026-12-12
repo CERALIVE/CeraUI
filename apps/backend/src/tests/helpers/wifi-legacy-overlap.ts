@@ -15,6 +15,9 @@ export async function legacyOverlapTranscript(errors = false) {
 	const { resetHotspotClientsForTest } = await import(
 		"../../modules/wifi/wifi-hotspot-clients.ts"
 	);
+	const { onWifiChange } = await import(
+		"../../modules/wifi/state/wifi-state.ts"
+	);
 	const {
 		resetWifiInterfaceDiscoveryForTest,
 		stopWifiUpdateLoopForTest,
@@ -109,6 +112,8 @@ export async function legacyOverlapTranscript(errors = false) {
 		await Promise.allSettled(outcomes);
 		stopWifiUpdateLoopForTest();
 		wifiCancelScanRefresh();
+		// wifiStateInit's broadcasting callback would otherwise outlive the caller's file.
+		onWifiChange(() => undefined);
 		resetHotspotClientsForTest();
 		resetWifiCapabilitiesForTest();
 		clearWifiInterfacesForTest();

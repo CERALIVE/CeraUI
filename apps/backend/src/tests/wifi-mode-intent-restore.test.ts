@@ -76,6 +76,7 @@ import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import type { WifiInterfaceWithHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
 import {
 	getWifiIdToMacAddress,
+	stopWifiUpdateLoopForTest,
 	wifiUpdateDevices,
 } from "../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
@@ -393,6 +394,8 @@ afterEach(async () => {
 	restoreWifiRegistry(inherited);
 	setWifiState({});
 	await rm(scratch, { recursive: true, force: true });
+	// Settling after real timers return can schedule a reconcile rediscovery.
+	stopWifiUpdateLoopForTest();
 });
 
 for (const capability of [false, true] as const) {

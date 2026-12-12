@@ -30,6 +30,7 @@ import { initPipelines } from "../modules/streaming/pipelines.ts";
 import { noteStreamSessionEngineStatus } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
 import {
 	setConfigProcedure,
@@ -87,6 +88,8 @@ afterEach(async () => {
 	clearCapabilitiesCache();
 	for (const key of Object.keys(getConfig()))
 		Reflect.deleteProperty(getConfig(), key);
+	// Forget the keys a save told clients, or a later file's save re-broadcasts them.
+	broadcastConfig(getConfig());
 	Object.assign(getConfig(), previousConfig);
 	setConfigFilePath(previousPath);
 	if (savedMode === undefined) delete process.env.MOCK_MODE;

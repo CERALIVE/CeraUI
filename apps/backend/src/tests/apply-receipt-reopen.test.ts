@@ -1,0 +1,942 @@
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	CAPTURE_SELECTION_CLEAR_FEATURE,
+	CHANGE_RECEIPT_CAPACITY,
+	type ChangeReceipt,
+	connect,
+	type RpcErrorCode,
+} from "@ceralive/cerastream";
+import {
+	authorityEnginePeer,
+	INSTANCE_A,
+	INSTANCE_B,
+	releasedEnd,
+	STREAM_X,
+	STREAM_Y,
+	vacantFacts,
+} from "./helpers/authority-engine-peer.ts";
+
+async function fixture(
+	receipts = true,
+	camera: {
+		captureTargets?: readonly string[];
+		features?: readonly string[];
+		onSwitch?: (reply: () => void) => void;
+	} = {},
+) {
+	const engine = await authorityEnginePeer({ receipts, ...camera });
+	const cwd = await mkdtemp(join(tmpdir(), "apply-reopen-"));
+	await writeFile(
+		join(cwd, "setup.json"),
+		JSON.stringify({ hw: "n100", cerastream_socket: engine.path }),
+	);
+	await writeFile(
+		join(cwd, "config.json"),
+		JSON.stringify({ resolution: "1080p", framerate: 30, pipeline: "test" }),
+	);
+	onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+	const readState = async (name: string) =>
+		JSON.parse(await readFile(join(cwd, name), "utf8"));
+	const open = (mode: string, after = "", onNext?: (data: unknown) => void) => {
+		const answer = Promise.withResolvers<unknown>();
+		let answered = false;
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				join(import.meta.dir, "fixtures", "apply-receipt-child.ts"),
+				mode,
+				after,
+			],
+			{
+				cwd,
+				env: {
+					...process.env,
+					CERALIVE_EVENTS_DIR: join(cwd, "events"),
+					CERALIVE_STREAMING_MARKER: join(cwd, "streaming"),
+				},
+				stdin: "ignore",
+				stdout: "ignore",
+				stderr: "inherit",
+				ipc(data) {
+					if (answered) onNext?.(data);
+					else {
+						answered = true;
+						answer.resolve(data);
+					}
+				},
+			},
+		);
+		const message =
+			mode === "pre-send" || mode === "handoff"
+				? child.exited
+				: Promise.race([
+						answer.promise,
+						child.exited.then((code) => {
+							throw new Error(`receipt child exited before answering: ${code}`);
+						}),
+					]);
+		onTestFinished(async () => {
+			if (child.exitCode === null) child.kill("SIGKILL");
+			await child.exited;
+		});
+		return { child, message };
+	};
+	const cut = async (
+		cause: "profile" | "operator",
+		terminal: ChangeReceipt | undefined,
+	) => {
+		let requested: Record<string, unknown> | undefined;
+		engine.handleChange((params) => {
+			requested = params;
+			// Install before Stop, but deliver neither the reply nor the bus terminal.
+			if (
+				terminal?.status === "pending" ||
+				(terminal?.status === "settled" && terminal.phase === "applied")
+			)
+				engine.keepVerdict(params, terminal);
+		});
+		engine.handleStop((_params, reply) => {
+			if (
+				terminal?.status === "settled" &&
+				terminal.phase === "rollback_failed"
+			)
+				engine.keepVerdict(requested, terminal);
+			reply("retiring");
+			engine.setFacts({
+				state: "stopping",
+				stream_id: STREAM_X,
+				vacant: false,
+			});
+			engine.setFacts({
+				...vacantFacts,
+				last_end: {
+					...releasedEnd(STREAM_X),
+					cause: cause === "profile" ? "reconfigure" : "operator",
+				},
+			});
+		});
+		const change = engine.nextChange();
+		const first = open(cause);
+		await Promise.race([change, first.message]);
+		first.child.send("stop");
+		expect(await first.message).toEqual({
+			result: { result: "stopped" },
+			state: "idle",
+		});
+		expect((await readState("config.json")).resolution).toBe("1080p");
+		first.child.kill("SIGKILL");
+		expect(await first.child.exited).toBe(137);
+		engine.useNextStream(STREAM_Y);
+	};
+	const releaseOnStop = (onReleased?: () => void) =>
+		engine.handleStop((_params, reply) => {
+			reply("retiring");
+			engine.setFacts({
+				...vacantFacts,
+				last_end: { ...releasedEnd(STREAM_X), cause: "operator" },
+			});
+			engine.useNextStream(STREAM_Y);
+			onReleased?.();
+		});
+	const seedConfig = (config: object) =>
+		writeFile(join(cwd, "config.json"), JSON.stringify(config));
+	return { engine, open, cut, readState, releaseOnStop, seedConfig };
+}
+
+test.each(["restore", "operator Stop"] as const)(
+	"engine outage with an unresolved Live Apply: %s before receipt retirement",
+	async (intent) => {
+		const app = await fixture();
+		app.engine.handleChange(() => {});
+		const dispatched = app.engine.nextChange();
+		const stopping = Promise.withResolvers<unknown>();
+		const { child, message } = app.open("engine-outage", "", stopping.resolve);
+		await Promise.race([dispatched, message]);
+		expect(app.engine.changes().map(({ params }) => params?.receipt)).toEqual([
+			true,
+		]);
+		const restart = await app.engine.disconnect();
+		expect(await message).toMatchObject({
+			apply: { configChange: { result: "rollback_failed" } },
+			down: "unknown",
+			unresolved: true,
+		});
+		expect(app.engine.starts()).toHaveLength(1);
+		if (intent === "operator Stop") {
+			child.send("stop");
+			expect(await stopping.promise).toEqual({ stopped: true });
+		}
+		app.engine.useNextStream(STREAM_Y);
+		await restart(INSTANCE_B);
+		child.send("restart");
+		expect(await child.exited).toBe(0);
+		expect(await app.readState("outage.json")).toMatchObject({
+			verdict: "retired_unconfirmed",
+			restore: { result: intent === "restore" ? "recovered" : "blocked" },
+		});
+		expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual(
+			intent === "restore" ? ["1920x1080", "1920x1080"] : ["1920x1080"],
+		);
+		expect(app.engine.changes()).toHaveLength(1);
+		await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+	},
+	15_000,
+);
+
+test.each(["profile", "operator"] as const)(
+	"recovers a withheld installed Apply after %s Stop and CeraUI SIGKILL",
+	async (cause) => {
+		const app = await fixture();
+		await app.cut(cause, { status: "settled", phase: "applied" });
+		const armed = cause === "profile";
+		const acknowledged = app.engine.nextReceiptAck();
+		const reopened = await app.open("reopen", armed ? "" : "manual").message;
+		expect(reopened).toMatchObject({
+			verdict: "persisted_candidate",
+			restore: { result: armed ? "recovered" : "blocked" },
+			state: armed ? "streaming" : "idle",
+			...(armed ? {} : { manual: { result: "started" } }),
+		});
+		expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual(
+			["1920x1080", "1280x720"],
+		);
+		expect((await app.readState("config.json")).resolution).toBe("720p");
+		await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		await acknowledged;
+		expect(app.engine.changes()).toHaveLength(1);
+		const key = {
+			instance_id: INSTANCE_A,
+			stream_id: STREAM_X,
+			attempt_id: app.engine.changes()[0]?.params?.attempt_id,
+		};
+		expect(
+			app.engine
+				.receiptRequests()
+				.map(({ method, params }) => [method, params]),
+		).toEqual([
+			["get-change-receipt", key],
+			["ack-change-receipt", key],
+		]);
+	},
+);
+
+test("Stop before install retires the stage and restores the previous value", async () => {
+	const app = await fixture();
+	await app.cut("profile", {
+		status: "settled",
+		phase: "rollback_failed",
+		reason: "stopped",
+	});
+	const acknowledged = app.engine.nextReceiptAck();
+	expect(await app.open("reopen").message).toMatchObject({
+		verdict: "retained_previous",
+		restore: { result: "recovered" },
+	});
+	expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual([
+		"1920x1080",
+		"1920x1080",
+	]);
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	await acknowledged;
+	expect(app.engine.receiptRequests().map(({ method }) => method)).toEqual([
+		"get-change-receipt",
+		"ack-change-receipt",
+	]);
+});
+
+test.each(["pending", "disconnected"] as const)(
+	"a %s receipt lookup keeps the stage and refuses Start and an affected save",
+	async (lookup) => {
+		const app = await fixture();
+		await app.cut(
+			"profile",
+			lookup === "pending"
+				? { status: "pending" }
+				: { status: "settled", phase: "applied" },
+		);
+		if (lookup === "disconnected") app.engine.dropReceiptLookups();
+		const marker = await app.readState("config.inflight.json");
+		expect(await app.open("reopen", "try-save").message).toMatchObject({
+			verdict: "unconfirmed",
+			restore: { result: "blocked" },
+			state: "idle",
+			manual: { result: "busy", reason: "change_settling" },
+			saveResult: { success: false },
+			layoutResult: { success: false, configChange: { result: "busy" } },
+			notifications: expect.arrayContaining([
+				expect.objectContaining({ key: "live.encoder.applyPhase.unconfirmed" }),
+			]),
+		});
+		expect(await app.readState("config.inflight.json")).toEqual(marker);
+		expect((await app.readState("config.json")).resolution).toBe("1080p");
+		expect(app.engine.starts()).toHaveLength(1);
+		expect(
+			app.engine
+				.receiptRequests()
+				.some(({ method }) => method === "get-change-receipt"),
+		).toBe(true);
+		expect(
+			app.engine
+				.receiptRequests()
+				.filter(({ method }) => method === "ack-change-receipt"),
+		).toEqual([]);
+	},
+	10_000,
+);
+
+test("an old authority engine applies normally without a receipt request or opt-in", async () => {
+	const app = await fixture(false);
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await app.open("legacy").message).toMatchObject({
+		saved: { success: true, configChange: { result: "applied" } },
+	});
+	expect((await app.readState("config.json")).resolution).toBe("720p");
+	expect(app.engine.changes().map(({ params }) => params)).toEqual([
+		{
+			resolution: "1280x720",
+			stream_id: STREAM_X,
+			attempt_id: expect.any(String),
+		},
+	]);
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
+test("loss of the live Apply socket looks up the committed result without resending Apply", async () => {
+	const app = await fixture();
+	app.engine.handleChange((params, _reply, drop) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		drop();
+	});
+	const acknowledged = app.engine.nextReceiptAck();
+	expect(await app.open("legacy").message).toMatchObject({
+		saved: { success: true, configChange: { result: "applied" } },
+	});
+	await acknowledged;
+	expect((await app.readState("config.json")).resolution).toBe("720p");
+	expect(app.engine.changes()).toHaveLength(1);
+});
+
+test.each([
+	"cerastream.state.already_streaming",
+	"cerastream.state.not_streaming",
+	"cerastream.params.invalid",
+	"cerastream.device.not_found",
+	"cerastream.state.start_cancelled",
+] satisfies RpcErrorCode[])("retires the refused stage on %s", async (code) => {
+	const app = await fixture();
+	app.engine.handleChange((_params, _reply, _drop, refuse) => refuse(code));
+	app.releaseOnStop();
+	expect(await app.open("refused").message).toMatchObject({
+		saved: { success: false, configChange: { result: "rejected" } },
+		manual: { result: "started" },
+	});
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(
+		app.engine
+			.receiptRequests()
+			.filter(({ method }) => method === "get-change-receipt"),
+	).toEqual([]);
+});
+
+test("a legacy unlink failure does not leave the next Start busy", async () => {
+	const app = await fixture(false);
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	app.releaseOnStop();
+	expect(await app.open("unlink-legacy").message).toMatchObject({
+		manual: { result: "started" },
+	});
+	expect((await app.readState("config.json")).resolution).toBe("720p");
+	expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual([
+		"1920x1080",
+		"1280x720",
+	]);
+});
+
+test("a receipt is not acknowledged if the stage cannot be removed", async () => {
+	const app = await fixture();
+	app.engine.handleChange((params, reply) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		reply("applied");
+	});
+	expect(await app.open("unlink-receipt").message).toMatchObject({
+		saved: { success: false, configChange: { result: "rollback_failed" } },
+	});
+	expect(
+		(await app.readState("config.inflight.json")).receipt.key.stream_id,
+	).toBe(STREAM_X);
+	expect(app.engine.receiptCount()).toBe(1);
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
+test("an installed receipt recovered after operator Stop confirms only the save", async () => {
+	const app = await fixture();
+	let dropApply: (() => void) | undefined;
+	app.engine.handleChange((params, _reply, drop) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		dropApply = drop;
+	});
+	app.releaseOnStop(() => dropApply?.());
+	const change = app.engine.nextChange();
+	const live = app.open("operator-result");
+	await Promise.race([change, live.message]);
+	live.child.send("stop");
+	expect(await live.message).toMatchObject({
+		result: { result: "stopped" },
+		saved: {
+			success: true,
+			configChange: { result: "applied", confirmation: "saved" },
+		},
+	});
+});
+
+const retiredNotice = expect.objectContaining({
+	key: "live.encoder.applyPhase.unconfirmedRetry",
+});
+
+test.each(["authority successor", "legacy rollback"] as const)(
+	"permanently unknowable receipt never fences explicit Start after persistent unlink failure / %s",
+	async (peer) => {
+		const app = await fixture();
+		await app.cut("operator", { status: "pending" });
+		if (peer === "legacy rollback") app.engine.restart(undefined, false);
+		else app.engine.restart(INSTANCE_B);
+		app.engine.setFacts(vacantFacts);
+		const result = await app.open("reopen", "unlink-unrecoverable").message;
+		expect(result).toMatchObject({
+			verdict: "retired_unconfirmed",
+			state: "idle",
+			manual: { result: "started" },
+			notifications: expect.arrayContaining([retiredNotice]),
+		});
+		expect((await app.readState("config.json")).resolution).toBe("1080p");
+		expect(
+			(await app.readState("config.inflight.json")).receipt.key.stream_id,
+		).toBe(STREAM_X);
+		expect(app.engine.starts()).toHaveLength(2);
+		expect(app.engine.changes()).toHaveLength(1);
+		expect(app.engine.receiptRequests()).toEqual([]);
+	},
+);
+
+test("an instance-less peer cannot recover the old receipt and does not fence manual Start", async () => {
+	const app = await fixture();
+	await app.cut("operator", { status: "pending" });
+	app.engine.restart(undefined, false);
+	app.engine.setFacts(vacantFacts);
+	const beforeManual = await app.open("reopen").message;
+	expect(beforeManual).toMatchObject({
+		verdict: "retired_unconfirmed",
+		state: "idle",
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	expect(app.engine.starts()).toHaveLength(1);
+	expect(app.engine.changes()).toHaveLength(1);
+	expect(app.engine.receiptRequests()).toEqual([]);
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(await app.open("manual-first").message).toMatchObject({
+		manual: { result: "started" },
+	});
+});
+
+test.each(["try-save", "unrelated-save"] as const)(
+	"idle receipt advice follows whether the save addresses the affected setting: %s",
+	async (mode) => {
+		const app = await fixture();
+		await app.cut("operator", { status: "pending" });
+		app.engine.restart(INSTANCE_B);
+		app.engine.setFacts(vacantFacts);
+		const result = await app.open("reopen", mode).message;
+		expect(result).toMatchObject({
+			verdict: "retired_unconfirmed",
+			retryAdviceBefore: expect.arrayContaining([retiredNotice]),
+			saveResult: { success: true },
+		});
+		const advice = { notifications: expect.arrayContaining([retiredNotice]) };
+		if (mode === "try-save") expect(result).not.toMatchObject(advice);
+		else expect(result).toMatchObject(advice);
+	},
+);
+
+test("a confirmed save removes the obsolete retry advice after a restart", async () => {
+	const app = await fixture();
+	await app.cut("operator", { status: "settled", phase: "applied" });
+	app.engine.restart(INSTANCE_B);
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	const result = await app.open("reopen", "apply-again").message;
+	expect(result).toMatchObject({
+		verdict: "retired_unconfirmed",
+		manual: { result: "started" },
+		retryAdviceBefore: expect.arrayContaining([retiredNotice]),
+		appliedAgain: {
+			success: true,
+			configChange: { result: "applied", confirmation: "saved" },
+		},
+	});
+	expect(result).not.toMatchObject({
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	expect((await app.readState("config.json")).resolution).toBe("720p");
+});
+
+test.each(["profile", "operator"] as const)(
+	"replacement engine retires the receipt and honors %s Stop",
+	async (cause) => {
+		const app = await fixture();
+		await app.cut(cause, { status: "settled", phase: "applied" });
+		app.engine.restart(INSTANCE_B);
+		const operator = cause === "operator";
+		expect(
+			await app.open("reopen", operator ? "manual" : "").message,
+		).toMatchObject({
+			restore: { result: operator ? "blocked" : "recovered" },
+			state: operator ? "idle" : "streaming",
+			...(operator ? { manual: { result: "started" } } : {}),
+			notifications: expect.arrayContaining([retiredNotice]),
+		});
+		expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual(
+			["1920x1080", "1920x1080"],
+		);
+		expect((await app.readState("config.json")).resolution).toBe("1080p");
+		await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		expect(app.engine.receiptRequests()).toEqual([]);
+	},
+);
+
+test("a crash opening the Apply socket cannot overwrite a different next-Start resolution", async () => {
+	const app = await fixture();
+	const first = app.open("socket-open");
+	expect(await first.message).toMatchObject({ nextStart: { success: true } });
+	expect((await app.readState("config.json")).resolution).toBe("2160p");
+
+	const hello = app.engine.holdNextHello();
+	first.child.send("apply");
+	await hello.seen;
+	expect(await app.readState("config.inflight.json")).toMatchObject({
+		candidate: { resolution: "1080p" },
+		previous: { resolution: "2160p" },
+	});
+	first.child.kill("SIGKILL");
+	expect(await first.child.exited).toBe(137);
+	await hello.closed;
+
+	const recovered = await app.open("reopen-live").message;
+	expect((await app.readState("config.json")).resolution).toBe("2160p");
+	expect(recovered).toMatchObject({
+		verdict: "retired_unconfirmed",
+		state: "streaming",
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(app.engine.changes()).toEqual([]);
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
+test("the first Go Live retires an Apply interrupted after preparing its key but before dispatch", async () => {
+	const app = await fixture();
+	expect(await app.open("pre-send").message).toBe(137);
+	expect(
+		(await app.readState("config.inflight.json")).receipt.key.stream_id,
+	).toBe(STREAM_X);
+	expect(app.engine.changes()).toEqual([]);
+	app.engine.setFacts(vacantFacts);
+	app.engine.useNextStream(STREAM_Y);
+	expect(await app.open("manual-first").message).toMatchObject({
+		manual: { result: "started" },
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	expect(app.engine.starts().map(({ params }) => params?.resolution)).toEqual([
+		"1920x1080",
+		"1920x1080",
+	]);
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
+test("a missing receipt after handoff stays fenced while the old stream can still admit it", async () => {
+	const app = await fixture();
+	expect(await app.open("handoff").message).toBe(137);
+	const marker = await app.readState("config.inflight.json");
+	expect(app.engine.changes()).toEqual([]);
+	expect(await app.open("reopen", "try-save").message).toMatchObject({
+		verdict: "unconfirmed",
+		saveResult: { success: false },
+		notifications: expect.arrayContaining([
+			expect.objectContaining({ key: "live.encoder.applyPhase.unconfirmed" }),
+		]),
+	});
+	expect(await app.readState("config.inflight.json")).toEqual(marker);
+	app.engine.setFacts(vacantFacts);
+	app.engine.useNextStream(STREAM_Y);
+	expect(await app.open("manual-first").message).toMatchObject({
+		manual: { result: "started" },
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+test("a missing receipt is not proved absent by same-instance quarantine", async () => {
+	const app = await fixture();
+	expect(await app.open("handoff").message).toBe(137);
+	const marker = await app.readState("config.inflight.json");
+	app.engine.setFacts({
+		state: "stopping",
+		stream_id: STREAM_X,
+		vacant: false,
+		last_end: { ...releasedEnd(STREAM_X), outcome: "quarantined" },
+	});
+	expect(await app.open("reopen-live").message).toMatchObject({
+		verdict: "unconfirmed",
+		notifications: expect.arrayContaining([
+			expect.objectContaining({ key: "live.encoder.applyPhase.unconfirmed" }),
+		]),
+	});
+	expect(await app.readState("config.inflight.json")).toEqual(marker);
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	expect(app.engine.starts()).toHaveLength(1);
+	expect(app.engine.stops()).toHaveLength(0);
+
+	app.engine.restart(INSTANCE_B);
+	app.engine.setFacts(vacantFacts);
+	app.engine.useNextStream(STREAM_Y);
+	expect(await app.open("manual-first").message).toMatchObject({
+		manual: { result: "started" },
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+});
+
+/** An installed Apply of camera video1 at 720p whose verdict waits while Live switches to video2. */
+async function switchDuringCameraApply(
+	app: Awaited<ReturnType<typeof fixture>>,
+	after: "live" | "kill" | "hold" | "distinct" | "ordered",
+) {
+	let release = () => {};
+	app.engine.handleChange((params, reply) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		release = () => reply("applied");
+	});
+	const change = app.engine.nextChange();
+	const child = app.open("camera", after);
+	await Promise.race([change, child.message]);
+	child.child.send("switch");
+	return { child, release: () => release() };
+}
+
+const newerSwitch = { source: "video2", selected_video_input: "video2" };
+/** An engine that can clear the capture mode a camera change drops and switch to video2. */
+const cameraEngine = {
+	captureTargets: ["video2"],
+	features: [CAPTURE_SELECTION_CLEAR_FEATURE],
+};
+
+test("a layout-only save leaves the separately saved camera route and format alone", async () => {
+	const app = await fixture(true, cameraEngine);
+	const preference = {
+		...newerSwitch,
+		source_stable_id: "usb:second-camera",
+		pipeline: "usb_mjpeg",
+		input_mode: "mjpeg",
+	};
+	await app.seedConfig(preference);
+	expect(await app.open("composition-only").message).toMatchObject({
+		success: true,
+	});
+	expect(await app.readState("config.json")).toMatchObject(preference);
+});
+
+test("a held Switch refuses a remote camera Apply and a composition save without queuing either", async () => {
+	const held = Promise.withResolvers<() => void>();
+	const app = await fixture(true, { ...cameraEngine, onSwitch: held.resolve });
+	app.engine.handleChange((params, reply) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		reply("applied");
+	});
+	const run = app.open("switch-first");
+	const release = await Promise.race([
+		held.promise,
+		run.message.then(() => {
+			throw new Error("Switch arrived too late");
+		}),
+	]);
+	run.child.send("attempt saves");
+	expect(await run.message).toMatchObject({
+		remote: { success: false, configChange: { result: "busy" } },
+		layout: { success: false, configChange: { result: "busy" } },
+	});
+	release();
+	expect(await run.child.exited).toBe(0);
+	expect(app.engine.changes()).toHaveLength(0);
+	expect(await app.readState("config.json")).toMatchObject({
+		...newerSwitch,
+		source_stable_id: "usb:second-camera",
+		resolution: "1080p",
+	});
+});
+
+test.each([true, false])(
+	"refuses a live camera switch before Apply settles (receipt support: %s)",
+	async (receipts) => {
+		const app = await fixture(receipts, cameraEngine);
+		const { child, release } = await switchDuringCameraApply(app, "live");
+		expect(await child.message).toEqual({
+			switched: { success: false, error: "SWITCH_FAILED" },
+		});
+		release();
+		expect(await child.child.exited).toBe(0);
+		expect(await app.readState("config.json")).toMatchObject({
+			source: "video1",
+			source_stable_id: "usb:2ca3:0023:OSMO",
+		});
+	},
+);
+
+test("a Switch after a pipeline-changing Apply saves the next-start route without downgrading recovery", async () => {
+	const app = await fixture(true, cameraEngine);
+	const { child, release } = await switchDuringCameraApply(app, "distinct");
+	await child.message;
+	release();
+	expect(await child.child.exited).toBe(0);
+	expect(await app.readState("switch.json")).toMatchObject({
+		success: true,
+		active_input: "video2",
+	});
+	expect(await app.readState("config.json")).toMatchObject({
+		...newerSwitch,
+		source_stable_id: "usb:second-camera",
+		pipeline: "libuvch264",
+	});
+	expect((await app.readState("stream.armed.json")).config).toMatchObject({
+		...newerSwitch,
+		source_stable_id: "usb:second-camera",
+		pipeline: "usb_mjpeg",
+	});
+	app.engine.setFacts(vacantFacts);
+	app.engine.useNextStream(STREAM_Y);
+	expect(await app.open("reopen").message).toMatchObject({
+		restore: { result: "recovered" },
+	});
+	expect(app.engine.starts().at(-1)?.params).toMatchObject({
+		pipeline: "usb_mjpeg",
+		input_id: "video2",
+		input_mode: "mjpeg",
+	});
+});
+
+test("a Live camera switch after a late Apply verdict preserves the other applied fields", async () => {
+	const app = await fixture(true, cameraEngine);
+	const { child, release } = await switchDuringCameraApply(app, "ordered");
+	release();
+	expect(await child.message).toMatchObject({
+		switched: { success: true, active_input: "video2" },
+	});
+	expect(await child.child.exited).toBe(0);
+	expect(await app.readState("apply.json")).toMatchObject({
+		success: true,
+		configChange: { result: "applied", confirmation: "saved" },
+	});
+	expect(await app.readState("config.json")).toMatchObject({
+		...newerSwitch,
+		resolution: "720p",
+	});
+	expect((await app.readState("stream.armed.json")).config).toMatchObject({
+		...newerSwitch,
+		resolution: "720p",
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+test("an unsettled Apply fences a Switch before restart; reopen restores the installed camera", async () => {
+	const app = await fixture(true, cameraEngine);
+	app.engine.handleStop((_params, reply) => {
+		reply("retiring");
+		app.engine.setFacts({
+			...vacantFacts,
+			last_end: { ...releasedEnd(STREAM_X), cause: "reconfigure" },
+		});
+	});
+	const { child } = await switchDuringCameraApply(app, "kill");
+	expect(await child.message).toMatchObject({
+		switched: { success: false, error: "SWITCH_FAILED" },
+		result: { result: "stopped" },
+	});
+	child.child.kill("SIGKILL");
+	expect(await child.child.exited).toBe(137);
+	app.engine.useNextStream(STREAM_Y);
+	const acknowledged = app.engine.nextReceiptAck();
+	expect(await app.open("reopen").message).toMatchObject({
+		verdict: "persisted_candidate",
+		restore: { result: "recovered" },
+		state: "streaming",
+	});
+	await acknowledged;
+	expect(
+		app.engine
+			.starts()
+			.map(({ params }) => [params?.input_id, params?.resolution]),
+	).toEqual([
+		[undefined, "1920x1080"],
+		["video1", "1280x720"],
+	]);
+	expect(await app.readState("config.json")).toMatchObject({
+		source: "video1",
+		selected_video_input: "video1",
+		resolution: "720p",
+	});
+	expect((await app.readState("stream.armed.json")).config).toMatchObject({
+		source: "video1",
+		selected_video_input: "video1",
+		resolution: "720p",
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+test("a reopened receipt fences a Live camera switch until the installed camera is saved", async () => {
+	const app = await fixture(true, cameraEngine);
+	const { child } = await switchDuringCameraApply(app, "hold");
+	expect(await child.message).toEqual({ held: true });
+	child.child.kill("SIGKILL");
+	expect(await child.child.exited).toBe(137);
+	const acknowledged = app.engine.nextReceiptAck();
+	const reopened = app.open("camera-reopen");
+	expect(await reopened.message).toMatchObject({
+		fenced: { success: false, error: "SWITCH_FAILED" },
+		switched: { success: true, active_input: "video2" },
+		verdict: "persisted_candidate",
+	});
+	await acknowledged;
+	expect(await app.readState("config.json")).toMatchObject({
+		...newerSwitch,
+		resolution: "720p",
+	});
+	expect((await app.readState("stream.armed.json")).config).toMatchObject({
+		...newerSwitch,
+		resolution: "720p",
+	});
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+test("the dedicated receipt-capacity refusal leaves the live session and its restore config unchanged", async () => {
+	const app = await fixture();
+	app.engine.handleChange((_params, _reply, _drop, refuse) =>
+		refuse("cerastream.state.change_receipt_capacity"),
+	);
+	expect(await app.open("capacity").message).toMatchObject({
+		saved: {
+			success: false,
+			configChange: { result: "rejected", reason: CHANGE_RECEIPT_CAPACITY },
+		},
+		state: "streaming",
+	});
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	expect((await app.readState("stream.armed.json")).config.resolution).toBe(
+		"1080p",
+	);
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(app.engine.starts()).toHaveLength(1);
+	expect(app.engine.changes().map(({ params }) => params?.receipt)).toEqual([
+		true,
+	]);
+	expect(app.engine.receiptRequests()).toEqual([]);
+});
+
+test("a full table refuses CeraUI without claiming rollback; a durable Apply frees its own slot", async () => {
+	const app = await fixture();
+	app.engine.handleChange((params, reply) => {
+		app.engine.keepVerdict(params, { status: "settled", phase: "applied" });
+		reply("applied");
+	});
+	const engine = await connect({
+		socketPath: app.engine.path,
+		autoReconnect: false,
+	});
+	onTestFinished(() => engine.close());
+	for (let slot = 0; slot < 32; slot++) {
+		await engine.changeConfig({
+			stream_id: STREAM_X,
+			attempt_id: `occupied-${slot}`,
+			receipt: true,
+			framerate: 30,
+		});
+	}
+	expect(app.engine.receiptCount()).toBe(32);
+	expect((await engine.changeConfig({ framerate: 30 })).phase).toBe("applied");
+	const refused = app.open("capacity");
+	expect(await refused.message).toMatchObject({
+		saved: {
+			success: false,
+			configChange: { result: "rejected", reason: CHANGE_RECEIPT_CAPACITY },
+		},
+	});
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	expect(
+		app.engine
+			.changes()
+			.slice(33)
+			.map(({ params }) => params?.receipt),
+	).toEqual([true]);
+	expect(app.engine.receiptRequests()).toEqual([]);
+	expect(app.engine.receiptCount()).toBe(32);
+	refused.child.kill("SIGKILL");
+	await refused.child.exited;
+	expect(
+		await engine.ackChangeReceipt?.({
+			instance_id: INSTANCE_A,
+			stream_id: STREAM_X,
+			attempt_id: "occupied-0",
+		}),
+	).toEqual({ retired: true });
+	const acknowledged = app.engine.nextReceiptAck();
+	const retried = app.open("capacity");
+	expect(await retried.message).toMatchObject({
+		saved: { success: true, configChange: { result: "applied" } },
+	});
+	expect((await app.readState("config.json")).resolution).toBe("720p");
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+	await acknowledged;
+	await engine.changeConfig({
+		stream_id: STREAM_X,
+		attempt_id: "refilled",
+		receipt: true,
+		framerate: 30,
+	});
+	expect(app.engine.receiptCount()).toBe(32);
+});
