@@ -956,7 +956,7 @@
 	"live.source.notConnectedTitle": "No conectado",
 	"live.source.select": "Seleccionar una fuente",
 	"live.source.signalLostStreamingBody": "Tu fuente sigue conectada, pero ha dejado de enviar imagen. Comprueba que está encendida y que el cable está bien conectado por ambos extremos: tu directo se recupera solo en cuanto vuelva el vídeo.",
-	"live.source.signalLostStreamingTitle": "No llega vídeo a tu directo",
+	"live.source.signalLostStreamingTitle": "No llega video a tu transmisión",
 	"live.source.sourceMax": "Máximo de la fuente",
 	"live.startFailed.audio_codec_unsupported_transport": "Este códec de audio no es compatible con el transporte actual. Cambia el códec de audio a AAC e inténtalo de nuevo.",
 	"live.startFailed.audio_source_probe_failed": "La fuente de audio seleccionada no se conectó a tiempo. Vuelve a conectarla o elige otra fuente e inténtalo de nuevo.",
