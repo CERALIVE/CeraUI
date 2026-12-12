@@ -8,6 +8,8 @@
 		"src/tests/engine-recovery-control-consumers.test.ts",
 		"src/tests/engine-recovery-ownership.test.ts",
 		"src/tests/engine-recovery-snapshot.test.ts",
+		"src/tests/engine-schema-skew-log.test.ts",
+		"src/tests/engine-schema-skew-start-wire.test.ts",
 		"src/tests/engine-session-connection-loss.test.ts",
 		"src/tests/engine-reconnect-audio-teardown.test.ts",
 		"src/tests/engine-reconnect-rearm.test.ts",
