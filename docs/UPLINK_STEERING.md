@@ -123,8 +123,8 @@ The planner supplies that query's interface when absent and rejects a conflictin
 Image-building-pipeline PR #115 removed the dispatcher source rules. The stale
 policy-route self-check, its netif field, mock provider, and warning band are
 retired. Its pure parsers now live in `uplink-steering/route-parsers.ts`.
-The unused `network.collision.policyRouteTitle/Body` translations and frozen
-rendered fixtures remain unchanged. The steering refusal reason
+The unused `network.collision.policyRouteTitle/Body` translations and their
+frozen rendered fixtures were removed. The steering refusal reason
 `policy_route_missing` remains valid for actual route preparation failures.
 
 An occupied foreign rule at priority 110, a route table with no usable default,
