@@ -55,7 +55,87 @@ asserts the total, so shrinking a phase budget fails the build instead of
 silently invalidating the published bound. It is **not 60 000** — the intuitive
 `attempt × 2` reading, which a healthy transaction can legitimately exceed.
 
-**A stop during `reconfiguring` is QUEUED, never raced.** The ~12 s stop deadline
+**A person's or a profile switch's Stop cuts in on an engine that settles its
+own Stop.** When the Stop names the bound stream (`lifecycle-authority` and a
+target, fixed at the press), `reconfiguring -> stopping` is taken at once and
+the engine gives the change its verdict: `applied` if it installed first
+(saved), or `rollback_failed` / `stopped` if an admitted Apply was cut short
+(not saved, and the browser reports nothing). If Stop wins before Apply can
+begin, the dedicated request can instead receive `cerastream.state.not_streaming`.
+This is `rejected` with neutral save-failure copy, not a rollback or proof of
+release. The server broadcasts `applying` only after the producer sends it for
+the current attempt. A refusal before that boundary owes no phase to subscribers
+and abandons only its own stage. Every Stop parked behind the change rides on
+that flight; an operator press makes it theirs and drops the profile restart.
+On such a session
+`change-config` names `stream_id` and CeraUI's `attempt_id` and is answered on
+its own connection whose request bound is `RECONFIGURE_DEADLINE_MS`, so neither
+the SDK's 10 s request timer nor the Stop closing the session socket ends its
+receipt. The reply must carry the requested nested `attempt_id` and a terminal
+phase; the JSON-RPC exchange ID is not enough. A mismatched or nonterminal
+reply leaves the matching `config-change` event and deadline eligible to settle.
+A lost connection is `engine_connection_lost` and a request timeout
+`change_deadline_exceeded`; neither is saved. The connection checks that the
+attempt is still CeraUI's immediately before it writes, so a connection that
+opens after the change's deadline sends nothing. Release proof commits Idle as
+for any Stop. Until the stage is committed or abandoned (bounded by the
+change's own deadline), whichever path idled (this Stop, reconcile, the
+passive observer, a later Stop), a Start that carries a person's values (Go
+Live, a dashboard Start, their retries: origins `ui` and `remote-control`) is
+refused `busy` with reason `change_settling` and writes nothing; the browser
+shows `live.startFailed.change_settling` ("still finishing the last settings
+change"). An internal start sends no values and waits at its entry instead
+(`stagedChangeSettled`): the profile switch's restart, autostart and
+restoration. Autostart prepares its launch inputs after admission, and
+restoration rereads and checks the eligible marker after admission. A save that writes a
+field the held change commits is refused `busy` (`writesStagedFields`), so a
+late `applied` never lands after a newer save or under a new Start.
+
+On a receipt-capable engine, the first stage write stores the exact key as
+prepared, before opening the Apply socket. The legacy snapshot judge cannot
+mistake an unchanged live encode for an installed Apply if the process dies
+during that handshake. Only an installed verdict saves the candidate. A lost reply
+can recover the verdict without resending Apply. Acknowledgement follows the
+config write and stage removal; a legacy unlink failure still releases the
+in-process waiter.
+
+Apply and Live Switch do not prove an engine order by socket write order.
+The backend refuses a Switch while an Apply owns its stage (including receipt
+recovery), and a Switch holds the same fence from admission through the save.
+Apply or a conflicting settings write during that interval is refused rather than
+queued. Stop does not take this fence. After an installed Apply, a subsequent
+acknowledged capture switch saves the new next-start route, but changes only the
+capture identity in the armed record: moving an input selector does not rebuild
+the pipeline. Recovery starts with the pipeline and format actually acknowledged
+by Apply, not the next-start preference from the later switch.
+
+Receipt qualification covers backend process loss; a failed directory flush after
+rename is reported by the common writer but is not proof of power-loss durability.
+
+Recovery can also retire a stage without a verdict: the key was still marked
+prepared, the engine instance was replaced, or an exact lookup missed after
+authority proved the old stream could no longer admit that Apply. A first
+`not_found` on another socket can overtake a queued request; it is not enough.
+Connection failures and pending receipts keep the stage. Retirement leaves
+saved settings alone, notifies the operator to set the change again, and does
+not arm restoration after an operator Stop.
+
+An eligible automatic restore keeps its one-shot owner while the engine and the
+Apply receipt are unresolved, within the existing readiness window. It waits
+behind the write fence, then rechecks runtime state and rereads the armed
+config. Reconnect can resolve the receipt but cannot issue its own Start.
+Operator Stop cancels the restore without waiting for the receipt.
+
+On a pre-authority engine, observer progress uses the engine's own Apply ID
+within the current session connection, not the save's local ID. The existing
+legacy RPC carries no caller ID. An admitted phase and its matching terminal
+event or decoded reply can update the observer indicator; they do not settle
+an unrelated save or judge lifecycle. A missing verdict ends the indicator
+at the observation deadline as unknown, and a refusal before admission emits
+no phase. The local RPC verdict is not broadcast again under a CeraUI ID.
+This preserves progress for retained tabs without changing legacy request bytes.
+
+**Any other stop during `reconfiguring` is QUEUED, never raced.** The ~12 s stop deadline
 is ~5× shorter than a legitimate worst-case change, so applying it to a
 transaction reports healthy hardware as `stop_failed`. `stop()` therefore returns
 a deferred promise while `reconfiguring` and is answered against whatever state
@@ -99,9 +179,11 @@ a dead control socket. `noteStreamSessionConfigChangePhase` (fed from
 `handleEvent`'s `config-change` case) settles the transaction with the HONEST bus
 reason, which wins the race against the dead-socket rejection. Both are fenced on
 `attemptId`, so a phase from a superseded transaction can never settle the
-current one. Every outcome LEAVES `reconfiguring` — `applied`/`reverted` →
-`streaming`, `rollback_failed` → `idle`, deadline → `reconciling` (adopt the
-engine's truth) — so there is no stuck `applying` state.
+current one. Every outcome leaves `reconfiguring`: `applied`/`reverted` return
+to `streaming`; deadlines or loss go to `reconciling`; on a scoped engine an
+admitted `rollback_failed` hands off to release observation, not direct Idle.
+An admitted observer can receive the unknown-outcome deadline/loss reason;
+local pre-admission errors and timeouts do not broadcast an engine phase.
 
 **THE ENGINE SPEAKS PIXELS, AND A REFUSAL IS NOT A FAILED ROLLBACK.** Both halves
 of this paragraph were green across the whole automated suite and failed on the
@@ -116,12 +198,28 @@ CeraUI sends. Only a board could disprove them.
   through the ONE map. A token outside the ladder is forwarded VERBATIM rather
   than dropped — the engine is the authority on what it supports, and silently
   omitting an axis would apply a change the operator did not request.
-- **A structured engine rejection settles as `reverted`, never
-  `rollback_failed`.** The engine returns a JSON-RPC error ONLY when the
-  transaction never began, so a `CerastreamRpcError` proves the live session was
-  never touched — nothing was torn down, so there was no rollback to fail.
-  `classifyConfigChangeDispatchError` splits it out; every OTHER rejection (dead
-  socket, timeout, unknown fault) leaves the engine's state unprovable and keeps
+- **A typed `not_streaming` is a refusal, not a rollback.** It proves that this
+  request never began Apply work, not that the previous settings are on air. When
+  Apply still owns the lifecycle, the refused request invalidates the retained
+  client/session's cached observations. A new authority subscription is the
+  bounded, read-only path to matching live proof. Only a fresh authority
+  snapshot for the same engine instance, stream, client epoch and owner can
+  prove production: its `active_encode.pipeline_playing` must be `true`, with
+  no active capture transition. This is the producer's sampled pipeline and
+  egress-liveness check; a bare authority lifecycle edge does not carry it.
+  The reader can re-ask on the same read-only socket within its observation
+  bound because production can change without a lifecycle edge. A missing,
+  transitional, negative or unrelated answer does not establish Streaming.
+  Scoped vacancy goes through the existing release owner. On legacy, the
+  current session's Idle can reach the existing owner after refusal. If the
+  SDK delivers Idle before it resumes the refused request, reconciliation can
+  still use it when it is the latest observation, arrived after dispatch and
+  belongs to that session's client and epoch. No new socket or Stop is needed.
+  Without qualifying Idle, the owner stays unknown: no legacy Streaming frame
+  can identify the refused stream. Refusal leaves an active Stop owner alone.
+  Other structured refusals
+  retain the existing RPC mapping. `classifyConfigChangeDispatchError` keeps a dead
+  socket, timeout or unknown fault distinct from a proved refusal, using
   `rollback_failed{engine_connection_lost}` as the fail-safe DEFAULT. Collapsing
   both told the operator their broadcast may be dead while the engine kept
   encoding without a dropped frame. The reason is the typed
@@ -130,9 +228,10 @@ CeraUI sends. Only a board could disprove them.
 
 Coverage: `tests/config-change-engine-contract.test.ts` (the wire value per
 ladder rung, the untouched sibling axes, the verbatim unknown token, and the
-three classification branches) + the orchestrator's
-`a REFUSED transaction reverts and keeps streaming` case, which asserts the
-lifecycle stays `streaming` and `stopRuntime` is never called.
+three classification branches), `tests/config-change-orchestrator.test.ts`
+(the no-Stop refusal consumes the query's evidence), and
+`tests/stream-stop-authority.test.ts` (legacy late Idle, scoped fresh producing
+proof, nested reply identity/terminality and settings on disk).
 
 **STAGED PERSISTENCE — `config.json` describes what the ENGINE IS RUNNING.**
 `config-change-staging.ts` holds the apply-now candidate in memory plus an
@@ -144,6 +243,12 @@ deleted from `input`, and the derived mode write is skipped, so the existing
 merge block saves none of them (ONE write path, no parallel one to drift).
 Before this, a busy or reverted capture-mode switch still saved its derived
 `input_mode` and `pipeline`. `config-change-candidate.ts` owns this split.
+A live layout-only composition edit stages two values: `composition`, merged
+onto the composition the running stream was launched with, is what the engine
+and the restoration record get; `saved_composition`, the same edit merged onto
+the saved composition, is what `config.json` gets. Neither camera changes.
+With no launch record (a stream adopted after a restart) nothing is staged:
+the edit is refused as `composition_running_unknown`, whatever is saved.
 The engine delta carries a
 pipeline only for a source switch. Non-restart fields in the same save persist
 immediately, unchanged. `config.json` is written ONLY on `applied`
@@ -276,7 +381,7 @@ refused at the stage. Before this, it was treated as idle, saved those fields as
 a next-start edit and reported success, leaving them on disk if the running
 change reverted, or overwritten if it applied the same field.
 
-**A FINISHED ATTEMPT NEVER KEEPS THE STAGE, EVEN WHEN ITS WRITE FAILS.** If
+**LEGACY ATTEMPTS RELEASE THEIR IN-MEMORY STAGE EVEN WHEN THE WRITE FAILS.** If
 `config.json` cannot be written after `applied`, the error still reaches the
 caller, but `commitStagedConfigChange` first releases the in-memory stage
 (`releaseStagedConfigChange`) and leaves the marker on disk. The engine runs the
@@ -287,7 +392,7 @@ a crash leftover and completes the write. The next apply-now save is admitted
 normally; its own marker replaces the old one, and its commit writes the whole
 in-memory config, the earlier candidate included.
 
-**CRASH-WINDOW RECONCILIATION IS MARKER-ONLY.** `reconcileInflightConfigChange`
+**LEGACY CRASH-WINDOW RECONCILIATION IS MARKER-ONLY.** `reconcileInflightConfigChange`
 does nothing at all without the marker. A bare params-vs-config mismatch WITHOUT
 a marker is a legitimate "apply on next start" the operator chose, and
 reconciling it would silently overwrite their intent on every boot. With the
@@ -317,6 +422,25 @@ Unchanged capture settings still permit proven geometry, codec or input recovery
 The local nullable geometry clears remain storage intent, never engine
 measurements; their existing deferral gate precedes both live verdicts.
 Authoritative idle still retains the previous config and retires the marker.
+
+**RECEIPTS FOR A SURVIVING ENGINE.** On a bound stream whose own engine
+advertised `change-receipt`, CeraUI atomically records the exact instance,
+stream and change attempt before sending `receipt: true`. Boot, reconnect and
+lost live delivery use the original key. Engine Idle never settles an exact-key
+stage. A settled `applied` follows the candidate into the same eligible armed
+marker (boot ID and `armedAt` must still match), then saves `config.json`.
+A settled non-installation keeps the prior config. The stage is retired before
+the best-effort acknowledgement; Stop does not wait for any of these writes.
+An operator Stop disarms restoration and recovery never re-creates that marker.
+
+Pending, missing, wrong-instance and failed reads are unconfirmed, as are failures
+to finish required local writes. The stage stays on disk, blocking another live
+Apply, conflicting next-start saves, and launch preparation. Restoration waits
+for this recovery before it judges the armed marker. A full engine receipt table
+refuses before touching the graph; CeraUI does not claim rollback, retry without
+the receipt or retain a stage for that refusal. Engines without the feature
+keep the legacy request and reconciliation paths. There is no guarantee across
+engine death or power loss.
 
 **AND IT IS ARMED — `config-change-reconcile-wiring.ts` is what calls it.** For
 one wave the paragraph above described behaviour that could not happen: the only

@@ -3,6 +3,7 @@ import {
 	CHANGE_CONFIG_WORST_CASE_BOUND_MS,
 	type StartFailurePhase,
 } from "@ceraui/rpc/schemas";
+import { SHUTDOWN_SIGKILL_TIMEOUT_MS } from "./constants.ts";
 
 export type StartDeadlinePhase = Exclude<
 	StartFailurePhase,
@@ -20,6 +21,13 @@ export const START_PHASE_DEADLINES_MS: Readonly<
 };
 
 export const STOP_DEADLINE_MS = 12_000;
+
+/**
+ * How long a Stop waits for local retirement after a lost control socket before
+ * it reaches the engine anyway: past the SIGKILL escalation, so a normal
+ * retirement always finishes first.
+ */
+export const LOSS_HANDOFF_BOUND_MS = SHUTDOWN_SIGKILL_TIMEOUT_MS + 1_000;
 
 /**
  * Bound on the engine control-socket `close()` the stop path awaits. An engine

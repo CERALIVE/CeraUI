@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import { join } from "node:path";
 import {
 	type LogEntry,
 	type LogQueryPage,
@@ -20,6 +21,11 @@ import {
 } from "../modules/device-logs/export.ts";
 import { queryLogs } from "../modules/device-logs/query.ts";
 import * as pages from "../modules/device-logs/scan-page.ts";
+import { readEvents, resolveEventsDir } from "../modules/events/store.ts";
+import { notifyUpdate } from "../modules/system/update-orchestrator/notifications.ts";
+import { scheduledPackageNoticeIdentity } from "../modules/system/update-orchestrator/package-notice-retirement.ts";
+import { setOrchestratorStateFilePathForTest } from "../modules/system/update-orchestrator/persistence.ts";
+import { notificationWithdraw } from "../modules/ui/notifications.ts";
 import {
 	bootId,
 	journal,
@@ -137,6 +143,178 @@ async function download() {
 	const created = await ticket();
 	return handleLogBundleRequest(new Request(`http://device${created.url}`));
 }
+
+test("bundle masks retired relay keys in parsed startup records without masking ordinary stream IDs", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const message = JSON.stringify({
+		ts: "2026-01-01T00:00:00Z",
+		msg: "config loaded",
+		meta: {
+			relay_streamid_override: "synthetic-retired-relay",
+			srt_streamid: "studio-camera",
+		},
+	});
+	fixture.scan.mockImplementation(journal([record(1, { MESSAGE: message })]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			message:
+				'config loaded {"relay_streamid_override":"[REDACTED:relay]","srt_streamid":"studio-camera"}',
+		},
+	});
+});
+
+test("bundle masks credentials before the journal text cutoff and keeps adjacent diagnostics", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const log = (meta: Record<string, unknown>) =>
+		JSON.stringify({ ts: "2026-01-01T00:00:00Z", msg: "config loaded", meta });
+	const input = record(1, {
+		MESSAGE: log({
+			ssh_pass: `synthetic-clipped-credential-${"x".repeat(17_000)}`,
+			autostart: false,
+		}),
+	});
+	const ordinary = record(2, {
+		MESSAGE: log({ description: "x".repeat(17_000) }),
+	});
+	expect(input.truncated).toBe(true);
+	expect(ordinary.truncated).toBe(true);
+	fixture.scan.mockImplementation(journal([input, ordinary]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.filter((line) => line.section === "journal")).toMatchObject([
+		{ entry: { cursor: ordinary.cursor, message: ordinary.message } },
+		{
+			entry: {
+				cursor: input.cursor,
+				truncated: true,
+				message:
+					'config loaded {"ssh_pass":"[REDACTED:ssh]","autostart":false}',
+			},
+		},
+	]);
+});
+
+test("bundle withholds the old WebSocket payload preview while keeping diagnostic counts", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const message = JSON.stringify({
+		ts: "2026-01-01T00:00:00Z",
+		msg: "rpc: unrecognised frame",
+		module: "rpc.adapter",
+		meta: { bytes: 105, preview: "synthetic-partial-payload" },
+	});
+	fixture.scan.mockImplementation(journal([record(1, { MESSAGE: message })]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			message:
+				'[rpc.adapter] rpc: unrecognised frame {"bytes":105,"preview":"[REDACTED:preview]"}',
+		},
+	});
+});
+
+test("bundle withholds clipped messages above the redaction work limit", async () => {
+	source.journalBoots = [bootId];
+	source.secrets = [];
+	const input = record(1, {
+		MESSAGE: `synthetic-long-message-${"x".repeat(33_000)}`,
+	});
+	expect(input.truncated).toBe(true);
+	fixture.scan.mockImplementation(journal([input]));
+
+	const { lines } = await unpack(await download());
+	expect(lines.find((line) => line.section === "journal")).toMatchObject({
+		entry: {
+			cursor: input.cursor,
+			truncated: true,
+			message: "[REDACTED:truncated]",
+		},
+	});
+});
+
+test("dotted versions and a numeric digest run do not block compact-offer support bundles", async () => {
+	const offer = Array.from(
+		{ length: 40 },
+		(_, index) =>
+			`bundle-proof-fixture-package-${index}=1.2.3.4${index === 39 ? "+180" : ""}`,
+	)
+		.sort()
+		.join(",");
+	const rawDigest = new Bun.CryptoHasher("sha256").update(offer).digest("hex");
+	expect(rawDigest).toMatch(/(?<!\d)\d{15}(?!\d)/);
+	setOrchestratorStateFilePathForTest(
+		join(resolveEventsDir(), "../update-state/agent.json"),
+	);
+	const id = scheduledPackageNoticeIdentity(offer);
+	try {
+		notifyUpdate({ kind: "updates-available", id });
+		collect.mockImplementation(async () => ({
+			...source,
+			events: readEvents(),
+		}));
+
+		const manifest = await previewBundle();
+		expect(
+			manifest.sections.find((section) => section.id === "events"),
+		).toEqual({
+			id: "events",
+			entries: 2,
+			redactions: 0,
+		});
+		const { text, lines } = await unpack(await download());
+		expect(lines.find((line) => line.section === "events")).toMatchObject({
+			event: { code: "update_updates_available", params: { id } },
+		});
+		expect(readEvents().map((event) => event.params)).toEqual([{ id }]);
+		expect(text).not.toContain("1.2.3.4");
+	} finally {
+		notificationWithdraw(`update:updates-available:${id}`);
+		setOrchestratorStateFilePathForTest(null);
+	}
+});
+
+test("bundle masks covered boot IDs in journal messages but preserves boot metadata", async () => {
+	const dashedPrevious = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB";
+	const unrelated = "cccccccccccccccccccccccccccccccc";
+	const overlappingBoot = `a${"e".repeat(31)}`;
+	source.bootRecords.push({
+		bootId: overlappingBoot,
+		startedAt: 0,
+		versions: { ...context, bootId: overlappingBoot },
+	});
+	const cursor = `s=${"d".repeat(32)};i=1;b=${bootId};m=2;t=3;x=4`;
+	const scan = spyOn(pages, "scanPage").mockImplementation(
+		async (_query, scope) =>
+			page(
+				scope.bootId === bootId
+					? [
+							{
+								...record(1),
+								cursor,
+								message: `current=${bootId} previous=${dashedPrevious} embedded=f${bootId}e dashed=f${dashedPrevious}e overlap=${bootId}${overlappingBoot.slice(1)} unrelated=${unrelated}`,
+							},
+						]
+					: [],
+			),
+	);
+	try {
+		const { lines } = await unpack(await download());
+		expect(lines.find((line) => line.section === "journal")).toMatchObject({
+			entry: {
+				bootId,
+				cursor,
+				message: `current=[BOOT_ID] previous=[BOOT_ID] embedded=f[BOOT_ID]e dashed=f[BOOT_ID]e overlap=[BOOT_ID] unrelated=${unrelated}`,
+			},
+		});
+	} finally {
+		scan.mockRestore();
+	}
+});
 
 test("preview and download use the same redacted pipeline, stored boot versions and counts", async () => {
 	const scan = spyOn(pages, "scanPage").mockImplementation(
@@ -961,16 +1139,18 @@ test("uncompressed output is bounded at 32 MiB and compressed output at 8 MiB", 
 					)
 				: "x".repeat(16_384),
 		);
-		const scan = spyOn(pages, "scanPage").mockImplementation(async () => ({
-			...page(
-				Array.from({ length: 200 }, (_, index) => ({
-					...record(++n),
-					message: messages[index] ?? "",
-				})),
-				true,
-			),
-			continuation: String(n),
-		}));
+		const scan = spyOn(pages, "scanPage").mockImplementation(
+			async (_, scope) => ({
+				...page(
+					Array.from({ length: 200 }, (_, index) => ({
+						...record(++n, { _BOOT_ID: scope.bootId }),
+						message: messages[index] ?? "",
+					})),
+					true,
+				),
+				continuation: String(n),
+			}),
+		);
 		try {
 			const response = await download();
 			const compressed = await response.arrayBuffer();
@@ -993,3 +1173,62 @@ test("uncompressed output is bounded at 32 MiB and compressed output at 8 MiB", 
 		}
 	}
 }, 30_000);
+
+test("a config line from before key redaction leaves no SSH password, hash or remote key in the bundle", async () => {
+	source.secrets = [];
+	const message = JSON.stringify({
+		ts: "2026-01-01T00:00:00.000Z",
+		level: "debug",
+		msg: "config loaded",
+		meta: {
+			ssh_pass: "old-ssh-pass-5d0e",
+			ssh_pass_hash: "$6$oldsalt$oldsshhash5d0e",
+			remote_key: "old-remote-key-5d0e",
+			autostart: true,
+		},
+	});
+	const scan = spyOn(pages, "scanPage")
+		.mockResolvedValueOnce(page([{ ...record(1), message }]))
+		.mockResolvedValue(page());
+	try {
+		const { text } = await unpack(await download());
+		for (const value of [
+			"old-ssh-pass-5d0e",
+			"oldsshhash5d0e",
+			"old-remote-key-5d0e",
+		])
+			expect(text).not.toContain(value);
+		expect(text.match(/\[REDACTED:ssh\]/g)).toHaveLength(2);
+		expect(text).toContain("[REDACTED:remote_key]");
+		expect(text).toContain("config loaded");
+	} finally {
+		scan.mockRestore();
+	}
+});
+
+test("nested and array credentials in an old journal line stay out of the bundle", async () => {
+	source.secrets = [];
+	const message = JSON.stringify({
+		msg: "remote state",
+		meta: {
+			remote: { key: "nested-remote-b3" },
+			relays: [{ ingest_key: "array-object-b3" }],
+			raw: JSON.stringify({ ssh: { hash: "$6$s$inner-hash-b3" } }),
+		},
+	});
+	const scan = spyOn(pages, "scanPage")
+		.mockResolvedValueOnce(page([{ ...record(1), message }]))
+		.mockResolvedValue(page());
+	try {
+		const { text } = await unpack(await download());
+		for (const value of [
+			"nested-remote-b3",
+			"array-object-b3",
+			"inner-hash-b3",
+		])
+			expect(text).not.toContain(value);
+		expect(text).toContain("remote state");
+	} finally {
+		scan.mockRestore();
+	}
+});

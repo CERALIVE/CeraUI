@@ -25,6 +25,8 @@ import { statusClient } from "./helpers/status-client.ts";
 let localClient: AppWebSocket | undefined;
 let now = 0;
 beforeEach(() => {
+	// Other files' broadcasts advance the per-type relay seq counters.
+	resetStatusRelay();
 	now += 60_000;
 	spyOn(Date, "now").mockReturnValue(now);
 });

@@ -40,9 +40,10 @@ interface Props {
 	clock?: UpdateCheckClockSummary;
 	autoEnabled?: boolean;
 	aptTransport?: UpdateTransportSummary;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 }
 
-let { surface, clock, autoEnabled, aptTransport }: Props = $props();
+let { surface, clock, autoEnabled, aptTransport, wifiRadioLabel }: Props = $props();
 
 const updateState = $derived(getUpdateState());
 const actionableCount = $derived(actionableCountOf(availableOf(updateState)));
@@ -191,7 +192,7 @@ $effect(() => () => clearTimeout(checkTimeout));
 
 <section aria-labelledby="updates-packages-heading" class="space-y-5" data-testid="updates-packages">
 	<h3 class="text-sm font-semibold" id="updates-packages-heading">{m['settings.updates.packages.title']()}</h3>
-	<PackagesSummary {aptTransport} {clock} {autoEnabled} {checking} {updateState} />
+	<PackagesSummary {aptTransport} {clock} {autoEnabled} {checking} {updateState} {wifiRadioLabel} />
 
 	{#if inProgress}
 		<div class="space-y-2" aria-live="polite">

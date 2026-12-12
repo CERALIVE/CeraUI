@@ -43,7 +43,7 @@
   outranking the file position all along.
 */
 
-import type { BondLinkIdentityState } from "@ceraui/rpc/schemas";
+import type { BondLinkIdentityState, UplinkKind } from "@ceraui/rpc/schemas";
 import type { Telemetry } from "@ceraui/srtla-send/telemetry";
 
 import { logger } from "../../helpers/logger.ts";
@@ -81,6 +81,15 @@ export interface LinkTelemetryEntry {
 	port_label?: string;
 	/** Present ONLY when the device reports one. The HiLink twins do not. */
 	serial?: string;
+	/**
+	 * Local display classification after the socket is confirmed; may use
+	 * heuristics and must not authorize replacing a historical Wi-Fi title.
+	 */
+	verified_kind?: UplinkKind | null;
+	/** Local equality witness for a publishable Wi-Fi inventory row. */
+	wifi_incarnation?: string;
+	/** Positively identified non-Wi-Fi class for the exact confirmed local row. */
+	summary_kind?: "ethernet" | "cellular";
 	rtt_ms: number;
 	nak_count: number;
 	weight_percent: number;
@@ -104,6 +113,8 @@ export interface LinkTelemetryEntry {
 export interface LinkTelemetryMessage {
 	links: Array<LinkTelemetryEntry>;
 	stale?: true;
+	/** Local Wi-Fi naming must not fall back to joining by interface name. */
+	wifi_proof_required?: true;
 	/** Count from the fresh sender control snapshot; absent for file-only or stale telemetry. */
 	active_links?: number;
 	/** Sum of every link's measured rate, bits/s; absent if any rate is unknown. */
@@ -348,6 +359,12 @@ export function buildLinkRows(
 	snapshot: Telemetry,
 	stale: boolean,
 	mappingActive: boolean,
+	presentation: (
+		conn: Telemetry["connections"][number],
+	) => Pick<
+		LinkTelemetryEntry,
+		"verified_kind" | "wifi_incarnation" | "summary_kind"
+	>,
 ): LinkTelemetryEntry[] {
 	return snapshot.connections.map((conn) => {
 		const identity = resolveIdentity(conn.conn_id, conn, mappingActive);
@@ -358,6 +375,12 @@ export function buildLinkRows(
 			readOptionalString(conn, "iface") ??
 			legacyIface(conn.conn_id);
 		const identityState = identity?.identityState ?? unmappableByIface(iface);
+		const { wifi_incarnation, summary_kind, verified_kind } =
+			presentation(conn);
+		const exact =
+			iface === conn.iface &&
+			identity?.linkId !== undefined &&
+			identity.linkId === conn.link_id;
 		return {
 			conn_id: conn.conn_id,
 			...(identity?.linkId !== undefined ? { link_id: identity.linkId } : {}),
@@ -369,6 +392,11 @@ export function buildLinkRows(
 				? { port_label: identity.portLabel }
 				: {}),
 			...(identity?.serial !== undefined ? { serial: identity.serial } : {}),
+			...(verified_kind === undefined ? {} : { verified_kind }),
+			...(exact && wifi_incarnation !== undefined ? { wifi_incarnation } : {}),
+			...(!stale && exact && summary_kind !== undefined
+				? { summary_kind }
+				: {}),
 			rtt_ms: conn.rtt_ms,
 			nak_count: conn.nak_count,
 			weight_percent: conn.weight_percent,

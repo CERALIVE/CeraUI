@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import type { EventCode } from "@ceraui/rpc/events";
+import { LocalStopCleanupFailed } from "../modules/streaming/authority-stop.ts";
 import * as engine from "../modules/streaming/engine-reconnect.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
@@ -384,6 +385,7 @@ test("a throwing stop event cannot retain duration into a later adopted session"
 	const h = eventRecording("stream_stopped");
 	try {
 		await h.start();
+		h.flush();
 		expect(await h.session.stop("operator")).toEqual({ result: "stopped" });
 		h.flush();
 		h.setRuntime("streaming");
@@ -393,12 +395,48 @@ test("a throwing stop event cannot retain duration into a later adopted session"
 			h.attempts
 				.filter((e) => e.code === "stream_stopped")
 				.map((e) => e.params),
-		).toEqual([
-			{ cause: "operator", durationSec: 0 },
-			{ cause: "operator", durationSec: 0 },
-		]);
+		).toEqual([{ cause: "operator", durationSec: 30 }, { cause: "operator" }]);
 		expect(h.trace.filter((e) => e === "runtime-stop")).toHaveLength(2);
 	} finally {
 		h.dispose();
 	}
 });
+
+test.each(["monitor", "direct reconcile"] as const)(
+	"a later adopted stream never inherits timing from an unconfirmed Stop / %s",
+	async (ingress) => {
+		let calls = 0;
+		const h = eventRecording(undefined, {
+			stopRuntime: async (_generation, _confirm, request) => {
+				if (++calls === 1) {
+					if (request?.facts) request.facts.legacy = { instance: undefined };
+					throw new LocalStopCleanupFailed(new Error("sender did not exit"));
+				}
+				if (calls === 2) request?.noteAdmissionHandback?.();
+			},
+		});
+		try {
+			expect((await h.start()).result).toBe("started");
+			h.flush();
+			expect(await h.session.stop("operator")).toMatchObject({
+				result: "stop_failed",
+			});
+			if (ingress === "monitor")
+				await h.session.reconcileLostSession(() => true);
+			else await h.session.reconcile();
+			expect(h.session.snapshot().state).toBe("idle");
+			expect(
+				h.attempts.filter(({ code }) => code === "stream_stopped"),
+			).toEqual([]);
+			h.setRuntime("streaming");
+			await h.session.reconcile();
+			h.flush();
+			expect(await h.session.stop("operator")).toEqual({ result: "stopped" });
+			expect(
+				h.attempts.filter(({ code }) => code === "stream_stopped"),
+			).toEqual([{ code: "stream_stopped", params: { cause: "operator" } }]);
+		} finally {
+			h.dispose();
+		}
+	},
+);

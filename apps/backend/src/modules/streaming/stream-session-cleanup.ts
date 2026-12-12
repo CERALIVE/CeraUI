@@ -1,3 +1,4 @@
+import { retiringSweep, type StopRequest } from "./authority-stop.ts";
 import type { StreamSessionOrchestratorDeps } from "./stream-session-orchestrator.ts";
 
 type Timer = ReturnType<typeof globalThis.setTimeout> | number;
@@ -14,6 +15,8 @@ export function createSessionCleanup(
 		readonly schedule: (callback: () => void, delayMs: number) => Timer;
 		readonly cancel: (timer: Timer) => void;
 		readonly deadlineMs: number;
+		/** The device is no longer owned by a cleanup. */
+		readonly onRetired?: () => void;
 	},
 ) {
 	let flight: CleanupFlight | undefined;
@@ -21,7 +24,12 @@ export function createSessionCleanup(
 		get pending() {
 			return flight !== undefined;
 		},
-		run: (generation: number, confirmUnknown = false): Promise<void> => {
+		run: (
+			generation: number,
+			confirmUnknown = false,
+			request?: StopRequest,
+			deadlineMs = clock.deadlineMs,
+		): Promise<void> => {
 			if (flight !== undefined) return flight.result;
 			const answer = Promise.withResolvers<void>();
 			const current: CleanupFlight = {
@@ -30,19 +38,25 @@ export function createSessionCleanup(
 				reject: answer.reject,
 			};
 			flight = current;
-			const timer = clock.schedule(
-				() => current.reject(new Error("stop_timeout")),
-				clock.deadlineMs,
-			);
+			let engineRetiring = false;
+			const timer = clock.schedule(() => {
+				if (!engineRetiring) current.reject(new Error("stop_timeout"));
+			}, deadlineMs);
 			let raw: Promise<void>;
 			try {
-				raw = deps.stopRuntime(generation, confirmUnknown);
+				raw = deps.stopRuntime(generation, confirmUnknown, {
+					...request,
+					noteRetiring: () => {
+						engineRetiring = true;
+					},
+				});
 			} catch (error) {
 				raw = Promise.reject(error);
 			}
 			const retire = () => {
 				clock.cancel(timer);
 				if (flight === current) flight = undefined;
+				clock.onRetired?.();
 			};
 			void raw.then(
 				() => {
@@ -50,7 +64,13 @@ export function createSessionCleanup(
 					current.release();
 				},
 				(error: unknown) => {
-					retire();
+					// An answer that came before its sweep ended keeps the device until then.
+					const retiring = retiringSweep(error);
+					if (retiring === undefined) retire();
+					else {
+						clock.cancel(timer);
+						void retiring.then(retire, retire);
+					}
 					current.reject(error);
 				},
 			);

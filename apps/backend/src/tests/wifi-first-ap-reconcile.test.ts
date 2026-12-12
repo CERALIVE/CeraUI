@@ -1,11 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import { resolve } from "node:path";
 import * as clock from "../helpers/time.ts";
 import { getConfig } from "../modules/config.ts";
-import {
-	nmConnsGet,
-	nmcliParseSep,
-} from "../modules/network/network-manager.ts";
 import {
 	getBootReadiness,
 	resetBootReadiness,
@@ -33,6 +28,7 @@ import {
 import * as interfaces from "../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { firstAp, MAC, OTHER_UUID } from "./helpers/wifi-first-ap-fixture.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const remaining of ["none", "delete", "down"] as const) {
 	test(`Stop consumes first-start cleanup with ${remaining} still unavailable`, async () => {
@@ -138,6 +134,10 @@ test("retained cleanup shares Stop's owner lock and five-minute discovery retry 
 	}
 });
 
+const [ownedRestart, legacyRestart] = [
+	await useFirstApRestart(),
+	await useFirstApRestart(),
+];
 test("startup disarms failed first-start provenance while preserving legacy missing intent", async () => {
 	const f = await firstAp();
 	const modes = getConfig().wifi_modes;
@@ -170,61 +170,31 @@ test("startup disarms failed first-start provenance while preserving legacy miss
 		expect(f.active()).toBe(uuid);
 		expect(f.autoconnect.has(uuid)).toBe(true);
 		expect(getPersistedWifiAdapterMode(MAC)).toBeUndefined();
-		const profilePaths = (await nmConnsGet("uuid,dbus-path"))
-			?.filter(Boolean)
-			.map(nmcliParseSep);
-		const profileFiles = (await nmConnsGet("uuid,filename"))
-			?.filter(Boolean)
-			.map(nmcliParseSep);
 		for (const legacy of [false, true]) {
-			const child = Bun.spawn(
-				[
-					process.execPath,
-					"test",
-					"--timeout",
-					"15000",
-					"./apps/backend/src/tests/helpers/wifi-first-ap-restart.ts",
-				],
-				{
-					cwd: resolve(import.meta.dir, "../../../.."),
-					env: process.env,
-					stdin: new Response(
-						JSON.stringify({
-							uuid,
-							settings: [...f.settings],
-							autoconnect: [...f.autoconnect],
-							legacy,
-							profilePaths,
-							profileFiles,
-							store: {
-								version: 2,
-								adapters: {
-									[MAC]: {
-										...getHotspotCredentials(MAC),
-										...(!legacy
-											? {
-													pendingCreation: getPendingHotspotCreation(MAC),
-													pendingCreationInstance:
-														getPendingHotspotCreationInstance(MAC),
-												}
-											: {}),
-									},
-								},
-							},
-						}),
-					),
-					stdout: "pipe",
-					stderr: "pipe",
+			const replay = legacy ? legacyRestart : ownedRestart;
+			const result = await replay({
+				uuid,
+				settings: [...f.settings],
+				autoconnect: [...f.autoconnect],
+				legacy,
+				store: {
+					version: 2,
+					adapters: {
+						[MAC]: {
+							...getHotspotCredentials(MAC),
+							...(!legacy
+								? {
+										pendingCreation: getPendingHotspotCreation(MAC),
+										pendingCreationInstance:
+											getPendingHotspotCreationInstance(MAC),
+									}
+								: {}),
+						},
+					},
 				},
-			);
-			const stdout = await new Response(child.stdout).text();
-			const diagnostic = await new Response(child.stderr).text();
-			if ((await child.exited) !== 0)
-				throw new Error(diagnostic.replaceAll(f.secret, "<redacted>"));
-			const result: unknown = JSON.parse(
-				stdout.trim().split("\n").at(-1) ?? "",
-			);
-			expect(await child.exited).toBe(0);
+			}).catch((error: Error) => {
+				throw new Error(error.message.replaceAll(f.secret, "<redacted>"));
+			});
 			expect(result).toEqual({
 				result: true,
 				active: legacy ? uuid : null,

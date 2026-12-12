@@ -123,6 +123,19 @@ must contain the `source-audio` block with its ids unchanged.
 5. `live-bar`, with `BitrateAdjuster` and the Stop button, or the Done button
    in the post-stream summary window.
 
+After playback is confirmed, the summary header opens Audio Settings. Only the delay is
+editable there. **Apply and save** sends a delay-only write, and the receipt
+must confirm both application and persistence. If the stream started with
+**No audio**, or the running audio mode cannot be confirmed, **Save for next
+start** changes only the saved delay. An unconfirmed mode is not labeled
+**No audio**, and a saved source never proves the running mode. New or reconnecting tabs
+seed the slider from saved config. A refusal keeps the saved delay; a negative
+delay not supported live is saved only by stopping and using the idle dialog.
+The dialog reports the completed action's outcome even if the audio mode
+changed while it was pending and the next action now has a different label.
+The codec, source and engine audio backend cannot be changed from this live
+dialog. The existing idle **Codec & delay** entry and Save behavior are unchanged.
+
 **Stream-first Live layout [EXISTS].** Below 1024 px, the order while live is
 alerts → Stream glance → program desk → Audio (when supported) → engineering
 telemetry → fixed Live bar. At 1024 px and wider, the glance is hidden and the
@@ -261,11 +274,24 @@ rollup visible after Stop even if Details was never opened.
   live boolean counts whether it came from a push, reconnect hydrate or
   watchdog read, once the connection is up. A newer live flag can precede the
   lifecycle update at the start edge, and live reconfiguration can still be
-  stopped. A reported lifecycle other than streaming, including stopping
-  before the live flag clears, or a connection drop invalidates an open
-  question. Keep streaming and
-  Escape close it without stopping and return focus to Stop, or to the
-  main content landmark if Stop is gone or unavailable. A backdrop tap
+  stopped. An explicit `true` on this connection keeps Stop usable while the
+  device reports `stop_failed` or `reconciling`. A live flag and a `stopping`
+  report from the current link show **Stopping...** in the header and disable
+  the Live bar's Stop, even if this tab did not send the request. Reconnect
+  hydration restores that display without sending a Stop. Neither fact
+  can be carried over from the previous connection. Both receipts must
+  follow the last explicit false, `idle` or `starting` receipt. A missing
+  pair does not show pending. Hydration allows at most one fresh read
+  after supersession and never takes stream facts from discarded replies.
+  One persistent polite status region announces **Stopping...**
+  without repeating it on unchanged status.
+  If pending Stop disables the focused button, focus moves to the
+  Live heading unless it has already moved elsewhere.
+  Applying a live setting or repeating the current uncertain phase keeps an
+  open question. Entry into an uncertain phase, `idle`, `starting`, `stopping`,
+  loss of the live flag, or a connection drop invalidates it.
+  Keep streaming and Escape close it without stopping and return focus to Stop,
+  or to the main content landmark if Stop is gone or unavailable. A backdrop tap
   does nothing. The recovery/unconfirmed band's Stop and the stop watchdog's
   Retry remain one tap, without confirmation.
 - While it is mounted, the document's `scroll-padding-bottom` is the bar's
@@ -420,6 +446,18 @@ must keep that ABI.
 
 #### The Audio card's mixer [EXISTS]
 
+- A saved input that is unplugged or belongs to another network source stays in
+  the mixer with a reason and a Remove button. It is excluded when the server
+  validates edits to other inputs, but keeps its saved slot so it can return
+  with the same ID, place, tracks and values. Remove changes the saved mix for
+  the next start, not the running stream. If Remove leaves a track gap, value
+  edits still work without renumbering tracks. Start omits a redundant
+  unavailable input only if the primary and all assigned tracks still have a
+  route. With only the saved microphone selected and unplugged, Start stays
+  enabled if all other checks pass; pressing it shows the existing typed
+  audio recovery. Proactive routing-loss checks and new recovery actions
+  belong to row 9 of the Live audio plan.
+
 - `AudioMixer` (`audio-mixer`) renders only when the capabilities carry
   `audio_mix`; without it the idle `audio-card` is today's picker and meter and
   the live screen has no `audio-card`. Idle, it sits in `audio-card` under
@@ -428,7 +466,7 @@ must keep that ABI.
 - One strip per selectable audio device in `status.audio_sources` (no
   pseudo-source, no row with an `unavailable_reason`), plus the embedded audio
   of a network source when the engine routes it, saved under the source id.
-  Each strip, `audio-strip-<id>`, holds the switch `audio-strip-enable-<id>`;
+  Each available strip, `audio-strip-<id>`, holds the switch `audio-strip-enable-<id>`;
   while it is on, the level slider `audio-strip-gain-<id>` (the capability's
   `gain_db_min` to `gain_db_max`, steps of 1) with `audio-strip-gain-reset-<id>`,
   the mute button `audio-strip-mute-<id>` (`aria-pressed`), the delay field
@@ -436,26 +474,43 @@ must keep that ABI.
   per track, `audio-strip-track-<id>-<n>` for 1 to `max_tracks`
   (`aria-pressed`). `audio-strip-reason-<id>` says why a switch is disabled and
   `audio-strip-error-<id>` (`role="alert"`, always mounted) shows a refusal.
-  Under the strips, `audio-mixer-track-hint` says most receivers play Track 1.
+  An unavailable saved row, including the main input, shows Remove instead of
+  a switch. Under the strips, `audio-mixer-track-hint` says most receivers play
+  Track 1.
 - The main input is the backend's: the picker's input, Auto's resolution, or
-  the embedded audio when the picker defers to the source. Its strip is always
-  on and its switch disabled with the reason beside it. Without a main input,
-  no other strip can be turned on. At `max_inputs` inputs in the mix (a saved
-  input with no strip, gone or unavailable, still counts), the others cannot be
-  turned on and say the mix is full.
-- The main input is always in the mix Start sends, decided where it is used,
-  never by a follow-up save: the backend's `effectiveAudioInputs` adds a main
-  input outside the saved mix first at its defaults on Track 1 (the old main
-  input stays an ordinary input), or in a full mix gives it the first entry's
-  place and tracks. The strips show the same mix. Opening Live never saves;
-  only an edit of an audio control saves, and it saves the mix shown.
-- A pick in the audio picker sends only `setConfig({ asrc, audio_pick: true })`.
+  the embedded audio when the picker defers to the source. When available, its
+  strip is on with its switch disabled and the reason beside it. Without a
+  main input, no other strip can be turned on. The UI disables more switches
+  when its active count reaches `max_inputs`; it excludes only entries listed
+  in `status.audio_mix_excluded`. The server also counts reserved saved slots
+  when admitting a new entry, and can refuse it even if a switch was enabled.
+- "No audio" sends no audio: Start sends `audio.mode: "none"` and no inputs
+  whatever mix is saved, and the saved mix comes back with the next pick. On an
+  RTMP or SRT ingest the Source card keeps `audio-source-select` (live,
+  `audio-source-readonly`) reading "No audio" instead of
+  `audio-source-embedded`, and the Audio dialog and the live summary say "No
+  audio" too. While a stream runs, the summary says it from the session's own
+  `audio_off_active`, not from the pick saved for the next Start; a session that
+  does not report it is read by the saved pick.
+- When Start uses a saved mix, the backend's `effectiveAudioInputs` adds an
+  available main input outside that mix first at its defaults on Track 1, or
+  gives it the first available entry's place and tracks if the active mix is
+  full. It does not insert an unavailable main input that is outside the saved
+  mix. This projection does not write to disk; opening Live and starting a
+  stream do not save the projection.
+- An audio picker change first sends `setConfig({ asrc, audio_pick: true })`.
   The backend decides the membership in the same synchronous write, against its
   own current saved mix and current main input (Auto's resolution included):
   a device outside the mix joins it, and in a full mix it replaces the main
-  input it actually replaces and takes its tracks. Quick successive picks and a
-  stale second tab therefore compose. A refused mix retries with `asrc` alone,
-  so the pick is never lost; a pick already in the mix changes only `asrc`.
+  input it actually replaces and takes its tracks. Surviving inputs keep their
+  saved relative order. An unavailable source or a pick that exceeds the
+  saved slot limit restores the previous selection and shows the refusal,
+  without retrying. Other mix refusals still retry with `asrc` alone. A pick
+  already in the mix changes only `asrc`. Start stays pending until the picker
+  saves settle, including newer picks made while waiting, and uses the settled
+  selection. A refusal of the pick Start waits for, or a refusal received
+  during the wait, cancels that Start. A superseded refusal already shown
+  before the press does not.
 - The rule itself is `audioMixWithPrimary` in `@ceraui/rpc/schemas`, shared by
   the backend and the strips.
 - Meters: before going live, the main strip carries today's meter (the
@@ -471,13 +526,18 @@ must keep that ABI.
   device composes each delta on its own current saved mix in one synchronous
   write (main input first, `audio_inputs` cleared once only the main input is
   left at its defaults), so edits and picks from several tabs never drop one
-  another. An unanswered edit shows as the choice; a refused one puts the
-  previous state back.
+  another. An unanswered edit shows as the choice for that input and control.
+  A subsequent click starts from that choice, even before a reply. Only the
+  latest reply for the control settles it: a success shows the applied value
+  unless a newer broadcast changed or cleared that field, and a refusal
+  restores the confirmed value and describes the affected control.
 - Live on a session whose status says `audio_mix_active`, level, mute and
   delay call `streaming.setAudioMix` with only the changed field (the level
   at most every 100 ms while dragging and once on release), and the values the
-  device applied win. A level still queued when the mix session ends (Stop, or
-  the session stops mixing) or the mixer unmounts is dropped, never sent. The switches and chips are disabled and described by
+  device applied win until a newer config value for that control arrives. Stop
+  or a replacement session discards pending live choices and ignores their late
+  replies. A level still queued when the mix session ends or the mixer unmounts
+  is dropped, never sent. The switches and chips are disabled and described by
   `audio-mixer-next-start` ("Applies on next start"). Live on a session started
   without the mix, every strip control is disabled with that text. While a mix
   session runs, the source picker is read-only with `audio-source-mix-locked`.
@@ -487,9 +547,10 @@ must keep that ABI.
   `audio_inputs_too_many`, `audio_tracks_invalid`, `audio_tracks_gap`,
   `audio_gain_range`, `audio_delay_range` and `audio_mix_active`); any other
   token, such as an engine refusal, reads as a generic refusal and never as the
-  raw token. The UI refuses a track change or a delay the backend would refuse,
-  in the backend's order and with the same copy, and sends nothing. The track
-  check reads the whole mix, saved inputs with no strip included.
+  raw token. The server owns validation. The UI checks delay locally and
+  prechecks track edits when there are no excluded legs. When an excluded leg
+  is present, it sends the track delta for the server to validate against the
+  effective mix rather than treating unavailable routing as active.
 - The mock backend does not bridge `audio-level` to the main socket (its meter
   bridge is skipped under mocks), so `audio-mixer.spec.ts` injects that frame
   when it checks the per-input meters.
@@ -542,8 +603,10 @@ must keep that ABI.
   (`compositionRectFits` in `@ceraui/rpc/schemas`); a rectangle sent with an
   explicit preset layout is a contradiction and is refused. Every refusal
   happens before anything is written: `composition_geometry_unsupported`,
-  `composition_rect_invalid`, `composition_unsupported`, or `composition_off`
-  for a change to a composition the device no longer has.
+  `composition_rect_invalid`, `composition_unsupported`, `composition_off`
+  for a change to a composition the device no longer has, or, live,
+  `composition_running_unknown` for a layout-only change to a stream CeraUI
+  adopted after a restart (its copy says to stop and start the stream).
 - Every composition write of a tab, from the card and the designer alike,
   goes through one ordered lane (`lib/streaming/compositionWrites.svelte.ts`):
   one write in flight at a time, in the order made. A placement released
@@ -555,19 +618,30 @@ must keep that ABI.
   or the engine's outcome; the designer then falls back to the device's saved
   rectangle, in an alert over the picture that is mounted for the whole
   session.
-- Start and Stop go through the same lane (`SystemHelper.startStreaming` and
-  `stopStreaming`, which the Live bar, the stop watchdog, its Retry and the
-  toast host all use, and `UnconfirmedStreamBand`'s Stop). One rule holds at
-  every session change: a Start or a Stop drops nothing; a write made before it
-  is sent before it and one made after it is sent after its answer. So a
-  placement released just before Start is saved first and Start runs it; one
-  released just before Stop changes the running stream first and the next
-  Start begins from it. A Start or a Stop waits only for a write, never for an
-  earlier Start or Stop, so a redispatched Stop still reaches a device that has
-  not answered the first. Only a newer composition write drops a waiting
-  placement, the round-2 rule, wherever the transitions fall.
-- Whether a write changes the running stream is decided when the lane SENDS
-  it: `apply_now: true` while the device reports a live stream
+- Start waits for earlier composition writes. A confirmed End through the
+  Live bar, the toast host, or unconfirmed-stream Retry waits for the layout
+  RPC's reply or 30-second timeout and saves the layouts already waiting at
+  the press without applying them live. If the first write times out, Stop is
+  sent first. Queued saves are attempted once on the same link. A refusal or
+  unconfirmed save appears in a toast even if the preview is closed. Start
+  waits only for that attempt to settle. Stop drops feedback from the held edit,
+  and newer queued transitions cannot send ahead of Stop. This does not delay
+  Stop behind other live setting changes. A watchdog read or resend is not a
+  new operator intent and does not reclassify queued edits.
+- When status carries `stop_authority: true` at the press or at any read during
+  that Stop, the device settles its own Stop and may adopt another live stream
+  when the target ends. The stop watchdog then only reads for the rest of that
+  Stop, even if a rollback later clears the field: it never resends by itself,
+  and only its Retry (a person's press) sends again. The field travels with
+  `stream_lifecycle`: a lifecycle frame or full pull without it clears it.
+  Without the field the watchdog keeps its one resend.
+- A save-only entry never sends `apply_now`, even if a Start answers before the
+  entry is sent. If reconnect withdraws Stop before it is sent, or Stop fails,
+  the entries marked at the press still only save. If the stream keeps running,
+  the controls can show the new saved value while the video still uses the old
+  one, until the operator edits the control again or the stream restarts.
+  For other writes the lane decides when it SENDS them:
+  `apply_now: true` while the device reports a live stream
   (`getIsStreaming`) or right after this tab's Start was answered, before that
   status arrives. Callers pass no directive. Sending `apply_now` to an idle
   device only saves; a live write without it would be saved for the next Start
@@ -580,8 +654,8 @@ must keep that ABI.
   radio, `composition-layout-custom`. Choosing it sends `custom` alone; the
   device takes the rectangle of the preset it has saved. With the preview
   closed the radio is described by `live.layout.openPreviewToPlace`.
-- Under mocks, a live layout-only change reaches the mock engine
-  (`changeMockComposition`), as `set-audio-mix` does.
+- Under mocks, Start records the launch, and a live layout-only change
+  reaches the mock engine (`changeMockComposition`), as `set-audio-mix` does.
 
 #### The final design pass [EXISTS]
 

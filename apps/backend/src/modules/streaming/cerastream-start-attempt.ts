@@ -4,7 +4,9 @@ import {
 	type CerastreamClient,
 	CerastreamConnectionError,
 	CerastreamRpcError,
+	CHANGE_RECEIPT_FEATURE,
 	compositionLayoutSchema,
+	LIFECYCLE_AUTHORITY_FEATURE,
 	RPC_ERROR_NUMERIC,
 	type RpcErrorCode,
 	rpcErrorCodeSchema,
@@ -25,13 +27,30 @@ export function hasStartRpcCode(error: unknown, code: RpcErrorCode): boolean {
 export async function supportsScopedStart(
 	client: CerastreamClient,
 ): Promise<boolean> {
+	return (await negotiateStart(client)).scoped;
+}
+
+/** Scoped Start and lifecycle authority, read from this connection's own peer. */
+export async function negotiateStart(client: CerastreamClient): Promise<{
+	readonly scoped: boolean;
+	readonly authority: boolean;
+	readonly changeReceipts: boolean;
+}> {
 	// Known older schemas predate Prepare/Cancel; preserve their launch traffic.
 	// A newer or unrecognized version still needs affirmative socket evidence.
 	if (Bun.semver.satisfies(client.hello.schema_version, "<0.25.0"))
-		return false;
+		return { scoped: false, authority: false, changeReceipts: false };
 	try {
 		const { features } = await client.getCapabilities();
-		return features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
+		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
+		return {
+			scoped,
+			changeReceipts: features?.includes(CHANGE_RECEIPT_FEATURE) === true,
+			authority:
+				scoped &&
+				client.hello.instance_id !== undefined &&
+				features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true,
+		};
 	} catch (error) {
 		throw new CerastreamConnectionError(
 			"Could not confirm streaming engine capabilities",
@@ -66,12 +85,15 @@ export function startRefusedBeforeAdmission(
 	)
 		return true;
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
-	// Wire decode and the two audited geometry shapes precede admission.
+	// Wire decode and the two audited geometry shapes precede admission
+	// (0.30.0 audited at 43915884 and 0.31.0 at 4506b1ff: every Start route validates first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
 		schemaVersion !== "0.25.0" &&
-		schemaVersion !== "0.26.0"
+		schemaVersion !== "0.26.0" &&
+		schemaVersion !== "0.30.0" &&
+		schemaVersion !== "0.31.0"
 	)
 		return false;
 	const composition = params.composition;
@@ -82,9 +104,14 @@ export function startRefusedBeforeAdmission(
 	);
 }
 
+/** The engine's typed answer that it cancelled this Start itself. */
+export function startCancelledByEngine(error: unknown): boolean {
+	return hasStartRpcCode(error, codes["cerastream.state.start_cancelled"]);
+}
+
 export function scopedStartRefused(error: unknown): boolean {
 	return (
 		hasStartRpcCode(error, codes["cerastream.state.not_owner"]) ||
-		hasStartRpcCode(error, codes["cerastream.state.start_cancelled"])
+		startCancelledByEngine(error)
 	);
 }

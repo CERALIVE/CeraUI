@@ -1,3 +1,4 @@
+import { InterfaceReplacedError } from "../interface-effect.ts";
 import { SteeringUnavailableError } from "./contracts.ts";
 
 export function routeUnavailable(
@@ -13,8 +14,9 @@ export function routeUnavailable(
 export function asRouteError(
 	ifname: string,
 	error: unknown,
-): SteeringUnavailableError {
-	return error instanceof SteeringUnavailableError
+): SteeringUnavailableError | InterfaceReplacedError {
+	return error instanceof InterfaceReplacedError ||
+		error instanceof SteeringUnavailableError
 		? error
 		: routeUnavailable(
 				ifname,

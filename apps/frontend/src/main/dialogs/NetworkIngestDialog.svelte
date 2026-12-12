@@ -207,7 +207,7 @@ const toggleLabels = $derived({
 } satisfies Record<Protocol, string>);
 </script>
 
-<AppDialog bind:open description={m["settings.dialogs.sources.description"]()} hideFooter icon={Radio} title={m["settings.dialogs.sources.title"]()}>
+<AppDialog bind:open description={m["settings.networkIngest.desc"]()} hideFooter icon={Radio} title={m["settings.dialogs.sources.title"]()}>
 	<div class="space-y-5">
 		{#if unavailable}
 			<div

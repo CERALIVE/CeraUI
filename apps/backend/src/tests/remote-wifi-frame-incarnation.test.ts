@@ -10,6 +10,7 @@ import {
 } from "../modules/remote-control/status-relay.ts";
 import { broadcastMsg } from "../rpc/compat.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
+import { disconnectRemote } from "./helpers/remote-privacy-socket.ts";
 import { StubRemoteSocket, statusClient } from "./helpers/status-client.ts";
 
 mock.module("ws", () => ({ default: StubRemoteSocket }));
@@ -33,6 +34,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	disconnectRemote();
 	for (const result of intervals.mock.results) {
 		if (result.type === "return") clearInterval(result.value);
 	}

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call } from "@orpc/server";
 import { queryLogs } from "../modules/device-logs/query.ts";
@@ -199,7 +200,7 @@ test("bundle-only timeout reports READ_FAILED and does not free either unreaped 
 });
 
 test("Clear fails a same-socket Raw replacement before either holder reaps", async () => {
-	const directory = mkdtempSync(join(import.meta.dir, ".raw-slot-clear-"));
+	const directory = mkdtempSync(join(tmpdir(), ".raw-slot-clear-"));
 	fixture.epoch.mockRestore();
 	setLogSettingsDirForTest(directory);
 	let reopen: (() => void) | undefined;

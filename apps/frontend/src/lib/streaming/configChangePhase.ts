@@ -11,17 +11,19 @@ export type ConfigChangeView =
 /**
  * Fold one `config-change` push onto the rendered view, fencing stale attempts.
  *
- * Two rules, and the SECOND one exists because of a real defect class: a phase
- * can fire before anyone is listening. A client that connects mid-transaction
- * never saw `applying`, so refusing every terminal phase without a known
- * current attempt would silently swallow the only outcome the operator gets.
- * An unknown attempt is therefore ADOPTED; only a terminal phase contradicting
- * a KNOWN current attempt is dropped as stale.
+ * An engine verdict may be the first event a mid-transaction tab sees.
+ * A display retirement, unlike a verdict, only affects a matching pending view.
  */
 export function reduceConfigChange(
 	current: ConfigChangeView,
 	incoming: ConfigChangeState,
 ): ConfigChangeView {
+	if (incoming.phase === "retired")
+		return current?.phase === "applying" &&
+			current.attemptId === incoming.attemptId
+			? undefined
+			: current;
+
 	const next: ConfigChangeView = {
 		attemptId: incoming.attemptId,
 		phase: incoming.phase,

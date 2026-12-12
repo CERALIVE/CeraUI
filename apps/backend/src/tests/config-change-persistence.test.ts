@@ -47,6 +47,13 @@ import {
 } from "../modules/config.ts";
 import { refreshNetworkIngestInfo } from "../modules/network/network-ingest.ts";
 import {
+	defaultArmedStreamMarkerDeps,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
+	readArmedStreamMarker,
+	writeArmedStreamMarker,
+} from "../modules/streaming/armed-stream-marker.ts";
+import {
 	resetBluetoothAudioForTest,
 	setBluetoothAudioDepsForTest,
 } from "../modules/streaming/bluetooth-audio.ts";
@@ -76,6 +83,7 @@ import {
 	getSourcesMessage,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
+import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
 import {
 	createStreamSessionOrchestrator,
 	type EngineConfigChangeOutcome,
@@ -85,7 +93,7 @@ import {
 import type { EngineRuntimeState } from "../modules/streaming/streaming-backend.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
-import { engineDevice, osmo } from "./helpers/dual-mode-camera.ts";
+import { engineDevice, OSMO_MODES, osmo } from "./helpers/dual-mode-camera.ts";
 
 function makeContext(): RPCContext {
 	const ws = {
@@ -1184,6 +1192,74 @@ describe("a source switch owns its derived override residue", () => {
 		).toBe(true);
 		return onDisk();
 	}
+
+	test.each([
+		{
+			source: "video2",
+			pipeline: "libuvch264",
+			selected_video_input: "video2",
+			source_stable_id: "usb:second-camera",
+		},
+		{
+			source: "hdmi",
+			pipeline: "hdmi",
+			selected_video_input: undefined,
+			source_stable_id: undefined,
+		},
+	])(
+		"an applied switch to $source updates the restoration identity",
+		async (next) => {
+			applyObservedEngineDevices([
+				osmo(),
+				engineDevice(
+					"video2",
+					"uvc_h264",
+					OSMO_MODES,
+					"Second camera",
+					"usb:second-camera",
+				),
+			]);
+			const launch = await seed({ source: "video1" });
+			await stream(session());
+			const previousPin = pinnedLaunchedAudio();
+			const markerPath = defaultArmedStreamMarkerDeps.markerPath;
+			Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+				value: join(dir, "armed.json"),
+			});
+			try {
+				pinLaunchedAudio({ ...acceptStartAudio().config, ...launch });
+				writeArmedStreamMarker({
+					armedAt: 1,
+					bootId: "test-boot",
+					config: launch,
+				});
+				const result = await call(
+					setConfigProcedure,
+					{ source: next.source, apply_now: true },
+					{ context: makeContext() },
+				);
+
+				expect(result.configChange?.result).toBe("applied");
+				for (const config of [
+					await onDisk(),
+					readArmedStreamMarker()?.config,
+					pinnedLaunchedAudio(),
+				]) {
+					expect({
+						source: config?.source,
+						pipeline: config?.pipeline,
+						selected_video_input: config?.selected_video_input,
+						source_stable_id: config?.source_stable_id,
+					}).toEqual(next);
+				}
+			} finally {
+				pinLaunchedAudio(previousPin);
+				Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+					value: markerPath,
+				});
+			}
+		},
+	);
 
 	for (const pick of PICKS) {
 		for (const state of Object.keys(ENTER) as LifecycleState[]) {

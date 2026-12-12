@@ -101,8 +101,8 @@ function append(
 	record: DeviceEvent | EventBootRecord,
 	ring: Ring,
 	deps: EventStoreDeps & { readonly sync: boolean },
-): void {
-	contain(deps, undefined, () => {
+): boolean {
+	return contain(deps, false, () => {
 		const parsed = ring.schema.safeParse(record);
 		if (!parsed.success) throw new TypeError("invalid record");
 		const io = deps.fs ?? fs;
@@ -151,14 +151,16 @@ function append(
 		} finally {
 			io.closeSync(fd);
 		}
+		return true;
 	});
 }
 
+/** `false` when the record could not be written (or synced); the store logged why. */
 export function appendEvent(
 	event: DeviceEvent,
 	options: EventStoreDeps & { readonly sync: boolean },
-): void {
-	append(event, EVENTS, options);
+): boolean {
+	return append(event, EVENTS, options);
 }
 
 export function appendBoot(

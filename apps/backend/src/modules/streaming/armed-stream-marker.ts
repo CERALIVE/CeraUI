@@ -57,6 +57,11 @@
  */
 
 import fs from "node:fs";
+import {
+	compositionConfigSchema,
+	failoverRatePolicyInputSchema,
+	startAttemptIdSchema,
+} from "@ceralive/cerastream";
 
 import {
 	type RecoveryFailureReason,
@@ -64,7 +69,9 @@ import {
 	type StreamStopCause,
 } from "@ceraui/rpc/events";
 import {
+	audioBackendSchema,
 	audioCodecSchema,
+	audioInputSettingSchema,
 	inputModeSchema,
 	type LifecycleState,
 } from "@ceraui/rpc/schemas";
@@ -72,6 +79,7 @@ import { z } from "zod";
 
 import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
 import {
+	balancerSchema,
 	framerateSchema,
 	relayProtocolSchema,
 	resolutionSchema,
@@ -79,6 +87,7 @@ import {
 	videoPassthroughSchema,
 } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
+import type { StartAudio } from "./start-audio.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
 
 export const ARMED_STREAM_MARKER_FILE = "stream.armed.json";
@@ -103,6 +112,15 @@ const armedStreamConfigSchema = z.object({
 	pipeline: z.string().optional(),
 	acodec: audioCodecSchema.optional(),
 	asrc: z.string().optional(),
+	/** `null` says the stream runs without a mix; absent, nothing was recorded. */
+	audio_inputs: z.array(audioInputSettingSchema).nullable().optional(),
+	audio_backend: audioBackendSchema.optional(),
+	/** Picker keys at the recorded launch, with engine-proven physical identities. */
+	audio_physical_ids: z.record(z.string().min(1), z.string().min(1)).optional(),
+	/** Address-bound inputs may start unchanged but cannot be identified on restore. */
+	audio_unverified_ids: z.array(z.string().min(1)).optional(),
+	/** The engine acknowledged a live switch to its silence leg. */
+	audio_silenced: z.boolean().optional(),
 	relay_server: z.string().optional(),
 	relay_account: z.string().optional(),
 	relay_streamid_override: z.string().optional(),
@@ -120,8 +138,47 @@ const armedStreamConfigSchema = z.object({
 	source_stable_id: z.string().optional(),
 	selected_video_input: z.string().optional(),
 	input_mode: inputModeSchema.optional(),
+	composition: compositionConfigSchema.optional(),
+	balancer: balancerSchema.optional(),
+	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
 });
 export type ArmedStreamConfig = z.infer<typeof armedStreamConfigSchema>;
+
+/** What a marker omits, the stream ran without: a launch never fills it from a save. */
+export const ARMED_STREAM_FIELDS = armedStreamConfigSchema.keyof().options;
+
+type LaunchedAudio = StartAudio["config"] &
+	Omit<ArmedStreamConfig, keyof StartAudio["config"]> & {
+		/** The engine's reserved UUID, not its diagnostic session counter. */
+		readonly engineAttemptId?: string;
+	};
+let launchedAudio: LaunchedAudio | undefined;
+let launches = 0;
+
+/**
+ * The request the latest launch actually sent (its audio as pressed, and the rest of
+ * the stream), kept current by the live changes the engine acknowledged, which a
+ * restoration brings back whatever was saved meanwhile. Undefined when no launch of
+ * this process can be the running stream.
+ */
+export function pinLaunchedAudio(audio: LaunchedAudio | undefined): void {
+	launchedAudio = audio;
+	launches += 1;
+}
+
+export function pinnedLaunchedAudio(): LaunchedAudio | undefined {
+	return launchedAudio;
+}
+
+export function noteLaunchedEngineAttempt(id: string): void {
+	if (launchedAudio !== undefined && startAttemptIdSchema.safeParse(id).success)
+		launchedAudio = { ...launchedAudio, engineAttemptId: id };
+}
+
+/** Which launch a reply answers: a launch or a Stop moves it, a live follow never. */
+export function launchedStreamToken(): number {
+	return launches;
+}
 
 export {
 	RECOVERY_FAILURE_REASONS,
@@ -154,6 +211,7 @@ const armedStreamMarkerSchema = z.object({
 	armedAt: z.number(),
 	bootId: z.string().min(1),
 	config: armedStreamConfigSchema,
+	engineAttemptId: startAttemptIdSchema.optional(),
 	/**
 	 * Recorded because it is useful in a journal, and read by NOTHING. See the
 	 * module header for why the engine session id cannot gate anything.
@@ -170,6 +228,30 @@ const armedStreamMarkerSchema = z.object({
 	attempt: restorationAttemptSchema.optional(),
 });
 export type ArmedStreamMarker = z.infer<typeof armedStreamMarkerSchema>;
+
+/** Unlike restoration hints, a failed receipt read must not mean "disarmed". */
+function readArmedForReceipt(): ArmedStreamMarker | undefined {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT")
+			return undefined;
+		throw error;
+	}
+	if (raw === "") return undefined;
+	const marker = armedStreamMarkerSchema.parse(JSON.parse(raw));
+	return marker.armedAt === retiredArmedAt ? undefined : marker;
+}
+
+export function armedStreamReceiptIdentity():
+	| Pick<ArmedStreamMarker, "armedAt" | "bootId">
+	| undefined {
+	const marker = readArmedForReceipt();
+	return marker === undefined
+		? undefined
+		: { armedAt: marker.armedAt, bootId: marker.bootId };
+}
 
 /** File I/O seam — mirrors `config-change-staging.ts` `StagingDeps`. */
 export type ArmedStreamMarkerDeps = {
@@ -204,25 +286,37 @@ export const defaultArmedStreamMarkerDeps: ArmedStreamMarkerDeps = {
 	removeMarker: (path) => {
 		try {
 			fs.unlinkSync(path);
-		} catch {
+		} catch (err) {
 			// Already gone — clearing an absent marker is the desired end state.
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+			// Undeletable: emptied in place, it reads as no marker after any restart.
+			fs.truncateSync(path);
 		}
 	},
 	readBootId: () => readSystemBootId(),
 };
 
+/** A marker this process could neither delete nor empty; it is never restored. */
+let retiredArmedAt: number | undefined;
+
 export function readArmedStreamMarker(
 	deps: ArmedStreamMarkerDeps = defaultArmedStreamMarkerDeps,
 ): ArmedStreamMarker | undefined {
 	const raw = deps.readMarker(deps.markerPath);
-	if (raw === undefined) return undefined;
+	if (raw === undefined || raw.length === 0) return undefined;
+	let marker: ArmedStreamMarker;
 	try {
-		return armedStreamMarkerSchema.parse(JSON.parse(raw));
+		marker = armedStreamMarkerSchema.parse(JSON.parse(raw));
 	} catch (err) {
 		logger.warn("discarding an unreadable armed-stream marker", { err });
-		deps.removeMarker(deps.markerPath);
+		try {
+			deps.removeMarker(deps.markerPath);
+		} catch {
+			// An unreadable marker is absent whether or not it could be removed.
+		}
 		return undefined;
 	}
+	return marker.armedAt === retiredArmedAt ? undefined : marker;
 }
 
 export function writeArmedStreamMarker(
@@ -238,18 +332,112 @@ export function writeArmedStreamMarker(
 			deps.markerPath,
 			JSON.stringify(armedStreamMarkerSchema.parse(marker)),
 		);
+		retiredArmedAt = undefined;
 	} catch (err) {
 		// A stream that is live must never fail because its recovery hint could
-		// not be written. The worst case is the pre-existing behaviour: an engine
-		// death ends the session and nothing restores it.
-		logger.warn("could not write the armed-stream marker", { err });
+		// not be written, and the marker left behind no longer describes it: it is
+		// retired, so an engine death ends the session rather than restoring an
+		// older stream.
+		logger.error("could not write the armed-stream marker; retiring it", {
+			err,
+		});
+		clearArmedStreamMarker(deps);
 	}
+}
+
+/**
+ * A live change the engine acknowledged is part of the running stream, so a
+ * restoration brings it back: the pin carries it into a marker still to be armed,
+ * the marker carries it past a backend restart, after which the adopted stream has
+ * no pin and only the marker follows. An `undefined` value is a cleared field.
+ */
+export function followLiveAudio(
+	change: Partial<LaunchedAudio>,
+	deps: ArmedStreamMarkerDeps = defaultArmedStreamMarkerDeps,
+): void {
+	if (Object.keys(change).length === 0) return;
+	if (launchedAudio !== undefined)
+		launchedAudio = { ...launchedAudio, ...change };
+	const marker = readArmedStreamMarker(deps);
+	if (marker === undefined) return;
+	writeArmedStreamMarker(
+		{ ...marker, config: { ...marker.config, ...change } },
+		deps,
+	);
+}
+
+/** Keep the confirmed capture identity together, including clearing an old anchor. */
+export function followLiveVideo(
+	change: Partial<
+		Pick<
+			ArmedStreamConfig,
+			| "pipeline"
+			| "selected_video_input"
+			| "input_mode"
+			| "resolution"
+			| "framerate"
+			| "video_codec"
+			| "composition"
+		>
+	>,
+	selection?: { readonly source: string; readonly stableId: string | null },
+	follow: (change: Partial<LaunchedAudio>) => void = followLiveAudio,
+): void {
+	follow(
+		selection === undefined
+			? change
+			: {
+					...change,
+					source: selection.source,
+					source_stable_id: selection.stableId ?? undefined,
+				},
+	);
+}
+
+/** A receipt may follow only the eligible marker this Apply was staged against. */
+export function followReceiptedChange(
+	change: Partial<LaunchedAudio>,
+	identity: Pick<ArmedStreamMarker, "armedAt" | "bootId"> | undefined,
+): void {
+	if (identity === undefined || Object.keys(change).length === 0) return;
+	const deps = defaultArmedStreamMarkerDeps;
+	const marker = readArmedForReceipt();
+	if (
+		marker === undefined ||
+		marker.armedAt !== identity.armedAt ||
+		marker.bootId !== identity.bootId ||
+		marker.bootId !== deps.readBootId() ||
+		marker.attempt !== undefined ||
+		marker.plannedShutdown !== undefined
+	)
+		return;
+	deps.writeMarker(
+		deps.markerPath,
+		JSON.stringify(
+			armedStreamMarkerSchema.parse({
+				...marker,
+				config: { ...marker.config, ...change },
+			}),
+		),
+	);
+	if (launchedAudio !== undefined)
+		launchedAudio = { ...launchedAudio, ...change };
 }
 
 export function clearArmedStreamMarker(
 	deps: ArmedStreamMarkerDeps = defaultArmedStreamMarkerDeps,
 ): void {
-	deps.removeMarker(deps.markerPath);
+	const marker = readArmedStreamMarker(deps);
+	try {
+		deps.removeMarker(deps.markerPath);
+	} catch (err) {
+		// Neither deleted nor emptied: at least this process never restores it.
+		if (marker !== undefined) retiredArmedAt = marker.armedAt;
+		logger.error(
+			"could not clear the armed-stream marker; this process will not restore it",
+			{ err },
+		);
+	}
 }
 
 /**
@@ -262,6 +450,7 @@ export function noteStreamStopped(
 	deps: ArmedStreamMarkerDeps = defaultArmedStreamMarkerDeps,
 ): void {
 	if (cause !== "operator") return;
+	pinLaunchedAudio(undefined);
 	clearArmedStreamMarker(deps);
 }
 

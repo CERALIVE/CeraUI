@@ -15,6 +15,7 @@
  *     enable switch stays locked, with the locked text beside it;
  *   • idle, the same tap is the unchanged plain save (no `apply_now`).
  */
+import { m } from "@ceraui/i18n/svelte";
 import type {
 	CaptureStreamSource,
 	ConfigMessage,
@@ -61,10 +62,12 @@ const configChange = vi.hoisted(() => ({
 }));
 // The device's own word on the session, which the composition lane reads when
 // it sends a write.
-const session = vi.hoisted(() => ({ streaming: false }));
+const session = vi.hoisted(() => ({ streaming: false, reconfiguring: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfigChange: () => configChange.view,
 	getIsStreaming: () => session.streaming,
+	getStatus: () =>
+		session.reconfiguring ? { stream_lifecycle: "reconfiguring" } : undefined,
 }));
 vi.mock("$lib/stores/navigation-lazy", () => ({
 	navigateToDestination: () => undefined,
@@ -87,6 +90,7 @@ afterEach(() => {
 	cleanup();
 	setConfig.mockReset();
 	configChange.view = undefined;
+	session.reconfiguring = false;
 });
 
 function capture(id: string, displayName: string): CaptureStreamSource {
@@ -229,6 +233,24 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 			"The device couldn't use those settings.",
 		);
 		expect(reason.closest('[role="alert"]')).not.toBeNull();
+	});
+
+	it("streaming: a layout the device refuses for a stream it did not launch checks the previous radio again and says to restart", async () => {
+		setConfig.mockResolvedValue({
+			success: false,
+			error: "composition_running_unknown",
+			applied: {},
+		});
+		renderCard(true);
+
+		await fireEvent.click(radio("pbp-left-right"));
+
+		const reason = await screen.findByText(
+			m["live.layout.error.composition_running_unknown"](),
+		);
+		expect(reason.closest('[role="alert"]')).not.toBeNull();
+		expect(radio("pip-top-right").getAttribute("aria-checked")).toBe("true");
+		expect(radio("pbp-left-right").getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("streaming: a refusal whose reason the device did not name offers View logs in its band", async () => {
@@ -491,6 +513,14 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 				.getByTestId("composition-layout-selector")
 				.getAttribute("aria-busy"),
 		).toBe("true");
+		expect(radio("pbp-left-right").hasAttribute("disabled")).toBe(true);
+		await fireEvent.click(radio("pbp-left-right"));
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+
+	it("streaming: the current lifecycle also holds writes before engine admission", async () => {
+		session.reconfiguring = true;
+		renderCard(true);
 		expect(radio("pbp-left-right").hasAttribute("disabled")).toBe(true);
 		await fireEvent.click(radio("pbp-left-right"));
 		expect(setConfig).not.toHaveBeenCalled();

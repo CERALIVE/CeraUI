@@ -32,15 +32,22 @@ export type EquivalenceFixture = {
 	readonly publication?: () => Promise<void>;
 };
 
-// P's only allowed byte delta is the optional field on each Wi-Fi row.
+// The recorded legacy transcript predates these additive display observations.
 function legacyWifiStatus(rows: unknown): unknown {
 	if (typeof rows !== "object" || rows === null) return rows;
 	return Object.fromEntries(
 		Object.entries(rows).map(([id, row]) => {
-			if (typeof row !== "object" || row === null || !("incarnation" in row)) {
+			if (typeof row !== "object" || row === null) {
 				return [id, row];
 			}
-			const { incarnation: _incarnation, ...legacy } = row;
+			const {
+				incarnation: _incarnation,
+				leaving: _leaving,
+				observed_mode: _observedMode,
+				usb: _usb,
+				addressSuffix: _addressSuffix,
+				...legacy
+			} = row as Record<string, unknown>;
 			return [id, legacy];
 		}),
 	);
@@ -157,7 +164,7 @@ export async function radioEquivalenceTranscript(
 	}
 	const realSink = compat.broadcastMsg;
 	const sink = spyOn(compat, "broadcastMsg").mockImplementation(
-		(type, data, activeMin, authedOnly) => {
+		(type, data, activeMin, authedOnly, relayData) => {
 			if (
 				phase !== "cleanup" &&
 				type === "status" &&
@@ -174,7 +181,7 @@ export async function radioEquivalenceTranscript(
 					}),
 				});
 			}
-			realSink(type, data, activeMin, authedOnly);
+			realSink(type, data, activeMin, authedOnly, relayData);
 		},
 	);
 	restorers.push(() => sink.mockRestore());

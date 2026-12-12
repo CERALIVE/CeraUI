@@ -42,6 +42,13 @@ import { dnsCacheResolve, dnsCacheValidate } from "./dns.ts";
 import { resolveDefaultRouteInterface } from "./gateway-default-interface.ts";
 import { recoverNaturalGateway } from "./gateway-natural-recovery.ts";
 import { gatewayRoutePreference } from "./gateway-route-lifecycle.ts";
+import {
+	captureInterface,
+	coalesceInterfaceReread,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "./interface-effect.ts";
 import { CONNECTIVITY_CHECK_DOMAIN, checkConnectivity } from "./internet.ts";
 import { naturalUplinkRecovery } from "./natural-uplink-recovery.ts";
 import { getNetworkInterfaces } from "./network-interfaces.ts";
@@ -83,13 +90,18 @@ export type GatewayElectionDeps = {
 	readonly interfaces: typeof getNetworkInterfaces;
 	readonly eligible: (ifname: string) => boolean;
 	readonly defaultInterface: typeof resolveDefaultRouteInterface;
-	readonly installRoute: (ifname: string, family: 4 | 6) => Promise<void>;
+	readonly installRoute: (
+		ifname: string,
+		family: 4 | 6,
+		current: InterfaceCheck,
+	) => Promise<void>;
 	readonly releaseRoutes?: (
 		condition?: DefaultRouteReleaseCondition,
 	) => Promise<void>;
 	readonly probes: ConnectivityProbes;
 	readonly routeRunner?: typeof run;
 	readonly now?: () => number;
+	readonly onReplacement?: () => void;
 };
 
 function defaultGatewayElectionDeps(): GatewayElectionDeps {
@@ -103,8 +115,8 @@ function defaultGatewayElectionDeps(): GatewayElectionDeps {
 		interfaces: getNetworkInterfaces,
 		eligible: isUplinkClientSteeringEligible,
 		defaultInterface: resolveDefaultRouteInterface,
-		installRoute: (ifname, family) =>
-			gatewayRoutePreference.apply(ifname, family),
+		installRoute: (ifname, family, current) =>
+			gatewayRoutePreference.apply(ifname, family, current),
 		releaseRoutes: (condition) =>
 			condition
 				? gatewayRoutePreference.release(condition)
@@ -151,9 +163,37 @@ export async function updateGw(
 	const candidates = eligibleProbeCandidates(netif).filter((candidate) =>
 		deps.eligible(candidate.name),
 	);
+	const netdevs = new Map(
+		candidates.map((candidate) => [
+			candidate.name,
+			captureInterface(candidate.name),
+		]),
+	);
+	let invalidated = false;
+	const isCurrent = (candidate: (typeof candidates)[number]) => {
+		const live = deps.interfaces()[candidate.name];
+		const current =
+			live?.ip === candidate.ip &&
+			deviceBoundProbeExclusionReason(live) === undefined &&
+			deps.eligible(candidate.name) &&
+			netdevs.get(candidate.name)?.() === true;
+		if (!current) invalidated = true;
+		return current;
+	};
 
+	const replaced = () => {
+		deps.onReplacement?.();
+		return false;
+	};
 	const defaultIf = await deps.defaultInterface(4);
-	const recovery = await recoverNaturalGateway(deps, candidates);
+	const recovery = await recoverNaturalGateway(
+		deps,
+		candidates,
+		isCurrent,
+	).catch((error: unknown) => {
+		if (error instanceof InterfaceReplacedError) return replaced();
+		throw error;
+	});
 	if (recovery !== undefined) {
 		if (recovery) {
 			recordInternetConnectivity(true);
@@ -202,13 +242,17 @@ export async function updateGw(
 		addrs,
 		candidates,
 		deps.probes,
+		isCurrent,
 	);
 	logConnectivityElection(election);
 
-	const goodIf = election.elected?.name;
+	const elected = election.elected;
+	const goodIf = elected?.name;
 	if (goodIf && !fromCache && addrs.length > 0) deps.validateDns();
 
-	if (goodIf) {
+	if (elected && goodIf) {
+		const current = () => isCurrent(elected);
+		if (!current()) return replaced();
 		// Connectivity and route application are distinct claims; retract only the former.
 		recordInternetConnectivity(true);
 		notificationRemove(NO_INTERNET_NOTIFICATION);
@@ -224,10 +268,15 @@ export async function updateGw(
 
 		try {
 			const family = election.family ?? 4;
-			await deps.installRoute(goodIf, family);
+			await interfaceEffect(current, () =>
+				deps.installRoute(goodIf, family, current),
+			);
 			if (deps.routeRunner)
 				await naturalUplinkRecovery(deps.routeRunner).observeOwnership();
+			if (!current()) return replaced();
 		} catch (err) {
+			if (err instanceof InterfaceReplacedError || !current())
+				return replaced();
 			logger.warn("Default-route application failed", {
 				ifname: goodIf,
 				error: err,
@@ -238,6 +287,7 @@ export async function updateGw(
 		return true;
 	}
 
+	if (invalidated) return replaced();
 	// Deliberately NO notification here: the withheld claim stays withheld. A
 	// failed candidate probe is not evidence — it steers by source address, which
 	// selects a route only where the kernel supports policy routing (see
@@ -260,11 +310,16 @@ export async function updateGw(
 	try {
 		await deps.releaseRoutes?.();
 	} catch (error) {
+		if (error instanceof InterfaceReplacedError) return replaced();
 		logger.warn("Default-route release failed", { error });
 		return false;
 	}
 	return defaultReachable;
 }
+
+const rereadGateway = coalesceInterfaceReread(async () => {
+	await updateGwWrapper();
+}, UPDATE_GW_INT);
 
 export function updateGwWrapper(
 	force = false,
@@ -283,7 +338,10 @@ export function updateGwWrapper(
 	updateGwLastRun = ts;
 	updateGwQueue = false;
 
-	updateGwInFlight = updateGw(deps)
+	updateGwInFlight = updateGw({
+		...deps,
+		onReplacement: deps.onReplacement ?? rereadGateway,
+	})
 		.catch((error: unknown) => {
 			logger.warn("Gateway election failed", { error });
 			return false;

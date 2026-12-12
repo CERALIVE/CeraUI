@@ -42,6 +42,13 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   behaviour it had before — no import-site change beyond the re-export. The
   package's un-suffixed alias for a colliding name resolves to the STRICT (hub)
   variant, so the device MUST use the `*Tolerant*` schema (which `protocol.ts` does).
+- **Downstream is not the full wire registry.** The `2026.11.0` pin adds
+  `relaySessionPrepare` to `WIRE_COMMAND_REGISTRY` as device-to-hub only. The
+  ordered `DOWNSTREAM_COMMAND_TYPES` projection (operator-to-device, then
+  hub-to-device) drives `device.hello` and admission before any delivery ACK
+  or dispatch. Platform release parity reads that projection under its
+  historical `COMMAND_REGISTRY` name. The managed-slot store still validates
+  only the slot fields it consumes. This pin does not enable relay prepare.
 - **`tolerantParse*` helpers** (`tolerantParseFrame`, `tolerantParseCommand`, …,
   `tolerantParseSetProfilePayload`, `parseHandshakeDeviceBody/HubBody`) are
   re-exported alongside so new call sites can name the device-posture parser
@@ -70,7 +77,14 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
 - **Authenticated remote configuration [EXISTS].** The config projection omits
   only the internal `pairing_secret` from legacy initial config, v2 config
   wrappers, command results and self-fencing apply/commit/rollback results.
-  Device-side rollback snapshots stay complete. The seed has no UI consumer;
+  Result snapshots still carry the complete projected config. The watchdog
+  rolls back only the unconfirmed command's fields, leaving camera picks and
+  other independent saves in place. Overlapping provisional writes to a field
+  cannot restore an expired value; a confirmed write becomes the rollback
+  baseline for later writes. `network.reconfig` still accepts `ssh_pass` for the
+  legacy owner SSH config save, but unchanged fields in that full config do not
+  confirm pending writes. An explicit `device.remoteKeyChange` may confirm a
+  rotation to an already provisional key. The seed has no UI consumer;
   its dedicated registration through `POST /api/device/pairing-secret` is
   unchanged. Previously received copies are NOT erased.
 - **Owner control and trusted delegates [EXISTS].** All other existing config
@@ -87,6 +101,11 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   keep their representation. The v2 broadcast relay remains unwired; this
   change does not connect it. The existing legacy JSON-text boundary retains
   original non-projected frame bytes and send options/callbacks.
+- **Verified link class stays local [PARTIAL].** `projectRemoteStatus` also
+  drops `linkTelemetry.links[].verified_kind`, with or without a Wi-Fi
+  payload; a frame without that field is passed through by reference. The
+  class is backed by a local adapter holder and sender confirmation
+  (`streaming/adapter-leases.ts`); remote viewers keep the legacy labels.
 - **Boundary limits.** This is a structured pairing-seed omission, not recursive
   free-text sanitization. The separate secret-bearing command-error finding in
   local logs is unchanged. No other privacy change is claimed.

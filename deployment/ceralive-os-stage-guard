@@ -22,7 +22,11 @@ private_file "$directory/token" && [[ $(<"$directory/token") == "$token" ]] || e
 
 # PID 1 owns this process under flock; observer death is not a release request.
 trap '' HUP INT TERM
-printf '%s\n' "$token" > "$directory/ready"
+# Publish by rename: a reader must never see a partly written token. The temporary
+# file sits beside the private directory, whose entries recovery checks strictly.
+temporary=${directory%/*}/.os-stage-ready.$token
+printf '%s\n' "$token" > "$temporary"
+mv -fT -- "$temporary" "$directory/ready"
 while :; do
     if private_file "$directory/release" && [[ $(<"$directory/release") == "$token" ]]; then
         exit 0

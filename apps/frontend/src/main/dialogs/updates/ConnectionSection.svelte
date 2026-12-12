@@ -12,8 +12,9 @@
 <script lang="ts">
 import { getLocale, m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import type { UpdateCredentials, UpdateTransportSummary } from '@ceraui/rpc/schemas';
-
 import Badge from '$lib/components/custom/Badge.svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
+import { wifiObservationLabel } from '$lib/helpers/link-names';
 import { connectionReachabilityKey } from '$lib/updates/connection-evidence';
 import {
 	familyLabel,
@@ -28,9 +29,10 @@ interface Props {
 	transport: UpdateTransportSummary | null | undefined;
 	/** Absent on older backends, which renders no credentials row. */
 	credentials?: UpdateCredentials;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 }
 
-let { transport, credentials }: Props = $props();
+let { transport, credentials, wifiRadioLabel }: Props = $props();
 
 const locale = $derived(getLocale());
 const checked = $derived(formatUpdateTime(transport?.checkedAt, locale));
@@ -70,6 +72,7 @@ const checked = $derived(formatUpdateTime(transport?.checkedAt, locale));
 
 		<ul class="divide-border divide-y overflow-hidden rounded-lg border">
 			{#each transport.findings as finding (`${finding.ifname}-${finding.family}`)}
+				{const radioLabel = $derived(wifiObservationLabel(finding.kind, finding.ifname, wifiRadioLabel))}
 				{const inUse =
 					$derived(transport.selected?.ifname === finding.ifname &&
 					transport.selected?.family === finding.family)}
@@ -81,7 +84,7 @@ const checked = $derived(formatUpdateTime(transport?.checkedAt, locale));
 					data-testid="update-connection-finding"
 				>
 					<div class="flex flex-wrap items-center gap-2">
-						<span class="font-mono text-sm" dir="ltr">{finding.ifname}</span>
+						<span class="font-mono text-sm" dir="ltr">{radioLabel ?? finding.ifname}</span>
 						<span class="text-muted-foreground text-xs">
 							{resolveMessageKey(uplinkKindKey(finding.kind))} · {familyLabel(finding.family)}
 						</span>
@@ -122,6 +125,7 @@ const checked = $derived(formatUpdateTime(transport?.checkedAt, locale));
 							})}</span>
 						</p>
 					{/each}
+					{#if radioLabel}<WifiInterfaceDetails ifname={finding.ifname} />{/if}
 				</li>
 			{/each}
 		</ul>

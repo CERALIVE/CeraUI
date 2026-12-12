@@ -59,7 +59,15 @@ import { getLastCapabilities } from "../streaming/capabilities.ts";
 import type { GatewayProbe } from "../streaming/gateway-availability.ts";
 import { isRealDevice as defaultIsRealDevice } from "../system/device-detection.ts";
 import { broadcastMsg } from "../ui/websocket-server.ts";
-import { isSupportedWifiIfname } from "../wifi/wifi-concurrent-interface.ts";
+import {
+	getRegisteredHybridBinding,
+	getWifiInterfaceByIfname,
+} from "../wifi/wifi-connections.ts";
+import { isApMode } from "../wifi/wifi-hotspot-types.ts";
+import {
+	hasWifiIfnameEvidence,
+	isConcurrentApIfname,
+} from "../wifi/wifi-interface-creation.ts";
 import {
 	getNetworkInterfaces,
 	NETIF_ERR_HOTSPOT,
@@ -175,6 +183,8 @@ const LAN_PREFERRED_RE = /^(?:eth|en)/;
 // advertising one would be a lie. WiFi is handled separately (AP-mode included,
 // station excluded) so `wl` is deliberately absent here.
 const LAN_EXCLUDE_RE = /^(?:usb|ww|lo$|docker|veth|l4tbr|tun|tap)/;
+// The image's ingest firewall drops these names, so clients of a hotspot there cannot reach it.
+const HOTSPOT_FIREWALL_EXCLUDE_RE = /^(?:usb|enx|ww|ppp)/;
 
 function isHotspotIface(entry: { error?: number }): boolean {
 	return ((entry.error ?? 0) & NETIF_ERR_HOTSPOT) !== 0;
@@ -184,28 +194,38 @@ function isHotspotIface(entry: { error?: number }): boolean {
  * Resolve the address a same-network encoder reaches the gateways at, from
  * LAN/hotspot interfaces ONLY — NEVER a cellular/WWAN IP. Ranking:
  *   1. a wired ethernet link (`eth*`/`en*`);
- *   2. the device's own WiFi hotspot/AP (a `wl*` iface flagged NETIF_ERR_HOTSPOT,
- *      reachable by joined clients);
+ *   2. a live registry AP or a marked, active registry Hybrid leg, even when disabled for bonding,
+ *      unless the image's ingest firewall drops that interface name;
  *   3. any other non-cellular, non-virtual LAN link (e.g. a bridge).
- * A WiFi STATION link is skipped (a roaming/carrier-NAT'd client cannot reliably
- * reach the device there); cellular/WWAN/virtual links are excluded outright.
+ * Wi-Fi stations are skipped before Ethernet name ranking, regardless of name
+ * assignment or a stale hotspot flag. Other links still require `enabled`.
  */
-export function resolvePrimaryLanIp(netif: NetifLike): string | undefined {
+export function resolvePrimaryLanIp(
+	netif: NetifLike,
+	isRadioInApMode: (ifname: string) => boolean = () => false,
+): string | undefined {
 	let preferred: string | undefined;
 	let hotspot: string | undefined;
 	let fallback: string | undefined;
 	for (const name in netif) {
 		const entry = netif[name];
-		if (!entry?.ip || !entry.enabled) continue;
+		if (!entry?.ip) continue;
+		if (isConcurrentApIfname(name)) {
+			if (isHotspotIface(entry) && getRegisteredHybridBinding(name)?.activeConn)
+				hotspot ??= entry.ip;
+			continue;
+		}
+		if (hasWifiIfnameEvidence(name)) {
+			if (!HOTSPOT_FIREWALL_EXCLUDE_RE.test(name) && isRadioInApMode(name))
+				hotspot ??= entry.ip;
+			continue;
+		}
+		if (!entry.enabled) continue;
 		if (LAN_PREFERRED_RE.test(name)) {
 			preferred ??= entry.ip;
 			continue;
 		}
 		if (LAN_EXCLUDE_RE.test(name)) continue;
-		if (isSupportedWifiIfname(name)) {
-			if (isHotspotIface(entry)) hotspot ??= entry.ip;
-			continue;
-		}
 		fallback ??= entry.ip;
 	}
 	return preferred ?? hotspot ?? fallback;
@@ -290,6 +310,7 @@ export type NetworkIngestDeps = {
 	probeServiceActive: (unit: string) => Promise<boolean>;
 	probeMediamtxSrt: () => Promise<boolean>;
 	getNetif: () => NetifLike;
+	isRadioInApMode?: (ifname: string) => boolean;
 	getSourceKinds: () => Set<string>;
 	/** Operator desired-disabled flags; omitted deps default to "not disabled". */
 	getOperatorDisabled?: () => OperatorDisabled;
@@ -328,6 +349,10 @@ export const defaultNetworkIngestDeps: NetworkIngestDeps = {
 	probeServiceActive: systemctlIsActive,
 	probeMediamtxSrt: () => readMediamtxSrtEnabled(),
 	getNetif: getNetworkInterfaces,
+	isRadioInApMode: (ifname) => {
+		const row = getWifiInterfaceByIfname(ifname);
+		return row !== undefined && isApMode(row);
+	},
 	getSourceKinds: defaultSourceKinds,
 	getOperatorDisabled: defaultOperatorDisabled,
 };
@@ -343,7 +368,8 @@ async function computeNetworkIngestInfo(
 	deps: NetworkIngestDeps,
 ): Promise<NetworkIngest> {
 	const sourceKinds = deps.getSourceKinds();
-	const lanIp = resolvePrimaryLanIp(deps.getNetif());
+	const readLanIp = () =>
+		resolvePrimaryLanIp(deps.getNetif(), deps.isRadioInApMode);
 	const operatorDisabled = deps.getOperatorDisabled?.() ?? {
 		rtmp: false,
 		srt: false,
@@ -353,7 +379,7 @@ async function computeNetworkIngestInfo(
 		const signals = deps.resolveMockSignals();
 		const srt = resolveSrtTopology(signals);
 		return deriveNetworkIngestInfo({
-			lanIp,
+			lanIp: readLanIp(),
 			rtmpActive: signals.rtmpUnitActive,
 			srtActive: srt.active,
 			sourceKinds,
@@ -377,7 +403,7 @@ async function computeNetworkIngestInfo(
 		mediamtxSrt,
 	});
 	return deriveNetworkIngestInfo({
-		lanIp,
+		lanIp: readLanIp(),
 		rtmpActive: rtmpUnitActive,
 		srtActive: srt.active,
 		sourceKinds,

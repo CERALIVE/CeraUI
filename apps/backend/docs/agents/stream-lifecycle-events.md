@@ -17,6 +17,27 @@ before the runtime stop completes; `stream_stop_failed` separately records entry
 into that failed lifecycle. Leaving `reconfiguring` records its settled state
 (`streaming`, `idle` or `reconciling`), without inventing an engine outcome.
 
+`stream_config_change_ended` records a live settings change that failed and
+ended the stream. It needs the change's own engine verdict, `rollback_failed`
+(a local deadline or a lost reply does not count), and the engine's end record
+for that same stream on the same instance, with outcome `released` and cause
+`engine`. The Stop or release observation that settles next reads that record
+from its authority frames (`StopFacts.end`). A person's Stop, a profile switch
+or this app's own Stop that reaches the engine first is recorded as the cause,
+so it produces no row unless the engine had already ended the stream itself.
+A reverted or applied change, or a quarantined end, produces none either. The
+association lives in memory (`failed-apply-end.ts`): a fresh process cannot
+attribute an end it never watched. The row is keyed by stream
+(`emitEventOnce`), so replays store it once. If the append fails, the next
+engine status retries it until a newer change supersedes it.
+
+An end this row claims gets no `stream_stopped` row, so the timeline does not
+also say the engine was lost while it is alive. The settling read marks the
+Stop's facts (`StopFacts.endClaimed`) before `reportStopRelease` runs. Parked
+Stops and release observations start only after the verdict. A Stop that cut
+into the change and settles before its verdict arrives is not claimed in time,
+and keeps its own row beside this one.
+
 The existing retry and terminal reporters publish only class, phase, attempt,
 maximum attempts and the optional typed capture cause. Notification suppression
 does not hide a retry from history. Raw errors, destination URLs, keys and stream

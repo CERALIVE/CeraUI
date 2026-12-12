@@ -9,11 +9,14 @@ import {
 	startFailureCaptureCauseSchema,
 	startFailureClassSchema,
 	startFailurePhaseSchema,
+	streamStopCauseSchema,
 } from './streaming-lifecycle.schema';
 
-export const STREAM_STOP_CAUSES = ['operator', 'engine_loss', 'reconfigure'] as const;
-export const streamStopCauseSchema = z.enum(STREAM_STOP_CAUSES);
-export type StreamStopCause = z.infer<typeof streamStopCauseSchema>;
+export {
+	STREAM_STOP_CAUSES,
+	type StreamStopCause,
+	streamStopCauseSchema,
+} from './streaming-lifecycle.schema';
 export const RECOVERY_FAILURE_REASONS = [
 	'runtime_state_unknown',
 	'lifecycle_busy',
@@ -39,7 +42,8 @@ export const UPLINK_HEALTH_REASONS = [
 export const uplinkHealthReasonSchema = z.enum(UPLINK_HEALTH_REASONS);
 export type UplinkHealthReason = z.infer<typeof uplinkHealthReasonSchema>;
 
-const text = z.string().max(1024);
+export const EVENT_TEXT_LIMIT = 1024;
+const text = z.string().max(EVENT_TEXT_LIMIT);
 const strings = z.array(text);
 const duration = z.number().nonnegative();
 const count = z.number().int().nonnegative();
@@ -68,6 +72,8 @@ const disk = z.strictObject({ freeBytes: duration });
 const source = z.strictObject({ name: text.optional() });
 const input = z.strictObject({ name: text, activeCamera: z.boolean() });
 const standby = z.strictObject({ durationSec: duration });
+// An ended network input is never reopened, so its standby waits for no camera.
+const standbyEntered = standby.extend({ input: z.literal('network').optional() });
 const updateIdentity = z.strictObject({ id: text });
 const updateVersion = updateIdentity.extend({ version: text });
 
@@ -113,11 +119,12 @@ export const EVENT_REGISTRY = {
 	),
 	stream_stopped: entry(
 		'stream',
-		z.strictObject({ cause: streamStopCauseSchema, durationSec: duration }),
+		z.strictObject({ cause: streamStopCauseSchema, durationSec: duration.optional() }),
 		(params) => (params.cause === 'operator' ? 'info' : 'warning'),
 		streamSubject,
 	),
 	stream_stop_failed: entry('stream', empty, 'error', streamSubject),
+	stream_config_change_ended: entry('stream', empty, 'error', streamSubject),
 	stream_start_retrying: entry('stream', startAttempt, 'info', streamSubject),
 	stream_start_failed: entry(
 		'stream',
@@ -278,7 +285,7 @@ export const EVENT_REGISTRY = {
 	audio_source_recovered: entry('capture', empty, 'success', () => 'capture:audio'),
 	capture_input_lost: entry('capture', input, 'warning', inputSubject),
 	capture_input_returned: entry('capture', input, 'success', inputSubject),
-	capture_standby_entered: entry('capture', standby, 'error', () => 'capture:standby'),
+	capture_standby_entered: entry('capture', standbyEntered, 'error', () => 'capture:standby'),
 	capture_standby_exited: entry('capture', standby, 'success', () => 'capture:standby'),
 } as const;
 

@@ -327,7 +327,8 @@ function verifyDeps(
 		now: () => 1_700_000_000_000,
 		// The kernel lifetime fence has its own owner suite
 		// (usb-net-router-removal); this target models one unchanged netdev.
-		lifetimeFence: () => () => true,
+		lifetimeFence: () => Object.assign(() => true, { issued: { ifindex: 7 } }),
+		bindNetdev: () => Promise.reject(new Error("these attempts send no login")),
 	};
 }
 

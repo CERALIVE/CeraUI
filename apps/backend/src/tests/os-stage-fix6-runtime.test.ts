@@ -22,7 +22,7 @@ import {
 } from "./helpers/orchestrator-runtime-harness.ts";
 import { settings, trustedEntry } from "./helpers/os-stage-fix6-trust.ts";
 import { harness } from "./helpers/os-stage-run-harness.ts";
-import { manifest } from "./helpers/os-stage-run-inputs.ts";
+import { osStageManifestAt } from "./helpers/os-stage-run-inputs.ts";
 
 const foreignChildren: ReturnType<typeof Bun.spawn>[] = [];
 useIdleStreamLivenessForFile();
@@ -45,6 +45,8 @@ test.each([
 	"pending-proof",
 ])("runtime fences the real stage chain at %s", async (boundary) => {
 	// Given the real runtime -> stage entry -> runner -> attempt -> subprocess chain.
+	const now = Date.now();
+	const manifest = osStageManifestAt(now);
 	const h = await harness();
 	let dispatches = 0;
 	let lastAwaitedPort = "none";
@@ -76,7 +78,7 @@ test.each([
 	const reached = Promise.withResolvers<void>();
 	const resume = Promise.withResolvers<void>();
 	setOsStageEntryDepsForTest({
-		...trustedEntry,
+		...trustedEntry(manifest, now),
 		runJob: async (offer, control) => {
 			jobs++;
 			await runOsStageJob(offer, control, {

@@ -4,8 +4,8 @@
  * The backend holds stream protection (Start refused, update Check/Install and
  * reboot/power refused) whenever its lifecycle commits with UNKNOWN liveness.
  * Two lifecycle states do that with no bound of their own: `reconciling` (the
- * engine did not answer a runtime query) and `stop_failed` (a stop the engine
- * never acknowledged). Neither one changes `is_streaming`, so when the last
+ * engine did not answer a runtime query) and `stop_failed` (Stop confirmation
+ * or cleanup failed). Neither one changes `is_streaming`, so when the last
  * confirmed value was `false` the Live view used to show the idle cockpit with
  * no Stop at all, while the only clearing path is the operator's acknowledged
  * Stop. These predicates are where the Live view decides to offer that Stop,

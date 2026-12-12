@@ -218,9 +218,10 @@ describe("streaming source availability rejection (C7)", () => {
 	});
 
 	test("start with an available:false network source (gateway down) → source_unavailable error", async () => {
+		getConfig().source = "rtmp";
 		const result = await call(
 			streamingStartProcedure,
-			{ source: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 

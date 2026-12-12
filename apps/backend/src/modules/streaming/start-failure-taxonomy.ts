@@ -74,6 +74,9 @@ export class StreamStartFailure extends Error {
 	}
 }
 
+/** The engine cancelled this Start itself: never a failure to report, retry or Stop. */
+export class StreamStartCancelled extends StreamStartFailure {}
+
 // ─── (b) Attempt-ID generation at the public start boundary ──────────────────
 
 // Monotonic-ish component so ids sort roughly by creation time in logs, plus a

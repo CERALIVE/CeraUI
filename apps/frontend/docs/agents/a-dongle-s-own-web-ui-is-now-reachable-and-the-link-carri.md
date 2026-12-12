@@ -32,9 +32,15 @@ unreachable is retired.
   still falls back to a same-tab navigation rather than doing nothing.
 - **It lives in the row's DETAILS disclosure**, beside the admin note it acts on,
   because todo 64 made `router-admin-note` secondary and a new primary-row button
-  would undo that density work. It renders for every `router-ethernet` row that
-  has a `router_admin` block — INCLUDING an unreachable one, since the address is
-  a routing fact and the last read may simply have been busy.
+  would undo that density work. A failed admin read does not hide the button
+  when a kernel route exists; the dongle may simply have been busy. Both the
+  row and dialog omit the button when `router_admin.kernel_default_missing` is set:
+  NetworkManager discovered the address for sign-in, but the proxy needs a
+  kernel default on that interface.
+- The row and the dialog's Connection panel use the same settings guidance:
+  a discovered address without a kernel default explains the route requirement
+  rather than directing the operator to the vendor page. Firmware and
+  operation refusals state their own limitations, without portal directions.
 - **A refusal is rendered, never swallowed**: the row shows a `role="status"`
   band (`router-admin-open-error`) and the dialog a toast, both keyed through
   `routerAdminOpenReasonKey` so a machine token never reaches the operator.

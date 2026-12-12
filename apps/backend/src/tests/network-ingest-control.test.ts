@@ -490,6 +490,7 @@ describe("network.setIngestEnabled handler — mocks (zero spawns)", () => {
 	});
 
 	test("mock start-gate shares ONE truth with the toggle", async () => {
+		getConfig().pipeline = "rtmp";
 		await call(
 			appRouter.network.setIngestEnabled,
 			{ protocol: "rtmp", enabled: false },
@@ -497,7 +498,7 @@ describe("network.setIngestEnabled handler — mocks (zero spawns)", () => {
 		);
 		const blocked = await call(
 			streamingStartProcedure,
-			{ pipeline: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 		expect(blocked).toMatchObject({
@@ -513,7 +514,7 @@ describe("network.setIngestEnabled handler — mocks (zero spawns)", () => {
 		);
 		const ok = await call(
 			streamingStartProcedure,
-			{ pipeline: "rtmp" },
+			{},
 			{ context: makeContext() },
 		);
 		expect(ok.success).toBe(true);

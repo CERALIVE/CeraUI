@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeFileAtomicSync } from "../helpers/config-loader.ts";
 import {
 	createKernelRuntime,
 	defaultKernelEffects,
@@ -15,13 +16,16 @@ import type {
 import {
 	KernelUpdateError,
 	readKernelState,
+	readSlotOverlay,
 } from "../modules/system/update-orchestrator/kernel-state.ts";
+import { syncOrchestratorDirectory } from "../modules/system/update-orchestrator/orchestrator-directory-sync.ts";
 import { slotSyncGate } from "../modules/system/update-orchestrator/slot-sync-gate.ts";
 import {
 	initialOrchestratorState,
 	type OrchestratorPhase,
 	type OrchestratorState,
 } from "../modules/system/update-orchestrator/types.ts";
+import { attemptB, attemptFixture } from "./helpers/kernel-attempt-fixture.ts";
 import {
 	kernelCapabilities,
 	kernelOverlay,
@@ -240,6 +244,206 @@ test("stager failure reason surfaces without retrying or arming", async () => {
 	});
 	expect(f.arms).toEqual([]);
 	expect(f.launches()).toBe(0);
+});
+test("a successful writer that commits during inspection keeps its download and settles as staged", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "kernel-state-"));
+	const download = await mkdtemp(join(tmpdir(), "ceraui-kernel-"));
+	const deb = join(download, "kernel.deb");
+	const inspecting = Promise.withResolvers<"inspecting">();
+	const inspection = Promise.withResolvers<KernelStageObservation>();
+	try {
+		await writeFile(deb, "downloaded package");
+		const f = fixture(
+			{
+				phase: "kernel-staging",
+				kernelAttempt: {
+					id: kernelState.attempt,
+					package: kernelRecord.package,
+					version: kernelRecord.version,
+					deb_sha256: kernelRecord.deb_sha256,
+					deb,
+				},
+			},
+			{
+				readState: () => readKernelState(directory),
+				readOverlay: (slot) => readSlotOverlay(slot, directory),
+				inspect: () => {
+					inspecting.resolve("inspecting");
+					return inspection.promise;
+				},
+				removeDownload: defaultKernelEffects.removeDownload,
+			},
+		);
+		const settling = f.lane.reconcile();
+		try {
+			expect(await Promise.race([settling, inspecting.promise])).toBe(
+				"inspecting",
+			);
+			writeFileAtomicSync(
+				join(directory, "slot-overlay-B.json"),
+				JSON.stringify(kernelOverlay),
+			);
+			const statePath = join(directory, "kernel-state.json");
+			writeFileAtomicSync(statePath, JSON.stringify(kernelState));
+			syncOrchestratorDirectory(statePath);
+		} finally {
+			inspection.resolve({ kind: "terminal", exitCode: 0 });
+			await settling;
+		}
+		expect({
+			phase: f.state().phase,
+			failureReason: f.state().failureReason,
+			downloadPresent: await Bun.file(deb).exists(),
+		}).toEqual({
+			phase: "kernel-staged",
+			failureReason: null,
+			downloadPresent: true,
+		});
+	} finally {
+		await rm(download, { recursive: true, force: true });
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+test("a refused writer's download is removed before a reconnected operator can retry", async () => {
+	const cleanupStarted = Promise.withResolvers<string | null>();
+	const finishCleanup = Promise.withResolvers<void>();
+	const f = fixture(
+		{},
+		{
+			removeDownload: async (attempt) => {
+				cleanupStarted.resolve(attempt.deb);
+				await finishCleanup.promise;
+			},
+		},
+	);
+	expect(await f.lane.install(true)).toBe(true);
+	const firstId = f.state().kernelAttempt?.id;
+	await f.lane.reconcile();
+	expect(f.state().phase).toBe("kernel-staging");
+	expect(await f.lane.install(true)).toBe(false);
+
+	f.unit({ kind: "terminal", exitCode: 75 });
+	const settling = f.lane.reconcile();
+	try {
+		expect(await Promise.race([settling, cleanupStarted.promise])).toBe(
+			"/var/tmp/fixture/kernel.deb",
+		);
+		expect(await f.lane.install(true)).toBe(false);
+	} finally {
+		finishCleanup.resolve();
+		await settling;
+	}
+	expect(f.state().failureReason).toBe("kernel_staging_failed");
+	await f.lane.reconcile();
+	expect(await f.lane.install(true)).toBe(true);
+	expect(f.launches()).toBe(2);
+	expect(f.state().kernelAttempt?.id).not.toBe(firstId);
+});
+test.each(["damaged", "unreadable"] as const)(
+	"a %s record at terminal inspection is not a missing record",
+	async (fault) => {
+		const directory = await mkdtemp(join(tmpdir(), "kernel-terminal-state-"));
+		try {
+			const path = join(directory, "kernel-state.json");
+			const deb = join(directory, "kernel.deb");
+			await writeFile(deb, "downloaded package");
+			const f = fixture(
+				{ phase: "kernel-staging", kernelAttempt: { ...attemptB, deb } },
+				{
+					readState: () => readKernelState(directory),
+					inspect: async () => {
+						if (fault === "damaged") await writeFile(path, "null");
+						else await symlink(join(directory, "missing"), path);
+						return { kind: "terminal", exitCode: 75 };
+					},
+					removeDownload: () => rm(deb),
+				},
+			);
+			await expect(f.lane.reconcile()).rejects.toThrow();
+			expect(await Bun.file(deb).exists()).toBe(true);
+			expect(f.state().phase).toBe("kernel-staging");
+			expect(await f.lane.install(true)).toBe(false);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	},
+);
+test.each(["inspection", "record read", "removal"] as const)(
+	"a replaced attempt is not settled by the old attempt's pending %s",
+	async (during) => {
+		const pending = Promise.withResolvers<"pending">();
+		const resume = Promise.withResolvers<void>();
+		const hold = async (step: typeof during) => {
+			if (during !== step) return;
+			pending.resolve("pending");
+			await resume.promise;
+		};
+		const removed: string[] = [];
+		const oldAttempt = { ...attemptB, deb: "/tmp/old-kernel.deb" };
+		const f = attemptFixture(
+			{ phase: "kernel-staging", kernelAttempt: oldAttempt },
+			{
+				inspect: async () => {
+					await hold("inspection");
+					return { kind: "terminal", exitCode: 75 };
+				},
+				readState: async () => {
+					await hold("record read");
+					return null;
+				},
+				removeDownload: async (attempt) => {
+					await hold("removal");
+					removed.push(attempt.id);
+				},
+			},
+		);
+		const settling = f.lane.reconcile();
+		const replacement = { ...oldAttempt, id: kernelState.attempt };
+		try {
+			expect(await Promise.race([settling, pending.promise])).toBe("pending");
+			f.port.set({ kernelAttempt: replacement });
+		} finally {
+			resume.resolve();
+			await settling;
+		}
+		const { kernelAttempt, phase, failureReason } = f.port.state();
+		expect({ kernelAttempt, phase, failureReason }).toEqual({
+			kernelAttempt: replacement,
+			phase: "kernel-staging",
+			failureReason: null,
+		});
+		expect(removed).toEqual(during === "removal" ? [oldAttempt.id] : []);
+	},
+);
+test("failed refusal cleanup keeps admission closed until reconciliation can remove the download", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "ceraui-kernel-"));
+	const deb = join(directory, "kernel.deb");
+	const error = new KernelUpdateError("kernel_download_ownership_unknown");
+	let fail = true;
+	try {
+		await writeFile(deb, "downloaded package");
+		const f = fixture(
+			{ phase: "kernel-staging", kernelAttempt: { ...attemptB, deb } },
+			{
+				removeDownload: async (attempt) => {
+					if (fail) throw error;
+					await defaultKernelEffects.removeDownload(attempt);
+				},
+			},
+		);
+		f.unit({ kind: "terminal", exitCode: 75 });
+		await expect(f.lane.reconcile()).rejects.toBe(error);
+		expect(f.state().phase).toBe("kernel-staging");
+		expect(await f.lane.install(true)).toBe(false);
+		fail = false;
+		await f.lane.reconcile();
+		expect(f.state().phase).toBe("kernel-failed");
+		expect(await Bun.file(deb).exists()).toBe(false);
+		await f.lane.reconcile();
+		expect(await f.lane.install(true)).toBe(true);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
 });
 test("a hung stager submission retains staging exclusion until actual unit settlement", async () => {
 	const f = fixture(

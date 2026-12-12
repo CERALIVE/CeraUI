@@ -26,6 +26,17 @@ export function getAudioMixActive(): boolean {
 	return getIsStreaming() && getAudioMixInputs() !== undefined;
 }
 
+/**
+ * Was the running stream started without audio by choice, whatever is saved now?
+ * Unknown when the adopted stream supplies neither a matching launch record nor its audio mode.
+ */
+export function getAudioOffActive(): boolean | undefined {
+	if (!getIsStreaming()) return false;
+	if (shouldUseMocks())
+		return getMockState().engineStart?.audio?.mode === "none";
+	return cerastreamBackend.getAudioOffActive();
+}
+
 export function audioMixSourceId(inputId: string): string {
 	return (
 		getAudioMixInputs()?.find((input) => input.input_id === inputId)?.id ??

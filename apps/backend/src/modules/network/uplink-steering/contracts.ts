@@ -78,3 +78,15 @@ export class SteeringUnavailableError extends Error {
 		this.reason = reason;
 	}
 }
+
+/** The carrier has not confirmed removal of known-invalid rules. */
+export class SteeringWithdrawalError extends SteeringUnavailableError {
+	constructor(error: unknown) {
+		super(
+			error instanceof SteeringUnavailableError
+				? error.reason
+				: "ruleset_reload_failed",
+			error instanceof Error ? error.message : String(error),
+		);
+	}
+}

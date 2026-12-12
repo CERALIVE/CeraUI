@@ -55,6 +55,7 @@
 	"softwareUpdates.refreshPackageLists",
 	"softwareUpdates.startTransient",
 	"srtlaSend.capabilityProbe",
+	"srtlaSend.liveWifiVersion",
 	"streamloop.srtlaSend",
 	"system.power",
 	"updateOrchestrator.compareQuarantineCandidate",

@@ -56,7 +56,11 @@ import {
 	openHilinkSession,
 	XML_HEADER,
 } from "../network/hilink-session.ts";
-import { netdevLifetimeFence } from "../network/netdev-lifetime.ts";
+import {
+	type NetdevWitness,
+	netdevBindName,
+	netdevLifetimeFence,
+} from "../network/netdev-lifetime.ts";
 import type { RouterAdminDialect } from "../network/router-cellular-admin.ts";
 import {
 	defaultRouterAdminProbeDeps,
@@ -122,10 +126,8 @@ export interface RouterLoginPort {
 /**
  * Resolve a `router-ethernet` wire id to the device behind it.
  *
- * The admin URL comes from the cached READING rather than a fresh `ip route`
- * read: that cache is what proved the address is this interface's own default
- * gateway, and re-deriving it here would be a second opinion about which address
- * belongs to which twin — the exact ambiguity `curl --interface` exists to end.
+ * The cached admin reading supplies the gateway discovered on this exact
+ * interface. Do not resolve another address when submitting a credential.
  */
 export function resolveCredentialTarget(
 	device: string,
@@ -267,7 +269,11 @@ export interface CredentialVerifyDeps {
 	transport: CredentialTransport;
 	now: () => number;
 	/** Binds one attempt to the netdev lifetime its target named at issue. */
-	lifetimeFence: (ifname: string) => () => boolean;
+	lifetimeFence: (
+		ifname: string,
+	) => (() => boolean) & { readonly issued: NetdevWitness };
+	/** The name the login is sent through: it reaches the issuing netdev or nothing. */
+	bindNetdev: (ifname: string, issued: NetdevWitness) => Promise<string>;
 }
 
 export const defaultCredentialVerifyDeps: CredentialVerifyDeps = {
@@ -278,6 +284,7 @@ export const defaultCredentialVerifyDeps: CredentialVerifyDeps = {
 	transport: defaultCredentialTransport,
 	now: () => Date.now(),
 	lifetimeFence: netdevLifetimeFence,
+	bindNetdev: netdevBindName,
 };
 
 export interface VerifyOutcome {
@@ -331,10 +338,14 @@ export async function verifyModemCredential(
 			isCurrent()
 				? deps.transport.fetchViaInterface(...args)
 				: Promise.resolve([]),
-		postViaInterface: (...args) =>
-			isCurrent()
-				? deps.transport.postViaInterface(...args)
-				: Promise.resolve(""),
+		// The login carries the credential, so it never binds the name a replacement can take (#731).
+		postViaInterface: async (ifname, ...request) => {
+			if (!isCurrent()) return "";
+			const bound = await deps.bindNetdev(ifname, lifetime.issued);
+			return isCurrent()
+				? deps.transport.postViaInterface(bound, ...request)
+				: "";
+		},
 	};
 	const pending =
 		pendingVerifications.get(target.device.identityKey) ?? new Set();

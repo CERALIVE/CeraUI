@@ -32,6 +32,7 @@ const session = vi.hoisted(() => ({ streaming: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfigChange: () => undefined,
 	getIsStreaming: () => session.streaming,
+	getStatus: () => undefined,
 }));
 
 import CompositionCard from "./CompositionCard.svelte";

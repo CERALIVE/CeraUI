@@ -141,10 +141,24 @@ export type StartFailure = z.infer<typeof startFailureSchema>;
 
 // ─── (a) StartResult wire union — every variant echoes attemptId ─────────────
 
+export const STREAM_STOP_CAUSES = ['operator', 'engine_loss', 'reconfigure'] as const;
+export const streamStopCauseSchema = z.enum(STREAM_STOP_CAUSES);
+export type StreamStopCause = z.infer<typeof streamStopCauseSchema>;
+
 export const startResultSchema = z.discriminatedUnion('result', [
 	z.object({ result: z.literal('started'), attemptId: z.string() }),
-	z.object({ result: z.literal('busy'), attemptId: z.string() }),
-	z.object({ result: z.literal('cancelled'), attemptId: z.string() }),
+	z.object({
+		result: z.literal('busy'),
+		attemptId: z.string(),
+		// A change a Stop cut short still owes its verdict: Start again once it settles.
+		reason: z.literal('change_settling').optional(),
+	}),
+	// `stopCause` is present only when a Stop cut the Start short.
+	z.object({
+		result: z.literal('cancelled'),
+		attemptId: z.string(),
+		stopCause: streamStopCauseSchema.optional(),
+	}),
 	z.object({
 		result: z.literal('failed'),
 		attemptId: z.string(),
@@ -158,7 +172,12 @@ export type StartResult = z.infer<typeof startResultSchema>;
 export const stopResultSchema = z.discriminatedUnion('result', [
 	z.object({ result: z.literal('stopping') }),
 	z.object({ result: z.literal('stopped') }),
-	z.object({ result: z.literal('stop_failed'), reason: z.string() }),
+	z.object({
+		result: z.literal('stop_failed'),
+		reason: z.string(),
+		/** Optional label for old tabs which already know the `stop_failed` envelope. */
+		confirmation: z.enum(['unconfirmed', 'restart_required']).optional(),
+	}),
 ]);
 export type StopResult = z.infer<typeof stopResultSchema>;
 
@@ -213,9 +232,11 @@ export const LEGAL_LIFECYCLE_TRANSITIONS: ReadonlyArray<readonly [LifecycleState
 		['reconfiguring', 'streaming'], // applied OR reverted — the stream survived
 		['reconfiguring', 'idle'], // rollback_failed — the engine went Idle and said so
 		['reconfiguring', 'reconciling'], // deadline/unknown — adopt the engine's truth
+		['reconfiguring', 'stopping'], // a person's or a profile Stop cut into the change
 		// stopping outcomes
 		['stopping', 'idle'], // stopped
 		['stopping', 'stop_failed'], // stop did not settle within the bound
+		['stopping', 'reconciling'], // the target ended but release was not proved, or another stream holds the device
 		// stop recovery
 		['stop_failed', 'stopping'], // retry the stop
 		['stop_failed', 'idle'], // reconciled/abandoned to idle

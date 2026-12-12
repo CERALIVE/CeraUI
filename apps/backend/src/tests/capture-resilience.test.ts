@@ -38,7 +38,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
 	});
 }
 
-function harness() {
+function harness(network = false) {
 	let now = 10_000;
 	let next = 0;
 	const timers = new Map<number, () => void>();
@@ -52,6 +52,7 @@ function harness() {
 	const removed: string[] = [];
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
+		networkInput: () => network,
 		now: () => now,
 		setTimer: (fn) => {
 			const id = ++next;
@@ -200,6 +201,10 @@ test("long standby uses a fake clock and continuous-run deadline; recovery cance
 		"capture-standby",
 		"capture-standby-long",
 	]);
+	expect(h.shown.map((n) => n.key)).toEqual([
+		"notifications.captureStandby",
+		"notifications.captureStandbyLong",
+	]);
 	noteCaptureStatus(fixture(), true);
 	expect(h.removed).toContain("capture-standby-long");
 	noteCaptureStatus(
@@ -209,6 +214,41 @@ test("long standby uses a fake clock and continuous-run deadline; recovery cance
 	expect(h.shown.filter((n) => n.name === "capture-standby-long")).toHaveLength(
 		1,
 	);
+});
+
+test("a stopped network input asks for a restart, never a camera return, even with cameras attached", () => {
+	const h = harness(true);
+	// A network session reports no capture block while its input is live.
+	noteCaptureStatus(undefined, true);
+	noteCaptureStatus(
+		fixture({ state: "standby", live_inputs: [], standby_since_ms: 10_000 }),
+		true,
+	);
+	expect(h.pending()).toBe(0);
+	h.advance(CAPTURE_STANDBY_LONG_NOTICE_MS);
+	noteCaptureStatus(
+		fixture({ state: "standby", live_inputs: [], standby_since_ms: 10_000 }),
+		true,
+	);
+	expect(h.shown.map(({ name, key }) => [name, key])).toEqual([
+		["capture-standby", "notifications.networkInputStandby"],
+	]);
+	noteCaptureStatus(fixture(), true);
+	expect(h.removed).toEqual(["capture-standby"]);
+});
+
+test("a backend restart during network standby raises the restart notice and Stop clears it", () => {
+	const h = harness(true);
+	h.advance(CAPTURE_STANDBY_LONG_NOTICE_MS);
+	noteCaptureStatus(
+		fixture({ state: "standby", live_inputs: [], standby_since_ms: 10_000 }),
+		true,
+	);
+	expect(h.shown.map((n) => n.key)).toEqual([
+		"notifications.networkInputStandby",
+	]);
+	noteCaptureStatus(undefined, false);
+	expect(h.removed).toEqual(["capture-standby"]);
 });
 
 test("suspensions and rate adaptation each retract when their kind ends", () => {

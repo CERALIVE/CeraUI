@@ -18,26 +18,28 @@ import {
 import { cancelWifiAdapterReconciliation } from "../../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { reconcileWifiAdapterPolicies } from "../../modules/wifi/wifi-adapter-reconciler.ts";
 import { wifiRadioIdentity } from "../../modules/wifi/wifi-radio-identity.ts";
+import { importReadyInput } from "./import-ready-child.ts";
 import { firstAp, MAC } from "./wifi-first-ap-fixture.ts";
 
+const persistent: {
+	uuid: string;
+	settings: Array<[string, Record<string, string>]>;
+	autoconnect: string[];
+	legacy?: boolean;
+	operator?: boolean;
+	store?: unknown;
+	profilePaths?: string[][];
+	profileFiles?: string[][];
+	replacement?: "settings-path" | "settings-fingerprint" | "same-settings";
+	nmRun?: { bus: number; owner: number };
+	nmRestart?: boolean;
+	busRestart?: boolean;
+	reanchorThenReplace?: boolean;
+	reportAuthority?: boolean;
+	unreadableRun?: boolean;
+} = JSON.parse(await importReadyInput());
+
 test("replay persisted first-start NM state", async () => {
-	const persistent: {
-		uuid: string;
-		settings: Array<[string, Record<string, string>]>;
-		autoconnect: string[];
-		legacy?: boolean;
-		operator?: boolean;
-		store?: unknown;
-		profilePaths?: string[][];
-		profileFiles?: string[][];
-		replacement?: "settings-path" | "settings-fingerprint" | "same-settings";
-		nmRun?: { bus: number; owner: number };
-		nmRestart?: boolean;
-		busRestart?: boolean;
-		reanchorThenReplace?: boolean;
-		reportAuthority?: boolean;
-		unreadableRun?: boolean;
-	} = JSON.parse(await Bun.stdin.text());
 	const f = await firstAp();
 	const dir = await mkdtemp(join(tmpdir(), "first-ap-restart-"));
 	try {

@@ -1,18 +1,27 @@
 import type { run } from "../../helpers/run.ts";
 import { logParseError, parseFail } from "../system/cli-parse.ts";
+import { wifiInterfaceReaders } from "../wifi/wifi-interface-creation.ts";
 import {
 	type DefaultRoute,
 	GatewayRouteError,
 	HOST_ROUTE_PROTOCOLS,
 	readDefaultRoutes,
 } from "./default-route-model.ts";
+import {
+	captureInterface,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+} from "./interface-effect.ts";
+import { getNetworkInterfaces } from "./network-interfaces.ts";
 
 export type GwDeps = {
 	readonly runner: typeof run;
 	readonly family: 4 | 6;
+	readonly current?: import("./interface-effect.ts").InterfaceCheck | undefined;
 };
 
 export type OwnedDefaultRoute = DefaultRoute & {
+	readonly current: InterfaceCheck;
 	readonly restore: "add" | "prepend" | "append" | undefined;
 };
 
@@ -43,7 +52,24 @@ export async function readOwnedInventory(runner: typeof run): Promise<{
 	const owned: OwnedDefaultRoute[] = [];
 	const foreign = new Map<4 | 6, string>();
 	const failures: unknown[] = [];
+	const captureTarget = (name: string) => {
+		const source = getNetworkInterfaces()[name]?.ip;
+		return captureInterface(
+			name,
+			() => getNetworkInterfaces()[name]?.ip === source,
+		);
+	};
 	for (const family of [4, 6] as const) {
+		// Names already in the kernel must keep their identity across this very dump,
+		// not just across subsequent lookups and the other family's dump.
+		let names: readonly string[];
+		try {
+			names = wifiInterfaceReaders.readdir("/sys/class/net");
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error)) throw error;
+			names = Object.keys(getNetworkInterfaces());
+		}
+		const witnesses = new Map(names.map((name) => [name, captureTarget(name)]));
 		let output: string;
 		try {
 			output = await runner("ip", [
@@ -54,6 +80,7 @@ export async function readOwnedInventory(runner: typeof run): Promise<{
 				"default",
 			]);
 		} catch (error) {
+			if (error instanceof InterfaceReplacedError) throw error;
 			failures.push(error);
 			continue;
 		}
@@ -98,7 +125,11 @@ export async function readOwnedInventory(runner: typeof run): Promise<{
 								: position === peers.length - 1
 									? "append"
 									: undefined;
-				owned.push({ ...route, restore });
+				owned.push({
+					...route,
+					restore,
+					current: witnesses.get(route.ifname) ?? captureTarget(route.ifname),
+				});
 			}
 		}
 		foreign.set(

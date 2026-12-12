@@ -121,6 +121,7 @@ export const mockWifiRadioSchema = z.object({
 	device: z.string().min(1),
 	ifname: z.string().min(1),
 	macAddress: macAddressSchema,
+	usb: z.boolean().optional(),
 	supports_hotspot: z.boolean(),
 });
 export type MockWifiRadio = z.infer<typeof mockWifiRadioSchema>;

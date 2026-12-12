@@ -74,7 +74,7 @@ for (const operator of [true, false]) {
 					stops++;
 				},
 			},
-			operator,
+			() => operator,
 		);
 		// Then silence alone never grants idle or triggers an automatic Stop.
 		expect(await answer.promise).toBe(operator);

@@ -1,6 +1,13 @@
 import { open, rename, unlink } from "node:fs/promises";
 
+import { logger } from "../../helpers/logger.ts";
 import { run } from "../../helpers/run.ts";
+import {
+	effectFailure,
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "./interface-effect.ts";
 import {
 	SHARE_RULESET_PATH,
 	SHARE_SERVICE,
@@ -60,14 +67,23 @@ function tempPath(): string {
 async function publishRuleset(
 	ruleset: string,
 	deps: UplinkSharingDeps,
+	current?: InterfaceCheck,
 ): Promise<void> {
 	const temp = tempPath();
 	try {
 		await deps.writeFile(temp, ruleset);
 		await deps.run("nft", ["--check", "--file", temp]);
-		await deps.renameFile(temp, SHARE_RULESET_PATH);
+		await interfaceEffect(current, () =>
+			deps.renameFile(temp, SHARE_RULESET_PATH),
+		);
 	} catch (error) {
-		await deps.removeFile(temp);
+		// A cleanup failure is reported on its own; it never replaces this error.
+		await deps.removeFile(temp).catch((cleanupError: unknown) => {
+			logger.warn("uplink sharing: failed to remove a staged ruleset", {
+				err: cleanupError,
+			});
+		});
+		if (error instanceof InterfaceReplacedError) throw error;
 		throw new SteeringUnavailableError(
 			"ruleset_publish_failed",
 			error instanceof Error ? error.message : String(error),
@@ -79,35 +95,46 @@ export async function applyNftablesRules(
 	ruleset: string,
 	deps: UplinkSharingDeps = defaultDeps,
 	action: SharingServiceAction = "reload",
+	checks: {
+		current?: InterfaceCheck | undefined;
+		restore?: InterfaceCheck | undefined;
+	} = {},
 ): Promise<void> {
 	if (action === "deactivate") {
 		await deps.run("systemctl", ["stop", SHARE_SERVICE]);
 		return;
 	}
 	const previous = await deps.readFile(SHARE_RULESET_PATH);
-	await publishRuleset(ruleset, deps);
+	await publishRuleset(ruleset, deps, checks.current);
 	try {
 		if (action === "activate") {
-			await deps.run("systemctl", ["start", SHARE_SERVICE]);
+			await interfaceEffect(checks.current, () =>
+				deps.run("systemctl", ["start", SHARE_SERVICE]),
+			);
 		}
-		await deps.run("systemctl", ["reload", SHARE_SERVICE]);
+		await interfaceEffect(checks.current, () =>
+			deps.run("systemctl", ["reload", SHARE_SERVICE]),
+		);
 	} catch (error) {
 		try {
-			if (previous === undefined) {
+			if (previous === undefined || checks.restore?.() === false) {
 				await deps.removeFile(SHARE_RULESET_PATH);
 				if (action === "activate") {
 					await deps.run("systemctl", ["stop", SHARE_SERVICE]);
 				}
 			} else {
-				await publishRuleset(previous, deps);
-				await deps.run("systemctl", ["reload", SHARE_SERVICE]);
+				await publishRuleset(previous, deps, checks.restore);
+				await interfaceEffect(checks.restore, () =>
+					deps.run("systemctl", ["reload", SHARE_SERVICE]),
+				);
 			}
 		} catch (rollbackError) {
-			throw new AggregateError(
+			throw effectFailure(
 				[error, rollbackError],
 				"nftables reload and rollback both failed",
 			);
 		}
+		if (error instanceof InterfaceReplacedError) throw error;
 		throw new SteeringUnavailableError(
 			"ruleset_reload_failed",
 			error instanceof Error ? error.message : String(error),

@@ -138,6 +138,7 @@ describe("kernel failure copy", () => {
 		["kernel_identity_mismatch", "identityMismatch"],
 		["kernel_boot_failed", "bootFailed"],
 		["kernel_interrupted", "interrupted"],
+		["kernel_interrupted_reconnect", "interruptedReconnect"],
 	])("maps %s to localized reason copy", (reason, key) => {
 		// Given a named device reason, when selecting copy, then use its key.
 		expect(kernelReasonKey(reason)).toBe(

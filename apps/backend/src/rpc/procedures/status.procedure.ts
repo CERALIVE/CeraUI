@@ -28,7 +28,11 @@ import {
 	deriveAudioSources,
 	getAudioDevices,
 } from "../../modules/streaming/audio.ts";
-import { getAudioMixActive } from "../../modules/streaming/audio-mix-status.ts";
+import { excludedAudioInputs } from "../../modules/streaming/audio-inputs.ts";
+import {
+	getAudioMixActive,
+	getAudioOffActive,
+} from "../../modules/streaming/audio-mix-status.ts";
 import {
 	getPendingAudioFollowAsrc,
 	getResolvedAsrc,
@@ -44,7 +48,11 @@ import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
 import { getPipelinesMessage } from "../../modules/streaming/pipelines.ts";
 import { getPreviewEncoderRealizedStatus } from "../../modules/streaming/preview-encoder-status.ts";
 import { getSourcesMessage } from "../../modules/streaming/sources.ts";
-import { getStreamLifecycleState } from "../../modules/streaming/stream-lifecycle-status.ts";
+import {
+	getStreamLifecycleState,
+	getStreamStopAuthority,
+	streamStopRestartStatus,
+} from "../../modules/streaming/stream-lifecycle-status.ts";
 import { getIsStreaming } from "../../modules/streaming/streaming.ts";
 import { getCpuInfo } from "../../modules/system/cpu.ts";
 import { getEncoderLoad } from "../../modules/system/encoder-load.ts";
@@ -85,7 +93,11 @@ export const getStatusProcedure = authedProcedure
 		return {
 			is_streaming: getIsStreaming(),
 			audio_mix_active: getAudioMixActive(),
+			audio_mix_excluded: excludedAudioInputs(getConfig()),
+			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),
@@ -136,7 +148,11 @@ export function buildInitialStatus() {
 		status: {
 			is_streaming: getIsStreaming(),
 			audio_mix_active: getAudioMixActive(),
+			audio_mix_excluded: excludedAudioInputs(config),
+			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
+			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
 			updating: getSoftUpdateStatus(),
 			update_state: getUpdateState(),

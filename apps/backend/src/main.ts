@@ -112,6 +112,7 @@ import {
 } from "./modules/network/uplink-shaper/runtime.ts";
 import { initUplinkSteering } from "./modules/network/uplink-steering/runtime.ts";
 import { initRemote } from "./modules/remote/remote.ts";
+import { reportActiveProfile } from "./modules/remote-control/active-profile-reporter.ts";
 import { wireActiveProfileReporter } from "./modules/remote-control/active-profile-wiring.ts";
 import { initControlChannel } from "./modules/remote-control/channel.ts";
 import { wireSetProfile } from "./modules/remote-control/set-profile-wiring.ts";
@@ -140,6 +141,7 @@ import {
 	broadcastLinkTelemetryIfChanged,
 	setMockLinkTelemetryProvider,
 } from "./modules/streaming/link-telemetry.ts";
+import { captureOperatorStopIntent } from "./modules/streaming/operator-stop-intent.ts";
 import { getPipelineList } from "./modules/streaming/pipelines.ts";
 import { setMockPreviewEncoderRealizedProvider } from "./modules/streaming/preview-encoder-status.ts";
 import { beginRecoveryBarrier } from "./modules/streaming/recovery-barrier.ts";
@@ -166,7 +168,10 @@ import { initDeviceStats } from "./modules/system/device-stats.ts";
 import { initEncoderLoad } from "./modules/system/encoder-load.ts";
 import { initFan } from "./modules/system/fan.ts";
 import { getHardwareKind } from "./modules/system/hardware-kind.ts";
-import { initRevisions } from "./modules/system/revisions.ts";
+import {
+	initRevisions,
+	readBuildIdentity,
+} from "./modules/system/revisions.ts";
 import {
 	initHardwareMonitoring,
 	stopDmesgWatchers,
@@ -181,7 +186,10 @@ import {
 	getSshStatus,
 	reconcileSshPersistence,
 } from "./modules/system/ssh.ts";
-import { noteStreamReconciliationCompleted } from "./modules/system/stream-reconciliation-latch.ts";
+import {
+	noteStreamReconciliationCompleted,
+	noteStreamRuntimeObserved,
+} from "./modules/system/stream-reconciliation-latch.ts";
 import { reconcileAptChannel } from "./modules/system/update-apt-channel.ts";
 import { runUpdateBootstrap } from "./modules/system/update-bootstrap.ts";
 import { readUpdateCapabilities } from "./modules/system/update-capabilities.ts";
@@ -201,6 +209,7 @@ import { wifiRadioObservation } from "./modules/wifi/wifi-radio-observation.ts";
 import { broadcastMsgLocal } from "./rpc/compat.ts";
 import { onHeartbeatTick, startHeartbeat } from "./rpc/heartbeat.ts";
 import { getServer, initServer } from "./rpc/index.ts";
+import { initUiBuildIdentity } from "./rpc/middleware/ui-build.middleware.ts";
 import { stopLegacyTokenMigration } from "./rpc/procedures/auth.procedure.ts";
 
 /* Disable localization for any CLI commands we run */
@@ -297,10 +306,15 @@ cleanupOrphanedTempFiles(process.cwd());
 
 if (configAvailableAtBind) void initRemote();
 
+// Started before the bind and never awaited here: every UI-build check awaits
+// the read, so no out-of-date page slips past it and the bind still comes first.
+void initUiBuildIdentity(readBuildIdentity);
+
 // CRITICAL: bind the WS control server FIRST — before any non-critical init that
 // could fail OR hang. It is the operator's only lifeline to the device, so it
 // must come up even when identity, the cloud channel, or the engine never do
 // (S6 — a top-level-await failure here previously bricked boot in the field).
+const bootAutostartIntent = captureOperatorStopIntent();
 await runCritical("ws-control-server", initServer);
 setEventSink((event) =>
 	broadcastMsgLocal(EVENT_PUSH, { append: [event] }, 0, undefined, true),
@@ -349,14 +363,12 @@ await guardNonCritical("identity", async () => {
 // device-gateway hub once identity is resolved + paired. Distinct from the BCRPT
 // relay socket — its own endpoint, token audience, and lifecycle. Cloud-only, so
 // a failure costs remote control but never the local operator UI.
-await guardNonCritical("control-channel", initControlChannel);
 // Bind the device.setProfile handler to the real config/caps/streaming session
 // (the platform pushes the resolved SRT receive profile over the control channel).
 wireSetProfile();
-// Bind the active-profile reporter to the persisted config + broadcast path, so
-// the device reports its EFFECTIVE SRT profile up the control channel (cloud
-// Todo 15) — the source the platform's drift detection compares against.
+// Bind before dial so the first hello can also seed the observed profile.
 wireActiveProfileReporter();
+await guardNonCritical("control-channel", initControlChannel);
 // Built from the engine's get-capabilities IPC — the engine may be starting or
 // unreachable, so this is the likeliest awaited init to throw/hang. On failure
 // the pipeline registry stays empty (stream-start gated) but the UI is reachable.
@@ -378,8 +390,6 @@ await guardNonCritical("pipelines", () =>
 	),
 );
 if (!shouldUseMocks()) {
-	// Only a returned reconciliation turns the factory's initial idle projection
-	// into evidence; until then (or after a throw) disruptive actions see unknown.
 	await guardNonCritical("stream-session-reconcile", async () => {
 		await reconcileStreamSession();
 		noteStreamReconciliationCompleted();
@@ -398,6 +408,8 @@ if (!shouldUseMocks()) {
 	void runStreamRestoration();
 } else {
 	noteStreamReconciliationCompleted(); // mock mode has no engine to adopt
+	noteStreamRuntimeObserved();
+	reportActiveProfile();
 }
 
 // Resolve the runtime hardware kind (engine → device-tree → setup.hw → generic)
@@ -676,7 +688,7 @@ onHeartbeatTick(() => {
 startTelemetryRecorder();
 onHeartbeatTick(recordTelemetryTick);
 
-void checkAutoStartStream();
+void checkAutoStartStream(bootAutostartIntent);
 
 // Engine protocol-compatibility probe (T-skew): fire-and-forget. A protocol-major
 // mismatch (e.g. a newer engine .deb against older baked-in bindings) raises a

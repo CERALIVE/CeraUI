@@ -1,5 +1,6 @@
 import type { PipelineOverrideField } from "@ceraui/rpc";
 import type {
+	CompositionConfig,
 	InputMode,
 	StreamingSetConfigInput,
 	StreamSource,
@@ -25,6 +26,18 @@ const APPLY_NOW_FIELDS = [
 	"composition",
 ] as const;
 
+/** Every field a held change commits when the engine answers. */
+export const STAGED_INPUT_FIELDS = [
+	...APPLY_NOW_FIELDS,
+	"pipeline",
+	"selected_video_input",
+] as const;
+
+/** This save writes a field a held change would overwrite at its commit. */
+export function writesStagedFields(input: StreamingSetConfigInput): boolean {
+	return STAGED_INPUT_FIELDS.some((field) => input[field] !== undefined);
+}
+
 /**
  * Move the restart-requiring fields off `input` and into a marker for this
  * attempt, returning `undefined` when this save is an ordinary "apply on next
@@ -44,7 +57,14 @@ type StageApplyNowFieldsInput = {
 	readonly sources: readonly StreamSource[];
 	/** Overrides the destination pipeline cannot honor; the candidate clears them. */
 	readonly derivedClears: readonly PipelineOverrideField[];
+	/** What the running stream gets instead of `input.composition`, which stays the saved one. */
+	readonly runningComposition?: CompositionConfig | undefined;
 };
+
+/** This save asks to change the running stream, and one is running. */
+export function changesRunningStream(input: StreamingSetConfigInput): boolean {
+	return input.apply_now === true && getApplyNowGate().isStreamLive();
+}
 
 export function stageApplyNowFields({
 	input,
@@ -53,17 +73,17 @@ export function stageApplyNowFields({
 	inputMode,
 	sources,
 	derivedClears,
+	runningComposition,
 }: StageApplyNowFieldsInput): InflightConfigMarker | undefined {
-	if (input.apply_now !== true) return undefined;
 	if (
 		!APPLY_NOW_FIELDS.some((field) =>
 			field === "video_codec"
 				? input.video_codec != null
 				: input[field] !== undefined,
-		)
+		) ||
+		!changesRunningStream(input)
 	)
 		return undefined;
-	if (!getApplyNowGate().isStreamLive()) return undefined;
 
 	const candidate: StagedConfigFields = {
 		...(input.source === undefined
@@ -93,7 +113,12 @@ export function stageApplyNowFields({
 			: { input_mode: inputMode ?? null }),
 		...(input.composition === undefined
 			? {}
-			: { composition: input.composition }),
+			: runningComposition === undefined
+				? { composition: input.composition }
+				: {
+						composition: runningComposition,
+						saved_composition: input.composition,
+					}),
 		// Routed from the source or the mode: it moves only with them.
 		...(input.pipeline === undefined ? {} : { pipeline: input.pipeline }),
 		...(sourceRouting === undefined

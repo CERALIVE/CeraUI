@@ -17,7 +17,11 @@ test("signed candidate expiry at the final clock refuses after helper deferral d
 		// When the wait crosses signed expiry after the prior pair recovered.
 		await expect(
 			runOsStageJob(
-				{ ...manifest, expires_at: new Date(2_000).toISOString() },
+				{
+					...manifest,
+					published_at: new Date(wall).toISOString(),
+					expires_at: new Date(2_000).toISOString(),
+				},
 				h.control,
 				{
 					...h.deps,

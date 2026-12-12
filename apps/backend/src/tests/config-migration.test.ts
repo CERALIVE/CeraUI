@@ -33,7 +33,11 @@ import {
 	initPipelines,
 	setMockHardware,
 } from "../modules/streaming/pipelines.ts";
-import { streamingStartProcedure } from "../rpc/procedures/streaming.procedure.ts";
+import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	setStreamingProcedureDepsForTest,
+	streamingStartProcedure,
+} from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
 
 // generic hardware offers: camlink, v4l_mjpeg, test — and notably NOT
@@ -227,16 +231,46 @@ describe("streaming.start — persisted pipeline vs offered set", () => {
 		expect(result.error).not.toBe(PIPELINE_NOT_IN_OFFERED_SET);
 	});
 
-	it("blocks start when a retired pipeline is passed in the start input", async () => {
-		getConfig().pipeline = OFFERED_PIPELINE;
-
-		const result = await call(
-			streamingStartProcedure,
-			{ pipeline: RETIRED_PIPELINE },
-			{ context: makeContext() },
-		);
-
-		expect(result.success).toBe(false);
-		expect(result.error).toBe(PIPELINE_NOT_IN_OFFERED_SET);
+	it("ignores a retired Start echo without replacing the saved offered pipeline", async () => {
+		const config = getConfig();
+		const savedSource = config.source;
+		config.pipeline = OFFERED_PIPELINE;
+		delete config.source;
+		const dispatched: Array<string | undefined> = [];
+		const session = createStreamSessionOrchestrator({
+			createAttemptId: () => "pipeline-test",
+			setStreamingStatus: () => {},
+			stopRuntime: async () => {},
+			queryRuntime: async () => "idle",
+		});
+		setStreamingProcedureDepsForTest({
+			startSession: session.start,
+			startStream: async (
+				_ws,
+				_input,
+				_generation,
+				_attemptId,
+				_audio,
+				video,
+			) => {
+				dispatched.push(video?.routing?.pipeline ?? video?.saved.pipeline);
+				return { success: true };
+			},
+		});
+		try {
+			const result = await call(
+				streamingStartProcedure,
+				{ pipeline: RETIRED_PIPELINE },
+				{ context: makeContext() },
+			);
+			expect(result.success).toBe(true);
+			expect(result.applied?.pipeline).toBe(OFFERED_PIPELINE);
+			expect(dispatched).toEqual([OFFERED_PIPELINE]);
+			expect(getConfig().pipeline).toBe(OFFERED_PIPELINE);
+		} finally {
+			setStreamingProcedureDepsForTest(null);
+			if (savedSource === undefined) delete config.source;
+			else config.source = savedSource;
+		}
 	});
 });

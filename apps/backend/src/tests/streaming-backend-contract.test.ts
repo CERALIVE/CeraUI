@@ -7,9 +7,11 @@ import type {
 	StartResult,
 } from "@ceralive/cerastream";
 import {
+	ATTEMPT_SCOPED_START_FEATURE,
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
+	LIFECYCLE_AUTHORITY_FEATURE,
 } from "@ceralive/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
@@ -35,6 +37,7 @@ import {
 	getStreamingBackend,
 	resolveStreamingBackend,
 } from "../modules/streaming/streaming-engine.ts";
+import { INSTANCE_A, STREAM_X } from "./helpers/authority-engine-peer.ts";
 import { manualReconciliationDeadline } from "./helpers/reconciliation-deadline.ts";
 
 // StreamingBackend contract suite for the cerastream engine (the only engine):
@@ -900,16 +903,76 @@ describe("CerastreamBackend behavioural contract", () => {
 		await backend.start(STREAM_CONFIG, RUN_OPTS);
 		await backend.settle();
 
-		const applied = backend.setBitrate({ max_br: 9000 });
-		expect(applied).toBe(9000);
+		fake.client.setBitrate = async (params) => {
+			fake.calls.push({ op: "set-bitrate", params });
+			return { applied: { max_bitrate: 8500 }, bitrate_control: "encoder" };
+		};
+		const applied = await backend.setBitrate({ max_br: 9000 });
+		expect(applied).toBe(8500);
 		await backend.settle();
 
-		expect(config.max_br).toBe(9000);
+		expect(config.max_br).toBe(8500);
 		expect(saveCount()).toBeGreaterThan(0);
 		const sb = fake.calls.find((c) => c.op === "set-bitrate");
 		expect(
 			(sb?.params as { max_bitrate: number } | undefined)?.max_bitrate,
 		).toBe(9000);
+	});
+
+	test.each(["refused", "source-fixed"] as const)(
+		"setBitrate does not save a live ceiling the engine reports as %s",
+		async (outcome) => {
+			const { backend, fake, config, saveCount } = makeBackend();
+			await backend.start(STREAM_CONFIG, RUN_OPTS);
+			const reached = deferred<void>();
+			const answer = deferred<void>();
+			fake.client.setBitrate = async ({ max_bitrate }) => {
+				reached.resolve(undefined);
+				await answer.promise;
+				if (outcome === "refused")
+					throw new CerastreamRpcError(-32602, "graph unavailable", "", 1);
+				return { applied: { max_bitrate }, bitrate_control: "source-fixed" };
+			};
+
+			const pending = backend.setBitrate({ max_br: 9000 });
+			await reached.promise;
+			const whilePending = config.max_br;
+			answer.resolve(undefined);
+			const result = await pending;
+			await backend.settle();
+
+			expect({
+				whilePending,
+				saved: config.max_br,
+				writes: saveCount(),
+				result,
+			}).toEqual({
+				whilePending: 8000,
+				saved: 8000,
+				writes: 0,
+				result: undefined,
+			});
+		},
+	);
+
+	test("a queued reload cannot undo the ceiling a pending live write applies", async () => {
+		const { backend, fake } = makeBackend();
+		await backend.start(STREAM_CONFIG, RUN_OPTS);
+		const gate = deferred<void>();
+		fake.client.setBitrate = async () => {
+			await gate.promise;
+			return { applied: { max_bitrate: 8500 }, bitrate_control: "encoder" };
+		};
+
+		const pending = backend.setBitrate({ max_br: 9000 });
+		backend.reloadConfig();
+		gate.resolve(undefined);
+		expect(await pending).toBe(8500);
+		await backend.settle();
+
+		expect(
+			fake.calls.find((call) => call.op === "reload-config")?.params,
+		).toMatchObject({ bitrate: { max_bitrate: 8500 } });
 	});
 
 	test("setBitrate persists without IPC when not streaming", async () => {
@@ -1128,21 +1191,73 @@ describe("CerastreamBackend RPC passthroughs", () => {
 		expect(fake.calls.some((c) => c.op === "switch-audio")).toBe(true);
 	});
 
-	test("reloadAudioDelay applies the audio delay via reload-config", async () => {
+	test("reloadAudioDelay applies a signed delay to the sampled playing stream", async () => {
 		const { backend, fake } = makeBackend();
+		const { client } = fake;
+		const capabilities = await client.getCapabilities();
+		const reload = client.reloadConfig;
+		const subscribe = client.subscribeEvents;
+		Object.assign(client, {
+			hello: { ...client.hello, instance_id: INSTANCE_A },
+			getCapabilities: async () => ({
+				...capabilities,
+				features: [ATTEMPT_SCOPED_START_FEATURE, LIFECYCLE_AUTHORITY_FEATURE],
+			}),
+			prepareStart: async () => ({
+				attempt_id: STREAM_X,
+				expires_in_ms: 10_000,
+			}),
+			start: async (params: Parameters<CerastreamClient["start"]>[0]) => {
+				fake.calls.push({ op: "start", params });
+				return { session_id: "s1", state: "streaming", attempt_id: STREAM_X };
+			},
+			subscribeEvents: async (
+				...args: Parameters<CerastreamClient["subscribeEvents"]>
+			) => {
+				const subscription = await subscribe(...args);
+				if (args[0].authority === true)
+					args[1]({
+						type: "status",
+						seq: 1,
+						snapshot: true,
+						stream_id: STREAM_X,
+						vacant: false,
+						state: "streaming",
+						streaming: true,
+						capture_transition_active: false,
+						active_encode: {
+							codec: "h264",
+							resolution: "1920x1080",
+							framerate: 30,
+							pipeline_playing: true,
+						},
+					});
+				return subscription;
+			},
+			reloadConfig: async (
+				params: Parameters<CerastreamClient["reloadConfig"]>[0],
+			) => {
+				await reload(params);
+				return {
+					live: "applied",
+					applied: { audio: { delay_ms_signed: 121 } },
+				};
+			},
+		});
 		await backend.start(STREAM_CONFIG, RUN_OPTS);
 		await backend.settle();
 
-		const applied = await backend.reloadAudioDelay(120);
-		expect(applied.applied.audio?.delay_ms).toBe(120);
-		expect(
-			fake.calls.some(
-				(c) =>
-					c.op === "reload-config" &&
-					(c.params as { audio?: { delay_ms?: number } }).audio?.delay_ms ===
-						120,
-			),
-		).toBe(true);
+		expect(await backend.reloadAudioDelay(120)).toEqual({ delay_ms: 121 });
+		expect(fake.calls.filter(({ op }) => op === "reload-config")).toEqual([
+			{
+				op: "reload-config",
+				params: {
+					live_only: true,
+					stream_id: STREAM_X,
+					audio: { delay_ms_signed: 120 },
+				},
+			},
+		]);
 	});
 });
 

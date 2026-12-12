@@ -20,15 +20,14 @@ import { AUTOSTART_RETRY_DELAY } from "../../helpers/timing-constants.ts";
 import { getConfig } from "../../modules/config.ts";
 import { getNetworkInterfaces } from "../../modules/network/network-interfaces.ts";
 import { initPipelines } from "../../modules/streaming/pipelines.ts";
-import { genSrtlaIpList } from "../../modules/streaming/srtla.ts";
-import {
-	getIsStreaming,
-	updateStatus,
-} from "../../modules/streaming/streaming.ts";
+import * as srtla from "../../modules/streaming/srtla.ts";
+import * as orchestrator from "../../modules/streaming/stream-session-orchestrator.ts";
+import * as streaming from "../../modules/streaming/streaming.ts";
 import {
 	AUTOSTART_MAX_LINK_ATTEMPTS,
 	autoStartStream,
 } from "../../modules/streaming/streamloop/autostart.ts";
+import * as launcher from "../../modules/streaming/streamloop/start-stream.ts";
 import {
 	resetOrchestratorRuntimeForTest,
 	setOrchestratorStateForTest,
@@ -36,6 +35,8 @@ import {
 import { initialOrchestratorState } from "../../modules/system/update-orchestrator/types.ts";
 
 type Scheduled = { fn: () => unknown; delay: number | undefined };
+const { genSrtlaIpList } = srtla;
+const { getIsStreaming, updateStatus } = streaming;
 
 // Replace setTimeout with a recorder so retries are observed, never armed.
 function captureTimers(): {
@@ -162,6 +163,79 @@ describe("autostart: invalid config is un-startable", () => {
 		expect(getIsStreaming()).toBe(false);
 	});
 });
+
+test.each(["link retry", "config validation"] as const)(
+	"operator Stop during %s keeps boot autostart idle",
+	async (waitingAt) => {
+		const timers = captureTimers();
+		const session = orchestrator.createStreamSessionOrchestrator({
+			createAttemptId: () => "boot-autostart",
+			setStreamingStatus: () => {},
+			queryRuntime: async () => "idle",
+			stopRuntime: async () => {},
+		});
+		const validating = Promise.withResolvers<void>();
+		const validated = Promise.withResolvers<void>();
+		const links = spyOn(srtla, "genSrtlaIpList").mockReturnValue(
+			waitingAt === "link retry" ? [] : ["192.0.2.1"],
+		);
+		const validate = spyOn(streaming, "validateConfig").mockImplementation(
+			async () => {
+				validating.resolve();
+				await validated.promise;
+				return {
+					pipeline: {
+						source: "hdmi",
+						name: "HDMI",
+						description: "HDMI",
+						hardware: "generic",
+						supportsAudio: false,
+						supportsResolutionOverride: false,
+						supportsFramerateOverride: false,
+						audio_kind: "none",
+					},
+					srtlaAddr: "192.0.2.2",
+					srtlaPort: 5000,
+					streamid: "test",
+				};
+			},
+		);
+		const start = spyOn(orchestrator, "startStreamSession").mockImplementation(
+			session.start,
+		);
+		const resolve = spyOn(srtla, "resolveSrtla").mockResolvedValue("192.0.2.2");
+		const launch = spyOn(launcher, "startStream").mockResolvedValue({
+			success: true,
+		});
+		try {
+			const boot = autoStartStream();
+			await (waitingAt === "link retry" ? boot : validating.promise);
+			expect(await session.stop("operator")).toEqual({ result: "stopped" });
+			validated.resolve();
+			if (waitingAt === "link retry") {
+				const retry = timers.scheduled.find(
+					(timer) => timer.delay === AUTOSTART_RETRY_DELAY,
+				);
+				if (retry === undefined)
+					throw new Error("Autostart did not queue a retry");
+				links.mockReturnValue(["192.0.2.1"]);
+				retry.fn();
+				// The detached retry has only promise continuations in this fixture.
+				await new Promise<void>((done) => setImmediate(done));
+			}
+			await boot;
+			expect(session.snapshot().state).toBe("idle");
+		} finally {
+			validated.resolve();
+			launch.mockRestore();
+			resolve.mockRestore();
+			start.mockRestore();
+			validate.mockRestore();
+			links.mockRestore();
+			timers.restore();
+		}
+	},
+);
 
 describe("autostart: refused by the update orchestrator during a package commit (Todo 37)", () => {
 	test("returns update_in_progress and does NOT retry until the orchestrator reaches settled", async () => {

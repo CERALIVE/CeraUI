@@ -120,10 +120,12 @@ export function quiesceHotspotAutoconnect(
 	identities: ReadonlyMap<string, RadioIdentity>,
 	activeConnections: Map<string | undefined, string | null>,
 	readInventory = radioInventoryFor(identities),
+	isCurrent?: () => boolean,
 ): Promise<boolean> {
 	return reconcileWifiAdapterPolicies({
 		identities,
 		active: activeConnections,
 		readInventory,
+		...(isCurrent ? { isCurrent } : {}),
 	});
 }

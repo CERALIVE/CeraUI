@@ -36,15 +36,73 @@ The `streaming` router exposes these procedures:
 
 | Procedure | Purpose |
 |-----------|---------|
-| `start(config)` | Overlay optional fields on persisted stream config, validate, launch, persist |
+| `start(config)` | Launch a snapshot of saved video settings; accept the existing non-video overrides |
 | `stop()` | Stop active stream |
 | `setConfig(fields)` | Persist config fields **without** starting the stream (added Task 19) |
 | `setBitrate({ max_br })` | Hot-adjust bitrate while streaming |
+| `reloadAudioDelay({ delay_ms })` | Hot-apply and persist the engine-confirmed global audio delay |
 | `getPipelines()` | List available capture sources, derived from the capability contract (`getCapabilities`) — NOT the `pipeline-sources.ts` tables directly |
 | `getAudioCodecs()` | List available audio codecs |
 | `getConfig()` | Return current config snapshot |
 
+While live, `setBitrate` publishes and saves only the ceiling acknowledged by
+the current engine session. An engine refusal or a `source-fixed` echo returns a
+failed result without changing the saved preference. A reply cannot overwrite an
+explicit preference saved while it was in flight. A queued `reload-config`
+reads the ceiling at dispatch rather than replaying a value from before the
+preceding live write settled. An echoed ceiling on reload does not establish
+an applied value. The Live slider keeps its pending draft separate from the
+shared, server-owned config snapshot.
+
 `setConfig` writes the provided fields onto the running config (same relay/manual mutual-exclusion logic as `updateConfig`, minus DNS/pipeline validation), then calls `saveConfig` and broadcasts a `config` message. Use this for all config-only dialogs that must not start the stream.
+
+On a stream with audio, Audio Settings sends only `reloadAudioDelay`. The
+procedure admits one delay write at a time and checks that the same live
+session still owns the receipt. After reattaching to a legacy peer, a cached
+streaming snapshot can establish ownership but cannot authorize a delay
+write. The current socket must report a non-snapshot producing status. A
+locally confirmed Start still qualifies unless later status contradicts it.
+A scoped engine must confirm `live: "applied"` with
+`applied.audio.delay_ms_signed`; a legacy peer must return `applied.audio.delay_ms`.
+Only a confirmed in-range value is atomically saved to `config.delay` and
+broadcast. Other tabs and reconnect snapshots read that saved value. An
+unconfirmed or refused write does not save; legacy negative requests are
+refused unsent, and the operator must stop and save the setting for the next
+Start. `SAVE_FAILED` means the engine applied the delay, but the previous saved
+value was kept. On a known No Audio launch or an unconfirmed running audio
+mode, `reloadAudioDelay` refuses before sending anything to the engine.
+Adoption uses the engine's reported audio mode or the same-boot marker for
+the exact Start UUID, never the saved input. The dialog instead labels and performs a
+delay-only `setConfig` save for the next Start with audio. That save does not
+follow the running delay into the restoration marker.
+
+Save video settings before calling `start`. A Start never writes a configured
+video tuple back. It resolves the saved source with its saved identity anchor
+and validates the launch snapshot after admission. A later save or discovery
+migration persists for the next Start. Ordinary Start and autostart read the
+current bitrate when submitting to the engine adapter. Restoration submits the
+recorded bitrate instead. Neither dispatch writes that bitrate back to saved
+settings. A legacy saved pipeline without a source still works.
+The only video write at Start is the first-start convenience: a device with no
+saved routing can remember its sole camera after fresh discovery confirms the
+same camera, the probe is still authoritative, and neither the launch nor the
+blank selection has been superseded. Bootstrap, hotplug and signal rechecks
+share the video discovery order. A late answer cannot replace a newer device
+view or authorize a selection at a recycled input ID. A plug or unplug that
+Start's camera probe overtakes still reaches the Source list, even when that
+probe fails.
+
+Only a confirmed launch updates the last-streamed source. It records the
+routed input and stable identity carried by that attempt, including on
+restoration, without changing the camera saved for the next Start.
+
+Stop still interrupts a settings change. If a client calls Start while its
+verdict is outstanding, it receives `busy` / `change_settling` and must ask
+again. A queued automatic restoration checks its marker again after admission.
+
+### Cleared settings and out-of-date pages [EXISTS]
+
+Every `config` broadcast goes through `broadcastConfig` (`rpc/config-broadcast.ts`), never `broadcastMsg("config", ...)` (`tests/config-broadcast-guard.test.ts` fails on one): after a write that cleared keys clients were sent, it follows the unchanged `config` frame with `config_clear { keys }` (the login snapshot counts as sent). Every `saveConfig` is followed by a check (`modules/config-save-listeners.ts`): a key clients hold that the device no longer has is published in the same tick, also when the disk write fails and when the writer broadcasts nothing. A writer that SETS a value tabs show still calls `broadcastConfig` itself, synchronously after its save. Every clearable setting and writer is a row in `tests/config-clear-sites.test.ts`; a new one adds a row. `GET_CONFIG_KEYS` (`@ceraui/rpc`) equals the keys `getConfig` returns; the frontend's reconnect hydrate depends on it (`tests/config-clear.test.ts`). `start`, `setConfig`, `setSourceVisibility`, `setAudioMix`, `switchInput`, `switchAudio` and `reloadAudioDelay` are gated by the page's build: a UI socket whose page named another build than `/opt/ceralive/build-id` (or none) is refused before its input is read, so before any change or engine call, and sent the notice "This page is out of date. Reload to continue." (key `notifications.uiOutOfDate`; `msg` is the English an older bundle without the key shows). A refused `start` resolves with its own `{ success: false, is_streaming, error: "UI_OUT_OF_DATE" }` (`uiBuildStartMiddleware`), because a page reads a thrown Start as a lost reply and shows nothing; every other call throws (`uiBuildMiddleware`), because the audio pick answers a resolved `success: false` with a second, silent try. Both shapes are pinned on the page from before the check and on today's, each against the real device, in the frontend's `src/tests/harness/refused-live-writes.test.ts`. A page that signs in to a backend of its own build, or to one with no identity, has an earlier backend's notice withdrawn (`syncOutOfDateNotice`). `stop` and `setBitrate` stay open, so a stale page can always end or lower a running stream. The device-control channel and reads are never gated, nor is anything on a backend with no identity (`tests/ui-build-admission.test.ts`; `tests/ui-build-wiring.test.ts` boots the shipped entrypoint).
 
 ### Composition placement [EXISTS]
 
@@ -57,9 +115,12 @@ more of `layout`, `secondary_input_id` and `alpha` onto the saved composition
 the same way (a patch to `custom` takes the saved preset's rectangle).
 Refusals, before any write: `composition_unsupported`,
 `composition_geometry_unsupported`, `composition_rect_invalid` (also for a
-rectangle beside an explicit preset layout) and `composition_off` (a placement
-or patch with no saved composition). With `apply_now`, the composed
-composition is the staged change;
+rectangle beside an explicit preset layout), `composition_off` (a placement
+or patch with no saved composition) and, live with `apply_now`,
+`composition_running_unknown` (a placement or a patch naming no second input,
+on a stream this process adopted instead of launching, checked before the
+saved composition, so also when none is saved). With `apply_now`, the
+composed composition is the staged change;
 [composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md).
 
 ### Format settings [EXISTS]
@@ -100,22 +161,62 @@ maximum, and their union must be 1 through k. Gain includes both advertised
 endpoints. Delay is an integer from zero through the advertised maximum.
 Non-numeric/non-finite values fail RPC input parsing.
 
-The engine adapter resolves every picker id through the existing audio resolver,
-puts the primary first, omits `audio.device` and sends producer-owned
-`audio.inputs`. It sends `effectiveAudioInputs`: a primary the device can open
-but the saved mix lacks joins first on Track 1, or in a full mix takes the
-first entry's place and tracks. Live and idle `setAudioMix` admit the same
-mix, and nothing is written until an operator edit. `setConfig({ asrc,
-audio_pick: true })` is the picker's explicit pick: `pickedAudioInputs` adds
-the picked device to the current saved mix (replacing the current main input,
-Auto resolved, in a full mix) and saves both in one synchronous write, so
-picks serialize; without `audio_pick` an `asrc` save changes no membership.
+Start builds `effectiveAudioInputs` from the saved mix, with an available
+primary added if needed. `projectLaunchAudioInputs` omits unavailable legs
+only if it omits no primary leg from that mix and the surviving legs cover
+every assigned track. Otherwise Start keeps the routing for normal admission
+or refuses an input that cannot be safely resolved. The engine adapter puts the primary
+first, maps the projected IDs to engine selectors, and sends producer-owned
+`audio.inputs` instead of `audio.device`. Projection does not rewrite the
+saved mix. Live value edits target inputs admitted to the running session;
+idle edits target the effective saved mix for the next start.
+
+`setConfig({ asrc, audio_pick: true })` is the picker's explicit pick.
+`pickedAudioInputs` adds the picked device to the current saved mix. When the
+available mix is full, the pick replaces the previous main or, if that input
+is not in the available mix, the first available entry. Accepted picks
+preserve the relative order of all surviving inputs and save the selection
+and mix in one synchronous write. A pick that would exceed the saved slot
+limit is refused; without `audio_pick` an `asrc` save changes no membership.
 Idle edits from the Live strips arrive as per-input deltas on
 `setAudioMix`: values, or `include` / `track` for membership and tracks, which
 `changedAudioInputs` composes on the current saved mix (refusing to turn the
-main input out with `audio_input_primary`) and saves for the next start. For a network source, its source id (`rtmp` or `srt`) denotes
+available main input out with `audio_input_primary`) and saves for the next
+start. An unavailable leg can be removed explicitly, but otherwise keeps its
+saved slot when the server admits new members. A value-only delta can keep an
+existing track gap after Remove; it cannot introduce a new gap. For a network
+source, its source id (`rtmp` or `srt`) denotes
 the embedded input and becomes engine `embedded`. Without saved inputs or the
-capability, start serialization stays on the existing path. The compatibility
+capability, start serialization stays on the existing path. The engine start,
+the persisted engine config and the mock start read one decision,
+`launchAudioPlan(config, { audioOff })`: `asrc: "No audio"` (or `audioOff: true`,
+a stream started without audio) sends `audio.mode: "none"` with no `inputs` and
+no `device` whatever mix is saved, and the saved mix stays on disk for the
+next pick; `Pipeline default` with a saved mix still sends that mix.
+Only the operator's own pick counts: Auto's launch copy can also read
+"No audio" (`no-capture-audio`), so `startStream` passes `audioOff: false` there
+and a saved mix is still sent. A Start uses the audio configuration carried by the
+Start request; saves made while it is in flight apply to the next Start only.
+`acceptStartAudio` (`start-audio.ts`) freezes it once where the Start is requested,
+before anything it waits for: the Start RPC, autostart, the set-profile restart. A
+restoration takes it from the armed marker (`restoredStartAudio`). `startStream` has
+no default for it, so no caller launches without one.
+Validation, the codec gate, the probe, the engine request, every retry and the armed
+marker read that snapshot (`asrc`, `audio_inputs`, `acodec`, `delay` and
+`audio_backend`), never the saved config.
+An omitted `audio_inputs` on Start uses the saved mix. An explicit `null`
+clears the mix for that Start and for the saved setup, unless a newer save
+owns the field. Clearing the mix does not select "No audio".
+So a "No audio" Start stays without audio, and a Start pressed with a microphone
+is judged on that microphone: if it does not answer, the Start is refused with
+`audio_source_probe_failed` even when "No audio" was saved meanwhile. Two reads stay
+live on purpose: a card that re-enumerated, as the main input or in the mix, is
+addressed by its new id, and Auto is resolved against the launched source at launch. The Start's own write
+(`StartAudio.unsaved`) leaves out every field saved since the press, even when that
+save repeats the saved value: `setConfig` and `setAudioMix` call
+`noteAudioSaved`, the Start's own write does not. Until a Start is done the
+Bluetooth microphones stay listed for its backend, and `startStream` lists them again
+when another backend was saved before the launch. The compatibility
 start-schema export aliases the published producer schema, preserving its
 additive audio fields.
 
@@ -125,12 +226,26 @@ Stop, engine idle or connection loss withdraw it. Only an active mix refuses
 `switchAudio` with `audio_mix_active`. A legacy session retains live source
 switching even after a mix is saved.
 
+Status snapshots, the start and stop updates and the first post-sign-in status also carry
+`audio_off_active`: whether the running session was launched without audio by the
+operator's choice, whatever pick is saved now. The early frame does not depend
+on modem inventory. Other partial frames leave it out; the client retains the
+fact only while it still describes the current stream on the current socket.
+It is omitted for a stream this process adopted instead of launching.
+
 `streaming.setAudioMix({ id, gain_db?, mute?, delay_ms? })` uses that session's
 admitted input identity. A live mix sends one producer `setAudioMix` request,
-returns the applied state and saves its values.
+returns the applied state and saves its values while the stream ownership
+epoch still matches. Stop invalidates it without waiting for a new Start. If
+the operation lost ownership,
+the successful engine reply saves nothing and the RPC reports
+`stream_ended_before_audio_saved`.
 The reply is authoritative even when its gain differs from the request; partial
 live updates retain the admitted gain, mute and delay unless the engine changes
-them. Reloading saved settings and the next Start retain those applied values.
+them. Reloading saved settings and the next Start retain those applied values, and
+an engine restart brings the running mix back with them (`followLiveAudio`, also
+after a pending clear of the mix; see
+[the restoration contract](one-shot-stream-restoration-after-engine-death.md)).
 Pending membership and track
 edits remain pending; updating an input removed from next-start settings does
 not re-enable it. Idle or on a legacy session, the procedure only saves an
@@ -162,4 +277,9 @@ remains optional: when neither the request nor persisted config states one,
 validation leaves it absent so cerastream applies its engine default; an explicitly
 stated codec is still checked against the supported codec registry. Keep the merge
 below the RPC layer so every start origin receives identical behavior.
+
+A profile push saves its settings even when an operator Stop is pending. Only
+the push that owns and settles its own reconfigure Stop may restart, and only
+while its original operator intent and stream generation still hold at Start
+admission. Retries of the same command share one application and acknowledgement.
 

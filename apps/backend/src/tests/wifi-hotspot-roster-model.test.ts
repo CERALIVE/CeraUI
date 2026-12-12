@@ -4,6 +4,7 @@ import { hotspotClientsSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../helpers/logger.ts";
 import { MockMonitorEmitter } from "../modules/network/monitor/mock-monitor.ts";
 import * as websocket from "../modules/ui/websocket-server.ts";
+import { onWifiChange } from "../modules/wifi/state/wifi-state.ts";
 import {
 	broadcastWifiState,
 	currentHotspotApIfnames,
@@ -488,6 +489,8 @@ async function scenario(seed: number): Promise<void> {
 		await check("all held samples released");
 		await Promise.all(running);
 	} finally {
+		// wifiStateInit's broadcasting callback would otherwise outlive this file.
+		onWifiChange(() => undefined);
 		resetHotspotClientsForTest();
 		for (const sample of samples) if (!sample.done) sample.gate.resolve("");
 		await Promise.all(running);
@@ -616,6 +619,7 @@ for (const hybrid of [false, true])
 				first.resolve("");
 				second.resolve("");
 				await pending;
+				onWifiChange(() => undefined);
 				resetHotspotClientsForTest();
 				monitor.reset();
 				link.mockRestore();

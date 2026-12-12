@@ -26,11 +26,11 @@ afterEach(() => {
 	watchdogTimer = undefined;
 });
 
-for (const type of [
-	"network.reconfig",
-	"modem.reconfig",
-	"device.remoteKeyChange",
-]) {
+for (const [type, patch] of [
+	["network.reconfig", { dhcp: false }],
+	["modem.reconfig", { apn: "iot.example", roaming: true }],
+	["device.remoteKeyChange", { remote_key: "rotated" }],
+] as const) {
 	for (const confirm of [false, true]) {
 		test(`${type} ${confirm ? "commit" : "rollback"} results omit pairing seed but retain complete device snapshots`, async () => {
 			const config = getConfig();
@@ -45,7 +45,7 @@ for (const type of [
 				cid: CID,
 				role: "owner",
 				self_fencing: true,
-				payload: { max_br: 6000 },
+				payload: { ...patch, max_br: 6000, source: "video-unrelated" },
 			} as const;
 
 			await handleSelfFencingOp(frame, {
@@ -67,7 +67,7 @@ for (const type of [
 			else watchdog();
 			await terminal.promise;
 
-			const applied = { ...snapshot, max_br: 6000 };
+			const applied = { ...snapshot, ...patch };
 			expect(frames).toHaveLength(2);
 			for (const [index, result] of frames.entries()) {
 				const state = index === 0 || confirm ? applied : snapshot;
@@ -92,7 +92,9 @@ for (const type of [
 				expect(ResultSchema.safeParse(result).success).toBe(true);
 			}
 			expectNoPairingSecret(JSON.stringify(frames));
-			expect(JSON.stringify(frames)).toContain(AUTH_KEY);
+			expect(JSON.stringify(frames)).toContain(
+				type === "device.remoteKeyChange" && confirm ? "rotated" : AUTH_KEY,
+			);
 			expect(config).toStrictEqual(confirm ? applied : snapshot);
 		});
 	}

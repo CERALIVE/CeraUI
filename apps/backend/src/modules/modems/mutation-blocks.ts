@@ -43,6 +43,7 @@ import {
 	setMutationBlocks,
 } from "../streaming/lifecycle-admission.ts";
 
+import { readMutationUdevExportDb } from "./modem-id-path-source.ts";
 import { listMutationEntries, mutationSlotName } from "./mutation-journal.ts";
 import {
 	assertMutationJournalRevision,
@@ -78,7 +79,10 @@ export const PRESENCE_UNKNOWN: ReadonlySet<string> = new Set<string>();
 async function enumeratePresentKeys(): Promise<ReadonlySet<string>> {
 	const present = new Set<string>();
 	try {
-		for (const device of await createUsbEnumerator().enumerate()) {
+		const devices = await createUsbEnumerator({
+			readUdevDatabase: readMutationUdevExportDb,
+		}).enumerate();
+		for (const device of devices) {
 			const key = deriveModemStableKey(device.physicalUid);
 			if (key !== undefined) present.add(key);
 		}
@@ -110,15 +114,28 @@ export function resetMutationBlockDeps(): void {
 	activeDeps = defaultMutationBlockDeps;
 }
 
-let lastBlocks: readonly ModemMutationBlock[] = [];
-let lastRevision = mutationJournalRevision();
+interface MutationBlockPublication {
+	readonly blocks: readonly ModemMutationBlock[];
+	readonly readableKeys: ReadonlySet<string>;
+	readonly revision: bigint;
+}
+
+let publication: MutationBlockPublication = {
+	blocks: [],
+	readableKeys: new Set(),
+	revision: mutationJournalRevision(),
+};
+
+export function currentMutationBlockPublication(): MutationBlockPublication {
+	return publication;
+}
 
 export function reconciledMutationJournalRevision(): bigint {
-	return lastRevision;
+	return publication.revision;
 }
 
 export function currentMutationBlocks(): readonly ModemMutationBlock[] {
-	return lastBlocks;
+	return publication.blocks;
 }
 
 interface BlockCensus {
@@ -147,6 +164,14 @@ export async function refreshMutationBlocks(
 	deps: MutationBlockDeps = activeDeps,
 ): Promise<readonly ModemMutationBlock[]> {
 	return (await reconcileMutationBlocks(deps)).blocks;
+}
+
+/** The cold list obtains device presence in its own single, bounded read. */
+export async function publishBootMutationBlocks(): Promise<void> {
+	await refreshMutationBlocks({
+		...activeDeps,
+		presentStableKeys: async () => PRESENCE_UNKNOWN,
+	});
 }
 
 /** The same publication, naming the damaged slots its view could not include. */
@@ -182,7 +207,7 @@ export async function reconcileMutationBlocks(
 	// Damage is not absence: a slot that cannot be read keeps its published row.
 	const blocks = [
 		...readable,
-		...lastBlocks.filter((block) =>
+		...publication.blocks.filter((block) =>
 			unreadable.includes(`${mutationSlotName(block.stableKey)}.json`),
 		),
 	];
@@ -195,7 +220,10 @@ export async function reconcileMutationBlocks(
 			}),
 		),
 	);
-	lastBlocks = blocks;
-	lastRevision = revision;
+	publication = {
+		blocks,
+		readableKeys: new Set(blocking.map((entry) => entry.stableKey)),
+		revision,
+	};
 	return { blocks, unreadable };
 }

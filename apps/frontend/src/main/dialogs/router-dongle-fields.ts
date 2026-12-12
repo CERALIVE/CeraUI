@@ -360,8 +360,8 @@ export function identityFields(
  * A network mode the firmware advertised, as a chip.
  *
  * Whether a chip is PRESSABLE is not a property of the chip — it is
- * `NetModeView.selectable`, which is true only when the firmware named a catalog
- * at all. A firmware that declined the question (the bench unit answers `112008`)
+ * `NetModeView.selectable`, which also requires the interface's kernel default.
+ * A firmware that declined the question (the bench unit answers `112008`)
  * yields the reason arm below and no chips, so it can never render a control that
  * promises an action nothing behind it performs.
  *
@@ -380,24 +380,17 @@ export type NetModeChip = {
 	readonly current: boolean;
 };
 
-export type NetModeView = {
-	readonly modes: readonly NetModeChip[];
-	/**
-	 * Whether this firmware's own catalog may be WRITTEN (Stage B).
-	 *
-	 * It is exactly "the capability read came back `reported`" — the SAME gate the
-	 * device-side write re-applies in its own cycle before it builds any request
-	 * document. The two agree by construction because both read one capability
-	 * block; the UI never decides writability on its own, and a firmware whose
-	 * catalog could not be read is never offered a control.
-	 */
-	readonly selectable: boolean;
-	/**
-	 * Rendered INSTEAD of the chips: the reason the firmware's own catalog could
-	 * not be read, already resolved to operator copy.
-	 */
-	readonly reason?: string;
-};
+export type NetModeView =
+	| {
+			readonly modes: readonly NetModeChip[];
+			readonly selectable: boolean;
+			readonly reason?: never;
+	  }
+	| {
+			readonly modes: readonly [];
+			readonly selectable: false;
+			readonly reason: string;
+	  };
 
 /**
  * The four non-refusal reasons deliberately REUSE the signal strip's vocabulary
@@ -427,7 +420,7 @@ export function netModeCapability(
 		return { modes: [], selectable: false, reason };
 	}
 	return {
-		selectable: true,
+		selectable: !admin?.kernel_default_missing,
 		modes: capability.modes.map((mode, index) => {
 			const named = mode.name?.trim() ?? "";
 			return {

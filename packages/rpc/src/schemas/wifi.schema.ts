@@ -424,6 +424,11 @@ export const wifiInterfaceSchema = z.object({
 	ifname: z.string(),
 	conn: z.string(),
 	hw: z.string(),
+	usb: z.boolean().optional(),
+	addressSuffix: z
+		.string()
+		.regex(/^[0-9a-f]{4}$/)
+		.optional(),
 	incarnation: wifiIncarnationSchema.optional(),
 	hotspot: hotspotConfigSchema.optional(),
 	// Absent on a hotspot-mode interface (which carries `hotspot` instead) and on
@@ -437,6 +442,11 @@ export const wifiInterfaceSchema = z.object({
 	supports_ap_sta_concurrency: z.boolean().optional(),
 	transition: z.enum(['activating', 'deactivating']).optional(),
 	mode: z.enum(['station', 'hotspot']).optional(),
+	// Three-way display observation, separate from the physical radio's mode.
+	// null means not verified; omission means the device predates this field.
+	observed_mode: wifiAdapterModeSchema.nullable().optional(),
+	// Local-only mode before an unfinished change; null means it was not verified.
+	leaving: wifiAdapterModeSchema.nullable().optional(),
 	degraded_reason: z
 		.enum(['unavailable', 'operational-mac-missing', 'permanent-mac-unresolved'])
 		.optional(),

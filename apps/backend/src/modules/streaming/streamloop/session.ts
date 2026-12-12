@@ -27,13 +27,15 @@ import { onUsbNetScanCommitted } from "../../network/router-cellular-scan.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { sendStatus } from "../../ui/status.ts";
 import { getSocketSenderId } from "../../ui/websocket-server.ts";
+import { closeAdapterLeases } from "../adapter-leases.ts";
 import { clearAsrcProbeReject, isAsrcProbeRejectResolved } from "../audio.ts";
+import { LocalStopCleanupFailed, type StopRequest } from "../authority-stop.ts";
 import { setPendingAudioFollowAsrc } from "../auto-audio.ts";
 import { clearBindMapReport } from "../bind-map-disposition.ts";
 import { announceBindMapReport } from "../bind-map-notification.ts";
 import { stopLinkTelemetry } from "../link-telemetry.ts";
-import type { Pipeline } from "../pipelines.ts";
 import { restartSrtla } from "../srtla.ts";
+import { acceptStartAudio } from "../start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
@@ -45,6 +47,7 @@ import {
 import {
 	type ConfigParameters,
 	getIsStreaming,
+	type StartVideo,
 	startError,
 	updateConfig,
 	updateStatus,
@@ -68,14 +71,63 @@ type SessionResources = {
 
 let sessionResources: SessionResources | undefined;
 
+/**
+ * Republish the link list, and reload the sender, when the networks change.
+ * Lasts until `generation` is retired or its launch fails.
+ */
+export function followNetworkChanges(
+	srtlaAddr: string,
+	generation: number,
+): void {
+	const ownsLaunch = currentStreamLaunchOwner();
+	sessionResources?.removeNetworkInterfacesChangeListener();
+	let refreshing = Promise.resolve();
+	const refreshSrtlaIpAddresses = () => {
+		refreshing = refreshing.then(refreshBond);
+		return refreshing;
+	};
+	const refreshBond = async () => {
+		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+		try {
+			// `changed` is true for a MAPPING-ONLY republication too — moving a link
+			// from one interface to another leaves the IP bytes byte-identical, so a
+			// SIGHUP keyed on the list alone would skip the very reload that carries
+			// the new mapping.
+			const publication = await prepareSrtlaIpAddresses(srtlaAddr);
+			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			if (publication.changed && getIsStreaming()) restartSrtla();
+		} catch (error) {
+			logger.warn("Failed to refresh SRTLA IP addresses", { error });
+		}
+	};
+	const removeNetifListener = onNetworkInterfacesChange(
+		refreshSrtlaIpAddresses,
+	);
+	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
+	sessionResources = {
+		generation,
+		removeNetworkInterfacesChangeListener: () => {
+			removeNetifListener();
+			removeScanListener();
+		},
+	};
+}
+
+export function stopFollowingNetworkChanges(generation: number): void {
+	if (sessionResources?.generation !== generation) return;
+	sessionResources.removeNetworkInterfacesChangeListener();
+	sessionResources = undefined;
+}
+
 export async function start(
 	conn: WebSocket,
 	params: ConfigParameters,
 	generation = 0,
 	attemptId = "legacy-start",
+	startAudio = acceptStartAudio(params),
+	video?: StartVideo,
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
-	const ownsLaunch = currentStreamLaunchOwner();
 	if (getIsStreaming()) {
 		sendStatus(conn);
 		return {
@@ -98,16 +150,13 @@ export async function start(
 
 	const senderId = getSocketSenderId(conn);
 
-	let c: {
-		pipeline: Pipeline;
-		srtlaAddr: string;
-		srtlaPort: number;
-		streamid: string;
-	};
+	let c: Awaited<ReturnType<typeof updateConfig>>;
 	try {
-		c = await updateConfig(params);
+		c = await updateConfig(params, startAudio, video);
 		assertStreamLaunchOwnership();
 	} catch (err) {
+		// A cut launch reports the cut, never the lookup or save it interrupted.
+		assertStreamLaunchOwnership();
 		if (typeof err === "string") {
 			startError(conn, err, senderId);
 		} else {
@@ -134,42 +183,15 @@ export async function start(
 		await prepareSrtlaIpAddresses(c.srtlaAddr);
 		assertStreamLaunchOwnership();
 	} catch (error) {
+		// Publication opened adapter holders that no sender will ever use.
+		await closeAdapterLeases();
 		throw new StreamStartFailure(
 			classifyStartFailure("params", error, attemptId, {
 				warn: (message, meta) => logger.warn(message, meta),
 			}),
 		);
 	}
-	let refreshing = Promise.resolve();
-	const refreshSrtlaIpAddresses = () => {
-		refreshing = refreshing.then(refreshBond);
-		return refreshing;
-	};
-	const refreshBond = async () => {
-		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-		try {
-			// `changed` is true for a MAPPING-ONLY republication too — moving a link
-			// from one interface to another leaves the IP bytes byte-identical, so a
-			// SIGHUP keyed on the list alone would skip the very reload that carries
-			// the new mapping.
-			const publication = await prepareSrtlaIpAddresses(c.srtlaAddr);
-			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			if (publication.changed && getIsStreaming()) restartSrtla();
-		} catch (error) {
-			logger.warn("Failed to refresh SRTLA IP addresses", { error });
-		}
-	};
-	const removeNetifListener = onNetworkInterfacesChange(
-		refreshSrtlaIpAddresses,
-	);
-	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
-	sessionResources = {
-		generation,
-		removeNetworkInterfacesChangeListener: () => {
-			removeNetifListener();
-			removeScanListener();
-		},
-	};
+	followNetworkChanges(c.srtlaAddr, generation);
 
 	let result: StartStreamResult;
 	try {
@@ -180,11 +202,14 @@ export async function start(
 			c.streamid,
 			{},
 			attemptId,
+			undefined,
+			startAudio,
+			c.snapshot,
 		);
 	} catch (err) {
 		if (sessionResources?.generation === generation) {
-			sessionResources.removeNetworkInterfacesChangeListener();
-			sessionResources = undefined;
+			stopFollowingNetworkChanges(generation);
+			await closeAdapterLeases();
 		}
 		if (err instanceof StreamStartFailure) throw err;
 		if (typeof err === "string") {
@@ -202,8 +227,8 @@ export async function start(
 	}
 
 	if (!result.success && sessionResources?.generation === generation) {
-		sessionResources.removeNetworkInterfacesChangeListener();
-		sessionResources = undefined;
+		stopFollowingNetworkChanges(generation);
+		await closeAdapterLeases();
 	}
 	return result;
 }
@@ -214,11 +239,10 @@ export async function retireGenerationResources(
 	// A deferred auto-audio follow (T7) only applies at the NEXT start; a stop
 	// cancels it so the picker never keeps a stale "follows on restart" hint.
 	setPendingAudioFollowAsrc(null);
-	if (sessionResources?.generation === generation) {
-		sessionResources.removeNetworkInterfacesChangeListener();
-		sessionResources = undefined;
-	}
+	stopFollowingNetworkChanges(generation);
 	await Promise.all(getStreamingProcesses().map(stopProcessAndWait));
+	// An overlapping retirement can outlive the stopped sender, not its successor.
+	if (sessionResources !== undefined) return;
 	stopLinkTelemetry();
 	clearBindMapReport();
 	announceBindMapReport();
@@ -227,8 +251,14 @@ export async function retireGenerationResources(
 export function stopGeneration(
 	generation: number,
 	confirmUnknown = false,
+	request: StopRequest = {},
 ): Promise<void> {
 	setPendingAudioFollowAsrc(null);
+	const backend = getStreamingBackend();
+	const sweep = () => retireGenerationResources(generation);
+	// Authority settlement owns the sweep and publishes nothing itself.
+	const settled = backend.settleStop(request, sweep);
+	if (settled !== undefined) return settled;
 	return new Promise((resolve, reject) => {
 		let finishPromise: Promise<void> | undefined;
 		const finish = (
@@ -236,8 +266,30 @@ export function stopGeneration(
 		) => {
 			if (finishPromise !== undefined) return finishPromise;
 			finishPromise = (async () => {
-				await retireGenerationResources(generation);
+				// A still unproved live retirement does not surrender its local sender.
+				if (
+					!outcome.ok &&
+					request.facts?.legacy?.retirement !== undefined &&
+					request.facts.legacy.settlement !== "released" &&
+					!request.facts.replacement
+				)
+					throw outcome.error;
+				try {
+					await sweep();
+					if (request.facts !== undefined) request.facts.swept = true;
+				} catch (error) {
+					logger.warn("legacy stop: local sweep failed", { error });
+					throw new LocalStopCleanupFailed(error);
+				}
 				if (!outcome.ok) throw outcome.error;
+				if (
+					request.facts !== undefined &&
+					(await backend.verifyLegacyStopAdmission(request.facts)) ===
+						"handback"
+				) {
+					request.noteAdmissionHandback?.();
+					return;
+				}
 				updateStatus(false);
 			})();
 			void finishPromise.then(resolve, reject);
@@ -260,13 +312,15 @@ export function stopGeneration(
 
 		// Bring the engine down first (it owns the engine-first shutdown ordering),
 		// then sweep the rest once it has exited.
-		const foundEngine = getStreamingBackend().stop(
+		const foundEngine = backend.stop(
 			() => {
 				void finish();
 			},
 			(error) => {
 				void finish({ ok: false, error });
 			},
+			request.noteRetiring,
+			request.facts,
 		);
 
 		if (!foundEngine) {
@@ -279,7 +333,13 @@ export function stopGeneration(
 					"engine session missing while generation-owned resources remained",
 				);
 			}
-			confirmUnownedEngineStop(finish, undefined, confirmUnknown);
+			// The Stop's own facts decide when the probe answers, not a copy made before it.
+			confirmUnownedEngineStop(
+				finish,
+				undefined,
+				() => confirmUnknown || request.facts?.cause === "operator",
+				request,
+			);
 		}
 	});
 }

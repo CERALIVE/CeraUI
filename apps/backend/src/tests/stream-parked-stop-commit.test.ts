@@ -134,7 +134,11 @@ for (const joiningLoss of [false, true]) {
 				calls: ["subscribe", "start"],
 				state: "starting",
 			});
-			expect(result).toEqual({ result: "cancelled", attemptId: "idle-1" });
+			expect(result).toEqual({
+				result: "cancelled",
+				attemptId: "idle-1",
+				stopCause: "operator",
+			});
 			expect(harness.calls().filter((call) => call === "stop")).toEqual([
 				"stop",
 			]);

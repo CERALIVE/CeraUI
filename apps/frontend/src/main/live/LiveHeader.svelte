@@ -3,6 +3,7 @@ import { m } from '@ceraui/i18n/svelte';
 
 interface Props {
 	isStreaming: boolean;
+	stopping?: boolean;
 	/**
 	 * The device cannot confirm whether a stream is running (an unconfirmed
 	 * lifecycle with `is_streaming` false). The "Not streaming" chip would claim
@@ -12,7 +13,7 @@ interface Props {
 	unconfirmed?: boolean;
 }
 
-const { isStreaming, unconfirmed = false }: Props = $props();
+const { isStreaming, stopping = false, unconfirmed = false }: Props = $props();
 </script>
 
 <!-- Header: stream status + title only (T12 demotion). The server destination now
@@ -32,7 +33,7 @@ const { isStreaming, unconfirmed = false }: Props = $props();
 				class="h-2 w-2 shrink-0 rounded-full motion-safe:animate-pulse"
 				style="background-color: var(--status-live);"
 			></span>
-			{m["live.streamingActive"]()}
+			{stopping ? m["live.stopping"]() : m["live.streamingActive"]()}
 		</span>
 	{:else if !unconfirmed}
 		<span

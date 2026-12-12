@@ -643,6 +643,60 @@ describe("IngestStats — session summary + export (device-local)", () => {
 		expect(many).toBe("2 samples");
 	});
 
+	it.each([
+		{
+			reconnect: "cached read",
+			at: 1_000,
+			next: 1_000,
+			points: "1",
+			avg: "4 Mbps",
+			count: "2 samples",
+		},
+		{
+			reconnect: "new read",
+			at: 1_000,
+			next: 2_000,
+			points: "2",
+			avg: "3 Mbps",
+			count: "3 samples",
+		},
+		{
+			reconnect: "legacy frame",
+			at: undefined,
+			next: undefined,
+			points: "2",
+			avg: "3 Mbps",
+			count: "3 samples",
+		},
+	])(
+		"counts the right measurements after reconnect: $reconnect",
+		async ({ at, next, points, avg, count }) => {
+			const first = { ...oneLink(20), lastReadMs: at, measured_bps: 1_000_000 };
+			const { container, getByTestId, rerender } = render(IngestStats, {
+				props: { telemetry: first, isStreaming: true, bitrateKbps: 1_000 },
+			});
+			await rerender({ telemetry: undefined, bitrateKbps: undefined });
+			await rerender({
+				telemetry: next === at ? first : { ...first, lastReadMs: next },
+				bitrateKbps: 1_000,
+			});
+			const pointsOnReconnect =
+				sparklineOf(container).getAttribute("data-samples");
+			await rerender({
+				telemetry: { ...first, lastReadMs: 3_000, measured_bps: 7_000_000 },
+				bitrateKbps: 7_000,
+			});
+			await rerender({ telemetry: null, isStreaming: false });
+			expect({
+				points: pointsOnReconnect,
+				avg: getByTestId("ingest-summary-avg").textContent?.trim(),
+				count: panelOf(container)
+					.querySelector("h2 + span")
+					?.textContent?.trim(),
+			}).toEqual({ points, avg, count });
+		},
+	);
+
 	it("renders the historical rollup with 4 tiles + per-link diagnostics after stop", () => {
 		const panel = runMockSession();
 
@@ -714,6 +768,16 @@ describe("IngestStats — session summary + export (device-local)", () => {
 				.getByTestId("ingest-link-rtt")
 				.textContent?.trim(),
 		).toBe("30 ms");
+	});
+
+	it("admits the same timestamped reading after a real Stop and Start", async () => {
+		const frame = { ...oneLink(20), lastReadMs: 1_000 };
+		const { container, rerender } = render(IngestStats, {
+			props: { telemetry: frame, isStreaming: true, bitrateKbps: 1_000 },
+		});
+		await rerender({ isStreaming: false });
+		await rerender({ isStreaming: true });
+		expect(sparklineOf(container).getAttribute("data-samples")).toBe("1");
 	});
 
 	it("clears the live sparkline ring on stop so a new session starts fresh (remount-free)", async () => {

@@ -28,6 +28,7 @@ export interface UplinkRouteCandidate {
 
 export interface UplinkRouteManagerDeps {
 	run: typeof run;
+	current?: import("../interface-effect.ts").InterfaceCheck | undefined;
 }
 
 const defaultDeps: UplinkRouteManagerDeps = { run };

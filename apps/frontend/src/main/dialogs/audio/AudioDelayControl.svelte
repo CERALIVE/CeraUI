@@ -8,10 +8,13 @@ interface Props {
 	min: number;
 	max: number;
 	step: number;
+	disabled?: boolean;
+	description?: string;
 	onChange: (value: number) => void;
 }
 
-let { value, min, max, step, onChange }: Props = $props();
+let { value, min, max, step, disabled, description, onChange }: Props = $props();
+const id = $props.id();
 
 function clamp(candidate: number): number {
 	return Math.max(min, Math.min(max, candidate));
@@ -31,7 +34,7 @@ const fillWidth = $derived(Math.abs(thumbPercent - zeroPercent));
 <div class="bg-muted/40 space-y-3 rounded-lg border p-4">
 	<Label class="flex items-center justify-between gap-2 text-sm font-medium" for="audioDelay">
 		<span>{m["settings.audioDelay"]()}</span>
-		<span class="bg-primary/10 text-primary rounded-md px-2 py-1 font-mono text-xs">{value}ms</span>
+		<span aria-hidden="true" class="bg-primary/10 text-primary rounded-md px-2 py-1 font-mono text-xs">{value}ms</span>
 	</Label>
 	<div class="my-3">
 		<div class="relative h-6 w-full rounded-lg [&:has(input:focus-visible)]:ring-2 [&:has(input:focus-visible)]:ring-ring [&:has(input:focus-visible)]:ring-offset-2">
@@ -41,7 +44,7 @@ const fillWidth = $derived(Math.abs(thumbPercent - zeroPercent));
 				<div style={`inset-inline-start: ${fillStart}%; width: ${fillWidth}%;`} class={`absolute top-1/2 h-2 -translate-y-1/2 rounded-full transition-all duration-200 ${value < 0 ? 'bg-muted-foreground' : 'bg-primary'}`}></div>
 			{/if}
 			<div style={`inset-inline-start: ${thumbPercent}%; transition: inset-inline-start 200ms ease-out, background-color 200ms ease-out;`} class={`border-background absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-md transition-all duration-200 rtl:translate-x-1/2 ${value <= 0 ? 'bg-muted-foreground' : 'bg-primary'} cursor-pointer hover:scale-110`}></div>
-			<input id="audioDelay" class="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" {max} {min} oninput={(event) => {
+			<input id="audioDelay" aria-describedby={description ? `${id} ${description}` : id} aria-valuetext={`${value} ms`} class="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" {disabled} {max} {min} oninput={(event) => {
 				const candidate = Number.parseInt(event.currentTarget.value, 10);
 				if (!Number.isNaN(candidate)) onChange(clamp(candidate));
 			}} {step} type="range" {value} />
@@ -52,5 +55,5 @@ const fillWidth = $derived(Math.abs(thumbPercent - zeroPercent));
 			<span class="flex items-center gap-1">+{max}<span class="bg-primary h-2 w-2 rounded-full"></span></span>
 		</div>
 	</div>
-	<p class="text-muted-foreground text-center text-xs">{m["settings.audioDelayEarly"]()} ← 0ms → {m["settings.audioDelayLate"]()}</p>
+	<p id={id} class="text-muted-foreground text-center text-xs">{m["settings.audioDelayEarly"]()} ← 0ms → {m["settings.audioDelayLate"]()}</p>
 </div>

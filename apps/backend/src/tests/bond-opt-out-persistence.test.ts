@@ -27,6 +27,7 @@ import {
 	resetUsbNetMarkers,
 } from "../modules/network/router-cellular-scan.ts";
 import { setBondIdentityResolverForTest } from "../modules/streaming/bond-entry.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 import { configureNetworkInterfaceProcedure } from "../rpc/procedures/network.procedure.ts";
 import {
 	attachHuaweiTwins,
@@ -63,6 +64,8 @@ describe("operator bond opt-out — config.json restart persistence", () => {
 		resetBondFixture();
 		resetUsbNetMarkers();
 		setConfigFilePath("config.json");
+		// Forget the keys a save told clients, or a later file's save re-broadcasts them.
+		broadcastConfig({});
 	});
 
 	test("migrates a legacy opt-out to both twins before admitting one", async () => {

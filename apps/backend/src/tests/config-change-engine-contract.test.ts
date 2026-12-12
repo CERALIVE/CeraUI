@@ -13,8 +13,10 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
+	CerastreamTimeoutError,
 } from "@ceralive/cerastream";
 import {
+	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
 	CONFIG_CHANGE_REASON_REJECTED,
 	RESOLUTION_ENGINE_DIMS,
@@ -115,6 +117,17 @@ describe("a refused transaction is not a failed rollback", () => {
 		expect(classifyConfigChangeDispatchError(lost)).toEqual({
 			phase: "rollback_failed",
 			reason: CONFIG_CHANGE_REASON_ENGINE_LOST,
+		});
+	});
+
+	test("a request that ran out of time is the deadline, not a lost connection", () => {
+		expect(
+			classifyConfigChangeDispatchError(
+				new CerastreamTimeoutError("change-config", 10_000),
+			),
+		).toEqual({
+			phase: "rollback_failed",
+			reason: CONFIG_CHANGE_REASON_DEADLINE,
 		});
 	});
 

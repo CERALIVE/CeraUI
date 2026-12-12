@@ -9,7 +9,7 @@
  * projection classified BOTH correctly — the defect this suite locks shut.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
 import { uplinkHealthRecordSchema } from "@ceraui/rpc/schemas";
 
@@ -21,6 +21,7 @@ import {
 import { UplinkHealthEngine } from "../modules/network/uplink-health/model.ts";
 import { resolveUplinkIdentity } from "../modules/network/uplink-identity.ts";
 import type { UsbNetDevice } from "../modules/network/usb-net-classifier.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 // ── Captured hardware ───────────────────────────────────────────────────────
 
@@ -211,6 +212,16 @@ afterEach(() => {
 });
 
 describe("uplink identity — kind derives from the device, not from the name", () => {
+	it("classifies eth-named Wi-Fi without overriding positive cellular evidence", async () => {
+		mockWifiNameEvidence({ eth1: { assignment: "1", phy: 0 } });
+		try {
+			expect(resolveUplinkIdentity("eth1")).toEqual({ kind: "wifi" });
+			await loadBenchMarkers(BENCH_TREE, ["eth1"]);
+			expect(resolveUplinkIdentity("eth1").kind).toBe("cellular");
+		} finally {
+			mock.restore();
+		}
+	});
 	it("types an eth-NAMED router dongle as cellular, and names it", async () => {
 		await loadBenchMarkers();
 

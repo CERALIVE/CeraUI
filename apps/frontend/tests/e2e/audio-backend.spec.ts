@@ -37,6 +37,7 @@ let pageWs: WebSocketRoute | null = null;
 let dropServerCapabilities = false;
 let dropServerConfig = false;
 let dropServerSources = false;
+let dropServerStatus = false;
 // Answer `streaming.setConfig` client-side (scenario 1 only) so the persistence
 // payload is assertable without depending on the backend accepting a backend it
 // has no capability evidence for.
@@ -129,6 +130,7 @@ test.describe("Engine audio backend selector (functional)", () => {
 		dropServerCapabilities = true;
 		dropServerConfig = true;
 		dropServerSources = true;
+		dropServerStatus = false;
 		fakeSetConfig = false;
 		setConfigCalls.length = 0;
 
@@ -248,6 +250,46 @@ test.describe("Engine audio backend selector (functional)", () => {
 		await expect(dialog.getByTestId("audio-backend-alsa")).toBeVisible();
 		await expect(dialog.getByTestId("audio-backend-pipewire")).toBeVisible();
 	});
+
+	test("keyboard Audio Settings loses its live owner without losing focus on Escape", async ({ page }) => {
+		dropServerStatus = true;
+		baseConfig({ delay: 60 });
+		sendSources();
+		sendCapabilities();
+		send({ status: { is_streaming: true, stream_lifecycle: "streaming", audio_off_active: false, stop_authority: true } });
+		const opener = page.getByRole("button", { name: "Audio Settings" });
+		await expect(opener).toBeVisible();
+		await opener.focus();
+		await page.keyboard.press("Enter");
+		const dialog = page.getByRole("dialog", { name: "Audio Settings" });
+		const delay = dialog.getByRole("slider", { name: "Audio delay" });
+		await expect(delay).toBeEnabled();
+		await delay.focus();
+		await page.keyboard.press("Home");
+		const minimum = await delay.getAttribute("min");
+		await expect(delay).toHaveValue(minimum ?? "");
+		await page.keyboard.press("ArrowRight");
+		await expect(delay).toHaveValue(String(Number(minimum) + 1));
+		await page.keyboard.press("End");
+		await expect(delay).toHaveValue((await delay.getAttribute("max")) ?? "");
+		await expect(delay).toHaveAttribute("aria-describedby", /\S/);
+		await page.keyboard.press("Tab");
+		if (await dialog.getByRole("button", { name: "Cancel" }).evaluate((el) => el === document.activeElement))
+			await page.keyboard.press("Tab");
+		await expect(dialog.getByRole("button", { name: "Apply and save" })).toBeFocused();
+		send({ status: { is_streaming: true, stream_lifecycle: "reconfiguring", audio_off_active: false, stop_authority: true } });
+		await expect(delay).toBeDisabled();
+		await expect(opener).toBeHidden();
+		send({ status: { is_streaming: false, stream_lifecycle: "stopping", stop_authority: true } });
+		await expect(page.getByTestId("live-stop-status")).toHaveText("Stopping...");
+		await page.keyboard.press("Escape");
+		await expect(dialog).toBeHidden();
+		await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeFocused();
+		send({ status: { is_streaming: false, stream_lifecycle: "reconciling", stop_authority: true } });
+		await expect(page.getByTestId("live-stop-status")).toHaveText(
+			"Stream state not confirmed",
+		);
+	});
 });
 
 async function installProxy(page: Page, pageRpc: PageRpc): Promise<void> {
@@ -293,6 +335,7 @@ async function installProxy(page: Page, pageRpc: PageRpc): Promise<void> {
 				if (dropServerCapabilities && "capabilities" in frame) return;
 				if (dropServerConfig && "config" in frame) return;
 				if (dropServerSources && "sources" in frame) return;
+				if (dropServerStatus && "status" in frame) return;
 			} catch {
 				/* non-JSON / binary frame */
 			}

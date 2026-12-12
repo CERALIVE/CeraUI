@@ -36,6 +36,11 @@ import {
 } from "../system/apt-reachability.ts";
 import type { ProbeCandidate } from "./connectivity-candidates.ts";
 import { checkConnectivityViaDevice } from "./device-bound-probe.ts";
+import {
+	effectFailure,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "./interface-effect.ts";
 import { checkConnectivity } from "./internet.ts";
 import { observeRepository, observeUplinkPool } from "./uplink-observation.ts";
 
@@ -126,7 +131,12 @@ export function raceConnectivityAddresses(
 				active--;
 				remaining--;
 				if (active === 0 && (settled || remaining === 0)) {
-					if (!settled && errors.length > 0) reject(new AggregateError(errors));
+					if (!settled && errors.length > 0)
+						reject(
+							errors.some((error) => error instanceof InterfaceReplacedError)
+								? effectFailure(errors, "connectivity observation failed")
+								: new AggregateError(errors),
+						);
 					else resolve(settled);
 				}
 			}
@@ -162,16 +172,34 @@ export async function electConnectivityCandidate(
 	addrs: readonly string[],
 	candidates: readonly ProbeCandidate[],
 	probes: ConnectivityProbes = defaultConnectivityProbes,
+	isCurrent: (candidate: ProbeCandidate) => boolean = () => true,
 ): Promise<ConnectivityElection> {
 	const results: CandidateProbeResult[] = [];
 	let fallback:
 		| { readonly candidate: ProbeCandidate; readonly family: 4 | 6 }
 		| undefined;
 
-	const observe = async (
+	const observeCandidate = async (
 		candidate: ProbeCandidate,
 	): Promise<CandidateProbeResult & { readonly family: 4 | 6 | undefined }> => {
-		const repository = await observeRepository(candidate.name, probes);
+		const current = () => isCurrent(candidate);
+		if (!current())
+			return {
+				candidate,
+				reachable: false,
+				repository: deriveVerdict([]),
+				family: undefined,
+			};
+		const repository = await interfaceEffect(current, () =>
+			observeRepository(candidate.name, probes),
+		);
+		if (!current())
+			return {
+				candidate,
+				reachable: false,
+				repository: deriveVerdict([]),
+				family: undefined,
+			};
 		const family =
 			repository.ipv4 === "ok" ? 4 : repository.ipv6 === "ok" ? 6 : undefined;
 		if (family !== undefined) {
@@ -186,14 +214,22 @@ export async function electConnectivityCandidate(
 			async (addr) => {
 				const success =
 					candidate.binding.kind === "device"
-						? await probes.probeViaDevice(addr, candidate.binding.ifname)
-						: await probes.probeViaSourceIp(addr, candidate.binding.ip);
+						? await interfaceEffect(current, () =>
+								probes.probeViaDevice(addr, candidate.name),
+							)
+						: await interfaceEffect(current, () =>
+								probes.probeViaSourceIp(addr, candidate.ip),
+							);
 				if (success) reachableFamily ??= isIP(addr) === 6 ? 6 : 4;
 				return success;
 			},
 			localAddress,
 		).catch((error: unknown) => {
-			if (!(error instanceof AggregateError)) throw error;
+			if (
+				error instanceof InterfaceReplacedError ||
+				!(error instanceof AggregateError)
+			)
+				throw error;
 			logger.warn("Generic uplink observation unavailable", {
 				ifname: candidate.name,
 				error,
@@ -210,10 +246,26 @@ export async function electConnectivityCandidate(
 			};
 		return { candidate, reachable, repository, family: reachableFamily };
 	};
+	const observe = async (candidate: ProbeCandidate) => {
+		try {
+			return await observeCandidate(candidate);
+		} catch (error) {
+			if (!(error instanceof InterfaceReplacedError)) throw error;
+			return {
+				candidate,
+				reachable: false,
+				repository: deriveVerdict([]),
+				family: undefined,
+			};
+		}
+	};
 	const firstCandidate = candidates[0];
 	if (!firstCandidate) return { elected: undefined, results };
 	const first = await observe(firstCandidate);
-	if (first.repository.ipv4 === "ok" || first.repository.ipv6 === "ok") {
+	if (
+		isCurrent(first.candidate) &&
+		(first.repository.ipv4 === "ok" || first.repository.ipv6 === "ok")
+	) {
 		return {
 			elected: first.candidate,
 			results: [first],
@@ -226,6 +278,7 @@ export async function electConnectivityCandidate(
 	];
 
 	for (const { candidate, reachable, repository, family } of observations) {
+		if (!isCurrent(candidate)) continue;
 		results.push({ candidate, reachable, repository });
 		if (
 			family !== undefined &&

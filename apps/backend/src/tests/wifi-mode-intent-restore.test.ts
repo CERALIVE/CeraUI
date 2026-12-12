@@ -57,6 +57,7 @@ import {
 	resetWifiCapabilitiesForTest,
 	setWifiCapabilityDepsForTest,
 } from "../modules/wifi/wifi-capabilities.ts";
+import * as interfaceIo from "../modules/wifi/wifi-concurrent-interface-io.ts";
 import {
 	addWifiInterface,
 	getWifiInterfacesByMacAddress,
@@ -75,6 +76,7 @@ import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import type { WifiInterfaceWithHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
 import {
 	getWifiIdToMacAddress,
+	stopWifiUpdateLoopForTest,
 	wifiUpdateDevices,
 } from "../modules/wifi/wifi-interfaces.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
@@ -392,6 +394,8 @@ afterEach(async () => {
 	restoreWifiRegistry(inherited);
 	setWifiState({});
 	await rm(scratch, { recursive: true, force: true });
+	// Settling after real timers return can schedule a reconcile rediscovery.
+	stopWifiUpdateLoopForTest();
 });
 
 for (const capability of [false, true] as const) {
@@ -671,6 +675,16 @@ for (const mode of ["station", "hotspot", "hybrid"] as const) {
 	test(`the already-${mode} shortcut records only a proven mode choice under the lock`, async () => {
 		seed(radio(true));
 		observed(mode);
+		if (mode === "hotspot") {
+			await publishFixtureRadio();
+			const runInterface = interfaceIo.runConcurrentInterface;
+			spyOn(interfaceIo, "runConcurrentInterface").mockImplementation(
+				async (command, args) =>
+					command === "iw" && args.join(" ") === `dev ${IFNAME} info`
+						? `Interface ${IFNAME}\n ifindex 10\n wiphy 1\n type AP\n`
+						: runInterface(command, args),
+			);
+		}
 		const result =
 			mode === "station"
 				? await wifiHotspotStop({ device: 0 })

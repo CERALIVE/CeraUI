@@ -14,7 +14,15 @@
  * must not break while doing so.
  */
 
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	jest,
+	mock,
+	test,
+} from "bun:test";
 import {
 	type GetCapabilitiesResult,
 	type ListDevicesResult,
@@ -36,6 +44,7 @@ import {
 	getEngineDeviceCache,
 	getSourcesMessage,
 	recheckSourceSignals,
+	refreshSourcesForHotplug,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
@@ -378,6 +387,37 @@ describe("recheckSourceSignals — a signal that arrives after the first probe",
 		expect(getEngineDeviceCache()).toHaveLength(1);
 	});
 
+	test("a tick that overtakes a hotplug still publishes the plug when its own probe fails", async () => {
+		await seedHdmiCaps();
+		const hotplugAnswer = Promise.withResolvers<ListDevicesResult>();
+		const hotplugProbing = Promise.withResolvers<void>();
+
+		const frames = await captureFrames(async () => {
+			const hotplug = refreshSourcesForHotplug(observedHdmiRx(), {
+				fetchEngineDevices: () => {
+					hotplugProbing.resolve();
+					return hotplugAnswer.promise;
+				},
+			});
+			await hotplugProbing.promise;
+			await recheckSourceSignals(observedHdmiRx(), {
+				fetchEngineDevices: async () => {
+					throw new Error("engine unavailable");
+				},
+			});
+			hotplugAnswer.resolve({ devices: [] });
+			await hotplug;
+		});
+
+		const sources = frames.filter((f) => "sources" in f).at(-1)?.sources as
+			| { sources: StreamSource[] }
+			| undefined;
+		expect({
+			published: sources?.sources.some((s) => s.id === HDMI_RX_ID),
+			discovery: getEngineDeviceCache().map((d) => d.input_id),
+		}).toEqual({ published: true, discovery: [HDMI_RX_ID] });
+	});
+
 	test("membership still comes from the caller's observation, so a stale answer cannot resurrect an unplugged device", async () => {
 		await seedHdmiCaps();
 		getConfig().source = HDMI_RX_ID;
@@ -436,18 +476,33 @@ describe("device registry — signal recheck tick", () => {
 		};
 	}
 
+	/** Starts a registry on fake timers once its first scan has been broadcast. */
+	async function startScanned(overrides: Partial<DeviceRegistryDeps>) {
+		const scanned = Promise.withResolvers<void>();
+		jest.useFakeTimers();
+		const registry = createDeviceRegistry(
+			makeDeps({ ...overrides, broadcast: () => scanned.resolve() }),
+		);
+		registry.start();
+		await scanned.promise;
+		return registry;
+	}
+
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
 	test("fires on its interval even though the device set never changes, handing over the list it observed", async () => {
 		const onSignalRecheck = mock(() => undefined);
 		const onDevicesChanged = mock(() => undefined);
-		const registry = createDeviceRegistry(
-			makeDeps({ onSignalRecheck, onDevicesChanged }),
-		);
+		const registry = await startScanned({ onSignalRecheck, onDevicesChanged });
 
-		registry.start();
-		await Bun.sleep(40);
+		jest.advanceTimersByTime(5);
+		expect(onSignalRecheck).toHaveBeenCalledTimes(1);
+		jest.advanceTimersByTime(10);
 		registry.stop();
 
-		expect(onSignalRecheck.mock.calls.length).toBeGreaterThan(0);
+		expect(onSignalRecheck).toHaveBeenCalledTimes(3);
 		// The set was stable throughout, which is precisely why the hotplug trigger
 		// stayed silent and the recheck had to exist.
 		expect(onDevicesChanged).not.toHaveBeenCalled();
@@ -456,14 +511,14 @@ describe("device registry — signal recheck tick", () => {
 
 	test("stop() clears the tick — a stopped registry never re-probes the engine", async () => {
 		const onSignalRecheck = mock(() => undefined);
-		const registry = createDeviceRegistry(makeDeps({ onSignalRecheck }));
+		const registry = await startScanned({ onSignalRecheck });
 
-		registry.start();
-		await Bun.sleep(30);
+		jest.advanceTimersByTime(5);
+		expect(onSignalRecheck).toHaveBeenCalledTimes(1);
 		registry.stop();
-		const afterStop = onSignalRecheck.mock.calls.length;
 
-		await Bun.sleep(30);
-		expect(onSignalRecheck.mock.calls.length).toBe(afterStop);
+		// Well past the recheck and the 10 s poll interval.
+		jest.advanceTimersByTime(60_000);
+		expect(onSignalRecheck).toHaveBeenCalledTimes(1);
 	});
 });

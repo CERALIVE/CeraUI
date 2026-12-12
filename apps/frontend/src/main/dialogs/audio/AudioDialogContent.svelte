@@ -13,6 +13,7 @@ import * as Select from '$lib/components/ui/select';
 import type { AudioBackendView } from '$lib/streaming/audioBackend';
 import type { AudioGateState } from '$lib/streaming/audioGate';
 import AudioDelayControl from './AudioDelayControl.svelte';
+import type { LiveAudioDelay } from './liveAudioDelay.svelte';
 
 interface CodecOption {
 	readonly name: string;
@@ -39,6 +40,8 @@ interface Props {
 	delayMin: number;
 	delayMax: number;
 	delayStep: number;
+	/** The device's live delay mode; a federated dialog never has one. */
+	live?: LiveAudioDelay;
 	onDelayChange: (value: number) => void;
 	/**
 	 * The engine audio-backend offering. ADDITIVE-OPTIONAL: an omitted view (and
@@ -58,7 +61,7 @@ let {
 	activeAudioSourceLabel, activeAudioSourceDetail, activeAudioSourceExternal = false,
 	draftCodec, codecOptions, codecHasSource,
 	codecDisabledReason, codecTriggerLabel, isCodecAllowed, onCodecChange,
-	draftDelay, delayMin, delayMax, delayStep, onDelayChange,
+	draftDelay, delayMin, delayMax, delayStep, live, onDelayChange,
 	backendView, backendPending, backendError, onBackendChange,
 }: Props = $props();
 
@@ -85,8 +88,8 @@ const backendDisabledReason = $derived(
 	</div>
 {:else}
 	<div class="space-y-5">
-		{#if isStreaming}
-			<div class="bg-muted/60 rounded-lg border px-4 py-2.5"><p class="text-muted-foreground text-xs">{m["settings.changeBitrateNotice"]()}</p></div>
+		{#if __DEVICE_AUDIO_DELAY__ && live?.hint}
+			<p id="live-audio-delay-mode" class="text-muted-foreground text-xs">{live.hint}</p>
 		{/if}
 		<div class="space-y-2">
 			<div class="flex items-center gap-1">
@@ -126,7 +129,13 @@ const backendDisabledReason = $derived(
 				</Select.Group></Select.Content>
 			</Select.Root>
 		</div>
-		<AudioDelayControl value={draftDelay} min={delayMin} max={delayMax} step={delayStep} onChange={onDelayChange} />
+		<AudioDelayControl value={draftDelay} min={delayMin} max={delayMax} step={live?.enabled ? 1 : delayStep} disabled={live?.locked} description={live?.hint ? 'live-audio-delay-mode' : undefined} onChange={onDelayChange} />
+		{#if __DEVICE_AUDIO_DELAY__ && isStreaming}
+			<p class={live?.status ? 'text-muted-foreground text-sm' : 'sr-only'} role="status">{live?.status}</p>
+			{#if live?.error}
+				<p class="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border px-3 py-2 text-sm" role="alert">{live.error}</p>
+			{/if}
+		{/if}
 	</div>
 {/if}
 
@@ -161,7 +170,7 @@ const backendDisabledReason = $derived(
 					role="radiogroup"
 				>
 					{#each backendView.options as option (option.backend)}
-						{const locked = $derived(backendView.mode === 'single' || backendPending !== undefined)}
+						{const locked = $derived(isStreaming || backendView.mode === 'single' || backendPending !== undefined)}
 						<!-- biome-ignore lint/a11y/useSemanticElements: Backend choices retain button activation and pending/selected disabled gates; native radios change that interaction contract. -->
 						<button
 							aria-checked={option.selected}

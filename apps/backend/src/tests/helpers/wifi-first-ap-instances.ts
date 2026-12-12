@@ -3,6 +3,7 @@ import {
 	nmConnsGet,
 	nmcliParseSep,
 } from "../../modules/network/network-manager.ts";
+import { useImportReadyChild } from "./import-ready-child.ts";
 import { encodeProfile } from "./wifi-first-ap-keyfile-codec.ts";
 import { firstApKeyfiles } from "./wifi-first-ap-keyfiles.ts";
 
@@ -214,33 +215,30 @@ export function firstApInstances(
 	};
 }
 
-export async function replayFirstApState(input: object): Promise<unknown> {
-	const profilePaths = (await nmConnsGet("uuid,dbus-path"))
-		?.filter(Boolean)
-		.map(nmcliParseSep);
-	const profileFiles = (await nmConnsGet("uuid,filename"))
-		?.filter(Boolean)
-		.map(nmcliParseSep);
-	const child = Bun.spawn(
+/** A restarted backend, import-ready at file load; call it once inside the test. */
+export async function useFirstApRestart(): Promise<
+	(input: object) => Promise<unknown>
+> {
+	const run = await useImportReadyChild(
 		[
-			process.execPath,
 			"test",
 			"--timeout",
 			"15000",
 			"./apps/backend/src/tests/helpers/wifi-first-ap-restart.ts",
 		],
-		{
-			cwd: resolve(import.meta.dir, "../../../../.."),
-			env: process.env,
-			stdin: new Response(
-				JSON.stringify({ ...input, profilePaths, profileFiles }),
-			),
-			stdout: "pipe",
-			stderr: "pipe",
-		},
+		{ cwd: resolve(import.meta.dir, "../../../../.."), env: process.env },
 	);
-	const stdout = await new Response(child.stdout).text();
-	const diagnostic = await new Response(child.stderr).text();
-	if (await child.exited) throw new Error(diagnostic);
-	return JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+	return async (input) => {
+		const profilePaths = (await nmConnsGet("uuid,dbus-path"))
+			?.filter(Boolean)
+			.map(nmcliParseSep);
+		const profileFiles = (await nmConnsGet("uuid,filename"))
+			?.filter(Boolean)
+			.map(nmcliParseSep);
+		const { exitCode, stdout, stderr } = await run(
+			JSON.stringify({ ...input, profilePaths, profileFiles }),
+		);
+		if (exitCode !== 0) throw new Error(stderr);
+		return JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+	};
 }

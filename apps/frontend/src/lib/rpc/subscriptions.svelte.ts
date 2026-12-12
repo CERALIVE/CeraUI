@@ -42,10 +42,13 @@ import type {
 } from "@ceraui/rpc/schemas";
 import {
 	CONFIG_CHANGE_EVENT,
+	CONFIG_CLEAR_EVENT,
 	configChangeStateSchema,
+	configClearMessageSchema,
 	deviceEventSchema,
 	EVENT_PUSH,
 	ethernetRoleMessageSchema,
+	GET_CONFIG_KEYS,
 	hardwareTypeSchema,
 	LOG_FOLLOW_EVENT,
 	logFollowMessageSchema,
@@ -78,7 +81,10 @@ import {
 	type ManagedIngestAccount,
 	parseIngestSlots,
 } from "$lib/streaming/receiver-experience";
-import { settleStartRecoveryEvidence } from "$lib/streaming/unresolved-stream-actions.svelte";
+import {
+	noteStopHandbackEvidence,
+	settleStartRecoveryEvidence,
+} from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
 	wifiHotspotConfigOpKey,
 	wifiModeOpKey,
@@ -96,7 +102,11 @@ import {
 import type { ConnectionState } from "./client";
 import { rpc, rpcClient } from "./client";
 import {
+	clearIsShownReactive,
 	expireReactive,
+	holdsValueReactive,
+	isPending,
+	reconcileClearReactive,
 	reconcileReactive,
 	shouldIgnoreEchoReactive,
 } from "./dirty-registry.svelte";
@@ -105,10 +115,12 @@ import { pullStatusEvidence } from "./pulled-status";
 import { reauthenticateAndHydrate } from "./reconnect";
 import { createSeqTracker } from "./seq-guard";
 import {
+	getAdmissionEpoch,
 	getLifecycleDelivery,
 	getLinkEpoch,
 	getStreamSessionEpoch,
 	noteAuthenticatedLink,
+	noteCompositionRevision,
 	noteLifecycleDelivered,
 	noteLinkState,
 	noteSessionRestored,
@@ -120,6 +132,7 @@ import {
 } from "./session-epoch.svelte";
 import { selectStatusFields } from "./status-field-order";
 import {
+	invalidateConfirmedStop,
 	reconcileStreamingOptimism,
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
@@ -163,6 +176,20 @@ let authState = $state.raw<
 
 // Config state
 let configState = $state.raw<ConfigMessage | undefined>(undefined);
+
+// Who last spoke for the config since this link was admitted: a pull speaks for
+// `GET_CONFIG_KEYS`, the first push (the login snapshot) for every key.
+let configHeard:
+	| {
+			readonly link: number;
+			readonly admission: number;
+			readonly by: "pull" | "push";
+	  }
+	| undefined;
+
+// What the device last said about a key its field lock kept out of the store
+// (`undefined`: absent). Nothing repeats it, so it is applied when the lock lets go.
+let deferredConfig: Record<string, unknown> = {};
 let startConfigGeneration = 0;
 
 // Status state (aggregated)
@@ -178,6 +205,7 @@ let statusState = $state.raw<
 // Individual status components
 let isStreamingState = $state<boolean>(false);
 let streamingStatusReceipt = $state.raw<Receipt>();
+let pendingStopBoundary = $state(0);
 let sshState = $state.raw<StatusResponse["ssh"] | undefined>(undefined);
 let availableUpdatesState = $state.raw<
 	StatusResponse["available_updates"] | undefined
@@ -210,6 +238,13 @@ export function supportsEthernetRoleOp(name: string): boolean {
 	return ethernetRoleOpPorts.includes(name);
 }
 let uplinksState = $state.raw<UplinksMessage | undefined>(undefined);
+let uplinkDelivery = $state.raw<{
+	readonly link: number;
+	readonly rows: ReadonlyMap<
+		string,
+		{ readonly at: number; readonly observedAt: number }
+	>;
+}>();
 // The read-only sharing-coexistence verdict. REPLACED wholesale, never merged:
 // every check is an EXPLICIT tri-state, so a field-preserving merge would
 // re-create the raise-but-never-lower latch those explicit values exist to
@@ -376,14 +411,37 @@ export function getStatus(currentLifecycleOnly = false) {
 		: undefined;
 }
 
+let stopProgressLink = $state<number | undefined>();
+export function getDeviceStopProgress(): boolean {
+	return (
+		stopProgressLink === getLinkEpoch() &&
+		getStatus(true)?.stream_lifecycle === "stopping"
+	);
+}
+
 export function clearPasswordSetup(): void {
 	if (statusState?.set_password) {
 		statusState = { ...statusState, set_password: false };
 	}
 }
 
-export function getIsStreaming() {
-	return isStreamingState;
+/**
+ * Pending Stop pairs an admitted explicit true and a stopping phase only if
+ * both are from the current link and follow the last false, idle or starting
+ * receipt. An earlier false does not retire a later stopping observation; a
+ * later false does. Superseded replies never supply either fact.
+ */
+export function getIsStreaming(confirmedForPendingStop = false): boolean {
+	if (!confirmedForPendingStop) return isStreamingState;
+	const link = getLinkEpoch();
+	const lifecycle = getLifecycleDelivery();
+	return (
+		isStreamingState === true &&
+		streamingStatusReceipt?.link === link &&
+		streamingStatusReceipt.at > pendingStopBoundary &&
+		lifecycle.link === link &&
+		lifecycle.seq > pendingStopBoundary
+	);
 }
 
 /** Only this socket's admitted stream facts can authorize a Live-bar Stop. */
@@ -391,7 +449,7 @@ export function getConfirmedLiveStopEpoch(): number | undefined {
 	const link = getLinkEpoch();
 	if (
 		!isConnectedState ||
-		!isStreamingState ||
+		isStreamingState !== true ||
 		streamingStatusReceipt?.link !== link
 	)
 		return undefined;
@@ -399,6 +457,9 @@ export function getConfirmedLiveStopEpoch(): number | undefined {
 	const lifecycle =
 		delivery.link === link ? statusState?.stream_lifecycle : undefined;
 	switch (lifecycle) {
+		// Even with uncertain liveness, the current link's true flag allows asking.
+		case "stop_failed":
+		case "reconciling":
 		case undefined:
 		case "streaming":
 		case "reconfiguring":
@@ -408,10 +469,8 @@ export function getConfirmedLiveStopEpoch(): number | undefined {
 		case "starting":
 			if (delivery.seq >= streamingStatusReceipt.at) return undefined;
 			break;
-		// These phases can retain a true flag even though liveness is unknown.
+		// A Stop is under way; the true flag is only retained.
 		case "stopping":
-		case "stop_failed":
-		case "reconciling":
 			return undefined;
 		default:
 			// A new lifecycle must decide here whether it authorizes Stop.
@@ -479,11 +538,22 @@ export function getBluetooth(): BluetoothStatus | undefined {
 
 // Existing diagnostics can retain last-known data. A current reading must have
 // arrived over this socket, not merely survived from before it reconnected.
-let telemetryLink = $state<number>();
+let telemetryDelivery = $state.raw<Receipt>();
 
 export function getLinkTelemetry(currentOnly = false) {
-	if (currentOnly && telemetryLink !== getLinkEpoch()) return undefined;
+	if (currentOnly && telemetryDelivery?.link !== getLinkEpoch())
+		return undefined;
 	return linkTelemetryState;
+}
+
+/** Live admits only current-socket measurements and health observations. */
+export function getLiveUplinkEvidence() {
+	const link = getLinkEpoch();
+	return {
+		sender: telemetryDelivery?.link === link ? telemetryDelivery : undefined,
+		health: uplinkDelivery?.link === link ? uplinksState : undefined,
+		deliveries: uplinkDelivery?.link === link ? uplinkDelivery.rows : undefined,
+	};
 }
 
 export function getAudioLevel() {
@@ -658,23 +728,15 @@ function handleMessage(
 			// field the server echoes: skip it if a stale optimistic lock guards
 			// it (shouldIgnoreEchoReactive), otherwise apply it and reconcile the
 			// lock (release once its RPC resolved and the server echoed the field).
-			const incoming = data as ConfigMessage;
-			// Do not carry an omitted source or server from the previous socket
-			// into the first configuration snapshot on this one.
-			const merged: ConfigMessage = currentStartEvidence("config")
-				? { ...configState }
-				: {};
-			let changed = false;
-			for (const [field, value] of Object.entries(incoming)) {
-				if (value === undefined) continue;
-				if (shouldIgnoreEchoReactive(field, value)) continue;
-				if (!Object.is(Reflect.get(merged, field), value)) changed = true;
-				(merged as Record<string, unknown>)[field] = value;
-				reconcileReactive(field, value);
-			}
-			if (changed) startConfigGeneration += 1;
-			configState = merged;
-			startEvidenceLink.config = getLinkEpoch();
+			mergeConfig(data as ConfigMessage, "push");
+			break;
+		}
+
+		case CONFIG_CLEAR_EVENT: {
+			// The keys the device's last `config` write cleared. JSON dropped them
+			// from that frame, so the merge above kept their old values.
+			const parsed = configClearMessageSchema.safeParse(data);
+			if (parsed.success) clearConfigKeys(parsed.data.keys);
 			break;
 		}
 
@@ -691,18 +753,29 @@ function handleMessage(
 				isStreamingState,
 			);
 			if (statusData === undefined) break;
+			const streamingChanged =
+				statusData.is_streaming !== undefined &&
+				statusData.is_streaming !== isStreamingState;
+			const lifecycle = statusData.stream_lifecycle;
 			if (
-				(statusData.is_streaming !== undefined &&
-					statusData.is_streaming !== isStreamingState) ||
+				statusData.is_streaming === false ||
+				lifecycle === "idle" ||
+				lifecycle === "starting"
+			)
+				pendingStopBoundary = received.at;
+			const repeatedUncertainPhase =
+				(lifecycle === "reconciling" || lifecycle === "stop_failed") &&
+				lifecycle === getStatus(true)?.stream_lifecycle;
+			if (
+				streamingChanged ||
 				("stream_lifecycle" in statusData &&
-					statusData.stream_lifecycle !== statusState?.stream_lifecycle)
+					lifecycle !== statusState?.stream_lifecycle)
 			)
 				noteStreamActivity();
 
 			// Update individual states
 			if (statusData.is_streaming !== undefined) {
-				if (statusData.is_streaming !== isStreamingState)
-					noteStreamSessionBoundary();
+				if (streamingChanged) noteStreamSessionBoundary();
 				isStreamingState = statusData.is_streaming;
 				// Admission proves provenance; connectivity is checked when Stop is used.
 				streamingStatusReceipt = received;
@@ -742,11 +815,16 @@ function handleMessage(
 				modemsState = mergeModemList(modemsState, statusData.modems);
 			}
 			if (statusData.linkTelemetry !== undefined) {
-				telemetryLink = received.link;
-				linkTelemetryState = preserveWireIdentity(
+				const next = preserveWireIdentity(
 					linkTelemetryState,
 					statusData.linkTelemetry,
 				);
+				if (
+					next !== linkTelemetryState ||
+					telemetryDelivery?.link !== received.link
+				)
+					telemetryDelivery = received;
+				linkTelemetryState = next;
 			}
 			// Stop-edge retractions are selected above, with the same field provenance.
 			// Store-and-forward buffering rides the engine `status` event bus (NOT
@@ -756,25 +834,55 @@ function handleMessage(
 			// Update aggregated status
 			const nextStatus = {
 				...statusState,
+				// The engine's audio/encode status is a full sample of these facts.
+				...(streamingChanged ||
+				("active_encode" in statusData && "audio_mix_active" in statusData)
+					? { audio_off_active: undefined }
+					: {}),
 				...statusData,
+				// Stop authority travels with its lifecycle: a lifecycle frame without it has none.
+				...("stream_lifecycle" in statusData &&
+				!("stop_authority" in statusData)
+					? { stop_authority: undefined }
+					: {}),
 				is_streaming: isStreamingState,
 				wifi: wifiState ?? {},
 				modems: modemsState ?? {},
 			} as Exclude<typeof statusState, undefined>;
 			statusState = preserveWireIdentity(statusState, nextStatus);
+			noteStopHandbackEvidence(statusData, received);
 			if ("stream_lifecycle" in statusData) {
 				noteLifecycleDelivered(received);
+				const flag = (data as StatusResponse).is_streaming;
+				stopProgressLink =
+					lifecycle === "stopping" &&
+					(flag === undefined || typeof flag === "boolean")
+						? received.link
+						: undefined;
 				// Invalidate even if a replacement live frame arrives before render
-				// or the device has not published is_streaming=false yet.
+				// or the device has not published is_streaming=false yet. A live
+				// apply-now edit, by contrast, keeps the same stream and Stop intent.
 				if (
-					statusData.stream_lifecycle !== undefined &&
-					statusData.stream_lifecycle !== "streaming"
+					lifecycle !== undefined &&
+					lifecycle !== "streaming" &&
+					lifecycle !== "reconfiguring" &&
+					!repeatedUncertainPhase
 				)
 					noteStreamSessionBoundary();
 			}
 			const recoveredStart = settleStartRecoveryEvidence(statusData, received);
 			if (recoveredStart !== undefined)
 				supersedeStartingOptimism(recoveredStart);
+			// Unlike the open confirmation, a confirmed Stop survives the
+			// same stream's transition into stopping. Revoke on the admitted
+			// boundary itself, even if Live is unmounted or has not rendered.
+			if (
+				statusData.is_streaming === false ||
+				lifecycle === "idle" ||
+				lifecycle === "starting" ||
+				(lifecycle === "reconciling" && !repeatedUncertainPhase)
+			)
+				invalidateConfirmedStop();
 			if (statusData.is_streaming === true) reconcileStreamingOptimism(true);
 			break;
 		}
@@ -919,9 +1027,37 @@ function handleMessage(
 			break;
 		}
 
-		case "uplinks":
-			uplinksState = data as UplinksMessage;
+		case "uplinks": {
+			const records = data as UplinksMessage;
+			const received = receiveEvidence();
+			const previous =
+				uplinkDelivery?.link === received.link
+					? uplinkDelivery.rows
+					: undefined;
+			uplinkDelivery = {
+				link: received.link,
+				rows: new Map(
+					records.flatMap(({ iface, signals }) => {
+						const observedAt = Math.max(
+							signals.activeAt ?? -1,
+							signals.passiveAt ?? -1,
+						);
+						if (observedAt < 0) return [];
+						const prior = previous?.get(iface);
+						return [
+							[
+								iface,
+								prior?.observedAt === observedAt
+									? prior
+									: { at: received.at, observedAt },
+							],
+						];
+					}),
+				),
+			};
+			uplinksState = records;
 			break;
+		}
 
 		case "sharing_diag":
 			sharingDiagState = data as SharingDiag;
@@ -1011,10 +1147,12 @@ function handleMessage(
 				const ownsDispatch = noteWifiConfig(config);
 				// Entry-only missing tokens settle by RPC; transient refusals stay
 				// pending while the same owner performs its one bounded retry.
+				const shownToken = wifiState?.[String(config.device)]?.incarnation;
+				// The key carries the dispatched token, so a withheld display token
+				// cannot make this settle another radio's operation.
 				if (
 					ownsDispatch &&
-					config.incarnation ===
-						wifiState?.[String(config.device)]?.incarnation &&
+					(shownToken === undefined || config.incarnation === shownToken) &&
 					config.error !== "binding-required" &&
 					!(
 						config.error === "radio-changed" &&
@@ -1247,6 +1385,7 @@ function handleMessage(
 			if (configState && (data as { max_br?: number }).max_br) {
 				if ((data as { max_br: number }).max_br !== configState.max_br)
 					startConfigGeneration += 1;
+				delete deferredConfig.max_br;
 				configState = {
 					...configState,
 					max_br: (data as { max_br: number }).max_br,
@@ -1298,14 +1437,131 @@ function handleMessage(
 export const handleMessageForTest = handleMessage;
 
 /**
+ * Merge one config frame. The first one since this link was admitted starts
+ * from nothing (do not carry an omitted source or server from the previous
+ * socket into it), except what a pending field lock guards: a value whose write
+ * is still in flight, or one whose differing echo the lock ignores here. The
+ * pull also keeps the keys it never speaks for. Any later frame is partial.
+ */
+function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
+	const link = getLinkEpoch();
+	const admission = getAdmissionEpoch();
+	const heard =
+		configHeard?.link === link && configHeard.admission === admission
+			? configHeard.by
+			: undefined;
+	const partial = heard === "push" || heard === by;
+	if (incoming.composition_revision !== undefined || !partial)
+		noteCompositionRevision(incoming.composition_revision);
+	const spokenFor = (key: string) =>
+		!partial &&
+		(by === "push" || GET_CONFIG_KEYS.some((listed) => listed === key));
+	for (const key of Object.keys(deferredConfig))
+		if (spokenFor(key)) delete deferredConfig[key];
+	const merged: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(configState ?? {})) {
+		// A revision describes the composition in this same snapshot, including off.
+		if (
+			key === "composition" &&
+			incoming.composition_revision !== undefined &&
+			incoming.composition === undefined
+		)
+			continue;
+		const listed = Object.hasOwn(incoming, key);
+		if (!spokenFor(key)) merged[key] = value;
+		else if (listed ? isPending(key) : holdsValueReactive(key)) {
+			merged[key] = value;
+			if (!listed) deferredConfig[key] = undefined;
+		}
+	}
+	let changed = Object.keys(configState ?? {}).some(
+		(key) => !Object.hasOwn(merged, key),
+	);
+	for (const [field, value] of Object.entries(incoming)) {
+		if (value === undefined) continue;
+		if (
+			shouldIgnoreEchoReactive(field, value) &&
+			!clearIsShownReactive(field, merged[field])
+		) {
+			deferredConfig[field] = value;
+			continue;
+		}
+		delete deferredConfig[field];
+		if (!Object.is(merged[field], value)) changed = true;
+		merged[field] = value;
+		reconcileReactive(field, value);
+	}
+	if (changed) startConfigGeneration += 1;
+	configState = merged as ConfigMessage;
+	startEvidenceLink.config = link;
+	configHeard = { link, admission, by: heard === "push" ? heard : by };
+}
+
+/**
+ * Apply the device's last word on every key whose field lock has let go. A
+ * clear needs no more than a lock that guards nothing; a value waits for the
+ * lock itself, which is what keeps a stale echo out.
+ */
+function settleDeferredConfig(): void {
+	for (const [key, value] of Object.entries(deferredConfig)) {
+		if (value === undefined ? holdsValueReactive(key) : isPending(key))
+			continue;
+		delete deferredConfig[key];
+		if (value === undefined) clearConfigKeys([key]);
+		else if (!Object.is(Reflect.get(configState ?? {}, key), value)) {
+			configState = { ...configState, [key]: value };
+			startConfigGeneration += 1;
+		}
+	}
+}
+
+/**
+ * Delete `keys` from the config store, releasing each one's field lock unless
+ * a newer write for a value still holds it (see `reconcileClear`).
+ */
+function clearConfigKeys(keys: readonly string[]): void {
+	for (const key of keys) {
+		delete deferredConfig[key];
+		reconcileClearReactive(key);
+	}
+	const current = configState;
+	if (current === undefined || !keys.some((key) => Object.hasOwn(current, key)))
+		return;
+	const next = { ...current };
+	for (const key of keys) Reflect.deleteProperty(next, key);
+	configState = next;
+	startConfigGeneration += 1;
+}
+
+/**
+ * Apply a PULLED config (`streaming.getConfig`, the reconnect safety hydrate)
+ * as a snapshot of the keys that procedure returns. The keys it carries merge
+ * like a pushed `config`. A listed key it omits is absent on the device now, a
+ * clear this tab may have missed while offline, so it is cleared unless a
+ * pending field lock guards this tab's newer value, which then yields when that
+ * lock lets go. A key the procedure never returns, such as `autostart`, is left
+ * as it is.
+ */
+export function ingestPulledConfig(config: unknown): void {
+	if (typeof config !== "object" || config === null) return;
+	connectionReadyState = true;
+	mergeConfig(config as ConfigMessage, "pull");
+	const omitted = GET_CONFIG_KEYS.filter(
+		(key) => (config as Record<string, unknown>)[key] === undefined,
+	);
+	for (const key of omitted)
+		if (holdsValueReactive(key)) deferredConfig[key] = undefined;
+	clearConfigKeys(omitted.filter((key) => !holdsValueReactive(key)));
+}
+
+/**
  * Apply a PULLED status snapshot (`rpc.status.getStatus()`) seq-less, so it
  * bypasses the per-type drop-stale guard. INVARIANT: a pull is authoritative and
  * must never be gated by push seq bookkeeping. Recovery seam for the stopping
  * watchdog and the reconnect hydrate.
  *
- * A pull is a FULL snapshot, so an optional lifecycle it omits is absent now
- * (an older backend), not unchanged: it replaces the held value instead of
- * merging like a partial push (early oracle R4).
+ * A pull is a FULL snapshot, so omitted lifecycle and active audio evidence
+ * are unknown now, not unchanged. Partial pushes keep their omitted fields.
  *
  * Real RPC producers carry dispatch and receipt through `pullStatusEvidence`.
  * Omitting provenance is only the synchronous snapshot/test ingestion seam;
@@ -1314,7 +1570,14 @@ export const handleMessageForTest = handleMessage;
 export function ingestPulledStatus(status: unknown, receipt?: Receipt): void {
 	const snapshot =
 		typeof status === "object" && status !== null
-			? { stream_lifecycle: undefined, ...status }
+			? {
+					stream_lifecycle: undefined,
+					audio_off_active: undefined,
+					stop_restart_required: undefined,
+					stop_restart_recovered: undefined,
+					stop_outcome_id: undefined,
+					...status,
+				}
 			: status;
 	handleMessage("status", snapshot, undefined, receipt);
 }
@@ -1366,12 +1629,14 @@ async function runReconnectReauth(link: number): Promise<void> {
 			});
 		},
 		getConfig: () => rpc.streaming.getConfig(),
-		getStatus: () => pullStatusEvidence(),
+		getStatus: () => pullStatusEvidence(isCurrent),
 		dispatch: (type, data) => {
 			if (type === "status") {
 				const answer = data as ReceivedStatus | undefined;
 				if (answer !== undefined)
 					ingestPulledStatus(answer.status, answer.receipt);
+			} else if (type === "config") {
+				ingestPulledConfig(data);
 			} else {
 				handleMessage(type, data);
 			}
@@ -1402,7 +1667,14 @@ function handleConnectionChange(state: ConnectionState): void {
 	// On the reconnect edge drop every still-pending OS-operation latch: the
 	// post-reconnect getStatus hydrate (kicked by runReconnectReauth below) is
 	// authoritative. Steady connected→connected ticks reconcile nothing.
+	const link = getLinkEpoch();
 	noteLinkState(state);
+	if (getLinkEpoch() !== link) {
+		invalidateConfirmedStop();
+		// An unseen replacement must not inherit the previous link's audio fact.
+		if (statusState?.audio_off_active !== undefined)
+			statusState = { ...statusState, audio_off_active: undefined };
+	}
 	reconcileOperationsOnReconnect(previous, state);
 
 	if (state === "connected") {
@@ -1427,7 +1699,7 @@ function handleConnectionChange(state: ConnectionState): void {
 
 let isInitialized = false;
 
-const LOCK_EXPIRY_TICK_MS = 5_000;
+const LOCK_EXPIRY_TICK_MS = 1_000;
 let lockExpiryTick: ReturnType<typeof setInterval> | undefined;
 
 /**
@@ -1448,6 +1720,7 @@ export function initSubscriptions(): void {
 	// never echoed back by the server.
 	lockExpiryTick ??= setInterval(() => {
 		expireReactive();
+		settleDeferredConfig();
 	}, LOCK_EXPIRY_TICK_MS);
 
 	// Connect to server
@@ -1458,10 +1731,14 @@ export function initSubscriptions(): void {
  * Reset all state (for testing or logout)
  */
 export function resetState(): void {
+	invalidateConfirmedStop();
 	eventFeedListener = undefined;
 	logFollowListener = undefined;
 	authState = undefined;
 	configState = undefined;
+	noteCompositionRevision(undefined);
+	configHeard = undefined;
+	deferredConfig = {};
 	startConfigGeneration += 1;
 	statusState = undefined;
 	if (isStreamingState) noteStreamSessionBoundary();
@@ -1474,13 +1751,14 @@ export function resetState(): void {
 	netifState = undefined;
 	ethernetRoleOpPorts = [];
 	uplinksState = undefined;
+	uplinkDelivery = undefined;
 	sharingDiagState = undefined;
 	uplinkSteeringState = undefined;
 	uplinkShaperState = undefined;
 	wifiState = undefined;
 	modemsState = undefined;
 	linkTelemetryState = undefined;
-	telemetryLink = undefined;
+	telemetryDelivery = undefined;
 	audioLevelState = undefined;
 	configChangeState = undefined;
 	sensorsState = undefined;

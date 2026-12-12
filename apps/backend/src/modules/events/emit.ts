@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { clearTimeout, setTimeout } from "node:timers";
 import {
 	EVENT_REGISTRY,
@@ -17,7 +18,8 @@ export interface EventEmitterDeps {
 	readonly now: () => number;
 	readonly bootId: typeof currentBootId;
 	readonly tailSeq: () => number;
-	readonly appendEvent: typeof appendEvent;
+	/** `false` reports a record the store could not write. */
+	readonly appendEvent: (...args: Parameters<typeof appendEvent>) => unknown;
 	readonly readEvents: typeof readEvents;
 	readonly log: (
 		level: string,
@@ -102,11 +104,17 @@ function clearCoalescing(): void {
 	updatesSeeded = false;
 }
 
-function publish(pending: Pending, at: number, suppressed?: number): void {
+function publish(
+	pending: Pending,
+	at: number,
+	suppressed?: number,
+	keyedId?: string,
+): boolean {
 	seq ??= deps.tailSeq();
+	seq += 1;
 	const event: DeviceEvent = {
 		...pending,
-		id: `${pending.bootId.slice(0, 8)}-${++seq}`,
+		id: keyedId ?? `${pending.bootId.slice(0, 8)}-${seq}`,
 		seq,
 		at,
 		// logRedact preserves the registry's flat value types.
@@ -114,7 +122,9 @@ function publish(pending: Pending, at: number, suppressed?: number): void {
 		...(suppressed === undefined ? {} : { suppressed }),
 	};
 	const alwaysSync =
-		event.code === "shutdown_requested" || event.code === "service_stopping";
+		keyedId !== undefined ||
+		event.code === "shutdown_requested" ||
+		event.code === "service_stopping";
 	const qualifies =
 		alwaysSync ||
 		event.code === "device_started" ||
@@ -124,7 +134,10 @@ function publish(pending: Pending, at: number, suppressed?: number): void {
 		qualifies &&
 		(alwaysSync || lastSync === undefined || at - lastSync >= 1000);
 	if (sync) lastSync = at;
-	attempt(() => deps.appendEvent(event, { sync }));
+	let stored = false;
+	attempt(() => {
+		stored = deps.appendEvent(event, { sync }) !== false;
+	});
 	const level =
 		event.severity === "error"
 			? "error"
@@ -140,6 +153,7 @@ function publish(pending: Pending, at: number, suppressed?: number): void {
 		}),
 	);
 	attempt(() => sink?.(event));
+	return stored;
 }
 
 function closeWindow(subject: string, window: Window): void {
@@ -149,34 +163,67 @@ function closeWindow(subject: string, window: Window): void {
 	if (window.latest) publish(window.latest, deps.now(), window.suppressed);
 }
 
+/** Validate against the registry and enter the current boot; undefined drops the event. */
+function prepare<C extends EventCode>(code: C, params: EventParams<C>) {
+	const definition = EVENT_REGISTRY[code];
+	const parsed = definition.params.safeParse(params);
+	if (!parsed.success) {
+		warn("invalid event params", code);
+		return undefined;
+	}
+	const bootId = deps.bootId();
+	if (bootId === undefined) return undefined;
+	if (boot !== bootId) {
+		clearCoalescing();
+		boot = bootId;
+		lastSync = undefined;
+	}
+	const pending: Pending = {
+		code,
+		family: definition.family,
+		severity: definition.severity(parsed.data),
+		params: Object.fromEntries(
+			Object.entries(parsed.data).filter(([, value]) => value !== undefined),
+		),
+		bootId,
+	};
+	return { pending, subject: definition.subject(parsed.data) };
+}
+
+/**
+ * One event per key in the ring. The stored row is its own receipt: a crash
+ * between appending and remembering can neither duplicate nor lose it. It
+ * flushes its subject's open window, is never coalesced, and is appended
+ * synchronously. True once the row is stored, now or earlier.
+ */
+export function emitEventOnce<C extends EventCode>(
+	code: C,
+	params: EventParams<C>,
+	key: string,
+): boolean {
+	let stored = false;
+	attempt(() => {
+		const prepared = prepare(code, params);
+		if (prepared === undefined) return;
+		const id = `${code}-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+		stored = deps.readEvents().some((row) => row.id === id);
+		if (stored) return;
+		const window = windows.get(prepared.subject);
+		if (window) closeWindow(prepared.subject, window);
+		stored = publish(prepared.pending, deps.now(), undefined, id);
+	});
+	return stored;
+}
+
 export function emitEvent<C extends EventCode>(
 	code: C,
 	params: EventParams<C>,
 ): void {
 	attempt(() => {
+		const prepared = prepare(code, params);
+		if (prepared === undefined) return;
+		const { pending, subject } = prepared;
 		const definition = EVENT_REGISTRY[code];
-		const parsed = definition.params.safeParse(params);
-		if (!parsed.success) {
-			warn("invalid event params", code);
-			return;
-		}
-		const bootId = deps.bootId();
-		if (bootId === undefined) return;
-		if (boot !== bootId) {
-			clearCoalescing();
-			boot = bootId;
-			lastSync = undefined;
-		}
-		const subject = definition.subject(parsed.data);
-		const pending: Pending = {
-			code,
-			family: definition.family,
-			severity: definition.severity(parsed.data),
-			params: Object.fromEntries(
-				Object.entries(parsed.data).filter(([, value]) => value !== undefined),
-			),
-			bootId,
-		};
 		const at = deps.now();
 		if (definition.family === "update") {
 			if (!updatesSeeded) {
@@ -186,7 +233,7 @@ export function emitEvent<C extends EventCode>(
 					for (const event of deps.readEvents()) {
 						const storedDefinition = registry.get(event.code);
 						if (
-							event.bootId !== bootId ||
+							event.bootId !== pending.bootId ||
 							storedDefinition?.family !== "update"
 						)
 							continue;

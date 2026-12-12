@@ -22,6 +22,8 @@ export const COMPOSITION_GEOMETRY_UNSUPPORTED_ERROR =
 	"composition_geometry_unsupported";
 export const COMPOSITION_RECT_INVALID_ERROR = "composition_rect_invalid";
 export const COMPOSITION_OFF_ERROR = "composition_off";
+/** Live, a layout-only edit on a stream this process did not launch: its inset is unknown. */
+export const COMPOSITION_RUNNING_UNKNOWN_ERROR = "composition_running_unknown";
 
 /**
  * FAIL-CLOSED: an absent `features` array — a legacy engine, or any fallback

@@ -33,6 +33,7 @@ import {
 	runtimeConfigSchema,
 } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
+import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import {
 	convertManualToRemoteRelay,
@@ -50,15 +51,19 @@ import {
 } from "../ui/websocket-server.ts";
 import { notifyWifiAdapterModeEdge } from "../wifi/wifi-adapter-mode-events.ts";
 import { getAudioDevices } from "./audio.ts";
-import { getAudioMixActive } from "./audio-mix-status.ts";
+import { getAudioMixActive, getAudioOffActive } from "./audio-mix-status.ts";
 import { getLastCapabilities, getSupportedTransports } from "./capabilities.ts";
 import { isCompositionSupported } from "./composition.ts";
-import { validateBitrate } from "./encoder.ts";
+import { noteBitratePreferenceWrite, validateBitrate } from "./encoder.ts";
 import { AUDIO_CODECS } from "./pipeline-sources.ts";
 import { searchPipelines } from "./pipelines.ts";
-import { noteSourceSelectionWrite } from "./sources.ts";
 import { resolveSrtla } from "./srtla.ts";
+import { acceptStartAudio, type StartAudio } from "./start-audio.ts";
 import { mergePersistedStartConfig } from "./start-config-merge.ts";
+import {
+	assertStreamLaunchOwnership,
+	currentProfileRestart,
+} from "./stream-launch-ownership.ts";
 import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
 
 export type StartMessage = { start: ConfigParameters };
@@ -107,6 +112,7 @@ export function updateStatus(status: boolean) {
 		broadcastMsg("status", {
 			is_streaming: isStreaming,
 			audio_mix_active: getAudioMixActive(),
+			audio_off_active: getAudioOffActive(),
 		});
 
 		return true;
@@ -140,7 +146,10 @@ export function startError(conn: WebSocket, msg: string, id?: string) {
 	return false;
 }
 
-export async function validateConfig(params: Partial<ConfigParameters>) {
+export async function validateConfig(
+	params: Partial<ConfigParameters>,
+	startAudio?: Pick<StartAudio, "savedAsrc" | "audioEvidence">,
+) {
 	if (typeof params !== "object") throw new Error("Invalid config");
 
 	// `null` is setConfig's explicit CLEAR, never a start value, and the runtime
@@ -211,6 +220,8 @@ export async function validateConfig(params: Partial<ConfigParameters>) {
 
 	// audio source
 	const config = getConfig();
+	const savedAsrc =
+		startAudio === undefined ? config.asrc : startAudio.savedAsrc;
 	const audioDevicesMap = getAudioDevices();
 	if (pipeline.supportsAudio) {
 		if (typeof validated.asrc !== "string")
@@ -219,7 +230,8 @@ export async function validateConfig(params: Partial<ConfigParameters>) {
 		// launch (auto-audio.ts), so it is NOT required to be in getAudioDevices().
 		if (
 			validated.asrc !== AUDIO_SOURCE_AUTO &&
-			validated.asrc !== config.asrc &&
+			validated.asrc !== savedAsrc &&
+			!startAudio?.audioEvidence.has(validated.asrc) &&
 			!audioDevicesMap[validated.asrc]
 		)
 			throw new Error("Selected audio source not found");
@@ -267,55 +279,57 @@ export async function validateConfig(params: Partial<ConfigParameters>) {
 	return { pipeline, srtlaAddr, srtlaPort, streamid };
 }
 
-export async function updateConfig(requestedParams: ConfigParameters) {
+export async function updateConfig(
+	requestedParams: ConfigParameters,
+	startAudio: StartAudio = acceptStartAudio(requestedParams),
+	video?: StartVideo,
+) {
 	// Every start is a partial update over the persisted stream config. Keep the
 	// merge at this shared seam: UI starts arrive through session.start, while a
 	// set-profile reconnect calls it directly with {}. Parsing through the wire
 	// schema projects only stream fields, so credentials in runtime config can
 	// never ride the applied start object.
-	const params: ConfigParameters = mergePersistedStartConfig(
-		getConfig(),
-		requestedParams,
-	);
+	const saved = video?.saved ?? structuredClone(getConfig());
+	const writtenLatency = currentProfileRestart()?.firstWritten?.latencyMs;
+	const launchConfig =
+		writtenLatency === undefined
+			? saved
+			: { ...saved, srt_latency: writtenLatency };
+	const params = {
+		...launchConfig,
+		...mergePersistedStartConfig(launchConfig, requestedParams),
+		...video?.routing,
+		...startAudio.config,
+	};
 
 	const {
 		pipeline,
 		srtlaAddr: initialAddr,
 		srtlaPort,
 		streamid,
-	} = await validateConfig(params);
+	} = await validateConfig(params, startAudio);
 
 	const srtlaAddr = await resolveSrtla(initialAddr);
+	assertStreamLaunchOwnership();
+	if (video?.commitBootstrap !== undefined) {
+		await video.commitBootstrap();
+		assertStreamLaunchOwnership();
+	}
 	const config = getConfig();
 	// Save the updated config
-	config.delay = params.delay;
-	config.pipeline = params.pipeline;
-	config.max_br = params.max_br;
-	config.srt_latency = params.srt_latency;
+	if (config.max_br === saved.max_br) {
+		noteBitratePreferenceWrite(config);
+		config.max_br = params.max_br;
+	}
+	if (writtenLatency === undefined && config.srt_latency === saved.srt_latency)
+		config.srt_latency = params.srt_latency;
 	config.bitrate_overlay = params.bitrate_overlay;
 
-	if (params.resolution !== undefined) config.resolution = params.resolution;
-	if (params.framerate !== undefined) config.framerate = params.framerate;
-
-	// Device-first source: the procedure pre-resolved it to pipeline (persisted
-	// above) + selected_video_input, which follows the source verbatim here —
-	// undefined deliberately CLEARS a stale capture input for a non-capture source.
-	if (params.source !== undefined) {
-		config.source = params.source;
-		config.selected_video_input = params.selected_video_input;
-		noteSourceSelectionWrite(params.source);
-	}
-
-	if (pipeline.supportsAudio && params.acodec) {
-		// Validated against AUDIO_CODECS above, so the wider `string` param is a
-		// concrete codec here; narrow to the config's codec enum.
-		config.acodec = params.acodec as typeof config.acodec;
-	}
-	if (pipeline.supportsAudio && params.asrc) {
-		config.asrc = params.asrc;
-	}
-	if (params.audio_inputs !== undefined)
-		config.audio_inputs = params.audio_inputs ?? undefined;
+	// Anything saved since the press is the next Start's and stays.
+	const { asrc, acodec, ...audio } = startAudio.unsaved();
+	Object.assign(config, audio);
+	if (pipeline.supportsAudio && acodec) config.acodec = acodec;
+	if (pipeline.supportsAudio && asrc) config.asrc = asrc;
 
 	if (params.relay_server) {
 		config.relay_server = params.relay_server;
@@ -344,7 +358,21 @@ export async function updateConfig(requestedParams: ConfigParameters) {
 	}
 
 	saveConfig();
-	broadcastMsg("config", config);
+	broadcastConfig(config);
 
-	return { pipeline, srtlaAddr, srtlaPort, streamid };
+	const snapshot: RuntimeConfig = {
+		...params,
+		composition: params.composition ?? undefined,
+		video_codec: params.video_codec ?? undefined,
+	};
+	return { pipeline, srtlaAddr, srtlaPort, streamid, snapshot };
+}
+
+export interface StartVideo {
+	readonly saved: RuntimeConfig;
+	readonly routing?: Pick<
+		RuntimeConfig,
+		"source" | "pipeline" | "selected_video_input" | "source_stable_id"
+	>;
+	readonly commitBootstrap?: () => Promise<void>;
 }

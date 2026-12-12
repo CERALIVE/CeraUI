@@ -20,7 +20,13 @@ import type { Server } from "bun";
 
 import * as modemStatus from "../modules/modems/modem-status.ts";
 import { setup } from "../modules/setup.ts";
-import { seedStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
+import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
+import {
+	seedStreamLifecycleState,
+	setStreamStopRestartRequired,
+	updateStreamLifecycleState,
+} from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
 import { getDeviceStatsSnapshot } from "../modules/system/device-stats-snapshot.ts";
 import { createWebSocketHandler } from "../rpc/adapter.ts";
@@ -61,6 +67,7 @@ async function connect() {
 	return {
 		frames,
 		call,
+		close: () => client.close(),
 		/** Ends when the server answers a later request: every push is in. */
 		drain: () => call("drain", ["no", "such", "procedure"]),
 	};
@@ -73,6 +80,11 @@ const streamFacts = (frames: Frame[]) =>
 			status !== null &&
 			("is_streaming" in status || "stream_lifecycle" in status),
 	);
+
+const noStopWarning = {
+	stop_restart_required: false,
+	stop_restart_recovered: false,
+};
 
 beforeAll(() => {
 	savedHash = getPasswordHash();
@@ -108,6 +120,7 @@ afterEach(() => {
 	open.clear();
 	updateStatus(false);
 	seedStreamLifecycleState("idle");
+	pinLaunchedAudio(undefined);
 });
 
 describe("the first frame after a sign-in", () => {
@@ -138,11 +151,128 @@ describe("the first frame after a sign-in", () => {
 					result: { success: true },
 				});
 				expect(page.frames[1]).toEqual({
-					status: { is_streaming: true, stream_lifecycle: "streaming" },
+					status: {
+						is_streaming: true,
+						stream_lifecycle: "streaming",
+						...noStopWarning,
+					},
 				});
 				expect(streamFacts(page.frames)).toHaveLength(1);
 			} finally {
 				modems.mockRestore();
+			}
+		},
+	);
+
+	test("reports the old Stop as unconfirmed even if the recovered device's inventory cannot hydrate", async () => {
+		seedStreamLifecycleState("stop_failed");
+		setStreamStopRestartRequired(true);
+		updateStreamLifecycleState("idle");
+		setStreamStopRestartRequired(false);
+		const inventory = spyOn(
+			modemStatus,
+			"buildModemsWireMessage",
+		).mockImplementation(() => {
+			throw new Error("unreadable modem row");
+		});
+		try {
+			const page = await connect();
+			await page.call("login", ["auth", "login"], {
+				token: issueKioskSessionToken(),
+				persistent_token: true,
+			});
+			await page.drain();
+			expect(page.frames[0]).toMatchObject({
+				id: "login",
+				result: { success: true },
+			});
+			expect(page.frames[1]).toEqual({
+				status: {
+					is_streaming: false,
+					stream_lifecycle: "idle",
+					stop_restart_required: false,
+					stop_restart_recovered: true,
+				},
+			});
+			expect(streamFacts(page.frames)).toHaveLength(1);
+		} finally {
+			inventory.mockRestore();
+		}
+	});
+
+	test.each([
+		{
+			name: "returning tab borrows no silence from the previous session",
+			asrc: "Pipeline default",
+			audioOff: false,
+			returning: true,
+		},
+		{
+			name: "fresh tab learns the current stream is silent",
+			asrc: "No audio",
+			audioOff: true,
+			returning: false,
+		},
+		{
+			name: "an adopted stream does not claim known audio",
+			asrc: undefined,
+			audioOff: undefined,
+			returning: true,
+		},
+	])(
+		"$name before a failed inventory-dependent status pull",
+		async ({ asrc, audioOff, returning }) => {
+			const credentials = {
+				token: issueKioskSessionToken(),
+				persistent_token: true,
+			};
+			if (returning) {
+				updateStatus(true);
+				seedStreamLifecycleState("streaming");
+				pinLaunchedAudio(acceptStartAudio({ asrc: "No audio" }).config);
+				const previous = await connect();
+				await previous.call("login", ["auth", "login"], credentials);
+				await previous.drain();
+				expect(streamFacts(previous.frames).at(-1)?.status).toMatchObject({
+					audio_off_active: true,
+				});
+				previous.close();
+				updateStatus(false);
+				seedStreamLifecycleState("idle");
+			}
+			pinLaunchedAudio(
+				asrc === undefined ? undefined : acceptStartAudio({ asrc }).config,
+			);
+			updateStatus(true);
+			seedStreamLifecycleState("streaming");
+			const inventory = spyOn(
+				modemStatus,
+				"buildModemsWireMessage",
+			).mockImplementation(() => {
+				throw new Error("unreadable modem row");
+			});
+			try {
+				const page = await connect();
+				await page.call("login", ["auth", "login"], credentials);
+				await page.call("pull", ["status", "getStatus"]);
+				expect(page.frames[0]).toMatchObject({
+					id: "login",
+					result: { success: true },
+				});
+				expect(page.frames[1]).toEqual({
+					status: {
+						is_streaming: true,
+						stream_lifecycle: "streaming",
+						...noStopWarning,
+						...(audioOff === undefined ? {} : { audio_off_active: audioOff }),
+					},
+				});
+				expect(page.frames.find(({ id }) => id === "pull")).toMatchObject({
+					error: { code: "INTERNAL_ERROR" },
+				});
+				expect(streamFacts(page.frames)).toHaveLength(1);
+			} finally {
+				inventory.mockRestore();
 			}
 		},
 	);
@@ -175,7 +305,9 @@ describe("the first frame after a sign-in", () => {
 				await page.drain();
 
 				expect(verify).toHaveBeenCalledTimes(1);
-				expect(page.frames[1]).toEqual({ status: current });
+				expect(page.frames[1]).toEqual({
+					status: { ...current, ...noStopWarning },
+				});
 				for (const { status } of streamFacts(page.frames))
 					expect(status).toMatchObject(current);
 			} finally {
@@ -199,7 +331,11 @@ describe("the first frame after a sign-in", () => {
 			(frame) => !("id" in frame) && !("seq" in frame) && !("addons" in frame),
 		);
 		expect(first).toEqual({
-			status: { is_streaming: true, stream_lifecycle: "streaming" },
+			status: {
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				...noStopWarning,
+			},
 		});
 		const snapshot = JSON.parse(JSON.stringify(buildInitialStatus()));
 		expect(hydration.map((frame) => Object.keys(frame)[0])).toEqual([
@@ -222,7 +358,11 @@ describe("the first frame after a sign-in", () => {
 			...(snapshot.capabilities ? ["capabilities"] : []),
 			"health",
 			"notification",
+			"notification",
 		]);
+		expect(hydration.at(-1)).toMatchObject({
+			notification: { remove: [{ id: "ui-out-of-date" }] },
+		});
 		expect(hydration.find((frame) => "status" in frame)).toEqual({
 			status: snapshot.status,
 		});

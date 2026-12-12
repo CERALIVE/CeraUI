@@ -41,10 +41,11 @@ export async function createFocusStallFixture(
 	if (standIn === 'oversize') {
 		await page.evaluate(() => {
 			const canvas = document.createElement('canvas');
-			canvas.width = canvas.height = 512;
+			// 330 px of noise is ~327 KB of PNG, over the 256 KiB limit at under half 512 px's encoding work.
+			canvas.width = canvas.height = 330;
 			const context = canvas.getContext('2d');
 			if (context === null) throw new Error('Missing canvas context');
-			const image = context.createImageData(512, 512);
+			const image = context.createImageData(330, 330);
 			let seed = 1;
 			for (let i = 0; i < image.data.length; i += 4) {
 				for (let channel = 0; channel < 3; channel++) {
@@ -94,8 +95,10 @@ export async function createFocusStallFixture(
 				debuggerRequests.push({ at: requestedAt, method });
 			}
 			if (standIn === 'event' && method === 'Tracing.start') {
-				// Deliver the real reply after the old 250 ms cap but within the matcher.
-				const reply = Promise.all([send(method, params, { timeout: 1_000 }), delay(350)])
+				// Deliver the real reply after the old 250 ms cap but within the matcher. Timers fire in
+				// expiry order, so 25 ms past the cap still trips it, and the real trace round trips keep
+				// the rest of the matcher window.
+				const reply = Promise.all([send(method, params, { timeout: 1_000 }), delay(275)])
 					.then(([value]) => value);
 				const deadline = new AbortController();
 				return Promise.race([

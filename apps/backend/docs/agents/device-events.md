@@ -23,16 +23,16 @@ From `Object.keys(EVENT_REGISTRY)` grouped by `family` (Bun import of
 
 | Family | Codes |
 |---|---:|
-| stream | 11 |
+| stream | 12 |
 | network | 9 |
 | cellular | 7 |
 | update | 23 |
 | device | 10 |
 | capture | 8 |
-| **Total** | **68** |
+| **Total** | **69** |
 
 22 update codes use the `update(...)` helper (`events.schema.ts:91-97`); the
-other 46 use `entry(...)`. Severities: `error`, `warning`, `info`, `success`
+other 47 use `entry(...)`. Severities: `error`, `warning`, `info`, `success`
 (`events-wire.schema.ts:16`). No registry code contains `thermal` or
 `voltage`.
 
@@ -48,15 +48,16 @@ subprocess or threshold for an event. Named exception: `disk_low` and
 | The disk observer starts with `wasLow = false`, ignores readings that fail its schema, and emits when `freeBytes < LOW_DISK_THRESHOLD_BYTES` (512 MiB) changes: `disk_low` on the first such low reading and on each fall below, `disk_ok` on each return | `src/modules/events/device-disk.ts:10-19`; `events-wire.schema.ts:18` |
 | It is created and called in device stats | `src/modules/system/device-stats.ts:658,666` |
 | `disk_low` and `disk_ok` share the subject `device:disk` | `events.schema.ts:261-262` |
-| Params that fail the code's schema are not emitted; one warning is logged | `emit.ts:158-161` |
+| Params that fail the code's schema are not emitted; one warning is logged | `emit.ts:169-172` |
 
 ## Coalescing
 
 | Fact | Source |
 |---|---|
-| Window per non-update subject: 30 s; repeats inside it replace the pending state and increment `suppressed`, which is published when the window closes | `emit.ts:65,203-230,145-150` |
-| Update family: one emission per subject per boot in this process; the set is seeded once per boot from stored events | `emit.ts:181-202` |
-| At most 1024 subjects per collection; new subjects past that are dropped | `emit.ts:67,201,214` |
+| Window per non-update subject: 30 s; repeats inside it replace the pending state and increment `suppressed`, which is published when the window closes | `emit.ts:67,250-277,159-164` |
+| Update family: one emission per subject per boot in this process; the set is seeded once per boot from stored events | `emit.ts:228-249` |
+| At most 1024 subjects per collection; new subjects past that are dropped | `emit.ts:69,248,261` |
+| A keyed event (`emitEventOnce`) first publishes its subject's folded window, is never folded itself, and is stored at most once per key in the ring | `emit.ts:193-216` |
 
 ## Store
 
@@ -65,21 +66,22 @@ subprocess or threshold for an event. Named exception: `disk_low` and
 | Events retain at most 8 files of at most 512 KiB each. Boots retain at most 2 files of at most 128 KiB each. The active file rotates when an append would exceed its limit. | `store.ts:17-28,124-133` |
 | Directory: `CERALIVE_EVENTS_DIR`, else `CERALIVE_DATA_DIR/ceralive/events`, else a dev temp dir, else `/data/ceralive/events` | `store.ts:55-66` |
 | `mkdir` mode 0700, active file `fchmod` 0600 on append | `store.ts:103,137` |
-| Readers skip oversized files, the unterminated last line, unparsable lines and records failing the `v: 1` schema | `store.ts:160-161,174-190` |
+| Readers skip oversized files, the unterminated last line, unparsable lines and records failing the `v: 1` schema | `store.ts:160-161,176-192` |
 | Ring epoch: a UUID in `events.epoch`, created or replaced with mode 0600. A valid ID survives rotation and restarts. The backend serves a valid cached ID for the resolved store without touching disk until a clear durably removes the epoch. On a cache miss, `events.list` reads, creates or repairs the ID; if no ID can be obtained, the reply omits `epoch`. A directory at the epoch path is left untouched. | `epoch.ts:39-72,97-170`; `events.procedure.ts:34,41` |
-| `events.clear` leaves every generation and the cached ID intact if unlinking `events.epoch` or syncing the directory fails. After a durable unlink it invalidates the cache, attempts every event generation and preserves the boot files. | `events.procedure.ts:51`; `store.ts:224-253` |
+| `events.clear` leaves every generation and the cached ID intact if unlinking `events.epoch` or syncing the directory fails. After a durable unlink it invalidates the cache, attempts every event generation and preserves the boot files. | `events.procedure.ts:51`; `store.ts:226-255` |
 
 ## Sync
 
 | Event | `fdatasync` requested | Source |
 |---|---|---|
-| `shutdown_requested`, `service_stopping` | on each published record | `emit.ts:116-117,125` |
-| `device_started`, severity `error` or `warning` | at most once per second | `emit.ts:118-125` |
-| Others | no | `emit.ts:123-127` |
+| `shutdown_requested`, `service_stopping`, keyed events | on each published record | `emit.ts:124-127,135` |
+| `device_started`, severity `error` or `warning` | at most once per second | `emit.ts:128-135` |
+| Others | no | `emit.ts:133-140` |
 | Boot records | yes | `store.ts:157` |
 
 For record appends the store calls `fdatasyncSync` when `sync` is set. It
-catches failures and logs a warning.
+catches failures, logs a warning and reports the record unwritten or unsynced:
+`appendEvent` returns `false` (`store.ts:100-164`).
 
 Epoch writes instead `fsync` a private staging file before publishing it by
 link (create) or rename (repair). The backend `fsync`s the store directory

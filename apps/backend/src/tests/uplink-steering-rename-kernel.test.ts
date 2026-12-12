@@ -94,9 +94,12 @@ for (const { name, kind } of cases) {
 		let injected = 0;
 		const applier = new UplinkSteeringApplier({
 			discoverRoutes: discoverOwnedUplinkRoutes,
-			ensureRoute: ensureUplinkRoute,
-			rollbackRoute: rollbackUplinkRoute,
-			removeRoute: removeUplinkRoute,
+			ensureRoute: (route, current) =>
+				ensureUplinkRoute(route, { run, current }),
+			rollbackRoute: (receipt, current) =>
+				rollbackUplinkRoute(receipt, { run, current }),
+			removeRoute: (route, current) =>
+				removeUplinkRoute(route, { run, current }),
 			applyRuleset: async (ruleset) => {
 				const final = !ruleset.includes(
 					`oifname "${kind === "transition" ? "wwan2" : "wwan1"}"`,

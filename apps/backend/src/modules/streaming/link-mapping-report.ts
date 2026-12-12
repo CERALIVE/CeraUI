@@ -181,18 +181,21 @@ export function isBondMappingActive(): boolean {
  * operator with two perfectly mappable twins that "only one of them can carry
  * bonded traffic" — a claim about a bond that does not exist.
  *
- * `absent` folds into `degraded` deliberately: both mean a DESCRIBED bond whose
- * mapping is not in force, which is the only distinction a consumer of this
- * function may act on; the precise reason still rides `status.reason`. This is
+ * The disposition says what is running: `mapped` and `retained_last_valid` keep
+ * mapped links up even when the latest map was refused or only partly applied.
+ * Every other described bond (`absent` included) has no mapping in force and is
+ * `degraded`; the precise reason still rides `status.reason`. This is
  * ADDITIVE — `isBondMappingActive()` keeps its exact meaning, so the telemetry
  * rung-3 gate that reads it is untouched.
  */
 export type BondMappingState = "none" | "active" | "degraded";
 
 export function getBondMappingState(): BondMappingState {
-	const state = getNormalizedBindMapReport()?.status.state;
-	if (state === undefined) return "none";
-	return state === "active" ? "active" : "degraded";
+	const running = getNormalizedBindMapReport()?.disposition.state;
+	if (running === undefined) return "none";
+	return running === "mapped" || running === "retained_last_valid"
+		? "active"
+		: "degraded";
 }
 
 /**

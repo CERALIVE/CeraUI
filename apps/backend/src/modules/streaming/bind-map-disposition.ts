@@ -226,5 +226,7 @@ export function isOperatorVisibleDegradation(
 	report: NormalizedBindMapReport | undefined,
 ): boolean {
 	if (report === undefined) return false;
-	return report.disposition.state !== "mapped";
+	return (
+		report.disposition.state !== "mapped" || report.status.state === "degraded"
+	);
 }

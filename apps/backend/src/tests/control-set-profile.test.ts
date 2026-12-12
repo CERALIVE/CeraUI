@@ -25,6 +25,7 @@ import {
 import {
 	configureSetProfile,
 	handleSetProfile,
+	type ProfileReconnect,
 	type ResolvedProfileConfig,
 	resetSetProfile,
 	type SetProfileCaps,
@@ -52,20 +53,18 @@ const FULL_CAPS: SetProfileCaps = {
 
 interface Harness {
 	persisted: ResolvedProfileConfig[];
-	reconnects: number;
-	streaming: boolean;
+	/** How many profiles were saved each time the stream was consulted. */
+	savedAtReconnect: number[];
 }
 
 function wireHarness(
 	overrides: Partial<{
 		caps: SetProfileCaps;
 		active: { profile: ResolvedProfileConfig["presetId"]; latencyMs: number };
-		streaming: boolean;
+		outcome: ProfileReconnect | Error;
 	}> = {},
 ): Harness {
-	const h: Harness = { persisted: [], reconnects: 0, streaming: false };
-	const streaming = overrides.streaming ?? false;
-	h.streaming = streaming;
+	const h: Harness = { persisted: [], savedAtReconnect: [] };
 	configureSetProfile({
 		getCaps: () => overrides.caps ?? FULL_CAPS,
 		readActive: () =>
@@ -73,10 +72,11 @@ function wireHarness(
 		persist: (config) => {
 			h.persisted.push(config);
 		},
-		isStreaming: () => h.streaming,
 		reconnect: () => {
-			h.reconnects += 1;
-			h.streaming = false;
+			h.savedAtReconnect.push(h.persisted.length);
+			const outcome = overrides.outcome ?? "idle";
+			if (outcome instanceof Error) throw outcome;
+			return outcome;
 		},
 	});
 	return h;
@@ -179,22 +179,25 @@ describe("handleSetProfile — apply path", () => {
 		]);
 	});
 
-	test("does NOT reconnect when idle (persisted config applies on next start)", async () => {
-		const h = wireHarness({ streaming: false });
-		await handleSetProfile(makePayload());
-		expect(h.reconnects).toBe(0);
-	});
-
-	test("reconnects (stop→start) when a stream is active", async () => {
-		const h = wireHarness({ streaming: true });
-		await handleSetProfile(
-			makePayload({
-				config: makeConfig({ presetId: "low-latency", latencyMs: 500 }),
-			}),
-		);
-		expect(h.reconnects).toBe(1);
-		expect(h.persisted[0]?.presetId).toBe("low-latency");
-	});
+	// Whether a stream is cut and restarted is the orchestrator's decision
+	// (stream-reconfigure-stop-intent.test.ts); the handler saves first, then asks.
+	test.each(["idle", "restarted"] as const)(
+		"saves before consulting the stream, then acks applied when the switch was %s",
+		async (outcome) => {
+			const h = wireHarness({ outcome });
+			const ack = await handleSetProfile(
+				makePayload({
+					config: makeConfig({ presetId: "low-latency", latencyMs: 2500 }),
+				}),
+			);
+			expect(h.savedAtReconnect).toEqual([1]);
+			expect(ack).toMatchObject({
+				status: "applied",
+				effectiveActiveProfile: "low-latency",
+				effectiveLatencyMs: 2500,
+			});
+		},
+	);
 });
 
 describe("handleSetProfile — caps intersection (reject, never apply)", () => {
@@ -211,7 +214,7 @@ describe("handleSetProfile — caps intersection (reject, never apply)", () => {
 		expect(ack?.effectiveActiveProfile).toBe("balanced");
 		expect(ack?.effectiveLatencyMs).toBe(1500);
 		expect(h.persisted).toHaveLength(0);
-		expect(h.reconnects).toBe(0);
+		expect(h.savedAtReconnect).toEqual([]);
 	});
 
 	test("rejects FEC when the engine cannot honour it", async () => {
@@ -308,7 +311,7 @@ describe("handleSetProfile — idempotency", () => {
 
 		expect(second).toEqual(first);
 		expect(h.persisted).toHaveLength(1);
-		expect(h.reconnects).toBe(0);
+		expect(h.savedAtReconnect).toEqual([1]);
 	});
 
 	test("a new commandId applies again", async () => {
@@ -397,6 +400,52 @@ describe("routeCommand — device.setProfile result frame", () => {
 		expect(results[0]?.payload.applied).toMatchObject({ status: "rejected" });
 	});
 
+	test.each([
+		["superseded", "profile_superseded"],
+		["saved_for_next_start", "profile_saved_for_next_start"],
+		["restart_unconfirmed", "profile_restart_unconfirmed"],
+		["restart_failed", "profile_restart_failed"],
+	] as const)(
+		"a profile %s is saved but never answered applied",
+		async (outcome, error) => {
+			const h = wireHarness({ outcome });
+			const results: Result[] = [];
+			const send = {
+				sendResult: (frame: Result) => {
+					results.push(frame);
+					return true;
+				},
+				sendDeliveryAck: () => true,
+			};
+			await routeCommand(makeCommand(makePayload()), send);
+			// The platform's retry joins the cached answer: one save, one switch.
+			await routeCommand(makeCommand(makePayload()), send);
+			expect(h.persisted).toHaveLength(1);
+			expect(h.savedAtReconnect).toEqual([1]);
+			expect(results.map((result) => result.payload)).toEqual([
+				{ ok: false, applied: null, error },
+				{ ok: false, applied: null, error },
+			]);
+		},
+	);
+
+	test("a switch that throws after the save is answered as a failed restart", async () => {
+		wireHarness({ outcome: new Error("engine gone") });
+		const results: Result[] = [];
+		await routeCommand(makeCommand(makePayload()), {
+			sendResult: (frame) => {
+				results.push(frame);
+				return true;
+			},
+			sendDeliveryAck: () => true,
+		});
+		expect(results[0]?.payload).toEqual({
+			ok: false,
+			applied: null,
+			error: "profile_restart_failed",
+		});
+	});
+
 	test("a malformed payload yields ok:false invalid_set_profile", async () => {
 		wireHarness();
 		const results: Result[] = [];
@@ -425,7 +474,10 @@ describe("routeCommand — device.setProfile result frame", () => {
 					recoveryMode: current?.recoveryMode ?? "standard",
 				};
 			},
-			broadcast: (type, data) => activePayloads.push({ type, data }),
+			broadcast: (type, data) => {
+				activePayloads.push({ type, data });
+				return true;
+			},
 		});
 		configureSetProfile({
 			getCaps: () => FULL_CAPS,
@@ -434,8 +486,7 @@ describe("routeCommand — device.setProfile result frame", () => {
 				persisted.push(config);
 				reportActiveProfile();
 			},
-			isStreaming: () => false,
-			reconnect: () => {},
+			reconnect: () => "idle",
 		});
 		const frame = CommandSchema.parse(FIXTURE_14_19);
 		const results: Result[] = [];
@@ -491,8 +542,7 @@ describe("routeCommand — device.setProfile result frame", () => {
 			persist: () => {
 				throw new Error("engine apply failed");
 			},
-			isStreaming: () => false,
-			reconnect: () => {},
+			reconnect: () => "idle",
 		});
 		const frame = CommandSchema.parse(FIXTURE_14_19);
 		const results: Result[] = [];

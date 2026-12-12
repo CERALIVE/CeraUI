@@ -28,8 +28,19 @@ function toMaxKilobitrateInput(payload: Command["payload"]): {
 export const STREAMING_DISPATCH: Record<string, ProcedureDispatcher> = {
 	"streaming.start": (frame, context) =>
 		call(streamingStartProcedure, frame.payload ?? {}, { context }),
-	"streaming.stop": (_frame, context) =>
-		call(streamingStopProcedure, undefined, { context }),
+	"streaming.stop": async (_frame, context) => {
+		const result = await call(streamingStopProcedure, undefined, { context });
+		// A release still running is pending for the dashboard, not done.
+		if (result.result === "stopping")
+			return { ...result, success: false, error: "stop_pending" };
+		if (result.result === "stop_failed") {
+			if (result.confirmation === "restart_required")
+				return { ...result, error: "stop_restart_required" };
+			if (result.confirmation === "unconfirmed")
+				return { ...result, error: "stop_unconfirmed" };
+		}
+		return result;
+	},
 	"streaming.setBitrate": (frame, context) =>
 		call(setBitrateProcedure, toMaxKilobitrateInput(frame.payload), {
 			context,

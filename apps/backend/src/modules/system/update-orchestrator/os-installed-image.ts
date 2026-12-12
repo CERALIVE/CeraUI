@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { spawnWithTimeout } from "../../../helpers/spawn-policy.ts";
 import {
+	baseInstalledImageSchema,
 	KERNEL_STATE_DIR,
 	kernelIdentitySchema,
 	kernelPending,
@@ -17,15 +18,6 @@ import { readHealthyState } from "./slot-sync-state.ts";
 import { parseAuthorityJson } from "./strict-authority-json.ts";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const baseInstalledImageSchema = z
-	.object({
-		slot: z.string().regex(/^rootfs\.[0-9]+$/),
-		bundleHash: digest,
-		checksum: digest,
-		installedAt: z.iso.datetime(),
-		installedCount: z.number().int().positive(),
-	})
-	.strict();
 export const installedImageSchema = baseInstalledImageSchema.extend({
 	kernelOverlay: kernelIdentitySchema
 		.extend({

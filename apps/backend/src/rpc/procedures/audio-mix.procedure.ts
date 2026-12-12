@@ -21,13 +21,17 @@ import {
 	getAudioMixInputs,
 } from "../../modules/streaming/audio-mix-status.ts";
 import { cerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";
-import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
+import { noteAudioSaved } from "../../modules/streaming/start-audio.ts";
+import { captureLiveWriteFence } from "../../modules/streaming/stream-session-orchestrator.ts";
+import { broadcastConfig } from "../config-broadcast.ts";
 import { authMiddleware } from "../middleware/auth.middleware.ts";
+import { uiBuildMiddleware } from "../middleware/ui-build.middleware.ts";
 import type { RPCContext } from "../types.ts";
 
 export const setAudioMixProcedure = os
 	.$context<RPCContext>()
 	.use(authMiddleware)
+	.use(uiBuildMiddleware)
 	.input(setAudioMixInputSchema)
 	.output(setAudioMixOutputSchema)
 	.handler(async ({ input: { id, include, track, ...update } }) => {
@@ -37,8 +41,9 @@ export const setAudioMixProcedure = os
 			const changed = changedAudioInputs(config, id, { include, track });
 			if ("error" in changed) return { success: false, error: changed.error };
 			config.audio_inputs = storedAudioInputs(changed.inputs, config);
+			noteAudioSaved("audio_inputs");
 			saveConfig();
-			broadcastMsg("config", config);
+			broadcastConfig(config);
 			const entry = changed.inputs.find((input) => input.id === id);
 			return {
 				success: true,
@@ -82,11 +87,15 @@ export const setAudioMixProcedure = os
 		const error = validateAudioInputValues(applied);
 		if (error !== undefined) return { success: false, error };
 		if (live && running) {
+			const ownsWrite = captureLiveWriteFence();
 			const params = { inputs: [{ input_id: running.input_id, ...update }] };
 			try {
 				const result = shouldUseMocks()
 					? setMockAudioMix(params)
 					: await cerastreamBackend.setAudioMix(params);
+				// The engine answered for the old stream, not the current settings.
+				if (!ownsWrite())
+					return { success: false, error: "stream_ended_before_audio_saved" };
 				const state = result.inputs.find(
 					(input) => input.input_id === running.input_id,
 				);
@@ -117,14 +126,15 @@ export const setAudioMixProcedure = os
 			(input) => (input.id === id ? { ...input, ...applied } : input),
 		);
 		if (!live) {
-			const error = validateAudioInputs(next, config);
+			const error = validateAudioInputs(next, config, { id, valuesOnly: true });
 			if (error !== undefined) return { success: false, error };
 		}
 		// A pending membership/track edit stays pending; a live write changes values only.
 		if (!live || config.audio_inputs !== undefined) {
 			config.audio_inputs = storedAudioInputs(next, config);
+			noteAudioSaved("audio_inputs");
 			saveConfig();
-			broadcastMsg("config", config);
+			broadcastConfig(config);
 		}
 		return { success: true, applied, applies_next_start: !live };
 	});

@@ -1,4 +1,7 @@
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { endianness } from "node:os";
+
+import { ID_RE } from "../../helpers/run.ts";
 
 export type CreatedInterface = {
 	readonly ifindex: string;
@@ -80,9 +83,174 @@ export function createdInterfaceReceipt(
 		: undefined;
 }
 
-/** Wi-Fi name candidates; NM determines radio type, and clap AP legs are separate. */
+export const wifiInterfaceReaders = {
+	pathExists: existsSync,
+	readText: (path: string) => readFileSync(path, "utf8"),
+	readdir: (path: string) => readdirSync(path),
+	realpath: (path: string) => realpathSync(path),
+};
+
+const SYS_NET = "/sys/class/net";
+
+export function wifiNetdevExists(ifname: string): boolean {
+	return (
+		ID_RE.test(ifname) &&
+		wifiInterfaceReaders.pathExists(`${SYS_NET}/${ifname}`)
+	);
+}
+
+let blindReads = 0;
+
+/**
+ * The one incarnation every name-keyed Wi-Fi authority is checked against: the
+ * kernel netdev now holding this name (sysfs presence, ifindex, cfg80211 wiphy
+ * index). A vanish, a different netdev taking the name, or a PHY move changes
+ * it; a kernel rename keeps it. Unreadable fields stay in the value, so an
+ * unknown read never proves continuity with a known one, and a present netdev
+ * with neither field readable never matches anything, not even itself.
+ */
+export function wifiNetdevIncarnation(ifname: string): string {
+	if (!ID_RE.test(ifname)) return JSON.stringify([false, null, null]);
+	const path = `${SYS_NET}/${ifname}`;
+	let ifindex: string | undefined;
+	let phy: string | undefined;
+	try {
+		ifindex = wifiInterfaceReaders.readText(`${path}/ifindex`).trim();
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+	}
+	try {
+		phy = wifiInterfaceReaders.readText(`${path}/phy80211/index`).trim();
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+	}
+	const present = wifiNetdevExists(ifname);
+	if (present && ifindex === undefined && phy === undefined)
+		return JSON.stringify([true, null, null, ++blindReads]);
+	return JSON.stringify([present, ifindex ?? null, phy ?? null]);
+}
+
+const rowIncarnations = new WeakMap<object, string>();
+
+/** Registration and every discovery re-admission stamp the row's incarnation. */
+export function stampWifiRowIncarnation(
+	row: { readonly ifname: string },
+	incarnation = wifiNetdevIncarnation(row.ifname),
+): void {
+	rowIncarnations.set(row, incarnation);
+}
+
+/** A re-keyed row keeps its stamp; a stale row is never relabelled current. */
+export function registerWifiRowIncarnation(row: {
+	readonly ifname: string;
+}): void {
+	if (!rowIncarnations.has(row)) stampWifiRowIncarnation(row);
+}
+
+export function isWifiRowIncarnationCurrent(row: {
+	readonly ifname: string;
+}): boolean {
+	const stamp = rowIncarnations.get(row);
+	return stamp !== undefined && stamp === wifiNetdevIncarnation(row.ifname);
+}
+
+export function wifiNameAssignType(ifname: string): number | undefined {
+	try {
+		const value = wifiInterfaceReaders
+			.readText(`${SYS_NET}/${ifname}/name_assign_type`)
+			.trim();
+		return /^[0-4]$/.test(value) ? Number(value) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function wifiHasLowerIfindexPhySibling(
+	ifname: string,
+): boolean | undefined {
+	const phyPath = (name: string) => `${SYS_NET}/${name}/phy80211`;
+	const ifindex = (name: string) => {
+		const value = wifiInterfaceReaders
+			.readText(`${SYS_NET}/${name}/ifindex`)
+			.trim();
+		return /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
+	};
+	try {
+		const ownPhy = wifiInterfaceReaders.realpath(phyPath(ifname));
+		const ownIndex = ifindex(ifname);
+		if (ownIndex === undefined) return undefined;
+		let unreadable = false;
+		for (const sibling of wifiInterfaceReaders.readdir(SYS_NET)) {
+			if (sibling === ifname || isConcurrentApIfname(sibling)) continue;
+			let siblingPhy: string;
+			try {
+				siblingPhy = wifiInterfaceReaders.realpath(phyPath(sibling));
+			} catch (error) {
+				if (
+					!(
+						error instanceof Error &&
+						"code" in error &&
+						error.code === "ENOENT"
+					)
+				)
+					unreadable = true;
+				continue;
+			}
+			if (siblingPhy !== ownPhy) continue;
+			try {
+				const index = ifindex(sibling);
+				if (index === undefined) unreadable = true;
+				else if (index < ownIndex) return true;
+			} catch {
+				unreadable = true;
+			}
+		}
+		return unreadable ? undefined : false;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Class evidence is independent of who named a netdev. */
+export function hasWifiIfnameEvidence(ifname: string): boolean {
+	return (
+		ID_RE.test(ifname) &&
+		(ifname.startsWith("wl") ||
+			wifiInterfaceReaders.pathExists(`${SYS_NET}/${ifname}/phy80211`))
+	);
+}
+
+/** Radio admission only; NetworkManager must still report type wifi. */
 export function isSupportedWifiIfname(ifname: string): boolean {
-	return ifname.startsWith("wl");
+	if (!ID_RE.test(ifname) || isConcurrentApIfname(ifname)) return false;
+	const assignment = wifiNameAssignType(ifname);
+	if (assignment === 3) return false;
+	if (ifname.startsWith("wl"))
+		return assignment !== 4 || wifiHasLowerIfindexPhySibling(ifname) !== true;
+	return (
+		hasWifiIfnameEvidence(ifname) &&
+		(assignment === 1 ||
+			assignment === 2 ||
+			(assignment === 4 && wifiHasLowerIfindexPhySibling(ifname) === false))
+	);
+}
+
+export function isWifiPhyWitnessIfname(ifname: string): boolean {
+	return (
+		ifname.startsWith("wl") ||
+		isConcurrentApIfname(ifname) ||
+		isSupportedWifiIfname(ifname)
+	);
+}
+
+export function isToolCreatedWifiIfname(ifname: string): boolean {
+	if (isConcurrentApIfname(ifname) || !hasWifiIfnameEvidence(ifname))
+		return false;
+	const assignment = wifiNameAssignType(ifname);
+	return (
+		assignment === 3 ||
+		(assignment === 4 && wifiHasLowerIfindexPhySibling(ifname) === true)
+	);
 }
 
 export function concurrentApIfname(parentIfname: string): string {

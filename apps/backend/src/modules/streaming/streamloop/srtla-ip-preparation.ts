@@ -22,6 +22,7 @@ import { isLocalIp } from "../../../helpers/ip-addresses.ts";
 import type { BondEntry } from "../bind-map.ts";
 import type { BindMapPublication } from "../bind-map-writer.ts";
 import {
+	captureBond,
 	genSrtlaBondEntries,
 	genSrtlaBondEntriesForLocalIpAddress,
 	publishSrtlaBond,
@@ -33,6 +34,7 @@ export type SrtlaIpPreparationDeps = {
 	readonly bondedList: () => BondEntry[];
 	readonly writeList: (
 		entries: readonly BondEntry[],
+		current: ReturnType<typeof captureBond>,
 	) => Promise<BindMapPublication>;
 };
 
@@ -54,11 +56,12 @@ export async function prepareSrtlaIpAddresses(
 	srtlaAddr: string,
 	deps: SrtlaIpPreparationDeps = defaultSrtlaIpPreparationDeps,
 ): Promise<BindMapPublication> {
-	const entries = deps.isLocal(srtlaAddr)
-		? deps.localList(srtlaAddr)
-		: deps.bondedList();
+	const eligible = deps.isLocal(srtlaAddr)
+		? () => deps.localList(srtlaAddr)
+		: deps.bondedList;
+	const entries = eligible();
 	if (entries.length === 0) {
 		throw new Error("no_available_network_connections");
 	}
-	return deps.writeList(entries);
+	return deps.writeList(entries, captureBond(entries, eligible));
 }

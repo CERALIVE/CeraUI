@@ -22,43 +22,47 @@
  * `main.ts` calls {@link wireActiveProfileReporter} once at boot to bind the inert
  * default deps to the real persisted config + the `broadcastMsg` relay path.
  *
- * Source of truth is the ACTUALLY-applied StreamConfig the device streams under —
- * the persisted `stream_profile` / `srt_latency` / `fec_enabled` / `recovery_mode`
- * fields, NOT the last pushed `device.setProfile` command payload. Absent fields
- * fall back to the same defaults the engine + `set-profile.ts` apply (custom
- * preset, the SRTLA latency floor, FEC off, standard recovery).
+ * Only confirmed idle uses saved settings. Live reports use the current
+ * generation's accepted launch settings, never a later save.
  */
 
-import {
-	DEFAULT_RECOVERY_PREFERENCE,
-	SRTLA_MIN_LATENCY_MS,
-} from "@ceraui/rpc/schemas";
-
-import { RUNTIME_CONFIG_DEFAULTS } from "../../helpers/config-schemas.ts";
 import { getConfig } from "../config.ts";
-import { broadcastMsg } from "../ui/websocket-server.ts";
 import {
-	type ActiveProfileReport,
-	configureActiveProfileReporter,
-} from "./active-profile-reporter.ts";
+	getLiveStreamProfile,
+	getStreamLifecycleState,
+} from "../streaming/stream-lifecycle-status.ts";
+import {
+	type StreamProfile,
+	streamProfileOf,
+} from "../streaming/stream-profile.ts";
+import { hasStreamRuntimeObservation } from "../system/stream-reconciliation-latch.ts";
+import { broadcastMsgLocal } from "../ui/websocket-server.ts";
+import { configureActiveProfileReporter } from "./active-profile-reporter.ts";
+import { nextRelaySeq, relayStatusToGateway } from "./status-relay.ts";
 
-/** Project the persisted runtime config onto the four reported StreamConfig fields. */
-function projectActiveProfile(): ActiveProfileReport {
-	const config = getConfig();
-	return {
-		presetId: config.stream_profile ?? "custom",
-		latencyMs:
-			config.srt_latency ??
-			RUNTIME_CONFIG_DEFAULTS.srt_latency ??
-			SRTLA_MIN_LATENCY_MS,
-		fecEnabled: config.fec_enabled ?? false,
-		recoveryMode: config.recovery_mode ?? DEFAULT_RECOVERY_PREFERENCE,
-	};
+export function readActiveProfile(): StreamProfile | undefined {
+	switch (getStreamLifecycleState()) {
+		case "idle":
+			return hasStreamRuntimeObservation()
+				? streamProfileOf(getConfig())
+				: undefined;
+		case "streaming":
+		case "reconfiguring":
+			return getLiveStreamProfile();
+		case "starting":
+		case "stopping":
+		case "reconciling":
+		case "stop_failed":
+			return undefined;
+	}
 }
 
 export function wireActiveProfileReporter(): void {
 	configureActiveProfileReporter({
-		readActiveProfile: projectActiveProfile,
-		broadcast: broadcastMsg,
+		readActiveProfile,
+		broadcast: (type, data) => {
+			broadcastMsgLocal(type, data);
+			return relayStatusToGateway(type, data, nextRelaySeq(type));
+		},
 	});
 }

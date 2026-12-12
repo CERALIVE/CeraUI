@@ -571,6 +571,8 @@ function defaultClassify(r: unknown): OsCommandVerdict {
  *    the SINGLE failure-feedback path for the surface. `silent` suppresses that
  *    toast (still transitions `key → failed`, so a calm inline band driven by the
  *    phase still surfaces) — for background/periodic ops that must not toast.
+ *    `onFailureToast` receives that toast's id, so a caller whose next attempt
+ *    supersedes the failure can dismiss it then; otherwise sonner's lifetime holds.
  *  - With `confirmOnResolve` (synchronous ops only — SIM PIN/PUK) an ok verdict
  *    transitions `key → confirmed`. Without it the op stays `pending`: the
  *    per-surface `$effect` confirms on the authoritative broadcast, or the TTL
@@ -595,6 +597,7 @@ export async function osCommand<T>(opts: {
 	busyMessage?: () => string;
 	failMessage?: (result?: T) => string;
 	onResult?: (r: T) => void;
+	onFailureToast?: (id: ReturnType<typeof toast.error>) => void;
 	/** A caller-owned dialog/radio lifetime may end while the RPC is pending. */
 	isCurrent?: () => boolean;
 }): Promise<T | undefined> {
@@ -632,10 +635,11 @@ export async function osCommand<T>(opts: {
 			if (canSettle())
 				owner.fail(key, v.reason ?? (v.busy ? "device_busy" : "failed"));
 			if (!opts.silent) {
-				toast.error(
+				const id = toast.error(
 					(v.busy ? opts.busyMessage : opts.failMessage)?.(r) ??
 						m["network.os.operationFailed"](),
 				);
+				opts.onFailureToast?.(id);
 			}
 		} else if (v.clear) {
 			if (canSettle()) owner.clear(key);
@@ -658,7 +662,10 @@ export async function osCommand<T>(opts: {
 						: "error",
 			);
 		if (!opts.silent) {
-			toast.error(opts.failMessage?.() ?? m["network.os.operationFailed"]());
+			const id = toast.error(
+				opts.failMessage?.() ?? m["network.os.operationFailed"](),
+			);
+			opts.onFailureToast?.(id);
 		}
 		return undefined;
 	}

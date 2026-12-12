@@ -26,9 +26,10 @@ import {
 	reconcileWifiAdapterTeardownLocked,
 } from "../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
-import { replayFirstApState } from "./helpers/wifi-first-ap-instances.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const attack of ["stale-receipt", "inplace-restore"] as const) {
+	const replayFirstApState = await useFirstApRestart();
 	test(`startup preserves passive same-run ${attack} without an owned write`, async () => {
 		const f = await firstAp();
 		const modes = config.getConfig().wifi_modes;

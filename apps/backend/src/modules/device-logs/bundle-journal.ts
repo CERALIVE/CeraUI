@@ -4,6 +4,7 @@ import {
 	logQueryInputSchema,
 } from "@ceraui/rpc/schemas";
 import type { ParsedQuery } from "./continuation.ts";
+import type { RawJournalRecord } from "./parse.ts";
 import { withQuerySlot } from "./query-admission.ts";
 import { BundleReadError } from "./redaction.ts";
 import { scanPage } from "./scan-page.ts";
@@ -22,7 +23,11 @@ type BootWindow = {
 
 export async function collectBundleJournal(
 	[current, previous]: readonly string[],
-	window: BootWindow & { readonly epoch: number; readonly deadline: number },
+	window: BootWindow & {
+		readonly epoch: number;
+		readonly deadline: number;
+		readonly project: (record: RawJournalRecord) => LogEntry;
+	},
 	append: (
 		entry: LogEntry,
 		isCurrent: boolean,
@@ -41,6 +46,7 @@ export async function collectBundleJournal(
 						bootId: boot,
 						epoch: window.epoch,
 						signal: AbortSignal.any([phase.signal, slotSignal]),
+						project: window.project,
 					}),
 				phase.signal,
 			);

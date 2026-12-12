@@ -1,13 +1,28 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import { routeCommand } from "../modules/remote-control/command-router.ts";
-import type { Command, Result } from "../modules/remote-control/protocol.ts";
+import type {
+	Command,
+	DeliveryAck,
+	Result,
+} from "../modules/remote-control/protocol.ts";
 import {
 	type NonRevertibleOp,
 	type RevertibleOp,
 	resetSelfFencingState,
 	type SelfFencingOps,
 } from "../modules/remote-control/self-fencing.ts";
+import {
+	resetStatusRelay,
+	setControlChannel,
+} from "../modules/remote-control/status-relay.ts";
+import {
+	getStreamLifecycleState,
+	seedStreamLifecycleState,
+	setStreamStopRestartRequired,
+	streamStopRestartStatus,
+} from "../modules/streaming/stream-lifecycle-status.ts";
+import * as orchestrator from "../modules/streaming/stream-session-orchestrator.ts";
 
 function capture(): { sink: (frame: Result) => boolean; frames: Result[] } {
 	const frames: Result[] = [];
@@ -93,6 +108,131 @@ describe("control command routing", () => {
 			applied: null,
 			error: "unknown_command",
 		});
+	});
+
+	test.each([
+		["owner", { role: "owner" }],
+		["no role", {}],
+	] as const)(
+		"rejects downstream relaySessionPrepare before delivery ACK or dispatch (%s)",
+		async (_label, authority) => {
+			const { sink, frames } = capture();
+			const acks: DeliveryAck[] = [];
+			let dispatched = false;
+			await routeCommand(
+				{
+					v: 1,
+					kind: "command",
+					type: "relaySessionPrepare",
+					cid: "11111111-1111-4111-8111-111111111111",
+					...authority,
+				},
+				{
+					sendResult: sink,
+					sendDeliveryAck: (frame) => {
+						acks.push(frame);
+						return true;
+					},
+					dispatch: {
+						relaySessionPrepare: async () => {
+							dispatched = true;
+							return {};
+						},
+					},
+				},
+			);
+
+			expect(acks).toEqual([]);
+			expect(dispatched).toBe(false);
+			expect(frames).toEqual([
+				{
+					v: 1,
+					kind: "result",
+					type: "relaySessionPrepare",
+					cid: "11111111-1111-4111-8111-111111111111",
+					...authority,
+					payload: { ok: false, applied: null, error: "unknown_command" },
+				},
+			]);
+		},
+	);
+
+	test("a Stop whose release is still running answers stop_pending, never ok", async () => {
+		const { sink, frames } = capture();
+		// Production dispatch and procedure; only the device's own Stop answer is scripted.
+		const stop = spyOn(orchestrator, "stopStreamSessionForCaller")
+			.mockResolvedValueOnce({ result: "stopping" })
+			.mockResolvedValueOnce({ result: "stopped" });
+		try {
+			for (const cid of ["stop-pending", "stop-settled"])
+				await routeCommand(makeCommand({ type: "streaming.stop", cid }), {
+					sendResult: sink,
+				});
+			expect(stop).toHaveBeenCalledTimes(2);
+			expect(frames.map((frame) => frame.payload)).toEqual([
+				{ ok: false, applied: null, error: "stop_pending" },
+				{ ok: true, applied: null },
+			]);
+		} finally {
+			stop.mockRestore();
+		}
+	});
+
+	test("quarantine follows a pending dashboard reply on the status channel", async () => {
+		const { sink, frames } = capture();
+		const statuses: unknown[] = [];
+		const stop = spyOn(orchestrator, "stopStreamSessionForCaller")
+			.mockResolvedValueOnce({ result: "stopping" })
+			.mockResolvedValueOnce({
+				result: "stop_failed",
+				reason: "quarantined",
+				confirmation: "restart_required",
+			});
+		setControlChannel({
+			isConnected: () => true,
+			sendFrame: (frame) => statuses.push(frame),
+		});
+		try {
+			await routeCommand(
+				makeCommand({ type: "streaming.stop", cid: "quarantine-pending" }),
+				{ sendResult: sink },
+			);
+			setStreamStopRestartRequired(true);
+			expect(frames.map((frame) => frame.payload)).toEqual([
+				{ ok: false, applied: null, error: "stop_pending" },
+			]);
+			expect(statuses).toEqual([
+				expect.objectContaining({
+					kind: "status",
+					type: "status",
+					payload: expect.objectContaining({ stop_restart_required: true }),
+				}),
+			]);
+			await routeCommand(
+				makeCommand({ type: "streaming.stop", cid: "quarantine-terminal" }),
+				{ sendResult: sink },
+			);
+			expect(frames[1]?.payload).toEqual({
+				ok: false,
+				applied: null,
+				error: "stop_restart_required",
+			});
+			setStreamStopRestartRequired(false);
+			const reopened = {
+				stop_restart_required: false,
+				stop_restart_recovered: true,
+			};
+			expect(streamStopRestartStatus()).toEqual(reopened);
+			expect(statuses.at(-1)).toMatchObject({
+				type: "status",
+				payload: reopened,
+			});
+			expect(frames).toHaveLength(2);
+		} finally {
+			resetStatusRelay();
+			seedStreamLifecycleState(getStreamLifecycleState());
+			stop.mockRestore();
+		}
 	});
 
 	test("non-owner role is rejected with unauthorized", async () => {

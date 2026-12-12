@@ -22,9 +22,7 @@
  * The platform pushes a RESOLVED SRT-receive profile via `device.setProfile`
  * (`set-profile.ts`) and needs to know the EFFECTIVE profile the device actually
  * streams under so it can surface per-device DRIFT (`lib/profiles/reconcile.ts`).
- * This module is that report: it reads the ACTUALLY-applied StreamConfig — the
- * persisted `config.json` fields the device streams with, NOT the last pushed
- * command payload — and emits it up the control channel as a `device.activeProfile`
+ * This module emits the observed StreamConfig as a `device.activeProfile`
  * status frame through the standard `broadcastMsg` relay path.
  *
  * Wire shape (verified against ceralive-platform `StreamConfigSchema` /
@@ -62,34 +60,29 @@ export interface ActiveProfileReport {
 /** Injected collaborators so the report runs without config/channel in tests. */
 export interface ActiveProfileReporterDeps {
 	/**
-	 * Read the StreamConfig the device is ACTUALLY streaming under — projected from
-	 * the persisted runtime config (never the last pushed command payload).
+	 * Read accepted live settings or the saved next Start in confirmed idle.
+	 * `undefined` means neither claim is known.
 	 */
-	readActiveProfile: () => ActiveProfileReport;
+	readActiveProfile: () => ActiveProfileReport | undefined;
 	/**
 	 * Emit a status broadcast (local clients + control-channel relay). Defaults to
 	 * an inert no-op until {@link wireActiveProfileReporter} binds `broadcastMsg`.
 	 */
-	broadcast: (type: string, data: unknown) => void;
+	broadcast: (type: string, data: unknown) => boolean | Promise<boolean>;
 }
 
 interface ReporterState {
 	deps: ActiveProfileReporterDeps;
 	/** The last config emitted, so an unchanged report is a no-op (no spam). */
 	last: ActiveProfileReport | null;
+	pending?: true;
+	retry?: ReturnType<typeof setImmediate>;
 }
 
 function defaultDeps(): ActiveProfileReporterDeps {
 	return {
-		readActiveProfile: () => ({
-			presetId: "custom",
-			latencyMs: 0,
-			fecEnabled: false,
-			recoveryMode: "standard",
-		}),
-		broadcast: () => {
-			/* no-op default; real deps injected by wireActiveProfileReporter() */
-		},
+		readActiveProfile: () => undefined,
+		broadcast: () => false,
 	};
 }
 
@@ -108,25 +101,55 @@ function sameProfile(a: ActiveProfileReport, b: ActiveProfileReport): boolean {
 /**
  * Read the device's EFFECTIVE active StreamConfig and emit a `device.activeProfile`
  * status frame (nested under `payload.config`) — but only when it DIFFERS from the
- * last report, so an unchanged config never spams the hub. `force` bypasses the
- * de-dup for a (re)connect, where the hub has lost the snapshot and MUST be
- * re-seeded even though the config did not change. Returns whether a frame was
- * emitted.
+ * last report, so an unchanged config never spams the hub. `force` is a
+ * (re)connect: the hub has lost the snapshot, so what it was told is forgotten
+ * and the next report re-seeds it even though the config did not change. While
+ * the device cannot vouch for a profile nothing is claimed, and the hub shows
+ * its waiting state. Returns whether a frame was emitted.
  */
 export function reportActiveProfile(
 	options: { force?: boolean } = {},
 ): boolean {
-	const config = state.deps.readActiveProfile();
-	if (
-		options.force !== true &&
-		state.last !== null &&
-		sameProfile(state.last, config)
-	) {
-		return false;
+	if (options.force === true) {
+		if (state.retry !== undefined) clearImmediate(state.retry);
+		// Completion from the previous connection cannot seed this one.
+		state = { deps: state.deps, last: null };
 	}
-	state.last = config;
-	state.deps.broadcast(ACTIVE_PROFILE_STATUS, { config });
-	return true;
+	if (state.pending || state.retry !== undefined) return false;
+	return sendActiveProfile(state);
+}
+
+function sendActiveProfile(
+	owner: ReporterState,
+	retryOf?: ActiveProfileReport,
+): boolean {
+	const config = owner.deps.readActiveProfile();
+	if (config === undefined) return false;
+	if (owner.last !== null && sameProfile(owner.last, config)) return false;
+	const complete = (sent: boolean) => {
+		if (state !== owner) return;
+		delete owner.pending;
+		if (sent) owner.last = config;
+		const latest = owner.deps.readActiveProfile();
+		if (latest === undefined) return;
+		if (
+			sameProfile(latest, config) &&
+			(sent || (retryOf !== undefined && sameProfile(retryOf, config)))
+		)
+			return;
+		owner.retry = setImmediate(() => {
+			delete owner.retry;
+			sendActiveProfile(owner, sent ? undefined : config);
+		});
+	};
+	const sent = owner.deps.broadcast(ACTIVE_PROFILE_STATUS, { config });
+	if (typeof sent === "boolean") {
+		complete(sent);
+		return sent;
+	}
+	owner.pending = true;
+	void sent.then(complete);
+	return false;
 }
 
 /** Bind (or override) the injected collaborators. */
@@ -138,5 +161,6 @@ export function configureActiveProfileReporter(
 
 /** Test seam: reset deps + the de-dup cache to a clean floor. */
 export function resetActiveProfileReporter(): void {
+	if (state.retry !== undefined) clearImmediate(state.retry);
 	state = { deps: defaultDeps(), last: null };
 }

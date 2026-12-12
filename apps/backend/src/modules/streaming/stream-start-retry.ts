@@ -8,6 +8,7 @@ import {
 	DEFAULT_START_RETRY_POLICY,
 	nextBackoffDelayMs,
 	type RetryPolicy,
+	StreamStartCancelled,
 	StreamStartFailure,
 	type SuppressionContext,
 	shouldRetryStart,
@@ -43,7 +44,11 @@ export type StartRetryDiagnostic = {
 
 export type StartRetryRunResult =
 	| { readonly result: "started" }
-	| { readonly result: "cancelled"; readonly liveness: "idle" | "unknown" }
+	| {
+			readonly result: "cancelled";
+			readonly liveness: "idle" | "unknown";
+			readonly byEngine?: true;
+	  }
 	| {
 			readonly result: "failed";
 			readonly failure: StartFailure;
@@ -131,7 +136,10 @@ function runLaunchWithinDeadline(
 		};
 		const launch = deps.launch(attempt).then<LaunchOutcome, LaunchOutcome>(
 			() => ({ result: "started" }),
-			(error: unknown) => ({ result: "failed", error }),
+			(error: unknown) =>
+				error instanceof StreamStartCancelled
+					? { result: "cancelled" }
+					: { result: "failed", error },
 		);
 		void launch.then((outcome) => {
 			if (!deadlineExpired) finish(outcome);
@@ -254,6 +262,7 @@ export async function runStartWithRetry(
 					launch.error instanceof StreamStartFailure
 						? launch.error.liveness
 						: "unknown",
+				...(launch.result === "cancelled" ? { byEngine: true } : {}),
 			};
 		}
 		if (launch.result === "started") return { result: "started" };

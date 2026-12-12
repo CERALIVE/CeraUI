@@ -47,7 +47,10 @@ function makeFakeSocket(
 	const closeListeners: Array<() => void> = [];
 	const sent: string[] = [];
 	const socket: ControlSocket = {
-		send: (data) => sent.push(data),
+		send: (data, complete) => {
+			sent.push(data);
+			complete();
+		},
 		ping: () => {},
 		close: () => {},
 		onOpen: (listener) => openListeners.push(listener),
@@ -154,6 +157,32 @@ describe("control channel when paired", () => {
 		socket?.fireOpen();
 
 		expect(socket?.sent.length).toBe(1);
+		expect(JSON.parse(socket?.sent[0] ?? "{}")).toEqual({
+			v: 1,
+			kind: "handshake",
+			type: "device.hello",
+			cid: FIXED_CID,
+			payload: {
+				v: 1,
+				supportedTypes: [
+					"streaming.start",
+					"streaming.stop",
+					"streaming.setBitrate",
+					"streaming.setConfig",
+					"streaming.getConfig",
+					"streaming.getPipelines",
+					"network.reconfig",
+					"modem.reconfig",
+					"device.remoteKeyChange",
+					"system.reboot",
+					"device.factoryReset",
+					"self_fencing.confirm",
+					"ingest.slots",
+					"device.setProfile",
+				],
+				deviceCaps: {},
+			},
+		});
 		const frame = HandshakeSchema.parse(JSON.parse(socket?.sent[0] ?? "{}"));
 		expect(frame.kind).toBe("handshake");
 		expect(frame.type).toBe("device.hello");
@@ -195,13 +224,27 @@ describe("control channel when paired", () => {
 			payload: {},
 		};
 
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
 
 		h.sockets[0]?.fireOpen();
-		expect(sendFrame(frame)).toBe(true);
+		expect(await sendFrame(frame)).toBe(true);
 
 		h.sockets[0]?.fireClose();
-		expect(sendFrame(frame)).toBe(false);
+		expect(await sendFrame(frame)).toBe(false);
+	});
+
+	test("a late close from the retired socket does not disconnect its replacement", async () => {
+		const retired = harness();
+		await initControlChannel(retired.deps);
+		retired.sockets[0]?.fireOpen();
+
+		const replacement = harness();
+		await initControlChannel(replacement.deps);
+		replacement.sockets[0]?.fireOpen();
+		retired.sockets[0]?.fireClose();
+
+		expect(isConnected()).toBe(true);
+		expect(replacement.timers).toEqual([]);
 	});
 });
 

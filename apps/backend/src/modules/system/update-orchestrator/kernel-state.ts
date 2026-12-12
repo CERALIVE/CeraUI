@@ -10,6 +10,16 @@ import {
 import { parseAuthorityJson } from "./strict-authority-json.ts";
 
 export const KERNEL_STATE_DIR = "/data/ceralive/update-state";
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+export const baseInstalledImageSchema = z
+	.object({
+		slot: z.string().regex(/^rootfs\.[0-9]+$/),
+		bundleHash: digest,
+		checksum: digest,
+		installedAt: z.iso.datetime(),
+		installedCount: z.number().int().positive(),
+	})
+	.strict();
 export const kernelPackage = z
 	.string()
 	.regex(/^linux-image-[0-9]+\.[0-9]+\.[0-9]+-ceralive-rk3588$/);
@@ -20,7 +30,7 @@ export const kernelIdentitySchema = z
 	.object({
 		package: kernelPackage,
 		version: kernelVersion,
-		deb_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+		deb_sha256: digest,
 	})
 	.strict();
 export type KernelIdentity = Readonly<z.infer<typeof kernelIdentitySchema>>;
@@ -147,6 +157,17 @@ export function acknowledgeKernelState(
 	syncOrchestratorDirectory(file);
 }
 
+export function kernelIdentityMatches(
+	left: KernelIdentity,
+	right: KernelIdentity,
+): boolean {
+	return (
+		left.package === right.package &&
+		left.version === right.version &&
+		left.deb_sha256 === right.deb_sha256
+	);
+}
+
 export function overlayMatches(
 	state: KernelState,
 	overlay: SlotOverlay | null,
@@ -155,8 +176,6 @@ export function overlayMatches(
 		overlay !== null &&
 		overlay.status !== "invalid" &&
 		overlay.attempt === state.attempt &&
-		overlay.kernel.package === state.package &&
-		overlay.kernel.version === state.version &&
-		overlay.kernel.deb_sha256 === state.deb_sha256
+		kernelIdentityMatches(overlay.kernel, state)
 	);
 }

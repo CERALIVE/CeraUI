@@ -86,9 +86,9 @@ The duplicate bottom SRT-latency slider that previously lived in `ServerDialog.s
 
 ### Backend wiring
 
-`apps/backend/src/modules/remote-control/set-profile.ts` — `handleSetProfile(payload) -> Promise<SetProfileAck|null>`. Parse → idempotency cache (`Map<commandId, ack>`) → caps-intersect → persist → reconnect-when-streaming → ack. Deps injected (`getCaps`/`readActive`/`persist`/`isStreaming`/`reconnect`) + `configureSetProfile`/`resetSetProfile` test seams.
+`apps/backend/src/modules/remote-control/set-profile.ts` — `handleSetProfile(payload) -> Promise<SetProfileAck|SetProfileUnapplied|null>`. Parse → idempotency cache (`Map<commandId, result>`) → caps-intersect → persist → `reconnect()` outcome → answer. Deps injected (`getCaps`/`readActive`/`persist`/`reconnect`) + `configureSetProfile`/`resetSetProfile` test seams. Only an `idle` save or a `restarted` stream answers `applied`; `superseded`, `saved_for_next_start`, `restart_unconfirmed` and `restart_failed` answer `{ok:false, applied:null, error:'profile_<outcome>'}` with no effective profile, cached like any answer.
 
-`apps/backend/src/modules/remote-control/set-profile-wiring.ts` — `wireSetProfile()` binds production deps. Reconnect = `stop → waitUntilIdle(5s bounded poll) → start`; never throws; persist-only fallback on settle timeout.
+`apps/backend/src/modules/remote-control/set-profile-wiring.ts` — `wireSetProfile()` binds production deps. `reconnect` asks the orchestrator's `stopForProfileRestart()` (one decision, no `isStreaming` gate): a Start still being set up or a live stream gets one `reconfigure` Stop and earns one restart, granted only at the release proof of that Stop (for a cut Start, its own Idle, after its lifecycle lease is free). A newer switch joins that pending interruption and takes the restart; a person's Stop vetoes it; confirmed Idle only saves. When the newest switch's restart returns, whatever its outcome, it calls `retire()` and the release grants nothing more; a refusal or throw before any launch is reported through `reportStartTerminalFailure`, since no Start reply or retry runner carries it. `device.activeProfile` is reported after an idle save or a committed restart, never from the save itself. Never throws.
 
 `apps/backend/src/modules/remote-control/protocol.ts` — `device.setProfile` added to `INTERNAL_COMMANDS` (spread into `COMMAND_REGISTRY` → auto-advertised in `device.hello` `supportedTypes`; opts the device in per the safe-rollout withhold contract).
 
@@ -96,7 +96,7 @@ The duplicate bottom SRT-latency slider that previously lived in `ServerDialog.s
 
 **Caps intersection (device-side safety net):** `presetId ∉ supported_profiles` (when list present+non-empty, `presetId !== 'custom'`) → REJECT `profile_unsupported`. `fecEnabled && !fec_capable` → REJECT `fec_unsupported`. `latencyMs` clamped to `latency_range[min,max]` → APPLY (reason `latency_clamped`, not a reject). Caps list undefined (no live engine snapshot) → don't gate the preset (can't prove unsupported; trust the platform).
 
-**Reconnect = apply-on-(re)connect.** Persist always; reconnect (`stop → start`) ONLY when `isStreaming()` — latency/profile cannot change live (engine `reload-config` has no latency arm). Idle → persisted config applies on next start.
+**Reconnect = apply-on-(re)connect.** Persist always; cut and restart (`stop → start`) ONLY a Start being set up or a live stream — latency/profile cannot change live (engine `reload-config` has no latency arm). Idle → persisted config applies on next start. Contract: `docs/START-LIFECYCLE.md`.
 
 **Ack transport.** The rich ack `{commandId, status, reason, effectiveActiveProfile, effectiveLatencyMs}` rides the `result` frame's `applied` field (`kind:"result"`, `cid==commandId`). The immediate `delivery.ack` (auto-emitted by the router for every registered command, pre-apply) is the platform's retry-cancel signal.
 

@@ -565,6 +565,12 @@ receives the resolved result (or `undefined` on a throw) for localized source-lo
 feedback. The component regressions expire A, dispatch B and resolve A, asserting
 that B remains pending.
 
+A failure toast keeps sonner's default lifetime. A caller whose next attempt
+supersedes its refusal passes `onFailureToast` to receive that toast's id and
+dismisses it when it dispatches that attempt. Hotspot Start does this per radio
+op key, so a successful retry never sits under that radio's earlier refusal
+toast, and another radio's Start leaves it alone; other callers are unchanged.
+
 An untagged same-target Ethernet pending echo preserves the current attempt,
 result owner and deadline under #466. An actual replacement requires a new
 begin: for the same target, an untagged terminal followed by an external untagged

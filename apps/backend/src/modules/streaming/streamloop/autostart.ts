@@ -23,14 +23,15 @@
 import fs from "node:fs";
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
+import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
-import { broadcastMsg } from "../../ui/websocket-server.ts";
-import type { Pipeline } from "../pipelines.ts";
+import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
+import { acceptStartAudio } from "../start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
@@ -48,25 +49,28 @@ export function setAutostart(value: boolean): boolean {
 	config.autostart = value;
 	saveConfig();
 
-	broadcastMsg("config", config);
+	broadcastConfig(config);
 	return config.autostart;
 }
 
-export async function checkAutoStartStream() {
+export async function checkAutoStartStream(current: () => boolean) {
 	// Don't autostart when restarting CeraLive after a software update or after a crash
 	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		void autoStartStream();
+		void autoStartStream(1, current);
 	}
 	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
 }
 
-export async function autoStartStream(linkAttempt = 1): Promise<void> {
+export async function autoStartStream(
+	linkAttempt = 1,
+	current = captureOperatorStopIntent(),
+): Promise<void> {
 	// Autostart records a failed result and never retries, so it is invoked only
 	// once modem-mutation replay has finished — a refusal here is not a deferral,
 	// it is the whole boot intent being discarded.
 	await awaitRecoveryBarrier();
 
-	if (getIsStreaming() || isUpdating()) {
+	if (!current() || getIsStreaming() || isUpdating()) {
 		logger.info("autostart aborted");
 		return;
 	}
@@ -76,7 +80,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 	if (genSrtlaIpList().length < 1) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
-				() => void autoStartStream(linkAttempt + 1),
+				() => void autoStartStream(linkAttempt + 1, current),
 				AUTOSTART_RETRY_DELAY,
 			);
 			return;
@@ -113,18 +117,64 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 		return;
 	}
 
-	// If the config is invalid, then we won't ever be able to start, so don't retry
-	const config = getConfig();
-	let c: {
-		pipeline: Pipeline;
-		srtlaAddr: string;
-		srtlaPort: number;
-		streamid: string;
-	};
-	try {
-		c = await validateConfig(config);
-	} catch (err) {
-		logger.error("autostart failed", { err });
+	const startAudio = acceptStartAudio();
+	let prepared:
+		| {
+				readonly config: ReturnType<typeof getConfig>;
+				readonly endpoint: Awaited<ReturnType<typeof validateConfig>>;
+		  }
+		| undefined;
+	const starting = startStreamSession({
+		origin: "autostart",
+		admissionCurrent: current,
+		prepare: async (attemptId) => {
+			const config = { ...structuredClone(getConfig()), ...startAudio.config };
+			try {
+				prepared = {
+					config,
+					endpoint: await validateConfig(config, startAudio),
+				};
+			} catch {
+				return typedStartFailure(attemptId, "params", "start_invalid");
+			}
+			return undefined;
+		},
+		launch: async ({ attemptId }) => {
+			if (prepared === undefined)
+				throw new Error("Autostart launched without validated config");
+			const { config, endpoint: c } = prepared;
+			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
+			const launched = await startStream(
+				c.pipeline,
+				srtlaAddr,
+				c.srtlaPort,
+				c.streamid,
+				{},
+				attemptId,
+				undefined,
+				startAudio,
+				config,
+			);
+			if (!launched.success) {
+				throw new StreamStartFailure(
+					launched.failureClass !== undefined
+						? typedStartFailure(
+								attemptId,
+								launched.phase,
+								launched.failureClass,
+								launched.error,
+							)
+						: classifyStartFailure(launched.phase, launched.error, attemptId),
+				);
+			}
+		},
+	});
+	const result = await startAudio.whileInFlight(starting);
+	if (
+		result.result === "failed" &&
+		result.failure.class === "start_invalid" &&
+		current()
+	) {
 		try {
 			emitEvent("stream_autostart_failed", { reason: "start_invalid" });
 		} catch {
@@ -145,35 +195,7 @@ export async function autoStartStream(linkAttempt = 1): Promise<void> {
 				retryState: "not_retriable",
 			},
 		);
-		return;
 	}
-
-	const result = await startStreamSession({
-		origin: "autostart",
-		launch: async ({ attemptId }) => {
-			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
-			const launched = await startStream(
-				c.pipeline,
-				srtlaAddr,
-				c.srtlaPort,
-				c.streamid,
-				{},
-				attemptId,
-			);
-			if (!launched.success) {
-				throw new StreamStartFailure(
-					launched.failureClass !== undefined
-						? typedStartFailure(
-								attemptId,
-								launched.phase,
-								launched.failureClass,
-								launched.error,
-							)
-						: classifyStartFailure(launched.phase, launched.error, attemptId),
-				);
-			}
-		},
-	});
 	if (result.result === "failed") {
 		logger.error("autostart failed", {
 			attemptId: result.attemptId,

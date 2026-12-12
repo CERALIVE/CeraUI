@@ -12,7 +12,7 @@ export type RawJournalRecord = LogEntry & {
 const objectSchema = z.record(z.string(), z.unknown());
 const eventMetaSchema = z.object({ event_id: z.string().min(1) });
 const MESSAGE_BYTES = 16 * 1024;
-// Only the export projection reads pre-cut text. It must never enter the RPC entry.
+// Sharing projections read pre-cut text without adding it to the RPC entry.
 const preCut = new WeakMap<
 	RawJournalRecord,
 	{ readonly unit: string | undefined; readonly message: string | undefined }
