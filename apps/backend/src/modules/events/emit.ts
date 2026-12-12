@@ -247,7 +247,7 @@ export function emitEvent<C extends EventCode>(
 			}
 			if (updates.has(subject) || updates.size >= MAX_SUBJECTS) return;
 			updates.add(subject);
-		} else {
+		} else if (code !== "stream_started" && code !== "stream_stopped") {
 			let window = windows.get(subject);
 			if (window && at >= window.until) {
 				closeWindow(subject, window);

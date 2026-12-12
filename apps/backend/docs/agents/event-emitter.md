@@ -14,8 +14,20 @@ line and the sink registered with `setEventSink(fn | null)`. Failures in those
 outputs are contained independently so one failed output does not stop the next.
 No UI, socket or RPC module is imported.
 
-Update subjects emit at most once per boot. Other subjects emit immediately,
-then fold occurrences into the latest state during a 30 second window. Its
+`stream_started` and `stream_stopped` publish immediately at their emission
+timestamps, without opening or joining a window. They record distinct
+transitions, not updates to the same state. Start retries before going live
+still emit folded diagnostic rows; adopting an already-live stream emits no
+Start. In an engine crash/restore loop, a failed restore cannot rearm the
+marker; a successful restore can. The shipped cerastream service waits at
+least 5 seconds before restarting and limits admissions to 5 per 60-second
+systemd window. Even ignoring that burst limit, at most 12 new engine
+instances plus one carried-in session can contribute to a half-open minute:
+at most 26 Start/Stop rows for the automatic loop (one pair per instance).
+
+Update subjects emit at most once per boot. For other events, the first
+occurrence publishes immediately and opens a 30-second window for its subject.
+Later occurrences in the window fold into the latest state. The window's
 single unreferenced one-shot timer emits that latest state with the number of
 folded occurrences in `suppressed`, then releases the subject. An occurrence at
 or after the deadline closes a delayed timer before opening another window.
