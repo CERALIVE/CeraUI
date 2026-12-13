@@ -28,13 +28,15 @@ fallback traffic and clients still using the old steering plan. No local
 stream enters the forwarding hook, and replies do not match the ingress and
 source checks. Once in use, the fallback stays for the rest of a live stream:
 resumed steering assigns marks to new connections, not to established
-unmarked flows. The shaper refreshes the fallback from validated inputs and
-withdraws it on idle (including an idle restart with topology pending), when
-all client zones are off, or on shutdown. A restart that adopts a live stream
-leaves the inherited classifier in place while topology is pending.
-Once steering has reported a clash, the shaper can recheck the settled
-colliders independently of an unrelated USB identity hold; it does not plan
-routes or bypass that hold for a non-clashing set.
+unmarked flows. A pending Stop, an unconfirmed engine state, or a restart
+before stream adoption is not evidence of idle. The shaper preserves an owned
+classifier through those states and withdraws it on confirmed idle (even if
+topology is pending), when all client zones are confirmed off, or on shutdown.
+Once interface and client-zone discovery are ready, refresh of an installed
+fallback uses the current topology without waiting for steering routes or
+uplink identity acquisition. Once steering reports a clash, the shaper can
+also recheck settled colliders despite an unrelated USB or Wi-Fi identity hold.
+Neither path changes steering readiness or routing.
 
 The runtime publishes `uplink-shaper`. An available state states `mode` and the
 realized `algorithm` (`cake` or `htb-fq_codel`). A failed inventory/apply publishes
@@ -69,6 +71,14 @@ the kernel destroyed that root with its netdev. A kernel refusal to switch kinds
 at the same handle triggers a retry only when the current root is the owned
 opposite mode (`prio` or `fq_codel`); deletion names that handle explicitly.
 
+The collision path rechecks recorded target names and only restores an omitted
+root if it still has the shaper handle. The classifier table carries an ownership
+comment. An unmarked same-name table is left alone; replacement and deletion of
+an owned table target its observed handle. On the collision path, nftables must
+accept the classifier transaction before any `tc` mutation. If the subsequent
+`tc` apply fails, the shaper removes a newly installed classifier but keeps an
+inherited one for the live stream.
+
 Ownership JSON is read through the shared bounded anchored/nonblocking strict
 boundary. Duplicate members, malformed records and non-regular files refuse before
 tc effects. A failed read is not cached as a loaded inventory: a later apply or
@@ -92,6 +102,9 @@ backstop and is intentionally not authored in this repository.
   The lifecycle fixture also uses real `tc` and `nft`: unplugging an uplink
   updates the classifier, Stop removes the cap, hotspot-off restores the roots,
   and an idle restart withdraws an inherited classifier while readiness is pending.
+  It also checks pending Stop, restart followed by collider disappearance,
+  pending route and identity reads, foreign table and qdisc ownership, and that
+  a refused classifier install leaves `tc` unchanged.
 - Same `CERALIVE_NETNS_ISOLATED` gate as `uplink-steering-netns.test.ts` (see
   `docs/UPLINK_STEERING.md` → Verification) — it skips inside the bundled `Unit
   tests (bun)` step and runs in the shared dedicated `netns-semantics` CI step

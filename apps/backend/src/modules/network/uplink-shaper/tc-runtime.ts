@@ -11,6 +11,7 @@ export async function readRootQdisc(ifname: string): Promise<RootQdisc> {
 		throw new ShaperUnavailableError(
 			"qdisc_inventory_failed",
 			error instanceof Error ? error.message : String(error),
+			{ cause: error },
 		);
 	}
 }

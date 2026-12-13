@@ -83,12 +83,13 @@ const defaultDeps: SteeringStateBuilderDeps = {
 export interface SteeringReadinessContext {
 	readonly hasAppliedState?: boolean;
 	readonly zonesReadyBypass?: boolean;
-	/** Shaper only: look for a reported collision without releasing identity readiness. */
-	readonly checkKnownMarkCollision?: boolean;
-	/** Shaper only: refresh an already installed classifier on validated inputs. */
-	readonly refreshFallback?:
-		| ((inputs: CollisionShapingInputs) => void)
-		| undefined;
+}
+
+interface ShaperReadinessContext extends SteeringReadinessContext {
+	readonly shaping: {
+		readonly knownCollision: boolean;
+		readonly retainFallback: boolean;
+	};
 }
 
 export interface PendingSteeringState {
@@ -141,34 +142,61 @@ export function steeringRouteChecks(
 	return routeChecks.get(state)?.get(ifname);
 }
 
+export function readDesiredSteeringState(
+	deps?: SteeringStateBuilderDeps,
+	context?: SteeringReadinessContext,
+): Promise<DesiredSteeringState>;
+export function readDesiredSteeringState(
+	deps: SteeringStateBuilderDeps | undefined,
+	context: ShaperReadinessContext,
+): Promise<DesiredSteeringState | CollisionShapingInputs>;
 export async function readDesiredSteeringState(
 	deps: SteeringStateBuilderDeps = defaultDeps,
-	context: SteeringReadinessContext = {},
-): Promise<DesiredSteeringState> {
+	context: SteeringReadinessContext | ShaperReadinessContext = {},
+): Promise<DesiredSteeringState | CollisionShapingInputs> {
+	const shaping = "shaping" in context ? context.shaping : undefined;
 	if (!deps.netifReady())
 		return { pending: true, netifReady: false, reason: "netif" };
 	if (!context.zonesReadyBypass && !deps.zonesReady())
 		return { pending: true, netifReady: true, reason: "zones" };
 	const interfaces = deps.interfaces();
 	const zones = collectClientZones(interfaces, deps);
-	if (zones.length === 0) return { clientZones: [], uplinks: [], routes: [] };
+	if (zones.length === 0) {
+		if (shaping?.retainFallback)
+			return {
+				zones,
+				ifnames: [],
+				current: () => collectClientZones(deps.interfaces(), deps).length === 0,
+			};
+		return { clientZones: [], uplinks: [], routes: [] };
+	}
 	assertClientZonesDisjoint(zones);
 	const health = new Map(deps.health().map((record) => [record.iface, record]));
-	const collected = collectUplinkCandidates(interfaces, zones, health, deps);
-	if ("pending" in collected) return collected;
-	const { candidates, identityPending } = collected;
-	const identityHeld = !context.hasAppliedState && identityPending;
+	const { candidates, identityPending, wifiIdentityPending } =
+		collectUplinkCandidates(
+			interfaces,
+			zones,
+			health,
+			deps,
+			shaping?.knownCollision === true || shaping?.retainFallback === true,
+		);
+	const identityHeld =
+		wifiIdentityPending || (!context.hasAppliedState && identityPending);
 	const collision =
-		!identityHeld || context.checkKnownMarkCollision
+		!identityHeld || shaping?.knownCollision
 			? describeMarkCollision(candidates)
 			: undefined;
-	if (identityHeld && collision === undefined)
+	if (identityHeld && collision === undefined && !shaping?.retainFallback)
 		return { pending: true, netifReady: true, reason: "identity" };
 	assertNoOverlap(zones, candidates);
 	if (collision !== undefined)
 		throw new SteeringMarkCollisionError(collision, () =>
 			collisionShapingInputs(interfaces, zones, deps),
 		);
+	// An inherited classifier needs the current client/uplink snapshot, not a
+	// route plan: a route wait must not keep stale forwarding matches in it.
+	if (shaping?.retainFallback)
+		return collisionShapingInputs(interfaces, zones, deps);
 	const netdevs = [
 		...zones.map(({ ifname }) => ({ ifname, wifiIdentity: undefined })),
 		...candidates.map(({ uplink, wifiIdentity }) => ({
@@ -221,7 +249,6 @@ export async function readDesiredSteeringState(
 			return replaced;
 	}
 	if (!current()) return replaced;
-	context.refreshFallback?.(collisionShapingInputs(interfaces, zones, deps));
 	const state: PreparedSteeringState = {
 		clientZones: zones,
 		uplinks: candidates.map((candidate) => candidate.uplink),
@@ -257,7 +284,7 @@ function samePlannedInputs(
 	);
 	const liveUplinks = collectUplinkCandidates(planned, liveZones, health, deps);
 	return (
-		!("pending" in liveUplinks) &&
+		!liveUplinks.wifiIdentityPending &&
 		candidates.every((candidate) => {
 			const other = liveUplinks.candidates.find(
 				({ uplink }) => uplink.ifname === candidate.uplink.ifname,
@@ -306,10 +333,10 @@ function collectUplinkCandidates(
 	zones: readonly ClientZone[],
 	health: ReadonlyMap<string, UplinkHealthRecord>,
 	deps: SteeringStateBuilderDeps,
-):
-	| { candidates: UplinkCandidate[]; identityPending: boolean }
-	| PendingSteeringState {
+	scanPastUnresolvedWifi = false,
+) {
 	let identityPending = false;
+	let wifiIdentityPending = false;
 	const zoneIfaces = new Set(zones.map((zone) => zone.ifname));
 	const sourceAddressCounts = new Map<string, number>();
 	for (const entry of Object.values(interfaces)) {
@@ -327,8 +354,11 @@ function collectUplinkCandidates(
 		const record = health.get(ifname);
 		if (record?.state === "down") continue;
 		const wifiId = deps.wifiIdentity(ifname);
-		if (wifiId === null)
-			return { pending: true, netifReady: true, reason: "identity" };
+		if (wifiId === null) {
+			wifiIdentityPending = true;
+			if (!scanPastUnresolvedWifi) break;
+			continue;
+		}
 		if (isSupportedWifiIfname(ifname) && wifiId === undefined) continue;
 		if (
 			wifiId === undefined &&
@@ -359,6 +389,7 @@ function collectUplinkCandidates(
 			a.uplink.ifname.localeCompare(b.uplink.ifname),
 		),
 		identityPending,
+		wifiIdentityPending,
 	};
 }
 

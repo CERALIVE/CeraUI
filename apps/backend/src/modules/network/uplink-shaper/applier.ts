@@ -43,11 +43,21 @@ export class UplinkShaperApplier {
 		this.#deps = deps;
 	}
 
-	async apply(request: ShaperApplyRequest): Promise<ShaperAlgorithm> {
+	async apply(
+		request: ShaperApplyRequest,
+		beforeTc?: () => Promise<void>,
+	): Promise<ShaperAlgorithm> {
 		await this.#loadRecordedRoots();
 		const ifnames = request.uplinks.map((uplink) => uplink.ifname);
 		const current = request.collision?.current;
-		await this.#inventory(ifnames, current);
+		const inventory = await this.#inventory(ifnames, current);
+		await beforeTc?.();
+		interfaceEffect(current, () => undefined);
+		for (const [ifname, root] of inventory) {
+			if (root.handle !== SHAPER_CONFIG.rootHandle)
+				this.#recorded.set(ifname, root);
+		}
+		if (inventory.length > 0) await this.#persistRecordedRoots();
 		await this.#restoreOmitted(ifnames, current);
 		if (request.mode === "idle") {
 			await this.#runPlan(
@@ -109,14 +119,14 @@ export class UplinkShaperApplier {
 	async #inventory(
 		ifnames: readonly string[],
 		current?: InterfaceCheck,
-	): Promise<void> {
-		const unseen = [...new Set(ifnames)].filter(
-			(ifname) => !this.#recorded.has(ifname),
+	): Promise<readonly (readonly [string, RootQdisc])[]> {
+		const targets = [...new Set(ifnames)].filter(
+			(ifname) => current !== undefined || !this.#recorded.has(ifname),
 		);
 		let roots: readonly (readonly [string, RootQdisc])[];
 		try {
 			roots = await Promise.all(
-				unseen.map(
+				targets.map(
 					async (ifname) =>
 						[ifname, await this.#deps.readRoot(ifname)] as const,
 				),
@@ -129,7 +139,10 @@ export class UplinkShaperApplier {
 		}
 		for (const [ifname, root] of roots) {
 			if (root.handle === SHAPER_CONFIG.rootHandle) continue;
-			if (!RECOGNIZED_DEFAULTS.has(root.kind)) {
+			if (
+				!RECOGNIZED_DEFAULTS.has(root.kind) ||
+				(current !== undefined && root.handle !== "0:")
+			) {
 				throw new ShaperUnavailableError(
 					"foreign_qdisc",
 					`${ifname} owns custom root ${root.kind} ${root.handle}`,
@@ -137,11 +150,7 @@ export class UplinkShaperApplier {
 			}
 		}
 		interfaceEffect(current, () => undefined);
-		for (const [ifname, root] of roots) {
-			if (root.handle !== SHAPER_CONFIG.rootHandle)
-				this.#recorded.set(ifname, root);
-		}
-		if (roots.length > 0) await this.#persistRecordedRoots();
+		return roots;
 	}
 
 	async #restoreOmitted(
@@ -163,21 +172,29 @@ export class UplinkShaperApplier {
 		current?: InterfaceCheck,
 	): Promise<void> {
 		try {
+			// Fallback egress includes links the steering plan would not own.
+			// A record by name alone cannot authorize restoring their new root.
+			if (current !== undefined) {
+				const installed = await this.#deps.readRoot(ifname);
+				if (installed.handle !== SHAPER_CONFIG.rootHandle) return;
+			}
 			await interfaceEffect(current, () =>
 				this.#deps.runTc(restoreRootArgv(ifname, root)),
 			);
 		} catch (error) {
 			// Linux already removed the qdisc when it removed this netdev.
+			const receipt =
+				error instanceof ShaperUnavailableError ? error.cause : error;
 			if (
 				!(
-					error instanceof Error &&
-					"code" in error &&
-					error.code === 1 &&
-					"stdout" in error &&
-					error.stdout === "" &&
-					"stderr" in error &&
-					typeof error.stderr === "string" &&
-					error.stderr.trim() === `Cannot find device "${ifname}"`
+					receipt instanceof Error &&
+					"code" in receipt &&
+					receipt.code === 1 &&
+					"stdout" in receipt &&
+					receipt.stdout === "" &&
+					"stderr" in receipt &&
+					typeof receipt.stderr === "string" &&
+					receipt.stderr.trim() === `Cannot find device "${ifname}"`
 				)
 			)
 				throw error;

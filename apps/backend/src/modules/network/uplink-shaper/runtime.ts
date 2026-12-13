@@ -1,8 +1,8 @@
 import { rename } from "node:fs/promises";
 import { logger } from "../../../helpers/logger.ts";
 import { buildLinkTelemetry } from "../../streaming/link-telemetry.ts";
-import { getStreamLifecycleState } from "../../streaming/stream-lifecycle-status.ts";
 import { isRealDevice } from "../../system/device-detection.ts";
+import { getStreamLiveness } from "../../system/stream-liveness-source.ts";
 import { applyTrafficControl } from "../uplink-sharing.ts";
 import {
 	type CollisionShapingInputs,
@@ -36,9 +36,28 @@ const coordinator = new UplinkShaperCoordinator({
 	apply: async (request) => {
 		const collision =
 			request.mode === "streaming" ? request.collision : undefined;
-		if (collision === undefined) await classifier.apply();
-		const algorithm = await applier.apply(request);
-		if (collision !== undefined) await classifier.apply(collision);
+		let installed = false;
+		const algorithm = await applier
+			.apply(
+				request,
+				collision &&
+					(async () => {
+						installed = await classifier.apply(collision);
+					}),
+			)
+			.catch(async (error: unknown) => {
+				if (installed) {
+					try {
+						await classifier.apply();
+					} catch (cleanupError) {
+						throw new AggregateError(
+							[error, cleanupError],
+							"Shaper apply and classifier cleanup failed",
+						);
+					}
+				}
+				throw error;
+			});
 		mode = request.mode;
 		publishShaperAvailable(request.mode, algorithm);
 	},
@@ -55,32 +74,34 @@ export async function tickUplinkShaper(): Promise<void> {
 	try {
 		await coordinator.update(async () => {
 			if (!enabled) return;
-			const live = getStreamLifecycleState() === "streaming";
-			// Withdraw on idle even if the network model is not ready yet.
-			if (!live) await classifier.apply();
+			const before = getStreamLiveness();
+			if (before === "idle") await classifier.apply();
 			// Resumed steering only marks new connections; established unmarked
 			// traffic still needs the fallback for the rest of this stream.
-			const keepFallback = live && (await classifier.retained());
-			let refreshed: CollisionShapingInputs | undefined;
+			const keepFallback = before !== "idle" && (await classifier.retained());
+			const holdingLive = keepFallback || mode === "streaming";
+			if (before === "unknown" && !holdingLive) return;
 			const status = getUplinkSteeringStatus();
 			const steering = await readDesiredSteeringState(undefined, {
-				checkKnownMarkCollision:
-					status.state === "steering_unavailable" &&
-					status.reason === "mark_collision",
-				refreshFallback: keepFallback
-					? (inputs) => {
-							refreshed = inputs;
-						}
-					: undefined,
+				shaping: {
+					knownCollision:
+						status.state === "steering_unavailable" &&
+						status.reason === "mark_collision",
+					retainFallback: keepFallback,
+				},
 			}).catch((error: unknown): CollisionShapingInputs => {
 				if (!(error instanceof SteeringMarkCollisionError)) throw error;
 				return error.shapingInputs();
 			});
-			if (!enabled || "pending" in steering) return;
-			const fallback = "ifnames" in steering ? steering : refreshed;
+			if (!enabled) return;
+			const after = getStreamLiveness();
+			if (after === "idle" && before !== "idle") await classifier.apply();
+			if ("pending" in steering || (after === "unknown" && !holdingLive))
+				return;
+			const fallback = "ifnames" in steering ? steering : undefined;
 			const telemetry = buildLinkTelemetry()?.links ?? [];
 			return {
-				streaming: getStreamLifecycleState() === "streaming",
+				streaming: after !== "idle",
 				sharedUplinks:
 					fallback !== undefined
 						? fallback.ifnames.map((ifname) => ({ identity: ifname, ifname }))

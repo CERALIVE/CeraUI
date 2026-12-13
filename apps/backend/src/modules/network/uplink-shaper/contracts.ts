@@ -64,8 +64,12 @@ export type ShaperUnavailableReason =
 export class ShaperUnavailableError extends Error {
 	readonly reason: ShaperUnavailableReason;
 
-	constructor(reason: ShaperUnavailableReason, detail?: string) {
-		super(detail ?? reason);
+	constructor(
+		reason: ShaperUnavailableReason,
+		detail?: string,
+		options?: ErrorOptions,
+	) {
+		super(detail ?? reason, options);
 		this.name = "ShaperUnavailableError";
 		this.reason = reason;
 	}

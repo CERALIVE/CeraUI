@@ -8,8 +8,8 @@ import {
 	publishUplinkSteeringAvailability,
 	resetUplinkSteeringStatusForTest,
 } from "../modules/network/uplink-steering/status.ts";
-import * as lifecycle from "../modules/streaming/stream-lifecycle-status.ts";
 import * as detection from "../modules/system/device-detection.ts";
+import * as liveness from "../modules/system/stream-liveness-source.ts";
 
 function netif(ip: string): NetworkInterface {
 	return {
@@ -78,9 +78,8 @@ async function exerciseStart(warm: boolean) {
 	});
 	const requests: ShaperApplyRequest[] = [];
 	const nft: string[] = [];
-	const live = spyOn(lifecycle, "getStreamLifecycleState").mockReturnValue(
-		"idle",
-	);
+	const live = spyOn(liveness, "getStreamLiveness").mockReturnValue("idle");
+	let installed = false;
 	const mocks = [
 		live,
 		spyOn(detection, "isRealDevice").mockResolvedValue(true),
@@ -88,13 +87,22 @@ async function exerciseStart(warm: boolean) {
 			(_, context) => readDesired(deps, context),
 		),
 		spyOn(UplinkShaperApplier.prototype, "apply").mockImplementation(
-			async (request) => {
+			async (request, beforeTc) => {
+				await beforeTc?.();
 				requests.push(request);
 				return "cake";
 			},
 		),
+		spyOn(runner, "run").mockImplementation(async (_bin, argv) =>
+			!installed
+				? ""
+				: argv[0] === "--handle"
+					? 'table ip ceralive_shaper { # handle 17\n\tcomment "CeraUI uplink shaper"\n}\n'
+					: "table ip ceralive_shaper\n",
+		),
 		spyOn(runner, "runWithStdin").mockImplementation(
 			async (_bin, _argv, rules) => {
+				installed = rules.includes("meta priority set");
 				nft.push(rules);
 				return "";
 			},
@@ -126,9 +134,7 @@ async function exerciseStart(warm: boolean) {
 		live.mockReturnValue("idle");
 		await runtime.tickUplinkShaper();
 		expect(runtime.getUplinkShaperMode()).toBe("idle");
-		expect(nft.at(-1)).toBe(
-			"add table ip ceralive_shaper\ndelete table ip ceralive_shaper\n",
-		);
+		expect(nft.at(-1)).toBe("delete table ip handle 17\n");
 	} finally {
 		resetUplinkSteeringStatusForTest();
 		for (const mock of mocks) mock.mockRestore();

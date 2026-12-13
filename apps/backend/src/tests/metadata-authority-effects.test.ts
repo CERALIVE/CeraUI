@@ -9,8 +9,8 @@ import * as runner from "../helpers/run.ts";
 import { UplinkShaperApplier } from "../modules/network/uplink-shaper/applier.ts";
 import * as sharing from "../modules/network/uplink-sharing.ts";
 import * as steering from "../modules/network/uplink-steering/state-builder.ts";
-import * as lifecycle from "../modules/streaming/stream-lifecycle-status.ts";
 import * as detection from "../modules/system/device-detection.ts";
+import * as liveness from "../modules/system/stream-liveness-source.ts";
 import {
 	installAddonProcedure,
 	resetAddonProcedureDeps,
@@ -83,7 +83,7 @@ test("ambiguous shaper ownership permits zero tc commands, including retry", asy
 			return "";
 		},
 	);
-	const live = spyOn(lifecycle, "getStreamLifecycleState").mockReturnValue(
+	const live = spyOn(liveness, "getStreamLiveness").mockReturnValue(
 		"streaming",
 	);
 	const nft = spyOn(runner, "runWithStdin").mockResolvedValue("");
