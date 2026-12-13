@@ -84,6 +84,13 @@ describe("resetMockState — restore the pristine scenario snapshot", () => {
 
 		expect(snapshot()).toEqual(pristine);
 	});
+
+	test("a reset after stop keeps the mock service stopped", () => {
+		stopMockService();
+		resetMockState();
+		expect(getMockState().initialized).toBe(false);
+		initMockService(SCENARIO);
+	});
 });
 
 describe("per-test isolation — two sequential tests do not bleed state", () => {

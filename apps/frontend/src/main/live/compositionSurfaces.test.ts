@@ -4,9 +4,9 @@
  * lane (`compositionWrites`). With the device's answers held, a drag released
  * while an earlier one is unanswered waits; a newer change on the card (a
  * layout tap, turning composition off) drops that waiting drag, so it is never
- * sent after the operator's newer choice. A Start or a Stop drops nothing: what
- * was made before it is sent before it. Writes still queued at Stop save only;
- * other writes' `apply_now` follows the session when the write is sent.
+ * sent after the operator's newer choice. A Start follows earlier edits; a Stop
+ * waits for the write in flight and the writes still queued at Stop, which save
+ * only; other writes' `apply_now` follows the session when the write is sent.
  */
 import type {
 	CaptureStreamSource,
@@ -43,6 +43,7 @@ const session = vi.hoisted(() => ({ streaming: false }));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getConfigChange: () => undefined,
 	getIsStreaming: () => session.streaming,
+	getStatus: () => undefined,
 }));
 
 import { startStreaming, stopStreaming } from "$lib/helpers/SystemHelper";
@@ -313,19 +314,29 @@ describe("Start and Stop wait in the same lane", () => {
 		expect(device.log()[1]).toEqual(["setConfig", { composition_rect: FIRST }]);
 	});
 
-	it("live: an in-flight drag applies, the waiting drag saves before Stop, and a drag after Stop saves while idle", async () => {
+	it("live: Stop waits for the in-flight drag, and the drag waiting at the press saves before Stop is sent", async () => {
 		const device = renderBoth(true);
 		await drag(-256, 0, 1);
 		await drag(0, 144, 2);
 		const stopped = stopStreaming();
+		expect(device.log()).toEqual([
+			["setConfig", { composition_rect: FIRST, apply_now: true }],
+		]);
 
 		device.answer(APPLIED);
+		// Still live on the device: the waiting drag goes out save-only anyway.
 		await waitFor(() => expect(device.log()).toHaveLength(2));
+		expect(device.log()[1]).toEqual([
+			"setConfig",
+			{ composition_rect: SECOND },
+		]);
 		device.answer(SAVED);
 		await waitFor(() => expect(device.log()).toHaveLength(3));
+		expect(device.log()[2]).toEqual(["stop", undefined]);
 		session.streaming = false;
 		device.answer(STOPPED);
 		await stopped;
+		await waitFor(() => expect(device.waiting()).toBe(0));
 		await drag(-128, 0, 3);
 		await waitFor(() => expect(device.log()).toHaveLength(4));
 		device.answer(SAVED);

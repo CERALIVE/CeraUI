@@ -69,7 +69,13 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
-import { assertStreamLaunchOwnership } from "../stream-launch-ownership.ts";
+import {
+	assertStreamLaunchOwnership,
+	currentProfileRestart,
+	noteConfirmedLaunchSource,
+	recordAcceptedStreamProfile,
+} from "../stream-launch-ownership.ts";
+import { streamProfileOf } from "../stream-profile.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 import { srtlaSendExec } from "./exec-paths.ts";
 import { resolveLaunchConfig } from "./launch-config.ts";
@@ -77,7 +83,6 @@ import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
 
 interface StartStreamBackend {
-	setBitrate: ReturnType<typeof getStreamingBackend>["setBitrate"];
 	start: ReturnType<typeof getStreamingBackend>["start"];
 }
 
@@ -186,6 +191,7 @@ export async function startStream(
 	attemptId = "legacy-start",
 	configOverride: Partial<RuntimeConfig> | undefined,
 	startAudio: StartAudio,
+	snapshot?: RuntimeConfig,
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
 	// The preview-encoder fence, and the reason it lives HERE. The engine fixes
@@ -199,7 +205,7 @@ export async function startStream(
 	// fifth origin would silently miss.
 	//
 	// It runs before every other side effect on purpose: a refused mode must cost
-	// nothing — no sender spawned, no audio probed, no bitrate written.
+	// nothing — no sender spawned and no audio probed.
 	const previewEncode = await replayPreviewEncodeMode();
 	assertStreamLaunchOwnership();
 	if (!previewEncode.ok) {
@@ -222,7 +228,7 @@ export async function startStream(
 		assertStreamLaunchOwnership();
 	}
 	const config: RuntimeConfig = {
-		...saved,
+		...(snapshot ?? saved),
 		...(configOverride && {
 			...configOverride,
 			composition: configOverride.composition,
@@ -244,11 +250,6 @@ export async function startStream(
 			? new Map(startAudio.audioEvidence).set(chosen, autoEvidence)
 			: startAudio.audioEvidence;
 	const audioOff = config.asrc === NO_AUDIO_ID;
-	// A recovery launch uses the armed ceiling without rewriting the next Start.
-	if (configOverride === undefined)
-		startStreamDeps
-			.getStreamingBackend()
-			.setBitrate(launchConfig, "preference");
 
 	// A fresh stream start clears any prior unexpected-exit health flag so the
 	// health rollup tracks this new session (ADR-0005 observe-and-notify). The
@@ -350,12 +351,13 @@ export async function startStream(
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 
-		// The request this launch sends. The bitrate is live: a change made while
-		// starting still applies.
+		// Live bitrate is read for ordinary dispatch; restoration uses the marker.
 		const dispatched =
 			configOverride === undefined
-				? { ...launchConfig, max_br: saved.max_br }
+				? { ...launchConfig, max_br: getConfig().max_br }
 				: launchConfig;
+		const profileRestart = currentProfileRestart();
+		let dispatchedProfile = streamProfileOf(dispatched);
 		await startStreamDeps.getStreamingBackend().start(
 			dispatched,
 			{
@@ -365,6 +367,17 @@ export async function startStream(
 				streamid,
 				// Auto's launch copy can read "No audio" without the operator picking it.
 				audioOff,
+				pinVideoInput: snapshot !== undefined || configOverride !== undefined,
+				...(profileRestart !== undefined && {
+					latencyAtDispatch: () => {
+						dispatchedProfile =
+							profileRestart.firstWritten ?? streamProfileOf(getConfig());
+						return dispatchedProfile.latencyMs;
+					},
+					onStartWritten: () => {
+						profileRestart.firstWritten ??= dispatchedProfile;
+					},
+				}),
 				audioAtDispatch: () => {
 					const audio = startAudio.config;
 					const asrc = wasAuto
@@ -395,6 +408,9 @@ export async function startStream(
 					// The request actually sent, never a value saved since.
 					pinLaunchedAudio({
 						...dispatched,
+						...(profileRestart !== undefined && {
+							srt_latency: dispatchedProfile.latencyMs,
+						}),
 						...audio,
 						asrc:
 							wasAuto && autoEvidence === undefined
@@ -409,6 +425,8 @@ export async function startStream(
 			},
 			transaction,
 		);
+		noteConfirmedLaunchSource(dispatched);
+		recordAcceptedStreamProfile(dispatchedProfile);
 	} catch (error) {
 		await transaction.rollback();
 		throw error;

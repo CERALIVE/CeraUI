@@ -15,6 +15,7 @@ import {
 import { stampWifiRowIncarnation } from "../modules/wifi/wifi-interface-creation.ts";
 import {
 	getWifiIdToMacAddress,
+	stopWifiUpdateLoopForTest,
 	type WifiInterface,
 } from "../modules/wifi/wifi-interfaces.ts";
 import { nmcliFieldOutput } from "./helpers/nmcli-field-output.ts";
@@ -100,6 +101,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	// A replaced open-join radio schedules a real rediscovery that would run in a later file.
+	stopWifiUpdateLoopForTest();
 	setWifiJoinNmcliRunner(null);
 	restore();
 	removeWifiInterface(MAC);

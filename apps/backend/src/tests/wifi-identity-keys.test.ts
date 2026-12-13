@@ -30,6 +30,7 @@ import {
 	wifiDeviceListStartUpdate,
 } from "../modules/wifi/wifi-device-list.ts";
 import { wifiHotspotPrepare } from "../modules/wifi/wifi-hotspot-activation.ts";
+import { resetHotspotClientsForTest } from "../modules/wifi/wifi-hotspot-clients.ts";
 import * as hotspotConfig from "../modules/wifi/wifi-hotspot-config.ts";
 import { wifiHotspotStop } from "../modules/wifi/wifi-hotspot-config.ts";
 import { canHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
@@ -208,6 +209,8 @@ afterEach(async () => {
 	setApStaCapabilityRunnerForTest(null);
 	capabilities.resetWifiCapabilitiesForTest();
 	onWifiChange(() => undefined);
+	// wifiStateInit's roster listener and poll would otherwise outlive this file.
+	resetHotspotClientsForTest();
 	setWifiState({});
 	wifiDeviceListStartUpdate();
 	wifiDeviceListEndUpdate();

@@ -12,6 +12,16 @@ import {
 	resetSelfFencingState,
 	type SelfFencingOps,
 } from "../modules/remote-control/self-fencing.ts";
+import {
+	resetStatusRelay,
+	setControlChannel,
+} from "../modules/remote-control/status-relay.ts";
+import {
+	getStreamLifecycleState,
+	seedStreamLifecycleState,
+	setStreamStopRestartRequired,
+	streamStopRestartStatus,
+} from "../modules/streaming/stream-lifecycle-status.ts";
 import * as orchestrator from "../modules/streaming/stream-session-orchestrator.ts";
 
 function capture(): { sink: (frame: Result) => boolean; frames: Result[] } {
@@ -164,6 +174,63 @@ describe("control command routing", () => {
 				{ ok: true, applied: null },
 			]);
 		} finally {
+			stop.mockRestore();
+		}
+	});
+
+	test("quarantine follows a pending dashboard reply on the status channel", async () => {
+		const { sink, frames } = capture();
+		const statuses: unknown[] = [];
+		const stop = spyOn(orchestrator, "stopStreamSessionForCaller")
+			.mockResolvedValueOnce({ result: "stopping" })
+			.mockResolvedValueOnce({
+				result: "stop_failed",
+				reason: "quarantined",
+				confirmation: "restart_required",
+			});
+		setControlChannel({
+			isConnected: () => true,
+			sendFrame: (frame) => statuses.push(frame),
+		});
+		try {
+			await routeCommand(
+				makeCommand({ type: "streaming.stop", cid: "quarantine-pending" }),
+				{ sendResult: sink },
+			);
+			setStreamStopRestartRequired(true);
+			expect(frames.map((frame) => frame.payload)).toEqual([
+				{ ok: false, applied: null, error: "stop_pending" },
+			]);
+			expect(statuses).toEqual([
+				expect.objectContaining({
+					kind: "status",
+					type: "status",
+					payload: expect.objectContaining({ stop_restart_required: true }),
+				}),
+			]);
+			await routeCommand(
+				makeCommand({ type: "streaming.stop", cid: "quarantine-terminal" }),
+				{ sendResult: sink },
+			);
+			expect(frames[1]?.payload).toEqual({
+				ok: false,
+				applied: null,
+				error: "stop_restart_required",
+			});
+			setStreamStopRestartRequired(false);
+			const reopened = {
+				stop_restart_required: false,
+				stop_restart_recovered: true,
+			};
+			expect(streamStopRestartStatus()).toEqual(reopened);
+			expect(statuses.at(-1)).toMatchObject({
+				type: "status",
+				payload: reopened,
+			});
+			expect(frames).toHaveLength(2);
+		} finally {
+			resetStatusRelay();
+			seedStreamLifecycleState(getStreamLifecycleState());
 			stop.mockRestore();
 		}
 	});

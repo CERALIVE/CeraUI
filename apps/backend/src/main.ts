@@ -112,6 +112,7 @@ import {
 } from "./modules/network/uplink-shaper/runtime.ts";
 import { initUplinkSteering } from "./modules/network/uplink-steering/runtime.ts";
 import { initRemote } from "./modules/remote/remote.ts";
+import { reportActiveProfile } from "./modules/remote-control/active-profile-reporter.ts";
 import { wireActiveProfileReporter } from "./modules/remote-control/active-profile-wiring.ts";
 import { initControlChannel } from "./modules/remote-control/channel.ts";
 import { wireSetProfile } from "./modules/remote-control/set-profile-wiring.ts";
@@ -185,7 +186,10 @@ import {
 	getSshStatus,
 	reconcileSshPersistence,
 } from "./modules/system/ssh.ts";
-import { noteStreamReconciliationCompleted } from "./modules/system/stream-reconciliation-latch.ts";
+import {
+	noteStreamReconciliationCompleted,
+	noteStreamRuntimeObserved,
+} from "./modules/system/stream-reconciliation-latch.ts";
 import { reconcileAptChannel } from "./modules/system/update-apt-channel.ts";
 import { runUpdateBootstrap } from "./modules/system/update-bootstrap.ts";
 import { readUpdateCapabilities } from "./modules/system/update-capabilities.ts";
@@ -359,14 +363,12 @@ await guardNonCritical("identity", async () => {
 // device-gateway hub once identity is resolved + paired. Distinct from the BCRPT
 // relay socket — its own endpoint, token audience, and lifecycle. Cloud-only, so
 // a failure costs remote control but never the local operator UI.
-await guardNonCritical("control-channel", initControlChannel);
 // Bind the device.setProfile handler to the real config/caps/streaming session
 // (the platform pushes the resolved SRT receive profile over the control channel).
 wireSetProfile();
-// Bind the active-profile reporter to the persisted config + broadcast path, so
-// the device reports its EFFECTIVE SRT profile up the control channel (cloud
-// Todo 15) — the source the platform's drift detection compares against.
+// Bind before dial so the first hello can also seed the observed profile.
 wireActiveProfileReporter();
+await guardNonCritical("control-channel", initControlChannel);
 // Built from the engine's get-capabilities IPC — the engine may be starting or
 // unreachable, so this is the likeliest awaited init to throw/hang. On failure
 // the pipeline registry stays empty (stream-start gated) but the UI is reachable.
@@ -388,8 +390,6 @@ await guardNonCritical("pipelines", () =>
 	),
 );
 if (!shouldUseMocks()) {
-	// Only a returned reconciliation turns the factory's initial idle projection
-	// into evidence; until then (or after a throw) disruptive actions see unknown.
 	await guardNonCritical("stream-session-reconcile", async () => {
 		await reconcileStreamSession();
 		noteStreamReconciliationCompleted();
@@ -408,6 +408,8 @@ if (!shouldUseMocks()) {
 	void runStreamRestoration();
 } else {
 	noteStreamReconciliationCompleted(); // mock mode has no engine to adopt
+	noteStreamRuntimeObserved();
+	reportActiveProfile();
 }
 
 // Resolve the runtime hardware kind (engine → device-tree → setup.hw → generic)

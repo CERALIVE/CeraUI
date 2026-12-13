@@ -10,6 +10,7 @@
 import {
 	afterEach,
 	beforeEach,
+	describe,
 	expect,
 	jest,
 	onTestFinished,
@@ -21,6 +22,7 @@ import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+	EventParams,
 	GetCapabilitiesResult,
 	ReloadConfigParams,
 	SetAudioMixParams,
@@ -32,7 +34,10 @@ import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	connect,
+	LIFECYCLE_AUTHORITY_FEATURE,
+	type ListDevicesResult,
 	SCHEMA_VERSION,
+	STATUS_SNAPSHOT_FEATURE,
 } from "@ceralive/cerastream";
 import {
 	type CaptureStreamSource,
@@ -74,6 +79,7 @@ import {
 	commitStagedConfigChange,
 	reconcileInflightConfigChange,
 } from "../modules/streaming/config-change-persistence.ts";
+import * as stagingModule from "../modules/streaming/config-change-staging.ts";
 import {
 	defaultStagingDeps,
 	readInflightMarker,
@@ -86,9 +92,14 @@ import {
 	type Pipeline,
 } from "../modules/streaming/pipelines.ts";
 import { setPreviewEncodeReplayTransport } from "../modules/streaming/preview-encode-replay.ts";
+import * as sourceDiscovery from "../modules/streaming/sources.ts";
 import {
+	getEngineDeviceCache,
 	refreshEngineDeviceCache,
+	refreshSourcesForHotplug,
+	resetEngineDeviceCache,
 	setEngineAudioChangeHandler,
+	tryRefreshEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
 import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
@@ -98,6 +109,7 @@ import {
 	runStreamRestoration,
 } from "../modules/streaming/stream-restoration.ts";
 import {
+	changeStreamSessionConfig,
 	noteStreamSessionEngineStatus,
 	reconcileStreamSession,
 	retireLostStreamSession,
@@ -131,6 +143,11 @@ import {
 	streamingStopProcedure,
 	switchAudioProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
+import {
+	INSTANCE_A,
+	STREAM_X,
+	STREAM_Y,
+} from "./helpers/authority-engine-peer.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import { scopedStartPeer } from "./helpers/scoped-start-peer.ts";
 import { evidenceHarness } from "./helpers/stream-engine-evidence.ts";
@@ -281,6 +298,9 @@ beforeEach(async () => {
 	gate = Promise.withResolvers<void>();
 	reached = Promise.withResolvers<void>();
 	engine = evidenceHarness(false, { schemaVersion: "0.24.0" });
+	spyOn(cerastreamBackend, "getAudioOffActive").mockImplementation(() =>
+		engine.backend.getAudioOffActive(),
+	);
 	setStartStreamDepsForTest({
 		getStreamingBackend: () => engine.backend,
 		spawnStreamingLoop: () =>
@@ -1536,26 +1556,37 @@ async function restart() {
 	expect((await restore()).result).toBe("recovered");
 	return launchedAudio().at(-1);
 }
+type StatusFrame = Extract<EventParams, { type: "status" }>;
+
 /** This backend finds the stream the engine still runs. */
-async function adopt() {
+async function adopt(
+	status: StatusFrame = {
+		type: "status",
+		seq: 1,
+		state: "streaming",
+		streaming: true,
+	},
+) {
 	const adopting = engine.backend.reconcileRuntimeState();
-	await engine.probeSubscribed;
-	engine.clients
-		.at(-1)
-		?.emit({ type: "status", seq: 1, state: "streaming", streaming: true });
+	// The signed peer supplies its snapshot on the new authority subscription.
+	// Its earlier delay probe has already consumed the legacy test handshake.
+	if (status.vacant === undefined) {
+		await engine.probeSubscribed;
+		engine.clients.at(-1)?.emit(status);
+	}
 	expect(await adopting).toBe("streaming");
 }
 /** A new backend process: it has no pin and adopts the stream the engine still runs. */
-async function restartBackend() {
+async function restartBackend(status?: StatusFrame) {
 	pinLaunchedAudio(undefined);
 	engine.backend = new CerastreamBackend(engine.backend["deps"]);
-	await adopt();
+	await adopt(status);
 }
 /** The same process adopts its own stream again, with no marker written for it. */
-async function relinkUnarmed() {
+async function relinkUnarmed(status?: StatusFrame) {
 	armed = undefined;
 	loseLink();
-	await adopt();
+	await adopt(status);
 }
 
 type MixUpdate = SetAudioMixParams["inputs"][number];
@@ -1563,6 +1594,9 @@ type MixUpdate = SetAudioMixParams["inputs"][number];
 function liveEngine(
 	answer: <T>(asked: T) => T | Promise<T> = (asked) => asked,
 	applied: (update: MixUpdate) => MixUpdate = (update) => update,
+	replyToReload: CerastreamClient["reloadConfig"] = async (params) => ({
+		applied: await answer(params),
+	}),
 ) {
 	const reloads: ReloadConfigParams[] = [];
 	wrapClient((client) => {
@@ -1585,7 +1619,7 @@ function liveEngine(
 			}),
 			reloadConfig: async (params: ReloadConfigParams) => {
 				reloads.push(params);
-				return { applied: await answer(params) };
+				return replyToReload(params);
 			},
 			setBitrate: async (params: { max_bitrate: number }) => ({
 				applied: params,
@@ -1606,8 +1640,8 @@ function liveEngine(
 	spyOn(cerastreamBackend, "setAudioMix").mockImplementation((params) =>
 		live().setAudioMix(params),
 	);
-	spyOn(cerastreamBackend, "reloadAudioDelay").mockImplementation((delay) =>
-		live().reloadAudioDelay(delay),
+	spyOn(cerastreamBackend, "reloadAudioDelay").mockImplementation((...args) =>
+		live().reloadAudioDelay(...args),
 	);
 	spyOn(cerastreamBackend, "switchAudio").mockImplementation((params) =>
 		live().switchAudio(params),
@@ -1624,9 +1658,193 @@ const liveEdit = async (id: string, edit: object) =>
 const delayLive = (delay_ms: number) =>
 	call(reloadAudioDelayProcedure, { delay_ms }, context());
 /** Only an engine before 0.4.0 applies a live delay: it gets the unsigned delay_ms. */
-function unsignedDelayEngine() {
+function unsignedDelayEngine(scoped = false) {
 	engine.dispose();
-	engine = evidenceHarness(false, { schemaVersion: "0.3.0" });
+	engine = evidenceHarness(false, {
+		schemaVersion: scoped ? "0.28.0" : "0.3.0",
+	});
+	if (!scoped) return;
+	const deps = engine.backend["deps"];
+	const open = deps.connect;
+	deps.connect = async (options) =>
+		Object.assign(await open(options), {
+			getCapabilities: async () => ({
+				...CAPS,
+				features: [ATTEMPT_SCOPED_START_FEATURE],
+			}),
+			prepareStart: async () => ({
+				attempt_id: STREAM_X,
+				expires_in_ms: 10_000,
+			}),
+		});
+}
+/** An engine that speaks lifecycle authority: each Start binds the stream it prepared. */
+const playingDelaySnapshot = {
+	type: "status",
+	seq: 1,
+	state: "streaming",
+	streaming: true,
+	stream_id: STREAM_X,
+	vacant: false,
+	snapshot: true,
+	capture_transition_active: false,
+	active_encode: {
+		codec: "h264",
+		resolution: "1920x1080",
+		framerate: 30,
+		pipeline_playing: true,
+	},
+} satisfies StatusFrame;
+
+const producingLegacyStatus = {
+	type: "status",
+	seq: 2,
+	state: "streaming",
+	streaming: true,
+	attempt_id: STREAM_X,
+	active_encode: playingDelaySnapshot.active_encode,
+} satisfies StatusFrame;
+
+test("live audio delay reattaches to the launch audio recorded for the same stream", async () => {
+	authorityEngine();
+	const reloads = liveEngine();
+	await running("No audio", "mix");
+	await pick("Primary");
+	expect(await disk()).toMatchObject({ asrc: "Primary" });
+
+	await restartBackend(playingDelaySnapshot);
+
+	expect(await offActive()).toEqual({ snapshot: true, pulled: true });
+	expect({ result: await delayLive(150), reloads }).toEqual({
+		result: { success: false, error: "RELOAD_FAILED" },
+		reloads: [],
+	});
+});
+
+test("live audio delay rejects an adopted producing stream that owns no matching launch record", async () => {
+	authorityEngine(undefined, () => ({
+		...playingDelaySnapshot,
+		stream_id: STREAM_Y,
+	}));
+	const reloads = liveEngine(undefined, undefined, async (params) => ({
+		live: "applied",
+		applied: params,
+	}));
+	await running("Primary", "mix");
+
+	await restartBackend({ ...playingDelaySnapshot, stream_id: STREAM_Y });
+
+	expect(await offActive()).toEqual({ snapshot: undefined, pulled: undefined });
+	expect({ result: await delayLive(150), reloads }).toEqual({
+		result: { success: false, error: "RELOAD_FAILED" },
+		reloads: [],
+	});
+});
+
+test("live audio delay accepts a producing engine's audio mode without a matching marker", async () => {
+	const live = { ...playingDelaySnapshot, audio_launch: "single" as const };
+	const reloads = signedDelayEngine(() => live);
+	await running("Primary", "single");
+
+	await restartBackend(live);
+
+	expect(await offActive()).toEqual({ snapshot: false, pulled: false });
+	expect({ result: await delayLive(150), reloads }).toEqual({
+		result: { success: true, delay_ms: 150 },
+		reloads: [
+			{ live_only: true, stream_id: STREAM_X, audio: { delay_ms_signed: 150 } },
+		],
+	});
+});
+
+function authorityEngine(
+	holdCapabilities?: () => Promise<void>,
+	sample: () => StatusFrame = () => playingDelaySnapshot,
+) {
+	engine.dispose();
+	engine = evidenceHarness(false, { schemaVersion: SCHEMA_VERSION });
+	// A plain wrap of this test's own harness: `liveEngine` stacks its spy on top.
+	const deps = engine.backend["deps"];
+	const open = deps.connect;
+	let released = false;
+	deps.connect = async (options) => {
+		const client = await open(options);
+		const subscribe = client.subscribeEvents;
+		const start = client.start;
+		const raw = Reflect.get(client, "rawRequest") as
+			| ((method: string, params: unknown) => Promise<unknown>)
+			| undefined;
+		const stop = client.stop;
+		return Object.assign(client, {
+			hello: { ...client.hello, instance_id: INSTANCE_A },
+			getCapabilities: async () => {
+				if (holdCapabilities !== undefined) await holdCapabilities();
+				return {
+					...CAPS,
+					features: [
+						ATTEMPT_SCOPED_START_FEATURE,
+						LIFECYCLE_AUTHORITY_FEATURE,
+						STATUS_SNAPSHOT_FEATURE,
+					],
+				};
+			},
+			prepareStart: async () => ({
+				attempt_id: STREAM_X,
+				expires_in_ms: 10_000,
+			}),
+			start: (params: Parameters<typeof start>[0]) => {
+				released = false;
+				return start(params);
+			},
+			rawRequest: (method: string, params: unknown) => {
+				if (method === "start") released = false;
+				return raw?.(method, params);
+			},
+			stop: async (params?: { attempt_id: string }) => {
+				const reply = await stop();
+				released = true;
+				return params === undefined
+					? reply
+					: { outcome: "released", attempt_id: params.attempt_id };
+			},
+			subscribeEvents: async (
+				...args: Parameters<CerastreamClient["subscribeEvents"]>
+			) => {
+				const subscription = await subscribe(...args);
+				if (args[0].snapshot === true && args[0].topics?.includes("status"))
+					args[1](
+						released
+							? {
+									type: "status",
+									seq: 1,
+									state: "idle",
+									streaming: false,
+									snapshot: true,
+									vacant: true,
+									last_end: {
+										stream_id: STREAM_X,
+										outcome: "released",
+										cause: "operator",
+										live_ms: 1,
+									},
+								}
+							: sample(),
+					);
+				return subscription;
+			},
+		});
+	};
+}
+
+function signedDelayEngine(
+	sample?: () => StatusFrame,
+	beforeApply?: () => Promise<void>,
+) {
+	authorityEngine(undefined, sample);
+	return liveEngine(undefined, undefined, async (params) => {
+		await beforeApply?.();
+		return { live: "applied", applied: params };
+	});
 }
 const switchLive = (audio_input_id: string) =>
 	call(switchAudioProcedure, { audio_input_id }, context());
@@ -1847,15 +2065,19 @@ test.each([
 ] as const)(
 	"a %s of the stream before is not restored into this one",
 	async (name, shape, change) => {
-		if (name === "delay") unsignedDelayEngine();
 		let held = true;
-		liveEngine(async (asked) => {
+		const holdWrite = async () => {
 			if (held) {
 				held = false;
 				await hold();
 			}
-			return asked;
-		});
+		};
+		if (name === "delay") signedDelayEngine(undefined, holdWrite);
+		else
+			liveEngine(async (asked) => {
+				await holdWrite();
+				return asked;
+			});
 		await running("Primary", shape);
 		const changing = change();
 		await reached.promise;
@@ -1868,28 +2090,446 @@ test.each([
 );
 
 test("a live delay reload the engine applied is still on after an engine restart", async () => {
-	unsignedDelayEngine();
-	liveEngine();
+	signedDelayEngine();
 	await running("Primary", "mix");
 	expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
 	expect(await restart()).toEqual({ ...PRESSED.Primary.mix, delay_ms: 150 });
 });
 
-// cerastream's reload with no live target applies only delay_ms and echoes delay_ms_signed.
+describe("live audio delay release acceptance (legacy peer)", () => {
+	test.each([150, 0])(
+		"an unsigned %i ms echo during an unobserved graph gap cannot apply or save",
+		async (delay_ms) => {
+			unsignedDelayEngine();
+			// The old engine echoes even when there is no graph to mutate.
+			const reloads = liveEngine(undefined, undefined, async () => ({
+				applied: { audio: { delay_ms } },
+			}));
+			getConfig().delay = 60;
+			await running("Primary", "mix");
+
+			expect(await delayLive(delay_ms)).toEqual({
+				success: false,
+				error: "LIVE_NEXT_START_ONLY",
+			});
+			expect(reloads).toEqual([]);
+			expect(await disk()).toMatchObject({ delay: 60 });
+			expect(await restart()).toMatchObject({ delay_ms: 60 });
+		},
+	);
+
+	test.each([150, 0])(
+		"saves %i ms for the next Start without a live write on an unsigned peer",
+		async (delay) => {
+			const reloads = liveEngine();
+			getConfig().delay = 60;
+			await running("Primary", "mix");
+			await call(setConfigProcedure, { delay: 120 }, context());
+
+			expect(await delayLive(delay)).toEqual({
+				success: false,
+				error: "LIVE_NEXT_START_ONLY",
+			});
+			expect(reloads).toEqual([]);
+			expect(await disk()).toMatchObject({ delay: 120 });
+			expect(
+				await call(setConfigProcedure, { delay }, context()),
+			).toMatchObject({
+				success: true,
+				applied: { delay },
+			});
+			expect(reloads).toEqual([]);
+			expect(await disk()).toMatchObject({ delay });
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect(engine.startRequests.at(-1)?.audio).toMatchObject({
+				delay_ms: delay,
+			});
+		},
+	);
+
+	test("refuses a negative live request without changing the stream or the saved delay", async () => {
+		const reloads = liveEngine();
+		getConfig().delay = 60;
+		await running("Primary", "mix");
+
+		const result = await delayLive(-120);
+		expect(result.success).toBe(false);
+		expect(result.error).toBe("NEGATIVE_NEXT_START_ONLY");
+		expect(result).not.toHaveProperty("delay_ms");
+		expect(reloads).toEqual([]);
+		expect(await restart()).toMatchObject({ delay_ms: 60 });
+		expect(await disk()).toMatchObject({ delay: 60 });
+	});
+
+	test("does not report success when the engine returns no applied audio delay", async () => {
+		authorityEngine();
+		const reloads = liveEngine(undefined, undefined, async () => ({
+			live: "applied",
+			applied: {},
+		}));
+		getConfig().delay = 60;
+		await running("Primary", "mix");
+
+		const result = await delayLive(150);
+		expect(result.success).toBe(false);
+		expect(result).not.toHaveProperty("delay_ms");
+		expect(reloads).toEqual([
+			{ live_only: true, stream_id: STREAM_X, audio: { delay_ms_signed: 150 } },
+		]);
+		expect(await restart()).toMatchObject({ delay_ms: 60 });
+		expect(await disk()).toMatchObject({ delay: 60 });
+	});
+
+	test("refuses a retired launch's late receipt without touching the successor marker", async () => {
+		const received = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		signedDelayEngine(undefined, async () => {
+			received.resolve();
+			await release.promise;
+		});
+		spyOn(streamSessionProductionDeps, "streamAuthority").mockImplementation(
+			() => engine.backend.authorityPeer(),
+		);
+		spyOn(streamSessionProductionDeps, "stopTarget").mockImplementation(() =>
+			engine.backend.stopTarget(),
+		);
+		spyOn(streamSessionProductionDeps, "stopRuntime").mockImplementation(
+			async (_generation, _confirm, request) => {
+				const settled = engine.backend.settleStop(
+					request ?? {},
+					async () => {},
+				);
+				if (settled === undefined) throw new Error("Expected a scoped Stop");
+				await settled;
+			},
+		);
+		await running("Primary", "mix");
+		const writing = delayLive(150);
+		try {
+			await received.promise;
+			expect(
+				await call(streamingStopProcedure, undefined, context()),
+			).toMatchObject({ success: true, result: "stopped" });
+			expect(await start()).toMatchObject({ success: true });
+			expect(readArmedStreamMarker()?.config.delay).toBe(0);
+		} finally {
+			release.resolve();
+			await writing;
+		}
+
+		expect(readArmedStreamMarker()?.config.delay).toBe(0);
+		const result = await writing;
+		expect(result.success).toBe(false);
+		expect(result).not.toHaveProperty("delay_ms");
+		expect(await disk()).toMatchObject({ delay: 0 });
+	});
+});
+
+describe("live audio delay on a stream bound under lifecycle authority", () => {
+	/** The engine applied one more than asked, so an echoed request would show. */
+	const appliedPlusOne: CerastreamClient["reloadConfig"] = async (params) => ({
+		live: "applied",
+		applied: {
+			audio: { delay_ms_signed: (params.audio?.delay_ms_signed ?? 0) + 1 },
+		},
+	});
+
+	const provisional = { ...playingDelaySnapshot, active_encode: undefined };
+	const delayRefused = { success: false, error: "RELOAD_FAILED" } as const;
+
+	test.each([
+		["after a new Start acknowledgement", async () => {}],
+		["after adoption on backend restart", () => restartBackend(provisional)],
+		["after same-process reconnect", () => relinkUnarmed(provisional)],
+		["after a marker restore acknowledges Start", restart],
+	] as const)("requires settled playback %s", async (_path, enter) => {
+		let cut: StatusFrame = provisional;
+		authorityEngine(undefined, () => cut);
+		const reloads = liveEngine(undefined, undefined, appliedPlusOne);
+		await running("Primary", "mix");
+		await enter();
+
+		expect({ result: await delayLive(150), reloads }).toEqual({
+			result: delayRefused,
+			reloads: [],
+		});
+		cut = playingDelaySnapshot;
+		expect(await delayLive(150)).toEqual({ success: true, delay_ms: 151 });
+		expect(reloads).toEqual([
+			{ live_only: true, stream_id: STREAM_X, audio: { delay_ms_signed: 150 } },
+		]);
+	});
+
+	test.each([
+		["Apply's provisional replacement", provisional],
+		[
+			"an internal capture rebuild",
+			{ ...playingDelaySnapshot, capture_transition_active: true },
+		],
+		[
+			"a stopped graph",
+			{
+				...playingDelaySnapshot,
+				active_encode: {
+					...playingDelaySnapshot.active_encode,
+					pipeline_playing: false,
+				},
+			},
+		],
+		["a replacement stream", { ...playingDelaySnapshot, stream_id: STREAM_Y }],
+		[
+			"an engine-accepted Stop",
+			{ ...playingDelaySnapshot, stop_cause: "operator" },
+		],
+	] as const)(
+		"does not reuse a previously playing cut for %s",
+		async (_path, unavailable) => {
+			let cut: StatusFrame = playingDelaySnapshot;
+			authorityEngine(undefined, () => cut);
+			const reloads = liveEngine(undefined, undefined, appliedPlusOne);
+			await running("Primary", "mix");
+			expect(await delayLive(120)).toEqual({ success: true, delay_ms: 121 });
+
+			cut = unavailable;
+			expect({ result: await delayLive(150), reloads }).toEqual({
+				result: delayRefused,
+				reloads: [
+					{
+						live_only: true,
+						stream_id: STREAM_X,
+						audio: { delay_ms_signed: 120 },
+					},
+				],
+			});
+		},
+	);
+
+	test("refuses a write without sending a reload while capability negotiation is pending", async () => {
+		authorityEngine(hold);
+		savePressed("Primary", "mix");
+		const reloads = liveEngine(undefined, undefined, (params) =>
+			params.live_only === true
+				? appliedPlusOne(params)
+				: Promise.resolve({ applied: params }),
+		);
+		const launching = start();
+		try {
+			await reached.promise;
+			expect({ result: await delayLive(150), reloads }).toEqual({
+				result: { success: false, error: "RELOAD_FAILED" },
+				reloads: [],
+			});
+		} finally {
+			gate.resolve();
+			await launching;
+		}
+		expect(await launching).toMatchObject({ success: true });
+		expect({ result: await delayLive(150), reloads }).toEqual({
+			result: { success: true, delay_ms: 151 },
+			reloads: [
+				{
+					live_only: true,
+					stream_id: STREAM_X,
+					audio: { delay_ms_signed: 150 },
+				},
+			],
+		});
+	});
+
+	test.each([-120, 0, 150])(
+		"applies %i ms to the bound stream only and restores what the engine applied",
+		async (delay) => {
+			authorityEngine();
+			const reloads = liveEngine(undefined, undefined, appliedPlusOne);
+			getConfig().delay = 60;
+			await running("Primary", "mix");
+			await call(setConfigProcedure, { delay: 120 }, context());
+
+			expect(await delayLive(delay)).toEqual({
+				success: true,
+				delay_ms: delay + 1,
+			});
+			expect(reloads).toEqual([
+				{
+					live_only: true,
+					stream_id: STREAM_X,
+					audio: { delay_ms_signed: delay },
+				},
+			]);
+			expect(await restart()).toMatchObject({ delay_ms: delay + 1 });
+			expect(await disk()).toMatchObject({ delay: delay + 1 });
+		},
+	);
+
+	test.each([
+		["next_only", { live: "next_only" }],
+		["not_live", { live: "not_live" }],
+		["signed-less applied", { live: "applied", applied: { audio: {} } }],
+	] as const)(
+		"a %s reply is no proof: nothing follows and nothing is retried",
+		async (_name, reply) => {
+			authorityEngine();
+			const reloads = liveEngine(undefined, undefined, async (params) => ({
+				applied: params,
+				...reply,
+			}));
+			getConfig().delay = 60;
+			await running("Primary", "mix");
+
+			expect(await delayLive(-120)).toEqual({
+				success: false,
+				error: "RELOAD_FAILED",
+			});
+			expect(reloads).toHaveLength(1);
+			expect(await restart()).toMatchObject({ delay_ms: 60 });
+			expect(await disk()).toMatchObject({ delay: 60 });
+		},
+	);
+
+	test("a peer that speaks authority but bound no stream is sent nothing", async () => {
+		const unbound = { ...playingDelaySnapshot, stream_id: undefined };
+		authorityEngine(undefined, () => unbound);
+		const reloads = liveEngine();
+		await running("Primary", "mix");
+		// The adopted frame names no stream.
+		await restartBackend(unbound);
+
+		expect(await delayLive(150)).toEqual({
+			success: false,
+			error: "RELOAD_FAILED",
+		});
+		expect(reloads).toEqual([]);
+	});
+});
+
+describe("live audio delay on the legacy route", () => {
+	test("cached streaming after a backend restart cannot authorize a live delay", async () => {
+		unsignedDelayEngine(true);
+		const reloads = liveEngine(undefined, undefined, async () => ({
+			applied: { audio: { delay_ms: 151 } },
+		}));
+		getConfig().delay = 60;
+		await running("Primary", "mix");
+		await restartBackend({
+			type: "status",
+			seq: 1,
+			state: "streaming",
+			streaming: true,
+			snapshot: true,
+			attempt_id: STREAM_X,
+		});
+
+		expect((await offActive()).snapshot).toBe(false);
+		expect({ result: await delayLive(150), reloads }).toEqual({
+			result: { success: false, error: "LIVE_NEXT_START_ONLY" },
+			reloads: [],
+		});
+		expect(await disk()).toMatchObject({ delay: 60 });
+	});
+
+	test("an adopted legacy stream still cannot prove an unsigned live delay", async () => {
+		unsignedDelayEngine(true);
+		const reloads = liveEngine();
+		await running("Primary", "mix");
+		await restartBackend({ ...producingLegacyStatus, seq: 1, snapshot: true });
+		engine.clients.at(-1)?.emit(producingLegacyStatus);
+
+		expect((await offActive()).snapshot).toBe(false);
+		expect({ result: await delayLive(150), reloads }).toEqual({
+			result: { success: false, error: "LIVE_NEXT_START_ONLY" },
+			reloads: [],
+		});
+	});
+
+	test.each(["Apply dispatch", "Stop dispatch"] as const)(
+		"refuses writes while %s is held",
+		async (operation) => {
+			const reloads = signedDelayEngine();
+			await running("Primary", "mix");
+			if (operation === "Apply dispatch")
+				spyOn(
+					streamSessionProductionDeps,
+					"changeRuntimeConfig",
+				).mockImplementation(async () => {
+					await hold();
+					return { phase: "applied" };
+				});
+			else
+				spyOn(streamSessionProductionDeps, "stopRuntime").mockImplementation(
+					async () => {
+						await hold();
+						await engine.backend.confirmStop();
+					},
+				);
+			const settling =
+				operation === "Apply dispatch"
+					? changeStreamSessionConfig({ resolution: "1280x720" })
+					: call(streamingStopProcedure, undefined, context());
+			try {
+				await reached.promise;
+				expect({ result: await delayLive(150), reloads }).toEqual({
+					result: { success: false, error: "RELOAD_FAILED" },
+					reloads: [],
+				});
+			} finally {
+				gate.resolve();
+				await settling;
+			}
+			if (operation === "Apply dispatch")
+				expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
+		},
+	);
+});
+
+test("live audio delay refuses a No Audio launch even after a different source is saved", async () => {
+	unsignedDelayEngine();
+	const reloads = liveEngine();
+	getConfig().delay = 60;
+	await running("No audio", "mix");
+	await pick("Primary");
+	expect(await disk()).toMatchObject({ asrc: "Primary", delay: 60 });
+
+	expect({ result: await delayLive(150), reloads }).toEqual({
+		result: { success: false, error: "RELOAD_FAILED" },
+		reloads: [],
+	});
+	expect(await disk()).toMatchObject({ delay: 60 });
+
+	expect(
+		await call(setConfigProcedure, { delay: -120 }, context()),
+	).toMatchObject({
+		success: true,
+		applied: { delay: -120 },
+	});
+	expect({ saved: (await disk()).delay, reloads }).toEqual({
+		saved: -120,
+		reloads: [],
+	});
+});
+
+// A reply that only echoes the signed request has applied nothing.
 test("a signed live delay the engine only echoed is neither restated nor restored", async () => {
+	authorityEngine();
 	const reloads = liveEngine();
 	await running("Primary", "mix");
 	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
-	expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
+	expect(await delayLive(150)).toEqual({
+		success: false,
+		error: "RELOAD_FAILED",
+	});
 	engine.backend.reloadConfig();
 	await engine.backend.settle();
 	expect(reloads.at(-1)?.audio).toEqual({ delay_ms_signed: 0 });
 	expect(await restart()).toEqual(PRESSED.Primary.mix);
 });
 
-test("a live reload restates the running delay, not the one saved for the next Start", async () => {
-	unsignedDelayEngine();
-	const reloads = liveEngine();
+test("a general reload ignores a next-Start-only save and restates the confirmed live delay", async () => {
+	authorityEngine();
+	const reloads = liveEngine(undefined, undefined, async (params) => ({
+		live: "applied",
+		applied: params,
+	}));
 	await running("Primary", "mix");
 	spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
 	const reload = async () => {
@@ -1898,10 +2538,72 @@ test("a live reload restates the running delay, not the one saved for the next S
 		return reloads.at(-1)?.audio;
 	};
 	await call(setConfigProcedure, { delay: 120 }, context());
-	expect(await reload()).toEqual({ delay_ms: 0 });
-	await delayLive(150);
-	expect(await reload()).toEqual({ delay_ms: 150 });
-	expect(await disk()).toMatchObject({ delay: 120 });
+	expect(await reload()).toEqual({ delay_ms_signed: 0 });
+	expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
+	expect(await reload()).toEqual({ delay_ms_signed: 150 });
+	expect(await disk()).toMatchObject({ delay: 150 });
+});
+
+test("live audio delay publishes the confirmed save to open and reconnecting clients", async () => {
+	authorityEngine();
+	const received = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const reloads = liveEngine(undefined, undefined, async (params) => {
+		if (params.audio?.delay_ms_signed === 150) {
+			received.resolve();
+			await release.promise;
+			return { live: "applied", applied: { audio: { delay_ms_signed: 151 } } };
+		}
+		return { applied: params };
+	});
+	getConfig().delay = 60;
+	await running("Primary", "mix");
+	const sent: string[] = [];
+	const { ws: tab } = makeRpcContext(sent);
+	addClient(tab);
+	const frames = () =>
+		sent.flatMap((frame) => {
+			const { config } = JSON.parse(frame);
+			return config ? [config.delay] : [];
+		});
+	const write = delayLive(150);
+	try {
+		await received.promise;
+		expect(await disk()).toMatchObject({ delay: 60 });
+		expect(frames()).toEqual([]);
+		expect(await delayLive(200)).toEqual({
+			success: false,
+			error: "RELOAD_FAILED",
+		});
+		expect(reloads).toEqual([
+			{ live_only: true, stream_id: STREAM_X, audio: { delay_ms_signed: 150 } },
+		]);
+		release.resolve();
+		expect(await write).toEqual({ success: true, delay_ms: 151 });
+		expect(frames()).toEqual([151]);
+		expect(buildInitialStatus().config.delay).toBe(151);
+	} finally {
+		release.resolve();
+		await write;
+		removeClient(tab);
+	}
+});
+
+test("live audio delay reports a disk failure without exposing the new value as saved", async () => {
+	signedDelayEngine();
+	getConfig().delay = 60;
+	await running("Primary", "mix");
+	setConfigFilePath(join(directory, "missing-parent", "config.json"));
+	let result: Awaited<ReturnType<typeof delayLive>>;
+	try {
+		result = await delayLive(150);
+	} finally {
+		setConfigFilePath(join(directory, "config.json"));
+	}
+	expect(result).toEqual({ success: false, error: "SAVE_FAILED" });
+	expect(buildInitialStatus().config.delay).toBe(60);
+	expect(await disk()).toMatchObject({ delay: 60 });
+	expect(await restart()).toMatchObject({ delay_ms: 150 });
 });
 
 test.each([
@@ -1910,16 +2612,15 @@ test.each([
 ])(
 	"a live reload of a stream adopted %s restates its running delay",
 	async (_when, adopted) => {
-		unsignedDelayEngine();
-		const reloads = liveEngine();
+		const reloads = signedDelayEngine();
 		await running("Primary", "mix");
 		spyOn(engine.backend["deps"], "getConfig").mockImplementation(getConfig);
-		await delayLive(150);
+		expect(await delayLive(150)).toEqual({ success: true, delay_ms: 150 });
 		await call(setConfigProcedure, { delay: 120 }, context());
-		await adopted();
+		await adopted(playingDelaySnapshot);
 		engine.backend.reloadConfig();
 		await engine.backend.settle();
-		expect(reloads.at(-1)?.audio).toEqual({ delay_ms: 150 });
+		expect(reloads.at(-1)?.audio).toEqual({ delay_ms_signed: 150 });
 	},
 );
 
@@ -1934,10 +2635,10 @@ test.each([
 ] as const)(
 	"a live %s made after a backend restart is still on after an engine restart",
 	async (name, shape, change, restored) => {
-		if (name === "delay") unsignedDelayEngine();
-		liveEngine();
+		if (name === "delay") signedDelayEngine();
+		else liveEngine();
 		await running("Primary", shape);
-		await restartBackend();
+		await restartBackend(name === "delay" ? playingDelaySnapshot : undefined);
 		expect(await change()).toMatchObject({ success: true });
 		expect(await restart()).toEqual(restored);
 	},
@@ -2091,6 +2792,558 @@ async function streaming(saved: Partial<ReturnType<typeof getConfig>>) {
 const onTheAir = () => engine.startRequests.at(-1);
 const forNextStart = (input: object) =>
 	call(setConfigProcedure, input, context());
+
+test.each(["relay address lookup", "bond preparation"] as const)(
+	"Start uses the saved bitrate without writing stale bitrate after %s",
+	async (boundary) => {
+		engine.dispose();
+		engine = evidenceHarness(false, {
+			schemaVersion: "0.24.0",
+			configStore: { getConfig, saveConfig },
+		});
+		GATES[boundary]?.();
+		const starting = start({ max_br: 7000 });
+		try {
+			await awaitLaunchBoundary(starting);
+			expect(await forNextStart({ max_br: 4000 })).toMatchObject({
+				success: true,
+			});
+		} finally {
+			gate.resolve();
+		}
+		expect(await starting).toMatchObject({ success: true });
+		expect({
+			wire: onTheAir()?.bitrate.max_bitrate,
+			disk: (await disk()).max_br,
+		}).toEqual({ wire: 4000, disk: 4000 });
+	},
+);
+
+test("restoring the recorded bitrate leaves the next Start's saved bitrate alone", async () => {
+	engine.dispose();
+	engine = evidenceHarness(false, {
+		schemaVersion: "0.24.0",
+		configStore: { getConfig, saveConfig },
+	});
+	await streaming({ max_br: 8000 });
+	expect(await forNextStart({ max_br: 4000 })).toMatchObject({ success: true });
+	await restart();
+	expect({
+		wire: onTheAir()?.bitrate.max_bitrate,
+		disk: (await disk()).max_br,
+	}).toEqual({ wire: 8000, disk: 4000 });
+});
+
+const productionSourceCommit = streamSessionProductionDeps.onStreamCommitted;
+
+function watchStreamedSourceCommit(): Promise<void> {
+	const committed = Promise.withResolvers<void>();
+	const write = sourceDiscovery.noteStreamedSourceCommitted;
+	spyOn(sourceDiscovery, "noteStreamedSourceCommitted").mockImplementation(
+		(...args) => {
+			const changed = write(...args);
+			committed.resolve();
+			return changed;
+		},
+	);
+	spyOn(streamSessionProductionDeps, "onStreamCommitted").mockImplementation(
+		(...args) => productionSourceCommit?.(...args),
+	);
+	return committed.promise;
+}
+
+function discoveryCamera(inputId: string, stableId: string) {
+	return {
+		input_id: inputId,
+		device_path: inputId,
+		display_name: stableId,
+		media_class: "video",
+		kind: "hdmi",
+		stable_id: stableId,
+	} satisfies ListDevicesResult["devices"][number];
+}
+
+async function seedCameraDiscovery(devices: ListDevicesResult["devices"]) {
+	clearCapabilitiesCache();
+	await initPipelines({
+		fetchEngineCapabilities: async () => ({
+			caps: {
+				...CAPS,
+				sources: [
+					...CAPS.sources,
+					{
+						id: "hdmi",
+						supports_audio: true,
+						supports_resolution_override: true,
+						supports_framerate_override: true,
+						default_resolution: "1080p",
+						default_framerate: 30,
+					},
+				],
+			},
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices }),
+	});
+	await refreshEngineDeviceCache({
+		fetchEngineDevices: async () => ({ devices }),
+	});
+}
+
+test.each(["Start", "restoration"] as const)(
+	"%s remembers the confirmed camera on disk, not the camera saved for next Start",
+	async (origin) => {
+		const original = discoveryCamera("/dev/video0", "camera-a");
+		const next = discoveryCamera("/dev/video1", "camera-b");
+		resetEngineDeviceCache();
+		await seedCameraDiscovery([original, next]);
+		Object.assign(getConfig(), {
+			source: original.input_id,
+			source_stable_id: original.stable_id,
+			selected_video_input: original.input_id,
+		});
+		saveConfig();
+		try {
+			let committed: Promise<void>;
+			if (origin === "restoration") {
+				keepMarker();
+				expect(await start()).toMatchObject({ success: true });
+				expect(await forNextStart({ source: next.input_id })).toMatchObject({
+					success: true,
+				});
+				committed = watchStreamedSourceCommit();
+				await restart();
+			} else {
+				committed = watchStreamedSourceCommit();
+				GATES["relay address lookup"]?.();
+				const starting = start();
+				try {
+					await awaitLaunchBoundary(starting);
+					expect(await forNextStart({ source: next.input_id })).toMatchObject({
+						success: true,
+					});
+				} finally {
+					gate.resolve();
+				}
+				expect(await starting).toMatchObject({ success: true });
+			}
+			expect(onTheAir()?.input_id).toBe(original.input_id);
+			await committed;
+			expect(await disk()).toMatchObject({
+				source: next.input_id,
+				source_stable_id: next.stable_id,
+				selected_video_input: next.input_id,
+				last_streamed_source: original.input_id,
+				last_streamed_source_stable_id: original.stable_id,
+			});
+		} finally {
+			resetEngineDeviceCache();
+		}
+	},
+);
+
+test.each(["current", "overtaken by hotplug"] as const)(
+	"sole-camera bootstrap uses the real discovery cache when its probe is %s",
+	async (scenario) => {
+		const original = discoveryCamera("/dev/video0", "camera-a");
+		const next = discoveryCamera("/dev/video0", "camera-b");
+		const answered = Promise.withResolvers<ListDevicesResult>();
+		const probing = Promise.withResolvers<void>();
+		delete getConfig().pipeline;
+		saveConfig();
+		resetEngineDeviceCache();
+		await seedCameraDiscovery([original]);
+		setStreamingProcedureDepsForTest({
+			refreshDevices: (_deps, current) =>
+				tryRefreshEngineDeviceCache(
+					{
+						fetchEngineDevices: () => {
+							probing.resolve();
+							return answered.promise;
+						},
+					},
+					current,
+				),
+		});
+		const starting = start();
+		try {
+			expect(
+				await Promise.race([
+					probing.promise.then(() => "probe"),
+					starting.then(() => "finished"),
+				]),
+			).toBe("probe");
+			if (scenario === "overtaken by hotplug") {
+				await refreshSourcesForHotplug([next], {
+					fetchEngineDevices: async () => ({ devices: [next] }),
+				});
+				expect(
+					getEngineDeviceCache().map((device) => device.stable_id),
+				).toEqual(["camera-b"]);
+			}
+			answered.resolve({ devices: [original] });
+			const result = await starting;
+			if (scenario === "current") {
+				expect(result).toMatchObject({ success: true });
+				expect(onTheAir()?.input_id).toBe(original.input_id);
+				expect(await disk()).toMatchObject({
+					source: original.input_id,
+					source_stable_id: "camera-a",
+				});
+			} else {
+				expect({
+					success: result.success,
+					wire: onTheAir(),
+					source: (await disk()).source,
+					discovery: getEngineDeviceCache().map((device) => device.stable_id),
+				}).toEqual({
+					success: false,
+					wire: undefined,
+					source: undefined,
+					discovery: ["camera-b"],
+				});
+			}
+		} finally {
+			answered.resolve({ devices: [] });
+			await starting;
+			setStreamingProcedureDepsForTest(null);
+			resetEngineDeviceCache();
+		}
+	},
+);
+
+test.each(["answers", "fails"] as const)(
+	"a camera plugged in just before Start's camera probe reaches the Source list when that probe %s",
+	async (outcome) => {
+		const original = discoveryCamera("/dev/video0", "camera-a");
+		const plugged = discoveryCamera("/dev/video1", "camera-b");
+		const hotplugAnswer = Promise.withResolvers<ListDevicesResult>();
+		const hotplugProbing = Promise.withResolvers<void>();
+		const startProbing = Promise.withResolvers<void>();
+		delete getConfig().pipeline;
+		saveConfig();
+		resetEngineDeviceCache();
+		await seedCameraDiscovery([original]);
+		setStreamingProcedureDepsForTest({
+			refreshDevices: (_deps, current) =>
+				tryRefreshEngineDeviceCache(
+					{
+						fetchEngineDevices: async () => {
+							startProbing.resolve();
+							if (outcome === "fails") throw new Error("engine busy");
+							return { devices: [original, plugged] };
+						},
+					},
+					current,
+				),
+		});
+		const sent: string[] = [];
+		const { ws: tab } = makeRpcContext(sent);
+		addClient(tab);
+		const hotplug = refreshSourcesForHotplug([original, plugged], {
+			fetchEngineDevices: () => {
+				hotplugProbing.resolve();
+				return hotplugAnswer.promise;
+			},
+		});
+		await hotplugProbing.promise;
+		const starting = start();
+		try {
+			expect(
+				await Promise.race([
+					startProbing.promise.then(() => "probe"),
+					starting.then(() => "finished"),
+				]),
+			).toBe("probe");
+			// The hotplug's own probe answers late, from before camera-b enumerated.
+			hotplugAnswer.resolve({ devices: [original] });
+			await hotplug;
+			await starting;
+			const published = sent
+				.map(
+					(frame) =>
+						(JSON.parse(frame) as { sources?: { sources: { id: string }[] } })
+							.sources?.sources,
+				)
+				.filter((sources) => sources !== undefined)
+				.at(-1);
+			expect({
+				published: published
+					?.map((source) => source.id)
+					.filter((id) => id.startsWith("/dev/"))
+					.sort(),
+				discovery: getEngineDeviceCache()
+					.map((device) => device.stable_id)
+					.sort(),
+			}).toEqual({
+				published: ["/dev/video0", "/dev/video1"],
+				discovery: ["camera-a", "camera-b"],
+			});
+		} finally {
+			removeClient(tab);
+			hotplugAnswer.resolve({ devices: [] });
+			await hotplug;
+			await starting;
+			setStreamingProcedureDepsForTest(null);
+			resetEngineDeviceCache();
+		}
+	},
+);
+
+test("a stale Go Live echo cannot undo video settings that just committed", async () => {
+	expect(applyLive({ resolution: "720p", framerate: 30 })).toEqual({
+		resolution: "720p",
+		framerate: 30,
+	});
+	expect(await start({ resolution: "1080p", framerate: 60 })).toMatchObject({
+		success: true,
+	});
+	expect(onTheAir()).toMatchObject({ resolution: "1280x720", framerate: 30 });
+	expect(await disk()).toMatchObject({ resolution: "720p", framerate: 30 });
+});
+
+test.each(["relay address lookup", "bond preparation"] as const)(
+	"Start pins video, including an absent framerate, across %s without undoing a save",
+	async (boundary) => {
+		getConfig().resolution = "1080p";
+		saveConfig();
+		GATES[boundary]?.();
+		const starting = start();
+		await awaitLaunchBoundary(starting);
+		try {
+			expect(
+				await forNextStart({ resolution: "2160p", framerate: 60 }),
+			).toMatchObject({ success: true });
+		} finally {
+			gate.resolve();
+		}
+		expect(await starting).toMatchObject({ success: true });
+		expect(onTheAir()?.resolution).toBe("1920x1080");
+		expect(onTheAir()?.framerate).not.toBe(60);
+		expect(await disk()).toMatchObject({ resolution: "2160p", framerate: 60 });
+	},
+);
+
+test("a recycled source echo cannot replace the configured camera's anchor", async () => {
+	const original = { ...HDMI, id: "camera-new", stableId: "camera-original" };
+	const recycled = { ...HDMI, stableId: "camera-replacement" };
+	Object.assign(getConfig(), {
+		source: recycled.id,
+		source_stable_id: original.stableId,
+		selected_video_input: recycled.id,
+	});
+	saveConfig();
+	setStreamingProcedureDepsForTest({
+		getSourcesMessage: () => ({
+			hardware: "rk3588",
+			sources: [recycled, original],
+		}),
+	});
+	try {
+		expect(await start({ source: recycled.id })).toMatchObject({
+			success: true,
+		});
+		expect(onTheAir()?.input_id).toBe(original.id);
+		expect(await disk()).toMatchObject({
+			source: recycled.id,
+			source_stable_id: original.stableId,
+			selected_video_input: recycled.id,
+		});
+	} finally {
+		setStreamingProcedureDepsForTest(null);
+	}
+});
+
+test("a source migration during relay lookup survives the current Start", async () => {
+	const previous = { ...HDMI, stableId: "camera-original" };
+	const successor = { ...previous, id: "camera-new" };
+	Object.assign(getConfig(), {
+		source: previous.id,
+		source_stable_id: previous.stableId,
+		selected_video_input: previous.id,
+	});
+	saveConfig();
+	setStreamingProcedureDepsForTest({
+		getSourcesMessage: () => ({ hardware: "rk3588", sources: [previous] }),
+	});
+	GATES["relay address lookup"]?.();
+	const starting = start();
+	try {
+		await awaitLaunchBoundary(starting);
+		// This is the same tuple update the successful discovery migration writes.
+		Object.assign(getConfig(), {
+			source: successor.id,
+			selected_video_input: successor.id,
+		});
+		saveConfig();
+		gate.resolve();
+		expect(await starting).toMatchObject({ success: true });
+		expect(onTheAir()?.input_id).toBe(previous.id);
+		expect(await disk()).toMatchObject({
+			source: successor.id,
+			source_stable_id: successor.stableId,
+			selected_video_input: successor.id,
+		});
+	} finally {
+		gate.resolve();
+		setStreamingProcedureDepsForTest(null);
+	}
+});
+
+test.each([{}, { pipeline: "test" }] as const)(
+	"the first Start with %j remembers the sole camera, not a request-supplied pipeline",
+	async (input) => {
+		const camera = { ...HDMI, stableId: "camera-original" };
+		delete getConfig().pipeline;
+		saveConfig();
+		setStreamingProcedureDepsForTest({
+			getSourcesMessage: () => ({ hardware: "rk3588", sources: [camera] }),
+			refreshDevices: async () => () => true,
+		});
+		try {
+			expect(await start(input)).toMatchObject({ success: true });
+			expect(onTheAir()?.input_id).toBe(camera.id);
+			expect(await disk()).toMatchObject({
+				source: camera.id,
+				pipeline: camera.pipelineId,
+				selected_video_input: camera.id,
+				source_stable_id: camera.stableId,
+			});
+		} finally {
+			setStreamingProcedureDepsForTest(null);
+		}
+	},
+);
+
+test("a saved source-less pipeline does not bootstrap the sole camera", async () => {
+	setStreamingProcedureDepsForTest({
+		getSourcesMessage: () => ({ hardware: "rk3588", sources: [HDMI] }),
+	});
+	try {
+		expect(await start()).toMatchObject({ success: true });
+		expect(onTheAir()?.pipeline).toBe("test");
+		expect(onTheAir()?.input_id).toBeUndefined();
+		expect(await disk()).not.toHaveProperty("source");
+	} finally {
+		setStreamingProcedureDepsForTest(null);
+	}
+});
+test.each([
+	"saved pipeline",
+	"recycled camera",
+	"unanswered discovery",
+] as const)(
+	"bootstrap does not write or dispatch after %s invalidates the candidate",
+	async (change) => {
+		const camera = { ...HDMI, stableId: "camera-original" };
+		let discovered = camera;
+		delete getConfig().pipeline;
+		saveConfig();
+		setStreamingProcedureDepsForTest({
+			getSourcesMessage: () => ({ hardware: "rk3588", sources: [discovered] }),
+			refreshDevices: async () =>
+				change === "unanswered discovery" ? undefined : () => true,
+		});
+		GATES["relay address lookup"]?.();
+		const starting = start({ source: camera.id });
+		try {
+			await awaitLaunchBoundary(starting);
+			if (change === "saved pipeline") {
+				getConfig().pipeline = "test";
+				saveConfig();
+			}
+			if (change === "recycled camera")
+				discovered = { ...camera, stableId: "camera-replacement" };
+			gate.resolve();
+			expect(await starting).toMatchObject({ success: false });
+			expect(onTheAir()).toBeUndefined();
+			expect(await disk()).not.toHaveProperty("source");
+			expect((await disk()).pipeline).toBe(
+				change === "saved pipeline" ? "test" : undefined,
+			);
+		} finally {
+			gate.resolve();
+			setStreamingProcedureDepsForTest(null);
+		}
+	},
+);
+
+function holdVideoVerdict() {
+	const settle = stagingModule.stagedChangeSettled;
+	spyOn(stagingModule, "stagedChangeSettled").mockImplementation(() => {
+		const result = settle();
+		if (result !== undefined) reached.resolve();
+		return result;
+	});
+	const attemptId = "held-video";
+	expect(
+		stageConfigChange(
+			{
+				attemptId,
+				startedAt: 1,
+				candidate: { resolution: "720p" },
+				previous: { resolution: "1080p" },
+			},
+			{
+				markerPath: "unused",
+				readMarker: () => undefined,
+				writeMarker: () => {},
+				removeMarker: () => {},
+			},
+		),
+	).toBe(true);
+	return () => commitStagedConfigChange(attemptId);
+}
+
+test("autostart validates settings only after the held verdict settles", async () => {
+	spyOn(srtla, "genSrtlaIpList").mockReturnValue(["192.0.2.2"]);
+	getConfig().pipeline = "old-unoffered-pipeline";
+	const finish = holdVideoVerdict();
+	const starting = autoStartStream();
+	try {
+		await awaitLaunchBoundary(starting);
+		getConfig().pipeline = "test";
+	} finally {
+		finish();
+	}
+	await starting;
+	expect(onTheAir()).toMatchObject({
+		pipeline: "test",
+		resolution: "1280x720",
+	});
+});
+
+test.each(["cleared", "planned shutdown", "same marker updated"] as const)(
+	"restoration rejudges a marker %s during the admission wait",
+	async (change) => {
+		await streaming({ resolution: "1080p" });
+		await loseEngine();
+		const finish = holdVideoVerdict();
+		const restoring = restore();
+		try {
+			await awaitLaunchBoundary(restoring);
+			if (change === "cleared") armed = undefined;
+			if (change === "planned shutdown") {
+				const marker = readArmedStreamMarker();
+				if (marker === undefined) throw new Error("expected an armed stream");
+				armed = JSON.stringify({
+					...marker,
+					plannedShutdown: { reason: "shutdown", at: 1 },
+				});
+			}
+		} finally {
+			finish();
+		}
+		if (change === "same marker updated") {
+			expect(await restoring).toMatchObject({ result: "recovered" });
+			expect(onTheAir()?.resolution).toBe("1280x720");
+		} else {
+			expect(await restoring).toMatchObject({ result: "blocked" });
+			expect(engine.startRequests).toHaveLength(1);
+		}
+	},
+);
+
 const crashedChange = (staging: typeof defaultStagingDeps) =>
 	stageConfigChange(
 		{

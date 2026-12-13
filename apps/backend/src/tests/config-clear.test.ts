@@ -9,7 +9,7 @@
  * sockets, so a client never re-adds a cleared key from the same write.
  */
 import { describe, expect, test } from "bun:test";
-import { GET_CONFIG_KEYS } from "@ceraui/rpc/schemas";
+import { configMessageSchema, GET_CONFIG_KEYS } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { getConfig } from "../modules/config.ts";
 import {
@@ -74,7 +74,7 @@ describe("config_clear", () => {
 		});
 	});
 
-	test("a write that clears nothing sends the config frame exactly as before, and nothing else", () => {
+	test("an unrelated save preserves the layout revision and sends only its config frame", () => {
 		Object.assign(getConfig(), { max_br: 6000, video_codec: "h264" });
 		broadcastConfig(getConfig());
 
@@ -85,7 +85,15 @@ describe("config_clear", () => {
 			"config",
 			"config",
 		]);
-		expect(frames()[1]?.config).toEqual({ max_br: 8000, video_codec: "h264" });
+		const { composition_revision } = configMessageSchema.parse(
+			frames()[0]?.config,
+		);
+		expect(composition_revision).toEqual(expect.any(String));
+		expect(frames()[1]?.config).toEqual({
+			max_br: 8000,
+			video_codec: "h264",
+			composition_revision,
+		});
 	});
 
 	test("a cleared key is named once: the next broadcast does not name it again", () => {
@@ -126,6 +134,7 @@ describe("config_clear", () => {
 			srt_latency: 0,
 			srt_streamid: "",
 			custom_provider: null,
+			composition_revision: expect.any(String),
 		});
 	});
 });

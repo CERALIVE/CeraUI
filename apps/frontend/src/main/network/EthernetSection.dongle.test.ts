@@ -196,9 +196,9 @@ describe("EthernetSection — isolated-dongle row", () => {
 	// query (a zero-height `data-net-row-wide` sentinel reports it), so the grid's
 	// column class is set from that instead of a container variant, and the actions
 	// line (`data-net-row-actions`) lost its variants. The name lost its raw-ifname
-	// `title`, a hover-only fact a kiosk cannot reach. The switch gained ONE class,
-	// `RTL_SWITCH_THUMB`. The bond word, the Configure button, the address and the
-	// name text are byte-identical.
+	// `title`, a hover-only fact a kiosk cannot reach. The switch's RTL alignment
+	// now lives in app.css. The bond word, the Configure button, the address and
+	// the name text are byte-identical.
 	it("renders a plain wired row identically to before the dongle change", () => {
 		const { container } = renderRows([["eth0", PLAIN_ROW]]);
 		expect(shapeOf(container)).toBe(plainRowGolden.trimEnd());

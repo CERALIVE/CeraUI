@@ -22,34 +22,48 @@
  * once at boot to bind the inert default deps to the real config / capabilities /
  * streaming session.
  *
- * `reconnect` is the apply-on-(re)connect side-effect: when a stream is active it
- * stops the stream, waits for the engine + processes to settle, then re-enters
- * connect with the persisted config (the only way to change latency — the engine
- * reload-config has no latency arm). It is bounded and never throws; if the stream
- * does not settle in time it leaves the running stream untouched and the persisted
- * config is applied on the next start instead.
+ * `reconnect` is the apply-on-(re)connect side-effect: a Start still launching or
+ * a running stream is cut once by a `reconfigure` Stop, and after its release is
+ * proven one restart re-enters connect with the persisted config (the only way to
+ * change latency — the engine reload-config has no latency arm). A newer switch
+ * takes over that one restart; a person's Stop or an unproven release leaves the
+ * saved config for the next Start, and an idle device only saves.
  */
 
-import { resolverDecidedBySchema } from "@ceraui/rpc/schemas";
-import { RUNTIME_CONFIG_DEFAULTS } from "../../helpers/config-schemas.ts";
+import {
+	resolverDecidedBySchema,
+	type StartFailure,
+} from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
-import { acceptStartAudio } from "../streaming/start-audio.ts";
+import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
+import { acceptStartAudio, type StartAudio } from "../streaming/start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
 	typedStartFailure,
 } from "../streaming/start-failure-taxonomy.ts";
 import {
+	type StreamProfile,
+	sameStreamProfile,
+} from "../streaming/stream-profile.ts";
+import {
+	type ProfileRestart,
 	startStreamSession,
 	stopForProfileRestart,
 } from "../streaming/stream-session-orchestrator.ts";
-import { getIsStreaming } from "../streaming/streaming.ts";
+import { reportStartTerminalFailure } from "../streaming/stream-start-retry-reporting.ts";
 import { start as startStream } from "../streaming/streamloop.ts";
+import { hasStreamRuntimeObservation } from "../system/stream-reconciliation-latch.ts";
 import { reportActiveProfile } from "./active-profile-reporter.ts";
-import { configureSetProfile, type SetProfileCaps } from "./set-profile.ts";
+import { readActiveProfile } from "./active-profile-wiring.ts";
+import {
+	configureSetProfile,
+	type ProfileReconnect,
+	type SetProfileCaps,
+} from "./set-profile.ts";
 
 function projectCaps(): SetProfileCaps {
 	const caps = getLastCapabilities();
@@ -62,18 +76,66 @@ function projectCaps(): SetProfileCaps {
 	};
 }
 
-async function reconnect(): Promise<void> {
-	if (!getIsStreaming()) return;
+/** Each switch's turn: only the newest may restart; the rest are superseded. */
+let turns = 0;
+type RestartFlight = {
+	readonly raw: ReturnType<typeof startStreamSession>;
+	readonly operatorIntent: () => boolean;
+	readonly launched: () => boolean;
+};
+let admittedRestart: RestartFlight | undefined;
+
+async function reconnect(expected: StreamProfile): Promise<ProfileReconnect> {
+	const turn = ++turns;
+	const latest = () => turn === turns;
+	// Admission moves the lifecycle generation, not the dashboard's one restart.
+	if (admittedRestart !== undefined)
+		return answerRestart(admittedRestart, { latest, expected });
 	const startAudio = acceptStartAudio();
 	const restart = stopForProfileRestart();
+	if (restart === undefined) {
+		if (!hasStreamRuntimeObservation()) return "restart_unconfirmed";
+		reportActiveProfile();
+		return "idle";
+	}
+	if (restart === "unconfirmed") return "restart_unconfirmed";
+	try {
+		return await restartOnSavedProfile(restart, {
+			latest,
+			expected,
+			startAudio,
+		});
+	} finally {
+		// Whatever the newest switch's restart did, the release is spent: a later
+		// switch decides afresh and never starts from it.
+		if (latest()) restart.retire();
+	}
+}
+
+/** One restart on the saved profile after a proven release, unless overtaken. */
+async function restartOnSavedProfile(
+	restart: ProfileRestart,
+	{
+		latest,
+		expected,
+		startAudio,
+	}: {
+		readonly latest: () => boolean;
+		readonly expected: StreamProfile;
+		readonly startAudio: StartAudio;
+	},
+): Promise<ProfileReconnect> {
 	const stopped = await restart.stopped;
+	if (!latest()) return "superseded";
 	if (stopped.result !== "stopped") {
 		logger.warn(
 			"set-profile: stream stop failed; persisted config applies on next start",
 		);
-		return;
+		return "restart_unconfirmed";
 	}
-	if (!restart.current()) return;
+	if (!restart.current()) return "saved_for_next_start";
+	const outcome =
+		Promise.withResolvers<Awaited<ReturnType<typeof startStreamSession>>>();
 	// The control channel has no UI socket; a no-op stub satisfies the session's
 	// status/error sends. Empty params → the start reads the just-persisted config.
 	const stubConn = {
@@ -82,10 +144,20 @@ async function reconnect(): Promise<void> {
 		},
 		data: { isAuthenticated: true, lastActive: Date.now() },
 	} as unknown as import("ws").default;
+	let launched = false;
+	const flight: RestartFlight = {
+		raw: outcome.promise,
+		operatorIntent: captureOperatorStopIntent(),
+		launched: () => launched,
+	};
 	const starting = startStreamSession({
 		origin: "set-profile",
-		admissionCurrent: restart.current,
+		admissionCurrent: () => latest() && restart.current(),
+		onAdmitted: () => {
+			admittedRestart = flight;
+		},
 		launch: async ({ attemptId, generation }) => {
+			launched = true;
 			const result = await startStream(
 				stubConn,
 				{},
@@ -107,20 +179,99 @@ async function reconnect(): Promise<void> {
 			}
 		},
 	});
-	const started = await startAudio.whileInFlight(starting);
-	if (started.result !== "started") {
-		logger.warn("set-profile: stream restart did not complete", { started });
-	}
+	const retireRaw = () => {
+		// No cleanup await may retain the right to inherit this release.
+		if (admittedRestart === flight) {
+			admittedRestart = undefined;
+			restart.retire();
+		} else if (latest()) restart.retire();
+	};
+	void starting.then(
+		(started) => {
+			retireRaw();
+			outcome.resolve(started);
+		},
+		(error: unknown) => {
+			retireRaw();
+			outcome.reject(error);
+		},
+	);
+	return startAudio.whileInFlight(answerRestart(flight, { latest, expected }));
+}
+
+function answerRestart(
+	flight: RestartFlight,
+	{
+		latest,
+		expected,
+	}: { readonly latest: () => boolean; readonly expected: StreamProfile },
+): Promise<ProfileReconnect> {
+	return flight.raw
+		.then((started): ProfileReconnect => {
+			if (!latest()) return "superseded";
+			if (!flight.operatorIntent()) return "saved_for_next_start";
+			switch (started.result) {
+				case "started":
+					reportActiveProfile();
+					return started.acceptedProfile !== undefined &&
+						sameStreamProfile(started.acceptedProfile, expected)
+						? "restarted"
+						: "saved_for_next_start";
+				case "cancelled":
+					return "saved_for_next_start";
+				case "busy":
+					return "restart_failed";
+				case "failed":
+					logger.warn("set-profile: stream restart did not complete", {
+						started,
+					});
+					if (!flight.launched()) reportUnlaunchedRestart(started.failure);
+					return "restart_failed";
+			}
+		})
+		.catch((error: unknown) => {
+			if (!latest()) return "superseded" as const;
+			if (!flight.operatorIntent()) return "saved_for_next_start" as const;
+			if (!flight.launched())
+				reportUnlaunchedRestart(
+					classifyStartFailure("params", error, crypto.randomUUID()),
+				);
+			throw error;
+		});
+}
+
+/**
+ * A restart refused or thrown before any launch: no Start reply or retry runner
+ * reports it, and the person whose Start was cut must learn why nothing restarted.
+ */
+function reportUnlaunchedRestart(failure: StartFailure): void {
+	reportStartTerminalFailure({
+		attemptId: failure.attemptId,
+		phase: failure.phase,
+		class: failure.class,
+		...(failure.code === undefined ? {} : { code: failure.code }),
+		...(failure.message === undefined ? {} : { message: failure.message }),
+		retry: {
+			state: "not_retriable",
+			attempt: 1,
+			maxAttempts: 1,
+			suppressed: false,
+		},
+	});
 }
 
 export function wireSetProfile(): void {
 	configureSetProfile({
 		getCaps: projectCaps,
-		readActive: () => ({
-			profile: getConfig().stream_profile ?? "custom",
-			latencyMs:
-				getConfig().srt_latency ?? RUNTIME_CONFIG_DEFAULTS.srt_latency ?? 0,
-		}),
+		readActive: () => {
+			const active = readActiveProfile();
+			return active === undefined
+				? undefined
+				: {
+						profile: active.presetId,
+						latencyMs: active.latencyMs,
+					};
+		},
 		persist: (resolved) => {
 			const config = getConfig();
 			config.stream_profile = resolved.presetId;
@@ -131,9 +282,7 @@ export function wireSetProfile(): void {
 			if (decidedBy.success) config.profile_decided_by = decidedBy.data;
 			saveConfig();
 			broadcastConfig(config);
-			reportActiveProfile();
 		},
-		isStreaming: getIsStreaming,
 		reconnect,
 	});
 }

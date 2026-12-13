@@ -8,6 +8,7 @@ import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts
 import * as owner from "../modules/streaming/stream-session-orchestrator.ts";
 import * as streaming from "../modules/streaming/streaming.ts";
 import * as session from "../modules/streaming/streamloop/session.ts";
+import * as engineLaunch from "../modules/streaming/streamloop/start-stream.ts";
 import { flushEvidence } from "./helpers/stream-engine-evidence.ts";
 import { idleProductionHarness } from "./helpers/stream-idle-production.ts";
 
@@ -55,7 +56,7 @@ test("operator Stop cancels internal Start waiting for recovery admission", asyn
 	expect(existsSync(join(directory, "streaming"))).toBe(false);
 });
 
-test("operator disarm during default restoration preparation prevents Start submission", async () => {
+test("operator disarm during admitted restoration preparation prevents engine Start", async () => {
 	// Given real restoration intent and the default launch held in IP preparation.
 	const marker = {
 		markerPath: join(directory, "armed.json"),
@@ -76,11 +77,12 @@ test("operator disarm during default restoration preparation prevents Start subm
 	);
 	const harness = idleProductionHarness(directory, {
 		onStreamStopped: (cause) => noteStreamStopped(cause, marker),
+		queryRuntime: async () => "idle",
+		stopRuntime: async () => {},
 	});
 	h = harness;
 	const entered = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
-	let submissions = 0;
 	const validate = spyOn(streaming, "validateConfig").mockResolvedValue({
 		pipeline: {
 			source: "hdmi",
@@ -109,11 +111,11 @@ test("operator disarm during default restoration preparation prevents Start subm
 		},
 	);
 	const launch = spyOn(owner, "startStreamSession").mockImplementation(
-		async () => {
-			submissions++;
-			return { result: "started", attemptId: "host" };
-		},
+		harness.session.start,
 	);
+	const dispatch = spyOn(engineLaunch, "startStream").mockResolvedValue({
+		success: true,
+	});
 	try {
 		const restoring = runStreamRestoration({
 			marker,
@@ -122,19 +124,28 @@ test("operator disarm during default restoration preparation prevents Start subm
 			lifecycleState: () => "idle",
 			publish: () => undefined,
 		});
-		await entered.promise;
+		expect(
+			await Promise.race([
+				entered.promise.then(() => "preparation"),
+				restoring.then(() => "finished before preparation"),
+			]),
+		).toBe("preparation");
 		// When operator Stop disarms before default preparation resumes.
-		await harness.session.stop("operator");
+		const stopping = harness.session.stop("operator");
+		expect(existsSync(marker.markerPath)).toBe(false);
 		release.resolve();
-		const outcome = await restoring;
-		// Then default launch may not submit Start using its captured intent.
-		expect(submissions).toBe(0);
+		const [outcome, stopped] = await Promise.all([restoring, stopping]);
+		expect(stopped).toEqual({ result: "stopped" });
+		// Then the admitted launch may not dispatch using its captured intent.
+		expect(dispatch).not.toHaveBeenCalled();
 		expect(outcome).toEqual({ result: "blocked", reason: "start_cancelled" });
 		expect(existsSync(marker.markerPath)).toBe(false);
 		expect(existsSync(join(directory, "streaming"))).toBe(false);
 	} finally {
+		release.resolve();
 		validate.mockRestore();
 		prepare.mockRestore();
 		launch.mockRestore();
+		dispatch.mockRestore();
 	}
 });

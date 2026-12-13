@@ -38,13 +38,18 @@ export function createSessionCleanup(
 				reject: answer.reject,
 			};
 			flight = current;
-			const timer = clock.schedule(
-				() => current.reject(new Error("stop_timeout")),
-				deadlineMs,
-			);
+			let engineRetiring = false;
+			const timer = clock.schedule(() => {
+				if (!engineRetiring) current.reject(new Error("stop_timeout"));
+			}, deadlineMs);
 			let raw: Promise<void>;
 			try {
-				raw = deps.stopRuntime(generation, confirmUnknown, request);
+				raw = deps.stopRuntime(generation, confirmUnknown, {
+					...request,
+					noteRetiring: () => {
+						engineRetiring = true;
+					},
+				});
 			} catch (error) {
 				raw = Promise.reject(error);
 			}

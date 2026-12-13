@@ -46,6 +46,7 @@ import { readTextFile } from "../../helpers/text-files.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { getAudioDevices } from "./audio.ts";
+import { captureWritePending } from "./config-change-staging.ts";
 import {
 	VIDEO_HOTPLUG_DEBOUNCE_MS,
 	VIDEO_HOTPLUG_POLL_INTERVAL_MS,
@@ -446,7 +447,7 @@ export function createDeviceRegistry(
 	// them a missing node genuinely is a disconnect.
 	function reconcileSelectedInput(engineDevices: CaptureDevice[]): void {
 		const selected = deps.getSelectedVideoInput();
-		if (!selected) return;
+		if (!selected || captureWritePending()) return;
 		if (engineDevices.some((d) => d.input_id === selected)) {
 			unconfirmedAbsentSelection = undefined;
 			return;

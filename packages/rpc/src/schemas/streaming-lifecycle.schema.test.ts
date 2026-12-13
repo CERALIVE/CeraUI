@@ -210,8 +210,8 @@ describe('lifecycle state set + legal transitions', () => {
 		expect(isLegalLifecycleTransition('reconfiguring', 'reconciling')).toBe(true);
 	});
 
-	test('a stop during reconfiguring is queued, never a direct transition', () => {
-		expect(isLegalLifecycleTransition('reconfiguring', 'stopping')).toBe(false);
+	test('a Stop that cuts into a change leaves reconfiguring directly', () => {
+		expect(isLegalLifecycleTransition('reconfiguring', 'stopping')).toBe(true);
 	});
 
 	test('a self-loop is not a transition', () => {

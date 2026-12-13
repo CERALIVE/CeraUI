@@ -479,16 +479,17 @@ describe("the state-transition table", () => {
 			},
 			// The production hook, plus a record of when it fired — so these tests
 			// assert the real write, never a stand-in for it.
-			onStreamCommitted: () => {
-				commits.push(getConfig().source ?? "");
-				noteStreamedSourceCommitted();
+			onStreamCommitted: (_current, source) => {
+				if (source === undefined) return;
+				commits.push(source.sourceId);
+				noteStreamedSourceCommitted(source);
 			},
 		});
 	}
 
 	it("SAVE-ONLY config change → the slot is UNCHANGED while config.source moves", async () => {
 		await selectLiveDevice("video0");
-		noteStreamedSourceCommitted();
+		noteStreamedSourceCommitted({ sourceId: "video0" });
 		expect(getConfig().last_streamed_source).toBe("video0");
 
 		// A save-only edit rewrites the operator's selection and nothing else.
@@ -528,7 +529,9 @@ describe("the state-transition table", () => {
 
 		const result = await orchestrator.start({
 			origin: "ui",
-			launch: async () => {},
+			launch: async ({ confirmSource }) => {
+				confirmSource?.({ sourceId: "video0" });
+			},
 		});
 
 		expect(result.result).toBe("started");
@@ -542,7 +545,12 @@ describe("the state-transition table", () => {
 		]);
 		getConfig().source = "video3";
 
-		expect(noteStreamedSourceCommitted()).toBe(true);
+		expect(
+			noteStreamedSourceCommitted({
+				sourceId: "video3",
+				stableId: "usb:2ca3:0023:SN-A",
+			}),
+		).toBe(true);
 		expect(getConfig().last_streamed_source).toBe("video3");
 		expect(getConfig().last_streamed_source_stable_id).toBe(
 			"usb:2ca3:0023:SN-A",
@@ -555,7 +563,10 @@ describe("the state-transition table", () => {
 			captureDevice("video3", "hdmi", { stable_id: "usb:2ca3:0023:SN-A" }),
 		]);
 		getConfig().source = "video3";
-		noteStreamedSourceCommitted();
+		noteStreamedSourceCommitted({
+			sourceId: "video3",
+			stableId: "usb:2ca3:0023:SN-A",
+		});
 		applyObservedEngineDevices([]);
 		expect(
 			getSourcesMessage().sources.find((s) => s.id === "video3")?.lost,
@@ -563,7 +574,7 @@ describe("the state-transition table", () => {
 
 		// The operator switches to the network ingest and goes live with it.
 		getConfig().source = "rtmp";
-		expect(noteStreamedSourceCommitted()).toBe(true);
+		expect(noteStreamedSourceCommitted({ sourceId: "rtmp" })).toBe(true);
 		expect(getConfig().last_streamed_source).toBe("rtmp");
 		expect(getConfig().last_streamed_source_stable_id).toBeUndefined();
 		expect(getSourcesMessage().sources.some((s) => s.id === "video3")).toBe(
@@ -575,7 +586,12 @@ describe("the state-transition table", () => {
 		await selectLiveDevice("video0");
 		const commits: string[] = [];
 		const orchestrator = orchestratorWithCommitSpy(commits);
-		await orchestrator.start({ origin: "ui", launch: async () => {} });
+		await orchestrator.start({
+			origin: "ui",
+			launch: async ({ confirmSource }) => {
+				confirmSource?.({ sourceId: "video0" });
+			},
+		});
 		expect(commits).toHaveLength(1);
 
 		const stopped = await orchestrator.stop("operator");
@@ -604,13 +620,14 @@ describe("the state-transition table", () => {
 
 	it("a restoration re-commit of the SAME configuration NEVER moves the slot (and writes nothing)", async () => {
 		await selectLiveDevice("video0");
-		expect(noteStreamedSourceCommitted()).toBe(true);
+		const source = { sourceId: "video0" };
+		expect(noteStreamedSourceCommitted(source)).toBe(true);
 		const after = getConfig().last_streamed_source;
 
 		// A restoration re-runs the configuration that was already live, so there is
 		// nothing to move; the false return is the "no config write" guarantee.
-		expect(noteStreamedSourceCommitted()).toBe(false);
-		expect(noteStreamedSourceCommitted()).toBe(false);
+		expect(noteStreamedSourceCommitted(source)).toBe(false);
+		expect(noteStreamedSourceCommitted(source)).toBe(false);
 		expect(getConfig().last_streamed_source).toBe(after);
 	});
 

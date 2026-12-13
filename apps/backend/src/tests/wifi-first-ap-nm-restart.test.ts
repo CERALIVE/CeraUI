@@ -12,9 +12,10 @@ import { wifiAdapterModeRecorder } from "../modules/wifi/wifi-adapter-mode.ts";
 import { cancelWifiAdapterReconciliation } from "../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { wifiHotspotStop } from "../modules/wifi/wifi-hotspot-config.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
-import { replayFirstApState } from "./helpers/wifi-first-ap-instances.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const busRestart of [false, true]) {
+	const replayFirstApState = await useFirstApRestart();
 	test(`startup recovers our failed AP after NM renumbering, bus restart=${busRestart}`, async () => {
 		const f = await firstAp();
 		const modes = config.getConfig().wifi_modes;
@@ -97,6 +98,7 @@ for (const attack of [
 	"next-run-replacement",
 	"reanchored-clone",
 ] as const) {
+	const replayFirstApState = await useFirstApRestart();
 	test(`NM run comparison preserves the operator's ${attack}`, async () => {
 		const f = await firstAp();
 		const modes = config.getConfig().wifi_modes;

@@ -41,13 +41,16 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
 - **Its audio is the running audio.** The marker is written once, so a live audio
   change the engine acknowledged is written into it and into the launch pin that a
   later arming reads (`followLiveAudio`): gain, mute and delay of the mix
-  (`setAudioMix`), the live delay (`reloadAudioDelay`, only the unsigned `delay_ms`
-  the engine applied) and a switch to or from the
+  (`setAudioMix`), the live delay (`reloadAudioDelay`, only the value the engine
+  applied to the running stream) and a switch to or from the
   silence leg (`switchAudio`, restored without audio). A refused change, or an answer
   that arrives for the session before, changes nothing. A save for the next Start
   never reaches it, and a live `reload-config` restates the running delay. After a
   backend restart the adopted stream has no pin, so the marker alone follows its live
-  delay and silence; its mix cannot be edited live.
+  delay and silence; its mix cannot be edited live. For audio-delay admission only,
+  the recorded launch audio can be read back when the same boot and the producer's
+  reserved Start UUID match the adopted stream. The UUID is separate from the
+  diagnostic `session_id` counter and does not change the restore/adopt decision.
 - **A restoration is a Start like the others.** `restoredStartAudio` builds its
   snapshot from the marker, `validateConfig` and `startStream` take it, and the launch
   runs inside `whileInFlight`: an absent microphone is waited for, a re-enumerated one
@@ -64,17 +67,30 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   session removes it. A backend restart that only adopts a running stream does
   not register it.
 - **Only fields the engine proves it applied follow it** (per cerastream source):
-  `set-bitrate`, the ceiling unless `source-fixed`; `reload-config` as CeraUI sends
-  it (no live target), the ceiling only when `bitrate_control` is `encoder`, and the
-  failover policy and the unsigned delay `delay_ms` (it echoes balancer, SRT latency
-  and `delay_ms_signed`, sent from 0.4.0, without applying them, and `applies`
-  speaks only for the audio backend); `set-audio-mix`, the per-input
+  `set-bitrate`, the ceiling unless `source-fixed`; `reload-config` with no live
+  target, the ceiling only when `bitrate_control` is `encoder`, the failover policy
+  and the unsigned delay `delay_ms` (it echoes balancer, SRT latency and
+   `delay_ms_signed` without applying them, and `applies` speaks only for the audio
+   backend). A delay write requires the current negotiated session and a
+   settled local lifecycle. A confirmed Start or ordinary adoption identifies
+   the session but does not prove its current graph is playing. For an authority
+   peer, each write opens a fresh connection to the bound engine instance,
+   requests an authority snapshot, and requires the bound stream to be playing
+   with no capture transition or Stop accepted. A provisional rebuild has no
+   playback proof. The read and scoped write share the connection; a newer
+   lifecycle edge or a lost connection invalidates its proof. For confirmed
+   legacy sessions, the Start acknowledgement or concordant streaming status
+   supplies the legacy evidence, unless current status contradicts it. Legacy
+   writes send only `delay_ms` and refuse a negative value unsent. A `live_only` write to the
+  stream bound under lifecycle authority (its `stream_id`), only the
+  `delay_ms_signed` of a `live: "applied"` reply, and nothing at all without a bound
+  stream; `set-audio-mix`, the per-input
   values it wrote; `switch-audio`, the leg it rebound; `switch-input`, the active
   input (the pipeline stays as launched); `change-config` `applied` and a proven
   reconciliation, exactly the delta sent (`changeConfigDelta`). Every other field
   stays as launched. A reply counts only for the launch it answers
   (`launchedStreamToken`: a launch or a Stop moves it, a follow never) on the same
-  engine client. Apply-now, reconciliation and the switch write the marker BEFORE
+  engine client; a live delay's also needs the same bound stream. Apply-now, reconciliation and the switch write the marker BEFORE
   `config.json`; a crash between leaves `config.inflight.json` for apply-now,
   whose reconciliation writes both again. Limit: if the backend dies between an
   acknowledgement and the marker write, the marker keeps the previous acknowledged

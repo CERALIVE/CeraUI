@@ -233,7 +233,7 @@ density. It is not a redesign.
   `log-row-device`, `log-row-system`, `log-download-device`,
   `log-download-system`, `log-download-error`, `log-download-retry`; copy
   `advanced.ceraliveLog`, `advanced.ceraliveLogTooltip`, `advanced.systemLog`,
-  `advanced.systemLogTooltip`, `advanced.download`, `advanced.downloading`,
+  `advanced.systemLogDownloadHint`, `advanced.download`, `advanced.downloading`,
   `advanced.downloadFailed`, `advanced.retryDownload`). Each download action
   carries its button variant in `data-variant`. The Downloads region renders
   immediately with the legacy rows; the Sharing group renders only once the
@@ -911,6 +911,8 @@ turned into underscores, plus update_failed.
 Raw tokens that these sentences do not show (refusal reasons, transport
 reasons, hardware kinds, service signals, shutdown evidence) appear only in
 the row's collapsed Diagnostics disclosure, never as a title or detail.
+A standby entry recorded with `input: "network"` shows no detail, because the
+device never reopens an ended network input; `input` appears in Diagnostics.
 
 ## 5. Severity encoding
 

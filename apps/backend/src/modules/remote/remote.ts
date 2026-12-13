@@ -249,6 +249,8 @@ const remoteConnectTimeout = 10000;
 
 let remoteWs: WebSocket | undefined;
 let remoteStatusHandled = false;
+// The newest connect attempt; an older one still awaiting DNS gives way to it.
+let remoteConnectAttempt = 0;
 
 export function getRemoteWebSocket() {
 	return remoteWs;
@@ -323,11 +325,9 @@ function remoteRetry() {
 	remoteConnectTimer = setTimeout(remoteConnect, 1000);
 }
 
-function remoteClose(conn: WebSocket) {
+function remoteClose() {
 	remoteRetry();
 
-	conn.removeListener("close", remoteClose);
-	conn.removeListener("message", (msg) => remoteHandleMsg(conn, msg));
 	remoteWs = undefined;
 
 	if (!remoteStatusHandled) {
@@ -378,6 +378,7 @@ async function remoteConnect() {
 		clearTimeout(remoteConnectTimer);
 		remoteConnectTimer = undefined;
 	}
+	const attempt = ++remoteConnectAttempt;
 
 	const config = getConfig();
 	if (!config.remote_key) return;
@@ -398,6 +399,7 @@ async function remoteConnect() {
 	let host = endpointHost;
 	try {
 		const dnsRes = await dnsCacheResolve(endpointHost);
+		if (attempt !== remoteConnectAttempt) return;
 		fromCache = dnsRes.fromCache;
 
 		if (fromCache) {
@@ -410,7 +412,8 @@ async function remoteConnect() {
 			logger.warn(`remote: DNS lookup failed, using cached address ${host}`);
 		}
 	} catch (_err) {
-		return remoteRetry();
+		if (attempt === remoteConnectAttempt) remoteRetry();
+		return;
 	}
 
 	logger.info(
@@ -420,10 +423,11 @@ async function remoteConnect() {
 	const remoteWsUrl = buildRemoteWsUrl(protocol, host, endpointPath);
 
 	remoteStatusHandled = false;
-	remoteWs = new WebSocket(remoteWsUrl);
+	const ws = new WebSocket(remoteWsUrl);
+	remoteWs = ws;
 	// Local fan-out is already serialized. Keep this JSON-text boundary remote-only.
-	const send = remoteWs.send.bind(remoteWs);
-	remoteWs.send = (data, options?, cb?: (err?: Error) => void) => {
+	const send = ws.send.bind(ws);
+	ws.send = (data, options?, cb?: (err?: Error) => void) => {
 		const frame: Record<string, unknown> = JSON.parse(String(data));
 		let projected =
 			frame.status === undefined
@@ -443,14 +447,13 @@ async function remoteConnect() {
 			send(message, options ?? {}, cb);
 		}
 	};
-	markConnectionActive(
-		remoteWs,
-		getms() + remoteConnectTimeout - remoteTimeout,
-	);
-	remoteWs.on("error", (err) => {
+	markConnectionActive(ws, getms() + remoteConnectTimeout - remoteTimeout);
+	// A replaced socket keeps its listeners (an unhandled "error" would throw);
+	// all but this logging one act only while it is current.
+	ws.on("error", (err) => {
 		logger.error(`remote error: ${err.message}`);
 	});
-	remoteWs.on("open", async function () {
+	ws.on("open", async function () {
 		if (!fromCache) {
 			void dnsCacheValidate(endpointHost);
 		}
@@ -459,6 +462,7 @@ async function remoteConnect() {
 		if (!config.remote_key) return;
 
 		const realDevice = await isRealDevice();
+		if (remoteWs !== ws) return;
 		const decision = resolveRemoteAuthDecision(
 			config.remote_key,
 			protocolVersion,
@@ -480,11 +484,11 @@ async function remoteConnect() {
 		const auth_msg = { remote: { "auth/encoder": payload } };
 		this.send(JSON.stringify(auth_msg));
 	});
-	remoteWs.on("close", () => {
-		if (remoteWs) remoteClose(remoteWs);
+	ws.on("close", () => {
+		if (remoteWs === ws) remoteClose();
 	});
-	remoteWs.on("message", (msg) => {
-		if (remoteWs) remoteHandleMsg(remoteWs, msg);
+	ws.on("message", (msg) => {
+		if (remoteWs === ws) remoteHandleMsg(ws, msg);
 	});
 }
 
@@ -556,10 +560,10 @@ export async function setRemoteConfig(params: SetRemoteConfigParams) {
 	saveConfig();
 	broadcastConfig(config);
 
-	if (remoteWs) {
-		remoteStatusHandled = true;
-		remoteWs.terminate();
-	}
+	// Detach first, so the replaced socket's late close is not taken for the next one's.
+	const replaced = remoteWs;
+	remoteWs = undefined;
+	replaced?.terminate();
 	await remoteConnect();
 
 	// Clear the remote relays when switching to a different remote key/provider

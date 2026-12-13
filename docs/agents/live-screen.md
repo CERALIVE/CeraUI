@@ -123,6 +123,19 @@ must contain the `source-audio` block with its ids unchanged.
 5. `live-bar`, with `BitrateAdjuster` and the Stop button, or the Done button
    in the post-stream summary window.
 
+After playback is confirmed, the summary header opens Audio Settings. Only the delay is
+editable there. **Apply and save** sends a delay-only write, and the receipt
+must confirm both application and persistence. If the stream started with
+**No audio**, or the running audio mode cannot be confirmed, **Save for next
+start** changes only the saved delay. An unconfirmed mode is not labeled
+**No audio**, and a saved source never proves the running mode. New or reconnecting tabs
+seed the slider from saved config. A refusal keeps the saved delay; a negative
+delay not supported live is saved only by stopping and using the idle dialog.
+The dialog reports the completed action's outcome even if the audio mode
+changed while it was pending and the next action now has a different label.
+The codec, source and engine audio backend cannot be changed from this live
+dialog. The existing idle **Codec & delay** entry and Save behavior are unchanged.
+
 **Stream-first Live layout [EXISTS].** Below 1024 px, the order while live is
 alerts → Stream glance → program desk → Audio (when supported) → engineering
 telemetry → fixed Live bar. At 1024 px and wider, the glance is hidden and the
@@ -590,8 +603,10 @@ must keep that ABI.
   (`compositionRectFits` in `@ceraui/rpc/schemas`); a rectangle sent with an
   explicit preset layout is a contradiction and is refused. Every refusal
   happens before anything is written: `composition_geometry_unsupported`,
-  `composition_rect_invalid`, `composition_unsupported`, or `composition_off`
-  for a change to a composition the device no longer has.
+  `composition_rect_invalid`, `composition_unsupported`, `composition_off`
+  for a change to a composition the device no longer has, or, live,
+  `composition_running_unknown` for a layout-only change to a stream CeraUI
+  adopted after a restart (its copy says to stop and start the stream).
 - Every composition write of a tab, from the card and the designer alike,
   goes through one ordered lane (`lib/streaming/compositionWrites.svelte.ts`):
   one write in flight at a time, in the order made. A placement released
@@ -603,19 +618,16 @@ must keep that ABI.
   or the engine's outcome; the designer then falls back to the device's saved
   rectangle, in an alert over the picture that is mounted for the whole
   session.
-- Start and Stop go through the same lane (`SystemHelper.startStreaming` and
-  `stopStreaming`, which the Live bar, the stop watchdog, its Retry and the
-  toast host all use, and `UnconfirmedStreamBand`'s Stop). One rule holds at
-  every session change: a Start or a Stop drops nothing; a write made before it
-  is sent before it and one made after it is sent after its answer. So a
-  placement released just before Start is saved first and Start runs it. An
-  operator Stop marks only the writes still waiting at the press as save-only.
-  It does not change a write already sent, or let Stop overtake a write that
-  would otherwise go first. A Start or a Stop waits only for a write, never for an
-  earlier Start or Stop, so a redispatched Stop still reaches a device that has
-  not answered the first, but does not mark more edits as save-only. Only a
-  newer composition write drops a waiting placement, the round-2 rule, wherever
-  the transitions fall.
+- Start waits for earlier composition writes. A confirmed End through the
+  Live bar, the toast host, or unconfirmed-stream Retry waits for the layout
+  RPC's reply or 30-second timeout and saves the layouts already waiting at
+  the press without applying them live. If the first write times out, Stop is
+  sent first. Queued saves are attempted once on the same link. A refusal or
+  unconfirmed save appears in a toast even if the preview is closed. Start
+  waits only for that attempt to settle. Stop drops feedback from the held edit,
+  and newer queued transitions cannot send ahead of Stop. This does not delay
+  Stop behind other live setting changes. A watchdog read or resend is not a
+  new operator intent and does not reclassify queued edits.
 - When status carries `stop_authority: true` at the press or at any read during
   that Stop, the device settles its own Stop and may adopt another live stream
   when the target ends. The stop watchdog then only reads for the rest of that
@@ -642,8 +654,8 @@ must keep that ABI.
   radio, `composition-layout-custom`. Choosing it sends `custom` alone; the
   device takes the rectangle of the preset it has saved. With the preview
   closed the radio is described by `live.layout.openPreviewToPlace`.
-- Under mocks, a live layout-only change reaches the mock engine
-  (`changeMockComposition`), as `set-audio-mix` does.
+- Under mocks, Start records the launch, and a live layout-only change
+  reaches the mock engine (`changeMockComposition`), as `set-audio-mix` does.
 
 #### The final design pass [EXISTS]
 

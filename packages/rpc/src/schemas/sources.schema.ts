@@ -166,6 +166,17 @@ export const networkSourceSchema = streamSourceBase.extend({
 });
 export type NetworkStreamSource = z.infer<typeof networkSourceSchema>;
 
+/**
+ * Whether the configured selection is a network source. A network row's id is
+ * its gateway kind, and a config without `source` selects by `pipeline`.
+ */
+export function isNetworkSourceSelected(config: {
+	readonly source?: string | undefined;
+	readonly pipeline?: string | undefined;
+}): boolean {
+	return requiresGatewaySchema.safeParse(config.source ?? config.pipeline).success;
+}
+
 /** The device-first StreamSource discriminated union (keyed on `origin`). */
 export const streamSourceSchema = z.discriminatedUnion('origin', [
 	captureSourceSchema,

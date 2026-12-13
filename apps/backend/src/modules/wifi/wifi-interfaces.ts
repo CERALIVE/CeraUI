@@ -75,6 +75,7 @@ import {
 	isSupportedWifiIfname,
 	isWifiPhyWitnessIfname,
 	observeConcurrentInterfacesAtFirstDiscovery,
+	resetConcurrentDiscoveryWitnessForTest,
 } from "./wifi-concurrent-interface.ts";
 import {
 	addWifiInterface,
@@ -351,6 +352,9 @@ export function resetWifiInterfaceDiscoveryForTest(): void {
 	discoveryController = new AbortController();
 	resetWifiScanRefreshForTest();
 	wifiRadioIdentity.resetCollisionHistoryForTest();
+	// Stopping keeps discovery's last sampled radios for the next partial sample.
+	wifiRadioObservation.reopenForTest();
+	resetConcurrentDiscoveryWitnessForTest();
 	wifiIfId = 0;
 	wifiDeviceRefreshCompleted = false;
 	classifiedWifiIfnames.clear();

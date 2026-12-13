@@ -1,11 +1,17 @@
 import { onTestFinished } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
+	CHANGE_RECEIPT_CAPACITY,
+	CHANGE_RECEIPT_FEATURE,
+	type ChangeReceipt,
+	changeReceiptKeySchema,
+	EVENT_TOPICS,
 	type GetCapabilitiesResult,
 	LIFECYCLE_AUTHORITY_FEATURE,
+	type PreviousStream,
 	RPC_ERROR_NUMERIC,
 	type RpcErrorCode,
 	rpcRequestSchema,
@@ -17,6 +23,7 @@ import {
 
 export const INSTANCE_A = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 export const INSTANCE_B = "6fa459ea-ee8a-4ca4-894e-db77e160355e";
+export const INSTANCE_C = "6fa459ea-ee8a-4ca4-894e-db77e160355f";
 export const STREAM_X = "40cc1000-7013-42ca-8994-6808596684eb";
 export const STREAM_Y = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
 
@@ -37,6 +44,7 @@ const settledEncode = {
 	codec: "h264",
 	resolution: "1920x1080",
 	framerate: 30,
+	pipeline_playing: true,
 };
 
 export type Facts = {
@@ -44,8 +52,14 @@ export type Facts = {
 	readonly stream_id?: string;
 	readonly vacant: boolean;
 	readonly last_end?: StreamEnd;
+	readonly stop_settlement?: {
+		readonly attempt_id: string;
+		readonly outcome: "released" | "quarantined";
+	};
 	/** A settled graph: authority snapshots then carry `active_encode`. */
 	readonly settled?: boolean;
+	readonly playing?: boolean;
+	readonly capture_transition_active?: boolean;
 };
 
 export const vacantFacts: Facts = { state: "idle", vacant: true };
@@ -75,7 +89,10 @@ export type StopHandler = (
 ) => void;
 export type ChangeHandler = (
 	params: Record<string, unknown> | undefined,
-	reply: (phase: string, reason?: string) => void,
+	reply: (phase: string, reason?: string, attemptId?: string) => void,
+	/** Lose the connection that carried this change. */
+	drop: () => void,
+	refuse: (code: RpcErrorCode, before?: readonly Facts["state"][]) => void,
 ) => void;
 
 /**
@@ -86,6 +103,14 @@ export type ChangeHandler = (
 export async function authorityEnginePeer(
 	options: {
 		readonly authority?: boolean;
+		readonly legacyRetiring?: boolean;
+		readonly legacyUntypedRefusal?: boolean;
+		readonly receipts?: boolean;
+		/** Capture legs a live `switch-input` may select; each switch succeeds. */
+		readonly captureTargets?: readonly string[];
+		readonly onSwitch?: (reply: () => void) => void;
+		/** Further advertised features, e.g. the nullable capture-selection clear. */
+		readonly features?: readonly string[];
 		/** Absent on a pre-authority (0.26) engine's hello. */
 		readonly instance?: string | undefined;
 	} = {},
@@ -97,17 +122,34 @@ export async function authorityEnginePeer(
 	let instance: string | undefined =
 		"instance" in options ? options.instance : INSTANCE_A;
 	let authority = options.authority !== false;
+	let previousStream: PreviousStream | undefined;
 	let facts: Facts = vacantFacts;
 	let peers = 0;
+	let nextStream = STREAM_X;
 	let holdStart: (() => void) | undefined;
 	let startMode: "reply" | "hold" | "unread" = "reply";
+	let enforceStartVacancy = false;
 	let onStop: StopHandler | undefined;
 	let onChange: ChangeHandler | undefined;
+	let receiptLookupDrops = false;
+	const keptReceipts = new Map<string, ChangeReceipt>();
 	let heldSnapshots: Array<() => void> | undefined;
+	/** The next connection's hello, unanswered until the test releases it. */
+	let heldHello:
+		| {
+				readonly seen: () => void;
+				readonly closed: () => void;
+				socket?: Bun.Socket<Peer>;
+				answer?: () => void;
+		  }
+		| undefined;
 	const stopSeen: Array<() => void> = [];
 	const changeSeen: Array<() => void> = [];
 	const startSeen: Array<() => void> = [];
 	const authoritySeen: Array<() => void> = [];
+	const ordinarySeen: Array<() => void> = [];
+	const changeClosed: Array<() => void> = [];
+	const receiptAcked: Array<() => void> = [];
 
 	const frame = (socket: Bun.Socket<Peer>, snapshot = false) => {
 		const authorityFrame = socket.data.status === "authority";
@@ -120,11 +162,22 @@ export async function authorityEnginePeer(
 			streaming: facts.state === "streaming",
 			...(facts.stream_id === undefined ? {} : { stream_id: facts.stream_id }),
 			...(authority ? { vacant: facts.vacant } : {}),
-			...(authority && facts.last_end !== undefined
+			...(authorityFrame && facts.last_end !== undefined
 				? { last_end: facts.last_end }
 				: {}),
+			...(facts.stop_settlement === undefined
+				? {}
+				: { stop_settlement: facts.stop_settlement }),
+			...(authorityFrame && facts.capture_transition_active === true
+				? { capture_transition_active: true }
+				: {}),
 			...(facts.settled === true && (snapshot || !authorityFrame)
-				? { active_encode: settledEncode }
+				? {
+						active_encode: {
+							...settledEncode,
+							pipeline_playing: facts.playing ?? true,
+						},
+					}
 				: {}),
 		};
 	};
@@ -142,6 +195,15 @@ export async function authorityEnginePeer(
 			},
 			close(socket) {
 				sockets.delete(socket);
+				if (
+					requests.some(
+						({ method, peer }) =>
+							method === "change-config" && peer === socket.data.index,
+					)
+				)
+					changeClosed.shift()?.();
+				if (heldHello !== undefined && heldHello.socket === socket)
+					heldHello.closed();
 			},
 			data(socket, bytes) {
 				socket.data.pending += bytes.toString();
@@ -158,24 +220,58 @@ export async function authorityEnginePeer(
 					const send = (payload: object) =>
 						socket.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
 					const reply = (result: unknown) => send({ id: request.id, result });
-					const refuse = (code: RpcErrorCode) =>
-						send({
-							id: request.id,
-							error: {
-								code: RPC_ERROR_NUMERIC[code],
-								message: code,
-								data: { code },
-							},
-						});
+					const refuse = (
+						code: RpcErrorCode,
+						before: readonly Facts["state"][] = [],
+					) => {
+						const notices = before.map((state) =>
+							JSON.stringify({
+								jsonrpc: "2.0",
+								method: "event",
+								params: {
+									type: "status",
+									seq: ++socket.data.seq,
+									state,
+									streaming: state === "streaming",
+								},
+							}),
+						);
+						// One write, with subscribed status before the reply on this socket.
+						socket.write(
+							[
+								...notices,
+								JSON.stringify({
+									jsonrpc: "2.0",
+									id: request.id,
+									error: {
+										code: RPC_ERROR_NUMERIC[code],
+										message: code,
+										data: { code },
+									},
+								}),
+								"",
+							].join("\n"),
+						);
+					};
 					switch (request.method) {
-						case "hello":
-							reply({
-								protocol: "cerastream-ipc/1",
-								schema_version: SCHEMA_VERSION,
-								engine_version: "fixture",
-								...(instance === undefined ? {} : { instance_id: instance }),
-							});
+						case "hello": {
+							const answer = () =>
+								reply({
+									protocol: "cerastream-ipc/1",
+									schema_version: SCHEMA_VERSION,
+									engine_version: "fixture",
+									...(instance === undefined ? {} : { instance_id: instance }),
+									...(previousStream === undefined
+										? {}
+										: { previous_stream: previousStream }),
+								});
+							if (heldHello !== undefined && heldHello.socket === undefined) {
+								heldHello.socket = socket;
+								heldHello.answer = answer;
+								heldHello.seen();
+							} else answer();
 							break;
+						}
 						case "get-capabilities":
 							reply({
 								...capabilities,
@@ -183,12 +279,17 @@ export async function authorityEnginePeer(
 									ATTEMPT_SCOPED_START_FEATURE,
 									STATUS_SNAPSHOT_FEATURE,
 									...(authority ? [LIFECYCLE_AUTHORITY_FEATURE] : []),
+									...(options.receipts && instance !== undefined
+										? [CHANGE_RECEIPT_FEATURE]
+										: []),
+									...(options.features ?? []),
 								],
 							});
 							break;
 						case "subscribe-events": {
+							// No topics subscribes to every topic, as the engine does.
 							const topics = (params?.topics as string[] | undefined) ?? [
-								"status",
+								...EVENT_TOPICS,
 							];
 							reply({ subscribed: topics });
 							if (!topics.includes("status")) break;
@@ -201,26 +302,31 @@ export async function authorityEnginePeer(
 								else send();
 							}
 							if (params?.authority === true) authoritySeen.shift()?.();
+							else if (params?.snapshot === true) ordinarySeen.shift()?.();
 							break;
 						}
 						case "prepare-start":
-							reply({ attempt_id: STREAM_X, expires_in_ms: 30_000 });
+							reply({ attempt_id: nextStream, expires_in_ms: 30_000 });
 							break;
 						case "start": {
 							startSeen.shift()?.();
 							// `unread` models a Start the engine has not consumed yet.
 							if (startMode === "unread") break;
+							if (enforceStartVacancy && !facts.vacant) {
+								refuse("cerastream.state.already_streaming");
+								break;
+							}
 							const answer = () => {
 								setFacts({
 									state: "streaming",
-									stream_id: STREAM_X,
+									stream_id: nextStream,
 									vacant: false,
 									settled: true,
 								});
 								reply({
 									session_id: "cs-1",
 									state: "streaming",
-									attempt_id: STREAM_X,
+									attempt_id: nextStream,
 								});
 							};
 							if (startMode === "hold") {
@@ -242,8 +348,15 @@ export async function authorityEnginePeer(
 									outcome,
 								});
 							if (params?.attempt_id === undefined) {
+								if (options.legacyUntypedRefusal === true) {
+									send({
+										id: request.id,
+										error: { code: -32603, message: "internal error" },
+									});
+									break;
+								}
 								// A pre-authority engine ends its stream on an untargeted Stop.
-								if (!authority) {
+								if (!authority && options.legacyRetiring !== true) {
 									setFacts(vacantFacts);
 									reply({ state: "idle" });
 									break;
@@ -270,18 +383,81 @@ export async function authorityEnginePeer(
 						}
 						case "change-config":
 							changeSeen.shift()?.();
-							onChange?.(params, (phase, reason) =>
-								reply({
-									attempt_id: "cc-1",
-									phase,
-									...(reason === undefined ? {} : { reason }),
-									state: facts.state,
-								}),
+							if (params?.receipt === true && keptReceipts.size === 32) {
+								send({
+									id: request.id,
+									error: {
+										code: RPC_ERROR_NUMERIC[
+											"cerastream.state.attempt_capacity"
+										],
+										message: "receipt table full",
+										data: {
+											code: "cerastream.state.attempt_capacity",
+											reason: CHANGE_RECEIPT_CAPACITY,
+										},
+									},
+								});
+								break;
+							}
+							// The engine names an attempt the caller did not name `cc-N`.
+							onChange?.(
+								params,
+								(phase, reason, attemptId) =>
+									reply({
+										attempt_id: attemptId ?? params?.attempt_id ?? "cc-1",
+										phase,
+										...(reason === undefined ? {} : { reason }),
+										state: facts.state,
+									}),
+								() => socket.end(),
+								refuse,
 							);
 							break;
+						case "get-change-receipt":
+						case "ack-change-receipt": {
+							if (!options.receipts) {
+								refuse("cerastream.internal");
+								break;
+							}
+							const key = changeReceiptKeySchema.parse(params);
+							const encoded = JSON.stringify(key);
+							const verdict = keptReceipts.get(encoded);
+							if (request.method === "ack-change-receipt") {
+								const retired =
+									key.instance_id === instance && verdict?.status === "settled";
+								if (retired) keptReceipts.delete(encoded);
+								reply({ retired });
+								if (retired) receiptAcked.shift()?.();
+							} else {
+								if (receiptLookupDrops) {
+									socket.end();
+									break;
+								}
+								reply(
+									key.instance_id !== instance
+										? { status: "instance_mismatch" }
+										: (verdict ?? { status: "not_found" }),
+								);
+							}
+							break;
+						}
 						case "cancel-start":
 							refuse("cerastream.state.not_owner");
 							break;
+						case "list-switch-targets":
+							reply({
+								switch_targets: (options.captureTargets ?? []).map(
+									(input_id) => ({ input_id, kind: "capture" }),
+								),
+							});
+							break;
+						case "switch-input": {
+							const switched = () =>
+								reply({ active_input: params?.input_id, mode: "manual" });
+							if (options.onSwitch === undefined) switched();
+							else options.onSwitch(switched);
+							break;
+						}
 						default:
 							refuse("cerastream.internal");
 					}
@@ -297,7 +473,10 @@ export async function authorityEnginePeer(
 		if (!publish) return;
 		for (const socket of sockets) {
 			if (socket.data.status === "authority") event(socket, frame(socket));
-			else if (socket.data.status === "ordinary" && edge)
+			else if (
+				socket.data.status === "ordinary" &&
+				(edge || next.stop_settlement !== undefined)
+			)
 				event(socket, frame(socket));
 		}
 	}
@@ -310,7 +489,38 @@ export async function authorityEnginePeer(
 	return {
 		path,
 		setFacts,
+		enforceStartVacancy: () => {
+			enforceStartVacancy = true;
+		},
+		/** Model the authority server's fresh snapshot on resync, not a bare edge. */
+		authoritySnapshot: () => {
+			for (const socket of sockets)
+				if (socket.data.status === "authority")
+					event(socket, frame(socket, true));
+		},
+		/** Only new hello exchanges change identity; the original session stays open. */
+		setHelloInstance: (id: string) => {
+			instance = id;
+		},
+		useNextStream: (id: string) => {
+			nextStream = id;
+		},
 		facts: () => facts,
+		connections: () => peers,
+		/** One `config-change` phase to every subscriber, as the engine's bus sends it. */
+		changeEvent: (attemptId: string, phase: string, reason?: string) => {
+			for (const socket of sockets)
+				if (socket.data.status !== undefined) {
+					socket.data.seq += 1;
+					event(socket, {
+						type: "config-change",
+						seq: socket.data.seq,
+						attempt_id: attemptId,
+						phase,
+						...(reason === undefined ? {} : { reason }),
+					});
+				}
+		},
 		/** The bare EOS Idle the producer sends only to ordinary subscribers. */
 		eosIdle: () => {
 			for (const socket of sockets)
@@ -324,10 +534,28 @@ export async function authorityEnginePeer(
 					});
 				}
 		},
-		restart: (nextInstance: string | undefined, nextAuthority = authority) => {
+		restart: (
+			nextInstance: string | undefined,
+			nextAuthority = authority,
+			history?: PreviousStream,
+		) => {
 			instance = nextInstance;
 			authority = nextAuthority;
+			previousStream = history;
+			keptReceipts.clear();
 			for (const socket of sockets) socket.end();
+		},
+		/** Kill the existing connections and remove the dial target until restart. */
+		disconnect: async () => {
+			const offline = join(dir, "offline.sock");
+			await rename(path, offline);
+			for (const socket of sockets) socket.end();
+			return async (replacement: string) => {
+				instance = replacement;
+				keptReceipts.clear();
+				setFacts(vacantFacts, false);
+				await rename(offline, path);
+			};
 		},
 		/** Hold ordinary status snapshots (a runtime probe's first frame) until released. */
 		holdOrdinarySnapshots: () => {
@@ -338,7 +566,18 @@ export async function authorityEnginePeer(
 				for (const send of held) send();
 			};
 		},
-		holdStarts: (mode: "hold" | "unread" = "hold") => {
+		/** Hold the next hello; `closed` settles when that connection ends. */
+		holdNextHello: () => {
+			const seen = Promise.withResolvers<void>();
+			const closed = Promise.withResolvers<void>();
+			heldHello = { seen: seen.resolve, closed: closed.resolve };
+			return {
+				seen: seen.promise,
+				closed: closed.promise,
+				release: () => heldHello?.answer?.(),
+			};
+		},
+		holdStarts: (mode: "reply" | "hold" | "unread" = "hold") => {
 			startMode = mode;
 		},
 		nextStart: () =>
@@ -349,6 +588,10 @@ export async function authorityEnginePeer(
 			new Promise<void>((resolve) => {
 				authoritySeen.push(resolve);
 			}),
+		nextOrdinarySnapshot: () =>
+			new Promise<void>((resolve) => {
+				ordinarySeen.push(resolve);
+			}),
 		cancelHeldStart: () => holdStart?.(),
 		handleStop: (handler: StopHandler) => {
 			onStop = handler;
@@ -356,6 +599,23 @@ export async function authorityEnginePeer(
 		handleChange: (handler: ChangeHandler) => {
 			onChange = handler;
 		},
+		keepVerdict: (params: Request["params"], verdict: ChangeReceipt) => {
+			if (params?.receipt !== true) return;
+			const key = changeReceiptKeySchema.parse({
+				instance_id: instance,
+				stream_id: params.stream_id,
+				attempt_id: params.attempt_id,
+			});
+			keptReceipts.set(JSON.stringify(key), verdict);
+		},
+		receiptCount: () => keptReceipts.size,
+		dropReceiptLookups: () => {
+			receiptLookupDrops = true;
+		},
+		nextReceiptAck: () =>
+			new Promise<void>((resolve) => {
+				receiptAcked.push(resolve);
+			}),
 		nextStop: () =>
 			new Promise<void>((resolve) => {
 				stopSeen.push(resolve);
@@ -364,10 +624,15 @@ export async function authorityEnginePeer(
 			new Promise<void>((resolve) => {
 				changeSeen.push(resolve);
 			}),
+		nextChangeClose: () =>
+			new Promise<void>((resolve) => {
+				changeClosed.push(resolve);
+			}),
 		stops: () =>
 			requests
 				.filter(({ method }) => method === "stop")
 				.map(({ params }) => params ?? {}),
+		starts: () => requests.filter(({ method }) => method === "start"),
 		/** Every request on the connection that carried the first `method` request. */
 		conversationOf: (method: string) => {
 			const peer = requests.find((request) => request.method === method)?.peer;
@@ -377,5 +642,7 @@ export async function authorityEnginePeer(
 		},
 		cancels: () => requests.filter(({ method }) => method === "cancel-start"),
 		changes: () => requests.filter(({ method }) => method === "change-config"),
+		receiptRequests: () =>
+			requests.filter(({ method }) => method.endsWith("-change-receipt")),
 	};
 }

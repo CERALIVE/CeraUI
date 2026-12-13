@@ -73,6 +73,7 @@ describe("eventCopy: a detail sentence for every code", () => {
 			{},
 			"The device couldn't finish stopping the stream.",
 		],
+		["stream_config_change_ended", {}, null],
 		[
 			"stream_start_retrying",
 			{
@@ -423,6 +424,7 @@ describe("eventCopy: a detail sentence for every code", () => {
 			{ durationSec: 0 },
 			t.capture_standby_entered.detail,
 		],
+		["capture_standby_entered", { durationSec: 0, input: "network" }, null],
 		[
 			"capture_standby_exited",
 			{ durationSec: 42 },
@@ -760,6 +762,11 @@ describe("eventCopy: diagnostics hold the raw tokens the sentence does not show"
 			"power_action_refused",
 			{ reason: "update_running" },
 			[["reason", "update_running"]],
+		],
+		[
+			"capture_standby_entered",
+			{ durationSec: 0, input: "network" },
+			[["input", "network"]],
 		],
 		[
 			"hardware_identity_drift",

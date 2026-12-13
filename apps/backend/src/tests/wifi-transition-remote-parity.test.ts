@@ -20,6 +20,7 @@ import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import * as compat from "../rpc/compat.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
+import { disconnectRemote } from "./helpers/remote-privacy-socket.ts";
 import { StubRemoteSocket, statusClient } from "./helpers/status-client.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
 import {
@@ -172,6 +173,7 @@ test("cleanup debt keeps all legacy Wi-Fi status bytes without relocking local p
 		});
 	} finally {
 		removeClient(client);
+		disconnectRemote();
 		resetStatusRelay();
 		cancelWifiAdapterReconciliation();
 		config.remote_key = previousKey;
@@ -310,6 +312,7 @@ test("profile rejection keeps ordered legacy status bytes but retires the local 
 		});
 	} finally {
 		removeClient(client);
+		disconnectRemote();
 		resetStatusRelay();
 		config.remote_key = previousKey;
 		await f.restore();

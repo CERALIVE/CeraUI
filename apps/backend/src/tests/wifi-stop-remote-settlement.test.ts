@@ -20,6 +20,7 @@ import {
 	wifiOperationGuard,
 } from "../modules/wifi/wifi-operation-binding.ts";
 import { radioIdentityReaders } from "../modules/wifi/wifi-radio-identity.ts";
+import { disconnectRemote } from "./helpers/remote-privacy-socket.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
 import {
 	connectRemoteWifiStatus,
@@ -111,6 +112,7 @@ test.each([false, true])(
 			});
 		} finally {
 			delay.finish();
+			disconnectRemote();
 			resetStatusRelay();
 			cancelWifiAdapterReconciliation();
 			config.remote_key = previousKey;

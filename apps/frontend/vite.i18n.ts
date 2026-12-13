@@ -122,7 +122,7 @@ const EMPTY_BARREL = "export const messages = {};\n";
 const PLAIN_MESSAGE_RUNTIME = "\0ceraui:plain-message";
 const PLAIN_LOCALES = ["ar", "de", "es", "fr", "hi", "ja", "ko", "pt-BR", "zh"];
 const LOCALIZED_LITERAL = String.raw`\/\*\* @type \{LocalizedString\} \*\/ \(`;
-const STRING_LITERAL = String.raw`"(?:[^"\\]|\\.)*"`;
+const STRING_LITERAL = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"`;
 const PLAIN_COMMENT = String.raw`\/\*(?:[^*]|\*(?!\/))*\*\/\s*`;
 // The dispatcher must close over Paraglide's runtime bindings, not local names.
 const PLAIN_PREAMBLE = new RegExp(
@@ -187,8 +187,11 @@ export function compactPlainMessages() {
 			if (id === PLAIN_MESSAGE_RUNTIME) {
 				return `import { experimentalStaticLocale, getLocale } from ${JSON.stringify(path.join(PARAGLIDE_OUTDIR, "runtime.js"))};
 const locales = ${JSON.stringify(PLAIN_LOCALES)};
-export const plainMessage = (base, messages) => (_inputs, options = {}) =>
-	messages[locales.indexOf(experimentalStaticLocale ?? options.locale ?? getLocale())] ?? base;
+export const plainMessage = (packed) => {
+	const messages = typeof packed === "string" ? packed.split("|") : packed;
+	return (_inputs, options = {}) =>
+		messages[locales.indexOf(experimentalStaticLocale ?? options.locale ?? getLocale()) + 1];
+};
 export const templateMessage = (key, packed) => {
 	const parts = packed.split("|");
 	return (i, options = {}) => {
@@ -202,14 +205,22 @@ export const templateMessage = (key, packed) => {
 			const match = PLAIN_LOOKUP.exec(source);
 			if (!match?.[1] || !match[2] || !PLAIN_PREAMBLE.test(source.slice(0, match.index)))
 				return compactTemplate(source);
+			const base = match[2];
 			const translations = new Map<string, string>();
 			for (const [, locale, message] of match[1].matchAll(PLAIN_BRANCH)) {
 				if (!locale || message === undefined || !PLAIN_LOCALES.includes(locale) || translations.has(locale))
 					return null;
 				translations.set(locale, message);
 			}
-			const table = PLAIN_LOCALES.map((locale) => translations.get(locale) ?? "null").join(",");
-			const replacement = `plainMessage(${match[2]},[${table}]);`;
+			const table = [
+				base,
+				...PLAIN_LOCALES.map((locale) => translations.get(locale) ?? base),
+			];
+			// Keep the compiler's JSON escapes, and leave pipe-bearing rows as arrays.
+			const packed = table.some((literal) => /\||\\u007c/i.test(literal))
+				? `[${table.join(",")}]`
+				: `"${table.map((literal) => literal.slice(1, -1)).join("|")}"`;
+			const replacement = `plainMessage(${packed});`;
 			return `import { plainMessage } from ${JSON.stringify(PLAIN_MESSAGE_RUNTIME)};\n${source.replace(match[0], () => replacement)}`;
 		},
 	};

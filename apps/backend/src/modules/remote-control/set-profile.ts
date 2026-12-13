@@ -27,9 +27,10 @@
  *     (never applied), latency is clamped to the receiver window.
  *  2. Persist the resolved config to `config.json` (so it is applied on the next
  *     connect — apply-on-reconnect, never a live mid-stream mutation).
- *  3. When a stream is active, RECONNECT (stop→start) so the new latency / FEC /
- *     profile takes effect; latency/profile cannot change live (the engine
- *     reload-config has no latency arm).
+ *  3. When a Start is launching or a stream runs, CUT it once and restart on the
+ *     saved profile after its release is proven; latency/profile cannot change
+ *     live (the engine reload-config has no latency arm). An idle device only
+ *     saves, and a switch that cannot be proven live is never acked `applied`.
  *  4. Emit an ack `{ commandId, status, reason?, effectiveActiveProfile,
  *     effectiveLatencyMs }` back up the control channel.
  *
@@ -75,21 +76,43 @@ export interface ResolvedProfileConfig {
 	decidedBy?: string;
 }
 
+/** What a saved switch did to the stream; only `idle` and `restarted` prove it applies. */
+export type ProfileReconnect =
+	| "idle"
+	| "restarted"
+	| "superseded"
+	| "saved_for_next_start"
+	| "restart_unconfirmed"
+	| "restart_failed";
+
+/** A saved profile not proven live: its answer asserts no effective profile. */
+export interface SetProfileUnapplied {
+	readonly commandId: string;
+	readonly status: "unapplied";
+	readonly reason:
+		| `profile_${Exclude<ProfileReconnect, "idle" | "restarted">}`
+		| "profile_unsupported"
+		| "fec_unsupported";
+}
+
+export type SetProfileResult = SetProfileAck | SetProfileUnapplied;
+
 /** Injected collaborators so the apply pipeline runs without disk/engine in tests. */
 export interface SetProfileDeps {
 	getCaps: () => SetProfileCaps;
 	/** The profile + latency the device currently runs under (for a reject ack). */
-	readActive: () => { profile: StreamProfileId; latencyMs: number };
+	readActive: () => { profile: StreamProfileId; latencyMs: number } | undefined;
 	persist: (config: ResolvedProfileConfig) => void;
-	isStreaming: () => boolean;
-	/** Stop→start re-enters connect so the persisted config applies (never live). */
-	reconnect: () => void | Promise<void>;
+	/** Cut what launches or runs and restart it on the saved profile; never live. */
+	reconnect: (
+		expected: ResolvedProfileConfig,
+	) => ProfileReconnect | Promise<ProfileReconnect>;
 }
 
 interface SetProfileState {
 	deps: SetProfileDeps;
 	/** A retry shares the same acknowledgement before and after settlement. */
-	acks: Map<string, Promise<SetProfileAck>>;
+	acks: Map<string, Promise<SetProfileResult>>;
 }
 
 const DEFAULT_PRESETS: readonly string[] = Object.keys(PRESET_CONFIGS);
@@ -105,10 +128,8 @@ function defaultDeps(): SetProfileDeps {
 		persist: () => {
 			/* no-op default; real deps injected by wireSetProfile() */
 		},
-		isStreaming: () => false,
-		reconnect: () => {
-			/* no-op default; real deps injected by wireSetProfile() */
-		},
+		// Inert until wireSetProfile() binds the stream: nothing to interrupt.
+		reconnect: () => "idle",
 	};
 }
 
@@ -136,9 +157,10 @@ function clampLatency(
 
 function reject(
 	commandId: string,
-	reason: string,
-	active: { profile: StreamProfileId; latencyMs: number },
-): SetProfileAck {
+	reason: "profile_unsupported" | "fec_unsupported",
+	active: ReturnType<SetProfileDeps["readActive"]>,
+): SetProfileResult {
+	if (active === undefined) return { commandId, status: "unapplied", reason };
 	return {
 		commandId,
 		status: "rejected",
@@ -155,7 +177,7 @@ function reject(
  */
 export async function handleSetProfile(
 	payload: unknown,
-): Promise<SetProfileAck | null> {
+): Promise<SetProfileResult | null> {
 	const parsed = setProfilePayloadSchema.safeParse(payload);
 	if (!parsed.success) {
 		logger.debug("set-profile: dropped malformed device.setProfile payload");
@@ -167,7 +189,7 @@ export async function handleSetProfile(
 	const cached = acks.get(commandId);
 	if (cached !== undefined) return cached;
 
-	const ack = Promise.withResolvers<SetProfileAck>();
+	const ack = Promise.withResolvers<SetProfileResult>();
 	acks.set(commandId, ack.promise);
 	void applyProfile(parsed.data, deps).then(ack.resolve, (error: unknown) => {
 		acks.delete(commandId);
@@ -179,7 +201,7 @@ export async function handleSetProfile(
 async function applyProfile(
 	{ commandId, config, decidedBy }: SetProfilePayload,
 	deps: SetProfileDeps,
-): Promise<SetProfileAck> {
+): Promise<SetProfileResult> {
 	const caps = deps.getCaps();
 	const active = deps.readActive();
 
@@ -204,33 +226,43 @@ async function applyProfile(
 		? config.presetId
 		: "custom";
 
-	deps.persist({
+	const resolved = {
 		presetId,
 		latencyMs,
 		fecEnabled: config.fecEnabled,
 		recoveryMode: config.recoveryMode,
 		...(decidedBy !== undefined ? { decidedBy } : {}),
-	});
+	};
+	deps.persist(resolved);
 
-	if (deps.isStreaming()) {
-		try {
-			await deps.reconnect();
-		} catch (err) {
-			logger.warn(
-				`set-profile: reconnect failed after applying ${presetId}: ${
-					err instanceof Error ? err.message : String(err)
-				}`,
-			);
-		}
+	let outcome: ProfileReconnect;
+	try {
+		outcome = await deps.reconnect(resolved);
+	} catch (err) {
+		logger.warn(
+			`set-profile: restart failed after saving ${presetId}: ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+		outcome = "restart_failed";
 	}
 
-	return {
-		commandId,
-		status: "applied",
-		...(clamped ? { reason: "latency_clamped" } : {}),
-		effectiveActiveProfile: presetId,
-		effectiveLatencyMs: latencyMs,
-	};
+	switch (outcome) {
+		case "idle":
+		case "restarted":
+			return {
+				commandId,
+				status: "applied",
+				...(clamped ? { reason: "latency_clamped" } : {}),
+				effectiveActiveProfile: presetId,
+				effectiveLatencyMs: latencyMs,
+			};
+		case "superseded":
+		case "saved_for_next_start":
+		case "restart_unconfirmed":
+		case "restart_failed":
+			return { commandId, status: "unapplied", reason: `profile_${outcome}` };
+	}
 }
 
 /** Test seam: override the injected collaborators. */

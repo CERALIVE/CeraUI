@@ -141,8 +141,14 @@ describe("cerastream bindings version-skew guard", () => {
 		},
 	);
 
-	test("SCHEMA_VERSION matches the lifecycle authority 0.30.0 contract", () => {
-		expect(SCHEMA_VERSION).toBe("0.30.0");
+	test("SCHEMA_VERSION matches the change receipt capacity 0.31.0 contract", () => {
+		expect(SCHEMA_VERSION).toBe("0.31.0");
+		expect(
+			bindings.RPC_ERROR_NUMERIC["cerastream.state.change_receipt_capacity"],
+		).toBe(-32011);
+		expect(
+			bindings.RPC_ERROR_NUMERIC["cerastream.state.attempt_capacity"],
+		).toBe(-32009);
 	});
 
 	test("a rejected start carries the engine's typed capture causes", () => {

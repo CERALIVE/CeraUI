@@ -127,13 +127,27 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   absolute. A patch to `custom` keeps a saved custom rectangle, else takes the
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
-- In the browser, every composition write, Start and Stop of a tab go through
-  one ordered lane (`compositionWrites`). Pressing Stop marks only writes
-  still waiting in that lane as save-only, without moving them. Already-sent
-  writes are unchanged. Other writes ask for `apply_now` from the session at
-  send time. A placement sent before a Start is saved before the Start reads
-  the saved composition; one sent after a successful Start can change the
-  running stream.
+- In the browser, composition writes, Start and Stop share a tab-local lane
+  (`compositionWrites`). Stop waits for the in-flight write's reply, then for
+  queued edits to save without applying live. If the write reaches the
+  30-second RPC timeout, Stop goes first. Queued edits then get one save-only
+  attempt on the same link. A refusal says the layout was not saved; a lost
+  reply says it may not have been saved. There is no automatic retry. Start
+  waits for the save attempt, not for it to succeed. Later queued transitions
+  cannot send ahead of Stop. Other writes ask for `apply_now` based on the
+  session at send time.
+- A layout intent keeps the saved composition revision it was made against,
+  even if a newer snapshot arrives before dispatch. The device accepts that
+  revision or the exact preceding write from the same editing lane. An
+  intervening change to the protected fields invalidates both, so even a lost
+  first reply cannot make another tab's newer layout disappear. A geometry-only
+  edit still merges onto a newer opacity, but such a save cannot vouch for a
+  queued edit that needs the whole layout, so that edit is refused. The precondition travels in the
+  socket envelope without changing the layout RPC payload. A stale write uses the existing
+  not-saved notice. The device also checks the revision a staged Apply was
+  derived from, including after a preparation wait and before writing the
+  saved half of an acknowledged live change. The running snapshot still
+  records what the engine actually applied.
 - Before anything is written, a rectangle or a custom layout is refused with
   `composition_geometry_unsupported` when the engine does not advertise
   `composition-geometry`, and with `composition_rect_invalid` when it comes
@@ -146,17 +160,35 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
 - Live, the composed composition is staged as one apply-now change and kept
   only once the engine reports it applied; a refusal leaves the running
   composition saved.
-- Under mocks, a layout-only live change goes to `changeMockComposition`, so
-  the mock stack applies it; other live changes still go to the engine client.
+- Live, a layout-only change (a preset, `custom`, the opacity or a placement;
+  no second input named) is merged onto the composition the running stream
+  was launched with, kept current by every applied live change, and
+  separately onto the saved composition. The engine and the restoration
+  record get the running result; `config.json` gets the saved one (the staged
+  `saved_composition`). So a second input saved for the next start never
+  reaches the running stream this way, and the running one never overwrites
+  the saved one. The running stream is checked before the saved composition:
+  with no inset running, the change is refused as `composition_off`. A stream
+  with no launch record (one this process adopted after CeraUI restarted while
+  it ran, as the `streaming-active` mock scenario boots) runs an inset nobody
+  here knows, so the change is refused as `composition_running_unknown` before
+  anything is written, also when another client has cleared the saved
+  composition; the card and the
+  designer tell the operator to stop and start the stream. Naming a second
+  input, a whole composition, `null` and every idle change are unchanged.
+- Under mocks, Start records the launch as a real start does, and a
+  layout-only live change goes to `changeMockComposition`, so the mock stack
+  applies it; other live changes still go to the engine client.
 
 Proof: `composition-geometry.test.ts`, `composition-interleaving.test.ts`
 (two clients with stale views, seeded and timer-free, idle and live with
 Starts and Stops between the writes, against a reference model after every
 step, and while live the engine runs exactly what is saved),
+`composition-live-camera.test.ts`, `mock-start-composition.test.ts`,
 `mock-composition-live.test.ts`,
 `compositionWrites.test.ts`, `compositionSurfaces.test.ts`,
-`LayoutDesigner.test.ts`, `layoutRect.test.ts` and
-`apps/frontend/tests/e2e/layout-designer.spec.ts`. Owed on a board: a live
+`CompositionCard.live.test.ts`, `LayoutDesigner.test.ts`,
+`layoutRect.test.ts` and `apps/frontend/tests/e2e/layout-designer.spec.ts`. Owed on a board: a live
 rectangle change through the RK3588 compositor, checked in a decoded output.
 
 Initial candidate failures and harness errors are retained in private bundle

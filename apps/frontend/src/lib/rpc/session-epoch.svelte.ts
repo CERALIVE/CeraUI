@@ -53,6 +53,29 @@ export function getLinkEpoch(): number {
 	return links;
 }
 
+let compositionReceipt:
+	| {
+			readonly link: number;
+			readonly admission: number;
+			readonly revision: string;
+	  }
+	| undefined;
+
+export function noteCompositionRevision(revision: string | undefined): void {
+	compositionReceipt =
+		revision === undefined
+			? undefined
+			: { link: links, admission: admissions, revision };
+}
+
+/** Saved composition evidence is only valid for the link and login that sent it. */
+export function getCompositionRevision(): string | undefined {
+	return compositionReceipt?.link === links &&
+		compositionReceipt.admission === admissions
+		? compositionReceipt.revision
+		: undefined;
+}
+
 let streamSession = $state(0);
 
 /** Identity of the observed stream, not a count of status frames. */

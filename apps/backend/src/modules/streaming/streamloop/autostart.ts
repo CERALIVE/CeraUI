@@ -29,7 +29,6 @@ import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
 import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
-import type { Pipeline } from "../pipelines.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
@@ -118,20 +117,64 @@ export async function autoStartStream(
 		return;
 	}
 
-	// If the config is invalid, then we won't ever be able to start, so don't retry
-	const config = getConfig();
 	const startAudio = acceptStartAudio();
-	let c: {
-		pipeline: Pipeline;
-		srtlaAddr: string;
-		srtlaPort: number;
-		streamid: string;
-	};
-	try {
-		c = await validateConfig(config);
-	} catch (err) {
-		if (!current()) return;
-		logger.error("autostart failed", { err });
+	let prepared:
+		| {
+				readonly config: ReturnType<typeof getConfig>;
+				readonly endpoint: Awaited<ReturnType<typeof validateConfig>>;
+		  }
+		| undefined;
+	const starting = startStreamSession({
+		origin: "autostart",
+		admissionCurrent: current,
+		prepare: async (attemptId) => {
+			const config = { ...structuredClone(getConfig()), ...startAudio.config };
+			try {
+				prepared = {
+					config,
+					endpoint: await validateConfig(config, startAudio),
+				};
+			} catch {
+				return typedStartFailure(attemptId, "params", "start_invalid");
+			}
+			return undefined;
+		},
+		launch: async ({ attemptId }) => {
+			if (prepared === undefined)
+				throw new Error("Autostart launched without validated config");
+			const { config, endpoint: c } = prepared;
+			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
+			const launched = await startStream(
+				c.pipeline,
+				srtlaAddr,
+				c.srtlaPort,
+				c.streamid,
+				{},
+				attemptId,
+				undefined,
+				startAudio,
+				config,
+			);
+			if (!launched.success) {
+				throw new StreamStartFailure(
+					launched.failureClass !== undefined
+						? typedStartFailure(
+								attemptId,
+								launched.phase,
+								launched.failureClass,
+								launched.error,
+							)
+						: classifyStartFailure(launched.phase, launched.error, attemptId),
+				);
+			}
+		},
+	});
+	const result = await startAudio.whileInFlight(starting);
+	if (
+		result.result === "failed" &&
+		result.failure.class === "start_invalid" &&
+		current()
+	) {
 		try {
 			emitEvent("stream_autostart_failed", { reason: "start_invalid" });
 		} catch {
@@ -152,39 +195,7 @@ export async function autoStartStream(
 				retryState: "not_retriable",
 			},
 		);
-		return;
 	}
-
-	const starting = startStreamSession({
-		origin: "autostart",
-		admissionCurrent: current,
-		launch: async ({ attemptId }) => {
-			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
-			const launched = await startStream(
-				c.pipeline,
-				srtlaAddr,
-				c.srtlaPort,
-				c.streamid,
-				{},
-				attemptId,
-				undefined,
-				startAudio,
-			);
-			if (!launched.success) {
-				throw new StreamStartFailure(
-					launched.failureClass !== undefined
-						? typedStartFailure(
-								attemptId,
-								launched.phase,
-								launched.failureClass,
-								launched.error,
-							)
-						: classifyStartFailure(launched.phase, launched.error, attemptId),
-				);
-			}
-		},
-	});
-	const result = await startAudio.whileInFlight(starting);
 	if (result.result === "failed") {
 		logger.error("autostart failed", {
 			attemptId: result.attemptId,

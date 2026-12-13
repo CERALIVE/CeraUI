@@ -302,8 +302,8 @@ test` behaves exactly as before.
 ### Pull Request Build Check E2E
 
 `.github/workflows/build-check.yml` builds the frontend once in `setup-e2e`, uploads
-the resulting `frontend-dist`, and fans functional E2E coverage across the
-desktop/mobile × two-shard matrix. The setup job caches only Playwright browser
+the resulting `frontend-dist`, and fans functional E2E coverage across five
+desktop and three mobile shard lanes. The setup job caches only Playwright browser
 binaries, keyed by the exact version reported by the installed Playwright CLI;
 it does not install runner-local OS packages.
 

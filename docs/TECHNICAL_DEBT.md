@@ -802,16 +802,18 @@ id: TD-live-audio-delay
 title: Live audio delay change
 track: 2
 status: resolved
-exit_criteria: capability:audio_live_switch
+exit_criteria: `cd apps/backend && bun test ./src/tests/no-audio-start.test.ts -t 'live audio delay'`
 owner: ceraui-team
 registered_at: 2026-06-17
-resolved_at: 2026-06-17
-unblock: cerastream advertises audio_live_switch=true and reload-config accepts audio.delay_ms mid-stream; replace the Audio dialog "coming soon" affordance (data-debt-id="TD-live-audio-delay") with an enabled control and flip this entry to resolved.
+resolved_at: 2026-12-08
+unblock: Require engine confirmation of the live delay, then persist and broadcast the confirmed value. State refusals, including legacy negative delays that can only apply at the next Start.
 ```
 
-Resolved in Task 19 (cerastream `reload-config.audio.delay_ms`). The Audio dialog
-delay slider is now enabled while streaming; the `coming-soon` affordance and
-`data-debt-id` marker are removed from `AudioDialog.svelte`.
+The Live summary now opens Audio Settings while streaming. The dialog applies
+and saves only the confirmed delay; codec, source and backend remain locked.
+A No Audio launch offers only a save for the next Start with audio.
+A legacy engine cannot confirm a live delay. The dialog offers Save for next
+start; a stale or direct live request cannot change the saved delay.
 
 ---
 

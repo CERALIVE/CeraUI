@@ -38,8 +38,8 @@ renders an unknown code with `timeline.unknown.title`
 |---|---|
 | Each registry params schema is a `z.strictObject` | `src/schemas/events.schema.ts:107-279` |
 | Text fields are `z.string().max(1024)` | `events.schema.ts:42` |
-| The emitter parses params with the code's schema and drops the event on failure | `apps/backend/src/modules/events/emit.ts:158-161` |
-| The emitter passes params through `logRedact` before storage | `apps/backend/src/modules/events/emit.ts:113` |
+| The emitter parses params with the code's schema and drops the event on failure | `apps/backend/src/modules/events/emit.ts:169-172` |
+| The emitter passes params through `logRedact` before storage | `apps/backend/src/modules/events/emit.ts:121` |
 
 `logRedact` masks what its key and text rules in
 `apps/backend/src/helpers/logger.ts` match.

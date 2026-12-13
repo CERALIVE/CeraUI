@@ -34,12 +34,17 @@ Rebase onto `origin/<canonical>` between waves (Rule B); conflicts STOP-and-surf
 R2 is a COMPLEMENT to Rule C ("one focused PR per repo"), not an override.
 
 The Build Check E2E topology is intentionally split: `setup-e2e` builds and
-uploads the frontend and caches only Playwright browser binaries, while four
+uploads the frontend and caches only Playwright browser binaries, while eight
 isolated runners install their own Playwright OS dependencies: desktop shards
-1–3 and mobile shard 1. The matrix `include` row carries each project's `total`
-so the functional command and `-of-<total>` blob artifact names remain
-project-correct. Browser cache keys use the exact installed Playwright CLI
-version, and the four lanes retain unique blob artifacts for the merged report. The
+1 to 5 and mobile shards 1 to 3. The matrix `include` row carries each project's
+`total` so the functional command and `-of-<total>` blob artifact names remain
+project-correct. Each project's `total` follows its measured test time, not its
+test count: Playwright splits a project's shards by test count, and on
+2026-12-12 desktop needed 7,165 s and mobile 4,615 s of worker time, so the
+former single mobile lane set the length of the whole run. Re-measure from the
+lanes' JSON reports before changing a `total`. Browser cache keys use the exact
+installed Playwright CLI version, and the eight lanes retain unique blob
+artifacts for the merged report. The
 setup job also downloads the published `srtla` 4.2.0 amd64 `.deb`,
 verifies its pinned SHA-256 and Debian package metadata, extracts only its runtime
 payload, and uploads that payload as a one-day artifact. The backend unit lane

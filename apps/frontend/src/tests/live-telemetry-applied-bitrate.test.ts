@@ -57,6 +57,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getEncoderLoadSnapshot: () => undefined,
 	getIsConnected: () => true,
 	getIsStreaming: () => state.isStreaming,
+	getDeviceStopProgress: () => false,
 	getLinkTelemetry: () => state.linkTelemetry,
 	getLiveUplinkEvidence: () => undefined,
 	getManagedIngestAccounts: () => [],
