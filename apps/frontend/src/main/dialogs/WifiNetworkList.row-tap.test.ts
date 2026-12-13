@@ -265,7 +265,7 @@ describe("Forget is in the network's details, not next to Connect", () => {
 		expect(within(panel).getByRole("button", { name: "Forget" })).toBeTruthy();
 	});
 
-	it("drops the confirmation when the network's profile is replaced", async () => {
+	it("requires fresh confirmation when the original profile returns", async () => {
 		const { handlers, rerender } = setup([SAVED]);
 		await fireEvent.click(button(`Manage ${SAVED.ssid}`));
 		await fireEvent.click(button(`Forget ${SAVED.ssid}`));
@@ -280,7 +280,18 @@ describe("Forget is in the network's details, not next to Connect", () => {
 			}),
 		});
 		expect(noButton("Forget")).toBeNull();
+
+		await rerender({ iface: iface([SAVED]) });
+		expect(noButton("Forget")).toBeNull();
 		expect(handlers.onForget).not.toHaveBeenCalled();
+
+		await fireEvent.click(button(`Forget ${SAVED.ssid}`));
+		await rerender({ confirmForget: SAVED.ssid });
+		await fireEvent.click(button("Forget"));
+		expect(handlers.onForget).toHaveBeenCalledExactlyOnceWith(
+			"uuid-cafe",
+			SAVED,
+		);
 	});
 
 	it("does not confirm a Forget the list did not ask for", () => {
