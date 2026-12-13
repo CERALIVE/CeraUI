@@ -366,13 +366,13 @@
 	},
 	"live.preview.encode.activeHardware": {
 		"value": "{element} — hardware",
-		"locales": ["es", "pt-BR"],
-		"reason": "Only interpolation plus hardware; es live.education.field.codec.body likewise uses \"por hardware\" in translated prose; Only interpolation plus hardware; pt-BR timeline.hardware_identity_drift.title reads \"Hardware diferente das configurações\"."
+		"locales": ["pt-BR"],
+		"reason": "Only interpolation plus hardware; pt-BR timeline.hardware_identity_drift.title reads \"Hardware diferente das configurações\"."
 	},
 	"live.preview.encode.activeSoftware": {
 		"value": "{element} — software",
-		"locales": ["es", "pt-BR"],
-		"reason": "Only interpolation plus software; es devtools.newVersionDesc likewise uses \"actualización de software\" in translated prose; Only interpolation plus software; pt-BR updatingOverlay.title reads \"Atualizando o Software do Dispositivo\"."
+		"locales": ["pt-BR"],
+		"reason": "Only interpolation plus software; pt-BR updatingOverlay.title reads \"Atualizando o Software do Dispositivo\"."
 	},
 	"live.preview.tierMse": {
 		"value": "MSE",
