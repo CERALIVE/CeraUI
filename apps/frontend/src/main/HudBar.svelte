@@ -2,7 +2,6 @@
 import { formatBitrate, formatCurrent, formatRelativeTime, formatTemp, formatVoltage } from '@ceraui/i18n/formatters';
 import { getLocale, m } from '@ceraui/i18n/svelte';
 import ActivityIcon from '@lucide/svelte/icons/activity';
-import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
 import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
@@ -91,20 +90,6 @@ const primaryBitrateKbps = $derived(measuredKbps ?? (isLive ? hud.bitrateKbps : 
 const bitrateText = $derived(
 	primaryBitrateKbps != null ? formatBitrate(loc)(primaryBitrateKbps) : '—',
 );
-// Phones show the headline as "19.9" after an upload arrow: always Mbps, one
-// decimal, so the dropped unit cannot be confused with kbps. A positive rate
-// that would round to "0.0" reads "<0.1", never a measured zero. The accessible
-// name and the details sheet keep the exact value with its unit.
-const PHONE_BITRATE_STEP_KBPS = 100;
-const phoneMbps = (kbps: number) =>
-	(kbps / 1000).toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const phoneBitrateText = $derived(
-	primaryBitrateKbps == null || !Number.isFinite(primaryBitrateKbps)
-		? null
-		: primaryBitrateKbps > 0 && primaryBitrateKbps < PHONE_BITRATE_STEP_KBPS / 2
-			? `<${phoneMbps(PHONE_BITRATE_STEP_KBPS)}`
-			: phoneMbps(primaryBitrateKbps),
-);
 const bitrateHeading = $derived(isBitrateMeasured ? m["hud.bitrate"]() : m["hud.bitrateTarget"]());
 // Marks an unmeasured headline as the setpoint for text surfaces (accessible
 // name, live region) whose heading cannot carry that distinction visually.
@@ -136,12 +121,10 @@ const buffering = $derived(getBufferingState());
 const health = $derived(getStreamHealthState());
 const HealthIcon = $derived(HEALTH_ICON[health]);
 const healthIconColor = $derived(HEALTH_ICON_COLOR[health]);
-// The verdict's word shows only when it is news: Degraded or Dead. Healthy and
-// Unknown keep their icon (its shape, not just its colour) with the word as
-// title and accessible name. Not live, an Idle or Unknown verdict repeats the
-// lead badge, so it is left out.
+// On phones, keep warning words and hide the secondary idle/unknown verdict
+// when there is no live stream. Wider layouts retain all verdicts.
 const healthNeedsWord = $derived(health === 'degraded' || health === 'dead');
-const showHealth = $derived(isLive || (health !== 'idle' && health !== 'unknown'));
+const hideCompactHealth = $derived(!isLive && (health === 'idle' || health === 'unknown'));
 const healthLabel = $derived(
 	health === 'healthy'
 		? m["hud.healthHealthy"]()
@@ -423,7 +406,7 @@ $effect(() => {
 					<button
 						{...props}
 						type="button"
-						aria-labelledby={!showHealth
+						aria-labelledby={lifecycle === 'idle' && health === 'idle'
 							? `${detailsDescriptionId}-lifecycle`
 							: `${detailsDescriptionId}-lifecycle ${detailsDescriptionId}-health`}
 						aria-describedby={detailsDescriptionId}
@@ -457,20 +440,17 @@ $effect(() => {
 							</span>
 						{/if}
 
-						<!-- Stream-health indicator: icon SHAPE (never color alone), with the word
-						     shown for Degraded and Dead and the accessible name and title always. -->
-						{#if showHealth}
-							<span
-								data-testid="stream-health"
-								data-state={health}
-								class="inline-flex min-w-0 items-center gap-1"
-								title="{m["hud.streamHealth"]()}: {healthLabel}"
-							>
-								<HealthIcon class={cn('size-3.5 shrink-0', healthIconColor)} aria-hidden="true" />
-								<span id={`${detailsDescriptionId}-health`} class={healthNeedsWord ? 'min-w-0 truncate text-[0.7rem] font-semibold' : 'sr-only'}>{healthLabel}</span>
-								<span class="sr-only">{m["hud.streamHealth"]()}</span>
-							</span>
-						{/if}
+						<!-- Keep the health word on wider screens and for phone warnings. -->
+						<span
+							data-testid="stream-health"
+							data-state={health}
+							class={cn('inline-flex min-w-0 items-center gap-1', hideCompactHealth && 'max-sm:hidden')}
+							title="{m["hud.streamHealth"]()}: {healthLabel}"
+						>
+							<HealthIcon class={cn('size-3.5 shrink-0', healthIconColor)} aria-hidden="true" />
+							<span id={`${detailsDescriptionId}-health`} class={cn('min-w-0 truncate text-[0.7rem] font-semibold', !healthNeedsWord && 'max-sm:sr-only')}>{healthLabel}</span>
+							<span class="sr-only">{m["hud.streamHealth"]()}</span>
+						</span>
 					</span>
 
 					{#if healthReason}
@@ -510,14 +490,7 @@ $effect(() => {
 					{#if bitrateDimmed}
 						<ClockIcon class="size-3 shrink-0" aria-hidden="true" />
 					{/if}
-					{#if phoneBitrateText}
-						<span class="inline-flex items-center gap-0.5 sm:hidden">
-							<ArrowUpIcon class="size-3 shrink-0" aria-hidden="true" /><span dir="ltr">{phoneBitrateText}</span>
-						</span>
-						<span class="hidden sm:inline">{bitrateText}</span>
-					{:else}
-						{bitrateText}
-					{/if}
+					{bitrateText}
 					{#if showTargetQualifier}
 						<!-- Below `sm` the strip shows the headline alone; the target and
 						     the limit stay in the accessible name and the details sheet. -->

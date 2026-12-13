@@ -522,7 +522,7 @@ describe("HudBar health honesty (Todo 19) — idle dot + tri-state tiles", () =>
 
 	it("idle renders a calm idle dot (data-state=idle), never the dead cross", () => {
 		state.health = "idle";
-		state.hud = makeHud({ isStreaming: true });
+		state.hud = makeHud({ isStreaming: false });
 		render(HudBar);
 		const dot = screen.getByTestId("stream-health");
 		expect(dot.getAttribute("data-state")).toBe("idle");
@@ -530,11 +530,13 @@ describe("HudBar health honesty (Todo 19) — idle dot + tri-state tiles", () =>
 		expect(dot.textContent).toContain("Idle");
 	});
 
-	it("leaves an idle verdict off the strip while not live: the lead badge says it", () => {
+	it("hides the duplicate idle verdict only on the phone strip", () => {
 		state.health = "idle";
 		state.hud = makeHud({ isStreaming: false });
 		render(HudBar);
-		expect(screen.queryByTestId("stream-health")).toBeNull();
+		expect(classesOf(screen.getByTestId("stream-health"))).toContain(
+			"max-sm:hidden",
+		);
 		const trigger = compactStrip().querySelector("button");
 		expect(trigger?.getAttribute("aria-labelledby")?.split(" ")).toHaveLength(
 			1,
@@ -803,7 +805,7 @@ describe("HUD strip trims", () => {
 		["healthy", "Healthy"],
 		["unknown", "Unknown"],
 	] as const)(
-		"shows a live %s verdict as its icon, the word as name and title",
+		"uses the icon with an accessible label for a live %s verdict on phones",
 		(health, word) => {
 			state.health = health;
 			state.hud = makeHud({ isStreaming: true, bitrateKbps: 4100 });
@@ -811,7 +813,9 @@ describe("HUD strip trims", () => {
 			const indicator = screen.getByTestId("stream-health");
 			expect(indicator.title).toContain(word);
 			expect(indicator.querySelector("svg")).not.toBeNull();
-			expect(classesOf(healthWord() as HTMLElement)).toEqual(["sr-only"]);
+			expect(classesOf(healthWord() as HTMLElement)).toContain(
+				"max-sm:sr-only",
+			);
 			expect(healthWord()?.textContent).toBe(word);
 		},
 	);
@@ -832,28 +836,21 @@ describe("HUD strip trims", () => {
 	});
 
 	it.each([
-		[19900, "19.9", "19.9 Mbps"],
-		[850, "0.9", "850 kbps"],
-		[4000, "4.0", "4 Mbps"],
-		[20, "<0.1", "20 kbps"],
-		[49, "<0.1", "49 kbps"],
-		[50, "0.1", "50 kbps"],
-		[0, "0.0", "0 kbps"],
+		[19900, "19.9 Mbps"],
+		[850, "850 kbps"],
+		[4000, "4 Mbps"],
+		[20, "20 kbps"],
+		[49, "49 kbps"],
+		[50, "50 kbps"],
+		[0, "0 kbps"],
 	] as const)(
-		"shows %i kbps on phones as an arrow and %s, always in Mbps",
-		(kbps, phone, full) => {
+		"keeps both the value and unit of %i kbps visible at every width",
+		(kbps, full) => {
 			state.hud = makeHud({ isStreaming: true, bitrateKbps: kbps });
 			render(HudBar);
 			const chip = stripBitrate();
-			const short = chip.querySelector<HTMLElement>(".sm\\:hidden");
-			if (!short) throw Error("missing phone bitrate");
-			expect(short.textContent?.trim()).toBe(phone);
-			expect(short.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
-				"true",
-			);
-			const long = chip.querySelector<HTMLElement>(".sm\\:inline");
-			expect(long?.textContent?.trim()).toBe(full);
-			expect(classesOf(long as HTMLElement)).toContain("hidden");
+			expect(chip.textContent?.trim()).toBe(full);
+			expect(chip.querySelector("svg")).toBeNull();
 			expect(chip.getAttribute("aria-label")).toContain(full);
 		},
 	);

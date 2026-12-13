@@ -41,7 +41,11 @@ const TOL = 1;
 
 type Box = { left: number; right: number; width: number };
 
-async function installSocket(page: Page, current: () => Form) {
+async function installSocket(
+	page: Page,
+	current: () => Form,
+	netif?: Record<string, { ip: string; tp: number; enabled: boolean }>,
+) {
 	let route: WebSocketRoute | undefined;
 	let lastStatus: Record<string, unknown> | undefined;
 	let lastConfig: Record<string, unknown> | undefined;
@@ -68,6 +72,7 @@ async function installSocket(page: Page, current: () => Form) {
 				if (frame.sensors) {
 					frame.sensors = { "SoC temperature": 45, "SoC voltage": 5, "SoC current": 1 };
 				}
+				if (netif && frame.netif) frame.netif = netif;
 				if (frame.status) {
 					lastStatus = frame.status;
 					frame.status = status(frame.status);
@@ -103,6 +108,43 @@ async function installSocket(page: Page, current: () => Form) {
 		},
 	};
 }
+
+test("HUD counts only the links that do not fit and lists all links in Status", { tag: "@desktop-only" }, async ({ page }) => {
+	const names = Array.from({ length: 6 }, (_, i) => `wired-test-${i + 1}`);
+	const netif = Object.fromEntries(
+		names.map((name, i) => [name, { ip: `192.0.2.${i + 1}`, tp: 0, enabled: true }]),
+	);
+	const socket = await installSocket(page, () => "measured", netif);
+	await page.setViewportSize({ width: 320, height: 844 });
+	await page.goto("/");
+	await ensureAuthenticated(page);
+	const strip = page.locator("[data-hud-region]:visible").first();
+	await expect(strip).toBeVisible();
+	socket.sendHealth();
+	await expect(strip.getByTestId("stream-health-reason")).toBeVisible();
+
+	const links = strip.getByRole("img", { name: /^Network L[1-6]:/ });
+	const more = strip.getByTestId("strip-links-more");
+	await expect(strip.locator("[data-link-badge]")).toHaveCount(names.length);
+	await expect(more).toBeVisible();
+	const visibleCount = await links.count();
+	expect(visibleCount).toBeLessThan(names.length);
+	await expect(more).toHaveText(`+${names.length - visibleCount}`);
+	await expect(more).toHaveAccessibleName(`Links not shown: ${names.length - visibleCount}`);
+
+	await more.click();
+	const details = page.getByRole("dialog", { name: "Status", exact: true });
+	await expect(details).toBeVisible();
+	for (const name of names) {
+		await expect(details.getByText(name, { exact: true })).toBeVisible();
+	}
+	await page.keyboard.press("Escape");
+	await expect(details).toBeHidden();
+
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(links).toHaveCount(names.length);
+	await expect(more).toHaveCount(0);
+});
 
 async function measure(page: Page) {
 	return page.locator("[data-hud-region]").first().evaluate((strip) => {
