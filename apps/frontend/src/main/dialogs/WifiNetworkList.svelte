@@ -262,6 +262,7 @@ function askForget(ssid: string, uuid: string) {
 			{const isDisconnecting = $derived(!!activeUuid && disconnecting === activeUuid)}
 			{const isForgetting = $derived(!!managedUuid && forgetting === managedUuid)}
 			{const osBusy = $derived(!!connecting || !!disconnecting || !!forgetting)}
+			{const forgetBlocked = $derived(ifaceBusy || osBusy || opPending)}
 			{const expanded = $derived(pendingNew?.ssid === network.ssid)}
 			{const confirming = $derived(
 				confirmForget === network.ssid &&
@@ -548,10 +549,10 @@ function askForget(ssid: string, uuid: string) {
 								aria-hidden={confirming ? undefined : 'true'}
 								class={cn('ms-auto transition-colors', !confirming && 'invisible')}
 								data-testid={confirming ? 'wifi-forget-confirm' : undefined}
-								disabled={!confirming || ifaceBusy || osBusy}
+								disabled={!confirming || forgetBlocked}
 								inert={!confirming}
 								onclick={() => {
-									if (!confirming || ifaceBusy || osBusy) return;
+									if (!confirming || forgetBlocked) return;
 									detailsFor = undefined;
 									forgetTarget = undefined;
 									onForget(managedUuid, network);

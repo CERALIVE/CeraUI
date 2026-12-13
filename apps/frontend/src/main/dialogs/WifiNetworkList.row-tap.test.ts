@@ -13,6 +13,12 @@ import type { AvailableWifiNetwork, WifiInterface } from "@ceraui/rpc/schemas";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+	beginOperation,
+	clearOperation,
+	confirmOperation,
+} from "$lib/rpc/async-operation.svelte";
+
 import WifiNetworkList from "./WifiNetworkList.svelte";
 
 const net = (
@@ -157,6 +163,34 @@ describe("a tap on the row joins", () => {
 });
 
 describe("Forget is in the network's details, not next to Connect", () => {
+	it("keeps Forget confirmation intact after reopening during a station operation", async () => {
+		const key = "wifi:0";
+		beginOperation(key, "HomeNetwork");
+		try {
+			// Reopening resets the dialog's local intents, not its shared operation.
+			const { handlers, rerender } = setup([SAVED]);
+			await fireEvent.click(button(`Manage ${SAVED.ssid}`));
+			await fireEvent.click(button(`Forget ${SAVED.ssid}`));
+			await rerender({ confirmForget: SAVED.ssid });
+			const confirm = button("Forget");
+			await fireEvent.click(confirm);
+			expect(handlers.onForget).not.toHaveBeenCalled();
+			expect(confirm.disabled).toBe(true);
+			expect(button("Close").disabled).toBe(false);
+
+			confirmOperation(key);
+			await rerender({});
+			expect(confirm.disabled).toBe(false);
+			await fireEvent.click(confirm);
+			expect(handlers.onForget).toHaveBeenCalledExactlyOnceWith(
+				"uuid-cafe",
+				SAVED,
+			);
+		} finally {
+			clearOperation(key);
+		}
+	});
+
 	it("blocks Forget when the adapter becomes busy after consent", async () => {
 		const { handlers, rerender } = setup([SAVED]);
 		await fireEvent.click(button(`Manage ${SAVED.ssid}`));
