@@ -971,13 +971,8 @@ function isSessionActive(s: PreviewStatus): boolean {
 let appliedSource: string | undefined;
 let appliedSourceTracked = false;
 
-// Follow the APPLIED (broadcast-confirmed) config.source. When the operator's
-// source selection is acknowledged by the backend AND the preview is actively
-// running, tear the dial down and redial with a fresh token so the preview shows
-// the newly applied input. `getConfig()` is the settled edge (the field-sync lock
-// releases to the applied value), so no extra debounce is needed here. We deliberately
-// watch ONLY the applied source — never an optimistic local edit — so the preview
-// never redials on the field-sync pending phase. Disabled or idle → no-op.
+// Follow only the APPLIED (broadcast-confirmed) config.source, not a pending pick.
+// Restart an active dial, or unblock an enabled preview that was waiting for a source.
 $effect(() => {
 	const source = getConfig()?.source;
 	untrack(() => {
@@ -988,7 +983,14 @@ $effect(() => {
 		}
 		if (source === appliedSource) return;
 		appliedSource = source;
-		if (!enabled || !isSessionActive(status)) return;
+		if (!enabled) return;
+		if (source !== undefined && closeReason === 'noSourceApplied') {
+			resetLadder();
+			// The availability effect owns the dial once this band clears.
+			closeReason = null;
+			return;
+		}
+		if (!isSessionActive(status)) return;
 		// A new source retries from the top of the ladder (WebRTC first).
 		resetLadder();
 		// stop()/start() each bump the connection generation, so an in-flight mint

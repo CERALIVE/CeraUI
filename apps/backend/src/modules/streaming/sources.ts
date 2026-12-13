@@ -1357,7 +1357,7 @@ export function getSessionSeenDeviceSnapshots(): ReadonlyMap<
 
 /** Injected fetcher so the cache is exercisable without a real engine. */
 export interface EngineDeviceCacheDeps {
-	fetchEngineDevices: () => Promise<ListDevicesResult>;
+	fetchEngineDevices: (current: () => boolean) => Promise<ListDevicesResult>;
 }
 
 const defaultEngineDeviceCacheDeps: EngineDeviceCacheDeps = {
@@ -1415,12 +1415,13 @@ interface EngineDeviceProbe {
 async function probeEngineDevices(
 	deps: EngineDeviceCacheDeps,
 	current: () => boolean = () => true,
+	ownsDiagnostic: () => boolean = current,
 ): Promise<EngineDeviceProbe | undefined> {
 	const selectionToken = sourceSelectionToken;
 	const audioScan = audioCardScan?.complete ? audioCardScan : undefined;
 	const audioSequence = ++audioProbeSequence;
 	try {
-		const result = await deps.fetchEngineDevices();
+		const result = await deps.fetchEngineDevices(ownsDiagnostic);
 		// A caller torn down while the probe was in flight keeps nothing, not
 		// even the identities a later failed probe would fall back to.
 		if (!current()) return undefined;
@@ -1633,7 +1634,7 @@ export async function tryRefreshEngineDeviceCache(
 ): Promise<(() => boolean) | undefined> {
 	const latest = beginVideoObservation();
 	const authoritative = () => latest() && current();
-	const probe = await probeEngineDevices(deps, current);
+	const probe = await probeEngineDevices(deps, current, authoritative);
 	if (!latest()) return undefined;
 	if (owedHotplug !== undefined)
 		publishHotplug(owedHotplug.observed, probe, current);
@@ -2013,7 +2014,7 @@ export async function refreshSourcesForHotplug(
 	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
 	owed.observed = observed;
-	const probe = await probeEngineDevices(deps);
+	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	publishHotplug(observed, probe);
 }
@@ -2094,7 +2095,7 @@ async function runSignalRecheck(
 ): Promise<void> {
 	const latest = beginVideoObservation();
 	const observed = await observedForSourcesRebuild(hostObserved);
-	const probe = await probeEngineDevices(deps);
+	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	if (owedHotplug !== undefined) {
 		publishHotplug(observed, probe);

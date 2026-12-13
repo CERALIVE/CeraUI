@@ -1,5 +1,6 @@
 import type {
 	CerastreamClient,
+	CerastreamConnectionError,
 	EventParams,
 	StartParams,
 } from "@ceralive/cerastream";
@@ -38,11 +39,17 @@ export function evidenceHarness(
 	protectedAtBoot = false,
 	{
 		schemaVersion = "0.1.0",
+		instanceId,
 		connectPeer,
 		configStore,
+		logger,
+		onSessionConnectionLost,
 	}: {
 		readonly schemaVersion?: string;
+		readonly instanceId?: string | undefined;
 		readonly connectPeer?: CerastreamBackendDeps["connect"];
+		readonly logger?: CerastreamBackendDeps["logger"];
+		readonly onSessionConnectionLost?: CerastreamBackendDeps["onSessionConnectionLost"];
 		readonly configStore?: Pick<
 			CerastreamBackendDeps,
 			"getConfig" | "saveConfig"
@@ -77,6 +84,7 @@ export function evidenceHarness(
 	const clients: Array<{
 		client: CerastreamClient;
 		emit: (event: EventParams) => void;
+		disconnect: (error: CerastreamConnectionError) => void;
 		calls: string[];
 		closed: Promise<void>;
 	}> = [];
@@ -113,6 +121,9 @@ export function evidenceHarness(
 		}
 		const index = connection++;
 		let listener: ((event: EventParams) => void) | undefined;
+		let onDisconnect: NonNullable<
+			Parameters<CerastreamClient["subscribeEvents"]>[2]
+		>["onDisconnect"];
 		const calls: string[] = [];
 		const closed = Promise.withResolvers<void>();
 		const start = async (params: StartParams) => {
@@ -143,6 +154,7 @@ export function evidenceHarness(
 				protocol: "cerastream-ipc/1",
 				schema_version: schemaVersion,
 				engine_version: "fake",
+				...(instanceId === undefined ? {} : { instance_id: instanceId }),
 			},
 			start,
 			prepareStart: unused,
@@ -167,9 +179,10 @@ export function evidenceHarness(
 				stoppedBy = index;
 				return { state: "idle" };
 			},
-			subscribeEvents: async (params, callback) => {
+			subscribeEvents: async (params, callback, options) => {
 				calls.push("subscribe");
 				listener = callback;
+				onDisconnect = options?.onDisconnect;
 				if (index === 0) firstSubscription.resolve();
 				if (index === 0) await subscribeGate;
 				if (params?.topics?.includes("status")) {
@@ -194,6 +207,7 @@ export function evidenceHarness(
 					result: { subscribed: ["status"] },
 					close: () => {
 						calls.push("unsubscribe");
+						onDisconnect = undefined;
 					},
 				};
 			},
@@ -229,6 +243,11 @@ export function evidenceHarness(
 			calls,
 			closed: closed.promise,
 			emit: (event) => listener?.(event),
+			disconnect: (error) => {
+				const callback = onDisconnect;
+				onDisconnect = undefined;
+				void callback?.(error);
+			},
 		});
 		connected.resolve();
 		if (index === 0) await connectGate;
@@ -240,12 +259,15 @@ export function evidenceHarness(
 		getConfig: () => config,
 		saveConfig: () => undefined,
 		...configStore,
-		logger: {
+		logger: logger ?? {
 			debug: () => undefined,
 			info: () => undefined,
 			warn: () => undefined,
 			error: () => undefined,
 		},
+		...(onSessionConnectionLost === undefined
+			? {}
+			: { onSessionConnectionLost }),
 		bridge: {
 			notify: () => undefined,
 			notificationExists: () => false,
@@ -305,6 +327,7 @@ export function evidenceHarness(
 	});
 	return {
 		backend,
+		connect,
 		connected: connected.promise,
 		started: started.promise,
 		startDispatched: startDispatched.promise,

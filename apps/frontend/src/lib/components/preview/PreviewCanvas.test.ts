@@ -750,6 +750,53 @@ describe("PreviewCanvas", () => {
 		expect(FakeWebSocket.instances).toHaveLength(0);
 	});
 
+	it("resumes an enabled preview when HDMI is applied after no-source-applied", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+
+		const { getByTestId, queryByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+
+		const first = FakeWebSocket.instances[0];
+		assert(first);
+		first.onopen?.({});
+		expect(first.sent).toEqual([
+			JSON.stringify({ action: "start", tier: "webcodecs" }),
+		]);
+		first.onmessage?.({
+			data: JSON.stringify({
+				type: "preview-error",
+				reason: "no-source-applied",
+			}),
+		});
+		await tick();
+		expect(getByTestId("preview-unavailable").getAttribute("data-reason")).toBe(
+			"noSourceApplied",
+		);
+		expect(first.readyState).toBe(3);
+
+		setHarnessSource("video0");
+		await flush();
+
+		expect(queryByTestId("preview-unavailable")).toBeNull();
+		expect(getByTestId("preview-toggle").getAttribute("aria-pressed")).toBe(
+			"true",
+		);
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const retry = FakeWebSocket.instances[1];
+		assert(retry);
+		goLive(retry);
+		expect(retry.sent).toEqual([
+			JSON.stringify({
+				action: "start",
+				tier: "webcodecs",
+				input_id: "video0",
+			}),
+		]);
+		await tick();
+		expect(getByTestId("preview").getAttribute("data-status")).toBe("waiting");
+	});
+
 	it("dials exactly one live socket on a rapid double source change with a delayed mint (double-dial guard)", async () => {
 		// Controllable mint: capture each resolver so a restart lands while a mint is
 		// still in flight.

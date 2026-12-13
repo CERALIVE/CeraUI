@@ -9,8 +9,8 @@ on:
 env:
   NODE_VERSION: "26"
   # E2E fan-out. The union of project-specific shard lanes runs the same
-  # functional spec×project set as the unsharded run (458 invocations on
-  # 2026-07-13); a11y (desktop-only) runs once on desktop shard 1.
+  # functional spec×project set as the unsharded run (809 desktop + 859 mobile
+  # tests on 2026-12-12); a11y (desktop-only) runs once on desktop shard 1.
 
 permissions:
   contents: read
@@ -571,18 +571,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Lane counts follow each project's measured test time, not its test
+          # count: run 49024741074 spent 7,165 s on desktop and 4,615 s on mobile,
+          # and its single mobile lane set the whole run's length.
           - project: desktop
             shard: 1
-            total: 3
+            total: 5
           - project: desktop
             shard: 2
-            total: 3
+            total: 5
           - project: desktop
             shard: 3
-            total: 3
+            total: 5
+          - project: desktop
+            shard: 4
+            total: 5
+          - project: desktop
+            shard: 5
+            total: 5
           - project: mobile
             shard: 1
-            total: 1
+            total: 3
+          - project: mobile
+            shard: 2
+            total: 3
+          - project: mobile
+            shard: 3
+            total: 3
     env:
       TOTAL_SHARDS: ${{ matrix.total }}
       # The UI build identity the frontend artifact was built with (setup-e2e).

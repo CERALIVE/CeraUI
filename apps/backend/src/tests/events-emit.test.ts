@@ -173,6 +173,59 @@ test("one typed emit synchronously appends, journals and pushes one stamped reco
 	expect(h.seeds).toBe(1);
 });
 
+test("rapid Stop, Start, Stop records all three rows at their emission timestamps", () => {
+	const h = harness();
+	emitEvent("stream_stopped", { cause: "operator" });
+	h.setNow(17_000);
+	emitEvent("stream_started", {});
+	h.setNow(28_000);
+	emitEvent("stream_stopped", { cause: "operator", durationSec: 11 });
+
+	const expected = [
+		["stream_stopped", 10_000, { cause: "operator" }, undefined],
+		["stream_started", 17_000, {}, undefined],
+		[
+			"stream_stopped",
+			28_000,
+			{ cause: "operator", durationSec: 11 },
+			undefined,
+		],
+	];
+	const rows = () =>
+		h.stored.map(({ event }) => [
+			event.code,
+			event.at,
+			event.params,
+			event.suppressed,
+		]);
+	const immediate = rows();
+	h.advance(40_000);
+	expect(rows()).toEqual(expected);
+	expect(immediate).toEqual(expected);
+});
+
+test("a Start publishes the folded retry before itself", () => {
+	const h = harness();
+	const retry = {
+		class: "engine_unavailable",
+		phase: "connect",
+		maxAttempts: 5,
+	} as const;
+	emitEvent("stream_start_retrying", { ...retry, attempt: 1 });
+	h.setNow(12_100);
+	emitEvent("stream_start_retrying", { ...retry, attempt: 2 });
+	h.setNow(18_500);
+	emitEvent("stream_started", {});
+	h.advance(40_000);
+	expect(
+		h.stored.map(({ event }) => [event.code, event.at, event.suppressed]),
+	).toEqual([
+		["stream_start_retrying", 10_000, undefined],
+		["stream_start_retrying", 18_500, 1],
+		["stream_started", 18_500, undefined],
+	]);
+});
+
 test("three link_down occurrences fold to the latest trailing record with suppressed two", () => {
 	const h = harness();
 	emitEvent("link_down", { ...link, downSec: 1 });
@@ -375,8 +428,9 @@ test("a keyed event flushes the open stream window, is stored synchronously, and
 	const h = harness({
 		readEvents: () => h.stored.map(({ event }) => event),
 	});
-	emitEvent("stream_started", {});
+	emitEvent("stream_restored", {});
 	emitEvent("stream_reconfigured", { outcome: "streaming" });
+	expect(h.stored.map(({ event }) => event.code)).toEqual(["stream_restored"]);
 	expect(emitEventOnce("stream_config_change_ended", {}, "stream-a")).toBe(
 		true,
 	);
@@ -389,11 +443,12 @@ test("a keyed event flushes the open stream window, is stored synchronously, and
 	expect(
 		h.stored.map(({ event, sync }) => [event.code, event.params, sync]),
 	).toEqual([
-		["stream_started", {}, false],
+		["stream_restored", {}, false],
 		["stream_reconfigured", { outcome: "streaming" }, false],
 		["stream_config_change_ended", {}, true],
 		["stream_config_change_ended", {}, true],
 	]);
+	expect(h.stored[1]?.event.suppressed).toBe(1);
 	expect(h.stored[2]?.event.id).not.toContain("stream-a");
 });
 
