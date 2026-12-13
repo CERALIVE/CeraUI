@@ -156,6 +156,25 @@ let forgetTarget = $state<{ deviceId: string; ssid: string; uuid: string } | und
 
 const uid = $props.id();
 
+function activeProfileUuid(network: AvailableWifiNetwork, iface: WifiInterface | undefined) {
+	return network.active && iface?.saved[network.ssid] === iface?.conn ? iface?.conn : undefined;
+}
+
+$effect.pre(() => {
+	const target = forgetTarget;
+	if (!target || confirmForget !== target.ssid) return;
+	const network = networks.find((row) => row.ssid === target.ssid);
+	if (
+		target.deviceId === deviceId &&
+		network &&
+		(activeProfileUuid(network, iface) || getWifiUUID(network, iface)) === target.uuid
+	) return;
+
+	// Hiding the prompt alone would re-arm it if the original profile returns.
+	forgetTarget = undefined;
+	onConfirmForget(undefined);
+});
+
 function toggleDetails(ssid: string) {
 	detailsFor = detailsFor === ssid ? undefined : ssid;
 	if (confirmForget) onConfirmForget(undefined);
@@ -233,7 +252,7 @@ function askForget(ssid: string, uuid: string) {
 		{#each networks as network, rowIndex (network.ssid)}
 			{const uuid = $derived(getWifiUUID(network, iface))}
 			<!-- An already-active profile can be disconnected without scan security proof. -->
-			{const activeUuid = $derived(network.active && iface?.saved[network.ssid] === iface?.conn ? iface?.conn : undefined)}
+			{const activeUuid = $derived(activeProfileUuid(network, iface))}
 			{const managedUuid = $derived(activeUuid || uuid)}
 			{const opPending = $derived(isOperationPending(`wifi:${deviceId}`))}
 			{const isConnectRow = $derived(isPendingConnectRow(connecting, { ssid: network.ssid, uuid }))}
