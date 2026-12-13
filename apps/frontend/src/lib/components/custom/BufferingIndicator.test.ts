@@ -56,6 +56,21 @@ describe("BufferingIndicator (Task 34)", () => {
 		expect(el?.getAttribute("aria-label")).toContain("12");
 	});
 
+	it("gives the Status sheet the active buffering label and amount without a second live region", () => {
+		const state: BufferingState = {
+			active: true,
+			spooledBytes: 1024 * 1024 * 12,
+			dataHeadroomBytes: null,
+			diskWarning: false,
+		};
+		const { getByTestId, getByRole } = render(BufferingIndicator, {
+			props: { state, detailed: true },
+		});
+		expect(getByTestId("buffering-detail").textContent).toContain("Buffering");
+		expect(getByTestId("buffering-spooled").textContent).toBe("12 MB");
+		expect(getByRole("status").getAttribute("aria-live")).toBe("off");
+	});
+
 	it("renders nothing on recovery (active false)", () => {
 		const state: BufferingState = {
 			active: false,

@@ -6,7 +6,7 @@ import DatabaseBackupIcon from "@lucide/svelte/icons/database-backup";
 import type { BufferingState } from "$lib/stores/buffering.svelte";
 import { cn } from "$lib/utils";
 
-let { state, class: className }: { state: BufferingState | null; class?: string } = $props();
+let { state, detailed = false }: { state: BufferingState | null; detailed?: boolean } = $props();
 
 const loc = $derived(getLocale());
 const active = $derived(state?.active === true);
@@ -19,23 +19,24 @@ const ariaLabel = $derived(spooled ? `${label}, ${spooled}` : label);
 
 {#if active && state}
 	<span
-		data-testid="buffering-indicator"
+		data-testid={detailed ? "buffering-detail" : "buffering-indicator"}
 		role="status"
-		aria-label={ariaLabel}
+		aria-live={detailed ? "off" : undefined}
+		aria-label={detailed ? undefined : ariaLabel}
 		title={m["hud.bufferingHint"]()}
 		class={cn(
 			"bg-muted text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[0.7rem] font-medium sm:gap-1.5 sm:px-2.5",
-			className,
+			detailed && "flex-wrap self-start",
 		)}
 	>
 		<DatabaseBackupIcon class="size-3.5 shrink-0 motion-safe:animate-pulse" aria-hidden="true" />
 		<!-- Below `lg` the strip has no room for the words beside the verdict and
 		     the links: the icon and the amount show (below 360 px the icon alone), and
 		     the accessible name keeps it all. -->
-		<span class="sr-only font-semibold lg:not-sr-only">{m["hud.buffering"]()}</span>
-		<span class="hidden lg:inline">· {m["hud.bufferingStoreForward"]()}</span>
+		<span class={cn("font-semibold", !detailed && "sr-only lg:not-sr-only")}>{m["hud.buffering"]()}</span>
+		<span class={detailed ? undefined : "hidden lg:inline"}>· {m["hud.bufferingStoreForward"]()}</span>
 		{#if spooled}
-			<span class="hidden font-mono tabular-nums min-[360px]:inline" data-testid="buffering-spooled">{spooled}</span>
+			<span class={cn("font-mono tabular-nums", !detailed && "hidden min-[360px]:inline")} data-testid="buffering-spooled">{spooled}</span>
 		{/if}
 	</span>
 {/if}

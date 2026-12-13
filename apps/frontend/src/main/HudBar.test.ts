@@ -133,6 +133,7 @@ function compactStrip(): HTMLElement {
  *
  * `docs/agents/device-first-source-model-go-live-card.md` → "HUD 4-fact scope": the strip states exactly FOUR facts — the
  * lifecycle badge, the health verdict, the bitrate, and ONE temperature chip.
+ * The link overflow count summarizes the existing badges, not another metric.
  * Only the bitrate fact is `hud-`-keyed, and these three ids are all of it (the
  * headline plus its two qualifiers). Growing this list is a documented UX
  * regression, not a routine update — a budget is undone by good commits one at
@@ -832,6 +833,7 @@ describe("HUD strip trims", () => {
 		const word = healthWord();
 		if (!word) throw Error("missing health word");
 		expect(classesOf(word)).not.toContain("sr-only");
+		expect(classesOf(word)).not.toContain("max-sm:sr-only");
 		expect(classesOf(word)).toContain("truncate");
 	});
 
@@ -1012,9 +1014,12 @@ describe("HUD strip trims", () => {
 		}
 	});
 
-	it("shows no count when every badge fits or nothing is laid out", () => {
+	it("shows the no-data label instead of a count when there are no links", () => {
 		state.hud = makeHud({ isStreaming: true, bitrateKbps: 4100 });
 		render(HudBar);
+		expect(screen.getByTestId("strip-links").textContent?.trim()).toBe(
+			"No data",
+		);
 		expect(screen.queryByTestId("strip-links-more")).toBeNull();
 	});
 });

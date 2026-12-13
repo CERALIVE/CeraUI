@@ -39,7 +39,7 @@ const CASES: Case[] = [
 /** Sub-pixel rounding. */
 const TOL = 1;
 
-type Box = { left: number; right: number; width: number };
+type Box = { left: number; right: number; top: number; bottom: number; width: number };
 
 async function installSocket(
 	page: Page,
@@ -55,6 +55,7 @@ async function installSocket(
 			...frame,
 			is_streaming: true,
 			engine_bitrate: { applied_kbps: form.applied },
+			...(netif ? { buffering: { active: true, spooled_bytes: 12 * 1024 * 1024 } } : {}),
 			linkTelemetry:
 				form.measuredBps == null ? null : { links: [], measured_bps: form.measuredBps },
 		};
@@ -109,51 +110,15 @@ async function installSocket(
 	};
 }
 
-test("HUD counts only the links that do not fit and lists all links in Status", { tag: "@desktop-only" }, async ({ page }) => {
-	const names = Array.from({ length: 6 }, (_, i) => `wired-test-${i + 1}`);
-	const netif = Object.fromEntries(
-		names.map((name, i) => [name, { ip: `192.0.2.${i + 1}`, tp: 0, enabled: true }]),
-	);
-	const socket = await installSocket(page, () => "measured", netif);
-	await page.setViewportSize({ width: 320, height: 844 });
-	await page.goto("/");
-	await ensureAuthenticated(page);
-	const strip = page.locator("[data-hud-region]:visible").first();
-	await expect(strip).toBeVisible();
-	socket.sendHealth();
-	await expect(strip.getByTestId("stream-health-reason")).toBeVisible();
-
-	const links = strip.getByRole("img", { name: /^Network L[1-6]:/ });
-	const more = strip.getByTestId("strip-links-more");
-	await expect(strip.locator("[data-link-badge]")).toHaveCount(names.length);
-	await expect(more).toBeVisible();
-	const visibleCount = await links.count();
-	expect(visibleCount).toBeLessThan(names.length);
-	await expect(more).toHaveText(`+${names.length - visibleCount}`);
-	await expect(more).toHaveAccessibleName(`Links not shown: ${names.length - visibleCount}`);
-
-	await more.click();
-	const details = page.getByRole("dialog", { name: "Status", exact: true });
-	await expect(details).toBeVisible();
-	for (const name of names) {
-		await expect(details.getByText(name, { exact: true })).toBeVisible();
-	}
-	await page.keyboard.press("Escape");
-	await expect(details).toBeHidden();
-
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await expect(links).toHaveCount(names.length);
-	await expect(more).toHaveCount(0);
-});
-
 async function measure(page: Page) {
 	return page.locator("[data-hud-region]").first().evaluate((strip) => {
 		const box = (el: Element | null): Box | null => {
 			if (!el) return null;
 			const r = el.getBoundingClientRect();
-			return { left: r.left, right: r.right, width: r.width };
+			return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
 		};
 		const q = (sel: string) => strip.querySelector(sel);
+		const { left, right, top, bottom, width } = strip.getBoundingClientRect();
 		const bitrate = q('[data-testid="hud-bitrate"]') as HTMLElement;
 		const range = document.createRange();
 		range.selectNodeContents(bitrate);
@@ -161,20 +126,125 @@ async function measure(page: Page) {
 		const temperature = strip.querySelectorAll(':scope > [role="img"]');
 		const temp = temperature[temperature.length - 1] as HTMLElement;
 		const links = q('[data-testid="strip-links"]');
+		const more = q('[data-testid="strip-links-more"]');
 		return {
-			strip: { ...box(strip), clientWidth: strip.clientWidth, scrollWidth: strip.scrollWidth },
+			strip: { left, right, top, bottom, width, clientWidth: strip.clientWidth, scrollWidth: strip.scrollWidth },
 			lifecycle: box(q('[id$="-lifecycle"]')),
 			health: box(q('[data-testid="stream-health"]')),
 			reason: box(q('[data-testid="stream-health-reason"]')),
 			bitrate: { ...box(bitrate), clientWidth: bitrate.clientWidth, scrollWidth: bitrate.scrollWidth },
+			bitrateBox: box(bitrate),
 			bitrateText: { left: text.left, right: text.right, width: text.width },
 			temp: { ...box(temp), text: temp.textContent ?? "" },
+			tempBox: box(temp),
 			links: box(links),
+			linksArea: box(q('[data-testid="strip-links-area"]')),
+			buffering: box(q('[data-testid="buffering-indicator"]')),
+			more: box(more),
+			moreText: more?.textContent?.trim() ?? null,
 			badges: [...(links?.children ?? [])]
 				.filter((el) => getComputedStyle(el).visibility !== "hidden")
 				.map((el) => box(el))
 				.filter((b): b is Box => b != null && b.width > 0),
 		};
+	});
+}
+
+function inside(box: Box | null, area: Box | null): boolean {
+	return box !== null && area !== null &&
+		box.width > 0 && box.bottom > box.top &&
+		box.left >= area.left - TOL && box.right <= area.right + TOL &&
+		box.top >= area.top - TOL && box.bottom <= area.bottom + TOL;
+}
+
+const OVERFLOW_LOCALES = [
+	{ locale: "en", dir: "ltr", network: "Network", status: "Status", buffering: "Buffering", more: "Links not shown" },
+	{ locale: "de", dir: "ltr", network: "Netzwerk", status: "Status", buffering: "Pufferung", more: "Nicht angezeigte Links" },
+	{ locale: "ar", dir: "rtl", network: "الشبكة", status: "الحالة", buffering: "التخزين المؤقت", more: "روابط غير معروضة" },
+];
+
+for (const c of OVERFLOW_LOCALES) {
+	test(`buffering HUD fits whole links and counts overflow across resize (${c.locale})`, { tag: "@desktop-only" }, async ({ page }) => {
+		const names = Array.from({ length: 6 }, (_, i) => `wired-test-${i + 1}`);
+		const netif = Object.fromEntries(
+			names.map((name, i) => [name, { ip: `192.0.2.${i + 1}`, tp: 0, enabled: true }]),
+		);
+		const socket = await installSocket(page, () => "measured", netif);
+		await page.addInitScript((code: string) => localStorage.setItem("locale", JSON.stringify({ code })), c.locale);
+		await page.setViewportSize({ width: 320, height: 844 });
+		await page.goto("/");
+		await ensureAuthenticated(page);
+		await expect(page.locator("html")).toHaveAttribute("dir", c.dir);
+		const strip = page.locator("[data-hud-region]").first();
+		const trigger = strip.getByRole("button");
+		await expect(strip).toBeVisible();
+		const triggerId = (await trigger.getAttribute("id")) ?? "";
+		if (!triggerId) throw new Error("The Status trigger has no instance ID");
+		socket.sendHealth();
+		await expect(strip.getByTestId("stream-health")).toHaveAttribute("data-state", "degraded");
+		await expect(strip.getByTestId("buffering-indicator")).toBeVisible();
+		await expect(strip.locator("[data-link-badge]")).toHaveCount(names.length);
+
+		const links = strip.getByRole("img", { name: new RegExp(`^${c.network} L[1-6]:`) });
+		const more = strip.getByTestId("strip-links-more");
+		async function checkWidth(width: number, fit: "overflow" | "partial" | "all") {
+			await page.setViewportSize({ width, height: 844 });
+			await expect(trigger).toHaveAttribute("id", triggerId);
+			let visible = 0;
+			await expect.poll(async () => {
+				const g = await measure(page);
+				visible = g.badges.length;
+				const hidden = names.length - visible;
+				const rightFit = fit === "all" ? hidden === 0 : hidden > 0 && (fit !== "partial" || visible > 0);
+				const chips = [g.lifecycle, g.health, g.buffering, g.bitrateBox, g.linksArea, g.tempBox];
+				return {
+					fit: rightFit,
+					count: hidden === 0
+						? g.more === null
+						: g.moreText === `+${hidden}` && inside(g.more, g.linksArea),
+					wholeBadges: g.badges.every((badge) => inside(badge, g.links)),
+					chipsStayInStrip: g.strip.scrollWidth <= g.strip.clientWidth &&
+						chips.every((chip) => inside(chip, g.strip)),
+					chipsDoNotOverlap: chips.every((a, i) =>
+						a && chips.slice(i + 1).every((b) =>
+							b && (a.right <= b.left + TOL || b.right <= a.left + TOL))),
+				};
+			}, { message: `Complete badges and accurate count at ${width}px in ${c.locale}` }).toEqual({
+				fit: true,
+				count: true,
+				wholeBadges: true,
+				chipsStayInStrip: true,
+				chipsDoNotOverlap: true,
+			});
+			await expect(links).toHaveCount(visible);
+			if (fit === "all") {
+				await expect(more).toHaveCount(0);
+			} else {
+				await expect(more).toHaveAccessibleName(`${c.more}: ${names.length - visible}`);
+				await expect(more).toHaveAttribute("dir", "ltr");
+			}
+		}
+
+		await checkWidth(320, "overflow");
+		await expect(strip.getByTestId("buffering-spooled")).toBeHidden();
+		await more.click();
+		const details = page.getByRole("dialog", { name: c.status, exact: true });
+		await expect(details).toBeVisible();
+		for (const name of names) {
+			await expect(details.getByText(name, { exact: true })).toBeVisible();
+		}
+		const buffering = details.getByTestId("buffering-detail");
+		await expect(buffering.getByText(c.buffering, { exact: true })).toBeVisible();
+		await expect(buffering.getByTestId("buffering-spooled")).toHaveText(`${(12).toLocaleString(c.locale)} MB`);
+		await expect(buffering.getByTestId("buffering-spooled")).toBeVisible();
+		await details.getByRole("button", { name: "Close", exact: true }).click();
+		await expect(details).toBeHidden();
+
+		await checkWidth(360, "overflow");
+		await expect(strip.getByTestId("buffering-spooled")).toBeVisible();
+		await checkWidth(430, "partial");
+		await checkWidth(900, "all");
+		await checkWidth(320, "overflow");
 	});
 }
 

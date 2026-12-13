@@ -609,6 +609,8 @@ $effect(() => {
 			<section class="flex flex-col gap-2">
 				<h3 class="text-muted-foreground mb-1 text-xs font-medium">{m["hud.streaming"]()}</h3>
 
+				<BufferingIndicator state={buffering} detailed />
+
 				<!-- 1. ONE verdict line: lifecycle status + health rollup verdict (Task 8/15) -->
 				<div class="flex flex-col gap-2 border-b py-2" data-testid="stream-health-detail" data-state={rollupState}>
 					<div class="flex items-center justify-between gap-3">

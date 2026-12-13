@@ -164,6 +164,12 @@ the bitrate, and ONE temperature chip. Voltage/current, per-link RTT/NAK/weight,
 and the bond constellation live ONLY in the expanded Sheet — adding a fifth
 compact-strip fact is a deliberate UX regression, not a tweak.
 
+The existing bonded-link badges may show `+N` when there is room for only a
+prefix or none of the badges. This counts badges hidden by layout, not links
+down, and the expanded Status sheet still lists all HUD links. When active
+buffering is compacted on phones, that sheet keeps its label and queued amount
+readable without a tooltip.
+
 The full strip is a native clickable label for its details button. The button's
 accessible name references the visible lifecycle and distinct health verdict;
 an idle lifecycle plus idle health is named Idle once. Link/bitrate/sensor
