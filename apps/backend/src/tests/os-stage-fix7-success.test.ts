@@ -19,7 +19,7 @@ import {
 } from "./helpers/orchestrator-runtime-harness.ts";
 import { settings, trustedEntry } from "./helpers/os-stage-fix6-trust.ts";
 import { harness } from "./helpers/os-stage-run-harness.ts";
-import { manifest } from "./helpers/os-stage-run-inputs.ts";
+import { osStageManifestAt } from "./helpers/os-stage-run-inputs.ts";
 
 afterEach(() => {
 	resetOrchestratorRuntimeForTest();
@@ -28,12 +28,14 @@ afterEach(() => {
 
 test("never replays a positive CLI exit after same-tick topology loss", async () => {
 	// Given Atlas's real zero-exit/open-output scenario through the runtime and production stage chain.
+	const now = Date.now();
+	const manifest = osStageManifestAt(now);
 	const h = await harness();
 	let dispatches = 0;
 	let jobs = 0;
 	const exits: number[] = [];
 	setOsStageEntryDepsForTest({
-		...trustedEntry,
+		...trustedEntry(manifest, now),
 		runJob: async (offer, control) => {
 			jobs++;
 			return runOsStageJob(offer, control, {

@@ -98,13 +98,13 @@ for (const populated of [false, true]) {
 }
 
 for (const seeded of [false, true]) {
-	test(`native discovery ${seeded ? "keeps a natively seeded row" : "publishes no row"} when hwsim reports no vendor/product`, async () => {
+	test(`native discovery ${seeded ? "keeps a natively seeded row" : "publishes a new row using its ifname"} when hwsim reports no vendor/product`, async () => {
 		const fixture = await wifiFrameFixture(true);
 		jest.useRealTimers();
 		const owner = "dc:a6:32:aa:bb:c0";
 		try {
 			resetWifiInterfaceDiscoveryForTest();
-			// Start as hwsim does: no row until the check seeds one.
+			// Exercise discovery with and without the native saved-profile seed.
 			removeWifiInterface(owner);
 			onWifiChange(() => {});
 			spyOn(exec, "execFileP").mockImplementation(async () => {
@@ -142,8 +142,16 @@ for (const seeded of [false, true]) {
 				: undefined;
 			await observeSavedProfileRadio("wlan0");
 
-			expect(getWifiInterfaceByMacAddress(owner)).toBe(row);
-			if (row) expect(getMacAddressForWifiInterface(row.id)).toBe(owner);
+			const published = getWifiInterfaceByMacAddress(owner);
+			if (row) {
+				expect(published).toBe(row);
+			} else {
+				expect(published?.ifname).toBe("wlan0");
+				expect(published?.hw).toBe("wlan0");
+				expect(published?.activeConn).toBe("test-ap");
+			}
+			if (!published) throw new Error("Native radio was not registered");
+			expect(getMacAddressForWifiInterface(published.id)).toBe(owner);
 		} finally {
 			removeWifiInterface(owner);
 			stopWifiUpdateLoopForTest();

@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test";
+import { resetConcurrentDiscoveryWitnessForTest } from "../../modules/wifi/wifi-concurrent-interface.ts";
 import {
 	radioIdentityReaders,
 	wifiRadioIdentity,
@@ -22,6 +23,10 @@ export async function fakeShadowSysfs(radios: () => readonly RadioFixture[]) {
 		const radio = radios().find((row) => row.ifname === ifname);
 		return radio ? `platform-equivalence-phy${radio.phy}` : undefined;
 	});
+	const udev = spyOn(
+		radioIdentityReaders,
+		"readUdevProperties",
+	).mockReturnValue(undefined);
 	const text = spyOn(radioIdentityReaders, "readText").mockImplementation(
 		async (path) => {
 			const radio = radios().find(
@@ -50,10 +55,15 @@ export async function fakeShadowSysfs(radios: () => readonly RadioFixture[]) {
 	return async () => {
 		wifiRadioObservation.stop();
 		await wifiRadioObservation.settled;
+		// Stopping preserves the last physical witnesses for the next sample.
+		wifiRadioObservation.reopenForTest();
+		// Discovery through this sysfs also recorded the hybrid first-discovery witness.
+		resetConcurrentDiscoveryWitnessForTest();
 		await wifiRadioIdentity.discover([]);
 		realpath.mockRestore();
 		text.mockRestore();
 		devicePath.mockRestore();
+		udev.mockRestore();
 		inventory.mockRestore();
 	};
 }

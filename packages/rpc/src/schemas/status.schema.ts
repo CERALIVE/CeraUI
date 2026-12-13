@@ -11,6 +11,7 @@ export { ROUTE_REASONS } from '@ceralive/cerastream/dist/constants.js';
 export type { SessionSwitchTarget } from '@ceralive/cerastream/dist/session-switch.js';
 
 import { modemListSchema } from './modems.schema';
+import { uplinkKindSchema } from './network.schema';
 import { audioSourceSchema, previewEncodeModeSchema } from './streaming.schema';
 import { lifecycleStateSchema } from './streaming-lifecycle.schema';
 import {
@@ -20,7 +21,7 @@ import {
 	updatingStatusSchema,
 } from './system.schema';
 import { updateOrchestratorWireStateSchema } from './update-orchestrator.schema';
-import { wifiStatusSchema } from './wifi.schema';
+import { wifiIncarnationSchema, wifiStatusSchema } from './wifi.schema';
 
 // Audio sources enum
 export const audioSourcesSchema = z.tuple([
@@ -65,12 +66,27 @@ export const resolvedAsrcReasonSchema = z.enum([
 ]);
 export type ResolvedAsrcReason = z.infer<typeof resolvedAsrcReasonSchema>;
 
+const audioMixExcludedInputSchema = z.object({
+	id: z.string(),
+	label: z.string(),
+	reason: z.enum(['unplugged', 'other_source']),
+});
+export type AudioMixExcludedInput = z.infer<typeof audioMixExcludedInputSchema>;
+
 // Full status message schema
 export const statusMessageSchema = z.object({
 	set_password: z.boolean().optional(),
 	is_streaming: z.boolean(),
 	audio_mix_active: z.boolean().optional(),
+	audio_mix_excluded: z.array(audioMixExcludedInputSchema).optional(),
+	// The running stream was started with "No audio", whatever pick is saved now.
+	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
+	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
+	stop_authority: z.boolean().optional(),
+	stop_restart_required: z.boolean().optional(),
+	stop_restart_recovered: z.boolean().optional(),
+	stop_outcome_id: z.string().nullable().optional(),
 	available_updates: availableUpdatesFieldSchema,
 	updating: updatingStatusSchema,
 	update_state: updateStateSchema.optional(),
@@ -160,6 +176,16 @@ export const linkTelemetryEntrySchema = z.object({
 	 * is `iface` + `port_label`.
 	 */
 	serial: z.string().optional(),
+	/**
+	 * Local display classification after socket confirmation. It may use the
+	 * interface name; null withdraws a previously shown class. Remote status
+	 * never carries it.
+	 */
+	verified_kind: uplinkKindSchema.nullable().optional(),
+	/** Local-only: equals the Wi-Fi roster incarnation of this socket's radio. */
+	wifi_incarnation: wifiIncarnationSchema.optional(),
+	/** Local-only non-Wi-Fi evidence, not the display fallback in verified_kind. */
+	summary_kind: z.enum(['ethernet', 'cellular']).optional(),
 	rtt_ms: z.number(),
 	nak_count: z.number(),
 	weight_percent: z.number(),
@@ -186,6 +212,10 @@ export type LinkTelemetryEntry = z.infer<typeof linkTelemetryEntrySchema>;
 
 export const linkTelemetryMessageSchema = z.object({
 	links: z.array(linkTelemetryEntrySchema),
+	/** Existing sender-read timestamp; absent on older snapshots and fixtures. */
+	lastReadMs: z.number().int().nonnegative().optional(),
+	/** Local-only: never infer Wi-Fi identity from a name when proof is missing. */
+	wifi_proof_required: z.literal(true).optional(),
 	/** The sender read was stale, even if the cached roster had zero rows. */
 	stale: z.literal(true).optional(),
 	/** Active links reported by the fresh sender control snapshot, not inferred from traffic or weight. */
@@ -451,7 +481,15 @@ export type UnclaimedAdapter = z.infer<typeof unclaimedAdapterSchema>;
 export const statusResponseSchema = z.object({
 	is_streaming: z.boolean().optional(),
 	audio_mix_active: z.boolean().optional(),
+	audio_mix_excluded: z.array(audioMixExcludedInputSchema).optional(),
+	// The running stream was started with "No audio", whatever pick is saved now.
+	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
+	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
+	stop_authority: z.boolean().optional(),
+	stop_restart_required: z.boolean().optional(),
+	stop_restart_recovered: z.boolean().optional(),
+	stop_outcome_id: z.string().nullable().optional(),
 	available_updates: availableUpdatesFieldSchema.optional(),
 	updating: updatingStatusSchema.optional(),
 	update_state: updateStateSchema.optional(),

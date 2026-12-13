@@ -240,9 +240,14 @@ export function matchesConcurrentDiscoveryBoot(boot: string): boolean {
 	return boot === discoveryBoot;
 }
 
+/** First discovery's same-boot witness; discovery's own test reset clears it. */
+export function resetConcurrentDiscoveryWitnessForTest(): void {
+	discoveryBoot = undefined;
+	firstDiscoveryNames = undefined;
+}
+
 export function resetConcurrentInterfaceDepsForTest(): void {
 	setConcurrentInterfaceDepsForTest(null, null);
 	selectedTargets.clear();
-	discoveryBoot = undefined;
-	firstDiscoveryNames = undefined;
+	resetConcurrentDiscoveryWitnessForTest();
 }

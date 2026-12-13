@@ -18,6 +18,7 @@ export { noteUiHeartbeat, setIdleStateFilePathForTest } from "./idle-state.ts";
 export async function getIdleStatus(input: {
 	readonly now: number;
 	readonly schedule: UpdateSettings["schedule"];
+	readonly staleService?: string;
 }): Promise<IdleEvaluation> {
 	let lastStreamEndedAt: number | null;
 	try {
@@ -40,7 +41,9 @@ export async function getIdleStatus(input: {
 			remote: hasActiveRemoteSession(input.now)
 				? input.now
 				: getLastRemoteCommandAt(),
-			ui: memory.ui,
+			// A focused tab sends passive heartbeats while Go Live waits for
+			// the updated engine. Stream and preview activity still block it.
+			ui: input.staleService === "cerastream.service" ? null : memory.ui,
 			startLease:
 				currentLifecycleHolder() === "streaming"
 					? input.now

@@ -168,6 +168,7 @@ async function renderCredentialRefusal(token: string): Promise<string> {
 	render(ModemLockSection, {
 		props: {
 			deviceId: "2",
+			adminDiscovered: true,
 			lock: deriveLockView({
 				lock_state: "locked",
 				lock_detail: { credential_configured: false },

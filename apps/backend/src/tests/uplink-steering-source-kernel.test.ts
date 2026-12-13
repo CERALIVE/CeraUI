@@ -122,14 +122,16 @@ for (const name of suites["uplink-steering-source-kernel.test.ts"]) {
 		let failRemoval = name === "orphan-cleanup-retry";
 		const applier = new UplinkSteeringApplier({
 			discoverRoutes: discoverOwnedUplinkRoutes,
-			ensureRoute: ensureUplinkRoute,
-			rollbackRoute: rollbackUplinkRoute,
-			removeRoute: (route) => {
+			ensureRoute: (route, current) =>
+				ensureUplinkRoute(route, { run, current }),
+			rollbackRoute: (receipt, current) =>
+				rollbackUplinkRoute(receipt, { run, current }),
+			removeRoute: (route, current) => {
 				if (failRemoval) {
 					failedSources.push(route.sourceAddress);
 					throw new Error("injected startup removal failure");
 				}
-				return removeUplinkRoute(route);
+				return removeUplinkRoute(route, { run, current });
 			},
 			applyRuleset: (ruleset) =>
 				runWithStdin("nft", ["-f", "-"], ruleset).then(() => {}),

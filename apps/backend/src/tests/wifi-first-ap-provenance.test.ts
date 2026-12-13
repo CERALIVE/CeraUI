@@ -16,7 +16,7 @@ import { reconcileWifiAdapterPolicies } from "../modules/wifi/wifi-adapter-recon
 import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
-import { replayFirstApState as replay } from "./helpers/wifi-first-ap-instances.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const completion of ["confirmation", "cleanup"] as const) {
 	test(`creation UUID is durable before add and retired after ${completion}`, async () => {
@@ -79,6 +79,7 @@ test("a refused creation-record write dispatches no add or activation", async ()
 	}
 });
 
+const replayOperator = await useFirstApRestart();
 test("observing an operator AP cannot create ownership or first-start provenance", async () => {
 	const f = await firstAp();
 	const uuid = "22222222-2222-4222-8222-222222222222";
@@ -95,7 +96,7 @@ test("observing an operator AP cannot create ownership or first-start provenance
 			"match.path": wifiRadioIdentity.state.rows.get("wlan0")?.devicePath ?? "",
 		};
 		expect(
-			await replay({
+			await replayOperator({
 				uuid,
 				settings: [[uuid, fields]],
 				autoconnect: [uuid],
@@ -115,6 +116,7 @@ test("observing an operator AP cannot create ownership or first-start provenance
 	}
 });
 
+const replayRenamed = await useFirstApRestart();
 test("a renamed failed first start retains creation evidence across restart", async () => {
 	const f = await firstAp();
 	const modes = getConfig().wifi_modes;
@@ -160,7 +162,7 @@ test("a renamed failed first start retains creation evidence across restart", as
 		});
 		const store: unknown = JSON.parse(await readFile(path, "utf8"));
 		expect(
-			await replay({
+			await replayRenamed({
 				uuid,
 				settings: [...f.settings],
 				autoconnect: [...f.autoconnect],

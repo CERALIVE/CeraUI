@@ -85,6 +85,10 @@ device change discards it. One `setCredentials` RPC performs verification before
 persistence; no second login is dispatched. Typed `admin_unreachable` and
 `credentials_rejected` results have distinct translated outcome bands.
 The draft is never echoed into a heading or outcome band.
+If the modem row arrives before its admin reading, the dialog keeps the draft
+editable but disables Sign in, including submission by Enter. The existing
+unavailable band explains why; the same draft can be submitted once discovery
+publishes the address.
 There is no reveal toggle and no autofill: `type="password"` +
 `autocomplete="off"`, and no `value` ATTRIBUTE, so the secret is never in the
 serialized document.

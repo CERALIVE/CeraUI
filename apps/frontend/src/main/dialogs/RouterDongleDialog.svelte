@@ -406,7 +406,7 @@ async function apply(control: ControlId, value: boolean) {
 }
 
 async function applyNetMode(mode: string) {
-	if (busy) return;
+	if (busy || !netMode?.selectable) return;
 	flow = beginRouterWrite({ kind: 'net-mode', mode });
 	try {
 		const result = await rpc.modems.setRouterNetMode({ device: deviceId, mode });
@@ -425,7 +425,7 @@ async function applyNetMode(mode: string) {
  * `subnetRewriteRequest` is the only shape this call site can build.
  *
  * Every terminal answer is rendered, `blocked` included. That outcome means the
- * dongle answered at NEITHER address, so it maps onto the outcome band's
+ * device could not confirm the write, so it maps onto the outcome band's
  * `unknown` kind — claiming a refusal there would assert the old settings are
  * intact, and claiming success would assert the new ones are.
  */
@@ -477,7 +477,7 @@ async function applySubnet() {
 		  two subtly different mounts of the same surface.
 		-->
 		{#snippet lockSection()}
-			<ModemLockSection {deviceId} {lock} />
+			<ModemLockSection {deviceId} {lock} adminDiscovered={admin !== undefined} />
 		{/snippet}
 
 		{#if admin === undefined}
@@ -645,8 +645,8 @@ async function applySubnet() {
 			     `children`, which render at `available` alone — so a firmware that
 			     declined to name its catalog (the bench unit's own 112008) says so in
 			     its own words rather than being handed a chip that fails on click.
-			     Only the reported arm is selectable, and even then the device
-			     re-checks the same capability before it writes. -->
+			     A reported catalog without a kernel default is a reading, not
+			     a set of buttons. The device re-checks both prerequisites on write. -->
 			<div class="space-y-3 border-t pt-5">
 				<CapabilitySection
 					name="dongle-net-mode"
@@ -659,22 +659,35 @@ async function applySubnet() {
 						<ul class="flex flex-wrap gap-1.5" data-testid="dongle-net-mode-list">
 							{#each netMode.modes as mode (mode.id)}
 								<li>
-									<button
-										class="rounded-md border px-2 py-0.5 font-mono text-xs transition-colors disabled:opacity-60 {mode.current
-											? 'border-primary/50 bg-primary/10 text-primary'
-											: 'text-muted-foreground hover:border-primary/40 hover:text-foreground'}"
-										data-current={mode.current ? 'true' : undefined}
-										data-named={mode.named ? 'true' : 'false'}
-										data-pending={pendingMode === mode.id ? 'true' : undefined}
-										data-testid={`dongle-net-mode-${mode.id}`}
-										disabled={mode.current || busy}
-										onclick={() => applyNetMode(mode.id)}
-										type="button"
-									>
+									{#snippet modeLabel()}
 										{mode.label}{#if mode.current}<span class="ms-1.5 font-sans"
 												>{m["network.routerCellular.netMode.current"]()}</span
 											>{/if}
-									</button>
+									{/snippet}
+									{#if netMode.selectable}
+										<button
+											class="rounded-md border px-2 py-0.5 font-mono text-xs transition-colors disabled:opacity-60 {mode.current
+												? 'border-primary/50 bg-primary/10 text-primary'
+												: 'text-muted-foreground hover:border-primary/40 hover:text-foreground'}"
+											data-current={mode.current ? 'true' : undefined}
+											data-named={mode.named ? 'true' : 'false'}
+											data-pending={pendingMode === mode.id ? 'true' : undefined}
+											data-testid={`dongle-net-mode-${mode.id}`}
+											disabled={mode.current || busy}
+											onclick={() => applyNetMode(mode.id)}
+											type="button"
+										>
+											{@render modeLabel()}
+										</button>
+									{:else}
+										<span
+											class="inline-block rounded-md border px-2 py-0.5 font-mono text-xs {mode.current
+												? 'border-primary/50 bg-primary/10 text-primary'
+												: 'text-muted-foreground'}"
+											data-current={mode.current ? 'true' : undefined}
+											data-testid={`dongle-net-mode-${mode.id}`}
+										>{@render modeLabel()}</span>
+									{/if}
 								</li>
 							{/each}
 						</ul>
@@ -749,12 +762,8 @@ async function applySubnet() {
 				/>
 			</div>
 		{:else}
-			<!-- WHY there is no control here is TWO different facts, and they must not
-			     share a sentence. A signed-out dongle withholds its operation blocks
-			     (`gateRouterAdminByLock`), so "nothing here applies a setting we could
-			     verify" would be a true statement about a device we have not asked
-			     yet — and it would send the operator looking for a hardware
-			     limitation instead of at the login directly above. -->
+			<!-- A missing route and a pending login are prerequisites, not a
+			     finding that the device supports no controls. -->
 			<div
 				class="bg-status-info/10 border-status-info/30 flex items-start gap-3 rounded-lg border p-3"
 				data-testid="dongle-no-controls"
@@ -763,9 +772,13 @@ async function applySubnet() {
 			>
 				<Info class="text-status-info mt-0.5 size-4 shrink-0" aria-hidden="true" />
 				<p class="text-muted-foreground text-xs">
-					{controlsLocked
-						? m["network.routerCellular.lock.controlsWithheld"]()
-						: m["network.routerCellular.control.none"]()}
+					{#if admin?.kernel_default_missing}
+						{m["network.routerCellular.control.routeMissing"]()}
+					{:else if controlsLocked}
+						{m["network.routerCellular.lock.controlsWithheld"]()}
+					{:else}
+						{m["network.routerCellular.control.none"]()}
+					{/if}
 				</p>
 			</div>
 		{/if}
@@ -795,21 +808,25 @@ async function applySubnet() {
 					     both units of an identical pair. -->
 					<p class="text-muted-foreground/80 text-xs" data-testid="dongle-admin-note">
 						{#if admin.reachable}
-							{m["network.routerCellular.adminAt"]({ url: admin.admin_url })}
+							{admin.kernel_default_missing
+								? admin.admin_url
+								: m["network.routerCellular.adminAt"]({ url: admin.admin_url })}
 						{:else}
 							{m["network.routerCellular.adminUnreachable"]()}
 						{/if}
 					</p>
-					<Button
-						class="w-fit gap-1"
-						data-testid="dongle-open-admin"
-						size="sm"
-						variant="outline"
-						onclick={openAdmin}
-					>
-						<ExternalLink class="size-3.5" aria-hidden="true" />
-						{m["network.routerCellular.adminOpen"]()}
-					</Button>
+					{#if !admin.kernel_default_missing}
+						<Button
+							class="w-fit gap-1"
+							data-testid="dongle-open-admin"
+							size="sm"
+							variant="outline"
+							onclick={openAdmin}
+						>
+							<ExternalLink class="size-3.5" aria-hidden="true" />
+							{m["network.routerCellular.adminOpen"]()}
+						</Button>
+					{/if}
 
 					<!-- The ONE journaled write here, and the only one that can cost the
 					     path to the device receiving it — so it is deliberately not a

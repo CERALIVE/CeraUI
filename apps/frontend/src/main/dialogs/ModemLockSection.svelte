@@ -98,9 +98,10 @@ interface Props {
 	deviceId: string;
 	/** The resolved lock, or `undefined` when this device has no login surface. */
 	lock: LockView | undefined;
+	adminDiscovered: boolean;
 }
 
-let { deviceId, lock }: Props = $props();
+let { deviceId, lock, adminDiscovered }: Props = $props();
 
 /**
  * The operator's typed credential. LOCAL, cleared after successful verification, and
@@ -147,7 +148,7 @@ const waitMinutes = $derived(
 		: undefined,
 );
 const canSubmit = $derived(
-	!busy && lock?.offersEntry === true && password.length > 0,
+	adminDiscovered && !busy && lock?.offersEntry === true && password.length > 0,
 );
 
 /** Armed by the first tap; nothing is dispatched until the second one. */

@@ -7,6 +7,7 @@ import {
 	expect,
 	jest,
 	mock,
+	onTestFinished,
 	spyOn,
 	test,
 } from "bun:test";
@@ -20,9 +21,16 @@ import {
 	rpcRequestSchema,
 	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
-import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
+import { AUDIO_SOURCE_AUTO, type StreamSource } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import * as config from "../modules/config.ts";
+import {
+	defaultArmedStreamMarkerDeps,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
+	readArmedStreamMarker,
+	writeArmedStreamMarker,
+} from "../modules/streaming/armed-stream-marker.ts";
 import {
 	getPendingAudioFollowAsrc,
 	getResolvedAsrc,
@@ -67,7 +75,7 @@ describe("session-switch admission through the real adapter and published UDS cl
 	const audioSwitch = spyOn(cerastreamBackend, "switchAudio");
 	const followSources = mock(() => ({
 		hardware: "rk3588" as const,
-		sources: [],
+		sources: [] as StreamSource[],
 	}));
 	const audioBroadcast = mock(() => undefined);
 	afterAll(() => {
@@ -94,7 +102,9 @@ describe("session-switch admission through the real adapter and published UDS cl
 			.mockReset()
 			.mockResolvedValue({ success: true, active_input: "candidate" });
 		audioSwitch.mockClear();
-		followSources.mockClear();
+		followSources
+			.mockReset()
+			.mockReturnValue({ hardware: "rk3588", sources: [] });
 		setStreamingProcedureDepsForTest({ getSourcesMessage: followSources });
 		resetAutoAudioState();
 		setResolvedAsrcFromStart("HDMI", "hdmi");
@@ -134,6 +144,12 @@ describe("session-switch admission through the real adapter and published UDS cl
 							continue;
 						}
 						requestReceived.resolve();
+						if (request.method === "switch-input") {
+							respond({
+								result: { active_input: "acknowledged-camera", mode: "manual" },
+							});
+							continue;
+						}
 						switch (reply.kind) {
 							case "rpc-error":
 								respond({
@@ -295,4 +311,97 @@ describe("session-switch admission through the real adapter and published UDS cl
 		expect(followSources).toHaveBeenCalledTimes(1);
 		expect(requests).toEqual(["hello", "list-switch-targets"]);
 	});
+
+	test.each([
+		{ path: "engine roster", anchor: "known", stableId: "usb:new-camera" },
+		{ path: "engine roster", anchor: "unknown", stableId: undefined },
+		{ path: "legacy registry", anchor: "known", stableId: "usb:new-camera" },
+		{ path: "legacy registry", anchor: "unknown", stableId: undefined },
+	])(
+		"persists the acknowledged picker camera / $path / $anchor anchor",
+		async ({ path, stableId }) => {
+			const legacyPath = path === "legacy registry";
+			const selected = "acknowledged-camera";
+			if (legacyPath)
+				legacy.mockResolvedValue({ success: true, active_input: selected });
+			reply = legacyPath
+				? { kind: "rpc-error", code: -32601 }
+				: {
+						kind: "roster",
+						value: {
+							switch_targets: [{ input_id: "candidate", kind: "capture" }],
+						},
+					};
+			followSources.mockReturnValue({
+				hardware: "rk3588",
+				sources: [
+					{
+						id: selected,
+						origin: "capture",
+						kind: "uvc_h264",
+						pipelineId: "libuvch264",
+						displayName: "New camera",
+						devicePath: "/dev/video2",
+						stableId,
+						modes: [],
+						supportsAudio: true,
+						supportsResolutionOverride: true,
+						supportsFramerateOverride: true,
+						audioKind: "selectable",
+						available: true,
+					},
+				],
+			});
+			const previousPin = pinnedLaunchedAudio();
+			const markerPath = defaultArmedStreamMarkerDeps.markerPath;
+			Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+				value: join(directory, "armed.json"),
+			});
+			onTestFinished(() => {
+				pinLaunchedAudio(previousPin);
+				Object.defineProperty(defaultArmedStreamMarkerDeps, "markerPath", {
+					value: markerPath,
+				});
+			});
+			const launch = {
+				source: "saved-camera",
+				source_stable_id: "usb:old-camera",
+				selected_video_input: "saved-camera",
+				pipeline: "hdmi",
+				asrc: "HDMI",
+				audio_inputs: undefined,
+				acodec: undefined,
+				audio_backend: undefined,
+				delay: undefined,
+			};
+			pinLaunchedAudio(launch);
+			writeArmedStreamMarker({
+				armedAt: 1,
+				bootId: "test-boot",
+				config: launch,
+			});
+
+			const result = await call(
+				switchInputProcedure,
+				{ input_id: "candidate" },
+				{ context: makeRpcContext() },
+			);
+			expect(result).toMatchObject({ success: true, active_input: selected });
+			expect(requests).toEqual(
+				legacyPath
+					? ["hello", "list-switch-targets"]
+					: ["hello", "list-switch-targets", "switch-input"],
+			);
+			for (const [record, pipeline] of [
+				[config.getConfig(), "libuvch264"],
+				[pinnedLaunchedAudio(), launch.pipeline],
+				[readArmedStreamMarker()?.config, launch.pipeline],
+			] as const) {
+				expect(record?.source).toBe(selected);
+				expect(record?.source_stable_id).toBe(stableId);
+				expect(record?.selected_video_input).toBe(selected);
+				expect(record?.pipeline).toBe(pipeline);
+			}
+		},
+	);
 });

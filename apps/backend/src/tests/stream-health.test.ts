@@ -99,6 +99,18 @@ describe("deriveStreamHealth — tri-state derivation", () => {
 			deriveStreamHealth({ ...HEALTHY, captureState: "normal" }).state,
 		).toBe("healthy");
 	});
+	test("a stopped network input does not report lost cameras", () => {
+		const health = deriveStreamHealth({
+			...HEALTHY,
+			captureState: "standby",
+			networkInput: true,
+		});
+		expect(health).toMatchObject({
+			state: "degraded",
+			reason: { component: "capture" },
+		});
+		expect(health.reason?.detail).not.toMatch(/camera/i);
+	});
 	test("healthy when process alive, frames advancing, all links active", () => {
 		const h = deriveStreamHealth(HEALTHY);
 		expect(h.state).toBe("healthy");

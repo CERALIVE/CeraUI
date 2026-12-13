@@ -44,7 +44,6 @@
  */
 
 import type { LifecycleState } from "@ceraui/rpc/schemas";
-
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
 import { emitEvent } from "../events/emit.ts";
@@ -53,6 +52,11 @@ import {
 	notificationRemove,
 } from "../ui/notifications.ts";
 import {
+	closeAdapterLeases,
+	recaptureAdapterLeases,
+} from "./adapter-leases.ts";
+import {
+	ARMED_STREAM_FIELDS,
 	type ArmedStreamConfig,
 	type ArmedStreamMarker,
 	type ArmedStreamMarkerDeps,
@@ -60,6 +64,7 @@ import {
 	clearArmedStreamMarker,
 	decideStreamRestoration,
 	defaultArmedStreamMarkerDeps,
+	pinnedLaunchedAudio,
 	RESTORATION_BOUND_MS,
 	RESTORATION_POLL_MS,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
@@ -76,26 +81,33 @@ import {
 import type { EngineRuntimeState } from "./streaming-backend.ts";
 
 /**
- * The stream-defining slice of the live config, captured verbatim.
+ * The stream-defining slice of the launched config, captured verbatim.
  *
  * It is the RUNNING configuration, which is not the same thing as `config.json`:
  * a save with no `apply_now` writes a restart-requiring field to disk while the
  * engine keeps encoding the previous one. Restoring from disk would therefore
  * apply an edit the operator explicitly deferred to their next start. The
  * snapshot is what makes restoration restore the stream that was interrupted.
+ * The saved config stands in only when no launch of this process is pinned.
  */
 export function captureArmedStreamConfig(): ArmedStreamConfig {
-	const config = getConfig();
+	const launched = pinnedLaunchedAudio();
+	const config = launched ?? getConfig();
 	const snapshot: Record<string, unknown> = {};
 	const copy = (key: keyof ArmedStreamConfig): void => {
 		const value = (config as unknown as Record<string, unknown>)[key];
 		if (value !== undefined) snapshot[key] = value;
 	};
-	copy("delay");
+	for (const key of ["delay", "acodec", "asrc", "audio_backend"] as const)
+		copy(key);
+	snapshot.audio_inputs = config.audio_inputs ?? null;
+	if (launched?.audio_physical_ids !== undefined)
+		snapshot.audio_physical_ids = launched.audio_physical_ids;
+	if (launched?.audio_unverified_ids !== undefined)
+		snapshot.audio_unverified_ids = launched.audio_unverified_ids;
+	if (launched?.audio_silenced) snapshot.audio_silenced = true;
 	copy("srt_latency");
 	copy("pipeline");
-	copy("acodec");
-	copy("asrc");
 	copy("relay_server");
 	copy("relay_account");
 	copy("relay_streamid_override");
@@ -113,6 +125,9 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("source_stable_id");
 	copy("selected_video_input");
 	copy("input_mode");
+	copy("composition");
+	copy("balancer");
+	copy("failover_rate_policy");
 	return snapshot as ArmedStreamConfig;
 }
 
@@ -145,11 +160,16 @@ export function armStreamRestoration(
 	}
 	const capture = options.captureConfig ?? captureArmedStreamConfig;
 	const now = options.now ?? Date.now;
+	const engineAttemptId =
+		options.captureConfig === undefined
+			? pinnedLaunchedAudio()?.engineAttemptId
+			: undefined;
 	writeArmedStreamMarker(
 		{
 			armedAt: now(),
 			bootId,
 			config: capture(),
+			...(engineAttemptId === undefined ? {} : { engineAttemptId }),
 			...(options.diagnostics === undefined
 				? {}
 				: { diagnostics: options.diagnostics }),
@@ -185,6 +205,7 @@ export interface StreamRestorationDeps {
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
+		readEligibleConfig: () => ArmedStreamConfig | undefined,
 	) => Promise<RestorationLaunchOutcome>;
 	readonly publish: (outcome: RestorationRunOutcome) => void;
 	readonly wait: (ms: number) => Promise<void>;
@@ -202,6 +223,11 @@ export interface StreamRestorationDeps {
 	readonly awaitRecovery: () => Promise<void>;
 }
 
+// A newer start has left idle before it publishes, and owns the holders from then.
+async function releaseUnownedHolders(): Promise<void> {
+	if (getStreamSessionSnapshot().state === "idle") await closeAdapterLeases();
+}
+
 /**
  * Launch the single restart attempt with the marker's snapshot.
  *
@@ -210,14 +236,20 @@ export interface StreamRestorationDeps {
  * upstream of the orchestrator that imports this module.
  */
 async function defaultLaunch(
-	config: ArmedStreamConfig,
+	_config: ArmedStreamConfig,
 	current: () => boolean,
+	readEligibleConfig: () => ArmedStreamConfig | undefined,
 ): Promise<RestorationLaunchOutcome> {
 	const [
 		{ validateConfig },
 		{ resolveSrtla },
-		{ prepareSrtlaIpAddresses },
+		{
+			followNetworkChanges,
+			prepareSrtlaIpAddresses,
+			stopFollowingNetworkChanges,
+		},
 		{ startStream },
+		{ restoredStartAudio },
 		{ startStreamSession },
 		{ StreamStartFailure, classifyStartFailure, typedStartFailure },
 	] = await Promise.all([
@@ -225,56 +257,138 @@ async function defaultLaunch(
 		import("./srtla.ts"),
 		import("./streamloop/session.ts"),
 		import("./streamloop/start-stream.ts"),
+		import("./start-audio.ts"),
 		import("./stream-session-orchestrator.ts"),
 		import("./start-failure-taxonomy.ts"),
 	]);
 
-	if (!current()) return { ok: false, reason: "start_cancelled" };
-	let resolved: Awaited<ReturnType<typeof validateConfig>>;
-	try {
-		resolved = await validateConfig({ ...config });
-		if (!current()) return { ok: false, reason: "start_cancelled" };
-		await prepareSrtlaIpAddresses(resolved.srtlaAddr);
-	} catch (error) {
-		defaultLogger.warn("stream restoration: the saved config is not usable", {
-			error,
-		});
-		return { ok: false, reason: "config_invalid" };
-	}
-
-	if (!current()) return { ok: false, reason: "start_cancelled" };
-	const result = await startStreamSession({
+	let invalidConfig = false;
+	let cancelled = false;
+	let preparedAddress: string | undefined;
+	const starting = startStreamSession({
 		origin: "restoration",
-		launch: async ({ attemptId }) => {
-			const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
-			const launched = await startStream(
-				resolved.pipeline,
-				srtlaAddr,
-				resolved.srtlaPort,
-				resolved.streamid,
-				{},
-				attemptId,
-				config,
-			);
-			if (!launched.success) {
+		admissionCurrent: () => current() && readEligibleConfig() !== undefined,
+		launch: async ({ attemptId, generation }) => {
+			const admittedConfig = current() ? readEligibleConfig() : undefined;
+			if (admittedConfig === undefined) {
+				cancelled = true;
 				throw new StreamStartFailure(
-					launched.failureClass !== undefined
-						? typedStartFailure(
-								attemptId,
-								launched.phase,
-								launched.failureClass,
-								launched.error,
-							)
-						: classifyStartFailure(launched.phase, launched.error, attemptId),
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"start_cancelled",
+					),
+					"idle",
 				);
 			}
+			const startAudio = restoredStartAudio(admittedConfig);
+			const unset = Object.fromEntries(
+				ARMED_STREAM_FIELDS.map((field) => [field, undefined]),
+			) as Partial<ArmedStreamConfig>;
+			const launchConfig = {
+				...unset,
+				...admittedConfig,
+				...startAudio.config,
+			};
+			const resolved = await validateConfig(launchConfig, startAudio).catch(
+				(error: unknown) => {
+					invalidConfig = true;
+					throw new StreamStartFailure(
+						typedStartFailure(
+							attemptId,
+							"params",
+							"start_invalid",
+							String(error),
+						),
+					);
+				},
+			);
+			if (preparedAddress !== resolved.srtlaAddr) {
+				await prepareSrtlaIpAddresses(resolved.srtlaAddr);
+				preparedAddress = resolved.srtlaAddr;
+			}
+			if (!current() || readEligibleConfig() === undefined) {
+				cancelled = true;
+				throw new StreamStartFailure(
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"start_cancelled",
+					),
+					"idle",
+				);
+			}
+			return startAudio.whileInFlight(
+				(async () => {
+					// A refused attempt rolls link telemetry back, releasing the holders.
+					// Reopened without rewriting the map: labels must not risk the bond.
+					await recaptureAdapterLeases();
+					const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
+					// Without this a restored stream never adds a network plugged in later.
+					followNetworkChanges(resolved.srtlaAddr, generation);
+					const send = (config: typeof launchConfig) =>
+						startStream(
+							resolved.pipeline,
+							srtlaAddr,
+							resolved.srtlaPort,
+							resolved.streamid,
+							{},
+							attemptId,
+							config,
+							startAudio,
+						);
+					const launched = await send(launchConfig)
+						.catch((error: unknown) => {
+							// Never lose the primary: a layout the engine refuses (its second
+							// camera unplugged meanwhile) restores the primary input alone.
+							const cause =
+								error instanceof StreamStartFailure
+									? error.failure.captureCause
+									: undefined;
+							if (
+								launchConfig.composition === undefined ||
+								(cause !== "secondary-unavailable" &&
+									cause !== "composition-unsupported")
+							)
+								throw error;
+							return send({ ...launchConfig, composition: undefined });
+						})
+						.catch((error: unknown) => {
+							stopFollowingNetworkChanges(generation);
+							throw error;
+						});
+					if (!launched.success) {
+						stopFollowingNetworkChanges(generation);
+						throw new StreamStartFailure(
+							launched.failureClass !== undefined
+								? typedStartFailure(
+										attemptId,
+										launched.phase,
+										launched.failureClass,
+										launched.error,
+									)
+								: classifyStartFailure(
+										launched.phase,
+										launched.error,
+										attemptId,
+									),
+						);
+					}
+				})(),
+			);
 		},
 	});
 
+	const result = await starting;
 	if (result.result === "started") return { ok: true };
+	// Busy means another session owns the holders.
 	if (result.result === "busy") return { ok: false, reason: "start_busy" };
-	if (result.result === "cancelled")
+	await releaseUnownedHolders();
+	if (result.result === "cancelled" || cancelled)
 		return { ok: false, reason: "start_cancelled" };
+	if (invalidConfig) return { ok: false, reason: "config_invalid" };
 	return { ok: false, reason: "start_failed" };
 }
 
@@ -383,6 +497,9 @@ async function runOnce(
 ): Promise<RestorationRunOutcome> {
 	const current = captureOperatorStopIntent();
 	await deps.awaitRecovery();
+	const { captureRecoveryPending, inputSwitchPending } = await import(
+		"./config-change-staging.ts"
+	);
 	const startedAt = deps.now();
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
@@ -420,6 +537,22 @@ async function runOnce(
 			return { result: "blocked", reason: decision.reason };
 		}
 
+		// Keep the one-shot owner through the readiness window. A disconnected
+		// engine cannot settle an Apply, and reconnect may retire it independently.
+		if (captureRecoveryPending() || inputSwitchPending()) {
+			if (decision.action === "restore" && captureRecoveryPending()) {
+				const { runInflightConfigChangeReconciliation } = await import(
+					"./config-change-reconcile-wiring.ts"
+				);
+				await runInflightConfigChangeReconciliation();
+				// Settlement can update the armed config or race an operator Stop.
+				if (!captureRecoveryPending()) continue;
+			}
+			if (deps.now() - startedAt >= deps.unknownDeadlineMs)
+				return { result: "blocked", reason: "change_settling" };
+			await deps.wait(deps.pollIntervalMs);
+			continue;
+		}
 		if (decision.action === "wait") {
 			await deps.wait(deps.pollIntervalMs);
 			continue;
@@ -445,8 +578,21 @@ async function runOnce(
 
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
 
-		const launched = await deps.launch(marker.config, current);
-		if (!current()) return { result: "blocked", reason: "start_cancelled" };
+		const launched = await deps.launch(marker.config, current, () => {
+			const latest = readArmedStreamMarker(deps.marker);
+			if (latest?.armedAt !== marker.armedAt) return undefined;
+			// Session admission independently owns the engine/lifecycle gate.
+			const eligible = decideStreamRestoration({
+				marker: latest,
+				currentBootId: deps.marker.readBootId(),
+				runtimeState: "idle",
+				lifecycleState: "idle",
+				elapsedMs: deps.now() - startedAt,
+			});
+			return eligible.action === "restore" ? latest.config : undefined;
+		});
+		if (!current() || (!launched.ok && launched.reason === "start_cancelled"))
+			return { result: "blocked", reason: "start_cancelled" };
 		const attemptElapsedMs = deps.now() - startedAt;
 		if (launched.ok) {
 			recordAttempt(deps, marker, "recovered", attemptElapsedMs);

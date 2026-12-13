@@ -8,6 +8,7 @@ import {
 	wifiRadioIdentity,
 } from "./wifi-radio-identity.ts";
 import {
+	captureWifiRadioPublication,
 	invalidateWifiRadioRow,
 	notifyWifiRadioPublication,
 	projectWifiRadioIncarnation,
@@ -89,10 +90,13 @@ export class WifiRadioObservation {
 		await this.active?.promise;
 		if (this.terminated) return false;
 		const cancellation = this.cancellation;
-		this.physicalWitnesses = devices.map(({ ifname, degradedReason }) => ({
-			ifname,
-			...(degradedReason ? { degradedReason } : {}),
-		}));
+		this.physicalWitnesses = devices.map(
+			({ ifname, degradedReason, isCurrent }) => ({
+				ifname,
+				...(degradedReason ? { degradedReason } : {}),
+				...(isCurrent ? { isCurrent } : {}),
+			}),
+		);
 		this.enqueue(devices, sequence, onPublication, topologyGeneration);
 		if (this.timer !== undefined) clearTimeout(this.timer);
 		this.timer = undefined;
@@ -142,14 +146,9 @@ export class WifiRadioObservation {
 		const controller = new AbortController();
 		const discovery = this.discovery;
 		const cancellation = this.cancellation;
-		const wireBefore = new Map(
-			Object.values(getWifiInterfacesByMacAddress()).map((row) => [
-				row.ifname,
-				projectWifiRadioIncarnation(
-					row,
-					this.producer.state.rows.get(row.ifname),
-				),
-			]),
+		const publicationChanged = captureWifiRadioPublication(
+			Object.values(getWifiInterfacesByMacAddress()),
+			this.producer.state.rows,
 		);
 		const aborted = Promise.withResolvers<string>();
 		let reason = "aborted";
@@ -197,14 +196,7 @@ export class WifiRadioObservation {
 					const currentRows = Object.values(getWifiInterfacesByMacAddress());
 					if (
 						publish &&
-						currentRows.some(
-							(row) =>
-								wireBefore.get(row.ifname) !==
-								projectWifiRadioIncarnation(
-									row,
-									this.producer.state.rows.get(row.ifname),
-								),
-						)
+						publicationChanged(currentRows, this.producer.state.rows)
 					) {
 						notifyWifiRadioPublication();
 					}

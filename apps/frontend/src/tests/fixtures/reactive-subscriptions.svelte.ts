@@ -15,12 +15,14 @@ import type {
 	RelayMessage,
 	SourcesMessage,
 	UpdateState,
+	WifiStatus,
 } from "@ceraui/rpc/schemas";
 
 let config = $state<ConfigMessage | undefined>(undefined);
 let relays = $state<RelayMessage | undefined>(undefined);
 let sources = $state<SourcesMessage | undefined>(undefined);
 let updateState = $state<UpdateState | undefined>(undefined);
+let wifiStatus = $state<WifiStatus>({});
 
 export const reactiveConfig = {
 	get value(): ConfigMessage | undefined {
@@ -67,5 +69,14 @@ export const reactiveUpdateState = {
 	},
 	reset(): void {
 		updateState = undefined;
+	},
+};
+
+export const reactiveWifiStatus = {
+	get value(): WifiStatus {
+		return wifiStatus;
+	},
+	set value(next: WifiStatus) {
+		wifiStatus = next;
 	},
 };

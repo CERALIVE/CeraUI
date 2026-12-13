@@ -16,17 +16,27 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-// Pure bitrate validation helpers. The streaming-time bitrate setter (which
-// persists config + hot-reloads the engine) lives behind the StreamingBackend
-// seam as `cerastreamBackend.setBitrate` (cerastream-backend.ts); these clamp/
-// validate helpers stay engine-agnostic and side-effect free.
+// Bitrate validation and ownership of explicit next-start preference writes.
 
+import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import type { BitrateParams } from "./streaming-backend.ts";
 
 export type { BitrateParams };
 
 const MIN_BITRATE = 300; // Kbps
 const MAX_BITRATE = 12_000; // Kbps
+
+const preferenceWrites = new WeakMap<RuntimeConfig, object>();
+
+export function noteBitratePreferenceWrite(config: RuntimeConfig): void {
+	preferenceWrites.set(config, {});
+}
+
+export function bitratePreferenceToken(
+	config: RuntimeConfig,
+): object | undefined {
+	return preferenceWrites.get(config);
+}
 
 // Snaps into the hardware window instead of rejecting (cf. validateBitrate),
 // so setters can report the post-clamp value they actually wrote.

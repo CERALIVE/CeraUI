@@ -22,7 +22,6 @@ import type { AudioBackend, BluetoothDevice, BluetoothStatus } from '@ceraui/rpc
 import { Bluetooth, ChevronRight, LoaderCircle, Mic, Radar } from '@lucide/svelte';
 
 import Badge from '$lib/components/custom/Badge.svelte';
-import { RTL_SWITCH_THUMB } from '$lib/components/custom/rtl-switch';
 import { Button } from '$lib/components/ui/button';
 import { Switch } from '$lib/components/ui/switch';
 import {
@@ -240,7 +239,6 @@ async function openLiveSources(): Promise<void> {
 			{/if}
 			<Switch
 				aria-label={m["network.bluetooth.enableLabel"]()}
-				class={RTL_SWITCH_THUMB}
 				bind:checked={() => enabled, (next) => void toggleEnabled(next)}
 				data-testid="bluetooth-enable"
 				disabled={enableBusy}

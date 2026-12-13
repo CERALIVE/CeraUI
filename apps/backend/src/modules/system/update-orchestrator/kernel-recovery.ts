@@ -4,12 +4,17 @@ import type {
 	SlotOverlay,
 } from "./kernel-state.ts";
 import { overlayMatches } from "./kernel-state.ts";
-import type { OrchestratorPhase } from "./types.ts";
 
-export type KernelVerdict = {
-	readonly phase: Extract<OrchestratorPhase, `kernel-${string}`>;
-	readonly reason: string | null;
-};
+export type KernelVerdict =
+	| {
+			readonly phase: "kernel-staging" | "kernel-staged" | "kernel-succeeded";
+			readonly reason: null;
+	  }
+	| {
+			readonly phase: "kernel-failed" | "kernel-rolled-back";
+			readonly reason: string;
+	  }
+	| { readonly phase: "kernel-verifying"; readonly reason: string | null };
 export function judgeKernelState(
 	state: KernelState,
 	bootedSlot: string,

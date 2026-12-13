@@ -5,8 +5,10 @@
  * a time, in the order it was made. A placement still waiting when a newer
  * composition write arrives is dropped unsent, so an older drag can never undo
  * a newer choice; a Start or a Stop drops nothing. Whether a write changes the
- * running stream (`apply_now`) follows the session when the write is sent.
+ * running stream (`apply_now`) follows the session when the write is sent,
+ * except that edits still waiting when Stop is pressed only save.
  */
+import { m, resolveMessageKey } from "@ceraui/i18n/svelte";
 import type { StreamingSetConfigOutput } from "@ceraui/rpc/schemas";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -80,7 +82,8 @@ function heldLane() {
 	return {
 		log,
 		start: () => sendSessionTransition("live", held("start")),
-		stop: () => sendSessionTransition("idle", held("stop")),
+		stop: (intent: "idle" | "stop-resend" = "idle") =>
+			sendSessionTransition(intent, held("stop")),
 		answer: async (result: unknown, logged: number) => {
 			answers.shift()?.(result);
 			await vi.waitFor(() => expect(log).toHaveLength(logged));
@@ -177,6 +180,7 @@ describe("compositionWrites", () => {
 			"composition_unsupported",
 			"composition_geometry_unsupported",
 			"composition_rect_invalid",
+			"composition_running_unknown",
 		]) {
 			const copy = compositionRefusal({
 				success: false,
@@ -185,6 +189,8 @@ describe("compositionWrites", () => {
 			})?.message;
 			expect(copy).toBeTruthy();
 			expect(copy).not.toContain(error);
+			expect(copy).toBe(resolveMessageKey(`live.layout.error.${error}`));
+			expect(copy).not.toBe(m["notifications.saveFailed"]());
 		}
 		expect(compositionRefusal(SAVED)).toBeUndefined();
 	});
@@ -247,27 +253,71 @@ describe("compositionWrites with Start and Stop", () => {
 		]);
 	});
 
-	it("live, a Stop sends the placements made before it first, changing the running stream; one made after it only saves", async () => {
+	it("live, Stop waits for the in-flight write and queued save-only placement", async () => {
 		session.streaming = true;
 		const lane = heldLane();
-		void sendCompositionWrite({ composition_rect: A });
-		void sendCompositionWrite({ composition_rect: B });
+		const held = sendCompositionWrite({ composition_rect: A });
+		const queued = sendCompositionWrite({ composition_rect: B });
+		const superseded = lane.start();
 		const stopped = lane.stop();
+		await expect(superseded).resolves.toBeUndefined();
+		expect(lane.log).toEqual([
+			["setConfig", { composition_rect: A, apply_now: true }],
+		]);
 		await lane.answer(SAVED, 2);
-		await lane.answer(SAVED, 3);
+		await expect(held).resolves.toBeUndefined();
+		expect(lane.log[1]).toEqual(["setConfig", { composition_rect: B }]);
+		const later = lane.start();
+		expect(lane.log).toHaveLength(2);
+		await lane.answer(SAVED, 4);
+		await expect(queued).resolves.toEqual(SAVED);
 		session.streaming = false;
-		await lane.settle({ success: true, result: "stopped" });
-		await stopped;
+		const reply = { success: true, result: "stopped" };
+		await lane.answer(reply, 4);
+		await expect(stopped).resolves.toEqual(reply);
+		await lane.settle({ success: false });
+		await expect(later).resolves.toEqual({ success: false });
 		void sendCompositionWrite({ composition_patch: { alpha: 0.4 } });
-		await vi.waitFor(() => expect(lane.log).toHaveLength(4));
+		await vi.waitFor(() => expect(lane.log).toHaveLength(5));
 		await lane.settle(SAVED);
 		expect(lane.log).toEqual([
 			["setConfig", { composition_rect: A, apply_now: true }],
-			["setConfig", { composition_rect: B, apply_now: true }],
+			["setConfig", { composition_rect: B }],
 			["stop", undefined],
+			["start", undefined],
 			["setConfig", { composition_patch: { alpha: 0.4 } }],
 		]);
 	});
+
+	it.each([
+		{ start: "confirmed", result: STARTED, newEdit: { apply_now: true } },
+		{ start: "refused", result: { success: false }, newEdit: {} },
+	])(
+		"keeps the Stop-barrier edit save-only through a later $start Start, but uses the result for a new edit",
+		async ({ result, newEdit }) => {
+			const lane = heldLane();
+			void lane.start();
+			const queued = sendCompositionWrite({
+				composition_patch: { alpha: 0.2 },
+			});
+			void lane.stop();
+			void lane.start();
+			const fresh = sendCompositionWrite({ composition_patch: { alpha: 0.5 } });
+			await lane.answer(STARTED, 3);
+			await lane.answer({ success: true, result: "stopped" }, 3);
+			await lane.answer(result, 4);
+			await lane.answer(SAVED, 5);
+			await lane.settle(SAVED);
+			await Promise.all([queued, fresh]);
+			expect(lane.log).toEqual([
+				["start", undefined],
+				["stop", undefined],
+				["start", undefined],
+				["setConfig", { composition_patch: { alpha: 0.2 } }],
+				["setConfig", { composition_patch: { alpha: 0.5 }, ...newEdit }],
+			]);
+		},
+	);
 
 	it("a Stop never waits for an earlier Stop still unanswered, and a write waits for both", async () => {
 		session.streaming = true;
@@ -287,6 +337,28 @@ describe("compositionWrites with Start and Stop", () => {
 		await second;
 		await lane.settle(SAVED);
 		expect(lane.log[2]).toEqual(["setConfig", { composition_rect: A }]);
+	});
+
+	it("a Stop resend leaves an edit queued after the press eligible to apply live", async () => {
+		session.streaming = true;
+		const lane = heldLane();
+		const stopped = lane.stop();
+		const queued = sendCompositionWrite({ composition_rect: A });
+		const resent = lane.stop("stop-resend");
+		const failed = { success: false, result: "stop_failed" };
+
+		await lane.answer(failed, 2);
+		await stopped;
+		await lane.answer(failed, 3);
+		await resent;
+		await lane.settle(SAVED);
+		await queued;
+
+		expect(lane.log).toEqual([
+			["stop", undefined],
+			["stop", undefined],
+			["setConfig", { composition_rect: A, apply_now: true }],
+		]);
 	});
 
 	it("the session when a write is sent decides, not the one when it was made", async () => {

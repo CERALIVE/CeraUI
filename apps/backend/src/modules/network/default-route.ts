@@ -8,6 +8,10 @@ import {
 } from "./default-route-inventory.ts";
 import { GatewayRouteError } from "./default-route-model.ts";
 import { applyPreference } from "./default-route-transaction.ts";
+import {
+	captureInterface,
+	InterfaceReplacedError,
+} from "./interface-effect.ts";
 
 export type { GwDeps } from "./default-route-inventory.ts";
 
@@ -48,9 +52,9 @@ export function parseDefaultRouteLine(gw: string): ParseResult<string[]> {
 
 const pending = new WeakMap<typeof run, Promise<void>>();
 
-export type DefaultRouteReleaseCondition = (
+export type DefaultRouteReleaseCondition = ((
 	inventory: Awaited<ReturnType<typeof readOwnedInventory>>,
-) => boolean;
+) => boolean) & { readonly current?: GwDeps["current"] };
 
 export class GatewayReleaseWithheldError extends Error {
 	override readonly name = "GatewayReleaseWithheldError";
@@ -67,10 +71,17 @@ export async function setDefaultRoute(
 ): Promise<void> {
 	const runner = deps.runner ?? run;
 	const ifname = goodIf === undefined ? undefined : argMatch(ID_RE, goodIf);
+	const current =
+		deps.current ??
+		(ifname === undefined ? undefined : captureInterface(ifname));
 	const flight = (pending.get(runner) ?? Promise.resolve()).then(() =>
 		reconcilePreference(
 			ifname,
-			{ runner, family: deps.family ?? 4 },
+			{
+				runner,
+				family: deps.family ?? 4,
+				current: current ?? deps.releaseCondition?.current,
+			},
 			deps.releaseCondition,
 		),
 	);
@@ -108,7 +119,8 @@ async function reconcilePreference(
 	try {
 		await applyPreference(owned, desired, deps);
 	} catch (error) {
-		if (failures.length === 0) throw error;
+		if (error instanceof InterfaceReplacedError || failures.length === 0)
+			throw error;
 		throw new GatewayRouteError(
 			ifname ?? "",
 			"apply-failed",

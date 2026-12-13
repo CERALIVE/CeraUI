@@ -329,6 +329,7 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		await page.getByTestId("live-bar").getByRole("button", { name: "Start stream" }).click();
 		const cockpit = page.getByTestId("live-cockpit");
 		await expect(cockpit).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled({ timeout: 15_000 });
 		const inset = cockpit.getByTestId("program-desk").getByTestId("layout-inset");
 		await expect(inset).toBeVisible();
 
@@ -421,6 +422,9 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 
 		const cockpit = page.getByTestId("live-cockpit");
 		await expect(cockpit).toBeVisible({ timeout: 15_000 });
+		// The cockpit mounts optimistically, before the matching Start reply.
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled({ timeout: 15_000 });
+		await expect.poll(() => wire.calls("streaming.start")[0]?.delivered ?? 0).toBeGreaterThan(0);
 		const [first, second] = wire.calls("streaming.setConfig").slice(before);
 		const [start] = wire.calls("streaming.start");
 		expect(Object.keys(first?.input ?? {})).toEqual(["composition_rect"]);
@@ -457,7 +461,7 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		});
 	});
 
-	test("Stop pressed while live placements wait for the device ends the stream on the newest of them, and the next move only saves", async ({
+	test("Stop waits for the queued placement to be saved without applying it live", async ({
 		page,
 		backendRpc,
 		workerBackend,
@@ -467,6 +471,7 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		await page.getByTestId("live-bar").getByRole("button", { name: "Start stream" }).click();
 		const cockpit = page.getByTestId("live-cockpit");
 		await expect(cockpit).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled({ timeout: 15_000 });
 		const live = cockpit.getByTestId("program-desk").getByTestId("layout-inset");
 		await expect.poll(async () => shownRect(live)).toEqual({ x: 0.45, y: 0.05, width: 0.5, height: 0.5 });
 		const before = wire.calls("streaming.setConfig").length;
@@ -488,17 +493,19 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		});
 		const [first, second] = wire.calls("streaming.setConfig").slice(before);
 		const stop = wire.calls("streaming.stop").at(-1);
-		for (const placement of [first, second]) {
-			expect(placement?.input).toMatchObject({ apply_now: true });
-			expect(placement?.result).toMatchObject({ success: true, configChange: { result: "applied" } });
-		}
+		expect(first?.input).toMatchObject({ apply_now: true });
+		expect(first?.result).toMatchObject({ success: true, configChange: { result: "applied" } });
 		const newest = second?.input.composition_rect as Rect;
 		expect(near(newest, { x: 0.25, y: 0.25, width: 0.5, height: 0.5 })).toBe(true);
-		// The stream ended on the newest placement: Stop left only after the engine applied it.
+		expect(first?.delivered).toBeLessThan(second?.sent ?? 0);
 		expect(second?.delivered).toBeLessThan(stop?.sent ?? 0);
-		expect(near((await savedComposition(backendRpc))?.rect, newest)).toBe(true);
+		const savedAtStop = await savedComposition(backendRpc);
+		expect(near(savedAtStop?.rect, newest)).toBe(true);
 		expect(atStop?.streaming).toBe(true);
-		expect(atStop?.composition).toEqual(await savedComposition(backendRpc));
+		expect(atStop?.composition).toEqual({ ...savedAtStop, rect: first?.input.composition_rect });
+		expect(second?.input).not.toHaveProperty("apply_now");
+		expect(second?.result).toMatchObject({ success: true });
+		expect(second?.result).not.toHaveProperty("configChange");
 		await expect.poll(async () => (await workerBackend.mockEngine()).streaming).toBe(false);
 
 		// The ended session's summary first; Done returns to the idle cockpit.
@@ -517,6 +524,7 @@ test.describe("layout designer — caps-full", { tag: "@desktop-only" }, () => {
 		await page.getByTestId("live-bar").getByRole("button", { name: "Start stream" }).click();
 		const again = page.getByTestId("live-cockpit");
 		await expect(again).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled({ timeout: 15_000 });
 		const restarted = await workerBackend.mockEngine();
 		expect(restarted.streaming).toBe(true);
 		expect(restarted.composition).toEqual(await savedComposition(backendRpc));

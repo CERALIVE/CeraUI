@@ -476,6 +476,20 @@ describe("getBondMappingState folds only what a consumer may act on", () => {
 		expect(isBondMappingActive()).toBe(false);
 	});
 
+	test.each(["retained_last_valid", "mapped"] as const)(
+		"a degraded report whose mapped links still run (%s) is `active`",
+		(disposition) => {
+			noteSenderBindMapReport({
+				status: { state: "degraded" },
+				disposition: { state: disposition },
+			});
+
+			expect(getBondMappingState()).toBe("active");
+			// The telemetry gate stays strict: the latest map was not fully applied.
+			expect(isBondMappingActive()).toBe(false);
+		},
+	);
+
 	test("`isBondMappingActive` is byte-unchanged for every state", () => {
 		const table: Array<[() => void, boolean]> = [
 			[() => clearBindMapReport(), false],

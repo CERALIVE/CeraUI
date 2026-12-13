@@ -8,7 +8,7 @@
  * never infers a degradation from an absent field, because that inference is
  * how "two modems, one bonded link, no explanation" happened in the first place.
  *
- * `mapped` is the only silent state. Every other disposition says something an
+ * A non-degraded `mapped` report is silent. Every warning says something an
  * operator can act on, and the machine-readable `reason` is resolved to keyed
  * copy rather than rendered raw.
  */
@@ -25,6 +25,10 @@ export interface BondMappingBand {
 }
 
 const COPY = {
+	mapped: {
+		titleKey: "network.collision.bindMapIncompleteTitle",
+		bodyKey: "network.collision.bindMapIncompleteBody",
+	},
 	retained_last_valid: {
 		titleKey: "network.collision.bindMapDegradedTitle",
 		bodyKey: "network.collision.bindMapRetainedBody",
@@ -43,7 +47,8 @@ export function bondMappingBand(
 	mapping: BondMapping | null | undefined,
 ): BondMappingBand | undefined {
 	if (!mapping) return undefined;
-	if (mapping.disposition === "mapped") return undefined;
+	if (mapping.disposition === "mapped" && mapping.state !== "degraded")
+		return undefined;
 
 	const copy = COPY[mapping.disposition];
 	if (copy === undefined) return undefined;

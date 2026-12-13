@@ -175,6 +175,8 @@ generation fence verbatim, with THREE deliberate divergences:
   this tick holds no detected transition at all, so falling back would
   republish the scan's coarse guess over the engine's last real answer for no
   reason. An unreachable engine simply leaves the last-known view standing.
+  The exception is a hotplug this tick overtook before it published: the tick
+  then publishes its own, newer observation exactly as that hotplug would have.
 - **It broadcasts only on change** (`broadcastSourcesIfChanged`), so `sources`
   keeps its documented on-change cadence instead of pushing an identical
   snapshot to every client every 5 s.
@@ -196,18 +198,29 @@ device-SET serialization and the ordinary hotplug trigger already fires. Both
 paths commit the same engine-authored rows, so they cannot disagree.
 Coverage: `tests/hdmi-signal-recheck.test.ts`.
 
-**Overlapping hotplug refreshes are ordered by a generation fence.** Each
+**Overlapping video observations are ordered by a generation fence.** Each
 `onDevicesChanged` starts its own probe, so an unplug and a replug moments apart
 run two round-trips concurrently and the OLDER one can answer LAST — republishing
-the world it asked about over the newer, correct view. `refreshSourcesForHotplug`
-therefore takes a monotonic `hotplugRefreshGeneration` ticket before probing and
-drops its result (no cache write, no broadcast, on BOTH the success and the
-observed-fallback branch) if a newer refresh has since started. The counter is
-deliberately NOT reset by `resetEngineDeviceCache()` — a superseded probe must
-stay superseded. This is why the probe round-trip (`probeEngineDevices`) is split
+the world it asked about over the newer, correct view. Every video observation
+(`refreshSourcesForHotplug`, the signal recheck, and `tryRefreshEngineDeviceCache`,
+which Start's sole-camera bootstrap uses) therefore takes a
+`videoObservationGeneration` ticket before probing and drops its own result (no
+cache write, no broadcast) if a newer observation has since started.
+`resetEngineDeviceCache()` advances the counter, so a probe from before a reset
+stays superseded. This is why the probe round-trip (`probeEngineDevices`) is split
 from the cache write (`commitEngineDevices`): the fence has to be checked between
-them. `tryRefreshEngineDeviceCache` is the unchanged probe+commit composition for
-every caller that has no ordering concern.
+them.
+
+A dropped hotplug still owes its transition. Its observation is kept
+(`owedHotplug`) until the newer observation that overtook it answers, and that
+one publishes it: with its own probe's metadata when the probe answered, and
+from the observation alone when the probe failed or its Start was cancelled. A
+Start's camera probe that overtakes a plug or unplug therefore still puts it on
+the Source list. An observation applied directly (`applyObservedEngineDevices`,
+which the mock attach seam uses) is newer and settles the owed one, so a camera
+detached there cannot come back from it. Coverage: the hotplug-before-Start rows in
+`tests/no-audio-start.test.ts` and the overtaking tick in
+`tests/hdmi-signal-recheck.test.ts`.
 
 **Staying PRESENT is not the same as staying ITSELF — an observed row falls back
 to the engine's LAST ANSWER before it falls back to the scan's guess.** The

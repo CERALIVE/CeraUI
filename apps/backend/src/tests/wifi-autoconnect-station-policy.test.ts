@@ -42,6 +42,7 @@ import {
 	PORT,
 	PROFILE,
 } from "./helpers/wifi-autoconnect-fixture.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 import { wifiProtocolContext } from "./helpers/wifi-protocol-context.ts";
 
 const f = autoconnectFixture();
@@ -569,6 +570,37 @@ test("discovery Station Down cannot hit an activation that moves after the devic
 	expect(await nm.nmDevices("device,type,state,con-uuid")).toEqual(foreign);
 	expect(down.mock.calls).toEqual([[PROFILE, oldPath, RUN_ID, "wlan0"]]);
 });
+
+test.each(["1", "3"])(
+	"Station policy only takes a pinned activation down on a radio candidate (assignment %s)",
+	async (assignment) => {
+		const ifname = "wltool";
+		const readers = mockWifiNameEvidence({ [ifname]: { assignment, phy: 0 } });
+		try {
+			f.witnesses.clear();
+			f.witnesses.set(ifname, {
+				ifindex: 4,
+				phy: "/sys/devices/policy/phy0",
+				mac: MAC,
+				path: PORT,
+			});
+			profile()["connection.interface-name"] = ifname;
+			profile()["connection.autoconnect"] = "no";
+			f.persistMode(MAC, "station");
+			f.list([`${ifname}:wifi:connected:${PROFILE}`]);
+			await f.sample();
+			const active = new Map<string, string | null>([[ifname, PROFILE]]);
+			spyOn(nm, "nmDisconnect").mockResolvedValue(true);
+			await reconcileWifiAdapterPolicies({
+				identities: wifiRadioIdentity.state.rows,
+				active,
+			});
+			expect(active.get(ifname)).toBe(assignment === "3" ? PROFILE : null);
+		} finally {
+			for (const reader of Object.values(readers)) reader.mockRestore();
+		}
+	},
+);
 
 test("credential-only Prepare preserves a deferred Station choice and its persistence retry", async () => {
 	f.persistMode(MAC, "hotspot");

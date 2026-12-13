@@ -41,6 +41,37 @@ export function senderTelemetryPath(listenPort: number): string {
 	return `${SENDER_TELEMETRY_PATH_PREFIX}${listenPort}.json`;
 }
 
+const observationU64 = z
+	.string()
+	.regex(/^[1-9][0-9]{0,19}$/)
+	.refine((value) => value.length < 20 || value <= "18446744073709551615");
+
+const bindObservationShape = z.object({
+	generation: observationU64,
+	dev: observationU64,
+	inode: observationU64,
+	ifindex: observationU64,
+	birth_map: observationU64.optional(),
+});
+
+/**
+ * The sender's record of the adapter this socket bound to: the socket
+ * generation, the device and inode of the interface's proc entry at bind time,
+ * the interface number, and the sidecar generation the link was admitted under.
+ *
+ * OPTIONAL evidence, never identity: an unusable proof decodes as absent so it
+ * cannot discard the otherwise valid metric row that carries it.
+ */
+export const bindObservationSchema = z
+	.unknown()
+	.transform((value) => {
+		const result = bindObservationShape.safeParse(value);
+		return result.success ? result.data : undefined;
+	})
+	.optional();
+
+export type BindObservation = z.output<typeof bindObservationShape>;
+
 /**
  * One per-connection record. Field names/units mirror the Rust producer's
  * serialized `ConnRecord` (`src/telemetry_file.rs`). `window` and `in_flight` are
@@ -103,6 +134,8 @@ export const connectionTelemetrySchema = z.object({
 	 * ADR-003.
 	 */
 	link_id: z.string().min(1).optional(),
+	/** See {@link bindObservationSchema}. Absent when the sender cannot prove the bind. */
+	bind_observation: bindObservationSchema,
 });
 
 /**

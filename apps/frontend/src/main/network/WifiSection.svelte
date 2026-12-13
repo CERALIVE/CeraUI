@@ -15,9 +15,11 @@ import {
 } from '@lucide/svelte';
 import Badge from '$lib/components/custom/Badge.svelte';
 import BondToggle from '$lib/components/custom/BondToggle.svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { LazyDialog, lazyDialog } from '$lib/components/dialogs';
 import { Button } from '$lib/components/ui/button';
 import * as Popover from '$lib/components/ui/popover';
+import { wifiLinkNames } from '$lib/helpers/wifi-link-names';
 import {
 	getOperationPhase,
 	getOperationReason,
@@ -69,6 +71,7 @@ interface Props {
 
 const { wifiRadios, linkName, netif, isFullyStale, staleInterfaces, onConnect, onOpenCountry }: Props =
 	$props();
+const radioLabels = $derived(wifiLinkNames(wifiRadios.map(([, iface]) => iface)).radios);
 
 function activeWifiNetwork(iface: WifiInterface) {
 	return iface.available?.find((network) => network.active);
@@ -120,6 +123,7 @@ $effect(() => {
 			</div>
 		{:else}
 			{#each wifiRadios as [id, iface] (id)}
+				{const radioLabel = $derived(radioLabels.get(iface.ifname) ?? m["networking.types.wifi"]())}
 				{const entry = $derived(netif?.[iface.ifname])}
 				{const isSwitching = $derived(isOperationPending(wifiHotspotOpKey(id, iface.incarnation)))}
 				<!-- ONE derivation per adapter. The row's identity line, its selector,
@@ -139,12 +143,12 @@ $effect(() => {
 				     mutation dispatched into that window is refused DEVICE_BUSY. The
 				     controls therefore stay put and go disabled-with-reason rather than
 				     staying live and failing, and the reason is rendered ON SCREEN — the
-				     kiosk touchscreen cannot hover to reveal a `title`. Reads todo 7's
-				     `wifi-mode:` key too: it answers `idle` until that control exists, so
-				     this is inert today and cannot be forgotten when it lands. -->
+				     kiosk touchscreen cannot hover to reveal a `title`. Peers joining
+				     mid-change get the lock from the row before any outcome arrives. -->
 				{const stationLock = $derived(deriveWifiStationLock({
 					hotspot: getOperationPhase(wifiHotspotOpKey(id, iface.incarnation)),
 					mode: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
+					status: iface,
 				}))}
 				{const stationLockReason = $derived(stationLock.reasonKey
 					? resolveMessageKey(stationLock.reasonKey)
@@ -176,14 +180,14 @@ $effect(() => {
 				>
 					{#snippet heading()}
 						{#if isHotspot}
-							{iface.hotspot?.name || iface.ifname}
+							{iface.hotspot?.name || radioLabel}
 						{:else}
-							{linkName?.(iface.ifname) ?? iface.ifname}
+							{linkName?.(iface.ifname) ?? radioLabel}
 						{/if}
 					{/snippet}
 					<!-- The mode is a property of the RADIO, so its badge rides the radio's
 					     name and the mode fact renders exactly once per row. -->
-					{#snippet identity()}<WifiModeBadge device={id} mode={modeView.displayMode} />{/snippet}
+					{#snippet identity()}<WifiModeBadge device={id} mode={modeView.modeKnown ? modeView.displayMode : undefined} />{/snippet}
 					<!-- A degraded radio's reason is stated once, whole, in its warning band
 					     below; the status line does not repeat it. -->
 					{#snippet status()}
@@ -196,7 +200,7 @@ $effect(() => {
 							>
 								{#if isHotspot}
 									<Router class="text-status-info size-3.5 shrink-0" aria-hidden="true" />
-									<span class="text-foreground font-medium">{m["network.view.hotspot"]()}</span>{' · '}{iface.ifname}
+									<span class="text-foreground font-medium">{m["network.view.hotspot"]()}</span>{' · '}{radioLabel}
 								{:else if connected && net}
 									<Check class="text-status-success size-3.5 shrink-0" aria-hidden="true" />
 									<span class="text-foreground font-medium">{m["network.view.connected"]()}</span>{#if !linkName}{' · '}{net.ssid}{/if}
@@ -387,7 +391,7 @@ $effect(() => {
 										hotspotLive: hotspotIsActive(iface),
 									}}
 									errorPlacement="host"
-									lockedReason={isSwitching ? stationLockReason : undefined}
+									lockedReason={stationLockReason}
 								/>
 							</Popover.Content>
 							</Popover.Root>
@@ -397,14 +401,15 @@ $effect(() => {
 									{m["network.dialog.hotspotDetails"]()}
 								</Button>
 							{:else}
-								<Button data-testid="open-wifi-selector-dialog" size="sm" variant="ghost" onclick={() => onConnect(id)}>
+								<Button data-testid="open-wifi-selector-dialog" disabled={stationLock.locked} title={stationLockReason} size="sm" variant="ghost" onclick={() => onConnect(id)}>
 									{m["network.view.connect"]()}
 								</Button>
 							{/if}
-							<WifiModeSelector view={modeView} context={{ stationLinkLive: connected, hotspotLive: hotspotIsActive(iface) }} />
+							<WifiModeSelector view={modeView} lockedReason={stationLockReason} context={{ stationLinkLive: connected, hotspotLive: hotspotIsActive(iface) }} />
 						{/if}
 					{/snippet}
 					{#snippet details()}
+					<div class="ps-5"><WifiInterfaceDetails ifname={iface.ifname} /></div>
 					<!-- WHAT THE RADIO CAN DO, ON REQUEST. Every chip here is a §2 tier-5
 					     hardware tag — a ceiling that changes only when the hardware or the
 					     regulatory domain does — so at rest it is noise stacked under a row
@@ -559,5 +564,6 @@ $effect(() => {
 		bind:open={hotspotDialogOpen}
 		deviceId={hotspotDeviceId}
 		iface={hotspotIface}
+		radioLabel={radioLabels.get(hotspotIface.ifname)}
 	/>
 {/if}

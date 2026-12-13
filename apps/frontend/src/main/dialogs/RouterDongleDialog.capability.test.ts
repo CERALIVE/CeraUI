@@ -57,7 +57,10 @@ const REFUSED: RouterAdminCapabilities = {
 	net_mode: { state: "unavailable", reason: "refused", code: "112008" },
 };
 
-function open(capabilities?: RouterAdminCapabilities): void {
+function open(
+	capabilities?: RouterAdminCapabilities,
+	kernelDefaultMissing?: true,
+): void {
 	const modem = {
 		ifname: "enx0c5b8f279a64",
 		name: "Huawei E3372",
@@ -66,6 +69,9 @@ function open(capabilities?: RouterAdminCapabilities): void {
 			reachable: true,
 			model: "E3372",
 			...(capabilities === undefined ? {} : { capabilities }),
+			...(kernelDefaultMissing === undefined
+				? {}
+				: { kernel_default_missing: kernelDefaultMissing }),
 		},
 	} as unknown as Modem;
 	render(RouterDongleDialog, {
@@ -97,6 +103,21 @@ describe("RouterDongleDialog — the discovered network-mode capability", () => 
 		expect(chip("03")?.textContent).toContain(
 			m["network.routerCellular.netMode.current"](),
 		);
+	});
+
+	it("shows the reported catalog and current mode without mode buttons when the kernel route is missing", () => {
+		open(REPORTED, true);
+
+		expect(chip("00")?.textContent).toContain("AUTO");
+		expect(chip("03")?.dataset.current).toBe("true");
+		expect(block()?.querySelectorAll("button")).toHaveLength(0);
+	});
+
+	it("shows the firmware refusal without offering mode selection when the kernel route is missing", () => {
+		open(REFUSED, true);
+
+		expect(chip("reason")?.textContent).toContain("112008");
+		expect(block()?.querySelectorAll("button")).toHaveLength(0);
 	});
 
 	it("renders a 112008 refusal as the firmware's own refusal", () => {

@@ -46,6 +46,7 @@ import {
 	getRequestedDialogContext,
 	type LogsDialogContext,
 } from '$lib/stores/dialog-request.svelte';
+import { getLinkNames } from '$lib/stores/link-names.svelte';
 import { currentNavigation } from '$lib/stores/navigation.svelte';
 import { cn } from '$lib/utils';
 
@@ -458,7 +459,7 @@ $effect(() => {
 <LazyDialog dialog={NetworkIngestDialog} bind:open={networkIngestOpen} />
 <LazyDialog dialog={SshDialog} bind:open={sshOpen} />
 <LazyDialog context={logsContext} dialog={LogsDialog} bind:open={logsOpen} />
-<LazyDialog dialog={UpdatesDialog} bind:open={updatesOpen} />
+<LazyDialog dialog={UpdatesDialog} bind:open={updatesOpen} wifiRadioLabel={(ifname: string) => getLinkNames().wifiRadioLabel?.(ifname)} />
 <LazyDialog dialog={PowerDialog} bind:open={powerOpen} />
 <LazyDialog dialog={VersionsDialog} bind:open={versionsOpen} />
 <LazyDialog dialog={DeviceHealthDialog} bind:open={deviceHealthOpen} />

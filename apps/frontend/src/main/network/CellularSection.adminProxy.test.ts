@@ -15,6 +15,7 @@
  * — so a button that carried the address would open whichever of the pair the
  * kernel happened to pick.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type { Modem, NetifMessage } from "@ceraui/rpc/schemas";
 import { render } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
@@ -107,6 +108,11 @@ describe("the admin-UI affordance on a router-ethernet row", () => {
 		const devices = [...buttons].map((b) => b.dataset.device);
 		expect(devices).toEqual(["7", "8"]);
 		expect(devices[0]).not.toBe(devices[1]);
+		expect(
+			container
+				.querySelector('[data-testid="modem-note"]')
+				?.textContent?.trim(),
+		).toBe(m["network.cellular.routerSettings.webUi"]());
 
 		// Nothing on the control carries the shared address.
 		for (const button of buttons) {
@@ -144,6 +150,31 @@ describe("the admin-UI affordance on a router-ethernet row", () => {
 		expect(
 			container.querySelector('[data-testid="open-router-admin"]'),
 		).not.toBeNull();
+	});
+
+	it("states the observed address without offering a vendor page the proxy cannot route", () => {
+		const fallback = {
+			admin_url: "http://192.168.8.1",
+			reachable: true,
+			kernel_default_missing: true,
+		} as const;
+		const { container } = renderRoster([
+			["8", { ...twin("eth1", "X0XXX00000000222"), router_admin: fallback }],
+		]);
+
+		expect(
+			container.querySelector('[data-testid="open-router-admin"]'),
+		).toBeNull();
+		expect(
+			container
+				.querySelector('[data-testid="router-admin-note"]')
+				?.textContent?.trim(),
+		).toBe("http://192.168.8.1");
+		expect(
+			container
+				.querySelector('[data-testid="modem-note"]')
+				?.textContent?.trim(),
+		).toBe(m["network.routerCellular.control.routeMissing"]());
 	});
 });
 
@@ -192,9 +223,9 @@ describe("opening a session", () => {
 				order.push("open");
 				return tab as unknown as Window;
 			},
-			request: async () => {
+			request: () => {
 				order.push("request");
-				return { success: true, url: "/dongle-admin/8/" };
+				return Promise.resolve({ success: true, url: "/dongle-admin/8/" });
 			},
 		});
 		expect(order).toEqual(["open", "request"]);

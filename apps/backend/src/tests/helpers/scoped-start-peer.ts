@@ -11,6 +11,7 @@ import {
 	type RpcErrorCode,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
+	type StartParams,
 	startParamsSchema,
 } from "@ceralive/cerastream";
 
@@ -44,6 +45,8 @@ export type Scenario =
 	| "capacity"
 	| "legacy"
 	| "legacy-deadline"
+	| "legacy-success"
+	| "legacy-cancelled"
 	| "old"
 	| "success"
 	| "unknown";
@@ -53,6 +56,7 @@ export async function scopedStartPeer(scenario: Scenario) {
 	const dir = await mkdtemp(join(tmpdir(), "scoped-"));
 	const path = join(dir, "engine.sock");
 	const requests: { method: string; peer: number; attemptId?: string }[] = [];
+	const startAudio: StartParams["audio"][] = [];
 	const entered = Promise.withResolvers<void>();
 	const negotiating = Promise.withResolvers<void>();
 	const sendLaunchStatus =
@@ -130,7 +134,10 @@ export async function scopedStartPeer(scenario: Scenario) {
 								reply({
 									...capabilities,
 									features:
-										scenario === "legacy" || scenario === "legacy-deadline"
+										scenario === "legacy" ||
+										scenario === "legacy-deadline" ||
+										scenario === "legacy-success" ||
+										scenario === "legacy-cancelled"
 											? []
 											: [ATTEMPT_SCOPED_START_FEATURE],
 								});
@@ -161,6 +168,7 @@ export async function scopedStartPeer(scenario: Scenario) {
 							break;
 						case "start": {
 							const params = startParamsSchema.parse(request.params);
+							startAudio.push(params.audio);
 							if (params.attempt_id !== undefined)
 								record.attemptId = params.attempt_id;
 							entered.resolve();
@@ -169,7 +177,14 @@ export async function scopedStartPeer(scenario: Scenario) {
 							else if (scenario === "foreign") refuse(busy);
 							else if (scenario === "malformed") refuse("cerastream.internal");
 							else if (scenario === "cancelled") refuse(cancelled);
-							else if (scenario === "capacity") refuse(capacity);
+							else if (scenario === "legacy-cancelled") {
+								// Models the unreleased slice-one engine: a Stop from another connection cancels
+								// this Start and a successor takes the device. Released engines (v2026.11.2) mark a
+								// Start cancelled only on a cancel-start naming it or on its own connection closing;
+								// a Stop from another connection waits on the lifecycle lock.
+								physical = "foreign";
+								refuse(cancelled);
+							} else if (scenario === "capacity") refuse(capacity);
 							else if (scenario === "not-owner") socket.end();
 							else if (scenario === "foreign-ambiguous")
 								refuse("cerastream.internal");
@@ -189,6 +204,8 @@ export async function scopedStartPeer(scenario: Scenario) {
 											attempt_id: attempt,
 										}),
 									);
+								} else if (scenario === "legacy-success") {
+									reply({ session_id: "cs-1", state: "streaming" });
 								} else if (
 									scenario === "deadline" ||
 									scenario === "legacy-deadline"
@@ -238,6 +255,7 @@ export async function scopedStartPeer(scenario: Scenario) {
 		capabilityReads: () =>
 			requests.filter(({ method }) => method === "get-capabilities"),
 		starts: () => requests.filter(({ method }) => method === "start"),
+		startAudio,
 		prepares: () => requests.filter(({ method }) => method === "prepare-start"),
 		cancels: () => requests.filter(({ method }) => method === "cancel-start"),
 		stops: () => requests.filter(({ method }) => method === "stop"),

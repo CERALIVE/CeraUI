@@ -119,9 +119,9 @@ export function eventRecording(
 			trace.push(`status:${value}`);
 			streaming.updateStatus(value);
 		},
-		stopRuntime: async (generation, confirm) => {
+		stopRuntime: async (generation, confirm, request) => {
 			trace.push("runtime-stop");
-			await overrides.stopRuntime?.(generation, confirm);
+			await overrides.stopRuntime?.(generation, confirm, request);
 		},
 		onStreamCommitted: (current) => {
 			trace.push(`committed:${current()}`);

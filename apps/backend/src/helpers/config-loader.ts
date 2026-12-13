@@ -94,7 +94,8 @@ export type ConfigLoadResult<T> = {
  * Load and validate a JSON config file with Zod schema
  *
  * Behavior:
- * - If file doesn't exist: returns defaults, logs warning
+ * - If file doesn't exist: returns defaults, logs a warning (or info when
+ *   `options.missingFileLevel` says a missing file is expected, as for a cache)
  * - If JSON is invalid: returns defaults, logs warning
  * - If fields fail validation: strips invalid fields, applies defaults, logs warnings
  * - If fields are missing: applies defaults from schema, logs info
@@ -102,6 +103,7 @@ export type ConfigLoadResult<T> = {
  * @param filePath - Path to the JSON file
  * @param schema - Zod schema for validation
  * @param defaults - Default values to apply for missing fields
+ * @param options.missingFileLevel - Log level for a missing file (default warn)
  * @returns ConfigLoadResult with validated data and metadata
  */
 export async function loadJsonConfig<T extends z.ZodTypeAny>(
@@ -109,6 +111,7 @@ export async function loadJsonConfig<T extends z.ZodTypeAny>(
 	schema: T,
 	defaults: Partial<z.infer<T>> = {},
 	input?: { readonly parsed: unknown },
+	options: { readonly missingFileLevel?: "warn" | "info" } = {},
 ): Promise<ConfigLoadResult<z.infer<T>>> {
 	const result: ConfigLoadResult<z.infer<T>> = {
 		data: { ...defaults } as z.infer<T>,
@@ -130,7 +133,9 @@ export async function loadJsonConfig<T extends z.ZodTypeAny>(
 		result.loaded = true;
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-			logger.warn(`Config file not found: ${filePath}, using defaults`);
+			if (options.missingFileLevel === "info")
+				logger.info(`Config file not found: ${filePath}, using defaults`);
+			else logger.warn(`Config file not found: ${filePath}, using defaults`);
 		} else if (err instanceof SyntaxError) {
 			logger.warn(
 				`Invalid JSON in config file: ${filePath}, using defaults: ${err.message}`,
@@ -277,21 +282,29 @@ export async function saveJsonConfigAsync<T>(
 }
 
 /**
- * Atomically write a string to disk: write to a sibling temp file, fsync it to
- * durable storage, then rename over the target. The rename is atomic on POSIX,
- * so a crash mid-write leaves the original file intact — readers never observe a
- * truncated config.json (E3 guardrail). Synchronous because config save callers
+ * Atomically write a string to disk: fsync the sibling temp file, rename it
+ * over the target, then fsync the parent directory to persist the rename.
+ * `mode` is set on the temp file before any bytes land, so the published file
+ * never has the umask's mode. A throw means the target was left unchanged; a
+ * failed directory sync after the rename is only logged, because the new file
+ * is already the saved state. Synchronous because config save callers
  * (setBitrate/setAutostart) depend on the write completing before they return.
  */
-export function writeFileAtomicSync(filePath: string, contents: string): void {
+export function writeFileAtomicSync(
+	filePath: string,
+	contents: string,
+	options: { mode?: number } = {},
+): void {
 	const dir = path.dirname(filePath);
 	const tmpPath = path.join(
 		dir,
 		`.${path.basename(filePath)}.${process.pid}.tmp`,
 	);
 
-	const fd = fs.openSync(tmpPath, "w");
+	const fd = fs.openSync(tmpPath, "w", options.mode);
 	try {
+		// open() honours the umask and a reused temp keeps its old mode.
+		if (options.mode !== undefined) fs.fchmodSync(fd, options.mode);
 		fs.writeFileSync(fd, contents);
 		fs.fsyncSync(fd);
 	} finally {
@@ -307,6 +320,30 @@ export function writeFileAtomicSync(filePath: string, contents: string): void {
 			// Temp already gone; nothing to clean up.
 		}
 		throw err;
+	}
+
+	try {
+		syncParentDirectory(filePath);
+	} catch (err) {
+		logger.error(
+			`Could not flush ${dir} after replacing ${path.basename(filePath)}; the change may not survive a power cut: ${err}`,
+		);
+	}
+}
+
+/**
+ * fsync the directory holding `filePath`, so a rename into it survives a power
+ * cut. Throws, for callers that must not continue until the rename is durable.
+ */
+export function syncParentDirectory(filePath: string): void {
+	const dirFd = fs.openSync(
+		path.dirname(filePath),
+		fs.constants.O_RDONLY | fs.constants.O_DIRECTORY,
+	);
+	try {
+		fs.fsyncSync(dirFd);
+	} finally {
+		fs.closeSync(dirFd);
 	}
 }
 

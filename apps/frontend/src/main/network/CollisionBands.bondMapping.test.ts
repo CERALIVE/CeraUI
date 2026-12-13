@@ -68,7 +68,7 @@ describe("CollisionBands — bind-map disposition band (todo 12)", () => {
 		expect(reason?.textContent).not.toContain("unsupported");
 	});
 
-	it("a retained mapping says both links are still running", () => {
+	it("a refused switch reports that the previous link setup was kept", () => {
 		const { queryByTestId } = mount({
 			state: "degraded",
 			reason: "hash_mismatch",
@@ -78,12 +78,25 @@ describe("CollisionBands — bind-map disposition band (todo 12)", () => {
 
 		const band = queryByTestId("bond-mapping-warning");
 		expect(queryByTestId("bond-mapping-title")?.textContent?.trim()).toBe(
-			"Link mapping degraded",
+			"Link change not applied",
 		);
-		expect(band?.textContent).toContain(
-			"still running on the last valid mapping",
-		);
+		expect(band?.textContent).toContain("The previous link setup was kept.");
+		expect(band?.textContent).not.toContain("restart");
 		expect(queryByTestId("bond-mapping-collision")).toBeNull();
+	});
+
+	it("shows incomplete mapped setup without calling it a failed switch", () => {
+		const { queryByTestId } = mount({
+			state: "degraded",
+			disposition: "mapped",
+			source: "sender",
+		});
+		expect(queryByTestId("bond-mapping-title")?.textContent?.trim()).toBe(
+			"Link setup incomplete",
+		);
+		expect(queryByTestId("bond-mapping-warning")?.textContent).toContain(
+			"Some links may not be in use.",
+		);
 	});
 
 	it("a legacy-unique bond states what IS bonded, not that nothing is", () => {

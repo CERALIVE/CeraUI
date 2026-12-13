@@ -45,6 +45,11 @@ import { createHash } from "node:crypto";
 import { open, rename, unlink } from "node:fs/promises";
 
 import { logger } from "../../helpers/logger.ts";
+import {
+	type InterfaceCheck,
+	InterfaceReplacedError,
+	interfaceEffect,
+} from "../network/interface-effect.ts";
 
 import {
 	type BondEntry,
@@ -79,6 +84,10 @@ export interface BindMapWriterDeps {
 	readonly writeFile: (path: string, contents: string) => Promise<void>;
 	readonly renameFile: (from: string, to: string) => Promise<void>;
 	readonly removeFile: (path: string) => Promise<void>;
+	readonly captureAdapterProof?: (
+		generation: number,
+		entries: readonly BondEntry[],
+	) => Promise<void>;
 }
 
 const SIDECAR_MODE = 0o600;
@@ -117,27 +126,26 @@ export function defaultSidecarPath(ipsFile: string): string {
 }
 
 /**
- * Writer-session state. `generation` is monotonic per WRITER PROCESS lifetime
- * and restarts at 1, which the reader tolerates by comparing with `!=` rather
- * than `>` — a decrease is indistinguishable from a legitimate restart, so it is
- * never a rejection. It is incremented on EVERY publication, including one whose
- * IP bytes did not change, because that is the only signal a mapping-only change
- * can produce.
+ * Generations are reserved once per write attempt and never reused by this
+ * writer process. Only a successful publication advances the committed value.
  */
-let generation = 0;
+let committedGeneration = 0;
+let reservedGeneration = 0;
+let publicationTail: Promise<void> = Promise.resolve();
 let tempCounter = 0;
 let lastPublished: readonly BondEntry[] | undefined;
 
 /** Drop the writer session (test isolation). Never call from production code. */
 export function resetBindMapWriter(): void {
-	generation = 0;
+	committedGeneration = 0;
+	reservedGeneration = 0;
 	tempCounter = 0;
 	lastPublished = undefined;
 }
 
 /** The generation the last successful publication carried, or 0 if none. */
 export function currentBindMapGeneration(): number {
-	return generation;
+	return committedGeneration;
 }
 
 function tempPath(target: string): string {
@@ -145,14 +153,16 @@ function tempPath(target: string): string {
 	return `${target}.${process.pid}.${tempCounter}.tmp`;
 }
 
-async function publishAtomically(
+async function removeTemp(
 	deps: BindMapWriterDeps,
-	target: string,
-	contents: string,
+	path: string,
 ): Promise<void> {
-	const temp = tempPath(target);
-	await deps.writeFile(temp, contents);
-	await deps.renameFile(temp, target);
+	try {
+		await deps.removeFile(path);
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+			logger.warn("bind-map: failed to remove temporary file", { error });
+	}
 }
 
 /**
@@ -163,53 +173,115 @@ async function publishAtomically(
  * interface to another leaves the IP bytes byte-identical, so a digest-only
  * comparison would silently skip the reload that is the entire point.
  */
-export async function publishBondMapping(
+export function publishBondMapping(
 	entries: readonly BondEntry[],
 	deps: BindMapWriterDeps,
+	current?: InterfaceCheck,
+): Promise<BindMapPublication> {
+	// Queue the whole pair: serializing only the sidecar could mix two writes.
+	const publication = publicationTail.then(() =>
+		writeBondMapping(entries, deps, current),
+	);
+	publicationTail = publication.then(
+		() => undefined,
+		() => undefined,
+	);
+	return publication;
+}
+
+async function writeBondMapping(
+	entries: readonly BondEntry[],
+	deps: BindMapWriterDeps,
+	current?: InterfaceCheck,
 ): Promise<BindMapPublication> {
 	const changed =
 		lastPublished === undefined || !sameMapping(lastPublished, entries);
 	const ipsContent = renderIpsFile(entries);
 
+	const ipsTemp = tempPath(deps.ipsFile);
+	const sidecarTemp = tempPath(deps.sidecarFile);
+	const mappable = entries.every(isMappableEntry);
+	const nextGeneration = ++reservedGeneration;
+	let sidecarStaged = false;
 	try {
-		await publishAtomically(deps, deps.ipsFile, ipsContent);
-	} catch (error) {
-		logger.error("bind-map: failed to publish the IP list", { error });
-		return { ok: false, reason: "ips_write_failed", changed: false };
+		if (mappable && deps.captureAdapterProof) {
+			try {
+				await interfaceEffect(current, () =>
+					deps.captureAdapterProof?.(nextGeneration, entries),
+				);
+			} catch (error) {
+				if (error instanceof InterfaceReplacedError) throw error;
+				logger.debug("bind-map: adapter proof unavailable", { error });
+			}
+		}
+		try {
+			await deps.writeFile(ipsTemp, ipsContent);
+		} catch (error) {
+			logger.error("bind-map: failed to publish the IP list", { error });
+			return { ok: false, reason: "ips_write_failed", changed: false };
+		}
+		try {
+			await interfaceEffect(current, () =>
+				deps.renameFile(ipsTemp, deps.ipsFile),
+			);
+		} catch (error) {
+			if (error instanceof InterfaceReplacedError) throw error;
+			logger.error("bind-map: failed to publish the IP list", { error });
+			return { ok: false, reason: "ips_write_failed", changed: false };
+		}
+		if (mappable) {
+			interfaceEffect(current, () => undefined);
+			const digest = createHash("sha256")
+				.update(ipsContent, "utf8")
+				.digest("hex");
+			try {
+				await deps.writeFile(
+					sidecarTemp,
+					JSON.stringify(buildBindMapDocument(entries, nextGeneration, digest)),
+				);
+				sidecarStaged = true;
+			} catch (error) {
+				logger.error("bind-map: failed to stage the sidecar", { error });
+			}
+		}
+		if (!mappable || !sidecarStaged) {
+			interfaceEffect(current, () => {
+				lastPublished = [...entries];
+			});
+			await retireSidecar(deps);
+			return {
+				ok: false,
+				reason: mappable ? "sidecar_write_failed" : "unmappable",
+				changed,
+			};
+		}
+		try {
+			await interfaceEffect(current, () =>
+				deps.renameFile(sidecarTemp, deps.sidecarFile),
+			);
+		} catch (error) {
+			await retireSidecar(deps);
+			if (error instanceof InterfaceReplacedError) throw error;
+			logger.error("bind-map: failed to publish the sidecar", { error });
+			interfaceEffect(current, () => {
+				lastPublished = [...entries];
+			});
+			return { ok: false, reason: "sidecar_write_failed", changed };
+		}
+		return interfaceEffect(current, () => {
+			committedGeneration = nextGeneration;
+			lastPublished = [...entries];
+			return {
+				ok: true,
+				generation: nextGeneration,
+				changed,
+				sidecarPath: deps.sidecarFile,
+			};
+		});
+	} finally {
+		await removeTemp(deps, ipsTemp);
+		await removeTemp(deps, sidecarTemp);
 	}
-
-	// The IP list is what the legacy path runs on, so it is published even when
-	// the mapping cannot be: an undescribable link still carries traffic, it just
-	// cannot be told apart from a same-IP twin.
-	if (!entries.every(isMappableEntry)) {
-		lastPublished = [...entries];
-		await retireSidecar(deps);
-		return { ok: false, reason: "unmappable", changed };
-	}
-
-	generation += 1;
-	const digest = createHash("sha256").update(ipsContent, "utf8").digest("hex");
-	const document = buildBindMapDocument(entries, generation, digest);
-
-	try {
-		await publishAtomically(deps, deps.sidecarFile, JSON.stringify(document));
-	} catch (error) {
-		logger.error("bind-map: failed to publish the sidecar", { error });
-		lastPublished = [...entries];
-		// A sidecar that survives its own failed republication describes bytes that
-		// are no longer on disk, which the reader can only report as a hash
-		// mismatch. Retiring it makes the state honest: `missing_file`.
-		await retireSidecar(deps);
-		return { ok: false, reason: "sidecar_write_failed", changed };
-	}
-
-	lastPublished = [...entries];
-	return {
-		ok: true,
-		generation,
-		changed,
-		sidecarPath: deps.sidecarFile,
-	};
 }
 
 async function retireSidecar(deps: BindMapWriterDeps): Promise<void> {

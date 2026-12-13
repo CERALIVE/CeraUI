@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { wifiBuildMsg } from "../modules/wifi/wifi.ts";
 import { clearWifiInterfacesForTest } from "../modules/wifi/wifi-connections.ts";
@@ -11,6 +11,8 @@ beforeEach(() => {
 	clearWifiInterfacesForTest();
 	resetWifiInterfaceDiscoveryForTest();
 });
+
+afterEach(clearWifiInterfacesForTest);
 
 describe("degraded WiFi adapter rows", () => {
 	for (const reason of [

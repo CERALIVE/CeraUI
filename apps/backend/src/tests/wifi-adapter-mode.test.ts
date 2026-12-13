@@ -49,12 +49,16 @@ import {
 	setWifiAdapterMode,
 } from "../modules/wifi/wifi-adapter-mode-transition.ts";
 import { startHotspotForInterface } from "../modules/wifi/wifi-hotspot-activation.ts";
+import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import type { HotspotOutcomePublisher } from "../modules/wifi/wifi-hotspot-outcome.ts";
 import type {
 	HotspotActivationDeps,
 	WifiInterfaceWithHotspot,
 } from "../modules/wifi/wifi-hotspot-types.ts";
-import type { WifiInterface } from "../modules/wifi/wifi-interfaces.ts";
+import {
+	stopWifiUpdateLoopForTest,
+	type WifiInterface,
+} from "../modules/wifi/wifi-interfaces.ts";
 import { mockQualifiedHybridDriver } from "./helpers/wifi-hybrid-qualification.ts";
 
 const MAC = "dc:a6:32:aa:bb:c0";
@@ -173,6 +177,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	// A reconcile retry schedules a real rediscovery that would run in a later file.
+	stopWifiUpdateLoopForTest();
 	driver?.mockRestore();
 	getConfig().wifi_modes = undefined;
 	setConfigFilePath(previousConfigFile);
@@ -674,6 +680,9 @@ describe("boot reconciliation is idempotent and fail-soft", () => {
 });
 
 describe("exclusive vs concurrent is the OPERATOR's choice, not the radio's", () => {
+	// Each Start leaves wlan0's AP confirmation pending; a later file's Start would supersede it.
+	afterEach(() => settlePending("wlan0", false));
+
 	function activationDeps(
 		over: Partial<HotspotActivationDeps>,
 	): HotspotActivationDeps {

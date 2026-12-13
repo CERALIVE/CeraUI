@@ -8,8 +8,8 @@ import { type EngineAudioToken, engineAudioMixRefusal } from "../../../../backen
  * and its mock engine. The proxy records the RPC frames, injects the bridged
  * `audio-level` frames the mock does not publish on the main socket, forces a
  * backend or engine refusal where a scenario needs it, and holds the device's
- * answer to a live change until the test releases it. A page script reports,
- * by RPC id, which answers the page's own socket has received.
+ * answer to a live change or an audio pick until the test releases it. A page
+ * script reports, by RPC id, which answers the page's own socket has received.
  */
 
 export interface RpcCall {
@@ -35,6 +35,10 @@ export interface MixerWire {
 	delayServer(ms: number): void;
 	/** Hold the device's answer to the next `streaming.setAudioMix`; the call itself reaches the device. */
 	holdAudioMix(): HeldReply;
+	/** Hold the answer to the next save of this audio pick, including an injected refusal. */
+	holdAudioPick(asrc: string): HeldReply;
+	/** The device's answer to the next call to this path, which the page receives as usual. */
+	nextAnswer(path: string): Promise<RpcCall>;
 	/** Answer `streaming.setAudioMix` as the backend does when the engine refuses with this token; null stops. */
 	refuseAudioMixWithEngineToken(token: EngineAudioToken | null): void;
 	/** Whether the page's own socket has received the answer to the call with this RPC id. */
@@ -51,6 +55,7 @@ interface PageReplies {
 type WithPageReplies = typeof globalThis & { __mixerWireReplies: PageReplies };
 
 interface Hold {
+	matches(call: RpcCall): boolean;
 	released: boolean;
 	deliver?: () => void;
 	settle(call: RpcCall): void;
@@ -91,6 +96,7 @@ export async function installMixerWire(
 					const call: RpcCall = { id: frame.id, path: frame.path.join("."), input: frame.input ?? {} };
 					all.push(call);
 					byId.set(frame.id, call);
+					const next = nextHolds.findIndex((hold) => hold.matches(call));
 					const mixSave =
 						call.path === "streaming.setConfig" &&
 						("audio_inputs" in call.input || call.input.audio_pick === true);
@@ -98,7 +104,12 @@ export async function installMixerWire(
 						call.result = mixSave
 							? { success: false, error: refusal, applied: {} }
 							: { success: false, error: refusal };
-						ws.send(JSON.stringify({ id: frame.id, result: call.result }));
+						const send = () => ws.send(JSON.stringify({ id: frame.id, result: call.result }));
+						if (next === -1) send();
+						else {
+							const [hold] = nextHolds.splice(next, 1);
+							deliverAnswer(hold, call, send);
+						}
 						return;
 					}
 					if (call.path === "streaming.setAudioMix" && engineRefusal !== null) {
@@ -112,7 +123,7 @@ export async function installMixerWire(
 						ws.send(JSON.stringify({ id: frame.id, result: call.result }));
 						return;
 					}
-					const hold = call.path === "streaming.setAudioMix" ? nextHolds.shift() : undefined;
+					const [hold] = next === -1 ? [] : nextHolds.splice(next, 1);
 					if (hold) holdsById.set(frame.id, hold);
 				}
 			} catch {
@@ -139,9 +150,7 @@ export async function installMixerWire(
 			}
 			if (answered) {
 				const { call, hold } = answered;
-				hold.deliver = () => ws.send(message);
-				if (hold.released) hold.deliver();
-				hold.settle(call);
+				deliverAnswer(hold, call, () => ws.send(message));
 				return;
 			}
 			if (delayMs === 0 && held === 0) {
@@ -192,6 +201,23 @@ export async function installMixerWire(
 		};
 	});
 
+	const holdNext = (matches: Hold["matches"]): HeldReply => {
+		let settle!: (call: RpcCall) => void;
+		const answer = new Promise<RpcCall>((resolve) => {
+			settle = resolve;
+		});
+		const hold: Hold = { matches, released: false, settle };
+		nextHolds.push(hold);
+		return {
+			held: answer,
+			release: () => {
+				if (hold.released) return;
+				hold.released = true;
+				hold.deliver?.();
+			},
+		};
+	};
+
 	return {
 		calls: (path) => all.filter((call) => call.path === path),
 		inject: (frame) => route?.send(JSON.stringify(frame)),
@@ -201,21 +227,16 @@ export async function installMixerWire(
 		delayServer: (ms) => {
 			delayMs = ms;
 		},
-		holdAudioMix: () => {
-			let settle!: (call: RpcCall) => void;
-			const answer = new Promise<RpcCall>((resolve) => {
-				settle = resolve;
-			});
-			const hold: Hold = { released: false, settle };
-			nextHolds.push(hold);
-			return {
-				held: answer,
-				release: () => {
-					if (hold.released) return;
-					hold.released = true;
-					hold.deliver?.();
-				},
-			};
+		holdAudioMix: () => holdNext((call) => call.path === "streaming.setAudioMix"),
+		holdAudioPick: (asrc) =>
+			holdNext(
+				(call) =>
+					call.path === "streaming.setConfig" && call.input.audio_pick === true && call.input.asrc === asrc,
+			),
+		nextAnswer: (path) => {
+			const reply = holdNext((call) => call.path === path);
+			reply.release();
+			return reply.held;
 		},
 		refuseAudioMixWithEngineToken: (token) => {
 			engineRefusal = token;
@@ -223,4 +244,10 @@ export async function installMixerWire(
 		pageHasReply: (id) => page.evaluate((replyId) => (globalThis as WithPageReplies).__mixerWireReplies.has(replyId), id),
 		pageReply: (id) => page.evaluate((replyId) => (globalThis as WithPageReplies).__mixerWireReplies.next(replyId), id),
 	};
+}
+
+function deliverAnswer(hold: Hold, call: RpcCall, send: () => void) {
+	hold.deliver = send;
+	if (hold.released) send();
+	hold.settle(call);
 }

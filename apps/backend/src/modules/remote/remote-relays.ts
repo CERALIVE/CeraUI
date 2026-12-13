@@ -37,7 +37,7 @@ import { validatePortNo } from "../../helpers/number.ts";
 import { writeTextFileAtomic } from "../../helpers/text-files.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { getMockRelayRtt } from "../../mocks/providers/relays.ts";
-
+import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { broadcastMsg } from "../ui/websocket-server.ts";
 
@@ -92,11 +92,14 @@ export type ValidateRemoteRelaysMessage = {
 
 const RELAYS_CACHE_FILE = "relays_cache.json";
 
-// Load relays cache with Zod validation
+// Load relays cache with Zod validation. A missing cache is normal until the
+// first relay list arrives, so it is not a warning.
 const relaysCacheResult = await loadJsonConfig(
 	RELAYS_CACHE_FILE,
 	relaysCacheSchema,
 	RELAYS_CACHE_DEFAULTS,
+	undefined,
+	{ missingFileLevel: "info" },
 );
 let relaysCache: RelaysCache | undefined = relaysCacheResult.loaded
 	? relaysCacheResult.data
@@ -351,7 +354,7 @@ export async function handleRemoteRelays(
 		if (autoPreloadSubscriptionRelays()) configModified = true;
 		if (configModified) {
 			saveConfig();
-			broadcastMsg("config", getConfig());
+			broadcastConfig(getConfig());
 		}
 	}
 }

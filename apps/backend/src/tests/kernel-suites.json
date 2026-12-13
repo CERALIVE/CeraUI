@@ -40,5 +40,13 @@
 		"rebinding final-publication failure restores the old netdev",
 		"rename transition-publication failure retains support",
 		"departing identity still flushes and retires support"
+	],
+	"saved-login-bind-kernel.test.ts": [
+		"a name-bound login reaches the twin that took the name",
+		"a twin that takes the name after the last check gets nothing",
+		"an unplugged dongle's login fails instead of reaching its replacement",
+		"the bind name is kept once per netdev and refused anywhere else",
+		"a second sign-in during a takeover cannot hand the bind name to the twin",
+		"curl never binds a resolved host when the bind name is gone"
 	]
 }

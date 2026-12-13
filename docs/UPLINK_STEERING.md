@@ -66,8 +66,10 @@ partial-failure rollback, and flushing; `route-manager.ts` coordinates route
 discovery and the source/fwmark rule lifecycle.
 
 Existing usable foreign source-routing tables are reused without claiming them.
-Every supported uplink class (`wl*`, `usb*`, `eth*`, `en*`/`enx*`, `ww*`, and
-`ppp*`) without a source rule gets a private, identity-derived table. A table
+Every supported uplink class (Wi-Fi radio candidates, `usb*`, `eth*`,
+`en*`/`enx*`, `ww*`, and `ppp*`) without a source rule gets a private,
+identity-derived table. A tool-created Wi-Fi interface is not an uplink,
+even if its name matches another class. A table
 matching that identity remains steering-owned on re-plan for every interface
 class, so teardown removes its owned support. A priority-100 source rule is added
 only when the source address is unique; duplicate-address links use their own
@@ -121,8 +123,8 @@ The planner supplies that query's interface when absent and rejects a conflictin
 Image-building-pipeline PR #115 removed the dispatcher source rules. The stale
 policy-route self-check, its netif field, mock provider, and warning band are
 retired. Its pure parsers now live in `uplink-steering/route-parsers.ts`.
-The unused `network.collision.policyRouteTitle/Body` translations and frozen
-rendered fixtures remain unchanged. The steering refusal reason
+The unused `network.collision.policyRouteTitle/Body` translations and their
+frozen rendered fixtures were removed. The steering refusal reason
 `policy_route_missing` remains valid for actual route preparation failures.
 
 An occupied foreign rule at priority 110, a route table with no usable default,
@@ -186,7 +188,18 @@ fail-soft: the WebSocket server is already bound, boot continues through
 `guardNonCritical`, and the typed unavailable state remains visible.
 If an apply fails after publishing the transition but before committing the final
 state, the applier restores removed support and reloads the previous ruleset before
-rolling back newly provisioned routes.
+rolling back newly provisioned routes, only restoring the previous ruleset and
+support if its interface snapshot still holds. If the previous plan has lost
+interface authority but the next plan is valid, the applier publishes the next
+ruleset and its route support before attempting stale cleanup. Cleanup failures
+then use the pending-retirement path without taking surviving uplinks offline.
+If a queued cleanup detects that a zone or uplink lost interface authority,
+sharing withdraws that name's rules before the coordinator rereads the model.
+Still-current zones and uplinks keep their steering, NAT, and route support.
+If the carrier refuses that reload, the restricted rules stay pending and
+steering reports unavailable. Reconcile retries the withdrawal before checking
+model readiness; a ready plan can report availability again only once the
+carrier confirms withdrawal.
 
 ## Verification
 

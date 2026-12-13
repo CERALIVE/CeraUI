@@ -21,6 +21,24 @@ test('parses the kernel staging feature in image and RPC capabilities', () => {
 	expect(updateCapabilitiesSchema.parse(reply)).toEqual(reply);
 });
 
+test('parses the kernel stage recovery feature only as its exact token', () => {
+	// Given an image declaring producer recovery beside kernel staging, when parsed at both boundaries.
+	const recover = {
+		...declaration,
+		features: [
+			'apt-all-packages',
+			'kernel-apt-stage',
+			'kernel-stage-recover',
+		] satisfies UpdateCapabilities['features'],
+	};
+	expect(updateCapabilityFileSchema.parse(recover)).toEqual(recover);
+	const reply = { mode: 'capable', features: recover.features } as const;
+	expect(updateCapabilitiesSchema.parse(reply)).toEqual(reply);
+	// Then a near-miss token still grants nothing.
+	const nearMiss = { ...declaration, features: ['kernel-stage-recovery'] };
+	expect(updateCapabilityFileSchema.safeParse(nearMiss).success).toBe(false);
+});
+
 test.each([
 	{ ...declaration, features: ['apt-all-packages', 'future-kernel-feature'] },
 	{ ...declaration, features: 'kernel-apt-stage' },

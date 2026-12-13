@@ -41,8 +41,8 @@ import type {
 	WifiInterface,
 } from '@ceraui/rpc/schemas';
 import { ChevronRight, CircleCheck, Info, Share2, TriangleAlert } from '@lucide/svelte';
-
 import Badge from '$lib/components/custom/Badge.svelte';
+import { wifiObservationLabel } from '$lib/helpers/link-names';
 import { cn } from '$lib/utils';
 
 import { deriveSharingSection } from './sharing-section-view';
@@ -55,6 +55,8 @@ interface Props {
 	netif: NetifMessage | undefined;
 	/** The SAME live AP interfaces `HotspotSection` renders its roster from. */
 	hotspotInterfaces: [string, WifiInterface][];
+	claimedByWifi?: ReadonlySet<string>;
+	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 	/** Injected so the staleness verdict is drivable in a test without a clock. */
 	now?: number;
 }
@@ -66,6 +68,8 @@ const {
 	shaper,
 	netif,
 	hotspotInterfaces,
+	claimedByWifi,
+	wifiRadioLabel,
 	now = undefined,
 }: Props = $props();
 
@@ -77,6 +81,7 @@ const view = $derived(
 		shaper,
 		netif,
 		hotspotInterfaces: hotspotInterfaces.map(([, iface]) => iface),
+		claimedByWifi,
 		now: now ?? Date.now(),
 	}),
 );
@@ -161,6 +166,7 @@ const SUMMARY =
 		</h3>
 		<ul class="flex flex-col gap-1.5" data-testid="sharing-uplinks">
 			{#each view.rows as row (row.iface)}
+				{const radioLabel = $derived(wifiObservationLabel(row.kind, row.iface, wifiRadioLabel))}
 				{const color = $derived(`var(--link-${row.linkIndex})`)}
 				<li
 					class={cn('rounded-lg border', row.stale && 'opacity-50')}
@@ -181,7 +187,9 @@ const SUMMARY =
 							     step quieter, and a row the device could not name renders
 							     byte-identically to before this metadata existed. -->
 							<span class="flex min-w-0 flex-[1_1_7rem] flex-col leading-tight">
-								{#if row.displayName}
+								{#if radioLabel}
+									<span class="text-xs font-medium wrap-anywhere">{radioLabel}</span>
+								{:else if row.displayName}
 									<span
 										class="text-xs font-medium wrap-anywhere"
 										data-testid="sharing-uplink-name-{row.iface}"
@@ -279,6 +287,11 @@ const SUMMARY =
 						</summary>
 
 						<div class="space-y-1 border-t px-3 pt-1.5 pb-2">
+							{#if radioLabel}
+								<p class="text-muted-foreground text-xs wrap-anywhere">
+									{m["networking.labels.interface"]()} <bdi class="font-mono">{row.iface}</bdi>
+								</p>
+							{/if}
 							<p class="text-muted-foreground text-xs">
 								<span class="font-medium">{m['network.sharing.probesLabel']()}:</span>
 								<span

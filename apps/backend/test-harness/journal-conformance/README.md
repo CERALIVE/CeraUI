@@ -2,7 +2,9 @@
 
 Run `bun run test:journal-conformance` from the repository root after
 `bun install --frozen-lockfile`, with Docker and an existing `debian:trixie`
-image. The runner refuses to pull an image. CI provides both prerequisites.
+image. The runner refuses to pull an image. CI provides both prerequisites;
+its pull (`scripts/ci/pull-image.sh`) retries a Docker Hub 500, 502, 503 or
+504 up to three attempts and fails at once on any other error.
 `CONFORMANCE_SELFTEST=1 bun run test:journal-conformance` deliberately reverses
 the first paging expectation and must fail.
 
@@ -123,8 +125,9 @@ at most 15 seconds. A rejected or
 timed-out drain returns `READ_FAILED`, reopens admission and deletes nothing.
 After another update-phase check, clear rotates and vacuums, with a file limit
 that removes even future-dated archives. The native case moves only the
-vacuum client's clock back. Clear removes only the six
-legacy debug files, and records its completion time. Admission stays closed
+vacuum client's clock back; `NO_FAKE_STAT=1` keeps the file birth time that
+vacuum also reads unshifted, so a `1us` time-only vacuum keeps the archive.
+Clear removes only the six legacy debug files, and records its completion time. Admission stays closed
 through final storage readout; new requests wait and old pending requests use
 their existing cancellation outcome. Export queries share scan admission;
 their captured history epoch expires after clear. Clear does not delete the

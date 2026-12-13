@@ -6,9 +6,42 @@ import {
 import { StreamStartFailure } from "../modules/streaming/start-failure-taxonomy.ts";
 import {
 	assertStreamLaunchOwnership,
+	type ConfirmedLaunchSource,
 	currentStreamLaunchOwner,
+	noteConfirmedLaunchSource,
+	withStreamLaunchOwnership,
 } from "../modules/streaming/stream-launch-ownership.ts";
-import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	createStreamSessionOrchestrator,
+	type StreamLaunchContext,
+} from "../modules/streaming/stream-session-orchestrator.ts";
+
+test("a cancelled launch's late engine confirmation records no source and does not throw", async () => {
+	// Given a launch that confirms once while it still owns the attempt.
+	const confirmed: ConfirmedLaunchSource[] = [];
+	let cancelled = false;
+	const context: StreamLaunchContext = {
+		attemptId: "late",
+		generation: 1,
+		origin: "ui",
+		cancelled: () => cancelled,
+		confirmSource: (source) => confirmed.push(source),
+	};
+	// When the engine confirms again after a Stop cancelled that launch.
+	await withStreamLaunchOwnership(context, async () => {
+		noteConfirmedLaunchSource({
+			source: "video0",
+			source_stable_id: "camera-a",
+		});
+		cancelled = true;
+		noteConfirmedLaunchSource({
+			source: "video1",
+			source_stable_id: "camera-b",
+		});
+	});
+	// Then only the owned confirmation counts, and the cancelled one settles quietly.
+	expect(confirmed).toEqual([{ sourceId: "video0", stableId: "camera-a" }]);
+});
 
 test("cancelled async launch context cannot run a later setup side effect", async () => {
 	// Given a real factory launch held across a setup await.

@@ -5,12 +5,20 @@ import {
 } from "@ceraui/rpc/schemas";
 import { collectBundleData } from "./bundle-data.ts";
 import { collectBundleJournal } from "./bundle-journal.ts";
+import {
+	clipJournalMessage,
+	journalTextBeforeCut,
+	toLogEntry,
+} from "./parse.ts";
 import { BundleReadError, buildRedactor } from "./redaction.ts";
 import { getLogState } from "./settings.ts";
 
 const MAX_PLAIN = 32 * 1024 * 1024;
 const MAX_COMPRESSED = 8 * 1024 * 1024;
 const TAIL_RESERVE = 512;
+// shortcut: cap the additional scan of pre-cut messages; a larger limit needs
+// a redactor that does not rescan the text for each distinct credential.
+const MAX_PRE_CUT_UNITS = 32 * 1024;
 export const BUNDLE_TIME_MS = 60_000;
 type Section = LogBundleManifest["sections"][number]["id"];
 // sd_journal_get_cursor's exact output: SD_ID128 strings for s and b, PRIx64
@@ -19,19 +27,24 @@ type Section = LogBundleManifest["sections"][number]["id"];
 const NATIVE_CURSOR =
 	/^s=[0-9a-f]{32};i=(?:0|[1-9a-f][0-9a-f]{0,15});b=([0-9a-f]{32});m=(?:0|[1-9a-f][0-9a-f]{0,15});t=(?:0|[1-9a-f][0-9a-f]{0,15});x=(?:0|[1-9a-f][0-9a-f]{0,15})$/;
 
-function bootSpan(
+function bootSpans(
 	value: unknown,
 	expected: string | undefined,
 	inCursor: boolean,
-): readonly [number, number] | undefined {
+) {
 	if (!expected || !/^[0-9a-f]{32}$/.test(expected)) return;
-	if (!inCursor) return value === expected ? [0, expected.length] : undefined;
+	if (!inCursor)
+		return value === expected
+			? { boot: [0, expected.length] as const }
+			: undefined;
 	if (typeof value !== "string") return;
-	if (NATIVE_CURSOR.exec(value)?.[1] === expected) return [0, value.length];
 	const [boot, duplicate] = value.matchAll(/(?:^|;)b=([^;]*)/g);
 	if (!boot || duplicate || boot[1] !== expected) return;
 	const end = boot.index + boot[0].length;
-	return [end - expected.length, end];
+	const span = [end - expected.length, end] as const;
+	return NATIVE_CURSOR.test(value)
+		? { boot: span, numeric: [0, value.length] as const }
+		: { boot: span };
 }
 
 export async function buildBundle(
@@ -51,7 +64,8 @@ export async function buildBundle(
 	readonly filename: string;
 }> {
 	const snapshot = await collectBundleData();
-	const redactor = buildRedactor(snapshot.secrets);
+	// Keep uncut text out of the page entries and all public record shapes.
+	const preCut = new WeakMap<LogEntry, string | null>();
 	// Register the objects that own boot identity fields, never arbitrary values.
 	const bootFields = new WeakMap<object, string>();
 	const current = snapshot.journalBoots[0];
@@ -69,6 +83,7 @@ export async function buildBundle(
 		...snapshot.journalBoots,
 		...snapshot.bootRecords.map((boot) => boot.bootId),
 	]);
+	const redactor = buildRedactor(snapshot.secrets, knownBoots);
 	for (const event of snapshot.events) {
 		if (knownBoots.has(event.bootId)) bootFields.set(event, event.bootId);
 		// The two producers whose params name the boot before theirs.
@@ -125,16 +140,23 @@ export async function buildBundle(
 		function visit(
 			value: unknown,
 			message = false,
-			span?: ReturnType<typeof bootSpan>,
+			spans?: ReturnType<typeof bootSpans>,
 		): unknown {
 			if (typeof value === "string") {
+				const original = message && entry ? preCut.get(entry) : undefined;
+				if (original === null) {
+					redactions++;
+					return "[REDACTED:truncated]";
+				}
 				// A held secret refuses first, so any remaining mask is a pattern.
 				if (!message) redactor.structured(value);
-				const masked = redactor.text(value, span);
+				const masked = redactor.text(original ?? value, spans);
 				if (!message && masked.redactions !== 0)
 					throw new BundleReadError("pattern");
 				redactions += masked.redactions;
-				return masked.text;
+				return original === undefined
+					? masked.text
+					: clipJournalMessage(masked.text);
 			}
 			if (
 				typeof value === "number" ||
@@ -153,13 +175,13 @@ export async function buildBundle(
 					if (redactor.text(key).redactions !== 0)
 						throw new BundleReadError("pattern");
 					const cursor = value === entry && key === "cursor";
-					const span =
+					const spans =
 						key === "bootId" || key === "previousBootId" || cursor
-							? bootSpan(inner, bootFields.get(value), cursor)
+							? bootSpans(inner, bootFields.get(value), cursor)
 							: undefined;
 					return [
 						key,
-						visit(inner, value === entry && key === "message", span),
+						visit(inner, value === entry && key === "message", spans),
 					];
 				}),
 			);
@@ -226,7 +248,19 @@ export async function buildBundle(
 	if (incomplete === null) {
 		const coverage = await collectBundleJournal(
 			snapshot.journalBoots,
-			{ epoch, signal, stopped, deadline: createdAt + BUNDLE_TIME_MS },
+			{
+				epoch,
+				signal,
+				stopped,
+				deadline: createdAt + BUNDLE_TIME_MS,
+				project(record) {
+					const entry = toLogEntry(record);
+					const text = journalTextBeforeCut(record)?.message;
+					if (text !== undefined)
+						preCut.set(entry, text.length <= MAX_PRE_CUT_UNITS ? text : null);
+					return entry;
+				},
+			},
 			(entry, isCurrent, boot) => {
 				if (entry.bootId === boot) bootFields.set(entry, boot);
 				return append(

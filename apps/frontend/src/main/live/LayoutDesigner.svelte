@@ -34,6 +34,7 @@ import type { CompositionConfig, CompositionRect } from '@ceraui/rpc/schemas';
 
 import { getIsStreaming } from '$lib/rpc/subscriptions.svelte';
 import {
+	captureCompositionEdit,
 	compositionRefusal,
 	pendingPlacement,
 	sendCompositionWrite,
@@ -92,6 +93,7 @@ const box = $derived(videoBox(stageWidth, stageHeight, pictureWidth, pictureHeig
 
 type Drag = { pointerId: number; corner: Corner | undefined; x: number; y: number; from: CompositionRect };
 let drag = $state<Drag | undefined>(undefined);
+let basis: ReturnType<typeof captureCompositionEdit> | undefined;
 let heldKeys: string[] = [];
 let insetEl = $state<HTMLButtonElement | undefined>(undefined);
 
@@ -110,11 +112,13 @@ const position = $derived(
 
 async function commit(): Promise<void> {
 	const placed = draft;
+	const started = basis;
+	basis = undefined;
 	draft = undefined;
 	if (placed === undefined || sameRect(placed, shown)) return;
 	refusal = undefined;
 	try {
-		const result = await sendCompositionWrite({ composition_rect: placed }, getIsStreaming);
+		const result = await sendCompositionWrite({ composition_rect: placed }, getIsStreaming, started);
 		if (result !== undefined) refusal = compositionRefusal(result)?.message;
 	} catch {
 		refusal = m['notifications.saveFailed']();
@@ -128,6 +132,7 @@ function cornerOf(target: EventTarget | null): Corner | undefined {
 
 function startDrag(event: PointerEvent): void {
 	if (event.button !== 0 || drag !== undefined || insetEl === undefined) return;
+	basis = captureCompositionEdit();
 	drag = {
 		pointerId: event.pointerId,
 		corner: cornerOf(event.target),
@@ -161,6 +166,7 @@ function cancelDrag(event: PointerEvent): void {
 	if (drag === undefined || event.pointerId !== drag.pointerId) return;
 	drag = undefined;
 	draft = undefined;
+	basis = undefined;
 }
 
 // A keyup can report a different key than its keydown (Shift turns Numpad4's
@@ -172,6 +178,7 @@ function keyDown(event: KeyboardEvent): void {
 		const { pointerId } = drag;
 		drag = undefined;
 		draft = undefined;
+		basis = undefined;
 		insetEl?.releasePointerCapture(pointerId);
 		event.preventDefault();
 		return;
@@ -180,6 +187,7 @@ function keyDown(event: KeyboardEvent): void {
 	if (event.key === 'Escape' && draft !== undefined) {
 		heldKeys = [];
 		draft = undefined;
+		basis = undefined;
 		event.preventDefault();
 		return;
 	}
@@ -189,6 +197,7 @@ function keyDown(event: KeyboardEvent): void {
 	const step = event.shiftKey ? FAST_STEP : STEP;
 	const [dx, dy] = [direction[0] * step, direction[1] * step];
 	const from = draft ?? shown;
+	basis ??= captureCompositionEdit();
 	draft = event.altKey ? resizeRect(from, 'bottom-right', dx, dy) : moveRect(from, dx, dy);
 	const key = physicalKey(event);
 	if (!heldKeys.includes(key)) heldKeys = [...heldKeys, key];

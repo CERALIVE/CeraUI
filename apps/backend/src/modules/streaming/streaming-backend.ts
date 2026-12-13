@@ -33,6 +33,7 @@
 //          supervised process; its telemetry is owned by `link-telemetry.ts`.
 
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
+import type { StopFacts } from "./authority-stop.ts";
 import type { LaunchTransaction } from "./launch-transaction.ts";
 
 /** Per-field bitrate input — mirrors the RPC bitrate setter payload. */
@@ -48,6 +49,16 @@ export interface StreamRunOptions {
 	host: string;
 	port: number;
 	streamid: string;
+	/** The launch's own audio decision; see `launchAudioPlan`. */
+	audioOff?: boolean;
+	/** An absent input in an admitted snapshot is also a selection. */
+	readonly pinVideoInput?: boolean;
+	/** Refresh only the accepted audio selection at the engine request boundary. */
+	readonly audioAtDispatch?: () => Pick<RuntimeConfig, "asrc" | "audio_inputs">;
+	/** Set-profile can change the SRT latency until the engine request is sent. */
+	readonly latencyAtDispatch?: () => number;
+	/** Freeze the submitted profile once the engine has answered its Start. */
+	readonly onStartWritten?: () => void;
 }
 
 /**
@@ -95,14 +106,22 @@ export interface StreamingBackend {
 	 * `onFailed` completes an unconfirmed stop without claiming idle. Returns
 	 * whether this adapter owned an active session to stop.
 	 */
-	stop(onStopped: () => void, onFailed?: (error: unknown) => void): boolean;
+	stop(
+		onStopped: () => void,
+		onFailed?: (error: unknown) => void,
+		noteRetiring?: () => void,
+		facts?: StopFacts,
+	): boolean;
 	/** Explicit operator Stop for an unowned/unknown engine, never a passive probe. */
-	confirmStop?(): Promise<void>;
+	confirmStop?(noteRetiring?: () => void, facts?: StopFacts): Promise<void>;
 	/**
-	 * Hot-adjust the max bitrate while streaming: persist it and signal a reload.
-	 * Returns the applied value, or `undefined` when the input fails validation.
+	 * Save an offline preference, or wait for the live engine to apply a ceiling
+	 * before saving it. A live request must not fall back to an offline save.
 	 */
-	setBitrate(params: BitrateParams): number | undefined;
+	setBitrate(
+		params: BitrateParams,
+		mode?: "live" | "preference",
+	): number | undefined | Promise<number | undefined>;
 	/** Signal the running engine to re-read its config. */
 	reloadConfig(): void;
 

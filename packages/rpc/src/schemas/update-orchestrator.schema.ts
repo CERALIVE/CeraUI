@@ -50,6 +50,8 @@ export const KERNEL_UPDATE_FAILURE_REASONS = [
 	'kernel_identity_mismatch',
 	'kernel_boot_failed',
 	'kernel_interrupted',
+	'kernel_interrupted_reconnect',
+	'kernel_stage_ownership_unknown',
 ] as const;
 export const kernelUpdateFailureReasonSchema = z.enum(KERNEL_UPDATE_FAILURE_REASONS);
 export type KernelUpdateFailureReason = z.infer<typeof kernelUpdateFailureReasonSchema>;

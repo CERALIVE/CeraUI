@@ -53,3 +53,10 @@ export async function readUpdateCapabilities(
 export function hasKernelAptStage(caps: UpdateCapabilities): boolean {
 	return caps.mode === "capable" && caps.features.includes("kernel-apt-stage");
 }
+
+/** The image's stager settles an interrupted record under the shared update lock. */
+export function hasKernelStageRecover(caps: UpdateCapabilities): boolean {
+	return (
+		hasKernelAptStage(caps) && caps.features.includes("kernel-stage-recover")
+	);
+}

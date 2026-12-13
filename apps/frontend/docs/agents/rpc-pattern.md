@@ -44,6 +44,9 @@ See [LIVE-SESSION-SWITCHING](../../../../docs/LIVE-SESSION-SWITCHING.md) for U6/
 `subscriptions.svelte.ts` is the sole consumer of the backend's `uplinks` push.
 `getUplinks()` exposes the replace-whole `UplinksMessage`; `resetState()` clears it.
 Do not add a second socket consumer or infer health from modem signal/netif fields.
+Live reads `getLiveUplinkEvidence()` for current-socket health delivery and sender
+appearance order. A later push for another uplink does not advance the receipt
+of an unchanged observation. Sharing continues to read the unfiltered snapshot.
 
 ### AN UPLINK ROW NAMES A DEVICE, ABOVE THE KERNEL NAME IT ANSWERS TO [EXISTS]
 

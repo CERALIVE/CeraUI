@@ -3,8 +3,9 @@
  * Wraps existing streaming logic from modules/streaming/
  */
 
-import { CerastreamRpcError } from "@ceralive/cerastream";
+import { CerastreamRpcError, type StartParams } from "@ceralive/cerastream";
 import { unsupportedPipelineOverrides } from "@ceraui/rpc";
+import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
 import {
 	AUDIO_CODEC_UNSUPPORTED_TRANSPORT,
 	AUDIO_SOURCE_AUTO,
@@ -19,6 +20,7 @@ import {
 	type InputMode,
 	listDevicesOutputSchema,
 	pipelinesMessageSchema,
+	RELOAD_AUDIO_DELAY_ERRORS,
 	reloadAudioDelayInputSchema,
 	reloadAudioDelayOutputSchema,
 	SRTLA_MIN_LATENCY_MS,
@@ -65,19 +67,28 @@ import {
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
+import {
+	followLiveVideo,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
+} from "../../modules/streaming/armed-stream-marker.ts";
 import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
 	isAudioBackendSupported,
 } from "../../modules/streaming/audio-backend.ts";
 import {
-	engineAudioInputs,
+	canPickAudioInput,
+	launchAudioPlan,
 	pickedAudioInputs,
 	storedAudioInputs,
 	validateAudioInputs,
 } from "../../modules/streaming/audio-inputs.ts";
 import { syncAudioMeterPreference } from "../../modules/streaming/audio-meter-bridge.ts";
-import { getAudioMixActive } from "../../modules/streaming/audio-mix-status.ts";
+import {
+	getAudioMixActive,
+	getAudioOffActive,
+} from "../../modules/streaming/audio-mix-status.ts";
 import {
 	getResolvedAsrc,
 	refreshResolvedAsrcPreview,
@@ -87,28 +98,50 @@ import {
 import { isBluetoothAudioSourceId } from "../../modules/streaming/bluetooth-audio.ts";
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
+import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
+	COMPOSITION_RUNNING_UNKNOWN_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
 	resolveCompositionWrite,
 } from "../../modules/streaming/composition.ts";
 import {
+	compositionRevision,
+	compositionWriteGrant,
+	noteCompositionWrite,
+	STALE_COMPOSITION,
+} from "../../modules/streaming/composition-revision.ts";
+import {
 	getApplyNowGate,
 	supportsCaptureSelectionClear,
 } from "../../modules/streaming/config-change-bridge.ts";
-import { stageApplyNowFields } from "../../modules/streaming/config-change-candidate.ts";
 import {
-	abandonStagedConfigChange,
-	commitStagedConfigChange,
-} from "../../modules/streaming/config-change-persistence.ts";
-import { stageConfigChange } from "../../modules/streaming/config-change-staging.ts";
+	changesRunningStream,
+	STAGED_INPUT_FIELDS,
+	stageApplyNowFields,
+	writesStagedFields,
+} from "../../modules/streaming/config-change-candidate.ts";
+import { changeConfigDelta } from "../../modules/streaming/config-change-persistence.ts";
+import {
+	finishLiveConfigChange,
+	noteIdleConfigSave,
+} from "../../modules/streaming/config-change-receipt.ts";
+import {
+	captureWritePending,
+	duringInputSwitch,
+	getStagedConfigChange,
+	stageConfigChange,
+} from "../../modules/streaming/config-change-staging.ts";
 import { validatePersistedPipeline } from "../../modules/streaming/config-migration.ts";
 import {
 	DEVICE_MODE_UNSUPPORTED_ERROR,
 	verifySaveDeviceMode,
 } from "../../modules/streaming/device-mode-guard.ts";
 import { deviceRegistry } from "../../modules/streaming/devices.ts";
-import { clampBitrate } from "../../modules/streaming/encoder.ts";
+import {
+	clampBitrate,
+	noteBitratePreferenceWrite,
+} from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
 import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
@@ -128,42 +161,68 @@ import { switchSessionInput } from "../../modules/streaming/session-switch.ts";
 import {
 	broadcastSources,
 	configuredSelectionAnchor,
+	getSourceSelectionTokens,
 	getSourcesMessage,
 	noteSourceSelectionWrite,
 	type ResolveSourceRoutingResult,
 	resolveSelectionAnchor,
 	resolveSourceIdentity,
 	resolveSourceRouting,
+	tryRefreshEngineDeviceCache,
 } from "../../modules/streaming/sources.ts";
+import {
+	acceptStartAudio,
+	noteAudioSaved,
+} from "../../modules/streaming/start-audio.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
 	typedStartFailure,
 } from "../../modules/streaming/start-failure-taxonomy.ts";
+import { unconfirmedRetirement } from "../../modules/streaming/stop-retirement-state.ts";
 import {
+	assertStreamLaunchOwnership,
+	currentStreamLaunchOwner,
+	noteConfirmedLaunchSource,
+} from "../../modules/streaming/stream-launch-ownership.ts";
+import {
+	captureLiveWriteFence,
 	startStreamSession,
-	stopStreamSession,
+	stopStreamSessionForCaller,
 } from "../../modules/streaming/stream-session-orchestrator.ts";
-import { getIsStreaming } from "../../modules/streaming/streaming.ts";
+import {
+	getIsStreaming,
+	type StartVideo,
+} from "../../modules/streaming/streaming.ts";
 import {
 	getConfiguredEngine,
 	getStreamingBackend,
 } from "../../modules/streaming/streaming-engine.ts";
+import { AUDIO_SOURCE_PROBE_FAILED } from "../../modules/streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../../modules/streaming/streamloop.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
+import { broadcastConfig } from "../config-broadcast.ts";
 import { authMiddleware } from "../middleware/auth.middleware.ts";
+import {
+	uiBuildMiddleware,
+	uiBuildStartMiddleware,
+} from "../middleware/ui-build.middleware.ts";
 import type { RPCContext } from "../types.ts";
 
 export { setAudioMixProcedure } from "./audio-mix.procedure.ts";
 
 interface StreamingProcedureDeps {
 	readonly getSourcesMessage: typeof getSourcesMessage;
+	readonly refreshDevices: typeof tryRefreshEngineDeviceCache;
+	readonly startSession: typeof startStreamSession;
 	readonly startStream: typeof startStream;
 	readonly validatePersistedPipeline: typeof validatePersistedPipeline;
 }
 
 const defaultStreamingProcedureDeps: StreamingProcedureDeps = {
 	getSourcesMessage,
+	refreshDevices: tryRefreshEngineDeviceCache,
+	startSession: startStreamSession,
 	startStream,
 	validatePersistedPipeline,
 };
@@ -185,11 +244,35 @@ const baseProcedure = os.$context<RPCContext>();
 // Authenticated procedure
 const authedProcedure = baseProcedure.use(authMiddleware);
 
+// Start and the Live source, format and audio writes refuse an out-of-date page.
+const liveWriteProcedure = authedProcedure.use(uiBuildMiddleware);
+
 // A second streaming.start arriving while the first is still launching is
 // rejected with this stable code (not treated as a hard failure). The launch
 // spawns srtla_send AND issues the engine IPC start, so running it twice would
 // double-spawn the sender and double-start the engine.
 const START_IN_PROGRESS = "START_IN_PROGRESS";
+
+function routingUnset(config: ReturnType<typeof getConfig>): boolean {
+	return (
+		config.source === undefined &&
+		config.source_stable_id === undefined &&
+		config.pipeline === undefined &&
+		config.selected_video_input === undefined
+	);
+}
+
+function soleCapture() {
+	const cameras = streamingProcedureDeps
+		.getSourcesMessage()
+		.sources.filter(
+			(source): source is CaptureStreamSource =>
+				source.origin === "capture" &&
+				source.lost !== true &&
+				source.available !== false,
+		);
+	return cameras.length === 1 ? cameras[0] : undefined;
+}
 
 function throwStartFailure(
 	phase: StartFailurePhase,
@@ -220,7 +303,7 @@ function startResponse(
 				...result,
 				success: false,
 				is_streaming: getIsStreaming(),
-				error: START_IN_PROGRESS,
+				error: result.reason ?? START_IN_PROGRESS,
 			};
 		case "cancelled":
 			return {
@@ -249,12 +332,14 @@ function startResponse(
  * Start streaming procedure
  */
 export const streamingStartProcedure = authedProcedure
+	.use(uiBuildStartMiddleware)
 	.input(streamingConfigInputSchema)
 	.output(streamingStartOutputSchemaExtended)
 	.handler(async ({ input, context }) => {
 		let appliedResponse: StreamingConfigInput | undefined;
 		let legacyError: string | undefined;
-		const lifecycleResult = await startStreamSession({
+		const startAudio = acceptStartAudio(input);
+		const starting = streamingProcedureDeps.startSession({
 			origin:
 				context.ws.remoteAddress === "control-channel"
 					? "remote-control"
@@ -270,36 +355,84 @@ export const streamingStartProcedure = authedProcedure
 						: {}),
 				};
 
-				// Device-first source pre-validation (T3). Resolve the EFFECTIVE source
-				// (this start's input, else the persisted post-coercion config.source)
-				// HERE, before delegating: an unknown source rejects WITHOUT calling
-				// session.start (session.ts swallows updateConfig errors, so the reject
-				// must happen at this layer). A known source folds its derived pipeline +
-				// recomputed selected_video_input into `applied` so the launch dispatches
-				// the resolved pipeline through the existing offered-set gate below.
-				const effectiveSource = input.source ?? getConfig().source;
+				for (const field of STAGED_INPUT_FIELDS) delete applied[field];
+				delete applied.video_passthrough;
+				const saved = structuredClone(getConfig());
+				const selection = getSourceSelectionTokens().selection;
+				const bootstrap = routingUnset(saved) ? soleCapture() : undefined;
+				const effectiveSource = saved.source ?? bootstrap?.id;
+				let routing: StartVideo["routing"];
 				if (effectiveSource !== undefined) {
+					const sources = streamingProcedureDeps.getSourcesMessage().sources;
 					const routed = resolveSourceRouting(
 						effectiveSource,
-						streamingProcedureDeps.getSourcesMessage().sources,
-						getConfig().last_seen_devices,
-						input.source === undefined
-							? configuredSelectionAnchor(effectiveSource)
-							: undefined,
+						sources,
+						saved.last_seen_devices,
+						saved.source_stable_id ?? bootstrap?.stableId,
 					);
 					if (!routed.ok) {
 						legacyError = routed.error;
 						throwStartFailure("params", new Error(routed.error), attemptId);
 					}
-					applied.pipeline = routed.pipeline;
-					applied.selected_video_input = routed.selected_video_input;
-					applied.source = effectiveSource;
+					const source = routed.selected_video_input ?? effectiveSource;
+					routing = {
+						source,
+						pipeline: routed.pipeline,
+						selected_video_input: routed.selected_video_input,
+						source_stable_id: resolveSelectionAnchor(source, sources),
+					};
 				}
+
+				const bootstrapRouting = routing;
+				const commitBootstrap =
+					bootstrap === undefined || bootstrapRouting === undefined
+						? undefined
+						: async () => {
+								const mock = shouldUseMocks();
+								const authoritative = mock
+									? undefined
+									: await streamingProcedureDeps.refreshDevices(
+											undefined,
+											currentStreamLaunchOwner(),
+										);
+								assertStreamLaunchOwnership();
+								const camera =
+									mock || authoritative?.() ? soleCapture() : undefined;
+								const current = getConfig();
+								if (
+									!routingUnset(current) ||
+									getSourceSelectionTokens().selection !== selection ||
+									camera?.id !== bootstrap.id ||
+									camera.stableId !== bootstrap.stableId ||
+									camera.pipelineId !== bootstrap.pipelineId ||
+									camera.devicePath !== bootstrap.devicePath
+								)
+									throw new Error(
+										"Start camera selection changed; retry with current settings",
+									);
+								Object.assign(current, bootstrapRouting);
+								noteSourceSelectionWrite(camera.id, {
+									stableId: camera.stableId ?? null,
+								});
+							};
+				const video: StartVideo = {
+					saved,
+					...(routing === undefined ? {} : { routing }),
+					...(commitBootstrap === undefined ? {} : { commitBootstrap }),
+				};
 
 				// Block start when the effective pipeline is not in the offered set — a
 				// persisted pipeline the current hardware no longer offers. No silent
 				// reset; the client surfaces the structured code so the operator re-picks.
-				const effectivePipeline = applied.pipeline ?? getConfig().pipeline;
+				const effectivePipeline = routing?.pipeline ?? saved.pipeline;
+				const appliedRoute = {
+					source: routing?.source ?? saved.source,
+					pipeline: effectivePipeline,
+					selected_video_input:
+						routing === undefined
+							? saved.selected_video_input
+							: routing.selected_video_input,
+				};
 				if (effectivePipeline !== undefined) {
 					const check = streamingProcedureDeps.validatePersistedPipeline(
 						effectivePipeline,
@@ -336,10 +469,10 @@ export const streamingStartProcedure = authedProcedure
 				// an MPEG-TS carrier, so only AAC-in-TS is proven end-to-end; refuse an
 				// effective codec the effective transport can't carry at START — config
 				// SAVES stay permitted (mirrors the pipeline_not_in_offered_set gate).
-				const effectiveAcodec = applied.acodec ?? getConfig().acodec;
+				const effectiveAcodec = startAudio.config.acodec;
 				if (effectiveAcodec !== undefined) {
 					const effectiveTransport =
-						applied.relay_protocol ?? getConfig().relay_protocol ?? "srtla";
+						applied.relay_protocol ?? saved.relay_protocol ?? "srtla";
 					if (
 						!audioCodecAllowedForTransport(effectiveAcodec, effectiveTransport)
 					) {
@@ -371,21 +504,21 @@ export const streamingStartProcedure = authedProcedure
 					// Dev has no srtla_send/cerastream binaries: the real start() flips
 					// is_streaming on then immediately errors and flips it off. Simulate
 					// a sustained stream so getIsStreaming() drives the UI as on device.
-					setMockEncoderConfig({
-						pipeline: applied.pipeline,
-						bitrate_overlay: applied.bitrate_overlay,
-						resolution: applied.resolution,
-						framerate: applied.framerate,
-						max_br: applied.max_br,
-					});
 					const config = {
-						...getConfig(),
+						...saved,
 						...applied,
-						audio_inputs: applied.audio_inputs ?? getConfig().audio_inputs,
-						composition: applied.composition ?? getConfig().composition,
-						video_codec: applied.video_codec ?? getConfig().video_codec,
+						...routing,
+						...startAudio.config,
+						composition: saved.composition,
+						video_codec: saved.video_codec,
 					};
-					const inputs = engineAudioInputs(config);
+					if (commitBootstrap !== undefined) {
+						await commitBootstrap();
+						saveConfig();
+						broadcastConfig(getConfig());
+					}
+					setMockEncoderConfig(config);
+					const audio = launchAudioPlan(config, { attemptId });
 					// What the engine adapter hands over at a real start, after
 					// `validateConfig` drops a composition the engine does not advertise.
 					const composition =
@@ -393,7 +526,7 @@ export const streamingStartProcedure = authedProcedure
 						isCompositionSupported(getLastCapabilities())
 							? config.composition
 							: undefined;
-					startMockStreaming({
+					const params: StartParams = {
 						pipeline: config.pipeline ?? "test",
 						srt: {
 							host: "127.0.0.1",
@@ -405,14 +538,33 @@ export const streamingStartProcedure = authedProcedure
 							max_bitrate: config.max_br ?? 5000,
 							balancer: config.balancer ?? "adaptive",
 						},
-						...(inputs === undefined ? {} : { audio: { inputs } }),
+						...(audio === undefined ? {} : { audio }),
 						...(composition === undefined ? {} : { composition }),
-					});
+					};
+					try {
+						startMockStreaming(params);
+					} catch (error) {
+						if (!hasStartRpcCode(error, "cerastream.audio.device_not_found"))
+							throw error;
+						// The mock skips the real audio probe but reports the same refusal.
+						legacyError = AUDIO_SOURCE_PROBE_FAILED;
+						throw new StreamStartFailure(
+							typedStartFailure(
+								attemptId,
+								"params",
+								"audio_source_unavailable",
+								legacyError,
+							),
+						);
+					}
+					// The launch record a real start keeps, so a live layout edit has one.
+					pinLaunchedAudio({ ...config, composition });
+					noteConfirmedLaunchSource(config);
 					broadcastMsg("status", {
 						is_streaming: true,
 						audio_mix_active: getAudioMixActive(),
 					});
-					appliedResponse = applied;
+					appliedResponse = { ...applied, ...appliedRoute };
 					return;
 				}
 				// The existing start function handles validation and config saving.
@@ -423,6 +575,8 @@ export const streamingStartProcedure = authedProcedure
 					applied,
 					generation,
 					attemptId,
+					startAudio,
+					video,
 				);
 				if (!startResult.success) {
 					legacyError = startResult.error;
@@ -442,9 +596,10 @@ export const streamingStartProcedure = authedProcedure
 						attemptId,
 					);
 				}
-				appliedResponse = applied;
+				appliedResponse = { ...applied, ...appliedRoute };
 			},
 		});
+		const lifecycleResult = await startAudio.whileInFlight(starting);
 		return startResponse(lifecycleResult, appliedResponse, legacyError);
 	});
 
@@ -461,7 +616,13 @@ export const streamingStopProcedure = authedProcedure
 			setPendingAudioFollowAsrc(null);
 			setStreamingState(false);
 		}
-		const result = await stopStreamSession("operator");
+		const result = await stopStreamSessionForCaller("operator");
+		if (result.result === "stop_failed" && unconfirmedRetirement(result.reason))
+			return {
+				...result,
+				success: false,
+				confirmation: "unconfirmed" as const,
+			};
 		return { ...result, success: result.result !== "stop_failed" };
 	});
 
@@ -471,26 +632,22 @@ export const streamingStopProcedure = authedProcedure
 export const setBitrateProcedure = authedProcedure
 	.input(bitrateInputSchema)
 	.output(bitrateOutputSchema)
-	.handler(({ input }) => {
+	.handler(async ({ input }) => {
 		const applied = clampBitrate(input.max_br);
 		if (getIsStreaming()) {
-			const newBitrate = getStreamingBackend().setBitrate({ max_br: applied });
-			if (newBitrate) {
+			const newBitrate = await getStreamingBackend().setBitrate(
+				{ max_br: applied },
+				shouldUseMocks() ? "preference" : "live",
+			);
+			if (newBitrate !== undefined) {
 				if (shouldUseMocks()) {
 					setMockEncoderConfig({ max_br: newBitrate });
 				}
-				// The engine backend persisted config.max_br but nothing published
-				// it — the one config write in the backend with no `config` echo.
-				// Clients kept the pre-adjust bitrate cached, and the Live bitrate
-				// control re-seeds from that cache on every mount (a destination
-				// switch unmounts LiveView), so a hot-adjust visibly reverted on
-				// tab-return while the device streamed on at the new rate.
-				broadcastMsg("config", getConfig());
+				// Other clients and remounts seed their controls from this snapshot.
+				broadcastConfig(getConfig());
 				return { success: true, applied: newBitrate };
 			}
-			// Streaming, but the engine refused the change — report a failure so the
-			// client keeps its field lock instead of releasing to a bitrate the
-			// engine never applied.
+			// The request did not produce a saved live ceiling.
 			return {
 				success: false,
 				error: { message: "Engine rejected the bitrate change" },
@@ -577,6 +734,7 @@ export const getConfigProcedure = authedProcedure
 			input_mode: config.input_mode,
 			previewEncode: config.previewEncode,
 			composition: config.composition,
+			composition_revision: compositionRevision(config),
 			source_preference: config.source_preference,
 			sources_visibility: config.sources_visibility,
 			srtla_addr: config.srtla_addr,
@@ -637,6 +795,15 @@ function resolveInputModeChoice(
 	config: RuntimeConfig,
 	sources: readonly StreamSource[],
 ): InputModeChoice {
+	// A layout (or other independent save) must not re-route a saved camera
+	// that can be different from the one in the running graph.
+	if (
+		input.source === undefined &&
+		input.input_mode === undefined &&
+		input.resolution === undefined &&
+		input.framerate === undefined
+	)
+		return { ok: true, inputMode: config.input_mode };
 	const sourceId = input.source ?? config.source;
 	const source =
 		sourceId === undefined
@@ -686,7 +853,7 @@ function staysOnTheSameDevice(
 	return anchor !== undefined && anchor === config.source_stable_id;
 }
 
-export const setConfigProcedure = authedProcedure
+export const setConfigProcedure = liveWriteProcedure
 	.input(streamingSetConfigInputSchema)
 	.output(streamingSetConfigOutputSchema)
 	.handler(async ({ input }) => {
@@ -867,6 +1034,39 @@ export const setConfigProcedure = authedProcedure
 		// must stay reachable on an engine that no longer advertises the token. A
 		// placement is composed here, in this synchronous stretch, on the
 		// composition the device has saved now, so placements serialize.
+		const expected = compositionRevision(config);
+		const compositionGrant = compositionWriteGrant(config, input);
+		if (compositionGrant === undefined) return STALE_COMPOSITION;
+		// A layout-only edit of the running inset (no camera named) keeps the camera
+		// it runs: merged onto the composition this process launched and followed,
+		// as the saved one is merged onto its own. The running stream answers
+		// first, so a saved composition another client cleared cannot speak for it.
+		// A stream with no launch record (adopted after CeraUI restarted) runs an
+		// inset nobody here knows, so the edit is refused; a Stop and a Start
+		// record one.
+		const layoutOnlyLive =
+			input.composition === undefined &&
+			(input.composition_patch !== undefined ||
+				input.composition_rect !== undefined) &&
+			input.composition_patch?.secondary_input_id === undefined &&
+			changesRunningStream(input);
+		const launched = layoutOnlyLive ? pinnedLaunchedAudio() : undefined;
+		const runningWrite = !layoutOnlyLive
+			? undefined
+			: launched === undefined
+				? { error: COMPOSITION_RUNNING_UNKNOWN_ERROR }
+				: resolveCompositionWrite(
+						input,
+						launched.composition,
+						getLastCapabilities(),
+					);
+		if (runningWrite && "error" in runningWrite) {
+			logger.warn("setConfig: the running stream cannot take this layout", {
+				module: "streaming",
+				error: runningWrite.error,
+			});
+			return { success: false, error: runningWrite.error, applied: {} };
+		}
 		const compositionWrite = resolveCompositionWrite(
 			input,
 			config.composition,
@@ -899,8 +1099,20 @@ export const setConfigProcedure = authedProcedure
 			composition: config.composition,
 			video_codec: config.video_codec,
 		};
+		if (
+			input.audio_pick === true &&
+			input.asrc !== undefined &&
+			!canPickAudioInput(audioConfig, input.asrc)
+		)
+			return { success: false, error: "audio_source_unavailable", applied: {} };
 		if (audioInputs != null) {
-			const error = validateAudioInputs(audioInputs, audioConfig);
+			const error = validateAudioInputs(
+				audioInputs,
+				audioConfig,
+				input.audio_inputs === undefined && input.asrc !== undefined
+					? { id: input.asrc }
+					: undefined,
+			);
 			if (error !== undefined) return { success: false, error, applied: {} };
 		}
 
@@ -915,6 +1127,7 @@ export const setConfigProcedure = authedProcedure
 			inputMode: effectiveInputMode,
 			sources: sourcesSnapshot,
 			derivedClears: staleOverrides,
+			runningComposition: runningWrite?.composition ?? undefined,
 		});
 		if (
 			marker !== undefined &&
@@ -937,24 +1150,51 @@ export const setConfigProcedure = authedProcedure
 			}
 		}
 		if (marker !== undefined) sourceRouting = undefined;
+		const stagesComposition = marker?.candidate.composition !== undefined;
+		if (stagesComposition && compositionRevision(getConfig()) !== expected)
+			return STALE_COMPOSITION;
+		// Only fence writes that happen now. The staged half has its own admission
+		// check after independent immediate fields have been saved.
+		if (
+			(writesStagedFields(input) ||
+				(marker === undefined &&
+					(effectiveInputMode !== config.input_mode ||
+						staleOverrides.length !== 0))) &&
+			captureWritePending()
+		)
+			return { success: false, applied: {}, configChange: { result: "busy" } };
 
 		if (input.srt_latency !== undefined)
 			config.srt_latency = Math.max(input.srt_latency, SRTLA_MIN_LATENCY_MS);
 		if (input.fec_enabled !== undefined) config.fec_enabled = input.fec_enabled;
 		if (input.recovery_mode !== undefined)
 			config.recovery_mode = input.recovery_mode;
-		if (input.delay !== undefined) config.delay = input.delay;
+		if (input.delay !== undefined) {
+			config.delay = input.delay;
+			noteAudioSaved("delay");
+		}
 		if (input.pipeline !== undefined) config.pipeline = input.pipeline;
-		if (input.acodec !== undefined) config.acodec = input.acodec;
-		if (input.asrc !== undefined) config.asrc = input.asrc;
-		if (audioInputs !== undefined)
+		if (input.acodec !== undefined) {
+			config.acodec = input.acodec;
+			noteAudioSaved("acodec");
+		}
+		if (input.asrc !== undefined) {
+			config.asrc = input.asrc;
+			noteAudioSaved("asrc");
+		}
+		if (audioInputs !== undefined) {
 			config.audio_inputs = storedAudioInputs(audioInputs, audioConfig);
+			noteAudioSaved("audio_inputs");
+		}
 		// Never staged behind `apply_now`: the engine fixes its audio backend when
 		// it builds the graph and answers a live reload with `applies:
 		// "next-session"`, so this can only ever take effect at the next start.
 		if (input.audio_backend !== undefined)
 			config.audio_backend = input.audio_backend;
-		if (input.max_br !== undefined) config.max_br = clampBitrate(input.max_br);
+		if (input.max_br !== undefined) {
+			noteBitratePreferenceWrite(config);
+			config.max_br = clampBitrate(input.max_br);
+		}
 		if (input.balancer !== undefined) config.balancer = input.balancer;
 		if (input.resolution !== undefined) config.resolution = input.resolution;
 		if (input.framerate !== undefined) config.framerate = input.framerate;
@@ -990,7 +1230,10 @@ export const setConfigProcedure = authedProcedure
 			config.composition = input.composition ?? undefined;
 		else if (
 			config.composition !== undefined &&
-			compositionResidueShouldClear(getLastCapabilities())
+			!stagesComposition &&
+			getStagedConfigChange()?.candidate.composition === undefined &&
+			compositionResidueShouldClear(getLastCapabilities()) &&
+			!captureWritePending()
 		) {
 			logger.warn(
 				"setConfig: clearing stale composition — engine no longer advertises the feature",
@@ -1122,7 +1365,9 @@ export const setConfigProcedure = authedProcedure
 		}
 
 		saveConfig();
-		broadcastMsg("config", config);
+		if (input.composition !== undefined)
+			noteCompositionWrite(config, compositionGrant);
+		broadcastConfig(config);
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
 			await refreshBluetoothAudioDevices();
@@ -1145,46 +1390,46 @@ export const setConfigProcedure = authedProcedure
 			syncAudioMeterPreference();
 		}
 
-		if (marker === undefined) return { success: true, applied };
+		if (marker === undefined) {
+			noteIdleConfigSave(input);
+			return { success: true, applied };
+		}
 
-		// Staged in the same synchronous stretch as the orchestrator's admission,
-		// after every await above, so of two overlapping saves the later one is
-		// busy before it can touch the other's stage, as admission would answer it.
-		if (!stageConfigChange(marker))
+		if (stagesComposition && compositionRevision(getConfig()) !== expected)
+			return STALE_COMPOSITION;
+		const receiptKey = shouldUseMocks()
+			? undefined
+			: getStreamingBackend().changeReceiptKey(marker.attemptId);
+		if (!stageConfigChange(marker, undefined, receiptKey))
 			return { success: false, applied, configChange: { result: "busy" } };
 		const staged = marker.candidate;
-		const outcome = await getApplyNowGate()
-			.dispatch({
-				...(staged.resolution == null ? {} : { resolution: staged.resolution }),
-				...(staged.framerate == null ? {} : { framerate: staged.framerate }),
-				...(staged.video_codec === undefined
-					? {}
-					: { video_codec: staged.video_codec }),
-				...(staged.selected_video_input === undefined
-					? {}
-					: { input_id: staged.selected_video_input }),
-				// Only a source switch hands the engine a pipeline; a mode switch is the
-				// engine's own transaction, and the pipeline it routes to is ours to save.
-				...(staged.source === undefined || staged.pipeline === undefined
-					? {}
-					: { pipeline: staged.pipeline }),
-				...(staged.input_mode === undefined
-					? {}
-					: { input_mode: staged.input_mode }),
-				...(staged.composition === undefined
-					? {}
-					: { composition: staged.composition }),
-			})
-			.catch((error: unknown) => {
-				// The stage is exclusive, so a dispatch that throws must still release it.
-				abandonStagedConfigChange(marker.attemptId);
-				throw error;
-			});
+		let keepSavedComposition = false;
+		const outcome = await finishLiveConfigChange(
+			marker.attemptId,
+			await getApplyNowGate()
+				.dispatch(changeConfigDelta(staged), marker.attemptId)
+				.catch(async (error: unknown) => {
+					const kept = getStagedConfigChange()?.receipt;
+					if (kept === undefined) {
+						await finishLiveConfigChange(marker.attemptId, { result: "busy" });
+						throw error;
+					}
+					return {
+						result: "rollback_failed",
+						attemptId: kept.key.attempt_id,
+						reason: "engine_connection_lost",
+					} as const;
+				}),
+			() => {
+				keepSavedComposition =
+					stagesComposition && compositionRevision(getConfig()) !== expected;
+				return { keepSavedComposition, grant: compositionGrant };
+			},
+		);
 
 		if (outcome.result !== "applied") {
-			// reverted / rollback_failed / busy / rejected all leave the persisted
-			// values alone — they are still the ones the engine last ran.
-			abandonStagedConfigChange(marker.attemptId);
+			// Only Applied can write these fields. A refusal says nothing about
+			// which settings are on air or whether the stream has ended.
 			return {
 				success: outcome.result === "reverted",
 				applied,
@@ -1192,11 +1437,10 @@ export const setConfigProcedure = authedProcedure
 			};
 		}
 
-		commitStagedConfigChange(marker.attemptId);
+		if (keepSavedComposition) return STALE_COMPOSITION;
 		const persisted = getConfig();
 		if (staged.composition !== undefined)
 			applied.composition = persisted.composition ?? null;
-		broadcastMsg("config", persisted);
 		// Post-clamp echo for the staged half, same rule as the merge above.
 		if (staged.resolution !== undefined)
 			applied.resolution = persisted.resolution;
@@ -1222,14 +1466,14 @@ export const setConfigProcedure = authedProcedure
  * the Live source list re-renders the marked-but-never-dropped row) and the
  * `config` echo (so the Sources dialog reflects the saved toggle).
  */
-export const setSourceVisibilityProcedure = authedProcedure
+export const setSourceVisibilityProcedure = liveWriteProcedure
 	.input(setSourceVisibilityInputSchema)
 	.output(setSourceVisibilityOutputSchema)
 	.handler(({ input }) => {
 		const config = getConfig();
 		config.sources_visibility = { hide_test_pattern: input.hide_test_pattern };
 		saveConfig();
-		broadcastMsg("config", config);
+		broadcastConfig(config);
 		broadcastSources();
 		return {
 			success: true,
@@ -1349,14 +1593,25 @@ export const listDevicesProcedure = authedProcedure
  * only broadcast the pending target and hint the caller. NEVER a switchAudio call.
  */
 export function applySwitchInputFollow(
-	inputId: string,
+	requestedId: string,
 	result: SwitchInputOutput,
 ): SwitchInputOutput {
 	if (!result.success) return result;
 
+	const inputId = result.active_input ?? requestedId;
+	const { sources } = streamingProcedureDeps.getSourcesMessage();
+	const config = getConfig();
+	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
+	const inputMode =
+		stableId !== null && stableId === config.source_stable_id
+			? config.input_mode
+			: undefined;
 	const routed = resolveSourceRouting(
 		inputId,
-		streamingProcedureDeps.getSourcesMessage().sources,
+		sources,
+		undefined,
+		undefined,
+		inputMode,
 	);
 	if (!routed.ok) {
 		logger.debug(
@@ -1366,13 +1621,20 @@ export function applySwitchInputFollow(
 		return result;
 	}
 
-	const config = getConfig();
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
+	config.input_mode = inputMode;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId);
+	noteSourceSelectionWrite(inputId, { stableId });
+	// The engine acknowledged this input and nothing else of the switch: the pipeline
+	// it runs stays as launched. The marker follows before config.json.
+	if (getIsStreaming())
+		followLiveVideo(
+			{ selected_video_input: inputId },
+			{ source: inputId, stableId },
+		);
 	saveConfig();
-	broadcastMsg("config", config);
+	broadcastConfig(config);
 
 	if (getConfig().asrc !== AUDIO_SOURCE_AUTO) return result;
 	const next = resolveAutoAsrcFromLiveState();
@@ -1386,22 +1648,27 @@ export function applySwitchInputFollow(
  * error (SOURCE_LOST when the target was unplugged before the switch landed). A
  * successful switch is persisted + re-resolves the deferred Auto audio follow.
  */
-export const switchInputProcedure = authedProcedure
+export const switchInputProcedure = liveWriteProcedure
 	.input(switchInputInputSchema)
 	.output(switchInputOutputSchema)
 	.handler(async ({ input }) => {
 		const backend = getStreamingBackend();
 		try {
-			return await switchSessionInput(input.input_id, {
-				isStreaming: () => !shouldUseMocks() && getIsStreaming(),
-				listTargets: () => backend.listSwitchTargets(),
-				switchTarget: (id) =>
-					backend.switchInput({ input_id: id, mode: "manual" }),
-				legacySwitch: async (id) =>
-					applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
-				captureFollow: applySwitchInputFollow,
-				now: () => performance.now(),
-			});
+			const result = await duringInputSwitch(() =>
+				switchSessionInput(input.input_id, {
+					isStreaming: () => !shouldUseMocks() && getIsStreaming(),
+					listTargets: () => backend.listSwitchTargets(),
+					switchTarget: (id) =>
+						backend.switchInput({ input_id: id, mode: "manual" }),
+					legacySwitch: async (id) =>
+						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
+					captureFollow: applySwitchInputFollow,
+					now: () => performance.now(),
+				}),
+			);
+			return (
+				result ?? { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED }
+			);
 		} catch (error) {
 			logger.error("session input switch failed", { error });
 			return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
@@ -1415,7 +1682,7 @@ export const switchInputProcedure = authedProcedure
  * `cerastream.audio.device_not_found` to AUDIO_DEVICE_NOT_FOUND — never the
  * video SOURCE_LOST code.
  */
-export const switchAudioProcedure = authedProcedure
+export const switchAudioProcedure = liveWriteProcedure
 	.input(switchAudioInputSchema)
 	.output(switchAudioOutputSchema)
 	.handler(async ({ input }) => {
@@ -1469,27 +1736,63 @@ export const switchAudioProcedure = authedProcedure
 		}
 	});
 
-/**
- * Hot-apply the audio delay (Phase 1.5) via reload-config — no stream restart.
- * The engine clamps and echoes the applied value.
- */
-export const reloadAudioDelayProcedure = authedProcedure
+// One writer at a time: a late receipt from one tab must not overwrite a newer one.
+let liveDelayPending = false;
+
+/** Apply and save only the receipt from the stream that owned the write. */
+export const reloadAudioDelayProcedure = liveWriteProcedure
 	.input(reloadAudioDelayInputSchema)
 	.output(reloadAudioDelayOutputSchema)
 	.handler(async ({ input }) => {
-		if (shouldUseMocks()) {
+		const mock = shouldUseMocks();
+		if (mock && !getIsStreaming()) {
 			return { success: true, delay_ms: input.delay_ms };
 		}
+		const refused = {
+			success: false,
+			error: RELOAD_AUDIO_DELAY_ERRORS.RELOAD_FAILED,
+		};
+		const settled = captureLiveWriteFence("settled");
+		const ownsWrite = () => settled() && getAudioOffActive() === false;
+		if (liveDelayPending || !ownsWrite()) return refused;
+		liveDelayPending = true;
 		try {
-			const { cerastreamBackend } = await import(
-				"../../modules/streaming/cerastream-backend.ts"
-			);
-			const applied = await cerastreamBackend.reloadAudioDelay(input.delay_ms);
+			const outcome = mock
+				? input
+				: await import("../../modules/streaming/cerastream-backend.ts")
+						.then(({ cerastreamBackend }) =>
+							ownsWrite()
+								? cerastreamBackend.reloadAudioDelay(input.delay_ms, ownsWrite)
+								: refused,
+						)
+						.catch(() => refused);
+			if (!ownsWrite()) return refused;
+			if ("error" in outcome) return { success: false, error: outcome.error };
+			if (!reloadAudioDelayInputSchema.safeParse(outcome).success)
+				return refused;
+
+			const config = getConfig();
+			const previous = config.delay;
+			config.delay = outcome.delay_ms;
+			try {
+				saveConfig();
+			} catch (error) {
+				if (previous === undefined) delete config.delay;
+				else config.delay = previous;
+				logger.error("live audio delay was applied but could not be saved", {
+					error,
+				});
+				return { success: false, error: RELOAD_AUDIO_DELAY_ERRORS.SAVE_FAILED };
+			}
+			noteAudioSaved("delay");
+			broadcastConfig(config);
 			return {
 				success: true,
-				delay_ms: applied.applied?.audio?.delay_ms ?? input.delay_ms,
+				delay_ms: outcome.delay_ms,
+				...(!mock &&
+					input.confirm_persisted && { applied_and_saved: true as const }),
 			};
-		} catch (_err) {
-			return { success: false, error: "RELOAD_FAILED" };
+		} finally {
+			liveDelayPending = false;
 		}
 	});

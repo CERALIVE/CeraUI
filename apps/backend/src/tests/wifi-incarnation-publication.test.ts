@@ -96,6 +96,8 @@ for (const sameMac of [false, true]) {
 				expect(Object.keys(rows ?? {})).toEqual(["0"]);
 				for (const row of Object.values(rows ?? {})) {
 					expect(row).not.toHaveProperty("incarnation");
+					expect(row).not.toHaveProperty("addressSuffix");
+					expect(row).not.toHaveProperty("usb");
 					expect(row.incarnation).not.toBe(settled[0]?.[0]?.incarnation);
 				}
 			};
@@ -160,6 +162,7 @@ for (const sameMac of [false, true]) {
 											wifi: {
 												[id]: {
 													...row,
+													observed_mode: row.mode,
 													...("hotspot" in row
 														? {
 																hotspot: {
@@ -169,17 +172,40 @@ for (const sameMac of [false, true]) {
 															}
 														: {}),
 													incarnation: token,
+													addressSuffix: replacementMac
+														.replaceAll(":", "")
+														.slice(-4),
 												},
 											},
 										}).wifi ?? {}
 									);
 								});
-								expect(observations).toEqual(expectedFrames);
-								expect(frames).toEqual(expectedFrames);
-								expected =
-									statusResponseSchema.parse({
-										wifi: expectedFrames.at(-1),
-									}).wifi ?? {};
+								const confirmedFrame = expectedFrames.at(-1);
+								if (!confirmedFrame)
+									throw new Error("Missing settled Hotspot baseline");
+								const beforeRoster = expectedFrames
+									.slice(0, -1)
+									.map<WifiStatus>((frame) => {
+										const wifi = frame[id];
+										if (!wifi) throw new Error("Missing Wi-Fi row");
+										return wifi.transition === "activating" ||
+											wifi.mode === "hotspot"
+											? { [id]: { ...wifi, leaving: "station" } }
+											: frame;
+									});
+								const firstAp = expectedFrames.find(
+									(frame) => frame[id]?.mode === "hotspot",
+								);
+								if (!firstAp) throw new Error("Missing initial Hotspot frame");
+								// The cached settlement does not wait for the AP client poll.
+								const expectedLocal = [
+									...beforeRoster,
+									firstAp,
+									confirmedFrame,
+								];
+								expect(observations).toEqual(expectedLocal);
+								expect(frames).toEqual(expectedLocal);
+								expected = confirmedFrame;
 							} else {
 								const registry = getWifiInterfacesByMacAddress();
 								expect(Object.keys(registry)).toEqual(["degraded:wlan0"]);
@@ -195,6 +221,7 @@ for (const sameMac of [false, true]) {
 										available: [],
 										supports_hotspot: true,
 										mode: "station",
+										observed_mode: "station",
 										degraded_reason: "permanent-mac-unresolved",
 									},
 								};
@@ -271,6 +298,7 @@ for (const reentrant of [false, true]) {
 			});
 			expect(received).toHaveLength(1);
 			expect(received[0]?.[0]).not.toHaveProperty("incarnation");
+			expect(received[0]?.[0]).not.toHaveProperty("addressSuffix");
 			const unavailable = wifiBuildMsg()[0]?.incarnation;
 			if (reentrant) {
 				expect(wifiBuildMsg()[0]).not.toHaveProperty("incarnation");

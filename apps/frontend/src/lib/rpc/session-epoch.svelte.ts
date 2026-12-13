@@ -28,6 +28,8 @@ export function noteSessionRestored(): void {
 let links = $state(0);
 let linkUp = false;
 let authenticatedLink = $state<number>();
+// How many times the device admitted this page; a sign-in on the same link counts.
+let admissions = 0;
 
 /** The current socket has been admitted, independently of post-login hydration. */
 export function getSessionReady(): boolean {
@@ -36,6 +38,11 @@ export function getSessionReady(): boolean {
 
 export function noteAuthenticatedLink(link: number): void {
 	authenticatedLink = link;
+	admissions += 1;
+}
+
+export function getAdmissionEpoch(): number {
+	return admissions;
 }
 
 export function clearAuthenticatedLink(): void {
@@ -44,6 +51,29 @@ export function clearAuthenticatedLink(): void {
 
 export function getLinkEpoch(): number {
 	return links;
+}
+
+let compositionReceipt:
+	| {
+			readonly link: number;
+			readonly admission: number;
+			readonly revision: string;
+	  }
+	| undefined;
+
+export function noteCompositionRevision(revision: string | undefined): void {
+	compositionReceipt =
+		revision === undefined
+			? undefined
+			: { link: links, admission: admissions, revision };
+}
+
+/** Saved composition evidence is only valid for the link and login that sent it. */
+export function getCompositionRevision(): string | undefined {
+	return compositionReceipt?.link === links &&
+		compositionReceipt.admission === admissions
+		? compositionReceipt.revision
+		: undefined;
 }
 
 let streamSession = $state(0);

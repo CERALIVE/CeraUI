@@ -1,5 +1,6 @@
 import type {
 	CerastreamClient,
+	CerastreamConnectionError,
 	EventParams,
 	StartParams,
 } from "@ceralive/cerastream";
@@ -10,7 +11,10 @@ import {
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";
-import { CerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";
+import {
+	CerastreamBackend,
+	type CerastreamBackendDeps,
+} from "../../modules/streaming/cerastream-backend.ts";
 import { createLaunchTransaction } from "../../modules/streaming/launch-transaction.ts";
 import { createStreamSessionOrchestrator } from "../../modules/streaming/stream-session-orchestrator.ts";
 
@@ -33,7 +37,24 @@ const unused = async (): Promise<never> => {
 /** Engine truth changes at effect submission/ack, never from a production guard. */
 export function evidenceHarness(
 	protectedAtBoot = false,
-	{ schemaVersion = "0.1.0" }: { readonly schemaVersion?: string } = {},
+	{
+		schemaVersion = "0.1.0",
+		instanceId,
+		connectPeer,
+		configStore,
+		logger,
+		onSessionConnectionLost,
+	}: {
+		readonly schemaVersion?: string;
+		readonly instanceId?: string | undefined;
+		readonly connectPeer?: CerastreamBackendDeps["connect"];
+		readonly logger?: CerastreamBackendDeps["logger"];
+		readonly onSessionConnectionLost?: CerastreamBackendDeps["onSessionConnectionLost"];
+		readonly configStore?: Pick<
+			CerastreamBackendDeps,
+			"getConfig" | "saveConfig"
+		>;
+	} = {},
 ) {
 	let engine: "idle" | "streaming" = "idle";
 	let live = false;
@@ -42,8 +63,10 @@ export function evidenceHarness(
 	let connection = 0;
 	let failedStart = false;
 	let startRefusal: Error | undefined;
+	let rejectStartWrite: (() => Error) | undefined;
 	let lostStartReply: Error | undefined;
 	let failedStop = false;
+	let stoppedBy: number | undefined;
 	let connectGate: Promise<void> | undefined;
 	let startGate: Promise<void> | undefined;
 	const started = Promise.withResolvers<void>();
@@ -61,6 +84,7 @@ export function evidenceHarness(
 	const clients: Array<{
 		client: CerastreamClient;
 		emit: (event: EventParams) => void;
+		disconnect: (error: CerastreamConnectionError) => void;
 		calls: string[];
 		closed: Promise<void>;
 	}> = [];
@@ -97,10 +121,16 @@ export function evidenceHarness(
 		}
 		const index = connection++;
 		let listener: ((event: EventParams) => void) | undefined;
+		let onDisconnect: NonNullable<
+			Parameters<CerastreamClient["subscribeEvents"]>[2]
+		>["onDisconnect"];
 		const calls: string[] = [];
 		const closed = Promise.withResolvers<void>();
 		const start = async (params: StartParams) => {
 			try {
+				const rejected = rejectStartWrite;
+				rejectStartWrite = undefined;
+				if (rejected !== undefined) throw rejected();
 				calls.push("start");
 				startRequests.push(params);
 				startDispatched.resolve();
@@ -124,10 +154,14 @@ export function evidenceHarness(
 				protocol: "cerastream-ipc/1",
 				schema_version: schemaVersion,
 				engine_version: "fake",
+				...(instanceId === undefined ? {} : { instance_id: instanceId }),
 			},
 			start,
 			prepareStart: unused,
 			cancelStart: unused,
+			getAudioMix: unused,
+			setMeterTargets: unused,
+			switchAudio: unused,
 			// Newer schemas send Start through the raw request path.
 			...(schemaVersion === "0.1.0"
 				? {}
@@ -142,18 +176,38 @@ export function evidenceHarness(
 				calls.push("stop");
 				if (failedStop) throw new Error("stop-ack-unavailable");
 				engine = "idle";
+				stoppedBy = index;
 				return { state: "idle" };
 			},
-			subscribeEvents: async (params, callback) => {
+			subscribeEvents: async (params, callback, options) => {
 				calls.push("subscribe");
 				listener = callback;
+				onDisconnect = options?.onDisconnect;
 				if (index === 0) firstSubscription.resolve();
 				if (index === 0) await subscribeGate;
-				if (params?.topics?.includes("status")) probeSubscribed.resolve();
+				if (params?.topics?.includes("status")) {
+					probeSubscribed.resolve();
+					// The legacy peer sends an ordinary status heartbeat on the fresh
+					// post-Stop subscription; the old RPC reply isn't that heartbeat.
+					if (
+						stoppedBy !== undefined &&
+						index > stoppedBy &&
+						engine === "idle"
+					) {
+						stoppedBy = undefined;
+						callback({
+							type: "status",
+							seq: 1,
+							state: "idle",
+							streaming: false,
+						});
+					}
+				}
 				return {
 					result: { subscribed: ["status"] },
 					close: () => {
 						calls.push("unsubscribe");
+						onDisconnect = undefined;
 					},
 				};
 			},
@@ -189,22 +243,31 @@ export function evidenceHarness(
 			calls,
 			closed: closed.promise,
 			emit: (event) => listener?.(event),
+			disconnect: (error) => {
+				const callback = onDisconnect;
+				onDisconnect = undefined;
+				void callback?.(error);
+			},
 		});
 		connected.resolve();
 		if (index === 0) await connectGate;
 		return client;
 	};
 	const deps = {
-		connect,
+		connect: connectPeer ?? connect,
 		connectOptions: {},
 		getConfig: () => config,
 		saveConfig: () => undefined,
-		logger: {
+		...configStore,
+		logger: logger ?? {
 			debug: () => undefined,
 			info: () => undefined,
 			warn: () => undefined,
 			error: () => undefined,
 		},
+		...(onSessionConnectionLost === undefined
+			? {}
+			: { onSessionConnectionLost }),
 		bridge: {
 			notify: () => undefined,
 			notificationExists: () => false,
@@ -264,6 +327,7 @@ export function evidenceHarness(
 	});
 	return {
 		backend,
+		connect,
 		connected: connected.promise,
 		started: started.promise,
 		startDispatched: startDispatched.promise,
@@ -323,8 +387,11 @@ export function evidenceHarness(
 		refuseStart: (code: number, dataCode?: string) => {
 			startRefusal = new CerastreamRpcError(code, "refused", dataCode, 1);
 		},
-		loseStartReply: (error: Error) => {
+		loseStartReply: (error: Error | undefined) => {
 			lostStartReply = error;
+		},
+		rejectNextStartWrite: (error: () => Error) => {
+			rejectStartWrite = error;
 		},
 		failStop: () => {
 			failedStop = true;

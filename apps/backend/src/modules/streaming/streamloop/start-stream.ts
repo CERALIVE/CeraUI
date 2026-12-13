@@ -20,7 +20,7 @@
 // wires srtla per-uplink telemetry, then starts the engine session over the
 // StreamingBackend seam.
 
-import type { StartFailureClass } from "@ceraui/rpc/schemas";
+import { AUDIO_SOURCE_AUTO, type StartFailureClass } from "@ceraui/rpc/schemas";
 import {
 	buildSrtlaSendArgs,
 	controlSocketPath,
@@ -34,14 +34,26 @@ import {
 	resetActiveEncodeLiveness,
 	resetActivePassthrough,
 } from "../active-passthrough.ts";
-import { asrcProbe, isPseudoAudioSource } from "../audio.ts";
+import { pinLaunchedAudio } from "../armed-stream-marker.ts";
+import {
+	type AudioIdentityEvidence,
+	asrcProbe,
+	audioIdentitySuccessor,
+	isPseudoAudioSource,
+	liveAudioIdentityEvidence,
+	NO_AUDIO_ID,
+	refreshBluetoothAudioDevices,
+} from "../audio.ts";
 import {
 	defaultBindMapSpawnDeps,
 	resolveBindMapArgs,
 } from "../bind-map-spawn.ts";
 import { getLastCapabilities } from "../capabilities.ts";
 import { SRTLA_LISTEN_PORT } from "../constants.ts";
-import { embeddedAudioActive } from "../embedded-audio.ts";
+import {
+	embeddedAudioActive,
+	isEmbeddedAudioPipeline,
+} from "../embedded-audio.ts";
 import { clearStreamProcessExit } from "../health.ts";
 import { createLaunchTransaction } from "../launch-transaction.ts";
 import {
@@ -51,8 +63,19 @@ import {
 } from "../link-telemetry.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { replayPreviewEncodeMode } from "../preview-encode-replay.ts";
-import { getLastPublishedBond } from "../srtla.ts";
-import { assertStreamLaunchOwnership } from "../stream-launch-ownership.ts";
+import { getLastPublishedBond, runWithCurrentBond } from "../srtla.ts";
+import { resolvePinnedLaunchAudio, type StartAudio } from "../start-audio.ts";
+import {
+	StreamStartFailure,
+	typedStartFailure,
+} from "../start-failure-taxonomy.ts";
+import {
+	assertStreamLaunchOwnership,
+	currentProfileRestart,
+	noteConfirmedLaunchSource,
+	recordAcceptedStreamProfile,
+} from "../stream-launch-ownership.ts";
+import { streamProfileOf } from "../stream-profile.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 import { srtlaSendExec } from "./exec-paths.ts";
 import { resolveLaunchConfig } from "./launch-config.ts";
@@ -60,7 +83,6 @@ import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
 
 interface StartStreamBackend {
-	setBitrate: ReturnType<typeof getStreamingBackend>["setBitrate"];
 	start: ReturnType<typeof getStreamingBackend>["start"];
 }
 
@@ -126,6 +148,7 @@ export async function maybeProbeAudioSource(
 	pipeline: Pipeline,
 	config: RuntimeConfig,
 	deps: AudioProbeDeps = {},
+	evidence?: AudioIdentityEvidence,
 ): Promise<boolean> {
 	if (!pipeline.supportsAudio || !config.asrc) return true;
 	// A pipeline pseudo-source is not a device — never probe (nor probe-fail) it.
@@ -135,9 +158,10 @@ export async function maybeProbeAudioSource(
 	if (embeddedAudioActive(pipeline.audio_kind, networkEmbeddedAudio)) {
 		return true;
 	}
-	const probe = deps.probe ?? asrcProbe;
 	try {
-		await probe(config.asrc);
+		if (deps.probe !== undefined) await deps.probe(config.asrc);
+		else if (evidence === undefined) await asrcProbe(config.asrc);
+		else await asrcProbe(config.asrc, evidence);
 		return true;
 	} catch (_err) {
 		// asrcProbe rejects when the operator stops the stream before the audio
@@ -153,6 +177,10 @@ export async function maybeProbeAudioSource(
  * while the live session keeps encoding the previous one, so restoring from disk
  * would apply an edit the operator deferred to their next start. Absent (every
  * other caller), the live config is read exactly as before.
+ *
+ * `startAudio` is the audio configuration the Start was pressed with. Nothing here
+ * reads the saved one: a save made meanwhile counts for the next Start. It has no
+ * default, so no caller can launch without taking one.
  */
 export async function startStream(
 	pipeline: Pipeline,
@@ -161,7 +189,9 @@ export async function startStream(
 	streamid: string,
 	audioDeps: AudioProbeDeps = {},
 	attemptId = "legacy-start",
-	configOverride?: Partial<RuntimeConfig>,
+	configOverride: Partial<RuntimeConfig> | undefined,
+	startAudio: StartAudio,
+	snapshot?: RuntimeConfig,
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
 	// The preview-encoder fence, and the reason it lives HERE. The engine fixes
@@ -175,7 +205,7 @@ export async function startStream(
 	// fifth origin would silently miss.
 	//
 	// It runs before every other side effect on purpose: a refused mode must cost
-	// nothing — no sender spawned, no audio probed, no bitrate written.
+	// nothing — no sender spawned and no audio probed.
 	const previewEncode = await replayPreviewEncodeMode();
 	assertStreamLaunchOwnership();
 	if (!previewEncode.ok) {
@@ -191,16 +221,35 @@ export async function startStream(
 		};
 	}
 
-	const config =
-		configOverride === undefined
-			? getConfig()
-			: ({
-					...getConfig(),
-					...configOverride,
-					composition: configOverride.composition,
-				} as RuntimeConfig);
+	const saved = getConfig();
+	if (saved.audio_backend !== startAudio.config.audio_backend) {
+		// The Bluetooth microphones may be listed for the backend saved since.
+		await refreshBluetoothAudioDevices();
+		assertStreamLaunchOwnership();
+	}
+	const config: RuntimeConfig = {
+		...(snapshot ?? saved),
+		...(configOverride && {
+			...configOverride,
+			composition: configOverride.composition,
+		}),
+		...startAudio.config,
+	};
 	const launchConfig = resolveLaunchConfig(config);
-	startStreamDeps.getStreamingBackend().setBitrate(launchConfig);
+	const chosen = launchConfig.asrc;
+	const wasAuto = config.asrc === AUDIO_SOURCE_AUTO;
+	const autoEvidence =
+		wasAuto && chosen !== undefined && configOverride === undefined
+			? liveAudioIdentityEvidence().get(chosen)
+			: undefined;
+	const audioEvidence =
+		// Auto's later lookup cannot clear uncertainty frozen for a saved mix leg.
+		autoEvidence !== undefined &&
+		chosen !== undefined &&
+		startAudio.audioEvidence.get(chosen)?.kind !== "unavailable"
+			? new Map(startAudio.audioEvidence).set(chosen, autoEvidence)
+			: startAudio.audioEvidence;
+	const audioOff = config.asrc === NO_AUDIO_ID;
 
 	// A fresh stream start clears any prior unexpected-exit health flag so the
 	// health rollup tracks this new session (ADR-0005 observe-and-notify). The
@@ -216,6 +265,7 @@ export async function startStream(
 		pipeline,
 		launchConfig,
 		audioDeps,
+		chosen === undefined ? undefined : audioEvidence.get(chosen),
 	);
 	assertStreamLaunchOwnership();
 	if (!audioReady) {
@@ -234,6 +284,7 @@ export async function startStream(
 	// ADR-001 control socket: telemetry rides the JSON-RPC subscription when the
 	// sender advertises it, with --stats-file as the airtight fallback poll.
 	const controlSocket = controlSocketPath(SRTLA_LISTEN_PORT);
+	const admittedBond = getLastPublishedBond();
 	let ipsContent: string;
 	try {
 		ipsContent = await Bun.file(setup.ips_file ?? "").text();
@@ -251,40 +302,42 @@ export async function startStream(
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
 	const bindMapArgs = await resolveBindMapArgs(
 		srtlaSendExec,
-		defaultBindMapSpawnDeps(getLastPublishedBond),
+		defaultBindMapSpawnDeps(() => admittedBond),
 	);
 	assertStreamLaunchOwnership();
 	const transaction = createLaunchTransaction(attemptId, {
 		warn: (message, meta) => logger.warn(message, meta),
 	});
 	try {
-		const sender = startStreamDeps.spawnStreamingLoop(
-			{ command: srtlaSendExec, role: "srtla_send" },
-			[
-				...buildSrtlaSendArgs({
-					listenPort: SRTLA_LISTEN_PORT,
-					srtlaHost: srtlaAddr,
-					srtlaPort,
-					ipsFile: setup.ips_file,
-					statsFile,
-					controlSocket,
-					execPath: setup.srtla_path,
-				}),
-				...bindMapArgs,
-			],
-			(err) => {
-				const resolved = resolveProcessError("srtla", err);
-				if (resolved) {
-					notificationBroadcast(
-						"srtla",
-						"error",
-						resolved.message,
-						5,
-						true,
-						false,
-					);
-				}
-			},
+		const sender = runWithCurrentBond(admittedBond, () =>
+			startStreamDeps.spawnStreamingLoop(
+				{ command: srtlaSendExec, role: "srtla_send" },
+				[
+					...buildSrtlaSendArgs({
+						listenPort: SRTLA_LISTEN_PORT,
+						srtlaHost: srtlaAddr,
+						srtlaPort,
+						ipsFile: setup.ips_file,
+						statsFile,
+						controlSocket,
+						execPath: setup.srtla_path,
+					}),
+					...bindMapArgs,
+				],
+				(err) => {
+					const resolved = resolveProcessError("srtla", err);
+					if (resolved) {
+						notificationBroadcast(
+							"srtla",
+							"error",
+							resolved.message,
+							5,
+							true,
+							false,
+						);
+					}
+				},
+			),
 		);
 		transaction.register(() => startStreamDeps.stopProcessAndWait(sender));
 
@@ -293,19 +346,87 @@ export async function startStream(
 		// order) maps back to interface names.
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
+			senderPid: sender.proc.pid,
+			senderExecutable: srtlaSendExec,
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 
+		// Live bitrate is read for ordinary dispatch; restoration uses the marker.
+		const dispatched =
+			configOverride === undefined
+				? { ...launchConfig, max_br: getConfig().max_br }
+				: launchConfig;
+		const profileRestart = currentProfileRestart();
+		let dispatchedProfile = streamProfileOf(dispatched);
 		await startStreamDeps.getStreamingBackend().start(
-			launchConfig,
+			dispatched,
 			{
 				pipeline: pipeline.source,
 				host: "127.0.0.1",
 				port: SRTLA_LISTEN_PORT,
 				streamid,
+				// Auto's launch copy can read "No audio" without the operator picking it.
+				audioOff,
+				pinVideoInput: snapshot !== undefined || configOverride !== undefined,
+				...(profileRestart !== undefined && {
+					latencyAtDispatch: () => {
+						dispatchedProfile =
+							profileRestart.firstWritten ?? streamProfileOf(getConfig());
+						return dispatchedProfile.latencyMs;
+					},
+					onStartWritten: () => {
+						profileRestart.firstWritten ??= dispatchedProfile;
+					},
+				}),
+				audioAtDispatch: () => {
+					const audio = startAudio.config;
+					const asrc = wasAuto
+						? chosen &&
+							(audioEvidence.has(chosen)
+								? chosen
+								: (audioIdentitySuccessor(chosen) ?? chosen))
+						: audio.asrc;
+					const resolved = resolvePinnedLaunchAudio(
+						{ ...launchConfig, ...audio, asrc },
+						audioEvidence,
+						{
+							audioOff,
+							embedded: isEmbeddedAudioPipeline(
+								launchConfig.pipeline ?? pipeline.source,
+							),
+						},
+					);
+					if (!resolved.ok)
+						throw new StreamStartFailure(
+							typedStartFailure(
+								attemptId,
+								"params",
+								"audio_source_unavailable",
+								AUDIO_SOURCE_PROBE_FAILED,
+							),
+						);
+					// The request actually sent, never a value saved since.
+					pinLaunchedAudio({
+						...dispatched,
+						...(profileRestart !== undefined && {
+							srt_latency: dispatchedProfile.latencyMs,
+						}),
+						...audio,
+						asrc:
+							wasAuto && autoEvidence === undefined
+								? audio.asrc
+								: resolved.asrc,
+						audio_inputs: resolved.audio_inputs,
+						audio_physical_ids: resolved.audio_physical_ids,
+						audio_unverified_ids: resolved.audio_unverified_ids,
+					});
+					return { asrc: resolved.asrc, audio_inputs: resolved.audio_inputs };
+				},
 			},
 			transaction,
 		);
+		noteConfirmedLaunchSource(dispatched);
+		recordAcceptedStreamProfile(dispatchedProfile);
 	} catch (error) {
 		await transaction.rollback();
 		throw error;

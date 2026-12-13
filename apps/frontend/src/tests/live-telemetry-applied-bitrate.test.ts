@@ -57,7 +57,9 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getEncoderLoadSnapshot: () => undefined,
 	getIsConnected: () => true,
 	getIsStreaming: () => state.isStreaming,
+	getDeviceStopProgress: () => false,
 	getLinkTelemetry: () => state.linkTelemetry,
+	getLiveUplinkEvidence: () => undefined,
 	getManagedIngestAccounts: () => [],
 	// Bonded-link names project the modem and Wi-Fi inventory snapshots.
 	getModems: () => undefined,

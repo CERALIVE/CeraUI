@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { updateCapabilityFileSchema } from "@ceraui/rpc/schemas";
-import { osChannelManifestSchema } from "../modules/system/update-orchestrator/os-manifest.ts";
 import { OsStageError } from "../modules/system/update-orchestrator/os-stage-error.ts";
 import { acquireOsOrphanLock } from "../modules/system/update-orchestrator/os-stage-orphan-lock.ts";
 import { drainRetainedOsStagePin } from "../modules/system/update-orchestrator/os-stage-pin-retention.ts";
@@ -17,34 +16,14 @@ import { rankTransports } from "../modules/system/update-transport/core.ts";
 import { createUpdatePinController } from "../modules/system/update-transport/pin.ts";
 import { useSessionOwnerForFile } from "./helpers/bind-session-owner.ts";
 import { record } from "./helpers/os-stage-orphan-record.ts";
+import { manifest as stageManifest } from "./helpers/os-stage-run-inputs.ts";
 
 useSessionOwnerForFile();
 
-const manifest = osChannelManifestSchema.parse({
-	schema: 1,
-	board: "rock-5b-plus",
-	compatible: "ceralive-rock-5b-plus",
-	channel: "stable",
-	version: "2026.10.51",
-	serial: 13,
-	published_at: "2026-10-01T00:00:00Z",
-	expires_at: "2026-12-01T00:00:00Z",
-	os_version_id: "13",
-	min_ceraui_version: "2026.9.3",
-	bundle: {
-		url: "https://images.ceralive.tv/releases/rock-5b-plus/2026.10.51/bundle.raucb",
-		size: 100,
-		sha256: "a".repeat(64),
-	},
-	flash: {
-		url: "https://images.ceralive.tv/releases/rock-5b-plus/2026.10.51/flash.raw.xz",
-		size: 100,
-		sha256: "b".repeat(64),
-		raw_sha256: "c".repeat(64),
-	},
-	lock_url:
-		"https://images.ceralive.tv/releases/rock-5b-plus/2026.10.51/packages.lock.json",
-});
+const manifest = {
+	...stageManifest,
+	bundle: { ...stageManifest.bundle, size: 100 },
+};
 const helper = join(
 	import.meta.dir,
 	"../../../../deployment/ceralive-os-stage-guard",

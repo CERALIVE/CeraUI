@@ -9,10 +9,15 @@
  * also rendered under Ethernet with a second switch, and `dongle0`'s note sent
  * the operator to an Ethernet row that did not exist.
  */
-import type { Modem, NetifMessage } from "@ceraui/rpc/schemas";
+import {
+	type Modem,
+	type NetifMessage,
+	wifiInterfaceSchema,
+} from "@ceraui/rpc/schemas";
 import { render, within } from "@testing-library/svelte";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { reactiveWifiStatus } from "../tests/fixtures/reactive-subscriptions.svelte";
 import NetworkView from "./NetworkView.svelte";
 
 const MODEMS: Record<string, Modem> = {
@@ -38,6 +43,12 @@ const NETIF: NetifMessage = {
 	eth0: { tp: 0, enabled: true, ip: "192.168.1.100" },
 	dg1h: { tp: 0, enabled: false, dongle: { slot: 1, state: "acquiring" } },
 };
+let netif = NETIF;
+
+afterEach(() => {
+	reactiveWifiStatus.value = {};
+	netif = NETIF;
+});
 
 vi.mock("$lib/rpc/client", () => ({
 	rpc: { network: { configure: vi.fn() } },
@@ -65,14 +76,117 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getIsConnected: () => true,
 	getLinkTelemetry: () => undefined,
 	getModems: () => MODEMS,
-	getNetif: () => NETIF,
+	getNetif: () => netif,
 	getSharingDiag: () => undefined,
 	getStatus: () => undefined,
 	getUplinkShaper: () => undefined,
 	getUplinkSteering: () => undefined,
 	getUplinks: () => undefined,
-	getWifi: () => ({}),
+	getWifi: () => reactiveWifiStatus.value,
 }));
+
+describe("the Wi-Fi roster owns present radio names", () => {
+	it.each(["hotspot", "station", undefined] as const)(
+		"does not list a second Shared LAN zone for Wi-Fi eth9 (%s)",
+		(mode) => {
+			reactiveWifiStatus.value =
+				mode === undefined
+					? {}
+					: {
+							"9": wifiInterfaceSchema.parse({
+								ifname: "eth9",
+								conn: "qa-connection",
+								hw: "02:00:00:00:11:22",
+								saved: {},
+								mode,
+								...(mode === "hotspot"
+									? {
+											hotspot: {
+												name: "QA hotspot",
+												available_channels: { auto: { name: "Automatic" } },
+											},
+										}
+									: {}),
+							}),
+						};
+			netif = {
+				...NETIF,
+				eth8: { tp: 0, enabled: false, ethRole: "shared-lan", ip: "10.42.0.1" },
+				eth9: { tp: 0, enabled: false, ethRole: "shared-lan", ip: "10.42.1.1" },
+			};
+			const { container } = render(NetworkView);
+			const zones = within(container).getByTestId("sharing-zones");
+			expect(
+				within(zones).getByTestId("sharing-zone-shared-lan-eth8").textContent,
+			).toContain("eth8");
+			expect(Boolean(within(zones).queryByTestId("sharing-zone-hotspot"))).toBe(
+				mode === "hotspot",
+			);
+			if (mode === undefined)
+				expect(
+					within(zones).getByTestId("sharing-zone-shared-lan-eth9").textContent,
+				).toContain("eth9");
+			else expect(zones.textContent).not.toContain("eth9");
+		},
+	);
+
+	it.each([true, false])(
+		"lists each device once with eth9 claimed by Wi-Fi=%s",
+		(claimEth9) => {
+			const names = ["wlx00c0cafea3f2", "wlan0", "wlp3s0", "mlan0"];
+			if (claimEth9) names.push("eth9");
+			reactiveWifiStatus.value = Object.fromEntries(
+				names.map((ifname) => [
+					ifname,
+					wifiInterfaceSchema.parse({
+						ifname,
+						conn: "",
+						hw: "02:00:00:00:11:22",
+						saved: {},
+					}),
+				]),
+			);
+			netif = {
+				...NETIF,
+				mlan0: { tp: 0, enabled: true, ip: "192.168.2.100" },
+				eth9: { tp: 0, enabled: true, ip: "192.168.3.100" },
+			};
+
+			const { container } = render(NetworkView);
+
+			const radios = [
+				...container.querySelectorAll<HTMLElement>('[data-testid="wifi-row"]'),
+			];
+			expect(radios.map((row) => row.dataset.ifname)).toEqual(names);
+			for (const ifname of ["mlan0", "eth9"]) {
+				const toggles = container.querySelectorAll(
+					`[data-testid="bond-toggle-${ifname}"]`,
+				);
+				expect(toggles).toHaveLength(1);
+				expect(
+					toggles[0]
+						?.closest('[data-testid="wifi-row"]')
+						?.getAttribute("data-ifname"),
+				).toBe(ifname === "mlan0" || claimEth9 ? ifname : undefined);
+			}
+			const pcie = radios.find((row) => row.dataset.ifname === "wlp3s0");
+			expect(
+				pcie?.querySelector("[data-net-row-title]")?.textContent?.trim(),
+			).toBe(claimEth9 ? "Wi-Fi 4" : "Wi-Fi 3");
+			const expanded = pcie?.querySelector(
+				"details[data-testid='wifi-interface-details']",
+			);
+			expect(expanded?.querySelector("summary")?.textContent?.trim()).toBe(
+				"Details",
+			);
+			expect(expanded?.querySelector("bdi")?.textContent).toBe("wlp3s0");
+			expect(expanded?.hasAttribute("open")).toBe(false);
+			expect(
+				pcie?.querySelector("[data-net-row] > :first-child")?.textContent,
+			).not.toContain("wlp3s0");
+		},
+	);
+});
 
 describe("each isolated dongle is listed once, under Cellular", () => {
 	it("renders one row and one bond switch per device", () => {

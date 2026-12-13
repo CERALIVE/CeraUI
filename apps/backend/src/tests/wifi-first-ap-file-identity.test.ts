@@ -18,7 +18,7 @@ import { wifiAdapterModeRecorder } from "../modules/wifi/wifi-adapter-mode.ts";
 import { cancelWifiAdapterReconciliation } from "../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { wifiHotspotStop } from "../modules/wifi/wifi-hotspot-config.ts";
 import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
-import { replayFirstApState } from "./helpers/wifi-first-ap-instances.ts";
+import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const attack of [
 	"identical-replacement",
@@ -26,6 +26,7 @@ for (const attack of [
 	"unreadable-file",
 	"unreadable-run",
 ] as const) {
+	const replayFirstApState = await useFirstApRestart();
 	test(`startup preserves ${attack} across NM runs and exposes authority loss`, async () => {
 		const f = await firstAp();
 		const modes = config.getConfig().wifi_modes;

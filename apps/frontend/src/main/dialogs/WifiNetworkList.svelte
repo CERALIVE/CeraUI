@@ -60,7 +60,7 @@ interface Props {
 	iface: WifiInterface | undefined;
 	/** Pre-sorted networks to render (active → saved → signal). */
 	networks: AvailableWifiNetwork[];
-	/** Interface-level connect-in-flight guard. */
+	/** Interface-level station mutation guard. */
 	ifaceBusy: boolean;
 	/** Manual-scan spinner flag. */
 	scanning: boolean;
@@ -188,8 +188,6 @@ function askForget(ssid: string, uuid: string) {
 			</span>
 			{#if scanning}
 				<InlineSpinner data-testid="wifi-scan-status" label={m["wifiSelector.button.scanning"]()} />
-			{:else if ifaceBusy}
-				<InlineSpinner label={m["wifiSelector.dialog.connecting"]()} />
 			{/if}
 			{#if freshnessKey}
 				<span
@@ -391,6 +389,7 @@ function askForget(ssid: string, uuid: string) {
 						<Button
 							aria-label={`${m["network.os.retry"]()} ${network.ssid}`}
 							class="min-w-(--touch-target-min) shrink-0 gap-1.5"
+							disabled={ifaceBusy}
 							onclick={() => (uuid ? onConnectSaved(uuid, network) : onConnectNew(network))}
 							size="sm"
 							variant="outline"
@@ -463,7 +462,7 @@ function askForget(ssid: string, uuid: string) {
 									<Button
 										aria-label={`${m["wifiSelector.button.disconnect"]()} ${network.ssid}`}
 										class="gap-1.5"
-										disabled={osBusy}
+										disabled={ifaceBusy || osBusy}
 										onclick={() => onDisconnect(activeUuid, network)}
 										size="sm"
 										variant="outline"
@@ -504,6 +503,7 @@ function askForget(ssid: string, uuid: string) {
 								<Button
 									class="ms-auto"
 									data-testid="wifi-forget-confirm"
+									disabled={ifaceBusy || osBusy}
 									onclick={() => {
 										detailsFor = undefined;
 										forgetTarget = undefined;
@@ -519,7 +519,7 @@ function askForget(ssid: string, uuid: string) {
 								<Button
 									aria-label={`${m["wifiSelector.button.forget"]()} ${network.ssid}`}
 									class="text-destructive hover:text-destructive gap-1.5"
-									disabled={osBusy}
+									disabled={ifaceBusy || osBusy}
 									onclick={() => askForget(network.ssid, managedUuid)}
 									size="sm"
 									variant="ghost"

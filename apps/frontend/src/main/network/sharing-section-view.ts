@@ -191,6 +191,7 @@ const ZONE_LABEL_KEY: Record<SharedLanZoneState, string> = {
 export function deriveClientZones(
 	hotspotInterfaces: readonly HotspotZoneInput[],
 	netif: NetifMessage | undefined,
+	claimedByWifi?: ReadonlySet<string>,
 ): ClientZoneSummary {
 	let clients: number | undefined;
 	for (const iface of hotspotInterfaces) {
@@ -200,7 +201,7 @@ export function deriveClientZones(
 
 	const sharedLan: SharedLanZoneView[] = [];
 	for (const [ifname, entry] of Object.entries(netif ?? {})) {
-		if (entry?.ethRole !== "shared-lan") continue;
+		if (entry?.ethRole !== "shared-lan" || claimedByWifi?.has(ifname)) continue;
 		const zone: SharedLanZoneState = entry.ip ? "serving" : "starting";
 		sharedLan.push({ ifname, zone, zoneLabelKey: ZONE_LABEL_KEY[zone] });
 	}
@@ -560,6 +561,7 @@ export interface SharingSectionInput {
 	readonly shaper: UplinkShaperStatus | undefined;
 	readonly netif: NetifMessage | undefined;
 	readonly hotspotInterfaces: readonly HotspotZoneInput[];
+	readonly claimedByWifi?: ReadonlySet<string> | undefined;
 	readonly now: number;
 }
 
@@ -598,7 +600,11 @@ export interface SharingSectionView {
 export function deriveSharingSection(
 	input: SharingSectionInput,
 ): SharingSectionView {
-	const zones = deriveClientZones(input.hotspotInterfaces, input.netif);
+	const zones = deriveClientZones(
+		input.hotspotInterfaces,
+		input.netif,
+		input.claimedByWifi,
+	);
 	const rows = (input.uplinks ?? []).map((record, index) =>
 		toRow(record, index, input.now),
 	);

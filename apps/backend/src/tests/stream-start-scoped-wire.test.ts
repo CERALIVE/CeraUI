@@ -165,14 +165,19 @@ test.each([
 	"a timely $scenario refusal is observed without stopping or retrying",
 	async ({ scenario, code, state, physical, marked }) => {
 		const h = await launchHarness(scenario);
-		expect(await h.start()).toMatchObject({
-			result: "failed",
-			failure: {
-				code: RPC_ERROR_NUMERIC[code],
-				retriable: false,
-				...(scenario === "capacity" ? { class: "attempt_capacity" } : {}),
-			},
-		});
+		const result = await h.start();
+		// The engine's typed cancellation is not a Start failure.
+		if (scenario === "cancelled")
+			expect(result).toEqual({ result: "cancelled", attemptId: "ui-attempt" });
+		else
+			expect(result).toMatchObject({
+				result: "failed",
+				failure: {
+					code: RPC_ERROR_NUMERIC[code],
+					retriable: false,
+					...(scenario === "capacity" ? { class: "attempt_capacity" } : {}),
+				},
+			});
 		expect(h.stops()).toEqual([]);
 		expect(h.cancels()).toEqual([]);
 		expect(h.starts()).toEqual(
@@ -200,6 +205,24 @@ test.each(["legacy", "old"] as const)(
 		});
 	},
 );
+
+test("an external start_cancelled on the legacy route sends no Stop against the successor", async () => {
+	const h = await launchHarness("legacy-cancelled");
+	expect(await h.start()).toEqual({
+		result: "cancelled",
+		attemptId: "ui-attempt",
+	});
+	expect(h.starts()).toEqual([{ method: "start", peer: 1 }]);
+	expect(h.stops()).toEqual([]);
+	expect(h.cancels()).toEqual([]);
+	// Protection holds until the engine's own state is observed.
+	expect(await h.observed).toBe("streaming");
+	expect(h.view()).toEqual({
+		physical: "foreign",
+		state: "streaming",
+		marked: true,
+	});
+});
 
 test("an outer deadline after a confirmed legacy Start dispatch still sends Stop", async () => {
 	const h = await launchHarness("legacy-deadline");

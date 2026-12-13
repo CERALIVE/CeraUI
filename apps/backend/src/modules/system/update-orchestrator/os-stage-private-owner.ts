@@ -53,7 +53,7 @@ export async function readOsStagePrivateOwner(input: {
 		}
 	};
 	const tokens = async () => {
-		// The helper's `printf > ready` can be observed empty mid-write: not yet published.
+		// An older package's helper wrote `ready` in place: empty means not yet published.
 		const ready =
 			(await readOsJobFile("ready", input.directory, input.uid)) || null;
 		const release = await readOsJobFile("release", input.directory, input.uid);

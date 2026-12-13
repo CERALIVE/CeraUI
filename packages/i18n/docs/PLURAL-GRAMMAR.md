@@ -214,12 +214,14 @@ Verified across all 10 files, zero occurrences of each:
 (The `{a|b}`-shaped substrings a naive grep finds are all the INNER halves of
 `{{a|b}}` plural groups — see §1a.)
 
-### 3c. Two keys where a non-`en` locale declares a param `en` does not
+### 3c. Historical examples of locale-only parameters
 
-`wifiSelector.dialog.availableNetworks` and `wifiSelector.dialog.connectTo` are
-param-free in `en` but carry `{network}` / `{ssid}` in **all 9 other locales**.
-Because typesafe-i18n types call sites from `en`, no caller passes those params,
-so on a device those locales render the literal `{network}` / `{ssid}`.
+In the frozen typesafe-i18n input, `wifiSelector.dialog.availableNetworks` and
+`wifiSelector.dialog.connectTo` were param-free in `en` but carried `{network}` /
+`{ssid}` in **all 9 other locales**. typesafe-i18n typed call sites from `en`, so
+callers could not pass those params and affected locales rendered them literally.
+The unused `wifiSelector.dialog.connectTo` has since been removed from the active
+catalog and its fixtures.
 
 The frozen oracle deliberately renders each locale with ITS OWN template's
 params (so the fixture shows `<network>` rather than the literal), because the

@@ -46,8 +46,61 @@ export function projectRemoteConfig(payload: unknown): unknown {
 	return config;
 }
 
-/** Remote status retains credentials and omits only local radio lifetime tokens. */
+function omitLocalWifiStatus(value: unknown): unknown {
+	if (typeof value !== "object" || value === null || !("leaving" in value)) {
+		return omitIncarnation(value);
+	}
+	const { leaving: _leaving, ...status } = value;
+	return omitIncarnation(status);
+}
+
+function omitLocalLinkEvidence(link: unknown): unknown {
+	if (
+		typeof link !== "object" ||
+		link === null ||
+		(!("verified_kind" in link) &&
+			!("wifi_incarnation" in link) &&
+			!("summary_kind" in link))
+	) {
+		return link;
+	}
+	const remote = { ...link };
+	Reflect.deleteProperty(remote, "verified_kind");
+	Reflect.deleteProperty(remote, "wifi_incarnation");
+	Reflect.deleteProperty(remote, "summary_kind");
+	return remote;
+}
+
+/** The adapter-proven link class is local evidence, like the radio witnesses. */
+function omitLocalLinkClass(payload: object): object {
+	if (
+		!("linkTelemetry" in payload) ||
+		typeof payload.linkTelemetry !== "object" ||
+		payload.linkTelemetry === null ||
+		!("links" in payload.linkTelemetry) ||
+		!Array.isArray(payload.linkTelemetry.links)
+	) {
+		return payload;
+	}
+	const { links } = payload.linkTelemetry;
+	const remote = links.map(omitLocalLinkEvidence);
+	if (
+		!("wifi_proof_required" in payload.linkTelemetry) &&
+		remote.every((link, i) => link === links[i])
+	)
+		return payload;
+	const linkTelemetry = { ...payload.linkTelemetry, links: remote };
+	Reflect.deleteProperty(linkTelemetry, "wifi_proof_required");
+	return {
+		...payload,
+		linkTelemetry,
+	};
+}
+
+/** Remote status retains credentials and omits local radio presentation witnesses. */
 export function projectRemoteStatus(payload: unknown): unknown {
+	if (typeof payload !== "object" || payload === null) return payload;
+	payload = omitLocalLinkClass(payload);
 	if (
 		typeof payload !== "object" ||
 		payload === null ||
@@ -61,11 +114,11 @@ export function projectRemoteStatus(payload: unknown): unknown {
 	return {
 		...payload,
 		wifi: Array.isArray(payload.wifi)
-			? payload.wifi.map(omitIncarnation)
+			? payload.wifi.map(omitLocalWifiStatus)
 			: Object.fromEntries(
 					Object.entries(payload.wifi).map(([id, iface]) => [
 						id,
-						omitIncarnation(iface),
+						omitLocalWifiStatus(iface),
 					]),
 				),
 	};

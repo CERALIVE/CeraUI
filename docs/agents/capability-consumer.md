@@ -131,7 +131,7 @@ open; two are resolved (Task 26):
 | ID | Feature | Status | Exit condition |
 |----|---------|--------|----------------|
 | `TD-live-audio-switch` | Live audio source switch | resolved 2026-06-17 | `capability:audio_live_switch` |
-| `TD-live-audio-delay` | Live audio delay change | resolved 2026-06-17 | `capability:audio_live_switch` |
+| `TD-live-audio-delay` | Live audio delay change | Resolved with scoped signed live apply-and-save and next-Start fallback | Scoped signed delay with a current live owner |
 | `TD-live-audio-codec` | Live audio codec change | open | `capability:audio_codec_switch` |
 | `TD-pip` | Picture-in-picture / compositing | open | `capability:pip_supported` |
 | `TD-mode-fallback` | Mode-level automatic source fallback | open | `capability:mode_fallback` |

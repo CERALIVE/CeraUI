@@ -14,15 +14,126 @@ import * as nm from "../modules/network/network-manager.ts";
 import {
 	concurrentApIfname,
 	ensureConcurrentApInterface,
+	isSupportedWifiIfname,
+	isWifiPhyWitnessIfname,
 	releaseConcurrentApInterface,
 	releaseCreatedConcurrentApInterface,
 	resetConcurrentInterfaceDepsForTest,
 	setConcurrentInterfaceDepsForTest,
+	wifiInterfaceReaders,
 } from "../modules/wifi/wifi-concurrent-interface.ts";
+import { wifiHasLowerIfindexPhySibling } from "../modules/wifi/wifi-interface-creation.ts";
 import { iwCreationReceipt } from "./helpers/iw-creation-receipt.ts";
+import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
 
 afterEach(resetConcurrentInterfaceDepsForTest);
 afterEach(() => mock.restore());
+
+describe("supported Wi-Fi interfaces", () => {
+	test("accepts a non-wl radio with the kernel's cfg80211 link", () => {
+		mockWifiNameEvidence({ ath0: { assignment: "1\n", phy: 0 } });
+		expect(isSupportedWifiIfname("ath0")).toBe(true);
+	});
+
+	test("rejects an interface without a cfg80211 link, including a wext-only marker", () => {
+		spyOn(wifiInterfaceReaders, "pathExists").mockImplementation(
+			(path) => path === "/sys/class/net/ath0/wireless",
+		);
+		expect(isSupportedWifiIfname("ath0")).toBe(false);
+		expect(isSupportedWifiIfname("eth0")).toBe(false);
+	});
+
+	test("never builds a sysfs path from an unsafe name", () => {
+		const readers = mockWifiNameEvidence({});
+		expect(isSupportedWifiIfname("../ath0")).toBe(false);
+		expect(isSupportedWifiIfname("wl/../eth0")).toBe(false);
+		for (const reader of Object.values(readers))
+			expect(reader).not.toHaveBeenCalled();
+	});
+
+	test.each(["clap-wlan0", "clap-ath0"])(
+		"excludes %s even with a cfg80211 link",
+		(ifname) => {
+			const readers = mockWifiNameEvidence({ [ifname]: { phy: 0 } });
+			expect(isSupportedWifiIfname(ifname)).toBe(false);
+			for (const reader of Object.values(readers))
+				expect(reader).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each(["wlan0", "wlp1s0", "wlx020000000001", "wlwg0"])(
+		"keeps %s as a name candidate",
+		(ifname) => {
+			const { pathExists } = mockWifiNameEvidence({});
+			expect(isSupportedWifiIfname(ifname)).toBe(true);
+			expect(pathExists).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each([
+		["mlan0", "1", true],
+		["ra0", "2", true],
+		["eth9", "1", true],
+		["mon0", "3", false],
+		["mlan0", undefined, false],
+		["mlan0", "", false],
+		["mlan0", "7", false],
+		["mlan0", "1.5", false],
+		["wlan0", "1", true],
+		["wlan0mon", "3", false],
+	] as const)(
+		"%s with assignment %s has candidate admission %s",
+		(name, assignment, expected) => {
+			const { pathExists, readdir } = mockWifiNameEvidence({
+				[name]: { ...(assignment === undefined ? {} : { assignment }), phy: 0 },
+			});
+			expect(isSupportedWifiIfname(name)).toBe(expected);
+			expect(readdir).not.toHaveBeenCalled();
+			if (name.startsWith("wl")) expect(pathExists).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each([
+		["radio0", false, false, true],
+		["radio0", true, false, false],
+		["radio0", false, true, false],
+		["wlrenamed", false, false, true],
+		["wlrenamed", true, false, false],
+		["wlrenamed", false, true, true],
+	] as const)(
+		"%s rename (lower sibling: %s, unreadable roster: %s) has admission %s",
+		(name, lower, unreadable, expected) => {
+			const { pathExists } = mockWifiNameEvidence({
+				lo: {},
+				eth0: unreadable ? { phyError: "EIO" } : {},
+				"clap-other": { phy: 0, ifindex: 1 },
+				[name]: { assignment: "4", phy: 0, ifindex: 4 },
+				...(lower ? { wlan1: { phy: 0, ifindex: 3 } } : {}),
+			});
+			expect(isSupportedWifiIfname(name)).toBe(expected);
+			if (name.startsWith("wl")) expect(pathExists).not.toHaveBeenCalled();
+			expect(wifiHasLowerIfindexPhySibling(name)).toBe(
+				unreadable ? undefined : lower,
+			);
+		},
+	);
+});
+
+test.each([
+	["wlan0mon", "3", 0, true],
+	["clap-wlan0", "3", 0, true],
+	["mlan0", "1", 0, true],
+	["mon0", "3", 0, false],
+	["eth0", "3", undefined, false],
+] as const)(
+	"%s (assignment %s, PHY %s) is a Wi-Fi identity witness: %s",
+	(name, assignment, phy, expected) => {
+		mockWifiNameEvidence({
+			[name]: { assignment, ...(phy === undefined ? {} : { phy }) },
+		});
+		expect(isWifiPhyWitnessIfname(name)).toBe(expected);
+	},
+);
 
 describe("concurrent AP virtual interface", () => {
 	test("uses a deterministic Linux-safe interface name", () => {

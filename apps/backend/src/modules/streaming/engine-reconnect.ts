@@ -306,7 +306,10 @@ function defaultDeps(
 					monitorControl: async () =>
 						(await getStreamingBackend().probeEngine(true)).status !==
 						"unreachable",
-					reconcileLoss: reconcileLostStreamSession,
+					reconcileLoss: async (current) => {
+						await reconcileLostStreamSession(current);
+						if (current()) void runInflightConfigChangeReconciliation();
+					},
 				}
 			: {}),
 	};

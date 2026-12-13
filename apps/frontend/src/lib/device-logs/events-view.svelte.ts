@@ -30,6 +30,7 @@ export interface EventsViewDeps {
 }
 
 type End = "first" | "older";
+type WindowMode = "live" | "paged" | "protected" | "rolled";
 
 function sameEvent(a: DeviceEvent, b: DeviceEvent): boolean {
 	return (
@@ -63,7 +64,10 @@ export class EventsView {
 	loading = $state<End | null>(null);
 	failed = $state<End | null>(null);
 	nextBeforeSeq = $state<number | null>(null);
-	browsingHistory = $state(false);
+	#windowMode = $state<WindowMode>("live");
+	readonly browsingHistory = $derived(
+		this.#windowMode === "protected" || this.#windowMode === "rolled",
+	);
 	rowReset = $state.raw<{ readonly keepShownFocus: boolean }>({
 		keepShownFocus: false,
 	});
@@ -71,7 +75,6 @@ export class EventsView {
 	stale = $state(false);
 	liveEdgeFailed = $state(false);
 	newWhileBrowsing = $state(0);
-	newCountIncomplete = $state(false);
 	get rawLink() {
 		return this.#raw.link;
 	}
@@ -83,7 +86,13 @@ export class EventsView {
 	readonly #deps: EventsViewDeps;
 	readonly #raw = new EventsRawLink();
 	#generation = 0;
-	#head = 0;
+	#accountedHead = $state(0);
+	#pagedHead = $state(0);
+	#countIncomplete = $state(false);
+	readonly newCountIncomplete = $derived(
+		this.#countIncomplete ||
+			(this.browsingHistory && this.#pagedHead > this.#accountedHead),
+	);
 	#retainedFrom = 0;
 	#epoch: string | undefined;
 	#historyEpoch: string | undefined;
@@ -105,17 +114,27 @@ export class EventsView {
 	#reload(replacement?: { readonly identityChanged: boolean }): Promise<void> {
 		if (this.#connected) this.stale = false;
 		this.liveEdgeFailed = false;
-		this.newWhileBrowsing = 0;
-		this.newCountIncomplete = false;
 		this.#raw.reset();
 		// An automatic refill can keep the old DOM until it can compare records.
-		if (!replacement) {
-			this.events = [];
+		if (replacement) this.#replaceWindow(this.events, this.nextBeforeSeq);
+		else {
+			this.#replaceWindow([], null);
 			this.rowReset = { keepShownFocus: false };
-			this.nextBeforeSeq = null;
 		}
-		this.browsingHistory = false;
 		return this.#read("first", "replace", replacement);
+	}
+
+	#replaceWindow(
+		rows: readonly DeviceEvent[],
+		nextBeforeSeq: number | null,
+		mode: "live" | "rolled" = "live",
+	): void {
+		this.events = rows;
+		this.nextBeforeSeq = nextBeforeSeq;
+		this.#windowMode = mode;
+		this.newWhileBrowsing = 0;
+		this.#countIncomplete = false;
+		this.failed = null;
 	}
 
 	loadOlder(): Promise<void> {
@@ -159,7 +178,7 @@ export class EventsView {
 			this.stale = true;
 			this.liveEdgeFailed = false;
 		} else if (this.stale) {
-			if (this.browsingHistory) void this.checkLiveEdge();
+			if (this.#windowMode !== "live") void this.checkLiveEdge();
 			else void this.#reload({ identityChanged: false });
 		}
 	}
@@ -199,7 +218,7 @@ export class EventsView {
 		const beforeSeq = end === "older" ? this.nextBeforeSeq : null;
 		const window = {
 			rows: this.events,
-			head: this.#head,
+			head: Math.max(this.#accountedHead, this.#pagedHead),
 			epoch: this.#epoch,
 			current,
 		};
@@ -217,19 +236,20 @@ export class EventsView {
 				this.failed = "older";
 				return;
 			}
-			const seen = this.#head;
+			const seen = this.#accountedHead;
+			const headRegressed = page.headSeq < Math.max(seen, this.#pagedHead);
 			const epochChanged =
 				page.epoch !== undefined &&
 				this.#historyEpoch !== undefined &&
 				page.epoch !== this.#historyEpoch;
 			if (shouldReloadEvents(page, window, mode === "replace" ? end : mode)) {
 				void this.#reload({
-					identityChanged: epochChanged || page.headSeq < seen,
+					identityChanged: epochChanged || headRegressed,
 				});
 				return;
 			}
 			this.#epoch = page.epoch;
-			if (end === "first" && (mode !== "live-edge" || page.headSeq < seen)) {
+			if (end === "first" && (mode !== "live-edge" || headRegressed)) {
 				const shownBySeq = new Map(window.rows.map((row) => [row.seq, row]));
 				let sharesRecord = false;
 				const reusedSeq = page.events.some((event) => {
@@ -241,7 +261,7 @@ export class EventsView {
 				});
 				const identityChanged =
 					epochChanged ||
-					page.headSeq < seen ||
+					headRegressed ||
 					reusedSeq ||
 					replacement?.identityChanged === true;
 				if (identityChanged) {
@@ -255,27 +275,34 @@ export class EventsView {
 			// An omitted epoch affects reload rules but does not identify a new ring.
 			this.#historyEpoch = page.epoch ?? this.#historyEpoch;
 			// A first page reports the head at its read; pushes since then are held.
-			this.#head =
-				end === "first" ? page.headSeq : Math.max(seen, page.headSeq);
+			if (end === "first") {
+				this.#accountedHead = page.headSeq;
+				this.#pagedHead = 0;
+			}
 			this.#retainedFrom = page.retainedFromSeq;
 			if (mode === "live-edge") {
 				// Seq only grows while the ring is kept, so a lower head proves a clear,
 				// after which seq, and so a shown row's id, can repeat.
-				if (page.headSeq < seen) {
-					this.events = page.events;
-					this.nextBeforeSeq = page.nextBeforeSeq;
-					this.newWhileBrowsing = 0;
-					this.newCountIncomplete = false;
+				if (headRegressed) {
+					// Only a window already rolled into history keeps its hold policy.
+					this.#replaceWindow(
+						page.events,
+						page.nextBeforeSeq,
+						this.#windowMode === "rolled" ? "rolled" : "live",
+					);
 					settleRows = true;
 				} else {
+					// Hold missed events and subsequent pushes so neither moves the window.
+					if (this.#windowMode !== "rolled") this.#windowMode = "protected";
 					const kept = retainedEvents(this.events, page);
 					const fresh = page.events.filter((event) => event.seq > seen).length;
 					this.newWhileBrowsing += fresh;
 					// A bounded read can reduce certainty without adding to the tally.
-					this.newCountIncomplete ||=
-						page.retainedFromSeq > seen + 1 ||
-						page.events.length >= input.limit ||
-						page.nextBeforeSeq !== null;
+					this.#countIncomplete ||=
+						page.headSeq > seen &&
+						(page.retainedFromSeq > seen + 1 ||
+							page.events.length >= input.limit ||
+							page.nextBeforeSeq !== null);
 					if (kept.length < this.events.length) {
 						this.events = kept;
 						settleRows = true;
@@ -283,21 +310,31 @@ export class EventsView {
 				}
 				this.stale = false;
 				this.liveEdgeFailed = false;
+			} else if (end === "first") {
+				this.#replaceWindow(
+					mergeEvents([], page.events).slice(-EVENT_ROW_CAP),
+					page.nextBeforeSeq,
+				);
 			} else {
 				this.failed = null;
 				// If pushes passed the request's edge, join the reply to its original
 				// window. Joining to the live window would leave a hole between them.
-				const liveEdgeMoved =
-					end === "older" && beforeSeq !== this.nextBeforeSeq;
+				const liveEdgeMoved = beforeSeq !== this.nextBeforeSeq;
 				const shown = liveEdgeMoved ? window.rows : this.events;
-				const merged = mergeEvents(
-					end === "first"
-						? []
-						: shown.filter((event) => event.seq >= this.#retainedFrom),
-					page.events,
+				const retained = shown.filter(
+					(event) => event.seq >= this.#retainedFrom,
 				);
+				const merged = mergeEvents(retained, page.events);
 				if (liveEdgeMoved || merged.length > EVENT_ROW_CAP)
-					this.browsingHistory = true;
+					this.#windowMode = "rolled";
+				else if (this.#windowMode === "live" && merged.length > retained.length)
+					this.#windowMode = "paged";
+				// Paging knows the ring's head, but its rows do not cover that edge.
+				this.#pagedHead = Math.max(this.#pagedHead, page.headSeq);
+				this.#countIncomplete ||=
+					this.browsingHistory &&
+					page.headSeq > seen &&
+					page.retainedFromSeq > seen + 1;
 				this.events = merged.slice(-EVENT_ROW_CAP);
 				this.nextBeforeSeq = page.nextBeforeSeq;
 			}
@@ -309,10 +346,7 @@ export class EventsView {
 				// Offline, the next reconnect checks again, so Retry waits for the link.
 				this.liveEdgeFailed = this.#connected === true;
 			} else {
-				if (end === "first") {
-					this.events = [];
-					this.nextBeforeSeq = null;
-				}
+				if (end === "first") this.#replaceWindow([], null);
 				this.failed = end;
 			}
 		} finally {
@@ -338,11 +372,13 @@ export class EventsView {
 			this.#held.push(...batch);
 			return;
 		}
-		if (this.failed === "first") return;
+		// A failed reconnect check has not yet confirmed this paged window's ring.
+		if (this.failed === "first" || (this.stale && !this.browsingHistory))
+			return;
 		const admitted: DeviceEvent[] = [];
 		let fresh = 0;
 		for (const event of batch) {
-			if (event.seq > this.#head + 1) {
+			if (event.seq > this.#accountedHead + 1) {
 				// While browsing, only the count needs what was missed, not the rows.
 				if (this.browsingHistory) this.newWhileBrowsing += fresh;
 				void this.#read("first", this.browsingHistory ? "live-edge" : "gap");
@@ -350,9 +386,9 @@ export class EventsView {
 			}
 			if (event.seq >= this.#retainedFrom && admits(this.filter, event)) {
 				admitted.push(event);
-				if (event.seq > this.#head) fresh += 1;
+				if (event.seq > this.#accountedHead) fresh += 1;
 			}
-			this.#head = Math.max(this.#head, event.seq);
+			this.#accountedHead = Math.max(this.#accountedHead, event.seq);
 		}
 		// A browsed window stays in place; Start from newest names what arrived.
 		if (this.browsingHistory) {

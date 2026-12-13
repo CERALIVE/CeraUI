@@ -157,6 +157,29 @@ describe("a tap on the row joins", () => {
 });
 
 describe("Forget is in the network's details, not next to Connect", () => {
+	it("blocks Forget when the adapter becomes busy after consent", async () => {
+		const { handlers, rerender } = setup([SAVED]);
+		await fireEvent.click(button(`Manage ${SAVED.ssid}`));
+		await fireEvent.click(button(`Forget ${SAVED.ssid}`));
+		await rerender({ confirmForget: SAVED.ssid, ifaceBusy: true });
+
+		const confirm = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Forget",
+		});
+		expect(confirm.disabled).toBe(true);
+		await fireEvent.click(confirm);
+		expect(handlers.onForget).not.toHaveBeenCalled();
+		expect(button("Close").disabled).toBe(false);
+	});
+
+	it("keeps Disconnect and Forget disabled while the adapter is busy", async () => {
+		setup([ACTIVE], { ifaceBusy: true });
+		await fireEvent.click(button(`Manage ${ACTIVE.ssid}`));
+
+		expect(button(`Disconnect ${ACTIVE.ssid}`).disabled).toBe(true);
+		expect(button(`Forget ${ACTIVE.ssid}`).disabled).toBe(true);
+	});
+
 	it("shows no Forget, Change password or Disconnect on the row itself", () => {
 		setup([ACTIVE, SAVED, NEW_SECURED]);
 		for (const ssid of [ACTIVE.ssid, SAVED.ssid, NEW_SECURED.ssid]) {

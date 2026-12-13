@@ -7,7 +7,7 @@
  * writer synthesizes the SAME typed values todo 8 defined, that sender-reported
  * telemetry replaces them, and that EVERY degradation cause reaches an operator.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { mintLinkId } from "../modules/modems/physical-identity.ts";
 import type { BondEntry } from "../modules/streaming/bind-map.ts";
@@ -20,11 +20,15 @@ import {
 	noteWriterBindMapReport,
 	synthesizeWriterReport,
 } from "../modules/streaming/bind-map-disposition.ts";
-import { bindMapBandMessage } from "../modules/streaming/bind-map-notification.ts";
+import {
+	announceBindMapReport,
+	bindMapBandMessage,
+} from "../modules/streaming/bind-map-notification.ts";
 import {
 	classifyCapabilityDocument,
 	probeSrtlaSenderCapabilities,
 } from "../modules/streaming/srtla-capabilities.ts";
+import * as notifications from "../modules/ui/notifications.ts";
 
 const TWIN_IP = "192.168.8.100";
 
@@ -180,7 +184,7 @@ describe("every degradation cause reaches the operator", () => {
 		"unsupported",
 	];
 
-	test("a degraded RELOAD says both twins are still running", () => {
+	test("a refused reload reports the retained setup without advising a restart", () => {
 		for (const reason of SENDER_REASONS) {
 			noteSenderBindMapReport({
 				status: { state: "degraded", reason },
@@ -196,8 +200,57 @@ describe("every degradation cause reaches the operator", () => {
 				},
 			);
 			expect(message).toContain(reason);
-			expect(message).toContain("still running");
+			expect(message).toContain("The previous link setup was kept.");
+			expect(message).not.toContain("restart");
 		}
+	});
+
+	test.each([
+		["mapped", "network.collision.bindMapIncompleteBody"],
+		["retained_last_valid", "network.collision.bindMapRetainedBody"],
+		["legacy_unique_only", "network.collision.bindMapLegacyBody"],
+		// Line positions have no translated form, so the collision stays raw.
+		["startup_collision_excluded", undefined],
+	] as const)(
+		"the %s notification carries its translated body",
+		(state, key) => {
+			const sent = spyOn(
+				notifications,
+				"notificationBroadcast",
+			).mockImplementation(() => {});
+			try {
+				announceBindMapReport({
+					status: { state: "degraded" },
+					disposition: { state },
+					source: "sender",
+				});
+				expect(sent).toHaveBeenCalledTimes(1);
+				expect(sent.mock.calls[0]?.[7]).toBe(key);
+			} finally {
+				sent.mockRestore();
+			}
+		},
+	);
+
+	test("incomplete mapped setup warns until the sender reports an active map", () => {
+		noteSenderBindMapReport({
+			status: { state: "degraded" },
+			disposition: { state: "mapped" },
+		});
+		const incomplete = getNormalizedBindMapReport();
+		if (!incomplete) throw new Error("missing sender report");
+		expect(isOperatorVisibleDegradation(incomplete)).toBe(true);
+		expect(bindMapBandMessage(incomplete)).toBe(
+			"Link setup is incomplete. Some links may not be in use.",
+		);
+		noteSenderBindMapReport({
+			status: { state: "active" },
+			disposition: { state: "mapped" },
+		});
+		const recovered = getNormalizedBindMapReport();
+		if (!recovered) throw new Error("missing sender report");
+		expect(isOperatorVisibleDegradation(recovered)).toBe(false);
+		expect(bindMapBandMessage(recovered)).toBeUndefined();
 	});
 
 	test("a degraded STARTUP names the group and refuses to name the twin", () => {

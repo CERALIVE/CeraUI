@@ -12,7 +12,11 @@ import {
 	recoveryHarness,
 } from "./helpers/os-recovery-harness.ts";
 import { harness } from "./helpers/os-stage-run-harness.ts";
-import { manifest } from "./helpers/os-stage-run-inputs.ts";
+import {
+	manifest,
+	osStageFixtureValidity,
+	osStageManifestAt,
+} from "./helpers/os-stage-run-inputs.ts";
 
 afterEach(cleanupRecovery);
 
@@ -33,32 +37,39 @@ test("an unclassified pre-install timeout cannot manufacture transport evidence"
 });
 
 test.each([
-	["stale", { serial: manifest.serial - 1 }, "serial_replayed"],
-	["expired", { expires_at: "2026-10-01T00:00:00Z" }, "expired"],
-	["changed", { serial: manifest.serial + 1 }, "manifest_changed_before_stage"],
-	["quarantined", {}, "version_quarantined"],
-	["same version", {}, "downgrade_or_same"],
+	["stale", -1, "serial_replayed"],
+	["expired", 0, "expired"],
+	["changed", 1, "manifest_changed_before_stage"],
+	["quarantined", 0, "version_quarantined"],
+	["same version", 0, "downgrade_or_same"],
 ] as const)(
 	"integrated characterization: %s signed pointer revalidation invalidates C's offer before write",
-	async (_kind, change, refusal) => {
+	async (kind, serialOffset, refusal) => {
 		// Given a freshly read trusted pointer invalidating the cached offer.
+		const now = Date.now();
+		const offered = osStageManifestAt(now);
+		const pointer = {
+			...offered,
+			serial: offered.serial + serialOffset,
+			...(kind === "expired" ? osStageFixtureValidity(now, "expired") : {}),
+		};
 		const h = await harness();
 		const cause = new OsAgentError(refusal);
 		const stageDeps = {
 			...h.deps,
 			revalidate: async () => {
 				const result = await validateSignedOsManifest(
-					new TextEncoder().encode(JSON.stringify({ ...manifest, ...change })),
+					new TextEncoder().encode(JSON.stringify(pointer)),
 					new Uint8Array([1]),
 					{
-						board: manifest.board,
-						compatible: manifest.compatible,
-						channel: manifest.channel,
-						serial: manifest.serial - 1,
+						board: offered.board,
+						compatible: offered.compatible,
+						channel: offered.channel,
+						serial: offered.serial - 1,
 						bootedVersion:
-							refusal === "downgrade_or_same" ? manifest.version : "2026.9.0",
+							refusal === "downgrade_or_same" ? offered.version : "2026.9.0",
 						installedVersion: "2026.9.3",
-						now: Date.parse("2026-10-02T00:00:00Z"),
+						now,
 					},
 					{
 						verifyCms: async () => ({
@@ -76,7 +87,7 @@ test.each([
 					expect(result.reason).toBe(refusal);
 					throw cause;
 				}
-				expect(result.manifest.serial).not.toBe(manifest.serial);
+				expect(result.manifest.serial).not.toBe(offered.serial);
 				throw cause;
 			},
 		};
@@ -86,7 +97,7 @@ test.each([
 				failed: false,
 				rateLimited: false,
 				reason: "",
-				manifest,
+				manifest: offered,
 			}),
 			stageOs: async (candidate, _progress, control) => {
 				if (!control) throw new Error("missing stage control");

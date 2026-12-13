@@ -36,7 +36,11 @@ import {
 } from '@ceralive/cerastream/dist/types.js';
 import { z } from 'zod';
 import { configChangeResultSchema } from './config-change.schema';
-import { startFailureSchema, stopResultSchema } from './streaming-lifecycle.schema';
+import {
+	startFailureSchema,
+	stopResultSchema,
+	streamStopCauseSchema,
+} from './streaming-lifecycle.schema';
 import { regulatoryCountrySchema } from './wifi.schema';
 
 export {
@@ -556,6 +560,13 @@ export type StreamingConfigInput = z.infer<typeof streamingConfigInputSchema>;
  */
 export const streamingSetConfigInputSchema = streamingConfigInputSchema.extend({
 	apply_now: z.boolean().optional(),
+	composition_write: z
+		.object({
+			expected: z.string().min(1).max(96),
+			after: z.string().min(1).max(64).optional(),
+			next: z.string().min(1).max(64),
+		})
+		.optional(),
 });
 export type StreamingSetConfigInput = z.infer<typeof streamingSetConfigInputSchema>;
 
@@ -1085,6 +1096,7 @@ export const configMessageSchema = z.object({
 	// The persisted composition selection, echoed so the card renders the saved
 	// secondary/layout/alpha on reload. Absent means composition is off.
 	composition: compositionConfigSchema.optional(),
+	composition_revision: z.string().optional(),
 	// SRT receive-profile tuning, echoed back so the card reflects the saved
 	// values on reload (Tasks 18/19).
 	fec_enabled: z.boolean().optional(),
@@ -1119,6 +1131,60 @@ export const configMessageSchema = z.object({
 	modem_provisioning: z.boolean().optional(),
 });
 export type ConfigMessage = z.infer<typeof configMessageSchema>;
+
+// The keys `streaming.getConfig` returns (a backend test pins it to the
+// handler). The reconnect safety hydrate applies that reply as a snapshot of
+// exactly these keys: a listed key the reply omits is cleared, while a key it
+// never returns (`autostart`) is left as it is.
+export const GET_CONFIG_KEYS = [
+	'asrc',
+	'audio_inputs',
+	'max_br',
+	'balancer',
+	'acodec',
+	'audio_backend',
+	'delay',
+	'pipeline',
+	'srt_latency',
+	'fec_enabled',
+	'recovery_mode',
+	'stream_profile',
+	'profile_decided_by',
+	'bitrate_overlay',
+	'resolution',
+	'framerate',
+	'video_codec',
+	'video_passthrough',
+	'failover_rate_policy',
+	'selected_video_input',
+	'source',
+	'input_mode',
+	'previewEncode',
+	'composition',
+	'composition_revision',
+	'source_preference',
+	'sources_visibility',
+	'srtla_addr',
+	'srtla_port',
+	'srt_streamid',
+	'remote_key',
+	'relay_account',
+	'relay_server',
+	'relay_streamid_override',
+	'relay_protocol',
+	'selected_ingest_endpoint',
+	'detectionMethod',
+	'modem_provisioning',
+] as const satisfies readonly (keyof ConfigMessage)[];
+
+// Sent right after a `config` broadcast whose write cleared settings, on the
+// same sockets: the keys the device now holds as absent. JSON drops an absent
+// key, so the `config` frame cannot say it; `config` itself stays partial (an
+// omitted key there still means unchanged). A client that predates this type
+// ignores it.
+export const CONFIG_CLEAR_EVENT = 'config_clear';
+export const configClearMessageSchema = z.object({ keys: z.array(z.string()) });
+export type ConfigClearMessage = z.infer<typeof configClearMessageSchema>;
 
 // Streaming start output
 export const streamingStartOutputSchema = z.object({
@@ -1167,6 +1233,7 @@ export const streamingStartOutputSchemaExtended = z.union([
 	streamingStartLegacyOutputSchema.extend({
 		result: z.literal('cancelled'),
 		attemptId: z.string(),
+		stopCause: streamStopCauseSchema.optional(),
 	}),
 	// Terminal failure echoes the typed StartFailure (phase/class/retriable) +
 	// attemptId beside the legacy `error`; the UI renders it and fences stale
@@ -1406,18 +1473,38 @@ export const switchAudioOutputSchema = z.object({
 });
 export type SwitchAudioOutput = z.infer<typeof switchAudioOutputSchema>;
 
-// Live audio delay re-config (Phase 1.5) — hot-applies the audio delay via the
-// engine's `reload-config.audio.delay_ms` (no stream restart). The bound mirrors
-// the canonical AUDIO_DELAY_MAX; the engine clamps and echoes the applied value.
+// Live audio delay re-config (Phase 1.5) — hot-applies a signed audio delay to
+// the running stream via the engine's `reload-config` (no stream restart). A
+// success's `delay_ms` is what the engine applied to that stream, never the ask.
+// The next-start-only errors mean the running engine cannot prove a live
+// application, so nothing was sent. `RELOAD_FAILED` means no signed applied
+// value came back from the stream that owned the write.
+// `SAVE_FAILED`: the stream applied the delay but it was not persisted.
+export const RELOAD_AUDIO_DELAY_ERRORS = {
+	NEGATIVE_NEXT_START_ONLY: 'NEGATIVE_NEXT_START_ONLY',
+	LIVE_NEXT_START_ONLY: 'LIVE_NEXT_START_ONLY',
+	RELOAD_FAILED: 'RELOAD_FAILED',
+	SAVE_FAILED: 'SAVE_FAILED',
+} as const;
+export const reloadAudioDelayErrorSchema = z.enum([
+	RELOAD_AUDIO_DELAY_ERRORS.NEGATIVE_NEXT_START_ONLY,
+	RELOAD_AUDIO_DELAY_ERRORS.LIVE_NEXT_START_ONLY,
+	RELOAD_AUDIO_DELAY_ERRORS.RELOAD_FAILED,
+	RELOAD_AUDIO_DELAY_ERRORS.SAVE_FAILED,
+]);
+export type ReloadAudioDelayError = z.infer<typeof reloadAudioDelayErrorSchema>;
+
 export const reloadAudioDelayInputSchema = z.object({
-	delay_ms: z.number().int().min(0).max(AUDIO_DELAY_MAX),
+	delay_ms: z.number().int().min(AUDIO_DELAY_MIN).max(AUDIO_DELAY_MAX),
+	confirm_persisted: z.literal(true).optional(),
 });
 export type ReloadAudioDelayInput = z.infer<typeof reloadAudioDelayInputSchema>;
 
 export const reloadAudioDelayOutputSchema = z.object({
 	success: z.boolean(),
-	delay_ms: z.number().int().nonnegative().optional(),
-	error: z.string().optional(),
+	delay_ms: z.number().int().optional(),
+	applied_and_saved: z.literal(true).optional(),
+	error: reloadAudioDelayErrorSchema.optional(),
 });
 export type ReloadAudioDelayOutput = z.infer<typeof reloadAudioDelayOutputSchema>;
 

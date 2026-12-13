@@ -204,11 +204,13 @@ const ROUTER_LIFECYCLE_REASONS: ReadonlySet<string> = new Set([
 
 /**
  * Where a router dongle's settings live, stated only as far as the device has
- * proven it: CeraLive when a write was verified by read-back, the dongle's own
- * web interface when its admin API answered, and otherwise no claim at all.
+ * proven it. Discovery without a kernel default can supply readings, but
+ * cannot supply settings writes or in-app access to the vendor page.
  */
 export function routerSettingsNoteKey(modem: Modem): string {
 	const admin = modem.router_admin;
+	if (admin?.kernel_default_missing)
+		return "network.routerCellular.control.routeMissing";
 	if (admin?.controls) return "network.cellular.routerSettings.writable";
 	if (admin?.reachable) return "network.cellular.routerSettings.webUi";
 	return "network.cellular.routerSettings.unknown";

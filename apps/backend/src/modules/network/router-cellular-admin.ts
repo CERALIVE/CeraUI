@@ -105,6 +105,7 @@
  * bodies; the effectful surface is injected via {@link RouterAdminProbeDeps}.
  */
 
+import { isIPv4 } from "node:net";
 import { logger } from "../../helpers/logger.ts";
 import {
 	classifyHilinkLoginState,
@@ -122,6 +123,7 @@ import {
 	openHilinkSession,
 } from "./hilink-session.ts";
 import { netdevLifetime, onNetdevRetired } from "./netdev-lifetime.ts";
+import { nmDeviceProp } from "./network-manager.ts";
 import {
 	parseHilinkCapabilities,
 	type RouterAdminCapabilities,
@@ -170,10 +172,12 @@ export type RouterAdminControls = {
 
 /** What the dongle's own admin API told us, normalized across vendors. */
 export type RouterAdminReading = {
-	/** The dongle's LAN-side web UI — its default gateway, read from `ip route`. */
+	/** The dongle's LAN-side address, read from its own interface. */
 	admin_url: string;
 	/** MEASURED, never assumed: the probe got an HTTP response back. */
 	reachable: boolean;
+	/** Discovery succeeded without this interface's kernel default route. */
+	kernel_default_missing?: true;
 	model?: string;
 	/** Vendor device serial — the only thing that tells two same-model twins apart. */
 	serial?: string;
@@ -624,6 +628,8 @@ export type RouterAdminProbeDeps = {
 	isRealDevice: () => Promise<boolean>;
 	/** `ip -4 route show default` → stdout. MAY reject. */
 	runIpRouteShowDefault: () => Promise<string>;
+	/** Active NetworkManager IPv4 gateway for this exact interface. */
+	readInterfaceGateway?: (ifname: string) => Promise<string | undefined>;
 	/**
 	 * Fetch one or more URLs bound to `ifname`, resolving the bodies in order.
 	 * Rejects on spawn failure; a non-2xx transfer resolves an empty body.
@@ -688,16 +694,22 @@ async function spawnCurlPost(
 		"curl",
 		"--silent",
 		"--interface",
-		ifname,
+		// Interface only: a name curl cannot bind is never resolved as a host.
+		`if!${ifname}`,
 		"--max-time",
 		"8",
 		"--header",
 		"Content-Type: application/x-www-form-urlencoded; charset=UTF-8",
 	];
 	for (const header of headers) argv.push("--header", header);
-	argv.push("--data-raw", body, url);
+	// On stdin, not argv: a body can be a saved login, and /proc/<pid>/cmdline is world-readable.
+	argv.push("--data-binary", "@-", url);
 
-	const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore" });
+	const proc = Bun.spawn(argv, {
+		stdin: new TextEncoder().encode(body),
+		stdout: "pipe",
+		stderr: "ignore",
+	});
 	const stdout = await new Response(proc.stdout).text();
 	await proc.exited;
 	if (proc.exitCode !== 0) {
@@ -719,6 +731,10 @@ export const defaultRouterAdminProbeDeps: RouterAdminProbeDeps = {
 			throw new Error(`ip route show default exited ${proc.exitCode}`);
 		}
 		return stdout;
+	},
+	readInterfaceGateway: async (ifname) => {
+		const [gateway] = (await nmDeviceProp(ifname, "IP4.GATEWAY")) ?? [];
+		return gateway;
 	},
 	fetchViaInterface: spawnCurl,
 	postViaInterface: spawnCurlPost,
@@ -951,22 +967,35 @@ export async function probeRouterCellularAdmin(
 	for (const [ifname, vidPid] of targets) {
 		const isCurrent = () => lifetimes.get(ifname) === netdevLifetime(ifname);
 		if (!isCurrent()) continue;
-		const gateway = gateways.get(ifname);
-		if (gateway === undefined) continue;
-		const adminUrl = `http://${gateway}`;
 		const dialect = dialectForVidPid(vidPid);
+		const kernelGateway = gateways.get(ifname);
+		const gateway =
+			kernelGateway ??
+			(dialect === "hilink" && IFNAME_RE.test(ifname)
+				? await deps.readInterfaceGateway?.(ifname)
+				: undefined);
+		if (gateway === undefined || !isIPv4(gateway) || !isCurrent()) continue;
+		const adminUrl = `http://${gateway}`;
+		let reading: RouterAdminReading | undefined;
 		try {
-			const reading =
-				dialect === undefined
-					? undefined
-					: await probeDialect({ ifname, adminUrl, deps, isCurrent }, dialect);
-			if (isCurrent())
-				readings.set(ifname, reading ?? unreadableReading(adminUrl, dialect));
+			if (dialect !== undefined) {
+				reading = await probeDialect(
+					{ ifname, adminUrl, deps, isCurrent },
+					dialect,
+				);
+			}
 		} catch (error) {
 			logger.debug("router-cellular admin probe failed", { ifname, error });
-			if (isCurrent())
-				readings.set(ifname, unreadableReading(adminUrl, dialect));
 		}
+		if (!isCurrent()) continue;
+		const observed = reading ?? unreadableReading(adminUrl, dialect);
+		if (kernelGateway !== undefined) {
+			readings.set(ifname, observed);
+			continue;
+		}
+		// The fallback permits sign-in, not route-dependent settings or proxy access.
+		const { controls: _controls, ...readOnly } = observed;
+		readings.set(ifname, { ...readOnly, kernel_default_missing: true });
 	}
 	return readings;
 }
