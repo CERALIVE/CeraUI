@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { SourcesMessage, StreamingSetConfigInput } from "@ceraui/rpc/schemas";
 import { expect, type Page, test } from "./fixtures/index.js";
 
 import { navigateTo } from "./helpers";
@@ -28,44 +29,59 @@ const TOKEN: string | null = (() => {
 	}
 })();
 
+type ApplyRequest = { readonly id: string; readonly input: StreamingSetConfigInput };
+
+declare global {
+	interface Window {
+		__ceraApplyNow?: {
+			socket: WebSocket | null;
+			applyRequest?: ApplyRequest;
+			injectBroadcast: (payload: unknown) => void;
+		};
+	}
+}
+
 function installWsHarness(token: string): void {
-	// biome-ignore lint/suspicious/noExplicitAny: browser harness glue.
-	const w = window as any;
-	if (w.__cera) return;
-	const Real = w.WebSocket;
-	w.__cera = {
+	if (window.__ceraApplyNow) return;
+	const harness: NonNullable<Window["__ceraApplyNow"]> = {
 		socket: null,
 		injectBroadcast(payload: unknown) {
-			const s = w.__cera.socket;
-			if (s) {
-				s.dispatchEvent(
-					new MessageEvent("message", { data: JSON.stringify(payload) }),
-				);
-			}
+			harness.socket?.dispatchEvent(
+				new MessageEvent("message", { data: JSON.stringify(payload) }),
+			);
 		},
 	};
+	window.__ceraApplyNow = harness;
+	const Real = window.WebSocket;
 	class HookedWS extends Real {
-		// biome-ignore lint/suspicious/noExplicitAny: native ctor signature.
-		constructor(url: string, protocols?: any) {
+		constructor(url: string | URL, protocols?: string | string[]) {
 			super(url, protocols);
-			w.__cera.socket = this;
-			this.__realSend = Real.prototype.send.bind(this);
+			harness.socket = this;
 		}
-		// biome-ignore lint/suspicious/noExplicitAny: WebSocket.send payload union.
-		send(data: any) {
-			try {
-				const msg = JSON.parse(data);
-				if (Array.isArray(msg.path) && msg.path.join(".") === "auth.login") {
-					msg.input = { token, persistent_token: true };
-					return this.__realSend(JSON.stringify(msg));
+		send(data: Parameters<WebSocket["send"]>[0]) {
+			if (typeof data === "string") {
+				try {
+					const msg = JSON.parse(data);
+					const rpc = Array.isArray(msg.path) ? msg.path.join(".") : undefined;
+					if (rpc === "auth.login") {
+						msg.input = { token, persistent_token: true };
+						return super.send(JSON.stringify(msg));
+					}
+					if (rpc === "streaming.setConfig" && msg.input?.apply_now === true) {
+						harness.applyRequest = { id: msg.id, input: msg.input };
+						harness.injectBroadcast({
+							"config-change": { attemptId: msg.id, phase: "applying" },
+						});
+						return;
+					}
+				} catch (error) {
+					if (!(error instanceof SyntaxError)) throw error;
 				}
-			} catch {
-				/* non-RPC frame */
 			}
-			return this.__realSend(data);
+			return super.send(data);
 		}
 	}
-	w.WebSocket = HookedWS;
+	window.WebSocket = HookedWS;
 	try {
 		localStorage.setItem("auth", "e2e-token-marker");
 	} catch {
@@ -74,13 +90,11 @@ function installWsHarness(token: string): void {
 }
 
 function inject(page: Page, payload: unknown): Promise<void> {
-	return page.evaluate(
-		(p) =>
-			(
-				window as { __cera: { injectBroadcast: (p: unknown) => void } }
-			).__cera.injectBroadcast(p),
-		payload,
-	);
+	return page.evaluate((p) => {
+		const harness = window.__ceraApplyNow;
+		if (!harness) throw new Error("Apply-now socket harness missing");
+		harness.injectBroadcast(p);
+	}, payload);
 }
 
 const SERVER_CONFIG = {
@@ -179,6 +193,69 @@ test.describe("apply-now config change", () => {
 		// And the apply-now option is a real, selectable alternative.
 		await page.getByTestId("encoder-apply-now").check();
 		await expect(page.getByTestId("encoder-apply-now")).toBeChecked();
+	});
+
+	test("the submitting tab reopens on the saved resolution after Stop cuts Apply short", async ({
+		page,
+	}) => {
+		await inject(page, {
+			sources: {
+				hardware: "rk3588",
+				sources: [{
+					id: "hdmi",
+					pipelineId: "hdmi",
+					origin: "capture",
+					kind: "hdmi",
+					displayName: "HDMI Input",
+					devicePath: "/dev/video0",
+					modes: [
+						{ width: 1920, height: 1080, framerates: [30] },
+						{ width: 1280, height: 720, framerates: [30] },
+					],
+					supportsAudio: true,
+					supportsResolutionOverride: true,
+					supportsFramerateOverride: true,
+					audioKind: "selectable",
+					available: true,
+				}],
+			} satisfies SourcesMessage,
+		});
+		const openEncoder = page.getByTestId("open-encoder-dialog");
+		const dialog = page.getByRole("dialog", { name: "Encoder Settings" });
+		const resolution = dialog.locator("#encoder-resolution");
+		await openEncoder.click();
+		await expect(resolution).toHaveText("1080p (1920×1080)");
+		await inject(page, STREAMING);
+		await resolution.click();
+		await page.getByRole("option", { name: "720p (1280×720)", exact: true }).click();
+		await page.getByTestId("encoder-apply-now").check();
+		await dialog.getByRole("button", { name: "Save", exact: true }).click();
+		const applying = page.getByTestId("config-change-applying");
+		await expect(applying).toBeVisible();
+		const request = await page.evaluate(() => window.__ceraApplyNow?.applyRequest);
+		if (!request) throw new Error("No Apply-now request reached the device");
+		expect(request.input).toEqual({ resolution: "720p", apply_now: true });
+
+		// Stop from another tab. The device never announces or saves the candidate.
+		await inject(page, { status: { is_streaming: true, stream_lifecycle: "stopping" } });
+		await inject(page, {
+			id: request.id,
+			result: {
+				success: false,
+				applied: {},
+				configChange: {
+					result: "rollback_failed",
+					attemptId: request.id,
+					reason: "stopped",
+				},
+			},
+		});
+		await inject(page, configChange(request.id, "rollback_failed", "stopped"));
+		await inject(page, { status: { is_streaming: false, stream_lifecycle: "idle" } });
+		await expect(applying).toHaveCount(0);
+		await page.getByTestId("summary-done").click();
+		await openEncoder.click();
+		await expect(resolution).toHaveText("1080p (1920×1080)");
 	});
 
 	test("typed phases render and every terminal phase clears the applying banner", async ({

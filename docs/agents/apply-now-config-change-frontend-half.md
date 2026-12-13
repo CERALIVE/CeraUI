@@ -17,6 +17,10 @@ reconciliation) is documented in
 - **`apply_now` is a directive, not config.** It rides `buildEncoderSetConfig`'s
   payload but is filtered out of `LiveView`'s pending-field lock, because the
   server never echoes it back.
+- **A submission is not saved config.** On the device, reopening Encoder
+  Settings reads the saved config, not the last submitted edit. If Stop cuts
+  Apply now short, staged settings that were not saved stay out of the reopened
+  dialog. A federated mount seeds from its host's config.
 - **Pending dispatch and admitted work are distinct.** The current socket's
   `reconfiguring` lifecycle covers local dispatch and locks competing composition
   writes. Before admission, Live says it is waiting for the engine to accept the
