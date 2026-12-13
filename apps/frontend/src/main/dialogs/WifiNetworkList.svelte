@@ -505,6 +505,7 @@ function askForget(ssid: string, uuid: string) {
 									data-testid="wifi-forget-confirm"
 									disabled={ifaceBusy || osBusy}
 									onclick={() => {
+										if (ifaceBusy || osBusy) return;
 										detailsFor = undefined;
 										forgetTarget = undefined;
 										onForget(managedUuid, network);
