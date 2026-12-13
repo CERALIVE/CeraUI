@@ -29,8 +29,7 @@
   • Errors render INLINE (aria-invalid + message below the field) — never toasts.
   • `normalizeValue` (StreamingUtils) clamps/steps the bitrate before commit.
   • On save the live bitrate is applied via `updateMaxBitrate` (no-op unless
-    streaming); the full selection is written to the bound `config` draft LiveView
-    owns, and `onSave` notifies LiveView so it can persist via setConfig (Task 14).
+    streaming); `onSave` sends the changed settings to the caller to persist.
   • The compact `PreviewCanvas` stays mounted (#72) — it owns its own socket and
     tears down on dialog close.
   • RTL-safe (logical spacing), reduced-motion inherits AppDialog suppression, and
@@ -58,8 +57,7 @@ const FAILOVER_RATE_POLICY_FEATURE = 'failover-rate-policy';
 export interface EncoderConfig {
 	// Legacy field: the encoder dialog is pure encoding and no longer selects or
 	// emits a source — the active input is owned by the Source section and echoed
-	// on `config.source`. Kept optional so existing consumers (LiveView's draft)
-	// stay compile-compatible; the dialog never sets it.
+	// on the device config. The dialog never sets it.
 	source?: string;
 	resolution: Resolution | undefined;
 	framerate: Framerate | undefined;
@@ -170,6 +168,7 @@ import {
 
 interface Props {
 	open?: boolean;
+	/** Initial settings from a federated host without a device config subscription. */
 	config?: EncoderConfig;
 	/**
 	 * Commit handler — receives the assembled encoder draft when Save is pressed,
@@ -194,7 +193,7 @@ interface Props {
 
 let {
 	open = $bindable(false),
-	config = $bindable(),
+	config,
 	onSave,
 	capabilities: capabilitiesOverride,
 	activeEncode = null,
@@ -294,10 +293,10 @@ let seededBitrate = $state<number>(BITRATE_DEFAULT_MIN);
 let seededOverlay = $state(false);
 let seededFailoverPolicy = $state<FailoverRatePolicy>('retime');
 
-// Seed the working copy from the bound draft first, falling back to the saved
-// device config. Re-seed on every open so a cancelled edit is fully discarded.
+// Each open seeds from the saved device config or the federated host's settings,
+// never from the last submission, which the device may not have saved.
 let seeded = $state(false);
-// The source id the draft was last seeded for. When `config.source` changes while
+// The source id the draft was last seeded for. When the saved source changes while
 // the dialog is open (the operator picked a new input in the Source section) the
 // draft is RE-seeded from the NEW active config and a calm note is surfaced —
 // never a silent swap. Federation-safe: with no source in config both stay
@@ -307,9 +306,7 @@ let sourceChangedNote = $state(false);
 
 function seedDraft(fromSaved: boolean): void {
 	if (fromSaved) {
-		// Re-seed from the NEW active config (getConfig): the operator switched
-		// source in the Source section, so the bound draft is stale — the device
-		// config is the truth for the new input.
+		// Re-seed from the new active config when the operator switches source.
 		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
 			resolution: savedConfig?.resolution,
 			framerate: savedConfig?.framerate,
@@ -583,9 +580,8 @@ function handleSave() {
 	const normalized = normalizeValue(localBitrate, BITRATE.min, BITRATE.max, BITRATE_STEP);
 	localBitrate = normalized;
 
-	// Persist the encoding selection into the draft LiveView owns + feeds the start
-	// flow. This dialog is pure encoding: it NEVER writes `source`/`pipeline` (the
-	// Source section owns the active input). Resolution/framerate stay capability-
+	// This dialog never writes `source`/`pipeline` (the Source section owns the
+	// active input). Resolution/framerate stay capability-
 	// gated against the active source's override support; when no source is known
 	// (federated mount) they pass through and the consumer re-gates on the pipeline.
 	const allowResolution = activeSource?.supportsResolutionOverride ?? true;
@@ -605,8 +601,6 @@ function handleSave() {
 			: {}),
 		applyNow: choiceRequired && applyMode === 'now',
 	};
-	config = next;
-
 	// Apply a changed bitrate live; no-op unless currently streaming.
 	if (bitrateChanged) updateMaxBitrate(normalized, isStreaming);
 
