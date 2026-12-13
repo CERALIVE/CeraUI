@@ -59,7 +59,7 @@ distinct `data-reason` band (or `live`) is rendered.
 | `interrupted` | reconnect cap exhausted **after** the session had reached waiting/live | `scheduleReconnect` (`everProgressed`) | re-toggle | yes |
 | `noVideo` | socket open + `start` sent, no media before the 8s watchdog | media watchdog | re-toggle | yes |
 | `backpressure` | close `4502` with reason `backpressure_overflow` | `handleSocketClose` | re-toggle | yes |
-| `noSourceApplied` | engine failure frame `no-source-applied` | `handleText` | re-toggle | yes |
+| `noSourceApplied` | engine failure frame `no-source-applied` | `handleText` | a new confirmed source while enabled, or re-toggle | yes, until either action |
 | `sourceUnavailable` | engine failure frame `source-unavailable` | `handleText` | re-toggle | yes |
 | `deviceBusy` | engine failure frame `device-busy` | `handleText` | re-toggle | yes |
 | `pipelineFailed` | engine failure frame `pipeline-failed` | `handleText` | re-toggle | yes |
@@ -123,7 +123,9 @@ The WS `start` frame carries the resolved applied source:
 broadcast-confirmed pick; for a capture device this IS the engine `list-devices`
 id). An absent source omits the field so the engine falls back to its own selection
 or replies with `no-source-applied`. A confirmed `config.source` change redials with
-the new `input_id` via the existing applied-source follow effect.
+the new `input_id` while preview is active. If the preview is still enabled and
+shows `noSourceApplied`, confirming a source clears that band so the usual
+availability gate can start a fresh session without a manual toggle.
 
 `config.source` may legitimately hold a COARSE pipeline id rather than a device id
 — e.g. `"hdmi"` when the operator picks a source row that no enumerated device is
