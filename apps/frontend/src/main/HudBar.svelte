@@ -413,7 +413,8 @@ $effect(() => {
 						aria-describedby={detailsDescriptionId}
 						class="pointer-events-none absolute inset-0 border-0 bg-transparent p-0 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none"
 					></button>
-					<span class="inline-flex max-w-full min-w-0 items-center gap-1.5 min-[400px]:gap-3">
+					<!-- On the inline row the reason gives up space before a warning. -->
+					<span class={cn('inline-flex max-w-full min-w-0 items-center gap-1.5 min-[400px]:gap-3', healthNeedsWord && 'sm:shrink-0')}>
 						<!-- Lead status badge -->
 						{#if isOffline}
 							<span
