@@ -125,6 +125,7 @@ const healthIconColor = $derived(HEALTH_ICON_COLOR[health]);
 // when there is no live stream. Wider layouts retain all verdicts.
 const healthNeedsWord = $derived(health === 'degraded' || health === 'dead');
 const hideCompactHealth = $derived(!isLive && (health === 'idle' || health === 'unknown'));
+const bufferWarning = $derived(buffering?.active === true && healthNeedsWord);
 const healthLabel = $derived(
 	health === 'healthy'
 		? m["hud.healthHealthy"]()
@@ -448,23 +449,26 @@ $effect(() => {
 							title="{m["hud.streamHealth"]()}: {healthLabel}"
 						>
 							<HealthIcon class={cn('size-3.5 shrink-0', healthIconColor)} aria-hidden="true" />
-							<span id={`${detailsDescriptionId}-health`} class={cn('min-w-0 truncate text-[0.7rem] font-semibold', !healthNeedsWord && 'max-sm:sr-only')}>{healthLabel}</span>
+							<span id={`${detailsDescriptionId}-health`} data-health-word class={cn('min-w-0 truncate text-[0.7rem] font-semibold', !healthNeedsWord && 'max-sm:sr-only', bufferWarning && 'max-sm:hidden')}>{healthLabel}</span>
 							<span class="sr-only">{m["hud.streamHealth"]()}</span>
 						</span>
 					</span>
 
-					{#if healthReason}
-						<!-- Capped at every width, so an uncapped reason never takes the
-						     bitrate's and the links' room. Below `sm` it stretches to the
-						     verdict's column instead of keeping its own width, so when the
-						     verdict shrinks at 320 px the reason shrinks with it. The full
-						     text stays in the title and in the details sheet. -->
-						<span
-							data-testid="stream-health-reason"
-							class="text-muted-foreground max-w-[9rem] min-w-0 self-stretch truncate text-[0.7rem] leading-tight font-medium sm:self-auto lg:max-w-[14rem]"
-							title={healthReason.detail}
-						>
-							{healthReason.detail}
+					{#if bufferWarning || healthReason}
+						<!-- When buffering crowds phones, the reason gives up room before the warning word. -->
+						<span class={bufferWarning ? 'flex min-w-0 items-baseline gap-1 self-stretch sm:contents' : 'contents'}>
+							{#if bufferWarning}
+								<span data-health-word class="shrink-0 text-[0.7rem] leading-tight font-semibold sm:hidden" aria-hidden="true">{healthLabel}</span>
+							{/if}
+							{#if healthReason}
+								<span
+									data-testid="stream-health-reason"
+									class="text-muted-foreground max-w-[9rem] min-w-0 self-stretch truncate text-[0.7rem] leading-tight font-medium sm:self-auto lg:max-w-[14rem]"
+									title={healthReason.detail}
+								>
+									{healthReason.detail}
+								</span>
+							{/if}
 						</span>
 					{/if}
 				</span>

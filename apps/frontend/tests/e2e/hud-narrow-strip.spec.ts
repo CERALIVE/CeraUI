@@ -127,25 +127,39 @@ async function measure(page: Page) {
 		const temp = temperature[temperature.length - 1] as HTMLElement;
 		const links = q('[data-testid="strip-links"]');
 		const more = q('[data-testid="strip-links-more"]');
+		const badges = [...(links?.querySelectorAll("[data-link-badge]") ?? [])].map((el) => ({
+			box: el.getBoundingClientRect(),
+			visible: getComputedStyle(el).visibility !== "hidden",
+		}));
+		const badgeGap = links ? Number.parseFloat(getComputedStyle(links).columnGap) : 0;
+		const warning = [...strip.querySelectorAll<HTMLElement>("[data-health-word]")]
+			.find((el) => el.getBoundingClientRect().width > 1);
 		return {
 			strip: { left, right, top, bottom, width, clientWidth: strip.clientWidth, scrollWidth: strip.scrollWidth },
 			lifecycle: box(q('[id$="-lifecycle"]')),
 			health: box(q('[data-testid="stream-health"]')),
+			verdict: box(q('[data-testid="stream-verdict"]')),
 			reason: box(q('[data-testid="stream-health-reason"]')),
 			bitrate: { ...box(bitrate), clientWidth: bitrate.clientWidth, scrollWidth: bitrate.scrollWidth },
 			bitrateBox: box(bitrate),
 			bitrateText: { left: text.left, right: text.right, width: text.width },
-			temp: { ...box(temp), text: temp.textContent ?? "" },
+			temp: { ...box(temp), text: temp.innerText },
 			tempBox: box(temp),
 			links: box(links),
 			linksArea: box(q('[data-testid="strip-links-area"]')),
 			buffering: box(q('[data-testid="buffering-indicator"]')),
 			more: box(more),
 			moreText: more?.textContent?.trim() ?? null,
-			badges: [...(links?.children ?? [])]
-				.filter((el) => getComputedStyle(el).visibility !== "hidden")
-				.map((el) => box(el))
-				.filter((b): b is Box => b != null && b.width > 0),
+			warning: warning ? {
+				box: box(warning),
+				text: warning.innerText,
+				clipped: warning.scrollWidth > warning.clientWidth,
+			} : null,
+			badges: badges.filter((badge) => badge.visible).map(({ box: r }) => ({
+				left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width,
+			})),
+			badgeWidths: badges.map((badge) => badge.box.width),
+			badgeGap,
 		};
 	});
 }
@@ -158,9 +172,9 @@ function inside(box: Box | null, area: Box | null): boolean {
 }
 
 const OVERFLOW_LOCALES = [
-	{ locale: "en", dir: "ltr", network: "Network", status: "Status", buffering: "Buffering", more: "Links not shown" },
-	{ locale: "de", dir: "ltr", network: "Netzwerk", status: "Status", buffering: "Pufferung", more: "Nicht angezeigte Links" },
-	{ locale: "ar", dir: "rtl", network: "الشبكة", status: "الحالة", buffering: "التخزين المؤقت", more: "روابط غير معروضة" },
+	{ locale: "en", dir: "ltr", network: "Network", status: "Status", warning: "Degraded", buffering: "Buffering", more: "Links not shown" },
+	{ locale: "de", dir: "ltr", network: "Netzwerk", status: "Status", warning: "Beeinträchtigt", buffering: "Pufferung", more: "Nicht angezeigte Links" },
+	{ locale: "ar", dir: "rtl", network: "الشبكة", status: "الحالة", warning: "متدهور", buffering: "التخزين المؤقت", more: "روابط غير معروضة" },
 ];
 
 for (const c of OVERFLOW_LOCALES) {
@@ -187,7 +201,7 @@ for (const c of OVERFLOW_LOCALES) {
 
 		const links = strip.getByRole("img", { name: new RegExp(`^${c.network} L[1-6]:`) });
 		const more = strip.getByTestId("strip-links-more");
-		async function checkWidth(width: number, fit: "overflow" | "partial" | "all") {
+		async function checkWidth(width: number, fit: "overflow" | "any" | "all") {
 			await page.setViewportSize({ width, height: 844 });
 			await expect(trigger).toHaveAttribute("id", triggerId);
 			let visible = 0;
@@ -195,7 +209,9 @@ for (const c of OVERFLOW_LOCALES) {
 				const g = await measure(page);
 				visible = g.badges.length;
 				const hidden = names.length - visible;
-				const rightFit = fit === "all" ? hidden === 0 : hidden > 0 && (fit !== "partial" || visible > 0);
+				const rightFit = fit === "any" || (fit === "all" ? hidden === 0 : hidden > 0);
+				const widthFor = (count: number) =>
+					g.badgeWidths.slice(0, count).reduce((sum, w) => sum + w, 0) + Math.max(0, count - 1) * g.badgeGap;
 				const chips = [g.lifecycle, g.health, g.buffering, g.bitrateBox, g.linksArea, g.tempBox];
 				return {
 					fit: rightFit,
@@ -203,6 +219,12 @@ for (const c of OVERFLOW_LOCALES) {
 						? g.more === null
 						: g.moreText === `+${hidden}` && inside(g.more, g.linksArea),
 					wholeBadges: g.badges.every((badge) => inside(badge, g.links)),
+					maximalFit: hidden === 0 || (
+						widthFor(names.length) > (g.linksArea?.width ?? 0) + 0.01 &&
+						widthFor(visible + 1) > (g.links?.width ?? 0) + 0.01
+					),
+					readings: g.warning?.text === c.warning && !g.warning.clipped &&
+						inside(g.warning.box, g.verdict) && g.temp.text.includes("45"),
 					chipsStayInStrip: g.strip.scrollWidth <= g.strip.clientWidth &&
 						chips.every((chip) => inside(chip, g.strip)),
 					chipsDoNotOverlap: chips.every((a, i) =>
@@ -213,19 +235,23 @@ for (const c of OVERFLOW_LOCALES) {
 				fit: true,
 				count: true,
 				wholeBadges: true,
+				maximalFit: true,
+				readings: true,
 				chipsStayInStrip: true,
 				chipsDoNotOverlap: true,
 			});
 			await expect(links).toHaveCount(visible);
-			if (fit === "all") {
+			if (visible === names.length) {
 				await expect(more).toHaveCount(0);
 			} else {
 				await expect(more).toHaveAccessibleName(`${c.more}: ${names.length - visible}`);
 				await expect(more).toHaveAttribute("dir", "ltr");
 			}
+			return visible;
 		}
 
 		await checkWidth(320, "overflow");
+		await expect(trigger).toHaveAccessibleName(`${c.locale === "ar" ? "مباشر" : "Live"} ${c.warning}`);
 		await expect(strip.getByTestId("buffering-spooled")).toBeHidden();
 		await more.click();
 		const details = page.getByRole("dialog", { name: c.status, exact: true });
@@ -242,7 +268,16 @@ for (const c of OVERFLOW_LOCALES) {
 
 		await checkWidth(360, "overflow");
 		await expect(strip.getByTestId("buffering-spooled")).toBeVisible();
-		await checkWidth(430, "partial");
+		// The same viewport can fit different numbers of badges with different locales.
+		let sawPartial = false;
+		for (const width of [430, 480, 530, 580, 630, 680, 730, 780, 830]) {
+			const visible = await checkWidth(width, "any");
+			if (visible > 0 && visible < names.length) {
+				sawPartial = true;
+				break;
+			}
+		}
+		expect(sawPartial).toBe(true);
 		await checkWidth(900, "all");
 		await checkWidth(320, "overflow");
 	});

@@ -845,17 +845,14 @@ describe("HUD strip trims", () => {
 		[49, "49 kbps"],
 		[50, "50 kbps"],
 		[0, "0 kbps"],
-	] as const)(
-		"keeps both the value and unit of %i kbps visible at every width",
-		(kbps, full) => {
-			state.hud = makeHud({ isStreaming: true, bitrateKbps: kbps });
-			render(HudBar);
-			const chip = stripBitrate();
-			expect(chip.textContent?.trim()).toBe(full);
-			expect(chip.querySelector("svg")).toBeNull();
-			expect(chip.getAttribute("aria-label")).toContain(full);
-		},
-	);
+	] as const)("renders both the value and unit for %i kbps", (kbps, full) => {
+		state.hud = makeHud({ isStreaming: true, bitrateKbps: kbps });
+		render(HudBar);
+		const chip = stripBitrate();
+		expect(chip.textContent?.trim()).toBe(full);
+		expect(chip.querySelector("svg")).toBeNull();
+		expect(chip.getAttribute("aria-label")).toContain(full);
+	});
 
 	it("shows no arrow while there is no bitrate", () => {
 		state.hud = makeHud({ isStreaming: false });
