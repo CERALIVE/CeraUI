@@ -284,6 +284,16 @@ function askForget(ssid: string, uuid: string) {
 			{const rowDisabled = $derived(
 				rowOpensDetails ? rowBusy : ifaceBusy || osBusy || !!block,
 			)}
+			{const primaryAction = $derived(
+				JSON.stringify([
+					deviceId,
+					iface?.incarnation,
+					rowOpensDetails ? ['manage', activeUuid]
+						: uuid ? ['join', uuid]
+						: isSecured(network) ? ['password', network.security]
+						: ['open', network.bssid],
+				]),
+			)}
 			{const detailsShown = $derived(
 				!!managedUuid && !rowBusy && (detailsFor === network.ssid || confirming),
 			)}
@@ -297,6 +307,8 @@ function askForget(ssid: string, uuid: string) {
 					<!-- The row is the primary control: a tap joins a saved network, opens
 					     the password prompt for a new secured one, joins an open one, or
 					     opens the connected network's details. -->
+					<!-- A live status change must not give a pressed button a new action. -->
+					{#key primaryAction}
 					<button
 						aria-describedby={`${uid}-status-${rowIndex} ${uid}-meta-${rowIndex}`}
 						aria-expanded={rowOpensDetails
@@ -395,6 +407,7 @@ function askForget(ssid: string, uuid: string) {
 							/>
 						{/if}
 					</button>
+					{/key}
 
 					<!-- Row status, or a saved network's Manage control -->
 					{#if isConnecting}
@@ -507,47 +520,48 @@ function askForget(ssid: string, uuid: string) {
 							</div>
 						{/if}
 						<div class="flex flex-wrap items-center gap-2 border-t pt-3">
-							{#if confirming}
-								<!-- Close takes the spot the Forget that asked was in, and the
-								     destructive Forget sits at the far end, so a repeated tap on
-								     the same spot keeps the profile. -->
-								<Button
-									data-testid="wifi-forget-cancel"
-									onclick={() => onConfirmForget(undefined)}
-									size="sm"
-									variant="ghost"
-								>
+							<!-- Reserve both buttons before asking, including on a wrapped line.
+							     The same full hit target changes from asking to canceling. -->
+							<Button
+								aria-label={confirming
+									? m["wifiSelector.dialog.close"]()
+									: `${m["wifiSelector.button.forget"]()} ${network.ssid}`}
+								class={cn('grid place-items-center transition-colors', !confirming && 'text-destructive hover:text-destructive')}
+								data-testid={confirming ? 'wifi-forget-cancel' : undefined}
+								disabled={!confirming && (ifaceBusy || osBusy)}
+								onclick={() => {
+									if (confirming) onConfirmForget(undefined);
+									else askForget(network.ssid, managedUuid);
+								}}
+								size="sm"
+								variant="ghost"
+							>
+								<span aria-hidden="true" class={cn('col-start-1 row-start-1 inline-flex items-center gap-1.5', confirming && 'invisible')}>
+									<Trash2 class="size-4" />
+									{m["wifiSelector.button.forget"]()}
+								</span>
+								<span aria-hidden="true" class={cn('col-start-1 row-start-1', !confirming && 'invisible')}>
 									{m["wifiSelector.dialog.close"]()}
-								</Button>
-								<Button
-									class="ms-auto"
-									data-testid="wifi-forget-confirm"
-									disabled={ifaceBusy || osBusy}
-									onclick={() => {
-										if (ifaceBusy || osBusy) return;
-										detailsFor = undefined;
-										forgetTarget = undefined;
-										onForget(managedUuid, network);
-									}}
-									size="sm"
-									variant="destructive"
-								>
-									<Trash2 class="size-4" />
-									{m["wifiSelector.button.forget"]()}
-								</Button>
-							{:else}
-								<Button
-									aria-label={`${m["wifiSelector.button.forget"]()} ${network.ssid}`}
-									class="text-destructive hover:text-destructive gap-1.5"
-									disabled={ifaceBusy || osBusy}
-									onclick={() => askForget(network.ssid, managedUuid)}
-									size="sm"
-									variant="ghost"
-								>
-									<Trash2 class="size-4" />
-									{m["wifiSelector.button.forget"]()}
-								</Button>
-							{/if}
+								</span>
+							</Button>
+							<Button
+								aria-hidden={confirming ? undefined : 'true'}
+								class={cn('ms-auto transition-colors', !confirming && 'invisible')}
+								data-testid={confirming ? 'wifi-forget-confirm' : undefined}
+								disabled={!confirming || ifaceBusy || osBusy}
+								inert={!confirming}
+								onclick={() => {
+									if (!confirming || ifaceBusy || osBusy) return;
+									detailsFor = undefined;
+									forgetTarget = undefined;
+									onForget(managedUuid, network);
+								}}
+								size="sm"
+								variant="destructive"
+							>
+								<Trash2 class="size-4" />
+								{m["wifiSelector.button.forget"]()}
+							</Button>
 						</div>
 					</div>
 				{/if}
