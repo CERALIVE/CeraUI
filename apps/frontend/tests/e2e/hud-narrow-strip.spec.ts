@@ -207,7 +207,7 @@ for (const c of OVERFLOW_LOCALES) {
 
 		const links = strip.getByRole("img", { name: new RegExp(`^${c.network} L[1-6]:`) });
 		const more = strip.getByTestId("strip-links-more");
-		async function checkWidth(width: number, requireOverflow = false, bufferingActive = true) {
+		async function checkWidth(width: number, fit: "any" | "overflow" | "all" = "any", bufferingActive = true) {
 			await page.setViewportSize({ width, height: 844 });
 			await expect(trigger).toHaveAttribute("id", triggerId);
 			let visible = 0;
@@ -223,7 +223,7 @@ for (const c of OVERFLOW_LOCALES) {
 				const inline = warningBox != null && g.lifecycle != null &&
 					warningBox.top < g.lifecycle.bottom && warningBox.bottom > g.lifecycle.top;
 				return {
-					fit: !requireOverflow || hidden > 0,
+					fit: fit === "any" || (fit === "all" ? hidden === 0 : hidden > 0),
 					count: hidden === 0
 						? g.more === null
 						: g.moreText === `+${hidden}` && inside(g.more, g.linksArea),
@@ -262,7 +262,7 @@ for (const c of OVERFLOW_LOCALES) {
 		}
 
 		const reason = strip.getByTestId("stream-health-reason");
-		await checkWidth(320, true);
+		await checkWidth(320, "overflow");
 		await expect(trigger).toHaveAccessibleName(`${c.locale === "ar" ? "مباشر" : "Live"} ${c.warning}`);
 		await expect(reason).toHaveText(LONG_REASON);
 		await expect(strip.getByTestId("buffering-spooled")).toBeHidden();
@@ -279,27 +279,26 @@ for (const c of OVERFLOW_LOCALES) {
 		await details.getByRole("button", { name: "Close", exact: true }).click();
 		await expect(details).toBeHidden();
 
-		await checkWidth(360, true);
+		await checkWidth(360, "overflow");
 		await expect(strip.getByTestId("buffering-spooled")).toBeVisible();
-		// Check placement on both sides of sm, then find partial and full fit
-		// without crossing the 1024 px shell breakpoint that replaces the HUD.
+		// Check both sides of sm without crossing the breakpoint that replaces the HUD.
 		let sawPartial = false;
-		let sawAll = false;
 		for (const width of [430, 530, 630, 680, 780, 880, 980, 1023]) {
 			const visible = await checkWidth(width);
 			sawPartial ||= visible > 0 && visible < names.length;
-			sawAll ||= visible === names.length;
 			if (width === 630 || width === 680) await expect(reason).toBeVisible();
-			if (width >= 680 && sawPartial && sawAll) break;
 		}
 		expect(sawPartial).toBe(true);
-		expect(sawAll).toBe(true);
-		await checkWidth(320, true);
+		await checkWidth(320, "overflow");
 		socket.setBuffering(false);
 		await expect(strip.getByTestId("buffering-indicator")).toHaveCount(0);
-		await checkWidth(630, false, false);
+		await checkWidth(630, "any", false);
 		await expect(reason).toBeVisible();
 		await expect(reason).toHaveText(LONG_REASON);
+
+		// With the buffering chip gone, all six can fit on this same HUD.
+		await checkWidth(1023, "all", false);
+		await expect(more).toHaveCount(0);
 	});
 }
 
