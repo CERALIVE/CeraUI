@@ -162,7 +162,11 @@ copy. A replaced control socket must deliver new evidence before readings can
 look fresh again. Even after reconnect, the producer expires a silent sender's
 cached measurements at the stats-file age limit. Stale readings raise an
 observation warning, not an outage; only fresh sender connection state can
-raise All bonded links down. The headline stays Sending for a fresh aggregate
+raise All bonded links down. After a Start seen by the cockpit, Live gives the
+bond one registration window (the HUD's five-second staleness threshold).
+The first connected link ends that grace immediately. Opening or reloading
+the cockpit into an already-live stream never starts a new grace.
+The headline stays Sending for a fresh aggregate
 (including zero), otherwise Target or a dash. Session Summary peak and average
 use fresh measured samples only, never Target. With no measurement both
 display a dash. The summary tiles follow the card's width, not the window's:
