@@ -174,7 +174,12 @@ test.describe('Per-interface WiFi connect', () => {
 	});
 });
 
-async function watchWifiMutation(page: Page, rpc: PageRpc, method: 'wifi.connect' | 'wifi.forget') {
+async function watchWifiMutation(
+	page: Page,
+	rpc: PageRpc,
+	method: 'wifi.connect' | 'wifi.forget',
+	projectWifi: (wifi: WifiStatus) => void,
+) {
 	const attempts: unknown[] = [];
 	await page.routeWebSocket(
 		(url) => isBackendSocket(url) && url.pathname === '/ws',
@@ -182,12 +187,10 @@ async function watchWifiMutation(page: Page, rpc: PageRpc, method: 'wifi.connect
 			const server = socket.connectToServer();
 			rpc.bindConnectionLifecycle(socket, server);
 			server.onMessage((message) => {
-				if (method === 'wifi.forget' && typeof message === 'string' && message.startsWith('{')) {
+				if (typeof message === 'string' && message.startsWith('{')) {
 					const frame = JSON.parse(message) as { status?: { wifi?: WifiStatus } };
 					if (frame.status?.wifi) {
-						for (const radio of Object.values(frame.status.wifi)) {
-							radio.available = radio.available?.filter((row) => row.ssid === 'Office_Secure');
-						}
+						projectWifi(frame.status.wifi);
 						socket.send(JSON.stringify(frame));
 						rpc.acceptServerMessage(message);
 						return;
@@ -212,7 +215,19 @@ async function watchWifiMutation(page: Page, rpc: PageRpc, method: 'wifi.connect
 }
 
 test('releasing Manage after a live update does not join the saved network', async ({ page, pageRpc }) => {
-	const attempts = await watchWifiMutation(page, pageRpc, 'wifi.connect');
+	let station: { device: string; uuid: string; active: boolean } | undefined;
+	const attempts = await watchWifiMutation(page, pageRpc, 'wifi.connect', (wifi) => {
+		if (!station) return;
+		const { device, uuid, active } = station;
+		const radio = wifi[device];
+		if (!radio) return;
+		// An automatic scan republishes the mock connection; keep this test's
+		// chosen state across all broadcasts, not just the injected one.
+		radio.conn = active ? uuid : '';
+		radio.available = radio.available
+			?.filter((row) => row.ssid === 'HomeNetwork')
+			.map((row) => ({ ...row, active }));
+	});
 	await page.goto('/');
 	await ensureAuthenticated(page);
 	await navigateTo(page, 'network');
@@ -224,14 +239,10 @@ test('releasing Manage after a live update does not join the saved network', asy
 	const network = radio?.available?.find((row) => row.ssid === 'HomeNetwork');
 	const uuid = radio?.saved.HomeNetwork;
 	if (!network || !uuid) throw new Error('No saved mock HomeNetwork');
-	const emit = (active: boolean) => pageRpc.call(['dev', 'emit'], {
-		type: 'status',
-		payload: { wifi: { ...wifi, [device]: {
-			...radio, conn: active ? uuid : '', available: [{ ...network, active }],
-		} } },
-	});
+	const broadcastWifi = () => pageRpc.call(['dev', 'emit'], { type: 'status', payload: { wifi } });
+	station = { device, uuid, active: true };
 	await trigger.click();
-	await emit(true);
+	await broadcastWifi();
 	const row = page.getByTestId('wifi-network-row').filter({ hasText: 'HomeNetwork' });
 	await expect(row).toHaveAccessibleName('Manage HomeNetwork');
 	await row.scrollIntoViewIfNeeded();
@@ -242,7 +253,8 @@ test('releasing Manage after a live update does not join the saved network', asy
 	const point = { x: target.x + target.width / 4, y: target.y + target.height / 2 };
 	await page.mouse.move(point.x, point.y);
 	await page.mouse.down();
-	await emit(false);
+	station.active = false;
+	await broadcastWifi();
 	await expect(row).toHaveAccessibleName('Connect HomeNetwork');
 	await expect(row).toBeEnabled();
 	const next = await row.boundingBox();
@@ -251,7 +263,9 @@ test('releasing Manage after a live update does not join the saved network', asy
 	await page.mouse.up();
 	await pageRpc.call<WifiStatus>(['wifi', 'getStatus']);
 	expect(attempts).toEqual([]);
-	await row.click();
+	// Replay the mock's original snapshot, as a scan can do before the fresh click.
+	await broadcastWifi();
+	await row.and(page.getByRole('button', { name: 'Connect HomeNetwork', exact: true })).click();
 	await expect.poll(() => attempts).toEqual([{ uuid }]);
 });
 
@@ -259,7 +273,11 @@ test.describe('Forget on a 320 px phone', { tag: '@mobile-only' }, () => {
 	test.use({ viewport: { width: 320, height: 720 }, hasTouch: true });
 
 	test('repeating an edge tap cancels Forget without sending a request', async ({ page, pageRpc }) => {
-		const attempts = await watchWifiMutation(page, pageRpc, 'wifi.forget');
+		const attempts = await watchWifiMutation(page, pageRpc, 'wifi.forget', (wifi) => {
+			for (const radio of Object.values(wifi)) {
+				radio.available = radio.available?.filter((row) => row.ssid === 'Office_Secure');
+			}
+		});
 		await page.goto('/');
 		await setLocale(page, 'de');
 		await page.reload();
