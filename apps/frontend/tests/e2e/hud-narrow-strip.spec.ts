@@ -49,13 +49,14 @@ async function installSocket(
 	let route: WebSocketRoute | undefined;
 	let lastStatus: Record<string, unknown> | undefined;
 	let lastConfig: Record<string, unknown> | undefined;
+	let bufferActive = true;
 	const status = (frame: Record<string, unknown>) => {
 		const form = FORMS[current()];
 		return {
 			...frame,
 			is_streaming: true,
 			engine_bitrate: { applied_kbps: form.applied },
-			...(netif ? { buffering: { active: true, spooled_bytes: 12 * 1024 * 1024 } } : {}),
+			...(netif ? { buffering: { active: bufferActive, spooled_bytes: 12 * 1024 * 1024 } } : {}),
 			linkTelemetry:
 				form.measuredBps == null ? null : { links: [], measured_bps: form.measuredBps },
 		};
@@ -89,6 +90,11 @@ async function installSocket(
 		});
 	});
 	return {
+		setBuffering(active: boolean) {
+			if (!route || !lastStatus) throw new Error("no status frame captured yet");
+			bufferActive = active;
+			route.send(JSON.stringify({ status: status(lastStatus) }));
+		},
 		sendHealth() {
 			route?.send(
 				JSON.stringify({
@@ -201,7 +207,7 @@ for (const c of OVERFLOW_LOCALES) {
 
 		const links = strip.getByRole("img", { name: new RegExp(`^${c.network} L[1-6]:`) });
 		const more = strip.getByTestId("strip-links-more");
-		async function checkWidth(width: number, fit: "overflow" | "any" | "all") {
+		async function checkWidth(width: number, requireOverflow = false, bufferingActive = true) {
 			await page.setViewportSize({ width, height: 844 });
 			await expect(trigger).toHaveAttribute("id", triggerId);
 			let visible = 0;
@@ -209,12 +215,15 @@ for (const c of OVERFLOW_LOCALES) {
 				const g = await measure(page);
 				visible = g.badges.length;
 				const hidden = names.length - visible;
-				const rightFit = fit === "any" || (fit === "all" ? hidden === 0 : hidden > 0);
 				const widthFor = (count: number) =>
 					g.badgeWidths.slice(0, count).reduce((sum, w) => sum + w, 0) + Math.max(0, count - 1) * g.badgeGap;
-				const chips = [g.lifecycle, g.health, g.buffering, g.bitrateBox, g.linksArea, g.tempBox];
+				const chips = [g.lifecycle, g.health, g.bitrateBox, g.linksArea, g.tempBox];
+				if (bufferingActive) chips.push(g.buffering);
+				const warningBox = g.warning?.box;
+				const inline = warningBox != null && g.lifecycle != null &&
+					warningBox.top < g.lifecycle.bottom && warningBox.bottom > g.lifecycle.top;
 				return {
-					fit: rightFit,
+					fit: !requireOverflow || hidden > 0,
 					count: hidden === 0
 						? g.more === null
 						: g.moreText === `+${hidden}` && inside(g.more, g.linksArea),
@@ -225,6 +234,7 @@ for (const c of OVERFLOW_LOCALES) {
 					),
 					readings: g.warning?.text === c.warning && !g.warning.clipped &&
 						inside(g.warning.box, g.verdict) && g.temp.text.includes("45"),
+					warningInline: inline,
 					chipsStayInStrip: g.strip.scrollWidth <= g.strip.clientWidth &&
 						chips.every((chip) => inside(chip, g.strip)),
 					chipsDoNotOverlap: chips.every((a, i) =>
@@ -237,6 +247,7 @@ for (const c of OVERFLOW_LOCALES) {
 				wholeBadges: true,
 				maximalFit: true,
 				readings: true,
+				warningInline: !bufferingActive || width >= 640,
 				chipsStayInStrip: true,
 				chipsDoNotOverlap: true,
 			});
@@ -250,8 +261,10 @@ for (const c of OVERFLOW_LOCALES) {
 			return visible;
 		}
 
-		await checkWidth(320, "overflow");
+		const reason = strip.getByTestId("stream-health-reason");
+		await checkWidth(320, true);
 		await expect(trigger).toHaveAccessibleName(`${c.locale === "ar" ? "مباشر" : "Live"} ${c.warning}`);
+		await expect(reason).toHaveText(LONG_REASON);
 		await expect(strip.getByTestId("buffering-spooled")).toBeHidden();
 		await more.click();
 		const details = page.getByRole("dialog", { name: c.status, exact: true });
@@ -266,20 +279,27 @@ for (const c of OVERFLOW_LOCALES) {
 		await details.getByRole("button", { name: "Close", exact: true }).click();
 		await expect(details).toBeHidden();
 
-		await checkWidth(360, "overflow");
+		await checkWidth(360, true);
 		await expect(strip.getByTestId("buffering-spooled")).toBeVisible();
-		// The same viewport can fit different numbers of badges with different locales.
+		// Check placement on both sides of sm, then find partial and full fit
+		// without crossing the 1024 px shell breakpoint that replaces the HUD.
 		let sawPartial = false;
-		for (const width of [430, 480, 530, 580, 630, 680, 730, 780, 830]) {
-			const visible = await checkWidth(width, "any");
-			if (visible > 0 && visible < names.length) {
-				sawPartial = true;
-				break;
-			}
+		let sawAll = false;
+		for (const width of [430, 530, 630, 680, 780, 880, 980, 1023]) {
+			const visible = await checkWidth(width);
+			sawPartial ||= visible > 0 && visible < names.length;
+			sawAll ||= visible === names.length;
+			if (width === 630 || width === 680) await expect(reason).toBeVisible();
+			if (width >= 680 && sawPartial && sawAll) break;
 		}
 		expect(sawPartial).toBe(true);
-		await checkWidth(900, "all");
-		await checkWidth(320, "overflow");
+		expect(sawAll).toBe(true);
+		await checkWidth(320, true);
+		socket.setBuffering(false);
+		await expect(strip.getByTestId("buffering-indicator")).toHaveCount(0);
+		await checkWidth(630, false, false);
+		await expect(reason).toBeVisible();
+		await expect(reason).toHaveText(LONG_REASON);
 	});
 }
 

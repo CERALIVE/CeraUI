@@ -454,22 +454,25 @@ $effect(() => {
 						</span>
 					</span>
 
-					{#if bufferWarning || healthReason}
+					{#snippet reasonLine(detail: string)}
+						<span
+							data-testid="stream-health-reason"
+							class="text-muted-foreground max-w-[9rem] min-w-0 self-stretch truncate text-[0.7rem] leading-tight font-medium sm:self-auto lg:max-w-[14rem]"
+							title={detail}
+						>
+							{detail}
+						</span>
+					{/snippet}
+					{#if bufferWarning}
 						<!-- When buffering crowds phones, the reason gives up room before the warning word. -->
-						<span class={bufferWarning ? 'flex min-w-0 items-baseline gap-1 self-stretch sm:contents' : 'contents'}>
-							{#if bufferWarning}
-								<span data-health-word class="shrink-0 text-[0.7rem] leading-tight font-semibold sm:hidden" aria-hidden="true">{healthLabel}</span>
-							{/if}
+						<span class="flex min-w-0 items-baseline gap-1 self-stretch sm:contents">
+							<span data-health-word class="shrink-0 text-[0.7rem] leading-tight font-semibold sm:hidden" aria-hidden="true">{healthLabel}</span>
 							{#if healthReason}
-								<span
-									data-testid="stream-health-reason"
-									class="text-muted-foreground max-w-[9rem] min-w-0 self-stretch truncate text-[0.7rem] leading-tight font-medium sm:self-auto lg:max-w-[14rem]"
-									title={healthReason.detail}
-								>
-									{healthReason.detail}
-								</span>
+								{@render reasonLine(healthReason.detail)}
 							{/if}
 						</span>
+					{:else if healthReason}
+						{@render reasonLine(healthReason.detail)}
 					{/if}
 				</span>
 
