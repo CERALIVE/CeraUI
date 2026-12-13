@@ -39,7 +39,7 @@ describe("classifyStartFailure — table over every known failure site", () => {
 		name: string;
 		phase: Parameters<typeof classifyStartFailure>[0];
 		error: unknown;
-		expectClass: string;
+		expectClass: ReturnType<typeof classifyStartFailure>["class"];
 		expectRetriable: boolean;
 		expectCode?: number | string;
 	}> = [
@@ -94,6 +94,7 @@ describe("classifyStartFailure — table over every known failure site", () => {
 				-32000,
 				"unsupported protocol version",
 				"cerastream.protocol.unsupported_version",
+				null,
 			),
 			expectClass: "protocol_incompatible",
 			expectRetriable: false,
@@ -143,10 +144,50 @@ describe("classifyStartFailure — table over every known failure site", () => {
 				-32602,
 				"invalid params",
 				"cerastream.params.invalid",
+				null,
 			),
 			expectClass: "start_invalid",
 			expectRetriable: false,
 			expectCode: -32602,
+		},
+		{
+			name: "start-rpc -32602 mentioning the audio token later → start_invalid",
+			phase: "start-rpc",
+			error: new CerastreamRpcError(
+				-32602,
+				"invalid params: unsupported input 'audio-device-unavailable:'",
+				"cerastream.params.invalid",
+				null,
+			),
+			expectClass: "start_invalid",
+			expectRetriable: false,
+			expectCode: -32602,
+		},
+		{
+			name: "subscribe -32602 with the audio reason → start_invalid",
+			phase: "subscribe",
+			error: new CerastreamRpcError(
+				-32602,
+				"invalid params: audio-device-unavailable: device is busy",
+				"cerastream.params.invalid",
+				null,
+			),
+			expectClass: "start_invalid",
+			expectRetriable: false,
+			expectCode: -32602,
+		},
+		{
+			name: "start-rpc -32603 with the audio reason → engine_internal",
+			phase: "start-rpc",
+			error: new CerastreamRpcError(
+				-32603,
+				"invalid params: audio-device-unavailable: device is busy",
+				"cerastream.internal",
+				null,
+			),
+			expectClass: "engine_internal",
+			expectRetriable: false,
+			expectCode: -32603,
 		},
 		{
 			name: "start-rpc -32002 already_streaming → engine_internal",
@@ -155,6 +196,7 @@ describe("classifyStartFailure — table over every known failure site", () => {
 				-32002,
 				"already streaming",
 				"cerastream.state.already_streaming",
+				null,
 			),
 			expectClass: "engine_internal",
 			expectRetriable: false,
@@ -167,6 +209,7 @@ describe("classifyStartFailure — table over every known failure site", () => {
 				-32003,
 				"device not found",
 				"cerastream.device.not_found",
+				null,
 			),
 			expectClass: "start_invalid",
 			expectRetriable: false,
@@ -175,7 +218,12 @@ describe("classifyStartFailure — table over every known failure site", () => {
 		{
 			name: "start-rpc -32603 internal → engine_internal",
 			phase: "start-rpc",
-			error: new CerastreamRpcError(-32603, "internal", "cerastream.internal"),
+			error: new CerastreamRpcError(
+				-32603,
+				"internal",
+				"cerastream.internal",
+				null,
+			),
 			expectClass: "engine_internal",
 			expectRetriable: false,
 			expectCode: -32603,
@@ -210,20 +258,22 @@ describe("classifyStartFailure — table over every known failure site", () => {
 		});
 	}
 
-	// This case is ALSO the legacy-fallback assertion for the typed capture
-	// causes below: a `-32602` carrying no `error.data` at all must classify
-	// byte-identically to how it always has, and must mint no `captureCause`.
-	test("preserves the descriptive JSON-RPC message alongside code and class", () => {
+	test("reports an unavailable Start audio device and preserves the engine diagnostic", () => {
 		const message =
 			"invalid params: audio-device-unavailable: ALSA capture device 'hw:CARD=rockchiphdmiin' is busy or unavailable";
 		const failure = classifyStartFailure(
 			"start-rpc",
-			new CerastreamRpcError(-32602, message, "cerastream.params.invalid"),
+			new CerastreamRpcError(
+				-32602,
+				message,
+				"cerastream.params.invalid",
+				null,
+			),
 			"att_diagnostic",
 		);
 
 		expect(failure).toMatchObject({
-			class: "start_invalid",
+			class: "audio_source_unavailable",
 			code: -32602,
 			message,
 			retriable: false,
@@ -249,7 +299,7 @@ describe("classifyStartFailure — table over every known failure site", () => {
 	test("an engine RPC code outside the known table falls to engine_internal", () => {
 		const failure = classifyStartFailure(
 			"start-rpc",
-			new CerastreamRpcError(-32099, "novel", "cerastream.future.code"),
+			new CerastreamRpcError(-32099, "novel", "cerastream.future.code", null),
 			"att_y",
 		);
 		expect(failure.class).toBe("engine_internal");
@@ -377,7 +427,7 @@ describe("retry policy — bounded exponential backoff, retriable classes only",
 	test("a non-retriable failure never retries", () => {
 		const failure = classifyStartFailure(
 			"start-rpc",
-			new CerastreamRpcError(-32602, "bad", "cerastream.params.invalid"),
+			new CerastreamRpcError(-32602, "bad", "cerastream.params.invalid", null),
 			"att_r",
 		);
 		expect(shouldRetryStart(failure, { attempts: 1, elapsedMs: 100 })).toBe(
