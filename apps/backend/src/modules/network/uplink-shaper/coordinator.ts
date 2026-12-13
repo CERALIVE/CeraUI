@@ -88,7 +88,11 @@ export class UplinkShaperCoordinator {
 				uplinks,
 				...(update.collision === undefined
 					? {}
-					: { collision: update.collision }),
+					: {
+							collision: update.collision,
+							streamKey: update.streamKey,
+							currentStream: update.currentStream,
+						}),
 			});
 			this.#applicationPending = false;
 			this.#streaming = update.streaming;

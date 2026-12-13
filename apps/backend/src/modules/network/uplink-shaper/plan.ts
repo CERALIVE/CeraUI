@@ -12,9 +12,11 @@ export interface ShaperPlanInput {
 	readonly mode: ShaperMode;
 	readonly cakeAvailable: boolean;
 	readonly uplinks: readonly ShapedUplink[];
+	readonly rootHandle?: string;
 }
 
 export function buildShaperPlan(input: ShaperPlanInput): TcCommand[] {
+	const root = input.rootHandle ?? SHAPER_CONFIG.rootHandle;
 	return [...input.uplinks]
 		.sort((left, right) => left.ifname.localeCompare(right.ifname))
 		.flatMap((uplink) =>
@@ -27,19 +29,19 @@ export function buildShaperPlan(input: ShaperPlanInput): TcCommand[] {
 							uplink.ifname,
 							"root",
 							"handle",
-							SHAPER_CONFIG.rootHandle,
+							root,
 							"fq_codel",
 						),
 					]
-				: streamingPlan(uplink, input.cakeAvailable),
+				: streamingPlan(uplink, input.cakeAvailable, root),
 		);
 }
 
 function streamingPlan(
 	uplink: ShapedUplink,
 	cakeAvailable: boolean,
+	root: string,
 ): TcCommand[] {
-	const root = SHAPER_CONFIG.rootHandle;
 	const client = SHAPER_CONFIG.clientHandle;
 	const commands = [
 		command(

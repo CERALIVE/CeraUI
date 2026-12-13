@@ -1,8 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as runner from "../helpers/run.ts";
 import type { NetworkInterface } from "../modules/network/network-interfaces.ts";
-import { UplinkShaperApplier } from "../modules/network/uplink-shaper/applier.ts";
+import { CollisionApplier } from "../modules/network/uplink-shaper/collision-applier.ts";
 import type { ShaperApplyRequest } from "../modules/network/uplink-shaper/contracts.ts";
+import * as sharing from "../modules/network/uplink-sharing.ts";
 import * as steering from "../modules/network/uplink-steering/state-builder.ts";
 import {
 	publishUplinkSteeringAvailability,
@@ -67,6 +71,18 @@ async function exerciseStart(warm: boolean) {
 	};
 	const readDesired = steering.readDesiredSteeringState;
 	if (warm)
+		expect(
+			await readDesired(
+				{
+					...deps,
+					identityCovered: () => true,
+					markForIdentity: (identity) =>
+						0xca000100 + 256 * Number(identity.at(-1)),
+				},
+				{ shaping: { knownCollision: true, retainFallback: false } },
+			),
+		).toMatchObject({ pending: true, reason: "identity" });
+	if (warm)
 		expect(await readDesired(deps)).toMatchObject({
 			pending: true,
 			reason: "identity",
@@ -79,19 +95,29 @@ async function exerciseStart(warm: boolean) {
 	const requests: ShaperApplyRequest[] = [];
 	const nft: string[] = [];
 	const live = spyOn(liveness, "getStreamLiveness").mockReturnValue("idle");
+	const scratch = await mkdtemp(join(tmpdir(), "clash-shaper-unit-"));
+	const marker = process.env.CERALIVE_STREAMING_MARKER;
+	const receipt = process.env.CERALIVE_SHAPER_COLLISION_STATE;
+	process.env.CERALIVE_STREAMING_MARKER = join(scratch, "streaming");
+	process.env.CERALIVE_SHAPER_COLLISION_STATE = join(scratch, "clash.json");
+	await writeFile(process.env.CERALIVE_STREAMING_MARKER, "");
 	let installed = false;
+	const apply = CollisionApplier.prototype.apply;
 	const mocks = [
 		live,
 		spyOn(detection, "isRealDevice").mockResolvedValue(true),
 		spyOn(steering, "readDesiredSteeringState").mockImplementation(
 			(_, context) => readDesired(deps, context),
 		),
-		spyOn(UplinkShaperApplier.prototype, "apply").mockImplementation(
-			async (request, beforeTc) => {
-				await beforeTc?.();
-				requests.push(request);
-				return "cake";
-			},
+		spyOn(CollisionApplier.prototype, "apply").mockImplementation(function (
+			this: CollisionApplier,
+			request,
+		) {
+			requests.push(request);
+			return apply.call(this, request);
+		}),
+		spyOn(sharing, "applyTrafficControl").mockImplementation(async (argv) =>
+			argv[1] === "show" ? "qdisc noqueue 0: root" : "",
 		),
 		spyOn(runner, "run").mockImplementation(async (_bin, argv) =>
 			!installed
@@ -138,5 +164,11 @@ async function exerciseStart(warm: boolean) {
 	} finally {
 		resetUplinkSteeringStatusForTest();
 		for (const mock of mocks) mock.mockRestore();
+		if (marker === undefined) delete process.env.CERALIVE_STREAMING_MARKER;
+		else process.env.CERALIVE_STREAMING_MARKER = marker;
+		if (receipt === undefined)
+			delete process.env.CERALIVE_SHAPER_COLLISION_STATE;
+		else process.env.CERALIVE_SHAPER_COLLISION_STATE = receipt;
+		await rm(scratch, { recursive: true, force: true });
 	}
 }

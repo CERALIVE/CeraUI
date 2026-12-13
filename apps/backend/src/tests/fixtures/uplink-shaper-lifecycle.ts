@@ -1,16 +1,23 @@
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as runner from "../../helpers/run.ts";
 import type { NetworkInterface } from "../../modules/network/network-interfaces.ts";
 import type { RootQdisc } from "../../modules/network/uplink-shaper/applier.ts";
 import { SHAPER_OWNERSHIP_PATH } from "../../modules/network/uplink-shaper/contracts.ts";
 import * as ownership from "../../modules/network/uplink-shaper/ownership-authority.ts";
 import { getUplinkShaperStatus } from "../../modules/network/uplink-shaper/status.ts";
+import * as sharing from "../../modules/network/uplink-sharing.ts";
 import * as steering from "../../modules/network/uplink-steering/state-builder.ts";
 import {
 	publishUplinkSteeringAvailability,
 	resetUplinkSteeringStatusForTest,
 } from "../../modules/network/uplink-steering/status.ts";
+import {
+	clearOtaStreamingMarker,
+	setOtaStreamingMarker,
+} from "../../modules/streaming/ota-streaming-marker.ts";
 import * as lifecycle from "../../modules/streaming/stream-lifecycle-status.ts";
 import { bindStreamLiveness } from "../../modules/streaming/stream-liveness.ts";
 import * as detection from "../../modules/system/device-detection.ts";
@@ -61,6 +68,36 @@ test.each([
 		"nft refusal",
 		"does not mutate qdiscs when classifier installation is refused",
 	],
+	[
+		"rapid restart",
+		"restores marked shaping for a new stream between heartbeats",
+	],
+	["idle foreign", "does not restore a foreign former fallback root at Stop"],
+	[
+		"shutdown foreign",
+		"does not restore a foreign former fallback root at shutdown",
+	],
+	[
+		"refresh inventory",
+		"cleans the classifier and surviving roots when refreshed inventory refuses",
+	],
+	["fresh tc refusal", "undoes a partially applied cap on initial install"],
+	[
+		"inherited tc refusal",
+		"undoes a partially applied cap and removes the inherited classifier",
+	],
+	[
+		"stalled classifier",
+		"a pending classifier read cannot gate subsequent ordinary tc",
+	],
+	[
+		"interrupted install",
+		"adoption retires an uncommitted collision transaction",
+	],
+	[
+		"unreadable ownership",
+		"a corrupt fallback record cannot block ordinary shutdown",
+	],
 ] as const)("%s: %s", async (event, _) => {
 	const { run } = runner;
 	const parentNetns = process.env.CERALIVE_SHAPER_PARENT_NETNS;
@@ -68,6 +105,12 @@ test.each([
 		throw new Error(
 			"the shaper lifecycle fixture requires a private network namespace",
 		);
+	const scratch = await fs.mkdtemp(join(tmpdir(), "clash-lifecycle-"));
+	const priorMarker = process.env.CERALIVE_STREAMING_MARKER;
+	const priorReceipt = process.env.CERALIVE_SHAPER_COLLISION_STATE;
+	process.env.CERALIVE_STREAMING_MARKER = join(scratch, "streaming");
+	process.env.CERALIVE_SHAPER_COLLISION_STATE = join(scratch, "collision.json");
+	expect(setOtaStreamingMarker()).toBe(true);
 	const uplinks = [
 		"wwan0",
 		"wwan1",
@@ -109,7 +152,21 @@ test.each([
 		identityCovered: () => true,
 		identityDeadlineExpired: () => false,
 		interfaces: () => interfaces,
-		health: () => [],
+		health: () =>
+			event === "idle foreign" || event === "shutdown foreign"
+				? [
+						{
+							iface: "wwan2",
+							kind: "cellular",
+							state: "down",
+							weight: 0,
+							lastTransition: 0,
+							staleAt: 10,
+							probes: { successes: 0, failures: 1 },
+							signals: {},
+						},
+					]
+				: [],
 		wifiIdentity: (ifname) =>
 			ifname === "wlan9" && wifiPending ? null : undefined,
 		physicalIdentity: (ifname) => `id-path:${ifname}`,
@@ -134,6 +191,7 @@ test.each([
 	);
 	let recorded: Record<string, RootQdisc> = {};
 	let staged = "{}";
+	const renameFile = fs.rename;
 	const mocks: { mockRestore(): void }[] = [
 		live,
 		spyOn(detection, "isRealDevice").mockResolvedValue(true),
@@ -157,20 +215,59 @@ test.each([
 				},
 			}),
 		),
-		spyOn(fs, "rename").mockImplementation(async (_from, to) => {
-			expect(to).toBe(SHAPER_OWNERSHIP_PATH);
-			recorded = JSON.parse(staged);
+		spyOn(fs, "rename").mockImplementation(async (from, to) => {
+			if (to === SHAPER_OWNERSHIP_PATH) recorded = JSON.parse(staged);
+			else await renameFile(from, to);
 		}),
 	];
 	const tables = () => run("nft", ["list", "tables"]);
 	const classifier = () =>
 		run("nft", ["list", "table", "ip", "ceralive_shaper"]);
 	const root = () => run("tc", ["qdisc", "show", "dev", "wwan2"]);
+	const survivingRoot = () => run("tc", ["qdisc", "show", "dev", "wwan0"]);
 	const forward = runner.runWithStdin;
+	const forwardTc = sharing.applyTrafficControl;
+	let beforeTc: string | undefined;
+	if (event === "interrupted install")
+		mocks.push(
+			spyOn(sharing, "applyTrafficControl").mockImplementation(async (argv) => {
+				if (beforeTc === undefined && argv[1] === "replace")
+					beforeTc = await fs
+						.readFile(join(scratch, "collision.json"), "utf8")
+						.catch(() => "");
+				return forwardTc(argv);
+			}),
+		);
+	const refuseTc = () => {
+		mocks.push(
+			spyOn(sharing, "applyTrafficControl").mockImplementation((argv) => {
+				if (
+					argv[0] === "qdisc" &&
+					argv[1] === "replace" &&
+					argv[3] === "wwan1" &&
+					argv[4] === "root"
+				)
+					return Promise.reject(
+						new Error("test refuses the second root write"),
+					);
+				return forwardTc(argv);
+			}),
+		);
+	};
 	try {
 		const runtime = await import(
 			`../../modules/network/uplink-shaper/runtime.ts?phase=active-${event}`
 		);
+		if (event === "unreadable ownership") {
+			marksClash = false;
+			const before = await root();
+			await runtime.initUplinkShaper();
+			expect(await root()).toContain("prio ca00: root");
+			await fs.writeFile(join(scratch, "collision.json"), "not json");
+			await runtime.stopUplinkShaper();
+			expect(await root()).toBe(before);
+			return;
+		}
 		if (event === "foreign table") {
 			published = "idle";
 			ready = false;
@@ -184,7 +281,7 @@ test.each([
 				published = "streaming";
 				await runtime.tickUplinkShaper();
 				expect(await classifier()).toContain("chain foreign");
-				expect(await root()).not.toContain("ca00: root");
+				expect(await root()).not.toMatch(/ca0[01]: root/);
 			} finally {
 				if ((await tables()).includes("table ip ceralive_shaper"))
 					await run("nft", ["delete", "table", "ip", "ceralive_shaper"]);
@@ -220,11 +317,123 @@ test.each([
 			expect(recorded).toEqual({});
 			return;
 		}
+		if (event === "fresh tc refusal") {
+			const before = await survivingRoot();
+			refuseTc();
+			await runtime.initUplinkShaper();
+			expect(getUplinkShaperStatus().state).toBe("shaper_unavailable");
+			expect(await tables()).not.toContain("table ip ceralive_shaper");
+			expect(await survivingRoot()).toBe(before);
+			return;
+		}
 		await runtime.initUplinkShaper();
 		expect(await tables()).toContain("table ip ceralive_shaper");
 		expect(await classifier()).toContain('"wwan1"');
-		expect(await root()).toContain("prio ca00: root");
-		if (event === "restart") {
+		expect(await root()).toContain("prio ca01: root");
+		if (event === "rapid restart" || event === "stalled classifier") {
+			marksClash = false;
+			await runtime.tickUplinkShaper();
+			expect(await tables()).toContain("table ip ceralive_shaper");
+			published = "idle";
+			expect(clearOtaStreamingMarker()).toBe(true);
+			published = "starting";
+			expect(setOtaStreamingMarker()).toBe(true);
+			published = "streaming";
+			if (event === "stalled classifier") {
+				const entered = Promise.withResolvers<void>();
+				const release = Promise.withResolvers<void>();
+				mocks.push(
+					spyOn(runner, "run").mockImplementation(async (bin, args, opts) => {
+						if (bin === "nft" && args[0] === "list") {
+							entered.resolve();
+							await release.promise;
+						}
+						return run(bin, args, opts);
+					}),
+				);
+				const first = runtime.tickUplinkShaper();
+				let second: Promise<void> | undefined;
+				try {
+					await entered.promise;
+					const ordinary = runtime.tickUplinkShaper();
+					second = ordinary;
+					expect(
+						await Promise.race([
+							ordinary.then(() => "ordinary finished"),
+							new Promise<string>((resolve) => {
+								const watchdog = setTimeout(
+									() => resolve("nft blocked ordinary"),
+									2000,
+								);
+								void ordinary.finally(() => clearTimeout(watchdog));
+							}),
+						]),
+					).toBe("ordinary finished");
+				} finally {
+					release.resolve();
+					await Promise.all([first, second]);
+				}
+			} else await runtime.tickUplinkShaper();
+			expect(await tables()).not.toContain("table ip ceralive_shaper");
+			expect(
+				await run("tc", ["filter", "show", "dev", "wwan2", "parent", "ca00:"]),
+			).toContain(" fw ");
+		} else if (
+			event === "idle foreign" ||
+			event === "shutdown foreign" ||
+			event === "refresh inventory"
+		) {
+			await run("ip", ["link", "del", "wwan2"]);
+			await addUplink("wwan2", 2);
+			await run("tc", [
+				"qdisc",
+				"replace",
+				"dev",
+				"wwan2",
+				"root",
+				"handle",
+				"42:",
+				"fq_codel",
+			]);
+			marksClash = false;
+			if (event === "idle foreign") {
+				published = "idle";
+				await runtime.tickUplinkShaper();
+			} else if (event === "shutdown foreign") {
+				await runtime.stopUplinkShaper();
+			} else {
+				await run("ip", ["link", "del", "wwan1"]);
+				delete interfaces.wwan1;
+				await runtime.tickUplinkShaper();
+				expect(getUplinkShaperStatus().state).toBe("shaper_unavailable");
+				expect(await survivingRoot()).toContain("noqueue 0: root");
+			}
+			expect(await root()).toContain("fq_codel 42: root");
+			expect(await tables()).not.toContain("table ip ceralive_shaper");
+		} else if (event === "interrupted install") {
+			// A killed backend left effects but no committed stream ownership.
+			expect(beforeTc).toBe(JSON.stringify({ stream: null, ifnames: uplinks }));
+			await fs.writeFile(join(scratch, "collision.json"), beforeTc ?? "");
+			marksClash = false;
+			const restarted = await import(
+				`../../modules/network/uplink-shaper/runtime.ts?phase=${event}`
+			);
+			await restarted.initUplinkShaper();
+			expect(await tables()).not.toContain("table ip ceralive_shaper");
+			expect(
+				await run("tc", ["filter", "show", "dev", "wwan2", "parent", "ca00:"]),
+			).toContain(" fw ");
+		} else if (event === "inherited tc refusal") {
+			const restarted = await import(
+				`../../modules/network/uplink-shaper/runtime.ts?phase=${event}-live`
+			);
+			refuseTc();
+			await restarted.initUplinkShaper();
+			expect(getUplinkShaperStatus().state).toBe("shaper_unavailable");
+			expect(await tables()).not.toContain("table ip ceralive_shaper");
+			expect(await survivingRoot()).toContain("noqueue 0: root");
+			expect(await root()).toContain("noqueue 0: root");
+		} else if (event === "restart") {
 			ready = false;
 			const adopted = await import(
 				`../../modules/network/uplink-shaper/runtime.ts?phase=${event}-live`
@@ -243,7 +452,7 @@ test.each([
 			marksClash = false;
 			await runtime.tickUplinkShaper();
 			expect(await tables()).toContain("table ip ceralive_shaper");
-			expect(await root()).toContain("prio ca00: root");
+			expect(await root()).toContain("prio ca01: root");
 			expect(await tables()).not.toContain("table inet ceralive_share");
 			published = "idle";
 			await runtime.tickUplinkShaper();
@@ -254,7 +463,7 @@ test.each([
 				published = phase;
 				await runtime.tickUplinkShaper();
 				expect(await tables(), phase).toContain("table ip ceralive_shaper");
-				expect(await root(), phase).toContain("prio ca00: root");
+				expect(await root(), phase).toContain("prio ca01: root");
 			}
 			published = "idle";
 			await runtime.tickUplinkShaper();
@@ -276,7 +485,7 @@ test.each([
 			delete interfaces.wwan1;
 			await adopted.tickUplinkShaper();
 			expect(await classifier()).not.toContain('"wwan1"');
-			expect(await root()).toContain("prio ca00: root");
+			expect(await root()).toContain("prio ca01: root");
 			published = "idle";
 			await adopted.tickUplinkShaper();
 			expect(await tables()).not.toContain("table ip ceralive_shaper");
@@ -298,11 +507,11 @@ test.each([
 				await tick;
 			}
 			expect(await classifier()).not.toContain('"wwan1"');
-			expect(await root()).toContain("prio ca00: root");
+			expect(await root()).toContain("prio ca01: root");
 			delete interfaces["clap-wlan0"];
 			await runtime.tickUplinkShaper();
 			expect(await tables()).not.toContain("table ip ceralive_shaper");
-			expect(await root()).not.toContain("ca00: root");
+			expect(await root()).not.toMatch(/ca0[01]: root/);
 		} else if (event === "reused target" || event === "reused omitted") {
 			await run("ip", ["link", "del", "wwan2"]);
 			await addUplink("wwan2", 2);
@@ -339,13 +548,19 @@ test.each([
 			await runtime.tickUplinkShaper();
 			await runtime.tickUplinkShaper();
 			expect(classifierAfterUnplug).not.toContain('"wwan1"');
-			expect(idleRoot).toContain("fq_codel ca00: root");
-			expect(resumedRoot).toContain("prio ca00: root");
+			expect(idleRoot).toContain("fq_codel ca01: root");
+			expect(resumedRoot).toContain("prio ca01: root");
 			expect(await tables()).not.toContain("table ip ceralive_shaper");
-			expect(await root()).not.toContain("ca00: root");
+			expect(await root()).not.toMatch(/ca0[01]: root/);
 			expect(recorded).toEqual({});
 		}
 	} finally {
+		if (priorMarker === undefined) delete process.env.CERALIVE_STREAMING_MARKER;
+		else process.env.CERALIVE_STREAMING_MARKER = priorMarker;
+		if (priorReceipt === undefined)
+			delete process.env.CERALIVE_SHAPER_COLLISION_STATE;
+		else process.env.CERALIVE_SHAPER_COLLISION_STATE = priorReceipt;
+		await fs.rm(scratch, { recursive: true, force: true });
 		restoreLiveness();
 		resetUplinkSteeringStatusForTest();
 		for (const mock of mocks) mock.mockRestore();

@@ -1,7 +1,7 @@
 import { argMatch, ID_RE, run, runWithStdin } from "../../../helpers/run.ts";
 import { interfaceEffect } from "../interface-effect.ts";
 import type { CollisionShapingInputs } from "../uplink-steering/state-builder.ts";
-import { SHAPER_CONFIG } from "./contracts.ts";
+import { COLLISION_ROOT } from "./contracts.ts";
 
 const TABLE = "ip ceralive_shaper";
 const OWNER = "CeraUI uplink shaper";
@@ -12,7 +12,7 @@ export function collisionClassifierRules(
 	const names = collision.ifnames.map(nftIfname).join(", ");
 	const rules = collision.zones.map(
 		({ ifname, ipv4Cidr }) =>
-			`add rule ${TABLE} classify iifname ${nftIfname(ifname)} ip saddr ${ipv4Cidr} oifname { ${names} } counter meta priority set ${SHAPER_CONFIG.rootHandle}2`,
+			`add rule ${TABLE} classify iifname ${nftIfname(ifname)} ip saddr ${ipv4Cidr} oifname { ${names} } counter meta priority set ${COLLISION_ROOT}2`,
 	);
 	// No packet/conntrack mark or verdict: only the egress qdisc reads this class.
 	return `create table ${TABLE} { comment "${OWNER}"; }
@@ -27,32 +27,26 @@ function nftIfname(ifname: string): string {
 export class CollisionClassifier {
 	#applied: string | undefined;
 
-	async retained(): Promise<boolean> {
-		return (await readTable())?.owned === true;
-	}
-
-	/** Returns true only if this call installed a previously absent classifier. */
-	async apply(collision?: CollisionShapingInputs): Promise<boolean> {
+	async apply(collision?: CollisionShapingInputs): Promise<void> {
 		const table = await readTable();
 		const rules =
 			collision?.zones.length && collision.ifnames.length
 				? collisionClassifierRules(collision)
 				: undefined;
 		if (table !== undefined && !table.owned) {
-			if (rules === undefined) return false;
+			if (rules === undefined) return;
 			throw new Error(`Refusing to replace foreign nft table ${TABLE}`);
 		}
-		if (table === undefined && rules === undefined) return false;
+		if (table === undefined && rules === undefined) return;
 		return interfaceEffect(collision?.current, async () => {
 			if (table !== undefined && rules !== undefined && rules === this.#applied)
-				return false;
+				return;
 			// Delete only the instance we inspected. Exclusive create makes the
 			// whole batch fail if someone else claimed the name in the meantime.
 			const remove =
 				table === undefined ? "" : `delete table ip handle ${table.handle}\n`;
 			await runWithStdin("nft", ["--file", "-"], `${remove}${rules ?? ""}`);
 			this.#applied = rules;
-			return table === undefined;
 		});
 	}
 }

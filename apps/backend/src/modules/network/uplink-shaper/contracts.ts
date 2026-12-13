@@ -21,6 +21,8 @@ export const SHAPER_CONFIG = {
 export const SHAPER_OWNERSHIP_PATH =
 	"/run/ceralive/uplink-shaper-roots.json" as const;
 
+export const COLLISION_ROOT = "ca01:" as const;
+
 export type ShaperMode = "idle" | "streaming";
 export type ShaperAlgorithm = "cake" | "htb-fq_codel";
 
@@ -40,6 +42,8 @@ export interface ShaperApplyRequest {
 	readonly mode: ShaperMode;
 	readonly uplinks: readonly ShapedUplink[];
 	readonly collision?: CollisionShapingInputs;
+	readonly streamKey?: string | undefined;
+	readonly currentStream?: (() => boolean) | undefined;
 }
 
 export interface ShaperTelemetry {
@@ -54,6 +58,8 @@ export interface ShaperUpdate {
 	readonly sharedUplinks: readonly SharedShaperUplink[];
 	readonly telemetry: readonly ShaperTelemetry[];
 	readonly collision?: CollisionShapingInputs;
+	readonly streamKey?: string | undefined;
+	readonly currentStream?: (() => boolean) | undefined;
 }
 
 export type ShaperUnavailableReason =

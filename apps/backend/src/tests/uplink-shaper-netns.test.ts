@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collisionClassifierRules } from "../modules/network/uplink-shaper/collision-classifier.ts";
+import { COLLISION_ROOT } from "../modules/network/uplink-shaper/contracts.ts";
 import { buildShaperPlan } from "../modules/network/uplink-shaper/plan.ts";
 import {
 	buildShareRuleset,
@@ -32,37 +33,41 @@ const NETNS_ISOLATED = process.env.CERALIVE_NETNS_ISOLATED === "1";
 describe.skipIf(!NETNS_ISOLATED)(
 	"uplink shaper — kernel netns semantics",
 	() => {
-		test("kernel lifecycle removes classifier after unplug and idle restart", async () => {
-			const fixture = fileURLToPath(
-				new URL("./fixtures/uplink-shaper-lifecycle.ts", import.meta.url),
-			);
-			const privilege = await netnsPrivilegePrefix(fixture);
-			const proc = Bun.spawn(
-				[
-					...privilege,
-					"unshare",
-					netnsUnshareFlag(privilege),
-					process.execPath,
-					"test",
-					fixture,
-				],
-				{
-					cwd: fileURLToPath(new URL("../../", import.meta.url)),
-					env: {
-						...process.env,
-						CERALIVE_SHAPER_PARENT_NETNS: await readlink("/proc/self/ns/net"),
+		test.each(["lifecycle", "ordinary"])(
+			"kernel shaper %s",
+			async (mode) => {
+				const fixture = fileURLToPath(
+					new URL(`./fixtures/uplink-shaper-${mode}.ts`, import.meta.url),
+				);
+				const privilege = await netnsPrivilegePrefix(fixture);
+				const proc = Bun.spawn(
+					[
+						...privilege,
+						"unshare",
+						netnsUnshareFlag(privilege),
+						process.execPath,
+						"test",
+						fixture,
+					],
+					{
+						cwd: fileURLToPath(new URL("../../", import.meta.url)),
+						env: {
+							...process.env,
+							CERALIVE_SHAPER_PARENT_NETNS: await readlink("/proc/self/ns/net"),
+						},
+						stdout: "pipe",
+						stderr: "pipe",
 					},
-					stdout: "pipe",
-					stderr: "pipe",
-				},
-			);
-			const [stdout, stderr, exitCode] = await Promise.all([
-				new Response(proc.stdout).text(),
-				new Response(proc.stderr).text(),
-				proc.exited,
-			]);
-			expect(exitCode, stdout + stderr).toBe(0);
-		}, 20_000);
+				);
+				const [stdout, stderr, exitCode] = await Promise.all([
+					new Response(proc.stdout).text(),
+					new Response(proc.stderr).text(),
+					proc.exited,
+				]);
+				expect(exitCode, stdout + stderr).toBe(0);
+			},
+			20_000,
+		);
 		test.each(["steered", "collision"] as const)(
 			"kernel netns caps %s client forwarding but not device traffic",
 			async (mode) => {
@@ -102,6 +107,7 @@ describe.skipIf(!NETNS_ISOLATED)(
 							buildShaperPlan({
 								mode: "streaming",
 								cakeAvailable: false,
+								...(mode === "collision" ? { rootHandle: COLLISION_ROOT } : {}),
 								uplinks: [
 									{
 										ifname: "wan0",

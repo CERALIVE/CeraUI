@@ -19,6 +19,7 @@
 		"src/tests/uplink-shaper-collision.test.ts",
 		"src/tests/uplink-shaper-netns.test.ts",
 		"src/tests/fixtures/uplink-shaper-lifecycle.ts",
+		"src/tests/fixtures/uplink-shaper-ordinary.ts",
 		"src/tests/uplink-steering-state.test.ts",
 		"src/tests/uplink-steering-disappeared.test.ts",
 		"src/tests/wifi-hotspot-terminal-outcomes.test.ts",

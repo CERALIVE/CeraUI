@@ -186,7 +186,12 @@ export async function readDesiredSteeringState(
 		!identityHeld || shaping?.knownCollision
 			? describeMarkCollision(candidates)
 			: undefined;
-	if (identityHeld && collision === undefined && !shaping?.retainFallback)
+	// The shaper's recheck may confirm a clash, but never plans routes.
+	if (
+		(identityHeld || shaping?.knownCollision) &&
+		collision === undefined &&
+		!shaping?.retainFallback
+	)
 		return { pending: true, netifReady: true, reason: "identity" };
 	assertNoOverlap(zones, candidates);
 	if (collision !== undefined)

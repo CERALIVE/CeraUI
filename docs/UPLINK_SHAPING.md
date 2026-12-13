@@ -21,17 +21,19 @@ If steering refuses a `mark_collision`, its routes, rules, marks and NAT are
 unchanged. Shaping uses the already validated client zones and keeps coverage
 on addressed, supported uplinks, including an uplink that health would omit
 from a new steering plan but the kernel can still use. A separate IPv4 nftables
-table selects `ca00:2` by **queue priority**, not by a packet or conntrack mark.
+table selects the fallback root's `ca01:2` by **queue priority**, not by a packet
+or conntrack mark. Normal steering still uses `tc fw` on the `ca00:` root.
 It only runs in `forward`, after routing, and matches the zone ingress, its
 source CIDR, and a shaped egress. This covers both unmarked NetworkManager
 fallback traffic and clients still using the old steering plan. No local
 stream enters the forwarding hook, and replies do not match the ingress and
-source checks. Once in use, the fallback stays for the rest of a live stream:
+source checks. Once in use, the fallback stays for the rest of that stream:
 resumed steering assigns marks to new connections, not to established
-unmarked flows. A pending Stop, an unconfirmed engine state, or a restart
-before stream adoption is not evidence of idle. The shaper preserves an owned
-classifier through those states and withdraws it on confirmed idle (even if
-topology is pending), when all client zones are confirmed off, or on shutdown.
+unmarked flows. A pending Stop is not idle. The backend keeps a committed
+fallback through adoption of the same run, using the engine binding or the
+legacy streaming sentinel's file identity. Confirmed idle, a different run,
+confirmed sharing-off, or shutdown retires the classifier. A quick Stop and
+Start cannot inherit the old fallback even if no heartbeat saw idle.
 Once interface and client-zone discovery are ready, refresh of an installed
 fallback uses the current topology without waiting for steering routes or
 uplink identity acquisition. Once steering reports a clash, the shaper can
@@ -66,18 +68,19 @@ recognizes `ca00:` as already owned and uses `replace`. The recorded default is
 persisted at `/run/ceralive/uplink-shaper-roots.json`, so backend restart and the
 future systemd ExecStop backstop share one restoration input rather than relying
 on process memory.
-An exact missing-device receipt during restoration retires the record because
-the kernel destroyed that root with its netdev. A kernel refusal to switch kinds
-at the same handle triggers a retry only when the current root is the owned
-opposite mode (`prio` or `fq_codel`); deletion names that handle explicitly.
+With no clash or collision receipt, normal shaping and teardown issue the
+same commands as main and never read or write the classifier.
 
-The collision path rechecks recorded target names and only restores an omitted
-root if it still has the shaper handle. The classifier table carries an ownership
-comment. An unmarked same-name table is left alone; replacement and deletion of
-an owned table target its observed handle. On the collision path, nftables must
-accept the classifier transaction before any `tc` mutation. If the subsequent
-`tc` apply fails, the shaper removes a newly installed classifier but keeps an
-inherited one for the live stream.
+Collision shaping records its own netdev names in
+`/run/ceralive/uplink-shaper-collision.json` before touching nft or tc; it commits
+the stream identity only after both apply. It retires only the reserved `ca01:`
+root. A missing device needs no restore, and a foreign root on a reused name
+is not modified. Deleting the fallback root lets the kernel restore its default.
+An unmarked same-name nft table is left alone; an owned table is deleted by its
+observed handle. On install or refresh failure, the shaper withdraws the
+classifier, even an inherited one, and removes its collision roots. If the
+kernel refuses cleanup, it keeps a cleanup record and retries; classifier
+cleanup cannot gate ordinary `tc` once the collision roots are retired.
 
 Ownership JSON is read through the shared bounded anchored/nonblocking strict
 boundary. Duplicate members, malformed records and non-regular files refuse before
@@ -104,7 +107,10 @@ backstop and is intentionally not authored in this repository.
   and an idle restart withdraws an inherited classifier while readiness is pending.
   It also checks pending Stop, restart followed by collider disappearance,
   pending route and identity reads, foreign table and qdisc ownership, and that
-  a refused classifier install leaves `tc` unchanged.
+  a refused classifier install leaves `tc` unchanged. It also covers quick
+  restart, partial install/refresh rollback, and an interrupted transaction.
+  The ordinary-path fixture matches the command and qdisc trace captured on
+  main, with both successful and failing classifier reads configured.
 - Same `CERALIVE_NETNS_ISOLATED` gate as `uplink-steering-netns.test.ts` (see
   `docs/UPLINK_STEERING.md` → Verification) — it skips inside the bundled `Unit
   tests (bun)` step and runs in the shared dedicated `netns-semantics` CI step
