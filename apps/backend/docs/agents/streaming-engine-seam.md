@@ -191,8 +191,8 @@ never resends by itself for its whole life, even after a rollback clears it. An
 older open tab keeps its one automatic resend: an accepted limit (owner,
 2026-12-07). Peers without the feature keep the
 untargeted Stop and the browser watchdog unchanged. CeraUI pins the public npm
-SDK `@ceralive/cerastream@2026.12.2` (schema `0.31.0`, registry `gitHead`
-`4506b1ff`). Coverage is
+SDK `@ceralive/cerastream@2026.12.3` (schema `0.32.0`, registry `gitHead`
+`57272beb`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]
