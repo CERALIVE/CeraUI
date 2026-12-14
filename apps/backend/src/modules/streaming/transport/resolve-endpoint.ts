@@ -20,15 +20,11 @@
  * Stream-endpoint resolution — the wiring layer between `streaming.ts` and the
  * Task 7 transport registry.
  *
- * This module owns the three concerns that sit ABOVE the protocol adapter:
+ * This module owns the concerns that sit ABOVE the protocol adapter:
  *
  *   1. Protocol selection — pick the adapter via `relay_protocol` (input wins,
  *      then a caller-supplied fallback, then `srtla`).
- *   2. Provider-namespace stripping — `relay_server`/`relay_account` may arrive
- *      flat ("0") or provider-namespaced ("ceralive:0"); both must resolve to
- *      the same flat relays-cache entry. We strip explicitly at the call site
- *      (the adapter strips too, but explicitness keeps the contract obvious).
- *   3. Stream ID override precedence:
+ *   2. Stream ID override precedence:
  *        (1) user-entered `relay_streamid_override` (highest)
  *        (2) resolved account `ingest_key` (subscription mode, from adapter)
  *        (3) manual-mode `srt_streamid` (from adapter)
@@ -39,10 +35,9 @@
  * singleton here.
  */
 
-import {
-	parseNamespacedRelayId,
-	type RelayProtocol,
-	type RelaysCache,
+import type {
+	RelayProtocol,
+	RelaysCache,
 } from "../../../helpers/config-schemas.ts";
 
 import { getAdapter } from "./registry.ts";
@@ -79,11 +74,6 @@ export interface ResolvedStreamEndpoint {
 	streamid: string;
 }
 
-/** Strip a provider namespace (if present) to the flat cache lookup id. */
-function flatRelayId(id: string | undefined): string | undefined {
-	return id === undefined ? undefined : parseNamespacedRelayId(id).serverId;
-}
-
 /**
  * Resolve the concrete streaming endpoint for a relay/manual selection.
  *
@@ -105,10 +95,8 @@ export function resolveStreamEndpoint(
 		throw new RistUnavailableError();
 	}
 
-	// Strip the provider namespace before the flat relays-cache lookup. Flat ids
-	// (no separator) pass through unchanged, preserving golden parity.
-	const relay_server = flatRelayId(input.relay_server);
-	const relay_account = flatRelayId(input.relay_account);
+	// Only the adapter strips the provider prefix: the cache ID may contain ':'.
+	const { relay_server, relay_account } = input;
 	const resolved = getAdapter(protocol).resolveEndpoint({
 		...(relay_server !== undefined ? { relay_server } : {}),
 		...(relay_account !== undefined ? { relay_account } : {}),

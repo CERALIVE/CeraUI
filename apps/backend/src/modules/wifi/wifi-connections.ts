@@ -48,6 +48,7 @@ import {
 	notifyWifiAdapterModeEdge,
 	observeWifiHotspotLoss,
 } from "./wifi-adapter-mode-events.ts";
+import { wifiDeviceListGetMacAddress } from "./wifi-device-list.ts";
 import {
 	type HotspotClientsTimers,
 	setHotspotClientsChangeListener,
@@ -63,7 +64,12 @@ import {
 	isWifiRowIncarnationCurrent,
 	registerWifiRowIncarnation,
 } from "./wifi-interface-creation.ts";
-import type { WifiInterface, WifiInterfaceId } from "./wifi-interfaces.ts";
+import {
+	noteWifiDeviceDisconnect,
+	type WifiInterface,
+	type WifiInterfaceId,
+	wifiUpdateDevices,
+} from "./wifi-interfaces.ts";
 import { normalizeMacAddress } from "./wifi-permanent-mac.ts";
 import {
 	recordWifiRadioShadowFailure,
@@ -320,17 +326,34 @@ function markInterfaceDisconnected(wifiInterface: WifiInterface): void {
 	}
 }
 
+function refreshWifiMonitorDevices(): void {
+	void wifiUpdateDevices().catch((error: unknown) => {
+		logger.warn("Wi-Fi refresh after monitor event failed", {
+			error: error instanceof Error ? error.name : "unknown",
+		});
+	});
+}
+
 function handleConnectionStateEvent(connection: string, state: string): void {
 	const up = state === "activated";
 	const down = state === "deactivated";
 	if (!up && !down) return;
 
+	const matching = Object.values(wifiInterfacesByMacAddress).filter(
+		(row) =>
+			row.available.has(connection) ||
+			connection in row.saved ||
+			(down && canHotspot(row) && row.hotspot.name === connection),
+	);
+	if (matching.length > 1) {
+		// A profile name shared by radios cannot identify the device that changed.
+		refreshWifiMonitorDevices();
+		return;
+	}
+
 	let changed = false;
 	let virtualChanged = false;
-	for (const macAddress in wifiInterfacesByMacAddress) {
-		const wifiInterface = wifiInterfacesByMacAddress[macAddress];
-		if (!wifiInterface) continue;
-
+	for (const wifiInterface of matching) {
 		const virtualDown =
 			down &&
 			canHotspot(wifiInterface) &&
@@ -344,13 +367,6 @@ function handleConnectionStateEvent(connection: string, state: string): void {
 			virtualChanged = true;
 			continue;
 		}
-		const matches =
-			wifiInterface.available.has(connection) ||
-			connection in wifiInterface.saved ||
-			(down &&
-				canHotspot(wifiInterface) &&
-				wifiInterface.hotspot.name === connection);
-		if (!matches) continue;
 		const active = wifiInterface.activeConn ?? wifiInterface.conn;
 		if (
 			down &&
@@ -380,7 +396,17 @@ function handleConnectionStateEvent(connection: string, state: string): void {
 }
 
 function handleDeviceStateEvent(device: string, state: string): void {
+	if (state === "disconnected" || state === "unavailable")
+		noteWifiDeviceDisconnect(device);
 	const wifiInterface = getWifiInterfaceByIfname(device);
+	if (state === "connected") {
+		// First discovery may still be reading an older profile for this radio.
+		if (wifiInterface || wifiDeviceListGetMacAddress(device)) {
+			refreshWifiMonitorDevices();
+			wifiScheduleScanRefresh();
+		}
+		return;
+	}
 	if (!wifiInterface) {
 		if (state === "disconnected" || state === "unavailable") {
 			for (const row of Object.values(wifiInterfacesByMacAddress)) {
@@ -399,12 +425,6 @@ function handleDeviceStateEvent(device: string, state: string): void {
 	if (state === "disconnected" || state === "unavailable") {
 		markInterfaceDisconnected(wifiInterface);
 		wifiSyncState();
-		return;
-	}
-
-	if (state === "connected") {
-		// device-state alone lacks the SSID — re-poll authoritative scan results.
-		wifiScheduleScanRefresh();
 	}
 }
 

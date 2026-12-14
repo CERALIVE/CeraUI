@@ -1136,6 +1136,7 @@ export class CerastreamBackend implements StreamingBackend {
 								opts.onStartWritten?.();
 							throw error;
 						};
+						opts.assertRelaySelection?.();
 						if (attempt !== undefined) {
 							dispatched = true;
 							const bound =

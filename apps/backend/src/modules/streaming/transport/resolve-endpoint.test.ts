@@ -93,6 +93,30 @@ describe("resolveStreamEndpoint — golden resolution", () => {
 		});
 	});
 
+	it.each(["srtla", "rist"] as const)(
+		"%s preserves the colon inside the selected account ID",
+		(relay_protocol) => {
+			expect(
+				resolveStreamEndpoint(
+					{
+						relay_server: "custom:0",
+						relay_account: "custom:tenant:acct1",
+						relay_protocol,
+					},
+					{
+						...relays,
+						accounts: {
+							...relays.accounts,
+							"tenant:acct1": { name: "Tenant", ingest_key: "TENANT_KEY" },
+						},
+					},
+					undefined,
+					{ ristAvailable: true },
+				).streamid,
+			).toBe("TENANT_KEY");
+		},
+	);
+
 	it("provider-switch consistency: different provider namespaces, same flat serverId → same endpoint", () => {
 		const flat = resolveStreamEndpoint(
 			{ relay_server: "1", relay_account: "acct1" },
@@ -252,6 +276,25 @@ describe("resolveStreamEndpoint — protocol + errors", () => {
 			),
 		).toThrow("Invalid relay account specified!");
 	});
+
+	it.each(["srtla", "rist"] as const)(
+		"refuses a disabled %s relay account even with a stream ID override",
+		(protocol) => {
+			expect(() =>
+				resolveStreamEndpoint(
+					{
+						relay_server: "ceralive:0",
+						relay_account: "ceralive:acct2",
+						relay_protocol: protocol,
+						relay_streamid_override: "MANUAL_OVERRIDE",
+					},
+					relays,
+					undefined,
+					{ ristAvailable: true },
+				),
+			).toThrow("Invalid relay account specified!");
+		},
+	);
 
 	it("manual mode missing addr throws golden message", () => {
 		expect(() =>

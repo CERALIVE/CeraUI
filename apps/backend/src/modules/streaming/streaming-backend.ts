@@ -53,6 +53,7 @@ export interface StreamRunOptions {
 	audioOff?: boolean;
 	/** An absent input in an admitted snapshot is also a selection. */
 	readonly pinVideoInput?: boolean;
+	readonly assertRelaySelection?: () => void;
 	/** Refresh only the accepted audio selection at the engine request boundary. */
 	readonly audioAtDispatch?: () => Pick<RuntimeConfig, "asrc" | "audio_inputs">;
 	/** Set-profile can change the SRT latency until the engine request is sent. */

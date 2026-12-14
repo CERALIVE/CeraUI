@@ -1,11 +1,11 @@
 /*
  * Task 9 — subscription-key auto-preload of the active relay server endpoint
- * and editable stream-id, plus single-active provider-switch clearing.
+ * and account, plus single-active provider-switch clearing.
  *
  * Exercises the pure preload core (computeSubscriptionPreload) so the four
  * behaviours are verified without the WS lifecycle / disk-cache module state:
  *   (a) catalog pushed  -> default server endpoint preloads (namespaced)
- *   (b) account selected -> editable relay_streamid_override filled from ingest_key
+ *   (b) account selected -> use its current key without saving an override
  *   (c) provider switch  -> prior provider's selection cleared (single-active)
  *   (d) namespaced ids   -> resolve back to the correct provider + server/account
  */
@@ -22,6 +22,25 @@ import {
 	MOCK_RELAY_SERVER_IDS,
 } from "../mocks/providers/relays.ts";
 import { computeSubscriptionPreload } from "../modules/remote/remote-relays.ts";
+import { resolveStreamEndpoint } from "../modules/streaming/transport/resolve-endpoint.ts";
+
+function resolvedKey(
+	config: RuntimeConfig,
+	relays: ReturnType<typeof getMockRelaysCache>,
+) {
+	const { relay_server, relay_account, relay_streamid_override } = config;
+	if (!relay_server || !relay_account) throw new Error("No relay selected");
+	return resolveStreamEndpoint(
+		{
+			relay_server,
+			relay_account,
+			...(relay_streamid_override !== undefined
+				? { relay_streamid_override }
+				: {}),
+		},
+		relays,
+	).streamid;
+}
 
 describe("subscription relay auto-preload (Task 9)", () => {
 	it("(a) catalog push preloads the default server endpoint as a namespaced id", () => {
@@ -62,7 +81,7 @@ describe("subscription relay auto-preload (Task 9)", () => {
 		expect(config.relay_server).toBe(`${DEFAULT_RELAY_PROVIDER_ID}:${firstId}`);
 	});
 
-	it("(b) account selection fills the editable streamid override from ingest_key", () => {
+	it("(b) account selection resolves its ingest key without saving an override", () => {
 		const relays = getMockRelaysCache();
 		const config: RuntimeConfig = {
 			remote_key: "k",
@@ -74,9 +93,8 @@ describe("subscription relay auto-preload (Task 9)", () => {
 		expect(config.relay_account).toBe(
 			`${DEFAULT_RELAY_PROVIDER_ID}:${MOCK_RELAY_ACCOUNT_IDS.PRIMARY}`,
 		);
-		expect(config.relay_streamid_override).toBe(
-			"primary-ingest-key-abc123def456",
-		);
+		expect(config.relay_streamid_override).toBeUndefined();
+		expect(resolvedKey(config, relays)).toBe("primary-ingest-key-abc123def456");
 	});
 
 	it("skips disabled accounts and prefers the first enabled one", () => {
@@ -88,6 +106,30 @@ describe("subscription relay auto-preload (Task 9)", () => {
 
 		expect(config.relay_account).toBeUndefined();
 		expect(config.relay_streamid_override).toBeUndefined();
+	});
+
+	it("uses the rotated account key at start after automatically selecting a relay", () => {
+		const relays = getMockRelaysCache();
+		const config: RuntimeConfig = { remote_key: "k" };
+		const account = relays.accounts[MOCK_RELAY_ACCOUNT_IDS.PRIMARY];
+		if (!account) throw new Error("Missing primary relay fixture");
+
+		computeSubscriptionPreload(config, relays, DEFAULT_RELAY_PROVIDER_ID);
+		account.ingest_key = "rotated-provider-key";
+
+		expect(resolvedKey(config, relays)).toBe("rotated-provider-key");
+	});
+
+	it("keeps an operator's stream ID when the relay account is selected for the first time", () => {
+		const relays = getMockRelaysCache();
+		const config: RuntimeConfig = {
+			remote_key: "k",
+			relay_streamid_override: "operator-id",
+		};
+
+		computeSubscriptionPreload(config, relays, DEFAULT_RELAY_PROVIDER_ID);
+
+		expect(resolvedKey(config, relays)).toBe("operator-id");
 	});
 
 	it("(c) provider switch clears the prior provider's selection (single-active)", () => {
@@ -113,9 +155,8 @@ describe("subscription relay auto-preload (Task 9)", () => {
 		expect(config.relay_account).toBe(
 			`${DEFAULT_RELAY_PROVIDER_ID}:${MOCK_RELAY_ACCOUNT_IDS.PRIMARY}`,
 		);
-		expect(config.relay_streamid_override).toBe(
-			"primary-ingest-key-abc123def456",
-		);
+		expect(config.relay_streamid_override).toBeUndefined();
+		expect(resolvedKey(config, relays)).toBe("primary-ingest-key-abc123def456");
 		expect(config.detectionMethod).toBe("subscription");
 	});
 

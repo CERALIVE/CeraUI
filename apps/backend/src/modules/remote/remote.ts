@@ -73,8 +73,8 @@ import {
 } from "../ui/websocket-server.ts";
 import {
 	buildRelaysMsg,
+	clearCachedRelays,
 	handleRemoteRelays,
-	updateCachedRelays,
 	type ValidateRemoteRelaysMessage,
 } from "./remote-relays.ts";
 import {
@@ -211,8 +211,7 @@ const DEFAULT_PROVIDER_ID: ProviderSelection = "ceralive";
 /**
  * Get the current provider endpoint configuration
  */
-function getCurrentProvider(): CloudProviderEndpoint {
-	const config = getConfig();
+function getCurrentProvider(config = getConfig()): CloudProviderEndpoint {
 	const providerId = config.remote_provider ?? DEFAULT_PROVIDER_ID;
 
 	// Handle custom provider
@@ -256,7 +255,7 @@ export function getRemoteWebSocket() {
 	return remoteWs;
 }
 
-function handleRemote(conn: WebSocket, msg: RemoteMessage) {
+function handleRemote(conn: WebSocket, msg: RemoteMessage, key: string) {
 	for (const type in msg) {
 		switch (type) {
 			case "auth/encoder": {
@@ -286,7 +285,8 @@ function handleRemote(conn: WebSocket, msg: RemoteMessage) {
 				break;
 			}
 			case "relays":
-				void handleRemoteRelays(
+				if (getConfig().remote_key !== key) break;
+				handleRemoteRelays(
 					extractMessage<ValidateRemoteRelaysMessage, typeof type>(msg, type),
 				);
 				break;
@@ -294,13 +294,13 @@ function handleRemote(conn: WebSocket, msg: RemoteMessage) {
 	}
 }
 
-function remoteHandleMsg(conn: WebSocket, msg: RawData) {
+function remoteHandleMsg(conn: WebSocket, msg: RawData, key: string) {
 	try {
 		const parsedMessage = JSON.parse(String(msg)) as {
 			id: string;
 		} & ({ remote?: RemoteMessage } | Message);
 		if ("remote" in parsedMessage && parsedMessage.remote) {
-			handleRemote(conn, parsedMessage.remote);
+			handleRemote(conn, parsedMessage.remote, key);
 			delete parsedMessage.remote;
 		}
 
@@ -360,6 +360,7 @@ export function forceRepairMigration(reason: RemoteRepairReason): void {
 	);
 
 	const config = getConfig();
+	const clearedRelays = clearCachedRelays();
 	config.remote_key = undefined;
 	config.device_id = undefined;
 	saveConfig();
@@ -371,6 +372,7 @@ export function forceRepairMigration(reason: RemoteRepairReason): void {
 		getms() - ACTIVE_TO,
 	);
 	broadcastConfig(config);
+	if (clearedRelays) broadcastMsg("relays", buildRelaysMsg());
 }
 
 async function remoteConnect() {
@@ -381,7 +383,8 @@ async function remoteConnect() {
 	const attempt = ++remoteConnectAttempt;
 
 	const config = getConfig();
-	if (!config.remote_key) return;
+	const key = config.remote_key;
+	if (!key) return;
 
 	// Get current provider configuration
 	const provider = getCurrentProvider();
@@ -458,13 +461,14 @@ async function remoteConnect() {
 			void dnsCacheValidate(endpointHost);
 		}
 
-		const config = getConfig();
-		if (!config.remote_key) return;
-
 		const realDevice = await isRealDevice();
 		if (remoteWs !== ws) return;
+		if (getConfig().remote_key !== key) {
+			this.terminate();
+			return;
+		}
 		const decision = resolveRemoteAuthDecision(
-			config.remote_key,
+			key,
 			protocolVersion,
 			Date.now(),
 			{ isRealDevice: realDevice },
@@ -488,7 +492,7 @@ async function remoteConnect() {
 		if (remoteWs === ws) remoteClose();
 	});
 	ws.on("message", (msg) => {
-		if (remoteWs === ws) remoteHandleMsg(ws, msg);
+		if (remoteWs === ws) remoteHandleMsg(ws, msg, key);
 	});
 }
 
@@ -537,25 +541,33 @@ export async function setRemoteConfig(params: SetRemoteConfigParams) {
 	if (remoteKey === undefined) {
 		throw new Error("setRemoteConfig requires either remote_key or token");
 	}
-	config.remote_key = remoteKey;
-	if (params.device_id !== undefined) {
-		config.device_id = params.device_id;
-	}
-	config.relay_server = undefined;
-	config.relay_account = undefined;
+	const next = {
+		...config,
+		remote_key: remoteKey,
+		remote_provider: params.provider ?? config.remote_provider,
+		custom_provider:
+			params.custom_provider ??
+			((params.provider ?? config.remote_provider) === "custom"
+				? config.custom_provider
+				: undefined),
+		...(params.device_id !== undefined ? { device_id: params.device_id } : {}),
+	};
+	const before = getCurrentProvider(config);
+	const after = getCurrentProvider(next);
+	const ownerChanged =
+		config.remote_key !== next.remote_key ||
+		before.id !== after.id ||
+		(setup.remote_endpoint_host === undefined && before.host !== after.host) ||
+		(setup.remote_endpoint_path === undefined && before.path !== after.path) ||
+		(setup.remote_endpoint_secure !== false && before.secure !== after.secure);
 
-	// Update provider if specified
-	if (params.provider !== undefined) {
-		config.remote_provider = params.provider;
+	// Retire the old disk cache before a restart could load the new config.
+	const clearedRelays = ownerChanged && clearCachedRelays();
+	if (ownerChanged) {
+		next.relay_server = undefined;
+		next.relay_account = undefined;
 	}
-
-	// Update custom provider config if provided
-	if (params.custom_provider !== undefined) {
-		config.custom_provider = params.custom_provider;
-	} else if (params.provider !== "custom") {
-		// Clear custom provider if switching to a predefined provider
-		config.custom_provider = undefined;
-	}
+	Object.assign(config, next);
 
 	saveConfig();
 	broadcastConfig(config);
@@ -564,12 +576,8 @@ export async function setRemoteConfig(params: SetRemoteConfigParams) {
 	const replaced = remoteWs;
 	remoteWs = undefined;
 	replaced?.terminate();
+	if (clearedRelays) broadcastMsg("relays", buildRelaysMsg());
 	await remoteConnect();
-
-	// Clear the remote relays when switching to a different remote key/provider
-	if (await updateCachedRelays(undefined)) {
-		broadcastMsg("relays", buildRelaysMsg());
-	}
 }
 
 /**
