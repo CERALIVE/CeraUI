@@ -153,7 +153,7 @@ let lastSnapshot: Telemetry | null = null;
 // Stats-file snapshots don't carry the sender's connection state.
 let observedActiveLinks: number | undefined;
 let observedTimedOutLinks: number | undefined;
-// Until then, a bond whose links are all still registering is not down.
+// Until then, links still registering do not make the bond degraded.
 let registrationEndsAt = 0;
 // stats.update is nominally 1 Hz. After a gap, allow one missed push but
 // require two timely all-up observations before returning to Healthy.
@@ -575,12 +575,12 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.
 	const bondBytesSentTotal = lastSnapshot.bytes_sent_total;
-	// Zero links connected while none has timed out, early in the session, is the
-	// bond still joining. A link lost after connecting is timed out at once.
+	// If every missing link is still registering, there is no outage yet.
+	// A link lost after connecting is timed out at once.
 	const registering =
-		observedActiveLinks === 0 &&
+		observedActiveLinks !== undefined &&
+		observedActiveLinks < lastSnapshot.connections.length &&
 		observedTimedOutLinks === 0 &&
-		lastSnapshot.connections.length > 0 &&
 		nowFn() < registrationEndsAt;
 	return {
 		links,
