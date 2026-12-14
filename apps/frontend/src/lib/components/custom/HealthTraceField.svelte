@@ -20,19 +20,10 @@
 
   Motion — one mechanism, and it conveys state
   --------------------------------------------
-  No entrance animation (the panel renders its current state instantly on open).
-  The single GSAP tween is THE PAPER ADVANCING: a `repeat: -1`, `duration: 1`,
-  `ease: 'none'` translateX on the trace group, from +SECOND_WIDTH to 0. It is
-  transform-only (compositor-resident, holds frame rate on the SBC) and it says
-  something true — time is passing and the feed is being watched. Without it the
-  trace steps once per second, which reads as a broken refresh.
-
-  Guards mirror `BondConstellation.svelte` exactly: `gsap.matchMedia` for
-  reduced-motion, a `frozen` bail for the e-ink profile (the app.css freeze kills
-  CSS animation but NOT GSAP's inline transforms), and `killTweensOf` BEFORE
-  `ctx.revert()` (a `repeat: -1` tween survives revert alone and the next open
-  would stack a second loop). In every static case the trace renders at its exact
-  current geometry — the shape is the information; the scroll is only smoothing.
+  The geometry uses the health clock's latest tick. Between ticks, advance only
+  the trace group's transform by the elapsed wall time from that same tick.
+  Rebasing the geometry and transform together keeps existing samples in place
+  even when a tick runs late. The ruler and lane labels do not move.
 
   A pen lift never eases in. A gap appears at full contrast, instantly, on the
   frame it is known: softening an absence is the visual form of the lie this
@@ -58,8 +49,7 @@ export interface RenderLane {
 </script>
 
 <script lang="ts">
-import { CircleSlash } from '@lucide/svelte';
-import { gsap } from 'gsap';
+import { MediaQuery } from 'svelte/reactivity';
 
 import { cn } from '$lib/utils';
 
@@ -68,8 +58,8 @@ import {
 	COMPACT_GEOMETRY,
 	createLaneViewCache,
 	DESKTOP_GEOMETRY,
+	projectX,
 	rulerTop,
-	SECOND_WIDTH,
 	TRACE_W,
 	traceHeight,
 } from './health-trace-view';
@@ -86,8 +76,6 @@ interface Props {
 	ariaLabel: string;
 	/** Shown over an empty ruled grid before the first reading arrives. */
 	waitingLabel: string;
-	/** Tooltip on a pen-lift marker. */
-	gapLabel: string;
 	axisNowLabel: string;
 	axisMinutesAgo: (minutes: number) => string;
 	class?: string;
@@ -100,7 +88,6 @@ let {
 	frozen = false,
 	ariaLabel,
 	waitingLabel,
-	gapLabel,
 	axisNowLabel,
 	axisMinutesAgo,
 	class: className,
@@ -122,53 +109,27 @@ function pct(x: number): string {
 	return `${((x / TRACE_W) * 100).toFixed(3)}%`;
 }
 
-// GSAP owns this node's transform; deliberately NOT $state (Svelte must not
-// re-touch it per tick).
-let paperEl: SVGGElement | null = null;
-
-let animated = $state(false);
-let activeContext: gsap.MatchMedia | undefined;
-let activeKey: string | undefined;
-
-function teardownTimeline(): void {
-	// Kill FIRST: `revert()` restores inline styles but does not stop an
-	// infinitely-repeating tween, so without this the rAF loop survives teardown
-	// and the next open stacks a second one.
-	if (paperEl) gsap.killTweensOf(paperEl);
-	activeContext?.revert();
-	activeContext = undefined;
-	animated = false;
-}
-
-function buildTimeline(isFrozen: boolean): void {
-	const target = paperEl;
-	if (!target) return;
-	const mm = gsap.matchMedia();
-	activeContext = mm;
-	mm.add('(prefers-reduced-motion: no-preference)', () => {
-		if (isFrozen) return;
-		gsap.fromTo(
-			target,
-			{ x: SECOND_WIDTH },
-			{ x: 0, duration: 1, ease: 'none', repeat: -1 },
-		);
-		animated = true;
-	});
-}
+let paperEl = $state<SVGGElement>();
+const motion = new MediaQuery('(prefers-reduced-motion: no-preference)');
+const animated = $derived(!frozen && motion.current);
 
 $effect(() => {
-	const isFrozen = frozen;
-	// Depend ONLY on the freeze flag: the point set is re-seeded every second
-	// underneath a tween that must keep running, so a per-tick rebuild would
-	// restart the scroll mid-flight.
-	const key = `${isFrozen}`;
-	if (key === activeKey) return;
-	activeKey = key;
-	teardownTimeline();
-	buildTimeline(isFrozen);
+	const paper = paperEl;
+	if (!paper) return;
+	if (!animated) {
+		paper.removeAttribute('transform');
+		return;
+	}
+	const projectedAt = now;
+	let frame: number;
+	const advance = () => {
+		const x = projectX(projectedAt, Date.now()) - TRACE_W;
+		paper.setAttribute('transform', `translate(${x})`);
+		frame = requestAnimationFrame(advance);
+	};
+	advance();
+	return () => cancelAnimationFrame(frame);
 });
-
-$effect(() => () => teardownTimeline());
 </script>
 
 <div
@@ -228,7 +189,7 @@ $effect(() => () => teardownTimeline());
 				<!-- Pen lifts: a dotted hairline across the hole on the lane baseline. -->
 				{#each view.gaps as gap (gap.id)}
 					<line
-						opacity="0.4"
+						opacity="0.65"
 						stroke="var(--muted-foreground)"
 						stroke-dasharray="2 3"
 						stroke-width="1"
@@ -275,17 +236,6 @@ $effect(() => () => teardownTimeline());
 				view.domain.max,
 			) ?? view.domain.max}
 		</span>
-		{#each view.gaps as gap (gap.id)}
-			<span
-				class="text-muted-foreground/50 pointer-events-none absolute -translate-x-1/2"
-				style="left: {pct((gap.x1 + gap.x2) / 2)}; top: {view.baselineY + 1}px"
-				data-testid="health-lane-gap-{view.id}"
-				title={gapLabel}
-				aria-hidden="true"
-			>
-				<CircleSlash class="size-2.5" />
-			</span>
-		{/each}
 	{/each}
 
 	<!-- Time axis. Deliberately LTR in every locale: mirroring it would put *now*

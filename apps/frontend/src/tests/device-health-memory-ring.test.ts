@@ -60,6 +60,34 @@ afterEach(async () => {
 });
 
 describe("the memory ring fills from the device-stats broadcast", () => {
+	it("includes readings received before the chart opens and reopens", async () => {
+		const s = await store();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			s.initDeviceHealthHistory();
+			vi.setSystemTime(s.getHealthClockTick() + 5000);
+			await publish(stats({ memUsedPercent: 41 }));
+			const release = s.acquireHealthClock();
+			try {
+				expect(s.getHealthClockTick()).toBe(Date.now());
+			} finally {
+				release();
+			}
+			vi.setSystemTime(Date.now() + 5000);
+			await publish(stats({ memUsedPercent: 43 }));
+			const releaseReopened = s.acquireHealthClock();
+			try {
+				expect(
+					s.getMemorySamples().map(({ t }) => t <= s.getHealthClockTick()),
+				).toEqual([true, true]);
+			} finally {
+				releaseReopened();
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("appends one sample per delivery, in arrival order", async () => {
 		const s = await store();
 		s.initDeviceHealthHistory();
