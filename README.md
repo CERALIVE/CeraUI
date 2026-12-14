@@ -489,7 +489,9 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
   Router diagnostics remain reachable even without writable settings. See
   [`CONFIG_PERSISTENCE.md`](docs/CONFIG_PERSISTENCE.md) for protocol limitations.
 
-- **Progressive Web App**: offline capabilities and native app-like performance
+- **Progressive Web App**: if the installed app starts offline, the retry screen
+  gives way to the cached app as soon as it loads. Opening the app does not
+  mean it has connected to the device.
 - **Internationalization**: 10 languages with full RTL support
 - **Touch/kiosk mode**: `?mode=touch` URL flag scales touch targets to 44px minimum
 - **Responsive**: desktop and mobile layouts with a persistent bottom HUD dock on mobile
