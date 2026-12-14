@@ -52,6 +52,7 @@ const DEVICE_STYLE_SOURCES = [
 	"../../main/LiveView.svelte",
 	"../../main/layout",
 	"../../main/live",
+	"../../main/network",
 	"../../main/settings",
 	"../../main/system-logs",
 ];
