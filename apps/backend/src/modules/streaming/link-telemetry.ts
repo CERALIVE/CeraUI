@@ -72,6 +72,7 @@ import { announceBindMapReport } from "./bind-map-notification.ts";
 import {
 	SRTLA_CONTROL_CONNECT_TIMEOUT_MS,
 	SRTLA_LISTEN_PORT,
+	SRTLA_REGISTRATION_GRACE_MS,
 } from "./constants.ts";
 import {
 	buildBondMapping,
@@ -151,6 +152,9 @@ let handle: WatchTelemetryHandle | null = null;
 let lastSnapshot: Telemetry | null = null;
 // Stats-file snapshots don't carry the sender's connection state.
 let observedActiveLinks: number | undefined;
+let observedTimedOutLinks: number | undefined;
+// Until then, a bond whose links are all still registering is not down.
+let registrationEndsAt = 0;
 // stats.update is nominally 1 Hz. After a gap, allow one missed push but
 // require two timely all-up observations before returning to Healthy.
 const HEALTHY_BOND_REACQUIRE_GAP_MS = 2_000;
@@ -222,6 +226,17 @@ export function setControlClientFactoryForTest(
 	controlClientFactoryOverride = fn;
 }
 
+// The sender reports about once a second; the heartbeat only every 5 s.
+const snapshotListeners = new Set<() => void>();
+
+/** Run `listener` after each fresh sender snapshot is ingested. */
+export function onLinkTelemetrySnapshot(listener: () => void): () => void {
+	snapshotListeners.add(listener);
+	return () => {
+		snapshotListeners.delete(listener);
+	};
+}
+
 /**
  * Ingest one watch tick. `watchTelemetry` already collapses absent / unparseable
  * / stale (> 5000 ms) reads to `null`, so a `null` here while watching means the
@@ -230,6 +245,7 @@ export function setControlClientFactoryForTest(
 function ingestTelemetry(
 	telemetry: Telemetry | null,
 	activeLinks?: number,
+	timedOutLinks?: number,
 ): void {
 	if (telemetry) {
 		const now = nowFn();
@@ -241,6 +257,7 @@ function ingestTelemetry(
 			void confirmAdapterLeases([], undefined);
 		lastSnapshot = telemetry;
 		observedActiveLinks = activeLinks;
+		observedTimedOutLinks = timedOutLinks;
 		lastTickFresh = true;
 		lastReadMs = now;
 		if (activeLinks === undefined) {
@@ -270,6 +287,15 @@ function ingestTelemetry(
 		// is the only half that can observe a degraded reload.
 		ingestSenderBindMapReport(telemetry);
 		void confirmAdapterLeases(telemetry.connections, liveGetStats);
+		for (const listener of snapshotListeners) {
+			try {
+				listener();
+			} catch (error) {
+				logger.error("link-telemetry: snapshot listener failed", {
+					err: error,
+				});
+			}
+		}
 	} else {
 		lastTickFresh = false;
 		void confirmAdapterLeases([], undefined);
@@ -307,6 +333,8 @@ export function startLinkTelemetry(
 
 	lastSnapshot = null;
 	observedActiveLinks = undefined;
+	observedTimedOutLinks = undefined;
+	registrationEndsAt = nowFn() + SRTLA_REGISTRATION_GRACE_MS;
 	healthyBond = undefined;
 	lastTickFresh = false;
 	lastReadMs = 0;
@@ -452,14 +480,14 @@ async function attemptSubscriptionCutover(
 			session.resumePoll();
 			session.scheduleRetry();
 		};
-		cleanup = client.subscribeStats((snapshot, activeLinks) => {
+		cleanup = client.subscribeStats((snapshot, activeLinks, timedOutLinks) => {
 			if (!session.current() || disconnected) return;
 			if (snapshot === null) {
 				disconnected = true;
 				if (cleanup) disconnect();
 				return;
 			}
-			ingestTelemetry(snapshot, activeLinks);
+			ingestTelemetry(snapshot, activeLinks, timedOutLinks);
 		});
 		retained = true;
 		if (disconnected) {
@@ -501,6 +529,7 @@ export function stopLinkTelemetry(): void {
 	}
 	lastSnapshot = null;
 	observedActiveLinks = undefined;
+	observedTimedOutLinks = undefined;
 	healthyBond = undefined;
 	lastTickFresh = false;
 	lastReadMs = 0;
@@ -546,12 +575,21 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.
 	const bondBytesSentTotal = lastSnapshot.bytes_sent_total;
+	// Zero links connected while none has timed out, early in the session, is the
+	// bond still joining. A link lost after connecting is timed out at once.
+	const registering =
+		observedActiveLinks === 0 &&
+		observedTimedOutLinks === 0 &&
+		lastSnapshot.connections.length > 0 &&
+		nowFn() < registrationEndsAt;
 	return {
 		links,
 		...(wifiProofRequired ? { wifi_proof_required: true } : {}),
 		...(stale
 			? { stale: true }
-			: observedActiveLinks === undefined || healthyBond?.confirmed === false
+			: observedActiveLinks === undefined ||
+					healthyBond?.confirmed === false ||
+					registering
 				? {}
 				: { active_links: observedActiveLinks }),
 		...(links.every((link) => link.bitrate_bps !== undefined)

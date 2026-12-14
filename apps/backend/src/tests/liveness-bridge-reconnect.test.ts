@@ -19,7 +19,14 @@
  * stop, or a fresh start) clears the caches; a CONNECTION blip does not.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	onTestFinished,
+	test,
+} from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +44,7 @@ import {
 	stopActivePassthroughBridge,
 } from "../modules/streaming/active-passthrough.ts";
 import { AudioProbeTimeoutError } from "../modules/streaming/audio.ts";
+import { SRTLA_REGISTRATION_GRACE_MS } from "../modules/streaming/constants.ts";
 import {
 	broadcastHealthIfChanged,
 	clearStreamProcessExit,
@@ -47,8 +55,10 @@ import {
 	resetHealthBroadcastState,
 	setHealthClockForTest,
 } from "../modules/streaming/health.ts";
+import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
 import {
 	type LinkTelemetryMessage,
+	linkTelemetryStatus,
 	setIfaceResolverForTest,
 	setMockLinkTelemetryProvider,
 	setTelemetryClockForTest,
@@ -62,6 +72,7 @@ import {
 	AUDIO_SOURCE_PROBE_FAILED,
 	startStream,
 } from "../modules/streaming/streamloop/start-stream.ts";
+import { networkEventsFixture } from "./events-network-fixture.ts";
 
 type SocketHandlers = {
 	data: (socket: unknown, chunk: Buffer) => void;
@@ -142,6 +153,9 @@ function healthyBond(): LinkTelemetryMessage {
 	};
 }
 
+/** The two sender flags that decide whether a link can carry data. */
+type LinkFlags = Pick<SenderStats["links"][number], "connected" | "timed_out">;
+
 const senderRequestSchema = z.object({
 	jsonrpc: z.literal("2.0"),
 	id: z.number(),
@@ -150,7 +164,7 @@ const senderRequestSchema = z.object({
 
 async function withSenderStats(
 	check: (sender: {
-		emit: (fullyActive: boolean) => Promise<void>;
+		emit: (links: boolean | readonly LinkFlags[]) => Promise<void>;
 		setOffset: (offset: number) => void;
 	}) => Promise<void>,
 ) {
@@ -216,15 +230,23 @@ async function withSenderStats(
 			controlSocket: unix,
 		});
 		const socket = await subscription.promise;
-		const emit = async (recovered: boolean) => {
+		const emit = async (links: boolean | readonly LinkFlags[]) => {
+			// `true` is a fully active bond; `false` is one timed-out link beside one
+			// that is not connected.
+			const flags =
+				typeof links === "boolean"
+					? [0, 1].map((conn_id) => ({
+							connected: links || conn_id === 0,
+							timed_out: !links && conn_id === 0,
+						}))
+					: links;
 			const data: SenderStats = {
 				mode: "classic",
-				links: [0, 1].map((conn_id) => ({
+				links: flags.map((flag, conn_id) => ({
 					conn_id,
 					ip: `192.0.2.${conn_id + 1}`,
 					iface: `eth${conn_id}`,
-					connected: recovered || conn_id === 0,
-					timed_out: !recovered && conn_id === 0,
+					...flag,
 					window: 8,
 					in_flight: 0,
 					rtt_ms: 40,
@@ -320,6 +342,99 @@ test("sparse healthy reports do not flap health after sender observations expire
 			"healthy",
 			"healthy",
 		]);
+	});
+});
+
+const PENDING = { connected: false, timed_out: false };
+const ACTIVE = { connected: true, timed_out: false };
+const LOST = { connected: false, timed_out: true };
+
+/** Record the all-links-down alarm and the timeline events it writes. */
+function watchBondAlarm() {
+	const timeline = networkEventsFixture();
+	const alarms: string[] = [];
+	setLifecycleIndicatorDepsForTest({
+		notify: (name) => {
+			alarms.push(name);
+		},
+		removeNotification: () => ({ remove: [] }),
+	});
+	onTestFinished(() => setLifecycleIndicatorDepsForTest(null));
+	return { alarms, events: () => timeline.events() };
+}
+
+describe("a bond registering after Start", () => {
+	// Rock, 2026-12-14: the sender's first stats after Start were taken before
+	// the receiver's REG3, and the alarm fired while 4.5 Mb/s was arriving.
+	test("is not reported down while its links are still registering", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			const bond = watchBondAlarm();
+			await emit([PENDING, PENDING]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "unknown",
+				bond: { linkCount: 2, activity_unknown: true },
+			});
+			setOffset(1000);
+			await emit([ACTIVE, ACTIVE]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "healthy",
+				bond: { linkCount: 2, activeLinks: 2 },
+			});
+			expect(bond.alarms).toEqual([]);
+			expect(bond.events()).toEqual([]);
+		});
+	});
+
+	test("is reported down when it never registers within the grace", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			const bond = watchBondAlarm();
+			setOffset(SRTLA_REGISTRATION_GRACE_MS - 1);
+			await emit([PENDING, PENDING]);
+			expect(broadcastHealthIfChanged().state).toBe("unknown");
+			expect(bond.alarms).toEqual([]);
+
+			setOffset(SRTLA_REGISTRATION_GRACE_MS);
+			await emit([PENDING, PENDING]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "degraded",
+				bond: { linkCount: 2, activeLinks: 0 },
+			});
+			// A page opened or reloaded now is shown the outage too.
+			expect(linkTelemetryStatus().linkTelemetry?.active_links).toBe(0);
+			expect(bond.alarms).toEqual(["all-links-down"]);
+			expect(bond.events()).toEqual([
+				{ code: "bond_all_links_down", params: { linkCount: 2 } },
+			]);
+		});
+	});
+
+	test("is not confused with a bond that has no links", async () => {
+		await withSenderStats(async ({ emit }) => {
+			await emit([]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "degraded",
+				reason: { detail: "No bonded links configured" },
+			});
+		});
+	});
+
+	test("is reported down at once when its links are lost after connecting", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			const bond = watchBondAlarm();
+			await emit([ACTIVE, ACTIVE]);
+			expect(broadcastHealthIfChanged().state).toBe("healthy");
+
+			setOffset(1000);
+			await emit([LOST, LOST]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "degraded",
+				bond: { linkCount: 2, activeLinks: 0 },
+			});
+			expect(bond.alarms).toEqual(["all-links-down"]);
+			expect(bond.events()).toEqual([
+				{ code: "bond_all_links_down", params: { linkCount: 2 } },
+			]);
+		});
 	});
 });
 
@@ -510,6 +625,66 @@ describe("a genuine session boundary still clears the caches", () => {
 
 		expect(getActiveEncodeLiveness()).toBeUndefined();
 		expect(getActivePassthrough()).toBeUndefined();
+	});
+});
+
+describe("a new session before its encoder produces", () => {
+	// Rock HDMI, 2026-12-14: the first status after Start said the encoder was
+	// not producing yet, and health reported "No frames advancing" while the
+	// receiver was already getting 3 Mb/s.
+	const notProducing = (frames: number) =>
+		statusFrame({
+			codec: "h265",
+			frames_emitted: frames,
+			pipeline_playing: false,
+		});
+	const producing = (frames: number) =>
+		statusFrame({
+			codec: "h265",
+			frames_emitted: frames,
+			pipeline_playing: true,
+		});
+
+	test("is unknown, not no video, until its first frames", () => {
+		ingestLivenessForTest(notProducing(0), 1_000);
+		setHealthClockForTest(() => 1_300);
+		const warming = deriveStreamHealth(collectLivenessSources());
+		expect(warming.state).toBe("unknown");
+		expect(warming.frames).toEqual({ advancing: null, count: 0 });
+		expect(warming).not.toHaveProperty("reason");
+
+		ingestLivenessForTest(producing(58), 3_000);
+		setHealthClockForTest(() => 3_100);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "healthy",
+			frames: { advancing: true, count: 58 },
+		});
+	});
+
+	test("is no video once it fails to produce within the warm-up", () => {
+		ingestLivenessForTest(notProducing(0), 1_000);
+		ingestLivenessForTest(notProducing(0), 3_000);
+		ingestLivenessForTest(notProducing(0), 5_000);
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS - 1);
+		expect(deriveStreamHealth(collectLivenessSources()).state).toBe("unknown");
+
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 0 },
+			reason: { component: "frames", detail: "No frames advancing" },
+		});
+	});
+
+	test("is no video at once when it stalls after its first frames", () => {
+		ingestLivenessForTest(producing(30), 1_000);
+		ingestLivenessForTest(producing(30), 3_000);
+		setHealthClockForTest(() => 3_100);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 30 },
+			reason: { component: "frames" },
+		});
 	});
 });
 

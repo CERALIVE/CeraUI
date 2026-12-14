@@ -151,7 +151,9 @@ detects zero-of-N active links while streaming;
 (`reportAllLinksDown`) raises the dedicated persistent notification, and
 `deriveReason` returns a message **distinct** from the partial-drop case ("All N
 links down — no data can be sent"); `apps/frontend/src/main/live/LiveCockpit.svelte:150-207`
-renders the `all-links-down-banner` from telemetry.
+renders the `all-links-down-banner` from telemetry. A bond whose links are all
+still registering in the first five seconds after the sender starts is not
+counted as down (`link-telemetry.ts`, `SRTLA_REGISTRATION_GRACE_MS`).
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — **logic is
 implemented and covered by unit (`reportAllLinksDown`, distinct HUD reason) and
 render (`all-links-down-banner`) tests, but the LIVE drill was DEFERRED**: the
