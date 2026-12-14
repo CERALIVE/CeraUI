@@ -5,6 +5,7 @@ import {
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { parseMonitorLine } from "../modules/network/monitor/monitor-manager.ts";
 import * as nm from "../modules/network/network-manager.ts";
 import {
 	getBootReadiness,
@@ -23,6 +24,7 @@ import { hotspotAutoconnectPolicy } from "../modules/wifi/wifi-autoconnect-polic
 import * as concurrent from "../modules/wifi/wifi-concurrent-interface.ts";
 import {
 	getWifiInterfacesByMacAddress,
+	handleWifiMonitorEvent,
 	removeWifiInterface,
 } from "../modules/wifi/wifi-connections.ts";
 import {
@@ -568,7 +570,47 @@ test("discovery Station Down cannot hit an activation that moves after the devic
 		active: new Map([["wlan0", PROFILE]]),
 	});
 	expect(await nm.nmDevices("device,type,state,con-uuid")).toEqual(foreign);
-	expect(down.mock.calls).toEqual([[PROFILE, oldPath, RUN_ID, "wlan0"]]);
+	expect(down.mock.calls).toEqual([
+		[PROFILE, oldPath, RUN_ID, "wlan0", expect.any(Function)],
+	]);
+});
+
+test("Station discovery finishes policy when the AP disconnects during activation readback", async () => {
+	f.persistMode(MAC, "hotspot");
+	f.list([`wlan0:wifi:connected:${PROFILE}`]);
+	await f.discover();
+	profile()["connection.autoconnect"] = "no";
+	f.persistMode(MAC, "station");
+
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const deviceProp = spyOn(nm, "nmDeviceProp");
+	const readDevice = deviceProp.getMockImplementation();
+	deviceProp.mockImplementation(async (ifname, fields, mode) => {
+		if (ifname === "wlan0" && fields.startsWith("GENERAL.STATE")) {
+			entered.resolve();
+			await release.promise;
+			return ["30", "", ""];
+		}
+		return readDevice?.(ifname, fields, mode);
+	});
+	const discovery = f.discover();
+	try {
+		expect(
+			await Promise.race([
+				entered.promise.then(() => "activation-read"),
+				discovery.then(() => "discovery-ended"),
+			]),
+		).toBe("activation-read");
+		const event = parseMonitorLine("wlan0: disconnected");
+		if (event === null) throw new Error("Monitor line did not parse");
+		handleWifiMonitorEvent(event);
+	} finally {
+		release.resolve();
+		await discovery;
+	}
+	expect(await discovery).toBeBoolean();
+	expect(getWifiInterfacesByMacAddress()[MAC]?.activeConn).toBeNull();
 });
 
 test.each(["1", "3"])(

@@ -504,6 +504,17 @@ async function syncActiveConnection(
 }
 
 let activeDiscovery: Promise<boolean | undefined> | undefined;
+type DiscoveryActivity = {
+	disconnected: Set<string>;
+	listed: Map<string | undefined, ConnectionUUID | null>;
+};
+let discoveryActivity: DiscoveryActivity | undefined;
+
+export function noteWifiDeviceDisconnect(ifname: string): void {
+	discoveryActivity?.disconnected.add(ifname);
+	if (discoveryActivity?.listed.has(ifname))
+		discoveryActivity.listed.set(ifname, null);
+}
 let queuedDiscovery:
 	| ReturnType<typeof Promise.withResolvers<boolean | undefined>>
 	| undefined;
@@ -674,10 +685,16 @@ export function wifiUpdateDevices(): Promise<boolean | undefined> {
 		return queuedDiscovery.promise;
 	}
 
-	const run = discoverWifiDevices();
+	const activity: DiscoveryActivity = {
+		disconnected: new Set(),
+		listed: new Map(),
+	};
+	discoveryActivity = activity;
+	const run = discoverWifiDevices(activity);
 	activeDiscovery = run;
 	const finish = () => {
 		activeDiscovery = undefined;
+		discoveryActivity = undefined;
 		const queued = queuedDiscovery;
 		queuedDiscovery = undefined;
 		if (queued) wifiUpdateDevices().then(queued.resolve, queued.reject);
@@ -687,7 +704,10 @@ export function wifiUpdateDevices(): Promise<boolean | undefined> {
 	return run;
 }
 
-async function discoverWifiDevices() {
+async function discoverWifiDevices({
+	disconnected,
+	listed,
+}: DiscoveryActivity) {
 	wifiDeviceRefreshCompleted = false;
 	classifiedWifiIfnames.clear();
 	nonWifiIfnames.clear();
@@ -877,14 +897,15 @@ async function discoverWifiDevices() {
 		identities,
 	);
 	if (signal.aborted) return;
-	const listed = new Map(
-		networkDevices
-			.filter((raw) => raw.trim())
-			.map((raw) => {
-				const [ifname, , , uuid] = nmcliParseSep(raw);
-				return [ifname, uuid || null];
-			}),
-	);
+	for (const raw of networkDevices) {
+		if (!raw.trim()) continue;
+		const [ifname, , , uuid] = nmcliParseSep(raw);
+		listed.set(
+			ifname,
+			ifname && !disconnected.has(ifname) ? uuid || null : null,
+		);
+	}
+	const listedConnection = (ifname: string) => listed.get(ifname) ?? null;
 	const replaced = (ifname: string): boolean => {
 		const before = previousIdentities.get(ifname)?.lifetime;
 		const after = identities.get(ifname)?.lifetime;
@@ -901,7 +922,7 @@ async function discoverWifiDevices() {
 		row: WifiInterface,
 	): Promise<void> => {
 		const before = activityBefore.get(row);
-		const active = listed.get(row.ifname) ?? null;
+		const active = listedConnection(row.ifname);
 		if (
 			!before ||
 			!admitted(row.ifname) ||
@@ -914,6 +935,7 @@ async function discoverWifiDevices() {
 			active === null ? "unknown" : await resolveConnectionMode(active);
 		if (
 			!admitted(row.ifname) ||
+			disconnected.has(row.ifname) ||
 			observation !== wifiRadioIdentity.publishedObservation ||
 			getWifiInterfacesByMacAddress()[key] !== row ||
 			row.conn !== before.conn ||
@@ -973,7 +995,7 @@ async function discoverWifiDevices() {
 			if (
 				transitionVirtualBinding(row, {
 					kind: "discard",
-					parentConn: listed.get(row.ifname) ?? null,
+					parentConn: listedConnection(row.ifname),
 				})
 			)
 				statusChange = true;
@@ -1029,7 +1051,7 @@ async function discoverWifiDevices() {
 				}
 				nonWifiIfnames.delete(ifname);
 				if (isConcurrentApIfname(ifname)) {
-					const active = listed.get(ifname);
+					const active = listedConnection(ifname);
 					concurrentDevices.set(
 						ifname,
 						state.startsWith("connected") && active && active !== "--"
@@ -1081,10 +1103,10 @@ async function discoverWifiDevices() {
 							return;
 						}
 
-						const activeConn = listed.get(ifname) ?? null;
-						const conn =
-							activeConn !== null && wifiDeviceListGetInetAddress(ifname)
-								? activeConn
+						const activeConn = listedConnection(ifname);
+						const connectionWithAddress = () =>
+							wifiDeviceListGetInetAddress(ifname)
+								? listedConnection(ifname)
 								: null;
 						const currentMac = wifiDeviceListGetMacAddress(ifname);
 						if (!currentMac) {
@@ -1167,6 +1189,7 @@ async function discoverWifiDevices() {
 								wifiInterface.ifname = ifname;
 								statusChange = true;
 							}
+							const conn = connectionWithAddress();
 							if (conn !== wifiInterface.conn) {
 								wifiInterface.conn = conn;
 								statusChange = true;
@@ -1206,7 +1229,7 @@ async function discoverWifiDevices() {
 								id: predecessor?.[1].id ?? wifiIfId++,
 								ifname,
 								hw: parsedProps.value.hw || ifname,
-								conn,
+								conn: connectionWithAddress(),
 								available: new Map(),
 								saved: {},
 								savedAll: {},
@@ -1269,14 +1292,20 @@ async function discoverWifiDevices() {
 									? await resolveConnectionMode(activeConn)
 									: mode;
 							if (!stillAdmitted()) return;
+							const currentConn = listedConnection(ifname);
+							if (currentConn === null && updatedInterface.conn !== null) {
+								updatedInterface.conn = null;
+								statusChange = true;
+							}
 							if (
 								await syncActiveConnection(
 									updatedInterface,
 									macAddress,
-									activeConn,
+									currentConn,
 									readInventory,
-									stillAdmitted,
-									activeMode,
+									() =>
+										stillAdmitted() && currentConn === listedConnection(ifname),
+									currentConn === null ? "unknown" : activeMode,
 								)
 							) {
 								statusChange = true;
@@ -1289,7 +1318,7 @@ async function discoverWifiDevices() {
 							)
 								classifiedWifiIfnames.set(ifname, incarnation);
 							if (
-								activeConn !== null &&
+								listedConnection(ifname) !== null &&
 								updatedInterface.activeMode !== "ap" &&
 								updatedInterface.activeMode !== "infrastructure"
 							)
@@ -1357,9 +1386,9 @@ async function discoverWifiDevices() {
 			getPendingHotspotCreation(registryKey),
 		]);
 		const candidates: VirtualHotspotBinding[] = [];
-		let unresolvedVirtual = false;
+		const unresolvedLegs = new Set<string>();
 		for (const [ifname, activeConn] of concurrentDevices) {
-			if (!current(ifname)) continue;
+			if (!current(ifname) || disconnected.has(ifname)) continue;
 			if (contradictoryVirtual(wifiInterface, identities, ifname, lifetimes))
 				continue;
 			// A binding from another incarnation is no proof; the leg must re-prove its profile.
@@ -1408,7 +1437,7 @@ async function discoverWifiDevices() {
 				const mode = await resolveConnectionMode(activeConn);
 				if (!admitted(wifiInterface.ifname)) break;
 				if (!current(ifname)) continue;
-				if (mode === "unknown") unresolvedVirtual = true;
+				if (mode === "unknown") unresolvedLegs.add(ifname);
 				if (mode !== "ap") continue;
 				if (observationAuthority) {
 					const pin = await nmConnGetFields(activeConn, [
@@ -1443,6 +1472,25 @@ async function discoverWifiDevices() {
 		if (signal.aborted) return;
 		if (!admitted(wifiInterface.ifname)) continue;
 		if (getWifiInterfaceByMacAddress(registryKey) !== wifiInterface) continue;
+		const registered = wifiInterface.concurrentHotspot;
+		if (
+			registered &&
+			disconnected.has(registered.ifname) &&
+			concurrentDevices.has(registered.ifname) &&
+			current(registered.ifname) &&
+			isRegisteredVirtualBinding(registered) &&
+			isVirtualBindingCurrent(wifiInterface) &&
+			!contradictoryVirtual(
+				wifiInterface,
+				identities,
+				registered.ifname,
+				lifetimes,
+			)
+		)
+			candidates.push({ ifname: registered.ifname, activeConn: null });
+		const unresolvedVirtual = [...unresolvedLegs].some(
+			(ifname) => !disconnected.has(ifname),
+		);
 		if ((wifiInterface.virtualModeUnresolved === true) !== unresolvedVirtual) {
 			wifiInterface.virtualModeUnresolved = unresolvedVirtual;
 			statusChange = true;
@@ -1453,7 +1501,8 @@ async function discoverWifiDevices() {
 				wifiInterface.activeMode === "infrastructure") &&
 			!unresolvedVirtual;
 		const active = candidates.filter(
-			(candidate) => candidate.activeConn !== null,
+			(candidate) =>
+				candidate.activeConn !== null && !disconnected.has(candidate.ifname),
 		);
 		const chosen =
 			active.find(
@@ -1464,8 +1513,13 @@ async function discoverWifiDevices() {
 				: active.length === 0
 					? (candidates.find(
 							(candidate) =>
+								candidate.activeConn === null &&
 								candidate.ifname === wifiInterface.concurrentHotspot?.ifname,
-						) ?? candidates.find((candidate) => candidate.ifname === expected))
+						) ??
+						candidates.find(
+							(candidate) =>
+								candidate.activeConn === null && candidate.ifname === expected,
+						))
 					: undefined);
 		if (!chosen) {
 			if (stopTargetKnown && active.length === 0)
@@ -1479,6 +1533,7 @@ async function discoverWifiDevices() {
 		const bindingCurrent = () =>
 			admitted(wifiInterface.ifname) &&
 			current(virtualIfname) &&
+			(activeConn === null || !disconnected.has(virtualIfname)) &&
 			(chosen.authority !== "legacy-stop" ||
 				activeConn === null ||
 				getHotspotCredentialOwners(activeConn).length === 0);

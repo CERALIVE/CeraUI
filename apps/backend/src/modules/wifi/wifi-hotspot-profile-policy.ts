@@ -293,14 +293,17 @@ export async function applyHotspotProfilePolicy(
 					if (resolved && owned.length === 1) {
 						const ifname = owned[0];
 						if (ifname === undefined) return undefined;
+						const stillActive = () => observation.active.get(ifname) === uuid;
 						const disconnected = await act({
 							uuid,
 							kind: "down",
 							run: async () => {
 								const lifetime = observation.identities.get(ifname)?.lifetime;
+								const activation = await observeHotspotActivation(uuid, ifname);
+								if (!stillActive()) return true;
 								return nmDisconnectActivation(
 									uuid,
-									await observeHotspotActivation(uuid, ifname),
+									activation,
 									undefined,
 									async () =>
 										sameRadioLifetime(
@@ -308,15 +311,17 @@ export async function applyHotspotProfilePolicy(
 											(await sampleWifiOperationRadio(ifname))?.lifetime,
 										) &&
 										current() &&
+										stillActive() &&
 										inventoryCurrent(),
-									requiresInventory ? inventoryCurrent : undefined,
+									() => stillActive() && inventoryCurrent(),
 								);
 							},
 						});
 						if (!current()) return undefined;
 						if (refusedPins) return skipConflictingPins();
 						if (disconnected === undefined) return undefined;
-						if (!disconnected) return `could not deactivate ${uuid}`;
+						if (!disconnected && stillActive())
+							return `could not deactivate ${uuid}`;
 						observation.active.set(ifname, null);
 					}
 				} else {
