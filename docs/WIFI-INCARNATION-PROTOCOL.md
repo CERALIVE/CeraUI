@@ -160,15 +160,16 @@ through the existing plain JSON client and use their generic error copy.
 
 | Call | Token policy |
 | --- | --- |
-| Prepare load/save, Start, Configure, mode to hotspot/hybrid | The caller must supply the current token |
-| Stop, mode to station, other station operations | Missing and stale tokens never cause a binding refusal |
+| Prepare load/save, Start, Configure, mode to hotspot/hybrid, preference-only Station | The caller must supply the current token |
+| Stop, ordinary mode to station, other station operations | Missing and stale tokens never cause a binding refusal |
 | Boot restore, regulatory reconfigure, monitor and direct module/handler calls | No request-admission context; retain their existing internal behavior |
 
 All guarded Wi-Fi router procedures use one admission middleware. It establishes
 the request binding exactly once, including an explicitly missing client token.
 Transaction checks consume that context; its absence means no incoming guarded
 request is being admitted. Internal callers do not acquire a token requirement.
-A mode change to hotspot or hybrid is checked at the transition's lock entry.
+A mode change to hotspot or hybrid, or a preference-only Station selection,
+is checked at the transition's lock entry.
 Its delegates use the proof captured by that transaction. The request
 admission is one-shot: the transaction lock-entry check consumes it whether it
 admits or refuses. It applies only to the recorded device; another adapter's
@@ -209,8 +210,9 @@ publishers retain their existing broadcasts.
 
 This also covers every refusal before a mode transaction publishes pending:
 the device lookup, busy probe, lock contention, lock-entry binding check,
-limited/unsupported/capability checks and streaming guard. Station retains its
-token-free path but its RPC preflight refusals are private too, including mocks.
+limited/unsupported/capability checks and streaming guard. Ordinary Station
+retains its token-free path but its RPC preflight refusals are private too,
+including mocks.
 The RPC's mode transaction claims its entry-reply publisher once, before any
 await; a bypassed consumer retires that publisher on return or throw. Internal
 calls retain their existing two-argument publisher behavior. Entry replies use
@@ -274,11 +276,17 @@ If confirmation fails, cleanup uses only the command receipt. Before Up,
 channel refusal may stop an AP proven active on the selected leg. Stop, Station and discovery
 policy obtain a fresh device activation path on the selected radio or AP leg;
 a saved UUID, cached live state or global roster never authorizes Down.
-Station checks a fresh device roster even when its cached mode is Station.
+Ordinary Station checks a fresh device roster even when its cached mode is Station.
 An unreadable or unclassified local activation requests a rescan and returns
 `deactivation-failed`. When the radio has no selected AP to stop, a failed
 owner policy pass refuses Station and restores the prior intent; the owner's
 policy retry remains scheduled. This does not gate Down of a live AP.
+An unconfirmed Station selection sends `preferenceOnly: true`. Under the same
+adapter locks and with request binding, the backend checks fresh parent and
+virtual-leg activity before saving Station. A live, transitioning or
+unverified AP state refuses before writing intent. The preference-only branch
+does not run profile policy, teardown, or Down. Older strict decoders reject the
+flag; the UI never retries without it.
 Legacy Wi-Fi Disconnect has only a UUID on the wire:
 it requires one unambiguous selected Station row, or returns `generic`.
 An Up timeout is uncertain, not a clean refusal. Re-read the selected AP leg

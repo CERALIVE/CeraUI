@@ -33,6 +33,7 @@ import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { projectWifiRadioIncarnation } from "../modules/wifi/wifi-radio-publication.ts";
 import {
 	hotspotPrepareProcedure,
+	setWifiAdapterModeProcedure,
 	wifiDisconnectProcedure,
 } from "../rpc/procedures/wifi.procedure.ts";
 import { ACTIVE_PATH, RUN_ID } from "./helpers/wifi-active-observation.ts";
@@ -495,6 +496,85 @@ test("Station checks for a local AP that came up after the last discovery", asyn
 	]);
 	expect(down).toHaveBeenCalledTimes(1);
 });
+
+test("preference-only Station cannot stop a hotspot that came up after discovery", async () => {
+	f.persistMode(MAC, "hotspot");
+	await f.discover();
+	f.list([`wlan0:wifi:connected:${PROFILE}`]);
+	const down = spyOn(defaultHotspotStopDeps, "nmDisconnect").mockImplementation(
+		async () => {
+			f.list(["wlan0:wifi:disconnected:"]);
+			return true;
+		},
+	);
+	const result = await setWifiAdapterMode(
+		f.row().id,
+		"station",
+		defaultAdapterModeDeps,
+		true,
+	);
+	expect(down).not.toHaveBeenCalled();
+	expect(getConfig().wifi_modes?.[MAC]).toBe("hotspot");
+	expect(result).toEqual({ success: false, error: "deactivation-failed" });
+});
+
+test.each([
+	"idle",
+	"connected station",
+	"activating",
+	"active virtual AP",
+	"missing",
+	"unreadable",
+	"failed persistence",
+] as const)(
+	"preference-only Station at the RPC boundary with a %s radio observation",
+	async (state) => {
+		f.persistMode(MAC, "hotspot");
+		await f.discover();
+		const row = f.row();
+		const incarnation = projectWifiRadioIncarnation(
+			row,
+			wifiRadioIdentity.state.rows.get(row.ifname),
+		);
+		if (!incarnation) throw new Error("Missing radio token for mode request");
+		if (state === "connected station") {
+			f.profiles.set("station-link", {
+				"802-11-wireless.mode": "infrastructure",
+			});
+			f.list(["wlan0:wifi:connected:station-link"]);
+		}
+		if (state === "activating") f.list([`wlan0:wifi:connecting:${PROFILE}`]);
+		if (state === "active virtual AP")
+			f.list([
+				"wlan0:wifi:disconnected:",
+				`clap-wlan0:wifi:connected:${PROFILE}`,
+			]);
+		if (state === "missing") f.list(["wlan1:wifi:disconnected:"]);
+		if (state === "unreadable")
+			spyOn(nm, "nmDevices").mockResolvedValue(undefined);
+		if (state === "failed persistence") f.failIntent();
+		const down = spyOn(defaultHotspotStopDeps, "nmDisconnect");
+		const input = {
+			device: String(row.id),
+			mode: "station" as const,
+			incarnation,
+			preferenceOnly: true as const,
+		};
+
+		const result = await call(setWifiAdapterModeProcedure, input, {
+			context: wifiProtocolContext(),
+		});
+
+		expect(down).not.toHaveBeenCalled();
+		const saved = state === "idle" || state === "connected station";
+		expect(getConfig().wifi_modes?.[MAC]).toBe(saved ? "station" : "hotspot");
+		expect(result).toEqual(
+			saved
+				? { success: true, applied: "station" }
+				: { success: false, error: "deactivation-failed" },
+		);
+	},
+);
 
 test("Station does not report applied when the fresh device roster cannot be read", async () => {
 	await f.discover();

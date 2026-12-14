@@ -1206,7 +1206,13 @@ function handleMessage(
 						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
 					);
 				} else if (wifiData.adapter_mode.success === true) {
-					if (getOperationPhase(key) === "idle")
+					const phase = getOperationPhase(key);
+					// A sequenced success can be terminal-only (a peer saved Station
+					// without taking the radio down). Do not replace a pending owner.
+					if (
+						phase === "idle" ||
+						(seq !== undefined && (phase === "failed" || phase === "timed_out"))
+					)
 						beginOperation(key, wifiData.adapter_mode.mode);
 					confirmOperation(key);
 					void refreshWifiAdapterModes();

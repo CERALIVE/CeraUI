@@ -49,6 +49,7 @@ import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
 import { osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
+import { refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
 
 import HotspotActivationConfirm from './HotspotActivationConfirm.svelte';
@@ -160,8 +161,8 @@ $effect.pre(() => {
 		if (confirmation?.kind === 'inline' && (changed || !inlineActionable)) {
 			if (inlinePanel?.contains(document.activeElement)) {
 				const option = view.options.find((option) => option.mode === confirmation?.mode);
-				const canFocusOption = option?.available && !view.pending && lockedReason === undefined &&
-					(!consentBlocked || option.mode === 'station');
+				const canFocusOption = option?.available && !view.pending &&
+					lockedReason === undefined && !consentBlocked;
 				const button = canFocusOption && modeOptions?.querySelector<HTMLButtonElement>(
 					`button[data-mode="${option.mode}"]:not(:disabled)`,
 				);
@@ -185,10 +186,13 @@ function openRetryGate(mode: WifiAdapterMode, disposition: 'first-consent' | 're
 	confirmation = { kind: 'credentials', mode };
 }
 
-async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answered = false) {
+async function apply(
+	mode: WifiAdapterMode, incarnation = view.incarnation, answered = false, stopConfirmed = false,
+) {
 	const original = capture();
-	if (lockedReason !== undefined || incarnation !== original.incarnation ||
-		(mode !== 'station' && (!incarnation || view.degradedReason || consentBlocked))) return;
+	if (lockedReason !== undefined || consentBlocked || incarnation !== original.incarnation ||
+		(mode !== 'station' && (!incarnation || view.degradedReason))) return;
+	const preferenceOnly = mode === 'station' && !stopConfirmed;
 	confirmation = undefined;
 	let replaced = false;
 	let crossedPeerTransition = false;
@@ -202,7 +206,9 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		target: { mode, from: view.displayMode } satisfies WifiModeRequest,
 		rpc: async (handoff): Promise<SetWifiAdapterModeOutput> => {
 			const invoke = (token?: string) => rpc.wifi.setAdapterMode({
-				device: original.device, mode, ...(token !== undefined ? { incarnation: token } : {}),
+				device: original.device, mode,
+				...(token !== undefined ? { incarnation: token } : {}),
+				...(preferenceOnly ? { preferenceOnly: true as const } : {}),
 			});
 			if (mode === 'station') return invoke(incarnation);
 			admission?.abort();
@@ -234,6 +240,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 			: (replaced && admissionOwner === original &&
 			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link),
 		onResult: (result) => {
+			if (preferenceOnly && !result.success) void refreshWifiAdapterModes();
 			if (!crossedPeerTransition && mode !== 'station' && wifiRadioChanged(result)) {
 				// The host's pending lock included our own attempt until osCommand settled it.
 				openRetryGate(mode, observationMissing ? 'unsupported' : firstConsentHandoff ? 'first-consent' : 'reload');
@@ -248,8 +255,8 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 function request(mode: WifiAdapterMode) {
 	const clearsSavedAp = mode === 'station' && view.modeKnown && !context.hotspotLive &&
 		view.desiredMode !== undefined && view.desiredMode !== 'station';
-	if (lockedReason !== undefined || (mode === view.displayMode && !clearsSavedAp) ||
-		(consentBlocked && mode !== 'station')) return;
+	if (lockedReason !== undefined || consentBlocked ||
+		(mode === view.displayMode && !clearsSavedAp)) return;
 	admission?.abort();
 	bindingUnsupported = false;
 	reloaded = false;
@@ -261,7 +268,7 @@ function request(mode: WifiAdapterMode) {
 		return;
 	}
 	if (deriveWifiModeConsequence(view.displayMode, mode, context) !== undefined) {
-		if (!consentBlocked) confirmation = { kind: 'inline', mode };
+		confirmation = { kind: 'inline', mode };
 		return;
 	}
 	void apply(mode);
@@ -284,7 +291,7 @@ function request(mode: WifiAdapterMode) {
 	>
 		{#each view.options as option (option.mode)}
 			{const blocked = $derived(!option.available || view.pending || lockedReason !== undefined ||
-				(consentBlocked && option.mode !== 'station'))}
+				consentBlocked)}
 			<!-- biome-ignore lint/a11y/useSemanticElements: Mode choices contain pending and unavailable glyphs with gated button activation; native radios change the content and activation model. -->
 			<button
 				aria-checked={option.selected}
@@ -405,7 +412,8 @@ function request(mode: WifiAdapterMode) {
 					class="h-8 min-h-[var(--touch-target-min)] px-2.5"
 					data-testid="wifi-mode-confirm-apply-{view.device}"
 					onclick={() => armed && armedConsequence &&
-						(startsApFromStation(view, armed) ? request(armed) : apply(armed))}
+						(startsApFromStation(view, armed) ? request(armed) :
+							apply(armed, view.incarnation, false, armedConsequence === 'drops-hotspot'))}
 					size="sm"
 					variant="destructive"
 				>

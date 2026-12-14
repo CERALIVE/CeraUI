@@ -418,6 +418,7 @@ describe("WifiSection — a destructive transition is confirmed first", () => {
 			device: "wifi0",
 			incarnation: "radio-A",
 			mode: "station",
+			preferenceOnly: true,
 		});
 	});
 

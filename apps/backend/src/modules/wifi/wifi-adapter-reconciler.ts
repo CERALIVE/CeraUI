@@ -62,6 +62,10 @@ import {
 	type WifiInterfaceWithHotspot,
 } from "./wifi-hotspot-types.ts";
 import {
+	isWifiModeTargetPending,
+	type WifiInterface,
+} from "./wifi-interfaces.ts";
+import {
 	bindingForRow,
 	verifiedWifiPortKey,
 	wifiOperationChanged,
@@ -421,6 +425,66 @@ export async function reconcileWifiAdapterRestoreLocked(
 		);
 	}
 	settle(accepted);
+}
+
+/** Prove the selected radio needs no teardown before a preference-only write. */
+export async function observesWifiStationWithoutAp(
+	row: WifiInterface,
+): Promise<boolean> {
+	const ifname = row.ifname;
+	const virtualIfname = row.concurrentHotspot?.ifname;
+	const settled = () =>
+		row.ifname === ifname &&
+		row.concurrentHotspot?.ifname === virtualIfname &&
+		!row.removed &&
+		!row.degradedReason &&
+		!row.virtualModeUnresolved &&
+		!isWifiModeTargetPending(row) &&
+		observedWifiAdapterMode(row) === "station" &&
+		row.activeMode !== "ap" &&
+		!row.concurrentHotspot?.activeConn &&
+		!(canHotspot(row) && row.hotspot.transition);
+	if (!settled()) return false;
+
+	const legs = new Set([concurrentApIfname(ifname), virtualIfname]);
+	const readParent = async () => {
+		const roster = await nmDevices("device,type,state,con-uuid");
+		if (!roster) return undefined;
+		let parent: string[] | undefined;
+		for (const line of roster) {
+			if (!line) continue;
+			const fields = nmcliParseSep(line);
+			const [name, type, state, uuid] = fields;
+			if (fields.length !== 4 || !name || !type || !state || uuid === undefined)
+				return undefined;
+			if (name !== ifname && !legs.has(name)) continue;
+			if (type !== "wifi") return undefined;
+			const disconnected = state === "disconnected" && (!uuid || uuid === "--");
+			if (name === ifname) {
+				if (
+					parent ||
+					!(disconnected || (state === "connected" && uuid && uuid !== "--"))
+				)
+					return undefined;
+				parent = fields;
+			} else if (!disconnected) return undefined;
+		}
+		return parent;
+	};
+	const parent = await readParent();
+	if (!parent || !settled()) return false;
+	if (parent[2] === "disconnected") return true;
+	const uuid = parent[3];
+	if (
+		!uuid ||
+		(canHotspot(row) && row.hotspot.conn === uuid) ||
+		(
+			await nmConnGetFields(uuid, ["802-11-wireless.mode"], undefined, false)
+		)?.[0] !== "infrastructure"
+	)
+		return false;
+	const final = await readParent();
+	return settled() && final?.[2] === "connected" && final[3] === uuid;
 }
 
 /** Explicit mode callers record intent, then request convergence under its owner lock. */

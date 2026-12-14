@@ -84,3 +84,14 @@ test('mode switch still rejects unknown input keys beside a valid token', () => 
 		}).success,
 	).toBe(false);
 });
+
+test('the preference-only flag accepts true for Station and rejects other values or modes', () => {
+	const input = { device: '0', mode: 'station', incarnation: 'opaque', preferenceOnly: true };
+	expect(setWifiAdapterModeInputSchema.safeParse(input).success).toBe(true);
+	expect(setWifiAdapterModeInputSchema.safeParse({ ...input, mode: 'hotspot' }).success).toBe(
+		false,
+	);
+	expect(setWifiAdapterModeInputSchema.safeParse({ ...input, preferenceOnly: false }).success).toBe(
+		false,
+	);
+});

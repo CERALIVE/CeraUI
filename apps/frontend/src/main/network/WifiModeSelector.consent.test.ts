@@ -283,6 +283,38 @@ describe("a stale label over a radio that is really a client", () => {
 		expect(mode).not.toHaveBeenCalled();
 	});
 
+	it("blocks clearing the saved AP preference while Enable Hotspot owns consent", async () => {
+		label("station");
+		const offered = (await rpc.wifi.getAdapterModes())["0"];
+		if (!offered) throw new Error("Missing test mode offering");
+		const modes = { "0": { ...offered, desired: "hotspot" as const } };
+		answer.mockResolvedValue(modes);
+		setWifiAdapterModesForTest(modes);
+		render(HotspotDialog, {
+			open: true,
+			deviceId: "0",
+			iface: { ...row("station"), conn: "", available: [] },
+		});
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Enable Hotspot" }),
+		);
+		await acknowledge();
+		await choose("station");
+		expect(mode).not.toHaveBeenCalled();
+		expect(rung("station").disabled).toBe(true);
+		expect(confirmDisabled()).toBe(false);
+
+		await fireEvent.click(screen.getByTestId("hotspot-confirm-cancel"));
+		await choose("station");
+		expect(mode).toHaveBeenCalledWith({
+			device: "0",
+			mode: "station",
+			incarnation: "radio-A",
+			preferenceOnly: true,
+		});
+	});
+
 	it("asks, with the uplink warning inside, before Hotspot under a Hybrid label", async () => {
 		label("hybrid");
 		section([["0", row("station")]]);
@@ -350,6 +382,13 @@ describe("the question by label, row, live link and choice", () => {
 				expect(asked() !== null).toBe(outcomes[index] === "asks");
 				expect(warned() !== null).toBe(outcomes[index] === "warns");
 				expect(mode).toHaveBeenCalledTimes(outcomes[index] === "sends" ? 1 : 0);
+				if (chosen === "station" && outcomes[index] === "sends")
+					expect(mode).toHaveBeenCalledWith({
+						device: "0",
+						mode: "station",
+						incarnation: "radio-A",
+						preferenceOnly: true,
+					});
 			});
 });
 

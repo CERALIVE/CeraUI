@@ -569,6 +569,17 @@ export const setWifiAdapterModeProcedure = authedProcedure
 				});
 				return { success: false, error: "capability-unproven" };
 			}
+			if (
+				input.preferenceOnly &&
+				getMockState().wifiModes[device] === "hotspot"
+			) {
+				const refusal = {
+					success: false,
+					error: "deactivation-failed",
+				} as const;
+				publishRefusal(input.device, refusal);
+				return refusal;
+			}
 			getMockState().wifiModes[device] = input.mode;
 			if (input.mode === "hotspot")
 				setMockWifiConnection(device, { activeNetwork: undefined });
@@ -579,7 +590,12 @@ export const setWifiAdapterModeProcedure = authedProcedure
 			return { success: true, applied: input.mode };
 		}
 		return withWifiModeRequestRefusal(publishRefusal, () =>
-			setWifiAdapterMode(input.device, input.mode),
+			setWifiAdapterMode(
+				input.device,
+				input.mode,
+				undefined,
+				input.preferenceOnly,
+			),
 		);
 	});
 

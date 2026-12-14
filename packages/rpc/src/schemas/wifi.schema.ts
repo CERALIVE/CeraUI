@@ -311,8 +311,13 @@ export const setWifiAdapterModeInputSchema = z
 		device: z.string(),
 		mode: wifiAdapterModeSchema,
 		incarnation: wifiIncarnationSchema.optional(),
+		preferenceOnly: z.literal(true).optional(),
 	})
-	.strict();
+	.strict()
+	.refine((input) => !input.preferenceOnly || input.mode === 'station', {
+		path: ['preferenceOnly'],
+		message: 'Only Station can be selected without changing the live radio',
+	});
 export type SetWifiAdapterModeInput = z.infer<typeof setWifiAdapterModeInputSchema>;
 
 /*

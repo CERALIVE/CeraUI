@@ -232,3 +232,31 @@ for (const phase of ["confirmed", "failed", "timed_out"] as const) {
 		expect(getOperationPhase(key)).toBe(phase);
 	});
 }
+
+it.each(["failed", "timed_out"] as const)(
+	"a newer peer Station success replaces a %s mode attempt for this radio only",
+	(phase) => {
+		pending();
+		if (phase === "failed")
+			broadcast({
+				device: 0,
+				incarnation: "radio-A",
+				error: "activation-failed",
+			});
+		else timeoutOperation(key);
+		const success = {
+			device: 0,
+			incarnation: "radio-A",
+			mode: "station",
+			success: true,
+		} as const;
+		socket().deliver({ wifi: { adapter_mode: success }, seq: sequence - 1 });
+		socket().deliver({ wifi: { adapter_mode: success } });
+		broadcast({ ...success, incarnation: "radio-B" });
+		expect(getOperationPhase(key)).toBe(phase);
+
+		broadcast(success);
+		expect(getOperationPhase(key)).toBe("confirmed");
+		expect(getOperationReason(key)).toBeUndefined();
+	},
+);
