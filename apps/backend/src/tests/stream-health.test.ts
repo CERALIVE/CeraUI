@@ -119,6 +119,23 @@ describe("deriveStreamHealth — tri-state derivation", () => {
 		expect(h.bond).toEqual({ linkCount: 3, activeLinks: 3 });
 	});
 
+	test("unknown while a new session warms up, without taking the links reason", () => {
+		const warming = { ...HEALTHY, framesAdvancing: null, frameCount: 0 };
+		const h = deriveStreamHealth(warming);
+		expect(h).toMatchObject({
+			state: "unknown",
+			frames: { advancing: null, count: 0 },
+		});
+		expect(h).not.toHaveProperty("reason");
+		expect(deriveStreamHealth({ ...warming, activeLinks: 0 })).toMatchObject({
+			state: "degraded",
+			reason: {
+				component: "links",
+				detail: "All 3 links down \u2014 no data can be sent",
+			},
+		});
+	});
+
 	test("degraded when frames stall but process is alive", () => {
 		const h = deriveStreamHealth(FRAME_STALL);
 		expect(h.state).toBe("degraded");

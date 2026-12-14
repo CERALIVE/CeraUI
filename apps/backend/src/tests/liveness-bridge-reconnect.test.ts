@@ -628,6 +628,66 @@ describe("a genuine session boundary still clears the caches", () => {
 	});
 });
 
+describe("a new session before its encoder produces", () => {
+	// Rock HDMI, 2026-12-14: the first status after Start said the encoder was
+	// not producing yet, and health reported "No frames advancing" while the
+	// receiver was already getting 3 Mb/s.
+	const notProducing = (frames: number) =>
+		statusFrame({
+			codec: "h265",
+			frames_emitted: frames,
+			pipeline_playing: false,
+		});
+	const producing = (frames: number) =>
+		statusFrame({
+			codec: "h265",
+			frames_emitted: frames,
+			pipeline_playing: true,
+		});
+
+	test("is unknown, not no video, until its first frames", () => {
+		ingestLivenessForTest(notProducing(0), 1_000);
+		setHealthClockForTest(() => 1_300);
+		const warming = deriveStreamHealth(collectLivenessSources());
+		expect(warming.state).toBe("unknown");
+		expect(warming.frames).toEqual({ advancing: null, count: 0 });
+		expect(warming).not.toHaveProperty("reason");
+
+		ingestLivenessForTest(producing(58), 3_000);
+		setHealthClockForTest(() => 3_100);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "healthy",
+			frames: { advancing: true, count: 58 },
+		});
+	});
+
+	test("is no video once it fails to produce within the warm-up", () => {
+		ingestLivenessForTest(notProducing(0), 1_000);
+		ingestLivenessForTest(notProducing(0), 3_000);
+		ingestLivenessForTest(notProducing(0), 5_000);
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS - 1);
+		expect(deriveStreamHealth(collectLivenessSources()).state).toBe("unknown");
+
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 0 },
+			reason: { component: "frames", detail: "No frames advancing" },
+		});
+	});
+
+	test("is no video at once when it stalls after its first frames", () => {
+		ingestLivenessForTest(producing(30), 1_000);
+		ingestLivenessForTest(producing(30), 3_000);
+		setHealthClockForTest(() => 3_100);
+		expect(deriveStreamHealth(collectLivenessSources())).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 30 },
+			reason: { component: "frames" },
+		});
+	});
+});
+
 describe("a genuine cold start still falls back to process liveness", () => {
 	test("no telemetry ever received reports the process verdict, with no frame count", () => {
 		resetActiveEncodeLiveness();

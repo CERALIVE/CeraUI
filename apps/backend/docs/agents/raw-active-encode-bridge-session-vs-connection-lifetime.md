@@ -44,6 +44,14 @@ The cold-start fallback itself is CORRECT and must not be "fixed": on a stream's
 very first heartbeat window no frame telemetry exists to judge advancement, so
 raw process liveness is the only honest signal available.
 
+Once telemetry exists, a new session still gets one `FRAMES_FRESHNESS_MS`
+window from its first `status` to show production (a counter advance, or the
+engine's `pipeline_playing`, which already means PLAYING with egress advancing).
+Until then `frames.advancing` is `null` and health is `unknown`, so the first
+status of a warming encoder is not reported as no video. A session that never
+produces is degraded when the window ends; a stall after the first frames is
+degraded at once.
+
 Coverage: `tests/liveness-bridge-reconnect.test.ts` (the blip drives the real
 `close`/`error` handlers over an injected socket; the engine-authored stop, the
 fresh-start reset, and both cold-start cases are the controls).
