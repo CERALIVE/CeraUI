@@ -14,6 +14,7 @@ import { m } from "@ceraui/i18n/svelte";
 import type {
 	NetifMessage,
 	WifiAdapterMode,
+	WifiAdapterModeStatus,
 	WifiInterface,
 } from "@ceraui/rpc/schemas";
 import {
@@ -42,7 +43,10 @@ import {
 import { rpc } from "$lib/rpc/client";
 import { noteLinkState } from "$lib/rpc/session-epoch.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
-import { setWifiAdapterModesForTest } from "$lib/rpc/wifi-adapter-modes.svelte";
+import {
+	refreshWifiAdapterModes,
+	setWifiAdapterModesForTest,
+} from "$lib/rpc/wifi-adapter-modes.svelte";
 import HotspotDialog from "$main/dialogs/HotspotDialog.svelte";
 
 import WifiSection from "./WifiSection.svelte";
@@ -337,10 +341,129 @@ describe("a stale label over a radio that is really a client", () => {
 	});
 });
 
+describe("Station consent and settlement", () => {
+	for (const cached of ["hotspot", "hybrid"] as const)
+		it(`asks before clearing ${cached} when the current mode is unknown`, async () => {
+			label(cached);
+			const entry = (await answer())["0"];
+			if (!entry) throw new Error("Missing mode offering");
+			answer.mockResolvedValue({ "0": { ...entry, desired: cached } });
+			section([["0", { ...row("station"), observed_mode: null }]]);
+			await open();
+			await refreshWifiAdapterModes();
+			await choose("station");
+			expect(mode).not.toHaveBeenCalled();
+			expect(warned()?.dataset.consequence).toBe("clears-hotspot");
+			await fireEvent.click(screen.getByTestId("wifi-mode-confirm-cancel-0"));
+			expect(warned()).toBeNull();
+			expect(mode).not.toHaveBeenCalled();
+		});
+
+	it.each([false, true])(
+		"offers Station after an unconfirmed Hybrid start (earlier pull: %s)",
+		async (overlap) => {
+			label("station");
+			section([["0", row("station")]]);
+			await open();
+			await refreshWifiAdapterModes();
+			await choose("hybrid");
+			await answerQuestion();
+			const radio = { device: 0, incarnation: "radio-A" };
+			wire.message("wifi", {
+				adapter_mode: { ...radio, pending: true, mode: "hybrid" },
+			});
+			const stale = Promise.withResolvers<WifiAdapterModeStatus>();
+			const before = await answer();
+			const entry = before["0"];
+			if (!entry) throw new Error("Missing mode offering");
+			if (overlap) answer.mockReturnValueOnce(stale.promise);
+			const old = overlap ? refreshWifiAdapterModes() : undefined;
+			await tick();
+			answer.mockResolvedValue({ "0": { ...entry, desired: "hybrid" } });
+			wire.message("wifi", {
+				adapter_mode: { ...radio, error: "not-confirmed" },
+			});
+			stale.resolve(before);
+			await old;
+			await waitFor(() =>
+				expect(screen.getByTestId("wifi-mode-error-0").dataset.error).toBe(
+					"not-confirmed",
+				),
+			);
+			await choose("station");
+			expect(warned()?.dataset.consequence).toBe("clears-hotspot");
+			expect(mode).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each([false, true])(
+		"dismissal cancels a Hybrid retry but keeps the refusal (reply first: %s)",
+		async (replyFirst) => {
+			const reply = Promise.withResolvers<typeof unobserved>();
+			mode.mockReturnValueOnce(reply.promise);
+			label("station");
+			section([["0", row("station")]]);
+			await open();
+			await choose("hybrid");
+			await answerQuestion();
+			if (replyFirst) {
+				reply.resolve(unobserved);
+				await tick();
+			}
+			await fireEvent.click(screen.getByTestId("open-wifi-mode"));
+			await waitFor(() =>
+				expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+			);
+			if (!replyFirst) reply.resolve(unobserved);
+			expect(
+				(await screen.findByTestId("wifi-mode-error-0")).dataset.error,
+			).toBe("radio-changed");
+			expect(mode).toHaveBeenCalledTimes(1);
+			expect(asked()).toBeNull();
+		},
+	);
+
+	it.each([false, true])(
+		"a private Station refusal releases the row and refreshes choices (reply first: %s)",
+		async (replyFirst) => {
+			label("hotspot");
+			const reply =
+				Promise.withResolvers<
+					Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>
+				>();
+			mode.mockReturnValueOnce(reply.promise);
+			section([["0", row("hotspot")]]);
+			await open();
+			await refreshWifiAdapterModes();
+			await choose("station");
+			await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+			const trigger = screen.getByTestId("open-wifi-mode");
+			expect(trigger.dataset.pending).toBe("true");
+			answer.mockClear();
+			const refuse = () =>
+				reply.resolve({ success: false, error: "DEVICE_BUSY" });
+			if (replyFirst) {
+				refuse();
+				await screen.findByTestId("wifi-mode-error-0");
+			}
+			await fireEvent.click(trigger);
+			await waitFor(() =>
+				expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+			);
+			if (!replyFirst) refuse();
+			await waitFor(() => expect(trigger.dataset.pending).toBeUndefined());
+			expect(screen.getByTestId("wifi-mode-error-0").dataset.error).toBe(
+				"DEVICE_BUSY",
+			);
+			expect(answer).toHaveBeenCalledTimes(1);
+			expect(mode).toHaveBeenCalledTimes(1);
+		},
+	);
+});
+
 describe("the question by label, row, live link and choice", () => {
 	type Outcome = "asks" | "warns" | "sends" | "nothing";
-	// Label, row, station link, then what choosing each mode does. Every cell but
-	// the four `asks` under a Hotspot or Hybrid label is what the label alone gave.
+	// Label, row, station link, then what choosing each mode does.
 	const TABLE: [
 		WifiAdapterMode,
 		RowState,
@@ -352,17 +475,17 @@ describe("the question by label, row, live link and choice", () => {
 		["station", "station", "live", "nothing", "asks", "asks"],
 		["station", "station", "down", "nothing", "asks", "asks"],
 		["station", "unstated", "live", "nothing", "asks", "asks"],
-		["hotspot", "station", "live", "sends", "nothing", "asks"],
-		["hotspot", "station", "down", "sends", "nothing", "asks"],
+		["hotspot", "station", "live", "warns", "nothing", "asks"],
+		["hotspot", "station", "down", "warns", "nothing", "asks"],
 		["hotspot", "hotspot", "down", "warns", "nothing", "sends"],
 		["hotspot", "hybrid", "live", "warns", "nothing", "sends"],
-		["hotspot", "unstated", "live", "sends", "nothing", "sends"],
-		["hybrid", "station", "live", "sends", "asks", "nothing"],
-		["hybrid", "station", "down", "sends", "asks", "nothing"],
+		["hotspot", "unstated", "live", "warns", "nothing", "sends"],
+		["hybrid", "station", "live", "warns", "asks", "nothing"],
+		["hybrid", "station", "down", "warns", "asks", "nothing"],
 		["hybrid", "hybrid", "live", "warns", "warns", "nothing"],
 		["hybrid", "hybrid", "down", "warns", "sends", "nothing"],
-		["hybrid", "unstated", "live", "sends", "warns", "nothing"],
-		["hybrid", "unstated", "down", "sends", "sends", "nothing"],
+		["hybrid", "unstated", "live", "warns", "warns", "nothing"],
+		["hybrid", "unstated", "down", "warns", "sends", "nothing"],
 	];
 
 	for (const [from, state, link, ...outcomes] of TABLE)

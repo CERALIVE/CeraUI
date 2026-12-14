@@ -230,6 +230,40 @@ it("a peer Station success cannot confirm my pending Hotspot", () => {
 	expect(getOperationPhase(key)).toBe("confirmed");
 });
 
+it.each(["failed", "timed_out"] as const)(
+	"a newer Station success replaces %s without a pending echo",
+	(phase) => {
+		if (phase === "failed") {
+			pending();
+			broadcast({ device: 0, incarnation: "radio-A", error: "not-confirmed" });
+		} else {
+			beginOperation(key, "station");
+			timeoutOperation(key);
+		}
+		expect(getOperationPhase(key)).toBe(phase);
+		broadcast({
+			device: 0,
+			incarnation: "radio-A",
+			mode: "station",
+			success: true,
+		});
+		expect(getOperationPhase(key)).toBe("confirmed");
+		expect(getOperationReason(key)).toBeUndefined();
+		expect(getOperationTarget(key)).toBe("station");
+	},
+);
+
+it("a newer terminal refusal replaces the preceding reason", () => {
+	pending();
+	broadcast({ device: 0, incarnation: "radio-A", error: "not-confirmed" });
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		error: "deactivation-failed",
+	});
+	expect(getOperationReason(key)).toBe("deactivation-failed");
+});
+
 it("a private refusal leaves settlement to its correlated RPC reply", async () => {
 	const command = requestMode("hotspot");
 	privateBusy();

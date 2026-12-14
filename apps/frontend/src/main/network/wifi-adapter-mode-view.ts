@@ -146,10 +146,11 @@ export function actionableWifiModeConsequence(
 		(mode !== "station" && (!view.incarnation || view.degradedReason))
 	)
 		return undefined;
-	if (mode === "station" && view.modeKnown) {
+	if (mode === "station") {
 		if (context.hotspotLive) return "drops-hotspot";
 		if (view.desiredMode === "hotspot" || view.desiredMode === "hybrid")
 			return "clears-hotspot";
+		if (view.displayMode !== "station") return "drops-hotspot";
 	}
 	return deriveWifiModeConsequence(view.displayMode, mode, context);
 }

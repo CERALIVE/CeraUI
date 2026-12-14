@@ -49,6 +49,7 @@ import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
 import { osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
+import { refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
 
 import HotspotActivationConfirm from './HotspotActivationConfirm.svelte';
@@ -194,7 +195,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 	let crossedPeerTransition = false;
 	let observationMissing = false;
 	let firstConsentHandoff: (() => boolean) | undefined;
-	await osCommand({
+	const outcome = await osCommand({
 		key: wifiModeOpKey(original.device, incarnation),
 		classify: (result: SetWifiAdapterModeOutput) => firstConsentHandoff
 			? { ok: true, clear: true }
@@ -230,10 +231,11 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 			observationMissing = !result && !controller.signal.aborted && owned();
 			return result ?? { success: false, error: 'binding-required' };
 		},
-		isCurrent: () => current(original) ? (firstConsentHandoff?.() ?? true)
-			: (replaced && admissionOwner === original &&
-			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link),
+		// The keyed attempt outlives the picker; only reopening consent needs it.
+		isCurrent: () => getLinkEpoch() === original.link && (firstConsentHandoff?.() ?? true),
 		onResult: (result) => {
+			if (!current(original) && !(replaced && admissionOwner === original &&
+				!admission?.signal.aborted && view.device === original.device)) return;
 			if (!crossedPeerTransition && mode !== 'station' && wifiRadioChanged(result)) {
 				// The host's pending lock included our own attempt until osCommand settled it.
 				openRetryGate(mode, observationMissing ? 'unsupported' : firstConsentHandoff ? 'first-consent' : 'reload');
@@ -243,12 +245,13 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		// same thing twice and then take it away.
 		silent: true,
 	});
+	if (!outcome?.success && original.link === getLinkEpoch()) void refreshWifiAdapterModes(true);
 }
 
 function request(mode: WifiAdapterMode) {
 	if (lockedReason !== undefined || consentBlocked) return;
 	const consequence = actionableWifiModeConsequence(view, mode, context, false);
-	if (mode === view.displayMode && !consequence) return;
+	if (!consequence && (mode === 'station' || mode === view.displayMode)) return;
 	admission?.abort();
 	bindingUnsupported = false;
 	reloaded = false;

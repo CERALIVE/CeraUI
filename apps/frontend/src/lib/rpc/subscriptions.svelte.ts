@@ -1187,7 +1187,10 @@ function handleMessage(
 					String(wifiData.adapter_mode.device),
 					wifiData.adapter_mode.incarnation,
 				);
-				const held = getOperationTarget(key);
+				const phase = getOperationPhase(key);
+				const rearm =
+					phase === "idle" || (phase !== "pending" && seq !== undefined);
+				const held = phase === "pending" ? getOperationTarget(key) : undefined;
 				const target =
 					typeof held === "object" && held && "mode" in held ? held.mode : held;
 				if (wifiData.adapter_mode.pending === true) {
@@ -1196,25 +1199,24 @@ function handleMessage(
 					// key, rather than importing the Network view into `lib/rpc/`.
 					beginOperation(
 						key,
-						isOperationPending(key) && target === wifiData.adapter_mode.mode
+						phase === "pending" && target === wifiData.adapter_mode.mode
 							? held
 							: wifiData.adapter_mode.mode,
 						90_000, // Allow for admission and the device's 30 s activation watchdog.
 					);
 				} else if (wifiData.adapter_mode.error !== undefined) {
-					// A reconnect can clear the latch before its terminal arrives.
-					if (getOperationPhase(key) === "idle") beginOperation(key);
+					if (rearm) beginOperation(key);
 					failOperation(
 						key,
 						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
 					);
+					void refreshWifiAdapterModes(true);
 				} else if (wifiData.adapter_mode.success === true) {
-					if (getOperationPhase(key) === "idle")
-						beginOperation(key, wifiData.adapter_mode.mode);
 					const mode = wifiData.adapter_mode.mode;
+					if (rearm) beginOperation(key, mode);
 					if (mode === undefined || target === undefined || target === mode)
 						confirmOperation(key);
-					void refreshWifiAdapterModes();
+					void refreshWifiAdapterModes(true);
 				}
 			}
 			break;

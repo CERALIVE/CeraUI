@@ -37,27 +37,29 @@ export function getWifiAdapterModeEntry(
 }
 
 /**
- * Self-serialising: a second call while one is in flight awaits the same pull
- * rather than racing a duplicate answer onto the slot.
+ * Mounts share a pull. A mode outcome needs a read started after the outcome;
+ * only the newest queued read can publish, including across a session reset.
  */
-export function refreshWifiAdapterModes(): Promise<void> {
-	if (inFlight) return inFlight;
+export function refreshWifiAdapterModes(afterOutcome = false): Promise<void> {
+	if (inFlight && !afterOutcome) return inFlight;
 	// The dispatch itself can throw SYNCHRONOUSLY (a transport that is not up, a
 	// double without the method). Callers run this from an `$effect`, where an
 	// escaping throw tears down the component rather than degrading the offering.
-	inFlight = Promise.resolve()
-		.then(() => rpc.wifi.getAdapterModes())
-		.then((modes) => {
-			adapterModes = modes;
+	const pull: Promise<void> = (inFlight ?? Promise.resolve())
+		.then(async () => {
+			if (inFlight !== pull) return;
+			const modes = await rpc.wifi.getAdapterModes();
+			if (inFlight === pull) adapterModes = modes;
 		})
 		.catch(() => {
 			// A failed read says nothing about the adapter, so the previous answer
 			// stands. Replacing it with `{}` would report every mode as unoffered.
 		})
 		.finally(() => {
-			inFlight = undefined;
+			if (inFlight === pull) inFlight = undefined;
 		});
-	return inFlight;
+	inFlight = pull;
+	return pull;
 }
 
 /** Test/reset seam — also called from `resetState()` on a session teardown. */

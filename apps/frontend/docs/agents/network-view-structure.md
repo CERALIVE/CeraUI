@@ -28,11 +28,13 @@ adapter row's `leaving` witness even if they missed the pending event and never
 received `getAdapterModes`. `leaving: null` means the prior mode is unknown.
 Older rows without that witness keep the existing fallbacks.
 
-When Station is selected but Hotspot or Hybrid is saved, tapping Station asks
-before sending the ordinary Station request. It can stop a hotspot that starts
-before the device acts. A live hotspot uses the Stop Hotspot warning instead.
-Enable Hotspot and the mode picker never own consent together. Mode failures
-and timeouts stay visible for 30 seconds unless a new attempt replaces them.
+Every Station request needs confirmation, including an unknown mode with a
+saved hotspot or a stale AP label on an older device. Station without an AP
+or a saved AP preference stays inert when already selected. Enable Hotspot
+and the mode picker never own consent together. Dismissing the picker cancels
+optional retries, not settlement on the original radio. A terminal outcome
+refreshes the offering after any older read. Failures and timeouts stay visible
+for 30 seconds unless a new attempt or sequenced outcome replaces them.
 
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing

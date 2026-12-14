@@ -1844,7 +1844,11 @@ describe("mode owner and echoed settlement use the dispatched lifetime", () => {
 	}
 
 	for (const change of ["token", "device", "link", "session"] as const) {
-		it(`ignores an old mode refusal after a ${change} change`, async () => {
+		it(`keeps a mode refusal on its original radio and link after a ${change} change`, async () => {
+			using run = vi.spyOn(
+				await import("$lib/rpc/async-operation.svelte"),
+				"osCommand",
+			);
 			const old =
 				deferred<Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>>();
 			mode.mockReturnValueOnce(old.promise);
@@ -1882,9 +1886,14 @@ describe("mode owner and echoed settlement use the dispatched lifetime", () => {
 				});
 			}
 			old.resolve(JSON.parse('{"success":false,"error":"radio-changed"}'));
+			await run.mock.results[0]?.value;
 			await tick();
 			expect(screen.queryByTestId("hotspot-activation-confirm")).toBeNull();
-			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("pending");
+			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe(
+				change === "link" ? "pending" : "failed",
+			);
+			expect(getOperationPhase(wifiModeOpKey("0", "radio-B"))).toBe("idle");
+			expect(getOperationPhase(wifiModeOpKey("1", "radio-A"))).toBe("idle");
 		});
 	}
 	it("ignores an old mode response after A to B to A", async () => {
