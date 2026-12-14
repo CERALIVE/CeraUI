@@ -38,7 +38,7 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
 import { ENGINE_UNREACHABLE_REVISION } from '@ceraui/rpc/schemas';
-import { Activity, Clock, Cpu, Gauge, MemoryStick, Thermometer, Zap } from '@lucide/svelte';
+import { Activity, Cpu, Gauge, MemoryStick, Thermometer, Zap } from '@lucide/svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
 import EncoderStatus from '$lib/components/custom/EncoderStatus.svelte';
@@ -326,6 +326,7 @@ $effect(() => {
 	testId: string,
 )}
 	{const Icon = $derived(icon)}
+	{const detail = $derived(status.state === 'aging' ? m["settings.deviceHealth.notUpdating"]() : secondary)}
 	<div class="min-w-0 space-y-1" data-testid={testId} data-state={status.state}>
 		<span class="text-muted-foreground flex items-center gap-1.5 text-xs">
 			<Icon aria-hidden={true} class="size-3.5 shrink-0" />
@@ -333,36 +334,34 @@ $effect(() => {
 		</span>
 		{#if status.state === 'waiting'}
 			<Skeleton class="h-5 w-24" data-testid="{testId}-skeleton" />
-		{:else if status.value === null}
-			<span
-				role="img"
-				class="text-muted-foreground/60 block font-mono text-sm"
-				data-testid="{testId}-value"
-				title={m["settings.deviceHealth.unavailable"]()}
-				aria-label={m["settings.deviceHealth.unavailable"]()}
-			>
-				&mdash;
-			</span>
 		{:else}
-			<span
-				class={cn(
-					'text-foreground flex items-center gap-1.5 font-mono text-sm tabular-nums',
-					status.state === 'aging' && 'opacity-50',
-				)}
-				data-testid="{testId}-value"
-			>
-				{format(status.value)}
-				{#if status.state === 'aging'}
-					<Clock aria-hidden={true} class="size-3.5 shrink-0" />
+			<div class="flex items-baseline gap-x-1.5 font-mono text-sm tabular-nums">
+				{#if status.value === null}
+					<span
+						role="img"
+						class="text-muted-foreground/60"
+						data-testid="{testId}-value"
+						title={m["settings.deviceHealth.unavailable"]()}
+						aria-label={m["settings.deviceHealth.unavailable"]()}
+					>
+						&mdash;
+					</span>
+				{:else}
+					<span
+						class={cn('text-foreground whitespace-nowrap', status.state === 'aging' && 'opacity-50')}
+						data-testid="{testId}-value"
+					>
+						{format(status.value)}
+					</span>
 				{/if}
-				{#if isCompact.current && secondary !== null}
-					<span class="text-muted-foreground/80 min-w-0 text-xs">· {secondary}</span>
+				{#if isCompact.current && detail !== null}
+					<span class="text-muted-foreground min-w-0 text-xs">· {detail}</span>
 				{/if}
-			</span>
+			</div>
 		{/if}
-		{#if secondary !== null && !isCompact.current}
-			<span class="text-muted-foreground/80 block font-mono text-xs tabular-nums">
-				{secondary}
+		{#if detail !== null && !isCompact.current}
+			<span class="text-muted-foreground block font-mono text-xs tabular-nums">
+				{detail}
 			</span>
 		{/if}
 	</div>
@@ -453,7 +452,6 @@ $effect(() => {
 		axisNowLabel={m["settings.deviceHealth.axis.now"]()}
 		compact={isCompact.current}
 		{frozen}
-		gapLabel={m["settings.deviceHealth.gap"]()}
 		{lanes}
 		{now}
 		waitingLabel={m["settings.deviceHealth.waiting"]()}
