@@ -7,9 +7,15 @@ The typed `StartFailure` contract preserves the optional original diagnostic
 cerastream JSON-RPC messages (including invalid-params `-32602` and internal
 `-32603` responses) generic and engine-authored; retry/terminal diagnostics and
 notification params carry the field so it reaches `logger.error("stream start
-failed", diagnostic)` and, through it, `getLog()` / the LogsDialog download. Do
-not replace this with an engine-code-specific or HDMI-specific mapping — the
-message is the generic diagnostic surface.
+failed", diagnostic)` and, through it, `getLog()` / the LogsDialog download.
+
+For a Start RPC refusal only, `cerastream.params.invalid` (`-32602`) whose wire
+message starts with `invalid params: audio-device-unavailable:` maps to the
+existing, non-retriable `audio_source_unavailable` class. The engine documents
+`audio-device-unavailable:` as the reason prefix. CeraUI preserves the full
+message for diagnostics and does not inspect the text after the prefix. Other
+invalid-params refusals retain their current classification, including typed
+capture causes.
 
 **It reaches the LOG, never the primary toast.** The frontend used to concatenate
 `message` onto the localized failure toast; that shipped a raw JSON-RPC/ALSA
