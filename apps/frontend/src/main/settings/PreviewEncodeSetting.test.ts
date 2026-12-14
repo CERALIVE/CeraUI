@@ -17,6 +17,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { destroyAsyncOperations } from "$lib/rpc/async-operation.svelte";
+import { RPC_CALL_TIMEOUT_MS } from "$lib/rpc/rpc-timeouts";
 
 let currentCaps: CapabilitiesMessage | undefined;
 let currentConfig: ConfigMessage | undefined;
@@ -79,6 +80,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	destroyAsyncOperations();
+	vi.useRealTimers();
 });
 
 describe("visibility: capability is the only gate", () => {
@@ -198,5 +200,31 @@ describe("a write in flight survives leaving Settings", () => {
 
 		settle({ success: true, applied: { previewEncode: "hardware" } });
 		await waitFor(() => expect(toggleOf(container).disabled).toBe(false));
+	});
+
+	it("stays locked past the operation store's default deadline, until the call itself ends", async () => {
+		vi.useFakeTimers();
+		let settle: (value: unknown) => void = () => undefined;
+		setConfig.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					settle = resolve;
+				}),
+		);
+		const first = render(PreviewEncodeSetting);
+		await fireEvent.click(toggleOf(first.container));
+		first.unmount();
+
+		// The client gives up on a call after RPC_CALL_TIMEOUT_MS, not before.
+		await vi.advanceTimersByTimeAsync(RPC_CALL_TIMEOUT_MS - 1_000);
+		const { container } = render(PreviewEncodeSetting);
+		expect(toggleOf(container).disabled).toBe(true);
+		await fireEvent.click(toggleOf(container));
+		expect(setConfig).toHaveBeenCalledTimes(1);
+
+		settle({ success: true, applied: { previewEncode: "hardware" } });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(toggleOf(container).disabled).toBe(false);
+		expect(toastError).not.toHaveBeenCalled();
 	});
 });

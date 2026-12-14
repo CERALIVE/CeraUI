@@ -17,6 +17,7 @@ import { Cpu } from '@lucide/svelte';
 import AsyncSwitch from '$lib/components/custom/async-switch.svelte';
 import { isOperationPending, osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
+import { RPC_CALL_TIMEOUT_MS } from '$lib/rpc/rpc-timeouts';
 import { getCapabilities, getConfig } from '$lib/rpc/subscriptions.svelte';
 
 import { derivePreviewEncodeView } from '../live/preview-encode-state';
@@ -33,6 +34,9 @@ async function requestMode(hardware: boolean): Promise<void> {
 	await osCommand({
 		key: 'preview-encode',
 		target: previewEncode,
+		// The store's default lapses before the call does, which would unlock the
+		// switch for a second write while the first is still out.
+		pendingTtlMs: RPC_CALL_TIMEOUT_MS + 5_000,
 		rpc: () => rpc.streaming.setConfig({ previewEncode }),
 		classify: (result) => {
 			applied = result.success && result.applied?.previewEncode === previewEncode;
