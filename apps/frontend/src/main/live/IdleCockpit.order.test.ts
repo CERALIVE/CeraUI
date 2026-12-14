@@ -7,7 +7,7 @@
  *   connections-card, live-bar in that order) → live-roadmap.
  *
  * SourceSection and StreamSetupChain mount for real so the cards they host are
- * part of the asserted order; PreviewCanvas / PreviewEncodeControl / ComingSoon
+ * part of the asserted order; PreviewCanvas / PreviewEncodeNotice / ComingSoon
  * are Noop, and the RPC client, QR helper and subscription feed are stubbed.
  */
 import type { SourcesMessage } from "@ceraui/rpc/schemas";
@@ -20,7 +20,7 @@ import { assessStart } from "$lib/streaming/assess-start";
 vi.mock("$lib/components/preview/PreviewCanvas.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
-vi.mock("./PreviewEncodeControl.svelte", async () => ({
+vi.mock("./PreviewEncodeNotice.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
 vi.mock("$lib/components/custom/ComingSoon.svelte", async () => ({

@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures/index.js';
-import { bootstrapPreviewEncode } from './preview-encode-fixture.js';
+import { bootstrapPreviewEncode, openPreviewEncodeSetting } from './preview-encode-fixture.js';
 
 /**
  * T15 (ii) — a board that does NOT publish a hardware preview encoder.
@@ -23,10 +23,13 @@ test.describe('preview hardware encode — incapable board', () => {
 		await expect(page.getByTestId('preview-encode-switch')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-active')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-fallback')).toHaveCount(0);
+		await openPreviewEncodeSetting(page);
+		await expect(page.getByTestId('preview-encode-control')).toHaveCount(0);
 	});
 
 	test('an ABSENT preview_hw_capability renders no control at all', async ({ page }) => {
 		await bootstrapPreviewEncode(page, { capability: 'absent' });
+		await openPreviewEncodeSetting(page);
 
 		await expect(page.getByTestId('preview-encode-control')).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-switch')).toHaveCount(0);

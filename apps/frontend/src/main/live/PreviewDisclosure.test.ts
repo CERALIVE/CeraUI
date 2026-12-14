@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("$lib/components/preview/PreviewCanvas.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
-vi.mock("./PreviewEncodeControl.svelte", async () => ({
+vi.mock("./PreviewEncodeNotice.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
 
@@ -143,5 +143,16 @@ describe("PreviewDisclosure — the operator's stored choice", () => {
 
 		const { container } = render(PreviewDisclosure);
 		expect(disclosure(container).open).toBe(false);
+	});
+});
+
+describe("PreviewDisclosure: the card head", () => {
+	it("says Preview once, with a chevron that shows it folds", () => {
+		stubViewport(1024);
+		const { container } = render(PreviewDisclosure);
+		const summary = disclosure(container).querySelector("summary");
+		expect(summary?.textContent?.trim()).toBe("Preview");
+		expect(summary?.querySelector("svg")).not.toBeNull();
+		expect(container.textContent?.match(/Preview/g)).toHaveLength(1);
 	});
 });

@@ -190,9 +190,15 @@ export async function openPreviewDisclosure(page: Page): Promise<void> {
 	await expect(page.getByTestId('preview')).toBeVisible();
 }
 
+/** Go to Settings, where a capable board offers the preview encoder switch. */
+export async function openPreviewEncodeSetting(page: Page): Promise<void> {
+	await navigateTo(page, 'settings');
+	await expect(page.getByTestId('settings-autostart')).toBeVisible();
+}
+
 /**
- * Route → authenticate → Live → seed config → reveal the disclosure. The server
- * config frame is what takes the Live view out of its empty state; without it the
+ * Route → authenticate → Live → seed config → reveal the disclosure. The server config
+ * frame is what takes the Live view out of its empty state; without it the
  * cockpit (and therefore the disclosure) never renders.
  */
 export async function bootstrapPreviewEncode(

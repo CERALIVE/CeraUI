@@ -90,7 +90,8 @@ confirm or extend the current candidate lists.
 ## Leg (iii) — Preview toggled to hardware
 
 With `preview_hw_capability === true` on the board (RK3588's `mpph264enc`
-descriptor) and the Preview disclosure's hardware toggle switched on:
+descriptor), switch on Hardware preview encoding in Settings → Streaming, then
+start a new stream: the choice applies from the next stream on.
 
 - [ ] The engine reports hardware active: `status.preview_encoder_realized.mode
       === "hardware"` and `realized_element` names the hardware encoder
@@ -114,7 +115,7 @@ descriptor) and the Preview disclosure's hardware toggle switched on:
     CPU% for both windows, plus the raw `top -b` output as an attachment to the
     evidence file (NOT into this tracked doc — this doc records the
     methodology only, not any run's numeric outcome).
-- [ ] Toggling back to software preview and confirming `mode === "software"`
+- [ ] Switching it off in Settings, starting another stream and confirming `mode === "software"`
       with `realized_element` naming the software encoder (`x264enc`) and no
       lingering `fallback_reason` from the prior hardware session.
 
