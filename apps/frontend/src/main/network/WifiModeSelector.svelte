@@ -246,7 +246,10 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 }
 
 function request(mode: WifiAdapterMode) {
-	if (lockedReason !== undefined || mode === view.displayMode || (consentBlocked && mode !== 'station')) return;
+	const clearsSavedAp = mode === 'station' && view.modeKnown && !context.hotspotLive &&
+		view.desiredMode !== undefined && view.desiredMode !== 'station';
+	if (lockedReason !== undefined || (mode === view.displayMode && !clearsSavedAp) ||
+		(consentBlocked && mode !== 'station')) return;
 	admission?.abort();
 	bindingUnsupported = false;
 	reloaded = false;

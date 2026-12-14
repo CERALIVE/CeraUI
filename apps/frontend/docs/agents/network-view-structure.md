@@ -28,6 +28,12 @@ adapter row's `leaving` witness even if they missed the pending event and never
 received `getAdapterModes`. `leaving: null` means the prior mode is unknown.
 Older rows without that witness keep the existing fallbacks.
 
+The badge reports the observed mode, not the saved preference. When the radio
+is already in Station and no hotspot is live, choosing Station can still
+replace a saved Hotspot or Hybrid preference. An active hotspot still requires
+the **Stop Hotspot** confirmation. Failed or unconfirmed mode changes keep
+their inline reason for 30 seconds or until another mode attempt replaces it.
+
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing
 localized reason. A terminal event alone does not unlock a row still reporting

@@ -435,7 +435,7 @@ function previousMode(
 	input: WifiAdapterModeInput,
 	observedMode: WifiAdapterMode,
 ): WifiAdapterMode {
-	if (input.from !== undefined && input.from !== input.target) {
+	if (input.from !== undefined) {
 		return input.from;
 	}
 	if (input.target === undefined || observedMode !== input.target) {
