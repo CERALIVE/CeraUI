@@ -38,6 +38,16 @@ export function classifyBoot(input: {
 		)
 	)
 		return { shutdown: "unclean", evidence: ["next_boot_unclean_journal"] };
+	// Stopping the flush unit moves journald off a separately mounted /var/log;
+	// nothing later in that shutdown can persist. A newer flush record undoes it.
+	if (
+		input.tail.find(
+			(record) =>
+				record.pid === 1 &&
+				record.unitField === "systemd-journal-flush.service",
+		)?.messageId === "de5b426a63be47a7b6ac3eaac82e2f6f"
+	)
+		return { shutdown: "clean", evidence: ["journal_relinquished"] };
 	if (input.tail.length >= 20)
 		return {
 			shutdown: "unclean",

@@ -1,4 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { EventCode, EventParams } from "@ceraui/rpc/events";
 import {
 	type DeviceEvent,
@@ -54,7 +57,13 @@ function recording() {
 			calls.push({ code, params });
 		},
 	);
-	return { calls, emit };
+	const once = keep(spyOn(emitter, "emitEventOnce")).mockImplementation(
+		(code, params) => {
+			calls.push({ code, params });
+			return true;
+		},
+	);
+	return { calls, emit, once };
 }
 function startup(rows: LogBootInfo[] = []) {
 	keep(spyOn(context, "collectVersionContext")).mockResolvedValue(versions);
@@ -209,6 +218,10 @@ test("throwing start emitters cannot prevent the next event or reject startup", 
 		h.calls.push({ code, params: {} });
 		throw new Error("consumer failed");
 	});
+	h.once.mockImplementation((code) => {
+		h.calls.push({ code, params: {} });
+		throw new Error("consumer failed");
+	});
 	const { recordDeviceStart } = await import(
 		"../modules/events/device-start.ts"
 	);
@@ -353,6 +366,55 @@ test("startup reaches the real typed registry, durable rings, journal and throwi
 	expect(journal.map(([level, message]) => [level, message])).toEqual([
 		["info", "event"],
 		["warn", "event"],
+	]);
+});
+
+test("backend restarts within one boot report the unclean previous boot once", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ceraui-device-start-"));
+	const eventsDir = process.env.CERALIVE_EVENTS_DIR;
+	process.env.CERALIVE_EVENTS_DIR = dir;
+	restores.push(() => {
+		if (eventsDir === undefined) delete process.env.CERALIVE_EVENTS_DIR;
+		else process.env.CERALIVE_EVENTS_DIR = eventsDir;
+		rmSync(dir, { recursive: true, force: true });
+	});
+	const collect = keep(
+		spyOn(context, "collectVersionContext"),
+	).mockResolvedValue(versions);
+	const boots = keep(spyOn(classified, "listBoots")).mockResolvedValue([
+		previous,
+	]);
+	const { recordDeviceStart } = await import(
+		"../modules/events/device-start.ts"
+	);
+	// Each start is a fresh backend process inside the given kernel boot.
+	const start = async (bootId: string) => {
+		emitter.resetEventEmitterForTest({
+			bootId: () => bootId,
+			log: () => {},
+		});
+		await recordDeviceStart();
+	};
+	await start(BOOT);
+	await start(BOOT);
+	const NEXT = "77d8d1808694489b8c3a3fb4795cab24";
+	collect.mockResolvedValue({ ...versions, bootId: NEXT });
+	boots.mockResolvedValue([{ ...previous, bootId: BOOT }]);
+	await start(NEXT);
+	expect(
+		store
+			.readEvents()
+			.map(({ bootId, code, params }) => [
+				bootId,
+				code,
+				code === "previous_boot_unclean" ? params.bootId : null,
+			]),
+	).toEqual([
+		[BOOT, "device_started", null],
+		[BOOT, "previous_boot_unclean", PREVIOUS],
+		[BOOT, "device_started", null],
+		[NEXT, "device_started", null],
+		[NEXT, "previous_boot_unclean", BOOT],
 	]);
 });
 
