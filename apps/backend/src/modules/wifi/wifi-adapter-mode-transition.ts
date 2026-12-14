@@ -329,7 +329,7 @@ export async function setWifiAdapterMode(
 				deps.resolveInterfaces()[macAddress] !== wifiInterface
 			)
 				return refuse(id, "radio-changed", publishRefusal);
-			let changed: boolean;
+			let changed: ReturnType<typeof clearWifiApPreference>;
 			try {
 				changed = clearWifiApPreference(
 					intentKey,
@@ -342,6 +342,7 @@ export async function setWifiAdapterMode(
 				});
 				return refuse(id, "deactivation-failed", publishRefusal);
 			}
+			if (changed === "busy") return refuse(id, "DEVICE_BUSY", publishRefusal);
 			if (changed)
 				deps.publishOutcome(id, {
 					success: true,

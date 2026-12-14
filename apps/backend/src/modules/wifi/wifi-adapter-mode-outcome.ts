@@ -59,18 +59,20 @@ export function buildAdapterModeOutcome(
 	device: number | string,
 	outcome: AdapterModeOutcome,
 ): WifiAdapterModeResult {
+	// Legacy clients treat any success as their own terminal.
+	if ("success" in outcome && outcome.success && outcome.preferenceOnly) {
+		return {
+			device,
+			mode: outcome.mode,
+			preferenceOnly: true,
+			...getWifiFrameIncarnation(),
+		};
+	}
 	return {
 		...("pending" in outcome
 			? { device, mode: outcome.mode, pending: true as const }
 			: outcome.success
-				? {
-						device,
-						mode: outcome.mode,
-						success: true as const,
-						...(outcome.preferenceOnly
-							? { preferenceOnly: true as const }
-							: {}),
-					}
+				? { device, mode: outcome.mode, success: true as const }
 				: {
 						device,
 						error: outcome.error,

@@ -427,6 +427,22 @@ export async function reconcileWifiAdapterRestoreLocked(
 	settle(accepted);
 }
 
+async function readWifiModeRoster(names: readonly (string | undefined)[]) {
+	const roster = await nmDevices("device,type,state,con-uuid");
+	if (!roster) return undefined;
+	const selected = [];
+	for (const line of roster) {
+		if (!line) continue;
+		const fields = nmcliParseSep(line);
+		const [name, type, state, uuid] = fields;
+		if (name && !names.includes(name)) continue;
+		if (fields.length !== 4 || !name || !type || !state || uuid === undefined)
+			return undefined;
+		selected.push({ name, type, state, uuid });
+	}
+	return selected;
+}
+
 /** Prove the selected radio needs no teardown before a preference-only write. */
 export async function observesWifiStationWithoutAp(
 	row: WifiInterface,
@@ -446,35 +462,32 @@ export async function observesWifiStationWithoutAp(
 		!(canHotspot(row) && row.hotspot.transition);
 	if (!settled()) return false;
 
-	const legs = new Set([concurrentApIfname(ifname), virtualIfname]);
 	const readParent = async () => {
-		const roster = await nmDevices("device,type,state,con-uuid");
+		const roster = await readWifiModeRoster([
+			ifname,
+			concurrentApIfname(ifname),
+			virtualIfname,
+		]);
 		if (!roster) return undefined;
-		let parent: string[] | undefined;
-		for (const line of roster) {
-			if (!line) continue;
-			const fields = nmcliParseSep(line);
-			const [name, type, state, uuid] = fields;
-			if (fields.length !== 4 || !name || !type || !state || uuid === undefined)
-				return undefined;
-			if (name !== ifname && !legs.has(name)) continue;
-			if (type !== "wifi") return undefined;
+		let parent: (typeof roster)[number] | undefined;
+		const seen = new Set<string>();
+		for (const entry of roster) {
+			const { name, type, state, uuid } = entry;
+			if (type !== "wifi" || seen.has(name)) return undefined;
+			seen.add(name);
 			const disconnected = state === "disconnected" && (!uuid || uuid === "--");
 			if (name === ifname) {
-				if (
-					parent ||
-					!(disconnected || (state === "connected" && uuid && uuid !== "--"))
-				)
+				if (!(disconnected || (state === "connected" && uuid && uuid !== "--")))
 					return undefined;
-				parent = fields;
+				parent = entry;
 			} else if (!disconnected) return undefined;
 		}
 		return parent;
 	};
 	const parent = await readParent();
 	if (!parent || !settled()) return false;
-	if (parent[2] === "disconnected") return true;
-	const uuid = parent[3];
+	if (parent.state === "disconnected") return true;
+	const { uuid } = parent;
 	if (
 		!uuid ||
 		(canHotspot(row) && row.hotspot.conn === uuid) ||
@@ -484,7 +497,7 @@ export async function observesWifiStationWithoutAp(
 	)
 		return false;
 	const final = await readParent();
-	return settled() && final?.[2] === "connected" && final[3] === uuid;
+	return settled() && final?.state === "connected" && final.uuid === uuid;
 }
 
 /** Explicit mode callers record intent, then request convergence under its owner lock. */
@@ -506,20 +519,14 @@ export async function reconcileWifiAdapterModeLocked(
 		!activating &&
 		canHotspot(row)
 	) {
-		const roster = await nmDevices("device,type,state,con-uuid");
 		const leg = row.concurrentHotspot?.ifname ?? concurrentApIfname(row.ifname);
+		const roster = await readWifiModeRoster([row.ifname, leg]);
 		let selectedAp = false;
 		let uncertain = roster === undefined;
-		for (const line of roster ?? []) {
-			if (!line) continue;
-			const [name, type, state, uuid] = nmcliParseSep(line);
-			if (!name || !type || !state || uuid === undefined) {
-				uncertain = true;
-				continue;
-			}
-			if (type !== "wifi" || (name !== row.ifname && name !== leg)) continue;
+		for (const { type, state, uuid } of roster ?? []) {
+			if (type !== "wifi") continue;
 			if (!uuid || uuid === "--") {
-				if (state?.startsWith("connected") || state?.startsWith("connecting"))
+				if (state.startsWith("connected") || state.startsWith("connecting"))
 					uncertain = true;
 				continue;
 			}

@@ -167,6 +167,47 @@ afterEach(() => {
 });
 
 describe("WifiSection — the adapter mode control", () => {
+	it.each([false, true])(
+		"dismissal settles the correlated admission refusal without resending (reply first: %s)",
+		async (replyFirst) => {
+			const reply =
+				Promise.withResolvers<
+					Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>
+				>();
+			vi.mocked(rpc.wifi.setAdapterMode).mockReturnValueOnce(reply.promise);
+			const { getByRole, getByTestId, queryByTestId } = renderSection({
+				mode: "station",
+				conn: "",
+				available: [],
+			});
+			await openModeControl();
+			await fireEvent.click(getByRole("radio", { name: HOTSPOT_RUNG }));
+			await acknowledgeCredentials();
+			const refuse = () =>
+				reply.resolve({
+					success: false,
+					error: "radio-changed",
+					reason: "current-unobserved",
+				});
+			if (replyFirst) {
+				refuse();
+				await tick();
+			}
+			await fireEvent.click(getByTestId("open-wifi-mode"));
+			await vi.waitFor(() =>
+				expect(queryByTestId("wifi-mode-selector")).toBeNull(),
+			);
+			if (!replyFirst) refuse();
+			await vi.waitFor(() =>
+				expect(getByTestId("wifi-mode-error-wifi0").dataset.error).toBe(
+					"radio-changed",
+				),
+			);
+			expect(getByTestId("open-wifi-mode").dataset.pending).toBeUndefined();
+			expect(rpc.wifi.setAdapterMode).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("(a) exposes the hotspot affordance as a named radio rung", async () => {
 		const { getByRole } = renderSection();
 		await openModeControl();

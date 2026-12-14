@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { dirname, join } from "node:path";
 import { call } from "@orpc/server";
 import {
 	getConfig,
@@ -12,6 +13,7 @@ import {
 	resetBootReadiness,
 } from "../modules/system/readiness.ts";
 import {
+	initHotspotCredentials,
 	recordHotspotProfileCreation,
 	rememberHotspotCredentials,
 } from "../modules/wifi/hotspot-credentials.ts";
@@ -532,7 +534,17 @@ test.each(["yes", "no", "first start"] as const)(
 		f.persistMode(MAC, "hotspot");
 		await f.discover();
 		profile()["connection.autoconnect"] = profileState === "yes" ? "yes" : "no";
+		const store = join(
+			dirname(getConfigFilePath()),
+			"hotspot_credentials.json",
+		);
 		if (profileState === "first start") {
+			await initHotspotCredentials(store);
+			rememberHotspotCredentials(MAC, {
+				ssid: "Policy AP",
+				password: "fixture-password",
+				conn: PROFILE,
+			});
 			const instance = await readNmProfileInstance(PROFILE);
 			if (!instance) throw new Error("Missing fixture profile instance");
 			expect(recordHotspotProfileCreation(MAC, PROFILE, instance)).toBe(true);
@@ -550,16 +562,26 @@ test.each(["yes", "no", "first start"] as const)(
 			return true;
 		});
 
-		expect(await setWifiAdapterMode(0, "station", undefined, true)).toEqual({
-			success: true,
-			applied: "station",
-		});
-		expect(getPersistedWifiAdapterMode(MAC)).toBe("station");
+		const result = await setWifiAdapterMode(0, "station", undefined, true);
+		if (profileState === "first start") {
+			const savedConfig = await Bun.file(getConfigFilePath()).json();
+			// A rollback loads the persisted receipt but cannot see the quiet map.
+			getConfig().wifi_modes = savedConfig.wifi_modes;
+			delete getConfig().wifi_station_preferences;
+			await initHotspotCredentials(store);
+		}
 		await f.discover();
 
 		expect(down).not.toHaveBeenCalled();
 		expect(await nm.nmDevices("device,type,state,con-uuid")).toEqual(live);
 		expect(profile()["connection.autoconnect"]).toBe("no");
+		if (profileState === "first start") {
+			expect(result).toEqual({ success: false, error: "DEVICE_BUSY" });
+			expect(getPersistedWifiAdapterMode(MAC)).toBe("hotspot");
+		} else {
+			expect(result).toEqual({ success: true, applied: "station" });
+			expect(getPersistedWifiAdapterMode(MAC)).toBe("station");
+		}
 	},
 );
 

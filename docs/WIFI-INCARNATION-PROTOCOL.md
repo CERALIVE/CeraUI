@@ -553,12 +553,16 @@ Configure still ignores entry-only `binding-required` frames. Its
 `radio-changed` remains a terminal possibility after its dispatch acknowledgement
 but before lock entry, so its existing handling is retained.
 
-Local mode requests and observations have separate keys. A newer sequenced
-preference-only Station notice triggers an offering pull and clears stale
-terminal failures for that radio. It cannot settle a pending request.
+Local mode requests and observations have separate keys. New sequenced mode
+observations retire older same-radio feedback without settling pending requests.
+A preference-only Station notice carries no `pending`, `success`, or `error`,
+so legacy mode handlers ignore it. It invalidates the cached offering even
+when the current status temporarily withholds the radio token.
 The durable quiet Station preference is stored outside `wifi_modes`: it
-suppresses AP restore and permits disarming, not Down. An older backend may
-ignore the preference but does not acquire new Station-derived Stop authority.
+suppresses AP restore and permits disarming, not Down. A quiet save refuses
+while any affected owner still holds a first-Start creation receipt, including
+when retirement could not be persisted. Rollback can then ignore the quiet
+preference without treating a still-live AP as a failed first Start.
 
 Admitted operations retain the original member ordering and serialized frame
 bytes after removing incarnation. Refused guarded requests intentionally have

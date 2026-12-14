@@ -2476,7 +2476,6 @@ it.each([
 						: peer === "preference save"
 							? {
 									...radio,
-									success: true,
 									mode: "station",
 									preferenceOnly: true,
 								}
@@ -2500,43 +2499,87 @@ it.each([
 	},
 );
 
-it("a save notice retires an old offering even when the fresh pull fails", async () => {
-	const stale = deferred<WifiAdapterModeStatus>();
-	const offering = vi.mocked(rpc.wifi.getAdapterModes);
-	offering
-		.mockReturnValueOnce(stale.promise)
-		.mockRejectedValueOnce(new Error("offline"));
-	const oldPull = refreshWifiAdapterModes();
-	await waitFor(() => expect(offering).toHaveBeenCalledTimes(1));
-	wire.message("status", { wifi: { "0": row() } });
-	render(HotspotDialog, { open: true, deviceId: "0", iface: row() });
-	wire.message(
-		"wifi",
-		{
-			adapter_mode: {
-				device: "0",
-				incarnation: "radio-A",
-				success: true,
-				mode: "station",
-				preferenceOnly: true,
+it.each([false, true])(
+	"a save notice retires an old offering even when refresh fails (token withheld: %s)",
+	async (withheld) => {
+		const stale = deferred<WifiAdapterModeStatus>();
+		const offering = vi.mocked(rpc.wifi.getAdapterModes);
+		offering
+			.mockReturnValueOnce(stale.promise)
+			.mockRejectedValueOnce(new Error("offline"));
+		const oldPull = refreshWifiAdapterModes();
+		await waitFor(() => expect(offering).toHaveBeenCalledTimes(1));
+		wire.message("status", { wifi: { "0": row() } });
+		render(HotspotDialog, { open: true, deviceId: "0", iface: row() });
+		if (withheld) {
+			const { incarnation: _incarnation, ...tokenless } = row();
+			wire.message("status", { wifi: { "0": tokenless } });
+		}
+		wire.message(
+			"wifi",
+			{
+				adapter_mode: {
+					device: "0",
+					incarnation: "radio-A",
+					mode: "station",
+					preferenceOnly: true,
+				},
 			},
-		},
-		++modeSequence,
-	);
-	stale.resolve({
-		"0": {
-			ifname: "wlan0",
-			mode: "station",
-			desired: "hotspot",
-			options: [{ mode: "station", available: true }],
-		},
-	});
-	await oldPull;
-	await tick();
-	await fireEvent.click(screen.getByRole("radio", { name: "Station" }));
-	expect(mode).not.toHaveBeenCalled();
-	expect(offering).toHaveBeenCalledTimes(2);
-});
+			++modeSequence,
+		);
+		if (withheld) wire.message("status", { wifi: { "0": row() } });
+		stale.resolve({
+			"0": {
+				ifname: "wlan0",
+				mode: "station",
+				desired: "hotspot",
+				options: [{ mode: "station", available: true }],
+			},
+		});
+		await oldPull;
+		await tick();
+		await fireEvent.click(screen.getByRole("radio", { name: "Station" }));
+		expect(mode).not.toHaveBeenCalled();
+		expect(offering).toHaveBeenCalledTimes(2);
+	},
+);
+
+it.each([false, true])(
+	"the rendered mode error follows a newer ordinary attempt (success: %s)",
+	async (success) => {
+		mode.mockResolvedValueOnce({ success: false, error: "DEVICE_BUSY" });
+		const radio = { device: "0", incarnation: "radio-A" };
+		wire.message("status", { wifi: { "0": row() } });
+		render(HotspotDialog, { open: true, deviceId: "0", iface: row() });
+		await fireEvent.click(screen.getByRole("radio", { name: "Hybrid" }));
+		await ready();
+		await fireEvent.click(screen.getByTestId("hotspot-confirm-ack"));
+		await fireEvent.click(screen.getByTestId("hotspot-confirm-activate"));
+		const band = "wifi-mode-error-0";
+		await waitFor(() =>
+			expect(screen.getByTestId(band).dataset.error).toBe("DEVICE_BUSY"),
+		);
+		wire.message(
+			"wifi",
+			{ adapter_mode: { ...radio, pending: true, mode: "hotspot" } },
+			++modeSequence,
+		);
+		await waitFor(() => expect(screen.queryByTestId(band)).toBeNull());
+		wire.message(
+			"wifi",
+			{
+				adapter_mode: success
+					? { ...radio, success: true, mode: "hotspot" }
+					: { ...radio, error: "activation-failed" },
+			},
+			++modeSequence,
+		);
+		await tick();
+		expect(screen.queryByTestId(band)?.dataset.error).toBe(
+			success ? undefined : "activation-failed",
+		);
+	},
+);
 
 it("keeps the connected Hotspot Setup mode gate unsupported without a new radio observation", async () => {
 	const reply = deferred<Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>>();

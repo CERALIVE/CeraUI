@@ -203,7 +203,6 @@ async function apply(
 	let replaced = false;
 	let crossedPeerTransition = false;
 	let observationMissing = false;
-	let abandonedRetry = false;
 	let firstConsentHandoff: (() => boolean) | undefined;
 	await osCommand({
 		key,
@@ -252,13 +251,12 @@ async function apply(
 				onReplacement: () => { replaced = handoff(key); },
 				onInterveningTransition: () => { crossedPeerTransition = true; },
 			});
-			abandonedRetry = !result && controller.signal.aborted;
 			observationMissing = !result && !controller.signal.aborted && owned();
 			return result ?? { success: false, error: 'binding-required' };
 		},
-		isCurrent: () => !abandonedRetry && (current(original) ? (firstConsentHandoff?.() ?? true)
+		isCurrent: () => current(original) ? (firstConsentHandoff?.() ?? true)
 			: (replaced && admissionOwner === original &&
-			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link)),
+			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link),
 		onResult: (result) => {
 			if (preferenceOnly) {
 				if (result.success) invalidateWifiAdapterMode(original.device);

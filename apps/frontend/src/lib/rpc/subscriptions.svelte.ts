@@ -1173,51 +1173,54 @@ function handleMessage(
 					}
 				}
 			}
-			// These observations never settle the picker's RPC-owned key.
+			const mode = wifiData.adapter_mode;
+			if (mode?.device === undefined) break;
+			const { incarnation } = mode;
+			const device = String(mode.device);
+			// The offering is keyed by device, including while its token is withheld.
+			if (mode.preferenceOnly && seq !== undefined)
+				invalidateWifiAdapterMode(device);
 			if (
-				wifiData.adapter_mode?.device !== undefined &&
 				// Legacy call-only binding replies are not broadcast terminals.
 				(seq !== undefined ||
-					(wifiData.adapter_mode.error !== "binding-required" &&
-						wifiData.adapter_mode.error !== "radio-changed")) &&
-				wifiData.adapter_mode.incarnation ===
-					wifiState?.[String(wifiData.adapter_mode.device)]?.incarnation
+					(mode.error !== "binding-required" &&
+						mode.error !== "radio-changed")) &&
+				incarnation === wifiState?.[device]?.incarnation
 			) {
-				const { incarnation } = wifiData.adapter_mode;
-				const device = String(wifiData.adapter_mode.device);
 				const key = wifiModeObservationOpKey(device, incarnation);
+				const observed = getOperationPhase(key);
 				if (
-					wifiData.adapter_mode.success &&
-					wifiData.adapter_mode.preferenceOnly
+					seq !== undefined &&
+					(mode.preferenceOnly ||
+						mode.pending === true ||
+						(observed !== "pending" &&
+							(mode.error !== undefined || mode.success === true)))
 				) {
-					if (seq === undefined) break;
+					// A terminal on an existing observation isn't a new attempt.
 					const local = wifiModeOpKey(device, incarnation);
-					for (const prior of [local, key]) {
-						const phase = getOperationPhase(prior);
-						if (phase === "failed" || phase === "timed_out")
-							clearOperation(prior);
-					}
-					invalidateWifiAdapterMode(device);
-				} else if (wifiData.adapter_mode.pending === true) {
-					beginOperation(key, wifiData.adapter_mode.mode);
-				} else if (wifiData.adapter_mode.error !== undefined) {
-					// A reconnect can clear the latch before its terminal arrives.
-					if (getOperationPhase(key) === "idle") beginOperation(key);
-					failOperation(
-						key,
-						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
-					);
-				} else if (wifiData.adapter_mode.success === true) {
-					const phase = getOperationPhase(key);
+					const phase = getOperationPhase(local);
+					if (phase !== "idle" && phase !== "pending") clearOperation(local);
+				}
+				if (mode.preferenceOnly) {
 					if (
-						phase === "idle" ||
-						(seq !== undefined && (phase === "failed" || phase === "timed_out"))
+						seq !== undefined &&
+						(observed === "failed" || observed === "timed_out")
 					)
-						beginOperation(key, wifiData.adapter_mode.mode);
-					confirmOperation(key);
-					if (wifiData.adapter_mode.mode === "station")
-						invalidateWifiAdapterMode(device);
-					else void refreshWifiAdapterModes();
+						clearOperation(key);
+				} else if (mode.pending === true) {
+					beginOperation(key, mode.mode);
+				} else if (mode.error !== undefined || mode.success === true) {
+					if (
+						observed === "idle" ||
+						(seq !== undefined && observed !== "pending")
+					)
+						beginOperation(key, mode.mode);
+					if (mode.error !== undefined) {
+						failOperation(key, wifiFailureReason(mode) ?? "failed");
+					} else {
+						confirmOperation(key);
+						void refreshWifiAdapterModes();
+					}
 				}
 			}
 			break;

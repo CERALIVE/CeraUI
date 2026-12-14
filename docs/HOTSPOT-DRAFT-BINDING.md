@@ -135,15 +135,17 @@ therefore retain no records for terminals already delivered.
 A peer transition can veto the bounded admission retry, but it cannot settle
 the local attempt. Only that attempt's correlated reply can confirm or refuse
 it. The requesting picker keeps its prior mode and lock until that reply or
-its own timeout. All mode refusals before pending are private to the requester.
+its own timeout. Dismissing the picker cancels the admission retry, not the
+correlated reply or its ability to release the shared lock. All mode refusals
+before pending are private to the requester.
 
 Broadcast mode terminals carry the existing `seq` envelope. Private mode-error
 frames have no sequence and are consumed by the RPC client without entering
 subscription settlement; their correlated RPC result owns the local outcome.
 Broadcast terminals settle only the observation latch, regardless of reason.
-A sequenced preference-only save invalidates the offering and clears a prior
-failure or timeout for the same incarnation; it never confirms a pending
-request. Configure keeps its separate asynchronous
+A sequenced preference-only notice invalidates the offering by device even
+without a displayed incarnation, and retires prior feedback on a matching
+radio. It never confirms a pending request. Configure keeps its separate asynchronous
 terminal contract. The [protocol contract](WIFI-INCARNATION-PROTOCOL.md) records
 the routing and attempt rules.
 

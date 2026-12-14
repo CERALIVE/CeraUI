@@ -3,6 +3,7 @@ import { wifiMessageSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { getMockState, initMockService } from "../mocks/mock-service.ts";
 import { getMockWifiIncarnation } from "../mocks/providers/wifi-incarnation.ts";
+import { publishAdapterModeOutcome } from "../modules/wifi/wifi-adapter-mode-outcome.ts";
 import {
 	type AdapterModeTransitionDeps,
 	defaultAdapterModeDeps,
@@ -15,6 +16,29 @@ import {
 	frameTranscript,
 	wifiFrameFixture,
 } from "./helpers/wifi-frame-fixture.ts";
+
+test("a peer preference notice cannot settle a legacy pending Hotspot request", async () => {
+	const fixture = await wifiFrameFixture(false);
+	try {
+		publishAdapterModeOutcome(0, {
+			success: true,
+			mode: "station",
+			preferenceOnly: true,
+		});
+		const notice = wifiMessageSchema.parse(
+			JSON.parse(fixture.frames[0] ?? "{}").wifi,
+		).adapter_mode;
+		expect(notice?.preferenceOnly).toBe(true);
+		// The released subscriber's three mode branches are the wire contract.
+		expect(
+			notice?.pending === true ||
+				notice?.error !== undefined ||
+				notice?.success === true,
+		).toBe(false);
+	} finally {
+		await fixture.restore();
+	}
+});
 
 for (const active of [false, true]) {
 	for (const proven of [false, true]) {

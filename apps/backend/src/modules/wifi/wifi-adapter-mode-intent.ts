@@ -4,6 +4,7 @@ import { getConfig, saveConfig } from "../config.ts";
 import {
 	getHotspotCredentialOwners,
 	getHotspotCredentials,
+	getPendingHotspotCreation,
 	isHotspotPortCredentialCopy,
 } from "./hotspot-credentials.ts";
 import {
@@ -255,15 +256,18 @@ export function clearWifiApPreference(
 	key: string,
 	recorder: WifiAdapterModeRecorder,
 	port?: string,
-): boolean {
+): boolean | "busy" {
 	const aliases = modeAliases(key, "station", recorder, port);
+	const owners = [key, ...aliases];
 	if (
-		![key, ...aliases].some((owner) => {
+		!owners.some((owner) => {
 			const mode = recorder.read(owner);
 			return mode === "hotspot" || mode === "hybrid";
 		})
 	)
 		return false;
+	// Rollback cannot see quiet-station and would treat the receipt as Down authority.
+	if (owners.some(getPendingHotspotCreation)) return "busy";
 	recorder.persist(key, "quiet-station", aliases);
 	for (const alias of aliases) clearDeferredWifiStationIntent(alias);
 	return true;
