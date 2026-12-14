@@ -548,7 +548,8 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
 - **Hardware preview encoding**: on capable boards (RK3588), Settings →
   Streaming chooses software or hardware encode for the local preview, from the
   next stream on. Live shows which one the running stream uses, or why it fell
-  back when the board's encoder plugin is missing or rejects a setting. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
+  back when the board's encoder plugin is missing or rejects a setting. A warning
+  triangle marks the collapsed Preview card only on fallback. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
   for the outstanding board-validation checklist (open, unrun as of writing).
 - **Engine-owned codec offering**: the Encoder dialog reads the live per-codec
   encoder ladder published by cerastream, including explicit 4K60 qualification

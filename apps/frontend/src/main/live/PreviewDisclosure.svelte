@@ -83,7 +83,12 @@ function handleToggle(event: Event & { currentTarget: HTMLDetailsElement }) {
 	<summary
 		class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-base font-semibold select-none [&::-webkit-details-marker]:hidden"
 	>
-		{m["live.modes.preview"]()}
+		<span class="flex items-center gap-2">
+			{m["live.modes.preview"]()}
+			{#if !open}
+				<PreviewEncodeNotice summary />
+			{/if}
+		</span>
 		<ChevronDown
 			aria-hidden="true"
 			class="text-muted-foreground size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"

@@ -99,6 +99,11 @@ test.describe('preview hardware encode — capable board', () => {
 		});
 		await expect(page.getByTestId('preview-encode-active')).toHaveText('Preview encoder: Software');
 		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+		const summary = page.getByTestId('preview-disclosure').locator('summary');
+		await summary.click();
+		await expect(page.getByTestId('preview-encode-active')).toBeHidden();
+		await expect(summary).toHaveAccessibleName('Preview');
+		await expect(summary.getByTestId('preview-encode-warning')).toHaveCount(0);
 
 		await openPreviewEncodeSetting(page);
 		const [target] = await measureHitAreas(page, '[data-testid="preview-encode-switch"]');

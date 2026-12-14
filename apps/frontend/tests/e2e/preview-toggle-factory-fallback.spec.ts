@@ -34,6 +34,16 @@ test.describe('preview hardware encode — factory-missing fallback', () => {
 		await expect(page.getByTestId('preview-encode-fallback-message')).toContainText(
 			"isn't installed",
 		);
+
+		const summary = page.getByTestId('preview-disclosure').locator('summary');
+		const warning = summary.getByTestId('preview-encode-warning');
+		await summary.click();
+		await expect(band).toBeHidden();
+		await expect(warning).toBeVisible();
+		await expect(summary).toHaveAccessibleName('Preview Hardware preview fell back to software');
+		await summary.press('Enter');
+		await expect(band).toBeVisible();
+		await expect(warning).toHaveCount(0);
 	});
 
 	test('the toggle stays ON in Settings while Live reports SOFTWARE', async ({

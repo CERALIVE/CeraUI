@@ -33,7 +33,9 @@ Hardware" or "Software" (`preview-encode-active` with `data-mode`); with nothing
 realized it draws nothing. On a fallback a warning (`preview-encode-fallback`)
 replaces that line, keyed on `fallback_reason.code` (`factory-missing` |
 `property-failure`, the latter naming the refused property verbatim), inside a
-status region that stays mounted so it is announced. Both render only when
+status region that stays mounted so it is announced. When folded, the summary
+shows a warning triangle with the localized fallback title for screen readers.
+Intentional software encoding shows no warning. Both surfaces render only when
 capability is `=== true`. Never show the request on Live as if it were running.
 
 A start-choke-point FENCE
