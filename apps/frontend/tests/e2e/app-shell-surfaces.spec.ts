@@ -46,12 +46,13 @@ for (const scheme of ['dark', 'light'] as const) {
 
 /**
  * The mounted device shell declares its own theme, not the browser preference.
- * E-ink stays light even when the app's color mode is dark.
+ * E-ink and mono stay light even when the app's color mode is dark.
  */
 for (const [system, scheme, display, expected] of [
 	['light', 'dark', 'lcd', 'dark'],
 	['dark', 'light', 'lcd', 'light only'],
 	['dark', 'dark', 'eink', 'light only'],
+	['dark', 'dark', 'mono', 'light only'],
 ] as const) {
 	test(`the root declares ${expected} for ${scheme} app mode on ${display} with a ${system} browser`, async ({ page }) => {
 		await page.emulateMedia({ colorScheme: system });
@@ -63,7 +64,7 @@ for (const [system, scheme, display, expected] of [
 		await ensureAuthenticated(page);
 		const html = page.locator('html');
 		await expect(html).toHaveAttribute('data-display', display);
-		if (display === 'eink') await expect(html).toHaveAttribute('data-theme', 'eink');
+		if (display !== 'lcd') await expect(html).toHaveAttribute('data-theme', 'eink');
 		await (scheme === 'dark' ? expect(html).toHaveClass(/\bdark\b/) : expect(html).not.toHaveClass(/\bdark\b/));
 		await expect.poll(() => html.evaluate((root) => getComputedStyle(root).colorScheme)).toBe(expected);
 		await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'light dark');
