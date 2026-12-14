@@ -322,6 +322,7 @@ src/
 - **RPC only**: all backend calls go through `rpc.*` or `rpcClient.onMessage`. No direct hardware access.
 - **Validation bounds**: import from `ValidationAdapter.ts` (which sources from `@ceraui/rpc/schemas`). No inline numeric literals in dialog components.
 - **Stores**: Svelte 5 runes only. Files named `*.svelte.ts`.
+- **Standalone startup**: `index.html` owns the preloader and offline retry until `src/main.ts` signals mount. A late mount clears both, even if the device is still unreachable.
 - **Reconnect UX**: `connection-ux.svelte.ts` owns the shared 3-second grace for authenticated and pre-auth connection-loss surfaces. A post-connect socket-only loss stays on the reconnect banner while the browser is online; browser-offline recovery owns the full-page takeover. Do not add component-local disconnect timers.
 - **UI primitives**: add via `bunx shadcn-svelte@latest add <component>`, not by hand.
 - **Custom components**: go in `lib/components/custom/`, not `lib/components/ui/`.

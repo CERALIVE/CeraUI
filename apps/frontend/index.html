@@ -275,17 +275,7 @@
       </button>
     </div>
 
-    <!-- Debug script to detect JS loading failure -->
-    <script>
-      // Show debug message only if the bundle failed to mount (not just slow connection)
-      setTimeout(function () {
-        if (!window.__ceraAppMounted) {
-          document.getElementById('js-failed').style.display = 'flex';
-        }
-      }, 5000);
-    </script>
-
-    <!-- Immediate PWA Offline Detection Script -->
+    <!-- Bundle watchdog and standalone startup -->
     <script>
       (function () {
         const isPWA =
@@ -293,89 +283,39 @@
           window.navigator.standalone ||
           document.referrer.includes('android-app://');
 
-        if (isPWA) {
-          // Show preloader IMMEDIATELY for PWA launches
-          const preloader = document.getElementById('pwa-preloader');
-          if (preloader) {
-            preloader.style.display = 'flex';
-          }
+        // Offline launches already have a retry screen. Don't cover it on reconnect.
+        if (!isPWA || navigator.onLine) {
+          setTimeout(() => {
+            if (!window.__ceraAppMounted) {
+              document.getElementById('js-failed').style.display = 'flex';
+            }
+          }, 5000);
+        }
 
-          let hasShownOffline = false;
-          let jsLoadFailed = false;
-          let appCheckCount = 0;
-          const maxAppChecks = 20; // 2 seconds (100ms * 20)
+        if (isPWA) {
+          const preloader = document.getElementById('pwa-preloader');
+          preloader.style.display = 'flex';
+          const fallback = document.getElementById('offline-fallback');
+          const showOfflineFallback = () => {
+            if (window.__ceraAppMounted || fallback.style.display === 'flex') return;
+            preloader.style.display = 'none';
+            fallback.style.display = 'flex';
+          };
 
           // Listen for script load errors
           window.addEventListener(
             'error',
             e => {
               if (e.filename && e.filename.includes('/assets/index-')) {
-                jsLoadFailed = true;
                 showOfflineFallback();
               }
             },
             true,
           );
 
-          // Check browser offline state immediately
-          if (!navigator.onLine) {
-            setTimeout(showOfflineFallback, 500); // Quick offline detection
-          }
-
-          const showOfflineFallback = () => {
-            if (hasShownOffline) return; // Prevent multiple calls
-            hasShownOffline = true;
-
-            const fallback = document.getElementById('offline-fallback');
-            if (fallback && preloader) {
-              preloader.style.display = 'none';
-              fallback.style.display = 'flex';
-            }
-          };
-
-          const checkAppLoad = () => {
-            appCheckCount++;
-
-            // Already shown offline - stop checking
-            if (hasShownOffline) return;
-
-            // JavaScript bundle failed to load - show offline fallback
-            if (jsLoadFailed) {
-              showOfflineFallback();
-              return;
-            }
-
-            // Bundle mounted - hide preloader and stop checking. Gate on the
-            // explicit mount signal, NOT app.children.length: the app renders an
-            // optimistic boot shell while it is still connecting to the device,
-            // and "connecting" must never be mistaken for "offline".
-            if (window.__ceraAppMounted) {
-              if (preloader) preloader.style.display = 'none';
-              const fallback = document.getElementById('offline-fallback');
-              if (fallback) fallback.style.display = 'none';
-              return;
-            }
-
-            // Bundle still hasn't mounted after 2s - genuine load failure.
-            if (appCheckCount >= maxAppChecks) {
-              showOfflineFallback();
-              return;
-            }
-
-            // Continue checking
-            setTimeout(checkAppLoad, 100);
-          };
-
-          // Start checking after a very short delay
-          setTimeout(checkAppLoad, 50);
-
-          // Fallback: if the bundle still hasn't mounted after 3s, force offline.
-          // A mounted-but-connecting app keeps its own "Connecting…" shell.
-          setTimeout(() => {
-            if (!hasShownOffline && !window.__ceraAppMounted) {
-              showOfflineFallback();
-            }
-          }, 3000);
+          // Keep the former online deadline (50 ms + 19 checks at 100 ms).
+          // main.ts clears both startup screens on mount, even after this deadline.
+          setTimeout(showOfflineFallback, navigator.onLine ? 1950 : 500);
         }
       })();
     </script>
