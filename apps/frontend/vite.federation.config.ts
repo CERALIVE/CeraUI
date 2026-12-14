@@ -55,6 +55,7 @@ const DEVICE_STYLE_SOURCES = [
 	"../../main/network",
 	"../../main/settings",
 	"../../main/system-logs",
+	"../../main/tabs",
 ];
 const deviceStyleRoots = DEVICE_STYLE_SOURCES.map(
 	(source) => normalizePath(path.resolve(path.dirname(STYLE_ENTRY), source)),
