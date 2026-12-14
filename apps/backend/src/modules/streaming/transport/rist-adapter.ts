@@ -80,7 +80,8 @@ export const ristAdapter: TransportAdapter = {
 		let streamid = "";
 		if (relays && cfg.relay_server && cfg.relay_account) {
 			const relayAccount = relays.accounts[relayCacheId(cfg.relay_account)];
-			if (!relayAccount) throw new Error("Invalid relay account specified!");
+			if (!relayAccount || relayAccount.disabled)
+				throw new Error("Invalid relay account specified!");
 			streamid = relayAccount.ingest_key;
 		} else if (typeof cfg.srt_streamid === "string") {
 			streamid = cfg.srt_streamid;

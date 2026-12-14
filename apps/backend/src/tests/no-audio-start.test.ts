@@ -50,6 +50,8 @@ import {
 	saveConfig,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import * as remoteRelays from "../modules/remote/remote-relays.ts";
+import { configPatchOp } from "../modules/remote-control/self-fencing-config.ts";
 import {
 	handleSetProfile,
 	resetSetProfile,
@@ -419,6 +421,106 @@ const uiStart = (asrc: string, extra = {}) =>
 		asrc,
 		...extra,
 	});
+
+const managedRelayStart = {
+	relay_server: "ceralive:managed",
+	relay_account: "ceralive:account",
+	relay_streamid_override: "operator-override",
+};
+const startManagedRelay = (selection = managedRelayStart) =>
+	start({ asrc: "No audio", ...selection });
+const managedRelays = {
+	servers: {
+		managed: {
+			type: "srtla",
+			name: "Managed relay",
+			addr: "127.0.0.1",
+			port: 5000,
+		},
+	},
+	accounts: {
+		account: { name: "Managed account", ingest_key: "managed-stream" },
+	},
+} as const;
+
+test("Start refuses a disabled managed account before launching the engine", async () => {
+	const cwd = process.cwd();
+	process.chdir(directory);
+	try {
+		remoteRelays.updateCachedRelays({
+			...managedRelays,
+			accounts: {
+				account: { ...managedRelays.accounts.account, disabled: true },
+			},
+		});
+		expect(await startManagedRelay()).toMatchObject({
+			success: false,
+			failure: { class: "start_invalid", phase: "params" },
+		});
+		expect(engine.startRequests).toEqual([]);
+	} finally {
+		remoteRelays.clearCachedRelays();
+		process.chdir(cwd);
+	}
+});
+
+test.each(["owner change", "disabled account", "key rotation"] as const)(
+	"Start cannot save or launch a retired relay selection after held DNS: %s",
+	async (change) => {
+		const cwd = process.cwd();
+		process.chdir(directory);
+		try {
+			const accounts = {
+				account: managedRelays.accounts.account,
+				"tenant:account": { name: "Tenant account", ingest_key: "tenant-key" },
+			};
+			remoteRelays.updateCachedRelays({ ...managedRelays, accounts });
+			GATES["relay address lookup"]?.();
+			const started = startManagedRelay({
+				...managedRelayStart,
+				relay_account: "custom:tenant:account",
+				relay_streamid_override:
+					change === "key rotation"
+						? ""
+						: managedRelayStart.relay_streamid_override,
+			});
+			await reached.promise;
+			try {
+				if (change === "owner change") {
+					const rotation = configPatchOp("device.remoteKeyChange");
+					await rotation.apply({ remote_key: "replacement" });
+					rotation.commit?.();
+				} else {
+					remoteRelays.updateCachedRelays({
+						...managedRelays,
+						accounts: {
+							...accounts,
+							"tenant:account":
+								change === "key rotation"
+									? {
+											...accounts["tenant:account"],
+											ingest_key: "new-tenant-key",
+										}
+									: { ...accounts["tenant:account"], disabled: true },
+						},
+					});
+				}
+			} finally {
+				gate.resolve();
+			}
+			expect(await started).toMatchObject({
+				success: false,
+				failure: { class: "start_invalid", phase: "params" },
+			});
+			expect(engine.startRequests).toEqual([]);
+			expect(await disk()).not.toHaveProperty("relay_server");
+		} finally {
+			remoteRelays.clearCachedRelays();
+			process.chdir(cwd);
+		}
+	},
+);
+
 // The last of each is a save that repeats the pick that was already saved.
 const ORDERINGS = Object.keys(GATES).flatMap((stage) =>
 	(["Second", "Primary", "No audio"] as const).map(
@@ -961,6 +1063,61 @@ const scopedEngine = (held: "getCapabilities" | "prepareStart") => {
 		cancelStart: async (attempt: unknown) => attempt,
 	}));
 };
+
+test.each(["owner change", "key rotation", "override"] as const)(
+	"Start rechecks the selected relay during prepareStart: %s",
+	async (change) => {
+		const cwd = process.cwd();
+		process.chdir(directory);
+		try {
+			remoteRelays.updateCachedRelays(managedRelays);
+			scopedEngine("prepareStart");
+			const started = startManagedRelay({
+				...managedRelayStart,
+				relay_streamid_override:
+					change === "key rotation"
+						? ""
+						: managedRelayStart.relay_streamid_override,
+			});
+			await reached.promise;
+			try {
+				if (change === "owner change") {
+					const rotation = configPatchOp("device.remoteKeyChange");
+					await rotation.apply({ remote_key: "replacement" });
+					rotation.commit?.();
+				} else {
+					remoteRelays.updateCachedRelays({
+						...managedRelays,
+						accounts: {
+							account: {
+								...managedRelays.accounts.account,
+								ingest_key: "new-key",
+							},
+						},
+					});
+				}
+			} finally {
+				gate.resolve();
+			}
+			if (change === "override") {
+				expect(await started).toMatchObject({ success: true });
+				expect(engine.startRequests.map(({ srt }) => srt.streamid)).toEqual([
+					managedRelayStart.relay_streamid_override,
+				]);
+			} else {
+				expect(await started).toMatchObject({
+					success: false,
+					failure: { class: "start_invalid", phase: "params" },
+				});
+				expect(engine.startRequests).toEqual([]);
+			}
+		} finally {
+			remoteRelays.clearCachedRelays();
+			process.chdir(cwd);
+		}
+	},
+);
+
 const holdProbe = (settle: (asrc: string) => string) =>
 	spyOn(audio, "asrcProbe").mockImplementationOnce(async (asrc) => {
 		await hold();

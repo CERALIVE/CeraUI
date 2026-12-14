@@ -23,7 +23,7 @@
  * inline in `streaming.ts` (`validateConfig`, lines 172-197): for the same
  * input it produces an identical `{ addr, port, streamid }`.
  *
- * The one additive behaviour over the original is provider-namespace stripping:
+ * Provider namespaces are stripped before resolving the selection:
  * `relay_server`/`relay_account` may arrive flat ("0") or namespaced
  * ("ceralive:0"). The namespace is stripped via `parseNamespacedRelayId` before
  * the flat relays-cache lookup, so both forms resolve identically. Flat ids
@@ -79,7 +79,8 @@ export const srtlaAdapter: TransportAdapter = {
 		let streamid: string;
 		if (relays && cfg.relay_server && cfg.relay_account) {
 			const relayAccount = relays.accounts[relayCacheId(cfg.relay_account)];
-			if (!relayAccount) throw new Error("Invalid relay account specified!");
+			if (!relayAccount || relayAccount.disabled)
+				throw new Error("Invalid relay account specified!");
 			streamid = relayAccount.ingest_key;
 		} else {
 			if (typeof cfg.srt_streamid !== "string")
