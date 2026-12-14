@@ -802,6 +802,10 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 
 		const live = page.getByTestId("live-cockpit");
 		await expect(live).toBeVisible({ timeout: 15_000 });
+		// While live, the heading row must not reserve space for the summary's X.
+		const heading = live.getByRole("heading", { name: "Telemetry", exact: true });
+		await expect(heading).toBeVisible();
+		expect(await heading.evaluate((el) => el.parentElement?.clientHeight === el.clientHeight)).toBe(true);
 
 		desiredStreaming = false;
 		pushStatus({ is_streaming: false, linkTelemetry: null });
