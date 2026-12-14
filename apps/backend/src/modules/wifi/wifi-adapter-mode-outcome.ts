@@ -63,7 +63,14 @@ export function buildAdapterModeOutcome(
 		...("pending" in outcome
 			? { device, mode: outcome.mode, pending: true as const }
 			: outcome.success
-				? { device, ...outcome }
+				? {
+						device,
+						mode: outcome.mode,
+						success: true as const,
+						...(outcome.preferenceOnly
+							? { preferenceOnly: true as const }
+							: {}),
+					}
 				: {
 						device,
 						error: outcome.error,
