@@ -444,8 +444,9 @@ must keep that ABI.
 - The route line `encoder-route` (`data-route` names the outcome) comes from
   `resolveRoute` in `apps/frontend/src/lib/streaming/outputFormat.ts`: the
   engine's active encode and its `route_reason` while live, the saved
-  passthrough, the adaptive switch and the active source before start. The
-  encoder row in `output-card` shows the same line.
+  passthrough, the adaptive switch and the active source before start. A saved
+  `force` starts as `auto`, so it predicts the route auto takes. The encoder row
+  in `output-card` shows the same line.
 - A Save writes only the format keys the operator changed. `video_passthrough`
   is never written by Save: a saved `force` or `off` shows the notice
   `encoder-legacy-passthrough` with the button

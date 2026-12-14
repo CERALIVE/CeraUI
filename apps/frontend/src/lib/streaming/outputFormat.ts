@@ -33,7 +33,6 @@ export type BalancerAlgorithm = NonNullable<
 
 export type RouteOutcome =
 	| "untouched"
-	| "forceUnavailable"
 	| "sameFormatAdapted"
 	| "sameFormatFixed"
 	| "converted"
@@ -181,9 +180,7 @@ export function resolveRoute(input: RouteInput): ResolvedRoute {
 	const offers = inputCodec === outputCodec;
 	const route = (outcome: RouteOutcome) =>
 		withOptional({ outcome, outputCodec }, inputCodec);
-	// The engine refuses a forced start it cannot pass through (cerastream state.rs).
-	if (input.passthrough === "force")
-		return route(offers ? "untouched" : "forceUnavailable");
+	// A saved legacy force starts as auto, so it predicts the auto route.
 	if (inputCodec === undefined) return route("encoded");
 	if (fixed && input.passthrough !== "off" && offers)
 		return route("willTryUntouched");

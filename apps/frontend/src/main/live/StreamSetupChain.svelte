@@ -305,12 +305,7 @@ const networkView = $derived<SetupRowView>({
 				{/if}
 			{/if}
 			{#if row?.route}
-				<p
-					class="pt-1 text-xs {row.route.outcome === 'forceUnavailable'
-						? 'text-status-warning font-medium'
-						: 'text-muted-foreground'}"
-					data-route={row.route.outcome}
-				>
+				<p class="text-muted-foreground pt-1 text-xs" data-route={row.route.outcome}>
 					{row.route.text}
 				</p>
 			{/if}

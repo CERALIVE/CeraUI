@@ -169,18 +169,22 @@ describe("expectedOutputCodec", () => {
 });
 
 describe("resolveRoute before start (first match wins)", () => {
-	it("untouched: a saved force with a source that offers the output codec", () => {
+	it("a saved legacy force predicts what auto does: it starts as auto", () => {
 		expect(resolveRoute(preStart({ passthrough: "force" }))).toMatchObject({
-			outcome: "untouched",
+			outcome: "sameFormatAdapted",
 			outputCodec: "h265",
 		});
+		expect(
+			resolveRoute(preStart({ passthrough: "force", balancer: "fixed" }))
+				.outcome,
+		).toBe("willTryUntouched");
 	});
 
-	it("forceUnavailable: a saved force with any other source, never untouched", () => {
+	it("a saved legacy force with any other source is converted, never refused", () => {
 		const route = resolveRoute(
 			preStart({ passthrough: "force", source: MJPEG_CAM }),
 		);
-		expect(route.outcome).toBe("forceUnavailable");
+		expect(route.outcome).toBe("converted");
 		expect(route.outputCodec).toBe("h265");
 	});
 
@@ -242,7 +246,7 @@ describe("resolveRoute before start (first match wins)", () => {
 					passthrough: "force",
 				}),
 			).outcome,
-		).toBe("forceUnavailable");
+		).toBe("converted");
 	});
 });
 
@@ -332,7 +336,6 @@ describe("routeCopy", () => {
 		});
 		for (const outcome of [
 			"untouched",
-			"forceUnavailable",
 			"sameFormatAdapted",
 			"sameFormatFixed",
 			"encoded",

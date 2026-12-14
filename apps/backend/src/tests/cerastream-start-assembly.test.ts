@@ -330,12 +330,12 @@ describe("buildStartParams — video_passthrough wire contract (Todo 18)", () =>
 		balancer: "adaptive",
 	};
 
-	test("video_passthrough rides the start params verbatim (≥0.5.0)", async () => {
+	test("a saved legacy force starts as auto (≥0.5.0)", async () => {
 		const params = await startParamsFor(
 			{ ...BASE, video_passthrough: "force" },
 			{ schemaVersion: "0.6.0" },
 		);
-		expect(params.video_passthrough).toBe("force");
+		expect(params.video_passthrough).toBe("auto");
 	});
 
 	test("absent video_passthrough sends no field (legacy compat)", async () => {

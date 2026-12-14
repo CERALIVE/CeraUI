@@ -148,7 +148,10 @@ describe("saved format settings stay pinned in the start request", () => {
 					if (video_passthrough === undefined) {
 						expect(params).not.toHaveProperty("video_passthrough");
 					} else {
-						expect(params.video_passthrough).toBe(video_passthrough);
+						// A saved legacy force starts as auto.
+						expect(params.video_passthrough).toBe(
+							video_passthrough === "force" ? "auto" : video_passthrough,
+						);
 					}
 					if (video_codec === undefined) {
 						expect(params).not.toHaveProperty("codec");

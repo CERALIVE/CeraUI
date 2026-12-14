@@ -2864,8 +2864,15 @@ export class CerastreamBackend implements StreamingBackend {
 			...(config.video_codec !== undefined
 				? { codec: config.video_codec }
 				: {}),
+			// A saved legacy `force` starts as `auto`: the engine would refuse a Start it
+			// cannot pass through, and drop adaptive bitrate for one it can.
 			...(config.video_passthrough !== undefined
-				? { video_passthrough: config.video_passthrough }
+				? {
+						video_passthrough:
+							config.video_passthrough === "force"
+								? "auto"
+								: config.video_passthrough,
+					}
 				: {}),
 			...(config.resolution !== undefined
 				? { resolution: toEngineResolution(config.resolution) }

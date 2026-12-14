@@ -103,7 +103,6 @@ import {
 	Columns3,
 	Cpu,
 	Radio,
-	TriangleAlert,
 	Usb,
 	Video,
 	Zap,
@@ -398,7 +397,6 @@ const routeReasonText = $derived.by(() => {
 const ROUTE_ICON: Record<RouteOutcome, typeof Zap> = {
 	untouched: Zap,
 	willTryUntouched: Zap,
-	forceUnavailable: TriangleAlert,
 	sameFormatAdapted: ArrowRightLeft,
 	sameFormatFixed: ArrowRightLeft,
 	converted: ArrowRightLeft,
@@ -800,22 +798,18 @@ function handleSave() {
 				</div>
 			</div>
 			<div
-				class="flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-xs {route.outcome === 'forceUnavailable'
-					? 'border-status-warning/50 bg-status-warning/10 border'
-					: route.outcome === 'untouched'
-						? 'bg-primary/5'
-						: 'bg-muted/40'}"
+				class="flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-xs {route.outcome === 'untouched'
+					? 'bg-primary/5'
+					: 'bg-muted/40'}"
 				data-route={route.outcome}
 				data-testid="encoder-route"
 				role="status"
 			>
 				<RouteIcon
 					aria-hidden={true}
-					class="mt-px size-3.5 shrink-0 rtl:-scale-x-100 {route.outcome === 'forceUnavailable'
-						? 'text-status-warning'
-						: route.outcome === 'untouched'
-							? 'text-primary'
-							: 'text-muted-foreground'}"
+					class="mt-px size-3.5 shrink-0 rtl:-scale-x-100 {route.outcome === 'untouched'
+						? 'text-primary'
+						: 'text-muted-foreground'}"
 				/>
 				<p class="text-foreground min-w-0 space-y-0.5">
 					<span class="block">{routeText}</span>
