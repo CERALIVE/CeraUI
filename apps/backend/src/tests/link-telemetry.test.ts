@@ -24,6 +24,7 @@ import {
 	ipForConnId,
 	isLinkTelemetryActive,
 	linkTelemetryStatus,
+	onLinkTelemetrySnapshot,
 	registerSrtlaBond,
 	registerSrtlaIpList,
 	resetLinkTelemetryBroadcastState,
@@ -726,6 +727,52 @@ describe("broadcastLinkTelemetryIfChanged — status flow integration", () => {
 		} finally {
 			removeClient(client);
 		}
+	});
+});
+
+describe("sender snapshot publication", () => {
+	// The sender reports once a second; the 5 s heartbeat used to be the only
+	// publisher, so a Start-time snapshot stayed on screen for up to 5 s.
+	test("each fresh snapshot is published as it arrives; a silent tick is left to the heartbeat", async () => {
+		const published: Array<number | undefined> = [];
+		const unsubscribe = onLinkTelemetrySnapshot(() => {
+			published.push(buildLinkTelemetry()?.links[0]?.nak_count);
+		});
+		try {
+			const fake = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+			setControlClientFactoryForTest(async () => fake.client);
+			setIfaceResolverForTest(() => "usb0");
+			startLinkTelemetry("/tmp/stats.json", ["10.0.0.1"], {
+				watch: captureWatch().watch,
+				controlSocket: "/tmp/srtla-send-control-9000.sock",
+			});
+			await fake.subscribed;
+			fake.emit(snapshot([{ conn_id: "0", nak_count: 1 }]));
+			// A dropped subscription is no new reading.
+			fake.emit(null);
+			stopLinkTelemetry();
+
+			const poll = captureWatch();
+			startLinkTelemetry("/tmp/stats.json", ["10.0.0.1"], {
+				watch: poll.watch,
+			});
+			poll.emit(snapshot([{ conn_id: "0", nak_count: 2 }]));
+			poll.emit(null);
+
+			expect(published).toEqual([1, 2]);
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	test("main.ts hands each sender snapshot to stream health and the status flow", async () => {
+		const main = await Bun.file(new URL("../main.ts", import.meta.url)).text();
+		expect(main).toContain(
+			"onLinkTelemetrySnapshot(broadcastHealthIfChanged);",
+		);
+		expect(main).toContain(
+			"onLinkTelemetrySnapshot(broadcastLinkTelemetryIfChanged);",
+		);
 	});
 });
 

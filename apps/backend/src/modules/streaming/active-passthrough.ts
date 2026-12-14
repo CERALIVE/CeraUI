@@ -147,6 +147,10 @@ export interface ActiveEncodeLiveness {
 	pipelinePlaying: boolean | undefined;
 	/** Wall-clock ms of the last `status` event received (the freshness clock). */
 	lastStatusAtMs: number;
+	/** Wall-clock ms of this session's first `status` event. */
+	firstStatusAtMs: number;
+	/** Whether any `status` this session showed the encode producing frames. */
+	produced: boolean;
 }
 
 /**
@@ -218,14 +222,23 @@ function ingestLiveness(msg: unknown, now: number = Date.now()): void {
 	const live = readLivenessFromEvent(msg);
 	if (live === undefined) return;
 	const previousCount = cachedLiveness?.framesEmitted;
+	const framesAdvancing =
+		live.framesEmitted !== undefined
+			? framesAdvancedBetween(previousCount, live.framesEmitted)
+			: cachedLiveness?.framesAdvancing;
+	const pipelinePlaying =
+		live.pipelinePlaying ?? cachedLiveness?.pipelinePlaying;
 	cachedLiveness = {
 		framesEmitted: live.framesEmitted ?? previousCount,
-		framesAdvancing:
-			live.framesEmitted !== undefined
-				? framesAdvancedBetween(previousCount, live.framesEmitted)
-				: cachedLiveness?.framesAdvancing,
-		pipelinePlaying: live.pipelinePlaying ?? cachedLiveness?.pipelinePlaying,
+		framesAdvancing,
+		pipelinePlaying,
 		lastStatusAtMs: now,
+		firstStatusAtMs: cachedLiveness?.firstStatusAtMs ?? now,
+		// The engine's `pipeline_playing` already means PLAYING and egress advancing.
+		produced:
+			(cachedLiveness?.produced ?? false) ||
+			framesAdvancing === true ||
+			pipelinePlaying === true,
 	};
 }
 

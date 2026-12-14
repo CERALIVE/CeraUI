@@ -4,7 +4,8 @@
  * Surfaces the device's tri-state stream-liveness rollup (Task 13) in the UI.
  * The backend broadcasts a `health` event (`HEALTH_EVENT_TYPE` in
  * `modules/streaming/health.ts`) carrying a {@link StreamHealthOutput} ONLY when
- * the rolled-up state transitions, on the 5s heartbeat tick. This store folds
+ * the rolled-up state transitions, on the 5s heartbeat tick and on each sender
+ * report while streaming. This store folds
  * each broadcast into a current/previous {@link HealthSnapshot}, drives the HUD
  * indicator, and raises a non-blocking toast on the meaningful transitions
  * (degraded, dead, recovered).
@@ -145,8 +146,10 @@ export function parseHealthRollup(data: unknown): HealthRollup | null {
 	const bond = (d.bond ?? {}) as Record<string, unknown>;
 	const activityUnknown = bond.activity_unknown === true;
 	// An explicit neutral verdict is evidence, unlike a malformed event. Older
-	// producers may incorrectly call the same observation gap healthy.
-	if (state === "unknown" && (d.state !== "unknown" || !activityUnknown))
+	// producers may incorrectly call the same observation gap healthy. Frames are
+	// unknown while a new session's encode has not produced yet.
+	const observationGap = activityUnknown || frames.advancing === null;
+	if (state === "unknown" && (d.state !== "unknown" || !observationGap))
 		return null;
 	const next = state === "healthy" && activityUnknown ? "unknown" : state;
 	const reason = parseHealthReason(d.reason);
@@ -198,8 +201,8 @@ export function reduceHealth(
  * re-derives liveness. Two deliberate strictnesses:
  *   - a `healthy`/`idle` rollup can never report signal loss, so the banner can
  *     never contradict the dot beside it;
- *   - `advancing` must be EXACTLY `false`. `null` means "no frame telemetry this
- *     window" (the cold-start branch), and an unknown is not an outage.
+ *   - `advancing` must be EXACTLY `false`. `null` means "no frame evidence yet"
+ *     (a new session still warming up), and an unknown is not an outage.
  */
 export function isVideoSignalLost(rollup: HealthRollup | null): boolean {
 	if (rollup === null) return false;

@@ -165,7 +165,12 @@ observation warning, not an outage; only fresh sender connection state can
 raise All bonded links down. After a Start seen by the cockpit, Live gives the
 bond one registration window (the HUD's five-second staleness threshold).
 The first connected link ends that grace immediately. Opening or reloading
-the cockpit into an already-live stream never starts a new grace.
+the cockpit into an already-live stream never starts a new grace. The backend
+keeps the same rule for its own alarm: while every link of a newly started
+sender is still registering (at most five seconds), bond activity is unknown,
+not zero. It also publishes each sender report as it arrives, about once a
+second, so the first connected link and every Session Summary sample arrive
+without waiting for the five-second heartbeat.
 The headline stays Sending for a fresh aggregate
 (including zero), otherwise Target or a dash. Session Summary peak and average
 use fresh measured samples only, never Target. With no measurement both

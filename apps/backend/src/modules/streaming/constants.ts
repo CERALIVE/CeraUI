@@ -102,3 +102,8 @@ export const IFACE_RESOLVER_RETRY_DELAY_MS = 1_000;
 /** Connect/hello timeout (ms) for the srtla_send JSON-RPC control socket before
  *  the link-telemetry cutover gives up and stays on the --stats-file poll. */
 export const SRTLA_CONTROL_CONNECT_TIMEOUT_MS = 5_000;
+
+/** How long after srtla_send starts a missing link can still be registering
+ *  rather than down. Matches the sender's own startup grace
+ *  (srtla-core `STARTUP_GRACE_MS`) for a link that has never registered. */
+export const SRTLA_REGISTRATION_GRACE_MS = 5_000;

@@ -139,6 +139,7 @@ import { setGatewayProbe } from "./modules/streaming/gateway-availability.ts";
 import { broadcastHealthIfChanged } from "./modules/streaming/health.ts";
 import {
 	broadcastLinkTelemetryIfChanged,
+	onLinkTelemetrySnapshot,
 	setMockLinkTelemetryProvider,
 } from "./modules/streaming/link-telemetry.ts";
 import { captureOperatorStopIntent } from "./modules/streaming/operator-stop-intent.ts";
@@ -667,6 +668,10 @@ onHeartbeatTick(broadcastHealthIfChanged);
 
 // srtla link telemetry: fold into the status flow on the same tick, on-change
 onHeartbeatTick(broadcastLinkTelemetryIfChanged);
+// Each sender snapshot (about 1 Hz) is published as it arrives; the tick above
+// still publishes the turn to stale when the sender goes quiet.
+onLinkTelemetrySnapshot(broadcastHealthIfChanged);
+onLinkTelemetrySnapshot(broadcastLinkTelemetryIfChanged);
 onHeartbeatTick(() => {
 	void tickUplinkShaper();
 });
