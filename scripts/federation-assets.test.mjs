@@ -61,11 +61,21 @@ describe('federation asset contract', () => {
 		}
 	});
 
-	it('ships the Encoder dialog utility without device Live bar and bonded link layouts', () => {
+	it('ships the Encoder dialog utility without device Live bar, bonded link or development tab layouts', () => {
 		const css = readFileSync(join(OUTPUT, 'frontend.css'), 'utf8');
 		expect(css).toContain(String.raw`.bg-card\/60`);
 		expect(css).not.toContain(String.raw`.pb-\(--live-bar-height\)`);
 		expect(css).not.toContain(String.raw`.min-w-\[9ch\]`);
+		expect(css).not.toContain(String.raw`.bg-primary\/12`);
+	});
+
+	it('ships federation styles without setting the host color scheme', () => {
+		const assets = discoverFederationAssets(OUTPUT);
+		assertFederationAssetSet(assets);
+		for (const { filename } of assets.filter((asset) => asset.kind === 'style')) {
+			const css = readFileSync(join(OUTPUT, filename), 'utf8');
+			expect(css, filename).not.toMatch(/(?:^|[;{])\s*color-scheme\s*:/);
+		}
 	});
 
 	it('rejects executable chunks outside the entry graph', () => {
