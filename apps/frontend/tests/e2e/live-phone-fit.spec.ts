@@ -175,8 +175,8 @@ test.describe("Live on a phone", { tag: "@desktop-only" }, () => {
 		});
 	}
 
-	// Portuguese wraps the row at 320 px; English never does.
-	for (const locale of ["en", "pt-BR"] as const) {
+	// Portuguese wraps the row at 390 px already, the others only when narrower; Arabic runs right to left.
+	for (const locale of ["en", "pt-BR", "ar"] as const) {
 		const copy = COPY[locale];
 		test(`${locale}: the live preview title and toggle fit a phone, and the toggle is a 44 px target that leaves the summary its taps`, async ({ page }) => {
 			await openLive(page, locale);
