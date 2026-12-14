@@ -12,6 +12,15 @@ input, a fresh Start records it as unavailable, not as a legacy address-only
 selection. Auto resolving to that same key later cannot clear a mix input's
 unavailable state recorded at admission.
 
+The one exception is the HDMI-RX card (`HDMI_CARD_IDS`) when Start runs on
+PipeWire (the saved backend, else the engine's active one): if the scan finds
+its capture PCM but an answered roster has no row for it, its PipeWire node is
+missing, not replaced. A fixed SoC port cannot be swapped for another device,
+so Start sends the exact `hw:CARD=<id>` and cerastream re-enumerates that card
+before opening it; the engine's own `audio-device-unavailable` refusal still
+ends the Start. An unanswered roster, a card without a capture PCM and the ALSA
+arm keep the refusal.
+
 The scan reads kernel-reported vendor/product for each USB-backed ALSA card.
 A conflicting USB model makes the roster row unavailable. This protects a
 fresh Start that uses the local input, including a saved mix leg, and a restore

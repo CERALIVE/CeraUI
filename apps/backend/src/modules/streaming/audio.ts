@@ -57,6 +57,7 @@ import {
 } from "./audio-watcher.ts";
 import {
 	type AutoAsrcResolution,
+	HDMI_CARD_IDS,
 	refreshResolvedAsrcPreview,
 	resolveAutoAsrcFromLiveState,
 	selectedSourceCarriesEmbeddedAudio,
@@ -69,6 +70,7 @@ import {
 	refreshBluetoothAudioSources,
 	refreshPipewireBluetoothAudioSourcesForEngineChange,
 } from "./bluetooth-audio.ts";
+import { getLastCapabilities } from "./capabilities.ts";
 import { AUDIO_PROBE_TIMEOUT_MS } from "./constants.ts";
 import { reportActiveAudioSource } from "./lifecycle-indicators.ts";
 import {
@@ -558,6 +560,25 @@ function isModelOrPortIdentity(stableId: string): boolean {
 	);
 }
 
+/**
+ * Is `card` the HDMI-RX port's audio half, which the engine recovers itself?
+ *
+ * On the PipeWire arm that card's node can be missing while its capture PCM is
+ * there, so the roster omits it; the engine's Start re-enumerates that exact
+ * card and refuses only if its node still does not appear. A fixed SoC port
+ * cannot be swapped for another device, so its kernel card id needs no roster
+ * row to vouch for it. With no capture PCM or on the ALSA arm it stays refused.
+ */
+function engineRecoversHdmiCard(card: string): boolean {
+	const backend =
+		getConfig().audio_backend ?? getLastCapabilities()?.audio_backends?.active;
+	return (
+		backend === "pipewire" &&
+		HDMI_CARD_IDS.includes(card) &&
+		scannedCaptureCardIds.has(card)
+	);
+}
+
 /** Unavailable is known uncertainty, not permission to use a legacy address. */
 export function liveAudioIdentityEvidence(): ReadonlyMap<
 	string,
@@ -572,6 +593,7 @@ export function liveAudioIdentityEvidence(): ReadonlyMap<
 		}
 		const matches = engineAudioDevicesForCard(card, rows, cardAliases);
 		const match = matches[0];
+		if (match === undefined && engineRecoversHdmiCard(card)) continue;
 		const stableId = match?.stable_id;
 		const scannedModel = scannedUsbModels.get(card);
 		const reportedModel = /^usb:([\da-f]{4}:[\da-f]{4})(?:[:@]|$)/.exec(

@@ -30,6 +30,8 @@
  *   start-rpc     error.data.capture_causes present  → capture_source_unavailable
  *                 (+ the typed captureCause; outranks the numeric-code table,
  *                  because the engine named the real reason)
+ *   start-rpc     -32602 with audio-device-unavailable: → audio_source_unavailable
+ *   start-rpc     -32006 audio.device_not_found with its wire message → audio_source_unavailable
  *   start-rpc     -32602 params.invalid / -32003     → start_invalid
  *   start-rpc     -32002 already / -32603 internal     → engine_internal
  *   start-rpc     CerastreamTimeoutError (10s request) → start_timeout (not retriable)
@@ -268,6 +270,22 @@ function classifyClass(
 				code: error.code,
 				message: error.message,
 				captureCause,
+			};
+		}
+		if (
+			phase === "start-rpc" &&
+			((error.code === RPC_ERROR_NUMERIC["cerastream.params.invalid"] &&
+				error.message.startsWith(
+					"invalid params: audio-device-unavailable:",
+				)) ||
+				(error.dataCode === "cerastream.audio.device_not_found" &&
+					error.code === RPC_ERROR_NUMERIC[error.dataCode] &&
+					error.message.startsWith("audio device not found: ")))
+		) {
+			return {
+				cls: "audio_source_unavailable",
+				code: error.code,
+				message: error.message,
 			};
 		}
 		const mapped = RPC_CODE_TO_CLASS[error.code];
