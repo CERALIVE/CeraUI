@@ -789,21 +789,8 @@ const PowerDialog = lazyDialog(() => import('$main/dialogs/PowerDialog.svelte'))
 const AudioDialog = lazyDialog(() => import('$main/dialogs/AudioDialog.svelte'));
 const EncoderDialog = lazyDialog(() => import('$main/dialogs/EncoderDialog.svelte'));
 
-// EncoderDialog binds `config` as well as `open`, and a rest-spread cannot carry
-// a binding — so it mounts through the registry directly and owns its own
-// request edge instead of going through LazyDialog.
 $effect(() => {
 	if (encoderOpen) EncoderDialog.request();
-});
-
-// Encoder configuration dialog — owns the editable encoder draft; the dialog
-// seeds from the saved device config and writes the selection back here.
-let encoderConfig = $state<EncoderConfig>({
-	source: undefined,
-	resolution: undefined,
-	framerate: undefined,
-	bitrate: undefined,
-	bitrateOverlay: undefined,
 });
 
 // Audio dialog: working override layered over the saved config until the next
@@ -826,9 +813,7 @@ $effect(() => {
 let audioPickRefusalCount = 0;
 let startWaitingForAudioPick = $state(false);
 
-// Drives the AudioDialog gate: the drafted encoder source wins, the saved
-// config pipeline is the fallback (mirrors EncoderDialog's own seeding).
-const effectivePipeline = $derived(encoderConfig.source ?? config?.pipeline);
+const effectivePipeline = $derived(config?.pipeline);
 
 // The pipeline registry, projected from the unified sources snapshot — the
 // single ingestion point for every pipeline-keyed read on this view.
@@ -957,14 +942,8 @@ async function handleResetPassthrough(): Promise<boolean> {
 
 // Capture failover: adopt the backup camera's mode as the stream settings. It
 // rides the SAME apply-now save the encoder dialog uses, so the transaction,
-// the field locks and the outcome report are one code path — the draft is
-// updated the way the dialog updates it on Save, so a later open seeds from it.
+// the field locks and the outcome report are one code path.
 function handleMatchCamera(action: MatchAction) {
-	encoderConfig = {
-		...encoderConfig,
-		resolution: action.resolution,
-		framerate: action.framerate,
-	};
 	void handleEncoderSave({
 		resolution: action.resolution,
 		framerate: action.framerate,
@@ -1181,11 +1160,10 @@ function stepBitrate(delta: number) {
 }
 
 // Config-row summaries — distilled from the saved config, never gray placeholders.
-// The bitrate ceiling the encoder row shows: the unsaved dialog draft, else the saved one.
-const encoderBitrateKbps = $derived(encoderConfig.bitrate ?? config?.max_br);
+const encoderBitrateKbps = $derived(config?.max_br);
 const encoderSummary = $derived.by(() => {
 	const parts: string[] = [];
-	const pipeline = encoderConfig.source ?? config?.pipeline;
+	const pipeline = effectivePipeline;
 	// Name the source by the SAME display name the source list (`getSources()`)
 	// shows: when `config.source` resolves to a capture source, use its REAL
 	// hardware `displayName`; else fall back to the pipeline display name /
@@ -1639,7 +1617,6 @@ const configRows = $derived<ConfigRow[]>([
 	<Encoder
 		activeEncode={getStatus()?.active_encode ?? null}
 		bind:open={encoderOpen}
-		bind:config={encoderConfig}
 		onResetPassthrough={handleResetPassthrough}
 		onSave={handleEncoderSave}
 	/>

@@ -4618,6 +4618,94 @@ test.each([
 	},
 );
 
+// On the PipeWire arm the HDMI-RX card's node can be missing while its capture
+// PCM is there, and the engine re-enumerates that exact card at Start. CeraUI
+// hands it over instead of refusing; everything else stays refused.
+test.each([
+	{ choice: "Auto", card: "HDMIIN", asrc: "Auto", sent: true },
+	{ choice: "picker", card: "HDMIIN", asrc: "HDMIIN", sent: true },
+	{
+		choice: "picker before the roster answered",
+		card: "HDMIIN",
+		asrc: "HDMIIN",
+		unanswered: true,
+		sent: false,
+	},
+	{
+		choice: "picker without a capture PCM",
+		card: "HDMIIN",
+		asrc: "HDMIIN",
+		noCapture: true,
+		sent: false,
+	},
+	{ choice: "picker", card: "micOld", asrc: "micOld", sent: false },
+])(
+	"on PipeWire a $choice choice of $card missing from the roster reaches the engine: $sent",
+	async ({ card, asrc, unanswered, noCapture, sent }) => {
+		setEngineAudioChangeHandler(() => {});
+		try {
+			clearCapabilitiesCache();
+			await initPipelines({
+				fetchEngineCapabilities: async () => ({
+					caps: {
+						...CAPS,
+						audio_backends: {
+							supported: ["alsa", "pipewire"],
+							active: "pipewire",
+						},
+					},
+					schemaVersion: SCHEMA_VERSION,
+				}),
+				fetchEngineDevices: async () => ({ devices: [] }),
+			});
+			const sound = await physicalMicScan([card]);
+			if (noCapture)
+				await rm(join(sound, "card0", "pcmC0D0c"), { recursive: true });
+			await audio.updateAudioDevices(sound);
+			if (!unanswered) await answerPhysicalMics(["micOther", UNRELATED_MIC]);
+			getConfig().asrc = asrc;
+			getConfig().audio_inputs = undefined;
+			saveConfig();
+			const saved = await Bun.file(getConfigFilePath()).text();
+			spyOn(audio, "asrcProbe").mockRestore();
+			if (asrc === "Auto") {
+				const resolution = autoAudio.resolveAutoAsrc({
+					source: HDMI,
+					audioDevices: audio.getAudioDevices(),
+					engineAudio: [],
+					networkEmbeddedAudio: undefined,
+					captureCapableCardIds: audio.getAudioCaptureCardIds(),
+				});
+				expect(resolution).toEqual({
+					asrcKey: card,
+					cardId: card,
+					reason: "hdmi",
+				});
+				spyOn(autoAudio, "resolveAutoAsrcFromLiveState").mockReturnValue(
+					resolution,
+				);
+			}
+
+			const result = await start({ asrc });
+			if (sent) {
+				expect(result).toMatchObject({ success: true });
+				expect(launchedAudio()).toEqual([device(card)]);
+			} else {
+				expect(result).toMatchObject({
+					success: false,
+					failure: { class: "audio_source_unavailable" },
+				});
+				expect(launchedAudio()).toEqual([]);
+				expect(await Bun.file(getConfigFilePath()).text()).toEqual(saved);
+			}
+		} finally {
+			await listPhysicalMics();
+			audio.resetRememberedAudioIdentities();
+			setEngineAudioChangeHandler(undefined);
+		}
+	},
+);
+
 test.each([
 	["a duplicate stable ID", ORIGINAL_MIC, ORIGINAL_MIC],
 	["a model-only USB ID", "usb:1a2b:3c4d", undefined],
