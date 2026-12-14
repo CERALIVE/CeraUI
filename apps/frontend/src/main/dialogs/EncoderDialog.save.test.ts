@@ -10,6 +10,7 @@
  */
 import { m } from "@ceraui/i18n/svelte";
 import type {
+	CapabilitiesMessage,
 	CaptureStreamSource,
 	Pipeline,
 	SourcesMessage,
@@ -112,6 +113,22 @@ const FIRST_OPEN_DRAFT: EncoderConfig = {
 	bitrate: undefined,
 	bitrateOverlay: undefined,
 };
+
+// The mocked capabilities from an engine that honors `video_passthrough: on`.
+const CAMERA_STREAM_CAPS = {
+	platform: {
+		supports_h265: true,
+		hardware_accelerated: true,
+		max_resolution: "2160p",
+	},
+	encoder: {
+		codecs: ["H264", "H265"],
+		default_codec: "h265",
+		bitrate_range: { min: 500, max: 20000, unit: "kbps" },
+	},
+	sources: [],
+	features: ["video-passthrough", "video-passthrough-on"],
+} as unknown as CapabilitiesMessage;
 
 const SAVED = {
 	source: "cam-h265",
@@ -223,6 +240,24 @@ describe("EncoderDialog — Save sends exactly what the operator changed", () =>
 		await fireEvent.click(q("encoder-format-manual"));
 		await fireEvent.click(q("encoder-format-h264"));
 		expect(await saveRequest(onSave)).toEqual({ video_codec: "h264" });
+	});
+
+	it("turning on the camera's own stream sends only video_passthrough on", async () => {
+		reactiveConfig.value = { ...SAVED, balancer: "fixed" } as never;
+		const onSave = mount({ capabilities: CAMERA_STREAM_CAPS });
+		await fireEvent.click(q("encoder-camera-stream"));
+		expect(await saveRequest(onSave)).toEqual({ video_passthrough: "on" });
+	});
+
+	it("turning a saved on off sends only video_passthrough auto", async () => {
+		reactiveConfig.value = {
+			...SAVED,
+			balancer: "fixed",
+			video_passthrough: "on",
+		} as never;
+		const onSave = mount({ capabilities: CAMERA_STREAM_CAPS });
+		await fireEvent.click(q("encoder-camera-stream"));
+		expect(await saveRequest(onSave)).toEqual({ video_passthrough: "auto" });
 	});
 
 	it("the legacy reset saves on its own, and a Save after it sends an empty request", async () => {

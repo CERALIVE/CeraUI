@@ -200,14 +200,18 @@ describe("buildEncoderSetConfig", () => {
 			).toBe(false);
 		});
 
-		it("never writes video_passthrough, even when the draft carries the saved one", () => {
-			for (const passthrough of ["auto", "force", "off"] as const) {
+		it("writes video_passthrough only when the draft carries it (the camera-stream switch was flipped)", () => {
+			for (const passthrough of ["auto", "force", "off", "on"] as const) {
 				const out = buildEncoderSetConfig(
 					makeDraft({ passthrough }),
 					bothOverrides,
 				);
-				expect("video_passthrough" in out).toBe(false);
+				expect(out.video_passthrough).toBe(passthrough);
 			}
+			expect(
+				"video_passthrough" in
+					buildEncoderSetConfig(makeDraft(), bothOverrides),
+			).toBe(false);
 		});
 	});
 

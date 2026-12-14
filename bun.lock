@@ -18,7 +18,7 @@
       "name": "backend",
       "version": "2026.6.2",
       "dependencies": {
-        "@ceralive/cerastream": "2026.12.2",
+        "@ceralive/cerastream": "2026.12.3",
         "@ceralive/control-protocol": "2026.11.0",
         "@ceralive/modem-control": "1.4.0",
         "@ceraui/rpc": "workspace:*",
@@ -101,7 +101,7 @@
       "name": "@ceraui/rpc",
       "version": "2026.6.1",
       "dependencies": {
-        "@ceralive/cerastream": "2026.12.2",
+        "@ceralive/cerastream": "2026.12.3",
         "@orpc/contract": "2.0.0-beta.49",
         "zod": "catalog:",
       },
@@ -367,7 +367,7 @@
 
     "@ceralive/biome-config": ["@ceralive/biome-config@2026.11.0", "", { "peerDependencies": { "@biomejs/biome": ">=2.6.6 <2.7.0" } }, "sha512-PtZ9vx/SEDv9cLpvTGOB8rkpD2wWqJB/DutWwgVf+6bhZbzPlniIMfNGuRRvaz8qbXJTJjREK2w+LUKY6HZ2IQ=="],
 
-    "@ceralive/cerastream": ["@ceralive/cerastream@2026.12.2", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-nU1JjVngmX2Yc3txXlnc60ztuGSRFVANT+vBNL8DK4SH9IhpoaTr/OI4f5RdKvdk+Da07VQ6dy5hfASwUKmC+g=="],
+    "@ceralive/cerastream": ["@ceralive/cerastream@2026.12.3", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-PNMx4UY2qzvExXciXQOK6kQ76tcNGiqQWd8hme+g6ibdshfYoIAwm6eJ/i1U+xO7cgK6SuXfAxoggiE7TKsnyw=="],
 
     "@ceralive/control-protocol": ["@ceralive/control-protocol@2026.11.0", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-aOIlrlziOYRjYXCxJdpmGkJwPApVAdomP3XZCJH9Ur3Lx2TdxyjMkXQzwvSC2YHA7776VvnmZTWsogLjmBTBSA=="],
 

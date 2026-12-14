@@ -84,7 +84,12 @@ import { dispatchStart } from '$lib/streaming/dispatch-start';
 import { buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
-import { expectedOutputCodec, resolveRoute, routeCopy } from '$lib/streaming/outputFormat';
+import {
+	cameraStreamOffered,
+	expectedOutputCodec,
+	resolveRoute,
+	routeCopy,
+} from '$lib/streaming/outputFormat';
 import {
 	buildServerSummary,
 	type Destination,
@@ -1204,6 +1209,7 @@ const encoderRoute = $derived.by(() => {
 		),
 		balancer: config?.balancer,
 		passthrough: config?.video_passthrough,
+		cameraStreamOffered: cameraStreamOffered(caps),
 		source,
 	});
 	const copy = routeCopy(route);

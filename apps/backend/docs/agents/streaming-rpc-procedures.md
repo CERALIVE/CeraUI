@@ -144,10 +144,17 @@ alone. Disk and config messages retain an optional, non-null codec. The next
 start therefore omits engine `codec` after a clear. Balancer saves and codec
 clears make no engine call while streaming, including a clear with `apply_now`.
 Explicit non-null codec choices retain the existing apply-now transaction.
-`video_passthrough` remains accepted, stored and forwarded unchanged. Loading
-saved settings does not rewrite values, and runtime defaults and start assembly
-are unchanged. Coverage: `streaming-format-settings.test.ts` and the unedited
-`on-air-baseline.test.ts`.
+`video_passthrough` remains accepted and stored, and also takes `on`: the
+operator turned on sending the camera's own stream, whose bitrate the camera
+sets (owner decision, 2026-12-14). Start and Apply send `on` only when the engine
+lists `video-passthrough-on` in `get-capabilities.features`; otherwise a saved
+`on` starts as `auto`. `off` is forwarded unchanged and anything else, a legacy
+`force` included, starts as `auto`, which every engine re-encodes, so nothing
+changes for a device until the operator turns it on, whichever package updates
+first. A CeraUI that predates `on` drops it on load and falls back to the `auto`
+default. Loading saved settings does not rewrite values, and runtime defaults are
+unchanged. Coverage: `streaming-format-settings.test.ts`,
+`on-air-baseline.test.ts` and `cerastream-start-assembly.test.ts`.
 
 ### Audio inputs [EXISTS]
 
