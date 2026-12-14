@@ -164,16 +164,18 @@ test.describe('PreviewCanvas — WebCodecs tier + idle copy', () => {
 		await openPreviewDisclosure(page);
 	});
 
-	test('idle toggle shows the honest "preview off" copy, not a stalled state', async ({
+	test('idle offers Start preview, not a stalled state', async ({
 		page,
 	}) => {
 		const preview = page.getByTestId('preview');
 		await expect(preview).toBeVisible();
-		// Off by default: the calm off-copy is shown; no media surface, no dial.
+		// Off by default: the toggle offers to start; no media surface, no dial.
 		await expect(preview).toHaveAttribute('data-status', 'idle');
-		await expect(page.getByTestId('preview-off')).toBeVisible();
-		// The card head already says Preview; the row just says Off.
-		await expect(page.getByTestId('preview-off')).toHaveText('Off');
+		const toggle = page.getByTestId('preview-toggle');
+		await expect(toggle).toHaveText('Start preview');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		// The card head and the toggle say it all: no off line beside them.
+		await expect(page.getByTestId('preview-off')).toHaveCount(0);
 		await expect(page.getByTestId('preview-canvas')).toBeHidden();
 	});
 

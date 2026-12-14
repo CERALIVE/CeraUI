@@ -161,12 +161,12 @@ describe("PreviewCanvas", () => {
 		expect(toggle.getAttribute("aria-pressed")).toBe("false");
 	});
 
-	it("untitled (the host names the preview): no inner title, a short Off, a primary Start preview", () => {
-		const { container, getByTestId } = render(PreviewCanvas, {
+	it("untitled (the host names the preview): no inner title, no off line, a primary Start preview", () => {
+		const { container, getByTestId, queryByTestId } = render(PreviewCanvas, {
 			props: { compact: true, titled: false },
 		});
 		expect(container.querySelector("h2")).toBeNull();
-		expect(getByTestId("preview-off").textContent?.trim()).toBe("Off");
+		expect(queryByTestId("preview-off")).toBeNull();
 		const toggle = getByTestId("preview-toggle");
 		expect(toggle.hasAttribute("aria-label")).toBe(false);
 		// Says preview, so it never reads as the stream's Start.
@@ -175,7 +175,7 @@ describe("PreviewCanvas", () => {
 		expect(container.textContent?.match(/preview/gi)).toHaveLength(1);
 	});
 
-	it("untitled: the toggle reads Stop preview once on, and Off is gone", async () => {
+	it("untitled: the toggle reads Stop preview once on", async () => {
 		const { getByTestId, queryByTestId } = render(PreviewCanvas, {
 			props: { compact: true, titled: false },
 		});

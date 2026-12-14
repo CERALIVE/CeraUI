@@ -1,7 +1,7 @@
 <!--
   PreviewEncodeNotice.svelte: which encoder the running preview uses.
 
-  Read-only, under the preview row. The switch that chooses the encoder is a
+  Read-only, in the preview row beside the toggle. The switch that chooses the encoder is a
   saved setting for the next stream, so it lives in Settings
   (`settings/PreviewEncodeSetting.svelte`); this reads only what the engine
   REALIZED, never the request. With no session there is nothing to report and it
@@ -12,6 +12,8 @@
   task after the region mounts, so a fallback that is already there (even when
   the capability arrives later) is announced like one that arrives later. The
   plain line sits outside the region: a normal start is not worth announcing.
+  The warning takes a line of its own under the toggle; the empty region takes no
+  room in the row.
 -->
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
@@ -40,10 +42,15 @@ function announceAfterMount(_region: HTMLElement) {
 </script>
 
 {#if view.visible}
-	<div data-testid="preview-encode-fallback-region" role="status" {@attach announceAfterMount}>
+	<div
+		class={announced && view.fallback ? 'order-last w-full' : 'sr-only'}
+		data-testid="preview-encode-fallback-region"
+		role="status"
+		{@attach announceAfterMount}
+	>
 		{#if announced && view.fallback}
 			<div
-				class="my-2 flex items-start gap-1.5 text-xs"
+				class="flex items-start gap-1.5 text-xs"
 				data-code={view.fallback.code}
 				data-testid="preview-encode-fallback"
 			>
@@ -69,7 +76,7 @@ function announceAfterMount(_region: HTMLElement) {
 	</div>
 	{#if view.active && !view.fallback}
 		<p
-			class="text-muted-foreground my-2 text-xs"
+			class="text-muted-foreground text-xs"
 			data-mode={view.active.mode}
 			data-testid="preview-encode-active"
 		>

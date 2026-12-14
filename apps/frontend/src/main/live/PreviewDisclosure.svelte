@@ -18,10 +18,10 @@
  * toggle is pressed.
  *
  * The summary is the card's one "Preview" heading, so the canvas inside runs
- * untitled: its row says "Off" beside Start preview. `PreviewEncodeNotice` hangs
+ * untitled: its row is just the toggle. `PreviewEncodeNotice` hangs
  * off this host rather than off the canvas: it only reads status, with no
  * involvement in the socket, the token mint or the delivery-tier ladder. It says
- * under that row which encoder the running preview uses, or why it fell back,
+ * in that row which encoder the running preview uses, or why it fell back,
  * and renders nothing at all unless the board published `preview_hw_capability`.
  * The switch that chooses the encoder is in Settings (`PreviewEncodeSetting`).
  *

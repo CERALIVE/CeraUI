@@ -27,8 +27,8 @@ The two surfaces are split by what they show. The **request** is a setting:
 switch where it was and shows "Failed to save"; a write in flight keeps it
 disabled even if the operator leaves Settings and returns. The **realized** state
 is a read-only notice on Live:
-`apps/frontend/src/main/live/PreviewEncodeNotice.svelte`, under the preview row of
-`PreviewDisclosure.svelte`. While a session runs it says "Preview encoder:
+`apps/frontend/src/main/live/PreviewEncodeNotice.svelte`, beside the toggle in the
+preview row of `PreviewDisclosure.svelte`. While a session runs it says "Preview encoder:
 Hardware" or "Software" (`preview-encode-active` with `data-mode`); with nothing
 realized it draws nothing. On a fallback a warning (`preview-encode-fallback`)
 replaces that line, keyed on `fallback_reason.code` (`factory-missing` |

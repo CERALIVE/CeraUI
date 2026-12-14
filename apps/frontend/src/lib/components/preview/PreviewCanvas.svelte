@@ -78,11 +78,11 @@ interface Props {
 	overlay?: Snippet<[{ width: number; height: number }]>;
 	/**
 	 * Hosts that already name the preview in their own heading pass `false`:
-	 * the row then drops its icon and title and says "Off" in place of the
-	 * longer off line. Defaults to the titled row.
+	 * the row then drops its icon and title, and the off line with them, since
+	 * the toggle already says the state. Defaults to the titled row.
 	 */
 	titled?: boolean;
-	/** A short note under the toggle row, from the host (e.g. the running preview encoder). */
+	/** A short note in the toggle row, beside the toggle, from the host (e.g. the running preview encoder). */
 	notice?: Snippet;
 }
 
@@ -1097,9 +1097,8 @@ const tierLabel = $derived.by(() => {
 		{#if titled}
 			<Eye aria-hidden="true" class="text-primary size-4 shrink-0" />
 			<h2 class="text-sm font-semibold tracking-tight">{m["live.preview.title"]()}</h2>
-		{:else if !enabled}
-			<p data-testid="preview-off" class="text-muted-foreground text-sm">{m["live.preview.offShort"]()}</p>
 		{/if}
+		{@render notice?.()}
 		<Button
 			class="ms-auto gap-1.5 transition"
 			data-testid="preview-toggle"
@@ -1118,8 +1117,6 @@ const tierLabel = $derived.by(() => {
 			{/if}
 		</Button>
 	</div>
-
-	{@render notice?.()}
 
 	{#if enabled}
 		{#if previewUnavailable}

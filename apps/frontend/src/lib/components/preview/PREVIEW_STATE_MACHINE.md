@@ -143,7 +143,7 @@ never changes the dial. It lives outside the canvas, in a notice and a setting:
 
 | Surface | Where |
 |---|---|
-| The notice | `src/main/live/PreviewEncodeNotice.svelte`, passed by `PreviewDisclosure.svelte` into the `notice` slot under the toggle row |
+| The notice | `src/main/live/PreviewEncodeNotice.svelte`, passed by `PreviewDisclosure.svelte` into the `notice` slot beside the toggle |
 | The switch | `src/main/settings/PreviewEncodeSetting.svelte`, in Settings → Streaming |
 | The derivation | `src/main/live/preview-encode-state.ts` (`derivePreviewEncodeView`) |
 | Capability gate | `capabilities.preview.preview_hw_capability` via `isPreviewHardwareEncodeCapable()` (`@ceraui/rpc`) — the notice and the switch render only on `=== true` |
