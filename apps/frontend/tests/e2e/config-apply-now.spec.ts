@@ -43,9 +43,14 @@ declare global {
 
 function installWsHarness(token: string): void {
 	if (window.__ceraApplyNow) return;
+	// Once a test injects sources, the worker backend's own re-announcement must not replace them.
+	let testOwnsSources = false;
 	const harness: NonNullable<Window["__ceraApplyNow"]> = {
 		socket: null,
 		injectBroadcast(payload: unknown) {
+			if (typeof payload === "object" && payload !== null && "sources" in payload) {
+				testOwnsSources = true;
+			}
 			harness.socket?.dispatchEvent(
 				new MessageEvent("message", { data: JSON.stringify(payload) }),
 			);
@@ -57,6 +62,18 @@ function installWsHarness(token: string): void {
 		constructor(url: string | URL, protocols?: string | string[]) {
 			super(url, protocols);
 			harness.socket = this;
+			// Registered before the app's handler; only frames from the network are trusted.
+			this.addEventListener("message", (event) => {
+				if (!testOwnsSources || !event.isTrusted || typeof event.data !== "string") return;
+				try {
+					const frame = JSON.parse(event.data);
+					if (typeof frame === "object" && frame !== null && "sources" in frame) {
+						event.stopImmediatePropagation();
+					}
+				} catch (error) {
+					if (!(error instanceof SyntaxError)) throw error;
+				}
+			});
 		}
 		send(data: Parameters<WebSocket["send"]>[0]) {
 			if (typeof data === "string") {
