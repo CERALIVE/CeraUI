@@ -374,13 +374,13 @@ describe("buildStartParams — video_passthrough wire contract (Todo 18)", () =>
 		} as const;
 		await engineLists(["video-passthrough-on"]);
 		expect(
-			(await startParamsFor(saved, { schemaVersion: SCHEMA_VERSION }))
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
 				.video_passthrough,
 		).toBe("on");
 		clearCapabilitiesCache();
 		await engineLists(["video-passthrough"]);
 		expect(
-			(await startParamsFor(saved, { schemaVersion: "0.31.0" }))
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
 				.video_passthrough,
 		).toBe("auto");
 	});
@@ -394,7 +394,7 @@ describe("buildStartParams — video_passthrough wire contract (Todo 18)", () =>
 		] as const) {
 			const params = await startParamsFor(
 				{ ...BASE, balancer: "fixed", video_passthrough: saved },
-				{ schemaVersion: SCHEMA_VERSION },
+				{ schemaVersion: "0.6.0" },
 			);
 			expect(params.video_passthrough, saved).toBe(wire);
 		}
