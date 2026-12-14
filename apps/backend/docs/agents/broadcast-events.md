@@ -285,9 +285,10 @@ quiet.
 out. It is absent when the source carries no connection state (the file poll),
 when the reading is stale, and while a newly started bond is still registering:
 for up to `SRTLA_REGISTRATION_GRACE_MS` (5 s) after the sender starts, a report
-with no link connected and none timed out leaves bond activity unknown instead
-of zero. The sender times out a link that is lost after connecting, so that
-zero is published at once.
+with fewer active links than reported links and none timed out leaves bond
+activity unknown. The sender times out a link lost after connecting, so a real
+drop still publishes the active count immediately. At the deadline, a link
+that has not registered counts as down on the next evaluation.
 
 Shape (`null` when unavailable):
 

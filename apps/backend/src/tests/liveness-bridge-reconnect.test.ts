@@ -385,6 +385,56 @@ describe("a bond registering after Start", () => {
 		});
 	});
 
+	test("stays quiet when bonded links register one report apart", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			await emit([PENDING, PENDING]);
+			expect(broadcastHealthIfChanged().state).toBe("unknown");
+
+			setOffset(1000);
+			await emit([ACTIVE, PENDING]);
+			const joining = broadcastHealthIfChanged();
+			expect(joining.state).toBe("unknown");
+			expect(joining.reason).toBeUndefined();
+			expect(joining.bond.activity_unknown).toBe(true);
+
+			setOffset(2000);
+			await emit([ACTIVE, ACTIVE]);
+			expect(broadcastHealthIfChanged().bond).toEqual({
+				linkCount: 2,
+				activeLinks: 2,
+			});
+			expect(broadcastHealthIfChanged().state).toBe("healthy");
+		});
+	});
+
+	test("warns when one link is still registering at the grace deadline", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			setOffset(SRTLA_REGISTRATION_GRACE_MS - 1);
+			await emit([ACTIVE, PENDING]);
+			expect(broadcastHealthIfChanged().state).toBe("unknown");
+
+			setOffset(SRTLA_REGISTRATION_GRACE_MS);
+			expect(linkTelemetryStatus().linkTelemetry?.active_links).toBe(1);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "degraded",
+				reason: { component: "links", detail: "1 of 2 links down" },
+			});
+		});
+	});
+
+	test("warns immediately when a connected link drops while another is still joining", async () => {
+		await withSenderStats(async ({ emit, setOffset }) => {
+			await emit([ACTIVE, ACTIVE, PENDING]);
+			setOffset(1000);
+			await emit([ACTIVE, LOST, PENDING]);
+			expect(broadcastHealthIfChanged()).toMatchObject({
+				state: "degraded",
+				reason: { component: "links" },
+				bond: { linkCount: 3, activeLinks: 1 },
+			});
+		});
+	});
+
 	test("is reported down when it never registers within the grace", async () => {
 		await withSenderStats(async ({ emit, setOffset }) => {
 			const bond = watchBondAlarm();
