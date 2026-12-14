@@ -70,6 +70,7 @@ import {
 export { defaultAdapterModeDeps } from "./wifi-adapter-mode-deps.ts";
 
 import {
+	clearWifiApPreference,
 	tryRecordWifiStationIntent,
 	type WifiAdapterModeRecorder,
 } from "./wifi-adapter-mode-intent.ts";
@@ -126,9 +127,7 @@ export interface AdapterModeTransitionDeps {
 	readonly publishHotspotOutcome: HotspotOutcomePublisher;
 	readonly persistMode: WifiAdapterModeRecorder["persist"];
 	readonly restoreMode: WifiAdapterModeRecorder["restore"];
-	readonly readPersistedMode: (
-		macAddress: string,
-	) => WifiAdapterMode | undefined;
+	readonly readPersistedMode: WifiAdapterModeRecorder["read"];
 	readonly armTerminalTimeout?: (
 		callback: () => void,
 		delayMs: number,
@@ -330,10 +329,10 @@ export async function setWifiAdapterMode(
 				deps.resolveInterfaces()[macAddress] !== wifiInterface
 			)
 				return refuse(id, "radio-changed", publishRefusal);
+			let changed: boolean;
 			try {
-				recordWifiAdapterModeIntent(
+				changed = clearWifiApPreference(
 					intentKey,
-					"station",
 					recorder,
 					stationTarget?.port,
 				);
@@ -343,7 +342,12 @@ export async function setWifiAdapterMode(
 				});
 				return refuse(id, "deactivation-failed", publishRefusal);
 			}
-			deps.publishOutcome(id, { success: true, mode: "station" });
+			if (changed)
+				deps.publishOutcome(id, {
+					success: true,
+					mode: "station",
+					preferenceOnly: true,
+				});
 			return { success: true, applied: "station" };
 		}
 		const undo =

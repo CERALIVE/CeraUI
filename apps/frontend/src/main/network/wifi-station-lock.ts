@@ -47,6 +47,13 @@ export function wifiModeOpKey(device: string, incarnation?: string): string {
 	return `${WIFI_MODE_OP_PREFIX}:${device}${incarnation === undefined ? "" : `:${incarnation}`}`;
 }
 
+export function wifiModeObservationOpKey(
+	device: string,
+	incarnation?: string,
+): string {
+	return `wifi-mode:observation:${device}${incarnation === undefined ? "" : `:${incarnation}`}`;
+}
+
 export function wifiHotspotConfigOpKey(
 	device: string,
 	incarnation?: string,

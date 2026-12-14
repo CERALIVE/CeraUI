@@ -311,12 +311,13 @@ export const setWifiAdapterModeInputSchema = z
 		device: z.string(),
 		mode: wifiAdapterModeSchema,
 		incarnation: wifiIncarnationSchema.optional(),
+		awaitTerminal: z.literal(true).optional(),
 		preferenceOnly: z.literal(true).optional(),
 	})
 	.strict()
-	.refine((input) => !input.preferenceOnly || input.mode === 'station', {
+	.refine((input) => !input.preferenceOnly || (input.mode === 'station' && input.awaitTerminal), {
 		path: ['preferenceOnly'],
-		message: 'Only Station can be selected without changing the live radio',
+		message: 'Preference-only Station requires a terminal reply',
 	});
 export type SetWifiAdapterModeInput = z.infer<typeof setWifiAdapterModeInputSchema>;
 
@@ -346,7 +347,8 @@ export type WifiAdapterModeError = z.infer<typeof wifiAdapterModeErrorSchema>;
   The reply to `wifi.setAdapterMode`.
 
   `accepted` carries exactly `hotspotToggleOutputSchema.accepted`'s meaning: the
-  transition was admitted and a TERMINAL `wifi` -> `adapter_mode` frame follows.
+  legacy transition was admitted and a terminal broadcast follows. Opted-in
+  requests return their terminal outcome instead.
   It is never a claim that the radio has reached the mode.
 */
 export const setWifiAdapterModeOutputSchema = z.object({
@@ -367,6 +369,7 @@ export const wifiAdapterModeResultSchema = z.object({
 	device: z.union([z.number(), z.string()]),
 	mode: wifiAdapterModeSchema.optional(),
 	pending: z.literal(true).optional(),
+	preferenceOnly: z.literal(true).optional(),
 	success: z.boolean().optional(),
 	error: wifiAdapterModeErrorSchema.optional(),
 	incarnation: wifiIncarnationSchema.optional(),

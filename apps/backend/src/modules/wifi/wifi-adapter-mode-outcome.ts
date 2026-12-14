@@ -41,7 +41,7 @@ import { getWifiFrameIncarnation } from "./wifi-frame-incarnation.ts";
 
 export type AdapterModeOutcome =
 	| { pending: true; mode: WifiAdapterMode }
-	| { success: true; mode: WifiAdapterMode }
+	| { success: true; mode: WifiAdapterMode; preferenceOnly?: true }
 	| { success: false; error: WifiAdapterModeError; reason?: string };
 
 export type AdapterModeOutcomePublisher = (
@@ -63,7 +63,7 @@ export function buildAdapterModeOutcome(
 		...("pending" in outcome
 			? { device, mode: outcome.mode, pending: true as const }
 			: outcome.success
-				? { device, mode: outcome.mode, success: true }
+				? { device, ...outcome }
 				: {
 						device,
 						error: outcome.error,

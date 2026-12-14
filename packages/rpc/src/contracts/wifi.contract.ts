@@ -92,9 +92,8 @@ export const wifiContract = oc.router({
 	getAdapterModes: oc.output(wifiAdapterModeStatusSchema),
 
 	/**
-	 * Switch one adapter between `station`, `hotspot` and `hybrid`. `accepted`
-	 * promises a terminal `wifi` -> `adapter_mode` frame, never that the radio has
-	 * already reached the mode.
+	 * `awaitTerminal` returns the requesting call's outcome. Legacy callers can
+	 * receive `accepted` and observe the eventual `wifi` -> `adapter_mode` frame.
 	 */
 	setAdapterMode: oc.input(setWifiAdapterModeInputSchema).output(setWifiAdapterModeOutputSchema),
 

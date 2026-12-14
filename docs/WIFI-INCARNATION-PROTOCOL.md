@@ -475,7 +475,7 @@ bounded helper as RPC refusals, with the future-status wait registered when
 the refusal is received; a plain changed-radio refusal reloads the draft.
 Unverified terminals retain their inline operator feedback. The receipt is
 cancelled with the owner or its existing operation lifetime. Normal writer
-settlement and mode publication/attempt rules are unchanged.
+settlement is unchanged.
 
 Config receipt ownership is per local dispatch, not merely device/incarnation.
 The receipt helper reserves before RPC and owns its acknowledgement and terminal
@@ -544,22 +544,21 @@ The existing transport envelope distinguishes mode publications. Broadcasts
 carry `seq`; private mode refusals do not. The RPC client consumes an
 unsequenced mode-error frame as call-only feedback instead of passing it to
 subscription settlement. The correlated RPC reply then settles only its
-original attempt. A sequenced terminal belongs to the accepted transaction and
-settles every observing client, regardless of its error reason. No new wire,
-status or attachment field is added. Other legacy unsequenced message types
-keep their existing handling.
+original attempt. A sequenced terminal can update peer observations, not the
+local request. The upgraded picker opts into waiting for the terminal in the
+same RPC, outside the adapter lock. Legacy ordinary calls still receive the
+dispatch acknowledgment. Preference-only Station requires the opt-in.
 
 Configure still ignores entry-only `binding-required` frames. Its
 `radio-changed` remains a terminal possibility after its dispatch acknowledgement
 but before lock entry, so its existing handling is retained.
 
-Attempt ownership is the unique identity created by begin, never inferred from
-an equal target. Every pending mode echo creates a new attempt, including an
-equal-target echo; the original RPC cannot fail, confirm or hand off that
-replacement. The local-marker machinery and DEVICE_BUSY locality filter are
-removed. Observers consume real busy terminals normally. If reconnect cleared
-the pending latch, a terminal recreates an idle entry before settling it;
-already terminal entries retain the existing state-machine rules.
+Local mode requests and observations have separate keys. A newer sequenced
+preference-only Station notice triggers an offering pull and clears stale
+terminal failures for that radio. It cannot settle a pending request.
+The durable quiet Station preference is stored outside `wifi_modes`: it
+suppresses AP restore and permits disarming, not Down. An older backend may
+ignore the preference but does not acquire new Station-derived Stop authority.
 
 Admitted operations retain the original member ordering and serialized frame
 bytes after removing incarnation. Refused guarded requests intentionally have

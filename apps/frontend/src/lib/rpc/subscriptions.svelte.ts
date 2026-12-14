@@ -87,10 +87,12 @@ import {
 } from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
 	wifiHotspotConfigOpKey,
+	wifiModeObservationOpKey,
 	wifiModeOpKey,
 } from "$main/network/wifi-station-lock";
 import {
 	beginOperation,
+	clearOperation,
 	confirmOperation,
 	destroyAsyncOperations,
 	failOperation,
@@ -137,6 +139,7 @@ import {
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
 import {
+	invalidateWifiAdapterMode,
 	refreshWifiAdapterModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
@@ -1170,8 +1173,7 @@ function handleMessage(
 					}
 				}
 			}
-			// `begin` on the pending frame is deliberate: it re-arms the TTL and
-			// makes a transition dispatched from ANOTHER client visible here too.
+			// These observations never settle the picker's RPC-owned key.
 			if (
 				wifiData.adapter_mode?.device !== undefined &&
 				// Legacy call-only binding replies are not broadcast terminals.
@@ -1181,23 +1183,23 @@ function handleMessage(
 				wifiData.adapter_mode.incarnation ===
 					wifiState?.[String(wifiData.adapter_mode.device)]?.incarnation
 			) {
-				const key = wifiModeOpKey(
-					String(wifiData.adapter_mode.device),
-					wifiData.adapter_mode.incarnation,
-				);
-				if (wifiData.adapter_mode.pending === true) {
-					// This client's own echo keeps its request, so the prior mode it
-					// recorded holds until the terminal. Read inline, like the eth_role
-					// key, rather than importing the Network view into `lib/rpc/`.
-					const held = getOperationTarget(key) as
-						| { mode?: unknown }
-						| undefined;
-					beginOperation(
-						key,
-						isOperationPending(key) && held?.mode === wifiData.adapter_mode.mode
-							? held
-							: wifiData.adapter_mode.mode,
-					);
+				const { incarnation } = wifiData.adapter_mode;
+				const device = String(wifiData.adapter_mode.device);
+				const key = wifiModeObservationOpKey(device, incarnation);
+				if (
+					wifiData.adapter_mode.success &&
+					wifiData.adapter_mode.preferenceOnly
+				) {
+					if (seq === undefined) break;
+					const local = wifiModeOpKey(device, incarnation);
+					for (const prior of [local, key]) {
+						const phase = getOperationPhase(prior);
+						if (phase === "failed" || phase === "timed_out")
+							clearOperation(prior);
+					}
+					invalidateWifiAdapterMode(device);
+				} else if (wifiData.adapter_mode.pending === true) {
+					beginOperation(key, wifiData.adapter_mode.mode);
 				} else if (wifiData.adapter_mode.error !== undefined) {
 					// A reconnect can clear the latch before its terminal arrives.
 					if (getOperationPhase(key) === "idle") beginOperation(key);
@@ -1207,15 +1209,15 @@ function handleMessage(
 					);
 				} else if (wifiData.adapter_mode.success === true) {
 					const phase = getOperationPhase(key);
-					// A sequenced success can be terminal-only (a peer saved Station
-					// without taking the radio down). Do not replace a pending owner.
 					if (
 						phase === "idle" ||
 						(seq !== undefined && (phase === "failed" || phase === "timed_out"))
 					)
 						beginOperation(key, wifiData.adapter_mode.mode);
 					confirmOperation(key);
-					void refreshWifiAdapterModes();
+					if (wifiData.adapter_mode.mode === "station")
+						invalidateWifiAdapterMode(device);
+					else void refreshWifiAdapterModes();
 				}
 			}
 			break;

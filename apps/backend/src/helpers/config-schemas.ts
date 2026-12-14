@@ -391,6 +391,7 @@ export const runtimeConfigSchema = z.object({
 	// same as `station`: nothing is reconciled at boot for an adapter with no
 	// preference, so an existing device keeps today's behaviour exactly.
 	wifi_modes: z.record(z.string(), wifiAdapterModeSchema).optional(),
+	wifi_station_preferences: z.record(z.string(), z.literal(true)).optional(),
 
 	// The operator's declared role per ETHERNET port, keyed by interface name.
 	// ABSENT means `uplink` — today's behaviour — so an untouched device is

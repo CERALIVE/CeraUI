@@ -18,6 +18,7 @@ import { noteLinkState } from "$lib/rpc/session-epoch.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
 import {
 	wifiHotspotConfigOpKey,
+	wifiModeObservationOpKey,
 	wifiModeOpKey,
 } from "$main/network/wifi-station-lock";
 
@@ -43,6 +44,7 @@ vi.mock("svelte-sonner", () => ({
 }));
 
 const key = wifiModeOpKey("0", "radio-A");
+const observed = wifiModeObservationOpKey("0", "radio-A");
 const status: WifiStatus = {
 	"0": {
 		ifname: "wlan0",
@@ -72,7 +74,7 @@ afterEach(() => {
 });
 
 for (const mode of ["hotspot", "hybrid"] as const) {
-	it(`a pending ${mode} echo replaces the original RPC's settlement ownership`, async () => {
+	it(`a pending ${mode} echo does not replace the local request's owner`, async () => {
 		const reply = Promise.withResolvers<SetWifiAdapterModeOutput>();
 		const command = osCommand({
 			key,
@@ -84,10 +86,12 @@ for (const mode of ["hotspot", "hybrid"] as const) {
 			emit({ device: 0, incarnation: "radio-A", pending: true, mode });
 			reply.resolve({ success: false, error: "DEVICE_BUSY" });
 			await command;
-			expect(getOperationPhase(key)).toBe("pending");
-			expect(getOperationTarget(key)).toBe(mode);
+			expect(getOperationPhase(key)).toBe("failed");
+			expect(getOperationPhase(observed)).toBe("pending");
+			expect(getOperationTarget(observed)).toBe(mode);
 			emit({ device: 0, incarnation: "radio-A", success: true });
-			expect(getOperationPhase(key)).toBe("confirmed");
+			expect(getOperationPhase(observed)).toBe("confirmed");
+			expect(getOperationPhase(key)).toBe("failed");
 		} finally {
 			reply.resolve({ success: true, accepted: true });
 			await command;
@@ -102,8 +106,8 @@ it("an observed pending mode without a local command remains foreign", () => {
 		pending: true,
 		mode: "hotspot",
 	});
-	expect(getOperationPhase(key)).toBe("pending");
-	expect(getOperationTarget(key)).toBe("hotspot");
+	expect(getOperationPhase(observed)).toBe("pending");
+	expect(getOperationTarget(observed)).toBe("hotspot");
 });
 
 it("this client's own pending echo keeps the prior mode its request recorded", () => {
@@ -114,7 +118,8 @@ it("this client's own pending echo keeps the prior mode its request recorded", (
 	expect(getOperationTarget(key)).toEqual(request);
 	// A different mode is another transition, so it carries no prior of ours.
 	emit({ device: 0, incarnation: "radio-A", pending: true, mode: "hotspot" });
-	expect(getOperationTarget(key)).toBe("hotspot");
+	expect(getOperationTarget(observed)).toBe("hotspot");
+	expect(getOperationTarget(key)).toEqual(request);
 });
 
 it("a pending mode after a terminal cannot be settled by the retired RPC", async () => {
@@ -134,9 +139,9 @@ it("a pending mode after a terminal cannot be settled by the retired RPC", async
 	});
 	reply.resolve({ success: false, error: "DEVICE_BUSY" });
 	await command;
-	expect(getOperationPhase(key)).toBe("pending");
+	expect(getOperationPhase(observed)).toBe("pending");
 	emit({ device: 0, incarnation: "radio-A", success: true });
-	expect(getOperationPhase(key)).toBe("confirmed");
+	expect(getOperationPhase(observed)).toBe("confirmed");
 });
 
 it("finding 14: the accepted mode's busy terminal settles after its pending echo and failed reply", async () => {
@@ -177,9 +182,9 @@ for (const error of ["binding-required", "radio-changed"] as const) {
 				mode: "hotspot",
 			});
 			emit({ device: "0", incarnation: "radio-A", error });
-			expect(getOperationPhase(key)).toBe("pending");
+			expect(getOperationPhase(observed)).toBe("pending");
 			emit({ device: 0, incarnation: "radio-A", success: true });
-			expect(getOperationPhase(key)).toBe("confirmed");
+			expect(getOperationPhase(observed)).toBe("confirmed");
 		});
 	}
 	it(`the correlated ${error} RPC reply still fails its own undispatched mode attempt`, async () => {

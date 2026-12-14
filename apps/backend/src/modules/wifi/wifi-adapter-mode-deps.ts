@@ -3,10 +3,10 @@ import {
 	withWifiAdapterLock,
 } from "./wifi-adapter-lock.ts";
 import {
-	getPersistedWifiAdapterMode,
 	persistWifiAdapterMode,
+	readWifiAdapterModeIntent,
 	restoreWifiAdapterMode,
-} from "./wifi-adapter-mode.ts";
+} from "./wifi-adapter-mode-intent.ts";
 import { publishAdapterModeOutcome } from "./wifi-adapter-mode-outcome.ts";
 import type { AdapterModeTransitionDeps } from "./wifi-adapter-mode-transition.ts";
 import { readHybridStationChannel } from "./wifi-concurrent-interface.ts";
@@ -94,7 +94,7 @@ export const defaultAdapterModeDeps: AdapterModeTransitionDeps = {
 	publishHotspotOutcome,
 	persistMode: persistWifiAdapterMode,
 	restoreMode: restoreWifiAdapterMode,
-	readPersistedMode: getPersistedWifiAdapterMode,
+	readPersistedMode: readWifiAdapterModeIntent,
 	armTerminalTimeout: (callback, delayMs) => {
 		const timer = setTimeout(callback, delayMs);
 		timer.unref();

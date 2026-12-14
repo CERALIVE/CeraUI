@@ -128,7 +128,13 @@ for (const incarnation of [undefined, "stale-unrelated-token"]) {
 			expect(
 				await call(
 					setWifiAdapterModeProcedure,
-					{ device: "0", mode: "station", preferenceOnly: true, ...expected },
+					{
+						device: "0",
+						mode: "station",
+						preferenceOnly: true,
+						awaitTerminal: true,
+						...expected,
+					},
 					options,
 				),
 			).toEqual(refusal);
@@ -203,7 +209,13 @@ for (const incarnation of [undefined, "stale-unrelated-token"]) {
 		expect(
 			await call(
 				setWifiAdapterModeProcedure,
-				{ device, mode: "station", preferenceOnly: true, ...expected },
+				{
+					device,
+					mode: "station",
+					preferenceOnly: true,
+					awaitTerminal: true,
+					...expected,
+				},
 				options,
 			),
 		).toEqual(refusal);

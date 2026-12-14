@@ -57,11 +57,14 @@ for (const proven of [false, true]) {
 				fixture.effects.push("broadcast"),
 			);
 			try {
-				handleWifi(fixture.context.ws, { hotspot: { config: request } });
+				const dispatched = handleWifi(fixture.context.ws, {
+					hotspot: { config: request },
+				});
 				await entered.promise;
 				const replacement = await fixture.rotate();
 				release.resolve();
 				await fixture.configReceived;
+				await dispatched;
 				const legacy = frameTranscript(
 					`config:${outcome}:${proven}`,
 					fixture,

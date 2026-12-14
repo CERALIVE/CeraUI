@@ -119,7 +119,7 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 		name: "WiFi adapter mode",
 		key: "wifi-mode:<device>",
 		file: WIFI_MODE_SELECTOR,
-		mustContain: ["osCommand(", "key: wifiModeOpKey("],
+		mustContain: ["osCommand(", "const key = wifiModeOpKey("],
 	},
 	{
 		// The per-port Uplink/Shared-LAN transition (todo 15). Its key is built by

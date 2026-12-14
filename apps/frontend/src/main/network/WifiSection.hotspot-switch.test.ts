@@ -29,6 +29,7 @@
  * and the render result's queries are bound to `baseElement`, so they still
  * resolve; a `container`-scoped query would not.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type { NetifMessage, WifiInterface } from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
@@ -61,7 +62,7 @@ vi.mock("$lib/rpc/client", () => ({
 				password: "correcthorse",
 			})),
 			getAdapterModes: vi.fn(async () => ({})),
-			setAdapterMode: vi.fn(async () => ({ success: true, accepted: true })),
+			setAdapterMode: vi.fn(async () => new Promise(() => {})),
 		},
 	},
 }));
@@ -337,6 +338,7 @@ describe("WifiSection — AP+STA concurrent mode", () => {
 			device: "wifi0",
 			incarnation: "radio-A",
 			mode: "hybrid",
+			awaitTerminal: true,
 		});
 	});
 
@@ -366,32 +368,57 @@ describe("WifiSection — AP+STA concurrent mode", () => {
 });
 
 describe("WifiSection — a destructive transition is confirmed first", () => {
-	it("keeps the mode refusal visible after the Hotspot confirmation closes", async () => {
-		vi.mocked(rpc.wifi.setAdapterMode).mockResolvedValueOnce({
-			success: false,
-			error: "activation-failed",
-		});
-		const { getByRole, getByTestId, queryByTestId } = renderSection({
-			mode: "station",
-			observed_mode: "station",
-			conn: "",
-			available: [],
-		});
-		await openModeControl();
-		await fireEvent.click(getByRole("radio", { name: HOTSPOT_RUNG }));
-		await acknowledgeCredentials();
-		const error = "wifi-mode-error-wifi0";
-		expect((await vi.waitFor(() => getByTestId(error))).dataset.error).toBe(
-			"activation-failed",
-		);
-		expect(queryByTestId("hotspot-activation-confirm")).toBeNull();
-		expect(getByTestId("wifi-mode-badge").dataset.mode).toBe("station");
+	it.each(["activation-failed", "timed_out"] as const)(
+		"shows %s for 30 seconds after it becomes terminal",
+		async (outcome) => {
+			const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+			try {
+				if (outcome === "timed_out")
+					vi.mocked(rpc.wifi.setAdapterMode).mockReturnValueOnce(
+						new Promise(() => {}),
+					);
+				else
+					vi.mocked(rpc.wifi.setAdapterMode).mockResolvedValueOnce({
+						success: false,
+						error: outcome,
+					});
+				const { getByRole, getByTestId, queryByTestId } = renderSection({
+					mode: "station",
+					observed_mode: "station",
+					conn: "",
+					available: [],
+				});
+				await openModeControl();
+				await fireEvent.click(getByRole("radio", { name: HOTSPOT_RUNG }));
+				await acknowledgeCredentials();
+				if (outcome === "timed_out") {
+					clock.mockReturnValue(300_000);
+					sweepOperations(Date.now());
+				}
+				const error = "wifi-mode-error-wifi0";
+				const assertBand = () => {
+					const band = getByTestId(error);
+					if (outcome === "timed_out")
+						expect(band.textContent).toContain(
+							m["network.wifiMode.error.notConfirmed"](),
+						);
+					else expect(band.dataset.error).toBe(outcome);
+				};
+				await vi.waitFor(assertBand);
+				expect(queryByTestId("hotspot-activation-confirm")).toBeNull();
+				expect(getByTestId("wifi-mode-badge").dataset.mode).toBe("station");
 
-		// The operator checks the card after waiting for the radio to switch.
-		sweepOperations(Date.now() + 16_000);
-		await tick();
-		expect(getByTestId(error).dataset.error).toBe("activation-failed");
-	});
+				sweepOperations(Date.now() + 29_999);
+				await tick();
+				assertBand();
+				sweepOperations(Date.now() + 30_001);
+				await tick();
+				expect(queryByTestId(error)).toBeNull();
+			} finally {
+				clock.mockRestore();
+			}
+		},
+	);
 
 	it("lets the operator choose Station when the radio is idle but Hotspot is saved", async () => {
 		vi.mocked(rpc.wifi.getAdapterModes).mockResolvedValueOnce({
@@ -419,6 +446,7 @@ describe("WifiSection — a destructive transition is confirmed first", () => {
 			incarnation: "radio-A",
 			mode: "station",
 			preferenceOnly: true,
+			awaitTerminal: true,
 		});
 	});
 
@@ -437,6 +465,7 @@ describe("WifiSection — a destructive transition is confirmed first", () => {
 			device: "wifi0",
 			incarnation: "radio-A",
 			mode: "station",
+			awaitTerminal: true,
 		});
 	});
 
@@ -460,6 +489,7 @@ describe("WifiSection — a destructive transition is confirmed first", () => {
 			device: "wifi0",
 			incarnation: "radio-A",
 			mode: "hotspot",
+			awaitTerminal: true,
 		});
 	});
 

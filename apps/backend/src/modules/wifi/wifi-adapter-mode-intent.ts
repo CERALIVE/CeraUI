@@ -19,6 +19,16 @@ import {
 
 // ─── persistence (permanent-MAC keyed) ───────────────────────────────────────
 
+type ModeIntent = WifiAdapterMode | "quiet-station";
+
+export function readWifiAdapterModeIntent(key: string): ModeIntent | undefined {
+	const config = getConfig();
+	return (
+		config.wifi_modes?.[key] ??
+		(config.wifi_station_preferences?.[key] ? "quiet-station" : undefined)
+	);
+}
+
 /**
  * The operator's stated mode for this adapter, or `undefined` when they have
  * never chosen. Absence is deliberately NOT `station`: the boot reconciler acts
@@ -27,16 +37,26 @@ import {
 export function getPersistedWifiAdapterMode(
 	macAddress: string | undefined,
 ): WifiAdapterMode | undefined {
-	return macAddress === undefined
-		? undefined
-		: getConfig().wifi_modes?.[macAddress];
+	const intent =
+		macAddress === undefined
+			? undefined
+			: readWifiAdapterModeIntent(macAddress);
+	return intent === "quiet-station" ? "station" : intent;
 }
 
 /** Every stated preference, keyed by permanent MAC. */
 export function getPersistedWifiAdapterModes(): Readonly<
 	Record<string, WifiAdapterMode>
 > {
-	return getConfig().wifi_modes ?? {};
+	const config = getConfig();
+	return {
+		...Object.fromEntries(
+			Object.keys(config.wifi_station_preferences ?? {}).map(
+				(key) => [key, "station"] as const,
+			),
+		),
+		...config.wifi_modes,
+	};
 }
 
 /**
@@ -47,14 +67,10 @@ export function getPersistedWifiAdapterModes(): Readonly<
  */
 export function persistWifiAdapterMode(
 	macAddress: string,
-	mode: WifiAdapterMode,
+	mode: ModeIntent,
 	aliases: readonly string[] = [],
 ): void {
-	saveWifiAdapterModes({
-		...(getConfig().wifi_modes ?? {}),
-		[macAddress]: mode,
-		...Object.fromEntries(aliases.map((alias) => [alias, mode])),
-	});
+	saveWifiAdapterModes([macAddress, ...aliases].map((key) => ({ key, mode })));
 	clearDeferredWifiStationIntent(macAddress);
 }
 
@@ -69,10 +85,10 @@ export function seedWifiPortMode(
 		hasDeferredWifiStationIntent(alias)
 	)
 		return;
-	const mode = getPersistedWifiAdapterMode(owner);
-	if (mode === undefined || getPersistedWifiAdapterMode(alias) === mode) return;
+	const mode = readWifiAdapterModeIntent(owner);
+	if (mode === undefined || readWifiAdapterModeIntent(alias) === mode) return;
 	try {
-		saveWifiAdapterModes({ ...getConfig().wifi_modes, [alias]: mode });
+		saveWifiAdapterModes([{ key: alias, mode }]);
 	} catch (error: unknown) {
 		logger.warn("Could not persist the hotspot port intent", {
 			error: error instanceof Error ? error.name : "unknown",
@@ -81,14 +97,27 @@ export function seedWifiPortMode(
 }
 
 /** A failed atomic write must never publish an unpersisted intent to readers. */
-function saveWifiAdapterModes(next: Record<string, WifiAdapterMode>): void {
+function saveWifiAdapterModes(changes: readonly ModeSnapshot[]): void {
 	const config = getConfig();
 	const previous = config.wifi_modes;
-	config.wifi_modes = next;
+	const previousQuiet = config.wifi_station_preferences;
+	const modes = { ...previous };
+	const quiet = { ...previousQuiet };
+	for (const { key, mode } of changes) {
+		delete modes[key];
+		delete quiet[key];
+		// A legacy backend must not interpret a quiet Station save as Stop authority.
+		if (mode === "quiet-station") quiet[key] = true;
+		else if (mode !== undefined) modes[key] = mode;
+	}
+	config.wifi_modes = modes;
+	if (Object.keys(quiet).length) config.wifi_station_preferences = quiet;
+	else delete config.wifi_station_preferences;
 	try {
 		saveConfig();
 	} catch (error: unknown) {
 		config.wifi_modes = previous;
+		config.wifi_station_preferences = previousQuiet;
 		throw error;
 	}
 }
@@ -102,21 +131,10 @@ function saveWifiAdapterModes(next: Record<string, WifiAdapterMode>): void {
  */
 export function restoreWifiAdapterMode(
 	macAddress: string,
-	previous: WifiAdapterMode | undefined,
+	previous: ModeIntent | undefined,
 	aliases: readonly ModeSnapshot[] = [],
 ): void {
-	const config = getConfig();
-	const next = { ...(config.wifi_modes ?? {}) };
-	if (previous === undefined) {
-		delete next[macAddress];
-	} else {
-		next[macAddress] = previous;
-	}
-	for (const alias of aliases) {
-		if (alias.mode === undefined) delete next[alias.key];
-		else next[alias.key] = alias.mode;
-	}
-	saveWifiAdapterModes(next);
+	saveWifiAdapterModes([{ key: macAddress, mode: previous }, ...aliases]);
 }
 
 /** One policy point for the logical intent identity, shared by Start, Stop and boot. */
@@ -139,13 +157,13 @@ export function resolveWifiAdapterModeIntentKey(
 }
 
 export interface WifiAdapterModeRecorder {
-	readonly read: (key: string) => WifiAdapterMode | undefined;
+	readonly read: typeof readWifiAdapterModeIntent;
 	readonly persist: typeof persistWifiAdapterMode;
 	readonly restore: typeof restoreWifiAdapterMode;
 }
 
 export const wifiAdapterModeRecorder: WifiAdapterModeRecorder = {
-	read: getPersistedWifiAdapterMode,
+	read: readWifiAdapterModeIntent,
 	persist: persistWifiAdapterMode,
 	restore: restoreWifiAdapterMode,
 };
@@ -200,7 +218,7 @@ export function tryRecordWifiStationIntent(
 
 type ModeSnapshot = {
 	readonly key: string;
-	readonly mode: WifiAdapterMode | undefined;
+	readonly mode: ModeIntent | undefined;
 };
 
 function modeAliases(
@@ -227,8 +245,28 @@ function modeAliases(
 				Boolean(getHotspotCredentials(alias)?.conn) &&
 				(target === "station" ||
 					recorder.read(alias) === "station" ||
+					recorder.read(alias) === "quiet-station" ||
 					hasDeferredWifiStationIntent(alias))),
 	);
+}
+
+/** The caller holds the verified idle radio's adapter lock. */
+export function clearWifiApPreference(
+	key: string,
+	recorder: WifiAdapterModeRecorder,
+	port?: string,
+): boolean {
+	const aliases = modeAliases(key, "station", recorder, port);
+	if (
+		![key, ...aliases].some((owner) => {
+			const mode = recorder.read(owner);
+			return mode === "hotspot" || mode === "hybrid";
+		})
+	)
+		return false;
+	recorder.persist(key, "quiet-station", aliases);
+	for (const alias of aliases) clearDeferredWifiStationIntent(alias);
+	return true;
 }
 
 /** Undo only our own write; another authority may have superseded this intent. */

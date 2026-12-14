@@ -35,7 +35,8 @@ the saved preference. Without **Stop Hotspot** confirmation a Station request
 can only save the preference, and the backend refuses if it cannot verify that
 no AP is active or starting. This action is unavailable while **Enable Hotspot**
 owns consent. A failed or unconfirmed change keeps its inline reason for up to
-30 seconds, until a new attempt or a newer sequenced success for the same radio.
+30 seconds, until a new attempt or a newer sequenced preference save for the
+same radio. Peers and automatic recovery cannot settle the requesting picker.
 
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing

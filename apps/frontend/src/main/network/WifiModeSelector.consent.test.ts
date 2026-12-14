@@ -47,7 +47,7 @@ import HotspotDialog from "$main/dialogs/HotspotDialog.svelte";
 
 import WifiSection from "./WifiSection.svelte";
 import * as wifiEntryRequest from "./wifi-entry-request";
-import { wifiModeOpKey } from "./wifi-station-lock";
+import { wifiModeObservationOpKey, wifiModeOpKey } from "./wifi-station-lock";
 
 const wire = vi.hoisted(() => ({
 	message: (_type: string, _data: unknown) => {},
@@ -234,7 +234,7 @@ beforeEach(() => {
 		name: request.name ?? `${request.incarnation}-stored`,
 		password: request.password ?? "stored-password",
 	}));
-	mode.mockResolvedValue({ success: true, accepted: true });
+	mode.mockResolvedValue({ success: true });
 	answer.mockResolvedValue({});
 });
 
@@ -262,6 +262,7 @@ describe("a stale label over a radio that is really a client", () => {
 			device: "0",
 			mode: "hybrid",
 			incarnation: "radio-A",
+			awaitTerminal: true,
 		});
 	});
 
@@ -312,6 +313,7 @@ describe("a stale label over a radio that is really a client", () => {
 			mode: "station",
 			incarnation: "radio-A",
 			preferenceOnly: true,
+			awaitTerminal: true,
 		});
 	});
 
@@ -334,6 +336,7 @@ describe("a stale label over a radio that is really a client", () => {
 			device: "0",
 			mode: "hotspot",
 			incarnation: "radio-A",
+			awaitTerminal: true,
 		});
 	});
 });
@@ -388,6 +391,7 @@ describe("the question by label, row, live link and choice", () => {
 						mode: "station",
 						incarnation: "radio-A",
 						preferenceOnly: true,
+						awaitTerminal: true,
 					});
 			});
 });
@@ -409,6 +413,7 @@ describe("what the question leaves alone", () => {
 				device: "0",
 				mode: chosen,
 				incarnation: "radio-A",
+				awaitTerminal: true,
 			});
 		});
 
@@ -548,6 +553,7 @@ describe("frames that land between the choice and the start", () => {
 			device: "0",
 			mode: "hybrid",
 			incarnation: "radio-A",
+			awaitTerminal: true,
 		});
 		expect(prepare).toHaveBeenCalledExactlyOnceWith({
 			device: "0",
@@ -576,7 +582,7 @@ describe("frames that land between the choice and the start", () => {
 				adapter_mode: { device: "0", incarnation: "radio-A", ...terminal },
 			});
 			await tick();
-			const key = wifiModeOpKey("0", "radio-A");
+			const key = wifiModeObservationOpKey("0", "radio-A");
 			const reason = getOperationReason(key);
 
 			await view.push([["0", row("station")]]);
@@ -624,11 +630,15 @@ describe("frames that land between the choice and the start", () => {
 			device: "0",
 			mode: "hybrid",
 			incarnation: "radio-A",
+			awaitTerminal: true,
 		});
 		expect(asked()).toBeNull();
 		expect(prepare).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
-		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("confirmed");
+		expect(getOperationPhase(wifiModeObservationOpKey("0", "radio-A"))).toBe(
+			"confirmed",
+		);
+		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("idle");
 	});
 
 	it("still resends once for a radio that kept its access point", async () => {
@@ -728,6 +738,7 @@ describe("the question belongs to one radio and one attempt", () => {
 			device: "1",
 			mode: "hybrid",
 			incarnation: "radio-1",
+			awaitTerminal: true,
 		});
 	});
 
@@ -748,6 +759,7 @@ describe("the question belongs to one radio and one attempt", () => {
 			device: "0",
 			mode: "hybrid",
 			incarnation: "radio-B",
+			awaitTerminal: true,
 		});
 	});
 

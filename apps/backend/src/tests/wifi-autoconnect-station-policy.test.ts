@@ -6,12 +6,19 @@ import {
 	setConfigFilePath,
 } from "../modules/config.ts";
 import * as nm from "../modules/network/network-manager.ts";
+import { readNmProfileInstance } from "../modules/network/network-manager-profile-instance.ts";
 import {
 	getBootReadiness,
 	resetBootReadiness,
 } from "../modules/system/readiness.ts";
-import { rememberHotspotCredentials } from "../modules/wifi/hotspot-credentials.ts";
-import { observedWifiAdapterMode } from "../modules/wifi/wifi-adapter-mode.ts";
+import {
+	recordHotspotProfileCreation,
+	rememberHotspotCredentials,
+} from "../modules/wifi/hotspot-credentials.ts";
+import {
+	getPersistedWifiAdapterMode,
+	observedWifiAdapterMode,
+} from "../modules/wifi/wifi-adapter-mode.ts";
 import {
 	defaultAdapterModeDeps,
 	setWifiAdapterMode,
@@ -518,6 +525,117 @@ test("preference-only Station cannot stop a hotspot that came up after discovery
 	expect(result).toEqual({ success: false, error: "deactivation-failed" });
 });
 
+test.each(["yes", "no", "first start"] as const)(
+	"discovery preserves the AP that started just after a quiet Station sample (%s)",
+	async (profileState) => {
+		profile()["match.path"] = PORT;
+		f.persistMode(MAC, "hotspot");
+		await f.discover();
+		profile()["connection.autoconnect"] = profileState === "yes" ? "yes" : "no";
+		if (profileState === "first start") {
+			const instance = await readNmProfileInstance(PROFILE);
+			if (!instance) throw new Error("Missing fixture profile instance");
+			expect(recordHotspotProfileCreation(MAC, PROFILE, instance)).toBe(true);
+		}
+		const live = [`wlan0:wifi:connected:${PROFILE}`];
+		const roster = spyOn(nm, "nmDevices");
+		const readRoster = roster.getMockImplementation();
+		roster.mockImplementationOnce(async (fields) => {
+			const sampled = await readRoster?.(fields);
+			f.list(live);
+			return sampled;
+		});
+		const down = spyOn(nm, "nmDisconnect").mockImplementation(async () => {
+			f.list(["wlan0:wifi:disconnected:"]);
+			return true;
+		});
+
+		expect(await setWifiAdapterMode(0, "station", undefined, true)).toEqual({
+			success: true,
+			applied: "station",
+		});
+		expect(getPersistedWifiAdapterMode(MAC)).toBe("station");
+		await f.discover();
+
+		expect(down).not.toHaveBeenCalled();
+		expect(await nm.nmDevices("device,type,state,con-uuid")).toEqual(live);
+		expect(profile()["connection.autoconnect"]).toBe("no");
+	},
+);
+
+test.each(["legacy", "completion", "watchdog"] as const)(
+	"mode RPC %s reports the outcome on its negotiated lane",
+	async (lane) => {
+		await f.discover();
+		const row = f.row();
+		const incarnation = projectWifiRadioIncarnation(
+			row,
+			wifiRadioIdentity.state.rows.get(row.ifname),
+		);
+		if (!incarnation) throw new Error("Missing radio token");
+		const start = Promise.withResolvers<() => void>();
+		let expire: (() => void) | undefined;
+		spyOn(defaultAdapterModeDeps, "armTerminalTimeout").mockImplementation(
+			(callback) => {
+				expire = callback;
+				return () => undefined;
+			},
+		);
+		spyOn(defaultAdapterModeDeps, "startHotspot").mockImplementation(
+			async (device, publish) => {
+				start.resolve(() => publish("start", device, { success: true }));
+				return { success: true };
+			},
+		);
+		const result = call(
+			setWifiAdapterModeProcedure,
+			{
+				device: String(row.id),
+				mode: "hotspot",
+				incarnation,
+				...(lane === "legacy" ? {} : { awaitTerminal: true as const }),
+			},
+			{ context: wifiProtocolContext() },
+		);
+		const complete = await Promise.race([
+			start.promise,
+			result.then(() => undefined),
+		]);
+		if (!complete) throw new Error("The mode RPC returned before dispatch");
+		if (lane === "legacy") {
+			expect(await result).toEqual({
+				success: true,
+				accepted: true,
+				applied: "hotspot",
+			});
+			complete();
+		} else {
+			if (lane === "watchdog") {
+				if (!expire) throw new Error("Missing mode watchdog");
+				expire();
+			} else complete();
+			expect(await result).toEqual(
+				lane === "watchdog"
+					? { success: false, error: "not-confirmed" }
+					: { success: true, applied: "hotspot" },
+			);
+		}
+	},
+);
+
+test("replaying a quiet Station clear does not write or notify again", async () => {
+	f.persistMode(MAC, "hotspot");
+	await f.discover();
+	const publishOutcome = spyOn(defaultAdapterModeDeps, "publishOutcome");
+	const clear = () => setWifiAdapterMode(0, "station", undefined, true);
+	expect(await clear()).toEqual({ success: true, applied: "station" });
+	expect(publishOutcome).toHaveBeenCalledTimes(1);
+	f.failIntent(); // A second save would fail and make the replay observable.
+
+	expect(await clear()).toEqual({ success: true, applied: "station" });
+	expect(publishOutcome).toHaveBeenCalledTimes(1);
+});
+
 test.each([
 	"idle",
 	"connected station",
@@ -558,6 +676,7 @@ test.each([
 			device: String(row.id),
 			mode: "station" as const,
 			incarnation,
+			awaitTerminal: true as const,
 			preferenceOnly: true as const,
 		};
 
@@ -567,7 +686,9 @@ test.each([
 
 		expect(down).not.toHaveBeenCalled();
 		const saved = state === "idle" || state === "connected station";
-		expect(getConfig().wifi_modes?.[MAC]).toBe(saved ? "station" : "hotspot");
+		expect(getPersistedWifiAdapterMode(MAC)).toBe(
+			saved ? "station" : "hotspot",
+		);
 		expect(result).toEqual(
 			saved
 				? { success: true, applied: "station" }

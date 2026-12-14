@@ -46,10 +46,11 @@ import { onDestroy, untrack } from 'svelte';
 
 import { Button } from '$lib/components/ui/button';
 import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
-import { osCommand } from '$lib/rpc/async-operation.svelte';
+import { clearOperation, getOperationPhase, isOperationPending, osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
+import { CallTimeoutError, WIFI_MODE_RPC_TIMEOUT_MS } from '$lib/rpc/rpc-timeouts';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { invalidateWifiAdapterMode, refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
 
 import HotspotActivationConfirm from './HotspotActivationConfirm.svelte';
@@ -68,7 +69,7 @@ import {
 } from './wifi-adapter-mode-view';
 import { withWifiEntryRetry } from './wifi-entry-request';
 import { sameWifiRadio, type WifiRadioBinding, wifiRadioChanged } from './wifi-radio-binding';
-import { wifiModeOpKey } from './wifi-station-lock';
+import { wifiModeObservationOpKey, wifiModeOpKey } from './wifi-station-lock';
 
 interface Props {
 	view: WifiAdapterModeView;
@@ -136,6 +137,7 @@ let admissionOwner: WifiRadioBinding | undefined;
 let bindingUnsupported = $state(false);
 let reloaded = $state(false);
 let focusRecoveredGate = $state(false);
+let destroyed = false;
 
 function capture(): WifiRadioBinding {
 	return { device: view.device, incarnation: view.incarnation, link: getLinkEpoch(), session };
@@ -173,12 +175,12 @@ $effect.pre(() => {
 		previous = { ...binding, session };
 	});
 });
-onDestroy(() => { session += 1; admission?.abort(); });
+onDestroy(() => { destroyed = true; admission?.abort(); });
 
 const unavailable = $derived(view.options.filter((option) => !option.available));
 
 function openRetryGate(mode: WifiAdapterMode, disposition: 'first-consent' | 'reload' | 'unsupported') {
-	if (confirmation || consentBlocked || lockedReason !== undefined) return;
+	if (destroyed || confirmation || consentBlocked || lockedReason !== undefined) return;
 	focusRecoveredGate = shouldFocusRecoveredGate?.() === true;
 	if (disposition === 'unsupported') bindingUnsupported = true;
 	else reloaded = disposition === 'reload';
@@ -192,30 +194,44 @@ async function apply(
 	const original = capture();
 	if (lockedReason !== undefined || consentBlocked || incarnation !== original.incarnation ||
 		(mode !== 'station' && (!incarnation || view.degradedReason))) return;
+	const key = wifiModeOpKey(original.device, incarnation);
+	const observationKey = wifiModeObservationOpKey(original.device, incarnation);
+	if (isOperationPending(key) || isOperationPending(observationKey)) return;
+	clearOperation(observationKey);
 	const preferenceOnly = mode === 'station' && !stopConfirmed;
 	confirmation = undefined;
 	let replaced = false;
 	let crossedPeerTransition = false;
 	let observationMissing = false;
+	let abandonedRetry = false;
 	let firstConsentHandoff: (() => boolean) | undefined;
 	await osCommand({
-		key: wifiModeOpKey(original.device, incarnation),
+		key,
+		pendingTtlMs: WIFI_MODE_RPC_TIMEOUT_MS + 10_000,
+		confirmOnResolve: true,
 		classify: (result: SetWifiAdapterModeOutput) => firstConsentHandoff
 			? { ok: true, clear: true }
 			: classifyWifiMutation(result),
 		target: { mode, from: view.displayMode } satisfies WifiModeRequest,
 		rpc: async (handoff): Promise<SetWifiAdapterModeOutput> => {
-			const invoke = (token?: string) => rpc.wifi.setAdapterMode({
-				device: original.device, mode,
-				...(token !== undefined ? { incarnation: token } : {}),
-				...(preferenceOnly ? { preferenceOnly: true as const } : {}),
-			});
+			const invoke = async (token?: string): Promise<SetWifiAdapterModeOutput> => {
+				try {
+					const result = await rpc.wifi.setAdapterMode({
+						device: original.device, mode, awaitTerminal: true,
+						...(token !== undefined ? { incarnation: token } : {}),
+						...(preferenceOnly ? { preferenceOnly: true as const } : {}),
+					});
+					return result.accepted ? { success: false, error: 'not-confirmed' } : result;
+				} catch (error) {
+					if (error instanceof CallTimeoutError) return { success: false, error: 'not-confirmed' };
+					throw error;
+				}
+			};
 			if (mode === 'station') return invoke(incarnation);
 			admission?.abort();
 			const controller = new AbortController();
 			admission = controller;
 			admissionOwner = original;
-			const key = wifiModeOpKey(original.device, incarnation);
 			const owned = () => admission === controller && view.device === original.device &&
 				getLinkEpoch() === original.link;
 			const result = await withWifiEntryRetry(original, invoke, {
@@ -223,8 +239,11 @@ async function apply(
 				current: owned,
 				currentToken: () => view.incarnation,
 				canRetry: () => {
-					// The handoff first: it alone sees that this change already settled.
 					if (!current(original) || !handoff(key)) return false;
+					if (getOperationPhase(observationKey) !== 'idle') {
+						crossedPeerTransition = true;
+						return false;
+					}
 					if (answered || !startsApFromStation(view, mode)) return true;
 					// Recheck ownership at settlement before releasing this attempt.
 					firstConsentHandoff = () => handoff(key);
@@ -233,15 +252,20 @@ async function apply(
 				onReplacement: () => { replaced = handoff(key); },
 				onInterveningTransition: () => { crossedPeerTransition = true; },
 			});
+			abandonedRetry = !result && controller.signal.aborted;
 			observationMissing = !result && !controller.signal.aborted && owned();
 			return result ?? { success: false, error: 'binding-required' };
 		},
-		isCurrent: () => current(original) ? (firstConsentHandoff?.() ?? true)
+		isCurrent: () => !abandonedRetry && (current(original) ? (firstConsentHandoff?.() ?? true)
 			: (replaced && admissionOwner === original &&
-			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link),
+			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link)),
 		onResult: (result) => {
-			if (preferenceOnly && !result.success) void refreshWifiAdapterModes();
-			if (!crossedPeerTransition && mode !== 'station' && wifiRadioChanged(result)) {
+			if (preferenceOnly) {
+				if (result.success) invalidateWifiAdapterMode(original.device);
+				else void refreshWifiAdapterModes();
+			}
+			if (!crossedPeerTransition && getOperationPhase(observationKey) === 'idle' &&
+				mode !== 'station' && wifiRadioChanged(result)) {
 				// The host's pending lock included our own attempt until osCommand settled it.
 				openRetryGate(mode, observationMissing ? 'unsupported' : firstConsentHandoff ? 'first-consent' : 'reload');
 			}

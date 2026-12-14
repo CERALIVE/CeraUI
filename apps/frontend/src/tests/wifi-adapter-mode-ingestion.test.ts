@@ -35,7 +35,7 @@ import {
 	initAsyncOperations,
 } from "$lib/rpc/async-operation.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
-import { wifiModeOpKey } from "$main/network/wifi-station-lock";
+import { wifiModeObservationOpKey as wifiModeOpKey } from "$main/network/wifi-station-lock";
 
 const KEY = wifiModeOpKey("0");
 

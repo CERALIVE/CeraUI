@@ -132,23 +132,18 @@ revive a cancelled Save. Every delivered captured terminal drains its local
 reservation before filtering by the displayed token. Repeated token rotations
 therefore retain no records for terminals already delivered.
 
-A terminal outcome received before the retry prevents a resend; the existing
-confirmed or failed state remains visible.
-The abandoned retry does not replace that feedback with its earlier refusal.
-Attempt ownership belongs to one begin identity. A pending mode echo replaces
-that identity even when its key and target match, so a losing RPC cannot settle
-the winner displayed on its requesting client. The local-marker machinery is
-removed. All mode refusals before pending, including station contention and
-the transaction's own preflight checks, are private to their requester.
+A peer transition can veto the bounded admission retry, but it cannot settle
+the local attempt. Only that attempt's correlated reply can confirm or refuse
+it. The requesting picker keeps its prior mode and lock until that reply or
+its own timeout. All mode refusals before pending are private to the requester.
 
 Broadcast mode terminals carry the existing `seq` envelope. Private mode-error
 frames have no sequence and are consumed by the RPC client without entering
 subscription settlement; their correlated RPC result owns the local outcome.
-Broadcast terminals settle every observer regardless of reason, including busy
-outcomes and a reconnecting requester whose idle latch must be recreated. There
-is no foreign-DEVICE_BUSY filter. A newer sequenced mode success for the same
-incarnation also replaces a stale failure or timeout without replacing a
-pending attempt's owner. Configure keeps its separate asynchronous
+Broadcast terminals settle only the observation latch, regardless of reason.
+A sequenced preference-only save invalidates the offering and clears a prior
+failure or timeout for the same incarnation; it never confirms a pending
+request. Configure keeps its separate asynchronous
 terminal contract. The [protocol contract](WIFI-INCARNATION-PROTOCOL.md) records
 the routing and attempt rules.
 
@@ -163,8 +158,9 @@ Limited mode retains its existing degraded reason. Backend entry admission
 and in-operation checks use the radio lifetime. Composite and port-scoped
 identity remain separate changes.
 Old backends keep read-only hotspot display, Copy, and confirmed Stop.
-Backends that predate preference-only Station reject the new request rather
-than treating it as permission to stop.
+Older backends reject the picker's strict `awaitTerminal` opt-in. It never
+retries without the flag or falls back to unqualified Station. The dedicated
+Stop Hotspot control still uses the unchanged Stop RPC.
 This is an intentional compatibility limit, not full action parity.
 Token-aware asynchronous config/mode settlement requires P2's echoed outcome
 fields. A pre-release producer that emits row tokens but lacks those echoes

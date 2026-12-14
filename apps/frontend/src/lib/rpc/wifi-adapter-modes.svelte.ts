@@ -20,11 +20,29 @@ import type {
 	WifiAdapterModeEntry,
 	WifiAdapterModeStatus,
 } from "@ceraui/rpc/schemas";
+import {
+	wifiModeObservationOpKey,
+	wifiModeOpKey,
+} from "$main/network/wifi-station-lock";
 
+import { getOperationPhase } from "./async-operation.svelte";
 import { rpc } from "./client";
 
 let adapterModes = $state<WifiAdapterModeStatus | undefined>(undefined);
 let inFlight: Promise<void> | undefined;
+
+export function getDisplayedWifiModeOpKey(
+	device: string,
+	incarnation?: string,
+): string {
+	const local = wifiModeOpKey(device, incarnation);
+	const observation = wifiModeObservationOpKey(device, incarnation);
+	const phase = getOperationPhase(local);
+	return phase === "pending" ||
+		(phase !== "idle" && getOperationPhase(observation) !== "pending")
+		? local
+		: observation;
+}
 
 export function getWifiAdapterModes(): WifiAdapterModeStatus | undefined {
 	return adapterModes;
@@ -45,19 +63,26 @@ export function refreshWifiAdapterModes(): Promise<void> {
 	// The dispatch itself can throw SYNCHRONOUSLY (a transport that is not up, a
 	// double without the method). Callers run this from an `$effect`, where an
 	// escaping throw tears down the component rather than degrading the offering.
-	inFlight = Promise.resolve()
+	const pull = Promise.resolve()
 		.then(() => rpc.wifi.getAdapterModes())
 		.then((modes) => {
-			adapterModes = modes;
+			if (inFlight === pull) adapterModes = modes;
 		})
 		.catch(() => {
 			// A failed read says nothing about the adapter, so the previous answer
 			// stands. Replacing it with `{}` would report every mode as unoffered.
 		})
 		.finally(() => {
-			inFlight = undefined;
+			if (inFlight === pull) inFlight = undefined;
 		});
-	return inFlight;
+	inFlight = pull;
+	return pull;
+}
+
+export function invalidateWifiAdapterMode(device: string): void {
+	delete adapterModes?.[device]?.desired;
+	inFlight = undefined;
+	void refreshWifiAdapterModes();
 }
 
 /** Test/reset seam — also called from `resetState()` on a session teardown. */

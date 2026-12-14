@@ -15,9 +15,9 @@ import {
 	withWifiAdapterPolicyLocks,
 } from "./wifi-adapter-lock.ts";
 import {
-	getPersistedWifiAdapterMode,
 	persistWifiAdapterMode,
-} from "./wifi-adapter-mode.ts";
+	readWifiAdapterModeIntent,
+} from "./wifi-adapter-mode-intent.ts";
 import {
 	bindWifiAdapterOwner,
 	revokeWifiAdapterOwner,
@@ -76,7 +76,8 @@ export async function applyHotspotProfilePolicy(
 	]);
 	const write = observation.write ?? nmConnSetFields;
 	const mac = normalizeMacAddress(owner.split("@")[0]);
-	const intent = getPersistedWifiAdapterMode(owner);
+	const intent = readWifiAdapterModeIntent(owner);
+	const quietStation = intent === "quiet-station";
 	const station = observation.station || intent === "station";
 	const healthyTwins =
 		mac !== undefined &&
@@ -264,7 +265,7 @@ export async function applyHotspotProfilePolicy(
 								(!profile.mac ||
 									(pin !== undefined && candidate.permanentMac === pin)),
 						});
-				if (station || failedFirstStart) {
+				if (station || (failedFirstStart && !quietStation)) {
 					const activeIfnames = [...observation.active]
 						.filter(([, active]) => active === uuid)
 						.flatMap(([ifname]) => (ifname ? [ifname] : []));
@@ -319,7 +320,7 @@ export async function applyHotspotProfilePolicy(
 						if (!disconnected) return `could not deactivate ${uuid}`;
 						observation.active.set(ifname, null);
 					}
-				} else {
+				} else if (!quietStation) {
 					if (profile.autoconnect !== "yes") return undefined;
 					const phys = new Set(
 						[...observation.identities.values()]
@@ -348,7 +349,7 @@ export async function applyHotspotProfilePolicy(
 						requiresInventory = true;
 					}
 					if (!current()) return undefined;
-					if (getPersistedWifiAdapterMode(owner) === undefined) {
+					if (readWifiAdapterModeIntent(owner) === undefined) {
 						try {
 							persistWifiAdapterMode(owner, hybrid ? "hybrid" : "hotspot");
 						} catch (error: unknown) {

@@ -149,7 +149,8 @@ function makeDeps(
 		restoreMode: (macAddress, previous) => {
 			const config = getConfig();
 			const next = { ...(config.wifi_modes ?? {}) };
-			if (previous === undefined) delete next[macAddress];
+			if (previous === undefined || previous === "quiet-station")
+				delete next[macAddress];
 			else next[macAddress] = previous;
 			config.wifi_modes = next;
 		},
