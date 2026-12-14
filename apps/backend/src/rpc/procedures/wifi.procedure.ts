@@ -590,12 +590,9 @@ export const setWifiAdapterModeProcedure = authedProcedure
 			return { success: true, applied: input.mode };
 		}
 		return withWifiModeRequestRefusal(publishRefusal, () =>
-			setWifiAdapterMode(
-				input.device,
-				input.mode,
-				undefined,
-				input.preferenceOnly,
-			),
+			input.preferenceOnly
+				? setWifiAdapterMode(input.device, input.mode, undefined, true)
+				: setWifiAdapterMode(input.device, input.mode),
 		);
 	});
 
