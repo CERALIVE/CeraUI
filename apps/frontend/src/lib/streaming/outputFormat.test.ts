@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import en from "../../../../../packages/i18n/messages/en.json";
 import {
 	automaticCodec,
+	cameraStreamOffered,
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
@@ -168,6 +169,22 @@ describe("expectedOutputCodec", () => {
 	});
 });
 
+describe("cameraStreamOffered", () => {
+	it("is true only when the engine lists video-passthrough-on", () => {
+		expect(
+			cameraStreamOffered({
+				...caps(),
+				features: ["video-passthrough", "video-passthrough-on"],
+			}),
+		).toBe(true);
+		expect(
+			cameraStreamOffered({ ...caps(), features: ["video-passthrough"] }),
+		).toBe(false);
+		expect(cameraStreamOffered(caps())).toBe(false);
+		expect(cameraStreamOffered(undefined)).toBe(false);
+	});
+});
+
 describe("resolveRoute before start (first match wins)", () => {
 	it("a saved legacy force predicts what auto does: it starts as auto", () => {
 		expect(resolveRoute(preStart({ passthrough: "force" }))).toMatchObject({
@@ -177,7 +194,7 @@ describe("resolveRoute before start (first match wins)", () => {
 		expect(
 			resolveRoute(preStart({ passthrough: "force", balancer: "fixed" }))
 				.outcome,
-		).toBe("willTryUntouched");
+		).toBe("sameFormatFixed");
 	});
 
 	it("a saved legacy force with any other source is converted, never refused", () => {
@@ -195,14 +212,44 @@ describe("resolveRoute before start (first match wins)", () => {
 		});
 	});
 
-	it("willTryUntouched: balancer fixed, no saved off, and a source that offers the output codec", () => {
-		expect(resolveRoute(preStart({ balancer: "fixed" })).outcome).toBe(
-			"willTryUntouched",
-		);
+	it("willTryUntouched: a saved on the engine honors, a fixed bitrate, and a source that offers the output codec", () => {
 		expect(
-			resolveRoute(preStart({ balancer: "fixed", passthrough: "auto" }))
-				.outcome,
+			resolveRoute(
+				preStart({
+					balancer: "fixed",
+					passthrough: "on",
+					cameraStreamOffered: true,
+				}),
+			).outcome,
 		).toBe("willTryUntouched");
+	});
+
+	it("sameFormatFixed: only the operator's on lets the camera set the bitrate", () => {
+		for (const passthrough of [undefined, "auto", "force", "off"] as const) {
+			expect(
+				resolveRoute(
+					preStart({
+						balancer: "fixed",
+						passthrough,
+						cameraStreamOffered: true,
+					}),
+				).outcome,
+				passthrough,
+			).toBe("sameFormatFixed");
+		}
+		// An engine that does not honor on is sent auto, so it re-encodes.
+		expect(
+			resolveRoute(preStart({ balancer: "fixed", passthrough: "on" })).outcome,
+		).toBe("sameFormatFixed");
+	});
+
+	it("a saved on still re-encodes under adaptive bitrate or from another format", () => {
+		const on = { passthrough: "on", cameraStreamOffered: true } as const;
+		expect(resolveRoute(preStart(on)).outcome).toBe("sameFormatAdapted");
+		expect(
+			resolveRoute(preStart({ ...on, balancer: "fixed", source: MJPEG_CAM }))
+				.outcome,
+		).toBe("converted");
 	});
 
 	it("sameFormatFixed: a saved off keeps a fixed-bitrate same-format source re-encoded", () => {

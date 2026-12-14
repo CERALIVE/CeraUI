@@ -52,9 +52,22 @@ export interface RouteInput {
 	outputCodec: string;
 	balancer: BalancerAlgorithm | undefined;
 	passthrough: VideoPassthrough | undefined;
+	/** The engine honors a saved `on` ({@link cameraStreamOffered}). */
+	cameraStreamOffered?: boolean;
 	source: StreamSource | undefined;
 	/** The engine's realized encode; present only while live. */
 	activeEncode?: ActiveEncode | null;
+}
+
+// The `get-capabilities.features` token of an engine that honors
+// `video_passthrough: on`. Kept local so the federated bundle stays self-contained.
+const VIDEO_PASSTHROUGH_ON_FEATURE = "video-passthrough-on";
+
+/** Whether the engine can send the camera's own stream once the operator turns it on. */
+export function cameraStreamOffered(
+	caps: CapabilitiesMessage | undefined,
+): boolean {
+	return caps?.features?.includes(VIDEO_PASSTHROUGH_ON_FEATURE) === true;
 }
 
 export function automaticCodec(
@@ -180,9 +193,14 @@ export function resolveRoute(input: RouteInput): ResolvedRoute {
 	const offers = inputCodec === outputCodec;
 	const route = (outcome: RouteOutcome) =>
 		withOptional({ outcome, outputCodec }, inputCodec);
-	// A saved legacy force starts as auto, so it predicts the auto route.
 	if (inputCodec === undefined) return route("encoded");
-	if (fixed && input.passthrough !== "off" && offers)
+	// Only the operator's `on`, on an engine that honors it, sends the camera's stream.
+	if (
+		fixed &&
+		input.passthrough === "on" &&
+		input.cameraStreamOffered === true &&
+		offers
+	)
 		return route("willTryUntouched");
 	if (offers) return route(fixed ? "sameFormatFixed" : "sameFormatAdapted");
 	return route("converted");

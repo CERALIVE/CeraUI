@@ -360,11 +360,29 @@ describe("EncoderDialog — the route line", () => {
 		);
 	});
 
-	it("reads willTryUntouched once the adaptive switch is off", async () => {
-		mount();
+	it("reads willTryUntouched only once the camera's own stream is turned on with a fixed bitrate", async () => {
+		mount({
+			capabilities: {
+				platform: {
+					supports_h265: true,
+					hardware_accelerated: true,
+					max_resolution: "2160p",
+				},
+				encoder: {
+					codecs: ["H264", "H265"],
+					bitrate_range: { min: 500, max: 50000, unit: "kbps" },
+				},
+				sources: [],
+				features: ["video-passthrough-on"],
+			},
+		});
 
 		await fireEvent.click(q("encoder-adaptive") as HTMLElement);
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"sameFormatFixed",
+		);
 
+		await fireEvent.click(q("encoder-camera-stream") as HTMLElement);
 		const route = q("encoder-route");
 		expect(route?.getAttribute("data-route")).toBe("willTryUntouched");
 		expect(route?.textContent).toContain(

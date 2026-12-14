@@ -127,7 +127,7 @@ const BASE_CONFIG: RuntimeConfig = {
 	max_br: 8000,
 	srt_latency: 2000,
 };
-const PASSTHROUGH_VALUES = [undefined, "auto", "force", "off"] as const;
+const PASSTHROUGH_VALUES = [undefined, "auto", "force", "off", "on"] as const;
 const CODEC_VALUES = [undefined, "h264", "h265"] as const;
 const BALANCER_VALUES = [undefined, "adaptive", "fixed", "aimd"] as const;
 
@@ -148,9 +148,12 @@ describe("saved format settings stay pinned in the start request", () => {
 					if (video_passthrough === undefined) {
 						expect(params).not.toHaveProperty("video_passthrough");
 					} else {
-						// A saved legacy force starts as auto.
+						// A saved legacy force starts as auto, and so does a saved on when
+						// the engine has not listed video-passthrough-on.
 						expect(params.video_passthrough).toBe(
-							video_passthrough === "force" ? "auto" : video_passthrough,
+							video_passthrough === "force" || video_passthrough === "on"
+								? "auto"
+								: video_passthrough,
 						);
 					}
 					if (video_codec === undefined) {

@@ -1,10 +1,11 @@
 // Pure, rune-free derivation of the RESOLVED same-codec passthrough mode for the
 // pre-start Encoder disclosure and the bitrate-slider gate (Todo 18, part d).
 //
-// The engine's honest policy (cerastream Todo 16): under `auto`, an ACTIVE adaptive
-// bitrate loop forces transcode (a passed-through camera stream can't have its
-// bitrate driven), so passthrough only appears for a fixed-bitrate session. `off`
-// always transcodes, and a saved legacy `force` starts as `auto`.
+// The engine's honest policy (cerastream Todo 16): only the operator's `on` passes
+// the camera's stream through, and an ACTIVE adaptive bitrate loop still forces
+// transcode (a passed-through camera stream can't have its bitrate driven), so
+// passthrough only appears for a fixed-bitrate session. `auto`, `off` and a saved
+// legacy `force` always transcode.
 
 import type {
 	DeviceMode,
@@ -42,8 +43,7 @@ export interface PassthroughInputs {
 }
 
 export function resolvePassthroughMode(i: PassthroughInputs): PassthroughMode {
-	if (i.setting === "off") return "transcode";
-	return i.sourceOffersOutputCodec && !i.adaptiveActive
+	return i.setting === "on" && i.sourceOffersOutputCodec && !i.adaptiveActive
 		? "passthrough"
 		: "transcode";
 }

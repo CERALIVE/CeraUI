@@ -441,15 +441,22 @@ must keep that ABI.
   saved balancer of `adaptive`, `aimd` or none and writes `fixed` or `adaptive`
   only when the operator flips it. It is disabled while live, beside the
   "Applies on next start" text.
+- The switch `encoder-camera-stream` ("Send the camera's stream untouched") is
+  shown only with adaptive bitrate off, on an engine that lists
+  `video-passthrough-on`. Its text says the camera sets the bitrate and the
+  bitrate limit does not apply. On saves `video_passthrough: 'on'`; off returns
+  to the saved value, or `auto` from a saved `on`. It is disabled while live.
+  Nothing else lets the camera set the bitrate (owner decision, 2026-12-14).
 - The route line `encoder-route` (`data-route` names the outcome) comes from
   `resolveRoute` in `apps/frontend/src/lib/streaming/outputFormat.ts`: the
   engine's active encode and its `route_reason` while live, the saved
-  passthrough, the adaptive switch and the active source before start. A saved
-  `force` starts as `auto`, so it predicts the route auto takes. The encoder row
-  in `output-card` shows the same line.
-- A Save writes only the format keys the operator changed. `video_passthrough`
-  is never written by Save: a saved `force` or `off` shows the notice
-  `encoder-legacy-passthrough` with the button
+  passthrough, the adaptive switch and the active source before start. It
+  predicts `willTryUntouched` only for a saved `on` the engine honors; `auto`
+  and a saved `force` predict a re-encode. The encoder row in `output-card`
+  shows the same line.
+- A Save writes only the format keys the operator changed; `video_passthrough`
+  only when the camera-stream switch was flipped. A saved `force` or `off` shows
+  the notice `encoder-legacy-passthrough` with the button
   `encoder-legacy-passthrough-reset`, which saves `video_passthrough: 'auto'` on
   its own. The federated Encoder bundle reads the host's `balancer` and
   `video_passthrough` and resets through `host.setConfig`; the ABI stays 1.

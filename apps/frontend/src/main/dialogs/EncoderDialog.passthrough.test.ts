@@ -11,12 +11,14 @@
  *    force notice.
  *  - auto → the adaptive switch on, the same-format route, no notice.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type {
 	ActiveEncode,
+	CapabilitiesMessage,
 	CaptureStreamSource,
 	SourcesMessage,
 } from "@ceraui/rpc/schemas";
-import { render } from "@testing-library/svelte";
+import { fireEvent, render } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import {
 	afterEach,
@@ -334,5 +336,95 @@ describe("EncoderDialog — saved passthrough, route line + bitrate gate", () =>
 		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
 			"sameFormatAdapted",
 		);
+	});
+});
+
+// An engine that honors `video_passthrough: on` lists video-passthrough-on.
+const CAMERA_STREAM_CAPS = {
+	platform: {
+		supports_h265: true,
+		hardware_accelerated: true,
+		max_resolution: "2160p",
+	},
+	encoder: {
+		codecs: ["H264", "H265"],
+		bitrate_range: { min: 500, max: 50000, unit: "kbps" },
+	},
+	sources: [],
+	features: ["video-passthrough", "video-passthrough-on"],
+} as unknown as CapabilitiesMessage;
+
+function openOn(
+	saved: { balancer: string; video_passthrough: string },
+	capabilities?: CapabilitiesMessage,
+): void {
+	reactiveSources.value = sourcesMessage([UVC_H264]);
+	reactiveConfig.value = {
+		source: "uvc-0",
+		pipeline: "libuvch264",
+		video_codec: "h264",
+		...saved,
+	} as never;
+	render(EncoderDialog, {
+		props: {
+			open: true,
+			config: encoderConfig({ codec: "h264" }),
+			...(capabilities === undefined ? {} : { capabilities }),
+		},
+	});
+	flushSync();
+}
+
+describe("EncoderDialog — the camera's own stream is the operator's choice", () => {
+	it("with a fixed bitrate the switch says the limit stops applying, and only turning it on predicts the untouched route", async () => {
+		openOn(
+			{ balancer: "fixed", video_passthrough: "auto" },
+			CAMERA_STREAM_CAPS,
+		);
+
+		const toggle = q("encoder-camera-stream");
+		expect(toggle?.getAttribute("aria-checked")).toBe("false");
+		expect(document.body.textContent).toContain(
+			m["live.encoder.cameraStream.hint"](),
+		);
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"sameFormatFixed",
+		);
+
+		await fireEvent.click(toggle as HTMLElement);
+		expect(toggle?.getAttribute("aria-checked")).toBe("true");
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"willTryUntouched",
+		);
+	});
+
+	it("an engine that does not honor on shows no switch and predicts a re-encode", () => {
+		openOn({ balancer: "fixed", video_passthrough: "on" });
+
+		expect(q("encoder-camera-stream")).toBeNull();
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"sameFormatFixed",
+		);
+	});
+
+	it("adaptive bitrate hides the switch and keeps the picture re-encoded", () => {
+		openOn(
+			{ balancer: "adaptive", video_passthrough: "on" },
+			CAMERA_STREAM_CAPS,
+		);
+
+		expect(q("encoder-camera-stream")).toBeNull();
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"sameFormatAdapted",
+		);
+	});
+
+	it("is locked while streaming, like the adaptive switch", () => {
+		engine.isStreaming = true;
+		openOn({ balancer: "fixed", video_passthrough: "on" }, CAMERA_STREAM_CAPS);
+
+		expect(
+			(q("encoder-camera-stream") as HTMLButtonElement | null)?.disabled,
+		).toBe(true);
 	});
 });

@@ -71,8 +71,9 @@ export interface EncoderConfig {
 	// The bitrate balancer, same in/out rule: OUT only when the operator flipped
 	// the adaptive switch (`adaptive` or `fixed`); a saved `aimd` is never rewritten.
 	balancer?: BalancerAlgorithm;
-	// The saved same-codec passthrough policy, IN only (a hosted mount's seed). The
-	// dialog never writes it on Save; its reset is a separate save.
+	// The saved same-codec passthrough policy, same in/out rule: OUT only when the
+	// operator flipped the camera-stream switch (`on`, or back off). The legacy
+	// notice's reset is a separate save.
 	passthrough?: VideoPassthrough;
 	// What the engine does when a backup camera cannot deliver the stream's rate
 	// or size (`retime` repeats frames, `adapt` follows the camera). Present on
@@ -152,6 +153,7 @@ import {
 } from '$lib/streaming/capture-modes';
 import {
 	automaticCodec,
+	cameraStreamOffered,
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
@@ -214,6 +216,7 @@ const capabilities = $derived(capabilitiesOverride ?? getCapabilities());
 const failoverPolicyOffered = $derived(
 	capabilities?.features?.includes(FAILOVER_RATE_POLICY_FEATURE) === true,
 );
+const cameraOffered = $derived(cameraStreamOffered(capabilities));
 const platformCaps = $derived(capabilities?.platform ?? platformCapsForHardware(hardware));
 // Bitrate clamps to the board's real window (encoder.bitrate_range), falling
 // back to the schema-wide range only until the contract arrives.
@@ -269,9 +272,10 @@ const effectiveBalancer = $derived<BalancerAlgorithm | undefined>(
 	balancerChanged ? (localAdaptive ? 'adaptive' : 'fixed') : seededBalancer,
 );
 
-// The saved same-codec passthrough policy. Never written on Save; the notice's
-// reset saves `auto` on its own.
+// The saved same-codec passthrough policy. Save writes it only when the operator
+// flipped the camera-stream switch; the legacy notice's reset saves `auto` on its own.
 let localPassthrough = $state<VideoPassthrough>('auto');
+let seededPassthrough = $state<VideoPassthrough>('auto');
 let resettingPassthrough = $state(false);
 
 // Backup-camera rate policy. `retime` is the device's own default, so an
@@ -343,6 +347,7 @@ function seedFormat(): void {
 	localCodec = saved ? saved.video_codec : (config?.codec ?? undefined);
 	seededBalancer = saved ? saved.balancer : config?.balancer;
 	localPassthrough = (saved ? saved.video_passthrough : config?.passthrough) ?? 'auto';
+	seededPassthrough = localPassthrough;
 	seededCodec = localCodec;
 	localAdaptive = seededBalancer !== 'fixed';
 }
@@ -382,6 +387,7 @@ const route = $derived(
 		outputCodec: expectedOutputCodec(localCodec, capabilities, platformCaps),
 		balancer: effectiveBalancer,
 		passthrough: localPassthrough,
+		cameraStreamOffered: cameraOffered,
 		source: activeSource,
 		activeEncode: isStreaming ? activeEncode : null,
 	}),
@@ -409,6 +415,14 @@ const legacyPassthrough = $derived(
 	localPassthrough === 'force' || localPassthrough === 'off' ? localPassthrough : undefined,
 );
 
+// Sending the camera's own stream means the camera sets the bitrate, so it is the
+// operator's explicit choice, offered only with a fixed bitrate on an engine that
+// honors it. Turning it off returns to the saved value, or `auto` from a saved `on`.
+function setCameraStream(on: boolean): void {
+	if (on) localPassthrough = 'on';
+	else localPassthrough = seededPassthrough === 'on' ? 'auto' : seededPassthrough;
+}
+
 function setManual(on: boolean): void {
 	if (!on) {
 		localCodec = undefined;
@@ -422,7 +436,10 @@ async function resetPassthrough(): Promise<void> {
 	if (!onResetPassthrough || resettingPassthrough) return;
 	resettingPassthrough = true;
 	try {
-		if (await onResetPassthrough()) localPassthrough = 'auto';
+		if (await onResetPassthrough()) {
+			localPassthrough = 'auto';
+			seededPassthrough = 'auto';
+		}
 	} finally {
 		resettingPassthrough = false;
 	}
@@ -594,6 +611,7 @@ function handleSave() {
 		bitrateOverlay: localOverlay !== seededOverlay ? localOverlay : undefined,
 		...(localCodec !== seededCodec ? { codec: localCodec ?? null } : {}),
 		...(balancerChanged ? { balancer: localAdaptive ? 'adaptive' : 'fixed' } : {}),
+		...(localPassthrough !== seededPassthrough ? { passthrough: localPassthrough } : {}),
 		...(failoverPolicyOffered && localFailoverPolicy !== seededFailoverPolicy
 			? { failoverRatePolicy: localFailoverPolicy }
 			: {}),
@@ -796,6 +814,29 @@ function handleSave() {
 						<p class="text-muted-foreground text-xs">{m["live.encoder.adaptive.offHint"]()}</p>
 					{/if}
 				</div>
+				{#if cameraOffered && !localAdaptive}
+					<div class="space-y-1 p-3">
+						<div class="flex min-h-[44px] items-center justify-between gap-3">
+							<Label class="flex-1 cursor-pointer text-sm font-medium" for="encoder-camera-stream">
+								{m["live.encoder.cameraStream.title"]()}
+							</Label>
+							<Switch
+								aria-describedby="encoder-camera-stream-hint"
+								checked={localPassthrough === 'on'}
+								data-testid="encoder-camera-stream"
+								disabled={isStreaming}
+								id="encoder-camera-stream"
+								onCheckedChange={setCameraStream}
+							/>
+						</div>
+						<p class="text-muted-foreground text-xs" id="encoder-camera-stream-hint">
+							{m["live.encoder.cameraStream.hint"]()}
+						</p>
+						{#if isStreaming}
+							<AppliesNextStart label={m["live.encoder.appliesNextStart"]()} show={true} />
+						{/if}
+					</div>
+				{/if}
 			</div>
 			<div
 				class="flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-xs {route.outcome === 'untouched'

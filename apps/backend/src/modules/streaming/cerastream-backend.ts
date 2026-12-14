@@ -2850,7 +2850,7 @@ export class CerastreamBackend implements StreamingBackend {
 		codec?: "h264" | "h265";
 		resolution?: string;
 		framerate?: number;
-		video_passthrough?: "auto" | "force" | "off";
+		video_passthrough?: StartParams["video_passthrough"];
 		audio?: StartParams["audio"];
 	} {
 		const inputId = pinVideoInput
@@ -2864,14 +2864,18 @@ export class CerastreamBackend implements StreamingBackend {
 			...(config.video_codec !== undefined
 				? { codec: config.video_codec }
 				: {}),
-			// A saved legacy `force` starts as `auto`: the engine would refuse a Start it
-			// cannot pass through, and drop adaptive bitrate for one it can.
+			// Only the operator's saved `on` sends the camera's own stream, and only to an
+			// engine that honors it. Anything else, a legacy `force` included, starts as
+			// `auto` or `off`, which re-encode at the operator's bitrate.
 			...(config.video_passthrough !== undefined
 				? {
 						video_passthrough:
-							config.video_passthrough === "force"
-								? "auto"
-								: config.video_passthrough,
+							config.video_passthrough === "on" &&
+							engineAdvertises("video-passthrough-on")
+								? "on"
+								: config.video_passthrough === "off"
+									? "off"
+									: "auto",
 					}
 				: {}),
 			...(config.resolution !== undefined

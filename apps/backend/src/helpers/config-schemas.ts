@@ -152,7 +152,7 @@ export const videoCodecSchema = z.enum(["h264", "h265"]);
 
 // Same-codec passthrough policy — defined locally to keep this schema free of an
 // engine-binding dependency. Mirrors the @ceraui/rpc videoPassthroughSchema.
-export const videoPassthroughSchema = z.enum(["auto", "force", "off"]);
+export const videoPassthroughSchema = z.enum(["auto", "force", "off", "on"]);
 
 export type Resolution = z.infer<typeof resolutionSchema>;
 export type Framerate = z.infer<typeof framerateSchema>;

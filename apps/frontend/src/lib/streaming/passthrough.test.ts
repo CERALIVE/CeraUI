@@ -37,21 +37,41 @@ describe("resolvePassthroughMode", () => {
 		).toBe("transcode");
 	});
 
-	it("auto passes through on a matching source when adaptive is inactive", () => {
+	it("on passes through on a matching source when adaptive is inactive", () => {
 		expect(
 			resolvePassthroughMode({
 				...base,
-				setting: "auto",
+				setting: "on",
 				adaptiveActive: false,
 			}),
 		).toBe("passthrough");
-	});
-
-	it("auto transcodes when the source cannot offer the output codec", () => {
 		expect(
 			resolvePassthroughMode({
 				...base,
-				setting: "auto",
+				setting: "on",
+				adaptiveActive: true,
+			}),
+		).toBe("transcode");
+	});
+
+	it("only on passes through: auto and a legacy force re-encode at a fixed bitrate", () => {
+		for (const setting of ["auto", "force"] as const) {
+			expect(
+				resolvePassthroughMode({
+					...base,
+					setting,
+					adaptiveActive: false,
+				}),
+				setting,
+			).toBe("transcode");
+		}
+	});
+
+	it("on transcodes when the source cannot offer the output codec", () => {
+		expect(
+			resolvePassthroughMode({
+				...base,
+				setting: "on",
 				adaptiveActive: false,
 				sourceOffersOutputCodec: false,
 			}),
@@ -66,13 +86,6 @@ describe("resolvePassthroughMode", () => {
 				adaptiveActive: true,
 			}),
 		).toBe("transcode");
-		expect(
-			resolvePassthroughMode({
-				...base,
-				setting: "force",
-				adaptiveActive: false,
-			}),
-		).toBe("passthrough");
 	});
 
 	it("a saved legacy force on a non-matching source transcodes, never refuses", () => {
