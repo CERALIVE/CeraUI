@@ -20,7 +20,9 @@ They add no probes, timers, thresholds or hysteresis.
   Pure reconciliation itself emits nothing.
 - `lifecycle-indicators.ts` uses the existing `all-links-down` transition result
   for `bond_all_links_down` and `bond_links_recovered`, carrying the configured
-  link count. Stream stop clears silently.
+  link count. Stream stop clears silently. Link telemetry leaves bond activity
+  unknown while a newly started bond is still registering (see
+  `broadcast-events.md`), so registration emits nothing.
 - `gateways.ts` records the existing offline claim and proven-connectivity
   retractions as `internet_lost` and `internet_restored`. Repeated verdicts
   emit nothing. A healthy initial observation emits nothing. Excluded-default
