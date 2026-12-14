@@ -192,6 +192,7 @@ export async function startStream(
 	configOverride: Partial<RuntimeConfig> | undefined,
 	startAudio: StartAudio,
 	snapshot?: RuntimeConfig,
+	relaySelectionCurrent?: () => boolean,
 ): Promise<StartStreamResult> {
 	assertStreamLaunchOwnership();
 	// The preview-encoder fence, and the reason it lives HERE. The engine fixes
@@ -305,6 +306,13 @@ export async function startStream(
 		defaultBindMapSpawnDeps(() => admittedBond),
 	);
 	assertStreamLaunchOwnership();
+	const assertRelaySelection = () => {
+		if (relaySelectionCurrent?.() === false)
+			throw new StreamStartFailure(
+				typedStartFailure(attemptId, "params", "start_invalid"),
+			);
+	};
+	assertRelaySelection();
 	const transaction = createLaunchTransaction(attemptId, {
 		warn: (message, meta) => logger.warn(message, meta),
 	});
@@ -368,6 +376,7 @@ export async function startStream(
 				// Auto's launch copy can read "No audio" without the operator picking it.
 				audioOff,
 				pinVideoInput: snapshot !== undefined || configOverride !== undefined,
+				...(relaySelectionCurrent !== undefined && { assertRelaySelection }),
 				...(profileRestart !== undefined && {
 					latencyAtDispatch: () => {
 						dispatchedProfile =

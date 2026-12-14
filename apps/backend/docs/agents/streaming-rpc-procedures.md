@@ -56,6 +56,14 @@ shared, server-owned config snapshot.
 
 `setConfig` writes the provided fields onto the running config (same relay/manual mutual-exclusion logic as `updateConfig`, minus DNS/pipeline validation), then calls `saveConfig` and broadcasts a `config` message. Use this for all config-only dialogs that must not start the stream.
 
+Subscription preload selects the server and account, not a Stream ID override.
+Start reads the account's current key unless a non-empty override is saved.
+Older values in the override field have no origin marker and are left intact.
+Managed Start rechecks the catalog owner and selected account before saving
+config and again before dispatch to the engine. If the account disappears, is
+disabled, or its automatically selected key changes, retry Start with the
+current selection. A key-only change does not invalidate an explicit override.
+
 On a stream with audio, Audio Settings sends only `reloadAudioDelay`. The
 procedure admits one delay write at a time and checks that the same live
 session still owns the receipt. After reattaching to a legacy peer, a cached
@@ -277,6 +285,10 @@ remains optional: when neither the request nor persisted config states one,
 validation leaves it absent so cerastream applies its engine default; an explicitly
 stated codec is still checked against the supported codec registry. Keep the merge
 below the RPC layer so every start origin receives identical behavior.
+
+The SRTLA and RIST endpoint resolvers reject a selected managed-relay account
+that is missing or disabled before choosing a stream ID. An explicit stream ID
+override does not bypass that check. Manual endpoints keep their existing rules.
 
 A profile push saves its settings even when an operator Stop is pending. Only
 the push that owns and settles its own reconfigure Stop may restart, and only

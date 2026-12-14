@@ -154,6 +154,7 @@ export async function autoStartStream(
 				undefined,
 				startAudio,
 				config,
+				c.relaySelectionCurrent,
 			);
 			if (!launched.success) {
 				throw new StreamStartFailure(

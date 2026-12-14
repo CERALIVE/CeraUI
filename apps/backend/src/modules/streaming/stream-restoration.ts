@@ -338,6 +338,8 @@ async function defaultLaunch(
 							attemptId,
 							config,
 							startAudio,
+							undefined,
+							resolved.relaySelectionCurrent,
 						);
 					const launched = await send(launchConfig)
 						.catch((error: unknown) => {
