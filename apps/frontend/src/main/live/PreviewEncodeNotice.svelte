@@ -23,6 +23,8 @@ import { getCapabilities, getConfig, getStatus } from '$lib/rpc/subscriptions.sv
 
 import { derivePreviewEncodeView } from './preview-encode-state';
 
+const { summary = false }: { summary?: boolean } = $props();
+
 const view = $derived(
 	derivePreviewEncodeView(getCapabilities(), getStatus()?.preview_encoder_realized, getConfig()),
 );
@@ -41,7 +43,14 @@ function announceAfterMount(_region: HTMLElement) {
 }
 </script>
 
-{#if view.visible}
+{#if summary}
+	{#if view.visible && view.fallback}
+		<span data-testid="preview-encode-warning">
+			<TriangleAlert aria-hidden="true" class="text-status-warning size-4" />
+			<span class="sr-only">{m["live.preview.encode.fallbackTitle"]()}</span>
+		</span>
+	{/if}
+{:else if view.visible}
 	<div
 		class={announced && view.fallback ? 'order-last w-full' : 'sr-only'}
 		data-testid="preview-encode-fallback-region"

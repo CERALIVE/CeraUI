@@ -50,6 +50,8 @@ Prepare the same frontend and checksum/metadata-checked sender artifacts as CI:
 ```bash
 set -euo pipefail
 bun install --frozen-lockfile
+export CERAUI_BUILD_ID="$(bun scripts/ci/visual-container.mjs build-id)"
+test -n "$CERAUI_BUILD_ID"
 bun run build:frontend
 sender_step="$(bun scripts/ci/visual-container.mjs sender)"
 bash -euo pipefail -c "$sender_step"
@@ -62,8 +64,9 @@ bash scripts/ci/run-visual-pr.sh \
 bun run test:e2e:visual:container
 ```
 
-The container wrapper reads its image digest directly from Build Check's
-`test-visual.container.image`. It copies the current source and prepared
+The container wrapper reads its image digest and backend build ID from Build
+Check's `test-visual` job. Build the frontend with that same ID as shown above
+so the UI does not report a stale build. It copies the current source and prepared
 artifacts into a fresh `node_modules/.cache/visual-container/run.*` directory
 (outside Bun's test discovery), mounts the
 verified host Bun/Node binaries read-only, and installs the locked dependencies
@@ -147,6 +150,8 @@ container options and environment. Install Bun 1.4.5 and Node 26, then:
 
 ```bash
 bun install --frozen-lockfile
+export CERAUI_BUILD_ID="$(bun scripts/ci/visual-container.mjs build-id)"
+test -n "$CERAUI_BUILD_ID"
 bun run build:frontend
 # Prepare dist/ci-runtime with the exact checksum/metadata-checked srtla payload
 # from Build Check's "Prepare pinned srtla-send runtime" step.
