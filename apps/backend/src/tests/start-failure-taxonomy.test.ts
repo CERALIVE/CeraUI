@@ -281,6 +281,63 @@ describe("classifyStartFailure — table over every known failure site", () => {
 		expect(failure.captureCause).toBeUndefined();
 	});
 
+	const mixRefusal = "audio device not found: hw:CARD=rockchiphdmiin";
+	const mixRefusalCode = "cerastream.audio.device_not_found";
+
+	test("reports a missing Start mix input and preserves the engine diagnostic", () => {
+		const failure = classifyStartFailure(
+			"start-rpc",
+			new CerastreamRpcError(-32006, mixRefusal, mixRefusalCode, null),
+			"att_mix",
+		);
+
+		expect(failure).toEqual({
+			attemptId: "att_mix",
+			phase: "start-rpc",
+			class: "audio_source_unavailable",
+			code: -32006,
+			message: mixRefusal,
+			retriable: false,
+		});
+	});
+
+	const otherMixErrors = [
+		["outside Start", "subscribe", -32006, mixRefusal, mixRefusalCode],
+		[
+			"with the wrong numeric code",
+			"start-rpc",
+			-32603,
+			mixRefusal,
+			mixRefusalCode,
+		],
+		[
+			"with the wrong data code",
+			"start-rpc",
+			-32006,
+			mixRefusal,
+			"cerastream.internal",
+		],
+		[
+			"with a different message",
+			"start-rpc",
+			-32006,
+			`engine failure: ${mixRefusal}`,
+			mixRefusalCode,
+		],
+	] as const;
+
+	for (const [name, phase, code, message, dataCode] of otherMixErrors) {
+		test(`an audio mix lookalike ${name} remains engine_internal`, () => {
+			const failure = classifyStartFailure(
+				phase,
+				new CerastreamRpcError(code, message, dataCode, null),
+				"att_mix",
+			);
+
+			expect(failure.class).toBe("engine_internal");
+		});
+	}
+
 	test("an unmapped/opaque error falls to engine_internal + a logged warning, never throws", () => {
 		const warnings: string[] = [];
 		const failure = classifyStartFailure(

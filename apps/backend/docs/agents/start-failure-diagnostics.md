@@ -17,6 +17,12 @@ message for diagnostics and does not inspect the text after the prefix. Other
 invalid-params refusals retain their current classification, including typed
 capture causes.
 
+A missing input in a saved mix can instead make Start return `-32006` with
+`error.data.code` equal to `cerastream.audio.device_not_found` and a message
+starting with `audio device not found: `. Only a Start RPC error matching all
+three fields maps to the same non-retriable audio class. The input ID remains
+in the logged diagnostic; other `-32006` replies remain `engine_internal`.
+
 **It reaches the LOG, never the primary toast.** The frontend used to concatenate
 `message` onto the localized failure toast; that shipped a raw JSON-RPC/ALSA
 string (`invalid params: audio-device-unavailable: ALSA capture device
