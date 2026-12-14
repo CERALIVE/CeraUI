@@ -60,13 +60,14 @@ error, warn and info (for both info and success).
 
 `emitEventOnce(code, params, key)` stores at most one record per key in the
 ring. Its ID is the code and a SHA-256 digest of the key, so the key (a stream
-ID) never enters the record. The stored row is its own receipt: the emitter
+or boot ID) never enters the record. The stored row is its own receipt: the emitter
 reads the ring for that ID first, so a crash between appending and
 remembering can neither duplicate nor lose it. It first publishes any open
 window for its subject, is never folded itself, takes the next sequence
 number and always requests sync. It returns `true` once the row is stored,
 now or earlier, and `false` when the store reports the write failed, so the
-caller can retry. `stream_config_change_ended` is its only producer.
+caller can retry. `stream_config_change_ended` (keyed by stream) and
+`previous_boot_unclean` (keyed by the previous boot) are its producers.
 
 `resetEventEmitterForTest(overrides?)` cancels timers, clears the sink and state,
 and provides clock, scheduler, boot reader, store and logger seams. The tests
@@ -83,7 +84,9 @@ After the guarded boot version log, `device-start.ts` collects the version
 context, appends it as an object to the boot ring, and emits flat
 `device_started` params. The classified boot list's journal `index === -1`
 supplies the previous identity, shutdown classification and unclean evidence.
-An unavailable list leaves the previous fields null; a failed boot append
+`device_started` records every backend start; `previous_boot_unclean` goes
+through the keyed path with the previous boot ID, so backend restarts within
+one boot report it once. An unavailable list leaves the previous fields null; a failed boot append
 does not suppress the independent events. Version collection failure remains
 owned by the noncritical boot guard.
 

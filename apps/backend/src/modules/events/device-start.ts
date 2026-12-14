@@ -25,9 +25,11 @@ export async function recordDeviceStart(): Promise<void> {
 			previous?.shutdown === "current" ? null : (previous?.shutdown ?? null),
 	});
 	if (previous?.shutdown === "unclean") {
-		emitDeviceEvent("previous_boot_unclean", {
-			bootId: previous.bootId,
-			evidence: previous.evidence,
-		});
+		// Once per finished boot, however often the backend restarts after it.
+		emitDeviceEvent(
+			"previous_boot_unclean",
+			{ bootId: previous.bootId, evidence: previous.evidence },
+			previous.bootId,
+		);
 	}
 }

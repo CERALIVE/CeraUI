@@ -711,6 +711,56 @@ describe("a new session before its encoder produces", () => {
 		});
 	});
 
+	test("does not warn on the duplicate first buffer, but does warn after frame flow stalls", () => {
+		let now = 1_000;
+		setHealthClockForTest(() => now);
+		ingestLivenessForTest(producing(1), now);
+
+		// Rock HDMI: the live edge and first telemetry sample saw the same buffer.
+		now = 1_013;
+		ingestLivenessForTest(producing(1), now);
+		const warming = broadcastHealthIfChanged();
+		expect(warming.state).toBe("unknown");
+		expect(warming.frames).toEqual({ advancing: null, count: 1 });
+		expect(warming.reason).toBeUndefined();
+
+		now = 3_017;
+		ingestLivenessForTest(producing(172), now);
+		expect(broadcastHealthIfChanged().state).toBe("healthy");
+
+		now = 5_017;
+		ingestLivenessForTest(producing(172), now);
+		expect(broadcastHealthIfChanged()).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 172 },
+			reason: { component: "frames", detail: "No frames advancing" },
+		});
+
+		// A lower counter in the same live session cannot re-arm its grace.
+		now = 5_518;
+		ingestLivenessForTest(producing(1), now);
+		expect(broadcastHealthIfChanged().frames).toEqual({
+			advancing: false,
+			count: 1,
+		});
+	});
+
+	test("warns at the original deadline if the initial buffer never advances", () => {
+		ingestLivenessForTest(producing(1), 1_000);
+		ingestLivenessForTest(producing(1), 1_021);
+		ingestLivenessForTest(producing(1), 3_023);
+		ingestLivenessForTest(producing(1), 5_025);
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS - 1);
+		expect(broadcastHealthIfChanged().frames.advancing).toBeNull();
+
+		setHealthClockForTest(() => 1_000 + FRAMES_FRESHNESS_MS);
+		expect(broadcastHealthIfChanged()).toMatchObject({
+			state: "degraded",
+			frames: { advancing: false, count: 1 },
+			reason: { component: "frames", detail: "No frames advancing" },
+		});
+	});
+
 	test("is no video once it fails to produce within the warm-up", () => {
 		ingestLivenessForTest(notProducing(0), 1_000);
 		ingestLivenessForTest(notProducing(0), 3_000);
