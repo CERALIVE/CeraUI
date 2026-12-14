@@ -1,5 +1,5 @@
 /**
- * Reactive status harness for PreviewEncodeFallbackNote.test.ts: a plain mock of
+ * Reactive status harness for PreviewEncodeNotice.test.ts: a plain mock of
  * `getStatus()` cannot re-render a mounted component, so the realized preview
  * encoder and the capabilities live in `$state` here and the mocked getters
  * read them.

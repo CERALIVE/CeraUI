@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures/index.js';
-import { bootstrapPreviewEncode } from './preview-encode-fixture.js';
+import { bootstrapPreviewEncode, openPreviewEncodeSetting } from './preview-encode-fixture.js';
 
 /**
  * T15 (iii) — hardware requested, software realized, reason `factory-missing`.
@@ -34,12 +34,9 @@ test.describe('preview hardware encode — factory-missing fallback', () => {
 		await expect(page.getByTestId('preview-encode-fallback-message')).toContainText(
 			"isn't installed",
 		);
-		// With the popover closed the settings button still says it.
-		await expect(page.getByTestId('preview-settings')).toHaveAttribute('data-fallback', 'true');
-		await expect(page.getByTestId('preview-settings-attention')).toBeVisible();
 	});
 
-	test('the toggle stays ON while the active line reports the SOFTWARE element', async ({
+	test('the toggle stays ON in Settings while Live reports SOFTWARE', async ({
 		page,
 	}) => {
 		await bootstrapPreviewEncode(page, {
@@ -51,10 +48,10 @@ test.describe('preview hardware encode — factory-missing fallback', () => {
 		// Requested and realized are shown as the two different facts they are: the
 		// request is still hardware (it persists, and the next start retries it),
 		// while the running session is honestly labelled software.
+		await expect(page.getByTestId('preview-encode-fallback')).toContainText('fell back to software');
+		await expect(page.getByTestId('preview-encode-active')).toHaveCount(0);
+		await openPreviewEncodeSetting(page);
 		await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute('aria-checked', 'true');
-		const active = page.getByTestId('preview-encode-active');
-		await expect(active).toHaveAttribute('data-mode', 'software');
-		await expect(active).toContainText('x264enc');
 	});
 
 	test('factory-missing names no property — there is no empty slot for one', async ({ page }) => {

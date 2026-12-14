@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The hardware-preview fallback stays in view with the settings popover closed:
- * a status region under the preview row, on a capable board only, carrying the
- * fallback title and reason, and empty while there is no fallback.
+ * The read-only preview encoder notice on Live: the encoder the engine REALIZED,
+ * never the request, and on a fallback a warning with the reason in a status
+ * region that stays mounted, on a capable board only.
  */
 import type {
 	CapabilitiesMessage,
@@ -31,7 +31,7 @@ import {
 	setHarnessRealized,
 } from "../../tests/fixtures/preview-encode-status-harness.svelte";
 
-import PreviewEncodeFallbackNote from "./PreviewEncodeFallbackNote.svelte";
+import PreviewEncodeNotice from "./PreviewEncodeNotice.svelte";
 
 const BASE_CAPS: CapabilitiesMessage = {
 	platform: {
@@ -57,10 +57,12 @@ const FALLBACK: PreviewEncoderRealized = {
 	fallback_reason: { code: "property-failure", property: "bps" },
 };
 
+function testid(container: HTMLElement, id: string): HTMLElement | null {
+	return container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+}
+
 function note(container: HTMLElement): HTMLElement | null {
-	return container.querySelector<HTMLElement>(
-		'[data-testid="preview-encode-fallback-note"]',
-	);
+	return testid(container, "preview-encode-fallback-region");
 }
 
 beforeEach(() => {
@@ -70,9 +72,9 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe("PreviewEncodeFallbackNote", () => {
+describe("PreviewEncodeNotice", () => {
 	it("keeps an empty status region mounted on a capable board", () => {
-		const { container } = render(PreviewEncodeFallbackNote);
+		const { container } = render(PreviewEncodeNotice);
 		const region = note(container);
 		expect(region?.getAttribute("role")).toBe("status");
 		expect(region?.textContent?.trim()).toBe("");
@@ -80,7 +82,7 @@ describe("PreviewEncodeFallbackNote", () => {
 
 	it("says the preview fell back, and why, without opening anything", async () => {
 		setHarnessRealized(FALLBACK);
-		const { container } = render(PreviewEncodeFallbackNote);
+		const { container } = render(PreviewEncodeNotice);
 		// Mounted empty, then filled, so a fallback present at mount is announced.
 		expect(note(container)?.textContent?.trim()).toBe("");
 		await new Promise((resolve) => setTimeout(resolve));
@@ -92,12 +94,12 @@ describe("PreviewEncodeFallbackNote", () => {
 
 	it("renders nothing on a board without the capability", () => {
 		setHarnessCapabilities(BASE_CAPS);
-		const { container } = render(PreviewEncodeFallbackNote);
+		const { container } = render(PreviewEncodeNotice);
 		expect(note(container)).toBeNull();
 	});
 
 	it("fills the region that was already mounted when a fallback arrives, and empties it after", async () => {
-		const { container } = render(PreviewEncodeFallbackNote);
+		const { container } = render(PreviewEncodeNotice);
 		await new Promise((resolve) => setTimeout(resolve));
 		flushSync();
 		const region = note(container);
@@ -119,7 +121,7 @@ describe("PreviewEncodeFallbackNote", () => {
 		// Status hydrates before capabilities: the fallback is known first.
 		setHarnessCapabilities(undefined);
 		setHarnessRealized(FALLBACK);
-		const { container } = render(PreviewEncodeFallbackNote);
+		const { container } = render(PreviewEncodeNotice);
 		await new Promise((resolve) => setTimeout(resolve));
 		flushSync();
 		expect(note(container)).toBeNull();
@@ -133,5 +135,74 @@ describe("PreviewEncodeFallbackNote", () => {
 		expect(note(container)?.textContent ?? "").toMatch(
 			/fell back to software/i,
 		);
+	});
+
+	it("draws no encoder line while nothing is realized (a request is not a reading)", () => {
+		const { container } = render(PreviewEncodeNotice);
+		expect(testid(container, "preview-encode-active")).toBeNull();
+		expect(container.textContent?.trim()).toBe("");
+	});
+
+	it.each([
+		["hardware", "mpph264enc", "Preview encoder: Hardware"],
+		["software", "x264enc", "Preview encoder: Software"],
+	] as const)(
+		"says the running preview encoder is %s, with no switch",
+		(mode, element, text) => {
+			setHarnessRealized({ realized_element: element, mode });
+			const { container } = render(PreviewEncodeNotice);
+			const active = testid(container, "preview-encode-active");
+			expect(active?.getAttribute("data-mode")).toBe(mode);
+			expect(active?.textContent?.trim()).toBe(text);
+			expect(container.querySelector('button, [role="switch"]')).toBeNull();
+			expect(testid(container, "preview-encode-fallback")).toBeNull();
+		},
+	);
+
+	it("reports the running encoder, not a request changed mid-stream", () => {
+		currentConfig = { previewEncode: "software" } as ConfigMessage;
+		setHarnessRealized({ realized_element: "mpph264enc", mode: "hardware" });
+		const { container } = render(PreviewEncodeNotice);
+		expect(
+			testid(container, "preview-encode-active")?.getAttribute("data-mode"),
+		).toBe("hardware");
+	});
+
+	it("draws no encoder line on a board without the capability", () => {
+		setHarnessCapabilities(BASE_CAPS);
+		setHarnessRealized({ realized_element: "x264enc", mode: "software" });
+		const { container } = render(PreviewEncodeNotice);
+		expect(testid(container, "preview-encode-active")).toBeNull();
+	});
+
+	it("names the exact refused property, and replaces the plain line", async () => {
+		setHarnessRealized(FALLBACK);
+		const { container } = render(PreviewEncodeNotice);
+		await new Promise((resolve) => setTimeout(resolve));
+		flushSync();
+		expect(
+			testid(container, "preview-encode-fallback")?.getAttribute("data-code"),
+		).toBe("property-failure");
+		expect(
+			testid(container, "preview-encode-fallback-property")?.textContent,
+		).toBe("bps");
+		expect(testid(container, "preview-encode-active")).toBeNull();
+	});
+
+	it("factory-missing has its own message and no slot for a property", async () => {
+		setHarnessRealized({
+			...FALLBACK,
+			fallback_reason: { code: "factory-missing" },
+		});
+		const { container } = render(PreviewEncodeNotice);
+		await new Promise((resolve) => setTimeout(resolve));
+		flushSync();
+		expect(
+			testid(container, "preview-encode-fallback")?.getAttribute("data-code"),
+		).toBe("factory-missing");
+		expect(
+			testid(container, "preview-encode-fallback-message")?.textContent ?? "",
+		).toMatch(/isn't installed/i);
+		expect(testid(container, "preview-encode-fallback-property")).toBeNull();
 	});
 });

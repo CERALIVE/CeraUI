@@ -18,12 +18,12 @@
  * toggle is pressed.
  *
  * The summary is the card's one "Preview" heading, so the canvas inside runs
- * untitled: its row says "Off" beside Start preview. `PreviewEncodeControl` hangs off
- * this host rather than off the canvas: it is a config + status surface with no
- * involvement in the socket, the token mint or the delivery-tier ladder, so it
- * goes into that row as a settings popover, and it renders nothing at all unless
- * the board published `preview_hw_capability`. A reported fallback also shows as
- * a short note under the row (`PreviewEncodeFallbackNote`), outside the popover.
+ * untitled: its row says "Off" beside Start preview. `PreviewEncodeNotice` hangs
+ * off this host rather than off the canvas: it only reads status, with no
+ * involvement in the socket, the token mint or the delivery-tier ladder. It says
+ * under that row which encoder the running preview uses, or why it fell back,
+ * and renders nothing at all unless the board published `preview_hw_capability`.
+ * The switch that chooses the encoder is in Settings (`PreviewEncodeSetting`).
  *
  * While it is open and the cockpit hands in a `placement`, `LayoutDesigner` is
  * drawn over the picture so the second input can be placed on it. The open
@@ -36,8 +36,7 @@ import { ChevronDown } from '@lucide/svelte';
 import PreviewCanvas from '$lib/components/preview/PreviewCanvas.svelte';
 
 import LayoutDesigner from './LayoutDesigner.svelte';
-import PreviewEncodeControl from './PreviewEncodeControl.svelte';
-import PreviewEncodeFallbackNote from './PreviewEncodeFallbackNote.svelte';
+import PreviewEncodeNotice from './PreviewEncodeNotice.svelte';
 import { previewDisclosure } from './previewDisclosure.svelte';
 
 interface Props {
@@ -93,7 +92,6 @@ function handleToggle(event: Event & { currentTarget: HTMLDetailsElement }) {
 	<!-- pt-2: the row's compact touch overlays stop 8 px below the summary. -->
 	<div class="px-4 pt-2 pb-4">
 		<PreviewCanvas
-			{actions}
 			compact
 			{notice}
 			hostActive={open}
@@ -103,12 +101,8 @@ function handleToggle(event: Event & { currentTarget: HTMLDetailsElement }) {
 	</div>
 </details>
 
-{#snippet actions()}
-	<PreviewEncodeControl />
-{/snippet}
-
 {#snippet notice()}
-	<PreviewEncodeFallbackNote />
+	<PreviewEncodeNotice />
 {/snippet}
 
 {#snippet designer(picture: { width: number; height: number })}

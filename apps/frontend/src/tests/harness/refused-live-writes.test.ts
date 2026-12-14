@@ -19,7 +19,7 @@ import {
 	render,
 	waitFor,
 } from "@testing-library/svelte";
-import { flushSync } from "svelte";
+import { type Component, flushSync } from "svelte";
 import { toast } from "svelte-sonner";
 import {
 	afterAll,
@@ -103,6 +103,8 @@ interface Page {
 	readonly optimism: typeof import("$lib/rpc/streaming-optimism.svelte");
 	readonly live: typeof import("../../main/LiveView.svelte");
 	readonly sources: typeof import("../../main/dialogs/NetworkIngestDialog.svelte");
+	/** Holds the preview encoder switch: Live on the old page, Settings today. */
+	readonly previewEncoder: { readonly default: Component };
 }
 
 interface Write {
@@ -186,32 +188,12 @@ const IDLE: readonly Write[] = [
 		},
 		says: { toast: "Failed to save" },
 	},
-	// These two switches snap back and say nothing, whatever the shape of the
-	// answer: the notice is what tells the operator.
+	// This switch snaps back and says nothing, whatever the shape of the answer:
+	// the notice is what tells the operator.
 	{
 		does: "combines two inputs",
 		calls: "streaming.setConfig",
 		act: () => click(testId("composition-enable")),
-		says: "nothing of its own",
-	},
-	{
-		does: "switches the preview encoder",
-		calls: "streaming.setConfig",
-		act: async () => {
-			// Today the switch sits in the preview settings popover; the old page
-			// showed it inline.
-			const settings = document.querySelector<HTMLElement>(
-				'[data-testid="preview-settings"]',
-			);
-			if (settings) await click(settings);
-			await click(
-				await opened(() =>
-					document.querySelector<HTMLElement>(
-						'[data-testid="preview-encode-switch"]',
-					),
-				),
-			);
-		},
 		says: "nothing of its own",
 	},
 	{
@@ -288,7 +270,7 @@ describe.each([
 		vi.doMock(
 			join(root, "lib/components/preview/PreviewCanvas.svelte"),
 			async () => ({
-				default: (await import("../fixtures/PreviewCanvasStub.svelte")).default,
+				default: (await import("../fixtures/Noop.svelte")).default,
 			}),
 		);
 		page = {
@@ -298,6 +280,11 @@ describe.each([
 			optimism: await load("lib/rpc/streaming-optimism.svelte.ts"),
 			live: await load("main/LiveView.svelte"),
 			sources: await load("main/dialogs/NetworkIngestDialog.svelte"),
+			previewEncoder: await load(
+				dials === "/ws"
+					? "main/LiveView.svelte"
+					: "main/settings/PreviewEncodeSetting.svelte",
+			),
 		};
 		page.notices.clearNotifications();
 		page.subs.initSubscriptions();
@@ -396,6 +383,22 @@ describe.each([
 				]),
 			);
 		});
+
+	it("switches the preview encoder: streaming.setConfig is refused", async () => {
+		render(page.previewEncoder.default);
+
+		await click(await opened(() => testId("preview-encode-switch")));
+
+		await refused({
+			calls: "streaming.setConfig",
+			says:
+				dials === "/ws" ? "nothing of its own" : { toast: "Failed to save" },
+		});
+		expect(testId("preview-encode-switch").getAttribute("aria-checked")).toBe(
+			"false",
+		);
+		expect(await streaming()).toBe(false);
+	});
 
 	it("hides the test pattern: streaming.setSourceVisibility is refused", async () => {
 		const write: Write = {

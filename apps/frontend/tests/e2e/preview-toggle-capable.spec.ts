@@ -1,6 +1,13 @@
+import type { Page } from '@playwright/test';
+
 import { expect, test } from './fixtures/index.js';
 import { measureHitAreas } from './helpers/hit-area.js';
-import { bootstrapPreviewEncode } from './preview-encode-fixture.js';
+import { navigateTo } from './helpers/index.js';
+import {
+	bootstrapPreviewEncode,
+	openPreviewDisclosure,
+	openPreviewEncodeSetting,
+} from './preview-encode-fixture.js';
 
 /**
  * T15 (i) — a board that publishes `preview_hw_capability: true`.
@@ -8,15 +15,20 @@ import { bootstrapPreviewEncode } from './preview-encode-fixture.js';
  * The control is offered, starts OFF, and switching it on dispatches T18's
  * `streaming.setConfig({ previewEncode: "hardware" })` — the persisted request,
  * which is the only channel where "hardware" is ever a REQUEST rather than a
- * report. The active line then follows the engine's REALIZED status, never the
- * request: keeping those two apart is the whole point of the control.
+ * report. The switch is a setting, so it is offered in Settings; Live only says
+ * which encoder the engine REALIZED, never the request.
  *
  * PLAYBOOK.md:39-51 — functional spec, no screenshots, no fixed delays.
  */
 
+const pageOverflow = (page: Page) =>
+	page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
 test.describe('preview hardware encode — capable board', () => {
-	test('the control is offered, starts OFF, and says when the choice lands', async ({ page }) => {
+	test('Settings offers the control, OFF, and says when the choice lands; Live has no switch', async ({ page }) => {
 		await bootstrapPreviewEncode(page, { capability: true });
+		await expect(page.getByTestId('preview-encode-switch')).toHaveCount(0);
+		await openPreviewEncodeSetting(page);
 
 		const control = page.getByTestId('preview-encode-control');
 		await expect(control).toBeVisible();
@@ -32,6 +44,7 @@ test.describe('preview hardware encode — capable board', () => {
 
 	test('switching it on dispatches setConfig({previewEncode:"hardware"})', async ({ page }) => {
 		const harness = await bootstrapPreviewEncode(page, { capability: true });
+		await openPreviewEncodeSetting(page);
 
 		const toggle = page.getByTestId('preview-encode-switch');
 		await toggle.click();
@@ -46,19 +59,20 @@ test.describe('preview hardware encode — capable board', () => {
 		await bootstrapPreviewEncode(page, { capability: true });
 		const active = page.getByTestId('preview-encode-active');
 
-		// Nothing realized → no active line at all. Absent is NOT "software", and
-		// the popover does not spell out "not encoding" either.
+		// Nothing realized → no encoder line at all. Absent is NOT "software".
 		await expect(active).toHaveCount(0);
-		await expect(page.getByTestId('preview-encode-control')).not.toContainText(/not encoding/i);
 
+		await openPreviewEncodeSetting(page);
 		await page.getByTestId('preview-encode-switch').click();
 		await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute('aria-checked', 'true');
 
+		await navigateTo(page, 'live');
+		await openPreviewDisclosure(page);
 		await expect(active).toHaveCount(0);
 		await expect(page.getByTestId('preview-encode-fallback')).toHaveCount(0);
 	});
 
-	test('a delivered hardware session names its element on the active line', async ({ page }) => {
+	test('a delivered hardware session says so on Live', async ({ page }) => {
 		await bootstrapPreviewEncode(page, {
 			capability: true,
 			persistedRequest: 'hardware',
@@ -71,28 +85,25 @@ test.describe('preview hardware encode — capable board', () => {
 
 		const active = page.getByTestId('preview-encode-active');
 		await expect(active).toHaveAttribute('data-mode', 'hardware');
-		await expect(active).toContainText('mpph264enc');
-		await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute('aria-checked', 'true');
+		await expect(active).toHaveText('Preview encoder: Hardware');
 		await expect(page.getByTestId('preview-encode-fallback')).toHaveCount(0);
+		await openPreviewEncodeSetting(page);
+		await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute('aria-checked', 'true');
 	});
 
-	test('on a phone the settings button is a 44 px target 8 px clear of Start preview and the summary', async ({
-		page,
-	}) => {
+	test('on a phone the notice fits and the Settings switch is a 44 px target', async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
-		await bootstrapPreviewEncode(page, { capability: true });
-		await page.keyboard.press('Escape');
-		const [gear] = await measureHitAreas(page, '[data-testid="preview-settings"]');
-		const toggle = await page.getByTestId('preview-toggle').boundingBox();
-		expect(gear).toBeDefined();
-		expect(Math.min(gear?.hitWidth ?? 0, gear?.hitHeight ?? 0)).toBeGreaterThanOrEqual(44);
-		// 8 px clear between the settings overlay and Start preview (Live touch
-		// contract), so no tap meant for one lands on the other.
-		const gearRight = gear?.overlay?.right ?? Number.POSITIVE_INFINITY;
-		expect((toggle?.x ?? 0) - gearRight).toBeGreaterThanOrEqual(8 - 0.5);
-		// And 8 px below the Preview summary, which is a tap target of its own.
-		const summary = await page.getByTestId('preview-disclosure').locator('summary').boundingBox();
-		const summaryBottom = (summary?.y ?? 0) + (summary?.height ?? 0);
-		expect((gear?.overlay?.top ?? Number.NEGATIVE_INFINITY) - summaryBottom).toBeGreaterThanOrEqual(8 - 0.5);
+		await bootstrapPreviewEncode(page, {
+			capability: true,
+			realized: { realized_element: 'x264enc', mode: 'software' },
+		});
+		await expect(page.getByTestId('preview-encode-active')).toHaveText('Preview encoder: Software');
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+
+		await openPreviewEncodeSetting(page);
+		const [target] = await measureHitAreas(page, '[data-testid="preview-encode-switch"]');
+		// The track's height is fractional, so the overlay lands a sub-pixel off 44.
+		expect(Math.min(target?.hitWidth ?? 0, target?.hitHeight ?? 0)).toBeGreaterThanOrEqual(44 - 0.5);
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
 	});
 });

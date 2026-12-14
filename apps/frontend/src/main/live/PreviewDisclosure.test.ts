@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("$lib/components/preview/PreviewCanvas.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
-vi.mock("./PreviewEncodeControl.svelte", async () => ({
+vi.mock("./PreviewEncodeNotice.svelte", async () => ({
 	default: (await import("../../tests/fixtures/Noop.svelte")).default,
 }));
 

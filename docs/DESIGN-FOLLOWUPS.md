@@ -366,15 +366,14 @@ entries record the follow-up that removed their blocker.
 
 ### DF-18 — Inset panels inside cards on the Live screen
 
-- **What:** the detector flags three bordered, muted panels that sit inside a
-  card: the preview's hardware-encode control, the second input's opacity
-  control, and the encoder-load block of the telemetry card.
+- **What:** the detector flags two bordered, muted panels that sit inside a
+  card: the second input's opacity control and the encoder-load block of the
+  telemetry card.
 - **Why it is deferred:** each is the system's inset panel (`bg-muted/40
   rounded-lg border`) for a control and its outcome, the same pattern the
   Encoder dialog's bitrate control uses. Dropping it on one screen would split
   the pattern; changing it everywhere is a system decision, not a polish fix.
-- **Where:** `apps/frontend/src/main/live/PreviewEncodeControl.svelte`,
-  `apps/frontend/src/main/live/CompositionCard.svelte`,
+- **Where:** `apps/frontend/src/main/live/CompositionCard.svelte`,
   `apps/frontend/src/lib/components/custom/IngestStats.svelte`.
 - **Exit condition:** a DESIGN.md rule on whether an inset panel is allowed inside
   a card; then apply it to every user at once.

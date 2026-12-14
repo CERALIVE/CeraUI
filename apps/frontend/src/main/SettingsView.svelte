@@ -51,6 +51,7 @@ import { currentNavigation } from '$lib/stores/navigation.svelte';
 import { cn } from '$lib/utils';
 
 import DeviceStatsSection from './settings/DeviceStatsSection.svelte';
+import PreviewEncodeSetting from './settings/PreviewEncodeSetting.svelte';
 import RemoteControlStatus from './settings/RemoteControlStatus.svelte';
 
 // Every settings surface below opens as a dialog, so none of them is on the
@@ -385,6 +386,7 @@ $effect(() => {
 									/>
 								</span>
 							</div>
+							<PreviewEncodeSetting />
 						{/if}
 						<!-- Row titles and descriptions wrap instead of truncating: at 390 px a
 						     one-line description cut most of them mid-sentence ("Set the password

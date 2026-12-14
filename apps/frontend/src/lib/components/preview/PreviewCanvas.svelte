@@ -82,9 +82,7 @@ interface Props {
 	 * longer off line. Defaults to the titled row.
 	 */
 	titled?: boolean;
-	/** Extra controls at the end of the toggle row (e.g. the host's settings). */
-	actions?: Snippet;
-	/** A short note under the toggle row, from the host (e.g. a reported fallback). */
+	/** A short note under the toggle row, from the host (e.g. the running preview encoder). */
 	notice?: Snippet;
 }
 
@@ -94,7 +92,6 @@ const {
 	hostActive = true,
 	overlay = undefined,
 	titled = true,
-	actions = undefined,
 	notice = undefined,
 }: Props = $props();
 
@@ -1103,28 +1100,23 @@ const tierLabel = $derived.by(() => {
 		{:else if !enabled}
 			<p data-testid="preview-off" class="text-muted-foreground text-sm">{m["live.preview.offShort"]()}</p>
 		{/if}
-		<!-- gap-4: a compact action's touch overlay reaches 8 px past its box,
-		     which still leaves 8 px of clearance before the toggle. -->
-		<div class="ms-auto flex items-center gap-4">
-			{@render actions?.()}
-			<Button
-				class="gap-1.5 transition"
-				data-testid="preview-toggle"
-				aria-pressed={enabled}
-				title={m["live.preview.toggleAria"]()}
-				onclick={toggle}
-				size="sm"
-				variant={enabled ? 'secondary' : 'default'}
-			>
-				{#if enabled}
-					<EyeOff aria-hidden="true" class="size-3.5" />
-					{m["live.preview.stop"]()}
-				{:else}
-					<Eye aria-hidden="true" class="size-3.5" />
-					{m["live.preview.start"]()}
-				{/if}
-			</Button>
-		</div>
+		<Button
+			class="ms-auto gap-1.5 transition"
+			data-testid="preview-toggle"
+			aria-pressed={enabled}
+			title={m["live.preview.toggleAria"]()}
+			onclick={toggle}
+			size="sm"
+			variant={enabled ? 'secondary' : 'default'}
+		>
+			{#if enabled}
+				<EyeOff aria-hidden="true" class="size-3.5" />
+				{m["live.preview.stop"]()}
+			{:else}
+				<Eye aria-hidden="true" class="size-3.5" />
+				{m["live.preview.start"]()}
+			{/if}
+		</Button>
 	</div>
 
 	{@render notice?.()}
