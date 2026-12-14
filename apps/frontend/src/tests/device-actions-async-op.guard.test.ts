@@ -120,13 +120,13 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 	},
 	{
 		// The per-adapter Station/Hotspot/Hybrid transition (todo 14). Its key is
-		// built by the shared `wifiModeOpKey` helper rather than a string literal,
+		// built by the shared `wifiModeAdmissionKey` helper rather than a string literal,
 		// so that call IS the per-key proof — the same accommodation PowerDialog's
 		// `key: action` variable gets.
 		name: "WiFi adapter mode",
 		key: "wifi-mode:<device>",
 		file: WIFI_MODE_SELECTOR,
-		mustContain: ["osCommand(", "key: wifiModeOpKey("],
+		mustContain: ["osCommand(", "key: wifiModeAdmissionKey(", "wifiModeOpKey("],
 	},
 	{
 		// The per-port Uplink/Shared-LAN transition (todo 15). Its key is built by

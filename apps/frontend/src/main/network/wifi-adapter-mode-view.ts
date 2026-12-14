@@ -350,6 +350,8 @@ export interface WifiAdapterModeInput {
 	entry?: WifiAdapterModeEntry;
 	/** The `wifi-mode:<device>` async-op phase. */
 	phase: AsyncOpPhase;
+	/** A private refusal stays readable even while another tab is changing mode. */
+	failurePhase?: AsyncOpPhase;
 	/** The mode the in-flight transition is driving toward. */
 	target?: WifiAdapterMode;
 	/** The mode on screen when this client began that transition. */
@@ -397,7 +399,8 @@ export function deriveWifiAdapterModeView(
 		};
 	});
 
-	const failed = input.phase === "failed" || input.phase === "timed_out";
+	const feedback = input.failurePhase ?? input.phase;
+	const failed = feedback === "failed" || feedback === "timed_out";
 	return {
 		device: input.device,
 		...(input.iface.incarnation !== undefined
@@ -422,7 +425,7 @@ export function deriveWifiAdapterModeView(
 		...(failed
 			? {
 					errorKey:
-						input.phase === "timed_out"
+						feedback === "timed_out"
 							? "network.wifiMode.error.notConfirmed"
 							: wifiModeErrorKey(input.failureReason),
 					...(input.failureReason !== undefined

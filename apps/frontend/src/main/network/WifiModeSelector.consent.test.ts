@@ -39,6 +39,7 @@ import {
 	getOperationPhase,
 	getOperationReason,
 	initAsyncOperations,
+	sweepOperations,
 } from "$lib/rpc/async-operation.svelte";
 import { rpc } from "$lib/rpc/client";
 import { noteLinkState } from "$lib/rpc/session-epoch.svelte";
@@ -51,10 +52,11 @@ import HotspotDialog from "$main/dialogs/HotspotDialog.svelte";
 
 import WifiSection from "./WifiSection.svelte";
 import * as wifiEntryRequest from "./wifi-entry-request";
+import { wifiModeAdmissionKey } from "./wifi-mode-operation";
 import { wifiModeOpKey } from "./wifi-station-lock";
 
 const wire = vi.hoisted(() => ({
-	message: (_type: string, _data: unknown) => {},
+	message: (_type: string, _data: unknown, _seq?: number) => {},
 }));
 vi.mock("$lib/rpc/client", async () => ({
 	ConnectionResetError: (
@@ -341,6 +343,152 @@ describe("a stale label over a radio that is really a client", () => {
 	});
 });
 
+describe("mode admission and radio observations", () => {
+	let sequence = 0;
+	const key = wifiModeOpKey("0", "radio-A");
+	const radio = { device: 0, incarnation: "radio-A" };
+	const success = { ...radio, mode: "station", success: true };
+	const refusal = { ...radio, error: "deactivation-failed" };
+	const busy = { success: false, error: "DEVICE_BUSY" } as const;
+	const band = () => screen.queryByTestId("wifi-mode-error-0")?.dataset.error;
+	const trigger = () => screen.getByTestId("open-wifi-mode");
+	async function dispatch(target: "station" | "hybrid", withheld = false) {
+		const reply =
+			Promise.withResolvers<
+				Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>
+			>();
+		mode.mockReturnValueOnce(reply.promise);
+		const from = target === "station" ? "hotspot" : "station";
+		label(from);
+		const iface = row(from);
+		if (withheld) delete iface.incarnation;
+		section([["0", iface]]);
+		await open();
+		await choose(target);
+		if (target === "station")
+			await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+		else await answerQuestion();
+		expect(mode).toHaveBeenCalledTimes(1);
+		expect(trigger().dataset.pending).toBe("true");
+		return reply;
+	}
+
+	for (const [kind, frame] of [
+		["success", success],
+		["failure", refusal],
+	] as const)
+		for (const order of ["peer first", "reply first", "peer pending"] as const)
+			it(`keeps my Station refusal across peer ${kind} (${order})`, async () => {
+				const reply = await dispatch("station");
+				if (order === "peer pending")
+					wire.message(
+						"wifi",
+						{ adapter_mode: { ...radio, pending: true, mode: "station" } },
+						++sequence,
+					);
+				if (order === "peer first") {
+					wire.message("wifi", { adapter_mode: frame }, ++sequence);
+					await tick();
+					expect(trigger().dataset.pending).toBe("true");
+				}
+				reply.resolve(busy);
+				await waitFor(() => expect(band()).toBe("DEVICE_BUSY"));
+				if (order === "peer pending")
+					expect(trigger().dataset.pending).toBe("true");
+				if (order !== "peer first")
+					wire.message("wifi", { adapter_mode: frame }, ++sequence);
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+				expect(band()).toBe("DEVICE_BUSY");
+			});
+
+	it("does not mistake a peer failure for a Hybrid refusal", async () => {
+		const reply = await dispatch("hybrid");
+		wire.message("wifi", { adapter_mode: refusal }, ++sequence);
+		reply.resolve(busy);
+		await waitFor(() => expect(band()).toBe("DEVICE_BUSY"));
+	});
+
+	it("a peer failure cannot overrule my synchronous Station success", async () => {
+		const reply = await dispatch("station");
+		wire.message("wifi", { adapter_mode: refusal }, ++sequence);
+		reply.resolve({ success: true, applied: "station" });
+		await waitFor(() =>
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				"confirmed",
+			),
+		);
+		expect(band()).toBeUndefined();
+	});
+
+	it.each([true, false])(
+		"observes Hybrid completion only after admission (early terminal: %s)",
+		async (early) => {
+			const reply = await dispatch("hybrid");
+			const terminal = () =>
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...success, mode: "hybrid" } },
+					++sequence,
+				);
+			wire.message(
+				"wifi",
+				{ adapter_mode: { ...radio, mode: "hybrid", pending: true } },
+				++sequence,
+			);
+			if (early) {
+				terminal();
+				sweepOperations(Date.now() + 5_000);
+				await tick();
+				expect(trigger().dataset.pending).toBe("true");
+			}
+			reply.resolve({ success: true, accepted: true, applied: "hybrid" });
+			if (!early) {
+				await tick();
+				expect(trigger().dataset.pending).toBe("true");
+				terminal();
+			}
+			await waitFor(() => expect(trigger().dataset.pending).toBeUndefined());
+			expect(band()).toBeUndefined();
+		},
+	);
+
+	it("settles tokenless Station on its reply, not the tokened broadcast", async () => {
+		const reply = await dispatch("station", true);
+		wire.message("wifi", { adapter_mode: success }, ++sequence);
+		await tick();
+		expect(trigger().dataset.pending).toBe("true");
+		reply.resolve({ success: true, applied: "station" });
+		await waitFor(() =>
+			expect(getOperationPhase(wifiModeAdmissionKey("0"))).toBe("confirmed"),
+		);
+		expect(trigger().dataset.pending).toBeUndefined();
+	});
+
+	it("keeps a slow local admission pending through 16 seconds", async () => {
+		const reply = await dispatch("station");
+		sweepOperations(Date.now() + 16_000);
+		reply.resolve(busy);
+		await waitFor(() => expect(band()).toBe("DEVICE_BUSY"));
+	});
+
+	it("refreshes once on a missing Hybrid terminal after dismissal", async () => {
+		const reply = await dispatch("hybrid");
+		reply.resolve({ success: true, accepted: true, applied: "hybrid" });
+		await fireEvent.click(trigger());
+		await waitFor(() =>
+			expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+		);
+		expect(getOperationPhase(key)).toBe("pending");
+		answer.mockClear();
+		const now = Date.now();
+		sweepOperations(now + 120_000);
+		sweepOperations(now + 121_000);
+		expect(getOperationPhase(key)).toBe("timed_out");
+		await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+	});
+});
+
 describe("Station consent and settlement", () => {
 	for (const cached of ["hotspot", "hybrid"] as const)
 		it(`asks before clearing ${cached} when the current mode is unknown`, async () => {
@@ -571,7 +719,9 @@ describe("frames that land between the choice and the start", () => {
 			await settlement.value;
 			await tick();
 			expect(mode).toHaveBeenCalledTimes(1);
-			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("failed");
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				"failed",
+			);
 			expect(asked()).toBeNull();
 		});
 	}
@@ -611,6 +761,9 @@ describe("frames that land between the choice and the start", () => {
 		await ready();
 		expect(mode).toHaveBeenCalledTimes(1);
 		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("idle");
+		expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+			"idle",
+		);
 		expect(confirmDisabled()).toBe(true);
 		expect(screen.queryByTestId("hotspot-confirm-radio-changed")).toBeNull();
 
@@ -790,7 +943,9 @@ describe("frames that land between the choice and the start", () => {
 		expect(mode).toHaveBeenCalledTimes(2);
 		expect(confirmDisabled()).toBe(true);
 		expect(screen.getByTestId("hotspot-confirm-radio-changed")).toBeTruthy();
-		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("failed");
+		expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+			"failed",
+		);
 		expect(screen.getByTestId("wifi-mode-error-0").dataset.error).toBe(
 			"radio-changed",
 		);

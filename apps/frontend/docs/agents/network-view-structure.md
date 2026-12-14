@@ -34,7 +34,15 @@ or a saved AP preference stays inert when already selected. Enable Hotspot
 and the mode picker never own consent together. Dismissing the picker cancels
 optional retries, not settlement on the original radio. A terminal outcome
 refreshes the offering after any older read. Failures and timeouts stay visible
-for 30 seconds unless a new attempt or sequenced outcome replaces them.
+for 30 seconds. Broadcasts update the observed radio, not local admission.
+A private refusal remains visible through peer activity until expiry or a new
+local attempt. Only a synchronous Station reply confirms the caller's Station
+request. Accepted AP starts still need a radio outcome. Expiry refreshes the
+offering even after dismissal.
+
+Known limit: when the device explicitly reports unknown, the fallback is
+Station and no AP preference is saved, Station stays inert despite having
+no selected marker. This differs from unknown with a saved AP, which asks.
 
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing

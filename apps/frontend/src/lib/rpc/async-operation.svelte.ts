@@ -41,6 +41,7 @@ import { toast } from "svelte-sonner";
 
 import { ConnectionResetError, type ConnectionState } from "./client";
 import { shouldReconcileOnReconnect } from "./reconcile-inflight";
+import { refreshWifiAdapterModes } from "./wifi-adapter-modes.svelte";
 
 // ============================================
 // Types
@@ -91,14 +92,16 @@ export const ASYNC_OP_TTL_MS = 15_000;
  * set in production. The pure core keeps the constant as its default arg.
  */
 export function resolveAsyncOpTtlMs(): number {
+	return ttlOverride() ?? ASYNC_OP_TTL_MS;
+}
+
+function ttlOverride(): number | undefined {
 	const override =
 		typeof window !== "undefined"
 			? (window as unknown as { __ceraAsyncOpTtlMs?: number })
 					.__ceraAsyncOpTtlMs
 			: undefined;
-	return typeof override === "number" && override > 0
-		? override
-		: ASYNC_OP_TTL_MS;
+	return typeof override === "number" && override > 0 ? override : undefined;
 }
 
 /**
@@ -119,6 +122,10 @@ export const ASYNC_OP_TERMINAL_LINGER_MS = 4_000;
  * networks" — never an error. Distinct from {@link ASYNC_OP_TTL_MS} on purpose.
  */
 export const WIFI_SCAN_SETTLE_MS = 8_000;
+
+export function wifiAdmissionFor(radioKey: string): string {
+	return `wifi-mode:request:${radioKey}`;
+}
 
 // ============================================
 // Pure core (rune-free, unit-testable)
@@ -277,6 +284,9 @@ export function sweep(
 				changed.push(key);
 			}
 		} else if (TERMINAL.has(entry.phase) && age > linger) {
+			// An early radio result must survive until the RPC hands off to it.
+			if (key.startsWith("wifi-mode:") && isPending(reg, wifiAdmissionFor(key)))
+				continue;
 			delete reg.ops[key];
 			changed.push(key);
 		}
@@ -344,23 +354,24 @@ const TICK_INTERVAL_MS = 1_000;
  */
 function createAsyncOpStore(): AsyncOpStore {
 	const registry = $state<AsyncOpRegistry>(createRegistry());
+	function sweepLive(now = Date.now()) {
+		const changed = sweep(registry, now, ttlOverride());
+		if (
+			changed.some(
+				(key) =>
+					key.startsWith("wifi-mode:") &&
+					getPhase(registry, key) === "timed_out",
+			)
+		)
+			void refreshWifiAdapterModes(true);
+		return changed;
+	}
 
 	// The TTL/decay sweep lives inside an $effect so its interval is torn down by
 	// the effect's cleanup — no leaked timers under HMR or test teardown.
 	const stopRoot = $effect.root(() => {
 		$effect(() => {
-			const tick = setInterval(() => {
-				const override =
-					typeof window !== "undefined"
-						? (window as unknown as { __ceraAsyncOpTtlMs?: number })
-								.__ceraAsyncOpTtlMs
-						: undefined;
-				sweep(
-					registry,
-					Date.now(),
-					typeof override === "number" && override > 0 ? override : undefined,
-				);
-			}, TICK_INTERVAL_MS);
+			const tick = setInterval(sweepLive, TICK_INTERVAL_MS);
 			return () => clearInterval(tick);
 		});
 	});
@@ -400,7 +411,7 @@ function createAsyncOpStore(): AsyncOpStore {
 				}
 			}
 		},
-		sweep: (now = Date.now()) => sweep(registry, now, resolveAsyncOpTtlMs()),
+		sweep: sweepLive,
 		destroy: () => {
 			stopRoot();
 		},
