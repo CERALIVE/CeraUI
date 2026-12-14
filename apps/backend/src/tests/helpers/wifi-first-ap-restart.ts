@@ -11,10 +11,7 @@ import {
 	rememberHotspotCredentials,
 } from "../../modules/wifi/hotspot-credentials.ts";
 import { wifiUpdateSavedConns } from "../../modules/wifi/wifi.ts";
-import {
-	getPersistedWifiAdapterMode,
-	wifiAdapterModeRecorder,
-} from "../../modules/wifi/wifi-adapter-mode.ts";
+import { getPersistedWifiAdapterMode } from "../../modules/wifi/wifi-adapter-mode.ts";
 import { cancelWifiAdapterReconciliation } from "../../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { reconcileWifiAdapterPolicies } from "../../modules/wifi/wifi-adapter-reconciler.ts";
 import { wifiRadioIdentity } from "../../modules/wifi/wifi-radio-identity.ts";
@@ -43,12 +40,6 @@ test("replay persisted first-start NM state", async () => {
 	const f = await firstAp();
 	const dir = await mkdtemp(join(tmpdir(), "first-ap-restart-"));
 	try {
-		getConfig().wifi_modes = {};
-		spyOn(wifiAdapterModeRecorder, "persist").mockImplementation(
-			(owner, mode) => {
-				getConfig().wifi_modes = { ...getConfig().wifi_modes, [owner]: mode };
-			},
-		);
 		for (const [uuid, fields] of persistent.settings) {
 			f.profiles.add(uuid);
 			f.settings.set(uuid, fields);
