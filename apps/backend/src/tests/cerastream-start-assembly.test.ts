@@ -1,15 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
 	type CerastreamClient,
+	type GetCapabilitiesResult,
 	readCerastreamConfig,
+	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
 import { fromEngineResolution, toEngineResolution } from "@ceraui/rpc/schemas";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
+import {
+	clearCapabilitiesCache,
+	getCapabilities,
+} from "../modules/streaming/capabilities.ts";
 import {
 	CerastreamBackend,
 	type CerastreamBackendDeps,
@@ -329,13 +335,69 @@ describe("buildStartParams — video_passthrough wire contract (Todo 18)", () =>
 		srt_latency: 2000,
 		balancer: "adaptive",
 	};
+	const CAPS: GetCapabilitiesResult = {
+		platform: {
+			supports_h265: true,
+			hardware_accelerated: true,
+			max_resolution: "1920x1080",
+		},
+		encoder: {
+			codecs: ["h264"],
+			bitrate_range: { min: 500, max: 8000, unit: "kbps" },
+		},
+		sources: [],
+	};
+	async function engineLists(features: string[]): Promise<void> {
+		await getCapabilities({
+			fetchEngineCapabilities: async () => ({
+				caps: { ...CAPS, features },
+				schemaVersion: SCHEMA_VERSION,
+			}),
+			fetchEngineDevices: async () => ({ devices: [] }),
+		});
+	}
+	afterEach(() => clearCapabilitiesCache());
 
-	test("video_passthrough rides the start params verbatim (≥0.5.0)", async () => {
+	test("a saved legacy force starts as auto (≥0.5.0)", async () => {
 		const params = await startParamsFor(
 			{ ...BASE, video_passthrough: "force" },
 			{ schemaVersion: "0.6.0" },
 		);
-		expect(params.video_passthrough).toBe("force");
+		expect(params.video_passthrough).toBe("auto");
+	});
+
+	test("a saved on is sent only to an engine that lists video-passthrough-on", async () => {
+		const saved = {
+			...BASE,
+			balancer: "fixed",
+			video_passthrough: "on",
+		} as const;
+		await engineLists(["video-passthrough-on"]);
+		expect(
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
+				.video_passthrough,
+		).toBe("on");
+		clearCapabilitiesCache();
+		await engineLists(["video-passthrough"]);
+		expect(
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
+				.video_passthrough,
+		).toBe("auto");
+	});
+
+	test("auto, off and a legacy force never become on, even where the engine honors it", async () => {
+		await engineLists(["video-passthrough-on"]);
+		for (const [saved, wire] of [
+			["auto", "auto"],
+			["off", "off"],
+			["force", "auto"],
+		] as const) {
+			const params = await startParamsFor(
+				{ ...BASE, balancer: "fixed", video_passthrough: saved },
+				{ schemaVersion: "0.6.0" },
+			);
+			expect(params.video_passthrough, saved).toBe(wire);
+		}
 	});
 
 	test("absent video_passthrough sends no field (legacy compat)", async () => {

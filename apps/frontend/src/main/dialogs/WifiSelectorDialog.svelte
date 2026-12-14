@@ -46,7 +46,6 @@ import {
 	osCommand,
 } from '$lib/rpc/async-operation.svelte';
 import { getWifi } from '$lib/rpc/subscriptions.svelte';
-import { getDisplayedWifiModeOpKey } from '$lib/rpc/wifi-adapter-modes.svelte';
 import {
 	deriveWifiConnectIdentityOutcome,
 	mintWifiConnectCorrelationId,
@@ -56,6 +55,7 @@ import { hasScanGenerationAdvanced } from '$lib/rpc/wifi-scan-generation';
 import {
 	deriveWifiStationLock,
 	wifiHotspotOpKey,
+	wifiModeOpKey,
 } from '$main/network/wifi-station-lock';
 
 import WifiNetworkList from './WifiNetworkList.svelte';
@@ -79,7 +79,7 @@ const ifaceLabel = $derived(iface ? linkName(iface.ifname) : '');
 
 const stationLock = $derived(deriveWifiStationLock({
 	hotspot: getOperationPhase(wifiHotspotOpKey(deviceId, iface?.incarnation)),
-	mode: getOperationPhase(getDisplayedWifiModeOpKey(deviceId, iface?.incarnation)),
+	mode: getOperationPhase(wifiModeOpKey(deviceId, iface?.incarnation)),
 	status: iface,
 }));
 const ifaceBusy = $derived(stationLock.locked);

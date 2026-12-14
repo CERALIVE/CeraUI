@@ -132,6 +132,7 @@ function createDeviceHealthHistoryStore(): DeviceHealthHistoryStore {
 
 	const startClock = (): void => {
 		if (clockHandle !== null) return;
+		nowTick = Date.now();
 		clockHandle = setInterval(() => {
 			nowTick = Date.now();
 		}, CLOCK_INTERVAL_MS);

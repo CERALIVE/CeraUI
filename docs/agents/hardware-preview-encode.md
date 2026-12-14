@@ -21,13 +21,22 @@ readings" rule for the full statement):
    fallback_reason? }`. `mode` is the ACTIVE mode; there is no `requested`
    field here on purpose.
 
-`apps/frontend/src/main/live/PreviewEncodeControl.svelte`, mounted inside the
-collapsed Preview `<details>` (`PreviewDisclosure.svelte`), renders the toggle
-only when capability is `=== true`. It shows the persisted request above a
-divider and the realized state below it (`preview-encode-active` with
-`data-mode`), plus an honest fallback row (`preview-encode-fallback`) keyed on
-`fallback_reason.code` (`factory-missing` | `property-failure`, the latter
-naming the refused property verbatim). A start-choke-point FENCE
+The two surfaces are split by what they show. The **request** is a setting:
+`apps/frontend/src/main/settings/PreviewEncodeSetting.svelte`, a switch row
+(`preview-encode-control`) in Settings → Streaming. A refused write leaves the
+switch where it was and shows "Failed to save"; a write in flight keeps it
+disabled even if the operator leaves Settings and returns. The **realized** state
+is a read-only notice on Live:
+`apps/frontend/src/main/live/PreviewEncodeNotice.svelte`, beside the toggle in the
+preview row of `PreviewDisclosure.svelte`. While a session runs it says "Preview encoder:
+Hardware" or "Software" (`preview-encode-active` with `data-mode`); with nothing
+realized it draws nothing. On a fallback a warning (`preview-encode-fallback`)
+replaces that line, keyed on `fallback_reason.code` (`factory-missing` |
+`property-failure`, the latter naming the refused property verbatim), inside a
+status region that stays mounted so it is announced. Both render only when
+capability is `=== true`. Never show the request on Live as if it were running.
+
+A start-choke-point FENCE
 (`streamloop/start-stream.ts`, the sole `start()` dispatch site) replays the
 persisted `previewEncode` mode to the engine before every stream start —
 stateless, not a dirty flag, so an engine restarted mid-idle by systemd still

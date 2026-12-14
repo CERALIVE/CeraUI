@@ -9,7 +9,6 @@ const safetySchema = runtimeConfigSchema.pick({
 	bond_opt_out: true,
 	eth_roles: true,
 	wifi_modes: true,
-	wifi_station_preferences: true,
 	network_ingest: true,
 	addons: true,
 	modem_provisioning: true,

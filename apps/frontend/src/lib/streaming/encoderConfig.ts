@@ -11,6 +11,7 @@
  *   draft.bitrate        → max_br
  *   draft.codec          → video_codec  (h264/h265, or null to clear it; absent omits it)
  *   draft.balancer       → balancer     (only when the operator flipped the adaptive switch)
+ *   draft.passthrough    → video_passthrough (only when the operator flipped the camera-stream switch)
  *   draft.failoverRatePolicy → failover_rate_policy (only when the dialog offered it)
  *   draft.resolution     → resolution  (CAPABILITY-GATED)
  *   draft.framerate      → framerate   (CAPABILITY-GATED)
@@ -18,8 +19,8 @@
  * The dialog puts `codec` and `balancer` on the draft only when the operator
  * changed them, so a save never rewrites a saved value it did not touch. `codec:
  * null` is the return to the engine's automatic format and clears `video_codec`;
- * the FE never guesses the engine default onto the wire. `video_passthrough` is
- * never written here: the saved-passthrough notice resets it with its own save.
+ * the FE never guesses the engine default onto the wire. The saved-passthrough
+ * notice resets `video_passthrough` with its own save.
  *
  * Resolution/framerate are only forwarded when the selected pipeline advertises
  * the matching override support (`supportsResolutionOverride` /
@@ -78,6 +79,9 @@ export function buildEncoderSetConfig(
 	if (draft.bitrate !== undefined) input.max_br = draft.bitrate;
 	if (draft.codec !== undefined) input.video_codec = draft.codec;
 	if (draft.balancer !== undefined) input.balancer = draft.balancer;
+	if (draft.passthrough !== undefined) {
+		input.video_passthrough = draft.passthrough;
+	}
 	// Backup-camera rate policy: present on the draft only when the engine
 	// advertised the feature, so forwarding it verbatim is already gated.
 	if (draft.failoverRatePolicy !== undefined) {

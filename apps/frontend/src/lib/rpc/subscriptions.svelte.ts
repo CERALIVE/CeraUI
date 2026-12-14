@@ -87,12 +87,10 @@ import {
 } from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
 	wifiHotspotConfigOpKey,
-	wifiModeObservationOpKey,
 	wifiModeOpKey,
 } from "$main/network/wifi-station-lock";
 import {
 	beginOperation,
-	clearOperation,
 	confirmOperation,
 	destroyAsyncOperations,
 	failOperation,
@@ -139,7 +137,6 @@ import {
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
 import {
-	invalidateWifiAdapterMode,
 	refreshWifiAdapterModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
@@ -1173,54 +1170,51 @@ function handleMessage(
 					}
 				}
 			}
-			const mode = wifiData.adapter_mode;
-			if (mode?.device === undefined) break;
-			const { incarnation } = mode;
-			const device = String(mode.device);
-			// The offering is keyed by device, including while its token is withheld.
-			if (mode.preferenceOnly && seq !== undefined)
-				invalidateWifiAdapterMode(device);
+			const shownToken =
+				wifiState?.[String(wifiData.adapter_mode?.device)]?.incarnation;
+			// `begin` on the pending frame is deliberate: it re-arms the TTL and
+			// makes a transition dispatched from ANOTHER client visible here too.
 			if (
+				wifiData.adapter_mode?.device !== undefined &&
 				// Legacy call-only binding replies are not broadcast terminals.
 				(seq !== undefined ||
-					(mode.error !== "binding-required" &&
-						mode.error !== "radio-changed")) &&
-				incarnation === wifiState?.[device]?.incarnation
+					(wifiData.adapter_mode.error !== "binding-required" &&
+						wifiData.adapter_mode.error !== "radio-changed")) &&
+				(shownToken === undefined ||
+					wifiData.adapter_mode.incarnation === shownToken)
 			) {
-				const key = wifiModeObservationOpKey(device, incarnation);
-				const observed = getOperationPhase(key);
-				if (
-					seq !== undefined &&
-					(mode.preferenceOnly ||
-						mode.pending === true ||
-						(observed !== "pending" &&
-							(mode.error !== undefined || mode.success === true)))
-				) {
-					// A terminal on an existing observation isn't a new attempt.
-					const local = wifiModeOpKey(device, incarnation);
-					const phase = getOperationPhase(local);
-					if (phase !== "idle" && phase !== "pending") clearOperation(local);
-				}
-				if (mode.preferenceOnly) {
-					if (
-						seq !== undefined &&
-						(observed === "failed" || observed === "timed_out")
-					)
-						clearOperation(key);
-				} else if (mode.pending === true) {
-					beginOperation(key, mode.mode);
-				} else if (mode.error !== undefined || mode.success === true) {
-					if (
-						observed === "idle" ||
-						(seq !== undefined && observed !== "pending")
-					)
-						beginOperation(key, mode.mode);
-					if (mode.error !== undefined) {
-						failOperation(key, wifiFailureReason(mode) ?? "failed");
-					} else {
+				const key = wifiModeOpKey(
+					String(wifiData.adapter_mode.device),
+					wifiData.adapter_mode.incarnation,
+				);
+				const held = getOperationTarget(key);
+				const target =
+					typeof held === "object" && held && "mode" in held ? held.mode : held;
+				if (wifiData.adapter_mode.pending === true) {
+					// This client's own echo keeps its request, so the prior mode it
+					// recorded holds until the terminal. Read inline, like the eth_role
+					// key, rather than importing the Network view into `lib/rpc/`.
+					beginOperation(
+						key,
+						isOperationPending(key) && target === wifiData.adapter_mode.mode
+							? held
+							: wifiData.adapter_mode.mode,
+						90_000, // Allow for admission and the device's 30 s activation watchdog.
+					);
+				} else if (wifiData.adapter_mode.error !== undefined) {
+					// A reconnect can clear the latch before its terminal arrives.
+					if (getOperationPhase(key) === "idle") beginOperation(key);
+					failOperation(
+						key,
+						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
+					);
+				} else if (wifiData.adapter_mode.success === true) {
+					if (getOperationPhase(key) === "idle")
+						beginOperation(key, wifiData.adapter_mode.mode);
+					const mode = wifiData.adapter_mode.mode;
+					if (mode === undefined || target === undefined || target === mode)
 						confirmOperation(key);
-						void refreshWifiAdapterModes();
-					}
+					void refreshWifiAdapterModes();
 				}
 			}
 			break;

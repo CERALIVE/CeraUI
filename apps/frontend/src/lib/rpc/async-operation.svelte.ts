@@ -109,9 +109,6 @@ export function resolveAsyncOpTtlMs(): number {
  */
 export const ASYNC_OP_TERMINAL_LINGER_MS = 4_000;
 
-// Wi-Fi mode refusals are inline only; keep them readable after waiting for the radio.
-const WIFI_MODE_FAILURE_LINGER_MS = 30_000;
-
 /**
  * The scan-settle window for a manual WiFi scan. `rpc.wifi.scan` returns the
  * moment the rescan is dispatched and the available-network set carries no
@@ -257,7 +254,7 @@ export function clear(reg: AsyncOpRegistry, key: string): void {
  *  - **Pending TTL**: a `pending` op older than {@link ASYNC_OP_TTL_MS} is
  *    flipped to `timed_out` (NOT deleted) so the surface can keep showing it.
  *    A subsequent sweep does not re-emit it (it is no longer `pending`).
- *  - **Terminal decay**: the entry returns to `idle` after its feedback window.
+ *  - **Terminal decay**: Wi-Fi mode failures have a longer inline feedback window.
  */
 export function sweep(
 	reg: AsyncOpRegistry,
@@ -269,21 +266,19 @@ export function sweep(
 		const entry = reg.ops[key];
 		if (!entry) continue;
 		const age = now - entry.ts;
+		const linger =
+			entry.phase !== "confirmed" && key.startsWith("wifi-mode:")
+				? 30_000
+				: ASYNC_OP_TERMINAL_LINGER_MS;
 		if (entry.phase === "pending") {
 			if (age > (ttlMs ?? entry.ttlMs ?? ASYNC_OP_TTL_MS)) {
 				entry.phase = "timed_out";
 				entry.ts = now;
 				changed.push(key);
 			}
-		} else if (TERMINAL.has(entry.phase)) {
-			const linger =
-				entry.phase !== "confirmed" && key.startsWith("wifi-mode:")
-					? WIFI_MODE_FAILURE_LINGER_MS
-					: ASYNC_OP_TERMINAL_LINGER_MS;
-			if (age > linger) {
-				delete reg.ops[key];
-				changed.push(key);
-			}
+		} else if (TERMINAL.has(entry.phase) && age > linger) {
+			delete reg.ops[key];
+			changed.push(key);
 		}
 	}
 	return changed;

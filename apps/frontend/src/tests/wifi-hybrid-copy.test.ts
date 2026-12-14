@@ -15,7 +15,7 @@ import { setWifiAdapterModesForTest } from "$lib/rpc/wifi-adapter-modes.svelte";
 import HotspotDialog from "$main/dialogs/HotspotDialog.svelte";
 import {
 	wifiHotspotConfigOpKey,
-	wifiModeObservationOpKey,
+	wifiModeOpKey,
 } from "$main/network/wifi-station-lock";
 
 const handlers: { message?: (type: string, data: unknown) => void } = {};
@@ -110,7 +110,7 @@ for (const [locale, sentence] of [
 				reason: "hybrid-channel-not-permitted",
 			},
 		});
-		const reason = getOperationReason(wifiModeObservationOpKey("0"));
+		const reason = getOperationReason(wifiModeOpKey("0"));
 		expect(reason).toBe("hybrid-channel-not-permitted");
 		await tick();
 		expect(

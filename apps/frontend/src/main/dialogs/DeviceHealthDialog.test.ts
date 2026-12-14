@@ -227,6 +227,7 @@ describe("per-signal states", () => {
 		const value = byTestId("health-fact-temp-value");
 		expect(value.textContent).toContain("62.4");
 		expect(value.className).toContain("opacity-50");
+		expect(fact.textContent).toContain(t.notUpdating);
 	});
 
 	it("a fresh NULL delivery is Unavailable, not a flat line", () => {

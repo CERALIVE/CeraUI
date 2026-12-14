@@ -28,15 +28,11 @@ adapter row's `leaving` witness even if they missed the pending event and never
 received `getAdapterModes`. `leaving: null` means the prior mode is unknown.
 Older rows without that witness keep the existing fallbacks.
 
-On settled rows the badge reports the observed mode. It also stays on Station
-while this client saves Station on a radio already in that mode. A peer's
-pending transition without a prior-mode witness keeps its legacy fallback to
-the saved preference. Without **Stop Hotspot** confirmation a Station request
-can only save the preference, and the backend refuses if it cannot verify that
-no AP is active or starting. This action is unavailable while **Enable Hotspot**
-owns consent. A failed or unconfirmed change keeps its inline reason for up to
-30 seconds, until a new attempt or a newer sequenced preference save for the
-same radio. Peers and automatic recovery cannot settle the requesting picker.
+When Station is selected but Hotspot or Hybrid is saved, tapping Station asks
+before sending the ordinary Station request. It can stop a hotspot that starts
+before the device acts. A live hotspot uses the Stop Hotspot warning instead.
+Enable Hotspot and the mode picker never own consent together. Mode failures
+and timeouts stay visible for 30 seconds unless a new attempt replaces them.
 
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing

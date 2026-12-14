@@ -360,11 +360,29 @@ describe("EncoderDialog — the route line", () => {
 		);
 	});
 
-	it("reads willTryUntouched once the adaptive switch is off", async () => {
-		mount();
+	it("reads willTryUntouched only once the camera's own stream is turned on with a fixed bitrate", async () => {
+		mount({
+			capabilities: {
+				platform: {
+					supports_h265: true,
+					hardware_accelerated: true,
+					max_resolution: "2160p",
+				},
+				encoder: {
+					codecs: ["H264", "H265"],
+					bitrate_range: { min: 500, max: 50000, unit: "kbps" },
+				},
+				sources: [],
+				features: ["video-passthrough-on"],
+			},
+		});
 
 		await fireEvent.click(q("encoder-adaptive") as HTMLElement);
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
+			"sameFormatFixed",
+		);
 
+		await fireEvent.click(q("encoder-camera-stream") as HTMLElement);
 		const route = q("encoder-route");
 		expect(route?.getAttribute("data-route")).toBe("willTryUntouched");
 		expect(route?.textContent).toContain(
@@ -420,7 +438,7 @@ describe("EncoderDialog — the route line", () => {
 });
 
 describe("EncoderDialog — a saved Passthrough choice", () => {
-	it("force with an MJPEG source renders forceUnavailable, never untouched, with the reset button", () => {
+	it("force with an MJPEG source renders the converted route auto would take, never untouched, with the reset button", () => {
 		reactiveConfig.value = {
 			source: "rode-0",
 			pipeline: "usb_mjpeg",
@@ -429,9 +447,9 @@ describe("EncoderDialog — a saved Passthrough choice", () => {
 		mount({ onResetPassthrough: vi.fn(async () => true) });
 
 		const route = q("encoder-route");
-		expect(route?.getAttribute("data-route")).toBe("forceUnavailable");
+		expect(route?.getAttribute("data-route")).toBe("converted");
 		expect(route?.textContent).toContain(
-			m["live.encoder.route.forceUnavailable"]({ codec: "H.265" }),
+			m["live.encoder.route.converted"]({ input: "MJPEG", output: "H.265" }),
 		);
 		expect(route?.textContent).not.toContain(
 			m["live.encoder.route.untouched"]({ codec: "H.265" }),
@@ -479,9 +497,7 @@ describe("EncoderDialog — a saved Passthrough choice", () => {
 		flushSync();
 
 		expect(q("encoder-legacy-passthrough")).not.toBeNull();
-		expect(q("encoder-route")?.getAttribute("data-route")).toBe(
-			"forceUnavailable",
-		);
+		expect(q("encoder-route")?.getAttribute("data-route")).toBe("converted");
 	});
 
 	it("shows the off notice for a saved off, and none for auto", () => {

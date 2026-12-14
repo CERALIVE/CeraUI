@@ -48,8 +48,7 @@ export async function withWifiEntryRetry<
 			const token = owner.currentToken();
 			return token !== undefined && token !== incarnation;
 		};
-		if (owner.signal.aborted) return result;
-		if (!owner.current()) return;
+		if (owner.signal.aborted || !owner.current()) return;
 		if (hasReplacement()) {
 			owner.onReplacement();
 			return result;
@@ -57,8 +56,7 @@ export async function withWifiEntryRetry<
 		const row = await (observation ??
 			waitForWifiStatus(binding.device, owner.signal));
 		await tick();
-		if (owner.signal.aborted) return result;
-		if (!owner.current()) return;
+		if (owner.signal.aborted || !owner.current()) return;
 		if (
 			hasReplacement() ||
 			(row?.incarnation && row.incarnation !== incarnation)

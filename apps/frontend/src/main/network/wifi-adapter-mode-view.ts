@@ -122,7 +122,10 @@ export function wifiModeErrorKey(reason: string | undefined): string {
 }
 
 /** What changing to a mode costs the operator, when it costs anything. */
-export type WifiModeConsequence = "drops-uplink" | "drops-hotspot";
+export type WifiModeConsequence =
+	| "drops-uplink"
+	| "drops-hotspot"
+	| "clears-hotspot";
 
 export interface WifiModeConfirmation {
 	readonly kind: "inline" | "credentials";
@@ -143,6 +146,11 @@ export function actionableWifiModeConsequence(
 		(mode !== "station" && (!view.incarnation || view.degradedReason))
 	)
 		return undefined;
+	if (mode === "station" && view.modeKnown) {
+		if (context.hotspotLive) return "drops-hotspot";
+		if (view.desiredMode === "hotspot" || view.desiredMode === "hybrid")
+			return "clears-hotspot";
+	}
 	return deriveWifiModeConsequence(view.displayMode, mode, context);
 }
 
@@ -159,6 +167,11 @@ const CONSEQUENCE_KEY: Record<
 		title: "network.wifiMode.confirm.dropsHotspotTitle",
 		body: "network.wifiMode.confirm.dropsHotspotBody",
 		confirm: "network.wifiMode.confirm.dropsHotspotAction",
+	},
+	"clears-hotspot": {
+		title: "network.wifiMode.confirm.clearHotspotTitle",
+		body: "network.wifiMode.confirm.clearHotspotBody",
+		confirm: "network.dialog.turnOff",
 	},
 };
 

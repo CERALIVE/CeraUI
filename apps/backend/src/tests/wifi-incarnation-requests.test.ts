@@ -125,20 +125,6 @@ for (const incarnation of [undefined, "stale-unrelated-token"]) {
 			expect(dispatch).toHaveBeenCalledWith(context.ws, {
 				hotspot: { config: { device: 0, ...chosen, channel: "auto" } },
 			});
-			expect(
-				await call(
-					setWifiAdapterModeProcedure,
-					{
-						device: "0",
-						mode: "station",
-						preferenceOnly: true,
-						awaitTerminal: true,
-						...expected,
-					},
-					options,
-				),
-			).toEqual(refusal);
-			expect(setMode).not.toHaveBeenCalled();
 			for (const target of ["station", "hotspot", "hybrid"] as const) {
 				if (target !== "station") {
 					setMode.mockClear();
@@ -206,19 +192,6 @@ for (const incarnation of [undefined, "stale-unrelated-token"]) {
 			await call(hotspotStopProcedure, { device, ...expected }, options),
 		).toEqual({ success: true });
 		expect(mocks.getMockState().wifiModes.wlan0).toBe("station");
-		expect(
-			await call(
-				setWifiAdapterModeProcedure,
-				{
-					device,
-					mode: "station",
-					preferenceOnly: true,
-					awaitTerminal: true,
-					...expected,
-				},
-				options,
-			),
-		).toEqual(refusal);
 		for (const target of ["hotspot", "station"] as const) {
 			if (target === "hotspot") {
 				expect(

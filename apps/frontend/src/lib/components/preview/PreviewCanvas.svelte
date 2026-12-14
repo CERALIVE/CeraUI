@@ -76,6 +76,14 @@ interface Props {
 	 * its own, so it never depends on the preview playing.
 	 */
 	overlay?: Snippet<[{ width: number; height: number }]>;
+	/**
+	 * Hosts that already name the preview in their own heading pass `false`:
+	 * the row then drops its icon and title, and the off line with them, since
+	 * the toggle already says the state. Defaults to the titled row.
+	 */
+	titled?: boolean;
+	/** A short note in the toggle row, beside the toggle, from the host (e.g. the running preview encoder). */
+	notice?: Snippet;
 }
 
 const {
@@ -83,6 +91,8 @@ const {
 	compact = false,
 	hostActive = true,
 	overlay = undefined,
+	titled = true,
+	notice = undefined,
 }: Props = $props();
 
 type PreviewStatus =
@@ -1083,9 +1093,12 @@ const tierLabel = $derived.by(() => {
 	<!-- Wraps on a narrow phone, so a long localized toggle never widens the page;
 	     there the touch region makes the toggle's own box 44 px tall, at once: a
 	     height still animating would move the page under a scroll position. -->
-	<div class="mb-3 flex flex-wrap items-center gap-2" data-touch-region>
-		<Eye aria-hidden="true" class="text-primary size-4 shrink-0" />
-		<h2 class="text-sm font-semibold tracking-tight">{m["live.preview.title"]()}</h2>
+	<div class={cn('flex flex-wrap items-center gap-2', (enabled || titled) && 'mb-3')} data-touch-region>
+		{#if titled}
+			<Eye aria-hidden="true" class="text-primary size-4 shrink-0" />
+			<h2 class="text-sm font-semibold tracking-tight">{m["live.preview.title"]()}</h2>
+		{/if}
+		{@render notice?.()}
 		<Button
 			class="ms-auto gap-1.5 transition"
 			data-testid="preview-toggle"
@@ -1220,7 +1233,7 @@ const tierLabel = $derived.by(() => {
 				<AudioLevelMeter {rmsDb} {peakDb} />
 			</div>
 		{/if}
-	{:else}
+	{:else if titled}
 		<p data-testid="preview-off" class="text-muted-foreground text-sm">
 			{m["live.preview.off"]()}
 		</p>

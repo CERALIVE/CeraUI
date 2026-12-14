@@ -195,7 +195,6 @@ const setConfigCalls: Record<string, unknown>[] = [];
 // device's own "admitted, a terminal frame follows" reply.
 let fakeAdapterModes: Record<string, unknown> | undefined;
 const setAdapterModeCalls: Record<string, unknown>[] = [];
-let refuseMode: (() => void) | undefined;
 
 function send(payload: unknown): void {
 	pageWs?.send(JSON.stringify(payload));
@@ -649,7 +648,6 @@ test.describe("Capability truthfulness (functional)", () => {
 		setConfigCalls.length = 0;
 		fakeAdapterModes = undefined;
 		setAdapterModeCalls.length = 0;
-		refuseMode = undefined;
 
 		await page.routeWebSocket(/:(3002|31\d\d|6173|8090|8091)\//, (ws) => {
 			pageWs = ws;
@@ -702,10 +700,10 @@ test.describe("Capability truthfulness (functional)", () => {
 						if (rpc === "wifi.setAdapterMode") {
 							setAdapterModeCalls.push(frame.input ?? {});
 							if (frame.id !== undefined) {
-								refuseMode = () => ws.send(
+								ws.send(
 									JSON.stringify({
 										id: frame.id,
-										result: { success: false, error: "capability-unproven" },
+										result: { success: true, accepted: true },
 									}),
 								);
 							}
@@ -2477,7 +2475,8 @@ test.describe("Capability truthfulness (functional)", () => {
 		expect(setAdapterModeCalls).toHaveLength(0);
 		await expect(selector).toHaveAttribute("data-mode", "station");
 
-		// Until the RPC answers, the control keeps the prior mode and shows pending.
+		// Confirming dispatches. The RPC reply alone is only "admitted", so the
+		// control STAYS on the prior mode and shows the pending line instead.
 		await modeRung(page, "hotspot").click();
 		const ready = page.locator('[data-testid="hotspot-activation-confirm"][data-phase="ready"]');
 		await expect(ready).toBeVisible();
@@ -2486,14 +2485,13 @@ test.describe("Capability truthfulness (functional)", () => {
 		await expect
 			.poll(() => setAdapterModeCalls.length, { timeout: 10_000 })
 			.toBe(1);
-		expect(setAdapterModeCalls[0]).toEqual({ device: "0", mode: "hotspot", incarnation: token, awaitTerminal: true });
+		expect(setAdapterModeCalls[0]).toEqual({ device: "0", mode: "hotspot", incarnation: token });
 		await expect(page.getByTestId("wifi-mode-pending-0")).toBeVisible();
 		await expect(selector).toHaveAttribute("data-mode", "station");
 
 		// A TERMINAL FAILURE leaves the prior mode on screen with the device's own
 		// typed reason rendered INLINE — never toast-only, never an optimistic flip.
-		if (!refuseMode) throw new Error("Missing mode request");
-		refuseMode();
+		send({ wifi: { adapter_mode: { device: 0, incarnation: token, error: "capability-unproven" } }, seq: 1 });
 		const failure = page.getByTestId("wifi-mode-error-0");
 		await expect(failure).toBeVisible();
 		await expect(failure).toHaveAttribute("data-error", "capability-unproven");

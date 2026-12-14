@@ -169,11 +169,7 @@ import { nextBackoffDelay } from "./backoff";
 import { parseServerPing, shouldForceCloseHalfOpen } from "./half-open";
 import { createHeartbeatTracker, HEARTBEAT_THRESHOLD_MS } from "./heartbeat";
 import { NotSentError, RpcError, type RpcErrorEnvelope } from "./rpc-error";
-import {
-	CallTimeoutError,
-	RPC_CALL_TIMEOUT_MS,
-	WIFI_MODE_RPC_TIMEOUT_MS,
-} from "./rpc-timeouts";
+import { CallTimeoutError, RPC_CALL_TIMEOUT_MS } from "./rpc-timeouts";
 import { nextSocketEpoch } from "./socket-epoch.svelte";
 
 export class ConnectionResetError extends Error {
@@ -659,7 +655,6 @@ class RPCClient {
  *           + 4 readouts = 191.5s. Late settlement is not on the reply path.
  */
 const PROCEDURE_TIMEOUT_MS: Readonly<Record<string, number>> = {
-	"wifi.setAdapterMode": WIFI_MODE_RPC_TIMEOUT_MS,
 	"streaming.start": 75_000,
 	"logs.previewBundle": 75_000,
 	"logs.createBundle": 75_000,
@@ -950,7 +945,8 @@ export interface TypedRPC {
 		setCountry: (input: SetWifiCountryInput) => Promise<SetWifiCountryOutput>;
 		getAdapterModes: () => Promise<WifiAdapterModeStatus>;
 		/**
-		 * Opt in to a final reply; legacy `accepted` is only an acknowledgement.
+		 * `accepted: true` promises a TERMINAL `wifi` → `adapter_mode` frame
+		 * follows — never that the radio reached the mode.
 		 */
 		setAdapterMode: (
 			input: SetWifiAdapterModeInput,

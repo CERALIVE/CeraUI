@@ -62,7 +62,6 @@ import type {
 	AdapterModeRefusalPublisher,
 } from "./wifi-adapter-mode-outcome.ts";
 import {
-	observesWifiStationWithoutAp,
 	reconcileWifiAdapterModeLocked,
 	wifiStopTarget,
 } from "./wifi-adapter-reconciler.ts";
@@ -70,7 +69,6 @@ import {
 export { defaultAdapterModeDeps } from "./wifi-adapter-mode-deps.ts";
 
 import {
-	clearWifiApPreference,
 	tryRecordWifiStationIntent,
 	type WifiAdapterModeRecorder,
 } from "./wifi-adapter-mode-intent.ts";
@@ -127,7 +125,9 @@ export interface AdapterModeTransitionDeps {
 	readonly publishHotspotOutcome: HotspotOutcomePublisher;
 	readonly persistMode: WifiAdapterModeRecorder["persist"];
 	readonly restoreMode: WifiAdapterModeRecorder["restore"];
-	readonly readPersistedMode: WifiAdapterModeRecorder["read"];
+	readonly readPersistedMode: (
+		macAddress: string,
+	) => WifiAdapterMode | undefined;
 	readonly armTerminalTimeout?: (
 		callback: () => void,
 		delayMs: number,
@@ -198,7 +198,6 @@ export async function setWifiAdapterMode(
 	device: number | string,
 	target: WifiAdapterMode,
 	providedDeps: AdapterModeTransitionDeps = defaultAdapterModeDeps,
-	preferenceOnly = false,
 ): Promise<SetWifiAdapterModeOutput> {
 	const requestRefusal = takeWifiModeRequestRefusal();
 	const binding = captureWifiFrameIncarnation(device, "mode");
@@ -223,7 +222,6 @@ export async function setWifiAdapterMode(
 	const { macAddress, wifiInterface } = found;
 	if (
 		target === "station" &&
-		!preferenceOnly &&
 		(!(await awaitWifiStopHandoff(wifiInterface)) ||
 			deps.resolveInterfaces()[macAddress] !== wifiInterface)
 	)
@@ -317,40 +315,6 @@ export async function setWifiAdapterMode(
 			persist: deps.persistMode,
 			restore: deps.restoreMode,
 		};
-		if (preferenceOnly) {
-			if (
-				target !== "station" ||
-				intentKey === undefined ||
-				!(await observesWifiStationWithoutAp(wifiInterface))
-			)
-				return refuse(id, "deactivation-failed", publishRefusal);
-			if (
-				!operation.current() ||
-				deps.resolveInterfaces()[macAddress] !== wifiInterface
-			)
-				return refuse(id, "radio-changed", publishRefusal);
-			let changed: ReturnType<typeof clearWifiApPreference>;
-			try {
-				changed = clearWifiApPreference(
-					intentKey,
-					recorder,
-					stationTarget?.port,
-				);
-			} catch (error: unknown) {
-				logger.warn("Could not save the Wi-Fi station preference", {
-					error: error instanceof Error ? error.name : "unknown",
-				});
-				return refuse(id, "deactivation-failed", publishRefusal);
-			}
-			if (changed === "busy") return refuse(id, "DEVICE_BUSY", publishRefusal);
-			if (changed)
-				deps.publishOutcome(id, {
-					success: true,
-					mode: "station",
-					preferenceOnly: true,
-				});
-			return { success: true, applied: "station" };
-		}
 		const undo =
 			target === "station"
 				? tryRecordWifiStationIntent(
@@ -421,17 +385,6 @@ export async function setWifiAdapterMode(
 			}
 		}
 	};
-	const runTransition = () =>
-		target === "station" && !preferenceOnly
-			? transition()
-			: admitWifiRequest(wifiInterface, transition, (refusal) =>
-					refuse(
-						wifiInterface.id,
-						refusal.error,
-						publishRefusal,
-						refusal.reason,
-					),
-				);
 	const lock = stationTarget
 		? await withWifiAdapterLocks(
 				[
@@ -439,11 +392,21 @@ export async function setWifiAdapterMode(
 					stationTarget.owner,
 					...(stationTarget.port ? [stationTarget.port] : []),
 				],
-				runTransition,
+				() => transition(),
 			)
 		: await withWifiAdapterLock(
 				{ registryKey: macAddress, modeTarget: wifiInterface },
-				runTransition,
+				() =>
+					target === "station"
+						? transition()
+						: admitWifiRequest(wifiInterface, transition, (refusal) =>
+								refuse(
+									wifiInterface.id,
+									refusal.error,
+									publishRefusal,
+									refusal.reason,
+								),
+							),
 			);
 	return lock.success
 		? lock.result

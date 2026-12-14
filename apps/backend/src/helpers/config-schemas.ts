@@ -152,7 +152,7 @@ export const videoCodecSchema = z.enum(["h264", "h265"]);
 
 // Same-codec passthrough policy — defined locally to keep this schema free of an
 // engine-binding dependency. Mirrors the @ceraui/rpc videoPassthroughSchema.
-export const videoPassthroughSchema = z.enum(["auto", "force", "off"]);
+export const videoPassthroughSchema = z.enum(["auto", "force", "off", "on"]);
 
 export type Resolution = z.infer<typeof resolutionSchema>;
 export type Framerate = z.infer<typeof framerateSchema>;
@@ -391,7 +391,6 @@ export const runtimeConfigSchema = z.object({
 	// same as `station`: nothing is reconciled at boot for an adapter with no
 	// preference, so an existing device keeps today's behaviour exactly.
 	wifi_modes: z.record(z.string(), wifiAdapterModeSchema).optional(),
-	wifi_station_preferences: z.record(z.string(), z.literal(true)).optional(),
 
 	// The operator's declared role per ETHERNET port, keyed by interface name.
 	// ABSENT means `uplink` — today's behaviour — so an untouched device is

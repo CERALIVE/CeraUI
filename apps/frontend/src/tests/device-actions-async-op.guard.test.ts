@@ -53,6 +53,7 @@ const POWER_DIALOG = "main/dialogs/PowerDialog.svelte";
 const ON_DEVICE_DISPLAY = "main/settings/OnDeviceDisplaySection.svelte";
 const SETTINGS_VIEW = "main/SettingsView.svelte";
 const LIVE_VIEW = "main/LiveView.svelte";
+const PREVIEW_ENCODE_SETTING = "main/settings/PreviewEncodeSetting.svelte";
 const ADDONS_SECTION = "main/settings/AddonsSection.svelte";
 const WIFI_MODE_SELECTOR = "main/network/WifiModeSelector.svelte";
 const NETIF_DIALOG = "main/dialogs/NetifDialog.svelte";
@@ -99,6 +100,12 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 		mustContain: ["osCommand(", "key: 'autostart'"],
 	},
 	{
+		name: "Preview encoder toggle",
+		key: "preview-encode",
+		file: PREVIEW_ENCODE_SETTING,
+		mustContain: ["osCommand(", "key: 'preview-encode'"],
+	},
+	{
 		name: "Switch input source",
 		key: "switch-input",
 		file: LIVE_VIEW,
@@ -119,7 +126,7 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 		name: "WiFi adapter mode",
 		key: "wifi-mode:<device>",
 		file: WIFI_MODE_SELECTOR,
-		mustContain: ["osCommand(", "const key = wifiModeOpKey("],
+		mustContain: ["osCommand(", "key: wifiModeOpKey("],
 	},
 	{
 		// The per-port Uplink/Shared-LAN transition (todo 15). Its key is built by
@@ -143,6 +150,7 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 const EXPECTED_KEYS: readonly string[] = [
 	"reboot",
 	"poweroff",
+	"preview-encode",
 	"kiosk",
 	"kiosk-configure",
 	"kiosk-osk",

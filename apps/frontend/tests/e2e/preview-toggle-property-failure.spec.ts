@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures/index.js';
-import { bootstrapPreviewEncode } from './preview-encode-fixture.js';
+import { bootstrapPreviewEncode, openPreviewEncodeSetting } from './preview-encode-fixture.js';
 
 /**
  * T15 (iv) — hardware requested, software realized, reason `property-failure`.
@@ -56,7 +56,7 @@ test.describe('preview hardware encode — property-failure fallback', () => {
 		await expect(page.getByTestId('preview-encode-fallback-property')).toHaveText('rc-mode');
 	});
 
-	test('the active line reports the software element the engine actually built', async ({
+	test('Live reports the software fallback while the saved request stays ON', async ({
 		page,
 	}) => {
 		await bootstrapPreviewEncode(page, {
@@ -65,9 +65,9 @@ test.describe('preview hardware encode — property-failure fallback', () => {
 			realized: { ...PROPERTY_FAILURE },
 		});
 
-		const active = page.getByTestId('preview-encode-active');
-		await expect(active).toHaveAttribute('data-mode', 'software');
-		await expect(active).toContainText('x264enc');
+		await expect(page.getByTestId('preview-encode-fallback')).toContainText('fell back to software');
+		await expect(page.getByTestId('preview-encode-active')).toHaveCount(0);
+		await openPreviewEncodeSetting(page);
 		await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute('aria-checked', 'true');
 	});
 });

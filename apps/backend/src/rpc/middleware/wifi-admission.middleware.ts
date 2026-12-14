@@ -31,7 +31,7 @@ import type { RPCContext } from "../types.ts";
 
 type Action = "prepare" | "start" | "configure" | "mode";
 type Input = HotspotToggleInput &
-	Partial<Pick<SetWifiAdapterModeInput, "mode" | "preferenceOnly">>;
+	Partial<Pick<SetWifiAdapterModeInput, "mode">>;
 
 async function probe(
 	input: Input,
@@ -64,12 +64,7 @@ export const wifiRequestAdmissionMiddleware = os
 		const { action } = input;
 		const kind = action === "mode" ? "mode" : "config";
 		const operation = () => {
-			if (
-				action === "mode" &&
-				input.mode === "station" &&
-				!input.preferenceOnly
-			)
-				return next();
+			if (action === "mode" && input.mode === "station") return next();
 			return withWifiRequestBinding(
 				{ device: input.device, expected: input.incarnation, kind },
 				async (admission) => {

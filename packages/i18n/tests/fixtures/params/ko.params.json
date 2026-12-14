@@ -111,18 +111,6 @@
 			},
 			"plural": false
 		},
-		"live.preview.encode.activeHardware": {
-			"params": {
-				"element": "<element>"
-			},
-			"plural": false
-		},
-		"live.preview.encode.activeSoftware": {
-			"params": {
-				"element": "<element>"
-			},
-			"plural": false
-		},
 		"live.preview.reconnectingAttempt": {
 			"params": {
 				"attempt": "<attempt>"

@@ -46,11 +46,9 @@ import { onDestroy, untrack } from 'svelte';
 
 import { Button } from '$lib/components/ui/button';
 import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
-import { clearOperation, getOperationPhase, isOperationPending, osCommand } from '$lib/rpc/async-operation.svelte';
+import { osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
-import { CallTimeoutError, WIFI_MODE_RPC_TIMEOUT_MS } from '$lib/rpc/rpc-timeouts';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { invalidateWifiAdapterMode, refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
 
 import HotspotActivationConfirm from './HotspotActivationConfirm.svelte';
@@ -69,7 +67,7 @@ import {
 } from './wifi-adapter-mode-view';
 import { withWifiEntryRetry } from './wifi-entry-request';
 import { sameWifiRadio, type WifiRadioBinding, wifiRadioChanged } from './wifi-radio-binding';
-import { wifiModeObservationOpKey, wifiModeOpKey } from './wifi-station-lock';
+import { wifiModeOpKey } from './wifi-station-lock';
 
 interface Props {
 	view: WifiAdapterModeView;
@@ -137,7 +135,6 @@ let admissionOwner: WifiRadioBinding | undefined;
 let bindingUnsupported = $state(false);
 let reloaded = $state(false);
 let focusRecoveredGate = $state(false);
-let destroyed = false;
 
 function capture(): WifiRadioBinding {
 	return { device: view.device, incarnation: view.incarnation, link: getLinkEpoch(), session };
@@ -163,8 +160,8 @@ $effect.pre(() => {
 		if (confirmation?.kind === 'inline' && (changed || !inlineActionable)) {
 			if (inlinePanel?.contains(document.activeElement)) {
 				const option = view.options.find((option) => option.mode === confirmation?.mode);
-				const canFocusOption = option?.available && !view.pending &&
-					lockedReason === undefined && !consentBlocked;
+				const canFocusOption = option?.available && !view.pending && lockedReason === undefined &&
+					!consentBlocked;
 				const button = canFocusOption && modeOptions?.querySelector<HTMLButtonElement>(
 					`button[data-mode="${option.mode}"]:not(:disabled)`,
 				);
@@ -175,12 +172,12 @@ $effect.pre(() => {
 		previous = { ...binding, session };
 	});
 });
-onDestroy(() => { destroyed = true; admission?.abort(); });
+onDestroy(() => { session += 1; admission?.abort(); });
 
 const unavailable = $derived(view.options.filter((option) => !option.available));
 
 function openRetryGate(mode: WifiAdapterMode, disposition: 'first-consent' | 'reload' | 'unsupported') {
-	if (destroyed || confirmation || consentBlocked || lockedReason !== undefined) return;
+	if (confirmation || consentBlocked || lockedReason !== undefined) return;
 	focusRecoveredGate = shouldFocusRecoveredGate?.() === true;
 	if (disposition === 'unsupported') bindingUnsupported = true;
 	else reloaded = disposition === 'reload';
@@ -188,49 +185,31 @@ function openRetryGate(mode: WifiAdapterMode, disposition: 'first-consent' | 're
 	confirmation = { kind: 'credentials', mode };
 }
 
-async function apply(
-	mode: WifiAdapterMode, incarnation = view.incarnation, answered = false, stopConfirmed = false,
-) {
+async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answered = false) {
 	const original = capture();
 	if (lockedReason !== undefined || consentBlocked || incarnation !== original.incarnation ||
 		(mode !== 'station' && (!incarnation || view.degradedReason))) return;
-	const key = wifiModeOpKey(original.device, incarnation);
-	const observationKey = wifiModeObservationOpKey(original.device, incarnation);
-	if (isOperationPending(key) || isOperationPending(observationKey)) return;
-	clearOperation(observationKey);
-	const preferenceOnly = mode === 'station' && !stopConfirmed;
 	confirmation = undefined;
 	let replaced = false;
 	let crossedPeerTransition = false;
 	let observationMissing = false;
 	let firstConsentHandoff: (() => boolean) | undefined;
 	await osCommand({
-		key,
-		pendingTtlMs: WIFI_MODE_RPC_TIMEOUT_MS + 10_000,
-		confirmOnResolve: true,
+		key: wifiModeOpKey(original.device, incarnation),
 		classify: (result: SetWifiAdapterModeOutput) => firstConsentHandoff
 			? { ok: true, clear: true }
 			: classifyWifiMutation(result),
 		target: { mode, from: view.displayMode } satisfies WifiModeRequest,
 		rpc: async (handoff): Promise<SetWifiAdapterModeOutput> => {
-			const invoke = async (token?: string): Promise<SetWifiAdapterModeOutput> => {
-				try {
-					const result = await rpc.wifi.setAdapterMode({
-						device: original.device, mode, awaitTerminal: true,
-						...(token !== undefined ? { incarnation: token } : {}),
-						...(preferenceOnly ? { preferenceOnly: true as const } : {}),
-					});
-					return result.accepted ? { success: false, error: 'not-confirmed' } : result;
-				} catch (error) {
-					if (error instanceof CallTimeoutError) return { success: false, error: 'not-confirmed' };
-					throw error;
-				}
-			};
+			const invoke = (token?: string) => rpc.wifi.setAdapterMode({
+				device: original.device, mode, ...(token !== undefined ? { incarnation: token } : {}),
+			});
 			if (mode === 'station') return invoke(incarnation);
 			admission?.abort();
 			const controller = new AbortController();
 			admission = controller;
 			admissionOwner = original;
+			const key = wifiModeOpKey(original.device, incarnation);
 			const owned = () => admission === controller && view.device === original.device &&
 				getLinkEpoch() === original.link;
 			const result = await withWifiEntryRetry(original, invoke, {
@@ -238,11 +217,8 @@ async function apply(
 				current: owned,
 				currentToken: () => view.incarnation,
 				canRetry: () => {
+					// The handoff first: it alone sees that this change already settled.
 					if (!current(original) || !handoff(key)) return false;
-					if (getOperationPhase(observationKey) !== 'idle') {
-						crossedPeerTransition = true;
-						return false;
-					}
 					if (answered || !startsApFromStation(view, mode)) return true;
 					// Recheck ownership at settlement before releasing this attempt.
 					firstConsentHandoff = () => handoff(key);
@@ -258,12 +234,7 @@ async function apply(
 			: (replaced && admissionOwner === original &&
 			!admission?.signal.aborted && view.device === original.device && getLinkEpoch() === original.link),
 		onResult: (result) => {
-			if (preferenceOnly) {
-				if (result.success) invalidateWifiAdapterMode(original.device);
-				else void refreshWifiAdapterModes();
-			}
-			if (!crossedPeerTransition && getOperationPhase(observationKey) === 'idle' &&
-				mode !== 'station' && wifiRadioChanged(result)) {
+			if (!crossedPeerTransition && mode !== 'station' && wifiRadioChanged(result)) {
 				// The host's pending lock included our own attempt until osCommand settled it.
 				openRetryGate(mode, observationMissing ? 'unsupported' : firstConsentHandoff ? 'first-consent' : 'reload');
 			}
@@ -275,10 +246,9 @@ async function apply(
 }
 
 function request(mode: WifiAdapterMode) {
-	const clearsSavedAp = mode === 'station' && view.modeKnown && !context.hotspotLive &&
-		view.desiredMode !== undefined && view.desiredMode !== 'station';
-	if (lockedReason !== undefined || consentBlocked ||
-		(mode === view.displayMode && !clearsSavedAp)) return;
+	if (lockedReason !== undefined || consentBlocked) return;
+	const consequence = actionableWifiModeConsequence(view, mode, context, false);
+	if (mode === view.displayMode && !consequence) return;
 	admission?.abort();
 	bindingUnsupported = false;
 	reloaded = false;
@@ -289,7 +259,7 @@ function request(mode: WifiAdapterMode) {
 		confirmation = { kind: 'credentials', mode };
 		return;
 	}
-	if (deriveWifiModeConsequence(view.displayMode, mode, context) !== undefined) {
+	if (consequence) {
 		confirmation = { kind: 'inline', mode };
 		return;
 	}
@@ -434,8 +404,7 @@ function request(mode: WifiAdapterMode) {
 					class="h-8 min-h-[var(--touch-target-min)] px-2.5"
 					data-testid="wifi-mode-confirm-apply-{view.device}"
 					onclick={() => armed && armedConsequence &&
-						(startsApFromStation(view, armed) ? request(armed) :
-							apply(armed, view.incarnation, false, armedConsequence === 'drops-hotspot'))}
+						(startsApFromStation(view, armed) ? request(armed) : apply(armed))}
 					size="sm"
 					variant="destructive"
 				>

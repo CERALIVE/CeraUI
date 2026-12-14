@@ -1136,6 +1136,7 @@ export class CerastreamBackend implements StreamingBackend {
 								opts.onStartWritten?.();
 							throw error;
 						};
+						opts.assertRelaySelection?.();
 						if (attempt !== undefined) {
 							dispatched = true;
 							const bound =
@@ -2850,7 +2851,7 @@ export class CerastreamBackend implements StreamingBackend {
 		codec?: "h264" | "h265";
 		resolution?: string;
 		framerate?: number;
-		video_passthrough?: "auto" | "force" | "off";
+		video_passthrough?: StartParams["video_passthrough"];
 		audio?: StartParams["audio"];
 	} {
 		const inputId = pinVideoInput
@@ -2864,8 +2865,19 @@ export class CerastreamBackend implements StreamingBackend {
 			...(config.video_codec !== undefined
 				? { codec: config.video_codec }
 				: {}),
+			// Only the operator's saved `on` sends the camera's own stream, and only to an
+			// engine that honors it. Anything else, a legacy `force` included, starts as
+			// `auto` or `off`, which re-encode at the operator's bitrate.
 			...(config.video_passthrough !== undefined
-				? { video_passthrough: config.video_passthrough }
+				? {
+						video_passthrough:
+							config.video_passthrough === "on" &&
+							engineAdvertises("video-passthrough-on")
+								? "on"
+								: config.video_passthrough === "off"
+									? "off"
+									: "auto",
+					}
 				: {}),
 			...(config.resolution !== undefined
 				? { resolution: toEngineResolution(config.resolution) }

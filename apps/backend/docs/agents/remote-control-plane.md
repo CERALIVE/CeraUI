@@ -4,6 +4,14 @@
 
 The remote control plane (v2.0) adds a **second, independent outbound WebSocket** from the device to the cloud platform hub. It does NOT multiplex onto the existing BCRPT relay socket (`modules/remote/remote.ts`) and does NOT touch the proto-v16 relay protocol.
 
+The relay socket keeps its last catalog across outages for the same provider and
+credential. A pairing/settings change to a different owner retires the disk
+cache before saving the new configuration, then detaches the old socket before
+reconnecting. Late frames from that socket cannot restore the old catalog.
+An effective key change in `device.remoteKeyChange`, including watchdog rollback,
+also retires the cache and clears the old catalog in connected tabs. A socket
+can publish a catalog only for its dialed key.
+
 ### Architecture
 
 ```

@@ -4,7 +4,6 @@ import { getConfig, saveConfig } from "../config.ts";
 import {
 	getHotspotCredentialOwners,
 	getHotspotCredentials,
-	getPendingHotspotCreation,
 	isHotspotPortCredentialCopy,
 } from "./hotspot-credentials.ts";
 import {
@@ -20,16 +19,6 @@ import {
 
 // ─── persistence (permanent-MAC keyed) ───────────────────────────────────────
 
-type ModeIntent = WifiAdapterMode | "quiet-station";
-
-export function readWifiAdapterModeIntent(key: string): ModeIntent | undefined {
-	const config = getConfig();
-	return (
-		config.wifi_modes?.[key] ??
-		(config.wifi_station_preferences?.[key] ? "quiet-station" : undefined)
-	);
-}
-
 /**
  * The operator's stated mode for this adapter, or `undefined` when they have
  * never chosen. Absence is deliberately NOT `station`: the boot reconciler acts
@@ -38,26 +27,16 @@ export function readWifiAdapterModeIntent(key: string): ModeIntent | undefined {
 export function getPersistedWifiAdapterMode(
 	macAddress: string | undefined,
 ): WifiAdapterMode | undefined {
-	const intent =
-		macAddress === undefined
-			? undefined
-			: readWifiAdapterModeIntent(macAddress);
-	return intent === "quiet-station" ? "station" : intent;
+	return macAddress === undefined
+		? undefined
+		: getConfig().wifi_modes?.[macAddress];
 }
 
 /** Every stated preference, keyed by permanent MAC. */
 export function getPersistedWifiAdapterModes(): Readonly<
 	Record<string, WifiAdapterMode>
 > {
-	const config = getConfig();
-	return {
-		...Object.fromEntries(
-			Object.keys(config.wifi_station_preferences ?? {}).map(
-				(key) => [key, "station"] as const,
-			),
-		),
-		...config.wifi_modes,
-	};
+	return getConfig().wifi_modes ?? {};
 }
 
 /**
@@ -68,10 +47,14 @@ export function getPersistedWifiAdapterModes(): Readonly<
  */
 export function persistWifiAdapterMode(
 	macAddress: string,
-	mode: ModeIntent,
+	mode: WifiAdapterMode,
 	aliases: readonly string[] = [],
 ): void {
-	saveWifiAdapterModes([macAddress, ...aliases].map((key) => ({ key, mode })));
+	saveWifiAdapterModes({
+		...(getConfig().wifi_modes ?? {}),
+		[macAddress]: mode,
+		...Object.fromEntries(aliases.map((alias) => [alias, mode])),
+	});
 	clearDeferredWifiStationIntent(macAddress);
 }
 
@@ -86,10 +69,10 @@ export function seedWifiPortMode(
 		hasDeferredWifiStationIntent(alias)
 	)
 		return;
-	const mode = readWifiAdapterModeIntent(owner);
-	if (mode === undefined || readWifiAdapterModeIntent(alias) === mode) return;
+	const mode = getPersistedWifiAdapterMode(owner);
+	if (mode === undefined || getPersistedWifiAdapterMode(alias) === mode) return;
 	try {
-		saveWifiAdapterModes([{ key: alias, mode }]);
+		saveWifiAdapterModes({ ...getConfig().wifi_modes, [alias]: mode });
 	} catch (error: unknown) {
 		logger.warn("Could not persist the hotspot port intent", {
 			error: error instanceof Error ? error.name : "unknown",
@@ -98,27 +81,14 @@ export function seedWifiPortMode(
 }
 
 /** A failed atomic write must never publish an unpersisted intent to readers. */
-function saveWifiAdapterModes(changes: readonly ModeSnapshot[]): void {
+function saveWifiAdapterModes(next: Record<string, WifiAdapterMode>): void {
 	const config = getConfig();
 	const previous = config.wifi_modes;
-	const previousQuiet = config.wifi_station_preferences;
-	const modes = { ...previous };
-	const quiet = { ...previousQuiet };
-	for (const { key, mode } of changes) {
-		delete modes[key];
-		delete quiet[key];
-		// A legacy backend must not interpret a quiet Station save as Stop authority.
-		if (mode === "quiet-station") quiet[key] = true;
-		else if (mode !== undefined) modes[key] = mode;
-	}
-	config.wifi_modes = modes;
-	if (Object.keys(quiet).length) config.wifi_station_preferences = quiet;
-	else delete config.wifi_station_preferences;
+	config.wifi_modes = next;
 	try {
 		saveConfig();
 	} catch (error: unknown) {
 		config.wifi_modes = previous;
-		config.wifi_station_preferences = previousQuiet;
 		throw error;
 	}
 }
@@ -132,10 +102,21 @@ function saveWifiAdapterModes(changes: readonly ModeSnapshot[]): void {
  */
 export function restoreWifiAdapterMode(
 	macAddress: string,
-	previous: ModeIntent | undefined,
+	previous: WifiAdapterMode | undefined,
 	aliases: readonly ModeSnapshot[] = [],
 ): void {
-	saveWifiAdapterModes([{ key: macAddress, mode: previous }, ...aliases]);
+	const config = getConfig();
+	const next = { ...(config.wifi_modes ?? {}) };
+	if (previous === undefined) {
+		delete next[macAddress];
+	} else {
+		next[macAddress] = previous;
+	}
+	for (const alias of aliases) {
+		if (alias.mode === undefined) delete next[alias.key];
+		else next[alias.key] = alias.mode;
+	}
+	saveWifiAdapterModes(next);
 }
 
 /** One policy point for the logical intent identity, shared by Start, Stop and boot. */
@@ -158,13 +139,13 @@ export function resolveWifiAdapterModeIntentKey(
 }
 
 export interface WifiAdapterModeRecorder {
-	readonly read: typeof readWifiAdapterModeIntent;
+	readonly read: (key: string) => WifiAdapterMode | undefined;
 	readonly persist: typeof persistWifiAdapterMode;
 	readonly restore: typeof restoreWifiAdapterMode;
 }
 
 export const wifiAdapterModeRecorder: WifiAdapterModeRecorder = {
-	read: readWifiAdapterModeIntent,
+	read: getPersistedWifiAdapterMode,
 	persist: persistWifiAdapterMode,
 	restore: restoreWifiAdapterMode,
 };
@@ -219,7 +200,7 @@ export function tryRecordWifiStationIntent(
 
 type ModeSnapshot = {
 	readonly key: string;
-	readonly mode: ModeIntent | undefined;
+	readonly mode: WifiAdapterMode | undefined;
 };
 
 function modeAliases(
@@ -246,31 +227,8 @@ function modeAliases(
 				Boolean(getHotspotCredentials(alias)?.conn) &&
 				(target === "station" ||
 					recorder.read(alias) === "station" ||
-					recorder.read(alias) === "quiet-station" ||
 					hasDeferredWifiStationIntent(alias))),
 	);
-}
-
-/** The caller holds the verified idle radio's adapter lock. */
-export function clearWifiApPreference(
-	key: string,
-	recorder: WifiAdapterModeRecorder,
-	port?: string,
-): boolean | "busy" {
-	const aliases = modeAliases(key, "station", recorder, port);
-	const owners = [key, ...aliases];
-	if (
-		!owners.some((owner) => {
-			const mode = recorder.read(owner);
-			return mode === "hotspot" || mode === "hybrid";
-		})
-	)
-		return false;
-	// Rollback cannot see quiet-station and would treat the receipt as Down authority.
-	if (owners.some(getPendingHotspotCreation)) return "busy";
-	recorder.persist(key, "quiet-station", aliases);
-	for (const alias of aliases) clearDeferredWifiStationIntent(alias);
-	return true;
 }
 
 /** Undo only our own write; another authority may have superseded this intent. */

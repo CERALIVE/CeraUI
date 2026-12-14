@@ -21,10 +21,9 @@ opened or rebound during a transition shows the last reported settings
 read-only until a verified, settled row arrives. Brief token withholding does
 not revive a retired draft or authorize resending it. A replacement radio shows its own reported settings, never the previous radio's, and a Save terminal received while the token is withheld still settles that Save.
 
-Prepare/load/save, start, live configure, AP mode switches and preference-only
-Station send the captured expected incarnation. Stop and confirmed Station send
-it when present and remain available without it. A tokenless row cannot
-authorize guarded actions. Missing
+Prepare/load/save, start, live configure and AP mode switches send the captured
+expected incarnation. Stop and station mode send it when present and remain
+available without it. A tokenless row cannot authorize guarded actions. Missing
 proof can mean identification is still pending or the device software predates
 the protocol; the UI does not infer a version from a token's absence. An
 explicit degraded reason also withholds guarded actions. Live credentials
@@ -59,9 +58,9 @@ does not echo UUIDs continues to confirm from status.
 
 | Operation | Required binding |
 | --- | --- |
-| Prepare load/save, Start, Configure, mode to hotspot/hybrid, preference-only Station | The current row token; missing is `binding-required`, stale is `radio-changed` |
+| Prepare load/save, Start, Configure, mode to hotspot/hybrid | The current row token; missing is `binding-required`, stale is `radio-changed` |
 | A guarded operation on a limited row | `radio-unverified`, with no radio or credential effect |
-| Stop and confirmed mode to station | Neither a missing nor a stale token refuses the action |
+| Stop and mode to station | Neither a missing nor a stale token refuses the action |
 
 The backend samples fresh physical identity under the adapter lock rather
 than trusting the last broadcast. If no current token is projectable, it waits
@@ -132,20 +131,21 @@ revive a cancelled Save. Every delivered captured terminal drains its local
 reservation before filtering by the displayed token. Repeated token rotations
 therefore retain no records for terminals already delivered.
 
-A peer transition can veto the bounded admission retry, but it cannot settle
-the local attempt. Only that attempt's correlated reply can confirm or refuse
-it. The requesting picker keeps its prior mode and lock until that reply or
-its own timeout. Dismissing the picker cancels the admission retry, not the
-correlated reply or its ability to release the shared lock. All mode refusals
-before pending are private to the requester.
+A terminal outcome received before the retry prevents a resend; the existing
+confirmed or failed state remains visible.
+The abandoned retry does not replace that feedback with its earlier refusal.
+Attempt ownership belongs to one begin identity. A pending mode echo replaces
+that identity even when its key and target match, so a losing RPC cannot settle
+the winner displayed on its requesting client. The local-marker machinery is
+removed. All mode refusals before pending, including station contention and
+the transaction's own preflight checks, are private to their requester.
 
 Broadcast mode terminals carry the existing `seq` envelope. Private mode-error
 frames have no sequence and are consumed by the RPC client without entering
 subscription settlement; their correlated RPC result owns the local outcome.
-Broadcast terminals settle only the observation latch, regardless of reason.
-A sequenced preference-only notice invalidates the offering by device even
-without a displayed incarnation, and retires prior feedback on a matching
-radio. It never confirms a pending request. Configure keeps its separate asynchronous
+Broadcast terminals settle every observer regardless of reason, including busy
+outcomes and a reconnecting requester whose idle latch must be recreated. There
+is no foreign-DEVICE_BUSY filter. Configure keeps its separate asynchronous
 terminal contract. The [protocol contract](WIFI-INCARNATION-PROTOCOL.md) records
 the routing and attempt rules.
 
@@ -159,10 +159,8 @@ status projection is unchanged. The full backend table and D13 rule are in
 Limited mode retains its existing degraded reason. Backend entry admission
 and in-operation checks use the radio lifetime. Composite and port-scoped
 identity remain separate changes.
-Old backends keep read-only hotspot display, Copy, and confirmed Stop.
-Older backends reject the picker's strict `awaitTerminal` opt-in. It never
-retries without the flag or falls back to unqualified Station. The dedicated
-Stop Hotspot control still uses the unchanged Stop RPC.
+Old backends keep read-only hotspot display, Copy, Stop and station switching;
+the new frontend withholds guarded actions until a token is available.
 This is an intentional compatibility limit, not full action parity.
 Token-aware asynchronous config/mode settlement requires P2's echoed outcome
 fields. A pre-release producer that emits row tokens but lacks those echoes

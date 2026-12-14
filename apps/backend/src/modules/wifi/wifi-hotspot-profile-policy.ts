@@ -15,9 +15,9 @@ import {
 	withWifiAdapterPolicyLocks,
 } from "./wifi-adapter-lock.ts";
 import {
+	getPersistedWifiAdapterMode,
 	persistWifiAdapterMode,
-	readWifiAdapterModeIntent,
-} from "./wifi-adapter-mode-intent.ts";
+} from "./wifi-adapter-mode.ts";
 import {
 	bindWifiAdapterOwner,
 	revokeWifiAdapterOwner,
@@ -76,8 +76,7 @@ export async function applyHotspotProfilePolicy(
 	]);
 	const write = observation.write ?? nmConnSetFields;
 	const mac = normalizeMacAddress(owner.split("@")[0]);
-	const intent = readWifiAdapterModeIntent(owner);
-	const quietStation = intent === "quiet-station";
+	const intent = getPersistedWifiAdapterMode(owner);
 	const station = observation.station || intent === "station";
 	const healthyTwins =
 		mac !== undefined &&
@@ -265,7 +264,7 @@ export async function applyHotspotProfilePolicy(
 								(!profile.mac ||
 									(pin !== undefined && candidate.permanentMac === pin)),
 						});
-				if (station || (failedFirstStart && !quietStation)) {
+				if (station || failedFirstStart) {
 					const activeIfnames = [...observation.active]
 						.filter(([, active]) => active === uuid)
 						.flatMap(([ifname]) => (ifname ? [ifname] : []));
@@ -294,14 +293,17 @@ export async function applyHotspotProfilePolicy(
 					if (resolved && owned.length === 1) {
 						const ifname = owned[0];
 						if (ifname === undefined) return undefined;
+						const stillActive = () => observation.active.get(ifname) === uuid;
 						const disconnected = await act({
 							uuid,
 							kind: "down",
 							run: async () => {
 								const lifetime = observation.identities.get(ifname)?.lifetime;
+								const activation = await observeHotspotActivation(uuid, ifname);
+								if (!stillActive()) return true;
 								return nmDisconnectActivation(
 									uuid,
-									await observeHotspotActivation(uuid, ifname),
+									activation,
 									undefined,
 									async () =>
 										sameRadioLifetime(
@@ -309,18 +311,20 @@ export async function applyHotspotProfilePolicy(
 											(await sampleWifiOperationRadio(ifname))?.lifetime,
 										) &&
 										current() &&
+										stillActive() &&
 										inventoryCurrent(),
-									requiresInventory ? inventoryCurrent : undefined,
+									() => stillActive() && inventoryCurrent(),
 								);
 							},
 						});
 						if (!current()) return undefined;
 						if (refusedPins) return skipConflictingPins();
 						if (disconnected === undefined) return undefined;
-						if (!disconnected) return `could not deactivate ${uuid}`;
+						if (!disconnected && stillActive())
+							return `could not deactivate ${uuid}`;
 						observation.active.set(ifname, null);
 					}
-				} else if (!quietStation) {
+				} else {
 					if (profile.autoconnect !== "yes") return undefined;
 					const phys = new Set(
 						[...observation.identities.values()]
@@ -349,7 +353,7 @@ export async function applyHotspotProfilePolicy(
 						requiresInventory = true;
 					}
 					if (!current()) return undefined;
-					if (readWifiAdapterModeIntent(owner) === undefined) {
+					if (getPersistedWifiAdapterMode(owner) === undefined) {
 						try {
 							persistWifiAdapterMode(owner, hybrid ? "hybrid" : "hotspot");
 						} catch (error: unknown) {

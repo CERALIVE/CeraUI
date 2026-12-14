@@ -1,13 +1,11 @@
 // Pure, rune-free derivation of the RESOLVED same-codec passthrough mode for the
 // pre-start Encoder disclosure and the bitrate-slider gate (Todo 18, part d).
 //
-// The engine's honest policy (cerastream Todo 16): under `auto`, an ACTIVE adaptive
-// bitrate loop forces transcode (a passed-through camera stream can't have its
-// bitrate driven), so passthrough only appears for a fixed-bitrate `auto` session
-// or an explicit `force`. `off` always transcodes. `force` on a source that can't
-// offer the output codec (MJPEG/raw) is surfaced BEFORE start as an unavailable
-// warning — the engine would reject that start typed, and the pre-start disclosure
-// is what makes `force` safe.
+// The engine's honest policy (cerastream Todo 16): only the operator's `on` passes
+// the camera's stream through, and an ACTIVE adaptive bitrate loop still forces
+// transcode (a passed-through camera stream can't have its bitrate driven), so
+// passthrough only appears for a fixed-bitrate session. `auto`, `off` and a saved
+// legacy `force` always transcode.
 
 import type {
 	DeviceMode,
@@ -15,7 +13,7 @@ import type {
 	VideoPassthrough,
 } from "@ceraui/rpc/schemas";
 
-export type PassthroughMode = "passthrough" | "transcode" | "forceUnavailable";
+export type PassthroughMode = "passthrough" | "transcode";
 
 export const MEDIA_TYPE_H264 = "video/x-h264";
 export const MEDIA_TYPE_H265 = "video/x-h265";
@@ -45,11 +43,7 @@ export interface PassthroughInputs {
 }
 
 export function resolvePassthroughMode(i: PassthroughInputs): PassthroughMode {
-	if (i.setting === "off") return "transcode";
-	if (i.setting === "force") {
-		return i.sourceOffersOutputCodec ? "passthrough" : "forceUnavailable";
-	}
-	return i.sourceOffersOutputCodec && !i.adaptiveActive
+	return i.setting === "on" && i.sourceOffersOutputCodec && !i.adaptiveActive
 		? "passthrough"
 		: "transcode";
 }

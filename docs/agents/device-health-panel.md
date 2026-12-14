@@ -13,10 +13,11 @@ sixth `device-stats` field (see below).
 Two rules carry it, both documented in full in
 [`apps/frontend/AGENTS.md`](../../apps/frontend/AGENTS.md):
 
-- **The trace's right edge is wall-clock `now`, never the last sample.** A feed
-  that stops does not freeze — it falls behind the playhead and leaves a widening
-  void, so staleness is geometry rather than a badge. Hand-rolled SVG + GSAP, no
-  chart library.
+- **The trace's right edge is wall-clock `now`, never the last sample.** The
+  SVG trace and its dashed gaps advance together from the same clock that
+  projects the samples. The ruler stays still, and reduced-motion and e-ink
+  profiles update at the clock tick without scrolling between ticks. A feed that
+  stops falls behind the playhead; its last known value is marked **Not updating**.
 - **Per-core encoder load has THREE states, and two of them are not numbers.**
   The vendor 6.1 and mainline edge-7.1 kernels report VEPU580 load
   incomparably — real percentages via `mpp_service` on one, only the cores' clock

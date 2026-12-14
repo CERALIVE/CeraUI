@@ -82,9 +82,6 @@ export function autoconnectFixture() {
 	let inheritedIds: ReturnType<typeof getWifiIdToMacAddress>;
 	let previousConfigPath: string;
 	let previousModes: ReturnType<typeof getConfig>["wifi_modes"];
-	let previousPreferences: ReturnType<
-		typeof getConfig
-	>["wifi_station_preferences"];
 	let scratch: string;
 	let row: WifiInterfaceWithHotspot;
 
@@ -224,11 +221,9 @@ export function autoconnectFixture() {
 		resetHotspotCredentialsForTest();
 		previousConfigPath = getConfigFilePath();
 		previousModes = getConfig().wifi_modes;
-		previousPreferences = getConfig().wifi_station_preferences;
 		scratch = await mkdtemp(join(tmpdir(), "wifi-policy-"));
 		setConfigFilePath(join(scratch, "config.json"));
 		getConfig().wifi_modes = {};
-		delete getConfig().wifi_station_preferences;
 		network.reset();
 		seed();
 		spyOn(streaming, "getIsStreaming").mockReturnValue(false);
@@ -268,7 +263,6 @@ export function autoconnectFixture() {
 		for (const id of Object.keys(ids)) delete ids[Number(id)];
 		Object.assign(ids, inheritedIds);
 		getConfig().wifi_modes = previousModes;
-		getConfig().wifi_station_preferences = previousPreferences;
 		setConfigFilePath(previousConfigPath);
 		await rm(scratch, { recursive: true, force: true });
 	});

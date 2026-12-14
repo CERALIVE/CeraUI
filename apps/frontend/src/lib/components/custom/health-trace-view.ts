@@ -219,9 +219,6 @@ export function rulerTop(g: TraceGeometry, laneCount = 2): number {
 	return (g.laneLabelH + g.lanePlotH + g.laneGap) * laneCount;
 }
 
-/** Horizontal distance one second of wall-clock occupies. */
-export const SECOND_WIDTH = TRACE_W / (WINDOW_MS / 1000);
-
 // ── Types ────────────────────────────────────────────────────────────────────
 
 /**
@@ -433,7 +430,7 @@ export function projectSegment(
 	return segment
 		.map(
 			(s) =>
-				`${projectX(s.t, now, windowMs).toFixed(1)},${projectY(s.v, domain, plotTop, plotH).toFixed(1)}`,
+				`${projectX(s.t, now, windowMs).toFixed(3)},${projectY(s.v, domain, plotTop, plotH).toFixed(1)}`,
 		)
 		.join(" ");
 }

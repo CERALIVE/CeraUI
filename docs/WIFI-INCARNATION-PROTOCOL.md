@@ -160,16 +160,15 @@ through the existing plain JSON client and use their generic error copy.
 
 | Call | Token policy |
 | --- | --- |
-| Prepare load/save, Start, Configure, mode to hotspot/hybrid, preference-only Station | The caller must supply the current token |
-| Stop, ordinary mode to station, other station operations | Missing and stale tokens never cause a binding refusal |
+| Prepare load/save, Start, Configure, mode to hotspot/hybrid | The caller must supply the current token |
+| Stop, mode to station, other station operations | Missing and stale tokens never cause a binding refusal |
 | Boot restore, regulatory reconfigure, monitor and direct module/handler calls | No request-admission context; retain their existing internal behavior |
 
 All guarded Wi-Fi router procedures use one admission middleware. It establishes
 the request binding exactly once, including an explicitly missing client token.
 Transaction checks consume that context; its absence means no incoming guarded
 request is being admitted. Internal callers do not acquire a token requirement.
-A mode change to hotspot or hybrid, or a preference-only Station selection,
-is checked at the transition's lock entry.
+A mode change to hotspot or hybrid is checked at the transition's lock entry.
 Its delegates use the proof captured by that transaction. The request
 admission is one-shot: the transaction lock-entry check consumes it whether it
 admits or refuses. It applies only to the recorded device; another adapter's
@@ -210,9 +209,8 @@ publishers retain their existing broadcasts.
 
 This also covers every refusal before a mode transaction publishes pending:
 the device lookup, busy probe, lock contention, lock-entry binding check,
-limited/unsupported/capability checks and streaming guard. Ordinary Station
-retains its token-free path but its RPC preflight refusals are private too,
-including mocks.
+limited/unsupported/capability checks and streaming guard. Station retains its
+token-free path but its RPC preflight refusals are private too, including mocks.
 The RPC's mode transaction claims its entry-reply publisher once, before any
 await; a bypassed consumer retires that publisher on return or throw. Internal
 calls retain their existing two-argument publisher behavior. Entry replies use
@@ -276,17 +274,11 @@ If confirmation fails, cleanup uses only the command receipt. Before Up,
 channel refusal may stop an AP proven active on the selected leg. Stop, Station and discovery
 policy obtain a fresh device activation path on the selected radio or AP leg;
 a saved UUID, cached live state or global roster never authorizes Down.
-Ordinary Station checks a fresh device roster even when its cached mode is Station.
+Station checks a fresh device roster even when its cached mode is Station.
 An unreadable or unclassified local activation requests a rescan and returns
 `deactivation-failed`. When the radio has no selected AP to stop, a failed
 owner policy pass refuses Station and restores the prior intent; the owner's
 policy retry remains scheduled. This does not gate Down of a live AP.
-An unconfirmed Station selection sends `preferenceOnly: true`. Under the same
-adapter locks and with request binding, the backend checks fresh parent and
-virtual-leg activity before saving Station. A live, transitioning or
-unverified AP state refuses before writing intent. The preference-only branch
-does not run profile policy, teardown, or Down. Older strict decoders reject the
-flag; the UI never retries without it.
 Legacy Wi-Fi Disconnect has only a UUID on the wire:
 it requires one unambiguous selected Station row, or returns `generic`.
 An Up timeout is uncertain, not a clean refusal. Re-read the selected AP leg
@@ -475,7 +467,7 @@ bounded helper as RPC refusals, with the future-status wait registered when
 the refusal is received; a plain changed-radio refusal reloads the draft.
 Unverified terminals retain their inline operator feedback. The receipt is
 cancelled with the owner or its existing operation lifetime. Normal writer
-settlement is unchanged.
+settlement and mode publication/attempt rules are unchanged.
 
 Config receipt ownership is per local dispatch, not merely device/incarnation.
 The receipt helper reserves before RPC and owns its acknowledgement and terminal
@@ -544,25 +536,22 @@ The existing transport envelope distinguishes mode publications. Broadcasts
 carry `seq`; private mode refusals do not. The RPC client consumes an
 unsequenced mode-error frame as call-only feedback instead of passing it to
 subscription settlement. The correlated RPC reply then settles only its
-original attempt. A sequenced terminal can update peer observations, not the
-local request. The upgraded picker opts into waiting for the terminal in the
-same RPC, outside the adapter lock. Legacy ordinary calls still receive the
-dispatch acknowledgment. Preference-only Station requires the opt-in.
+original attempt. A sequenced terminal belongs to the accepted transaction and
+settles every observing client, regardless of its error reason. No new wire,
+status or attachment field is added. Other legacy unsequenced message types
+keep their existing handling.
 
 Configure still ignores entry-only `binding-required` frames. Its
 `radio-changed` remains a terminal possibility after its dispatch acknowledgement
 but before lock entry, so its existing handling is retained.
 
-Local mode requests and observations have separate keys. New sequenced mode
-observations retire older same-radio feedback without settling pending requests.
-A preference-only Station notice carries no `pending`, `success`, or `error`,
-so legacy mode handlers ignore it. It invalidates the cached offering even
-when the current status temporarily withholds the radio token.
-The durable quiet Station preference is stored outside `wifi_modes`: it
-suppresses AP restore and permits disarming, not Down. A quiet save refuses
-while any affected owner still holds a first-Start creation receipt, including
-when retirement could not be persisted. Rollback can then ignore the quiet
-preference without treating a still-live AP as a failed first Start.
+Attempt ownership is the unique identity created by begin, never inferred from
+an equal target. Every pending mode echo creates a new attempt, including an
+equal-target echo; the original RPC cannot fail, confirm or hand off that
+replacement. The local-marker machinery and DEVICE_BUSY locality filter are
+removed. Observers consume real busy terminals normally. If reconnect cleared
+the pending latch, a terminal recreates an idle entry before settling it;
+already terminal entries retain the existing state-machine rules.
 
 Admitted operations retain the original member ordering and serialized frame
 bytes after removing incarnation. Refused guarded requests intentionally have

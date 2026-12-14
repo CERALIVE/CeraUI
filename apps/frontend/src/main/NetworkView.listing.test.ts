@@ -57,7 +57,6 @@ vi.mock("svelte-sonner", () => ({
 	toast: { error: vi.fn(), success: vi.fn() },
 }));
 vi.mock("$lib/rpc/wifi-adapter-modes.svelte", () => ({
-	getDisplayedWifiModeOpKey: () => "wifi-mode:0",
 	getWifiAdapterModeEntry: () => undefined,
 	refreshWifiAdapterModes: () => Promise.resolve(),
 }));

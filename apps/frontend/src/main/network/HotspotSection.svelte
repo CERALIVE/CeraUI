@@ -29,11 +29,12 @@ import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.sv
 import { Button } from '$lib/components/ui/button';
 import { signalTextClass } from '$lib/helpers/signal';
 import { getOperationPhase, getOperationTarget } from '$lib/rpc/async-operation.svelte';
-import { getDisplayedWifiModeOpKey, getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { deriveHotspotClientsView, formatClientRatePair } from './hotspot-clients-view';
 import NetworkRow from './NetworkRow.svelte';
 import WifiModeBadge from './WifiModeBadge.svelte';
 import { deriveWifiAdapterModeView, wifiModeFrom, wifiModeTarget } from './wifi-adapter-mode-view';
+import { wifiModeOpKey } from './wifi-station-lock';
 
 interface Props {
 	hotspotInterfaces: [string, WifiInterface][];
@@ -83,14 +84,13 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 			{#each hotspotInterfaces as [id, iface] (id)}
 				{const radioLabel = $derived(wifiRadioLabel?.(iface.ifname) ?? m["networking.types.wifi"]())}
 				{const clients = $derived(deriveHotspotClientsView(iface.hotspot))}
-				{const modeKey = $derived(getDisplayedWifiModeOpKey(id, iface.incarnation))}
 				{const modeView = $derived(deriveWifiAdapterModeView({
 					device: id,
 					iface,
 					entry: getWifiAdapterModeEntry(id),
-					phase: getOperationPhase(modeKey),
-					target: wifiModeTarget(getOperationTarget(modeKey)),
-					from: wifiModeFrom(getOperationTarget(modeKey)),
+					phase: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
+					target: wifiModeTarget(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
+					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
 				}))}
 				<NetworkRow data-testid="hotspot-row" data-device={id} dotClass="bg-status-info">
 					{#snippet heading()}{iface.hotspot?.name || radioLabel}{/snippet}

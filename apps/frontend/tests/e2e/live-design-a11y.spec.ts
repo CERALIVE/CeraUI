@@ -12,7 +12,7 @@ import { endStream, ensureAuthenticated, navigateTo, openLiveDetails, setLocale,
  *
  * `caps-full` advertises composition, composition-geometry and audio_mix, so the
  * program desk carries the layout controls, the Audio card carries the mixer
- * strips and the preview carries the hardware-encode control. Every check is a
+ * strips and the preview carries the encoder notice. Every check is a
  * measured property of the rendered page, in the languages and at the sizes the
  * contract names:
  *

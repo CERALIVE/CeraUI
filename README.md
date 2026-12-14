@@ -545,10 +545,10 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
   and provenance view. Older devices keep their percentage/busy/idle/unavailable
   display. Both-board visual validation remains outstanding; see
   [`docs/ENCODER-LOAD.md`](docs/ENCODER-LOAD.md).
-- **Hardware preview encoding**: on capable boards (RK3588), an operator can
-  toggle the local preview between software and hardware encode, with an
-  honest fallback message when the board's encoder plugin is missing or
-  rejects a setting. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
+- **Hardware preview encoding**: on capable boards (RK3588), Settings →
+  Streaming chooses software or hardware encode for the local preview, from the
+  next stream on. Live shows which one the running stream uses, or why it fell
+  back when the board's encoder plugin is missing or rejects a setting. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
   for the outstanding board-validation checklist (open, unrun as of writing).
 - **Engine-owned codec offering**: the Encoder dialog reads the live per-codec
   encoder ladder published by cerastream, including explicit 4K60 qualification
@@ -695,9 +695,10 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-CeraUI pins the published `@ceralive/cerastream@2026.12.2` (IPC schema `0.31.0`)
-in both the backend and shared RPC package. The bindings include keyed Live
-Apply receipts with a dedicated capacity refusal, `lifecycle-authority` Stop
+CeraUI pins the published `@ceralive/cerastream@2026.12.3` (IPC schema `0.32.0`)
+in both the backend and shared RPC package. The bindings include the opt-in
+`video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
+dedicated capacity refusal, `lifecycle-authority` Stop
 (2026.12.0, schema 0.30.0), the opt-in status snapshot on
 subscribe (2026.11.4) and attempt-scoped Start and Cancel (2026.11.3) to
 schema 0.23.0's optional

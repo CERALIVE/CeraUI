@@ -20,10 +20,7 @@ import {
 } from "$lib/rpc/async-operation.svelte";
 import { rpc, rpcClient } from "$lib/rpc/client";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
-import {
-	wifiModeObservationOpKey,
-	wifiModeOpKey,
-} from "$main/network/wifi-station-lock";
+import { wifiModeOpKey } from "$main/network/wifi-station-lock";
 
 vi.mock(
 	"$lib/env",
@@ -86,8 +83,7 @@ class ModeSocket {
 }
 
 const key = wifiModeOpKey("0", "radio-A");
-const observed = wifiModeObservationOpKey("0", "radio-A");
-const wifi: WifiStatus = {
+const wifi = {
 	"0": {
 		ifname: "wlan0",
 		hw: "Mode request test radio",
@@ -95,7 +91,7 @@ const wifi: WifiStatus = {
 		saved: {},
 		incarnation: "radio-A",
 	},
-};
+} satisfies WifiStatus;
 let sequence = 0;
 
 function socket(): ModeSocket {
@@ -126,9 +122,7 @@ function requestMode(target: WifiAdapterMode) {
 				device: "0",
 				mode: target,
 				incarnation: "radio-A",
-				awaitTerminal: true,
 			}),
-		confirmOnResolve: true,
 		silent: true,
 	});
 }
@@ -178,23 +172,63 @@ for (const target of ["hotspot", "station"] as const) {
 		const command = requestMode(target);
 		pending();
 		privateBusy();
-		expect(getOperationPhase(key)).toBe("pending");
 		reply({ success: false, error: "DEVICE_BUSY" });
 		await command;
-		expect(getOperationPhase(key)).toBe("failed");
-		expect(getOperationReason(key)).toBe("DEVICE_BUSY");
-		expect(getOperationPhase(observed)).toBe("pending");
-		expect(getOperationTarget(observed)).toBe("hotspot");
+		expect(getOperationPhase(key)).toBe("pending");
+		expect(getOperationTarget(key)).toBe("hotspot");
 		broadcast({
 			device: 0,
 			incarnation: "radio-A",
 			mode: "hotspot",
 			success: true,
 		});
-		expect(getOperationPhase(observed)).toBe("confirmed");
-		expect(getOperationPhase(key)).toBe("failed");
+		expect(getOperationPhase(key)).toBe("confirmed");
 	});
 }
+
+it("a watching tab stays pending for a slow hotspot until the device answers", async () => {
+	pending();
+	await vi.advanceTimersByTimeAsync(16_000);
+	expect(getOperationPhase(key)).toBe("pending");
+	await vi.advanceTimersByTimeAsync(13_000);
+	expect(getOperationPhase(key)).toBe("pending");
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "hotspot",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("confirmed");
+});
+
+it("a watching tab settles a refusal while the radio token is withheld", () => {
+	pending();
+	const { incarnation, ...row } = wifi["0"];
+	socket().deliver({ status: { wifi: { "0": row } }, seq: ++sequence });
+	broadcast({ device: 0, incarnation, error: "activation-failed" });
+	socket().deliver({ status: { wifi }, seq: ++sequence });
+	expect(getOperationPhase(key)).toBe("failed");
+	expect(getOperationReason(key)).toBe("activation-failed");
+	expect(getOperationPhase(wifiModeOpKey("0"))).toBe("idle");
+});
+
+it("a peer Station success cannot confirm my pending Hotspot", () => {
+	beginOperation(key, { mode: "hotspot", from: "station" });
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "station",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("pending");
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "hotspot",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("confirmed");
+});
 
 it("a private refusal leaves settlement to its correlated RPC reply", async () => {
 	const command = requestMode("hotspot");
@@ -211,8 +245,8 @@ for (const error of wifiAdapterModeErrorSchema.options) {
 	it(`an observer settles the accepted transaction's ${error} terminal`, () => {
 		pending();
 		broadcast({ device: 0, incarnation: "radio-A", error });
-		expect(getOperationPhase(observed)).toBe("failed");
-		expect(getOperationReason(observed)).toBe(error);
+		expect(getOperationPhase(key)).toBe("failed");
+		expect(getOperationReason(key)).toBe(error);
 	});
 }
 
@@ -227,8 +261,8 @@ for (const reconnect of ["before-pending", "after-pending"] as const) {
 		socket().deliver({ status: { wifi }, seq: ++sequence });
 		if (reconnect === "before-pending") pending();
 		broadcast({ device: 0, incarnation: "radio-A", error: "DEVICE_BUSY" });
-		expect(getOperationPhase(observed)).toBe("failed");
-		expect(getOperationReason(observed)).toBe("DEVICE_BUSY");
+		expect(getOperationPhase(key)).toBe("failed");
+		expect(getOperationReason(key)).toBe("DEVICE_BUSY");
 	});
 }
 
@@ -242,51 +276,3 @@ for (const phase of ["confirmed", "failed", "timed_out"] as const) {
 		expect(getOperationPhase(key)).toBe(phase);
 	});
 }
-
-it.each(["failed", "timed_out"] as const)(
-	"a newer peer Station success replaces a %s mode attempt for this radio only",
-	(phase) => {
-		pending();
-		beginOperation(key, "hotspot");
-		if (phase === "failed") failOperation(key, "activation-failed");
-		else timeoutOperation(key);
-		const success = {
-			device: 0,
-			incarnation: "radio-A",
-			mode: "station",
-			success: true,
-			preferenceOnly: true,
-		} as const;
-		socket().deliver({ wifi: { adapter_mode: success }, seq: sequence - 1 });
-		socket().deliver({ wifi: { adapter_mode: success } });
-		broadcast({ ...success, incarnation: "radio-B" });
-		expect(getOperationPhase(key)).toBe(phase);
-
-		broadcast(success);
-		expect(getOperationPhase(key)).toBe("idle");
-		expect(getOperationReason(key)).toBeUndefined();
-	},
-);
-
-it("a late reply and a mode terminal cannot settle a newer same-target request", async () => {
-	const first = requestMode("hotspot");
-	const firstId = socket().ids.at(-1);
-	timeoutOperation(key);
-	const second = requestMode("hotspot");
-	pending();
-	broadcast({
-		device: 0,
-		incarnation: "radio-A",
-		mode: "hotspot",
-		success: true,
-	});
-	socket().deliver({
-		id: firstId,
-		result: { success: true, applied: "hotspot" },
-	});
-	await first;
-	expect(getOperationPhase(key)).toBe("pending");
-	reply({ success: false, error: "DEVICE_BUSY" });
-	await second;
-	expect(getOperationReason(key)).toBe("DEVICE_BUSY");
-});

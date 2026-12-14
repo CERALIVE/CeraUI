@@ -40,7 +40,6 @@ import { z } from "zod";
 
 import {
 	loadCacheFileWithStatus,
-	syncParentDirectory,
 	writeFileAtomicSync,
 } from "../../helpers/config-loader.ts";
 import { setCredentialStoreState } from "../../helpers/credential-store-state.ts";
@@ -180,20 +179,17 @@ function nextHistory(
 	return boundHistory([...history.filter((uuid) => uuid !== retired), retired]);
 }
 
-function persist(requireDirectorySync = false): boolean {
-	if (!initialized) return true;
+function persist(): void {
+	if (!initialized) return;
 	try {
 		writeFileAtomicSync(
 			filePath,
 			JSON.stringify({ version: STORE_VERSION, adapters: entries }),
 		);
-		if (requireDirectorySync) syncParentDirectory(filePath);
-		return true;
 	} catch (err) {
 		// A hotspot must never fail to start because its credential backstop could
 		// not be written — NetworkManager still holds the profile.
 		logger.warn(`Failed to persist hotspot credentials: ${err}`);
-		return false;
 	}
 }
 
@@ -412,14 +408,11 @@ export function getPendingHotspotCreationInstance(
 
 /** Retire only the completed generated UUID, preserving any newer obligation. */
 export function clearHotspotProfileCreation(owner: string, uuid: string): void {
-	const key = keyFor(owner);
-	const entry = key && entries[key];
-	if (!key || !entry || entry.pendingCreation !== uuid) return;
-	const next = { ...entry };
-	delete next.pendingCreation;
-	delete next.pendingCreationInstance;
-	entries[key] = next;
-	if (!persist(true)) entries[key] = entry;
+	const entry = entries[keyFor(owner) ?? ""];
+	if (entry?.pendingCreation !== uuid) return;
+	delete entry.pendingCreation;
+	delete entry.pendingCreationInstance;
+	persist();
 }
 
 /** Injectable view of the store used by the hotspot activation flow. */

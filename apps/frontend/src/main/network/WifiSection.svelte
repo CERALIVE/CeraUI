@@ -28,7 +28,6 @@ import {
 } from '$lib/rpc/async-operation.svelte';
 import { hotspotIsActive } from '$lib/rpc/os-toggle-predicates';
 import {
-	getDisplayedWifiModeOpKey,
 	getWifiAdapterModeEntry,
 	refreshWifiAdapterModes,
 } from '$lib/rpc/wifi-adapter-modes.svelte';
@@ -48,6 +47,7 @@ import {
 import {
 	deriveWifiStationLock,
 	wifiHotspotOpKey,
+	wifiModeOpKey,
 } from './wifi-station-lock';
 
 interface Props {
@@ -129,15 +129,14 @@ $effect(() => {
 				<!-- ONE derivation per adapter. The row's identity line, its selector,
 				     HotspotSection's card and HotspotDialog's header all read this same
 				     shape, so the mode they display cannot disagree. -->
-				{const modeKey = $derived(getDisplayedWifiModeOpKey(id, iface.incarnation))}
 				{const modeView = $derived(deriveWifiAdapterModeView({
 					device: id,
 					iface,
 					entry: getWifiAdapterModeEntry(id),
-					phase: getOperationPhase(modeKey),
-					target: wifiModeTarget(getOperationTarget(modeKey)),
-					from: wifiModeFrom(getOperationTarget(modeKey)),
-					failureReason: getOperationReason(modeKey),
+					phase: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
+					target: wifiModeTarget(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
+					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
+					failureReason: getOperationReason(wifiModeOpKey(id, iface.incarnation)),
 				}))}
 				{const isHotspot = $derived(modeView.displayMode === 'hotspot')}
 				<!-- A radio mid-transition holds its own adapter lock, so every station
@@ -148,7 +147,7 @@ $effect(() => {
 				     mid-change get the lock from the row before any outcome arrives. -->
 				{const stationLock = $derived(deriveWifiStationLock({
 					hotspot: getOperationPhase(wifiHotspotOpKey(id, iface.incarnation)),
-					mode: getOperationPhase(modeKey),
+					mode: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
 					status: iface,
 				}))}
 				{const stationLockReason = $derived(stationLock.reasonKey

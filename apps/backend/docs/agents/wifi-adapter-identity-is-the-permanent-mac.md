@@ -492,10 +492,20 @@ resolution or profile adoption. Verified store keys and credential continuity
 are unchanged. Limited-mode requests and read-only live-profile handling follow
 the rules below.
 
-**A monitor event carries an ifname, never a MAC.** `getWifiInterfaceByIfname()`
+**A device-state monitor event carries an ifname, never a MAC.** `getWifiInterfaceByIfname()`
 (`wifi-connections.ts`) is the bridge; do NOT route a device-state event through
 `wifiDeviceListGetMacAddress()` — that returns the operational address and will
 miss the registry.
+
+A device `connected` event triggers discovery as well as the existing scan
+refresh. The NetworkManager device roster identifies each radio's active
+profile UUID; a shared scan does not. A connection-name event that matches
+multiple radios also triggers discovery instead of changing their state by name.
+Within a discovery pass, a later device disconnect overrides an older active
+UUID, even before the radio is registered. It does not remove the radio or
+discard a still-present registered hotspot leg. A reconnect for a radio already
+in the Wi-Fi device list queues a new roster read even before its first row is
+published; the original pass still ignores the stale UUID.
 
 ### Hotspot profile ownership [EXISTS; host-tested only]
 

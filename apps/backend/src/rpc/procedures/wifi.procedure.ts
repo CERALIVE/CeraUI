@@ -104,10 +104,7 @@ import {
 	buildAdapterModeOutcome,
 	publishAdapterModeOutcome,
 } from "../../modules/wifi/wifi-adapter-mode-outcome.ts";
-import {
-	defaultAdapterModeDeps,
-	setWifiAdapterMode,
-} from "../../modules/wifi/wifi-adapter-mode-transition.ts";
+import { setWifiAdapterMode } from "../../modules/wifi/wifi-adapter-mode-transition.ts";
 import { withoutWifiRequestBinding } from "../../modules/wifi/wifi-binding.ts";
 import { getWifiInterfacesByMacAddress } from "../../modules/wifi/wifi-connections.ts";
 import {
@@ -572,18 +569,6 @@ export const setWifiAdapterModeProcedure = authedProcedure
 				});
 				return { success: false, error: "capability-unproven" };
 			}
-			if (
-				input.preferenceOnly &&
-				getMockState().wifiModes[device] === "hotspot"
-			) {
-				const refusal = {
-					success: false,
-					error: "deactivation-failed",
-				} as const;
-				publishRefusal(input.device, refusal);
-				return refusal;
-			}
-			if (input.preferenceOnly) return { success: true, applied: "station" };
 			getMockState().wifiModes[device] = input.mode;
 			if (input.mode === "hotspot")
 				setMockWifiConnection(device, { activeNetwork: undefined });
@@ -593,32 +578,9 @@ export const setWifiAdapterModeProcedure = authedProcedure
 			});
 			return { success: true, applied: input.mode };
 		}
-		if (!input.awaitTerminal)
-			return withWifiModeRequestRefusal(publishRefusal, () =>
-				setWifiAdapterMode(input.device, input.mode),
-			);
-		const terminal = Promise.withResolvers<SetWifiAdapterModeOutput>();
-		const result = await withWifiModeRequestRefusal(publishRefusal, () =>
-			setWifiAdapterMode(
-				input.device,
-				input.mode,
-				{
-					...defaultAdapterModeDeps,
-					publishOutcome: (device, outcome, reply) => {
-						if (!("pending" in outcome))
-							terminal.resolve(
-								outcome.success
-									? { success: true, applied: outcome.mode }
-									: outcome,
-							);
-						defaultAdapterModeDeps.publishOutcome(device, outcome, reply);
-					},
-				},
-				input.preferenceOnly,
-			),
+		return withWifiModeRequestRefusal(publishRefusal, () =>
+			setWifiAdapterMode(input.device, input.mode),
 		);
-		// An accepted Start owes a terminal from the existing confirmation or watchdog.
-		return result.accepted ? terminal.promise : result;
 	});
 
 /**

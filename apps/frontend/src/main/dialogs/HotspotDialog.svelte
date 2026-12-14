@@ -67,7 +67,7 @@ import {
 import { rpc } from '$lib/rpc/client';
 import { hotspotIsActive, hotspotToggleConfirmed } from '$lib/rpc/os-toggle-predicates';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { getDisplayedWifiModeOpKey, getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { withWifiConfigReceipt, withWifiStartReceipt } from '$lib/rpc/wifi-status-receipt';
 import { cn } from '$lib/utils';
 import HotspotActivationConfirm from '$main/network/HotspotActivationConfirm.svelte';
@@ -82,7 +82,7 @@ import {
 } from '$main/network/wifi-adapter-mode-view';
 import { withWifiEntryRetry } from '$main/network/wifi-entry-request';
 import { sameWifiRadio, type WifiRadioBinding, wifiRadioChanged } from '$main/network/wifi-radio-binding';
-import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey } from '$main/network/wifi-station-lock';
+import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey, wifiModeOpKey } from '$main/network/wifi-station-lock';
 
 import {
 	deriveHotspotRadioTruth,
@@ -148,17 +148,16 @@ function ownsAdmission(binding: WifiRadioBinding): boolean {
 
 // The shared adapter-mode derivation. `undefined` only while the dialog has no
 // interface to describe — never a fallback rendering of its own.
-const modeKey = $derived(getDisplayedWifiModeOpKey(deviceId, radioToken));
 const modeView = $derived(
 	iface
 		? deriveWifiAdapterModeView({
 				device: deviceId,
 				iface,
 				entry: getWifiAdapterModeEntry(deviceId),
-				phase: getOperationPhase(modeKey),
-				target: wifiModeTarget(getOperationTarget(modeKey)),
-				from: wifiModeFrom(getOperationTarget(modeKey)),
-				failureReason: getOperationReason(modeKey),
+				phase: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
+				target: wifiModeTarget(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
+				from: wifiModeFrom(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
+				failureReason: getOperationReason(wifiModeOpKey(deviceId, radioToken)),
 			})
 		: undefined,
 );
@@ -173,7 +172,7 @@ const togglePhase = $derived(getOperationPhase(toggleKey));
 const toggling = $derived(togglePhase === 'pending');
 const stationLock = $derived(deriveWifiStationLock({
 	hotspot: togglePhase,
-	mode: getOperationPhase(modeKey),
+	mode: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
 	status: iface,
 }));
 const stationLockReason = $derived(stationLock.reasonKey === undefined
