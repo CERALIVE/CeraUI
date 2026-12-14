@@ -149,7 +149,7 @@ export interface ActiveEncodeLiveness {
 	lastStatusAtMs: number;
 	/** Wall-clock ms of this session's first `status` event. */
 	firstStatusAtMs: number;
-	/** Whether any `status` this session showed the encode producing frames. */
+	/** Whether this session has shown frame flow beyond the first buffer. */
 	produced: boolean;
 }
 
@@ -222,6 +222,7 @@ function ingestLiveness(msg: unknown, now: number = Date.now()): void {
 	const live = readLivenessFromEvent(msg);
 	if (live === undefined) return;
 	const previousCount = cachedLiveness?.framesEmitted;
+	const framesEmitted = live.framesEmitted ?? previousCount;
 	const framesAdvancing =
 		live.framesEmitted !== undefined
 			? framesAdvancedBetween(previousCount, live.framesEmitted)
@@ -229,16 +230,17 @@ function ingestLiveness(msg: unknown, now: number = Date.now()): void {
 	const pipelinePlaying =
 		live.pipelinePlaying ?? cachedLiveness?.pipelinePlaying;
 	cachedLiveness = {
-		framesEmitted: live.framesEmitted ?? previousCount,
+		framesEmitted,
 		framesAdvancing,
 		pipelinePlaying,
 		lastStatusAtMs: now,
 		firstStatusAtMs: cachedLiveness?.firstStatusAtMs ?? now,
-		// The engine's `pipeline_playing` already means PLAYING and egress advancing.
+		// The Live edge and first telemetry sample can see the same first buffer.
 		produced:
 			(cachedLiveness?.produced ?? false) ||
-			framesAdvancing === true ||
-			pipelinePlaying === true,
+			(framesEmitted === undefined
+				? pipelinePlaying === true
+				: framesEmitted > 1),
 	};
 }
 
