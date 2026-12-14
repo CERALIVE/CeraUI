@@ -2230,7 +2230,7 @@
 	"settings.deviceHealth.cores.title": "Encoder-Kerne",
 	"settings.deviceHealth.delta": "Δ {value} über 5 Min",
 	"settings.deviceHealth.description": "Temperatur, Last und Encoder-Zustand der letzten 5 Minuten",
-	"settings.deviceHealth.chartDescription": "Letzte 5 Minuten. Lücken im Diagramm bedeuten fehlende Messwerte.",
+	"settings.deviceHealth.chartDescription": "Letzte 5 Minuten. Lücken zeigen Zeiträume ohne aufgezeichnete Messwerte.",
 	"settings.deviceHealth.encoder.active": "Kodiert · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "Die Streaming-Engine startet",
 	"settings.deviceHealth.encoder.engineUnavailable": "Die Streaming-Engine ist nicht erreichbar",

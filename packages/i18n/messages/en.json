@@ -2230,7 +2230,7 @@
 	"settings.deviceHealth.cores.title": "Encoder cores",
 	"settings.deviceHealth.delta": "Δ {value} over 5 min",
 	"settings.deviceHealth.description": "Thermal, load, and encoder condition over the last 5 minutes",
-	"settings.deviceHealth.chartDescription": "Last 5 minutes. Gaps in the chart mean no readings.",
+	"settings.deviceHealth.chartDescription": "Last 5 minutes. Gaps mean the chart recorded no reading.",
 	"settings.deviceHealth.encoder.active": "Encoding · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "Streaming engine is starting",
 	"settings.deviceHealth.encoder.engineUnavailable": "Streaming engine is unreachable",

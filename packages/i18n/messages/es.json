@@ -2244,7 +2244,7 @@
 	"settings.deviceHealth.cores.title": "Núcleos del codificador",
 	"settings.deviceHealth.delta": "Δ {value} en 5 min",
 	"settings.deviceHealth.description": "Temperatura, carga y estado del codificador en los últimos 5 minutos",
-	"settings.deviceHealth.chartDescription": "Últimos 5 minutos. Los huecos en la gráfica indican que no hubo lecturas.",
+	"settings.deviceHealth.chartDescription": "Últimos 5 minutos. Los huecos indican que la gráfica no registró lecturas.",
 	"settings.deviceHealth.encoder.active": "Codificando · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "El motor de streaming se está iniciando",
 	"settings.deviceHealth.encoder.engineUnavailable": "El motor de streaming no responde",

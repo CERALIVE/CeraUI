@@ -2230,7 +2230,7 @@
 	"settings.deviceHealth.cores.title": "एन्कोडर कोर",
 	"settings.deviceHealth.delta": "Δ {value} 5 मिनट में",
 	"settings.deviceHealth.description": "पिछले 5 मिनट का तापमान, लोड और एन्कोडर की स्थिति",
-	"settings.deviceHealth.chartDescription": "पिछले 5 मिनट। ग्राफ़ में खाली हिस्सों का मतलब है कि कोई रीडिंग नहीं मिली।",
+	"settings.deviceHealth.chartDescription": "पिछले 5 मिनट। ग्राफ़ के खाली हिस्सों में कोई रीडिंग दर्ज नहीं हुई।",
 	"settings.deviceHealth.encoder.active": "एन्कोडिंग · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "स्ट्रीमिंग इंजन शुरू हो रहा है",
 	"settings.deviceHealth.encoder.engineUnavailable": "स्ट्रीमिंग इंजन तक पहुँच नहीं",

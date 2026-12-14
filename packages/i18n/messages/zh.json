@@ -2025,7 +2025,7 @@
 	"settings.deviceHealth.cores.title": "编码器核心",
 	"settings.deviceHealth.delta": "Δ {value}（5 分钟内）",
 	"settings.deviceHealth.description": "最近 5 分钟的温度、负载与编码器状态",
-	"settings.deviceHealth.chartDescription": "最近 5 分钟。图表中的断点表示这段时间没有读数。",
+	"settings.deviceHealth.chartDescription": "最近 5 分钟。图表的空白处表示这段时间没有记录读数。",
 	"settings.deviceHealth.encoder.active": "编码中 · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "推流引擎正在启动",
 	"settings.deviceHealth.encoder.engineUnavailable": "推流引擎无法访问",

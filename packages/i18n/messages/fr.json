@@ -2244,7 +2244,7 @@
 	"settings.deviceHealth.cores.title": "Cœurs d'encodage",
 	"settings.deviceHealth.delta": "Δ {value} sur 5 min",
 	"settings.deviceHealth.description": "Température, charge et état de l'encodeur sur les 5 dernières minutes",
-	"settings.deviceHealth.chartDescription": "5 dernières minutes. Les trous dans le graphique indiquent l’absence de mesures.",
+	"settings.deviceHealth.chartDescription": "5 dernières minutes. Les blancs indiquent les périodes sans mesure enregistrée.",
 	"settings.deviceHealth.encoder.active": "Encodage · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "Le moteur de streaming démarre",
 	"settings.deviceHealth.encoder.engineUnavailable": "Le moteur de streaming est injoignable",

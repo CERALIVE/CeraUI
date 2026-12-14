@@ -2025,7 +2025,7 @@
 	"settings.deviceHealth.cores.title": "エンコーダーコア",
 	"settings.deviceHealth.delta": "Δ {value}（5 分間）",
 	"settings.deviceHealth.description": "直近 5 分間の温度・負荷・エンコーダーの状態",
-	"settings.deviceHealth.chartDescription": "直近 5 分間。グラフの途切れは、その間に測定値がないことを示します。",
+	"settings.deviceHealth.chartDescription": "直近 5 分間。グラフの途切れは、測定値が記録されなかった区間です。",
 	"settings.deviceHealth.encoder.active": "エンコード中 · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "配信エンジンを起動しています",
 	"settings.deviceHealth.encoder.engineUnavailable": "配信エンジンに接続できません",

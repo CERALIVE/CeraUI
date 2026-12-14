@@ -1,15 +1,14 @@
-import { expect, type Locator, test } from "./fixtures/index.js";
+import type { DeviceStats } from "@ceraui/rpc/schemas";
+import { expect, type Locator, type Page, test } from "./fixtures/index.js";
 import { isBackendSocket } from "./helpers/backend-socket.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
 
-function sampleTrace(trace: Locator, waitForGrowth: boolean) {
-	return trace.evaluate(async (field, waitForGrowth) => {
-		const frames = [];
+async function sampleTrace(page: Page, trace: Locator, duration: number) {
+	const samples = await trace.evaluateHandle((field, duration) => {
+		const frames: { time: number; x: number; offset: number; length: number }[] = [];
 		const started = performance.now();
-		let initialLength = 0;
 
-		while (true) {
-			const time = await new Promise<number>(requestAnimationFrame);
+		function measure(time: number) {
 			// Track the oldest load vertex even if a new reading starts another
 			// stroke after a gap. Load is between the first two lane baselines.
 			const [temp, load] = field.querySelectorAll<SVGLineElement>("svg > line");
@@ -24,21 +23,43 @@ function sampleTrace(trace: Locator, waitForGrowth: boolean) {
 			if (line && point && matrix && svgMatrix) {
 				const x = (point.matrixTransform(matrix).x - svgMatrix.e) / svgMatrix.a;
 				const length = strokes.reduce((total, stroke) => total + stroke.points.length, 0);
-				if (initialLength === 0) initialLength = length;
 				frames.push({ time, x, offset: x - point.x, length });
-				if (time - (frames[0]?.time ?? time) >= 2200 && (!waitForGrowth || length > initialLength)) break;
 			}
-			if (time - started > 8000) break;
+			if (time - started < duration) requestAnimationFrame(measure);
 		}
 
+		requestAnimationFrame(measure);
 		return frames;
-	}, waitForGrowth);
+	}, duration);
+	try {
+		// Finish the last scheduled frame before reading the snapshot.
+		await page.clock.runFor(duration + 16);
+		return await samples.jsonValue();
+	} finally {
+		await samples.dispose();
+	}
 }
 
-test("Device Health advances smoothly across clock ticks and incoming readings", async ({
-	authedPage: page,
-}, testInfo) => {
+test("Device Health advances smoothly across clock ticks and incoming readings", async ({ page }, testInfo) => {
+	await page.clock.install();
+	let sendLoad: ((value: number) => void) | undefined;
+	await page.routeWebSocket((url) => isBackendSocket(url) && url.pathname === "/ws", (ws) => {
+		const server = ws.connectToServer();
+		ws.onMessage((message) => server.send(message));
+		server.onMessage((message) => {
+			const frame: unknown = JSON.parse(String(message));
+			if (typeof frame === "object" && frame !== null && "device-stats" in frame) return;
+			ws.send(message);
+		});
+		sendLoad = (cpuLoad1) => {
+			const reading = { cpuLoad1, disk: null, socTemp: null, ifaceRxTx: null, raucSlot: "A" } satisfies DeviceStats;
+			ws.send(JSON.stringify({ "device-stats": reading }));
+		};
+	});
+
 	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.goto("/");
+	await ensureAuthenticated(page);
 	await navigateTo(page, "settings");
 	// Model a late health-clock tick without slowing down animation frames.
 	await page.evaluate(() => {
@@ -52,8 +73,18 @@ test("Device Health advances smoothly across clock ticks and incoming readings",
 
 	const trace = page.getByTestId("health-trace-field");
 	await expect(trace.getByTestId("health-lane-label-load")).toBeVisible();
+	await page.clock.pauseAt(new Date(Date.now() + 5000));
+	if (!sendLoad) throw new Error("The Device Health socket did not connect.");
+	const loadValue = page.getByTestId("health-fact-load-value");
 
-	const frames = await sampleTrace(trace, true);
+	sendLoad(0.35);
+	await expect(loadValue).toHaveText("0.35");
+	await page.clock.runFor(1264);
+	const before = await sampleTrace(page, trace, 1120);
+	sendLoad(0.78);
+	await expect(loadValue).toHaveText("0.78");
+	const after = await sampleTrace(page, trace, 1600);
+	const frames = [...before, ...after];
 	await testInfo.attach("live-trace-frames", {
 		body: JSON.stringify(frames),
 		contentType: "application/json",
@@ -61,7 +92,8 @@ test("Device Health advances smoothly across clock ticks and incoming readings",
 	const first = frames[0];
 	const last = frames.at(-1);
 	if (!first || !last) throw new Error("The load trace did not render.");
-	expect(last.length).toBeGreaterThan(first.length);
+	expect(first.length).toBe(1);
+	expect(last.length).toBe(2);
 	expect(last.time - first.time).toBeGreaterThan(2000);
 	// Convert the visible ruler's five minutes to the chart's 600 SVG units.
 	// Allow sub-pixel rounding and frame callback scheduling, not a one-second snap.
@@ -69,10 +101,15 @@ test("Device Health advances smoothly across clock ticks and incoming readings",
 		...frames.map(({ time, x }) => Math.abs(x - first.x + (time - first.time) / 500)),
 	);
 	expect(worstDrift, "retained point drifted from the scrolling time axis").toBeLessThan(0.25);
+	for (let i = 1; i < frames.length; i++) {
+		const previous = frames[i - 1];
+		const current = frames[i];
+		if (previous && current) expect(current.x - previous.x).toBeLessThanOrEqual(0.01);
+	}
 
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await expect(trace).toHaveAttribute("data-animated", "false");
-	const staticFrames = await sampleTrace(trace, false);
+	const staticFrames = await sampleTrace(page, trace, 2200);
 	await testInfo.attach("reduced-motion-trace-frames", {
 		body: JSON.stringify(staticFrames),
 		contentType: "application/json",
@@ -99,7 +136,7 @@ test("Device Health explains a temperature feed that stops and leaves a gap", as
 	await page.getByRole("button", { name: /Device Health/i }).first().click();
 
 	await expect(page.getByRole("dialog")).toHaveAccessibleDescription(
-		"Last 5 minutes. Gaps in the chart mean no readings.",
+		"Last 5 minutes. Gaps mean the chart recorded no reading.",
 	);
 	const temperature = page.getByTestId("health-fact-temp");
 	await expect(temperature).toHaveAttribute("data-state", "live");

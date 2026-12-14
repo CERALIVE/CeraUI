@@ -2244,7 +2244,7 @@
 	"settings.deviceHealth.cores.title": "Núcleos do codificador",
 	"settings.deviceHealth.delta": "Δ {value} em 5 min",
 	"settings.deviceHealth.description": "Temperatura, carga e condição do codificador nos últimos 5 minutos",
-	"settings.deviceHealth.chartDescription": "Últimos 5 minutos. As lacunas no gráfico indicam falta de leituras.",
+	"settings.deviceHealth.chartDescription": "Últimos 5 minutos. As lacunas indicam períodos sem leituras registradas no gráfico.",
 	"settings.deviceHealth.encoder.active": "Codificando · {summary}",
 	"settings.deviceHealth.encoder.engineStarting": "O motor de streaming está iniciando",
 	"settings.deviceHealth.encoder.engineUnavailable": "O motor de streaming está inacessível",

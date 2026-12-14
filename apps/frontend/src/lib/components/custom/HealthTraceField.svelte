@@ -117,7 +117,8 @@ $effect(() => {
 	const paper = paperEl;
 	if (!paper) return;
 	if (!animated) {
-		paper.removeAttribute('transform');
+		// Reset the visible offset explicitly when motion is disabled mid-frame.
+		paper.setAttribute('transform', 'translate(0)');
 		return;
 	}
 	const projectedAt = now;
