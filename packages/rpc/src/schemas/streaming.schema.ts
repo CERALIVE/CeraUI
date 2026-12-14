@@ -400,7 +400,9 @@ export type Framerate = z.infer<typeof framerateSchema>;
 // means "let the engine pick the platform default codec".
 export const videoCodecSchema = z.enum(['h264', 'h265']);
 
-export const videoPassthroughSchema = z.enum(['auto', 'force', 'off']);
+// Only `on`, the operator's choice, sends the camera's own stream; an older CeraUI
+// drops the unknown value on load and falls back to `auto`, which re-encodes.
+export const videoPassthroughSchema = z.enum(['auto', 'force', 'off', 'on']);
 export type VideoPassthrough = z.infer<typeof videoPassthroughSchema>;
 export type VideoCodec = z.infer<typeof videoCodecSchema>;
 

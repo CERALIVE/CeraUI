@@ -205,6 +205,7 @@ export async function start(
 			undefined,
 			startAudio,
 			c.snapshot,
+			c.relaySelectionCurrent,
 		);
 	} catch (err) {
 		if (sessionResources?.generation === generation) {

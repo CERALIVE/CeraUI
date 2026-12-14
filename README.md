@@ -695,9 +695,10 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-CeraUI pins the published `@ceralive/cerastream@2026.12.2` (IPC schema `0.31.0`)
-in both the backend and shared RPC package. The bindings include keyed Live
-Apply receipts with a dedicated capacity refusal, `lifecycle-authority` Stop
+CeraUI pins the published `@ceralive/cerastream@2026.12.3` (IPC schema `0.32.0`)
+in both the backend and shared RPC package. The bindings include the opt-in
+`video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
+dedicated capacity refusal, `lifecycle-authority` Stop
 (2026.12.0, schema 0.30.0), the opt-in status snapshot on
 subscribe (2026.11.4) and attempt-scoped Start and Cancel (2026.11.3) to
 schema 0.23.0's optional

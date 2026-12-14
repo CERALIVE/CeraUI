@@ -39,6 +39,7 @@ const pendingWrites = new WeakMap<object, Map<string, ConfigWrite[]>>();
 /** One config transaction per command; only overlapping writes share undo state. */
 export function configPatchOp(type: keyof typeof configPatches): RevertibleOp {
 	let target: object | undefined;
+	let retireCachedRelays: (() => void) | undefined;
 	const changes = new Map<string, ConfigWrite>();
 
 	function settle(outcome: "commit" | "revert"): void {
@@ -62,10 +63,15 @@ export function configPatchOp(type: keyof typeof configPatches): RevertibleOp {
 				if (successor !== undefined) {
 					// A later timeout must not resurrect this expired value.
 					successor.previous = write.previous;
-				} else if (write.previous.hadKey) {
-					Reflect.set(target, key, write.previous.value);
 				} else {
-					Reflect.deleteProperty(target, key);
+					if (
+						key === "remote_key" &&
+						!Object.is(latest.written, write.previous.value)
+					)
+						retireCachedRelays?.();
+					if (write.previous.hadKey)
+						Reflect.set(target, key, write.previous.value);
+					else Reflect.deleteProperty(target, key);
 				}
 				chain.splice(index, 1);
 			}
@@ -81,6 +87,8 @@ export function configPatchOp(type: keyof typeof configPatches): RevertibleOp {
 			const patch = configPatches[type].parse(payload ?? {});
 			const { getConfig, saveConfig } = await import("../config.ts");
 			const { broadcastConfig } = await import("../../rpc/config-broadcast.ts");
+			if (type === "device.remoteKeyChange")
+				({ retireCachedRelays } = await import("../remote/remote-relays.ts"));
 			const config = getConfig();
 			target = config;
 			const fields =
@@ -99,6 +107,7 @@ export function configPatchOp(type: keyof typeof configPatches): RevertibleOp {
 						!Bun.deepEquals(latest?.written, written))
 				)
 					continue;
+				if (!unchanged && key === "remote_key") retireCachedRelays?.();
 				changes.set(key, {
 					previous: { hadKey, value: structuredClone(previous) },
 					written,

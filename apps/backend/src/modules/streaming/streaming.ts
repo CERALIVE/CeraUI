@@ -27,6 +27,7 @@ import {
 import type WebSocket from "ws";
 import {
 	type Framerate,
+	parseNamespacedRelayId,
 	type RelayProtocol,
 	type Resolution,
 	type RuntimeConfig,
@@ -37,6 +38,7 @@ import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import {
 	convertManualToRemoteRelay,
+	getRelayOwnerGeneration,
 	getRelays,
 } from "../remote/remote-relays.ts";
 import { noteStreamEnded } from "../system/idle-state.ts";
@@ -247,6 +249,11 @@ export async function validateConfig(
 		throw new Error("Invalid SRT latency");
 	params.srt_latency = Math.max(validated.srt_latency, SRTLA_MIN_LATENCY_MS);
 
+	const relays = getRelays();
+	const ownerGeneration = getRelayOwnerGeneration();
+	const accountId = params.relay_account
+		? parseNamespacedRelayId(params.relay_account).serverId
+		: undefined;
 	const { srtlaAddr, srtlaPort, streamid } = resolveStreamEndpoint(
 		{
 			...(params.relay_server !== undefined
@@ -271,12 +278,28 @@ export async function validateConfig(
 				? { relay_protocol: params.relay_protocol }
 				: {}),
 		},
-		getRelays(),
+		relays,
 		config.relay_protocol,
 		{ ristAvailable: getSupportedTransports().includes(RIST_TRANSPORT) },
 	);
+	const usesManualStreamId = Boolean(params.relay_streamid_override);
+	const relaySelectionCurrent =
+		relays && params.relay_server
+			? () => {
+					const current = getRelays();
+					if (!current || getRelayOwnerGeneration() !== ownerGeneration)
+						return false;
+					if (accountId === undefined) return true;
+					const account = current.accounts[accountId];
+					return (
+						account !== undefined &&
+						!account.disabled &&
+						(usesManualStreamId || account.ingest_key === streamid)
+					);
+				}
+			: undefined;
 
-	return { pipeline, srtlaAddr, srtlaPort, streamid };
+	return { pipeline, srtlaAddr, srtlaPort, streamid, relaySelectionCurrent };
 }
 
 export async function updateConfig(
@@ -307,13 +330,18 @@ export async function updateConfig(
 		srtlaAddr: initialAddr,
 		srtlaPort,
 		streamid,
+		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 
 	const srtlaAddr = await resolveSrtla(initialAddr);
 	assertStreamLaunchOwnership();
+	if (relaySelectionCurrent?.() === false)
+		throw new Error("Relay selection changed during Start");
 	if (video?.commitBootstrap !== undefined) {
 		await video.commitBootstrap();
 		assertStreamLaunchOwnership();
+		if (relaySelectionCurrent?.() === false)
+			throw new Error("Relay selection changed during Start");
 	}
 	const config = getConfig();
 	// Save the updated config
@@ -365,7 +393,14 @@ export async function updateConfig(
 		composition: params.composition ?? undefined,
 		video_codec: params.video_codec ?? undefined,
 	};
-	return { pipeline, srtlaAddr, srtlaPort, streamid, snapshot };
+	return {
+		pipeline,
+		srtlaAddr,
+		srtlaPort,
+		streamid,
+		snapshot,
+		relaySelectionCurrent,
+	};
 }
 
 export interface StartVideo {

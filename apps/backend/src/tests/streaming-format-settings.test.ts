@@ -196,7 +196,7 @@ test("null clears a saved codec and the next start omits codec", async () => {
 	expect(await nextStart()).not.toHaveProperty("codec");
 });
 
-test("forced video passthrough remains stored and forwarded", async () => {
+test("a saved legacy force stays stored and starts as auto", async () => {
 	await call(
 		setConfigProcedure,
 		{ video_passthrough: "force" },
@@ -204,7 +204,7 @@ test("forced video passthrough remains stored and forwarded", async () => {
 	);
 
 	expect(await persistedConfig()).toHaveProperty("video_passthrough", "force");
-	expect((await nextStart()).video_passthrough).toBe("force");
+	expect((await nextStart()).video_passthrough).toBe("auto");
 });
 
 test("config broadcast and getConfig carry the saved balancer", async () => {
