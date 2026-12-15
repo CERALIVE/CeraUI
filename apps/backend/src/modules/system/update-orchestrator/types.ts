@@ -62,6 +62,7 @@ export function initialScheduleClock(): OrchestratorScheduleClock {
 export interface OrchestratorState {
 	readonly phase: OrchestratorPhase;
 	readonly enteredAt: number;
+	readonly restartStreamEndedAt?: number | undefined;
 	readonly progress: OrchestratorProgress | null;
 	readonly failureReason: string | null;
 	readonly packageCheck: OrchestratorScheduleClock;
@@ -154,7 +155,11 @@ export type OrchestratorEvent =
 			readonly now: number;
 			readonly progress: OrchestratorProgress | null;
 	  }
-	| { readonly type: "COMMIT_SUCCEEDED"; readonly now: number }
+	| {
+			readonly type: "COMMIT_SUCCEEDED";
+			readonly now: number;
+			readonly restartStreamEndedAt?: number | undefined;
+	  }
 	| { readonly type: "COMMIT_RESUME_SETTLED_CONSISTENT"; readonly now: number }
 	| {
 			readonly type: "COMMIT_FAILED";

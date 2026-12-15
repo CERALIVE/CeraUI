@@ -115,6 +115,7 @@ export const updateOrchestratorPersistedStateSchema = z
 		schema: z.literal(1),
 		phase: updateOrchestratorPhaseSchema,
 		enteredAt: z.number(),
+		restartStreamEndedAt: z.number().int().positive().optional(),
 		progress: updateOrchestratorProgressSchema.nullable(),
 		failureReason: z.string().nullable(),
 		packageCheck: updateOrchestratorScheduleClockSchema,

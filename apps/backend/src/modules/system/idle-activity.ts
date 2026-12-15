@@ -19,11 +19,13 @@ export async function getIdleStatus(input: {
 	readonly now: number;
 	readonly schedule: UpdateSettings["schedule"];
 	readonly staleService?: string;
-	readonly soleUpdatedEngine?: boolean;
+	readonly restartStreamEndedAt?: number | undefined;
 }): Promise<IdleEvaluation> {
 	let lastStreamEndedAt: number | null;
 	try {
-		lastStreamEndedAt = await loadIdleState();
+		lastStreamEndedAt = await loadIdleState(
+			input.restartStreamEndedAt !== undefined,
+		);
 	} catch (error) {
 		if (!(error instanceof IdleStateReadError)) throw error;
 		return { idle: false, since: null, blockers: [error.reason] };
@@ -31,10 +33,11 @@ export async function getIdleStatus(input: {
 	const memory = getIdleMemory();
 	const engine = input.staleService === "cerastream.service";
 	// The updater restarts CeraUI itself. Keep real stream ends and clock faults.
-	const bootFloor =
-		engine && input.soleUpdatedEngine && memory.bootAt <= input.now
-			? 0
-			: memory.bootAt;
+	const resumeIdle =
+		engine &&
+		lastStreamEndedAt !== null &&
+		lastStreamEndedAt === input.restartStreamEndedAt &&
+		memory.bootAt <= input.now;
 	return evaluateIdle({
 		now: input.now,
 		idleMinutes: 30,
@@ -43,7 +46,7 @@ export async function getIdleStatus(input: {
 			// Unknown liveness is current activity: only confirmed idle ages it.
 			stream: !isStreamConfirmedIdle()
 				? input.now
-				: Math.max(lastStreamEndedAt ?? 0, bootFloor),
+				: Math.max(lastStreamEndedAt ?? 0, resumeIdle ? 0 : memory.bootAt),
 			preview: getActivePreviewProxyCount() > 0 ? input.now : memory.preview,
 			remote: hasActiveRemoteSession(input.now)
 				? input.now

@@ -343,8 +343,10 @@ No claim is made about either board's current entry type or populated rootfs.
 
 `idle.json` is bounded to 16 KiB and duplicate-strict before its unchanged schema.
 Only genuine absence obtains the boot-time default. The
-[engine-only restart exception](DEVICE-UPDATES.md#scheduling) ignores startup
-activity, not a recorded stream end or a backwards clock step. Invalid present
+[engine-only restart exception](DEVICE-UPDATES.md#scheduling) requires a matching
+positive stream-end record and a fresh, one-use commit handoff. Absent evidence,
+a failed stream-end write, a backwards clock step or another backend restart
+cannot grant the exception. Invalid present
 evidence throws `IdleStateReadError`; `getIdleStatus()` returns `idle=false`, `since=null`
 and the existing typed `activity-unknown` blocker. `awaiting-idle` remains visible
 and no automatic install is submitted; idle-dependent OS staging and stale-service
