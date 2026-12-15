@@ -54,12 +54,20 @@ const lastCheckedAt = $derived(checkedAtOf(updateState));
 // What this dialog last showed for the running install; a stale frame never moves it back.
 // `inProgress` reads it on every state, so the hold also ends with the run.
 let shownProgress: UpdateProgress | undefined;
-const liveProgress = createLiveProgress();
+let shownRun: number | undefined;
+let liveProgress = createLiveProgress();
 // Outside the layout (a test mount) the connection counts as up.
 const connectionDropped = getContext<((field: string) => boolean) | undefined>(CONNECTION_DROPPED);
 const progress = $derived.by(() => {
 	const frame =
 		updateState?.kind === 'downloading' || updateState?.kind === 'installing' ? updateState.progress : undefined;
+	// A retry can arrive without the prior result. Recovered units omit run.
+	if (frame?.run !== undefined && frame.run !== shownRun) {
+		shownProgress = undefined;
+		liveProgress = createLiveProgress();
+		shownRun = frame.run;
+	}
+	if (!frame) shownRun = undefined;
 	shownProgress = frame ? holdUpdateProgress(shownProgress, frame) : undefined;
 	return liveProgress(shownProgress, frame, connectionDropped?.('update_state') ?? false);
 });

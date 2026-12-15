@@ -15,7 +15,7 @@ its pending error and fails the install after dpkg ran (`FileFd::Write`,
 such descriptor nothing that reads progress can stall or fail APT. A reader
 that lags, dies or cannot read loses only display.
 
-`apt-progress.ts` counts only whole lines in APT's and dpkg's own shape, each
+`apt-progress.ts` counts only whole LF or CRLF lines in APT's and dpkg's own shape, each
 archive and each package step once; a hook or script line that quotes them
 counts nothing:
 
@@ -30,15 +30,16 @@ counts nothing:
   (<version>) ...`, two steps per package named in the plan's own lists
   (upgraded, newly installed, reinstalled, downgraded): a step is done once
   the next starts (**Installing**). A step of a package outside those lists
-  shows the phase and counts nothing.
+  shows the phase and counts nothing. An exact `name:arch` plan entry takes
+  precedence over the bare name APT can print for the native instance.
 
 The UI shows three phases: **Preparing or downloading packages**,
 **Downloading** and **Installing**. A number appears only when the transcript
 proves one for the phase on screen (only **Installing** has one); it is
 floored and capped at 99 while the unit runs, and only a
 successful detached result shows 100%. A failure or interruption never shows
-completion. The percentage restarts when installing begins, so Settings names
-the phase next to the bar. A unit started by an older release (for example
+completion. Settings names the phase next to the bar. A unit started by an
+older release (for example
 the very update that installs this version, adopted after the package
 restarts CeraUI) is read the same way: its stdout is the same transcript.
 
@@ -84,9 +85,10 @@ frame is an earlier phase and never shown, and the number returns only when a
 fresh frame carries it. Settings → Software Updates shows the device's own
 `update_state`: it holds within one continuous run of frames and starts over
 from what the device reports after the restart's gap (main's first status
-says nothing is updating); the overlay covers it meanwhile. A frame that names
-another vector (`updating.targets`) is another run: the overlay's hold and its
-live-number guard start over.
+says nothing is updating); the overlay covers it meanwhile. A different `run`
+resets both views' phase and percentage even if the previous result never arrived.
+If preparation loses stream clearance before launch, the backend clears
+`updating` explicitly. The tab can then ask about the outcome as below.
 
 ### How an install ended, after CeraUI restarted [EXISTS; host-tested]
 

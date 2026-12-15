@@ -182,11 +182,12 @@ The withheld-packages band is headed **Not included in this update**. A row
 says "Ships with the next OS image" only for `layer: platform` (the wire
 schema's documented meaning of that layer) and "Held back by the system" only
 for `kept_back`; `actionable: false` alone adds nothing. The named package
-progress bar is indeterminate until the frame carries APT's own `percent`
+progress bar is indeterminate until the device sends a `percent`
 for the phase shown (early oracle F7); the phase markers alone never produce a
 number. Both the overlay and the inline bar show that percentage, never
-counted steps; the inline bar names the phase because APT restarts its
-percentage for the install. Only a terminal `result: 0` shows 100%.
+steps counted in the browser. The backend counts planned installation steps,
+not download starts. A different `run` resets both views even if a tab missed
+the previous result. Only a terminal `result: 0` shows 100%.
 
 An install the tab showed that ends with no result the device reported (CeraUI
 restarted under it) holds its phase without a number while the tab asks
