@@ -2130,6 +2130,31 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		expect(mjpeg?.disabled).toBe(true);
 	});
 
+	it("ends the format choices with their help, beside them on one line", () => {
+		const { container } = mount({
+			sources: sourcesMsg([DUAL_FORMAT]),
+			config: {},
+		});
+		const group = container.querySelector<HTMLElement>(
+			'[data-testid="source-modes-usb-modes"]',
+		);
+		const choices = group?.querySelector<HTMLElement>('[role="radiogroup"]');
+		const help = group?.querySelector<HTMLElement>(
+			'[data-testid="source-mode-info-usb-modes"]',
+		);
+		if (!group || !choices || !help)
+			throw new Error("format group not rendered");
+
+		expect(choices.querySelectorAll('[role="radio"]')).toHaveLength(2);
+		expect(choices.nextElementSibling).toBe(help);
+		// The heading is text alone: the only controls in the group are the choices and the help.
+		expect(
+			[...group.querySelectorAll("button")].filter(
+				(button) => button !== help && !choices.contains(button),
+			),
+		).toEqual([]);
+	});
+
 	it("shows the restart note only while a format can be picked", () => {
 		const shown = (props: Record<string, unknown>) => {
 			const { container, unmount } = mount({

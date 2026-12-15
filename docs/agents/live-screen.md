@@ -739,25 +739,31 @@ set these rules:
   control in the option (`DESIGN.md` TT-2), so its hit area is its box: the
   touch layout's `::after` overlay on the old 24 px icon reached 10 px into the
   select button at 1024x600, so a tap meant for Select opened Help. The
-  capture-format "?" follows its heading's words, and the choices follow the
-  "?" on the same 44 px line where the option is wide enough (in English at
-  768 and from 1280 px); on a phone and at 1024x600 they wrap under it, 8 px
-  below. The line sits 8 px under the select button, which gives 8 px of its
-  bottom padding back while the formats are the first thing under it (keeping
-  a 44 px minimum), so they sit 12 px under the subtitle as the summary does;
-  under the summary the line adds nothing to the summary's 12 px. So on a
-  390x844 phone's first screen the heading and the "?" are above the Live bar
-  (the owner asked for that). The note under the choices shows only while a
-  format can be picked: live, or with the camera gone, the choices are locked
-  and the note steps back. Against main, on the first screen at 320, 375 and
+  capture-format heading is one short line of text, and the choices follow it
+  on that line where they fit, else on their own line under it. The
+  capture-format "?" ends the choices at the inline end of the option (the
+  owner moved it there so it sits where every option's "?" sits), centred on
+  them and 8 px from the last one; where the choices do not fit beside it they
+  wrap among themselves, never under it. An option with formats opens 2 px
+  higher (10 px), and its select gives 8 px of its bottom padding back while
+  the formats are the first thing under it (keeping a 44 px minimum), so the
+  formats sit 12 px under the subtitle as the summary does; under the summary
+  the formats add nothing to the summary's 12 px. On a 390x844 phone's first
+  screen the heading and the "?" are above the Live bar. The note under the
+  choices shows only while a format can be picked: live, or with the camera
+  gone, the choices are locked and the note steps back. Against main, on the first screen at 320, 375 and
   390 px, nothing selected and with HDMI selected, in en, de and ar, the "?"'s
   whole 44 px target sits nearer the top here in every case; main shows it
   whole only at 390 px in ar with nothing selected, and so does this layout
   (in en and de its target ends 1 px under the bar, where main's ended 12 px
   under). The summary's "?" sits at the inline end of its
   Source max line, reaching only into the space above it where nothing can be
-  tapped. The 8 px rule is for a help beside another control; the
-  capture-format choices keep their 6 px gap. An option with no help or switch beside its select renders no
+  tapped; when the summary stands alone above the options it reaches 14 px
+  below as well, so a one-line summary keeps no empty band under its text (the
+  first option is 20 px further down). The 8 px rule is for a help beside
+  another control; the capture-format choices keep their 6 px gap (and 6 px of
+  inline padding, with a 44 px minimum, so "Format", both choices and the "?"
+  share one line from 375 px). An option with no help or switch beside its select renders no
   slot and no gap there, so the select keeps the header's whole width (a longer
   title still wraps, up to two lines).
 - **The summary belongs to the selected option.** `source-active-config` sits
@@ -816,8 +822,8 @@ set these rules:
 
 Pinned by `StreamSetupChain.test.ts` ("one row pattern" and "keeps the
 bitrate editable while Edit waits for a source"), `SourceSection.test.ts` ("one
-option pattern" and "shows the restart note only while a format can be
-picked"), the column and fold checks in
+option pattern", "ends the format choices with their help, beside them on one
+line" and "shows the restart note only while a format can be picked"), the column and fold checks in
 `apps/frontend/tests/e2e/visual/live.visual.spec.ts` (at 375 px and 1024x600
 touch the capture-format note sits whole between the header and the Live bar),
 its Live page baselines (the first screen at 1280x800 and 390x844, as on main,
