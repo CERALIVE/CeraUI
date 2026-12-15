@@ -55,9 +55,6 @@ jobs:
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-      - name: Trial native control
-        working-directory: CeraUI
-        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
       - name: Resolve Playwright browser version
         id: playwright-version
         working-directory: CeraUI
@@ -105,7 +102,7 @@ jobs:
         env:
           MOCK_SCENARIO: multi-modem-wifi
           CERAUI_BUILD_ID: ci-e2e
-        run: "set -euo pipefail\nbun run --filter @ceraui/i18n generate:i18n\nE2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts\nE2E_PASSWORD=12345678 bun scripts/ci/run-e2e-lane.mjs list\n"
+        run: "set -euo pipefail\nbun run --filter @ceraui/i18n generate:i18n\nE2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts\nE2E_PASSWORD=12345678 GITHUB_EVENT_NAME=pull_request bun scripts/ci/run-e2e-lane.mjs list\n"
       - name: Upload independent E2E census
         uses: actions/upload-artifact@v7
         with:
@@ -113,6 +110,11 @@ jobs:
           path: CeraUI/apps/frontend/test-results/EXPECTED.json
           if-no-files-found: error
           retention-days: 1
+      - name: Trial verify impact fixtures
+        working-directory: CeraUI
+        env:
+          SHARED: "[\"apps/frontend/src/main/dialogs/WifiNetworkList.svelte\",\"apps/frontend/tests/e2e/wifi-surface.spec.ts\",\"packages/rpc/package.json\"]"
+        run: "bun -e '\nimport assert from \"node:assert/strict\";\nimport { plan, readCosts } from \"./scripts/ci/e2e-plan.mjs\";\nconst input = await Bun.file(\"apps/frontend/test-results/EXPECTED.json\").json();\nfor (const project of [\"desktop\", \"mobile\"]) {\n  const costs = readCosts();\n  const result = plan(input[project], costs, JSON.parse(process.env.E2E_IMPACT));\n  assert(result.predicted.includes(\"apps/frontend/tests/e2e/wifi-surface.spec.ts\"));\n  assert(result.lanes.some(l => l.priority.length && l.remainder.length));\n  assert.equal(input.plans[project + \"-1\"].planDigest, result.planDigest);\n  const shared = plan(input[project], costs, JSON.parse(process.env.SHARED));\n  assert.equal(shared.mode, \"balanced\");\n  assert.equal(shared.predicted, null);\n}'"
   test-e2e:
     name: "E2E (${{ matrix.project }} shard ${{ matrix.shard }}/${{ matrix.total }})"
     needs:
@@ -180,9 +182,6 @@ jobs:
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-      - name: Trial native control
-        working-directory: CeraUI
-        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
       - name: Install Playwright system dependencies
         working-directory: CeraUI
         run: bun run --filter frontend test:e2e:install-deps
@@ -229,7 +228,7 @@ jobs:
         env:
           MOCK_SCENARIO: multi-modem-wifi
           E2E_PASSWORD: "12345678"
-        run: "set -euo pipefail\nbun scripts/ci/run-e2e-lane.mjs list\nbun run scripts/ci/seed-e2e-auth.ts\n"
+        run: "set -euo pipefail\nGITHUB_EVENT_NAME=pull_request bun scripts/ci/run-e2e-lane.mjs list\nbun run scripts/ci/seed-e2e-auth.ts\n"
       - name: Check lane against independent E2E census
         working-directory: CeraUI
         run: bun scripts/ci/build-check-contract.mjs --lane
@@ -241,7 +240,7 @@ jobs:
         env:
           MOCK_SCENARIO: multi-modem-wifi
           E2E_PASSWORD: "12345678"
-        run: bun scripts/ci/run-e2e-lane.mjs run
+        run: GITHUB_EVENT_NAME=pull_request bun scripts/ci/run-e2e-lane.mjs run
       - name: Stop E2E servers
         if: always()
         working-directory: CeraUI
@@ -300,9 +299,6 @@ jobs:
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-      - name: Trial native control
-        working-directory: CeraUI
-        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
       - name: Download lane receipts and blobs
         uses: actions/download-artifact@v8
         with:
@@ -318,7 +314,7 @@ jobs:
       - name: Replay available reports and verify complete membership
         if: "${{ !cancelled() }}"
         working-directory: CeraUI
-        run: bun scripts/ci/run-e2e-lane.mjs merge
+        run: GITHUB_EVENT_NAME=pull_request bun scripts/ci/run-e2e-lane.mjs merge
       - name: Upload rejected E2E archive diagnostics
         if: "${{ failure() && !cancelled() }}"
         uses: actions/upload-artifact@v7
@@ -337,7 +333,7 @@ jobs:
       - name: Trial receipt
         working-directory: CeraUI
         if: "${{ !cancelled() }}"
-        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"ubuntu\",\"native\":true,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
+        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"ubuntu\",\"native\":false,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
       - name: Trial evidence
         if: "${{ !cancelled() }}"
         uses: actions/upload-artifact@v7
