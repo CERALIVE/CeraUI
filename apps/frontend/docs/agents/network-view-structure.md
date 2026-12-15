@@ -41,7 +41,15 @@ matches. Authenticated reconnect refreshes the whole offering. A pending or
 failed read cannot restore a stale prompt. Only the device's latest answer says
 whether Station is saved (no prompt) or Hotspot or Hybrid is saved (ask).
 
-Broadcasts update the observed radio, not local admission. The 30-second
+`WifiModeAttempt` lives on the original command key. Only its reply, rejection
+or deadline settles admission. Broadcasts advance observed generations. The
+first matching start or mode-specific success identifies the candidate owner;
+an earlier unrelated terminal does not claim it. A later start keeps its own
+lock and feedback even if the original call returns after that start finishes.
+Cleanup failures are public. A channel refusal can also precede admission, so
+it stays private without a matching start and published channel failure.
+The protocol cannot distinguish identical overlapping same-mode attempts.
+The 30-second
 feedback window for an early AP failure starts when the accepted reply
 reveals it. A private refusal survives peer activity until expiry or a new
 local attempt. The row shows feedback only for its current radio key:

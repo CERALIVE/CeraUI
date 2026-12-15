@@ -98,7 +98,6 @@ import {
 	getOperationTarget,
 	isOperationPending,
 	reconcileOperationsOnReconnect,
-	wifiAdmissionFor,
 } from "./async-operation.svelte";
 import type { ConnectionState } from "./client";
 import { rpc, rpcClient } from "./client";
@@ -141,6 +140,7 @@ import {
 	observeWifiModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
+import { pendingWifiModeAttempt } from "./wifi-mode-attempt";
 import {
 	noteWifiConfig,
 	noteWifiStart,
@@ -1193,27 +1193,19 @@ function handleMessage(
 				const phase = getOperationPhase(key);
 				const rearm =
 					phase === "idle" || (phase !== "pending" && seq !== undefined);
-				// Only the first matching echo can belong to the outstanding call.
-				// A later pending frame starts a new attempt, even for the same mode.
-				const admission = wifiAdmissionFor(key);
-				const admitting =
-					wifiData.adapter_mode.pending === true &&
-					isOperationPending(admission);
-				const held =
-					phase === (admitting ? "idle" : "pending")
-						? getOperationTarget(admitting ? admission : key)
-						: undefined;
+				const call = pendingWifiModeAttempt(key);
+				const echo = call?.observe(wifiData.adapter_mode);
+				const held = phase === "pending" ? getOperationTarget(key) : undefined;
 				const target =
 					typeof held === "object" && held && "mode" in held ? held.mode : held;
 				if (wifiData.adapter_mode.pending === true) {
-					// This client's own echo keeps its request, so the prior mode it
-					// recorded holds until the terminal. Read inline, like the eth_role
-					// key, rather than importing the Network view into `lib/rpc/`.
 					beginOperation(
 						key,
-						target === wifiData.adapter_mode.mode
-							? held
-							: wifiData.adapter_mode.mode,
+						call
+							? echo
+							: target === wifiData.adapter_mode.mode
+								? held
+								: wifiData.adapter_mode.mode,
 						90_000, // Allow for admission and the device's 30 s activation watchdog.
 					);
 				} else if (wifiData.adapter_mode.error !== undefined) {

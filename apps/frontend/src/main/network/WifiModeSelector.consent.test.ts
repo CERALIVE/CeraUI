@@ -13,6 +13,7 @@
 import { m } from "@ceraui/i18n/svelte";
 import type {
 	NetifMessage,
+	SetWifiAdapterModeOutput,
 	WifiAdapterMode,
 	WifiAdapterModeStatus,
 	WifiInterface,
@@ -643,6 +644,289 @@ describe("mode admission and radio observations", () => {
 		expect(trigger().dataset.pending).toBe("true");
 		return reply;
 	}
+
+	describe("ownership matrix", () => {
+		const outcomes = {
+			sync: { success: true, applied: "station" },
+			busy,
+			teardown: { success: false, error: "deactivation-failed" },
+			start: { success: false, error: "activation-failed" },
+			unconfirmed: { success: false, error: "not-confirmed" },
+			occupied: {
+				success: false,
+				error: "activation-failed",
+				reason: "hotspot-radio-not-idle",
+			},
+			cleanup: {
+				success: false,
+				error: "activation-failed",
+				reason: "cleanup-pending",
+			},
+			channel: {
+				success: false,
+				error: "activation-failed",
+				reason: "hybrid-channel-not-permitted",
+			},
+			timeout: undefined,
+			error: undefined,
+		} satisfies Record<string, SetWifiAdapterModeOutput | undefined>;
+		const cases = [];
+		for (const result of Object.keys(outcomes) as (keyof typeof outcomes)[])
+			for (const terminal of [false, true])
+				for (const echo of [false, true])
+					for (const withheld of [false, true])
+						for (const dismissed of [false, true])
+							for (const peer of ["before", "after", "none"])
+								cases.push({
+									result,
+									terminal,
+									echo,
+									withheld,
+									dismissed,
+									peer,
+								});
+
+		it.each(cases)(
+			"$result terminal=$terminal echo=$echo withheld=$withheld dismissed=$dismissed peer=$peer",
+			async ({ result, terminal, echo, withheld, dismissed, peer }) => {
+				using command = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const start = Date.now();
+				using clock = vi.spyOn(Date, "now").mockReturnValue(start);
+				const publicStart = [
+					"start",
+					"cleanup",
+					"unconfirmed",
+					"occupied",
+				].includes(result);
+				const hybrid = publicStart || result === "channel";
+				const target = hybrid ? "hybrid" : "station";
+				const from = hybrid ? "hotspot" : "hybrid";
+				const tokenless = withheld && !hybrid;
+				const iface = row(from);
+				if (tokenless) delete iface.incarnation;
+				const reply = Promise.withResolvers<SetWifiAdapterModeOutput>();
+				mode.mockReturnValueOnce(reply.promise);
+				label(from);
+				const view = section([["0", iface]]);
+				await open();
+				await choose(target);
+				if (!hybrid)
+					await fireEvent.click(
+						screen.getByTestId("wifi-mode-confirm-apply-0"),
+					);
+				expect(mode).toHaveBeenCalledTimes(1);
+				if (dismissed) {
+					await fireEvent.click(trigger());
+					await waitFor(() =>
+						expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+					);
+				}
+				// Hybrid needs a binding at dispatch. Withhold it during observation.
+				if (hybrid && withheld) {
+					const hidden = row(from);
+					delete hidden.incarnation;
+					await view.push([["0", hidden]]);
+				}
+				const frame = (event: object) =>
+					wire.message(
+						"wifi",
+						{
+							adapter_mode: {
+								...(tokenless ? { device: 0 } : radio),
+								...event,
+							},
+						},
+						++sequence,
+					);
+				const local = wifiModeAdmissionKey(
+					"0",
+					tokenless ? undefined : "radio-A",
+				);
+				const outcome = outcomes[result];
+				const shared = result === "teardown" || publicStart;
+				clock.mockReturnValue(start + 5_000);
+				if (peer === "before") frame({ success: true, mode: "hotspot" });
+				if (echo) frame({ pending: true, mode: target });
+				if (terminal)
+					frame(shared ? (outcome ?? {}) : { success: true, mode: target });
+				// Drain queued frame reads before isolating the reply/deadline read.
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				expect(getOperationPhase(local)).toBe("pending");
+				answer.mockClear();
+				if (result === "timeout") {
+					clock.mockReturnValue(start + 90_001);
+					sweepOperations(Date.now());
+				} else {
+					if (outcome) reply.resolve(outcome);
+					else reply.reject(new Error("transport failed"));
+					await command.mock.results[0]?.value;
+				}
+				await waitFor(() => expect(answer).toHaveBeenCalled());
+				await tick();
+				if (hybrid && withheld) await view.push([["0", iface]]);
+				const feedback = () =>
+					screen.queryByTestId("wifi-mode-error-0")
+						? (band() ?? "timeout")
+						: undefined;
+				const expected = {
+					sync: undefined,
+					busy: "DEVICE_BUSY",
+					teardown: "deactivation-failed",
+					start: "activation-failed",
+					unconfirmed: "not-confirmed",
+					occupied: "hotspot-radio-not-idle",
+					cleanup: "activation-failed",
+					channel: "hybrid-channel-not-permitted",
+					timeout: "timeout",
+					error: "transport failed",
+				}[result];
+				const independent = !shared && result !== "sync" && echo && !terminal;
+				expect({
+					lock: trigger().dataset.pending,
+					feedback: feedback(),
+				}).toEqual({
+					lock: independent ? "true" : undefined,
+					feedback: expected,
+				});
+				if (independent) frame({ success: true, mode: target });
+				if (peer === "after") {
+					frame({ pending: true, mode: "hotspot" });
+					await tick();
+					expect(trigger().dataset.pending).toBe("true");
+					frame({ success: true, mode: "hotspot" });
+				}
+				sweepOperations(Date.now() + 29_999);
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+				expect(feedback()).toBe(
+					shared && peer === "after" ? undefined : expected,
+				);
+				for (const age of [30_001, 91_000]) {
+					sweepOperations(Date.now() + age);
+					await tick();
+					expect(feedback()).toBeUndefined();
+				}
+			},
+		);
+
+		it("a published Hybrid channel failure after pending is replaceable", async () => {
+			const reply = await dispatch("hybrid");
+			const publish = (event: object) =>
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...radio, ...event } },
+					++sequence,
+				);
+			publish({ pending: true, mode: "hybrid" });
+			publish(outcomes.channel);
+			reply.resolve(outcomes.channel);
+			await waitFor(() => expect(band()).toBe(outcomes.channel.reason));
+			publish({ pending: true, mode: "hotspot" });
+			publish({ success: true, mode: "hotspot" });
+			await tick();
+			expect(band()).toBeUndefined();
+		});
+
+		it.each(["sync", "teardown"] as const)(
+			"an earlier failure cannot consume the first echo for %s",
+			async (result) => {
+				using command = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const reply = await dispatch("station");
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...radio, error: "activation-failed" } },
+					++sequence,
+				);
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...radio, pending: true, mode: "station" } },
+					++sequence,
+				);
+				reply.resolve(outcomes[result]);
+				await command.mock.results[0]?.value;
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+				expect(band()).toBe(
+					result === "sync" ? undefined : "deactivation-failed",
+				);
+				sweepOperations(Date.now() + 91_000);
+				await tick();
+				expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
+			},
+		);
+
+		it.each(["sync", "teardown"] as const)(
+			"preserves a completed newer failure across %s",
+			async (result) => {
+				using command = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const reply = await dispatch("station");
+				const start = Date.now();
+				using clock = vi.spyOn(Date, "now").mockReturnValue(start);
+				for (const event of [
+					{ pending: true, mode: "station" },
+					{ success: true, mode: "station" },
+					{ pending: true, mode: "hybrid" },
+					{ error: "activation-failed" },
+				])
+					wire.message(
+						"wifi",
+						{ adapter_mode: { ...radio, ...event } },
+						++sequence,
+					);
+				clock.mockReturnValue(start + 5_000);
+				reply.resolve(outcomes[result]);
+				await command.mock.results[0]?.value;
+				sweepOperations(Date.now() + 29_999);
+				await tick();
+				expect(band()).toBe("activation-failed");
+				sweepOperations(Date.now() + 30_001);
+				await tick();
+				expect(band()).toBeUndefined();
+			},
+		);
+
+		it.each([false, true])(
+			"an earlier unrelated success cannot finish accepted Hybrid (echo %s)",
+			async (echo) => {
+				using command = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const reply = await dispatch("hybrid");
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...radio, success: true, mode: "hotspot" } },
+					++sequence,
+				);
+				if (echo)
+					wire.message(
+						"wifi",
+						{ adapter_mode: { ...radio, pending: true, mode: "hybrid" } },
+						++sequence,
+					);
+				reply.resolve({ success: true, accepted: true, applied: "hybrid" });
+				await command.mock.results[0]?.value;
+				await tick();
+				expect(trigger().dataset.pending).toBe("true");
+				wire.message(
+					"wifi",
+					{ adapter_mode: { ...radio, success: true, mode: "hybrid" } },
+					++sequence,
+				);
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+			},
+		);
+	});
 
 	describe("post-admission outcomes", () => {
 		const failed = { success: false, error: "deactivation-failed" } as const;

@@ -4,6 +4,7 @@ import {
 	getOperationTarget,
 	wifiAdmissionFor,
 } from "$lib/rpc/async-operation.svelte";
+import { pendingWifiModeAttempt } from "$lib/rpc/wifi-mode-attempt";
 import { wifiModeFrom, wifiModeTarget } from "./wifi-adapter-mode-view";
 import { wifiModeOpKey } from "./wifi-station-lock";
 
@@ -17,13 +18,12 @@ export function wifiModeOperation(device: string, token?: string) {
 	const radio = wifiModeOpKey(device, token);
 	const admission = getOperationPhase(local);
 	const observed = getOperationPhase(radio);
-	const target = getOperationTarget(admission === "pending" ? local : radio);
+	const call = pendingWifiModeAttempt(radio);
+	const target = call ?? getOperationTarget(radio);
 	const privateFailure = admission === "failed" || admission === "timed_out";
 	return {
 		phase:
-			admission === "pending" || (privateFailure && observed !== "pending")
-				? admission
-				: observed,
+			call || (privateFailure && observed !== "pending") ? admission : observed,
 		target: wifiModeTarget(target),
 		from: wifiModeFrom(target),
 		failurePhase: privateFailure ? admission : undefined,
