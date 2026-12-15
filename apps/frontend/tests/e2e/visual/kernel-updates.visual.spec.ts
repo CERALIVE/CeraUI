@@ -19,7 +19,7 @@ const COPY = {
 		dialog: "Software Updates",
 		install: "Install kernel now",
 		staged: "Applies on the next idle restart",
-		unknown: "The kernel update status could not be established.",
+		unknown: "Update status unknown.",
 		generic: "The device could not confirm the kernel update. Open Settings → System Logs for details.",
 		bootFailed: "The new kernel did not pass its boot health check.",
 		phases: ["Downloading kernel", "Preparing kernel", "Kernel ready", "Kernel updated", "Verifying new kernel", "Previous kernel restored", "Kernel update failed"],
@@ -29,7 +29,7 @@ const COPY = {
 		dialog: "Actualizaciones de software",
 		install: "Instalar kernel ahora",
 		staged: "Se aplica en el próximo reinicio con el dispositivo inactivo",
-		unknown: "No se pudo determinar el estado de la actualización del kernel.",
+		unknown: "Estado de la actualización desconocido.",
 		generic: "El dispositivo no pudo confirmar la actualización del kernel. Consulta Configuración → Registros del sistema para más detalles.",
 		bootFailed: "El nuevo kernel no pasó la comprobación de estado al arrancar.",
 		phases: ["Descargando kernel", "Preparando kernel", "Kernel listo", "Kernel actualizado", "Verificando el nuevo kernel", "Kernel anterior restaurado", "Actualización del kernel fallida"],
@@ -101,7 +101,8 @@ for (const lang of ["en", "es"] as const) {
 			const section = dialog.getByTestId("updates-kernel");
 			await expect(section.getByRole("heading", { name: copy.title, exact: true })).toBeVisible();
 			const install = section.getByRole("button", { name: copy.install, exact: true });
-			const check = section.getByTestId("update-kernel-check");
+			const check = dialog.getByTestId("update-system-check");
+			await expect(section.getByTestId("update-kernel-check")).toHaveCount(0);
 			await expect(install).toBeEnabled();
 			await expect(section.getByTestId("update-kernel-current")).toContainText("7.2.0-ceralive1");
 			await expect(section.getByTestId("update-kernel-candidate")).toContainText("7.2.0-ceralive2");
@@ -129,7 +130,8 @@ for (const lang of ["en", "es"] as const) {
 					state.phase === "kernel-succeeded" ? "7.2.0-ceralive2" : "7.2.0-ceralive1",
 				);
 				await frameSection(page, section);
-				await expect(install).toBeDisabled();
+				if (state.state === null) await expect(install).toBeDisabled();
+				else await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
 				if (state.busy) await expect(check).toBeDisabled();
 				else await expect(check).toBeEnabled();
 				if (state.phase === "kernel-downloading" || state.phase === "kernel-staging") {
@@ -144,7 +146,7 @@ for (const lang of ["en", "es"] as const) {
 					await expect(section.getByTestId("update-kernel-current")).toContainText("7.2.0-ceralive1");
 				}
 				if (state.phase === "kernel-staged" || state.phase === "kernel-rolled-back") {
-					await expect(install).toBeInViewport({ ratio: 1 });
+					await expect(section.getByTestId("update-kernel-status")).toBeInViewport({ ratio: 1 });
 					await expect(check).toBeInViewport({ ratio: 1 });
 					expect(await runAxe(page, { include: ['[data-testid="updates-kernel"]'] })).toEqual([]);
 					const viewport = testInfo.project.name === "mobile" ? "390x844" : "1280x800";
@@ -163,6 +165,39 @@ for (const lang of ["en", "es"] as const) {
 		});
 	}
 }
+
+test("one screen separates a completed package check from an unfinished image check @visual", async ({ page }, testInfo) => {
+	const details = kernelDetails({ candidate: null });
+	const now = Date.now();
+	await installUpdateWire(page, {
+		packages: {
+			kind: "idle", checked_at: now,
+			reachability: { ipv4: "ok", ipv6: "ok", used: "ipv4" },
+		},
+		fakes: {
+			"system.getUpdateCapabilities": KERNEL_CAPABILITIES,
+			"system.getUpdateDetails": {
+				...details,
+				checks: {
+					...details.checks,
+					os: { ...details.checks.os, lastAttemptAt: now, consecutiveFailures: 1 },
+				},
+			},
+		},
+	});
+	await page.goto("/");
+	await ensureAuthenticated(page);
+	const dialog = await openUpdates(page);
+	await expect(dialog.getByTestId("update-summary")).toContainText("No package updates found.");
+	await expect(dialog.getByTestId("update-reachability")).toHaveCount(0);
+	await expect(dialog.getByTestId("updates-system")).toContainText("Last completed check:");
+	await expect(dialog.getByTestId("updates-system")).toContainText("didn't finish.");
+	await expect(dialog.getByTestId("update-kernel-install")).toHaveCount(0);
+	await expect(dialog.getByRole("button", { name: "Check packages" })).toBeInViewport({ ratio: 1 });
+	await expect(dialog.getByTestId("update-kernel-status")).toBeInViewport({ ratio: 1 });
+	await expect(dialog.getByTestId("update-system-check")).toBeInViewport({ ratio: 1 });
+	await page.screenshot({ path: evidencePath(`updates-compact-${testInfo.project.name}.png`), scale: "css" });
+});
 
 test("kernel capability absence hides the item despite retained RPC details @visual", async ({ page }) => {
 	// Given stale kernel facts on a device that has no kernel capability.
@@ -238,6 +273,7 @@ test("missing kernel details and status remain unknown on a capable image @visua
 	const dialog = await openUpdates(page);
 	const section = dialog.getByTestId("updates-kernel");
 	await expect(section.getByTestId("update-kernel-status")).toHaveText(COPY.en.unknown);
-	await expect(section.getByTestId("update-kernel-install")).toBeDisabled();
+	await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
+	await expect(dialog.getByTestId("update-system-check")).toBeEnabled();
 	await expect(section.getByTestId("update-kernel-version")).toHaveCount(0);
 });

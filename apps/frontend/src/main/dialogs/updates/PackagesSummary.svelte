@@ -4,7 +4,7 @@
 
   Every sentence is the device's own state: an outcome (preflight refusal,
   failure, success), the classified available set, a check that could not
-  reach a verdict, or "System is up to date", which needs `idle` WITH a
+  reach a verdict, or "No package updates found", which needs `idle` WITH a
   `checked_at` stamp (a completed discovery found nothing; round-3 sweep C9).
   A check running says so; anything else says the device has not reported a
   completed check yet, never "up to date". Platform-layer and kept-back
@@ -71,7 +71,7 @@ const cleanupWarning = $derived(updateState?.kind === 'success' ? updateState.cl
 const checkFailed = $derived(updateState?.kind === 'check_failed' ? updateState : undefined);
 const inProgress = $derived(updateState?.kind === 'downloading' || updateState?.kind === 'installing');
 const lastCheckedAt = $derived(checkedAtOf(updateState));
-const lastCheckedLabel = $derived(lastCheckedAt === undefined ? '' : new Date(lastCheckedAt).toLocaleTimeString());
+const lastCheckedLabel = $derived(formatUpdateTime(lastCheckedAt, locale));
 const upToDate = $derived(updateState?.kind === 'idle' && lastCheckedAt !== undefined);
 const reachability = $derived(updateState && 'reachability' in updateState ? updateState.reachability : undefined);
 
@@ -92,16 +92,17 @@ const preflightMessage = $derived(
 	preflightFailed === undefined ? undefined : PREFLIGHT_REASON_COPY[preflightFailed.preflight_reason](),
 );
 
-// One muted line, and only when the answer is not the ordinary healthy one. A
-// captive portal outranks the family verdict: it explains WHY neither reached.
+// A pinned transfer picks a family even when both probes succeeded.
 const reachabilityMessage = $derived.by(() => {
 	if (reachability === undefined) return undefined;
-	if (reachability.ipv4 === 'captive' || reachability.ipv6 === 'captive') {
+	const { ipv4, ipv6, used } = reachability;
+	if (used === 'none' && (ipv4 === 'captive' || ipv6 === 'captive')) {
 		return m["settings.updates.reachability.captivePortal"]();
 	}
-	if (reachability.used === 'ipv4') return m["settings.updates.reachability.ipv4Only"]();
-	if (reachability.used === 'ipv6') return m["settings.updates.reachability.ipv6Only"]();
-	return undefined;
+	if (used !== 'ipv4' && used !== 'ipv6') return undefined;
+	const other = used === 'ipv4' ? ipv6 : ipv4;
+	if (reachability[used] !== 'ok' || !['no_route', 'blocked', 'dns_failed'].includes(other)) return undefined;
+	return used === 'ipv4' ? m['settings.updates.reachability.ipv4Only']() : m['settings.updates.reachability.ipv6Only']();
 });
 
 // `failed.reason` is free-form (often an apt stderr line): a known token
@@ -150,7 +151,7 @@ const checkFailureMessage = $derived.by(() => {
 });
 </script>
 
-<div class="bg-muted/40 rounded-lg border p-4" data-testid="update-summary">
+<div class="space-y-1" data-testid="update-summary">
 	{#if preflightFailed}
 		<div class="flex items-start gap-2" data-testid="update-preflight-failed" role="alert">
 			<AlertTriangle class="text-status-warning mt-0.5 size-5 shrink-0" />
@@ -245,12 +246,14 @@ const checkFailureMessage = $derived.by(() => {
 			</div>
 		</div>
 	{:else if upToDate}
-		<p class="text-lg font-semibold">{m["general.noUpdatesAvailable"]()}</p>
+		<p class="text-sm font-medium" role="status">{m['settings.updates.packages.noneFound']()}</p>
 		<!-- Without this the operator cannot tell a successful check that found
 		     nothing from a button that did nothing at all. -->
-		<p class="text-muted-foreground mt-1 text-sm" data-testid="update-last-checked">
-			{m["general.updateLastChecked"]({ time: lastCheckedLabel })}
-		</p>
+		{#if lastCheckedLabel}
+			<p class="text-muted-foreground text-xs" data-testid="update-last-checked">
+				{m['settings.updates.lastCompleted']({ time: lastCheckedLabel })}
+			</p>
+		{/if}
 	{:else if updateState?.kind === 'checking' || inProgress}
 		<p class="text-lg font-semibold" data-testid="update-status-busy">
 			{inProgress ? m["settings.dialogs.updating"]() : m["general.checkingForUpdates"]()}

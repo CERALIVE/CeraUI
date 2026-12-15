@@ -181,6 +181,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		expect(before.packagesAuto).toBe(true);
 
 		let dialog = await openUpdatesDialog(page);
+		await dialog.getByTestId('update-automation-toggle').click();
 		const toggle = dialog.getByRole('switch', { name: 'Install package updates automatically' });
 		await expect(toggle).toHaveAttribute('aria-checked', 'true');
 		await toggle.click();
@@ -193,6 +194,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		await page.reload();
 		await ensureAuthenticated(page);
 		dialog = await openUpdatesDialog(page);
+		await dialog.getByTestId('update-automation-toggle').click();
 		await expect(
 			dialog.getByRole('switch', { name: 'Install package updates automatically' }),
 		).toHaveAttribute('aria-checked', 'false');
@@ -206,6 +208,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		await boot(page);
 		const dialog = await openUpdatesDialog(page);
 
+		await dialog.getByTestId('update-automation-toggle').click();
 		await dialog.getByTestId('update-schedule-mode-window').click();
 		await dialog.getByTestId('update-schedule-start').fill('05:00');
 		await dialog.getByTestId('update-schedule-end').fill('03:00');
@@ -273,6 +276,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		await expect(dialog.getByTestId('update-channel')).toHaveCount(0);
 		await expect(dialog.getByTestId('update-cellular-system')).toHaveCount(0);
 		// Package automation works on every image.
+		await dialog.getByTestId('update-automation-toggle').click();
 		await expect(dialog.getByTestId('updates-automation')).toBeVisible();
 		await expect(dialog.getByTestId('updates-packages')).toBeVisible();
 	});
@@ -294,6 +298,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		const dialog = await openUpdatesDialog(page);
 
 		// One tab stop per group; an arrow key moves focus AND selects (WAI-ARIA radio).
+		await dialog.getByTestId('update-automation-toggle').click();
 		const anyIdle = dialog.getByTestId('update-schedule-mode-any-idle');
 		const windowMode = dialog.getByTestId('update-schedule-mode-window');
 		await expect(anyIdle).toHaveAttribute('aria-checked', 'true');
@@ -351,6 +356,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 
 		// An older backend sends no credentials block: no row, no placeholder.
 		let dialog = await openUpdatesDialog(page);
+		await dialog.getByTestId('update-diagnostics-toggle').click();
 		await expect(dialog.getByTestId('updates-connection')).toBeVisible();
 		await expect(dialog.getByTestId('update-credentials')).toHaveCount(0);
 		await page.keyboard.press('Escape');
@@ -402,6 +408,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 			wire.fake('system.getUpdateDetails', capableDetails({ pendingCellular: null, credentials: expected.credentials }));
 			// Every open re-reads the details, so the row follows the device's answer.
 			dialog = await openUpdatesDialog(page);
+			if (expected.state === 'valid') await dialog.getByTestId('update-diagnostics-toggle').click();
 			const row = dialog.getByRole('group', { name: 'Update credentials' });
 			await expect(row).toHaveAttribute('data-state', expected.state);
 			const badge = row.getByTestId('update-credentials-state');
@@ -434,6 +441,14 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 
 		await expect(dialog.getByTestId('update-legacy-notice')).toHaveCount(0);
 		await expect(dialog.getByTestId('updates-system')).toBeVisible();
+		await expect(dialog.getByTestId('update-system-check')).toBeInViewport({ ratio: 1 });
+		await expect(dialog.getByTestId('updates-slots')).toBeHidden();
+		await expect(dialog.getByTestId('update-channel')).toBeHidden();
+		await expect(dialog.getByTestId('update-cellular-system')).toBeHidden();
+		await dialog.getByTestId('update-cellular-toggle').click();
+		await expect(dialog.getByTestId('update-cellular-system')).toBeVisible();
+		await dialog.getByTestId('update-automation-toggle').click();
+		await dialog.getByTestId('update-diagnostics-toggle').click();
 		await expect(dialog.getByTestId('updates-slots')).toBeVisible();
 		await expect(dialog.getByTestId('update-slot-A')).toHaveAttribute('data-slot-state', 'booted');
 		await expect(dialog.getByTestId('update-slot-B')).toBeVisible();
@@ -481,6 +496,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 			'wwan0 IPv4: deb.debian.org, No answer (timed out or blocked)',
 		);
 		await dialog.getByTestId('updates-packages').screenshot({ path: testInfo.outputPath('packages.png') });
+		await dialog.getByTestId('update-diagnostics-toggle').click();
 		const connection = dialog.getByTestId('updates-connection');
 		await expect(connection.getByTestId('update-connection-host')).toHaveText(
 			'images.ceralive.tv: No answer (timed out or blocked)',
@@ -501,6 +517,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		} });
 		await boot(page);
 		const dialog = await openUpdatesDialog(page);
+		await dialog.getByTestId('update-diagnostics-toggle').click();
 		await expect(dialog.getByTestId('update-slot-A')).toContainText('2026.10.100');
 		await expect(dialog.getByTestId('update-slot-A')).not.toContainText('No completed mirror on record');
 		const mirrorTime = await page.evaluate(() => new Intl.DateTimeFormat('en', {
@@ -565,6 +582,7 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		} });
 		await boot(page);
 		const dialog = await openUpdatesDialog(page);
+		await dialog.getByTestId('update-automation-toggle').click();
 		await expect(dialog.getByRole('radiogroup', { name: 'System image channel', exact: true })).toBeVisible();
 		await dialog.getByTestId('update-channel').screenshot({ path: testInfo.outputPath('channel.png') });
 	});

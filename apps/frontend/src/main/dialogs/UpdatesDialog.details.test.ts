@@ -97,6 +97,10 @@ describe("UpdatesDialog — a failed details read on a capable image (C-M3)", ()
 			expect(screen.getByTestId("update-details-failed")).not.toBeNull();
 		});
 		const section = screen.getByTestId("updates-system");
+		// The shared footer still offers a check after a failed details read.
+		expect(
+			screen.getByTestId("update-system-check").hasAttribute("disabled"),
+		).toBe(false);
 		// And the section draws no conclusion from what it never read.
 		expect(
 			section.querySelector(

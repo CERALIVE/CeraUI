@@ -158,8 +158,12 @@ describe("UpdatesDialog — a completed check leaves evidence", () => {
 		const { getByTestId } = render(UpdatesDialog, { open: true });
 
 		await waitFor(() => {
-			expect(getByTestId("update-last-checked").textContent).toContain(
-				"Last checked",
+			const stamp = new Intl.DateTimeFormat("en", {
+				dateStyle: "medium",
+				timeStyle: "short",
+			}).format(1_700_000_000_000);
+			expect(getByTestId("update-last-checked").textContent?.trim()).toBe(
+				`Last completed check: ${stamp}`,
 			);
 		});
 	});
@@ -193,6 +197,7 @@ describe("UpdatesDialog — a check that fails says so, never 'up to date'", () 
 		);
 		// The lie this replaces.
 		expect(queryByText("System is up to date")).toBeNull();
+		expect(queryByText("No package updates found.")).toBeNull();
 	});
 
 	it("renders the typed reason for an unreadable discovery", async () => {
@@ -684,6 +689,29 @@ describe("UpdatesDialog — package failure evidence survives the OS check", () 
 });
 
 describe("UpdatesDialog — reachability is ONE muted line", () => {
+	it.each([
+		{ ipv4: "ok", ipv6: "ok", used: "ipv4" },
+		{ ipv4: "ok", ipv6: "ok", used: "ipv6" },
+		{ ipv4: "ok", ipv6: "unknown", used: "ipv4" },
+		{ ipv4: "probe_unavailable", ipv6: "ok", used: "ipv6" },
+		{ ipv4: "ok", ipv6: "credentials_invalid", used: "ipv4" },
+		{ ipv4: "captive", ipv6: "ok", used: "ipv6" },
+	] as const)(
+		"does not infer an outage from a pinned $used route ($ipv4, $ipv6)",
+		async (reachability) => {
+			reactiveUpdateState.value = {
+				kind: "idle",
+				checked_at: 1000,
+				reachability,
+			};
+			const { findByTestId, queryByTestId } = render(UpdatesDialog, {
+				open: true,
+			});
+			await findByTestId("update-last-checked");
+			expect(queryByTestId("update-reachability")).toBeNull();
+		},
+	);
+
 	it("names an IPv4-only answer", async () => {
 		reactiveUpdateState.value = {
 			kind: "idle",

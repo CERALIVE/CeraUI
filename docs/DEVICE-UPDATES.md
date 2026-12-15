@@ -2019,6 +2019,23 @@ successful transport probe.
   the live `update_orchestrator` push and falls back to a typed
   `update_in_progress` start failure. Admission stays on the device.
 
+### Compact Software Updates dialog [EXISTS]
+
+On devices with image or kernel support, the pinned **Check for updates**
+button calls `checkUpdatesNow` once. It checks packages first and only checks
+the image if the orchestrator returns to idle and the image agent is present.
+The refresh icon beside Packages still calls `checkForUpdates` for packages
+alone. Package-only devices keep the labeled package button.
+
+Automatic updates contains the schedule and image channel. Over cellular
+contains the standing permissions, not the one-time download approval.
+Update connection groups slots with the last transport report. It opens
+for missing or bad slots, problematic credentials or no selected transport.
+A failed alternative family is not evidence that the selected link failed.
+In the package summary `used` names the chosen family. Only show a single-family
+result when that probe passed and the other reported no route, blocking or DNS
+failure. A missing probe, a credential problem or two successes cannot prove it.
+
 ### Kernel update dialog [EXISTS -- browser-tested]
 
 `KernelSection.svelte` renders only when the current capability declaration is
@@ -2060,10 +2077,11 @@ No UI action forces a reboot or activates a slot.
 
 **Install kernel now** sends only `installUpdatesNow({scope: "kernel"})` through
 the existing action machine, with a separate `kernel` owner. Its button is
-disabled without a candidate, during any kernel lifecycle phase, or without a
+absent without a candidate unless a request is pending, and disabled during
+any kernel lifecycle phase or without a
 current capability read. Eligible idle/package-offer/OS-offer phases match backend
-admission; pending or unknown retained records stay closed. **Check now** uses
-the same check action as the OS section and is disabled during active work or a
+admission; pending or unknown retained records stay closed. The shared footer
+check is disabled during active work or a
 pending kernel activation/verification. Start evidence and later changed kernel
 details settle an uncertain kernel request; unrelated OS evidence does not.
 Duplicate clicks, refusals, lost replies and closed sessions retain the existing

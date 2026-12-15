@@ -6,7 +6,7 @@
  * The legacy Packages controls: a lost start reply is "Outcome not confirmed",
  * never "The device refused the update"; a start the device ACCEPTED and then
  * never reported progress for says exactly that, and never "Nothing was
- * installed"; "System is up to date" needs a completed discovery. A settings
+ * installed"; a package-only all-clear needs a completed discovery. A settings
  * save whose reply was lost is "not confirmed", never "not saved".
  */
 import type { UpdateDetails, UpdateState } from "@ceraui/rpc/schemas";
@@ -226,7 +226,7 @@ describe("C3-4: the legacy Packages controls", () => {
 	});
 });
 
-describe("C9: 'System is up to date' needs a completed discovery", () => {
+describe("C9: package results need a completed discovery", () => {
 	it.each<[string, UpdateState | undefined]>([
 		["no status yet", undefined],
 		["a check running", { kind: "checking" }],
@@ -236,13 +236,19 @@ describe("C9: 'System is up to date' needs a completed discovery", () => {
 		render(UpdatesDialog, { open: true });
 		await screen.findByTestId("update-summary");
 		expect(document.body.textContent).not.toContain("System is up to date");
+		expect(document.body.textContent).not.toContain(
+			"No package updates found.",
+		);
 	});
 
 	it("says it after a completed discovery found nothing", async () => {
 		reactiveUpdateState.value = { kind: "idle", checked_at: 1_700_000_000_000 };
 		render(UpdatesDialog, { open: true });
 		await waitFor(() => {
-			expect(document.body.textContent).toContain("System is up to date");
+			expect(screen.getByTestId("update-summary").textContent).toContain(
+				"No package updates found.",
+			);
+			expect(document.body.textContent).not.toContain("System is up to date");
 		});
 	});
 });
@@ -252,6 +258,9 @@ describe("C3-3: a settings save whose reply was lost", () => {
 		// Given the dialog's automation controls.
 		reactiveUpdateState.value = { kind: "idle", checked_at: 1_000 };
 		render(UpdatesDialog, { open: true });
+		await fireEvent.click(
+			await screen.findByTestId("update-automation-toggle"),
+		);
 		const toggle = await screen.findByTestId("update-auto-packages");
 
 		// When the operator turns package automation off and the reply is lost.
@@ -294,7 +303,6 @@ describe("C3-2: the reviewer's restart combination renders as unknown", () => {
 			channel: "stable",
 			checking: false,
 			installing: false,
-			onCheck: () => undefined,
 			onInstall: () => undefined,
 		});
 		expect(screen.queryByTestId("update-system-no-candidate")).toBeNull();

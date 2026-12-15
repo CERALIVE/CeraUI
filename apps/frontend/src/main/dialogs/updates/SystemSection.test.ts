@@ -69,7 +69,6 @@ function renderSection(
 		// The clock/phase half of the verdict; the same-link witness half is the
 		// surface's (`update-conclusions.test.ts`), granted here.
 		nothingNewer: osCheckFoundNothing(value, phase),
-		onCheck: () => undefined,
 		onInstall: () => undefined,
 	});
 }
@@ -105,8 +104,8 @@ describe("SystemSection — unknown is never a fact (C-M3)", () => {
 		expect(screen.queryByTestId("update-system-no-candidate")).toBeNull();
 		// And nothing can be installed from a candidate nobody read.
 		expect(screen.queryByTestId("update-system-install")).toBeNull();
-		// Checking stays offered: the device decides whether it can.
-		expect(screen.getByTestId("update-system-check")).not.toBeNull();
+		// UpdatesDialog.details.test checks the shared action outside this section.
+		expect(screen.queryByTestId("update-system-check")).toBeNull();
 	});
 
 	it("says a null running version could not be established, not that the image has none", () => {

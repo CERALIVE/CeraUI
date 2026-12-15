@@ -124,13 +124,16 @@ test.describe('device update surfaces @visual', () => {
 		const system = dialog.getByTestId('updates-system');
 		const slots = dialog.getByTestId('updates-slots');
 		await expect(heldImage).toBeVisible();
-		await expect(slots).toBeVisible();
+		await expect(dialog.getByTestId('update-cellular-system')).toBeHidden();
 
 		await expectInFrame(page, [heldImage]);
 		await page.screenshot({
 			path: evidencePath(`todo-41-updates-capable-${testInfo.project.name}.png`),
 		});
 
+		await dialog.getByTestId('update-diagnostics-toggle').click();
+		await expect(slots).toBeVisible();
+		await settleMotion(page);
 		await centreRun(system.or(slots));
 		await expectInFrame(page, [system, slots]);
 		await page.screenshot({
@@ -182,7 +185,11 @@ test.describe('device update surfaces @visual', () => {
 			const dialog = page.getByRole('dialog', { name: dialogName });
 			const row = dialog.getByTestId('update-credentials');
 			const heading = dialog.locator('#updates-connection-heading');
+			const diagnostics = dialog.getByTestId('update-diagnostics-toggle');
+			await expect(diagnostics).toBeVisible();
+			if (await diagnostics.getAttribute('aria-expanded') === 'false') await diagnostics.click();
 			await expect(row).toBeVisible();
+			await settleMotion(page);
 			await centreRun(heading.or(row));
 			await expectInFrame(page, [heading, row]);
 			// The row never scrolls sideways or spills out of its section.
