@@ -232,19 +232,21 @@ if ((package_version_guard <= release_contract_job || package_version_guard >= f
   exit 1
 fi
 
-test_be_job="$(grep -n '^  test-be:' "$build_check_workflow" | cut -d: -f1)"
-setup_e2e_job="$(grep -n '^  setup-e2e:' "$build_check_workflow" | cut -d: -f1)"
-build_check_contract="$(grep -n 'run: bun run test:release-package-contracts' "$build_check_workflow" | cut -d: -f1)"
-build_check_runtime="$(grep -n -- '- name: Prepare backend test runtime directories' "$build_check_workflow" | cut -d: -f1)"
-build_check_units="$(grep -n -- '- name: Unit tests (bun)' "$build_check_workflow" | cut -d: -f1)"
-if ((build_check_contract <= test_be_job || build_check_contract >= setup_e2e_job)); then
-  printf 'named release/package contracts must run inside the required test-be Build Check job\n' >&2
-  exit 1
-fi
-if ((build_check_runtime <= test_be_job || build_check_runtime >= build_check_units || build_check_units >= setup_e2e_job)); then
-  printf 'Build Check must prepare writable backend runtime directories before backend unit tests\n' >&2
-  exit 1
-fi
+# The shared contract checks the exact package-contracts steps, code gate,
+# summary and absence of packaging in test-be. Job order in YAML is irrelevant.
+bun -e '
+  import { assertBuildCheckContract } from "./scripts/ci/build-check-contract.mjs";
+  const { jobs } = assertBuildCheckContract(await Bun.file(process.argv[1]).text());
+  const steps = jobs["test-be"].steps;
+  function backendIndex(name) {
+    const matches = steps.filter(step => step.name === name);
+    if (matches.length !== 1) throw new Error(`Expected exactly one test-be step: ${name}`);
+    return steps.indexOf(matches[0]);
+  }
+  if (backendIndex("Prepare backend test runtime directories") >= backendIndex("Unit tests (bun)")) {
+    throw new Error("Build Check must prepare writable backend runtime directories before backend unit tests");
+  }
+' "$build_check_workflow"
 
 grep -Fq 'needs: [calculate-version, build-ceraui-system, build-debian-package, publish-federation]' "$release_workflow"
 grep -Fq 'needs: [calculate-version, create-release]' "$release_workflow"

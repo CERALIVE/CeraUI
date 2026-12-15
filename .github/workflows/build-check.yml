@@ -50,6 +50,7 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
       visual: ${{ steps.filter.outputs.code == 'true' && steps.visual.outputs.visual == 'true' }}
       snapshots: ${{ steps.visual.outputs.snapshots_files }}
+      impact: ${{ steps.impact.outputs.paths || 'null' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -93,6 +94,27 @@ jobs:
               - '.github/workflows/build-check.yml'
             snapshots:
               - 'apps/frontend/tests/e2e/**/*-snapshots/*.png'
+            all:
+              - '**'
+
+      - name: Setup Bun for impact data
+        if: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'true' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      # Only ordering is optional. An oversized environment falls back to broad.
+      - name: Bound changed paths for E2E ordering
+        id: impact
+        if: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'true' }}
+        continue-on-error: true
+        env:
+          E2E_PATHS: ${{ steps.visual.outputs.all_files }}
+          E2E_CHANGED_COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          paths="$(bun scripts/ci/e2e-plan.mjs impact)"
+          printf 'paths=%s\n' "$paths" >> "$GITHUB_OUTPUT"
 
   # Deliberately has NO `Setup Node.js` step, unlike every other job here: every
   # command it runs is Bun (vitest via `bun --bun`, the rest `bun`/`bun test`), and
@@ -246,6 +268,20 @@ jobs:
         run: |
           ! grep -rnE "#nav-tab-" apps/frontend/tests/e2e --include="*.spec.ts"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Prepare headless Chromium for lane cleanup tests
+        working-directory: CeraUI
+        run: |
+          set -euo pipefail
+          command -v zip
+          command -v unzip
+          bun run --filter frontend test:e2e:install-deps
+          bun run --filter frontend test:e2e:install-browser
+
       - name: Build Check workflow shape gate
         working-directory: CeraUI
         run: bun run test:build-check-shape
@@ -286,27 +322,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-store-
 
-      - name: Cache Ruby gems (fpm)
-        uses: actions/cache@v6
-        with:
-          path: /var/lib/gems
-          key: ${{ runner.os }}-ruby-gems-fpm-v1
-          restore-keys: |
-            ${{ runner.os }}-ruby-gems-fpm-
-
-      - name: Install Ruby and FPM
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ruby-dev gcc g++
-          sudo gem install --no-document fpm
-
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-
-      - name: Release/package contract gate
-        working-directory: CeraUI
-        run: bun run test:release-package-contracts
 
       - name: Biome check (lint + format gate — S4 reliability rules)
         working-directory: CeraUI
@@ -415,6 +433,58 @@ jobs:
         working-directory: CeraUI
         run: bun run --filter @ceraui/i18n test
 
+  package-contracts:
+    name: Release/package contracts
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CeraUI
+        uses: actions/checkout@v7
+        with:
+          path: CeraUI
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-store-
+
+      - name: Cache Ruby gems (fpm)
+        uses: actions/cache@v6
+        with:
+          path: /var/lib/gems
+          key: ${{ runner.os }}-ruby-gems-fpm-v1
+          restore-keys: |
+            ${{ runner.os }}-ruby-gems-fpm-
+
+      - name: Install Ruby and FPM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ruby-dev gcc g++
+          sudo gem install --no-document fpm
+
+      - name: Install dependencies
+        working-directory: CeraUI
+        run: bun install --frozen-lockfile
+
+      - name: Release/package contract gate
+        working-directory: CeraUI
+        run: bun run test:release-package-contracts
+
   journal-conformance:
     name: Journal conformance (systemd 257)
     needs: changes
@@ -457,6 +527,10 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      CERAUI_E2E_ISOLATED: '1'
+      E2E_IMPACT: ${{ needs.changes.outputs.impact }}
     steps:
       - name: Checkout CeraUI
         uses: actions/checkout@v7
@@ -562,6 +636,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: List independent E2E census and planned partitions
+        working-directory: CeraUI
+        env:
+          MOCK_SCENARIO: multi-modem-wifi
+          CERAUI_BUILD_ID: ci-e2e
+        run: |
+          set -euo pipefail
+          bun run --filter @ceraui/i18n generate:i18n
+          E2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts
+          E2E_PASSWORD=12345678 bun scripts/ci/run-e2e-lane.mjs list
+
+      - name: Upload independent E2E census
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-expected-${{ github.run_attempt }}
+          path: CeraUI/apps/frontend/test-results/EXPECTED.json
+          if-no-files-found: error
+          retention-days: 1
+
   test-e2e:
     name: E2E (${{ matrix.project }} shard ${{ matrix.shard }}/${{ matrix.total }})
     needs: [changes, setup-e2e]
@@ -599,6 +692,11 @@ jobs:
             shard: 3
             total: 3
     env:
+      CI: 'true'
+      CERAUI_E2E_ISOLATED: '1'
+      E2E_IMPACT: ${{ needs.changes.outputs.impact }}
+      PROJECT: ${{ matrix.project }}
+      SHARD: ${{ matrix.shard }}
       TOTAL_SHARDS: ${{ matrix.total }}
       # The UI build identity the frontend artifact was built with (setup-e2e).
       CERAUI_BUILD_ID: ci-e2e
@@ -691,6 +789,12 @@ jobs:
           test -x "$runtime_bin"
           test "$(command -v srtla_send)" = "$runtime_bin"
 
+      - name: Download independent E2E census
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-expected-${{ github.run_attempt }}
+          path: CeraUI/apps/frontend/test-results/reference
+
       - name: Generate source component catalogs
         working-directory: CeraUI
         run: bun run --filter @ceraui/i18n generate:i18n
@@ -698,6 +802,21 @@ jobs:
       - name: Seed E2E auth state
         working-directory: CeraUI
         run: E2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts
+
+      # Playwright discovery writes config.json. Restore the password before startup.
+      - name: List unsharded project and restore seeded backend config
+        working-directory: CeraUI
+        env:
+          MOCK_SCENARIO: multi-modem-wifi
+          E2E_PASSWORD: '12345678'
+        run: |
+          set -euo pipefail
+          bun scripts/ci/run-e2e-lane.mjs list
+          bun run scripts/ci/seed-e2e-auth.ts
+
+      - name: Check lane against independent E2E census
+        working-directory: CeraUI
+        run: bun scripts/ci/build-check-contract.mjs --lane
 
       - name: Start E2E servers
         working-directory: CeraUI
@@ -729,38 +848,12 @@ jobs:
             done
           done
 
-      # a11y is desktop-only and small (3 tests); run it once on shard 1 rather
-      # than re-running it inside every shard.
-      - name: Accessibility gate (axe-core — critical/serious, baselined)
-        if: ${{ matrix.project == 'desktop' && matrix.shard == 1 }}
+      - name: Run accessibility then planned functional passes
         working-directory: CeraUI
-        run: CI=true E2E_PASSWORD=12345678 bun run --filter frontend test:e2e -- a11y.spec.ts --project=desktop --reporter=line,json,blob
         env:
           MOCK_SCENARIO: multi-modem-wifi
-          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/a11y-desktop-${{ matrix.shard }}-of-${{ matrix.total }}.json
-          PLAYWRIGHT_BLOB_OUTPUT_DIR: test-results/blob-report-a11y-desktop-${{ matrix.shard }}-of-${{ matrix.total }}
-
-      - name: Upload a11y blob report
-        if: ${{ always() && matrix.project == 'desktop' && matrix.shard == 1 }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: blob-report-a11y-desktop-${{ matrix.shard }}-of-${{ matrix.total }}
-          path: CeraUI/apps/frontend/test-results/blob-report-a11y-desktop-${{ matrix.shard }}-of-${{ matrix.total }}
-          if-no-files-found: ignore
-          retention-days: 1
-
-      # Functional run, sharded across the project×shard matrix. The project
-      # filter narrows the suite first; sharding then splits within that project.
-      # @premigration-upgrade is a run-once local migration gate whose input is a
-      # gitignored pre-migration build, so it can never run in CI — it is excluded
-      # here and in the root `test:e2e` script, the two places the tag list lives.
-      - name: Functional E2E (screenshot-free, no @visual, a11y gated separately)
-        working-directory: CeraUI
-        run: CI=true E2E_PASSWORD=12345678 bun run --filter frontend test:e2e -- --grep-invert "@visual|@a11y|@gallery|@premigration-upgrade" --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ env.TOTAL_SHARDS }} --reporter=line,json,blob
-        env:
-          MOCK_SCENARIO: multi-modem-wifi
-          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/e2e-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}.json
-          PLAYWRIGHT_BLOB_OUTPUT_DIR: test-results/blob-report-e2e-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}
+          E2E_PASSWORD: '12345678'
+        run: bun scripts/ci/run-e2e-lane.mjs run
 
       - name: Stop E2E servers
         if: always()
@@ -780,16 +873,16 @@ jobs:
           path: |
             CeraUI/apps/frontend/test-results/*.json
             CeraUI/apps/frontend/test-results/*.log
-            CeraUI/apps/frontend/test-results/blob-report-*/
+            CeraUI/apps/frontend/test-results/*-blob/
           if-no-files-found: ignore
 
-      - name: Upload E2E blob report
-        if: always()
+      - name: Upload lane receipt and blobs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: blob-report-e2e-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}
-          path: CeraUI/apps/frontend/test-results/blob-report-e2e-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}
-          if-no-files-found: ignore
+          name: e2e-lane-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}
+          path: CeraUI/apps/frontend/test-results/artifacts/e2e-lane-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}/
+          if-no-files-found: error
           retention-days: 1
 
   test-visual:
@@ -907,6 +1000,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
     needs: [changes, test-e2e]
     runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      CERAUI_E2E_ISOLATED: '1'
+      E2E_IMPACT: ${{ needs.changes.outputs.impact }}
     steps:
       - name: Checkout CeraUI
         uses: actions/checkout@v7
@@ -935,16 +1032,33 @@ jobs:
         working-directory: CeraUI
         run: bun install --frozen-lockfile
 
-      - name: Download blob reports
+      - name: Download lane receipts and blobs
         uses: actions/download-artifact@v8
         with:
-          path: CeraUI/apps/frontend/all-blob-reports
-          pattern: blob-report-*-of-*
-          merge-multiple: true
+          pattern: e2e-lane-*-of-*
+          path: CeraUI/apps/frontend/test-results/artifacts
+          merge-multiple: false
 
-      - name: Merge HTML report
-        working-directory: CeraUI/apps/frontend
-        run: bunx playwright merge-reports --reporter html ./all-blob-reports
+      - name: Download independent E2E census
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-expected-${{ github.run_attempt }}
+          path: CeraUI/apps/frontend/test-results
+
+      - name: Replay available reports and verify complete membership
+        if: ${{ !cancelled() }}
+        working-directory: CeraUI
+        run: bun scripts/ci/run-e2e-lane.mjs merge
+
+      - name: Upload rejected E2E archive diagnostics
+        if: ${{ failure() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-merge-diagnostic-${{ github.run_attempt }}
+          path: CeraUI/apps/frontend/test-results/verified/diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Upload merged E2E report
         if: always()
@@ -970,6 +1084,7 @@ jobs:
       - merge-fe-reports
       - guardrails
       - test-be
+      - package-contracts
       - journal-conformance
       - setup-e2e
       - test-e2e
@@ -990,6 +1105,7 @@ jobs:
             merge-fe-reports=${{ needs['merge-fe-reports'].result }}
             guardrails=${{ needs.guardrails.result }}
             test-be=${{ needs['test-be'].result }}
+            package-contracts=${{ needs['package-contracts'].result }}
             journal-conformance=${{ needs['journal-conformance'].result }}
             setup-e2e=${{ needs['setup-e2e'].result }}
             test-e2e=${{ needs['test-e2e'].result }}
