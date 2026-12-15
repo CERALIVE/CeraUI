@@ -2081,7 +2081,7 @@
 	"notifications.updateRollback": "Das Gerät ist von Systemversion {version} zur vorherigen Version zurückgekehrt.",
 	"notifications.updateSystemStageRetry": "Systemversion {version} konnte nicht vorbereitet werden. Das Gerät versucht es automatisch erneut.",
 	"notifications.updateSystemStageOperator": "Systemversion {version} konnte nicht vorbereitet werden. Automatische Wiederholungen sind pausiert; verwende „Jetzt installieren“, um es erneut zu versuchen.",
-	"notifications.updateSystemStageUnresolved": "Die Vorbereitung von Systemversion {version} endete in einem Zustand, den das Gerät nicht überprüfen konnte. Systemupdates sind pausiert; verwende „Jetzt prüfen“, um erneut zu prüfen, oder wende dich an den Support.",
+	"notifications.updateSystemStageUnresolved": "Die Vorbereitung von Systemversion {version} endete in einem Zustand, den das Gerät nicht überprüfen konnte. Systemupdates sind pausiert; verwende „Nach Updates suchen“, um erneut zu prüfen, oder wende dich an den Support.",
 	"notifications.updateSlotsCurrent": "Beide System-Slots sind aktuell.",
 	"notifications.updatePackagesRecovered": "Eine Paketaktualisierung wurde unterbrochen und das System hat sich erholt. Suche erneut nach Updates.",
 	"notifications.updateSlotSyncRecovered": "Die Synchronisierung der System-Slots wurde unterbrochen. Eine spätere Synchronisierung war erfolgreich; das System hat sich erholt.",

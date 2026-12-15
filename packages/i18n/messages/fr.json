@@ -2095,7 +2095,7 @@
 	"notifications.updateRollback": "L'appareil a annulé la version système {version} et est revenu à la version précédente.",
 	"notifications.updateSystemStageRetry": "La version système {version} n'a pas pu être préparée. L'appareil réessaiera automatiquement.",
 	"notifications.updateSystemStageOperator": "La version système {version} n'a pas pu être préparée. Les nouvelles tentatives automatiques sont suspendues ; utilisez Installer maintenant pour réessayer.",
-	"notifications.updateSystemStageUnresolved": "La préparation de la version système {version} s'est terminée dans un état que l'appareil n'a pas pu vérifier. Les mises à jour système sont suspendues ; utilisez Vérifier maintenant pour revérifier, ou contactez l'assistance.",
+	"notifications.updateSystemStageUnresolved": "La préparation de la version système {version} s'est terminée dans un état que l'appareil n'a pas pu vérifier. Les mises à jour système sont suspendues ; utilisez Rechercher des mises à jour pour revérifier, ou contactez l'assistance.",
 	"notifications.updateSlotsCurrent": "Les deux partitions système sont à jour.",
 	"notifications.updatePackagesRecovered": "Une mise à jour de paquets a été interrompue et le système a récupéré. Relancez la recherche de mises à jour.",
 	"notifications.updateSlotSyncRecovered": "La synchronisation des partitions système a été interrompue. Une synchronisation ultérieure a réussi ; le système a récupéré.",

@@ -2081,7 +2081,7 @@
 	"notifications.updateRollback": "The device rolled back from system version {version}.",
 	"notifications.updateSystemStageRetry": "System version {version} could not be staged. The device will try again automatically.",
 	"notifications.updateSystemStageOperator": "System version {version} could not be staged. Automatic retries are paused; use Install now to try again.",
-	"notifications.updateSystemStageUnresolved": "Staging system version {version} ended in a state the device could not verify. System updates are paused; use Check now to re-verify, or contact support.",
+	"notifications.updateSystemStageUnresolved": "Staging system version {version} ended in a state the device could not verify. System updates are paused; use Check for updates to re-verify, or contact support.",
 	"notifications.updateSlotsCurrent": "Both system slots are up to date.",
 	"notifications.updatePackagesRecovered": "A package update was interrupted and the system recovered. Run Check again.",
 	"notifications.updateSlotSyncRecovered": "System slot synchronization was interrupted. A later synchronization succeeded; the system recovered.",
