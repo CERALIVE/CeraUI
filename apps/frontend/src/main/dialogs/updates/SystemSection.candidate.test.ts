@@ -63,7 +63,6 @@ function renderSection(
 		// The clock/phase half of the verdict; the same-link witness half is the
 		// surface's (`update-conclusions.test.ts`), granted here.
 		nothingNewer: osCheckFoundNothing(value, phase),
-		onCheck: () => undefined,
 		onInstall: () => undefined,
 	});
 }

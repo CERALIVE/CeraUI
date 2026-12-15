@@ -30,7 +30,6 @@ import type {
 	UpdateOrchestratorWireState,
 	UpdateSettings,
 } from '@ceraui/rpc/schemas';
-import { RefreshCw } from '@lucide/svelte';
 
 import Badge from '$lib/components/custom/Badge.svelte';
 import { Button } from '$lib/components/ui/button';
@@ -55,7 +54,6 @@ interface Props {
 	autoEnabled?: boolean;
 	/** Positive evidence that the latest OS check found no newer image. */
 	nothingNewer?: boolean;
-	onCheck: () => void;
 	onInstall: () => void;
 }
 
@@ -67,7 +65,6 @@ let {
 	installing,
 	autoEnabled = true,
 	nothingNewer = false,
-	onCheck,
 	onInstall,
 }: Props = $props();
 
@@ -87,15 +84,18 @@ const scheduleLines = $derived(checkScheduleLines(details?.checks.os, { autoEnab
 const installable = $derived(activation === 'os-available' && os?.candidate != null);
 </script>
 
-<section aria-labelledby="updates-system-heading" class="space-y-2.5" data-testid="updates-system">
-	<h3 class="text-sm font-semibold" id="updates-system-heading">{m['settings.updates.system.title']()}</h3>
-
-	<dl class="divide-border divide-y overflow-hidden rounded-lg border text-sm">
-		<div class="flex items-start justify-between gap-4 px-4 py-3" data-testid="update-system-current">
-			<dt class="text-muted-foreground shrink-0">{m['settings.updates.system.current']()}</dt>
-			<dd class="min-w-0 text-end">
+<section aria-labelledby="updates-system-heading" class="space-y-2 border-t pt-4" data-testid="updates-system">
+	<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+		<h3 class="font-semibold" id="updates-system-heading">{m['settings.updates.system.title']()}</h3>
+		<div class="text-muted-foreground flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+			<div
+				aria-label={m['settings.updates.system.current']()}
+				class="min-w-0 text-end"
+				data-testid="update-system-current"
+				role="group"
+			>
 				{#if os?.bootedVersion}
-					<span class="font-mono text-xs" dir="ltr">{os.bootedVersion}</span>
+					<span class="font-mono break-all" dir="ltr">{os.bootedVersion}</span>
 				{:else if details === undefined}
 					<span class="text-muted-foreground text-xs" data-testid="update-system-version-unavailable">
 						{m['settings.updates.system.versionUnavailable']()}
@@ -105,19 +105,18 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 						{m['settings.updates.system.versionUnknown']()}
 					</span>
 				{/if}
-			</dd>
-		</div>
-
-		{#if channel}
-			<div class="flex items-center justify-between gap-4 px-4 py-3" data-testid="update-system-channel">
-				<dt class="text-muted-foreground">{m['settings.updates.channel.title']()}</dt>
-				<dd>{channel === 'beta' ? m['settings.updates.channel.beta']() : m['settings.updates.channel.stable']()}</dd>
 			</div>
-		{/if}
-
-		{#if activation}
+			{#if channel}
+				<div aria-label={m['settings.updates.channel.title']()} data-testid="update-system-channel" role="group">
+					{channel === 'beta' ? m['settings.updates.channel.beta']() : m['settings.updates.channel.stable']()}
+				</div>
+			{/if}
+		</div>
+	</div>
+	{#if activation}
+		<dl class="text-sm">
 			<div
-				class="flex items-start justify-between gap-4 px-4 py-3"
+				class="flex items-start justify-between gap-4"
 				data-phase={activation}
 				data-testid="update-system-status"
 			>
@@ -144,10 +143,10 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 					{/if}
 				</dd>
 			</div>
-		{/if}
-	</dl>
+		</dl>
+	{/if}
 
-	<div class="space-y-1 px-1 text-sm">
+	<div class="space-y-1 text-sm" aria-live="polite">
 		{#if os?.staged}
 			<p data-testid="update-system-staged">
 				{m['settings.updates.system.staged']({ version: os.staged.version })}
@@ -174,7 +173,7 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 			</p>
 		{/if}
 		{#if lastChecked}
-			<p class="text-muted-foreground text-xs">{m['general.updateLastChecked']({ time: lastChecked })}</p>
+			<p class="text-muted-foreground text-xs">{m['settings.updates.lastCompleted']({ time: lastChecked })}</p>
 		{/if}
 		{#each scheduleLines as line (line.key)}
 			<p class="text-muted-foreground text-xs" data-testid="update-system-schedule">
@@ -183,28 +182,15 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 		{/each}
 	</div>
 
-	<div class="flex flex-col gap-2 sm:flex-row">
-		{#if installable}
-			<Button
-				aria-busy={installing}
-				class="flex-1 gap-2"
-				data-testid="update-system-install"
-				disabled={installing}
-				onclick={onInstall}
-			>
-				{installing ? m['network.os.applying']() : m['settings.updates.system.installNow']()}
-			</Button>
-		{/if}
+	{#if installable}
 		<Button
-			aria-busy={checking}
-			class="flex-1 gap-2"
-			data-testid="update-system-check"
-			disabled={checking}
-			onclick={onCheck}
-			variant="outline"
+			aria-busy={installing}
+			class="w-full gap-2"
+			data-testid="update-system-install"
+			disabled={installing}
+			onclick={onInstall}
 		>
-			<RefreshCw class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
-			{checking ? m['general.checkingForUpdates']() : m['settings.updates.system.checkNow']()}
+			{installing ? m['network.os.applying']() : m['settings.updates.system.installNow']()}
 		</Button>
-	</div>
+	{/if}
 </section>

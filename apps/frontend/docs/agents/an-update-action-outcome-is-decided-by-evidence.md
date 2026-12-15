@@ -124,7 +124,7 @@ reply is "Outcome not confirmed" until a legacy state change settles it. The
 "accepted, no progress" band needs an ACCEPTED reply and only reports that the
 device "has never reported any progress so far": the valve also lapses while a
 reply is still on the wire, and missing progress never proves nothing was
-installed. "System is up to date" needs `idle` with a `checked_at` stamp (a
+installed. "No package updates found." needs `idle` with a `checked_at` stamp (a
 completed discovery found nothing); `checking` says checking, anything else
 says the device has not reported a completed check yet.
 
@@ -308,8 +308,8 @@ the restored link cannot bring it back (early oracle F2,
 `UpdatesDialog.live-link.test.ts`). The sentence needs that witnessed empty verdict for the CURRENT clock
 on the CURRENT link, AND `osCheckFoundNothing()` (the latest attempt succeeded,
 the phase is known and could show a held offer). Every other combination,
-including an ordinary restart in a package phase, renders "It is not known yet
-whether a newer system image is available." A witness survives closing the
+including an ordinary restart in a package phase, renders "Update availability
+unknown." A witness survives closing the
 dialog on the same link. What it means exactly: the latest check this dialog
 saw complete left no offer, either nothing was found or the device's own
 admission rejected what was (expired, replayed, quarantined, not newer).

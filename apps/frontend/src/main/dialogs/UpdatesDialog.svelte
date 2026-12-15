@@ -24,18 +24,22 @@ import { getLocale, m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import { Info, RefreshCw, RotateCw, ShieldAlert } from '@lucide/svelte';
 import { untrack } from 'svelte';
 
+import CollapsibleSection from '$lib/components/custom/CollapsibleSection.svelte';
 import ViewLogsAction from '$lib/components/custom/ViewLogsAction.svelte';
 import { AppDialog } from '$lib/components/dialogs';
 import { Button } from '$lib/components/ui/button';
 import { Progress } from '$lib/components/ui/progress';
 import { Skeleton } from '$lib/components/ui/skeleton';
 import { getUpdateOrchestratorState } from '$lib/rpc/subscriptions.svelte';
+import { credentialExpiryView } from '$lib/updates/credential-expiry';
+import { kernelUpdatePhase } from '$lib/updates/kernel-update-view';
 import { transportCredentialsRejected } from '$lib/updates/update-bands';
 import { followDeviceState } from '$lib/updates/update-device-follow.svelte';
 import { dialogActivityPhase } from '$lib/updates/update-dialog-view';
 import { createUpdateSurface } from '$lib/updates/update-surface.svelte';
 import {
 	etaMinutes,
+	isUpdateBusy,
 	phaseLabelKey,
 	progressPercent,
 	updateCapabilityView,
@@ -64,6 +68,14 @@ const orchestrator = $derived(getUpdateOrchestratorState());
 const view = $derived(updateCapabilityView(surface.capabilities));
 const settings = $derived(surface.settings);
 const details = $derived(surface.details);
+const combined = $derived(view.system || view.kernel);
+const checking = $derived(surface.pending('check'));
+const kernelPhase = $derived(view.kernel && kernelUpdatePhase(orchestrator, details?.kernel));
+const checkBlocked = $derived(
+	checking || surface.pending('install') || isUpdateBusy(orchestrator) ||
+	(view.kernel && (!surface.kernelReady || surface.pending('kernel') ||
+		kernelPhase === 'kernel-staged' || kernelPhase === 'kernel-verifying'))
+);
 
 // Read on every OPEN: the dialog stays mounted, and every one of these facts
 // can change between two openings. The read and the reset write only the
@@ -82,6 +94,16 @@ followDeviceState(surface, () => ({ open, phase: orchestrator?.phase }));
 // the image.
 const legacyNotice = $derived(surface.loaded && surface.capabilities !== undefined && view.legacy);
 const credentialsRejected = $derived(transportCredentialsRejected(details));
+let diagnosticsOpen = $state(false);
+const needsAttention = $derived(
+	credentialsRejected || details?.transport?.status === 'none' ||
+	(details?.credentials && credentialExpiryView(details.credentials, Date.now())?.state !== 'valid') ||
+	(view.slots && (!details?.slots?.length || details.slots.some(slot => slot.bootStatus === 'bad')))
+);
+$effect(() => {
+	if (!open) diagnosticsOpen = false;
+	else if (surface.loaded && needsAttention) diagnosticsOpen = true;
+});
 const activityPhase = $derived(dialogActivityPhase(orchestrator, view.system, view.kernel));
 const activityPercent = $derived(activityPhase ? progressPercent(orchestrator) : undefined);
 const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.etaSeconds) : undefined);
@@ -89,12 +111,24 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 
 <AppDialog
 	bind:open
-	description={m["settings.index.updatesDesc"]()}
-	hideFooter
+	hideFooter={!combined}
+	touchRegion
 	icon={RefreshCw}
 	title={m["settings.index.updates"]()}
 >
-	<div class="space-y-7">
+	{#snippet actions()}
+		<Button
+			aria-busy={checking}
+			class="min-h-11 w-full gap-2"
+			data-testid="update-system-check"
+			disabled={checkBlocked}
+			onclick={() => void surface.checkNow()}
+		>
+			<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
+			{checking ? m['general.checkingForUpdates']() : m['general.checkForUpdates']()}
+		</Button>
+	{/snippet}
+	<div class="space-y-3">
 		{#if credentialsRejected}
 			<div
 				class="border-status-warning/60 bg-status-warning/10 flex items-start gap-2.5 rounded-lg border p-3"
@@ -166,6 +200,7 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 		{/if}
 
 		<PackagesSection
+			{combined}
 			{wifiRadioLabel}
 			aptTransport={details?.aptTransport ?? (details?.transport?.profile === 'apt' ? details.transport : undefined)}
 			clock={details?.checks.packages}
@@ -184,11 +219,10 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 				<SystemSection
 					channel={settings?.channel}
 					autoEnabled={settings?.systemAuto}
-					checking={surface.pending('check')}
+					{checking}
 					{details}
 					installing={surface.pending('install')}
 					nothingNewer={surface.osNothingNewer(orchestrator?.phase)}
-					onCheck={() => void surface.checkNow()}
 					onInstall={() => void surface.installNow()}
 					wire={orchestrator}
 				/>
@@ -199,26 +233,33 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 					wire={orchestrator}
 					kernel={details?.kernel}
 					ready={surface.kernelReady}
-					checking={surface.pending('check')}
 					installing={surface.pending('kernel')}
-					onCheck={() => void surface.checkNow()}
 					onInstall={() => void surface.installKernel()}
 				/>
 			{/if}
 
-			{#if view.slots}
-				<SlotsSection slots={details === undefined ? undefined : details.slots} />
+			{#if view.slots || details}
+				<CollapsibleSection
+					bind:open={diagnosticsOpen}
+					bodyId="update-diagnostics-body"
+					title={m['settings.updates.connection.title']()}
+					description={view.slots ? m['settings.updates.slots.title']() : undefined}
+					toggleTestid="update-diagnostics-toggle"
+				>
+					<div class="space-y-4">
+						{#if view.slots}
+							<SlotsSection slots={details?.slots} />
+						{/if}
+						{#if details}
+							<ConnectionSection credentials={details.credentials} transport={details.transport} {wifiRadioLabel} />
+						{/if}
+					</div>
+				</CollapsibleSection>
 			{/if}
 
 			<SettingsSaveBand outcome={surface.saveOutcome} />
 
 			{#if settings}
-				<AutomationSection
-					onSave={surface.save}
-					saving={surface.saving}
-					{settings}
-					system={view.system}
-				/>
 				<UpdateCellularSection
 					approving={surface.pending('cellular')}
 					onApprove={(id) => void surface.approveCellular(id)}
@@ -228,6 +269,19 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 					{settings}
 					system={view.system}
 				/>
+				<CollapsibleSection
+					bodyId="update-automation-body"
+					description={view.system ? m['settings.updates.channel.title']() : undefined}
+					title={m['settings.updates.automation.title']()}
+					toggleTestid="update-automation-toggle"
+				>
+					<AutomationSection
+						onSave={surface.save}
+						saving={surface.saving}
+						{settings}
+						system={view.system}
+					/>
+				</CollapsibleSection>
 			{:else if surface.settingsFailed}
 				<div
 					class="border-status-warning/40 bg-status-warning/10 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"
@@ -242,9 +296,6 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 				</div>
 			{/if}
 
-			{#if details}
-				<ConnectionSection credentials={details.credentials} transport={details.transport} {wifiRadioLabel} />
-			{/if}
 		{/if}
 	</div>
 </AppDialog>

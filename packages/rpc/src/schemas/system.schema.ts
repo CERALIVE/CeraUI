@@ -150,7 +150,7 @@ export const UPDATE_CHECK_FAILURE_REASONS = [
 export const updateCheckFailureReasonSchema = z.enum(UPDATE_CHECK_FAILURE_REASONS);
 export type UpdateCheckFailureReason = z.infer<typeof updateCheckFailureReasonSchema>;
 
-// Per-family APT reachability verdict. These are the SIX values the device's
+// Per-family APT reachability verdict. These are the values the device's
 // `classifyProbe` emits, so the probing module's own type IS this enum, imported
 // from `@ceraui/rpc` rather than re-declared locally. `captive` is the per-family
 // fold of a captive-portal redirect on ANY configured origin.
@@ -175,9 +175,9 @@ export type AptFamilyProbe = z.infer<typeof aptFamilyProbeSchema>;
 // indistinguishable from "IPv6 is fine". `unknown` is the honest value for a
 // family nothing probed.
 //
-// `used` is fixed by the verdict the device derived from the two families, so a
-// consumer never re-derives it: `any` (both usable), `ipv4`/`ipv6` (exactly one),
-// `none` (neither — unreachable, or a captive portal).
+// `used` describes the routing decision, not the number of healthy families.
+// The legacy selector can use `any`; a pinned transaction picks `ipv4` or
+// `ipv6` even when both are `ok`. `none` means no family was selected.
 export const aptReachabilitySchema = z.object({
 	ipv4: aptFamilyProbeSchema,
 	ipv6: aptFamilyProbeSchema,
