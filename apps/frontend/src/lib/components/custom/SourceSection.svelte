@@ -918,6 +918,14 @@ const showEmbedded = $derived(
 								(rowDisabled(source) && source.origin === 'network') ||
 								isOperatorDisabled(source),
 						)}
+						<!-- The capture formats keep their own 8 px from the select (pt-2), so while
+						     they are the first thing under it the select gives 8 px of its bottom
+						     padding back: they sit 12 px under the subtitle, as the summary does. The
+						     select's min-h-11 keeps a one-line title (its kind hidden because the
+						     name says it) a 44 px target. -->
+						{const formatsLead = $derived(
+							modeOptionsFor(source).length > 0 && !(selected && (hasActiveConfig || hasCapSummary)),
+						)}
 						<!-- ONE option pattern: the frame carries the state; inside it the
 						     kind icon, the name, one subtitle (kind or service), one chip slot
 						     (Selected first, then every status), and the "?" at the inline
@@ -932,7 +940,9 @@ const showEmbedded = $derived(
 						>
 							<div class="flex items-start gap-2">
 								<button
-									class="group/row focus-visible:ring-ring flex min-w-0 flex-1 items-start gap-3 rounded-lg py-3 ps-3 pe-2 text-start outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed"
+									class="group/row focus-visible:ring-ring flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-lg pt-3 {formatsLead
+										? 'pb-1'
+										: 'pb-3'} ps-3 pe-2 text-start outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed"
 									data-select
 									data-selected={selected}
 									data-testid={source.origin === 'network'
@@ -1104,49 +1114,63 @@ const showEmbedded = $derived(
 									{/if}
 									{#if modeOptionsFor(source).length > 0}
 										{const activeMode = $derived(selectedModeFor(source))}
-										<!-- The heading carries its "?" right after the words: the line is the help's
-										     44 px, 8 px (pt-2, space-y-2) from the select button above and the
-										     choices below, so the "?" shows on a phone's first screen. -->
-										<div class="space-y-2 pt-2" data-testid={`source-modes-${source.id}`}>
-											<div class="flex items-center gap-1">
-												<span class="text-muted-foreground text-xs font-medium">
-													{m["live.source.modeLabel"]()}
-												</span>
-												<InfoPopover
-													body={m["live.source.modeHint"]()}
-													class={HELP_TARGET}
-													testId={`source-mode-info-${source.id}`}
-													title={m["live.source.modeLabel"]()}
-												/>
+										<!-- One line where the card is wide enough: the heading, its "?" right after
+										     the words, then the choices, which wrap under the heading on a narrow
+										     card. The line is the controls' 44 px, 8 px from the select button when it
+										     sits right under it (pt-2; under the summary its 12 px already clear the
+										     summary's "?") and 8 px between the "?" and a choice on either axis
+										     (gap-2), so the "?" shows on a phone's first screen. The note follows the
+										     choices only while a format can be picked; the "?" keeps the rest. -->
+										<div
+											class="space-y-1.5 {formatsLead ? 'pt-2' : ''}"
+											data-testid={`source-modes-${source.id}`}
+										>
+											<div class="flex flex-wrap items-center gap-2">
+												<div class="flex items-center gap-1">
+													<span class="text-muted-foreground text-xs font-medium">
+														{m["live.source.modeLabel"]()}
+													</span>
+													<InfoPopover
+														body={m["live.source.modeHint"]()}
+														class={HELP_TARGET}
+														testId={`source-mode-info-${source.id}`}
+														title={m["live.source.modeLabel"]()}
+													/>
+												</div>
+												<div
+													aria-label={m["live.source.modeLabel"]()}
+													class="flex flex-wrap gap-1.5"
+													role="radiogroup"
+												>
+													{#each modeOptionsFor(source) as option (option.inputMode)}
+														{const active = $derived(option.inputMode === activeMode)}
+														<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
+														<button
+															aria-checked={active}
+															class="min-h-11 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors {active
+																? 'border-primary bg-primary/10 text-primary'
+																: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+															data-active={active}
+															data-input-mode={option.inputMode}
+															data-testid={`source-mode-${source.id}-${option.inputMode}`}
+															disabled={isStreaming || rowDisabled(source)}
+															onclick={() => handleSelectMode(source, option.inputMode)}
+															role="radio"
+															type="button"
+														>
+															{t(inputModeLabelKey(option.inputMode))}
+														</button>
+													{/each}
+												</div>
 											</div>
-											<div
-												aria-label={m["live.source.modeLabel"]()}
-												class="flex flex-wrap gap-1.5"
-												role="radiogroup"
-											>
-												{#each modeOptionsFor(source) as option (option.inputMode)}
-													{const active = $derived(option.inputMode === activeMode)}
-													<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
-													<button
-														aria-checked={active}
-														class="min-h-11 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors {active
-															? 'border-primary bg-primary/10 text-primary'
-															: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
-														data-active={active}
-														data-input-mode={option.inputMode}
-														data-testid={`source-mode-${source.id}-${option.inputMode}`}
-														disabled={isStreaming || rowDisabled(source)}
-														onclick={() => handleSelectMode(source, option.inputMode)}
-														role="radio"
-														type="button"
-													>
-														{t(inputModeLabelKey(option.inputMode))}
-													</button>
-												{/each}
-											</div>
-											<p class="text-muted-foreground text-xs">
-												{m["live.source.modeApplyNote"]()}
-											</p>
+											{#if !(isStreaming || rowDisabled(source))}
+												<p
+													class="text-muted-foreground text-xs"
+													data-testid={`source-mode-note-${source.id}`}
+												>
+													{m["live.source.modeApplyNote"]()}
+												</p>
+											{/if}
 										</div>
 									{/if}
 

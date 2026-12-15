@@ -739,10 +739,17 @@ set these rules:
   control in the option (`DESIGN.md` TT-2), so its hit area is its box: the
   touch layout's `::after` overlay on the old 24 px icon reached 10 px into the
   select button at 1024x600, so a tap meant for Select opened Help. The
-  capture-format "?" follows its heading's words: that line is the help's
-  44 px, 8 px from the select button above and the choices below, so on a
+  capture-format "?" follows its heading's words, and the choices follow the
+  "?" on the same 44 px line where the option is wide enough (in English at
+  768 and from 1280 px); on a phone and at 1024x600 they wrap under it, 8 px
+  below. The line sits 8 px under the select button, which gives 8 px of its
+  bottom padding back while the formats are the first thing under it (keeping
+  a 44 px minimum), so they sit 12 px under the subtitle as the summary does;
+  under the summary the line adds nothing to the summary's 12 px. So on a
   390x844 phone's first screen the heading and the "?" are above the Live bar
-  (the owner asked for that). Against main, on the first screen at 320, 375 and
+  (the owner asked for that). The note under the choices shows only while a
+  format can be picked: live, or with the camera gone, the choices are locked
+  and the note steps back. Against main, on the first screen at 320, 375 and
   390 px, nothing selected and with HDMI selected, in en, de and ar, the "?"'s
   whole 44 px target sits nearer the top here in every case; main shows it
   whole only at 390 px in ar with nothing selected, and so does this layout
@@ -809,7 +816,8 @@ set these rules:
 
 Pinned by `StreamSetupChain.test.ts` ("one row pattern" and "keeps the
 bitrate editable while Edit waits for a source"), `SourceSection.test.ts` ("one
-option pattern"), the column and fold checks in
+option pattern" and "shows the restart note only while a format can be
+picked"), the column and fold checks in
 `apps/frontend/tests/e2e/visual/live.visual.spec.ts` (at 375 px and 1024x600
 touch the capture-format note sits whole between the header and the Live bar),
 its Live page baselines (the first screen at 1280x800 and 390x844, as on main,
