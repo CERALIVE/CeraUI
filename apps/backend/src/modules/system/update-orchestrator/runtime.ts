@@ -247,6 +247,7 @@ import { SlotSyncTargetCache } from "./slot-sync-target-cache.ts";
 import {
 	defaultStaleServiceDeps,
 	reconcileStaleUnits,
+	type StaleServiceDeps,
 } from "./stale-services.ts";
 import { UpdateStartupCadence } from "./startup-cadence.ts";
 import { normalizeStartupDiscovery } from "./startup-discovery.ts";
@@ -282,6 +283,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly isIdle: (
 		schedule: UpdateSettings["schedule"],
 		staleService?: string,
+		soleUpdatedEngine?: boolean,
 	) => Promise<boolean>;
 	readonly isStreamLive: () => boolean;
 	readonly onlyMeteredCandidateExists: () => Promise<boolean>;
@@ -364,7 +366,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly persist: (state: OrchestratorState) => void;
 	readonly quarantine: UpdateQuarantine;
 	readonly restartStale: (
-		isIdle: (unit: string) => Promise<boolean>,
+		isIdle: StaleServiceDeps["isIdle"],
 		transactionRunning: () => boolean,
 	) => Promise<boolean>;
 	/**
@@ -434,11 +436,12 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	random: () => Math.random(),
 	loadSettings: () => loadUpdateSettings(),
 	loadCapabilities: () => readUpdateCapabilities(),
-	isIdle: async (schedule, staleService) =>
+	isIdle: async (schedule, staleService, soleUpdatedEngine = false) =>
 		(
 			await getIdleStatus({
 				now: Date.now(),
 				schedule,
+				soleUpdatedEngine,
 				...(staleService === undefined ? {} : { staleService }),
 			})
 		).idle,
@@ -2969,9 +2972,15 @@ export async function runOrchestratorTick(): Promise<void> {
 		await pollPackageInstallProgress();
 	} else if (state.phase === "restarting-services") {
 		const settings = await deps.loadSettings();
+		const pending = await deps.quarantine.readPending();
 		pendingPackageSuccess.assertEffectsAllowed();
 		const done = await deps.restartStale(
-			(unit) => deps.isIdle(settings.schedule, unit),
+			(unit, soleUnit) =>
+				deps.isIdle(
+					settings.schedule,
+					unit,
+					soleUnit && pending.some((item) => item.name === "cerastream"),
+				),
 			() =>
 				["downloading", "installing"].includes(
 					deps.getPackageInstallWireState().kind,
@@ -2979,7 +2988,6 @@ export async function runOrchestratorTick(): Promise<void> {
 		);
 		pendingPackageSuccess.assertEffectsAllowed();
 		if (done) {
-			const pending = await deps.quarantine.readPending();
 			notifyUpdate({
 				kind: "installed",
 				id: String(state.enteredAt),

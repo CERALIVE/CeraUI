@@ -56,7 +56,10 @@ ORCHESTRATOR. The feature notes, stated at the level a CeraUI change needs:
   [kernel UI contract](../DEVICE-UPDATES.md#kernel-update-dialog-exists--browser-tested).
 - **[EXISTS] Recovery.** Quarantine of exact failed candidates
   (`quarantine.json`), idle-only restart of stale services with a protected-unit
-  list, and keyed update notifications. Contract:
+  list, and keyed update notifications. After a committed `cerastream` update,
+  if only `cerastream.service` is stale and streaming is confirmed idle, CeraUI's
+  own restart does not start a new 30-minute wait. Real activity, the configured
+  schedule, installer and disruptive-action checks still apply. Contract:
   [`docs/UPDATE-RECOVERY.md`](../UPDATE-RECOVERY.md).
 - **[EXISTS] Package progress.** APT gets no telemetry descriptor, so reading
   progress can never stall or fail it: the phase and number come from the

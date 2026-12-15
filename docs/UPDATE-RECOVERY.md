@@ -342,8 +342,10 @@ assembly tests remap the root descriptor only and run the real production reads.
 No claim is made about either board's current entry type or populated rootfs.
 
 `idle.json` is bounded to 16 KiB and duplicate-strict before its unchanged schema.
-Only genuine absence obtains the boot-time default. Invalid present evidence
-throws `IdleStateReadError`; `getIdleStatus()` returns `idle=false`, `since=null`
+Only genuine absence obtains the boot-time default. The
+[engine-only restart exception](DEVICE-UPDATES.md#scheduling) ignores startup
+activity, not a recorded stream end or a backwards clock step. Invalid present
+evidence throws `IdleStateReadError`; `getIdleStatus()` returns `idle=false`, `since=null`
 and the existing typed `activity-unknown` blocker. `awaiting-idle` remains visible
 and no automatic install is submitted; idle-dependent OS staging and stale-service
 restart also receive false. Reads preserve evidence and do not cache defaults,

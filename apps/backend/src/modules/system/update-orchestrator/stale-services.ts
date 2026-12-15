@@ -71,7 +71,7 @@ export async function scanStaleUnits(procRoot = "/proc"): Promise<string[]> {
 export interface StaleServiceDeps {
 	readonly procRoot?: string;
 	readonly units?: readonly string[];
-	readonly isIdle: (unit: string) => Promise<boolean>;
+	readonly isIdle: (unit: string, soleUnit?: boolean) => Promise<boolean>;
 	readonly transactionRunning: () => boolean;
 	readonly restart: (unit: string) => Promise<void>;
 	readonly recommend: (unit: string) => void;
@@ -90,7 +90,10 @@ export async function reconcileStaleUnits(
 			if (unit === "ceralive.service") pending = true;
 			continue;
 		}
-		if (!(await deps.isIdle(unit))) {
+		if (
+			!(await deps.isIdle(unit, units.length === 1)) ||
+			(unit === "cerastream.service" && deps.transactionRunning())
+		) {
 			pending = true;
 			continue;
 		}
