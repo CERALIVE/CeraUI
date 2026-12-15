@@ -2839,7 +2839,6 @@
 	"settings.updates.system.noCandidate": "لم يُعثر على صورة نظام أحدث.",
 	"settings.updates.system.channelEmpty": "لا تتوفر صورة نظام في هذه القناة بعد.",
 	"settings.updates.system.candidateUnknown": "لم يتضح بعد إن كان هناك تحديث.",
-	"settings.updates.system.checkNow": "افحص الآن",
 	"settings.updates.system.installNow": "ثبّت الآن",
 	"settings.updates.slots.title": "فتحات النظام",
 	"settings.updates.slots.slot": "الفتحة {letter}",

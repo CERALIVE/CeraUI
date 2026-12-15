@@ -2794,7 +2794,6 @@
 	"settings.updates.system.noCandidate": "Aucune image système plus récente n'a été trouvée.",
 	"settings.updates.system.channelEmpty": "Ce canal ne propose pas encore d’image système.",
 	"settings.updates.system.candidateUnknown": "Disponibilité d’une mise à jour inconnue.",
-	"settings.updates.system.checkNow": "Vérifier maintenant",
 	"settings.updates.system.installNow": "Installer maintenant",
 	"settings.updates.slots.title": "Emplacements système",
 	"settings.updates.slots.slot": "Emplacement {letter}",

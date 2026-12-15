@@ -156,6 +156,26 @@ it.each(["rauc-verity-streaming", "kernel-apt-stage"] as const)(
 	},
 );
 
+it("names a refused shared check after the button that started it", async () => {
+	capabilities = {
+		mode: "capable",
+		features: ["apt-all-packages", "rauc-verity-streaming"],
+	};
+	phase = "idle";
+	vi.mocked(rpc.system.checkUpdatesNow).mockResolvedValueOnce({
+		success: false,
+		error: "busy",
+	});
+	render(UpdatesDialog, { open: true });
+	const check = await screen.findByTestId("update-system-check");
+	const label = check.textContent?.trim();
+
+	await fireEvent.click(check);
+
+	const outcome = await screen.findByTestId("update-action-label");
+	expect(outcome.textContent?.trim()).toBe(label);
+});
+
 it("disables capable package installation until a phase is received", async () => {
 	// Given a capable declaration without the orchestrator status hydrate.
 	phase = undefined;

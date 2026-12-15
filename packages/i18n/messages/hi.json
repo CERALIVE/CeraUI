@@ -2779,7 +2779,6 @@
 	"settings.updates.system.noCandidate": "कोई नई सिस्टम इमेज नहीं मिली।",
 	"settings.updates.system.channelEmpty": "इस चैनल पर अभी कोई सिस्टम इमेज नहीं है।",
 	"settings.updates.system.candidateUnknown": "अपडेट उपलब्ध है या नहीं, अभी पता नहीं।",
-	"settings.updates.system.checkNow": "अभी जांचें",
 	"settings.updates.system.installNow": "अभी इंस्टॉल करें",
 	"settings.updates.slots.title": "सिस्टम स्लॉट",
 	"settings.updates.slots.slot": "स्लॉट {letter}",

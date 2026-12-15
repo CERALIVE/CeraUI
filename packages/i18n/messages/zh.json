@@ -2559,7 +2559,6 @@
 	"settings.updates.system.noCandidate": "未找到更新的系统镜像。",
 	"settings.updates.system.channelEmpty": "此通道尚无系统镜像。",
 	"settings.updates.system.candidateUnknown": "尚不确定是否有更新。",
-	"settings.updates.system.checkNow": "立即检查",
 	"settings.updates.system.installNow": "立即安装",
 	"settings.updates.slots.title": "系统槽位",
 	"settings.updates.slots.slot": "槽位 {letter}",

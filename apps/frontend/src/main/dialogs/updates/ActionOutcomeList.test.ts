@@ -55,7 +55,7 @@ describe("ActionOutcomeList", () => {
 			.map((label) => label.textContent?.trim());
 		expect(labels).toEqual([
 			updates.system.installNow,
-			updates.system.checkNow,
+			en.general.checkForUpdates,
 		]);
 		expect(refused.textContent).toContain(updates.refusal.busy);
 	});

@@ -2779,7 +2779,6 @@
 	"settings.updates.system.noCandidate": "Es wurde kein neueres Systemabbild gefunden.",
 	"settings.updates.system.channelEmpty": "Dieser Kanal hat noch kein Systemabbild.",
 	"settings.updates.system.candidateUnknown": "Ob ein Update verfügbar ist, ist noch unklar.",
-	"settings.updates.system.checkNow": "Jetzt prüfen",
 	"settings.updates.system.installNow": "Jetzt installieren",
 	"settings.updates.slots.title": "System-Slots",
 	"settings.updates.slots.slot": "Slot {letter}",
