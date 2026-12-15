@@ -60,11 +60,12 @@ function reduceAttempt(
 	const { current, owner, provisional } = state;
 	const pending = current && !current.terminal;
 	if (state.outcome) {
-		// The private reply can beat its publication. Only the same open
-		// generation can prove it public; a new start closes that window.
+		// A mismatched success cannot close an open start. Without a start,
+		// the next observation either proves publication or supersedes it.
 		if (!state.awaiting || typeof event === "string" || !("device" in event))
 			return state;
-		if (!event.pending && event.mode && event.mode !== state.mode) return state;
+		if (pending && !event.pending && event.mode && event.mode !== state.mode)
+			return state;
 		return {
 			...state,
 			awaiting: undefined,
@@ -107,15 +108,21 @@ function reduceAttempt(
 					terminal?.error === "not-confirmed"
 				: matches(terminal, event),
 		);
-	const channel =
-		event.error === "activation-failed" &&
-		event.reason === "hybrid-channel-not-permitted";
-	const dual = event.error === "radio-changed" || channel;
-	if (dual && !matches((channel ? owner : candidate)?.terminal, event)) {
+	// These can be rejected before admission or published by delegated Start/Stop.
+	const requiresStart =
+		event.error === "DEVICE_BUSY" ||
+		event.error === "no-device" ||
+		event.error === "unsupported" ||
+		event.error === "radio-unverified" ||
+		(event.error === "activation-failed" &&
+			event.reason === "hybrid-channel-not-permitted");
+	const dual = requiresStart || event.error === "radio-changed";
+	if (dual && !matches((requiresStart ? owner : candidate)?.terminal, event)) {
+		const canPublish = pending ? owner === current : !owner && !requiresStart;
 		return {
 			...state,
 			outcome: "private",
-			awaiting: pending && owner === current ? event : undefined,
+			awaiting: canPublish ? event : undefined,
 		};
 	}
 	if (

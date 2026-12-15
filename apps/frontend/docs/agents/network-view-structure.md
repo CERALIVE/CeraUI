@@ -47,9 +47,11 @@ first matching start or mode-specific success takes precedence over provisional
 failures. A failure inherits the mode of the start it closes. Without a start,
 the reducer retains its generation until a compatible reply can identify it.
 A later change keeps its lock and result even if it finishes before that reply.
-Cleanup failures are public. A private `radio-changed` or channel refusal
-survives peer recovery. A matching publication makes the failure replaceable;
-channel failures also require a matching start. A pending echo alone is not proof.
+Cleanup failures are public. Busy, missing-device, unsupported, unverified
+radio and channel refusals require a matching start and sequenced failure
+to become public, in either reply order. For `radio-changed` a matching
+publication can identify a missing start until another generation intervenes.
+Private refusals survive peer recovery. A pending echo alone is not proof.
 The protocol cannot distinguish identical overlapping same-mode attempts.
 The 30-second feedback window for an early AP failure starts when the accepted reply
 reveals it. A private refusal survives peer activity until expiry or a new

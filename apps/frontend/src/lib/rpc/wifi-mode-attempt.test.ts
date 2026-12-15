@@ -34,7 +34,7 @@ vi.mock("./async-operation.svelte", async (original) => {
 
 const radio = "wifi-mode:0:A";
 const local = wifiAdmissionFor(radio);
-type Mode = "station" | "hybrid";
+type Mode = WifiAdapterMode;
 const activation = { success: false, error: "activation-failed" } as const;
 const cleanup = { ...activation, reason: "cleanup-pending" };
 const teardown = { success: false, error: "deactivation-failed" } as const;
@@ -46,13 +46,20 @@ type Event =
 	| { name: "timeout" | "noEcho" | "hide" | "restore" | "dismiss" };
 
 function alphabet(mode: Mode): Event[] {
-	const peer = mode === "station" ? "hybrid" : "hotspot";
+	const other = mode === "station" ? "hotspot" : "station";
+	const distinct = mode === "hybrid" ? "hotspot" : "hybrid";
 	return [
 		{ name: "echo", frame: { device: 0, mode, pending: true } },
-		{ name: "peerStart", frame: { device: 0, mode: peer, pending: true } },
+		{ name: "peerStart", frame: { device: 0, mode: distinct, pending: true } },
 		{ name: "success", frame: { device: 0, mode, success: true } },
-		{ name: "peerSuccess", frame: { device: 0, mode: peer, success: true } },
-		// A failure has no mode on the wire. Both starts can precede each failure.
+		{
+			name: "peerSuccess",
+			frame: { device: 0, mode: distinct, success: true },
+		},
+		{ name: "otherStart", frame: { device: 0, mode: other, pending: true } },
+		{ name: "otherSuccess", frame: { device: 0, mode: other, success: true } },
+		{ name: "publishedBusy", frame: { device: 0, ...busy } },
+		// A failure has no mode on the wire. Any start can precede it.
 		{ name: "activation", frame: { device: 0, ...activation } },
 		{ name: "cleanup", frame: { device: 0, ...cleanup } },
 		{ name: "teardown", frame: { device: 0, ...teardown } },
@@ -76,142 +83,151 @@ function alphabet(mode: Mode): Event[] {
 	];
 }
 
-// Independent oracle: partition the wire transcript into turns, then look
-// backwards from the reply. No access to the attempt's ownership fields.
-type Turn = { mode?: WifiAdapterMode; end?: WifiAdapterModeResult };
-function checkReply(
-	mode: Mode,
-	turns: Turn[],
-	reply: SetWifiAdapterModeOutput,
-) {
+// The specification consumes inputs only. Never consult the call, its verdict,
+// the registry or the projected target to decide what a terminal closes.
+type Turn = { mode?: Mode; end?: WifiAdapterModeResult };
+function expected(mode: Mode, path: Event[]) {
+	const turns: Turn[] = [];
+	let resolution: "reply" | "timeout" | undefined;
+	let refusal: string | undefined;
+	let canPublish = false;
+	let hidden = false;
+	for (const event of path) {
+		const last = turns.at(-1);
+		const open = last && !last.end;
+		if ("frame" in event) {
+			const frame = event.frame;
+			if (frame.pending) turns.push({ mode: frame.mode });
+			else if (!open) turns.push({ mode: frame.mode, end: frame });
+			else if (!frame.mode || frame.mode === last.mode) last.end = frame;
+			else continue;
+			if (canPublish && frame.error === refusal) refusal = undefined;
+			canPublish = false;
+		} else if ("reply" in event) {
+			resolution = "reply";
+			const reply = event.reply;
+			const start = turns.find((t) => t.mode === mode);
+			const candidate =
+				start ??
+				turns.find(
+					(t) =>
+						!t.mode &&
+						t.end?.error &&
+						(reply.accepted
+							? t.end.error === "activation-failed" ||
+								t.end.error === "not-confirmed"
+							: t.end.error === reply.error && t.end.reason === reply.reason),
+				);
+			if (reply.error === "radio-changed" || reply.error === "DEVICE_BUSY") {
+				const witness = reply.error === "radio-changed" ? candidate : start;
+				if (
+					witness?.end?.error !== reply.error ||
+					witness.end.reason !== reply.reason
+				) {
+					refusal = reply.error;
+					canPublish = open
+						? start === last
+						: !start && reply.error === "radio-changed";
+					continue;
+				}
+			}
+			if ((candidate && candidate !== last) || (open && last.mode !== mode))
+				continue;
+			if (!reply.success) turns.push({ mode, end: { device: 0, ...reply } });
+			else if (!reply.accepted) turns.length = 0;
+			else if (!candidate?.end) turns.push({ mode });
+		} else if (event.name === "timeout") resolution = "timeout";
+		else if (event.name === "hide") hidden = true;
+		else if (event.name === "restore") hidden = false;
+	}
 	const last = turns.at(-1);
-	const explicit = turns.find((turn) => turn.mode === mode);
-	const match =
-		explicit ??
-		turns.find(
-			({ mode: source, end }) =>
-				!source &&
-				end?.error &&
-				(reply.accepted
-					? end.error === "activation-failed"
-					: end.error === reply.error && end.reason === reply.reason),
-		);
-	const published =
-		match?.end?.error === reply.error && match?.end?.reason === reply.reason;
-	const privateReply = reply === busy || (reply === changed && !published);
-	if (privateReply !== (core.getPhase(store, local) === "failed"))
-		return "V/publication";
-	if (privateReply) return;
-	const phase = core.getPhase(store, radio);
-	if (
-		last &&
-		((match && last !== match) || (!last.end && last.mode !== mode))
-	) {
-		const expected = !last.end
+	const observation = !last
+		? "idle"
+		: !last.end
 			? "pending"
 			: last.end.error
 				? "failed"
 				: "confirmed";
-		if (phase !== expected || core.getReason(store, radio) !== last.end?.error)
-			return "II/newer";
-	} else if (reply.accepted) {
-		if (!match?.end && phase !== "pending") return "IV/origin";
-		if (match?.end && phase !== (match.end.error ? "failed" : "confirmed"))
-			return "III/accepted";
-	} else if (
-		phase === "pending" ||
-		core.getReason(store, radio) !== reply.error
-	)
-		return "III/settlement";
+	const privatePhase = refusal
+		? "failed"
+		: resolution === "timeout"
+			? "timed_out"
+			: undefined;
+	const locked = !resolution || observation === "pending";
+	return {
+		resolution,
+		hidden,
+		observation,
+		privatePhase,
+		locked,
+		phase: locked ? "pending" : (privatePhase ?? observation),
+		target: resolution ? last?.mode : mode,
+		reason: privatePhase ? refusal : last?.end?.error,
+	};
 }
 
 function replay(mode: Mode, path: Event[]) {
+	const want = expected(mode, path);
 	store = core.createRegistry();
-	const call = new WifiModeAttempt("0", radio, mode, "hotspot");
+	const call = new WifiModeAttempt(
+		"0",
+		radio,
+		mode,
+		mode === "hotspot" ? "station" : "hotspot",
+	);
 	core.begin(store, local, call, 0, 90_000);
-	const turns: Turn[] = [];
-	let hidden = false;
-	let settled = false;
-	let refusal: string | undefined;
-	let awaitingPublication = false;
-	let recovered = false;
 	for (const event of path) {
 		if ("frame" in event) {
 			const frame = event.frame;
-			const current = turns.at(-1);
 			const target =
 				core.getTarget(store, local) === call
 					? call.observe(frame)
 					: frame.mode;
-			if (frame.pending) {
-				awaitingPublication = false;
-				recovered = false;
-				turns.push({ mode: frame.mode });
-				core.begin(store, radio, target, 0, 90_000);
-			} else {
-				// A synchronous RPC may already have retired the echo. As in
-				// subscriptions, a sequenced terminal then rearms the radio key.
-				if (!core.isPending(store, radio)) {
-					turns.push({ mode: frame.mode, end: frame });
+			if (frame.pending) core.begin(store, radio, target, 0, 90_000);
+			else {
+				if (!core.isPending(store, radio))
 					core.begin(store, radio, frame.mode, 0);
-				} else {
-					const held = core.getTarget(store, radio);
-					const targetMode = held instanceof WifiModeAttempt ? held.mode : held;
-					if (frame.mode && targetMode && frame.mode !== targetMode) continue;
-					if (current) current.end = frame;
-				}
-				if (frame.error) {
-					if (awaitingPublication && frame.error === refusal)
-						refusal = undefined;
-					core.fail(store, radio, frame.error, 0);
-					recovered = false;
-				} else {
+				const held = core.getTarget(store, radio);
+				const targetMode = held instanceof WifiModeAttempt ? held.mode : held;
+				if (frame.error) core.fail(store, radio, frame.error, 0);
+				else if (!frame.mode || !targetMode || frame.mode === targetMode)
 					core.confirm(store, radio, 0);
-					recovered = settled;
-				}
-				awaitingPublication = false;
 			}
 		} else if ("reply" in event) {
-			settled = true;
 			const verdict = call.classify(event.reply);
-			if (!verdict.ok) {
-				refusal = event.reply.error;
-				const start = turns.find((turn) => turn.mode === mode);
-				awaitingPublication =
-					event.reply === changed &&
-					!!start &&
-					!start.end &&
-					start === turns.at(-1);
-				core.fail(store, local, refusal ?? "failed", 0);
-			} else if ("clear" in verdict && verdict.clear) core.clear(store, local);
+			if (!verdict.ok)
+				core.fail(
+					store,
+					local,
+					"reason" in verdict ? (verdict.reason ?? "failed") : "failed",
+					0,
+				);
+			else if ("clear" in verdict && verdict.clear) core.clear(store, local);
 			else core.confirm(store, local, 0);
-			const violation = checkReply(mode, turns, event.reply);
-			if (violation) return violation;
-		} else if (event.name === "timeout") {
-			settled = true;
-			core.timeout(store, local, 0);
-		} else if (event.name === "hide") hidden = true;
-		else if (event.name === "restore") hidden = false;
-		// Dismissal and a missing echo deliver no message to the operation.
+		} else if (event.name === "timeout") core.timeout(store, local, 0);
 	}
+	const view = wifiModeOperation("0", "A");
 	if (
-		Boolean(call.settledBy) !== settled ||
-		core.isPending(store, local) === settled
+		call.settledBy !== want.resolution ||
+		core.isPending(store, local) !== !want.resolution
 	)
 		return "I/owner";
-	const view = wifiModeOperation("0", "A");
-	if (hidden && wifiModeOperation("0").phase !== "idle") return "IV/key";
-	if (refusal && view.failureReason !== refusal) return "V/private";
-	if (!refusal && core.getPhase(store, local) === "failed")
-		return "V/late-publication";
-	if (!refusal && recovered && view.failureReason) return "V/recovery";
-	if ((view.phase === "pending") !== (!settled || core.isPending(store, radio)))
+	if (view.target !== want.target) return "IV/target";
+	if (want.hidden && wifiModeOperation("0").phase !== "idle") return "IV/key";
+	if (view.failurePhase !== want.privatePhase) return "V/publication";
+	if (view.failureReason !== want.reason) return "II/reason";
+	if (
+		view.phase !== want.phase ||
+		core.getPhase(store, radio) !== want.observation
+	)
 		return "III/lock";
 	core.sweep(store, 90_001);
-	if (wifiModeOperation("0", "A").phase === "pending") return "III/deadline";
+	if (
+		wifiModeOperation("0", "A").phase !== (want.locked ? "timed_out" : "idle")
+	)
+		return "III/deadline";
 }
-
-for (const mode of ["station", "hybrid"] as const) {
+for (const mode of ["station", "hybrid", "hotspot"] as const) {
 	const events = alphabet(mode);
 	describe(`${mode} ownership`, () => {
 		// One correlated resolution per dispatch. Every peer and UI event may

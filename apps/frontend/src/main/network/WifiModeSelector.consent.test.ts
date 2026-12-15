@@ -940,6 +940,38 @@ describe("mode admission and radio observations", () => {
 			);
 		}
 
+		for (const error of [
+			"DEVICE_BUSY",
+			"no-device",
+			"unsupported",
+			"radio-unverified",
+			"radio-changed",
+		] as const)
+			it.each(["private", "publication first", "reply first"])(
+				`delegated ${error}: %s followed by peer recovery`,
+				async (order) => {
+					const reply = await dispatch("hybrid");
+					const result = { success: false, error } as const;
+					if (error !== "radio-changed" && order !== "private")
+						frame({ pending: true, mode: "hybrid" });
+					if (order === "publication first") frame(result);
+					reply.resolve(result);
+					await waitFor(() => expect(band()).toBe(error));
+					if (order === "reply first") frame(result);
+					frame({ pending: true, mode: "station" });
+					frame(success);
+					await tick();
+					expect(trigger().dataset.pending).toBeUndefined();
+					expect(band()).toBe(order === "private" ? error : undefined);
+					frame({ pending: true, mode: "hotspot" });
+					frame({ error: "activation-failed" });
+					await tick();
+					expect(band()).toBe(
+						order === "private" ? error : "activation-failed",
+					);
+				},
+			);
+
 		for (const target of ["station", "hybrid"] as const) {
 			it(`unlocks ${target} after failed teardown without a terminal`, async () => {
 				using run = vi.spyOn(
