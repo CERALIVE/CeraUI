@@ -2,7 +2,7 @@
 
 ## DNS ON THE STREAM-START CRITICAL PATH [EXISTS]
 
-`dnsCacheResolve` (`modules/network/dns.ts`) sits INSIDE the per-attempt launch
+For hostnames, `dnsCacheResolve` (`modules/network/dns.ts`) sits INSIDE the per-attempt launch
 deadline: `streaming.start` → `session.start` → `updateConfig` → `resolveSrtla`
 → `dnsCacheResolve`, all before the sender spawn and any engine IPC. It is the
 only network round-trip CeraUI itself adds to a start.
@@ -17,10 +17,10 @@ start then no longer had, turning a start that would have succeeded into a
 deadline-cancelled retry. They now fly concurrently and the call costs
 `max(check, query)` instead of `check + query`.
 
-- **The gate is byte-identical.** The caller's answer is used ONLY when the
+- **The health gate is unchanged.** The caller's answer is used ONLY when the
   well-known name resolved to `DNS_WELLKNOWN_ADDR`. A speculative answer from a
-  network that failed the check is discarded unread and `dnsResults[name]` is
-  deleted, exactly as before. Its error is deliberately NOT logged — the serial
+  network that failed the check is discarded unread and the pending answer for
+  that lookup key is deleted. Its error is deliberately NOT logged — the serial
   version never issued that query, so logging it would invent a new failure line.
 - **Separate `Resolver` instances are REQUIRED, not an optimisation.** A c-ares
   channel's `cancel()` on timeout aborts every pending query on that channel, so
@@ -43,8 +43,33 @@ deadline-cancelled retry. They now fly concurrently and the call costs
 - **`setDnsResolverFactoryForTest(factory | null)`** is the test seam (mirrors
   `setIfaceResolverForTest` / the `set*Runner` seams) — a `DnsResolverLike`
   double, no process-wide `mock.module` on `node:dns`.
-- Unchanged: the literal-IPv4 short-circuit (a raw-IP relay address still issues
-  ZERO queries), the `DNS_TIMEOUT`, and the persisted-cache fallback.
+- **Pending validation is keyed by lookup type.** The untyped cache keeps the
+  last validated untyped list in its original order, even when only AAAA
+  answered. Typed A and SRTLA can still use retained IPv4 without adding it
+  to that list. Typed AAAA uses `aaaa:<name>` and otherwise filters the
+  untyped or legacy answer. Changed validated A answers bypass the normal
+  write throttle. Without a separate untyped answer, typed A can replace the
+  legacy default; any older IPv6 answers remain available to typed AAAA.
+- **The same atomic cache file serves both releases.** The bare hostname
+  keeps IPv4 when available for the `v2026.11.7` reader. The current writer
+  saves the ordered untyped answer and its throttle timestamp under
+  `untyped:<name>`, bound to the bare entry's timestamp and addresses by
+  `untyped-base:<name>`. Legacy mixed entries are split on load and keep
+  their original list under `mixed:<name>`. If rollback replaces the bare
+  entry, re-upgrade ignores the mismatched companion and uses the replacement.
+  IPv6-only entries stay readable by older releases.
+- **Rollback safety is conditional on a successful atomic write.** A failed
+  startup write does not block startup or change the in-memory view. Healthy
+  validation retries the startup snapshot even for an unchanged answer,
+  unless a normal write can persist the compatible format instead. The retry
+  does not flush throttled live changes. Rolling back before the compatible
+  write succeeds may still read legacy mixed bytes and select IPv6 even when
+  IPv4 is cached. Current SRTLA keeps the hostname on fresh A results and
+  only selects a cached A address on failure.
+- **Unscoped IPv4 and IPv6 literals skip both queries.** An explicit record type
+  that does not match the literal is rejected before DNS. IPv6 literals with a
+  zone ID stay on the existing lookup path; they cannot be used in legacy
+  remote WebSocket URLs. This does not enable IPv6 streaming.
 
 Do NOT re-serialise these two lookups, and do NOT "simplify" the two resolvers
 back into one shared instance.
@@ -53,5 +78,7 @@ Coverage: `tests/dns-parallel-resolve.test.ts` (the caller's query is dispatched
 before the health check settles, distinct resolver ids per leg, both bad-DNS
 branches discard the speculative answer, query-failure falls back, the IPv4
 short-circuit, AAAA-first/A-first/one-family outcomes, both-family cache
-retention, and IPv6 URL handling at all three consumers).
+retention, typed isolation and old entries, literal mismatch, SRTLA A
+validation, and IPv6 URL handling at all three consumers). Also see
+`dns-cache-rollback.test.ts` and `remote-scoped-endpoint.test.ts`.
 
