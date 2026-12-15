@@ -1879,6 +1879,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "हॉटस्पॉट पर स्विच करें?",
 	"network.wifiMode.confirm.dropsUplinkBody": "यह रेडियो Wi-Fi को अपलिंक के रूप में उपयोग करना बंद कर देगा: मौजूदा नेटवर्क कट जाएगा और यह लिंक बॉन्ड से बाहर हो जाएगा।",
 	"network.wifiMode.confirm.dropsUplinkAction": "हॉटस्पॉट पर स्विच करें",
+	"network.wifiMode.confirm.clearHotspotTitle": "सेव किया गया हॉटस्पॉट बंद करें?",
+	"network.wifiMode.confirm.clearHotspotBody": "यह अडैप्टर अब हॉटस्पॉट अपने आप शुरू नहीं करेगा। अगर हॉटस्पॉट शुरू हो चुका है, तो वह बंद हो जाएगा और उससे जुड़े डिवाइस डिस्कनेक्ट हो जाएंगे।",
 	"network.wifiMode.confirm.dropsHotspotTitle": "हॉटस्पॉट बंद करें?",
 	"network.wifiMode.confirm.dropsHotspotBody": "ऐक्सेस पॉइंट प्रसारण बंद कर देगा और उससे जुड़े सभी डिवाइस का कनेक्शन टूट जाएगा।",
 	"network.wifiMode.confirm.dropsHotspotAction": "हॉटस्पॉट बंद करें",

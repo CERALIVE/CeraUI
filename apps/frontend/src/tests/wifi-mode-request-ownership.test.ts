@@ -83,7 +83,7 @@ class ModeSocket {
 }
 
 const key = wifiModeOpKey("0", "radio-A");
-const wifi: WifiStatus = {
+const wifi = {
 	"0": {
 		ifname: "wlan0",
 		hw: "Mode request test radio",
@@ -91,7 +91,7 @@ const wifi: WifiStatus = {
 		saved: {},
 		incarnation: "radio-A",
 	},
-};
+} satisfies WifiStatus;
 let sequence = 0;
 
 function socket(): ModeSocket {
@@ -185,6 +185,84 @@ for (const target of ["hotspot", "station"] as const) {
 		expect(getOperationPhase(key)).toBe("confirmed");
 	});
 }
+
+it("a watching tab stays pending for a slow hotspot until the device answers", async () => {
+	pending();
+	await vi.advanceTimersByTimeAsync(16_000);
+	expect(getOperationPhase(key)).toBe("pending");
+	await vi.advanceTimersByTimeAsync(13_000);
+	expect(getOperationPhase(key)).toBe("pending");
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "hotspot",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("confirmed");
+});
+
+it("a watching tab settles a refusal while the radio token is withheld", () => {
+	pending();
+	const { incarnation, ...row } = wifi["0"];
+	socket().deliver({ status: { wifi: { "0": row } }, seq: ++sequence });
+	broadcast({ device: 0, incarnation, error: "activation-failed" });
+	socket().deliver({ status: { wifi }, seq: ++sequence });
+	expect(getOperationPhase(key)).toBe("failed");
+	expect(getOperationReason(key)).toBe("activation-failed");
+	expect(getOperationPhase(wifiModeOpKey("0"))).toBe("idle");
+});
+
+it("a peer Station success cannot confirm my pending Hotspot", () => {
+	beginOperation(key, { mode: "hotspot", from: "station" });
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "station",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("pending");
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		mode: "hotspot",
+		success: true,
+	});
+	expect(getOperationPhase(key)).toBe("confirmed");
+});
+
+it.each(["failed", "timed_out"] as const)(
+	"a newer Station success replaces %s without a pending echo",
+	(phase) => {
+		if (phase === "failed") {
+			pending();
+			broadcast({ device: 0, incarnation: "radio-A", error: "not-confirmed" });
+		} else {
+			beginOperation(key, "station");
+			timeoutOperation(key);
+		}
+		expect(getOperationPhase(key)).toBe(phase);
+		broadcast({
+			device: 0,
+			incarnation: "radio-A",
+			mode: "station",
+			success: true,
+		});
+		expect(getOperationPhase(key)).toBe("confirmed");
+		expect(getOperationReason(key)).toBeUndefined();
+		expect(getOperationTarget(key)).toBe("station");
+	},
+);
+
+it("a newer terminal refusal replaces the preceding reason", () => {
+	pending();
+	broadcast({ device: 0, incarnation: "radio-A", error: "not-confirmed" });
+	broadcast({
+		device: 0,
+		incarnation: "radio-A",
+		error: "deactivation-failed",
+	});
+	expect(getOperationReason(key)).toBe("deactivation-failed");
+});
 
 it("a private refusal leaves settlement to its correlated RPC reply", async () => {
 	const command = requestMode("hotspot");

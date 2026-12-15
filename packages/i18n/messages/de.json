@@ -1879,6 +1879,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "Auf Zugangspunkt umschalten?",
 	"network.wifiMode.confirm.dropsUplinkBody": "Dieses Funkmodul nutzt WLAN nicht mehr als Uplink: Die aktuelle Verbindung wird getrennt und die Leitung verlässt das Bündel.",
 	"network.wifiMode.confirm.dropsUplinkAction": "Auf Zugangspunkt umschalten",
+	"network.wifiMode.confirm.clearHotspotTitle": "Gespeicherten Zugangspunkt deaktivieren?",
+	"network.wifiMode.confirm.clearHotspotBody": "Dieser Adapter startet den Zugangspunkt nicht mehr automatisch. Falls er bereits läuft, wird er gestoppt und verbundene Geräte verlieren die Verbindung.",
 	"network.wifiMode.confirm.dropsHotspotTitle": "Zugangspunkt beenden?",
 	"network.wifiMode.confirm.dropsHotspotBody": "Der Zugangspunkt sendet nicht mehr, und alle damit verbundenen Geräte verlieren ihre Verbindung.",
 	"network.wifiMode.confirm.dropsHotspotAction": "Zugangspunkt beenden",

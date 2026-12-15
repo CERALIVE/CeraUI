@@ -1704,6 +1704,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "핫스팟으로 전환할까요?",
 	"network.wifiMode.confirm.dropsUplinkBody": "이 무선 장치는 Wi-Fi를 업링크로 사용하지 않게 됩니다. 현재 네트워크 연결이 끊기고 해당 링크는 본딩에서 빠집니다.",
 	"network.wifiMode.confirm.dropsUplinkAction": "핫스팟으로 전환",
+	"network.wifiMode.confirm.clearHotspotTitle": "저장된 핫스팟을 끌까요?",
+	"network.wifiMode.confirm.clearHotspotBody": "이 어댑터는 더 이상 핫스팟을 자동으로 시작하지 않습니다. 이미 시작된 경우 핫스팟이 중지되고 연결된 기기의 연결이 끊어집니다.",
 	"network.wifiMode.confirm.dropsHotspotTitle": "핫스팟을 중지할까요?",
 	"network.wifiMode.confirm.dropsHotspotBody": "액세스 포인트 송출이 중지되고 연결된 모든 기기의 연결이 끊깁니다.",
 	"network.wifiMode.confirm.dropsHotspotAction": "핫스팟 중지",

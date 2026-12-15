@@ -137,9 +137,10 @@ import {
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
 import {
-	refreshWifiAdapterModes,
+	observeWifiModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
+import { wifiModeAttempt } from "./wifi-mode-attempt";
 import {
 	noteWifiConfig,
 	noteWifiStart,
@@ -808,6 +809,7 @@ function handleMessage(
 				);
 			}
 			if (statusData.wifi !== undefined) {
+				observeWifiModes({ status: statusData.wifi, previous: wifiState });
 				wifiState = preserveWireIdentity(wifiState, statusData.wifi);
 				noteWifiStatus(statusData.wifi);
 			}
@@ -1138,6 +1140,7 @@ function handleMessage(
 					failOperation(key, wifiData.new.error);
 				}
 			}
+			observeWifiModes({ wifi: wifiData });
 			if (wifiData.hotspot?.start) noteWifiStart(wifiData.hotspot.start);
 			// Deferred hotspot reconfigure result. `hotspotConfigure` only acks the
 			// dispatch; the real outcome arrives here and resolves the separate
@@ -1170,6 +1173,8 @@ function handleMessage(
 					}
 				}
 			}
+			const shownToken =
+				wifiState?.[String(wifiData.adapter_mode?.device)]?.incarnation;
 			// `begin` on the pending frame is deliberate: it re-arms the TTL and
 			// makes a transition dispatched from ANOTHER client visible here too.
 			if (
@@ -1178,38 +1183,42 @@ function handleMessage(
 				(seq !== undefined ||
 					(wifiData.adapter_mode.error !== "binding-required" &&
 						wifiData.adapter_mode.error !== "radio-changed")) &&
-				wifiData.adapter_mode.incarnation ===
-					wifiState?.[String(wifiData.adapter_mode.device)]?.incarnation
+				(shownToken === undefined ||
+					wifiData.adapter_mode.incarnation === shownToken)
 			) {
 				const key = wifiModeOpKey(
 					String(wifiData.adapter_mode.device),
 					wifiData.adapter_mode.incarnation,
 				);
+				const phase = getOperationPhase(key);
+				const rearm =
+					phase === "idle" || (phase !== "pending" && seq !== undefined);
+				const call = wifiModeAttempt(key);
+				const echo = call?.observe(wifiData.adapter_mode);
+				const held = phase === "pending" ? getOperationTarget(key) : undefined;
+				const target =
+					typeof held === "object" && held && "mode" in held ? held.mode : held;
 				if (wifiData.adapter_mode.pending === true) {
-					// This client's own echo keeps its request, so the prior mode it
-					// recorded holds until the terminal. Read inline, like the eth_role
-					// key, rather than importing the Network view into `lib/rpc/`.
-					const held = getOperationTarget(key) as
-						| { mode?: unknown }
-						| undefined;
 					beginOperation(
 						key,
-						isOperationPending(key) && held?.mode === wifiData.adapter_mode.mode
-							? held
-							: wifiData.adapter_mode.mode,
+						call
+							? echo
+							: target === wifiData.adapter_mode.mode
+								? held
+								: wifiData.adapter_mode.mode,
+						90_000, // Allow for admission and the device's 30 s activation watchdog.
 					);
 				} else if (wifiData.adapter_mode.error !== undefined) {
-					// A reconnect can clear the latch before its terminal arrives.
-					if (getOperationPhase(key) === "idle") beginOperation(key);
+					if (rearm) beginOperation(key);
 					failOperation(
 						key,
 						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
 					);
 				} else if (wifiData.adapter_mode.success === true) {
-					if (getOperationPhase(key) === "idle")
-						beginOperation(key, wifiData.adapter_mode.mode);
-					confirmOperation(key);
-					void refreshWifiAdapterModes();
+					const mode = wifiData.adapter_mode.mode;
+					if (rearm) beginOperation(key, mode);
+					if (mode === undefined || target === undefined || target === mode)
+						confirmOperation(key);
 				}
 			}
 			break;
@@ -1618,6 +1627,7 @@ async function runReconnectReauth(link: number): Promise<void> {
 		login: (token) => rpc.auth.login({ token, persistent_token: true }),
 		onAuthenticated: () => {
 			noteAuthenticatedLink(link);
+			observeWifiModes("reconnected");
 			pushNotification({
 				name: "connection-recovered",
 				type: "success",

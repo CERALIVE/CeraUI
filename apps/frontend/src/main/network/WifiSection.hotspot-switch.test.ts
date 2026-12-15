@@ -29,7 +29,12 @@
  * and the render result's queries are bound to `baseElement`, so they still
  * resolve; a `container`-scoped query would not.
  */
-import type { NetifMessage, WifiInterface } from "@ceraui/rpc/schemas";
+import { m } from "@ceraui/i18n/svelte";
+import {
+	type NetifMessage,
+	setWifiAdapterModeInputSchema,
+	type WifiInterface,
+} from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +43,7 @@ import {
 	confirmOperation,
 	destroyAsyncOperations,
 	initAsyncOperations,
+	sweepOperations,
 } from "$lib/rpc/async-operation.svelte";
 import { rpc } from "$lib/rpc/client";
 import {
@@ -365,6 +371,132 @@ describe("WifiSection — AP+STA concurrent mode", () => {
 });
 
 describe("WifiSection — a destructive transition is confirmed first", () => {
+	it.each(["activation-failed", "timed_out"] as const)(
+		"shows %s for 30 seconds after it becomes terminal",
+		async (outcome) => {
+			const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+			try {
+				if (outcome === "timed_out")
+					vi.mocked(rpc.wifi.setAdapterMode).mockReturnValueOnce(
+						new Promise(() => {}),
+					);
+				else
+					vi.mocked(rpc.wifi.setAdapterMode).mockResolvedValueOnce({
+						success: false,
+						error: outcome,
+					});
+				const { getByRole, getByTestId, queryByTestId } = renderSection({
+					mode: "station",
+					observed_mode: "station",
+					conn: "",
+					available: [],
+				});
+				await openModeControl();
+				await fireEvent.click(getByRole("radio", { name: HOTSPOT_RUNG }));
+				await acknowledgeCredentials();
+				if (outcome === "timed_out") {
+					clock.mockReturnValue(300_000);
+					sweepOperations(Date.now());
+				}
+				const error = "wifi-mode-error-wifi0";
+				const assertBand = () => {
+					const band = getByTestId(error);
+					if (outcome === "timed_out")
+						expect(band.textContent).toContain(
+							m["network.wifiMode.error.notConfirmed"](),
+						);
+					else expect(band.dataset.error).toBe(outcome);
+				};
+				await vi.waitFor(assertBand);
+				expect(queryByTestId("hotspot-activation-confirm")).toBeNull();
+				expect(getByTestId("wifi-mode-badge").dataset.mode).toBe("station");
+
+				sweepOperations(Date.now() + 29_999);
+				await tick();
+				assertBand();
+				sweepOperations(Date.now() + 30_001);
+				await tick();
+				expect(queryByTestId(error)).toBeNull();
+			} finally {
+				clock.mockRestore();
+			}
+		},
+	);
+
+	it.each(["hotspot", "hybrid"] as const)(
+		"asks before clearing saved %s from Station",
+		async (desired) => {
+			vi.mocked(rpc.wifi.getAdapterModes).mockResolvedValueOnce({
+				wifi0: { ...ALL_MODES_OFFERED.wifi0, desired },
+			});
+			const { getByRole, getByTestId, rerender } = renderSection({
+				mode: "station",
+				observed_mode: "station",
+				conn: "",
+				available: [],
+			});
+			await openModeControl();
+			await vi.waitFor(() =>
+				expect(getByTestId("wifi-mode-selector").dataset.deviceAnswered).toBe(
+					"true",
+				),
+			);
+
+			await fireEvent.click(getByRole("radio", { name: "Station" }));
+
+			expect(rpc.wifi.setAdapterMode).not.toHaveBeenCalled();
+			const panel = () =>
+				getByTestId("wifi-mode-confirm-wifi0").dataset.consequence;
+			expect(panel()).toBe("clears-hotspot");
+			await fireEvent.click(getByTestId("wifi-mode-confirm-cancel-wifi0"));
+			await fireEvent.click(getByRole("radio", { name: "Station" }));
+			if (desired === "hybrid") {
+				await rerender({
+					wifiRadios: [
+						[
+							"wifi0",
+							wifiIface({
+								observed_mode: "hybrid",
+								hotspot: { name: "AP", available_channels: {} },
+							}),
+						],
+					],
+				});
+				expect(panel()).toBe("drops-hotspot");
+			}
+			expect(rpc.wifi.setAdapterMode).not.toHaveBeenCalled();
+			await fireEvent.click(getByTestId("wifi-mode-confirm-apply-wifi0"));
+			expect(rpc.wifi.setAdapterMode).toHaveBeenCalledTimes(1);
+			expect(getByTestId("wifi-mode-badge").dataset.mode).toBe(
+				desired === "hybrid" ? "hybrid" : "station",
+			);
+			const request = vi.mocked(rpc.wifi.setAdapterMode).mock.calls[0]?.[0];
+			expect(setWifiAdapterModeInputSchema.parse(request)).toEqual({
+				device: "wifi0",
+				incarnation: "radio-A",
+				mode: "station",
+			});
+		},
+	);
+
+	it("only requests Station from an active hotspot after Stop Hotspot", async () => {
+		const { getByRole, getByTestId } = renderSection({
+			observed_mode: "hotspot",
+			hotspot: { name: "AP", available_channels: {} },
+		});
+		await openModeControl();
+		await fireEvent.click(getByRole("radio", { name: "Station" }));
+
+		expect(getByTestId("wifi-mode-badge").dataset.mode).toBe("hotspot");
+		expect(rpc.wifi.setAdapterMode).not.toHaveBeenCalled();
+		await fireEvent.click(getByRole("button", { name: "Stop Hotspot" }));
+		expect(rpc.wifi.setAdapterMode).toHaveBeenCalledWith({
+			device: "wifi0",
+			incarnation: "radio-A",
+			mode: "station",
+		});
+	});
+
 	it("arms an inline confirm naming the uplink loss and dispatches NOTHING", async () => {
 		setWifiAdapterModesForTest(ALL_MODES_OFFERED);
 		const { getByRole, getByTestId } = renderSection({

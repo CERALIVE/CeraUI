@@ -61,13 +61,11 @@ import {
 	confirmOperation,
 	getOperationPhase,
 	getOperationReason,
-	getOperationTarget,
 	osCommand,
 } from '$lib/rpc/async-operation.svelte';
-import { rpc } from '$lib/rpc/client';
 import { hotspotIsActive, hotspotToggleConfirmed } from '$lib/rpc/os-toggle-predicates';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { getWifiAdapterModeEntry, wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { withWifiConfigReceipt, withWifiStartReceipt } from '$lib/rpc/wifi-status-receipt';
 import { cn } from '$lib/utils';
 import HotspotActivationConfirm from '$main/network/HotspotActivationConfirm.svelte';
@@ -77,12 +75,11 @@ import {
 	actionableWifiModeConsequence,
 	deriveWifiAdapterModeView,
 	type WifiModeConfirmation,
-	wifiModeFrom,
-	wifiModeTarget,
 } from '$main/network/wifi-adapter-mode-view';
 import { withWifiEntryRetry } from '$main/network/wifi-entry-request';
+import { wifiModeOperation } from '$main/network/wifi-mode-operation';
 import { sameWifiRadio, type WifiRadioBinding, wifiRadioChanged } from '$main/network/wifi-radio-binding';
-import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey, wifiModeOpKey } from '$main/network/wifi-station-lock';
+import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey } from '$main/network/wifi-station-lock';
 
 import {
 	deriveHotspotRadioTruth,
@@ -148,16 +145,14 @@ function ownsAdmission(binding: WifiRadioBinding): boolean {
 
 // The shared adapter-mode derivation. `undefined` only while the dialog has no
 // interface to describe — never a fallback rendering of its own.
+const modeOperation = $derived(wifiModeOperation(deviceId, radioToken));
 const modeView = $derived(
 	iface
 		? deriveWifiAdapterModeView({
 				device: deviceId,
 				iface,
 				entry: getWifiAdapterModeEntry(deviceId),
-				phase: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
-				target: wifiModeTarget(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
-				from: wifiModeFrom(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
-				failureReason: getOperationReason(wifiModeOpKey(deviceId, radioToken)),
+				...modeOperation,
 			})
 		: undefined,
 );
@@ -172,7 +167,7 @@ const togglePhase = $derived(getOperationPhase(toggleKey));
 const toggling = $derived(togglePhase === 'pending');
 const stationLock = $derived(deriveWifiStationLock({
 	hotspot: togglePhase,
-	mode: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
+	mode: modeOperation.phase,
 	status: iface,
 }));
 const stationLockReason = $derived(stationLock.reasonKey === undefined
@@ -399,7 +394,7 @@ async function handleSave() {
 			const result = await withWifiEntryRetry(original,
 				(incarnation, unobserved) => withWifiConfigReceipt(
 					{ device: original.device, incarnation },
-					() => rpc.wifi.hotspotConfigure({ ...input, incarnation }),
+					() => wifiModeRpc.hotspotConfigure({ ...input, incarnation }),
 					{ signal: controller.signal, unobserved },
 				),
 				{
@@ -445,7 +440,7 @@ async function handleToggle() {
 		await osCommand({
 			key: toggleKey,
 			target: 'station',
-			rpc: () => rpc.wifi.hotspotStop({
+			rpc: () => wifiModeRpc.hotspotStop({
 				device: binding.device,
 				...(binding.incarnation !== undefined ? { incarnation: binding.incarnation } : {}),
 			}),
@@ -484,7 +479,7 @@ async function startConfirmed(incarnation: string) {
 			startAdmission = { key, controller };
 			const result = await withWifiEntryRetry(original,
 				(token) => withWifiStartReceipt(original.device,
-					(attempt) => rpc.wifi.hotspotStart({ device: original.device, incarnation: token, attempt }),
+					(attempt) => wifiModeRpc.hotspotStart({ device: original.device, incarnation: token, attempt }),
 					controller.signal,
 				),
 				{

@@ -1704,6 +1704,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "ホットスポットに切り替えますか？",
 	"network.wifiMode.confirm.dropsUplinkBody": "この無線は Wi-Fi をアップリンクとして使用しなくなります。現在のネットワークは切断され、リンクはボンディングから外れます。",
 	"network.wifiMode.confirm.dropsUplinkAction": "ホットスポットに切り替える",
+	"network.wifiMode.confirm.clearHotspotTitle": "保存済みのホットスポットをオフにしますか？",
+	"network.wifiMode.confirm.clearHotspotBody": "このアダプターは今後ホットスポットを自動で起動しません。すでに起動している場合は停止し、接続中の端末は切断されます。",
 	"network.wifiMode.confirm.dropsHotspotTitle": "ホットスポットを停止しますか？",
 	"network.wifiMode.confirm.dropsHotspotBody": "アクセスポイントの送信が停止し、接続中の機器はすべて接続を失います。",
 	"network.wifiMode.confirm.dropsHotspotAction": "ホットスポットを停止",

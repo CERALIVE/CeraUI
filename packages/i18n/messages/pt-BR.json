@@ -1891,6 +1891,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "Mudar para ponto de acesso?",
 	"network.wifiMode.confirm.dropsUplinkBody": "Este rádio deixará de usar o Wi-Fi como enlace de subida: a rede atual será desconectada e o enlace sairá do agrupamento.",
 	"network.wifiMode.confirm.dropsUplinkAction": "Mudar para ponto de acesso",
+	"network.wifiMode.confirm.clearHotspotTitle": "Desativar o ponto de acesso salvo?",
+	"network.wifiMode.confirm.clearHotspotBody": "Este adaptador não iniciará mais o ponto de acesso automaticamente. Se já estiver ativo, ele será interrompido e os dispositivos conectados perderão a conexão.",
 	"network.wifiMode.confirm.dropsHotspotTitle": "Parar o ponto de acesso?",
 	"network.wifiMode.confirm.dropsHotspotBody": "O ponto de acesso deixará de transmitir e os dispositivos conectados a ele perderão a conexão.",
 	"network.wifiMode.confirm.dropsHotspotAction": "Parar ponto de acesso",

@@ -1891,6 +1891,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "Passer en point d'accès ?",
 	"network.wifiMode.confirm.dropsUplinkBody": "Cette radio cessera d'utiliser le Wi-Fi comme liaison montante : le réseau actuel se déconnectera et la liaison quittera l'agrégation.",
 	"network.wifiMode.confirm.dropsUplinkAction": "Passer en point d'accès",
+	"network.wifiMode.confirm.clearHotspotTitle": "Désactiver le point d'accès enregistré ?",
+	"network.wifiMode.confirm.clearHotspotBody": "Cet adaptateur ne démarrera plus le point d'accès automatiquement. S'il a déjà démarré, il s'arrêtera et les appareils connectés seront déconnectés.",
 	"network.wifiMode.confirm.dropsHotspotTitle": "Arrêter le point d'accès ?",
 	"network.wifiMode.confirm.dropsHotspotBody": "Le point d'accès cessera de diffuser et tous les appareils connectés perdront leur connexion.",
 	"network.wifiMode.confirm.dropsHotspotAction": "Arrêter le point d'accès",

@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { dirname, join } from "node:path";
 import { call } from "@orpc/server";
 import {
 	getConfig,
@@ -7,11 +8,17 @@ import {
 } from "../modules/config.ts";
 import { parseMonitorLine } from "../modules/network/monitor/monitor-manager.ts";
 import * as nm from "../modules/network/network-manager.ts";
+import { readNmProfileInstance } from "../modules/network/network-manager-profile-instance.ts";
 import {
 	getBootReadiness,
 	resetBootReadiness,
 } from "../modules/system/readiness.ts";
-import { rememberHotspotCredentials } from "../modules/wifi/hotspot-credentials.ts";
+import {
+	getPendingHotspotCreation,
+	initHotspotCredentials,
+	recordHotspotProfileCreation,
+	rememberHotspotCredentials,
+} from "../modules/wifi/hotspot-credentials.ts";
 import { observedWifiAdapterMode } from "../modules/wifi/wifi-adapter-mode.ts";
 import {
 	defaultAdapterModeDeps,
@@ -477,6 +484,36 @@ test("Stop cannot use cached AP state to Down after the roster becomes unreadabl
 		error: "deactivation-failed",
 	});
 	expect(down).not.toHaveBeenCalled();
+});
+
+test("confirmed Station retires an unconfirmed first Start without disconnecting an idle radio", async () => {
+	profile()["match.path"] = PORT;
+	f.persistMode(MAC, "hotspot");
+	await f.discover();
+	const store = join(dirname(getConfigFilePath()), "hotspot_credentials.json");
+	await initHotspotCredentials(store);
+	rememberHotspotCredentials(MAC, {
+		ssid: "Policy AP",
+		password: "fixture-password",
+		conn: PROFILE,
+	});
+	const instance = await readNmProfileInstance(PROFILE);
+	if (!instance) throw new Error("Missing fixture profile instance");
+	expect(recordHotspotProfileCreation(MAC, PROFILE, instance)).toBe(true);
+	expect(getPendingHotspotCreation(MAC)).toBe(PROFILE);
+	const down = spyOn(nm, "nmDisconnect");
+	const stop = spyOn(defaultHotspotStopDeps, "nmDisconnect");
+
+	expect(await setWifiAdapterMode(f.row().id, "station")).toEqual({
+		success: true,
+		applied: "station",
+	});
+	await initHotspotCredentials(store);
+	expect(getPendingHotspotCreation(MAC)).toBeUndefined();
+	expect(getConfig().wifi_modes?.[MAC]).toBe("station");
+	expect(profile()["connection.autoconnect"]).toBe("no");
+	expect(down).not.toHaveBeenCalled();
+	expect(stop).not.toHaveBeenCalled();
 });
 
 test("Station checks for a local AP that came up after the last discovery", async () => {

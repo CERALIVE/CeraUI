@@ -41,6 +41,7 @@ import { toast } from "svelte-sonner";
 
 import { ConnectionResetError, type ConnectionState } from "./client";
 import { shouldReconcileOnReconnect } from "./reconcile-inflight";
+import { observeWifiModes } from "./wifi-adapter-modes.svelte";
 
 // ============================================
 // Types
@@ -91,14 +92,16 @@ export const ASYNC_OP_TTL_MS = 15_000;
  * set in production. The pure core keeps the constant as its default arg.
  */
 export function resolveAsyncOpTtlMs(): number {
+	return ttlOverride() ?? ASYNC_OP_TTL_MS;
+}
+
+function ttlOverride(): number | undefined {
 	const override =
 		typeof window !== "undefined"
 			? (window as unknown as { __ceraAsyncOpTtlMs?: number })
 					.__ceraAsyncOpTtlMs
 			: undefined;
-	return typeof override === "number" && override > 0
-		? override
-		: ASYNC_OP_TTL_MS;
+	return typeof override === "number" && override > 0 ? override : undefined;
 }
 
 /**
@@ -119,6 +122,10 @@ export const ASYNC_OP_TERMINAL_LINGER_MS = 4_000;
  * networks" — never an error. Distinct from {@link ASYNC_OP_TTL_MS} on purpose.
  */
 export const WIFI_SCAN_SETTLE_MS = 8_000;
+
+export function wifiAdmissionFor(radioKey: string): string {
+	return `wifi-mode:request:${radioKey}`;
+}
 
 // ============================================
 // Pure core (rune-free, unit-testable)
@@ -254,8 +261,7 @@ export function clear(reg: AsyncOpRegistry, key: string): void {
  *  - **Pending TTL**: a `pending` op older than {@link ASYNC_OP_TTL_MS} is
  *    flipped to `timed_out` (NOT deleted) so the surface can keep showing it.
  *    A subsequent sweep does not re-emit it (it is no longer `pending`).
- *  - **Terminal decay**: a `confirmed` / `failed` / `timed_out` op older than
- *    {@link ASYNC_OP_TERMINAL_LINGER_MS} is deleted (decays to `idle`).
+ *  - **Terminal decay**: Wi-Fi mode failures have a longer inline feedback window.
  */
 export function sweep(
 	reg: AsyncOpRegistry,
@@ -267,13 +273,20 @@ export function sweep(
 		const entry = reg.ops[key];
 		if (!entry) continue;
 		const age = now - entry.ts;
+		const linger =
+			entry.phase !== "confirmed" && key.startsWith("wifi-mode:")
+				? 30_000
+				: ASYNC_OP_TERMINAL_LINGER_MS;
 		if (entry.phase === "pending") {
 			if (age > (ttlMs ?? entry.ttlMs ?? ASYNC_OP_TTL_MS)) {
 				entry.phase = "timed_out";
 				entry.ts = now;
 				changed.push(key);
 			}
-		} else if (TERMINAL.has(entry.phase) && age > ASYNC_OP_TERMINAL_LINGER_MS) {
+		} else if (TERMINAL.has(entry.phase) && age > linger) {
+			// An early radio result must survive until the RPC hands off to it.
+			if (key.startsWith("wifi-mode:") && isPending(reg, wifiAdmissionFor(key)))
+				continue;
 			delete reg.ops[key];
 			changed.push(key);
 		}
@@ -322,6 +335,7 @@ interface AsyncOpStore {
 	confirm: (key: string, now?: number) => void;
 	fail: (key: string, reason: string, now?: number) => void;
 	timeout: (key: string, now?: number) => void;
+	revealFailure: (key: string) => void;
 	clear: (key: string) => void;
 	reconcileOnReconnect: (
 		previous: ConnectionState,
@@ -341,23 +355,19 @@ const TICK_INTERVAL_MS = 1_000;
  */
 function createAsyncOpStore(): AsyncOpStore {
 	const registry = $state<AsyncOpRegistry>(createRegistry());
+	function sweepLive(now = Date.now()) {
+		const changed = sweep(registry, now, ttlOverride());
+		for (const key of changed)
+			if (getPhase(registry, key) === "timed_out")
+				observeWifiModes({ expired: key });
+		return changed;
+	}
 
 	// The TTL/decay sweep lives inside an $effect so its interval is torn down by
 	// the effect's cleanup — no leaked timers under HMR or test teardown.
 	const stopRoot = $effect.root(() => {
 		$effect(() => {
-			const tick = setInterval(() => {
-				const override =
-					typeof window !== "undefined"
-						? (window as unknown as { __ceraAsyncOpTtlMs?: number })
-								.__ceraAsyncOpTtlMs
-						: undefined;
-				sweep(
-					registry,
-					Date.now(),
-					typeof override === "number" && override > 0 ? override : undefined,
-				);
-			}, TICK_INTERVAL_MS);
+			const tick = setInterval(sweepLive, TICK_INTERVAL_MS);
 			return () => clearInterval(tick);
 		});
 	});
@@ -381,6 +391,10 @@ function createAsyncOpStore(): AsyncOpStore {
 		timeout: (key, now = Date.now()) => {
 			timeout(registry, key, now);
 		},
+		revealFailure: (key) => {
+			const entry = registry.ops[key];
+			if (entry?.phase === "failed") entry.ts = Date.now();
+		},
 		clear: (key) => {
 			clear(registry, key);
 		},
@@ -397,7 +411,7 @@ function createAsyncOpStore(): AsyncOpStore {
 				}
 			}
 		},
-		sweep: (now = Date.now()) => sweep(registry, now, resolveAsyncOpTtlMs()),
+		sweep: sweepLive,
 		destroy: () => {
 			stopRoot();
 		},
@@ -459,6 +473,11 @@ export function confirmOperation(key: string): void {
 /** Fail `key` with a reason (explicit reject / DEVICE_BUSY / discrete failure). */
 export function failOperation(key: string, reason: string): void {
 	store().fail(key, reason);
+}
+
+/** Start the display window without replacing the observed attempt or reason. */
+export function revealOperationFailure(key: string): void {
+	store().revealFailure(key);
 }
 
 /** Flip `key` to `timed_out` (the TTL lapsed with no confirming/failing signal). */

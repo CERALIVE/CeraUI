@@ -28,13 +28,12 @@ import { ChevronRight, Router, Users } from '@lucide/svelte';
 import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { Button } from '$lib/components/ui/button';
 import { signalTextClass } from '$lib/helpers/signal';
-import { getOperationPhase, getOperationTarget } from '$lib/rpc/async-operation.svelte';
 import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { deriveHotspotClientsView, formatClientRatePair } from './hotspot-clients-view';
 import NetworkRow from './NetworkRow.svelte';
 import WifiModeBadge from './WifiModeBadge.svelte';
-import { deriveWifiAdapterModeView, wifiModeFrom, wifiModeTarget } from './wifi-adapter-mode-view';
-import { wifiModeOpKey } from './wifi-station-lock';
+import { deriveWifiAdapterModeView } from './wifi-adapter-mode-view';
+import { wifiModeOperation } from './wifi-mode-operation';
 
 interface Props {
 	hotspotInterfaces: [string, WifiInterface][];
@@ -88,9 +87,7 @@ const CATEGORY_PROBE_PERCENT = { excellent: 80, good: 60, fair: 40, weak: 10 } a
 					device: id,
 					iface,
 					entry: getWifiAdapterModeEntry(id),
-					phase: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
-					target: wifiModeTarget(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
-					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
+					...wifiModeOperation(id, iface.incarnation),
 				}))}
 				<NetworkRow data-testid="hotspot-row" data-device={id} dotClass="bg-status-info">
 					{#snippet heading()}{iface.hotspot?.name || radioLabel}{/snippet}

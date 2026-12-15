@@ -1879,6 +1879,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "Switch to Hotspot?",
 	"network.wifiMode.confirm.dropsUplinkBody": "This radio stops using Wi-Fi as an uplink: the current network disconnects and the link leaves the bond.",
 	"network.wifiMode.confirm.dropsUplinkAction": "Switch to Hotspot",
+	"network.wifiMode.confirm.clearHotspotTitle": "Turn off the saved hotspot?",
+	"network.wifiMode.confirm.clearHotspotBody": "This adapter will no longer start the hotspot automatically. If it has already started, it will stop and connected devices will disconnect.",
 	"network.wifiMode.confirm.dropsHotspotTitle": "Stop the hotspot?",
 	"network.wifiMode.confirm.dropsHotspotBody": "The access point stops broadcasting and any devices joined to it lose their connection.",
 	"network.wifiMode.confirm.dropsHotspotAction": "Stop Hotspot",

@@ -41,6 +41,7 @@ import HotspotActivationConfirm from "$main/network/HotspotActivationConfirm.sve
 import WifiModeSelector from "$main/network/WifiModeSelector.svelte";
 import { deriveWifiAdapterModeView } from "$main/network/wifi-adapter-mode-view";
 import { withWifiEntryRetry } from "$main/network/wifi-entry-request";
+import { wifiModeAdmissionKey } from "$main/network/wifi-mode-operation";
 import {
 	wifiHotspotConfigOpKey,
 	wifiHotspotOpKey,
@@ -489,7 +490,7 @@ describe("hotspot draft ownership through the real dialog", () => {
 			const key =
 				pending === "Start"
 					? wifiHotspotOpKey("0", "radio-A")
-					: wifiModeOpKey("0", "radio-A");
+					: wifiModeAdmissionKey("0", "radio-A");
 			await waitFor(() => expect(getOperationPhase(key)).toBe("failed"));
 			await ready();
 			if (pending === "Start") expect(enable.isConnected).toBe(false);
@@ -592,7 +593,7 @@ describe("hotspot draft ownership through the real dialog", () => {
 			const key =
 				pending === "Start"
 					? wifiHotspotOpKey("0", "radio-A")
-					: wifiModeOpKey("0", "radio-A");
+					: wifiModeAdmissionKey("0", "radio-A");
 			await waitFor(() => expect(getOperationPhase(key)).toBe("failed"));
 			await tick();
 			expect(screen.getAllByTestId("hotspot-activation-confirm")).toEqual([
@@ -1814,7 +1815,9 @@ describe("mode owner and echoed settlement use the dispatched lifetime", () => {
 				},
 			});
 			await tick();
-			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("pending");
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				"pending",
+			);
 			wire.message("status", { wifi: { "0": row(token) } });
 			await view.rerender({
 				view: modeView(token),
@@ -1844,7 +1847,11 @@ describe("mode owner and echoed settlement use the dispatched lifetime", () => {
 	}
 
 	for (const change of ["token", "device", "link", "session"] as const) {
-		it(`ignores an old mode refusal after a ${change} change`, async () => {
+		it(`keeps a mode refusal on its original radio and link after a ${change} change`, async () => {
+			using run = vi.spyOn(
+				await import("$lib/rpc/async-operation.svelte"),
+				"osCommand",
+			);
 			const old =
 				deferred<Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>>();
 			mode.mockReturnValueOnce(old.promise);
@@ -1882,9 +1889,20 @@ describe("mode owner and echoed settlement use the dispatched lifetime", () => {
 				});
 			}
 			old.resolve(JSON.parse('{"success":false,"error":"radio-changed"}'));
+			await run.mock.results[0]?.value;
 			await tick();
 			expect(screen.queryByTestId("hotspot-activation-confirm")).toBeNull();
-			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("pending");
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				change === "link" ? "pending" : "failed",
+			);
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-B"))).toBe(
+				"idle",
+			);
+			expect(getOperationPhase(wifiModeAdmissionKey("1", "radio-A"))).toBe(
+				"idle",
+			);
+			expect(getOperationPhase(wifiModeOpKey("0", "radio-B"))).toBe("idle");
+			expect(getOperationPhase(wifiModeOpKey("1", "radio-A"))).toBe("idle");
 		});
 	}
 	it("ignores an old mode response after A to B to A", async () => {
@@ -2089,7 +2107,9 @@ describe("operations after an unobserved-radio refusal", () => {
 		await waitFor(() =>
 			expect(getOperationPhase(wifiModeOpKey("0", "radio-B"))).toBe("pending"),
 		);
-		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("failed");
+		expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+			"failed",
+		);
 		wire.message("wifi", {
 			adapter_mode: {
 				device: "0",
@@ -2125,7 +2145,9 @@ describe("operations after an unobserved-radio refusal", () => {
 		});
 		await view.rerender({ view: modeView("radio-B"), context });
 		await waitFor(() =>
-			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("failed"),
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				"failed",
+			),
 		);
 		expect(mode).toHaveBeenCalledTimes(1);
 		expect(getOperationPhase(wifiModeOpKey("0", "radio-B"))).toBe("pending");
@@ -2436,7 +2458,9 @@ it("keeps the connected Hotspot Setup mode gate unsupported without a new radio 
 	await fireEvent.click(screen.getByTestId("hotspot-confirm-ack"));
 	await fireEvent.click(screen.getByTestId("hotspot-confirm-activate"));
 	await waitFor(() => expect(mode).toHaveBeenCalledTimes(1));
-	expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("pending");
+	expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+		"pending",
+	);
 	const prepared = prepare.mock.calls.length;
 	vi.useFakeTimers();
 	try {
@@ -2454,7 +2478,7 @@ it("keeps the connected Hotspot Setup mode gate unsupported without a new radio 
 	}
 });
 
-it("settles this client's mode attempt from its own busy frame before its RPC reply", async () => {
+it("records the busy observation but waits for this client's mode RPC reply", async () => {
 	const reply = deferred<Awaited<ReturnType<typeof rpc.wifi.setAdapterMode>>>();
 	mode.mockReturnValueOnce(reply.promise);
 	wire.message("status", { wifi: { "0": row() } });
@@ -2483,10 +2507,18 @@ it("settles this client's mode attempt from its own busy frame before its RPC re
 		});
 		await tick();
 		expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("failed");
+		expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+			"pending",
+		);
 	} finally {
 		reply.resolve({ success: false, error: "DEVICE_BUSY" });
 		await tick();
 	}
+	await waitFor(() =>
+		expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+			"failed",
+		),
+	);
 });
 
 describe("deferred Configure admission feedback", () => {

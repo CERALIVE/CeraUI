@@ -1704,6 +1704,8 @@
 	"network.wifiMode.confirm.dropsUplinkTitle": "切换到热点模式？",
 	"network.wifiMode.confirm.dropsUplinkBody": "此无线设备将不再把 Wi-Fi 用作上行链路：当前网络会断开，该链路将退出绑定。",
 	"network.wifiMode.confirm.dropsUplinkAction": "切换到热点",
+	"network.wifiMode.confirm.clearHotspotTitle": "关闭已保存的热点？",
+	"network.wifiMode.confirm.clearHotspotBody": "此适配器将不再自动启动热点。如果热点已启动，它将停止运行，已连接的设备将断开连接。",
 	"network.wifiMode.confirm.dropsHotspotTitle": "停止热点？",
 	"network.wifiMode.confirm.dropsHotspotBody": "接入点将停止广播，已连接的设备都会断开连接。",
 	"network.wifiMode.confirm.dropsHotspotAction": "停止热点",

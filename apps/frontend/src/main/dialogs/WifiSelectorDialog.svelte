@@ -52,10 +52,10 @@ import {
 	type PendingWifiConnect,
 } from '$lib/rpc/wifi-connect-identity';
 import { hasScanGenerationAdvanced } from '$lib/rpc/wifi-scan-generation';
+import { wifiModeOperation } from '$main/network/wifi-mode-operation';
 import {
 	deriveWifiStationLock,
 	wifiHotspotOpKey,
-	wifiModeOpKey,
 } from '$main/network/wifi-station-lock';
 
 import WifiNetworkList from './WifiNetworkList.svelte';
@@ -79,7 +79,7 @@ const ifaceLabel = $derived(iface ? linkName(iface.ifname) : '');
 
 const stationLock = $derived(deriveWifiStationLock({
 	hotspot: getOperationPhase(wifiHotspotOpKey(deviceId, iface?.incarnation)),
-	mode: getOperationPhase(wifiModeOpKey(deviceId, iface?.incarnation)),
+	mode: wifiModeOperation(deviceId, iface?.incarnation).phase,
 	status: iface,
 }));
 const ifaceBusy = $derived(stationLock.locked);
