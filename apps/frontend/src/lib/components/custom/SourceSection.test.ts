@@ -1254,6 +1254,30 @@ describe("SourceSection — present-but-signal-less capture row (source.signal)"
 		expect(badge?.className).not.toContain("destructive");
 	});
 
+	it("leads the No-signal badge with a drawn glyph, like its sibling badges", () => {
+		const { container } = mount({ sources: sourcesMsg([SIGNAL_ABSENT]) });
+		const badge = container.querySelector<HTMLElement>(
+			'[data-testid="source-no-signal-hdmi-rx"]',
+		);
+		const icon = badge?.firstElementChild;
+		if (icon?.tagName.toLowerCase() !== "svg")
+			throw new Error("no leading icon");
+		expect(icon.getAttribute("aria-hidden")).toBe("true");
+		// Lucide draws a dot as a 0.01-unit stroke (`M2 20h.01`): at 12 px that is a
+		// speck, which left this badge with a blank gap where its icon should be.
+		const isDot = (d: string | null) =>
+			/^M[^a-zA-Z]+[hv]\.01$/.test(d?.trim() ?? "");
+		const shapes = [
+			...icon.querySelectorAll("path, circle, rect, line, polyline, polygon"),
+		];
+		expect(
+			shapes.some(
+				(s) =>
+					s.tagName.toLowerCase() !== "path" || !isDot(s.getAttribute("d")),
+			),
+		).toBe(true);
+	});
+
 	it("keeps the signal-less row selectable and raises no lost banner", () => {
 		const { container } = mount({ sources: sourcesMsg([SIGNAL_ABSENT]) });
 		const select = container.querySelector<HTMLButtonElement>(

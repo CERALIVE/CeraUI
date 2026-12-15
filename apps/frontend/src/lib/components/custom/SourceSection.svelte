@@ -54,11 +54,11 @@ import {
 	Copy,
 	QrCode,
 	Radio,
-	SignalZero,
 	TriangleAlert,
 	Unplug,
 	Usb,
 	Video,
+	VideoOff,
 	Volume2,
 } from '@lucide/svelte';
 import { toast } from 'svelte-sonner';
@@ -1016,7 +1016,7 @@ const showEmbedded = $derived(
 															class="{CHIP} border-status-warning/60 bg-status-warning/10 text-status-warning group-disabled/row:opacity-60"
 															data-testid={`source-no-signal-${source.id}`}
 														>
-															<SignalZero aria-hidden={true} class="size-3" />
+															<VideoOff aria-hidden={true} class="size-3" />
 															{m["live.source.noSignal"]()}
 														</span>
 													{/if}
