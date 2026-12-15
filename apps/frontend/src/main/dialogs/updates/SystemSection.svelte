@@ -88,11 +88,10 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 	<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
 		<h3 class="font-semibold" id="updates-system-heading">{m['settings.updates.system.title']()}</h3>
 		<div class="text-muted-foreground flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
-			<div
+			<fieldset
 				aria-label={m['settings.updates.system.current']()}
 				class="min-w-0 text-end"
 				data-testid="update-system-current"
-				role="group"
 			>
 				{#if os?.bootedVersion}
 					<span class="font-mono break-all" dir="ltr">{os.bootedVersion}</span>
@@ -105,11 +104,11 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 						{m['settings.updates.system.versionUnknown']()}
 					</span>
 				{/if}
-			</div>
+			</fieldset>
 			{#if channel}
-				<div aria-label={m['settings.updates.channel.title']()} data-testid="update-system-channel" role="group">
+				<fieldset aria-label={m['settings.updates.channel.title']()} data-testid="update-system-channel">
 					{channel === 'beta' ? m['settings.updates.channel.beta']() : m['settings.updates.channel.stable']()}
-				</div>
+				</fieldset>
 			{/if}
 		</div>
 	</div>

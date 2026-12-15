@@ -51,21 +51,20 @@ const reasonMoment = $derived.by((): LogMoment => {
 >
 	<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
 		<h3 class="font-semibold" id="updates-kernel-heading">{m['settings.updates.kernel.title']()}</h3>
-		<div
+		<fieldset
 			aria-label={m['settings.updates.system.current']()}
 			class="text-muted-foreground min-w-0 text-sm"
 			data-testid="update-kernel-current"
-			role="group"
 		>
 			{#if kernel?.booted?.version}
 				<span class="font-mono break-all" dir="ltr">{kernel.booted.version}</span>
 			{:else}
 				{m['settings.updates.system.versionUnknown']()}
 			{/if}
-		</div>
+		</fieldset>
 	</div>
 	<div class="space-y-1 text-sm">
-		<div aria-label={m['settings.updates.system.status']()} aria-live="polite" class="space-y-2" role="group">
+		<fieldset aria-label={m['settings.updates.system.status']()} aria-live="polite" class="min-w-0 space-y-2">
 			<p class={phase ? 'font-medium' : 'text-muted-foreground'} data-testid="update-kernel-status">
 				{phase ? resolveMessageKey(phaseLabelKey(phase)) : m['settings.updates.kernel.unknown']()}
 			</p>
@@ -91,7 +90,7 @@ const reasonMoment = $derived.by((): LogMoment => {
 					</span>
 				</div>
 			{/if}
-		</div>
+		</fieldset>
 		{#if version}
 			<dl class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
 				<dt class="text-muted-foreground">{m['settings.updates.kernel.updateVersion']()}</dt>
