@@ -2779,7 +2779,6 @@
 	"settings.updates.system.noCandidate": "No newer system image has been found.",
 	"settings.updates.system.channelEmpty": "This channel has no system image yet.",
 	"settings.updates.system.candidateUnknown": "Update availability unknown.",
-	"settings.updates.system.checkNow": "Check now",
 	"settings.updates.system.installNow": "Install now",
 	"settings.updates.slots.title": "System slots",
 	"settings.updates.slots.slot": "Slot {letter}",

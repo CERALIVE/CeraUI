@@ -2794,7 +2794,6 @@
 	"settings.updates.system.noCandidate": "Nenhuma imagem do sistema mais recente foi encontrada.",
 	"settings.updates.system.channelEmpty": "Este canal ainda não tem uma imagem do sistema.",
 	"settings.updates.system.candidateUnknown": "Ainda não se sabe se há atualização.",
-	"settings.updates.system.checkNow": "Verificar agora",
 	"settings.updates.system.installNow": "Instalar agora",
 	"settings.updates.slots.title": "Slots do sistema",
 	"settings.updates.slots.slot": "Slot {letter}",

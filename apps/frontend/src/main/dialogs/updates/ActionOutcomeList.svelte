@@ -20,7 +20,7 @@ interface Props {
 let { bands }: Props = $props();
 
 const ACTION_LABEL = {
-	check: () => m['settings.updates.system.checkNow'](),
+	check: () => m['general.checkForUpdates'](),
 	install: () => m['settings.updates.system.installNow'](),
 	kernel: () => m['settings.updates.kernel.installNow'](),
 	cellular: () => m['settings.updates.cellular.approve'](),

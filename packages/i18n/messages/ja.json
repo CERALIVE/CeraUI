@@ -2559,7 +2559,6 @@
 	"settings.updates.system.noCandidate": "新しいシステムイメージは見つかっていません。",
 	"settings.updates.system.channelEmpty": "このチャンネルにはまだシステムイメージがありません。",
 	"settings.updates.system.candidateUnknown": "更新の有無は不明です。",
-	"settings.updates.system.checkNow": "今すぐ確認",
 	"settings.updates.system.installNow": "今すぐインストール",
 	"settings.updates.slots.title": "システムスロット",
 	"settings.updates.slots.slot": "スロット {letter}",

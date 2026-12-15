@@ -2794,7 +2794,6 @@
 	"settings.updates.system.noCandidate": "No se ha encontrado una imagen del sistema más reciente.",
 	"settings.updates.system.channelEmpty": "Este canal todavía no tiene una imagen del sistema.",
 	"settings.updates.system.candidateUnknown": "Aún no se sabe si hay una actualización.",
-	"settings.updates.system.checkNow": "Comprobar ahora",
 	"settings.updates.system.installNow": "Instalar ahora",
 	"settings.updates.slots.title": "Particiones del sistema",
 	"settings.updates.slots.slot": "Partición {letter}",

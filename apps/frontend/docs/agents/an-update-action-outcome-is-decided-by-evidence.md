@@ -1,6 +1,6 @@
 ## AN UPDATE ACTION'S OUTCOME IS DECIDED BY EVIDENCE, NOT BY THE REPLY ALONE [EXISTS]
 
-The Updates dialog's operator actions (Check now, Install now, Install kernel
+The Updates dialog's operator actions (Check for updates, Install now, Install kernel
 now, Download over cellular now, and the legacy Packages Update) are one small state machine.
 Three review rounds found the same defect class at neighbouring seams: a lost
 reply read as a refusal, a stale read overwrote a newer one, an unknown was
@@ -326,7 +326,7 @@ admission rejected what was (expired, replayed, quarantined, not newer).
   dialog reports through the phase.
 - "No newer system image" after a restart, or when the dialog opens after the
   device's last check, stays "not known yet" until the dialog sees a check
-  complete (Check now does that). This is the honest cost of a memory-only
+  complete (Check for updates does that). This is the honest cost of a memory-only
   candidate, not a false sentence.
 - A settings write races another client's change only inside one round trip
   (its basis read and the write): the wire has no compare-and-swap.
