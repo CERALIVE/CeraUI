@@ -640,7 +640,7 @@
 	"live.source.mjpegTitle": "为什么是 MJPEG？",
 	"live.source.modeApplyNote": "更改格式后，开始直播时会重新启动采集。",
 	"live.source.modeHint": "这台相机可以输出多种视频格式，每种格式支持的分辨率和帧率各不相同。选择你想采集的格式，编码器设置会随之更新。",
-	"live.source.modeLabel": "采集格式",
+	"live.source.modeLabel": "格式",
 	"live.source.modeLadderHint": "下面的分辨率和帧率是此采集格式所提供的。",
 	"live.source.modeSwitchFailed": "无法更改采集格式",
 	"live.source.noSignal": "无信号",

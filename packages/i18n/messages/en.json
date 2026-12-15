@@ -875,7 +875,7 @@
 	"live.source.mjpegTitle": "Why MJPEG?",
 	"live.source.modeApplyNote": "Changing the format restarts the capture when you go live.",
 	"live.source.modeHint": "This camera can send more than one video format, and each one offers its own resolutions and frame rates. Pick the format you want to capture in — the encoder settings update to match.",
-	"live.source.modeLabel": "Capture format",
+	"live.source.modeLabel": "Format",
 	"live.source.modeLadderHint": "The resolutions and frame rates below are the ones this capture format offers.",
 	"live.source.modeSwitchFailed": "Couldn't change the capture format",
 	"live.source.noSignal": "No signal",

@@ -2129,6 +2129,68 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		);
 		expect(mjpeg?.disabled).toBe(true);
 	});
+
+	it("ends the format choices with their help, beside them on one line", () => {
+		const { container } = mount({
+			sources: sourcesMsg([DUAL_FORMAT]),
+			config: {},
+		});
+		const group = container.querySelector<HTMLElement>(
+			'[data-testid="source-modes-usb-modes"]',
+		);
+		const choices = group?.querySelector<HTMLElement>('[role="radiogroup"]');
+		const help = group?.querySelector<HTMLElement>(
+			'[data-testid="source-mode-info-usb-modes"]',
+		);
+		if (!group || !choices || !help)
+			throw new Error("format group not rendered");
+
+		expect(choices.querySelectorAll('[role="radio"]')).toHaveLength(2);
+		expect(choices.nextElementSibling).toBe(help);
+		// The heading is text alone: the only controls in the group are the choices and the help.
+		expect(
+			[...group.querySelectorAll("button")].filter(
+				(button) => button !== help && !choices.contains(button),
+			),
+		).toEqual([]);
+	});
+
+	it("shows the restart note only while a format can be picked", () => {
+		const shown = (props: Record<string, unknown>) => {
+			const { container, unmount } = mount({
+				sources: sourcesMsg([DUAL_FORMAT]),
+				...props,
+			});
+			const group = container.querySelector(
+				'[data-testid="source-modes-usb-modes"]',
+			);
+			if (!group) throw new Error("mode selector not rendered");
+			const note = group.querySelector(
+				':scope > [data-testid="source-mode-note-usb-modes"]',
+			);
+			const help = group.querySelector(
+				'[data-testid="source-mode-info-usb-modes"]',
+			);
+			unmount();
+			return { note: note !== null, help: help !== null };
+		};
+
+		expect(shown({ config: {} })).toEqual({ note: true, help: true });
+		expect(shown({ config: { source: DUAL_FORMAT.id } })).toEqual({
+			note: true,
+			help: true,
+		});
+		// Locked choices (live, or the camera gone) take the note away; the "?" stays.
+		expect(
+			shown({ config: { source: DUAL_FORMAT.id }, isStreaming: true }),
+		).toEqual({ note: false, help: true });
+		expect(
+			shown({
+				sources: sourcesMsg([{ ...DUAL_FORMAT, lost: true }]),
+				config: {},
+			}),
+		).toEqual({ note: false, help: true });
+	});
 });
 
 describe("SourceSection — degraded SELECTED leg (todo 23)", () => {
