@@ -164,6 +164,10 @@ for (const { code, width, messages } of PHONE_LAYOUTS) {
 				],
 				[page.getByTestId('settings-autostart'), ['settings.index.autostart', 'settings.index.autostartDesc']],
 				[
+					page.getByTestId('preview-encode-control'),
+					['live.preview.encode.label', 'live.preview.encode.description', 'live.preview.encode.helper'],
+				],
+				[
 					page.getByTestId('settings-entry-devicePassword'),
 					['settings.index.devicePassword', 'settings.index.devicePasswordDesc'],
 				],

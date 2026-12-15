@@ -42,6 +42,7 @@ vi.mock("./dialogs/VersionsDialog.svelte", noop);
 vi.mock("./settings/AddonsSection.svelte", noop);
 vi.mock("./settings/DeviceStatsSection.svelte", noop);
 vi.mock("./settings/OnDeviceDisplaySection.svelte", noop);
+vi.mock("./settings/PreviewEncodeSetting.svelte", noop);
 vi.mock("./settings/RemoteControlStatus.svelte", noop);
 vi.mock("$lib/components/custom/LocaleSelector.svelte", noop);
 vi.mock("$lib/components/custom/LowDiskBanner.svelte", noop);

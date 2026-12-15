@@ -32,27 +32,13 @@
 import type { WifiInterface } from "@ceraui/rpc/schemas";
 import type { AsyncOpPhase } from "$lib/rpc/async-operation.svelte";
 
-/** The op-key prefix the hotspot start/stop transition is registered under. */
-export const WIFI_HOTSPOT_OP_PREFIX = "hotspot";
-/** The op-key prefix todo 7's per-adapter mode transition is registered under. */
-export const WIFI_MODE_OP_PREFIX = "wifi-mode";
-
-/** The hotspot start/stop op key for a wire device id. */
-export function wifiHotspotOpKey(device: string, incarnation?: string): string {
-	return `${WIFI_HOTSPOT_OP_PREFIX}:${device}${incarnation === undefined ? "" : `:${incarnation}`}`;
-}
-
-/** The per-adapter mode-change op key for a wire device id. */
-export function wifiModeOpKey(device: string, incarnation?: string): string {
-	return `${WIFI_MODE_OP_PREFIX}:${device}${incarnation === undefined ? "" : `:${incarnation}`}`;
-}
-
-export function wifiHotspotConfigOpKey(
-	device: string,
-	incarnation?: string,
-): string {
-	return `hotspot-config:${device}${incarnation === undefined ? "" : `:${incarnation}`}`;
-}
+export {
+	WIFI_HOTSPOT_OP_PREFIX,
+	WIFI_MODE_OP_PREFIX,
+	wifiHotspotConfigOpKey,
+	wifiHotspotOpKey,
+	wifiModeOpKey,
+} from "$lib/rpc/wifi-operation-keys";
 
 /**
  * Which transition is (or was last) holding the adapter. They are kept apart

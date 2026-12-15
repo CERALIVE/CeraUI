@@ -60,6 +60,10 @@ import {
 import { deliverLegacyLog } from "$lib/device-logs/download-gate.svelte";
 import { wifiFailureReason } from "$lib/helpers/wifi-mode-outcome";
 import { isSameWireValue, preserveWireIdentity } from "$lib/rpc/value-identity";
+import {
+	wifiHotspotConfigOpKey,
+	wifiModeOpKey,
+} from "$lib/rpc/wifi-operation-keys";
 import { authStatusStore } from "$lib/stores/auth-status.svelte";
 import { ingestBuffering } from "$lib/stores/buffering.svelte";
 import { markSessionExpired } from "$lib/stores/connection-ux.svelte";
@@ -85,10 +89,6 @@ import {
 	noteStopHandbackEvidence,
 	settleStartRecoveryEvidence,
 } from "$lib/streaming/unresolved-stream-actions.svelte";
-import {
-	wifiHotspotConfigOpKey,
-	wifiModeOpKey,
-} from "$main/network/wifi-station-lock";
 import {
 	beginOperation,
 	confirmOperation,
