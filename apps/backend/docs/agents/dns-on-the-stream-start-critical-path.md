@@ -44,8 +44,9 @@ deadline-cancelled retry. They now fly concurrently and the call costs
   `setIfaceResolverForTest` / the `set*Runner` seams) — a `DnsResolverLike`
   double, no process-wide `mock.module` on `node:dns`.
 - **Pending validation is keyed by lookup type.** The untyped cache keeps the
-  last validated untyped list in its original order, even when only AAAA
-  answered. Typed A and SRTLA can still use retained IPv4 without adding it
+  last validated untyped list in its original order. A reorder alone updates
+  the in-memory list and follows the usual disk write throttle. Typed A
+  and SRTLA can still use retained IPv4 when only AAAA answered without adding it
   to that list. Typed AAAA uses `aaaa:<name>` and otherwise filters the
   untyped or legacy answer. Changed validated A answers bypass the normal
   write throttle. Without a separate untyped answer, typed A can replace the
@@ -57,7 +58,11 @@ deadline-cancelled retry. They now fly concurrently and the call costs
   `untyped-base:<name>`. Legacy mixed entries are split on load and keep
   their original list under `mixed:<name>`. If rollback replaces the bare
   entry, re-upgrade ignores the mismatched companion and uses the replacement.
-  IPv6-only entries stay readable by older releases.
+  Carried AAAA entries (`ts: 0`) share that same `untyped-base:` record,
+  even without an untyped answer. A missing or mismatched base discards
+  the copy. A live typed AAAA validation makes the result independent,
+  even if the addresses match the copy. IPv6-only entries stay readable
+  by older releases.
 - **Rollback safety is conditional on a successful atomic write.** A failed
   startup write does not block startup or change the in-memory view. Healthy
   validation retries the startup snapshot even for an unchanged answer,

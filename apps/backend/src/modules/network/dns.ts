@@ -30,6 +30,7 @@ import {
 	decodeDnsCache,
 	encodeDnsCache,
 	haveSameElements,
+	sameAddressOrder,
 	splitLegacyMixedEntries,
 	untypedKey,
 } from "./dns-cache.ts";
@@ -316,9 +317,11 @@ export async function dnsCacheValidate(name: string, rrtype_?: string) {
 	const key = validatedKey(name, rrtype);
 	const cachedEntry =
 		dnsCache[key] ?? (rrtype === undefined ? dnsCache[name] : undefined);
+	const matches = rrtype === undefined ? sameAddressOrder : haveSameElements;
 	const changed =
 		!cachedEntry ||
-		!haveSameElements(
+		(rrtype === "aaaa" && cachedEntry.ts === 0) ||
+		!matches(
 			fresh,
 			rrtype === "a"
 				? filterFamily(cachedEntry.results, "a")

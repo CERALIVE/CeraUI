@@ -251,6 +251,101 @@ test.each([
 	},
 );
 
+test.each([
+	["IPv4 only", { a: ROLLBACK_ADDRESS }],
+	["mixed", { a: ROLLBACK_ADDRESS, aaaa: LEGACY_IPV6 }],
+] as const)(
+	"rollback replacing the bare answer with %s invalidates carried AAAA",
+	async (_kind, replacement) => {
+		await using scratch = await mkdtempDisposable(join(tmpdir(), "dns-cache-"));
+		const path = join(scratch.path, "dns_cache.json");
+		await Bun.write(
+			path,
+			JSON.stringify({ [HOST]: { ts: 1, results: [OLD_ADDRESS, STALE_IPV6] } }),
+		);
+		await learnA(path);
+		await expect(query(await reloadDns(path), "aaaa")).resolves.toEqual({
+			addrs: [STALE_IPV6],
+			fromCache: true,
+		});
+
+		const { reader } = await bootPreviousRelease(path);
+		const write = redirectWrites(path);
+		const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+		try {
+			await query(reader, undefined, replacement);
+			await reader.dnsCacheValidate(HOST);
+		} finally {
+			clock.mockRestore();
+			write.mockRestore();
+		}
+
+		const upgraded = await reloadDns(path);
+		await expect(query(upgraded, "a")).resolves.toEqual({
+			addrs: [ROLLBACK_ADDRESS],
+			fromCache: true,
+		});
+		if ("aaaa" in replacement) {
+			await expect(query(upgraded, "aaaa")).resolves.toEqual({
+				addrs: [LEGACY_IPV6],
+				fromCache: true,
+			});
+		} else {
+			await expect(query(upgraded, "aaaa")).rejects.toBe(
+				"DNS query failed and no cached value is available",
+			);
+		}
+	},
+);
+
+test("validating the carried AAAA independently preserves it across rollback", async () => {
+	await using scratch = await mkdtempDisposable(join(tmpdir(), "dns-cache-"));
+	const path = join(scratch.path, "dns_cache.json");
+	await Bun.write(
+		path,
+		JSON.stringify({ [HOST]: { ts: 1, results: [OLD_ADDRESS, LEGACY_IPV6] } }),
+	);
+	await learnA(path);
+	const instance = await reloadDns(path);
+	const write = redirectWrites(path);
+	try {
+		await query(instance, "aaaa", { aaaa: LEGACY_IPV6 });
+		await instance.dnsCacheValidate(HOST, "aaaa");
+	} finally {
+		write.mockRestore();
+	}
+	const disk = await loadCacheFile(path, dnsCacheSchema);
+	disk[HOST] = { ts: 2, results: [ROLLBACK_ADDRESS] };
+	await Bun.write(path, JSON.stringify(disk));
+	await expect(query(await reloadDns(path), "aaaa")).resolves.toEqual({
+		addrs: [LEGACY_IPV6],
+		fromCache: true,
+	});
+});
+
+test("untyped validation replaces IPv6-first legacy order even with the same addresses", async () => {
+	await using scratch = await mkdtempDisposable(join(tmpdir(), "dns-cache-"));
+	const path = join(scratch.path, "dns_cache.json");
+	await Bun.write(
+		path,
+		JSON.stringify({ [HOST]: { ts: 1, results: [LEGACY_IPV6, OLD_ADDRESS] } }),
+	);
+	const instance = await reloadDns(path);
+	const write = redirectWrites(path);
+	try {
+		await query(instance, undefined, { a: OLD_ADDRESS, aaaa: LEGACY_IPV6 });
+		await instance.dnsCacheValidate(HOST);
+	} finally {
+		write.mockRestore();
+	}
+	for (const reader of [instance, await reloadDns(path)]) {
+		expect(await offlineUntyped(reader)).toEqual({
+			answer: { addrs: [OLD_ADDRESS, LEGACY_IPV6], fromCache: true },
+			target: OLD_ADDRESS,
+		});
+	}
+});
+
 test("re-upgrade uses the A address main persisted during rollback", async () => {
 	await using scratch = await mkdtempDisposable(join(tmpdir(), "dns-cache-"));
 	const path = join(scratch.path, "dns_cache.json");
