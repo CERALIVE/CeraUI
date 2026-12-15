@@ -47,6 +47,14 @@ Build Check contract tests.
 
 ## Recovery
 
+Incomplete or mixed evidence cannot pass. `verify` needs setup's census and
+the receipts of all eight lanes from the same run and attempt
+(`GITHUB_SHA`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`); a missing lane or a
+different attempt makes it exit 1. See `inspect()` in `e2e-receipts.mjs` and
+the test `strict CLI and current attempt binding` in
+`e2e-receipts.test.mjs`. A merged HTML report, if one exists, is a
+diagnostic aid and not a pass.
+
 If the census or plan check refuses a lane or the merge, use **Re-run all
 jobs** in one attempt, or push a new commit. Never mix artifacts from
 different attempts. No job reruns automatically; Playwright's configured
@@ -69,7 +77,17 @@ A lane that finishes its passes writes
 `shadow-<project>-<shard>-of-<total>.json` into its `e2e-timing-*` artifact.
 It exists to judge the prediction, not the gate. For field meanings, read
 `shadow()` in `e2e-plan.mjs` and the writer in `runLane()` in
-`run-e2e-lane.mjs`. An unknown (`null`) prediction is not a hit.
+`run-e2e-lane.mjs`.
+
+With a known prediction, a shadow miss is a functional attempt whose result
+did not match its expected status (skips aside) for a test outside the
+project's priority set. Attempts are scored one by one, so a failure that
+passes on retry still counts as a miss, and its lane can exit 0 with the
+miss recorded. A miss is diagnostic only: it does not change which tests
+run or what merge verifies. With an unknown (`null`) prediction, nothing is
+scored as a hit or a miss. The test `report unexpected attempts including a
+recovered failure and a retry failure, unknown is not a hit` in
+`e2e-plan.test.mjs` shows these cases.
 
 ## Cost calibration
 
