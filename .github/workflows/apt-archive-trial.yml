@@ -1,0 +1,163 @@
+name: Temporary APT archive trial
+
+on:
+  push:
+    branches: [ci/apt-archive-trial-885]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apt-archive-trial-885
+  cancel-in-progress: true
+
+jobs:
+  provision:
+    if: github.run_attempt == '1' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: ${{ fromJSON('["control"]') }} # Only switch: control, populate, warm
+        profile: [guardrails, desktop1, desktop2, desktop3, desktop4, desktop5, mobile1, mobile2, mobile3]
+        exclude:
+          - {phase: populate, profile: desktop1}
+          - {phase: populate, profile: desktop2}
+          - {phase: populate, profile: desktop3}
+          - {phase: populate, profile: desktop4}
+          - {phase: populate, profile: desktop5}
+          - {phase: populate, profile: mobile1}
+          - {phase: populate, profile: mobile2}
+          - {phase: populate, profile: mobile3}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PHASE: ${{ matrix.phase }}
+      KEY: apt-archive-trial-885-0b802cc6-20261215-f294751e-amd64
+      ROOT: ${{ github.workspace }}/test-results/apt-trial
+      HELPER: ${{ github.workspace }}/scripts/ci/apt-archive-trial/trial.py
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/test-results/apt-trial/browsers
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: Frozen frontend tooling
+        run: |
+          set -eu
+          echo "${ImageOS:?} ${ImageVersion:?} $RUNNER_ARCH $PHASE $KEY"
+          test "$(dpkg --print-architecture)" = amd64
+          command -v zip unzip
+          mkdir -p test-results
+          mkdir "$ROOT" "$ROOT/lists" "$ROOT/archives" "$ROOT/cache"
+          sha256sum bun.lock
+          bun --version
+          node --version
+          bun install --frozen-lockfile
+          cd apps/frontend
+          test "$(node -p "require('@playwright/test/package.json').version")" = 1.65.0
+      - name: Restore trial archives
+        id: restore
+        if: matrix.phase == 'warm'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: test-results/apt-trial/cache
+          key: ${{ env.KEY }}
+      - name: Isolate APT and capture input inventory
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+          RESTORE: ${{ steps.restore.outcome }}
+        run: |
+          set -eu
+          mode=$PHASE
+          case "$mode" in
+            control|populate) ;;
+            warm)
+              echo "restore=$RESTORE hit=$HIT matched=$MATCHED"
+              if [[ $RESTORE != success || $HIT != true || $MATCHED != "$KEY" ]]; then
+                echo "::warning::No exact restore; installing from origin"
+                mode=control
+              fi ;;
+            *) exit 1 ;;
+          esac
+          dpkg-query -W > "$ROOT/before"
+          sha256sum "$ROOT/before"
+          # Playwright invokes sudo itself. Use the runner's disposable APT
+          # config, not an environment override that sudo could discard.
+          conf=/etc/apt/apt.conf.d/99zz-archive-trial
+          test ! -e "$conf"
+          sudo tee "$conf" <<EOF
+          Dir::State::lists "$ROOT/lists/";
+          Dir::Cache::archives "$ROOT/archives/";
+          Dir::Cache::pkgcache "";
+          Dir::Cache::srcpkgcache "";
+          APT::Update::Error-Mode "any";
+          Acquire::AllowInsecureRepositories "false";
+          Acquire::AllowWeakRepositories "false";
+          APT::Get::AllowUnauthenticated "false";
+          APT::Keep-Downloaded-Packages "true";
+          Binary::apt-get::APT::Keep-Downloaded-Packages "true";
+          APT::Update::Post-Invoke-Success { "runuser -u $(id -un) -- /usr/bin/python3 -I $HELPER stage $ROOT $mode"; };
+          DPkg::Pre-Install-Pkgs { "/bin/cat >> $ROOT/used"; };
+          EOF
+      - name: Real dependency install including post-update verification
+        run: |
+          time bun run --filter frontend test:e2e:install-deps 2>&1 | tee "$ROOT/apt.log"
+      - name: Real browser download
+        run: |
+          time DEBUG=pw:install bun run --filter frontend test:e2e:install-browser 2>&1 | tee "$ROOT/browser.log"
+      - name: Headless launch
+        working-directory: apps/frontend
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from '@playwright/test';
+          const browser = await chromium.launch({headless: true});
+          try {
+            const page = await browser.newPage();
+            if (await page.evaluate(() => 2 + 2) !== 4) throw Error('smoke failed');
+            console.log('Chromium', browser.version());
+          } finally {
+            await browser.close();
+          }
+          JS
+      - name: Verify actual dpkg inputs and separate transfers
+        run: |
+          dpkg-query -W > "$ROOT/after"
+          sha256sum "$ROOT/after" "$ROOT"/lists/*InRelease
+          comm -13 <(sort "$ROOT/before") <(sort "$ROOT/after")
+          python3 -I "$HELPER" "$PHASE" "$ROOT"
+      - name: Save only verified seed archives
+        if: matrix.phase == 'populate'
+        uses: actions/cache/save@v6
+        with:
+          path: test-results/apt-trial/cache
+          key: ${{ env.KEY }}
+      - name: Confirm seed visibility without downloading
+        id: lookup
+        if: matrix.phase == 'populate'
+        uses: actions/cache/restore@v6
+        with:
+          path: test-results/apt-trial/cache
+          key: ${{ env.KEY }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Require exact seed key
+        if: matrix.phase == 'populate'
+        env:
+          HIT: ${{ steps.lookup.outputs.cache-hit }}
+          MATCHED: ${{ steps.lookup.outputs.cache-matched-key }}
+        run: |
+          test "$HIT" = true && test "$MATCHED" = "$KEY" || exit 1
+          echo "Seed visible: $MATCHED"
