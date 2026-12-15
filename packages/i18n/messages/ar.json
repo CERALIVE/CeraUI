@@ -1941,7 +1941,7 @@
 	"network.ethRole.open": "حول شبكة محلية مشتركة",
 	"network.ethRole.zoneServing": "يخدم الأجهزة",
 	"network.ethRole.zoneStarting": "قيد البدء",
-	"network.ethRole.excludedFromBondReason": "خارج التجميع: هذا المنفذ يوفّر الإنترنت للأجهزة الموصولة به. أعِده إلى وصلة صاعدة من «تهيئة» لضمّه إلى التجميع من جديد.",
+	"network.ethRole.excludedFromBondReason": "خارج التجميع: هذا المنفذ يوفّر الإنترنت للأجهزة الموصولة به. أعِده إلى وصلة صاعدة من «تكوين» لضمّه إلى التجميع من جديد.",
 	"network.ethRole.staged.title": "يسري عند الحفظ",
 	"network.ethRole.staged.body": "تبديل هذا المنفذ بين وصلة صاعدة وشبكة محلية مشتركة يعيد تهيئته وقد يقطع اتصال الشبكة المحلية بهذا الجهاز، خصوصًا إذا كنت تديره عبر هذا المنفذ.",
 	"network.ethRole.pending": "جارٍ التبديل إلى {role}…",

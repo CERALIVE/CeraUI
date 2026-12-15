@@ -2649,7 +2649,7 @@
 	"wifiSelector.dialog.confirmForget": "Êtes-vous sûr d'oublier {ssid} sur le réseau {network}?",
 	"wifiSelector.dialog.connecting": "Connexion",
 	"wifiSelector.dialog.introducePassword": "Veuillez introduire le mot de passe du réseau",
-	"wifiSelector.emptyState.description": "Cliquez sur Scanner pour trouver les réseaux WiFi disponibles.",
+	"wifiSelector.emptyState.description": "Cliquez sur Balayer pour trouver les réseaux WiFi disponibles.",
 	"wifiSelector.emptyState.title": "Aucun réseau trouvé",
 	"wifiSelector.freshness.refreshing": "Actualisation en cours – ces résultats vont être remplacés",
 	"wifiSelector.freshness.stale": "Dernière recherche échouée – résultats antérieurs affichés",
