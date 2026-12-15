@@ -465,6 +465,97 @@ describe("mode admission and radio observations", () => {
 		expect(trigger().dataset.pending).toBeUndefined();
 	});
 
+	for (const dismissed of [false, true])
+		it.each([false, true])(
+			`retires the saved Station prompt after token restoration (dismissed: ${dismissed}, broadcast: %s)`,
+			async (broadcast) => {
+				label("station");
+				const entry = (await answer())["0"];
+				if (!entry) throw new Error("Missing mode offering");
+				answer.mockResolvedValue({ "0": { ...entry, desired: "hybrid" } });
+				const reply = Promise.withResolvers<{
+					success: true;
+					applied: "station";
+				}>();
+				mode.mockReturnValueOnce(reply.promise);
+				const iface = row("station");
+				delete iface.incarnation;
+				const view = section([["0", iface]]);
+				await open();
+				await choose("station");
+				expect(warned()?.dataset.consequence).toBe("clears-hotspot");
+				await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+				expect(mode).toHaveBeenCalledExactlyOnceWith({
+					device: "0",
+					mode: "station",
+				});
+				if (dismissed) {
+					await fireEvent.click(trigger());
+					await waitFor(() =>
+						expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+					);
+				}
+				await view.push([["0", row("station")]]);
+				answer
+					.mockClear()
+					.mockResolvedValue({ "0": { ...entry, desired: "station" } });
+				if (broadcast)
+					wire.message(
+						"wifi",
+						{
+							adapter_mode: { device: 0, mode: "station", success: true },
+						},
+						++sequence,
+					);
+				reply.resolve({ success: true, applied: "station" });
+				await waitFor(() =>
+					expect(getOperationPhase(wifiModeAdmissionKey("0"))).toBe(
+						"confirmed",
+					),
+				);
+				if (dismissed) await open();
+				expect(rung("station").disabled).toBe(false);
+				await choose("station");
+				expect(warned()).toBeNull();
+				expect(mode).toHaveBeenCalledTimes(1);
+				expect(answer).toHaveBeenCalledTimes(1);
+			},
+		);
+
+	it("shows an early Hybrid failure for 30 seconds from accepted handoff", async () => {
+		const reply = await dispatch("hybrid");
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+		try {
+			wire.message(
+				"wifi",
+				{ adapter_mode: { ...radio, mode: "hybrid", pending: true } },
+				++sequence,
+			);
+			wire.message(
+				"wifi",
+				{ adapter_mode: { ...radio, error: "activation-failed" } },
+				++sequence,
+			);
+			await tick();
+			expect(getOperationPhase(key)).toBe("failed");
+			expect(band()).toBeUndefined();
+			clock.mockReturnValue(105_000);
+			reply.resolve({ success: true, accepted: true, applied: "hybrid" });
+			await waitFor(() => expect(band()).toBe("activation-failed"));
+			expect(getOperationPhase(wifiModeAdmissionKey("0", "radio-A"))).toBe(
+				"idle",
+			);
+			sweepOperations(Date.now() + 29_999);
+			await tick();
+			expect(band()).toBe("activation-failed");
+			sweepOperations(Date.now() + 30_001);
+			await tick();
+			expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("keeps a slow local admission pending through 16 seconds", async () => {
 		const reply = await dispatch("station");
 		sweepOperations(Date.now() + 16_000);

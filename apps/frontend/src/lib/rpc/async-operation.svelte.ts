@@ -335,6 +335,7 @@ interface AsyncOpStore {
 	confirm: (key: string, now?: number) => void;
 	fail: (key: string, reason: string, now?: number) => void;
 	timeout: (key: string, now?: number) => void;
+	revealFailure: (key: string) => void;
 	clear: (key: string) => void;
 	reconcileOnReconnect: (
 		previous: ConnectionState,
@@ -394,6 +395,10 @@ function createAsyncOpStore(): AsyncOpStore {
 		},
 		timeout: (key, now = Date.now()) => {
 			timeout(registry, key, now);
+		},
+		revealFailure: (key) => {
+			const entry = registry.ops[key];
+			if (entry?.phase === "failed") entry.ts = Date.now();
 		},
 		clear: (key) => {
 			clear(registry, key);
@@ -473,6 +478,11 @@ export function confirmOperation(key: string): void {
 /** Fail `key` with a reason (explicit reject / DEVICE_BUSY / discrete failure). */
 export function failOperation(key: string, reason: string): void {
 	store().fail(key, reason);
+}
+
+/** Start the display window without replacing the observed attempt or reason. */
+export function revealOperationFailure(key: string): void {
+	store().revealFailure(key);
 }
 
 /** Flip `key` to `timed_out` (the TTL lapsed with no confirming/failing signal). */

@@ -45,7 +45,7 @@ import { onDestroy, untrack } from 'svelte';
 
 import { Button } from '$lib/components/ui/button';
 import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
-import { beginOperation, clearOperation, getOperationPhase, getOperationTarget, osCommand } from '$lib/rpc/async-operation.svelte';
+import { beginOperation, clearOperation, getOperationPhase, getOperationTarget, osCommand, revealOperationFailure } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
 import { refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
@@ -241,9 +241,10 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		isCurrent: () => getLinkEpoch() === original.link && ownsAdmission(),
 		onResult: (result) => {
 			const phase = getOperationPhase(radio);
-			if (result.success && result.accepted && (phase === 'idle' ||
-				(phase === 'pending' && getOperationTarget(radio) === mode))) {
-				beginOperation(radio, request, 90_000);
+			if (result.success && result.accepted) {
+				if (phase === 'failed') revealOperationFailure(radio);
+				else if (phase === 'idle' || (phase === 'pending' && getOperationTarget(radio) === mode))
+					beginOperation(radio, request, 90_000);
 			}
 			if (result.success && mode === 'station' && phase !== 'pending') clearOperation(radio);
 			if (!current(original) && !(replaced && admissionOwner === original &&
@@ -258,7 +259,9 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		// same thing twice and then take it away.
 		silent: true,
 	});
-	if (!outcome?.success && original.link === getLinkEpoch()) void refreshWifiAdapterModes(true);
+	// The row may have regained its token and rejected the tokenless broadcast.
+	if (original.link === getLinkEpoch() && (!outcome?.success || (mode === 'station' && !outcome.accepted)))
+		void refreshWifiAdapterModes(true);
 }
 
 function request(mode: WifiAdapterMode) {

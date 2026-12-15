@@ -32,13 +32,16 @@ Every Station request needs confirmation, including an unknown mode with a
 saved hotspot or a stale AP label on an older device. Station without an AP
 or a saved AP preference stays inert when already selected. Enable Hotspot
 and the mode picker never own consent together. Dismissing the picker cancels
-optional retries, not settlement on the original radio. A terminal outcome
-refreshes the offering after any older read. Failures and timeouts stay visible
-for 30 seconds. Broadcasts update the observed radio, not local admission.
-A private refusal remains visible through peer activity until expiry or a new
-local attempt. Only a synchronous Station reply confirms the caller's Station
-request. Accepted AP starts still need a radio outcome. Expiry refreshes the
-offering even after dismissal.
+optional retries, not settlement on the original link. A synchronous Station
+reply requests fresh choices even if the broadcast is missing or rejected.
+Refusals, accepted terminal frames and expiry also request a refresh after
+older reads. A failed read leaves the previous choices in place.
+
+Broadcasts update the observed radio, not local admission. The 30-second
+feedback window for an early AP failure starts when the accepted reply
+reveals it. A private refusal survives peer activity until expiry or a new
+local attempt. The row shows feedback only for its current radio key:
+withholding or restoring a token can hide feedback stored under another key.
 
 Known limit: when the device explicitly reports unknown, the fallback is
 Station and no AP preference is saved, Station stays inert despite having
