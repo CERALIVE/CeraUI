@@ -3,6 +3,7 @@ import * as spawnPolicy from "../helpers/spawn-policy.ts";
 import { abortAptTransferForStream } from "../modules/system/apt-transfer-abort.ts";
 import { setAptTransportDepsForTest } from "../modules/system/apt-transport.ts";
 import { withDeviceType } from "../modules/system/device-detection.ts";
+import { isUpdating } from "../modules/system/software-updates.ts";
 import * as liveness from "../modules/system/stream-liveness-source.ts";
 import { stopPackageInstallUnitForStream } from "../modules/system/update-orchestrator/stream-abort.ts";
 import { rankTransports } from "../modules/system/update-transport/core.ts";
@@ -14,6 +15,19 @@ useSessionOwnerForFile();
 const { t, install } = aptEntryHarness();
 const ranked = [sample("eth0", "ethernet", 6), sample("wlan0", "wifi", 4)];
 
+test("a stream starting during refresh releases the update and clears the overlay", async () => {
+	await withDeviceType("real", async () => {
+		const { h, run, launches } = await install(ranked);
+		await using _h = h;
+		expect(isUpdating()).toBe(true);
+		spyOn(liveness, "isStreamConfirmedIdle").mockReturnValue(false);
+		await run();
+		expect(launches).toEqual([]);
+		expect(isUpdating()).toBe(false);
+		expect(h.frames.at(-1)).toHaveProperty("updating", null);
+	});
+});
+
 test("owns cancellation before the asynchronous update check continuation", async () => {
 	// Given an admitted install waiting for its check callback.
 	await withDeviceType("real", async () => {
@@ -24,6 +38,7 @@ test("owns cancellation before the asynchronous update check continuation", asyn
 		await run();
 		// Then the original admission cannot start a later archive download.
 		expect(t.commands.filter(({ argv }) => argv[1] === "-d")).toEqual([]);
+		expect(h.frames.at(-1)).toHaveProperty("updating", null);
 	});
 });
 

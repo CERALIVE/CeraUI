@@ -212,6 +212,8 @@ export async function updateHarness() {
 		async [Symbol.asyncDispose]() {
 			updates.resetSoftwareUpdateState();
 			// Reset retires outcomes, not availability; withdraw the fixture's discovered packages too.
+			// Pinned fixtures override the runner above the spawn spy.
+			updates.setAptCommandRunnerForTest(null);
 			const emptyDiscovery = spyOn(
 				spawnPolicy,
 				"spawnWithTimeout",

@@ -30,14 +30,13 @@ const GET = /^Get:\d+ \S+ .* \[[0-9][0-9.,]* [kMGT]?B\]$/m;
 // apt-get's own plan lists; only their packages' dpkg steps are counted.
 const PLAN_LIST =
 	/^The following (?:NEW )?packages will be (?:upgraded|installed|REINSTALLED|DOWNGRADED):\n((?: {2}.*\n)+)/gm;
-const PACKAGE = /^[a-z0-9][a-z0-9+.-]*$/;
-const nameOf = (qualified: string) => qualified.split(":")[0] ?? qualified;
+const PACKAGE = /^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?$/;
 
 function plannedPackages(lines: string): ReadonlySet<string> {
 	const planned = new Set<string>();
 	for (const list of lines.matchAll(PLAN_LIST))
 		for (const name of (list[1] ?? "").split(/\s+/))
-			if (PACKAGE.test(nameOf(name))) planned.add(nameOf(name));
+			if (PACKAGE.test(name)) planned.add(name);
 	return planned;
 }
 const DPKG_STEP =
@@ -46,15 +45,19 @@ const DPKG_STEP =
 export function deriveUpdateProgress(
 	stdout: string,
 ): Omit<SoftUpdateStatus, "result"> {
-	const lines = stdout.slice(0, stdout.lastIndexOf("\n") + 1);
+	const lines = stdout
+		.slice(0, stdout.lastIndexOf("\n") + 1)
+		.replaceAll("\r\n", "\n");
 	const planned = plannedPackages(lines);
 	// Any dpkg step shows the phase; only a planned package's step is counted.
 	const stepLines = Array.from(lines.matchAll(DPKG_STEP));
-	const steps = new Set(
-		stepLines
-			.filter((step) => planned.has(nameOf(step[2] ?? "")))
-			.map((step) => `${step[1]} ${nameOf(step[2] ?? "")}`),
-	).size;
+	const steps = new Set<string>();
+	for (const [, action, name] of stepLines) {
+		if (!name || !PACKAGE.test(name)) continue;
+		// APT can omit the native suffix that dpkg prints. Match explicit instances first.
+		const instance = planned.has(name) ? name : name.split(":")[0];
+		if (instance && planned.has(instance)) steps.add(`${action} ${instance}`);
+	}
 	const phase: Phase =
 		stepLines.length > 0
 			? "installing"
@@ -66,7 +69,7 @@ export function deriveUpdateProgress(
 		packages = plan
 			.slice(1)
 			.reduce((sum, count) => sum + Number(count ?? 0), 0);
-	const done = steps - 1;
+	const done = steps.size - 1;
 	const of = 2 * packages;
 	if (phase !== "installing" || of === 0 || done <= 0)
 		return { ...PHASE_MARKERS[phase] };

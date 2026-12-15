@@ -1835,14 +1835,14 @@ async function doSoftwareUpdate(
 ): Promise<void> {
 	return runLegacyPackageEffects(
 		() => prepareSoftwareUpdate(onCommitSucceeded, admission),
-		() => {
-			softUpdateStatus = null;
-			broadcastMsg("status", {
-				updating: null,
-				update_state: getUpdateState(),
-			});
-		},
+		clearUnlaunchedUpdate,
 	);
+}
+
+function clearUnlaunchedUpdate(): void {
+	softUpdateStatus = null;
+	// Omitting updating leaves the browser holding the running frame.
+	broadcastMsg("status", { updating: null, update_state: getUpdateState() });
 }
 
 async function prepareSoftwareUpdate(
@@ -1850,7 +1850,8 @@ async function prepareSoftwareUpdate(
 	admission?: AptTransferAdmission,
 ): Promise<void> {
 	pendingPackageSuccess.assertEffectsAllowed();
-	if (!aptUpdatesEnabled() || !isStreamConfirmedIdle()) return;
+	if (!aptUpdatesEnabled() || !isStreamConfirmedIdle())
+		return clearUnlaunchedUpdate();
 
 	const capabilities = await readPackageCapabilities();
 	if (capabilities === null) {
@@ -2048,9 +2049,7 @@ async function prepareSoftwareUpdate(
 	assertDisruptiveActionFree();
 	if (network.aborted() || !isStreamConfirmedIdle()) {
 		refuseUpdateStart("streaming");
-		softUpdateStatus = null;
-		broadcastUpdateState();
-		return;
+		return clearUnlaunchedUpdate();
 	}
 	pendingPackageSuccess.assertEffectsAllowed();
 	notePlannedShutdown("software_update");
