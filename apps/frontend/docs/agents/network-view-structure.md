@@ -43,14 +43,15 @@ whether Station is saved (no prompt) or Hotspot or Hybrid is saved (ask).
 
 `WifiModeAttempt` lives on the original command key. Only its reply, rejection
 or deadline settles admission. Broadcasts advance observed generations. The
-first matching start or mode-specific success identifies the candidate owner;
-an earlier unrelated terminal does not claim it. A later start keeps its own
-lock and feedback even if the original call returns after that start finishes.
-Cleanup failures are public. A channel refusal can also precede admission, so
-it stays private without a matching start and published channel failure.
+first matching start or mode-specific success takes precedence over provisional
+failures. A failure inherits the mode of the start it closes. Without a start,
+the reducer retains its generation until a compatible reply can identify it.
+A later change keeps its lock and result even if it finishes before that reply.
+Cleanup failures are public. A private `radio-changed` or channel refusal
+survives peer recovery. A matching publication makes the failure replaceable;
+channel failures also require a matching start. A pending echo alone is not proof.
 The protocol cannot distinguish identical overlapping same-mode attempts.
-The 30-second
-feedback window for an early AP failure starts when the accepted reply
+The 30-second feedback window for an early AP failure starts when the accepted reply
 reveals it. A private refusal survives peer activity until expiry or a new
 local attempt. The row shows feedback only for its current radio key:
 withholding or restoring a token can hide feedback stored under another key.

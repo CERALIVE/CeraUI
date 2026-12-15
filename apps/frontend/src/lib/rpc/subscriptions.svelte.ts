@@ -140,7 +140,7 @@ import {
 	observeWifiModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
-import { pendingWifiModeAttempt } from "./wifi-mode-attempt";
+import { wifiModeAttempt } from "./wifi-mode-attempt";
 import {
 	noteWifiConfig,
 	noteWifiStart,
@@ -1193,7 +1193,7 @@ function handleMessage(
 				const phase = getOperationPhase(key);
 				const rearm =
 					phase === "idle" || (phase !== "pending" && seq !== undefined);
-				const call = pendingWifiModeAttempt(key);
+				const call = wifiModeAttempt(key);
 				const echo = call?.observe(wifiData.adapter_mode);
 				const held = phase === "pending" ? getOperationTarget(key) : undefined;
 				const target =

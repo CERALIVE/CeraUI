@@ -18,23 +18,137 @@ import {
 } from "./async-operation.svelte";
 import { wifiModeRpc } from "./wifi-adapter-modes.svelte";
 
-// One record on the existing osCommand key. Generations are relative to this
-// dispatch, not wire IDs. Only the correlated reply can establish admission.
-export class WifiModeAttempt {
-	private generation = 0;
-	private owner?: number;
-	private answered = false;
-	admitted = false;
-	private pending?: WifiAdapterMode;
+type Observation = {
+	generation: number;
+	mode?: WifiAdapterMode;
 	terminal?: WifiAdapterModeResult;
-	private publishedChannelFailure = false;
+};
+
+type Attempt = {
+	mode: WifiAdapterMode;
+	current?: Observation;
+	owner?: Observation;
+	provisional: readonly Observation[];
+	outcome?:
+		| "private"
+		| "keep"
+		| "wait"
+		| "fail"
+		| "clear"
+		| "timeout"
+		| "error";
+	awaiting?: SetWifiAdapterModeOutput;
+};
+
+function matches(
+	frame: WifiAdapterModeResult | undefined,
+	reply: Pick<SetWifiAdapterModeOutput, "error" | "reason">,
+) {
+	return (
+		frame?.error !== undefined &&
+		frame.error === reply.error &&
+		frame.reason === reply.reason
+	);
+}
+
+// UI lifetime and visibility changes are not radio events. A missing echo
+// leaves a terminal unbound until a reply can identify it.
+function reduceAttempt(
+	state: Attempt,
+	event: WifiAdapterModeResult | SetWifiAdapterModeOutput | "timeout" | "error",
+): Attempt {
+	const { current, owner, provisional } = state;
+	const pending = current && !current.terminal;
+	if (state.outcome) {
+		// The private reply can beat its publication. Only the same open
+		// generation can prove it public; a new start closes that window.
+		if (!state.awaiting || typeof event === "string" || !("device" in event))
+			return state;
+		if (!event.pending && event.mode && event.mode !== state.mode) return state;
+		return {
+			...state,
+			awaiting: undefined,
+			outcome: matches(event, state.awaiting) ? "keep" : "private",
+		};
+	}
+	if (typeof event === "string") return { ...state, outcome: event };
+	if ("device" in event) {
+		if (!event.pending && !event.success && !event.error) return state;
+		const closes = pending && !event.pending;
+		if (closes && current.mode && event.mode && current.mode !== event.mode)
+			return state;
+		const next: Observation = {
+			generation: closes ? current.generation : (current?.generation ?? 0) + 1,
+			mode: closes ? (current.mode ?? event.mode) : event.mode,
+			terminal: event.pending ? undefined : event,
+		};
+		const mine = owner
+			? owner.generation === next.generation
+			: next.mode === state.mode;
+		return {
+			...state,
+			current: next,
+			owner: mine ? next : owner,
+			provisional:
+				!owner &&
+				!next.mode &&
+				event.error &&
+				!provisional.some((p) => matches(p.terminal, event))
+					? [...provisional, next]
+					: provisional,
+		};
+	}
+
+	const candidate =
+		owner ??
+		provisional.find(({ terminal }) =>
+			event.accepted
+				? terminal?.error === "activation-failed" ||
+					terminal?.error === "not-confirmed"
+				: matches(terminal, event),
+		);
+	const channel =
+		event.error === "activation-failed" &&
+		event.reason === "hybrid-channel-not-permitted";
+	const dual = event.error === "radio-changed" || channel;
+	if (dual && !matches((channel ? owner : candidate)?.terminal, event)) {
+		return {
+			...state,
+			outcome: "private",
+			awaiting: pending && owner === current ? event : undefined,
+		};
+	}
+	if (
+		!event.success &&
+		!dual &&
+		event.error !== "deactivation-failed" &&
+		event.error !== "activation-failed" &&
+		event.error !== "not-confirmed"
+	)
+		return { ...state, outcome: "private" };
+
+	const newer =
+		candidate && current && current.generation > candidate.generation;
+	if (newer || (pending && current.mode !== state.mode))
+		return { ...state, outcome: "keep" };
+	if (!event.success) return { ...state, outcome: "fail" };
+	if (!event.accepted) return { ...state, outcome: "clear" };
+	return { ...state, outcome: candidate?.terminal ? "keep" : "wait" };
+}
+
+// Only this adapter touches the registry. The reducer never reads the radio
+// phase, the current picker, or a clock to decide which generation owns a reply.
+export class WifiModeAttempt {
+	private state: Attempt;
 
 	constructor(
 		readonly device: string,
 		readonly radio: string,
 		readonly mode: WifiAdapterMode,
 		readonly from: WifiAdapterMode,
-	) {}
+	) {
+		this.state = { mode, provisional: [] };
+	}
 
 	invoke = (incarnation?: string) =>
 		wifiModeRpc.setAdapterMode({
@@ -44,74 +158,58 @@ export class WifiModeAttempt {
 		});
 
 	// The registry owns the deadline and rejected promises, even after dismissal.
+	get terminal() {
+		return this.state.current?.terminal;
+	}
+
+	get admitted() {
+		return this.settledBy === "reply" && this.state.outcome !== "private";
+	}
+
 	get settledBy() {
-		if (this.answered) return "reply";
+		if (this.state.outcome) return "reply";
 		const phase = getOperationPhase(wifiAdmissionFor(this.radio));
-		if (phase === "timed_out") return "timeout";
-		if (phase === "failed") return "error";
+		if (phase === "timed_out" || phase === "failed")
+			return reduceAttempt(this.state, phase === "failed" ? "error" : "timeout")
+				.outcome;
 		return undefined;
 	}
 
 	observe(frame: WifiAdapterModeResult) {
-		if (frame.pending) {
-			this.generation++;
-			this.pending = frame.mode;
-			this.terminal = undefined;
-			if (frame.mode === this.mode) this.owner ??= this.generation;
-			return this.owner === this.generation ? this : frame.mode;
-		}
-		if (!frame.success && !frame.error) return;
-		if (this.pending && frame.mode && frame.mode !== this.pending) return;
-		if (!this.pending) this.generation++;
-		if (frame.mode === this.mode) this.owner ??= this.generation;
-		// The channel check can also reject before Start. Only a published
-		// failure following this echo distinguishes that case from a private refusal.
-		if (
-			this.pending === this.mode &&
-			this.owner === this.generation &&
-			frame.error === "activation-failed" &&
-			frame.reason === "hybrid-channel-not-permitted"
-		)
-			this.publishedChannelFailure = true;
-		this.terminal = frame;
-		this.pending = undefined;
+		const before = this.state;
+		if (!before.awaiting && this.settledBy) return frame.mode;
+		this.state = reduceAttempt(before, frame);
+		if (before.awaiting && this.state.outcome === "keep")
+			clearOperation(wifiAdmissionFor(this.radio));
+		return !before.outcome && this.state.owner === this.state.current
+			? this
+			: frame.mode;
 	}
 
 	classify(result: SetWifiAdapterModeOutput) {
-		this.answered = true;
-		const { error, reason } = result;
-		this.admitted =
-			result.success ||
-			error === "deactivation-failed" ||
-			error === "not-confirmed" ||
-			(error === "activation-failed" &&
-				(reason !== "hybrid-channel-not-permitted" ||
-					this.publishedChannelFailure));
-		if (!this.admitted) return classifyWifiMutation(result);
-
-		const newer = this.owner !== undefined && this.generation > this.owner;
-		const unrelated = this.pending && this.pending !== this.mode;
-		if (newer || unrelated) {
-			revealOperationFailure(this.radio);
-		} else if (!result.success) {
-			beginOperation(this.radio, this);
-			failOperation(this.radio, wifiFailureReason(result) ?? "failed");
-		} else if (result.accepted) {
-			// An early AP terminal can precede the reply, even without an echo.
-			if (
-				this.terminal &&
-				(this.owner === this.generation ||
-					this.terminal.error === "activation-failed" ||
-					this.terminal.error === "not-confirmed")
-			)
+		this.state = reduceAttempt(this.state, result);
+		switch (this.state.outcome) {
+			case "private":
+				return classifyWifiMutation(result);
+			case "keep":
 				revealOperationFailure(this.radio);
-			else beginOperation(this.radio, this, 90_000);
-		} else clearOperation(this.radio);
+				break;
+			case "fail":
+				beginOperation(this.radio, this);
+				failOperation(this.radio, wifiFailureReason(result) ?? "failed");
+				break;
+			case "wait":
+				beginOperation(this.radio, this, 90_000);
+				break;
+			case "clear":
+				clearOperation(this.radio);
+				break;
+		}
 		return { ok: true, clear: !result.success || this.mode !== "station" };
 	}
 }
 
-export function pendingWifiModeAttempt(radio: string) {
+export function wifiModeAttempt(radio: string) {
 	const call = getOperationTarget(wifiAdmissionFor(radio));
-	return call instanceof WifiModeAttempt && !call.settledBy ? call : undefined;
+	return call instanceof WifiModeAttempt ? call : undefined;
 }
