@@ -47,6 +47,14 @@ Build Check contract tests.
 
 ## Recovery
 
+Incomplete or mixed evidence cannot pass. `verify` needs setup's census and
+the receipts of all eight lanes from the same run and attempt
+(`GITHUB_SHA`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`); a missing lane or a
+different attempt makes it exit 1. See `inspect()` in `e2e-receipts.mjs` and
+the test `strict CLI and current attempt binding` in
+`e2e-receipts.test.mjs`. A merged HTML report, if one exists, is a
+diagnostic aid and not a pass.
+
 If the census or plan check refuses a lane or the merge, use **Re-run all
 jobs** in one attempt, or push a new commit. Never mix artifacts from
 different attempts. No job reruns automatically; Playwright's configured
@@ -69,7 +77,17 @@ A lane that finishes its passes writes
 `shadow-<project>-<shard>-of-<total>.json` into its `e2e-timing-*` artifact.
 It exists to judge the prediction, not the gate. For field meanings, read
 `shadow()` in `e2e-plan.mjs` and the writer in `runLane()` in
-`run-e2e-lane.mjs`. An unknown (`null`) prediction is not a hit.
+`run-e2e-lane.mjs`.
+
+With a known prediction, a shadow miss is a functional attempt whose result
+did not match its expected status (skips aside) for a test outside the
+project's priority set. Attempts are scored one by one, so a failure that
+passes on retry still counts as a miss, and its lane can exit 0 with the
+miss recorded. A miss is diagnostic only: it does not change which tests
+run or what merge verifies. With an unknown (`null`) prediction, nothing is
+scored as a hit or a miss. The test `report unexpected attempts including a
+recovered failure and a retry failure, unknown is not a hit` in
+`e2e-plan.test.mjs` shows these cases.
 
 ## Cost calibration
 
@@ -126,6 +144,49 @@ When upgrading Bun, Node, Playwright, the browser or the runner image:
 - Keep the visual image in step with the Playwright version; see
   [Visual CI](VISUAL-CI.md).
 
+## Browser image comparison (2026-12-15)
+
+The functional lanes stay on `ubuntu-latest`. On 2026-12-15 we compared two
+container images against it with ten hosted runs of a temporary trial
+workflow on one branch: a native control, then three rotations of Ubuntu,
+Microsoft and Chialab.
+
+| Arm | Image | Runs passed | Median preparation | Median setup to report |
+|---|---|---|---|---|
+| Ubuntu | `ubuntu-latest` | 3 of 3 | 71.2 s | 725 s |
+| Microsoft | `mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366` | 0 of 3 | 64.5 s | 747 s |
+| Chialab | `ghcr.io/chialab/playwright-browser:chromium-1.65.0@sha256:6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c` | 0 of 3 | 65.4 s (worst 176.9 s) | 724 s |
+
+All six image runs failed the same check:
+`apps/frontend/tests/e2e/mutation-block-recovery.spec.ts:206`, where the Arabic Cancel
+button measured 42 x 44 px instead of at least 44 x 44, on desktop shard 4
+and mobile shard 3. Chialab's worst preparation came from the trial bootstrap
+step, which installs missing base tools with `apt-get` and took 121 s on the
+slowest shard. One Ubuntu run passed with two tests recovered on retry.
+
+Neither image qualifies under the plan's rule: both added failures, Chialab
+also exceeded the 90 s preparation cap, and Microsoft's median setup to
+report was more than 20 s above Ubuntu's. Ubuntu is kept. These numbers are
+not a speedup or latency result.
+
+The formal selector, `bun scripts/ci/pr-timing.mjs trials INPUT.json`,
+refused the dataset with `Invalid Ubuntu control 49469588112: eligibility`.
+The native control had a recovered failure (a Device Health test passed on
+a Playwright retry), so no arm matched its attempt history exactly. No data
+was edited or excluded. The comparison input was derived from the
+unmodified lane receipts and runner timings of all ten runs, which are kept
+with the review evidence:
+
+- Native: 49467620050
+- Ubuntu: 49469588112, 49479606479, 49483771463
+- Microsoft: 49471416296, 49475825513, 49485806297
+- Chialab: 49473933541, 49477709673, 49481853119
+
+The trial tooling is temporary and is not part of the merged change.
+Revisit only if a future image renders those layout checks within their
+limits, for example by carrying the fonts they measure, and compare it with
+`pr-timing.mjs` `trials` mode.
+
 ## Rollback
 
 The workspace CI manifest models this workflow's jobs and run steps. Roll
@@ -133,6 +194,45 @@ back the CeraUI workflow, its `scripts/ci` helpers and `test:build-check-shape`
 together with the matching workspace manifest change, not one side alone.
 Verify the restored pair with the workspace's Build Check manifest and
 execution contract tests.
+
+## After merge: triage and rollback
+
+Tell a spec failure from a verifier or machinery failure by the job, step
+and message. The functions named here are the authority for exact
+behaviour.
+
+- **Spec failure.** A lane job, `E2E (<project> shard <n>/<total>)`, fails
+  in **Run accessibility then planned functional passes** with Playwright
+  output naming a spec and test, followed by
+  `<pass>-<project>-<shard>-of-<total> failed: exit <code>, status <status>`
+  (`execute()` in `run-e2e-lane.mjs`). **Merge E2E blob reports** then
+  normally fails too, in **Replay available reports and verify complete
+  membership**, for example with `... pass status mismatch` and
+  `receipt verification failed`. That merge failure follows from the lane
+  failure; fix the test or the product.
+- **Verifier or machinery failure.** A lane fails in **Check lane against
+  independent E2E census** with `Census or plan mismatch: ...`
+  (`checkLane()` in `build-check-contract.mjs`), or a lane or merge step
+  prints a runner or verifier error followed by `Re-run all jobs in a single
+  full attempt. Do not mix artifacts.` with no failing test, or merge fails
+  while every lane passed. Messages come from the `import.meta.main` blocks
+  of `run-e2e-lane.mjs` and `e2e-receipts.mjs`.
+
+Where to look: the lane step logs, the `e2e-timing-<project>-<shard>`
+artifacts, `e2e-html-report` when merge replayed the blobs, and
+`e2e-merge-diagnostic-<run_attempt>` when merge wrote a diagnostic.
+
+First response to a suspected machinery failure: use **Re-run all jobs**
+once. Never use **Re-run failed jobs**. If the same machinery failure
+repeats, treat it as a defect and open an issue with the run IDs.
+
+Rollback trigger: roll back if, among the first ten code pull requests
+after this change merges, verifier or machinery failures (not spec
+failures) turn two Build Checks red, or if any false green is found (a
+passing Build Check that skipped or dropped a test it should have run).
+Use the prepared paired inverse described under Rollback, the CeraUI
+workflow set and the workspace mirror together, and open an issue with the
+run IDs.
 
 ## Timing reports
 
