@@ -1,0 +1,348 @@
+name: CeraUI browser trial
+"on":
+  push:
+    branches:
+      - ci/ceraui-pr-critical-path
+permissions:
+  contents: read
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+env:
+  NODE_VERSION: "26"
+jobs:
+  changes:
+    name: Change detection
+    runs-on: ubuntu-latest
+    outputs:
+      code: "true"
+      visual: "true"
+      snapshots: "[]"
+      impact: "[\"apps/frontend/src/main/dialogs/WifiNetworkList.svelte\",\"apps/frontend/tests/e2e/wifi-surface.spec.ts\"]"
+    steps:
+      - name: Trial scope
+        run: "echo \"code=true visual=true\""
+  setup-e2e:
+    name: "E2E setup (package deps, browser cache, frontend build)"
+    needs: changes
+    if: "${{ needs.changes.outputs.code == 'true' }}"
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      CERAUI_E2E_ISOLATED: "1"
+      E2E_IMPACT: "${{ needs.changes.outputs.impact }}"
+    steps:
+      - name: Trial unzip
+        run: command -v unzip
+      - name: Checkout CeraUI
+        uses: actions/checkout@v7
+        with:
+          path: CeraUI
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: "${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: "${{ runner.os }}-bun-store-\n"
+      - name: Install dependencies
+        working-directory: CeraUI
+        run: bun install --frozen-lockfile
+      - name: Trial native control
+        working-directory: CeraUI
+        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
+      - name: Resolve Playwright browser version
+        id: playwright-version
+        working-directory: CeraUI
+        run: "version=\"$(bunx --bun playwright --version | sed -n 's/^Version //p')\"\ntest -n \"$version\"\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\n"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: "${{ runner.os }}-ms-playwright-v2-${{ steps.playwright-version.outputs.version }}"
+          restore-keys: "${{ runner.os }}-ms-playwright-v2-\n"
+      - name: Install Playwright browsers
+        working-directory: CeraUI
+        run: bun run --filter frontend test:e2e:install-browser
+      - name: Prepare pinned srtla-send runtime
+        working-directory: CeraUI
+        run: "set -euo pipefail\npackage_dir=\"dist/ci-packages\"\npackage_path=\"$package_dir/srtla_4.2.0_amd64.deb\"\nruntime_root=\"dist/ci-runtime\"\nmkdir -p \"$package_dir\" \"$runtime_root\"\n\ncurl --fail --location --silent --show-error \\\n  --output \"$package_path\" \\\n  https://github.com/CERALIVE/srtla-send-rs/releases/download/v4.2.0/srtla_4.2.0_amd64.deb\nprintf '%s  %s\\n' \\\n  ec6ed389cf80c472dd1ebf3d8fd820c3bd1517517d54fbf24420322a7affd14f \\\n  \"$package_path\" | sha256sum --check\ntest \"$(dpkg-deb --field \"$package_path\" Package)\" = srtla\ntest \"$(dpkg-deb --field \"$package_path\" Version)\" = 4.2.0\ntest \"$(dpkg-deb --field \"$package_path\" Architecture)\" = amd64\ndpkg-deb --extract \"$package_path\" \"$runtime_root\"\ntest -f \"$runtime_root/usr/bin/srtla_send\"\n"
+      - name: Frontend typecheck (svelte-check)
+        working-directory: CeraUI
+        run: bun run --filter frontend check
+      - name: Build frontend once
+        working-directory: CeraUI
+        env:
+          CERAUI_BUILD_ID: ci-e2e
+        run: bun run build:frontend
+      - name: Bundle size report (initial-route JS gzip budget)
+        working-directory: CeraUI
+        run: bun scripts/ci/bundle-report.mjs
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: CeraUI/dist/public/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload srtla-send runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: srtla-send-runtime-amd64-v4.2.0
+          path: CeraUI/dist/ci-runtime/
+          if-no-files-found: error
+          retention-days: 1
+      - name: List independent E2E census and planned partitions
+        working-directory: CeraUI
+        env:
+          MOCK_SCENARIO: multi-modem-wifi
+          CERAUI_BUILD_ID: ci-e2e
+        run: "set -euo pipefail\nbun run --filter @ceraui/i18n generate:i18n\nE2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts\nE2E_PASSWORD=12345678 bun scripts/ci/run-e2e-lane.mjs list\n"
+      - name: Upload independent E2E census
+        uses: actions/upload-artifact@v7
+        with:
+          name: "e2e-expected-${{ github.run_attempt }}"
+          path: CeraUI/apps/frontend/test-results/EXPECTED.json
+          if-no-files-found: error
+          retention-days: 1
+  test-e2e:
+    name: "E2E (${{ matrix.project }} shard ${{ matrix.shard }}/${{ matrix.total }})"
+    needs:
+      - changes
+      - setup-e2e
+    if: "${{ needs.changes.outputs.code == 'true' }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: desktop
+            shard: 1
+            total: 5
+          - project: desktop
+            shard: 2
+            total: 5
+          - project: desktop
+            shard: 3
+            total: 5
+          - project: desktop
+            shard: 4
+            total: 5
+          - project: desktop
+            shard: 5
+            total: 5
+          - project: mobile
+            shard: 1
+            total: 3
+          - project: mobile
+            shard: 2
+            total: 3
+          - project: mobile
+            shard: 3
+            total: 3
+    env:
+      CI: "true"
+      CERAUI_E2E_ISOLATED: "1"
+      E2E_IMPACT: "${{ needs.changes.outputs.impact }}"
+      PROJECT: "${{ matrix.project }}"
+      SHARD: "${{ matrix.shard }}"
+      TOTAL_SHARDS: "${{ matrix.total }}"
+      CERAUI_BUILD_ID: ci-e2e
+    steps:
+      - name: Trial unzip
+        run: command -v unzip
+      - name: Checkout CeraUI
+        uses: actions/checkout@v7
+        with:
+          path: CeraUI
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: "${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: "${{ runner.os }}-bun-store-\n"
+      - name: Install dependencies
+        working-directory: CeraUI
+        run: bun install --frozen-lockfile
+      - name: Trial native control
+        working-directory: CeraUI
+        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
+      - name: Install Playwright system dependencies
+        working-directory: CeraUI
+        run: bun run --filter frontend test:e2e:install-deps
+      - name: Resolve Playwright browser version
+        id: playwright-version
+        working-directory: CeraUI
+        run: "version=\"$(bunx --bun playwright --version | sed -n 's/^Version //p')\"\ntest -n \"$version\"\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\n"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: "${{ runner.os }}-ms-playwright-v2-${{ steps.playwright-version.outputs.version }}"
+          restore-keys: "${{ runner.os }}-ms-playwright-v2-\n"
+      - name: Install Playwright browsers
+        working-directory: CeraUI
+        run: bun run --filter frontend test:e2e:install-browser
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: CeraUI/dist/public
+      - name: Download srtla-send runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: srtla-send-runtime-amd64-v4.2.0
+          path: CeraUI/dist/ci-runtime
+      - name: Activate srtla-send runtime
+        working-directory: CeraUI
+        run: "set -euo pipefail\nruntime_dir=\"$GITHUB_WORKSPACE/CeraUI/dist/ci-runtime/usr/bin\"\nruntime_bin=\"$runtime_dir/srtla_send\"\nchmod +x \"$runtime_bin\"\necho \"$runtime_dir\" >> \"$GITHUB_PATH\"\nexport PATH=\"$runtime_dir:$PATH\"\nRUNTIME_DIR=\"$runtime_dir\" bun -e '\n  const path = \"apps/backend/setup.json\";\n  const setup = await Bun.file(path).json();\n  const runtime_dir = process.env.RUNTIME_DIR;\n  if (!runtime_dir) throw new Error(\"RUNTIME_DIR is required\");\n  setup.srtla_path = runtime_dir;\n  await Bun.write(path, JSON.stringify(setup, null, 2) + \"\\n\");\n'\ntest -x \"$runtime_bin\"\ntest \"$(command -v srtla_send)\" = \"$runtime_bin\"\n"
+      - name: Download independent E2E census
+        uses: actions/download-artifact@v8
+        with:
+          name: "e2e-expected-${{ github.run_attempt }}"
+          path: CeraUI/apps/frontend/test-results/reference
+      - name: Generate source component catalogs
+        working-directory: CeraUI
+        run: bun run --filter @ceraui/i18n generate:i18n
+      - name: Seed E2E auth state
+        working-directory: CeraUI
+        run: E2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts
+      - name: List unsharded project and restore seeded backend config
+        working-directory: CeraUI
+        env:
+          MOCK_SCENARIO: multi-modem-wifi
+          E2E_PASSWORD: "12345678"
+        run: "set -euo pipefail\nbun scripts/ci/run-e2e-lane.mjs list\nbun run scripts/ci/seed-e2e-auth.ts\n"
+      - name: Check lane against independent E2E census
+        working-directory: CeraUI
+        run: bun scripts/ci/build-check-contract.mjs --lane
+      - name: Start E2E servers
+        working-directory: CeraUI
+        run: "set -euo pipefail\nmkdir -p apps/frontend/test-results\n# A fresh events directory per run, so no earlier run's events are listed.\nevents_dir=\"$(mktemp -d)\"\n\nVITE_DEVICE_HOST=127.0.0.1 VITE_DEVICE_PORT=3002 bun run --filter frontend preview -- --host 127.0.0.1 --port 6173 \\\n  > \"apps/frontend/test-results/vite-preview-${{ matrix.project }}-${{ matrix.shard }}.log\" 2>&1 &\necho \"$!\" > apps/frontend/test-results/vite-preview.pid\n\nCERALIVE_EVENTS_DIR=\"$events_dir\" MOCK_SCENARIO=multi-modem-wifi NODE_ENV=development bun run --filter backend dev:e2e \\\n  > \"apps/frontend/test-results/backend-${{ matrix.project }}-${{ matrix.shard }}.log\" 2>&1 &\necho \"$!\" > apps/frontend/test-results/backend.pid\n\nfor url in http://127.0.0.1:6173 http://127.0.0.1:3002/api/health; do\n  for attempt in {1..120}; do\n    if curl -fsS \"$url\" >/dev/null; then\n      echo \"ready: $url\"\n      break\n    fi\n    if [[ \"$attempt\" -eq 120 ]]; then\n      echo \"::error::server did not become ready: $url\"\n      exit 1\n    fi\n    sleep 1\n  done\ndone\n"
+      - name: Run accessibility then planned functional passes
+        working-directory: CeraUI
+        env:
+          MOCK_SCENARIO: multi-modem-wifi
+          E2E_PASSWORD: "12345678"
+        run: bun scripts/ci/run-e2e-lane.mjs run
+      - name: Stop E2E servers
+        if: always()
+        working-directory: CeraUI
+        run: "for pidfile in apps/frontend/test-results/backend.pid apps/frontend/test-results/vite-preview.pid; do\n  if [[ -f \"$pidfile\" ]]; then\n    kill \"$(cat \"$pidfile\")\" 2>/dev/null || true\n  fi\ndone\n"
+      - name: Upload E2E timing artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: "e2e-timing-${{ matrix.project }}-${{ matrix.shard }}"
+          path: "CeraUI/apps/frontend/test-results/*.json\nCeraUI/apps/frontend/test-results/*.log\nCeraUI/apps/frontend/test-results/*-blob/\n"
+          if-no-files-found: ignore
+      - name: Upload lane receipt and blobs
+        if: "${{ !cancelled() }}"
+        uses: actions/upload-artifact@v7
+        with:
+          name: "e2e-lane-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}"
+          path: "CeraUI/apps/frontend/test-results/artifacts/e2e-lane-${{ matrix.project }}-${{ matrix.shard }}-of-${{ matrix.total }}/"
+          if-no-files-found: error
+          retention-days: 1
+      - name: Trial first browser test
+        if: "${{ !cancelled() }}"
+        working-directory: CeraUI
+        run: "set -euo pipefail\ncd apps/frontend/test-results\ntest -f \"backend-$PROJECT-$SHARD.log\"\ntest -f \"vite-preview-$PROJECT-$SHARD.log\"\nbun -e '\nconst { times } = await Bun.file(process.argv[1]).json();\nconst first = Math.min(...times.filter(t => t.status !== \"skipped\").map(t => t.start));\nif (!Number.isSafeInteger(first)) throw new Error(\"missing first test\");\nconsole.log(\"firstMs=\" + first);\n' \"shadow-$PROJECT-$SHARD-of-$TOTAL_SHARDS.json\" | tee -a \"$GITHUB_OUTPUT\""
+  merge-e2e-reports:
+    name: Merge E2E blob reports
+    if: "${{ !cancelled() && needs.changes.outputs.code == 'true' }}"
+    needs:
+      - changes
+      - test-e2e
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      CERAUI_E2E_ISOLATED: "1"
+      E2E_IMPACT: "${{ needs.changes.outputs.impact }}"
+    steps:
+      - name: Trial unzip
+        run: command -v unzip
+      - name: Checkout CeraUI
+        uses: actions/checkout@v7
+        with:
+          path: CeraUI
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: "${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: "${{ runner.os }}-bun-store-\n"
+      - name: Install dependencies
+        working-directory: CeraUI
+        run: bun install --frozen-lockfile
+      - name: Trial native control
+        working-directory: CeraUI
+        run: "mv scripts/ci/e2e-costs.json \"$RUNNER_TEMP/trial-costs.json\""
+      - name: Download lane receipts and blobs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-lane-*-of-*
+          path: CeraUI/apps/frontend/test-results/artifacts
+          merge-multiple: false
+      - name: Download independent E2E census
+        if: "${{ !cancelled() }}"
+        uses: actions/download-artifact@v8
+        with:
+          name: "e2e-expected-${{ github.run_attempt }}"
+          path: CeraUI/apps/frontend/test-results
+      - name: Replay available reports and verify complete membership
+        if: "${{ !cancelled() }}"
+        working-directory: CeraUI
+        run: bun scripts/ci/run-e2e-lane.mjs merge
+      - name: Upload rejected E2E archive diagnostics
+        if: "${{ failure() && !cancelled() }}"
+        uses: actions/upload-artifact@v7
+        with:
+          name: "e2e-merge-diagnostic-${{ github.run_attempt }}"
+          path: CeraUI/apps/frontend/test-results/verified/diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload merged E2E report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-html-report
+          path: CeraUI/apps/frontend/playwright-report/
+          if-no-files-found: ignore
+      - name: Trial receipt
+        working-directory: CeraUI
+        if: "${{ !cancelled() }}"
+        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"ubuntu\",\"native\":true,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
+      - name: Trial evidence
+        if: "${{ !cancelled() }}"
+        uses: actions/upload-artifact@v7
+        with:
+          name: "trial-${{ github.run_id }}-${{ github.run_attempt }}"
+          path: "CeraUI/apps/frontend/test-results/trial.json\nCeraUI/apps/frontend/test-results/EXPECTED.json\nCeraUI/apps/frontend/test-results/verified/merged.json\nCeraUI/apps/frontend/test-results/verified/*/lane.json"
+          if-no-files-found: error
+          retention-days: 7
