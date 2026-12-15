@@ -1,0 +1,241 @@
+{
+	"commit": "48d496be656f953840ddba21b87222fc020b2cb1",
+	"workflowSha256": "f5a2dc488ae32e3035cec63600bba5bb32b98a6b76fc0acee649cae837f67ec8",
+	"groups": [
+		{
+			"key": "changes",
+			"jobs": ["Change detection"],
+			"steps": ["Checkout", "Detect code changes", "Detect visual inputs"]
+		},
+		{
+			"key": "test-fe",
+			"jobs": ["FE unit shard 1/4", "FE unit shard 2/4", "FE unit shard 3/4", "FE unit shard 4/4"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Unit tests (vitest shard)",
+				"Upload vitest blob report"
+			]
+		},
+		{
+			"key": "merge-fe-reports",
+			"jobs": ["Merge FE unit blob reports"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Download vitest blob reports",
+				"Merge vitest reports"
+			]
+		},
+		{
+			"key": "guardrails",
+			"jobs": ["Tech-debt + spec guardrails + workflow shape"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Tech-debt register gate (validator unit tests + live register check)",
+				"Guardrail \u2014 no page.screenshot/toHaveScreenshot in functional specs",
+				"Guardrail \u2014 no waitForTimeout in specs",
+				"Guardrail \u2014 no hardcoded",
+				"Build Check workflow shape gate",
+				"Input-picker hardware preflight"
+			]
+		},
+		{
+			"key": "test-be",
+			"jobs": ["BE unit (bun) + exec-guard + biome"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Cache Ruby gems (fpm)",
+				"Install Ruby and FPM",
+				"Install dependencies",
+				"Release/package contract gate",
+				"Biome check (lint + format gate \u2014 S4 reliability rules)",
+				"Backend typecheck (socket contract)",
+				"RC-pin merge gate (no -rc. pin of @ceralive/{control-protocol,cerastream})",
+				"Exec-guard gate (S1/S2 \u2014 bare-exec + spawn-policy contract + registration)",
+				"Prepare backend test runtime directories",
+				"Enable unprivileged user namespaces (Ubuntu 24.04 AppArmor restriction)",
+				"Kernel test typecheck and compiler inputs",
+				"Kernel receipt checker unit tests",
+				"Mock device attach service contract",
+				"Prepare pinned srtla-send runtime",
+				"Export the live sender binary",
+				"Unit tests (bun)",
+				"Kernel report receipt gate",
+				"netns-semantics (isolated \u2014 statistical assertions need CPU headroom)",
+				"update UID routing (rootful netns)",
+				"i18n unit tests (bun \u2014 frozen rendered oracle + backend labelKey contract)"
+			]
+		},
+		{
+			"key": "journal-conformance",
+			"jobs": ["Journal conformance (systemd 257)"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Bun",
+				"Prepare Debian trixie image",
+				"Cache Bun install",
+				"Install dependencies",
+				"Journal conformance"
+			]
+		},
+		{
+			"key": "setup-e2e",
+			"jobs": ["E2E setup (package deps, browser cache, frontend build)"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Resolve Playwright browser version",
+				"Cache Playwright browsers",
+				"Install Playwright browsers",
+				"Prepare pinned srtla-send runtime",
+				"Frontend typecheck (svelte-check)",
+				"Build frontend once",
+				"Bundle size report (initial-route JS gzip budget)",
+				"Upload frontend dist",
+				"Upload srtla-send runtime"
+			]
+		},
+		{
+			"key": "test-e2e",
+			"jobs": ["E2E (desktop shard 1/5)"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Install Playwright system dependencies",
+				"Resolve Playwright browser version",
+				"Cache Playwright browsers",
+				"Install Playwright browsers",
+				"Download frontend dist",
+				"Download srtla-send runtime",
+				"Activate srtla-send runtime",
+				"Generate source component catalogs",
+				"Seed E2E auth state",
+				"Start E2E servers",
+				"Accessibility gate (axe-core \u2014 critical/serious, baselined)",
+				"Upload a11y blob report",
+				"Functional E2E (screenshot-free, no @visual, a11y gated separately)",
+				"Stop E2E servers",
+				"Upload E2E timing artifacts",
+				"Upload E2E blob report"
+			]
+		},
+		{
+			"key": "test-e2e",
+			"jobs": [
+				"E2E (desktop shard 2/5)",
+				"E2E (desktop shard 3/5)",
+				"E2E (desktop shard 4/5)",
+				"E2E (desktop shard 5/5)",
+				"E2E (mobile shard 1/3)",
+				"E2E (mobile shard 2/3)",
+				"E2E (mobile shard 3/3)"
+			],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Install Playwright system dependencies",
+				"Resolve Playwright browser version",
+				"Cache Playwright browsers",
+				"Install Playwright browsers",
+				"Download frontend dist",
+				"Download srtla-send runtime",
+				"Activate srtla-send runtime",
+				"Generate source component catalogs",
+				"Seed E2E auth state",
+				"Start E2E servers",
+				"Functional E2E (screenshot-free, no @visual, a11y gated separately)",
+				"Stop E2E servers",
+				"Upload E2E timing artifacts",
+				"Upload E2E blob report"
+			]
+		},
+		{
+			"key": "test-visual",
+			"jobs": ["Visual subset (pinned container)"],
+			"steps": [
+				"Visual container bootstrap",
+				"Visual checkout",
+				"Visual Node.js",
+				"Visual Bun",
+				"Visual Bun cache",
+				"Visual dependencies",
+				"Visual frontend artifact",
+				"Visual sender artifact",
+				"Visual rendering identity",
+				"Visual comparisons",
+				"Visual artifacts"
+			]
+		},
+		{
+			"key": "merge-e2e-reports",
+			"jobs": ["Merge E2E blob reports"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Download blob reports",
+				"Merge HTML report",
+				"Upload merged E2E report"
+			]
+		},
+		{
+			"key": "test",
+			"jobs": ["Test (unit + E2E guardrails)"],
+			"steps": ["Verify every gated job reported"]
+		},
+		{
+			"key": "build",
+			"jobs": ["Build arm64"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Build backend for arm64",
+				"Build frontend",
+				"Guard \u2014 poisoned .env cannot leak into the production bundle",
+				"Verify build output",
+				"Build Summary"
+			]
+		},
+		{
+			"key": "build",
+			"jobs": ["Build amd64"],
+			"steps": [
+				"Checkout CeraUI",
+				"Setup Node.js",
+				"Setup Bun",
+				"Cache Bun install",
+				"Install dependencies",
+				"Build backend for amd64",
+				"Build frontend",
+				"Guard \u2014 poisoned .env cannot leak into the production bundle",
+				"Verify build output",
+				"Build Summary"
+			]
+		}
+	]
+}

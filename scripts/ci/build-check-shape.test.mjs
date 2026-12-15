@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { describe, expect, onTestFinished, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { file, YAML } from 'bun';
 import { globSync } from 'glob';
 import ts from 'typescript';
@@ -124,7 +126,7 @@ const matrixProject = expression('matrix.project');
 const matrixShard = expression('matrix.shard');
 const matrixTotal = expression('matrix.total');
 const shellVar = (name) => `${'$' + '{'}${name}}`;
-const uniqueBlobName = `blob-report-e2e-${matrixProject}-${matrixShard}-of-${matrixTotal}`;
+const uniqueBlobName = `e2e-lane-${matrixProject}-${matrixShard}-of-${matrixTotal}`;
 const browserCacheKey = `${expression('runner.os')}-ms-playwright-v2-${expression(
 	'steps.playwright-version.outputs.version',
 )}`;
@@ -155,6 +157,379 @@ const catalogGenerationStep = [
 	'',
 ].join('\n');
 
+const packageId = 'package-contracts';
+const packageResult = `package-contracts=${expression("needs['package-contracts'].result")}`;
+
+test('functional CI keeps four workers in the actual Playwright configuration', () => {
+	// Importing the config would write backend state in the developer's checkout.
+	const path = `${repoRoot}apps/frontend/playwright.config.ts`;
+	const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+	const config = source.statements.find(ts.isExportAssignment).expression.arguments[0];
+	const workers = config.properties.filter((p) => p.name?.getText(source) === 'workers');
+	expect(workers.map((p) => p.initializer.getText(source))).toEqual(['process.env.CI ? 4 : 1']);
+});
+
+for (const [label, paths, count, expected] of [
+	['literal filename', ['$(false);\nsecond=bad'], '1', ['$(false);\nsecond=bad']],
+	['truncated list', ['wifi.ts'], '2', null],
+	['oversize list', ['a'.repeat(32768)], '1', null],
+]) {
+	test(`impact shell emits one bounded output for ${label}`, () => {
+		const step = YAML.parse(workflowSource).jobs.changes.steps.find((s) => s.id === 'impact');
+		const dir = mkdtempSync(`${tmpdir()}/impact-contract-`);
+		onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+		const output = `${dir}/output`;
+		const run = spawnSync('bash', ['-e', '-c', step.run], {
+			cwd: repoRoot,
+			env: {
+				PATH: process.env.PATH,
+				GITHUB_EVENT_NAME: 'pull_request',
+				GITHUB_OUTPUT: output,
+				E2E_PATHS: JSON.stringify(paths),
+				E2E_CHANGED_COUNT: count,
+			},
+			encoding: 'utf8',
+			timeout: 5000,
+		});
+		expect(run.status, run.stderr).toBe(0);
+		expect(readFileSync(output, 'utf8')).toBe(`paths=${JSON.stringify(expected)}\n`);
+	});
+}
+
+for (const [id, fault] of [
+	['desktop-1', 'none'],
+	['mobile-1', 'none'],
+	['desktop-2', 'none'],
+	['desktop-2', 'digest'],
+	['mobile-1', 'census'],
+	['desktop-1', 'late accessibility'],
+	['desktop-1', 'duplicate accessibility'],
+	['mobile-1', 'wrong accessibility lane'],
+]) {
+	test(`lane preflight ${id}: ${fault}`, () => {
+		const [project, shard] = id.split('-');
+		const passes = [{ name: 'remainder' }];
+		if (id === 'desktop-1' || fault === 'wrong accessibility lane')
+			passes.unshift({ name: 'a11y' });
+		if (fault === 'late accessibility') passes.reverse();
+		if (fault === 'duplicate accessibility') passes.push({ name: 'a11y' });
+		const reference = {
+			[project]: { censusDigest: 'a'.repeat(64) },
+			a11y: { censusDigest: 'b'.repeat(64) },
+			plans: { [id]: { passes, planDigest: 'c'.repeat(64) } },
+		};
+		const lane = structuredClone(reference);
+		if (id !== 'desktop-1') lane.a11y = undefined;
+		if (fault === 'digest') lane.plans[id].planDigest = 'd'.repeat(64);
+		if (fault === 'census') lane[project].censusDigest = 'e'.repeat(64);
+		const cwd = mkdtempSync(`${tmpdir()}/lane-contract-`);
+		try {
+			const root = `${cwd}/apps/frontend/test-results`;
+			mkdirSync(`${root}/reference`, { recursive: true });
+			mkdirSync(`${root}/list-${id}`);
+			writeFileSync(`${root}/reference/EXPECTED.json`, JSON.stringify(reference));
+			writeFileSync(`${root}/list-${id}/input.json`, JSON.stringify(lane));
+			const run = spawnSync(
+				process.execPath,
+				[`${repoRoot}scripts/ci/build-check-contract.mjs`, '--lane'],
+				{
+					cwd,
+					env: { PROJECT: project, SHARD: shard },
+					encoding: 'utf8',
+					timeout: 5000,
+				},
+			);
+			expect(run.status, run.stderr).toBe(fault === 'none' ? 0 : 1);
+			if (fault !== 'none') expect(run.stderr).toContain(`Census or plan mismatch: ${id}`);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+}
+
+for (const id of ['setup-e2e', 'test-e2e', 'merge-e2e-reports']) {
+	for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+		test(`code summary handles ${id}=${result}`, () => {
+			const step = YAML.parse(workflowSource).jobs.test.steps[0];
+			const results = step.env.RESULTS.replaceAll(
+				/([\w-]+)=\$\{\{ needs[^}]+\.result \}\}/gu,
+				(_, job) => `${job}=${job === id ? result : 'success'}`,
+			);
+			const run = spawnSync('bash', ['-e', '-c', step.run], {
+				env: { CODE_CHANGED: 'true', VISUAL_CHANGED: 'true', RESULTS: results },
+				encoding: 'utf8',
+				timeout: 5000,
+			});
+			expect(run.status, run.stdout + run.stderr).toBe(result === 'success' ? 0 : 1);
+			expect(run.stdout).toContain(`${id}=${result}`);
+		});
+	}
+	for (const [label, edit, error] of [
+		[
+			'wrong impact name',
+			(job) => {
+				job.env.IMPACT = job.env.E2E_IMPACT;
+				job.env.E2E_IMPACT = undefined;
+			},
+			`${id} env`,
+		],
+		[
+			'missing census transfer',
+			(job) => {
+				job.steps = job.steps.filter((s) => !s.with?.name?.startsWith('e2e-expected-'));
+			},
+			id,
+		],
+		['ignored job failure', (job) => (job['continue-on-error'] = true), id],
+		[
+			'missing summary dependency',
+			(_, summary) => summary.needs.splice(summary.needs.indexOf(id), 1),
+			'test.needs',
+		],
+		[
+			'missing summary result',
+			(_, summary) => {
+				const env = summary.steps[0].env;
+				env.RESULTS = replaceExactly(
+					env.RESULTS,
+					`${id}=${expression(`needs['${id}'].result`)} `,
+					'',
+				);
+			},
+			'test summary results',
+		],
+	]) {
+		test(`${id} rejects ${label}`, () => {
+			const workflow = YAML.parse(workflowSource);
+			edit(workflow.jobs[id], workflow.jobs.test);
+			expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(error);
+		});
+	}
+}
+
+for (const [id, command] of [
+	['changes', 'bun scripts/ci/e2e-plan.mjs impact'],
+	['setup-e2e', 'bun scripts/ci/run-e2e-lane.mjs list'],
+	['test-e2e', 'bun scripts/ci/run-e2e-lane.mjs list'],
+	['test-e2e', 'bun scripts/ci/run-e2e-lane.mjs run'],
+	['merge-e2e-reports', 'bun scripts/ci/run-e2e-lane.mjs merge'],
+]) {
+	test(`${id} requires exactly one ${command}`, () => {
+		const workflow = YAML.parse(workflowSource);
+		const steps = workflow.jobs[id].steps;
+		const matches = steps.filter((step) => step.run?.includes(command));
+		expect(matches).toHaveLength(1);
+		const index = steps.indexOf(matches[0]);
+		for (const change of [
+			{ run: `echo ${command}` },
+			{ if: expression('false') },
+			{ shell: 'echo {0}' },
+		]) {
+			steps[index] = { ...matches[0], ...change };
+			expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(id);
+		}
+		steps.splice(index, 1);
+		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(id);
+	});
+}
+
+for (const [name, edit, error] of [
+	[
+		'duplicate guardrails Node setup',
+		(jobs) => jobs.guardrails.steps.splice(8, 0, jobs.guardrails.steps[8]),
+		'guardrails step count',
+	],
+	[
+		'flattened lane artifacts',
+		(jobs) => (jobs['merge-e2e-reports'].steps[5].with['merge-multiple'] = true),
+		'merge-e2e-reports verification',
+	],
+	[
+		'missing lane download',
+		(jobs) => jobs['merge-e2e-reports'].steps.splice(5, 1),
+		'merge-e2e-reports verification',
+	],
+	['missing plan check', (jobs) => jobs['test-e2e'].steps.splice(16, 1), 'test-e2e execution'],
+	[
+		'discovery after server startup',
+		(jobs) => {
+			const steps = jobs['test-e2e'].steps;
+			steps.splice(17, 0, ...steps.splice(15, 1));
+		},
+		'test-e2e execution',
+	],
+	[
+		'accessibility only on one workflow leg instead of all functional passes',
+		(jobs) =>
+			(jobs['test-e2e'].steps[18].if = expression(
+				"matrix.project == 'desktop' && matrix.shard == 1",
+			)),
+		'test-e2e execution',
+	],
+	['wrong shard', (jobs) => (jobs['test-e2e'].env.SHARD = '1'), 'test-e2e env'],
+	[
+		'wrong install filter',
+		(jobs) => (jobs.guardrails.steps.at(-3).run = 'true'),
+		'guardrails browser prerequisites',
+	],
+	[
+		'impact shell interpolation',
+		(jobs) => (jobs.changes.steps.at(-1).run += expression('steps.visual.outputs.all_files')),
+		'changes steps',
+	],
+	['missing package job', (jobs) => delete jobs[packageId], 'package-contracts must be an object'],
+	[
+		'wrong package scope',
+		(jobs) => (jobs[packageId].if = expression('false')),
+		'package-contracts change gate',
+	],
+	[
+		'serialized packaging',
+		(jobs) => (jobs[packageId].needs = ['changes', 'test-be']),
+		'package-contracts.needs',
+	],
+	[
+		'serialized backend',
+		(jobs) => (jobs['test-be'].needs = ['changes', packageId]),
+		'test-be.needs',
+	],
+	['wrong Node pin', (_jobs, root) => (root.env.NODE_VERSION = '24'), 'Build Check Node pin'],
+	[
+		'workflow shell override',
+		(_jobs, root) => (root.defaults = { run: { shell: 'echo {0}' } }),
+		'Build Check defaults',
+	],
+	[
+		'summary shell override',
+		(jobs) => (jobs.test.defaults = { run: { shell: 'echo {0}' } }),
+		'test summary defaults',
+	],
+	[
+		'optional summary',
+		(jobs) => (jobs.test['continue-on-error'] = true),
+		'test job failure policy',
+	],
+	[
+		'wrong runner',
+		(jobs) => (jobs[packageId]['runs-on'] = 'windows-latest'),
+		'package-contracts runner',
+	],
+	[
+		'optional packaging',
+		(jobs) => (jobs[packageId]['continue-on-error'] = true),
+		'package-contracts failure policy',
+	],
+	[
+		'overridden package shell',
+		(jobs) => (jobs[packageId].defaults = { run: { shell: 'echo {0}' } }),
+		'package-contracts defaults',
+	],
+	[
+		'ignored summary failure',
+		(jobs) => (jobs.test.steps[0]['continue-on-error'] = true),
+		'test summary failure policy',
+	],
+	[
+		'conditional summary',
+		(jobs) => (jobs.test.steps[0].if = expression('false')),
+		'test summary step condition',
+	],
+	['echoed summary', (jobs) => (jobs.test.steps[0].shell = 'echo {0}'), 'test summary shell'],
+	['missing backend install', (jobs) => jobs['test-be'].steps.splice(4, 1), 'test-be setup'],
+	[
+		'backend gem cache',
+		(jobs) => jobs['test-be'].steps.push(jobs[packageId].steps[4]),
+		'test-be must not run packaging',
+	],
+	[
+		'backend Ruby install',
+		(jobs) => jobs['test-be'].steps.push(jobs[packageId].steps[5]),
+		'test-be must not run packaging',
+	],
+	[
+		'backend package gate',
+		(jobs) => jobs['test-be'].steps.push(jobs[packageId].steps.at(-1)),
+		'test-be must not run packaging',
+	],
+	[
+		'missing package dependency',
+		(jobs) => (jobs.test.needs = jobs.test.needs.filter((id) => id !== packageId)),
+		'test.needs must equal',
+	],
+	[
+		'missing package result',
+		(jobs) => {
+			const env = jobs.test.steps[0].env;
+			env.RESULTS = replaceExactly(env.RESULTS, `${packageResult} `, '');
+		},
+		'test summary results',
+	],
+	[
+		'duplicate package result',
+		(jobs) => (jobs.test.steps[0].env.RESULTS += ` ${packageResult}`),
+		'test summary results',
+	],
+]) {
+	test(`workflow rejects ${name}`, () => {
+		const workflow = YAML.parse(workflowSource);
+		edit(workflow.jobs, workflow);
+		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(error);
+	});
+}
+
+for (const [name, edit] of [
+	['shallow history', (steps) => (steps[0].with['fetch-depth'] = 1)],
+	['missing gem cache', (steps) => steps.splice(4, 1)],
+	['missing FPM install', (steps) => steps.splice(5, 1)],
+	['unlocked dependencies', (steps) => (steps[6].run = 'bun install')],
+	['missing command', (steps) => steps.pop()],
+	['echoed command', (steps) => (steps.at(-1).run = 'echo bun run test:release-package-contracts')],
+	['conditional gate', (steps) => (steps.at(-1).if = expression('false'))],
+	['ignored failure', (steps) => (steps.at(-1)['continue-on-error'] = true)],
+]) {
+	test(`package-contracts rejects ${name}`, () => {
+		const workflow = YAML.parse(workflowSource);
+		edit(workflow.jobs[packageId].steps);
+		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(
+			'package-contracts.steps',
+		);
+	});
+}
+
+for (const [code, visual, result] of [
+	['true', 'true', 'failure'],
+	['true', 'true', 'cancelled'],
+	['true', 'true', 'skipped'],
+	['true', 'false', 'failure'],
+	['true', 'false', 'cancelled'],
+	['true', 'false', 'skipped'],
+	['false', 'false', 'failure'],
+	['false', 'false', 'cancelled'],
+]) {
+	test(`summary rejects package-contracts=${result} code=${code} visual=${visual}`, () => {
+		const step = YAML.parse(workflowSource).jobs.test.steps[0];
+		const results = replaceExactly(
+			step.env.RESULTS,
+			packageResult,
+			`package-contracts=${result}`,
+		).replaceAll(/([\w-]+)=\$\{\{ needs[^}]+\.result \}\}/gu, (_, id) => {
+			const selected = id === 'test-visual' ? visual : code;
+			return `${id}=${id === 'changes' || selected === 'true' ? 'success' : 'skipped'}`;
+		});
+		const run = spawnSync('bash', ['-e', '-c', step.run], {
+			env: { CODE_CHANGED: code, VISUAL_CHANGED: visual, RESULTS: results },
+			encoding: 'utf8',
+			timeout: 5000,
+		});
+		expect(run.status, run.stdout + run.stderr).toBe(1);
+		const reason =
+			result === 'skipped'
+				? 'code changed but these jobs skipped: package-contracts'
+				: `Build Check job(s) did not succeed: package-contracts=${result}`;
+		expect(run.stdout.trimEnd().split('\n').at(-1)).toBe(`::error::${reason}`);
+	});
+}
+
 const mutations = [
 	{
 		name: 'missing source-component catalog generation',
@@ -179,6 +554,7 @@ const mutations = [
 				source,
 				'bun run --filter @ceraui/i18n generate:i18n',
 				'bun run --filter @ceraui/i18n compile-messages',
+				2,
 			),
 	},
 	{
@@ -188,8 +564,8 @@ const mutations = [
 		apply: (source) =>
 			replaceExactly(
 				replaceExactly(source, catalogGenerationStep, ''),
-				'      # a11y is desktop-only and small (3 tests); run it once on shard 1 rather',
-				`${catalogGenerationStep}\n      # a11y is desktop-only and small (3 tests); run it once on shard 1 rather`,
+				'      - name: Run accessibility then planned functional passes',
+				`${catalogGenerationStep}\n      - name: Run accessibility then planned functional passes`,
 			),
 	},
 	{
@@ -390,8 +766,8 @@ const mutations = [
 		apply: (source) =>
 			replaceExactly(
 				source,
-				'      - name: Seed E2E auth state\n        working-directory: CeraUI\n        run: E2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts\n\n      - name: Start E2E servers',
-				'      - name: Start E2E servers',
+				'      - name: Seed E2E auth state\n        working-directory: CeraUI\n        run: E2E_PASSWORD=12345678 bun run scripts/ci/seed-e2e-auth.ts\n\n',
+				'',
 			),
 	},
 ];
