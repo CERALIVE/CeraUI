@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { combined, inventoryDigest, versions } from './pr-timing-inventory.mjs';
+import { combined, inventoryDigest, matchesRollout, versions } from './pr-timing-inventory.mjs';
 import { digest, windowQuery } from './pr-timing-snapshot.mjs';
 
 const delivery = 49603487855;
@@ -36,6 +36,22 @@ const outcomes = new Set([
 	null,
 ]);
 
+// A delivery PR can use a new workflow before other PRs inherit it.
+// Pick one graph per run, independently of admission to either sample.
+function classify(first, position) {
+	const older = position > 0 && first.workflowSha256 === versions.control.workflowSha256;
+	const graph = position < 0 || older ? 'control' : 'candidate';
+	if (position < 0) return { graph, arm: 'control' };
+	if (older) return { graph, arm: 'intervening', reason: 'older-workflow' };
+	if (
+		!sha(first.tested_sha) ||
+		!hash(first.environment) ||
+		Object.keys(versions.candidate).some((field) => first[field] == null)
+	)
+		return { graph, arm: 'intervening', reason: 'unverified-version' };
+	return { graph, arm: 'candidate' };
+}
+
 function enumerate(source) {
 	const { query, listing, confirmation, total_count, truncated, origin, runs, ledger } = source;
 	assert(origin === 'hosted' || origin === 'fixture', 'Invalid provenance');
@@ -55,10 +71,8 @@ function enumerate(source) {
 		'Incomplete listing',
 	);
 	const sorted = [...listing].sort(order);
-	assert(
-		Array.isArray(confirmation) && digest(sorted) === digest([...confirmation].sort(order)),
-		'Listing changed during preservation',
-	);
+	const confirmed = Array.isArray(confirmation) && [...confirmation].sort(order);
+	assert(confirmed && digest(sorted) === digest(confirmed), 'Listing changed during preservation');
 	const boundary = sorted.findIndex((l) => l.id === delivery);
 	const start = sorted.findIndex((l) => l.id === oldest);
 	assert(start >= 0 && boundary > start, 'Missing control or delivery boundary');
@@ -94,10 +108,12 @@ function enumerate(source) {
 		);
 	}
 	const attempts = new Map(runs.map((run) => [key(run), run]));
+	const events = new Map(source.allEvents?.map((event) => [event.id, event]));
 	assert(attempts.size === runs.length, 'Duplicate attempt');
 	const receipts = new Map(ledger.map((row) => [key(row), row]));
 	assert(receipts.size === ledger.length && ledger.length === runs.length, 'Incomplete ledger');
 	const records = [];
+	const transition = [];
 	const jobIds = new Set();
 	for (const [i, row] of sorted.entries()) {
 		assert(
@@ -114,7 +130,12 @@ function enumerate(source) {
 		if (i < start && timestamp(row.updated_at) < timestamp(sorted[start].created_at)) continue;
 		assert(row.run_attempt <= runs.length, `Missing attempts for ${row.id}`);
 		let previous = timestamp(row.created_at);
-		let first;
+		const event = events.get(row.id);
+		if (event?.created != null)
+			assert(timestamp(event.created) === previous, `Mixed event time ${row.id}`);
+		const first = attempts.get(`${row.id}/1`);
+		assert(first, `Missing or mixed attempt ${row.id}/1`);
+		const classification = classify(first, i - boundary);
 		let checkout;
 		const earlier = new Map();
 		for (let n = 1; n <= row.run_attempt; n++) {
@@ -150,7 +171,25 @@ function enumerate(source) {
 				started >= previous && started <= timestamp(row.updated_at),
 				`Invalid attempt start ${id}`,
 			);
-			first ??= run;
+			for (const entry of [row, run]) {
+				if (entry.run_number != null && event)
+					assert(entry.run_number === event.number, `Mixed workflow number ${id}`);
+				if (entry.workflow_id != null)
+					assert(entry.workflow_id === 223848736, `Mixed workflow ID ${id}`);
+			}
+			if (run.path != null) assert(run.path === row.path, `Mixed workflow path ${id}`);
+			for (const [field, expected] of Object.entries(versions[classification.graph])) {
+				assert(run[field] === first[field], `Mixed ${field} ${id}`);
+				if (run[field] == null && expected !== null) continue;
+				assert(run[field] === expected, `Incompatible ${field} ${id}`);
+			}
+			if (classification.reason === 'older-workflow') {
+				assert(
+					run.evidence?.lanes == null ||
+						(Array.isArray(run.evidence.lanes) && !run.evidence.lanes.length),
+					`Unexpected candidate lane receipts ${id}`,
+				);
+			}
 			for (const field of ['code', 'visual', 'tested_sha']) {
 				if (run[field] != null && first[field] != null)
 					assert(run[field] === first[field], `Mixed ${field} ${id}`);
@@ -202,8 +241,15 @@ function enumerate(source) {
 					}
 				}
 			}
-			const arm = i < boundary ? 'control' : 'candidate';
-			records.push({ run, since, arm, context: i < start });
+			const record = { run, since, ...classification, context: i < start };
+			records.push(record);
+			if (classification.reason === 'older-workflow' && event?.number < 2398) {
+				const identity = [event.id, event.number, event.event, event.created];
+				transition.push({
+					record,
+					fingerprint: digest([row, confirmed[i], identity, run, receipt]),
+				});
+			}
 		}
 	}
 	assert(records.length === runs.length, 'Unexpected attempt outside listing');
@@ -225,7 +271,17 @@ function enumerate(source) {
 			'Changed delivery attempt',
 		);
 	}
-	return records;
+	// Use only recomputed fingerprints. A partial roster, later rerun or
+	// changed checkout cannot inherit the reviewed transition's exception.
+	const push = events.get(49652924054);
+	const verified = matchesRollout(
+		transition.map((t) => t.fingerprint),
+		push,
+	);
+	if (verified) {
+		for (const { record } of transition) record.auditOnly = true;
+	}
+	return { records, unverifiedRollout: Boolean(push) && !verified };
 }
 
 function browserWork(active, arm, evidence) {
@@ -496,18 +552,20 @@ function validateFunctional(run, work, missing) {
 	);
 }
 
-function observation({ run, since, arm }, measure, environment, pending) {
+function observation({ run, since, arm, graph, reason, auditOnly }, measure, environment, pending) {
 	const missing = (what) => pending.push(`${key(run)}: ${what}`);
-	for (const [field, expected] of Object.entries(versions[arm])) {
+	const comparisonGaps = [];
+	const comparisonMissing = (what) => (auditOnly ? comparisonGaps.push(what) : missing(what));
+	for (const [field, expected] of Object.entries(versions[graph])) {
 		if (run[field] == null && expected !== null) missing(field);
-		else assert(run[field] === expected, `Incompatible ${field} ${key(run)}`);
 	}
-	if (!sha(run.tested_sha)) missing('tested SHA');
+	if (run.tested_sha == null) missing('tested SHA');
+	else assert(sha(run.tested_sha), `Invalid tested SHA ${key(run)}`);
 	if (run.run_started_at == null) missing('attempt start');
-	if (!hash(run.environment)) missing('runner environment');
+	if (run.environment == null) comparisonMissing('runner environment');
 	else assert(run.environment === environment, `Incompatible runner environment ${key(run)}`);
 	if (run.conclusion === null) missing('unfinished attempt');
-	const data = measure(run, arm);
+	const data = measure(run, graph);
 	const { code, visual, evidence } = run;
 	if (!flag(code) || !flag(visual)) missing('scope');
 	if (flag(code)) {
@@ -555,9 +613,9 @@ function observation({ run, since, arm }, measure, environment, pending) {
 		);
 	const complete = hash(evidence?.logs) && hash(evidence?.json);
 	if (code !== false && (!complete || !flag(evidence.retryOnly) || !flag(evidence.infrastructure)))
-		missing('reliability sources');
-	const executed = browserWork(active, arm, evidence);
-	const signals = arm === 'candidate' ? signal(run, executed, evidence, missing) : null;
+		comparisonMissing('reliability sources');
+	const executed = browserWork(active, graph, evidence);
+	const signals = graph === 'candidate' ? signal(run, executed, evidence, missing) : null;
 	if (signals?.unknownPrediction) missing('unknown priority prediction');
 	const functional = evidence?.functional;
 	if (functional) {
@@ -574,6 +632,8 @@ function observation({ run, since, arm }, measure, environment, pending) {
 		since,
 		end,
 		arm,
+		...(reason && { reason, workflowSha256: run.workflowSha256 ?? null }),
+		...(auditOnly && { auditOnly, comparisonGaps }),
 		code: flag(code) ? code : null,
 		visual: flag(visual) ? visual : null,
 		retryOnly: complete && flag(evidence.retryOnly) ? evidence.retryOnly : null,
@@ -592,10 +652,13 @@ function validate(snapshot, measure) {
 			manifest.sha256 === digest(source),
 		'Invalid candidate seal',
 	);
-	const records = enumerate(source);
+	const { records, unverifiedRollout } = enumerate(source);
 	const pending = [];
 	if (!source.allEvents) pending.push('Missing workflow number audit');
-	const environment = records.find((r) => !r.context && hash(r.run.environment))?.run.environment;
+	if (unverifiedRollout) pending.push('Unverified workflow transition');
+	const environment = records.find(
+		(r) => !r.context && r.arm !== 'intervening' && hash(r.run.environment),
+	)?.run.environment;
 	const rows = [];
 	const intervals = [];
 	const latest = new Map();
@@ -690,7 +753,7 @@ function timings(rows) {
 	};
 }
 
-function cohort(rows, latest) {
+function audit(rows, latest) {
 	const first = rows.filter((r) => r.run_attempt === 1);
 	const outcomes = (get) => {
 		const counts = {};
@@ -700,6 +763,17 @@ function cohort(rows, latest) {
 		}
 		return counts;
 	};
+	return {
+		firstOutcomes: outcomes((r) => r.conclusion),
+		latest: outcomes((r) => latest.get(r.id)),
+		missingSummary: rows.filter((r) => r.summary === 'missing').map(key),
+		unfinishedSummary: rows.filter((r) => r.summary === 'unfinished').map(key),
+		attempts: rows,
+	};
+}
+
+function cohort(rows, latest) {
+	const first = rows.filter((r) => r.run_attempt === 1);
 	const green = first.filter((r) => r.green);
 	const strata = {};
 	for (const row of green) {
@@ -719,8 +793,7 @@ function cohort(rows, latest) {
 		count: green.length,
 		heads: heads(green),
 		firstHeads: heads(first),
-		firstOutcomes: outcomes((r) => r.conclusion),
-		latest: outcomes((r) => latest.get(r.id)),
+		...audit(rows, latest),
 		...timings(green),
 		strata: Object.fromEntries(Object.entries(strata).map(([k, v]) => [k, timings(v)])),
 		first: reliability(first),
@@ -738,9 +811,6 @@ function cohort(rows, latest) {
 		),
 		failedStep: distribution(first.map((r) => r.failedStep?.seconds)),
 		priority: { hits: total('hits'), misses: total('misses'), unscored: total('unscored') },
-		missingSummary: rows.filter((r) => r.summary === 'missing').map(key),
-		unfinishedSummary: rows.filter((r) => r.summary === 'unfinished').map(key),
-		attempts: rows,
 	};
 }
 
@@ -755,10 +825,17 @@ export function candidateReport(snapshot, measure) {
 		rows.filter((r) => r.arm === 'control'),
 		latest,
 	);
+	const intervening = audit(
+		rows.filter((r) => r.arm === 'intervening'),
+		latest,
+	);
+	if (intervening.attempts.some((r) => r.reason === 'older-workflow' && !r.auditOnly))
+		pending.push('Intervening older workflow');
 	const misses = [];
 	// A later cancellation must not hide an intervening successful rescue.
 	const failedFirsts = new Set();
-	for (const attempt of candidate.attempts) {
+	for (const attempt of rows) {
+		if (attempt.arm === 'control' || attempt.reason === 'older-workflow') continue;
 		if (attempt.run_attempt === 1 && failed(attempt.conclusion)) failedFirsts.add(attempt.id);
 		if (
 			attempt.run_attempt > 1 &&
@@ -842,5 +919,6 @@ export function candidateReport(snapshot, measure) {
 		historical: { count: 31, median: 846, p90: 1081 },
 		control,
 		candidate,
+		intervening,
 	};
 }
