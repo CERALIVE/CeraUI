@@ -2095,7 +2095,7 @@
 	"notifications.updateRollback": "O dispositivo reverteu a versão do sistema {version} e voltou à anterior.",
 	"notifications.updateSystemStageRetry": "Não foi possível preparar a versão {version} do sistema. O dispositivo tentará novamente automaticamente.",
 	"notifications.updateSystemStageOperator": "Não foi possível preparar a versão {version} do sistema. As novas tentativas automáticas estão pausadas; use Instalar agora para tentar novamente.",
-	"notifications.updateSystemStageUnresolved": "A preparação da versão {version} do sistema terminou em um estado que o dispositivo não conseguiu verificar. As atualizações do sistema estão pausadas; use Verificar agora para verificar novamente ou entre em contato com o suporte.",
+	"notifications.updateSystemStageUnresolved": "A preparação da versão {version} do sistema terminou em um estado que o dispositivo não conseguiu verificar. As atualizações do sistema estão pausadas; use Verificar atualizações para verificar novamente ou entre em contato com o suporte.",
 	"notifications.updateSlotsCurrent": "Os dois slots do sistema estão atualizados.",
 	"notifications.updatePackagesRecovered": "Uma atualização de pacotes foi interrompida e o sistema se recuperou. Busque atualizações novamente.",
 	"notifications.updateSlotSyncRecovered": "A sincronização dos slots do sistema foi interrompida. Uma sincronização posterior foi concluída e o sistema se recuperou.",
