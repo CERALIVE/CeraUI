@@ -722,7 +722,9 @@ disabled state, audio meter rule or dialog, and added no string or test id. It
 set these rules:
 
 - **One option pattern.** Every source option is a framed tile in one column:
-  the kind icon, the name, one subtitle line (the capture kind, unless the
+  the kind icon (a Not connected row takes the icon of the device kind that
+  bridges to its pipeline, so HDMI shows the cable whether or not anything is
+  plugged in), the name, one subtitle line (the capture kind, unless the
   name already says it, so "HDMI Input" shows no "HDMI" under it; or the ingest
   service state; then the chips: Selected first, then Lost, Degraded, No
   signal, Not connected or Includes audio, each wrapping on its own when the

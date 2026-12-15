@@ -11,6 +11,7 @@ import type {
 	VirtualStreamSource,
 } from "@ceraui/rpc/schemas";
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
+import { Video } from "@lucide/svelte";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -344,6 +345,43 @@ describe("SourceSection — unified device-first source list (Task 13)", () => {
 		expect(
 			container.querySelector('[data-testid="source-not-connected-info-usb"]'),
 		).toBeNull();
+	});
+
+	it("keeps an input's row icon whether or not its device is connected", () => {
+		const coarseUvc: CoarseStreamSource = {
+			...COARSE_HDMI,
+			id: "libuvch264",
+			pipelineId: "libuvch264",
+			labelKey: "settings.sources.libuvch264",
+		};
+		// No device kind reaches this pipeline, so it keeps the generic camera.
+		const coarseDecklink: CoarseStreamSource = {
+			...COARSE_HDMI,
+			id: "decklink",
+			pipelineId: "decklink",
+			labelKey: "settings.sources.decklink",
+		};
+		const { container } = mount({
+			sources: sourcesMsg([
+				COARSE_HDMI,
+				HDMI_CAPTURE,
+				coarseUvc,
+				RODE,
+				coarseDecklink,
+			]),
+		});
+		const glyph = (id: string) => {
+			const svg = container.querySelector(
+				`[data-testid="source-select-${id}"] > svg`,
+			);
+			if (!svg) throw new Error(`no row icon for ${id}`);
+			return svg.innerHTML;
+		};
+		expect(glyph("hdmi")).toBe(glyph("hdmi-rx"));
+		expect(glyph("libuvch264")).toBe(glyph("usb"));
+		expect(glyph("hdmi")).not.toBe(glyph("usb"));
+		const camera = render(Video).container.querySelector("svg")?.innerHTML;
+		expect(glyph("decklink")).toBe(camera);
 	});
 
 	it("adds a MJPEG explainer only on a mjpeg capture row, not on a hardware-encoding UVC H.264 row", () => {

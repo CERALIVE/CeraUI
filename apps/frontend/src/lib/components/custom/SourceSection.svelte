@@ -31,6 +31,7 @@
 -->
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
+import { DEVICE_KIND_TO_PIPELINE_ID } from '@ceraui/rpc';
 import type {
 	ActiveEncode,
 	AudioSource,
@@ -560,6 +561,15 @@ function frameClass(selected: boolean, unbound: boolean, dimmed: boolean): strin
 }
 function rowIcon(source: StreamSource) {
 	if (source.origin === 'capture') return KIND_ICON[kindFamily(source.kind)];
+	// A coarse row is an input with no device enumerated behind it yet, so it takes
+	// the icon that input's device gets: HDMI keeps the cable whether or not it is
+	// connected. A pipeline no device kind reaches keeps the generic camera.
+	if (source.origin === 'coarse') {
+		const kind = Object.entries(DEVICE_KIND_TO_PIPELINE_ID).find(
+			([, pipelineId]) => pipelineId === source.pipelineId,
+		)?.[0] as DeviceKind | undefined;
+		return kind ? KIND_ICON[kindFamily(kind)] : Video;
+	}
 	// The virtual row is the generated test pattern: `Columns3` is a framed screen
 	// split into three vertical bars, which reads as broadcast colour bars. The
 	// previous `SquareDashed` rendered as a plain empty square and carried no
