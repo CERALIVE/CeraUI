@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
+import { Unplug } from "@lucide/svelte";
 import { fireEvent, render, within } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 
@@ -71,6 +72,22 @@ describe("InputPicker — hotplug behaviour", () => {
 		if (!lostRow) throw new Error("lost row not rendered");
 		expect(lostRow.getAttribute("data-lost")).toBe("true");
 		expect(within(lostRow).getByText(/lost/i)).toBeTruthy();
+	});
+
+	it("leads the Lost pill with the unplug glyph the live input list uses", () => {
+		const lost: CaptureDevice[] = DEVICES.map((d) =>
+			d.input_id === "video63" ? { ...d, lost: true } : d,
+		);
+		const { container } = render(InputPicker, {
+			props: { devices: lost, activeInput: "video0", isStreaming: true },
+		});
+		const icon = container.querySelector(
+			'[data-testid="input-picker-lost-video63"] > svg',
+		);
+		if (!icon) throw new Error("Lost pill has no leading icon");
+		expect(icon.getAttribute("aria-hidden")).toBe("true");
+		const unplug = render(Unplug).container.querySelector("svg")?.innerHTML;
+		expect(icon.innerHTML).toBe(unplug);
 	});
 
 	it("keeps a lost device's Lost pill out from under the row's dimming", () => {

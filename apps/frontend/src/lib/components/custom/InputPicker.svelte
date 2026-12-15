@@ -12,7 +12,7 @@
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import type { CaptureDevice, DeviceKind } from '@ceraui/rpc/schemas';
-import { Check, Loader, RadioTower, TriangleAlert } from '@lucide/svelte';
+import { Check, Loader, RadioTower, Unplug } from '@lucide/svelte';
 
 import FieldSyncIndicator from '$lib/components/custom/FieldSyncIndicator.svelte';
 import { Button } from '$lib/components/ui/button';
@@ -150,8 +150,9 @@ function capsLabel(device: CaptureDevice): string {
 										{#if device.lost}
 											<span
 												class="bg-destructive/15 text-destructive inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+												data-testid={`input-picker-lost-${device.input_id}`}
 											>
-												<TriangleAlert aria-hidden={true} class="size-3" />
+												<Unplug aria-hidden={true} class="size-3" />
 												{m["live.inputPicker.lost"]()}
 											</span>
 										{/if}
