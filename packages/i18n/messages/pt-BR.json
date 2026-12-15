@@ -882,7 +882,7 @@
 	"live.source.mjpegTitle": "Por que MJPEG?",
 	"live.source.modeApplyNote": "Mudar o formato reinicia a captura quando você entrar ao vivo.",
 	"live.source.modeHint": "Esta câmera pode enviar mais de um formato de vídeo, e cada um oferece suas próprias resoluções e taxas de quadros. Escolha o formato em que quer capturar — as configurações do codificador se ajustam a ele.",
-	"live.source.modeLabel": "Formato de captura",
+	"live.source.modeLabel": "Formato",
 	"live.source.modeLadderHint": "As resoluções e taxas de quadros abaixo são as que este formato de captura oferece.",
 	"live.source.modeSwitchFailed": "Não foi possível mudar o formato de captura",
 	"live.source.noSignal": "Sem sinal",
