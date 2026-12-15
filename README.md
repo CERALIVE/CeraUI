@@ -431,6 +431,8 @@ rather than a false Cam Link identity. Both consumers now pin published bindings
 
 Build Check includes a path-filtered visual subset in a digest-pinned container.
 See [Visual CI](docs/VISUAL-CI.md) for its scope and baseline recording procedure.
+The eight functional E2E lanes verify complete test membership; see
+[E2E CI](docs/E2E-CI.md) for recovery and cost calibration.
 
 Web-based control interface for live video streaming with cellular bonding. Built with Svelte 5 (frontend) and Bun (backend).
 
