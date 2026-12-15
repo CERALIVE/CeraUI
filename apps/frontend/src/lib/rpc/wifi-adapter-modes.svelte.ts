@@ -39,7 +39,6 @@ type ModeSignal =
 /** A signal can make a choice stale without identifying anyone's operation. */
 export function observeWifiModes(signal: ModeSignal): void {
 	if (signal === "reconnected") {
-		if (!adapterModes && !inFlight) return;
 		adapterModes = undefined;
 	} else if ("status" in signal) {
 		const { previous, status } = signal;

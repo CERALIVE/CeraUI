@@ -245,7 +245,8 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 				else if (phase === 'idle' || (phase === 'pending' && getOperationTarget(radio) === mode))
 					beginOperation(radio, request, 90_000);
 			}
-			if (result.success && mode === 'station' && phase !== 'pending') clearOperation(radio);
+			if (result.success && !result.accepted && mode === 'station' &&
+				(phase !== 'pending' || getOperationTarget(radio) === mode)) clearOperation(radio);
 			if (!current(original) && !(replaced && admissionOwner === original &&
 				!admission?.signal.aborted && view.device === original.device)) return;
 			if (phase === 'confirmed' || phase === 'failed') return;

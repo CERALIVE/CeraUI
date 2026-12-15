@@ -567,6 +567,32 @@ describe("saved choices on the next Station tap", () => {
 		},
 	);
 
+	it("restores saved Hybrid on the next authenticated reconnect after a failed read", async () => {
+		await mount(row("station"), "station");
+		setAuthStatus(true);
+		localStorage.setItem("auth", "fixture");
+		async function reconnect() {
+			const restored = getRestoredSessions();
+			wire.connection("disconnected");
+			wire.connection("connected");
+			await waitFor(() => expect(getRestoredSessions()).toBe(restored + 1));
+		}
+		try {
+			answer.mockRejectedValueOnce(new Error("offering unavailable"));
+			await reconnect();
+			expect(answer).toHaveBeenCalledTimes(1);
+			expect(getWifiAdapterModeEntry("0")).toBeUndefined();
+			answer.mockResolvedValue(choices("hybrid"));
+			await reconnect();
+			expect(answer).toHaveBeenCalledTimes(2);
+			expect(getWifiAdapterModeEntry("0")?.desired).toBe("hybrid");
+			await nextTap(true);
+		} finally {
+			setAuthStatus(false);
+			localStorage.removeItem("auth");
+		}
+	});
+
 	it("refreshes after reconnect even with unchanged radio IDs", async () => {
 		await mount();
 		answer.mockResolvedValue(choices("station"));
@@ -800,6 +826,56 @@ describe("mode admission and radio observations", () => {
 			clock.mockRestore();
 		}
 	});
+
+	it.each(["hotspot", "hybrid"] as const)(
+		"releases Station after synchronous success from %s without a terminal frame",
+		async (from) => {
+			using command = vi.spyOn(
+				await import("$lib/rpc/async-operation.svelte"),
+				"osCommand",
+			);
+			const reply = Promise.withResolvers<{
+				success: true;
+				applied: "station";
+			}>();
+			mode.mockReturnValueOnce(reply.promise);
+			label(from);
+			const view = section([["0", row(from)]]);
+			await open();
+			await choose("station");
+			await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+			expect(mode).toHaveBeenCalledExactlyOnceWith({
+				device: "0",
+				mode: "station",
+				incarnation: "radio-A",
+			});
+			wire.message(
+				"wifi",
+				{ adapter_mode: { ...radio, pending: true, mode: "station" } },
+				++sequence,
+			);
+			await view.push([["0", { ...row("station"), observed_mode: "station" }]]);
+			expect(getOperationPhase(key)).toBe("pending");
+			expect(trigger().dataset.pending).toBe("true");
+			const saved = (await answer())["0"];
+			if (!saved) throw new Error("Missing mode offering");
+			answer.mockResolvedValue({
+				"0": { ...saved, mode: "station", desired: "station" },
+			});
+			reply.resolve({ success: true, applied: "station" });
+			await command.mock.results[0]?.value;
+			await tick();
+			const locked = trigger().dataset.pending;
+			sweepOperations(Date.now() + 91_000);
+			await tick();
+			expect({ locked, phase: getOperationPhase(key) }).toEqual({
+				locked: undefined,
+				phase: "idle",
+			});
+			expect(trigger().dataset.pending).toBeUndefined();
+			expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
+		},
+	);
 
 	it("keeps a slow local admission pending through 16 seconds", async () => {
 		const reply = await dispatch("station");
