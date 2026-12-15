@@ -814,15 +814,22 @@ remote operator can be missed.
 
 For the post-update restart of `cerastream.service` only, a passive UI
 heartbeat does not defer maintenance while Go Live is already waiting for that
-restart. Stream liveness, preview, remote and Start activity, the maintenance
+restart. When the committed package plan includes `cerastream` and this is the
+only stale unit, the first backend to resume within 30 minutes of commit can
+exclude startup from the idle window. It needs confirmed idle and a readable
+`idle.json` matching the last stream end successfully saved by the committing
+backend. The full 30 minutes since that end still apply. Startup consumes this
+one-use timestamp in `agent.json` even when another guard defers the restart.
+Stream liveness, preview, remote and Start activity, the installer, the maintenance
 schedule, and the final disruptive-action gate still apply. Package installation
 and other stale-service restarts still count UI heartbeat activity.
 
 Present unreadable or ambiguous stored idle evidence is not quiet activity:
 `getIdleStatus()` returns the existing `activity-unknown` blocker, and a package
 attempt stays `awaiting-idle` without submitting an install. Genuine absence
-keeps the conservative boot-time baseline. Read errors do not cache defaults or
-repair the file; after storage repair the next evaluation retries it. Metadata
+keeps the conservative boot-time baseline, as do missing or stale handoffs.
+Read errors do not cache defaults or repair the file; after storage repair the
+next evaluation retries it. Metadata
 link support and host-proof limits are in
 [`UPDATE-RECOVERY.md`](UPDATE-RECOVERY.md#metadata-and-idle-boundaries).
 
