@@ -41,7 +41,7 @@ import { toast } from "svelte-sonner";
 
 import { ConnectionResetError, type ConnectionState } from "./client";
 import { shouldReconcileOnReconnect } from "./reconcile-inflight";
-import { refreshWifiAdapterModes } from "./wifi-adapter-modes.svelte";
+import { observeWifiModes } from "./wifi-adapter-modes.svelte";
 
 // ============================================
 // Types
@@ -357,14 +357,9 @@ function createAsyncOpStore(): AsyncOpStore {
 	const registry = $state<AsyncOpRegistry>(createRegistry());
 	function sweepLive(now = Date.now()) {
 		const changed = sweep(registry, now, ttlOverride());
-		if (
-			changed.some(
-				(key) =>
-					key.startsWith("wifi-mode:") &&
-					getPhase(registry, key) === "timed_out",
-			)
-		)
-			void refreshWifiAdapterModes(true);
+		for (const key of changed)
+			if (getPhase(registry, key) === "timed_out")
+				observeWifiModes({ expired: key });
 		return changed;
 	}
 

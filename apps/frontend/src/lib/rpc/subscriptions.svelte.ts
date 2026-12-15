@@ -137,7 +137,7 @@ import {
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
 import {
-	refreshWifiAdapterModes,
+	observeWifiModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
 import {
@@ -808,6 +808,7 @@ function handleMessage(
 				);
 			}
 			if (statusData.wifi !== undefined) {
+				observeWifiModes({ status: statusData.wifi, previous: wifiState });
 				wifiState = preserveWireIdentity(wifiState, statusData.wifi);
 				noteWifiStatus(statusData.wifi);
 			}
@@ -1138,6 +1139,7 @@ function handleMessage(
 					failOperation(key, wifiData.new.error);
 				}
 			}
+			observeWifiModes({ wifi: wifiData });
 			if (wifiData.hotspot?.start) noteWifiStart(wifiData.hotspot.start);
 			// Deferred hotspot reconfigure result. `hotspotConfigure` only acks the
 			// dispatch; the real outcome arrives here and resolves the separate
@@ -1210,13 +1212,11 @@ function handleMessage(
 						key,
 						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
 					);
-					void refreshWifiAdapterModes(true);
 				} else if (wifiData.adapter_mode.success === true) {
 					const mode = wifiData.adapter_mode.mode;
 					if (rearm) beginOperation(key, mode);
 					if (mode === undefined || target === undefined || target === mode)
 						confirmOperation(key);
-					void refreshWifiAdapterModes(true);
 				}
 			}
 			break;
@@ -1625,6 +1625,7 @@ async function runReconnectReauth(link: number): Promise<void> {
 		login: (token) => rpc.auth.login({ token, persistent_token: true }),
 		onAuthenticated: () => {
 			noteAuthenticatedLink(link);
+			observeWifiModes("reconnected");
 			pushNotification({
 				name: "connection-recovered",
 				type: "success",

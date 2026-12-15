@@ -46,9 +46,8 @@ import { onDestroy, untrack } from 'svelte';
 import { Button } from '$lib/components/ui/button';
 import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
 import { beginOperation, clearOperation, getOperationPhase, getOperationTarget, osCommand, revealOperationFailure } from '$lib/rpc/async-operation.svelte';
-import { rpc } from '$lib/rpc/client';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { refreshWifiAdapterModes } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
 
 import HotspotActivationConfirm from './HotspotActivationConfirm.svelte';
@@ -199,7 +198,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 	const radio = wifiModeOpKey(original.device, incarnation);
 	const request = { mode, from: view.displayMode } satisfies WifiModeRequest;
 	if (getOperationPhase(radio) === 'pending') return;
-	const outcome = await osCommand({
+	await osCommand({
 		key: wifiModeAdmissionKey(original.device, incarnation),
 		pendingTtlMs: 90_000,
 		confirmOnResolve: mode === 'station',
@@ -211,7 +210,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 			const key = wifiModeAdmissionKey(original.device, incarnation);
 			ownsAdmission = () => handoff(key);
 			clearOperation(radio);
-			const invoke = (token?: string) => rpc.wifi.setAdapterMode({
+			const invoke = (token?: string) => wifiModeRpc.setAdapterMode({
 				device: original.device, mode, ...(token !== undefined ? { incarnation: token } : {}),
 			});
 			if (mode === 'station') return invoke(incarnation);
@@ -259,9 +258,6 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		// same thing twice and then take it away.
 		silent: true,
 	});
-	// The row may have regained its token and rejected the tokenless broadcast.
-	if (original.link === getLinkEpoch() && (!outcome?.success || (mode === 'station' && !outcome.accepted)))
-		void refreshWifiAdapterModes(true);
 }
 
 function request(mode: WifiAdapterMode) {

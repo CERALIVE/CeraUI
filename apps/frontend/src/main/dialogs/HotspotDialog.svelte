@@ -63,10 +63,9 @@ import {
 	getOperationReason,
 	osCommand,
 } from '$lib/rpc/async-operation.svelte';
-import { rpc } from '$lib/rpc/client';
 import { hotspotIsActive, hotspotToggleConfirmed } from '$lib/rpc/os-toggle-predicates';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { getWifiAdapterModeEntry, wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { withWifiConfigReceipt, withWifiStartReceipt } from '$lib/rpc/wifi-status-receipt';
 import { cn } from '$lib/utils';
 import HotspotActivationConfirm from '$main/network/HotspotActivationConfirm.svelte';
@@ -395,7 +394,7 @@ async function handleSave() {
 			const result = await withWifiEntryRetry(original,
 				(incarnation, unobserved) => withWifiConfigReceipt(
 					{ device: original.device, incarnation },
-					() => rpc.wifi.hotspotConfigure({ ...input, incarnation }),
+					() => wifiModeRpc.hotspotConfigure({ ...input, incarnation }),
 					{ signal: controller.signal, unobserved },
 				),
 				{
@@ -441,7 +440,7 @@ async function handleToggle() {
 		await osCommand({
 			key: toggleKey,
 			target: 'station',
-			rpc: () => rpc.wifi.hotspotStop({
+			rpc: () => wifiModeRpc.hotspotStop({
 				device: binding.device,
 				...(binding.incarnation !== undefined ? { incarnation: binding.incarnation } : {}),
 			}),
@@ -480,7 +479,7 @@ async function startConfirmed(incarnation: string) {
 			startAdmission = { key, controller };
 			const result = await withWifiEntryRetry(original,
 				(token) => withWifiStartReceipt(original.device,
-					(attempt) => rpc.wifi.hotspotStart({ device: original.device, incarnation: token, attempt }),
+					(attempt) => wifiModeRpc.hotspotStart({ device: original.device, incarnation: token, attempt }),
 					controller.signal,
 				),
 				{

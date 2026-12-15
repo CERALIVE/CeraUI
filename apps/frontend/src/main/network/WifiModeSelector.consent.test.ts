@@ -35,19 +35,26 @@ import {
 	vi,
 } from "vitest";
 import {
+	beginOperation,
 	destroyAsyncOperations,
+	failOperation,
 	getOperationPhase,
 	getOperationReason,
 	initAsyncOperations,
 	sweepOperations,
 } from "$lib/rpc/async-operation.svelte";
 import { rpc } from "$lib/rpc/client";
-import { noteLinkState } from "$lib/rpc/session-epoch.svelte";
+import {
+	getRestoredSessions,
+	noteLinkState,
+} from "$lib/rpc/session-epoch.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
 import {
+	getWifiAdapterModeEntry,
 	refreshWifiAdapterModes,
 	setWifiAdapterModesForTest,
 } from "$lib/rpc/wifi-adapter-modes.svelte";
+import { setAuthStatus } from "$lib/stores/auth-status.svelte";
 import HotspotDialog from "$main/dialogs/HotspotDialog.svelte";
 
 import WifiSection from "./WifiSection.svelte";
@@ -57,12 +64,16 @@ import { wifiModeOpKey } from "./wifi-station-lock";
 
 const wire = vi.hoisted(() => ({
 	message: (_type: string, _data: unknown, _seq?: number) => {},
+	connection: (_state: string) => {},
 }));
 vi.mock("$lib/rpc/client", async () => ({
 	ConnectionResetError: (
 		await vi.importActual<typeof import("$lib/rpc/client")>("$lib/rpc/client")
 	).ConnectionResetError,
 	rpc: {
+		auth: { login: async () => ({ success: true }) },
+		streaming: { getConfig: async () => ({}) },
+		status: { getStatus: async () => ({}) },
 		network: { configure: vi.fn() },
 		wifi: {
 			hotspotPrepare: vi.fn(),
@@ -77,7 +88,10 @@ vi.mock("$lib/rpc/client", async () => ({
 		onMessage: (fn: typeof wire.message) => {
 			wire.message = fn;
 		},
-		onConnectionChange: () => () => {},
+		onConnectionChange: (fn: typeof wire.connection) => {
+			wire.connection = fn;
+			return () => {};
+		},
 		connect: () => {},
 		getConnectionState: () => "connected",
 		getSocket: () => undefined,
@@ -340,6 +354,237 @@ describe("a stale label over a radio that is really a client", () => {
 			mode: "hotspot",
 			incarnation: "radio-A",
 		});
+	});
+});
+
+describe("saved choices on the next Station tap", () => {
+	function choices(desired: WifiAdapterMode): WifiAdapterModeStatus {
+		return {
+			"0": {
+				ifname: "wlan0",
+				mode: "station",
+				desired,
+				options: (["station", "hotspot", "hybrid"] as const).map((mode) => ({
+					mode,
+					available: true,
+				})),
+			},
+		};
+	}
+
+	async function mount(
+		iface = row("station"),
+		desired: WifiAdapterMode = "hybrid",
+	) {
+		answer.mockResolvedValue(choices(desired));
+		const view = section([["0", iface]]);
+		await open();
+		await waitFor(() =>
+			expect(getWifiAdapterModeEntry("0")?.desired).toBe(desired),
+		);
+		answer.mockClear();
+		return view;
+	}
+
+	async function nextTap(prompt: boolean) {
+		expect(rung("station").disabled).toBe(false);
+		const calls = mode.mock.calls.length;
+		await choose("station");
+		expect(warned()?.dataset.consequence).toBe(
+			prompt ? "clears-hotspot" : undefined,
+		);
+		expect(mode).toHaveBeenCalledTimes(calls);
+	}
+
+	it.each(["stop reply", "status", "configure", "peer pending"] as const)(
+		"refreshes on an isolated %s without a matching mode terminal",
+		async (source) => {
+			if (source === "stop reply") {
+				answer.mockResolvedValue(choices("hybrid"));
+				await refreshWifiAdapterModes();
+				const dialog = render(HotspotDialog, {
+					open: true,
+					deviceId: "0",
+					iface: row("hybrid"),
+				});
+				answer.mockResolvedValue(choices("station"));
+				vi.mocked(rpc.wifi.hotspotStop).mockResolvedValueOnce({
+					success: true,
+				});
+				await fireEvent.click(screen.getByRole("button", { name: "Turn Off" }));
+				await dialog.rerender({
+					open: true,
+					deviceId: "0",
+					iface: row("station"),
+				});
+			} else {
+				const view = await mount(
+					row(source === "status" ? "hybrid" : "station"),
+				);
+				answer.mockResolvedValue(choices("station"));
+				if (source === "status") await view.push([["0", row("station")]]);
+				else if (source === "configure")
+					wire.message("wifi", {
+						hotspot: { config: { device: 0, success: true } },
+					});
+				else
+					wire.message("wifi", {
+						adapter_mode: { device: 0, mode: "station", pending: true },
+					});
+			}
+			await waitFor(() => expect(rung("station").disabled).toBe(false));
+			await nextTap(false);
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("station"),
+			);
+		},
+	);
+
+	it.each(["requester", "observer"] as const)(
+		"dedicated Stop clears saved Hybrid for the %s",
+		async (role) => {
+			const live = row("hybrid");
+			const idle = { ...row("station"), observed_mode: "station" as const };
+			answer.mockResolvedValue(choices("hybrid"));
+			wire.message("status", { wifi: { "0": live } });
+			await refreshWifiAdapterModes();
+			const dialog = render(HotspotDialog, {
+				open: true,
+				deviceId: "0",
+				iface: live,
+			});
+			answer.mockResolvedValue(choices("station"));
+			if (role === "requester") {
+				vi.mocked(rpc.wifi.hotspotStop).mockResolvedValueOnce({
+					success: true,
+				});
+				await fireEvent.click(screen.getByRole("button", { name: "Turn Off" }));
+				expect(rpc.wifi.hotspotStop).toHaveBeenCalledTimes(1);
+			}
+			wire.message("wifi", { hotspot: { stop: { device: 0, success: true } } });
+			wire.message("status", { wifi: { "0": idle } });
+			await dialog.rerender({ open: true, deviceId: "0", iface: idle });
+			await waitFor(() => expect(rung("station").disabled).toBe(false));
+			await nextTap(false);
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("station"),
+			);
+		},
+	);
+
+	it.each(["token restored", "tokenless peer clear"] as const)(
+		"refreshes a watching tab on %s",
+		async (event) => {
+			const unbound = row("station");
+			delete unbound.incarnation;
+			const view = await mount(unbound);
+			if (event === "token restored")
+				answer.mockResolvedValue(choices("station"));
+			await view.push([["0", row("station")]]);
+			const key = wifiModeAdmissionKey("0", "radio-A");
+			beginOperation(key);
+			failOperation(key, "DEVICE_BUSY");
+			if (event === "tokenless peer clear") {
+				await refreshWifiAdapterModes();
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("hybrid");
+				answer.mockResolvedValue(choices("station"));
+				wire.message(
+					"wifi",
+					{ adapter_mode: { device: 0, mode: "station", success: true } },
+					1,
+				);
+			}
+			await tick();
+			await nextTap(false);
+			expect(screen.getByTestId("wifi-mode-error-0").dataset.error).toBe(
+				"DEVICE_BUSY",
+			);
+			expect(getOperationPhase(wifiModeOpKey("0", "radio-A"))).toBe("idle");
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("station"),
+			);
+		},
+	);
+
+	it.each(["ordinary Station", "confirmed clear", "expiry"] as const)(
+		"invalidates saved Hybrid during a slow read after %s",
+		async (path) => {
+			const live = path === "ordinary Station";
+			const view = await mount(row(live ? "hybrid" : "station"));
+			const read = Promise.withResolvers<WifiAdapterModeStatus>();
+			answer.mockReturnValue(read.promise);
+			if (path === "expiry") {
+				beginOperation(wifiModeOpKey("0", "radio-A"), "station");
+				sweepOperations(Date.now() + 120_000);
+			} else {
+				mode.mockResolvedValueOnce({ success: true, applied: "station" });
+				await choose("station");
+				await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+				if (live) await view.push([["0", row("station")]]);
+			}
+			await waitFor(() => expect(answer).toHaveBeenCalled());
+			try {
+				await nextTap(false);
+			} finally {
+				read.resolve(choices("station"));
+			}
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("station"),
+			);
+			await nextTap(false);
+		},
+	);
+
+	it.each(["hotspot", "hybrid"] as const)(
+		"picks up a %s switch on the reply without a matching frame",
+		async (target) => {
+			await mount(row("station"), "station");
+			mode.mockResolvedValueOnce({ success: true, applied: target });
+			await choose(target);
+			await acknowledge();
+			answer.mockResolvedValue(choices(target));
+			await fireEvent.click(screen.getByTestId("hotspot-confirm-activate"));
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe(target),
+			);
+			await nextTap(true);
+		},
+	);
+
+	it.each(["activation-failed", "not-confirmed"] as const)(
+		"reads persisted intent after dedicated Start reports %s",
+		async (error) => {
+			const retained = error === "not-confirmed";
+			await mount(row("station"), retained ? "station" : "hotspot");
+			answer.mockResolvedValue(choices(retained ? "hotspot" : "station"));
+			wire.message("wifi", { hotspot: { start: { device: 0, error } } });
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe(
+					retained ? "hotspot" : "station",
+				),
+			);
+			await nextTap(retained);
+		},
+	);
+
+	it("refreshes after reconnect even with unchanged radio IDs", async () => {
+		await mount();
+		answer.mockResolvedValue(choices("station"));
+		const restored = getRestoredSessions();
+		setAuthStatus(true);
+		localStorage.setItem("auth", "fixture");
+		try {
+			wire.connection("disconnected");
+			wire.connection("connected");
+			await waitFor(() => expect(getRestoredSessions()).toBe(restored + 1));
+			await nextTap(false);
+			await waitFor(() =>
+				expect(getWifiAdapterModeEntry("0")?.desired).toBe("station"),
+			);
+		} finally {
+			setAuthStatus(false);
+			localStorage.removeItem("auth");
+		}
 	});
 });
 

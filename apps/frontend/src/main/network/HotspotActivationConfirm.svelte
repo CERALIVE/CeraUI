@@ -26,8 +26,8 @@ import { Checkbox } from '$lib/components/ui/checkbox';
 import { Input } from '$lib/components/ui/input';
 import { Label } from '$lib/components/ui/label';
 import { copyToClipboard } from '$lib/helpers/clipboard';
-import { rpc } from '$lib/rpc/client';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
+import { wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { waitForWifiStatus } from '$lib/rpc/wifi-status-receipt';
 
 import { generateHotspotPassword, hotspotPasswordIsPrintable } from './hotspot-password';
@@ -94,7 +94,7 @@ onDestroy(() => { attempt += 1; observation?.abort(); });
 async function prepare(captured: WifiRadioBinding, seq: number, chosen?: { name: string; password: string }, recover = true) {
 	const { incarnation: token } = captured;
 	if (!token) return;
-	const invoke = () => rpc.wifi.hotspotPrepare({
+	const invoke = () => wifiModeRpc.hotspotPrepare({
 		device: captured.device, incarnation: token, ...chosen,
 	});
 	let retried = false;

@@ -32,10 +32,14 @@ Every Station request needs confirmation, including an unknown mode with a
 saved hotspot or a stale AP label on an older device. Station without an AP
 or a saved AP preference stays inert when already selected. Enable Hotspot
 and the mode picker never own consent together. Dismissing the picker cancels
-optional retries, not settlement on the original link. A synchronous Station
-reply requests fresh choices even if the broadcast is missing or rejected.
-Refusals, accepted terminal frames and expiry also request a refresh after
-older reads. A failed read leaves the previous choices in place.
+optional retries, not settlement on the original link.
+
+`wifi-adapter-modes.svelte.ts` invalidates the affected choice before reading
+`getAdapterModes` again. Mode and hotspot frames, same-link mutation replies,
+radio mode or token changes and expiry feed this rule even when no operation
+matches. Authenticated reconnect refreshes the whole offering. A pending or
+failed read cannot restore a stale prompt. Only the device's latest answer says
+whether Station is saved (no prompt) or Hotspot or Hybrid is saved (ask).
 
 Broadcasts update the observed radio, not local admission. The 30-second
 feedback window for an early AP failure starts when the accepted reply
