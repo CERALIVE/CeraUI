@@ -58,12 +58,13 @@ function elapsed(start, end) {
 	return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
-function measure(run, strict, inventory = measurements) {
+function measure(run, strictGraph, inventory = measurements, checkPassedJobs = false) {
 	const jobs = Object.create(null);
 	let firstFailure = null;
 	let runnerSeconds = 0;
 	for (const job of run.jobs) {
 		if (job.conclusion === 'skipped') continue;
+		const strict = strictGraph || (checkPassedJobs && job.conclusion === 'success');
 		const { id, name, started_at, completed_at } = job;
 		const start = elapsed(run.created_at, started_at);
 		const finish = elapsed(run.created_at, completed_at);
@@ -113,8 +114,10 @@ function measure(run, strict, inventory = measurements) {
 		}
 		if (strict) {
 			for (const step of inventory.get(name)) {
-				if (!Object.hasOwn(steps, step))
-					throw new Error(`Run ${run.id}: missing step ${step} in ${name}`);
+				if (!Object.hasOwn(steps, step)) {
+					const kind = step === combined ? ' (functional step)' : '';
+					throw new Error(`Run ${run.id}: missing step ${step}${kind} in ${name}`);
+				}
 			}
 		}
 		if (
@@ -136,7 +139,7 @@ function measure(run, strict, inventory = measurements) {
 			job.start === null || ends.some((end) => end == null)
 				? null
 				: job.start - Math.max(0, ...ends);
-		if (strict && (job.gap === null || job.gap < 0))
+		if (strictGraph && (job.gap === null || job.gap < 0))
 			throw new Error(`Run ${run.id}: invalid predecessor for ${name}`);
 	}
 	return { jobs, firstFailure, runnerSeconds };
@@ -186,12 +189,12 @@ export function report(snapshot) {
 	return summarizeAttempts(snapshot);
 }
 
-function measureAttempt(run, arm) {
-	const inventory = inventories[arm];
+function measureAttempt(run, graph) {
+	const inventory = inventories[graph];
 	const byName = new Map(run.jobs.map((job) => [job.name, job]));
 	validateIdentities(run, byName);
 	const groups = new Map(skippedGroups);
-	if (arm === 'candidate') groups.set(packaging, 'package-contracts');
+	if (graph === 'candidate') groups.set(packaging, 'package-contracts');
 	const skipped = new Set();
 	for (const job of run.jobs) {
 		if (!inventory.has(job.name) && !(job.conclusion === 'skipped' && groups.has(job.name)))
@@ -220,19 +223,26 @@ function measureAttempt(run, arm) {
 			if (byName.get(changes)?.conclusion !== 'success' || gate?.conclusion !== 'success')
 				throw new Error(`Run ${run.id}: incomplete docs gate`);
 		} else validateGreen(run, byName, [...inventory.keys()]);
-		for (const job of run.jobs) {
-			if (job.conclusion === 'skipped') continue;
-			const expected = (docs ? measurements : inventory).get(job.name);
-			for (const step of job.steps) {
-				if (step.conclusion === 'skipped' || expected.includes(step.name)) continue;
-				if (
-					/^(Set up job|Complete job|Initialize containers|Stop containers|Post .+)$/.test(
-						step.name,
-					)
-				)
-					continue;
-				throw new Error(`Run ${run.id}: unexpected step ${step.name}`);
-			}
+	}
+	// A failed workflow may still have completed jobs. Check the steps we
+	// have against their graph even when the job itself was cancelled.
+	for (const job of run.jobs) {
+		if (job.conclusion === 'skipped') continue;
+		const expected = (docs || run.code === false ? measurements : inventory).get(job.name);
+		for (const step of job.steps) {
+			if (step.conclusion === 'skipped' || expected?.includes(step.name)) continue;
+			if (
+				graph === 'candidate' &&
+				job.name === merge &&
+				job.conclusion === 'failure' &&
+				step.name === 'Upload rejected E2E archive diagnostics'
+			)
+				continue;
+			if (
+				/^(Set up job|Complete job|Initialize containers|Stop containers|Post .+)$/.test(step.name)
+			)
+				continue;
+			throw new Error(`Run ${run.id}: unexpected step ${step.name}`);
 		}
 	}
 	const active = first
@@ -240,7 +250,15 @@ function measureAttempt(run, arm) {
 		: run.jobs.filter((job) => !(Date.parse(job.started_at) < Date.parse(run.run_started_at)));
 	// The complete graph includes carried prerequisites. Validate it before
 	// reducing to the work (and cost) of this attempt alone.
-	const measured = measure(run, success, docs ? measurements : inventory);
+	// Impact steps are conditional on code. A cancellation may leave scope
+	// unknown with only change detection and the summary executed.
+	const partialDocs =
+		!success &&
+		run.code !== true &&
+		run.jobs.every(
+			(job) => job.conclusion === 'skipped' || job.name === changes || job.name === summary,
+		);
+	const measured = measure(run, success, docs || partialDocs ? measurements : inventory, true);
 	const data = first ? measured : measure({ ...run, jobs: active }, false);
 	if (success && !active.includes(gate)) throw new Error(`Run ${run.id}: missing fresh summary`);
 	const green = success && first && !docs;
@@ -250,6 +268,8 @@ function measureAttempt(run, arm) {
 		green,
 		docs,
 		summary: !gate ? 'missing' : !gate.completed_at ? 'unfinished' : gate.conclusion,
+		summaryJob: gate?.id ?? null,
+		summarySeconds: data.jobs[summary]?.finish ?? null,
 		visualResult: byName.get(visual)?.conclusion ?? null,
 		seconds: green ? data.jobs[summary].finish : null,
 		last: green

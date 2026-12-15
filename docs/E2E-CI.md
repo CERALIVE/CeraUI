@@ -290,6 +290,10 @@ filtered or edited attempt list.
   dependency and scope checks, with a fresh summary. Earlier job spans
   must match earlier work by name, timestamps, outcome and steps. They
   count as prerequisites but not new cost, attempts or lane receipts.
+  On either graph, failed or cancelled attempts must still match the
+  observed steps and include the required work of successful jobs.
+  Cancellation does not require steps that never ran. Change detection
+  does not require conditional impact steps without evidence of code work.
 * Add `tested_sha` separately from PR head, `code` and `visual` from scope
   results, and `environment` (same canonical runner, image, version and
   toolchain SHA-256). Compare measured `workflowSha256`, `runnerSha256`
@@ -345,11 +349,49 @@ filtered or edited attempt list.
 
 The immediate control is frozen at 42 first attempts ending before #885
 run 49603487855 (workflow number 2383). Starting there, take the first 31
-green code first attempts by creation then numeric ID, not distinct SHA.
+compatible green code first attempts by creation then numeric ID, not
+distinct SHA. A PR can run the new workflow before other PRs inherit it.
+Keep both listings, the event audit and the attempt ledger unfiltered.
+Never move the delivery boundary to remove older workflows.
+
+* `intervening.attempts` lists excluded PR attempts in creation, ID and
+  attempt order. `older-workflow` means the pinned 23-job workflow ran
+  **after** delivery, with both inline script hashes null. Its own jobs,
+  steps, docs skips and summaries are checked against that inventory.
+  It is not an additional control. An intervening older workflow holds
+  qualification unless the exact transition below is verified.
+* `unverified-version` means a prospective candidate lacks version,
+  tested commit or environment evidence. It holds qualification and
+  consumes no slot. All attempts of a run stay together. Unknown hashes,
+  contradictory inventories, version changes on rerun and inconsistent
+  roster entries invalidate replay. A missing field cannot hide a rescue.
+* Neither exclusion contributes to cohort timings, costs or rates.
+  Read `firstOutcomes`, `latest`, `missingSummary`, `unfinishedSummary`
+  and each attempt's `summaryJob`, `summary`, `summarySeconds` and
+  `overlap` for the audit. A successful older check is not a candidate
+  success. Older PR intervals still contribute to observed overlap,
+  including docs runs. Pushes are for number reconciliation only.
+
 Later runs only inform overlap. Intervals are half-open, creation (rerun
 start for retries) to last active job completion. No observed overlap is
 not evidence about organization capacity. Visual work counts toward cost,
 not the eight functional gaps. Cost sums active job spans, not billing.
+
+**The #885 transition.** Eleven older PR runs finished before the rollout
+push: workflow numbers 2384 through 2390, 2393, 2394, 2396 and 2397.
+The reducer recomputes a fingerprint for each from both listing rows,
+the event identity, the complete attempt (including tested commit, version,
+scope, jobs and evidence) and its ledger entry. It verifies the ordered
+set together with push 2398, run 49652924054 at 2026-12-15T21:34:03Z.
+The pinned event identifies squash `6dbe5da148f7c996bc538ebd8a704c65a185aac7`;
+the v1 audit itself does not supply a push head.
+
+Only this exact set gets `auditOnly: true` in the report. Its missing
+environment and reliability sources remain visible in `comparisonGaps`
+instead of blocking a comparison it does not enter. Do not supply an
+override or fill unknowns. Missing or changed proof, a rerun of a pinned
+record or additional older work still blocks qualification. No summary,
+overlap, control, candidate or performance requirement is waived.
 
 Require median latency at most 720 s, nearest-rank p90 at most 840 s,
 median runner-minutes at most 110% of control, and p90 of each run's

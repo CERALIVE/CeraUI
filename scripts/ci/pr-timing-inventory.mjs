@@ -68,3 +68,16 @@ export const inventories = { control: measurements, candidate };
 export const inventoryDigest = digest([versions, [...measurements], [...candidate]]);
 if (inventoryDigest !== '854cdddeeb8dd4c6d9a18e918fd53cf2cb44e4e4e8d8a7a2123ea997ee38150f')
 	throw new Error('Candidate measurement inventory changed');
+
+// The v1 event projection does not include the push head. The reviewed
+// 2398 event identifies the #885 squash; reject a conflicting head if supplied.
+export function matchesRollout(fingerprints, push) {
+	if (!push || fingerprints.length !== 11) return false;
+	if (push.head_sha != null && push.head_sha !== '6dbe5da148f7c996bc538ebd8a704c65a185aac7')
+		return false;
+	if (push.workflow_id != null && push.workflow_id !== 223848736) return false;
+	return (
+		digest([fingerprints, [push.id, push.number, push.event, push.created]]) ===
+		'4b16a0855aa25564882dd947bc243f0b492e143a05b551f2172e10b971586f0d'
+	);
+}

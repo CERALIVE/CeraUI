@@ -7,7 +7,7 @@ import { spawnSync } from 'bun';
 import { collect, collectCandidate, listingPages } from './collect-pr-timing.mjs';
 import * as timing from './pr-timing.mjs';
 import { report as replay, summarizeAttempts as report } from './pr-timing.mjs';
-import { inventories, inventoryDigest, versions } from './pr-timing-inventory.mjs';
+import { inventories, inventoryDigest, matchesRollout, versions } from './pr-timing-inventory.mjs';
 import { digest } from './pr-timing-snapshot.mjs';
 import workflow from './pr-timing-workflow.json' with { type: 'json' };
 
@@ -17,11 +17,22 @@ const proof = 'd'.repeat(64);
 const delivery = 49603487855;
 const epoch = Date.parse('2026-12-15T17:31:48Z');
 
-function sample(index, n, { gap = 3, one = false, delay = 0, cost = 0, outcome = 'success' }) {
-	const arm = index < 0 ? 'control' : 'candidate';
+function sample(
+	index,
+	n,
+	{
+		gap = 3,
+		one = false,
+		delay = 0,
+		cost = 0,
+		outcome = 'success',
+		older = false,
+		created = index * 2000,
+	},
+) {
+	const arm = index < 0 || older ? 'control' : 'candidate';
 	const id = index < 0 ? 49316071440 + index : delivery + index;
-	const time = (s) =>
-		new Date(epoch + (index * 2000 + s) * 1000).toISOString().replace('.000Z', 'Z');
+	const time = (s) => new Date(epoch + (created + s) * 1000).toISOString().replace('.000Z', 'Z');
 	const jobs = [];
 	const lanes = [];
 	const offset = (n - 1) * 1000;
@@ -94,7 +105,7 @@ function sample(index, n, { gap = 3, one = false, delay = 0, cost = 0, outcome =
 			json: proof,
 			retryOnly: false,
 			infrastructure: false,
-			lanes,
+			lanes: older ? null : lanes,
 		},
 	};
 }
@@ -106,7 +117,7 @@ function fixture(count = 31, options = () => ({}), controlOptions = () => ({})) 
 	for (let i = -31; i < count; i++) {
 		const config = i < 0 ? controlOptions(i) : options(i);
 		const group = [sample(i, 1, config)];
-		if (config.rescue) group.push(sample(i, 2, {}));
+		if (config.rescue) group.push(sample(i, 2, { older: config.older }));
 		if (config.third) group.push(sample(i, 3, { outcome: config.third }));
 		const { id, head_sha, created_at, run_started_at, event, run_attempt, conclusion } =
 			group.at(-1);
@@ -299,6 +310,407 @@ function refreshJobs(source, run) {
 	const row = source.ledger.find((r) => r.id === run.id && r.run_attempt === run.run_attempt);
 	row.jobsSha256 = digest(run.jobs);
 }
+
+function mixedWindow() {
+	// Same PR ordering, scopes and outcomes as Build Check 2383 through 2399.
+	const source = fixture(13, (i) => {
+		if (i === 0 || i === 8) return {};
+		const outcome = [1, 4, 5, 6].includes(i) ? 'cancelled' : i === 3 ? 'failure' : 'success';
+		const created = i === 9 ? 16100 : i === 10 ? 16600 : i * 2000;
+		return { older: true, outcome, created };
+	});
+	for (const row of source.runs.filter((r) => r.id > delivery && r.id !== delivery + 8)) {
+		row.environment = null;
+		if (row.conclusion !== 'success') {
+			for (const name of [visual, summary]) {
+				const job = row.jobs.find((j) => j.name === name);
+				job.conclusion = 'failure';
+				job.steps.at(-1).conclusion = 'failure';
+			}
+			if (row.conclusion === 'cancelled') {
+				const merger = row.jobs.find((j) => j.name === merge);
+				merger.conclusion = 'cancelled';
+				merger.steps = [];
+			}
+		}
+		if (row.id === delivery + 9) {
+			row.code = row.visual = false;
+			const names = hostedDocs()
+				.jobs.slice(1, -1)
+				.map((j) => j.name);
+			const skips = names.map((name, i) => ({
+				...row.jobs[i + 1],
+				name,
+				steps: [],
+				conclusion: 'skipped',
+			}));
+			row.jobs = [row.jobs[0], ...skips, row.jobs.find((j) => j.name === summary)];
+			row.jobs.at(-1).id += 500000;
+		}
+		refreshJobs(source, row);
+	}
+	return source;
+}
+
+test('rollout requires the exact eleven preserved fingerprints and squash push', () => {
+	// Independently computed from the two listings, event, complete sanitized
+	// attempt and job ledger for each PR. No hosted payloads in the repository.
+	const fingerprints = [
+		'18d48b6a40c37590a7d5e65f47637e70b7005dfc74d2188f3a07824e182bcec5',
+		'1e9b23a66cbf90c79f1982d08332093c3f3776b2d305c1229bdadbd9ff759edc',
+		'87fa0dd96a955d98a236806c0b8d6e024ba1988cd76e06c8011776ae77b89973',
+		'0c2499a91f767778e9673ae0f6fb7a1c7b217a8ca9a035cafabd1811fc9850a0',
+		'0df882c7c08ffeab7e2d3ace56efcf7ced6335c9cdb2a64d538ec086d0209d05',
+		'193c1662ce5221747385a6efd3f708775f238e21f322df7c2d328333ddf0acb3',
+		'e25daac45f963515748e29ce619c5c39b8e6199e6e5f661b47cf75d40a8800b0',
+		'88b20814f214eba0ed710b876848a91b9737047a5d4f71a936a11bb64fafcadd',
+		'1d18c8576729dfaa84e36cc180ad167efb846224412240d18d87d8d92f4852b3',
+		'76da6366b660025d995c8478197b8aa5e353822b67b9ee8ec54583e49f27405a',
+		'c2791451a4cd257379becccb90acbe9c19fd3923574f1f1db79906e7b313f6a4',
+	];
+	const push = { id: 49652924054, number: 2398, event: 'push', created: '2026-12-15T21:34:03Z' };
+	expect(matchesRollout(fingerprints, push)).toBe(true);
+	for (const patch of [
+		{ id: 49652993648 },
+		{ number: 2399 },
+		{ event: 'pull_request' },
+		{ created: '2026-12-15T21:34:04Z' },
+		{ head_sha: 'a'.repeat(40) },
+	])
+		expect(matchesRollout(fingerprints, { ...push, ...patch })).toBe(false);
+	expect(matchesRollout(fingerprints, undefined)).toBe(false);
+	for (const i of fingerprints.keys())
+		expect(matchesRollout(fingerprints.with(i, proof), push)).toBe(false);
+	expect(matchesRollout(fingerprints.slice(1), push)).toBe(false);
+	expect(matchesRollout([...fingerprints, proof], push)).toBe(false);
+});
+
+test('rollout identity alone does not excuse generic old work or a later rerun', () => {
+	const source = fixture(15, (i) =>
+		i === 1 ? { older: true, rescue: true } : { created: i * 800 },
+	);
+	source.allEvents.push({
+		id: 49652924054,
+		number: 2398,
+		event: 'push',
+		created: '2026-12-15T21:34:03Z',
+	});
+	const result = invokeCandidate(source, 2);
+	expect(result.pending).toContain('Intervening older workflow');
+	expect(result.intervening.attempts).toHaveLength(2);
+});
+
+test('rollout push cannot stand in for an entirely absent historical roster', () => {
+	const source = fixture(31, (i) => ({ created: i * 1000 }));
+	for (const row of source.allEvents) if (row.number >= 2398) row.number++;
+	source.allEvents.push({
+		id: 49652924054,
+		number: 2398,
+		event: 'push',
+		created: '2026-12-15T21:34:03Z',
+	});
+	source.auditOnly = true;
+	expect(invokeCandidate(source, 2).pending).toContain('Unverified workflow transition');
+});
+
+for (const outcome of ['cancelled', 'failure']) {
+	test(`partial candidate rejects legacy backend and lane steps on ${outcome}`, () => {
+		const source = fixture(2, (i) => (i === 1 ? { outcome } : {}));
+		const run = source.runs[0];
+		for (const [jobName, label] of [
+			[backend, 'Release/package contract gate'],
+			[
+				'E2E (desktop shard 1/5)',
+				'Accessibility gate (axe-core \u2014 critical/serious, baselined)',
+			],
+			[
+				'E2E (mobile shard 1/3)',
+				'Functional E2E (screenshot-free, no @visual, a11y gated separately)',
+			],
+		]) {
+			const job = run.jobs.find((j) => j.name === jobName);
+			const original = structuredClone(job);
+			job.conclusion = outcome;
+			job.steps = [{ ...job.steps[0], name: label, conclusion: outcome }];
+			run.evidence.lanes = null;
+			refreshJobs(source, run);
+			expect(invokeCandidate(source, 1)).toContain('unexpected step');
+			expect(() => collectCandidate(source)).toThrow('unexpected step');
+			Object.assign(job, original);
+		}
+	});
+}
+
+test('partial candidate checks completed setup while allowing genuinely cancelled lanes', () => {
+	const source = fixture(2, (i) => (i === 1 ? { outcome: 'cancelled' } : {}));
+	const run = source.runs[0];
+	const lane = run.jobs.find((j) => j.name === 'E2E (mobile shard 2/3)');
+	lane.conclusion = 'cancelled';
+	lane.steps = [];
+	run.evidence.lanes = run.evidence.lanes.filter((l) => l.jobId !== lane.id);
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 2).candidate.first.cancelled.affected).toBe(1);
+	const setup = run.jobs.find((j) => j.name.startsWith('E2E setup'));
+	setup.steps = setup.steps.filter((s) => s.name !== 'Upload independent E2E census');
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 1)).toContain('missing step Upload independent E2E census');
+});
+
+test('partial candidate permits conditional impact skips only without confirmed code scope', () => {
+	const source = fixture(2, (i) => (i === 1 ? { outcome: 'cancelled' } : {}));
+	const run = source.runs[0];
+	run.code = run.visual = false;
+	run.jobs = run.jobs.filter((j) => j.name === 'Change detection' || j.name === summary);
+	run.jobs[0].steps = run.jobs[0].steps.slice(0, 3);
+	run.evidence.lanes = null;
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 2).candidate.first.eligible).toBe(1);
+	run.code = null;
+	expect(invokeCandidate(source, 2).candidate.first.unknownScope).toBe(1);
+	run.code = true;
+	expect(invokeCandidate(source, 1)).toContain('missing step Setup Bun for impact data');
+});
+
+test('partial candidate permits rejection diagnostics only on the failed report merge', () => {
+	const source = fixture(2, (i) => (i === 1 ? { outcome: 'failure' } : {}));
+	const run = source.runs[0];
+	const job = run.jobs.find((j) => j.name === merge);
+	job.conclusion = 'failure';
+	job.steps.at(-2).conclusion = 'failure';
+	const diagnostic = {
+		...job.steps.at(-1),
+		number: 90,
+		name: 'Upload rejected E2E archive diagnostics',
+	};
+	job.steps.push(diagnostic);
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 2).candidate.first.failure.affected).toBe(1);
+	run.jobs.find((j) => j.name === summary).steps.push(diagnostic);
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 1)).toContain('unexpected step');
+});
+
+test('mixed workflow audit separates all eleven intervening PRs but retains their overlaps', () => {
+	const source = mixedWindow();
+	const result = invokeCandidate(source, 2, collectCandidate(source));
+	expect(result.control).toEqual(replay(collectCandidate(fixture(2))).control);
+	expect(result.candidate.firstOutcomes).toEqual({ success: 2 });
+	expect(result.candidate.attempts.map((r) => r.id)).toEqual([delivery, delivery + 8]);
+	expect(result.candidate.attempts[1].overlap).toEqual([`${delivery + 9}/1`, `${delivery + 10}/1`]);
+	expect(result.candidate.strata.overlap.seconds.count).toBe(1);
+	expect(result.candidate.pooledGap.count).toBe(16);
+	const audit = result.intervening;
+	expect(audit.firstOutcomes).toEqual({ success: 6, failure: 1, cancelled: 4 });
+	expect(audit.attempts.map((r) => r.id - delivery)).toEqual([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
+	expect(audit.attempts.filter((r) => r.code)).toHaveLength(10);
+	expect(audit.attempts[0]).toMatchObject({
+		conclusion: 'cancelled',
+		summary: 'failure',
+		workflowSha256: workflow.workflowSha256,
+		reason: 'older-workflow',
+	});
+	expect(audit.attempts[7]).toMatchObject({
+		docs: true,
+		code: false,
+		visual: false,
+		summary: 'success',
+		overlap: [`${delivery + 8}/1`, `${delivery + 10}/1`],
+	});
+	expect(result.misses).toEqual([]);
+});
+
+test('mixed workflow audit cannot fill a candidate slot or rescue a failed candidate', () => {
+	const source = fixture(35, (i) => {
+		if (i === 1) return { older: true, delay: 500, gap: 80 };
+		if (i === 2) return { older: true, outcome: 'failure', rescue: true };
+		if (i === 3) return { outcome: 'failure', rescue: true };
+		return {};
+	});
+	const result = invokeCandidate(source, 3);
+	expect(result.candidate.count).toBe(31);
+	expect(result.candidate.attempts.at(-1).id).toBe(delivery + 33);
+	expect(result.candidate.first.failure).toMatchObject({ affected: 1, known: 32 });
+	expect(result.candidate.reruns.total).toBe(1);
+	expect(result.intervening.attempts.map((r) => r.run_attempt)).toEqual([1, 1, 2]);
+	expect(result.intervening.latest).toEqual({ success: 2 });
+	expect(result.misses).toEqual([`Workflow rescue ${delivery + 3}/1 -> ${delivery + 3}/2`]);
+	expect(result.pending).toContain('Intervening older workflow');
+});
+
+test('mixed workflow hold preserves complete compatible measurements and unchanged controls', () => {
+	const baseline = replay(collectCandidate(fixture()));
+	const result = invokeCandidate(
+		fixture(32, (i) => (i === 5 ? { older: true, gap: 100, delay: 300 } : {})),
+		2,
+	);
+	expect(result.pending).toEqual(['Intervening older workflow']);
+	expect(result.control).toEqual(baseline.control);
+	for (const metric of ['count', 'seconds', 'maxGap', 'pooledGap', 'runnerMinutes', 'first', 'all'])
+		expect(result.candidate[metric]).toEqual(baseline.candidate[metric]);
+	expect(result.gaps).toEqual(baseline.gaps);
+});
+
+test('mixed workflow keeps a jobless cancellation and missing summary in the audit', () => {
+	const source = fixture(2, (i) => (i === 1 ? { older: true, outcome: 'cancelled' } : {}));
+	const run = source.runs[0];
+	Object.assign(run, { jobs: [], code: null, visual: null, evidence: null });
+	refreshJobs(source, run);
+	const result = invokeCandidate(source, 2);
+	expect(result.intervening.missingSummary).toEqual([`${run.id}/1`]);
+	expect(result.intervening.attempts[0]).toMatchObject({
+		runnerSeconds: null,
+		overlap: null,
+		summary: 'missing',
+	});
+	expect(result.candidate.missingSummary).toEqual([]);
+});
+
+test('mixed workflow requires compatible provenance before consuming the 31st slot', () => {
+	for (const field of [
+		'workflowSha256',
+		'runnerSha256',
+		'plannerSha256',
+		'tested_sha',
+		'environment',
+	]) {
+		const source = fixture(32);
+		const run = source.runs[1];
+		run[field] = null;
+		if (field === 'tested_sha') run.evidence.tested_sha = null;
+		const result = replay(collectCandidate(source));
+		expect(result.decision).toBe('pending');
+		expect(result.candidate.count).toBe(31);
+		expect(result.candidate.attempts.at(-1).id).toBe(delivery + 31);
+		expect(result.intervening.attempts[0]).toMatchObject({
+			id: run.id,
+			reason: 'unverified-version',
+		});
+	}
+});
+
+test('mixed workflow rejects roster, version and checked-out graph contradictions even with fresh seals', () => {
+	for (const [reason, edit] of [
+		[
+			'workflowSha256',
+			(r) => {
+				r.workflowSha256 = 'e'.repeat(64);
+			},
+		],
+		[
+			'runnerSha256',
+			(r) => {
+				r.runnerSha256 = versions.candidate.runnerSha256;
+			},
+		],
+		[
+			'plannerSha256',
+			(r) => {
+				r.plannerSha256 = '';
+			},
+		],
+		[
+			'lane',
+			(r) => {
+				r.evidence.lanes = [{ jobId: r.jobs[0].id }];
+			},
+		],
+		[
+			'checkout',
+			(r) => {
+				r.jobs[0].checkoutSha = r.head_sha;
+			},
+		],
+		[
+			'scope',
+			(r) => {
+				r.visual = false;
+			},
+		],
+		[
+			'missing step',
+			(r) => {
+				r.jobs.find((j) => j.name === backend).steps = r.jobs
+					.find((j) => j.name === backend)
+					.steps.filter((s) => s.name !== 'Release/package contract gate');
+			},
+		],
+		[
+			'topology',
+			(r) => {
+				r.jobs[1].name = 'Release/package contracts';
+			},
+		],
+		[
+			'missing or unsuccessful',
+			(r) => {
+				r.jobs = r.jobs.filter((j) => j.name !== summary);
+			},
+		],
+	]) {
+		const source = fixture(2, (i) => ({ older: i === 1 }));
+		const run = source.runs[0];
+		edit(run);
+		refreshJobs(source, run);
+		expect(invokeCandidate(source, 1)).toContain(reason);
+		expect(() => collectCandidate(source)).toThrow(reason);
+	}
+});
+
+test('mixed workflow does not accept candidate steps on older failed or cancelled runs', () => {
+	for (const outcome of ['failure', 'cancelled']) {
+		const source = fixture(2, (i) => (i === 1 ? { older: true, outcome } : {}));
+		const run = source.runs[0];
+		const lane = run.jobs.find((j) => j.name === 'E2E (desktop shard 1/5)');
+		lane.steps.find((s) => s.name.startsWith('Functional E2E')).name =
+			'Run accessibility then planned functional passes';
+		refreshJobs(source, run);
+		expect(invokeCandidate(source, 1)).toContain('unexpected step');
+	}
+});
+
+test('mixed workflow cannot reclassify the anchor, switch inventories on rerun or hide a dropped PR', () => {
+	const anchor = fixture(2, (i) => ({ older: i === 0 }));
+	expect(invokeCandidate(anchor, 1)).toContain('workflowSha256');
+	for (const older of [true, false]) {
+		const source = fixture(2, (i) => (i === 1 ? { older, rescue: true } : {}));
+		const rerun = sample(1, 2, { older: !older });
+		Object.assign(source.runs[0], rerun);
+		refreshJobs(source, rerun);
+		expect(invokeCandidate(source, 1)).toContain('Mixed workflow');
+	}
+	const dropped = mixedWindow();
+	for (const field of ['listing', 'confirmation', 'runs', 'ledger'])
+		dropped[field] = dropped[field].filter((r) => r.id !== delivery + 1);
+	dropped.total_count--;
+	expect(invokeCandidate(dropped, 1)).toContain('Dropped PR run');
+	dropped.allEvents = dropped.allEvents.filter((r) => r.id !== delivery + 1);
+	expect(invokeCandidate(dropped, 1)).toContain('Incomplete workflow number audit');
+});
+
+test('mixed workflow reconciles supplied identifiers and keeps failed summary timing', () => {
+	const source = mixedWindow();
+	const first = source.runs.find((r) => r.id === delivery + 1);
+	const event = source.allEvents.find((r) => r.id === first.id);
+	const gate = first.jobs.find((j) => j.name === summary);
+	const report = replay(collectCandidate(source));
+	expect(report.intervening.attempts[0]).toMatchObject({
+		summaryJob: gate.id,
+		summarySeconds: 720,
+	});
+	first.run_number = event.number + 1;
+	expect(invokeCandidate(source, 1)).toContain('workflow number');
+	first.run_number = event.number;
+	event.created = first.updated_at ?? gate.completed_at;
+	expect(invokeCandidate(source, 1)).toContain('event time');
+});
+
+test('mixed workflow cannot hide a rescue by omitting first-attempt environment evidence', () => {
+	const source = fixture(2, (i) => (i === 1 ? { outcome: 'failure', rescue: true } : {}));
+	source.runs[1].environment = null;
+	const result = invokeCandidate(source, 3);
+	expect(result.misses).toEqual([`Workflow rescue ${delivery + 1}/1 -> ${delivery + 1}/2`]);
+	expect(result.intervening.attempts).toHaveLength(2);
+});
 
 for (const [name, mutate, reason] of [
 	[
