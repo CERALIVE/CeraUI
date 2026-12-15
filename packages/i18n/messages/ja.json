@@ -775,7 +775,7 @@
 	"live.source.mjpegTitle": "MJPEG になる理由",
 	"live.source.modeApplyNote": "形式を変更すると、配信開始時にキャプチャが再起動します。",
 	"live.source.modeHint": "このカメラは複数の映像形式を送出でき、形式ごとに使える解像度とフレームレートが異なります。キャプチャしたい形式を選んでください。エンコーダー設定もそれに合わせて更新されます。",
-	"live.source.modeLabel": "キャプチャ形式",
+	"live.source.modeLabel": "形式",
 	"live.source.modeLadderHint": "下に表示される解像度とフレームレートは、このキャプチャ形式が提供するものです。",
 	"live.source.modeSwitchFailed": "キャプチャ形式を変更できませんでした",
 	"live.source.noSignal": "信号なし",

@@ -903,7 +903,7 @@
 	"live.source.mjpegTitle": "لماذا MJPEG؟",
 	"live.source.modeApplyNote": "تغيير التنسيق يعيد تشغيل الالتقاط عند بدء البث.",
 	"live.source.modeHint": "يمكن لهذه الكاميرا إرسال أكثر من تنسيق فيديو واحد، ولكل تنسيق دقّاته ومعدّلات الإطارات الخاصة به. اختر التنسيق الذي تريد الالتقاط به — وستتحدّث إعدادات المُرمِّز لتطابقه.",
-	"live.source.modeLabel": "تنسيق الالتقاط",
+	"live.source.modeLabel": "التنسيق",
 	"live.source.modeLadderHint": "الدقّات ومعدّلات الإطارات أدناه هي التي يوفّرها تنسيق الالتقاط هذا.",
 	"live.source.modeSwitchFailed": "تعذّر تغيير تنسيق الالتقاط",
 	"live.source.noSignal": "لا توجد إشارة",

@@ -875,7 +875,7 @@
 	"live.source.mjpegTitle": "Warum MJPEG?",
 	"live.source.modeApplyNote": "Ein Formatwechsel startet die Aufnahme beim nächsten Livegang neu.",
 	"live.source.modeHint": "Diese Kamera kann mehr als ein Videoformat liefern, und jedes bietet eigene Auflösungen und Bildraten. Wähle das Format, in dem du aufnehmen willst — die Encoder-Einstellungen passen sich an.",
-	"live.source.modeLabel": "Aufnahmeformat",
+	"live.source.modeLabel": "Format",
 	"live.source.modeLadderHint": "Die Auflösungen und Bildraten unten sind die, die dieses Aufnahmeformat bietet.",
 	"live.source.modeSwitchFailed": "Aufnahmeformat konnte nicht gewechselt werden",
 	"live.source.noSignal": "Kein Signal",

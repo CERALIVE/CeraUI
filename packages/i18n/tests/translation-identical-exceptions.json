@@ -399,6 +399,11 @@
 		"locales": ["fr"],
 		"reason": "\"Source\" is the French word; fr live.cannotStartNoPipeline reads \"Sélectionnez une source vidéo avant de démarrer la diffusion\"."
 	},
+	"live.source.modeLabel": {
+		"value": "Format",
+		"locales": ["de", "fr"],
+		"reason": "\"Format\" is the German and French word; de live.source.modeApplyNote reads \"Ein Formatwechsel startet die Aufnahme beim nächsten Livegang neu.\" and fr live.source.modeApplyNote reads \"Changer de format relance la capture au moment de passer en direct.\""
+	},
 	"live.streamingActive": {
 		"value": "Streaming",
 		"locales": ["de"],
