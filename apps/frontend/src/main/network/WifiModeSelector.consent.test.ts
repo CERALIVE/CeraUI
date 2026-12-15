@@ -644,6 +644,224 @@ describe("mode admission and radio observations", () => {
 		return reply;
 	}
 
+	describe("post-admission outcomes", () => {
+		const failed = { success: false, error: "deactivation-failed" } as const;
+		function frame(outcome: object, withheld = false) {
+			wire.message(
+				"wifi",
+				{
+					adapter_mode: { ...(withheld ? { device: 0 } : radio), ...outcome },
+				},
+				++sequence,
+			);
+		}
+
+		for (const target of ["station", "hybrid"] as const) {
+			it(`unlocks ${target} after failed teardown without a terminal`, async () => {
+				using run = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const reply = Promise.withResolvers<typeof failed>();
+				mode.mockReturnValueOnce(reply.promise);
+				label("hotspot");
+				const view = section([["0", row("hotspot")]]);
+				await open();
+				await choose(target);
+				if (target === "station")
+					await fireEvent.click(
+						screen.getByTestId("wifi-mode-confirm-apply-0"),
+					);
+				expect(mode).toHaveBeenCalledExactlyOnceWith({
+					device: "0",
+					incarnation: "radio-A",
+					mode: target,
+				});
+				const start = Date.now();
+				using clock = vi.spyOn(Date, "now").mockReturnValue(start);
+				frame({ pending: true, mode: target });
+				await view.push([
+					["0", { ...row("hotspot"), observed_mode: "hotspot" }],
+				]);
+				expect(getOperationPhase(key)).toBe("pending");
+				if (target === "hybrid") {
+					await fireEvent.click(trigger());
+					await waitFor(() =>
+						expect(screen.queryByTestId("wifi-mode-selector")).toBeNull(),
+					);
+				}
+				answer.mockClear();
+				reply.resolve(failed);
+				await run.mock.results[0]?.value;
+				await tick();
+				const locked = trigger().dataset.pending;
+				if (target === "hybrid") await open();
+				const disabled = rung(target).disabled;
+				expect({ locked, disabled, error: band() }).toEqual({
+					locked: undefined,
+					disabled: false,
+					error: failed.error,
+				});
+				expect(answer).toHaveBeenCalled();
+				sweepOperations(clock() + 29_999);
+				await tick();
+				expect(band()).toBe(failed.error);
+				sweepOperations(clock() + 30_001);
+				await tick();
+				expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
+				sweepOperations(Date.now() + 91_000);
+				await tick();
+				expect(getOperationPhase(key)).toBe("idle");
+				expect(screen.queryByTestId("wifi-mode-error-0")).toBeNull();
+				await choose(target);
+				if (target === "station") expect(warned()).not.toBeNull();
+				else expect(mode).toHaveBeenCalledTimes(2);
+			});
+		}
+
+		it.each([
+			"both",
+			"echo only",
+			"terminal only",
+			"neither",
+			"withheld",
+		] as const)(
+			"a newer peer success replaces a public failure (%s)",
+			async (path) => {
+				const withheld = path === "withheld";
+				const reply = await dispatch("station", withheld);
+				const pending = { pending: true, mode: "station" };
+				if (path !== "terminal only" && path !== "neither")
+					frame(pending, withheld);
+				if (path !== "echo only" && path !== "neither") frame(failed, withheld);
+				reply.resolve(failed);
+				await waitFor(() => expect(band()).toBe(failed.error));
+				frame(pending, withheld);
+				await tick();
+				expect(trigger().dataset.pending).toBe("true");
+				const duringRetry = band();
+				frame({ success: true, mode: "station" }, withheld);
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+				expect([duringRetry, band()]).toEqual([undefined, undefined]);
+			},
+		);
+
+		it.each(["station", "hybrid", "completed"] as const)(
+			"does not overwrite a newer %s retry before the reply",
+			async (retry) => {
+				using run = vi.spyOn(
+					await import("$lib/rpc/async-operation.svelte"),
+					"osCommand",
+				);
+				const reply = await dispatch("station");
+				frame({ pending: true, mode: "station" });
+				frame(failed);
+				const target = retry === "completed" ? "station" : retry;
+				frame({ pending: true, mode: target });
+				if (retry === "completed") frame(success);
+				answer.mockClear();
+				await tick();
+				reply.resolve(failed);
+				await run.mock.results[0]?.value;
+				expect(answer).toHaveBeenCalled();
+				await tick();
+				expect(trigger().dataset.pending).toBe(
+					retry === "completed" ? undefined : "true",
+				);
+				if (retry !== "completed") frame({ success: true, mode: target });
+				await tick();
+				expect(getOperationPhase(key)).toBe("confirmed");
+				expect(band()).toBeUndefined();
+			},
+		);
+
+		it("a late Station success leaves the next matching peer attempt locked", async () => {
+			using run = vi.spyOn(
+				await import("$lib/rpc/async-operation.svelte"),
+				"osCommand",
+			);
+			const reply = await dispatch("station");
+			frame({ pending: true, mode: "station" });
+			frame(success);
+			frame({ pending: true, mode: "station" });
+			reply.resolve({ success: true, applied: "station" });
+			await run.mock.results[0]?.value;
+			await tick();
+			expect(trigger().dataset.pending).toBe("true");
+			frame(success);
+			await tick();
+			expect(trigger().dataset.pending).toBeUndefined();
+		});
+
+		it.each(["activation-failed", "not-confirmed"] as const)(
+			"releases a matching Hybrid echo on definitive %s",
+			async (error) => {
+				const reply = await dispatch("hybrid");
+				frame({ pending: true, mode: "hybrid" });
+				reply.resolve({ success: false, error });
+				await waitFor(() => expect(band()).toBe(error));
+				expect(trigger().dataset.pending).toBeUndefined();
+				frame({ success: true, mode: "hybrid" });
+				await tick();
+				expect(band()).toBeUndefined();
+			},
+		);
+
+		it.each(["transition", "leaving"] as const)(
+			"keeps the independent %s lock until a settled row",
+			async (witness) => {
+				const reply = Promise.withResolvers<typeof failed>();
+				mode.mockReturnValueOnce(reply.promise);
+				label("hotspot");
+				const view = section([["0", row("hotspot")]]);
+				await open();
+				await choose("station");
+				await fireEvent.click(screen.getByTestId("wifi-mode-confirm-apply-0"));
+				frame({ pending: true, mode: "station" });
+				await view.push([
+					[
+						"0",
+						{
+							...row("hotspot"),
+							...(witness === "leaving"
+								? { leaving: "hotspot" as const }
+								: { transition: "deactivating" as const }),
+						},
+					],
+				]);
+				reply.resolve(failed);
+				await waitFor(() => expect(band()).toBe(failed.error));
+				expect(rung("station").disabled).toBe(true);
+				await view.push([["0", row("hotspot")]]);
+				expect(rung("station").disabled).toBe(false);
+			},
+		);
+
+		it.each(["timeout", "error", "binding"] as const)(
+			"keeps independent peer progress on local %s",
+			async (outcome) => {
+				const reply = await dispatch("station");
+				const now = Date.now();
+				using clock = vi.spyOn(Date, "now").mockReturnValue(now + 10_000);
+				frame({ pending: true, mode: "hybrid" });
+				await tick();
+				answer.mockClear();
+				if (outcome === "timeout") sweepOperations(clock() + 81_000);
+				else if (outcome === "error")
+					reply.reject(new Error("transport failed"));
+				else reply.resolve({ success: false, error: "binding-required" });
+				await waitFor(() => expect(answer).toHaveBeenCalled());
+				const error = await screen.findByTestId("wifi-mode-error-0");
+				expect(trigger().dataset.pending).toBe("true");
+				frame({ success: true, mode: "hybrid" });
+				await tick();
+				expect(trigger().dataset.pending).toBeUndefined();
+				expect(screen.getByTestId("wifi-mode-error-0")).toBe(error);
+			},
+		);
+	});
+
 	for (const [kind, frame] of [
 		["success", success],
 		["failure", refusal],

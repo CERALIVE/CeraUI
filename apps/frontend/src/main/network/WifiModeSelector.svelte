@@ -44,8 +44,8 @@ import { Ban, Loader2, RadioTower, Waypoints, Wifi } from '@lucide/svelte';
 import { onDestroy, untrack } from 'svelte';
 
 import { Button } from '$lib/components/ui/button';
-import { classifyWifiMutation } from '$lib/helpers/wifi-mode-outcome';
-import { beginOperation, clearOperation, getOperationPhase, getOperationTarget, osCommand, revealOperationFailure } from '$lib/rpc/async-operation.svelte';
+import { classifyWifiMutation, wifiFailureReason } from '$lib/helpers/wifi-mode-outcome';
+import { beginOperation, clearOperation, failOperation, getOperationPhase, getOperationTarget, osCommand, revealOperationFailure } from '$lib/rpc/async-operation.svelte';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
 import { wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { cn } from '$lib/utils';
@@ -197,6 +197,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 	let ownsAdmission: () => boolean;
 	const radio = wifiModeOpKey(original.device, incarnation);
 	const request = { mode, from: view.displayMode } satisfies WifiModeRequest;
+	let admittedTarget: unknown;
 	if (getOperationPhase(radio) === 'pending') return;
 	await osCommand({
 		key: wifiModeAdmissionKey(original.device, incarnation),
@@ -208,6 +209,7 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		target: request,
 		rpc: async (handoff): Promise<SetWifiAdapterModeOutput> => {
 			const key = wifiModeAdmissionKey(original.device, incarnation);
+			admittedTarget = getOperationTarget(key);
 			ownsAdmission = () => handoff(key);
 			clearOperation(radio);
 			const invoke = (token?: string) => wifiModeRpc.setAdapterMode({
@@ -240,13 +242,23 @@ async function apply(mode: WifiAdapterMode, incarnation = view.incarnation, answ
 		isCurrent: () => getLinkEpoch() === original.link && ownsAdmission(),
 		onResult: (result) => {
 			const phase = getOperationPhase(radio);
+			const echo = phase === 'pending' && getOperationTarget(radio) === admittedTarget;
+			if (!result.success && (result.error === 'deactivation-failed' || result.error === 'not-confirmed' ||
+				(result.error === 'activation-failed' && !result.reason))) {
+				// A definitive device failure belongs to the radio, not a private refusal.
+				clearOperation(wifiModeAdmissionKey(original.device, incarnation));
+				if (phase === 'idle') beginOperation(radio, request);
+				if (phase === 'idle' || echo) failOperation(radio, wifiFailureReason(result) ?? 'failed');
+				else if (phase === 'failed') revealOperationFailure(radio);
+				return;
+			}
 			if (result.success && result.accepted) {
 				if (phase === 'failed') revealOperationFailure(radio);
-				else if (phase === 'idle' || (phase === 'pending' && getOperationTarget(radio) === mode))
+				else if (phase === 'idle' || echo)
 					beginOperation(radio, request, 90_000);
 			}
 			if (result.success && !result.accepted && mode === 'station' &&
-				(phase !== 'pending' || getOperationTarget(radio) === mode)) clearOperation(radio);
+				(phase !== 'pending' || echo)) clearOperation(radio);
 			if (!current(original) && !(replaced && admissionOwner === original &&
 				!admission?.signal.aborted && view.device === original.device)) return;
 			if (phase === 'confirmed' || phase === 'failed') return;
