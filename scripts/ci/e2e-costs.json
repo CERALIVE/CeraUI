@@ -1,0 +1,516 @@
+{
+	"version": 1,
+	"lockDigest": "7378e00bd855d62a019624318eb9ae895303d2cd05b13c904ecfc2e178a3e249",
+	"configDigest": "a437b40a55f9d18f2b0304c06463670c2c3949667f247850710197683b0edff1",
+	"sources": [
+		49295827467, 49297457548, 49316071409, 49324916066, 49343196195, 49382055111, 49383830506,
+		49386155609, 49387163000, 49395951442
+	],
+	"a11yMs": 162000,
+	"projects": {
+		"desktop": [
+			{ "file": "apps/frontend/tests/e2e/app-shell-surfaces.spec.ts", "ms": 19774, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/audio-backend.spec.ts", "ms": 37747.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/audio-mixer-absent.spec.ts", "ms": 6304, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/audio-mixer.spec.ts", "ms": 266016, "count": 31 },
+			{ "file": "apps/frontend/tests/e2e/audit-live.spec.ts", "ms": 68284.5, "count": 9 },
+			{ "file": "apps/frontend/tests/e2e/audit-network-pin.spec.ts", "ms": 13189, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/audit-network-single-modem.spec.ts",
+				"ms": 7022,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/audit-network.spec.ts", "ms": 45970.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/audit-settings.spec.ts", "ms": 51763.5, "count": 7 },
+			{ "file": "apps/frontend/tests/e2e/auth-draft-offline.spec.ts", "ms": 14050.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/auth-visibility-toggle.spec.ts", "ms": 9182, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/auth.spec.ts", "ms": 48426.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/autostart-toggle.spec.ts", "ms": 11409, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/backend-config-seed.spec.ts", "ms": 2205, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/backend-isolation.spec.ts", "ms": 12911, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/backend-scenario-default.spec.ts",
+				"ms": 2809.5,
+				"count": 1
+			},
+			{
+				"file": "apps/frontend/tests/e2e/backend-scenario-fixture.spec.ts",
+				"ms": 7777,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/backend-startup.spec.ts", "ms": 3474, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/backend-streaming-isolation.spec.ts",
+				"ms": 2303,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/bluetooth.spec.ts", "ms": 27394.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/bond-toggle-flash.spec.ts", "ms": 59413.5, "count": 11 },
+			{
+				"file": "apps/frontend/tests/e2e/boot-namespace-recovery.spec.ts",
+				"ms": 14563.5,
+				"count": 2
+			},
+			{ "file": "apps/frontend/tests/e2e/boot-watchdog-overlay.spec.ts", "ms": 10409, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/capture-failover.spec.ts", "ms": 13234, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/clipboard-legacy-copy.spec.ts", "ms": 8559.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/cloud-remote-providers.spec.ts", "ms": 14967, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/composition.spec.ts", "ms": 18236.5, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/conditional-display.spec.ts",
+				"ms": 141222.5,
+				"count": 14
+			},
+			{ "file": "apps/frontend/tests/e2e/config-apply-now.spec.ts", "ms": 34209.5, "count": 6 },
+			{
+				"file": "apps/frontend/tests/e2e/config-clear-two-tabs.spec.ts",
+				"ms": 26623.5,
+				"count": 2
+			},
+			{
+				"file": "apps/frontend/tests/e2e/data-previsualization.spec.ts",
+				"ms": 14813.5,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/dev-reboot-disconnect.spec.ts", "ms": 8404.5, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/device-health-initial-snapshot.spec.ts",
+				"ms": 6667,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/device-health-scroll.spec.ts", "ms": 18349.5, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/device-stats-observability.spec.ts",
+				"ms": 18040.5,
+				"count": 4
+			},
+			{ "file": "apps/frontend/tests/e2e/disabled-reasons.spec.ts", "ms": 34735.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/display-profile.spec.ts", "ms": 7791, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/display-refresh.spec.ts", "ms": 17658, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/eink-transitions.spec.ts", "ms": 19195.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/encoder-capabilities.spec.ts", "ms": 21832.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/encoder-preview.spec.ts", "ms": 25660.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/experience-polish.spec.ts", "ms": 5723.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/f3-manual-qa.spec.ts", "ms": 26169, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/field-lock.spec.ts", "ms": 32109.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/health-rollup.spec.ts", "ms": 24587.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/high-contrast.spec.ts", "ms": 6231.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-credentials.spec.ts", "ms": 22171, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/hotspot-draft-binding.spec.ts",
+				"ms": 17130.5,
+				"count": 2
+			},
+			{
+				"file": "apps/frontend/tests/e2e/hotspot-entry-admission.spec.ts",
+				"ms": 5503.5,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/hotspot-limited-mode.spec.ts", "ms": 7200.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-toggle.spec.ts", "ms": 34229, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/hud-glyph-layout.spec.ts", "ms": 4203.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hud-narrow-strip.spec.ts", "ms": 107449, "count": 15 },
+			{ "file": "apps/frontend/tests/e2e/ingest-stats.spec.ts", "ms": 304273, "count": 15 },
+			{ "file": "apps/frontend/tests/e2e/input-picker.spec.ts", "ms": 13276.5, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/layout-designer-absent.spec.ts",
+				"ms": 6273.5,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/layout-designer.spec.ts", "ms": 106251.5, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/lazy-dialog-chunks.spec.ts", "ms": 6039.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/link-telemetry.spec.ts", "ms": 34508, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/live-phone-fit.spec.ts", "ms": 146473, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/live-source-switch.spec.ts", "ms": 40244, "count": 6 },
+			{
+				"file": "apps/frontend/tests/e2e/live-summary-transport.spec.ts",
+				"ms": 13954.5,
+				"count": 2
+			},
+			{ "file": "apps/frontend/tests/e2e/live.spec.ts", "ms": 36215, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/liveview-preview.spec.ts", "ms": 13423, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/locale-parity.spec.ts", "ms": 13497, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/logs-dialog.spec.ts", "ms": 7121, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/lost-device.spec.ts", "ms": 26231.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/media-load.spec.ts", "ms": 21190.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/mock-engine-channel.spec.ts", "ms": 2019, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/modem-advanced-disclosure.spec.ts",
+				"ms": 17567.5,
+				"count": 2
+			},
+			{
+				"file": "apps/frontend/tests/e2e/modem-capabilities-settings.spec.ts",
+				"ms": 62599,
+				"count": 8
+			},
+			{ "file": "apps/frontend/tests/e2e/modem-config-surface.spec.ts", "ms": 29174, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/modem-credential-unlock.spec.ts",
+				"ms": 44458.5,
+				"count": 6
+			},
+			{ "file": "apps/frontend/tests/e2e/modem-lock-fold.spec.ts", "ms": 34452.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/modem-scan.spec.ts", "ms": 19868, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/modem-usb-mode.spec.ts", "ms": 57286, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/modem-ussd.spec.ts", "ms": 34774.5, "count": 4 },
+			{
+				"file": "apps/frontend/tests/e2e/mutation-block-recovery.spec.ts",
+				"ms": 182049,
+				"count": 20
+			},
+			{ "file": "apps/frontend/tests/e2e/network-ingest-toggle.spec.ts", "ms": 12975, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/network-row-anatomy.spec.ts",
+				"ms": 177173.5,
+				"count": 17
+			},
+			{ "file": "apps/frontend/tests/e2e/network-staleness.spec.ts", "ms": 23534.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/network.spec.ts", "ms": 34667.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/notification-overlap.spec.ts", "ms": 54498.5, "count": 7 },
+			{ "file": "apps/frontend/tests/e2e/notifications-panel.spec.ts", "ms": 21248.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/on-device-display.spec.ts", "ms": 12441.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/onboarding.spec.ts", "ms": 27680, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/pairing.spec.ts", "ms": 24536, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/preview-source-change.spec.ts", "ms": 5702, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/preview-toggle-capable.spec.ts", "ms": 26289, "count": 5 },
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-factory-fallback.spec.ts",
+				"ms": 19356,
+				"count": 3
+			},
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-incapable.spec.ts",
+				"ms": 19415,
+				"count": 3
+			},
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-property-failure.spec.ts",
+				"ms": 17436,
+				"count": 3
+			},
+			{ "file": "apps/frontend/tests/e2e/preview.spec.ts", "ms": 28993, "count": 4 },
+			{
+				"file": "apps/frontend/tests/e2e/pull-to-refresh.component.spec.ts",
+				"ms": 22702,
+				"count": 2
+			},
+			{ "file": "apps/frontend/tests/e2e/raw-logs-labels.spec.ts", "ms": 284491, "count": 40 },
+			{
+				"file": "apps/frontend/tests/e2e/reboot-countdown-recovery.spec.ts",
+				"ms": 22271,
+				"count": 3
+			},
+			{
+				"file": "apps/frontend/tests/e2e/reconnect-banner-grace.spec.ts",
+				"ms": 99009.5,
+				"count": 5
+			},
+			{ "file": "apps/frontend/tests/e2e/red-text-contrast.spec.ts", "ms": 35785, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/relay-notifications.spec.ts", "ms": 36795, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/responsive-touch.spec.ts", "ms": 11383.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/settings.spec.ts", "ms": 47213.5, "count": 8 },
+			{ "file": "apps/frontend/tests/e2e/sharing-surface.spec.ts", "ms": 55010, "count": 9 },
+			{ "file": "apps/frontend/tests/e2e/sim-pin-unlock.spec.ts", "ms": 13274, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/sim-unlock-surface.spec.ts", "ms": 14166, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/smoke.spec.ts", "ms": 17381, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/source-option-targets.spec.ts", "ms": 77150, "count": 10 },
+			{ "file": "apps/frontend/tests/e2e/source-overhaul.spec.ts", "ms": 49775.5, "count": 8 },
+			{ "file": "apps/frontend/tests/e2e/source-picker-modes.spec.ts", "ms": 41199.5, "count": 6 },
+			{
+				"file": "apps/frontend/tests/e2e/sources-switch-direction.spec.ts",
+				"ms": 35043.5,
+				"count": 4
+			},
+			{ "file": "apps/frontend/tests/e2e/sources-visibility.spec.ts", "ms": 28004.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/ssh-power-update.spec.ts", "ms": 17543, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/stale-wifi-mode-observation.spec.ts",
+				"ms": 6992,
+				"count": 1
+			},
+			{
+				"file": "apps/frontend/tests/e2e/start-checklist-phone.spec.ts",
+				"ms": 25856.5,
+				"count": 4
+			},
+			{ "file": "apps/frontend/tests/e2e/start-preflight.spec.ts", "ms": 130134, "count": 22 },
+			{ "file": "apps/frontend/tests/e2e/stop-confirm-phone.spec.ts", "ms": 14103.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/stream-health.spec.ts", "ms": 15825.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/stream-start-failure.spec.ts", "ms": 148511, "count": 23 },
+			{ "file": "apps/frontend/tests/e2e/symbol-status.spec.ts", "ms": 5821, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/system-log-downloads.spec.ts", "ms": 15377, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/system-logs-export-keyboard.spec.ts",
+				"ms": 15604,
+				"count": 2
+			},
+			{ "file": "apps/frontend/tests/e2e/system-logs-keyboard.spec.ts", "ms": 22209.5, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/system-logs-responsive.spec.ts",
+				"ms": 895436.5,
+				"count": 80
+			},
+			{ "file": "apps/frontend/tests/e2e/system-logs-toolbar.spec.ts", "ms": 141429, "count": 19 },
+			{ "file": "apps/frontend/tests/e2e/system-logs.spec.ts", "ms": 116013.5, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/telemetry-grid-fit.spec.ts", "ms": 216430.5, "count": 18 },
+			{ "file": "apps/frontend/tests/e2e/telemetry-stop.spec.ts", "ms": 72621, "count": 13 },
+			{ "file": "apps/frontend/tests/e2e/truthfulness.spec.ts", "ms": 338439.5, "count": 45 },
+			{ "file": "apps/frontend/tests/e2e/twin-bond-membership.spec.ts", "ms": 11890.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/update-package-button.spec.ts", "ms": 35951, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/update-system.spec.ts", "ms": 117431.5, "count": 16 },
+			{
+				"file": "apps/frontend/tests/e2e/updating-overlay-layers.spec.ts",
+				"ms": 21945.5,
+				"count": 3
+			},
+			{ "file": "apps/frontend/tests/e2e/view-logs-action.spec.ts", "ms": 111228, "count": 14 },
+			{
+				"file": "apps/frontend/tests/e2e/wifi-per-interface-empty.spec.ts",
+				"ms": 6473.5,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/wifi-per-interface.spec.ts", "ms": 28867.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/wifi-surface.spec.ts", "ms": 31470.5, "count": 5 }
+		],
+		"mobile": [
+			{ "file": "apps/frontend/tests/e2e/app-shell-surfaces.spec.ts", "ms": 171413.5, "count": 22 },
+			{ "file": "apps/frontend/tests/e2e/audio-backend.spec.ts", "ms": 6269, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/audio-mixer-absent.spec.ts", "ms": 4011, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/audio-mixer.spec.ts", "ms": 265388, "count": 31 },
+			{ "file": "apps/frontend/tests/e2e/audit-live.spec.ts", "ms": 12786.5, "count": 9 },
+			{ "file": "apps/frontend/tests/e2e/audit-network-pin.spec.ts", "ms": 3377, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/audit-network-single-modem.spec.ts",
+				"ms": 1607,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/audit-network.spec.ts", "ms": 7233, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/audit-settings.spec.ts", "ms": 9769, "count": 7 },
+			{ "file": "apps/frontend/tests/e2e/auth-mobile-card-clip.spec.ts", "ms": 6636.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/auth-visibility-toggle.spec.ts", "ms": 6061, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/auth.spec.ts", "ms": 45356, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/autostart-toggle.spec.ts", "ms": 3421, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/backend-config-seed.spec.ts", "ms": 1377, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/backend-isolation.spec.ts", "ms": 11577, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/backend-scenario-default.spec.ts",
+				"ms": 3013,
+				"count": 1
+			},
+			{
+				"file": "apps/frontend/tests/e2e/backend-scenario-fixture.spec.ts",
+				"ms": 5863.5,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/backend-startup.spec.ts", "ms": 3636, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/backend-streaming-isolation.spec.ts",
+				"ms": 2244,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/bluetooth.spec.ts", "ms": 31875, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/bond-toggle-flash.spec.ts", "ms": 12375.5, "count": 11 },
+			{ "file": "apps/frontend/tests/e2e/boot-watchdog-overlay.spec.ts", "ms": 1291, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/capture-failover.spec.ts", "ms": 3616.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/clipboard-legacy-copy.spec.ts", "ms": 3102, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/cloud-remote-providers.spec.ts", "ms": 2528, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/composition.spec.ts", "ms": 3918, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/conditional-display.spec.ts", "ms": 6.5, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/config-apply-now.spec.ts", "ms": 6611.5, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/config-clear-two-tabs.spec.ts", "ms": 26674, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/data-previsualization.spec.ts", "ms": 1155.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/dev-reboot-disconnect.spec.ts", "ms": 1130.5, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/device-health-initial-snapshot.spec.ts",
+				"ms": 4315,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/device-health-scroll.spec.ts", "ms": 16806, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/device-stats-observability.spec.ts",
+				"ms": 14128,
+				"count": 4
+			},
+			{ "file": "apps/frontend/tests/e2e/disabled-reasons.spec.ts", "ms": 2, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/display-profile.spec.ts", "ms": 2456, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/display-refresh.spec.ts", "ms": 2640, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/eink-transitions.spec.ts", "ms": 3259.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/encoder-capabilities.spec.ts", "ms": 4678, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/encoder-preview.spec.ts", "ms": 4656.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/experience-polish.spec.ts", "ms": 3934.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/f3-manual-qa.spec.ts", "ms": 4241, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/field-lock.spec.ts", "ms": 8815.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/health-rollup.spec.ts", "ms": 1486.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/high-contrast.spec.ts", "ms": 4376.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-credentials.spec.ts", "ms": 9056, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-draft-binding.spec.ts", "ms": 16821, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-entry-admission.spec.ts", "ms": 5591, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-limited-mode.spec.ts", "ms": 6408.5, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hotspot-toggle.spec.ts", "ms": 7142.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/hud-glyph-layout.spec.ts", "ms": 1481, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/hud-narrow-strip.spec.ts", "ms": 17878, "count": 12 },
+			{ "file": "apps/frontend/tests/e2e/ingest-stats.spec.ts", "ms": 39133, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/input-picker.spec.ts", "ms": 4762, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/layout-designer.spec.ts", "ms": 7767, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/lazy-dialog-chunks.spec.ts", "ms": 2051, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/link-telemetry.spec.ts", "ms": 7984, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/live-glance.spec.ts", "ms": 11180, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/live-source-switch.spec.ts", "ms": 10407, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/live-summary-transport.spec.ts", "ms": 2871, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/live.spec.ts", "ms": 29349, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/liveview-preview.spec.ts", "ms": 11373.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/locale-parity.spec.ts", "ms": 4583, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/logs-dialog.spec.ts", "ms": 1786, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/lost-device.spec.ts", "ms": 4728.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/media-load.spec.ts", "ms": 18485.5, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/mobile-dock-scroll.spec.ts", "ms": 213866, "count": 41 },
+			{ "file": "apps/frontend/tests/e2e/mock-engine-channel.spec.ts", "ms": 2130, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/modem-advanced-disclosure.spec.ts",
+				"ms": 3258.5,
+				"count": 2
+			},
+			{
+				"file": "apps/frontend/tests/e2e/modem-capabilities-settings.spec.ts",
+				"ms": 46909,
+				"count": 8
+			},
+			{ "file": "apps/frontend/tests/e2e/modem-config-surface.spec.ts", "ms": 6159, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/modem-credential-unlock.spec.ts", "ms": 8906, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/modem-lock-fold.spec.ts", "ms": 8846, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/modem-scan.spec.ts", "ms": 3148.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/modem-usb-mode.spec.ts", "ms": 8125, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/modem-ussd.spec.ts", "ms": 6784.5, "count": 4 },
+			{
+				"file": "apps/frontend/tests/e2e/mutation-block-recovery.spec.ts",
+				"ms": 183076,
+				"count": 20
+			},
+			{ "file": "apps/frontend/tests/e2e/network-ingest-toggle.spec.ts", "ms": 3226.5, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/network-row-anatomy.spec.ts",
+				"ms": 169897.5,
+				"count": 17
+			},
+			{ "file": "apps/frontend/tests/e2e/network-staleness.spec.ts", "ms": 3328, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/network.spec.ts", "ms": 33364.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/notification-overlap.spec.ts", "ms": 9.5, "count": 7 },
+			{ "file": "apps/frontend/tests/e2e/notifications-panel.spec.ts", "ms": 6536, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/on-device-display.spec.ts", "ms": 5125.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/onboarding.spec.ts", "ms": 4.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/pairing.spec.ts", "ms": 11535, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/preview-source-change.spec.ts", "ms": 1760.5, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-capable.spec.ts",
+				"ms": 24151.5,
+				"count": 5
+			},
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-factory-fallback.spec.ts",
+				"ms": 19518.5,
+				"count": 3
+			},
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-incapable.spec.ts",
+				"ms": 19301.5,
+				"count": 3
+			},
+			{
+				"file": "apps/frontend/tests/e2e/preview-toggle-property-failure.spec.ts",
+				"ms": 17841,
+				"count": 3
+			},
+			{ "file": "apps/frontend/tests/e2e/preview.spec.ts", "ms": 9077.5, "count": 4 },
+			{
+				"file": "apps/frontend/tests/e2e/pull-to-refresh.component.spec.ts",
+				"ms": 19609.5,
+				"count": 2
+			},
+			{ "file": "apps/frontend/tests/e2e/raw-logs-labels.spec.ts", "ms": 69849, "count": 40 },
+			{
+				"file": "apps/frontend/tests/e2e/raw-logs-scroll-input.spec.ts",
+				"ms": 856670.5,
+				"count": 24
+			},
+			{
+				"file": "apps/frontend/tests/e2e/raw-logs-short-viewport.spec.ts",
+				"ms": 73402.5,
+				"count": 9
+			},
+			{
+				"file": "apps/frontend/tests/e2e/reboot-countdown-recovery.spec.ts",
+				"ms": 5122.5,
+				"count": 3
+			},
+			{ "file": "apps/frontend/tests/e2e/reconnect-banner-grace.spec.ts", "ms": 8465, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/red-text-contrast.spec.ts", "ms": 41730, "count": 6 },
+			{ "file": "apps/frontend/tests/e2e/relay-notifications.spec.ts", "ms": 23.5, "count": 5 },
+			{ "file": "apps/frontend/tests/e2e/responsive-touch.spec.ts", "ms": 2, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/settings.spec.ts", "ms": 136797, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/sharing-surface.spec.ts", "ms": 54974.5, "count": 9 },
+			{ "file": "apps/frontend/tests/e2e/sim-pin-unlock.spec.ts", "ms": 3940.5, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/sim-unlock-surface.spec.ts", "ms": 3791, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/smoke.spec.ts", "ms": 11957.5, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/source-overhaul.spec.ts", "ms": 14419, "count": 8 },
+			{ "file": "apps/frontend/tests/e2e/source-picker-modes.spec.ts", "ms": 10275.5, "count": 6 },
+			{
+				"file": "apps/frontend/tests/e2e/sources-switch-direction.spec.ts",
+				"ms": 33823.5,
+				"count": 4
+			},
+			{ "file": "apps/frontend/tests/e2e/sources-visibility.spec.ts", "ms": 4, "count": 3 },
+			{ "file": "apps/frontend/tests/e2e/ssh-power-update.spec.ts", "ms": 5048.5, "count": 3 },
+			{
+				"file": "apps/frontend/tests/e2e/stale-wifi-mode-observation.spec.ts",
+				"ms": 6955,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/start-checklist-phone.spec.ts", "ms": 38811, "count": 6 },
+			{
+				"file": "apps/frontend/tests/e2e/start-checklist-recovery-layout.spec.ts",
+				"ms": 177795,
+				"count": 27
+			},
+			{ "file": "apps/frontend/tests/e2e/start-preflight.spec.ts", "ms": 140408, "count": 22 },
+			{ "file": "apps/frontend/tests/e2e/stop-confirm-phone.spec.ts", "ms": 28837, "count": 4 },
+			{ "file": "apps/frontend/tests/e2e/stream-health.spec.ts", "ms": 4137.5, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/stream-start-failure.spec.ts",
+				"ms": 118691.5,
+				"count": 22
+			},
+			{ "file": "apps/frontend/tests/e2e/symbol-status.spec.ts", "ms": 4948, "count": 1 },
+			{ "file": "apps/frontend/tests/e2e/system-logs-keyboard.spec.ts", "ms": 14841, "count": 1 },
+			{
+				"file": "apps/frontend/tests/e2e/system-logs-responsive.spec.ts",
+				"ms": 948916.5,
+				"count": 80
+			},
+			{ "file": "apps/frontend/tests/e2e/system-logs-touch.spec.ts", "ms": 26703, "count": 2 },
+			{ "file": "apps/frontend/tests/e2e/system-logs.spec.ts", "ms": 111129, "count": 14 },
+			{ "file": "apps/frontend/tests/e2e/telemetry-stop.spec.ts", "ms": 122323, "count": 19 },
+			{ "file": "apps/frontend/tests/e2e/truthfulness.spec.ts", "ms": 75573.5, "count": 45 },
+			{ "file": "apps/frontend/tests/e2e/twin-bond-membership.spec.ts", "ms": 11966, "count": 2 },
+			{
+				"file": "apps/frontend/tests/e2e/update-package-button.spec.ts",
+				"ms": 33777.5,
+				"count": 5
+			},
+			{ "file": "apps/frontend/tests/e2e/update-system.spec.ts", "ms": 21, "count": 16 },
+			{
+				"file": "apps/frontend/tests/e2e/updating-overlay-layers.spec.ts",
+				"ms": 20101,
+				"count": 3
+			},
+			{ "file": "apps/frontend/tests/e2e/view-logs-action.spec.ts", "ms": 72522, "count": 10 },
+			{
+				"file": "apps/frontend/tests/e2e/wifi-per-interface-empty.spec.ts",
+				"ms": 5242,
+				"count": 1
+			},
+			{ "file": "apps/frontend/tests/e2e/wifi-per-interface.spec.ts", "ms": 62999, "count": 9 },
+			{ "file": "apps/frontend/tests/e2e/wifi-surface.spec.ts", "ms": 11695, "count": 5 }
+		]
+	}
+}
