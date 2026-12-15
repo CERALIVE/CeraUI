@@ -1,7 +1,36 @@
 import { report } from './pr-timing.mjs';
+import { inventoryDigest } from './pr-timing-inventory.mjs';
 import { digest, windowQuery } from './pr-timing-snapshot.mjs';
 
 const { repo, created, first, last, workflow, event } = windowQuery;
+
+// The two captures and the attempt ledger come from preservation, not from
+// recomputing membership over the subset the operator wants to measure.
+export function collectCandidate(source) {
+	const snapshot = {
+		mode: 'candidate',
+		manifest: { version: 1, inventoryDigest, sha256: digest(source) },
+		source,
+	};
+	report(snapshot);
+	return snapshot;
+}
+
+export function listingPages(pages) {
+	const rows = [];
+	for (const [index, page] of pages.entries()) {
+		if (
+			page.page !== index + 1 ||
+			page.total_count !== pages[0].total_count ||
+			!page.workflow_runs.length
+		)
+			throw new Error('Inconsistent listing pages');
+		rows.push(...page.workflow_runs);
+	}
+	if (!rows.length || rows.length !== pages[0].total_count)
+		throw new Error('Incomplete listing pages');
+	return rows;
+}
 
 function timing({ name, started_at, completed_at, conclusion }) {
 	return { name, started_at, completed_at, conclusion };

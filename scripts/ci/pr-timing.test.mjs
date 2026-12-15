@@ -4,12 +4,969 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'bun';
-import { collect } from './collect-pr-timing.mjs';
+import { collect, collectCandidate, listingPages } from './collect-pr-timing.mjs';
 import * as timing from './pr-timing.mjs';
 import { report as replay, summarizeAttempts as report } from './pr-timing.mjs';
+import { inventories, inventoryDigest, versions } from './pr-timing-inventory.mjs';
+import { digest } from './pr-timing-snapshot.mjs';
 import workflow from './pr-timing-workflow.json' with { type: 'json' };
 
 const at = (s) => new Date(Date.UTC(2026, 11, 14, 0, 0, s)).toISOString();
+
+const proof = 'd'.repeat(64);
+const delivery = 49603487855;
+const epoch = Date.parse('2026-12-15T17:31:48Z');
+
+function sample(index, n, { gap = 3, one = false, delay = 0, cost = 0, outcome = 'success' }) {
+	const arm = index < 0 ? 'control' : 'candidate';
+	const id = index < 0 ? 49316071440 + index : delivery + index;
+	const time = (s) =>
+		new Date(epoch + (index * 2000 + s) * 1000).toISOString().replace('.000Z', 'Z');
+	const jobs = [];
+	const lanes = [];
+	const offset = (n - 1) * 1000;
+	for (const [name, steps] of inventories[arm]) {
+		const lane = name.startsWith('E2E (');
+		const first = name === 'E2E (desktop shard 1/5)';
+		const timing = new Map([
+			['Change detection', [1, 5]],
+			['E2E setup (package deps, browser cache, frontend build)', [6, 50]],
+			['Merge FE unit blob reports', [120, 130]],
+			['Merge E2E blob reports', [650 + delay, 690 + delay]],
+			['Test (unit + E2E guardrails)', [700 + delay, 720 + delay]],
+			['Build amd64', [6, 100 + cost]],
+			['Visual subset (pinned container)', [60, 100]],
+		]);
+		const [start, end] = lane
+			? [50 + (first || !one ? gap : 3), 640 + (first ? delay : 0)]
+			: (timing.get(name) ?? [6, 100]);
+		const conclusion = name === 'Test (unit + E2E guardrails)' ? outcome : 'success';
+		const job = {
+			id: (index + 32) * 1000 + n * 100 + jobs.length,
+			name,
+			conclusion,
+			started_at: time(start + offset),
+			completed_at: time(end + offset),
+		};
+		jobs.push({
+			...job,
+			steps: steps.map((label, i) => ({
+				number: i + 1,
+				name: label,
+				conclusion,
+				started_at: job.started_at,
+				completed_at: job.completed_at,
+			})),
+		});
+		if (lane)
+			lanes.push({
+				jobId: job.id,
+				planDigest: proof,
+				assigned: digest(job.id),
+				observed: digest(job.id),
+				a11y: Number(first),
+				reason: null,
+				predicted: ['example.spec.ts'],
+				firstRelevant: first ? time(80 + offset) : null,
+				firstFailure: null,
+				hits: 0,
+				misses: 0,
+				failures: 0,
+				recovered: false,
+			});
+	}
+	const identity = { id, run_attempt: n, tested_sha: 'b'.repeat(40) };
+	return {
+		...identity,
+		...versions[arm],
+		jobs,
+		event: 'pull_request',
+		head_sha: index === 0 ? '0b802cc651fbf8ba9bfe405fc0fb4bef177f6e8b' : 'a'.repeat(40),
+		created_at: time(0),
+		run_started_at: time(offset),
+		conclusion: outcome,
+		environment: proof,
+		code: true,
+		visual: true,
+		evidence: {
+			...identity,
+			logs: proof,
+			json: proof,
+			retryOnly: false,
+			infrastructure: false,
+			lanes,
+		},
+	};
+}
+
+function fixture(count = 31, options = () => ({}), controlOptions = () => ({})) {
+	const listing = [];
+	const runs = [];
+	const allEvents = [];
+	for (let i = -31; i < count; i++) {
+		const config = i < 0 ? controlOptions(i) : options(i);
+		const group = [sample(i, 1, config)];
+		if (config.rescue) group.push(sample(i, 2, {}));
+		if (config.third) group.push(sample(i, 3, { outcome: config.third }));
+		const { id, head_sha, created_at, run_started_at, event, run_attempt, conclusion } =
+			group.at(-1);
+		const updated_at = group.at(-1).jobs.find((j) => j.name === summary).completed_at;
+		listing.push({
+			id,
+			head_sha,
+			created_at,
+			run_started_at,
+			updated_at,
+			event,
+			run_attempt,
+			conclusion,
+			status: 'completed',
+			path: '.github/workflows/build-check.yml',
+		});
+		for (const run of group) runs.push({ ...run, latest: { run_attempt, conclusion } });
+		if (i === 0) {
+			for (let p = 0; p < 29; p++) allEvents.push({ id: p + 1, event: 'push' });
+		}
+		allEvents.push({ id, event });
+	}
+	const ledger = runs.map(({ id, run_attempt, conclusion, jobs }) => ({
+		id,
+		run_attempt,
+		conclusion,
+		jobsSha256: digest(jobs),
+	}));
+	return {
+		origin: 'fixture',
+		query: {
+			repo: 'CERALIVE/CeraUI',
+			workflow: 'build-check.yml',
+			event: 'pull_request',
+			created: '>=2026-12-14',
+		},
+		listing,
+		total_count: listing.length,
+		truncated: false,
+		confirmation: structuredClone(listing),
+		allEvents: allEvents.map((row, i) => ({ ...row, number: 2323 + i })),
+		coverage: { complete: true, through: '2026-12-17T00:00:00Z' },
+		runs: runs.reverse(),
+		ledger,
+		review: { newFlake: false, lostSignal: false, investigated: false, sha256: proof },
+		mixed: {
+			native: {
+				appTree: 'a'.repeat(40),
+				membership: proof,
+				affected: proof,
+				firstRelevantMs: 101,
+				sha256: proof,
+			},
+			ordered: {
+				appTree: 'a'.repeat(40),
+				membership: proof,
+				affected: proof,
+				firstRelevantMs: 100,
+				sha256: digest(1),
+			},
+		},
+	};
+}
+
+function invokeCandidate(source, exit, sealed = null) {
+	const snapshot = sealed ?? {
+		mode: 'candidate',
+		manifest: { version: 1, inventoryDigest, sha256: digest(source) },
+		source,
+	};
+	const child = spawnSync(
+		[process.execPath, join(import.meta.dir, 'pr-timing.mjs'), '/dev/stdin'],
+		{
+			env: process.env,
+			stdin: Buffer.from(JSON.stringify(snapshot)),
+			stdout: 'pipe',
+			stderr: 'pipe',
+		},
+	);
+	expect(child.exitCode, child.stderr.toString()).toBe(exit);
+	if (exit === 1) {
+		expect(child.stdout.toString()).toBe('');
+		return child.stderr.toString();
+	}
+	const result = JSON.parse(child.stdout.toString());
+	expect(result.qualified).toBe(false);
+	return result;
+}
+
+test('candidate CLI selects the first 31 by creation, not input order, head or later performance', () => {
+	const source = fixture(32, (i) => (i === 31 ? { delay: 300 } : { gap: 13 }));
+	const snapshot = collectCandidate(source);
+	const result = invokeCandidate(source, 0, snapshot);
+	expect(result.decision).toBe('fixture-pass');
+	expect(result.candidate).toMatchObject({
+		count: 31,
+		heads: 2,
+		seconds: { median: 720, p90: 720 },
+		maxGap: { count: 31, p90: 13 },
+		pooledGap: { count: 248, p90: 13 },
+		firstRelevant: { median: 80 },
+	});
+	expect(result.candidate.attempts.at(-1).id).toBe(delivery + 30);
+	expect(result.gaps).toEqual({ perRun: true, pooled: true });
+	source.runs[0].head_sha = 'f'.repeat(40);
+	expect(invokeCandidate(source, 1, snapshot)).toContain('seal');
+});
+
+test('candidate CLI detects a delayed shard at rank 28 and distinct queue and cost misses', () => {
+	const delayed = invokeCandidate(
+		fixture(31, (i) => ({ delay: i < 4 ? 121 : 0 })),
+		3,
+	);
+	expect(delayed.misses).toContain('p90 > 840s');
+	expect(delayed.candidate.seconds.p90).toBe(841);
+	const queue = invokeCandidate(
+		fixture(31, () => ({ gap: 14 })),
+		3,
+	);
+	expect(queue.gaps).toEqual({ perRun: false, pooled: false });
+	const sensitivity = invokeCandidate(
+		fixture(31, (i) => ({ gap: i < 4 ? 14 : 3, one: true })),
+		2,
+	);
+	expect(sensitivity.gaps).toEqual({ perRun: false, pooled: true });
+	expect(
+		invokeCandidate(
+			fixture(31, () => ({ cost: 590 })),
+			3,
+		).misses,
+	).toContain('runner cost > 110%');
+});
+
+test('candidate CLI keeps a rescued first, cancellation and short cohort outside latency', () => {
+	const source = fixture(32, (i) => {
+		if (i === 2) return { outcome: 'failure', rescue: true };
+		return i === 3 ? { outcome: 'cancelled' } : {};
+	});
+	const { candidate, decision, pending } = invokeCandidate(source, 3);
+	expect(decision).toBe('missed-target');
+	expect(pending).toContain('Need 31 green firsts per arm');
+	expect(candidate.count).toBe(30);
+	expect(candidate.first.failure).toMatchObject({ affected: 1, known: 32 });
+	expect(candidate.first.cancelled.affected).toBe(1);
+	expect(candidate.reruns.total).toBe(1);
+	const first = source.runs.find((r) => r.id === delivery + 2 && r.run_attempt === 1);
+	first.conclusion = 'success';
+	expect(invokeCandidate(source, 1)).toContain('ledger');
+});
+
+for (const count of [31, 32]) {
+	test(`failed first rescued by workflow rerun misses with ${count - 1} other greens`, () => {
+		const source = fixture(count, (i) => (i === 10 ? { outcome: 'failure', rescue: true } : {}));
+		const result = invokeCandidate(source, 3);
+		expect(result.decision).toBe('missed-target');
+		expect(result.misses).toEqual(['Workflow rescue 49603487865/1 -> 49603487865/2']);
+		expect(result.candidate.count).toBe(count - 1);
+		expect(result.candidate.firstOutcomes).toEqual({ success: count - 1, failure: 1 });
+		expect(result.candidate.latest).toEqual({ success: count });
+		expect(result.candidate.attempts.filter((r) => r.id === delivery + 10)).toMatchObject([
+			{ run_attempt: 1, conclusion: 'failure', green: false, seconds: null },
+			{ run_attempt: 2, conclusion: 'success', green: false, seconds: null },
+		]);
+	});
+}
+
+test('rescue survives a later cancellation but does not leak from controls or overlap context', () => {
+	const source = fixture(32, (i) =>
+		i === 10 ? { outcome: 'failure', rescue: true, third: 'cancelled' } : {},
+	);
+	expect(invokeCandidate(source, 3).misses).toContain(
+		'Workflow rescue 49603487865/1 -> 49603487865/2',
+	);
+	const clean = fixture(
+		33,
+		(i) => {
+			if (i === 1) return { outcome: 'cancelled', rescue: true };
+			return i === 32 ? { outcome: 'failure', rescue: true } : {};
+		},
+		(i) => (i === -1 ? { outcome: 'failure', rescue: true } : {}),
+	);
+	const result = invokeCandidate(clean, 2);
+	expect(result.misses).toEqual([]);
+	expect(result.control.firstOutcomes.failure).toBe(1);
+	expect(result.candidate.reruns.total).toBe(1);
+	expect(result.candidate.firstOutcomes.cancelled).toBe(1);
+});
+
+function refreshJobs(source, run) {
+	const row = source.ledger.find((r) => r.id === run.id && r.run_attempt === run.run_attempt);
+	row.jobsSha256 = digest(run.jobs);
+}
+
+for (const [name, mutate, reason] of [
+	[
+		'missing package work',
+		(r) => {
+			r.jobs.find((j) => j.name === 'Release/package contracts').steps = [];
+		},
+		'missing steps',
+	],
+	[
+		'all empty',
+		(r) => {
+			for (const j of r.jobs) j.steps = [];
+			r.evidence.lanes = null;
+		},
+		'missing steps',
+	],
+	[
+		'skipped combined step',
+		(r) => {
+			r.jobs
+				.find((j) => j.name === 'E2E (mobile shard 2/3)')
+				.steps.find((s) => s.name.startsWith('Run accessibility')).conclusion = 'skipped';
+		},
+		'missing step',
+	],
+	[
+		'failed gate step',
+		(r) => {
+			r.jobs.find((j) => j.name === summary).steps[0].conclusion = 'failure';
+		},
+		'invalid step',
+	],
+	[
+		'unbound receipt',
+		(r) => {
+			r.evidence.lanes[0].jobId++;
+		},
+		'Invalid lane',
+	],
+	[
+		'missing receipt',
+		(r) => {
+			r.evidence.lanes.pop();
+		},
+		'lane observations',
+	],
+	[
+		'visual success despite negative scope',
+		(r) => {
+			r.visual = false;
+		},
+		'visual',
+	],
+]) {
+	test(`successful rerun rejects ${name} with a valid ledger and seal`, () => {
+		const source = fixture(2, (i) => ({ rescue: i === 1 }));
+		const run = source.runs[0];
+		mutate(run);
+		refreshJobs(source, run);
+		expect(invokeCandidate(source, 1)).toContain(reason);
+		expect(() => collectCandidate(source)).toThrow(reason);
+	});
+}
+
+test('visual-only rerun excludes verified lanes from receipts and cost', () => {
+	const source = fixture(31, (i) => ({ rescue: i === 30 }));
+	const [retry, original] = source.runs;
+	for (const job of retry.jobs) {
+		if (job.name !== visual && job.name !== summary)
+			Object.assign(
+				job,
+				original.jobs.find((j) => j.name === job.name),
+				{ id: job.id },
+			);
+	}
+	const stale = retry.evidence.lanes;
+	retry.evidence.lanes = [];
+	refreshJobs(source, retry);
+	const result = invokeCandidate(source, 0);
+	expect(result.candidate.attempts.at(-1)).toMatchObject({ runnerSeconds: 60, signals: null });
+	retry.evidence.lanes = stale;
+	expect(invokeCandidate(source, 1)).toContain('lane observations');
+});
+
+test('candidate CLI rejects an incomplete summary even with fresh digests', () => {
+	const source = fixture(1);
+	const run = source.runs[0];
+	run.jobs = run.jobs.filter((j) => j.name !== summary);
+	source.ledger.at(-1).jobsSha256 = digest(run.jobs);
+	expect(invokeCandidate(source, 1)).toContain(summary);
+	expect(() => collectCandidate(source)).toThrow(summary);
+});
+
+test('candidate CLI only excludes a carried rerun job after matching the earlier work', () => {
+	const source = fixture(2, () => ({ outcome: 'failure', rescue: true }));
+	const [rerun, original] = source.runs;
+	const job = rerun.jobs[0];
+	Object.assign(job, original.jobs[0], { id: job.id });
+	source.ledger.at(-1).jobsSha256 = digest(rerun.jobs);
+	const result = invokeCandidate(source, 3);
+	expect(result.candidate.reruns.total).toBe(2);
+	expect(result.misses).toHaveLength(2);
+	job.completed_at = job.started_at;
+	source.ledger.at(-1).jobsSha256 = digest(rerun.jobs);
+	expect(invokeCandidate(source, 1)).toContain('Unmatched carried job');
+});
+
+test('candidate CLI refuses changed versions, scope, joins and dropped source membership', () => {
+	for (const [reason, mutate] of [
+		[
+			'workflowSha256',
+			(s) => {
+				s.runs[0].workflowSha256 = proof;
+			},
+		],
+		[
+			'runnerSha256',
+			(s) => {
+				s.runs[0].runnerSha256 = proof;
+			},
+		],
+		[
+			'visual',
+			(s) => {
+				s.runs[0].visual = false;
+			},
+		],
+		[
+			'Mixed evidence',
+			(s) => {
+				s.runs[0].evidence.run_attempt++;
+			},
+		],
+		[
+			'Invalid lane',
+			(s) => {
+				s.runs[0].evidence.lanes[1].a11y = 1;
+			},
+		],
+		[
+			'Invalid lane',
+			(s) => {
+				s.runs[0].evidence.lanes[1].observed = proof;
+			},
+		],
+		[
+			'Dropped PR',
+			(s) => {
+				s.listing.pop();
+				s.confirmation.pop();
+				s.total_count--;
+			},
+		],
+		[
+			'ledger',
+			(s) => {
+				s.runs.pop();
+			},
+		],
+	]) {
+		const source = fixture(2);
+		mutate(source);
+		expect(invokeCandidate(source, 1)).toContain(reason);
+	}
+});
+
+test('candidate CLI reports missing attribution and execution evidence as unknown, not zero', () => {
+	const source = fixture();
+	const row = source.runs[0];
+	row.evidence.infrastructure = null;
+	row.evidence.retryOnly = null;
+	row.evidence.lanes = null;
+	row.visual = null;
+	source.mixed = null;
+	source.coverage.complete = false;
+	const result = invokeCandidate(source, 2);
+	expect(result.decision).toBe('pending');
+	expect(result.candidate.first.infrastructure).toMatchObject({
+		known: 30,
+		unknown: 1,
+		rate: null,
+	});
+	expect(result.candidate.firstRelevant.unknown).toBe(1);
+	expect(result.pending).toContain('Missing paired mixed trial');
+});
+
+test('candidate collection reconciles paginated listing totals and numbers', () => {
+	const pages = [1, 2].map((page) => ({ page, total_count: 2, workflow_runs: [{ id: page }] }));
+	expect(listingPages(pages)).toEqual([{ id: 1 }, { id: 2 }]);
+	expect(() => listingPages(pages.slice(0, 1))).toThrow('Incomplete');
+	expect(() => listingPages(pages.reverse())).toThrow('Inconsistent');
+});
+
+test('candidate compares paired affected starts only on matching trees, cases and affected sets', () => {
+	const source = fixture();
+	source.mixed.ordered.firstRelevantMs = source.mixed.native.firstRelevantMs;
+	expect(invokeCandidate(source, 3).misses).toContain('No earlier affected start');
+	source.mixed.ordered.firstRelevantMs--;
+	source.mixed.ordered.affected = digest('different');
+	expect(invokeCandidate(source, 1)).toContain('Unmatched mixed trial');
+});
+
+const afterCreation = (run, seconds) =>
+	new Date(Date.parse(run.created_at) + seconds * 1000).toISOString();
+
+for (const seconds of [-1, 2, 900, 500000]) {
+	test(`first run start ${seconds}s contradicts creation, execution or completion`, () => {
+		const source = fixture(2);
+		const run = source.runs[0];
+		for (const record of [run, source.listing.at(-1), source.confirmation.at(-1)])
+			record.run_started_at = afterCreation(run, seconds);
+		expect(invokeCandidate(source, 1)).toContain('attempt start');
+	});
+}
+
+test('delayed first start retains creation latency and cannot be hidden by a rerun', () => {
+	const source = fixture(2, (i) => ({ rescue: i === 1 }));
+	const first = source.runs[1];
+	first.run_started_at = afterCreation(first, 1);
+	expect(invokeCandidate(source, 2).candidate.seconds.median).toBe(720);
+	first.run_started_at = afterCreation(first, 900);
+	expect(invokeCandidate(source, 1)).toContain('attempt start');
+});
+
+for (const [name, index] of [
+	['rerun', 0],
+	['first', 1],
+	['control', 3],
+]) {
+	test(`contradictory job checkout on ${name} invalidates the sealed attempt`, () => {
+		const source = fixture(2, (i) => ({ rescue: i === 1 }));
+		const run = source.runs[index];
+		run.jobs.find((j) => j.name === 'E2E (desktop shard 1/5)').checkoutSha = run.head_sha;
+		refreshJobs(source, run);
+		expect(invokeCandidate(source, 1)).toContain('checkout');
+	});
+}
+
+for (const ms of [-9000, '80000', 20000, 80000, 900000]) {
+	test(`functional aggregate cannot invent an unexpected end at ${ms} ms (${typeof ms})`, () => {
+		const source = fixture(2);
+		source.runs[0].evidence.functional = { reports: 8, recovered: false, firstUnexpectedEndMs: ms };
+		expect(invokeCandidate(source, 1)).toContain('functional');
+	});
+}
+
+for (const [name, change] of [
+	[
+		'hit after sole failure',
+		(l, _f, r) => {
+			l.firstRelevant = afterCreation(r, 180);
+		},
+	],
+	[
+		'denied recovery',
+		(_l, f) => {
+			f.recovered = false;
+		},
+	],
+	[
+		'changed failure time',
+		(_l, f) => {
+			f.firstUnexpectedEndMs++;
+		},
+	],
+	[
+		'nonfunctional failure outside desktop one',
+		(l) => {
+			l.failures = 0;
+			l.hits = 0;
+		},
+	],
+	[
+		'earlier execution contradiction',
+		(_l, f) => {
+			f.firstExecutedMs = 90000;
+		},
+	],
+]) {
+	test(`functional evidence rejects ${name}`, () => {
+		const source = fixture(2);
+		const run = source.runs[0];
+		const lane = run.evidence.lanes[1];
+		Object.assign(lane, {
+			hits: 1,
+			failures: 1,
+			recovered: true,
+			firstRelevant: afterCreation(run, 70),
+			firstFailure: afterCreation(run, 80),
+		});
+		run.evidence.retryOnly = true;
+		const functional = { reports: 8, recovered: true, firstUnexpectedEndMs: 80000 };
+		run.evidence.functional = functional;
+		change(lane, functional, run);
+		expect(invokeCandidate(source, 1)).toContain('functional');
+	});
+}
+
+function browserSample(outcome = 'success', rescue = false) {
+	const source = fixture(outcome === 'success' ? 31 : 32, (i) =>
+		i === 1 ? { outcome, rescue } : {},
+	);
+	source.review.investigated = true;
+	const run = source.runs.find((r) => r.id === delivery + 1);
+	const { evidence } = run;
+	const functional = {
+		reports: 8,
+		recovered: false,
+		observedFlaky: 0,
+		observedUnexpected: 0,
+		observedRetries: 0,
+	};
+	evidence.functional = functional;
+	const lane = evidence.lanes[1];
+	const job = run.jobs.find((j) => j.id === lane.jobId);
+	const step = job.steps.find((s) => s.name.startsWith('Run accessibility'));
+	return { source, run, evidence, functional, lane, job, step };
+}
+
+function recordMiss({ run, evidence, lane, functional }, offset = 0) {
+	Object.assign(lane, {
+		failures: 1,
+		misses: 1,
+		recovered: true,
+		firstFailure: afterCreation(run, offset + 70),
+	});
+	evidence.retryOnly = true;
+	Object.assign(functional, {
+		recovered: true,
+		observedFlaky: 1,
+		observedRetries: 1,
+		firstExecutedMs: (offset + 65) * 1000,
+		firstUnexpectedEndMs: null,
+	});
+}
+
+for (const rerun of [false, true]) {
+	test(`functional execution cannot follow a known lane failure with no aggregate end (rerun ${rerun})`, () => {
+		const sample = browserSample('success', rerun);
+		recordMiss(sample, rerun ? 1000 : 0);
+		const { source, functional } = sample;
+		const result = invokeCandidate(source, 0);
+		const row = result.candidate.attempts.find(
+			(r) => r.id === delivery + 1 && r.run_attempt === (rerun ? 2 : 1),
+		);
+		expect(row.signals.firstFunctionalFailure).toBe(rerun ? 1070 : 70);
+		functional.firstExecutedMs += 10000;
+		expect(invokeCandidate(source, 1)).toContain('functional');
+		expect(() => collectCandidate(source)).toThrow('functional');
+	});
+}
+
+test('functional execution can follow accessibility but not the subsequent functional failure', () => {
+	const sample = browserSample('failure');
+	sample.lane = sample.evidence.lanes[0];
+	recordMiss(sample);
+	Object.assign(sample.lane, {
+		firstFailure: afterCreation(sample.run, 60),
+		firstFunctionalFailure: afterCreation(sample.run, 70),
+	});
+	const result = invokeCandidate(sample.source, 0);
+	expect(result.candidate.firstFailure.median).toBe(60);
+	sample.functional.firstExecutedMs = 75000;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+});
+
+test('complete reports constrain the known subset of lane receipts, not just complete shadows', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	sample.evidence.lanes.pop();
+	expect(invokeCandidate(sample.source, 2).pending).toContain(
+		`${delivery + 1}/1: lane observations`,
+	);
+	sample.functional.firstExecutedMs = 75000;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+});
+
+test('partial minima may omit an early failure, but cannot predate all observed lane failures', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	const { source, functional } = sample;
+	Object.assign(functional, {
+		reports: 7,
+		recovered: null,
+		observedFlaky: 0,
+		observedRetries: 0,
+		firstExecutedMs: 75000,
+	});
+	expect(invokeCandidate(source, 2).candidate.first.functionalRecovery.rate).toBeNull();
+	Object.assign(functional, {
+		firstExecutedMs: 60000,
+		firstUnexpectedEndMs: 65000,
+		recovered: true,
+		observedFlaky: 1,
+		observedRetries: 1,
+	});
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+for (const outcome of ['failure', 'cancelled']) {
+	test(`clean browser receipts cannot acquire a recovery from a ${outcome} workflow`, () => {
+		const { source, evidence, functional } = browserSample(outcome);
+		expect(invokeCandidate(source, 0).candidate.first.functionalRecovery.affected).toBe(0);
+		evidence.retryOnly = true;
+		Object.assign(functional, { recovered: true, observedFlaky: 1, observedRetries: 1 });
+		expect(invokeCandidate(source, 1)).toContain('functional');
+		expect(() => collectCandidate(source)).toThrow('functional');
+	});
+}
+
+test('failed workflow cannot mask an unexpected outcome after successful functional steps', () => {
+	const { source, functional } = browserSample('failure');
+	functional.observedUnexpected = 1;
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('successful browser step cannot contain an unrecovered miss even if its job later failed', () => {
+	const { source, run, job, lane } = browserSample('failure');
+	job.conclusion = 'failure';
+	refreshJobs(source, run);
+	Object.assign(lane, { failures: 1, misses: 1, firstFailure: afterCreation(run, 70) });
+	expect(invokeCandidate(source, 1)).toContain('Unrecovered');
+});
+
+test('browser recovery cannot disappear behind a failed summary or an incomplete lane list', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	expect(invokeCandidate(sample.source, 0).candidate.first.functionalRecovery.affected).toBe(1);
+	Object.assign(sample.functional, { recovered: false, observedFlaky: 0 });
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+	sample.evidence.lanes.pop();
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+});
+
+test('failed functional step may be terminal after retries but cannot spend a single failure twice', () => {
+	const { source, run, job, step, lane, functional, evidence } = browserSample('failure');
+	job.conclusion = step.conclusion = 'failure';
+	refreshJobs(source, run);
+	Object.assign(lane, { failures: 1, misses: 1, firstFailure: afterCreation(run, 70) });
+	Object.assign(functional, {
+		observedUnexpected: 1,
+		observedRetries: 2,
+		firstUnexpectedEndMs: 70000,
+	});
+	expect(invokeCandidate(source, 0).candidate.first.functionalRecovery.affected).toBe(0);
+	lane.recovered = evidence.retryOnly = functional.recovered = true;
+	functional.observedFlaky = 1;
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('multiple retries need not mean multiple flaky tests, but each flaky test requires a failure', () => {
+	const sample = browserSample();
+	recordMiss(sample);
+	sample.functional.observedRetries = 5;
+	expect(invokeCandidate(sample.source, 0).candidate.first.functionalRecovery.affected).toBe(1);
+	sample.functional.observedFlaky = 2;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+	sample.lane.failures = sample.lane.misses = 2;
+	sample.functional.observedRetries = 1;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+});
+
+test('two distinct recovered lanes require at least two flaky outcomes in complete reports', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	sample.lane = sample.evidence.lanes[2];
+	recordMiss(sample);
+	sample.functional.observedRetries = 3;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+	sample.functional.observedFlaky = 2;
+	expect(invokeCandidate(sample.source, 0).candidate.first.functionalRecovery.affected).toBe(1);
+});
+
+test('partial reports may prove recovery but cannot create failures absent from complete lanes', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	sample.functional.reports = 6;
+	expect(invokeCandidate(sample.source, 2).candidate.first.functionalRecovery.affected).toBe(1);
+	sample.functional.observedFlaky = sample.functional.observedRetries = 2;
+	expect(invokeCandidate(sample.source, 1)).toContain('functional');
+});
+
+test('partial counts and first failure must be possible for the same reported lanes', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	const { source, functional, evidence, run } = sample;
+	Object.assign(evidence.lanes[2], {
+		failures: 2,
+		misses: 2,
+		recovered: true,
+		firstFailure: afterCreation(run, 75),
+	});
+	Object.assign(functional, {
+		reports: 1,
+		observedFlaky: 2,
+		observedRetries: 2,
+		firstUnexpectedEndMs: 75000,
+	});
+	expect(invokeCandidate(source, 2).candidate.first.functionalRecovery.affected).toBe(1);
+	functional.firstUnexpectedEndMs = 70000;
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('explicit missing lane names bind partial execution timing and recovery', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	const { source, functional } = sample;
+	Object.assign(functional, {
+		reports: 7,
+		missing: ['desktop-2'],
+		recovered: null,
+		observedFlaky: 0,
+		observedRetries: 0,
+		firstExecutedMs: 75000,
+	});
+	expect(invokeCandidate(source, 2).candidate.first.functionalRecovery.rate).toBeNull();
+	functional.missing = ['mobile-1'];
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('earlier aggregate end still informs first failure when a shadow is absent', () => {
+	const sample = browserSample('failure');
+	recordMiss(sample);
+	sample.evidence.lanes.pop();
+	Object.assign(sample.functional, {
+		firstUnexpectedEndMs: 66000,
+		observedFlaky: 2,
+		observedRetries: 2,
+	});
+	expect(invokeCandidate(sample.source, 2).candidate.firstFailure.median).toBe(66);
+});
+
+test('a failed summary cannot turn a successful job with a skipped browser step into missing coverage', () => {
+	const { source, run, evidence, step, functional } = browserSample('failure');
+	step.conclusion = 'skipped';
+	evidence.lanes.splice(1, 1);
+	Object.assign(functional, { reports: 7, recovered: null });
+	refreshJobs(source, run);
+	expect(invokeCandidate(source, 1)).toContain('functional step');
+});
+
+test('failed rerun validates successful functional passes independently of both prior successes', () => {
+	const source = fixture(31, (i) => (i === 1 ? { rescue: true, third: 'failure' } : {}));
+	const run = source.runs.find((r) => r.run_attempt === 3);
+	run.evidence.functional = { reports: 8, recovered: false, observedUnexpected: 0 };
+	expect(invokeCandidate(source, 0).candidate.reruns.failure.affected).toBe(1);
+	run.evidence.functional.observedUnexpected = 1;
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('accessibility-only recovery does not permit a functional recovery on a failed workflow', () => {
+	const { source, evidence, run, functional } = browserSample('failure');
+	Object.assign(evidence.lanes[0], { firstFailure: afterCreation(run, 60), recovered: true });
+	evidence.retryOnly = true;
+	functional.firstExecutedMs = 65000;
+	expect(invokeCandidate(source, 0).candidate.first.functionalRecovery.affected).toBe(0);
+	Object.assign(functional, { recovered: true, observedFlaky: 1, observedRetries: 1 });
+	expect(invokeCandidate(source, 1)).toContain('functional');
+});
+
+test('accessibility recovery is a test failure but not a functional retry or priority hit', () => {
+	const source = fixture();
+	const run = source.runs[0];
+	const lane = run.evidence.lanes[0];
+	lane.firstFailure = afterCreation(run, 65);
+	lane.recovered = true;
+	run.evidence.retryOnly = true;
+	run.evidence.functional = { reports: 8, recovered: false, firstUnexpectedEndMs: null };
+	source.review.investigated = true;
+	const result = invokeCandidate(source, 0);
+	expect(result.candidate.firstFailure.median).toBe(65);
+	expect(result.candidate.priority).toEqual({ hits: 0, misses: 0, unscored: 0 });
+	expect(result.candidate.first.functionalRecovery.affected).toBe(0);
+	expect(result.candidate.first.retryOnly.affected).toBe(1);
+	lane.firstFailure = afterCreation(run, 120);
+	expect(invokeCandidate(source, 1)).toContain('accessibility');
+});
+
+test('same trial run cannot establish earlier ordering under distinct digests', () => {
+	const source = fixture();
+	source.mixed.native.id = '123';
+	source.mixed.ordered.id = 123;
+	expect(invokeCandidate(source, 1)).toContain('Unmatched mixed trial');
+});
+
+test('functional timestamp is relative to this execution, not a carried browser pass', () => {
+	const source = fixture(2, (i) => ({ rescue: i === 1 }));
+	const retry = source.runs[0];
+	retry.evidence.functional = { reports: 8, recovered: false, firstExecutedMs: 80000 };
+	expect(invokeCandidate(source, 1)).toContain('functional timestamp');
+});
+
+test('same lane can report an earlier accessibility failure and a later functional hit', () => {
+	const source = fixture();
+	const run = source.runs[0];
+	Object.assign(run.evidence.lanes[0], {
+		firstFailure: afterCreation(run, 65),
+		firstFunctionalFailure: afterCreation(run, 90),
+		failures: 1,
+		hits: 1,
+		recovered: true,
+	});
+	run.evidence.retryOnly = true;
+	run.evidence.functional = { reports: 8, recovered: true, firstUnexpectedEndMs: 90000 };
+	source.review.investigated = true;
+	const result = invokeCandidate(source, 0);
+	expect(result.candidate.attempts.at(-1).signals).toMatchObject({
+		firstFailure: 65,
+		firstFunctionalFailure: 90,
+		firstRelevant: 80,
+		hits: 1,
+		misses: 0,
+	});
+});
+
+test('candidate distinguishes unscored recovery, known miss and a reviewed rate increase', () => {
+	const source = fixture();
+	const { evidence, created_at } = source.runs[0];
+	const lane = evidence.lanes[1];
+	lane.firstFailure = new Date(Date.parse(created_at) + 254056).toISOString();
+	lane.recovered = true;
+	lane.failures = 1;
+	evidence.retryOnly = true;
+	for (const l of evidence.lanes) {
+		l.predicted = null;
+		l.firstRelevant = null;
+	}
+	const unscored = invokeCandidate(source, 2);
+	expect(unscored.candidate.attempts.at(-1).signals).toMatchObject({
+		firstRelevant: null,
+		firstFailure: 254.056,
+		hits: null,
+		misses: null,
+		unscored: 1,
+	});
+	expect(unscored.increases).toContain('first.retryOnly');
+	for (const l of evidence.lanes) l.predicted = ['other.spec.ts'];
+	evidence.lanes[0].firstRelevant = new Date(Date.parse(created_at) + 100000).toISOString();
+	lane.misses = 1;
+	source.review.investigated = true;
+	const reviewed = invokeCandidate(source, 0);
+	expect(reviewed.candidate.priority).toEqual({ hits: 0, misses: 1, unscored: 0 });
+	source.review.lostSignal = true;
+	expect(invokeCandidate(source, 3).misses).toContain('New flake or lost signal');
+});
+
+test('candidate docs skip includes packaging, excludes impact and cannot hide a missing group', () => {
+	const source = fixture(2);
+	const run = source.runs[0];
+	run.code = false;
+	run.visual = false;
+	run.evidence = null;
+	for (const job of run.jobs) {
+		if (job.name === 'Change detection') job.steps = job.steps.slice(0, 3);
+		else if (job.name !== summary) {
+			job.conclusion = 'skipped';
+			job.steps = [];
+		}
+	}
+	source.ledger.at(-1).jobsSha256 = digest(run.jobs);
+	const result = invokeCandidate(source, 2);
+	expect(result.candidate.count).toBe(1);
+	expect(result.candidate.first.eligible).toBe(1);
+	run.jobs = run.jobs.filter((j) => j.name !== 'Release/package contracts');
+	source.ledger.at(-1).jobsSha256 = digest(run.jobs);
+	expect(invokeCandidate(source, 1)).toContain('missing or unsuccessful');
+});
 
 function trials() {
 	const native = {

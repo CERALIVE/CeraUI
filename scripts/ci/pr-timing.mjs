@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { candidateReport } from './pr-timing-candidate.mjs';
+import { combined, inventories, packaging } from './pr-timing-inventory.mjs';
 import { measurements, verifySnapshot } from './pr-timing-snapshot.mjs';
 import workflow from './pr-timing-workflow.json' with { type: 'json' };
 
@@ -56,7 +58,7 @@ function elapsed(start, end) {
 	return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
-function measure(run, strict) {
+function measure(run, strict, inventory = measurements) {
 	const jobs = Object.create(null);
 	let firstFailure = null;
 	let runnerSeconds = 0;
@@ -110,7 +112,7 @@ function measure(run, strict) {
 			}
 		}
 		if (strict) {
-			for (const step of measurements.get(name)) {
+			for (const step of inventory.get(name)) {
 				if (!Object.hasOwn(steps, step))
 					throw new Error(`Run ${run.id}: missing step ${step} in ${name}`);
 			}
@@ -119,8 +121,9 @@ function measure(run, strict) {
 			strict &&
 			lanes.includes(name) &&
 			(info.browserPreparation == null ||
-				info.functional == null ||
-				(name === lanes[0]) !== (info.accessibility != null))
+				(inventory === measurements
+					? info.functional == null || (name === lanes[0]) !== (info.accessibility != null)
+					: steps[combined] == null || info.functional != null || info.accessibility != null))
 		) {
 			throw new Error(`Run ${run.id}: incomplete browser steps for ${name}`);
 		}
@@ -151,14 +154,14 @@ function validateIdentities(run, byName) {
 	}
 }
 
-function validateGreen(run, byName) {
-	for (const name of required) {
+function validateGreen(run, byName, names = required) {
+	for (const name of names) {
 		const outcome = byName.get(name)?.conclusion;
 		if (outcome !== 'success' && !(name === visual && outcome === 'skipped')) {
 			throw new Error(`Run ${run.id}: missing or unsuccessful ${name}`);
 		}
 	}
-	if (byName.size !== required.length) throw new Error(`Run ${run.id}: unexpected topology`);
+	if (byName.size !== names.length) throw new Error(`Run ${run.id}: unexpected topology`);
 }
 
 function aggregate(rows) {
@@ -178,8 +181,85 @@ function aggregate(rows) {
 }
 
 export function report(snapshot) {
+	if (snapshot?.mode === 'candidate') return candidateReport(snapshot, measureAttempt);
 	verifySnapshot(snapshot);
 	return summarizeAttempts(snapshot);
+}
+
+function measureAttempt(run, arm) {
+	const inventory = inventories[arm];
+	const byName = new Map(run.jobs.map((job) => [job.name, job]));
+	validateIdentities(run, byName);
+	const groups = new Map(skippedGroups);
+	if (arm === 'candidate') groups.set(packaging, 'package-contracts');
+	const skipped = new Set();
+	for (const job of run.jobs) {
+		if (!inventory.has(job.name) && !(job.conclusion === 'skipped' && groups.has(job.name)))
+			throw new Error(`Run ${run.id}: unexpected topology ${job.name}`);
+		if (job.conclusion === 'skipped') {
+			if (job.steps.some((s) => s.conclusion !== 'skipped'))
+				throw new Error(`Run ${run.id}: work in skipped job ${job.name}`);
+			skipped.add(groups.get(job.name));
+		}
+	}
+	const gate = byName.get(summary);
+	const success = run.conclusion === 'success';
+	const first = run.run_attempt === 1;
+	const docs =
+		success &&
+		!skipped.has(undefined) &&
+		skipped.size === new Set(groups.values()).size &&
+		run.jobs.every(
+			(job) =>
+				job.name === changes ||
+				job.name === summary ||
+				(job.conclusion === 'skipped' && groups.has(job.name)),
+		);
+	if (success) {
+		if (docs) {
+			if (byName.get(changes)?.conclusion !== 'success' || gate?.conclusion !== 'success')
+				throw new Error(`Run ${run.id}: incomplete docs gate`);
+		} else validateGreen(run, byName, [...inventory.keys()]);
+		for (const job of run.jobs) {
+			if (job.conclusion === 'skipped') continue;
+			const expected = (docs ? measurements : inventory).get(job.name);
+			for (const step of job.steps) {
+				if (step.conclusion === 'skipped' || expected.includes(step.name)) continue;
+				if (
+					/^(Set up job|Complete job|Initialize containers|Stop containers|Post .+)$/.test(
+						step.name,
+					)
+				)
+					continue;
+				throw new Error(`Run ${run.id}: unexpected step ${step.name}`);
+			}
+		}
+	}
+	const active = first
+		? run.jobs
+		: run.jobs.filter((job) => !(Date.parse(job.started_at) < Date.parse(run.run_started_at)));
+	// The complete graph includes carried prerequisites. Validate it before
+	// reducing to the work (and cost) of this attempt alone.
+	const measured = measure(run, success, docs ? measurements : inventory);
+	const data = first ? measured : measure({ ...run, jobs: active }, false);
+	if (success && !active.includes(gate)) throw new Error(`Run ${run.id}: missing fresh summary`);
+	const green = success && first && !docs;
+	const names = Object.keys(data.jobs);
+	const gaps = lanes.map((name) => data.jobs[name]?.gap ?? null);
+	return {
+		green,
+		docs,
+		summary: !gate ? 'missing' : !gate.completed_at ? 'unfinished' : gate.conclusion,
+		visualResult: byName.get(visual)?.conclusion ?? null,
+		seconds: green ? data.jobs[summary].finish : null,
+		last: green
+			? predecessors(summary, names).sort((a, b) => data.jobs[b].finish - data.jobs[a].finish)[0]
+			: null,
+		gaps,
+		maxGap: gaps.every(Number.isFinite) ? Math.max(...gaps) : null,
+		runnerSeconds: names.length ? data.runnerSeconds : null,
+		failedStep: data.firstFailure,
+	};
 }
 
 export function summarizeAttempts({ runs }) {
@@ -405,7 +485,14 @@ if (import.meta.main) {
 		const trial = explicit || input?.mode === 'trials';
 		const result = trial ? trials(input) : report(input);
 		process.stdout.write(`${JSON.stringify(result)}\n`);
-		if (!trial && !result.green.count && result.excluded.docs.length !== result.attempts.length)
+		if (result.mode === 'candidate') {
+			if (result.decision === 'pending') process.exitCode = 2;
+			if (result.decision === 'missed-target') process.exitCode = 3;
+		} else if (
+			!trial &&
+			!result.green.count &&
+			result.excluded.docs.length !== result.attempts.length
+		)
 			process.exitCode = 1;
 	} catch (error) {
 		console.error(`Invalid timing input: ${error.message}`);
