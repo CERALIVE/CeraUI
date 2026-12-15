@@ -19,7 +19,7 @@ import {
 	render,
 	waitFor,
 } from "@testing-library/svelte";
-import { flushSync } from "svelte";
+import { type Component, flushSync } from "svelte";
 import { toast } from "svelte-sonner";
 import {
 	afterAll,
@@ -103,6 +103,8 @@ interface Page {
 	readonly optimism: typeof import("$lib/rpc/streaming-optimism.svelte");
 	readonly live: typeof import("../../main/LiveView.svelte");
 	readonly sources: typeof import("../../main/dialogs/NetworkIngestDialog.svelte");
+	/** Holds the preview encoder switch: Live on the old page, Settings today. */
+	readonly previewEncoder: { readonly default: Component };
 }
 
 interface Write {
@@ -186,18 +188,12 @@ const IDLE: readonly Write[] = [
 		},
 		says: { toast: "Failed to save" },
 	},
-	// These two switches snap back and say nothing, whatever the shape of the
-	// answer: the notice is what tells the operator.
+	// This switch snaps back and says nothing, whatever the shape of the answer:
+	// the notice is what tells the operator.
 	{
 		does: "combines two inputs",
 		calls: "streaming.setConfig",
 		act: () => click(testId("composition-enable")),
-		says: "nothing of its own",
-	},
-	{
-		does: "switches the preview encoder",
-		calls: "streaming.setConfig",
-		act: () => click(testId("preview-encode-switch")),
 		says: "nothing of its own",
 	},
 	{
@@ -284,6 +280,11 @@ describe.each([
 			optimism: await load("lib/rpc/streaming-optimism.svelte.ts"),
 			live: await load("main/LiveView.svelte"),
 			sources: await load("main/dialogs/NetworkIngestDialog.svelte"),
+			previewEncoder: await load(
+				dials === "/ws"
+					? "main/LiveView.svelte"
+					: "main/settings/PreviewEncodeSetting.svelte",
+			),
 		};
 		page.notices.clearNotifications();
 		page.subs.initSubscriptions();
@@ -329,7 +330,7 @@ describe.each([
 	});
 
 	/** The call was made once, nothing changed, and the page was told to reload. */
-	async function refused(write: Write): Promise<void> {
+	async function refused(write: Pick<Write, "calls" | "says">): Promise<void> {
 		await waitFor(() => expect(answered).toContain(write.calls));
 		// A round trip after that answer: the page has acted on it.
 		expect(await owner.call("streaming.getConfig")).toEqual(before);
@@ -383,6 +384,22 @@ describe.each([
 			);
 		});
 
+	it("switches the preview encoder: streaming.setConfig is refused", async () => {
+		render(page.previewEncoder.default);
+
+		await click(await opened(() => testId("preview-encode-switch")));
+
+		await refused({
+			calls: "streaming.setConfig",
+			says:
+				dials === "/ws" ? "nothing of its own" : { toast: "Failed to save" },
+		});
+		expect(testId("preview-encode-switch").getAttribute("aria-checked")).toBe(
+			"false",
+		);
+		expect(await streaming()).toBe(false);
+	});
+
 	it("hides the test pattern: streaming.setSourceVisibility is refused", async () => {
 		const write: Write = {
 			does: "hides the test pattern",
@@ -422,7 +439,7 @@ describe.each([
 		}
 	});
 
-	// No control on either page makes these two calls today.
+	// Keep the direct RPC check for both page builds, including the old UI.
 	it.each([
 		[
 			"switchAudio",
@@ -440,14 +457,79 @@ describe.each([
 		expect(await owner.call("streaming.getConfig")).toEqual(before);
 	});
 
-	it("calls streaming.reloadAudioDelay from nowhere", () => {
-		const callers = (readdirSync(root, { recursive: true }) as string[])
-			.filter((file) => /^(lib|main)\/.*\.(ts|svelte)$/.test(file))
-			.filter((file) => !file.endsWith(".test.ts"))
-			.filter((file) =>
-				readFileSync(join(root, file), "utf8").includes("reloadAudioDelay"),
-			);
+	if (dials !== "/ws") {
+		it("refuses Apply and save from the live Audio Settings dialog and leaves the saved delay alone", async () => {
+			await owner.call("streaming.start", {});
+			try {
+				await waitFor(() => expect(page.subs.getIsStreaming()).toBe(true));
+				// Model a mismatched UI build on a device that supports signed Apply.
+				page.subs.ingestPulledStatus({
+					...page.subs.getStatus(),
+					is_streaming: true,
+					stream_lifecycle: "streaming",
+					stop_authority: true,
+					audio_off_active: false,
+				});
+				before = await owner.call("streaming.getConfig");
+				render(page.live.default);
+				await click(await opened(() => named("Audio Settings")));
+				const slider = await opened(() =>
+					document.querySelector("#audioDelay"),
+				);
+				await fireEvent.input(slider, { target: { value: "150" } });
+				await click(named("Apply and save"));
 
-		expect(callers).toEqual(["lib/rpc/client.ts"]);
+				await refused({
+					calls: "streaming.reloadAudioDelay",
+					says: { text: "Could not confirm the result." },
+				});
+				expect(await streaming()).toBe(true);
+			} finally {
+				await owner.call("streaming.stop");
+				await waitFor(() => expect(page.subs.getIsStreaming()).toBe(false));
+			}
+		});
+	}
+
+	it("keeps streaming.reloadAudioDelay scoped to the Audio Settings dialog", () => {
+		const sources = (readdirSync(root, { recursive: true }) as string[])
+			.filter((file) => /^(lib|main)\/.*\.(ts|svelte)$/.test(file))
+			.filter((file) => !file.endsWith(".test.ts"));
+		const callers = sources.filter((file) =>
+			readFileSync(join(root, file), "utf8").includes("reloadAudioDelay"),
+		);
+		// Catches an accidental second loader of the module, not deliberate name obfuscation.
+		const mentions = Object.fromEntries(
+			sources
+				.filter(
+					(file) => file !== "main/dialogs/audio/liveAudioDelay.svelte.ts",
+				)
+				.map((file): [string, string[]] => [
+					file,
+					readFileSync(join(root, file), "utf8")
+						.split("\n")
+						.map((line) => line.trim())
+						.filter((line) => line.includes("liveAudioDelay.svelte")),
+				])
+				.filter(([, lines]) => lines.length > 0),
+		);
+
+		expect(callers.sort()).toEqual(
+			dials === "/ws"
+				? ["lib/rpc/client.ts"]
+				: ["lib/rpc/client.ts", "main/dialogs/audio/liveAudioDelay.svelte.ts"],
+		);
+		expect(mentions).toEqual(
+			dials === "/ws"
+				? {}
+				: {
+						"main/dialogs/AudioDialog.svelte": [
+							"import { createLiveAudioDelay } from './audio/liveAudioDelay.svelte';",
+						],
+						"main/dialogs/audio/AudioDialogContent.svelte": [
+							"import type { LiveAudioDelay } from './liveAudioDelay.svelte';",
+						],
+					},
+		);
 	});
 });

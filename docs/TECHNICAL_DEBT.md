@@ -227,6 +227,20 @@ the SPA splits the catalog into lazy namespace chunks where the federation bundl
 so the SPA pays the ten-locale tax per namespace rather than all at once. It is recorded
 separately because the remedies and the exit measurements differ.
 
+**2026-12-05: Verified Live Wi-Fi names and hotspot start refusal (#806),
+approved cap increase.** With Bun 1.4.5, `CERAUI_BUILD_ID=ci-e2e bun run
+build:frontend` and the unchanged report command, the exact PR base
+`9d8866f2` measured **1,290,260 B total SPA gzip / 1,490,060 B precache**.
+Reviewed head `4d4b1f2e` measured **1,291,939 B / 1,491,739 B**, adding
+**1,679 B** to each aggregate. The largest changes were the ten-locale
+hotspot refusal message and the Live link evidence code. Hosted Build Check
+`47442141519` measured **1,291,713 B / 1,491,512 B**, exceeding the old
+caps by **188 B / 194 B**. The approved **1 KiB** increase changes only
+the two absolute caps, from **1,291,525 to 1,292,549 B** total SPA and
+from **1,491,318 to 1,492,342 B** precache. That leaves **610 B / 603 B**
+against the reviewed local build. Baselines, ratios, other limits and precache
+selection stay fixed; the debt remains open.
+
 **2026-11-30: Short radio names and Live link labels (#784), approved cap
 increase.** With Bun 1.4.5 and the same local build and report commands, main
 `94511dcb` measures **1,285,711 B total SPA gzip / 1,485,509 B precache** and
@@ -788,16 +802,18 @@ id: TD-live-audio-delay
 title: Live audio delay change
 track: 2
 status: resolved
-exit_criteria: capability:audio_live_switch
+exit_criteria: `cd apps/backend && bun test ./src/tests/no-audio-start.test.ts -t 'live audio delay'`
 owner: ceraui-team
 registered_at: 2026-06-17
-resolved_at: 2026-06-17
-unblock: cerastream advertises audio_live_switch=true and reload-config accepts audio.delay_ms mid-stream; replace the Audio dialog "coming soon" affordance (data-debt-id="TD-live-audio-delay") with an enabled control and flip this entry to resolved.
+resolved_at: 2026-12-08
+unblock: Require engine confirmation of the live delay, then persist and broadcast the confirmed value. State refusals, including legacy negative delays that can only apply at the next Start.
 ```
 
-Resolved in Task 19 (cerastream `reload-config.audio.delay_ms`). The Audio dialog
-delay slider is now enabled while streaming; the `coming-soon` affordance and
-`data-debt-id` marker are removed from `AudioDialog.svelte`.
+The Live summary now opens Audio Settings while streaming. The dialog applies
+and saves only the confirmed delay; codec, source and backend remain locked.
+A No Audio launch offers only a save for the next Start with audio.
+A legacy engine cannot confirm a live delay. The dialog offers Save for next
+start; a stale or direct live request cannot change the saved delay.
 
 ---
 

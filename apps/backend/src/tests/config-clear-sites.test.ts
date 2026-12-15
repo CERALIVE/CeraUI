@@ -106,8 +106,19 @@ const named = () =>
 				(frame.config_clear as { keys: string[] } | undefined)?.keys ?? [],
 		),
 	);
-/** The last config the tab was sent, and the one the device holds. */
-const told = () => frames().findLast((frame) => "config" in frame)?.config;
+/** The last config the tab was sent, excluding the checked wire-only revision. */
+const told = () => {
+	const frame = frames().findLast((message) => "config" in message)?.config;
+	if (
+		typeof frame !== "object" ||
+		frame === null ||
+		!("composition_revision" in frame)
+	)
+		throw new Error("Expected a revision-bearing config frame");
+	const { composition_revision, ...config } = frame;
+	expect(composition_revision).toEqual(expect.any(String));
+	return config;
+};
 const stored = () => JSON.parse(JSON.stringify(getConfig()));
 const setConfig = (input: StreamingSetConfigInput) => () =>
 	call(setConfigProcedure, input, { context: makeRpcContext() });
@@ -463,8 +474,8 @@ describe("through the streaming writers", () => {
 				{ srtla_addr: "127.0.0.1", srtla_port: 5000, srt_streamid: "s" },
 			],
 			[
-				"resolution, framerate, audio_inputs: a start that carries them",
-				START,
+				"audio_inputs: Start saves its mix without rewriting saved video",
+				{ ...START, resolution: "720p", framerate: 60 },
 				() =>
 					updateConfig({
 						resolution: "1080p",
@@ -472,8 +483,8 @@ describe("through the streaming writers", () => {
 						audio_inputs: [{ ...MIX, mute: true }],
 					}),
 				{
-					resolution: "1080p",
-					framerate: 30,
+					resolution: "720p",
+					framerate: 60,
 					audio_inputs: [{ ...MIX, mute: true }],
 				},
 			],
@@ -546,7 +557,7 @@ describe("through the streaming writers", () => {
 			}
 		});
 
-	test("selected_video_input, source_stable_id: a start on a network source", async () => {
+	test("a Start echo cannot clear the saved capture input or identity anchor", async () => {
 		Object.assign(getConfig(), {
 			...START,
 			source: "osmo",
@@ -557,15 +568,20 @@ describe("through the streaming writers", () => {
 
 		expect(
 			await heardFrom(() =>
-				// What `streaming.start` hands over: the routed source and its input.
 				updateConfig({
 					source: "rtmp",
 					pipeline: "rtmp",
 					selected_video_input: undefined,
 				}),
 			),
-		).toEqual(cleared("selected_video_input", "source_stable_id"));
+		).toEqual(["config"]);
 		expect(told()).toEqual(stored());
+		expect(told()).toMatchObject({
+			source: "osmo",
+			pipeline: "libuvch264",
+			selected_video_input: "osmo",
+			source_stable_id: OSMO_STABLE,
+		});
 	});
 
 	test("selected_video_input: a start that names no source keeps the saved one", async () => {
@@ -978,7 +994,9 @@ describe("through the device's other writers", () => {
 		).toEqual(cleared("video_codec"));
 	});
 
-	function startSession() {
+	function startSession(
+		source: Parameters<typeof noteStreamedSourceCommitted>[0],
+	) {
 		const session = createStreamSessionOrchestrator({
 			createAttemptId: () => "attempt-1",
 			setStreamingStatus: () => {},
@@ -991,12 +1009,16 @@ describe("through the device's other writers", () => {
 				maxDelayMs: 1,
 			},
 			// The production hook (stream-session-production.ts).
-			onStreamCommitted: () => void noteStreamedSourceCommitted(),
+			onStreamCommitted: (_current, confirmed) => {
+				if (confirmed !== undefined) noteStreamedSourceCommitted(confirmed);
+			},
 		});
 		return heardFrom(async () => {
 			const { result } = await session.start({
 				origin: "ui",
-				launch: async () => {},
+				launch: async ({ confirmSource }) => {
+					confirmSource?.(source);
+				},
 			});
 			expect(result).toBe("started");
 		});
@@ -1007,7 +1029,9 @@ describe("through the device's other writers", () => {
 		try {
 			Object.assign(getConfig(), { source: "osmo" });
 
-			expect(await startSession()).toEqual(["config"]);
+			expect(
+				await startSession({ sourceId: "osmo", stableId: OSMO_STABLE }),
+			).toEqual(["config"]);
 			expect(frames().at(-1)?.config).toMatchObject({
 				last_streamed_source: "osmo",
 				last_streamed_source_stable_id: OSMO_STABLE,
@@ -1024,7 +1048,7 @@ describe("through the device's other writers", () => {
 			last_streamed_source_stable_id: "usb:2ca3:0023:SN-A",
 		});
 
-		expect(await startSession()).toEqual(
+		expect(await startSession({ sourceId: "rtmp" })).toEqual(
 			cleared("last_streamed_source_stable_id"),
 		);
 	});
@@ -1078,16 +1102,38 @@ describe("through the device's other writers", () => {
 			expect(told()).toEqual(stored());
 		});
 
-	for (const [name, payload, heard] of [
-		["a value", { max_br: 6000 }, ["config"]],
+	for (const [name, payload, heard, newer] of [
+		["a value", { country: "US" }, ["config"], {}],
+		["a setting that was absent", { dhcp: false }, cleared("dhcp"), {}],
 		[
-			"a setting that was absent",
-			{ video_codec: "h264" },
-			cleared("video_codec"),
+			"two settings, one written again locally",
+			{ country: "US", dhcp: false },
+			cleared("dhcp"),
+			{ country: "CA" },
 		],
 	] as const)
-		test(`a self-fencing change of ${name}, and the watchdog that reverts it unconfirmed`, async () => {
-			Object.assign(getConfig(), { max_br: 5000 });
+		test(`an unconfirmed network change of ${name} reverts without undoing newer camera picks`, async () => {
+			const previous = {
+				max_br: 5000,
+				country: "BO",
+				source: "video0",
+				selected_video_input: "video0",
+				pipeline: "libuvch264",
+				input_mode: "uvc_h264",
+			} as const;
+			const picks = {
+				source: "video2",
+				selected_video_input: "video2",
+				source_stable_id: "usb:2ca3:0023:SN-B",
+				pipeline: "usb_mjpeg",
+				input_mode: "mjpeg",
+				composition: {
+					secondary_input_id: "video3",
+					layout: "pip-top-left",
+					alpha: 1,
+				},
+			} as const;
+			Object.assign(getConfig(), previous);
 			const reverted = Promise.withResolvers<void>();
 			let watchdog = () => {};
 			let results = 0;
@@ -1124,13 +1170,21 @@ describe("through the device's other writers", () => {
 				).toEqual(["config"]);
 				expect(told()).toMatchObject(payload);
 
+				// The local picks are for the next Start; the remote watchdog is still armed.
+				Object.assign(getConfig(), picks, newer);
+				saveConfig();
+
 				expect(
 					await heardFrom(async () => {
 						watchdog();
 						await reverted.promise;
 					}),
 				).toEqual([...heard]);
-				expect(told()).toEqual({ max_br: 5000 });
+				expect(stored()).toEqual({ ...previous, ...picks, ...newer });
+				expect(told()).toEqual(stored());
+				expect(
+					await Bun.file(join(tab.directory, "config.json")).json(),
+				).toEqual(stored());
 			} finally {
 				resetSelfFencingState();
 			}

@@ -4,6 +4,14 @@
 
 The remote control plane (v2.0) adds a **second, independent outbound WebSocket** from the device to the cloud platform hub. It does NOT multiplex onto the existing BCRPT relay socket (`modules/remote/remote.ts`) and does NOT touch the proto-v16 relay protocol.
 
+The relay socket keeps its last catalog across outages for the same provider and
+credential. A pairing/settings change to a different owner retires the disk
+cache before saving the new configuration, then detaches the old socket before
+reconnecting. Late frames from that socket cannot restore the old catalog.
+An effective key change in `device.remoteKeyChange`, including watchdog rollback,
+also retires the cache and clears the old catalog in connected tabs. A socket
+can publish a catalog only for its dialed key.
+
 ### Architecture
 
 ```
@@ -77,7 +85,14 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
 - **Authenticated remote configuration [EXISTS].** The config projection omits
   only the internal `pairing_secret` from legacy initial config, v2 config
   wrappers, command results and self-fencing apply/commit/rollback results.
-  Device-side rollback snapshots stay complete. The seed has no UI consumer;
+  Result snapshots still carry the complete projected config. The watchdog
+  rolls back only the unconfirmed command's fields, leaving camera picks and
+  other independent saves in place. Overlapping provisional writes to a field
+  cannot restore an expired value; a confirmed write becomes the rollback
+  baseline for later writes. `network.reconfig` still accepts `ssh_pass` for the
+  legacy owner SSH config save, but unchanged fields in that full config do not
+  confirm pending writes. An explicit `device.remoteKeyChange` may confirm a
+  rotation to an already provisional key. The seed has no UI consumer;
   its dedicated registration through `POST /api/device/pairing-secret` is
   unchanged. Previously received copies are NOT erased.
 - **Owner control and trusted delegates [EXISTS].** All other existing config

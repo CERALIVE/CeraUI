@@ -109,7 +109,7 @@ const rung =
 {/snippet}
 
 <section aria-labelledby="updates-automation-heading" class="space-y-2.5" data-testid="updates-automation">
-	<h3 class="text-sm font-semibold" id="updates-automation-heading">
+	<h3 class="sr-only" id="updates-automation-heading">
 		{m['settings.updates.automation.title']()}
 	</h3>
 
@@ -117,6 +117,7 @@ const rung =
 		<div class="flex items-center justify-between gap-4 px-4 py-3">
 			<p class="min-w-0 text-sm font-medium">{m['settings.updates.automation.packages']()}</p>
 			<Switch
+				aria-describedby="update-idle-hint"
 				aria-label={m['settings.updates.automation.packages']()}
 				bind:checked={() => settings.packagesAuto, (next) => void onSave({ packagesAuto: next })}
 				data-testid="update-auto-packages"
@@ -127,9 +128,10 @@ const rung =
 			<div class="flex items-center justify-between gap-4 px-4 py-3">
 				<div class="min-w-0">
 					<p class="text-sm font-medium">{m['settings.updates.automation.system']()}</p>
-					<p class="text-muted-foreground mt-0.5 text-xs">{m['settings.updates.automation.systemHint']()}</p>
+					<p class="text-muted-foreground mt-0.5 text-xs" id="update-system-hint">{m['settings.updates.automation.systemHint']()}</p>
 				</div>
 				<Switch
+					aria-describedby="update-system-hint update-idle-hint"
 					aria-label={m['settings.updates.automation.system']()}
 					bind:checked={() => settings.systemAuto, (next) => void onSave({ systemAuto: next })}
 					data-testid="update-auto-system"
@@ -138,7 +140,7 @@ const rung =
 			</div>
 		{/if}
 	</div>
-	<p class="text-muted-foreground px-1 text-xs">{m['settings.updates.automation.idleHint']()}</p>
+	<p class="text-muted-foreground px-1 text-xs" id="update-idle-hint">{m['settings.updates.automation.idleHint']()}</p>
 
 	<div class="space-y-2 pt-1" data-testid="update-schedule">
 		<p class="text-sm font-medium" id="updates-schedule-label">{m['settings.updates.schedule.title']()}</p>

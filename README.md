@@ -431,6 +431,8 @@ rather than a false Cam Link identity. Both consumers now pin published bindings
 
 Build Check includes a path-filtered visual subset in a digest-pinned container.
 See [Visual CI](docs/VISUAL-CI.md) for its scope and baseline recording procedure.
+The eight functional E2E lanes verify complete test membership; see
+[E2E CI](docs/E2E-CI.md) for recovery and cost calibration.
 
 Web-based control interface for live video streaming with cellular bonding. Built with Svelte 5 (frontend) and Bun (backend).
 
@@ -466,7 +468,7 @@ The app is organized into three primary destinations:
 
 - **Live** — a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker, with a single "Codec & delay" affordance owning all audio configuration. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network — no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
 - **Network** — connectivity overview. Bonded link status, WiFi networks (connect/disconnect/forget), cellular modems (APN, roaming, network type), Ethernet interfaces, hotspot configuration, and provider-aware Bluetooth controls. PipeWire images never try to start the retired BlueALSA unit, and a connected Bluetooth microphone is offered only when the installed provider agrees with the selected audio backend. Newly attached cellular hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence retains a non-actionable “Not controllable” row; descriptor-only guesses disappear and stay retired while attached, including across monitor restarts. Bluetooth descriptors never qualify by shape alone: wireless admission requires the full RNDIS triplet `e00103`, and `ID_MM_DEVICE_IGNORE=1` always excludes the device. Successful SIM PIN, PUK, and PIN2 unlocks update the affected modem row immediately over the existing push channel, without a page reload. Calm info/warning bands surface interface-topology issues without ever blocking a connection: a same-subnet notice when two bonded links deliberately share a subnet (normal for policy-routed bonding), and a policy-route warning if a bonded WiFi/modem link is missing its expected routing table.
-- **Settings** — system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. Software-update preflight refusals report their reason and clear the progress overlay. The post-acceptance silent-return gap is recorded in [D8 Known gaps](docs/agents/the-device-update-system.md), item (c). Update-state details: [device updates](docs/DEVICE-UPDATES.md).
+- **Settings**: system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. [Software Updates](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) groups system and kernel checks in the footer and keeps package refresh separate. Preflight refusals report their reason and clear the progress overlay. The post-acceptance silent-return gap is recorded in [D8 Known gaps](docs/agents/the-device-update-system.md), item (c).
 
 A dev-only DevTools destination is available in development builds.
 
@@ -489,7 +491,9 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
   Router diagnostics remain reachable even without writable settings. See
   [`CONFIG_PERSISTENCE.md`](docs/CONFIG_PERSISTENCE.md) for protocol limitations.
 
-- **Progressive Web App**: offline capabilities and native app-like performance
+- **Progressive Web App**: if the installed app starts offline, the retry screen
+  gives way to the cached app as soon as it loads. Opening the app does not
+  mean it has connected to the device.
 - **Internationalization**: 10 languages with full RTL support
 - **Touch/kiosk mode**: `?mode=touch` URL flag scales touch targets to 44px minimum
 - **Responsive**: desktop and mobile layouts with a persistent bottom HUD dock on mobile
@@ -545,10 +549,11 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
   and provenance view. Older devices keep their percentage/busy/idle/unavailable
   display. Both-board visual validation remains outstanding; see
   [`docs/ENCODER-LOAD.md`](docs/ENCODER-LOAD.md).
-- **Hardware preview encoding**: on capable boards (RK3588), an operator can
-  toggle the local preview between software and hardware encode, with an
-  honest fallback message when the board's encoder plugin is missing or
-  rejects a setting. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
+- **Hardware preview encoding**: on capable boards (RK3588), Settings →
+  Streaming chooses software or hardware encode for the local preview, from the
+  next stream on. Live shows which one the running stream uses, or why it fell
+  back when the board's encoder plugin is missing or rejects a setting. A warning
+  triangle marks the collapsed Preview card only on fallback. See [`docs/DEVICE-STATS-VALIDATION.md`](docs/DEVICE-STATS-VALIDATION.md)
   for the outstanding board-validation checklist (open, unrun as of writing).
 - **Engine-owned codec offering**: the Encoder dialog reads the live per-codec
   encoder ladder published by cerastream, including explicit 4K60 qualification
@@ -676,8 +681,8 @@ Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
 **Release preparation [PARTIAL; not published].** The root `package.json` prepares
-`2026.11.7` for a dispatch in November 2026; re-predict immediately before dispatch.
-If dispatch slips into December, re-predict (`2026.12.0`) and update the manifest.
+`2026.12.0` for a dispatch in December 2026; re-predict immediately before dispatch.
+If the calculated version changes, update the manifest before dispatch.
 The release workflow requires exact equality with its calculated version. Debian
 builds append `-<UTC stamp>.<checkout SHA>`; `deb-version-stamp.test.sh` executes
 that configuration host-side without qualifying a full package or device upgrade.
@@ -695,8 +700,11 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-CeraUI pins the published `@ceralive/cerastream@2026.11.4` in both
-the backend and shared RPC package. It adds the opt-in status snapshot on
+CeraUI pins the published `@ceralive/cerastream@2026.12.3` (IPC schema `0.32.0`)
+in both the backend and shared RPC package. The bindings include the opt-in
+`video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
+dedicated capacity refusal, `lifecycle-authority` Stop
+(2026.12.0, schema 0.30.0), the opt-in status snapshot on
 subscribe (2026.11.4) and attempt-scoped Start and Cancel (2026.11.3) to
 schema 0.23.0's optional
 `encoder.default_codec` and `active_encode.route_reason` alongside capture status,

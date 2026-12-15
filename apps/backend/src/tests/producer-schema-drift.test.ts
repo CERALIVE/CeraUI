@@ -214,7 +214,12 @@ const CERASTREAM_FIELDS: SchemaManifest = {
 	runtimeErrorEventSchema: ["type", "code", "source", "reason", "selected"],
 	// Read through `CerastreamRpcError.captureCauses()[0]?.cause`.
 	captureCauseEntrySchema: ["cause"],
-	helloResultSchema: ["protocol", "schema_version", "engine_version"],
+	helloResultSchema: [
+		"protocol",
+		"schema_version",
+		"engine_version",
+		"instance_id",
+	],
 	changeConfigResultSchema: ["attempt_id", "phase", "reason"],
 	configChangeEventSchema: ["attempt_id", "phase", "reason"],
 	previewEncoderRealizedSchema: [

@@ -58,12 +58,13 @@ import {
 	watchTelemetry,
 } from "@ceraui/srtla-send/telemetry";
 import { logger } from "../../helpers/logger.ts";
-import { broadcastMsg } from "../ui/websocket-server.ts";
+import { projectRemoteStatus } from "../remote/remote-status.ts";
+import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 import {
 	bindAdapterLeasesToSender,
 	closeAdapterLeases,
 	confirmAdapterLeases,
-	wireLinkKind,
+	wireLinkPresentation,
 } from "./adapter-leases.ts";
 import type { BondEntry } from "./bind-map.ts";
 import { onBindMapReportChange } from "./bind-map-disposition.ts";
@@ -71,6 +72,7 @@ import { announceBindMapReport } from "./bind-map-notification.ts";
 import {
 	SRTLA_CONTROL_CONNECT_TIMEOUT_MS,
 	SRTLA_LISTEN_PORT,
+	SRTLA_REGISTRATION_GRACE_MS,
 } from "./constants.ts";
 import {
 	buildBondMapping,
@@ -90,6 +92,7 @@ import {
 	registerSrtlaIpList,
 	resetConnIdRegistry,
 } from "./link-telemetry-rows.ts";
+import { probeLegacyWifiSender } from "./srtla-capabilities.ts";
 
 export type {
 	LinkTelemetryEntry,
@@ -149,6 +152,9 @@ let handle: WatchTelemetryHandle | null = null;
 let lastSnapshot: Telemetry | null = null;
 // Stats-file snapshots don't carry the sender's connection state.
 let observedActiveLinks: number | undefined;
+let observedTimedOutLinks: number | undefined;
+// Until then, links still registering do not make the bond degraded.
+let registrationEndsAt = 0;
 // stats.update is nominally 1 Hz. After a gap, allow one missed push but
 // require two timely all-up observations before returning to Healthy.
 const HEALTHY_BOND_REACQUIRE_GAP_MS = 2_000;
@@ -177,6 +183,8 @@ export interface StartLinkTelemetryOptions {
 	controlSocket?: string;
 	/** The launched sender; only it may confirm a held adapter's class. */
 	senderPid?: number;
+	/** The launched executable, used only for a read-only legacy version check. */
+	senderExecutable?: string;
 }
 
 // Cleanup for the active stats subscription (control-socket cutover). Non-null
@@ -185,6 +193,7 @@ let subscriptionCleanup: (() => void) | null = null;
 const CONTROL_RETRY_MS = 1_000;
 let controlRetry: ReturnType<typeof setTimeout> | undefined;
 let controlSession = 0;
+let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
@@ -217,6 +226,17 @@ export function setControlClientFactoryForTest(
 	controlClientFactoryOverride = fn;
 }
 
+// The sender reports about once a second; the heartbeat only every 5 s.
+const snapshotListeners = new Set<() => void>();
+
+/** Run `listener` after each fresh sender snapshot is ingested. */
+export function onLinkTelemetrySnapshot(listener: () => void): () => void {
+	snapshotListeners.add(listener);
+	return () => {
+		snapshotListeners.delete(listener);
+	};
+}
+
 /**
  * Ingest one watch tick. `watchTelemetry` already collapses absent / unparseable
  * / stale (> 5000 ms) reads to `null`, so a `null` here while watching means the
@@ -225,12 +245,21 @@ export function setControlClientFactoryForTest(
 function ingestTelemetry(
 	telemetry: Telemetry | null,
 	activeLinks?: number,
+	timedOutLinks?: number,
 ): void {
 	if (telemetry) {
+		const now = nowFn();
+		if (
+			lastSnapshot &&
+			now - Math.min(lastReadMs, lastSnapshot.last_updated_ms) >
+				SENDER_TELEMETRY_STALE_MS
+		)
+			void confirmAdapterLeases([], undefined);
 		lastSnapshot = telemetry;
 		observedActiveLinks = activeLinks;
+		observedTimedOutLinks = timedOutLinks;
 		lastTickFresh = true;
-		lastReadMs = nowFn();
+		lastReadMs = now;
 		if (activeLinks === undefined) {
 			if (healthyBond) healthyBond = { at: null, confirmed: false };
 		} else if (
@@ -258,8 +287,18 @@ function ingestTelemetry(
 		// is the only half that can observe a degraded reload.
 		ingestSenderBindMapReport(telemetry);
 		void confirmAdapterLeases(telemetry.connections, liveGetStats);
+		for (const listener of snapshotListeners) {
+			try {
+				listener();
+			} catch (error) {
+				logger.error("link-telemetry: snapshot listener failed", {
+					err: error,
+				});
+			}
+		}
 	} else {
 		lastTickFresh = false;
+		void confirmAdapterLeases([], undefined);
 		if (healthyBond) healthyBond = { at: null, confirmed: false };
 	}
 }
@@ -294,10 +333,24 @@ export function startLinkTelemetry(
 
 	lastSnapshot = null;
 	observedActiveLinks = undefined;
+	observedTimedOutLinks = undefined;
+	registrationEndsAt = nowFn() + SRTLA_REGISTRATION_GRACE_MS;
 	healthyBond = undefined;
 	lastTickFresh = false;
 	lastReadMs = 0;
 	bindAdapterLeasesToSender(opts.senderPid);
+	wifiProofRequired =
+		opts.senderPid !== undefined || opts.senderExecutable !== undefined;
+	if (opts.senderExecutable !== undefined) {
+		const session = controlSession;
+		const probePath =
+			process.platform === "linux" && opts.senderPid !== undefined
+				? `/proc/${opts.senderPid}/exe`
+				: opts.senderExecutable;
+		void probeLegacyWifiSender(probePath).then((legacy) => {
+			if (legacy && session === controlSession) wifiProofRequired = false;
+		});
+	}
 
 	if (bindMapReportCleanup) bindMapReportCleanup();
 	bindMapReportCleanup = onBindMapReportChange(() => {
@@ -427,14 +480,14 @@ async function attemptSubscriptionCutover(
 			session.resumePoll();
 			session.scheduleRetry();
 		};
-		cleanup = client.subscribeStats((snapshot, activeLinks) => {
+		cleanup = client.subscribeStats((snapshot, activeLinks, timedOutLinks) => {
 			if (!session.current() || disconnected) return;
 			if (snapshot === null) {
 				disconnected = true;
 				if (cleanup) disconnect();
 				return;
 			}
-			ingestTelemetry(snapshot, activeLinks);
+			ingestTelemetry(snapshot, activeLinks, timedOutLinks);
 		});
 		retained = true;
 		if (disconnected) {
@@ -476,6 +529,7 @@ export function stopLinkTelemetry(): void {
 	}
 	lastSnapshot = null;
 	observedActiveLinks = undefined;
+	observedTimedOutLinks = undefined;
 	healthyBond = undefined;
 	lastTickFresh = false;
 	lastReadMs = 0;
@@ -516,16 +570,26 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 		lastSnapshot,
 		stale,
 		isBondMappingActive(),
-		(conn) => wireLinkKind(conn, stale),
+		(conn) => wireLinkPresentation(conn, stale),
 	);
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.
 	const bondBytesSentTotal = lastSnapshot.bytes_sent_total;
+	// If every missing link is still registering, there is no outage yet.
+	// A link lost after connecting is timed out at once.
+	const registering =
+		observedActiveLinks !== undefined &&
+		observedActiveLinks < lastSnapshot.connections.length &&
+		observedTimedOutLinks === 0 &&
+		nowFn() < registrationEndsAt;
 	return {
 		links,
+		...(wifiProofRequired ? { wifi_proof_required: true } : {}),
 		...(stale
 			? { stale: true }
-			: observedActiveLinks === undefined || healthyBond?.confirmed === false
+			: observedActiveLinks === undefined ||
+					healthyBond?.confirmed === false ||
+					registering
 				? {}
 				: { active_links: observedActiveLinks }),
 		...(links.every((link) => link.bitrate_bps !== undefined)
@@ -553,9 +617,11 @@ export function linkTelemetryStatus() {
 }
 
 let lastBroadcastJson: string | null = null;
+let lastSharedJson: string | null = null;
 
 export function resetLinkTelemetryBroadcastState(): void {
 	lastBroadcastJson = null;
+	lastSharedJson = null;
 }
 
 /**
@@ -565,14 +631,14 @@ export function resetLinkTelemetryBroadcastState(): void {
  */
 export function broadcastLinkTelemetryIfChanged(): LinkTelemetryMessage | null {
 	const telemetry = linkTelemetryStatus();
-	const bondMapping = buildBondMapping();
-	const json = JSON.stringify({ ...telemetry, bondMapping });
+	const payload = { ...telemetry, bond_mapping: buildBondMapping() };
+	const json = JSON.stringify(payload);
 	if (json !== lastBroadcastJson) {
 		lastBroadcastJson = json;
-		broadcastMsg("status", {
-			...telemetry,
-			bond_mapping: bondMapping,
-		});
+		const shared = JSON.stringify(projectRemoteStatus(payload));
+		if (shared === lastSharedJson) broadcastMsgLocal("status", payload);
+		else broadcastMsg("status", payload);
+		lastSharedJson = shared;
 	}
 	return telemetry.linkTelemetry;
 }

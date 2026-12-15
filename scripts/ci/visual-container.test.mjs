@@ -149,6 +149,18 @@ for (const [name, mutate] of [
 		},
 	],
 	[
+		'missing visual build ID',
+		(value) => {
+			value.jobs['test-visual'].env.CERAUI_BUILD_ID = undefined;
+		},
+	],
+	[
+		'malformed visual build ID',
+		(value) => {
+			value.jobs['test-visual'].env.CERAUI_BUILD_ID = 'bad id';
+		},
+	],
+	[
 		'missing digest',
 		(value) => {
 			value.jobs['test-visual'].container.image = undefined;
@@ -195,6 +207,16 @@ for (const command of ['false', 'false | true']) {
 		expect(result.output).not.toContain('IDENTITY_ASSERTION_WAS_SWALLOWED');
 	}, 15_000);
 }
+
+test('wrapper passes the workflow build ID to the visual backend', () => {
+	const result = runWrapper((value) => {
+		const job = value.jobs['test-visual'];
+		job.env.CERAUI_BUILD_ID = 'fixture-build';
+		job.steps.find((step) => step.name === 'Visual rendering identity').run =
+			'test "$CERAUI_BUILD_ID" = fixture-build';
+	});
+	expect(result.status, result.output).toBe(0);
+}, 15_000);
 
 test('wrapper selects the invoking user for all retained output', () => {
 	const result = runWrapper(undefined, { user: true });

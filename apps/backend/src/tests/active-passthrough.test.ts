@@ -166,6 +166,8 @@ describe("getActiveEncodeLiveness cache", () => {
 			framesAdvancing: undefined,
 			pipelinePlaying: true,
 			lastStatusAtMs: 1000,
+			firstStatusAtMs: 1000,
+			produced: true,
 		});
 
 		ingestLivenessForTest(
@@ -181,6 +183,8 @@ describe("getActiveEncodeLiveness cache", () => {
 			framesAdvancing: true,
 			pipelinePlaying: true,
 			lastStatusAtMs: 3000,
+			firstStatusAtMs: 1000,
+			produced: true,
 		});
 
 		// A flat counter on the next heartbeat = a stalled encode.

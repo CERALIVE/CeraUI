@@ -14,7 +14,8 @@
  *      summary).
  *   5. {@link LiveBar} — {@link BitrateAdjuster} (the ONLY field changeable
  *      mid-stream, live hot-adjust via `setBitrate`, owned by LiveView) and
- *      {@link StreamControlButton} in Stop mode; Done in the summary window.
+ *      {@link StreamControlButton} in Stop mode; Done in the summary window, which
+ *      also has a close button beside its heading.
  *
  * From 1024 px the desk is the wider inline-start column and the banners lead the
  * other column above the telemetry card; below that it is one column.
@@ -34,15 +35,16 @@
  * component owns no RPC and writes no config.
  */
 import { m } from '@ceraui/i18n/svelte';
-import type {
-	ActiveEncode,
-	CapabilitiesMessage,
-	ConfigMessage,
-	LinkTelemetryMessage,
-	NetifMessage,
-	SourcesMessage,
+import {
+	type ActiveEncode,
+	type CapabilitiesMessage,
+	type ConfigMessage,
+	isNetworkSourceSelected,
+	type LinkTelemetryMessage,
+	type NetifMessage,
+	type SourcesMessage,
 } from '@ceraui/rpc/schemas';
-import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert } from '@lucide/svelte';
+import { Gauge, Layers, MonitorOff, Repeat, TriangleAlert, X } from '@lucide/svelte';
 import { untrack } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
@@ -63,6 +65,7 @@ import type { ActiveSummary } from '$lib/streaming/sourceSummary';
 import type { LinkSignal } from '$lib/types/hud';
 
 import AudioMixer from './AudioMixer.svelte';
+import { trackBondOutage } from './bond-outage.svelte';
 import CompositionCard from './CompositionCard.svelte';
 import LiveBar from './LiveBar.svelte';
 import LiveDetails from './LiveDetails.svelte';
@@ -80,6 +83,7 @@ interface Props {
 	audioCurrent?: string | undefined;
 	audioPending?: string | undefined;
 	audioEmbedded?: boolean;
+	onOpenAudioSettings?: () => void;
 	// ── LiveSourceSwitch (live capture-source switch card) ─────────────────────
 	sources?: SourcesMessage | undefined;
 	config?: ConfigMessage | undefined;
@@ -162,6 +166,7 @@ const {
 	audioCurrent = undefined,
 	audioPending = undefined,
 	audioEmbedded = false,
+	onOpenAudioSettings,
 	sources = undefined,
 	config = undefined,
 	activeEncode = undefined,
@@ -285,16 +290,17 @@ const captureBands = $derived(
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
 );
+// The engine never reopens an ended network input, so its standby asks for a restart.
+const networkInput = $derived(config !== undefined && isNetworkSourceSelected(config));
 const showSourceLost = $derived(activeSourceLost && !onStandby);
 
 // Fresh sender connection state can establish an outage; stale rates cannot.
-const allLinksDown = $derived(
-	isStreaming &&
-		!summaryMode &&
-		feed === 'fresh' &&
-		(telemetry?.links.length ?? 0) > 0 &&
-		telemetry?.active_links === 0,
+const bondOutage = trackBondOutage(
+	() => isStreaming,
+	() => optimismState === 'starting',
+	() => feed === 'fresh' && telemetry?.links.length ? telemetry.active_links : undefined,
 );
+const allLinksDown = $derived(!summaryMode && bondOutage());
 const observationLost = $derived(isStreaming && !summaryMode && feed === 'stale');
 
 const showAudioLost = $derived(isStreaming && !summaryMode && audioSourceLost);
@@ -343,8 +349,12 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 					<div class={BAND_CLASS} data-testid="capture-standby-banner" role="status">
 						<MonitorOff aria-hidden={true} class={BAND_ICON_CLASS} />
 						<div class="min-w-0 space-y-0.5">
-							<p class="text-status-warning text-sm font-medium">{m["live.capture.standbyTitle"]()}</p>
-							<p class="text-muted-foreground text-xs">{m["live.capture.standbyBody"]()}</p>
+							<p class="text-status-warning text-sm font-medium">
+								{networkInput ? m["live.source.signalLostStreamingTitle"]() : m["live.capture.standbyTitle"]()}
+							</p>
+							<p class="text-muted-foreground text-xs">
+								{networkInput ? m["notifications.networkInputStandby"]() : m["live.capture.standbyBody"]()}
+							</p>
 						</div>
 					</div>
 				{:else if band.kind === 'composition-suspended'}
@@ -471,6 +481,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				{audioCurrent}
 				{audioPending}
 				{audioEmbedded}
+				{onOpenAudioSettings}
 			/>
 
 			<!-- Live capture-source switch: the ONLY reachable surface for a live input
@@ -524,9 +535,28 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 		class="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:col-start-4"
 		data-testid="telemetry-card"
 	>
-		<h2 class="text-muted-foreground text-xs font-medium" id="live-telemetry-card-title">
-			{m["live.telemetryCard.title"]()}
-		</h2>
+		<!-- In the summary window the heading names the summary, with its close
+		     button beside it, next to what it closes. -->
+		<div class="flex items-center justify-between gap-2" data-touch-region>
+			<h2 class="text-muted-foreground text-xs font-medium" id="live-telemetry-card-title">
+				{summaryMode ? m["live.ingest.summaryTitle"]() : m["live.telemetryCard.title"]()}
+			</h2>
+			{#if summaryMode}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="text-muted-foreground relative"
+					aria-label={m["live.ingest.closeSummary"]()}
+					title={m["live.ingest.closeSummary"]()}
+					data-testid="summary-close"
+					data-touch-target="hit-area"
+					onclick={() => onCloseSummary?.()}
+				>
+					<X aria-hidden={true} />
+				</Button>
+			{/if}
+		</div>
 		<!-- Folded on phones, always open from 1024 px and in the summary window.
 		     IngestStats stays mounted while folded, so its session rollup survives. -->
 		<LiveDetails forceOpen={summaryMode}>
@@ -552,7 +582,6 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 			     bounded fallback timer immediately and returns the view to IdleCockpit. -->
 			<Button
 				type="button"
-				variant="secondary"
 				class="min-h-11 w-full sm:ms-auto sm:w-56"
 				data-testid="summary-done"
 				onclick={() => onCloseSummary?.()}

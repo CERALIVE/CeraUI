@@ -129,7 +129,7 @@ The backend pushes typed events to all connected clients via `rpc/events.ts`. Ea
 | `cpu` | boot + initial-state push | `modules/system/cpu.ts` (core count; NOT gated — every host has CPUs) |
 | `gateways` | 2 s | `modules/network/gateways.ts` |
 | `modems` | 30 s | `modules/modems/modem-update-loop.ts` |
-| `status` | on-change + 5 s | streaming state transitions; carries `linkTelemetry`, `network_ingest`, and the typed `audio_sources` beside legacy `asrcs` |
+| `status` | on-change + 5 s; `linkTelemetry` also per sender report (~1 s) | streaming state transitions; carries `linkTelemetry`, `network_ingest`, and the typed `audio_sources` beside legacy `asrcs` |
 | `config` | on-change | `setConfig` / `start` / `stop` |
 | `wifi` | on-change | WiFi scan / connect / disconnect |
 | `relays` | on-change | relay list mutations |
@@ -275,8 +275,20 @@ Once a class was shown, a row that can no longer be proven carries
 it as unconfirmed rather than the first-sight guess or a current adapter name. A
 row nothing identifies reads `Link · <port>`.
 
-`broadcastLinkTelemetryIfChanged` is wired onto the 5 s heartbeat tick and emits
-a `status` message only when the payload changes.
+`broadcastLinkTelemetryIfChanged` emits a `status` message only when the payload
+changes. It runs for each fresh sender report (about once a second, through
+`onLinkTelemetrySnapshot`, which re-evaluates stream health first) and on the
+5 s heartbeat tick, which publishes the change to stale when the sender goes
+quiet.
+
+`active_links` is the sender's count of links that are connected and not timed
+out. It is absent when the source carries no connection state (the file poll),
+when the reading is stale, and while a newly started bond is still registering:
+for up to `SRTLA_REGISTRATION_GRACE_MS` (5 s) after the sender starts, a report
+with fewer active links than reported links and none timed out leaves bond
+activity unknown. The sender times out a link lost after connecting, so a real
+drop still publishes the active count immediately. At the deadline, a link
+that has not registered counts as down on the next evaluation.
 
 Shape (`null` when unavailable):
 

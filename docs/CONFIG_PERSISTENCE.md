@@ -44,10 +44,18 @@ board. Changing pacing/start-limit policy remains an owner/image decision.
 
 Every file CeraUI's backend writes at runtime, grouped by durability
 category. "Atomic" means the write goes through `writeFileAtomicSync`
-(`apps/backend/src/helpers/config-loader.ts:278`): write to a sibling temp
-file, `fsync`, then `rename` over the target — a crash mid-write can never
-leave a truncated or half-written file on disk, because POSIX `rename` is
-atomic. The exact temp-file name is:
+(`apps/backend/src/helpers/config-loader.ts`): write to a sibling temp file,
+`fsync` the file, `rename` it over the target, then `fsync` the parent directory
+to persist the new directory entry. The rename atomically publishes the complete
+file. A directory `fsync` failure after the rename is logged, not thrown: the new
+file is already the saved state, so a throw from the writer always means the
+target was left unchanged and callers may safely undo their own state. Writers
+that need a confirmed durable rename run a parent-directory `fsync` that
+throws: the SSH boot fence through `syncParentDirectory`, the update
+orchestrator through its own `syncOrchestratorDirectory`. An optional
+`mode` is set on the temp file before any bytes are written, so the modem
+credential store, the FCC unlock policy and the Bluetooth preference are never
+published at the umask's mode. The exact temp-file name is:
 
 ```
 .<basename>.<pid>.tmp
@@ -89,11 +97,13 @@ notification obligation or cross-process exactly-once guarantee.
 
 The optional `ssh_persistent` boolean in `config.json` stores the operator's
 SSH-at-boot choice across OS slots. `setSshPersistent` saves it after the unit
-confirms the change. Boot adopts the unit's enabled/disabled state when the
-field is absent; otherwise it reconciles the saved choice after SSH password
-sync. A mask is never changed, errors do not block boot, and temporary SSH
-Start/Stop never writes this field. A damaged-config rebuild loses the choice
-and adopts the current unit without changing it. See the
+confirms the change. Boot adopts the unit's enabled/disabled state only when the
+field and the separate `/data`-backed `ssh-persistence.pending` fence are both
+absent. The fence is flushed before the setter changes the unit, and survives
+a damaged-config rebuild, so no later startup can adopt an unresolved rejected
+change. A saved choice still wins and is reconciled after SSH password sync.
+A mask is never changed, errors do not block boot, and temporary SSH Start/Stop
+never writes this field. See the
 [SSH module contract](../apps/backend/docs/agents/dev-mock-seams.md#ssh-boot-persistence-is-a-second-axis-not-a-side-effect-exists).
 
 Streaming format settings keep their existing saved keys and defaults.
@@ -116,7 +126,7 @@ See the [audio input contract](../apps/backend/docs/agents/streaming-rpc-procedu
 | `config.json` | `saveConfig` (`modules/config.ts:93`) | Atomic (`writeFileAtomicSync`) | The single runtime state file: relay target, audio/video settings, kiosk state, add-on state, and (see below) the password/SSH hashes. Pre-dates T6 (E3 guardrail). At boot a damaged file is archived to `config.json.damaged-<sha256>` and replaced by first-run settings; an unreadable one is never written and is retried after the server binds (`modules/config-boot.ts`, see UPDATE-RECOVERY.md). **Ownership consequence (pre-existing, owner decision):** when the damaged file holds no salvageable bcrypt `password_hash` (zero-byte, truncated before the hash, unparseable), the device is UNCLAIMED after the reset and any LAN client that connects first can set the password. That is identical to merge-base 23bcf379, whose permissive loader logged "Invalid JSON in config file ... using defaults" and showed the same prompt; this record does not narrow it. |
 | `update-settings.json` | `saveUpdateSettings`, one-time `loadUpdateSettings` migration (`modules/system/update-settings.ts`) | Atomic (`writeFileAtomicSync`) | Six-key operator update preferences; CWD-relative beside `config.json`, survives package restarts and A/B slot changes. Every write keeps `channel: "stable"` for the strict schema and APT reconciler in older CeraUI after a rollback. The RPC image channel comes from the sidecar below. A present invalid document fails with a typed error rather than being partially salvaged. Explicit `setup.json` `apt_update_enabled: false` still blocks both manual and automatic APT installs. |
 | `update-image-channel.json` | `saveUpdateSettings`, one-time `loadUpdateSettings` migration (`modules/system/update-settings.ts`) | Atomic (`writeFileAtomicSync`), after the settings file | Strict schema 1 with `channel` (`beta` or `stable`) and `allowSystemDownloadsOverCellular` (boolean, missing means false). This private field alone supplies public `allowSystemOverCellular`; the old six-key check permission cannot grant downloads. Explicit download consent and Stable selection survive v2026.11.1 rollback because its writer leaves this file untouched, including when it changes the old check permission. A legacy settings file without this sidecar migrates to beta images with download consent false; failed writes warn once and retry on a later load. Reads of a present sidecar write nothing. Both files absent means beta defaults without writes. Missing authority requires fresh approval; malformed authority refuses loading; an explicit settings save repairs both files. Same durable directory as `update-settings.json`, across A/B slot changes. |
-| `/data/ceralive/update-state/idle.json` | `noteStreamEnded` (`modules/system/idle-state.ts`) | Atomic (`writeFileAtomicSync`) | Last stream-end epoch milliseconds only; survives a backend restart and OTA slot swap. Preview, remote-command, start-lease and UI heartbeat timestamps are process-local. The boot-time baseline conservatively prevents a restarted backend from declaring an immediately idle device; `getIdleStatus()` reads it for scheduled update admission. |
+| `/data/ceralive/update-state/idle.json` | `noteStreamEnded` (`modules/system/idle-state.ts`) | Atomic (`writeFileAtomicSync`) | Last stream-end epoch milliseconds only; survives a backend restart and OTA slot swap. Preview, remote-command, start-lease and UI heartbeat timestamps are process-local. The startup floor applies except for the [first engine-only restart](DEVICE-UPDATES.md#scheduling) with a matching one-use `restartStreamEndedAt` in `agent.json`. Only a successful write in the committing process qualifies. |
 | `notification_dismissals.json` | `NotificationDismissalStore.recordDismissal` (`modules/ui/notification-dismissals.ts`) | Atomic (`writeFileAtomicSync`); written before memory, so a failed write throws and remembers nothing | Durable record of which persistent notifications the operator dismissed, keyed by SEMANTIC identity so a dismissal survives a page reload AND a backend restart. Ordinary keys are LRU-capped at 256; `update:os-rollback:<version>` keys are exempt, growing by at most one per recorded OS rollback, matching `quarantine.json` `os[]`. Corruption-quarantined. Path overridable via `CERALIVE_DISMISSALS_FILE` (tests). See the dedicated subsection below. |
 | `ceralive_update_offer.json` | `reconcileCeraliveUpdateNotice` (`modules/system/ceralive-update-notice.ts`) | Atomic (`writeFileAtomicSync`), written before any broadcast and only when changed; a failed write leaves the notice unchanged | The current CeraLive offer, `{version:8, offer:[{name,arch,version}]|null}`: the last complete check's first-party offer (exact instances), or `null` once a complete check found none pending with dpkg showing any stored offer installed. Written only by a complete check; an incomplete or unknown one changes nothing; no proof is stored. Validated by the writer against the reader's schema and 4 KiB limit. CWD-relative beside `notification_dismissals.json`. Startup reads it (bounded, regular file, canonical first-party rows (`isFirstPartyPackage`, which contains the legacy roster)), and only keeps it for the next check, whose "none" needs dpkg to show a stored offer installed; startup announces, removes and writes nothing. A stored none derives nothing. A prior-version, missing, unreadable or invalid file derives nothing and is replaced by the next complete check. Written only after `initCeraliveUpdateNotice()` runs, so tests that never opt in write nothing. See [the retraction contract](../apps/backend/docs/agents/a-persistent-notification-must-be-retractable.md#the-ceralive-update-offer-is-withdrawn-only-on-positive-evidence-exists). |
 | `hotspot_credentials.json` | `rememberHotspotCredentials` (`modules/wifi/hotspot-credentials.ts`) | Atomic (`writeFileAtomicSync`) | Per-adapter hotspot SSID/password, keyed by the radio's PERMANENT hardware address. A BACKSTOP behind NetworkManager's own `.nmconnection` files (which stay the source of truth) for the one case they cannot cover — a profile deleted outside CeraUI. Writes are inert until `initHotspotCredentials()` runs, so a test that never opts in writes nothing. See the dedicated subsection below. |
@@ -197,9 +207,9 @@ transient behavior.
 **Durability guarantees.**
 
 - **Atomic write** — every `recordDismissal` re-serializes the whole set and writes
-  it through `writeFileAtomicSync` (temp file → `fsync` → `rename`), so a crash
-  mid-write leaves the previously-committed file intact; a torn write can never
-  corrupt the committed dismissals.
+  it through `writeFileAtomicSync` (temp file → file `fsync` → `rename` →
+  directory `fsync`). Readers see complete records, and a successful write
+  persists the new directory entry.
 - **Ordinary-key LRU bound** — ordinary keys are capped
   (`DEFAULT_MAX_DISMISSALS = 256`). Recording past the cap evicts the oldest ordinary
   dismissal; re-recording an existing key refreshes its recency. The same cap applies
@@ -229,8 +239,10 @@ transient behavior.
 
 Portal logins retain the existing `/data/ceralive/modem-credentials.json` store
 (`modules/modems/modem-credentials.ts`): permission-protected plaintext, mode
-0600, written through its existing temp/fsync/chmod/rename sequence. This is not
-encryption and does not introduce a new storage abstraction.
+0600, written through `writeFileAtomicSync` with mode 0600 (set on the temp
+file before the rename publishes it), then a parent directory `fsync` so a saved login survives a power cut. A failed directory
+`fsync` is logged without the secret; the device keeps the published login.
+This is not encryption and does not introduce a new storage abstraction.
 
 `modems.setCredentials` verifies its request-local candidate before writing.
 Rejected, unreachable, unsupported-profile and locked-out attempts never enter
@@ -281,7 +293,7 @@ they used the non-atomic `writeTextFile` (plain `Bun.write`).
 |------|--------|-----------|----------------------|
 | `dns_cache.json` | DNS startup and `dnsCacheValidate` (`modules/network/dns.ts`) | Atomic (`writeTextFileAtomic`) | `loadCacheFile` returns an empty cache on missing/invalid JSON. Compatible writes keep rollback's IPv4 entry separate from the exact untyped answer in one file. Rollback before a successful compatible atomic write may still read legacy mixed bytes. This does not add IPv6 streaming. See the [DNS cache key and family rules](../apps/backend/docs/agents/dns-on-the-stream-start-critical-path.md). |
 | `gsm_operator_cache.json` | `writeGsmOperatorsCache` (`modules/modems/gsm-operators-cache.ts:36`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
-| `relays_cache.json` | `updateCachedRelays` (`modules/remote/remote-relays.ts:153`) | Atomic (`writeTextFileAtomic`) | Same tolerant `loadCacheFile` path. |
+| `relays_cache.json` | `updateCachedRelays` (`modules/remote/remote-relays.ts:153`) | Atomic (`writeTextFileAtomic`) | Loaded with `loadJsonConfig`. A missing file is normal until the first relay list arrives and logs at info (`missingFileLevel: "info"`). Invalid JSON warns and uses defaults; a schema error warns, keeps the valid fields and defaults the invalid ones. |
 
 (`relays_cache.json` has one writer function; the table lists it once, not
 per-call-site.)

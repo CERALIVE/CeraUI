@@ -263,9 +263,11 @@ equal 'future dated archive initially readable' \
 journalctl --rotate
 faketime="$(find /usr/lib -name libfaketime.so.1 -print -quit)"
 [[ -n "$faketime" ]] || fail 'libfaketime not installed'
-LD_PRELOAD="$faketime" FAKETIME=-1d journalctl --vacuum-time=1s
+# libfaketime also shifts the birth time vacuum reads, which would cancel the clock move;
+# NO_FAKE_STAT keeps file times real, and 1us makes that regression fail on every run.
+LD_PRELOAD="$faketime" FAKETIME=-1d NO_FAKE_STAT=1 journalctl --vacuum-time=1us
 [[ -f "/var/log/journal/$machine/$future_name" ]] || fail 'time-only vacuum did not preserve the future dated fixture'
-LD_PRELOAD="$faketime" FAKETIME=-1d journalctl --vacuum-time=1s --vacuum-files=1
+LD_PRELOAD="$faketime" FAKETIME=-1d NO_FAKE_STAT=1 journalctl --vacuum-time=1s --vacuum-files=1
 [[ ! -e "/var/log/journal/$machine/$future_name" ]] || fail 'clear kept the future dated archive'
 echo 'PASS live: clear removes future dated archive'
 

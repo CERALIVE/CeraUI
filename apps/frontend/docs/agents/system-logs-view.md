@@ -233,7 +233,7 @@ density. It is not a redesign.
   `log-row-device`, `log-row-system`, `log-download-device`,
   `log-download-system`, `log-download-error`, `log-download-retry`; copy
   `advanced.ceraliveLog`, `advanced.ceraliveLogTooltip`, `advanced.systemLog`,
-  `advanced.systemLogTooltip`, `advanced.download`, `advanced.downloading`,
+  `advanced.systemLogDownloadHint`, `advanced.download`, `advanced.downloading`,
   `advanced.downloadFailed`, `advanced.retryDownload`). Each download action
   carries its button variant in `data-variant`. The Downloads region renders
   immediately with the legacy rows; the Sharing group renders only once the
@@ -714,7 +714,7 @@ Rules for this copy:
 | `timeline.stream_stopped.detail.engine_loss` | Stopped because the streaming engine was lost. |
 | `timeline.stream_stopped.detail.reconfigure` | Stopped to apply new settings. |
 | `timeline.stream_stop_failed.title` | Stream stop not confirmed |
-| `timeline.stream_stop_failed.detail` | The streaming engine did not confirm the stop. |
+| `timeline.stream_stop_failed.detail` | The device couldn't finish stopping the stream. |
 | `timeline.stream_start_retrying.title` | Stream start retried |
 | `timeline.stream_start_retrying.detail` | Attempt {attempt} of {maxAttempts}. |
 | `timeline.stream_start_failed.title` | Stream didn't start |
@@ -911,6 +911,8 @@ turned into underscores, plus update_failed.
 Raw tokens that these sentences do not show (refusal reasons, transport
 reasons, hardware kinds, service signals, shutdown evidence) appear only in
 the row's collapsed Diagnostics disclosure, never as a title or detail.
+A standby entry recorded with `input: "network"` shows no detail, because the
+device never reopens an ended network input; `input` appears in Diagnostics.
 
 ## 5. Severity encoding
 

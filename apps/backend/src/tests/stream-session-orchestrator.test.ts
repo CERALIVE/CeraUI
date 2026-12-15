@@ -442,7 +442,11 @@ describe("stream session orchestrator", () => {
 		const result = await start;
 
 		// Then no stale timer launches again and cancellation notifies nothing.
-		expect(result).toEqual({ result: "cancelled", attemptId: "attempt-1" });
+		expect(result).toEqual({
+			result: "cancelled",
+			attemptId: "attempt-1",
+			stopCause: "operator",
+		});
 		expect(launches).toBe(1);
 		expect(terminal).toEqual([]);
 	});
@@ -551,6 +555,7 @@ describe("stream session orchestrator", () => {
 		expect(startResult).toEqual({
 			result: "cancelled",
 			attemptId: "attempt-1",
+			stopCause: "operator",
 		});
 		expect(stoppedGenerations).toEqual([1, 1]);
 		expect(engineStreaming).toBe(false);
@@ -622,6 +627,7 @@ describe("stream session orchestrator", () => {
 		expect(await first).toEqual({
 			result: "cancelled",
 			attemptId: "attempt-1",
+			stopCause: "operator",
 		});
 
 		// When generation two starts after generation one's late cleanup.

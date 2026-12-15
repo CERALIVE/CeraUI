@@ -17,13 +17,14 @@
 
 /* SSH control */
 
+import { SpawnTimeoutError } from "../../helpers/bounded-spawn.ts";
 import { randomBase64 } from "../../helpers/crypto.ts";
 import { execFileP } from "../../helpers/exec.ts";
 import { logger } from "../../helpers/logger.ts";
 import { runWithStdin } from "../../helpers/run.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
-import { getConfig, saveConfig } from "../config.ts";
+import { getConfig, saveConfig, saveSshPersistenceChoice } from "../config.ts";
 import { setup } from "../setup.ts";
 import type { MessageSocket } from "../ui/message-socket.ts";
 import {
@@ -37,6 +38,11 @@ import {
 	resetDisruptiveActionReservationForTest,
 } from "./disruptive-action-reservation.ts";
 import { withServiceReservation } from "./disruptive-service-reservation.ts";
+import {
+	armSshBootAdoptionFence,
+	canAdoptSshBootState,
+	clearSshBootAdoptionFence,
+} from "./ssh-persistence-adoption.ts";
 
 type SshStatus = {
 	user: string;
@@ -156,8 +162,12 @@ async function readSshEnabledState(
 	systemctlIsEnabled: SshStatusDeps["systemctlIsEnabled"],
 ): Promise<string> {
 	try {
-		return (await systemctlIsEnabled()).stdout.trim();
+		const state = (await systemctlIsEnabled()).stdout.trim();
+		if (state === "") throw new Error("Empty SSH boot persistence status");
+		return state;
 	} catch (err) {
+		// A timed-out command only supplies partial stdout, not an exit verdict.
+		if (err instanceof SpawnTimeoutError) throw err;
 		// Disabled/masked units exit non-zero but still supply an authoritative word.
 		if (
 			err instanceof Error &&
@@ -220,8 +230,15 @@ export function setSshStatusDepsForTest(deps: Partial<SshStatusDeps>): void {
 	sshStatusDepsForTest = deps;
 }
 
-export async function getSshStatus(
+export function getSshStatus(
 	deps: Partial<SshStatusDeps> = {},
+): Promise<SshStatus | undefined> {
+	return refreshSshStatus(deps);
+}
+
+async function refreshSshStatus(
+	deps: Partial<SshStatusDeps>,
+	observedEnabled?: boolean,
 ): Promise<SshStatus | undefined> {
 	const { systemctlIsActive, systemctlIsEnabled, readShadow, broadcast } = {
 		...defaultSshStatusDeps,
@@ -233,7 +250,7 @@ export async function getSshStatus(
 
 	const [active, enabled, hash] = await Promise.all([
 		probeSshActive(systemctlIsActive),
-		probeSshEnabled(systemctlIsEnabled),
+		observedEnabled ?? probeSshEnabled(systemctlIsEnabled),
 		probeSshUserHash(readShadow, ssh_user),
 	]);
 
@@ -404,9 +421,8 @@ function queueSshPersistence<T>(operation: () => Promise<T>): Promise<T> {
  * saying so — measured on the bench board as `is-active: active` beside
  * `is-enabled: disabled`, which cost a multi-hour board-access outage.
  *
- * Returns whether the device's own re-probe confirms the requested state, so a
- * caller never reports a persistence change the unit did not take. Only then is
- * the choice saved in the /data-backed config for the next OS slot.
+ * Succeeds only after unit confirmation and a /data config save. Once the
+ * command is attempted, set or restore the unit before publishing its status.
  */
 export function setSshPersistent(
 	enabled: boolean,
@@ -427,34 +443,106 @@ export function setSshPersistent(
 		const { getDisruptiveActionDecision } = await import(
 			"./disruptive-action-runtime.ts"
 		);
-		try {
-			await withServiceReservation(() => sshPersistenceRunner(action), {
-				unit: "ssh.service",
-				decision: getDisruptiveActionDecision,
-			});
-			const state = await readSshEnabledState(
+		const readEnabledState = () =>
+			readSshEnabledState(
 				statusDeps.systemctlIsEnabled ??
+					sshStatusDepsForTest.systemctlIsEnabled ??
 					defaultSshStatusDeps.systemctlIsEnabled,
 			);
-			await getSshStatus(statusDeps);
-			if (state !== (enabled ? "enabled" : "disabled")) return false;
-			getConfig().ssh_persistent = enabled;
-			saveConfig();
-			return true;
-		} catch (err) {
-			if (err instanceof DisruptiveActionRefusal) throw err;
-			logger.error(
-				`Error running systemctl ${action} ssh: ${describeCliError(err)}`,
-			);
-			return false;
+		const result = await withServiceReservation(
+			async () => {
+				let previous: string;
+				try {
+					previous = await readEnabledState();
+				} catch (err) {
+					logger.error("Could not read SSH boot persistence", { err });
+					return { saved: false };
+				}
+				// The inverse command can only restore a persistent enable/disable.
+				if (previous !== "enabled" && previous !== "disabled")
+					return { saved: false, observedEnabled: false };
+
+				let ownedFence: string | undefined;
+				try {
+					getConfig();
+					ownedFence = armSshBootAdoptionFence();
+				} catch (err) {
+					logger.error("Could not protect SSH boot preference", {
+						err,
+					});
+					return { saved: false, observedEnabled: previous === "enabled" };
+				}
+
+				const requested = enabled ? "enabled" : "disabled";
+				let confirmed: string | undefined;
+				let commandsSettled = false;
+				try {
+					await sshPersistenceRunner(action);
+					commandsSettled = true;
+					confirmed = await readEnabledState();
+					if (confirmed === requested) {
+						saveSshPersistenceChoice(enabled);
+						clearSshBootAdoptionFence(ownedFence);
+						return { saved: true, observedEnabled: enabled };
+					}
+				} catch (err) {
+					logger.error("Could not apply and save SSH boot persistence", {
+						action,
+						err,
+					});
+				}
+
+				// systemctl can fail after changing unit files, before it returns.
+				if (confirmed !== previous) {
+					try {
+						await sshPersistenceRunner(
+							previous === "enabled" ? "enable" : "disable",
+						);
+					} catch (err) {
+						commandsSettled = false;
+						logger.error("Could not roll back SSH boot persistence", {
+							err,
+						});
+					}
+				}
+				try {
+					const observed = await readEnabledState();
+					if (commandsSettled && observed === previous)
+						clearSshBootAdoptionFence(ownedFence);
+					if (observed !== previous)
+						logger.error("SSH boot persistence rollback unconfirmed", {
+							previous,
+							observed,
+						});
+					return {
+						saved: false,
+						observedEnabled: parseSystemctlIsEnabled(observed),
+					};
+				} catch (err) {
+					logger.error("SSH boot persistence is unknown after failed change", {
+						previous,
+						err,
+					});
+					return { saved: false };
+				}
+			},
+			{ unit: "ssh.service", decision: getDisruptiveActionDecision },
+		);
+		if (result.observedEnabled !== undefined) {
+			try {
+				await refreshSshStatus(statusDeps, result.observedEnabled);
+			} catch (err) {
+				logger.error("Could not refresh SSH status", { err });
+			}
 		}
+		return result.saved;
 	});
 }
 
 /**
  * Restore the /data-backed boot choice on this slot, after password sync.
- * An absent choice adopts only an enabled/disabled unit; masks and unknown
- * states are left alone. Boot must continue after any probe, command or save error.
+ * An absent choice adopts an enabled/disabled unit only if it is safe to learn
+ * from this slot. Boot must continue after any probe, command or save error.
  */
 export function reconcileSshPersistence(
 	passwordSynced: boolean,
@@ -470,8 +558,11 @@ export function reconcileSshPersistence(
 			const config = getConfig();
 			const enabled = state === "enabled";
 			if (config.ssh_persistent === undefined) {
-				config.ssh_persistent = enabled;
-				saveConfig();
+				if (canAdoptSshBootState()) {
+					saveSshPersistenceChoice(enabled);
+				} else {
+					logger.warn("SSH boot preference not learned from this slot");
+				}
 				return;
 			}
 			if (config.ssh_persistent === enabled) return;

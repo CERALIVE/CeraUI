@@ -331,7 +331,11 @@ export class ControlRpcError extends Error {
  * actually makes rather than on the whole method table; {@link ControlClient}
  * remains assignable to it.
  */
-type StatsObserver = (snapshot: Telemetry | null, activeLinks?: number) => void;
+type StatsObserver = (
+	snapshot: Telemetry | null,
+	activeLinks?: number,
+	timedOutLinks?: number,
+) => void;
 
 export interface TelemetryControlClient {
 	getCapabilities(): Promise<SenderCapabilityDocument | null>;
@@ -652,7 +656,11 @@ export async function createControlClient(
 				const snapshot = senderStatsToTelemetry(parsed.data);
 				// Connection state is separate evidence, not part of the frozen stats file.
 				if (snapshot)
-					onEvent(snapshot, parsed.data.links.filter(isActiveLink).length);
+					onEvent(
+						snapshot,
+						parsed.data.links.filter(isActiveLink).length,
+						parsed.data.links.filter((link) => link.timed_out).length,
+					);
 				else onEvent(null);
 			});
 			open.setDisconnectHandler(() => {

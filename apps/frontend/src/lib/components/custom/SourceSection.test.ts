@@ -11,6 +11,7 @@ import type {
 	VirtualStreamSource,
 } from "@ceraui/rpc/schemas";
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
+import { Video } from "@lucide/svelte";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -344,6 +345,43 @@ describe("SourceSection — unified device-first source list (Task 13)", () => {
 		expect(
 			container.querySelector('[data-testid="source-not-connected-info-usb"]'),
 		).toBeNull();
+	});
+
+	it("keeps an input's row icon whether or not its device is connected", () => {
+		const coarseUvc: CoarseStreamSource = {
+			...COARSE_HDMI,
+			id: "libuvch264",
+			pipelineId: "libuvch264",
+			labelKey: "settings.sources.libuvch264",
+		};
+		// No device kind reaches this pipeline, so it keeps the generic camera.
+		const coarseDecklink: CoarseStreamSource = {
+			...COARSE_HDMI,
+			id: "decklink",
+			pipelineId: "decklink",
+			labelKey: "settings.sources.decklink",
+		};
+		const { container } = mount({
+			sources: sourcesMsg([
+				COARSE_HDMI,
+				HDMI_CAPTURE,
+				coarseUvc,
+				RODE,
+				coarseDecklink,
+			]),
+		});
+		const glyph = (id: string) => {
+			const svg = container.querySelector(
+				`[data-testid="source-select-${id}"] > svg`,
+			);
+			if (!svg) throw new Error(`no row icon for ${id}`);
+			return svg.innerHTML;
+		};
+		expect(glyph("hdmi")).toBe(glyph("hdmi-rx"));
+		expect(glyph("libuvch264")).toBe(glyph("usb"));
+		expect(glyph("hdmi")).not.toBe(glyph("usb"));
+		const camera = render(Video).container.querySelector("svg")?.innerHTML;
+		expect(glyph("decklink")).toBe(camera);
 	});
 
 	it("adds a MJPEG explainer only on a mjpeg capture row, not on a hardware-encoding UVC H.264 row", () => {
@@ -1254,6 +1292,30 @@ describe("SourceSection — present-but-signal-less capture row (source.signal)"
 		expect(badge?.className).not.toContain("destructive");
 	});
 
+	it("leads the No-signal badge with a drawn glyph, like its sibling badges", () => {
+		const { container } = mount({ sources: sourcesMsg([SIGNAL_ABSENT]) });
+		const badge = container.querySelector<HTMLElement>(
+			'[data-testid="source-no-signal-hdmi-rx"]',
+		);
+		const icon = badge?.firstElementChild;
+		if (icon?.tagName.toLowerCase() !== "svg")
+			throw new Error("no leading icon");
+		expect(icon.getAttribute("aria-hidden")).toBe("true");
+		// Lucide draws a dot as a 0.01-unit stroke (`M2 20h.01`): at 12 px that is a
+		// speck, which left this badge with a blank gap where its icon should be.
+		const isDot = (d: string | null) =>
+			/^M[^a-zA-Z]+[hv]\.01$/.test(d?.trim() ?? "");
+		const shapes = [
+			...icon.querySelectorAll("path, circle, rect, line, polyline, polygon"),
+		];
+		expect(
+			shapes.some(
+				(s) =>
+					s.tagName.toLowerCase() !== "path" || !isDot(s.getAttribute("d")),
+			),
+		).toBe(true);
+	});
+
 	it("keeps the signal-less row selectable and raises no lost banner", () => {
 		const { container } = mount({ sources: sourcesMsg([SIGNAL_ABSENT]) });
 		const select = container.querySelector<HTMLButtonElement>(
@@ -2066,6 +2128,68 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 			'[data-testid="source-mode-usb-modes-mjpeg"]',
 		);
 		expect(mjpeg?.disabled).toBe(true);
+	});
+
+	it("ends the format choices with their help, beside them on one line", () => {
+		const { container } = mount({
+			sources: sourcesMsg([DUAL_FORMAT]),
+			config: {},
+		});
+		const group = container.querySelector<HTMLElement>(
+			'[data-testid="source-modes-usb-modes"]',
+		);
+		const choices = group?.querySelector<HTMLElement>('[role="radiogroup"]');
+		const help = group?.querySelector<HTMLElement>(
+			'[data-testid="source-mode-info-usb-modes"]',
+		);
+		if (!group || !choices || !help)
+			throw new Error("format group not rendered");
+
+		expect(choices.querySelectorAll('[role="radio"]')).toHaveLength(2);
+		expect(choices.nextElementSibling).toBe(help);
+		// The heading is text alone: the only controls in the group are the choices and the help.
+		expect(
+			[...group.querySelectorAll("button")].filter(
+				(button) => button !== help && !choices.contains(button),
+			),
+		).toEqual([]);
+	});
+
+	it("shows the restart note only while a format can be picked", () => {
+		const shown = (props: Record<string, unknown>) => {
+			const { container, unmount } = mount({
+				sources: sourcesMsg([DUAL_FORMAT]),
+				...props,
+			});
+			const group = container.querySelector(
+				'[data-testid="source-modes-usb-modes"]',
+			);
+			if (!group) throw new Error("mode selector not rendered");
+			const note = group.querySelector(
+				':scope > [data-testid="source-mode-note-usb-modes"]',
+			);
+			const help = group.querySelector(
+				'[data-testid="source-mode-info-usb-modes"]',
+			);
+			unmount();
+			return { note: note !== null, help: help !== null };
+		};
+
+		expect(shown({ config: {} })).toEqual({ note: true, help: true });
+		expect(shown({ config: { source: DUAL_FORMAT.id } })).toEqual({
+			note: true,
+			help: true,
+		});
+		// Locked choices (live, or the camera gone) take the note away; the "?" stays.
+		expect(
+			shown({ config: { source: DUAL_FORMAT.id }, isStreaming: true }),
+		).toEqual({ note: false, help: true });
+		expect(
+			shown({
+				sources: sourcesMsg([{ ...DUAL_FORMAT, lost: true }]),
+				config: {},
+			}),
+		).toEqual({ note: false, help: true });
 	});
 });
 

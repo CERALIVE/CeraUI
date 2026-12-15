@@ -192,6 +192,7 @@ interface RPCRequest {
 	id: string;
 	path: string[];
 	input?: unknown;
+	composition_write?: unknown;
 }
 
 interface RPCResponse {
@@ -533,7 +534,16 @@ class RPCClient {
 		}
 
 		const id = this.generateId();
-		const request: RPCRequest = { id, path, input };
+		let request: RPCRequest = { id, path, input };
+		if (
+			path.join(".") === "streaming.setConfig" &&
+			typeof input === "object" &&
+			input !== null &&
+			"composition_write" in input
+		) {
+			const { composition_write, ...config } = input;
+			request = { id, path, input: config, composition_write };
+		}
 
 		return new Promise<T>((resolve, reject) => {
 			const timeoutHandle = setTimeout(() => {

@@ -15,14 +15,18 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import assert from "node:assert";
+import { unlinkSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import {
 	type RelayProviderMeta,
 	relayProviderMetaForId,
 } from "@ceraui/rpc/schemas";
 
-import { loadJsonConfig } from "../../helpers/config-loader.ts";
+import {
+	loadJsonConfig,
+	syncParentDirectory,
+} from "../../helpers/config-loader.ts";
 import {
 	DEFAULT_RELAY_PROVIDER_ID,
 	namespacedRelayId,
@@ -32,7 +36,6 @@ import {
 	type RuntimeConfig,
 	relaysCacheSchema,
 } from "../../helpers/config-schemas.ts";
-import { logger } from "../../helpers/logger.ts";
 import { validatePortNo } from "../../helpers/number.ts";
 import { writeTextFileAtomic } from "../../helpers/text-files.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
@@ -92,15 +95,23 @@ export type ValidateRemoteRelaysMessage = {
 
 const RELAYS_CACHE_FILE = "relays_cache.json";
 
-// Load relays cache with Zod validation
+// Load relays cache with Zod validation. A missing cache is normal until the
+// first relay list arrives, so it is not a warning.
 const relaysCacheResult = await loadJsonConfig(
 	RELAYS_CACHE_FILE,
 	relaysCacheSchema,
 	RELAYS_CACHE_DEFAULTS,
+	undefined,
+	{ missingFileLevel: "info" },
 );
 let relaysCache: RelaysCache | undefined = relaysCacheResult.loaded
 	? relaysCacheResult.data
 	: undefined;
+let relayOwnerGeneration = 0;
+
+export function getRelayOwnerGeneration(): number {
+	return relayOwnerGeneration;
+}
 
 export function getRelays() {
 	return relaysCache;
@@ -148,16 +159,30 @@ export function buildRelaysMsg(): RelaysResponseMessage {
 	return msg;
 }
 
-export async function updateCachedRelays(relays: RelaysCache | undefined) {
+export function clearCachedRelays(): boolean {
 	try {
-		assert.deepStrictEqual(relays, relaysCache);
-	} catch (_err) {
-		logger.debug("updated the relays cache", relays);
-		relaysCache = relays;
-		writeTextFileAtomic(RELAYS_CACHE_FILE, JSON.stringify(relays));
-		return true;
+		unlinkSync(RELAYS_CACHE_FILE);
+		syncParentDirectory(RELAYS_CACHE_FILE);
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+			throw error;
 	}
-	return undefined;
+	const hadRelays = relaysCache !== undefined;
+	relaysCache = undefined;
+	relayOwnerGeneration++;
+	return hadRelays;
+}
+
+export function retireCachedRelays(): void {
+	if (clearCachedRelays()) broadcastMsg("relays", buildRelaysMsg());
+}
+
+export function updateCachedRelays(relays: RelaysCache | undefined) {
+	if (relays === undefined) return clearCachedRelays();
+	if (isDeepStrictEqual(relays, relaysCache)) return false;
+	relaysCache = relays;
+	writeTextFileAtomic(RELAYS_CACHE_FILE, JSON.stringify(relays));
+	return true;
 }
 
 export function validateRemoteRelays(
@@ -313,8 +338,6 @@ export function computeSubscriptionPreload(
 		const accountId = pickPreferredAccountId(relays);
 		if (accountId) {
 			config.relay_account = namespacedRelayId(providerId, accountId);
-			const ingestKey = relays.accounts[accountId]?.ingest_key;
-			if (ingestKey) config.relay_streamid_override = ingestKey;
 			modified = true;
 		}
 	}
@@ -334,9 +357,7 @@ export function autoPreloadSubscriptionRelays(): boolean {
 	return computeSubscriptionPreload(config, relaysCache, providerId);
 }
 
-export async function handleRemoteRelays(
-	msg: ValidateRemoteRelaysMessage["relays"],
-) {
+export function handleRemoteRelays(msg: ValidateRemoteRelaysMessage["relays"]) {
 	const providerId = getConfig().remote_provider ?? DEFAULT_RELAY_PROVIDER_ID;
 	const validatedUpdate = validateRemoteRelays(
 		msg,
@@ -344,7 +365,7 @@ export async function handleRemoteRelays(
 	);
 	if (!validatedUpdate) return;
 
-	const hasUpdated = await updateCachedRelays(validatedUpdate);
+	const hasUpdated = updateCachedRelays(validatedUpdate);
 	if (hasUpdated) {
 		broadcastMsg("relays", buildRelaysMsg());
 		let configModified = convertManualToRemoteRelay();

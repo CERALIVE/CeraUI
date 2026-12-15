@@ -56,7 +56,12 @@ ORCHESTRATOR. The feature notes, stated at the level a CeraUI change needs:
   [kernel UI contract](../DEVICE-UPDATES.md#kernel-update-dialog-exists--browser-tested).
 - **[EXISTS] Recovery.** Quarantine of exact failed candidates
   (`quarantine.json`), idle-only restart of stale services with a protected-unit
-  list, and keyed update notifications. Contract:
+  list, and keyed update notifications. After a committed `cerastream` update,
+  only the first backend startup within 30 minutes can exclude its own start
+  time. This requires confirmed idle, only `cerastream.service` stale and a
+  readable stream end matching the committing backend's one-use handoff.
+  Missing or stale evidence keeps the startup delay. Real activity, the configured
+  schedule, installer and disruptive-action checks still apply. Contract:
   [`docs/UPDATE-RECOVERY.md`](../UPDATE-RECOVERY.md).
 - **[EXISTS] Package progress.** APT gets no telemetry descriptor, so reading
   progress can never stall or fail it: the phase and number come from the
@@ -259,11 +264,11 @@ Known gaps, recorded rather than smoothed over:
   longer reads as idle, but that synchronous check is not an atomic lease
   against a Start admitted after it, and the
   orchestrator does not track that install (except through the adoption in
-  (d)). (c) If a stream is live or updates are disabled when
-  `doSoftwareUpdate()` runs, the silent early return in
-  `prepareSoftwareUpdate()` at `software-updates.ts` l.1630 leaves `softUpdateStatus` set, so `isUpdating()` stays true and
-  later stream starts are refused by `session.ts` l.80 until the backend
-  restarts. (d) Adoption race: `startSoftwareUpdate()` has no
+  (d)). (c) If idle is unconfirmed or updates are disabled when
+  `prepareSoftwareUpdate()` runs, it clears `softUpdateStatus` and sends
+  `updating: null` with `update_state`, as it does on a stream cancellation
+  before unit launch. This releases the legacy latch without changing
+  orchestrator transitions. (d) Adoption race: `startSoftwareUpdate()` has no
   orchestrator-phase guard, and the orchestrator learns that its own install
   ended without success only at its next tick (only a successful
   capable-image commit has a callback, `onCommitSucceeded`). That tick can be
@@ -318,8 +323,7 @@ Known gaps, recorded rather than smoothed over:
   OS stage CAN therefore be interrupted by a start that can never stream (for
   example no SRTLA address) and then fails `start_invalid`. Suggested fix direction, NOT implemented: cancel
   pending launches when D8 aborts, fence the pre-unit callback/preparation,
-  gate launches on a starting stream rather than only a live one, clear
-  `softUpdateStatus` on the (c) early return, and reconcile D8 with the later
+  gate launches on a starting stream rather than only a live one, and reconcile D8 with the later
   `isUpdating()` guard.
 - **A manual OS install outlives the RPC that started it (separate from the D8
   list above).** For an OS candidate, `installUpdatesNow()`

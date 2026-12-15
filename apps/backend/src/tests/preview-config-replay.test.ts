@@ -186,7 +186,6 @@ beforeEach(() => {
 	acceptingTransport();
 	setStartStreamDepsForTest({
 		getStreamingBackend: () => ({
-			setBitrate: () => undefined,
 			start: async (config) => {
 				launchedConfigs.push(config);
 				dispatches.push({ kind: "start" });

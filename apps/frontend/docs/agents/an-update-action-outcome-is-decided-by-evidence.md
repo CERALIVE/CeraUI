@@ -1,6 +1,6 @@
 ## AN UPDATE ACTION'S OUTCOME IS DECIDED BY EVIDENCE, NOT BY THE REPLY ALONE [EXISTS]
 
-The Updates dialog's operator actions (Check now, Install now, Install kernel
+The Updates dialog's operator actions (Check for updates, Install now, Install kernel
 now, Download over cellular now, and the legacy Packages Update) are one small state machine.
 Three review rounds found the same defect class at neighbouring seams: a lost
 reply read as a refusal, a stale read overwrote a newer one, an unknown was
@@ -124,7 +124,7 @@ reply is "Outcome not confirmed" until a legacy state change settles it. The
 "accepted, no progress" band needs an ACCEPTED reply and only reports that the
 device "has never reported any progress so far": the valve also lapses while a
 reply is still on the wire, and missing progress never proves nothing was
-installed. "System is up to date" needs `idle` with a `checked_at` stamp (a
+installed. "No package updates found." needs `idle` with a `checked_at` stamp (a
 completed discovery found nothing); `checking` says checking, anything else
 says the device has not reported a completed check yet.
 
@@ -182,11 +182,12 @@ The withheld-packages band is headed **Not included in this update**. A row
 says "Ships with the next OS image" only for `layer: platform` (the wire
 schema's documented meaning of that layer) and "Held back by the system" only
 for `kept_back`; `actionable: false` alone adds nothing. The named package
-progress bar is indeterminate until the frame carries APT's own `percent`
+progress bar is indeterminate until the device sends a `percent`
 for the phase shown (early oracle F7); the phase markers alone never produce a
 number. Both the overlay and the inline bar show that percentage, never
-counted steps; the inline bar names the phase because APT restarts its
-percentage for the install. Only a terminal `result: 0` shows 100%.
+steps counted in the browser. The backend counts planned installation steps,
+not download starts. A different `run` resets both views even if a tab missed
+the previous result. Only a terminal `result: 0` shows 100%.
 
 An install the tab showed that ends with no result the device reported (CeraUI
 restarted under it) holds its phase without a number while the tab asks
@@ -307,8 +308,8 @@ the restored link cannot bring it back (early oracle F2,
 `UpdatesDialog.live-link.test.ts`). The sentence needs that witnessed empty verdict for the CURRENT clock
 on the CURRENT link, AND `osCheckFoundNothing()` (the latest attempt succeeded,
 the phase is known and could show a held offer). Every other combination,
-including an ordinary restart in a package phase, renders "It is not known yet
-whether a newer system image is available." A witness survives closing the
+including an ordinary restart in a package phase, renders "Update availability
+unknown." A witness survives closing the
 dialog on the same link. What it means exactly: the latest check this dialog
 saw complete left no offer, either nothing was found or the device's own
 admission rejected what was (expired, replayed, quarantined, not newer).
@@ -325,7 +326,7 @@ admission rejected what was (expired, replayed, quarantined, not newer).
   dialog reports through the phase.
 - "No newer system image" after a restart, or when the dialog opens after the
   device's last check, stays "not known yet" until the dialog sees a check
-  complete (Check now does that). This is the honest cost of a memory-only
+  complete (Check for updates does that). This is the honest cost of a memory-only
   candidate, not a false sentence.
 - A settings write races another client's change only inside one round trip
   (its basis read and the write): the wire has no compare-and-swap.

@@ -23,6 +23,7 @@ import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import { ArrowRightLeft, Radio, Zap } from '@lucide/svelte';
 
 import LiveAudioMeter from '$lib/components/preview/LiveAudioMeter.svelte';
+import { Button } from '$lib/components/ui/button';
 import type { ActiveSummary } from '$lib/streaming/sourceSummary';
 
 interface Props {
@@ -36,6 +37,7 @@ interface Props {
 	audioPending?: string | undefined;
 	/** Show the read-only "Embedded audio" copy instead of a device label. */
 	audioEmbedded?: boolean;
+	onOpenAudioSettings?: () => void;
 }
 
 const {
@@ -44,6 +46,7 @@ const {
 	audioCurrent = undefined,
 	audioPending = undefined,
 	audioEmbedded = false,
+	onOpenAudioSettings,
 }: Props = $props();
 
 // The ordered main-line segments. Each segment carries one or more atomic value
@@ -84,11 +87,18 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 	class="border-primary/25 bg-primary/5 space-y-2 rounded-xl border px-4 py-3"
 	data-testid="live-summary-strip"
 >
-	<div class="flex items-center gap-1.5">
-		<span aria-hidden={true} class="bg-primary size-1.5 animate-pulse rounded-full"></span>
-		<span class="text-primary text-[0.65rem] font-semibold tracking-wide uppercase">
-			{m["live.summary.nowStreaming"]()}
+	<div class="flex flex-wrap items-center gap-2">
+		<span class="inline-flex items-center gap-1.5">
+			<span aria-hidden={true} class="bg-primary size-1.5 animate-pulse rounded-full"></span>
+			<span class="text-primary text-[0.65rem] font-semibold tracking-wide uppercase">
+				{m["live.summary.nowStreaming"]()}
+			</span>
 		</span>
+		{#if onOpenAudioSettings}
+			<Button class="ms-auto min-h-11" onclick={onOpenAudioSettings} size="sm" variant="ghost">
+				{m["general.audioSettings"]()}
+			</Button>
+		{/if}
 	</div>
 
 	<!-- Main line: source · mode · codec · transport → destination -->

@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	jest,
+	spyOn,
+} from "bun:test";
 
 import type { StateDiff } from "../modules/network/state-types.ts";
 import {
@@ -22,6 +30,7 @@ import {
 	wifiUpdateScanResult,
 } from "../modules/wifi/wifi-connections.ts";
 import type { WifiInterface } from "../modules/wifi/wifi-interfaces.ts";
+import * as wifiDiscovery from "../modules/wifi/wifi-interfaces.ts";
 
 type FakeTimer = {
 	id: number;
@@ -99,12 +108,59 @@ describe("wifi debounced scan refresh (hard cutover from the 6-timer schedule)",
 
 describe("wifi connection-state event flips to connected", () => {
 	const MAC = "aa:bb:cc:dd:ee:01";
+	const PEER_MAC = "aa:bb:cc:dd:ee:02";
 
 	afterEach(() => {
+		wifiCancelScanRefresh();
 		removeWifiInterface(MAC);
+		removeWifiInterface(PEER_MAC);
 		setWifiState({});
 		onWifiChange(() => {});
 	});
+
+	it.each(["activated", "deactivated"] as const)(
+		"does not change either radio from an ambiguous %s profile name",
+		(state) => {
+			const first: WifiInterface = {
+				id: 0,
+				ifname: "wlan0",
+				hw: MAC,
+				conn: "uuid-first",
+				available: new Map(),
+				saved: { MySSID: "uuid-first" },
+				savedAll: { MySSID: ["uuid-first"] },
+			};
+			const second: WifiInterface = {
+				...first,
+				id: 1,
+				ifname: "wlan1",
+				hw: PEER_MAC,
+				conn: null,
+				available: new Map(),
+				saved: { MySSID: "uuid-second" },
+				savedAll: { MySSID: ["uuid-second"] },
+			};
+			addWifiInterface(MAC, first);
+			addWifiInterface(PEER_MAC, second);
+
+			const readback = spyOn(
+				wifiDiscovery,
+				"wifiUpdateDevices",
+			).mockResolvedValue(undefined);
+			try {
+				handleWifiMonitorEvent({
+					type: "connection-state",
+					connection: "MySSID",
+					state,
+				});
+
+				expect([first.conn, second.conn]).toEqual(["uuid-first", null]);
+				expect(readback).toHaveBeenCalledTimes(1);
+			} finally {
+				readback.mockRestore();
+			}
+		},
+	);
 
 	it("emits one diff broadcast marking the interface connected", () => {
 		const wifiInterface: WifiInterface = {

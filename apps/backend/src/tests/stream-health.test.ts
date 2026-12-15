@@ -99,12 +99,41 @@ describe("deriveStreamHealth — tri-state derivation", () => {
 			deriveStreamHealth({ ...HEALTHY, captureState: "normal" }).state,
 		).toBe("healthy");
 	});
+	test("a stopped network input does not report lost cameras", () => {
+		const health = deriveStreamHealth({
+			...HEALTHY,
+			captureState: "standby",
+			networkInput: true,
+		});
+		expect(health).toMatchObject({
+			state: "degraded",
+			reason: { component: "capture" },
+		});
+		expect(health.reason?.detail).not.toMatch(/camera/i);
+	});
 	test("healthy when process alive, frames advancing, all links active", () => {
 		const h = deriveStreamHealth(HEALTHY);
 		expect(h.state).toBe("healthy");
 		expect(h.process.alive).toBe(true);
 		expect(h.frames.advancing).toBe(true);
 		expect(h.bond).toEqual({ linkCount: 3, activeLinks: 3 });
+	});
+
+	test("unknown while a new session warms up, without taking the links reason", () => {
+		const warming = { ...HEALTHY, framesAdvancing: null, frameCount: 0 };
+		const h = deriveStreamHealth(warming);
+		expect(h).toMatchObject({
+			state: "unknown",
+			frames: { advancing: null, count: 0 },
+		});
+		expect(h).not.toHaveProperty("reason");
+		expect(deriveStreamHealth({ ...warming, activeLinks: 0 })).toMatchObject({
+			state: "degraded",
+			reason: {
+				component: "links",
+				detail: "All 3 links down \u2014 no data can be sent",
+			},
+		});
 	});
 
 	test("degraded when frames stall but process is alive", () => {

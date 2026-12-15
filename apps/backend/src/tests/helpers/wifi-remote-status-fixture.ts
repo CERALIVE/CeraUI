@@ -1,10 +1,10 @@
 import { mock, spyOn } from "bun:test";
 import type { WifiAdapterCapabilities } from "@ceraui/rpc/schemas";
 import * as dns from "../../modules/network/dns.ts";
-import { getRemoteWebSocket, initRemote } from "../../modules/remote/remote.ts";
 import * as ssh from "../../modules/system/ssh.ts";
 import * as capabilities from "../../modules/wifi/wifi-capabilities.ts";
 import * as compat from "../../rpc/compat.ts";
+import { connectRemote } from "./remote-privacy-socket.ts";
 import { StubRemoteSocket } from "./status-client.ts";
 
 mock.module("ws", () => ({ default: StubRemoteSocket }));
@@ -35,10 +35,7 @@ export function stubRemoteWifiStatus(): void {
 }
 
 export async function connectRemoteWifiStatus() {
-	await initRemote();
-	const remote = getRemoteWebSocket();
-	if (!(remote instanceof StubRemoteSocket))
-		throw new Error("Missing fake legacy socket");
+	const remote = await connectRemote();
 	const authenticate = () =>
 		remote.emit("message", Buffer.from('{"remote":{"auth/encoder":true}}'));
 	return { remote, authenticate };

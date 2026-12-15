@@ -36,6 +36,41 @@ it.each(["\n", "\r\n"])(
 	},
 );
 
+it("counts the wrapped CRLF plan only through the last complete step", () => {
+	const log = (
+		`${heading}  nginx nginx-common\n  nginx-light\n` +
+		"3 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" +
+		"Unpacking nginx (2) over (1) ...\nSetting up nginx (2) ...\n"
+	).replaceAll("\n", "\r\n");
+	expect(deriveUpdateProgress(log.slice(0, -1))).toEqual(
+		PHASE_MARKERS.installing,
+	);
+	expect(deriveUpdateProgress(log)).toEqual({
+		...PHASE_MARKERS.installing,
+		percent: 16,
+	});
+});
+
+it("counts native and foreign instances of one package separately", () => {
+	const log =
+		`${heading}  libc6 libc6:armhf\n` +
+		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" +
+		"Unpacking libc6:arm64 (2) over (1) ...\nUnpacking libc6:armhf (2) over (1) ...\n" +
+		"Setting up libc6:arm64 (2) ...\nSetting up libc6:armhf (2) ...\n";
+	expect(deriveUpdateProgress(log)).toEqual({
+		...PHASE_MARKERS.installing,
+		percent: 75,
+	});
+});
+
+it("does not count another architecture against a foreign-only plan", () => {
+	const log =
+		`${heading}  libc6:armhf\n` +
+		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" +
+		"Unpacking libc6:arm64 (2) over (1) ...\nSetting up libc6:arm64 (2) ...\n";
+	expect(deriveUpdateProgress(log)).toEqual(PHASE_MARKERS.installing);
+});
+
 it("does not invent a legacy download size from a simulation-only capture", () => {
 	// Given/When/Then
 	expect(parseUpgradeDownloadSize(simulation).ok).toBe(false);

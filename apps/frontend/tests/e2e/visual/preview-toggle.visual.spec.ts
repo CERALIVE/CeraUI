@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures/index.js';
-import { bootstrapPreviewEncode } from '../preview-encode-fixture.js';
+import { bootstrapPreviewEncode, openPreviewEncodeSetting } from '../preview-encode-fixture.js';
 
 /**
  * preview-toggle.visual.spec.ts — @visual regression for the capability-gated
@@ -8,16 +8,14 @@ import { bootstrapPreviewEncode } from '../preview-encode-fixture.js';
  * Two states are worth pixels, and they are the two the functional specs can
  * only assert structurally:
  *
- *   1. capable — the offered control in its resting OFF state, with the
- *      "applies to the next stream" helper and the "nothing realized" active
- *      line. This is what an operator sees before touching anything.
- *   2. fallback — the requested-vs-realized disagreement: the switch ON, the
- *      active line naming `x264enc`, and the warning band carrying both the
- *      code-specific message and the refused property. The whole value of this
- *      state is that it READS as a warning rather than as ordinary chrome, and
- *      a DOM assertion cannot see that.
+ *   1. capable: the switch at rest in Settings, OFF, with the "applies to the
+ *      next stream" helper. This is what an operator sees before touching it.
+ *   2. fallback: the notice on Live when hardware was requested and software was
+ *      realized, with the code-specific message and the refused property. The
+ *      whole value of this state is that it READS as a warning rather than as
+ *      ordinary chrome, and a DOM assertion cannot see that.
  *
- * Desktop only: the control is a stacked block with no responsive branch, so a
+ * Desktop only: each is a stacked block with no responsive branch, so a
  * second viewport would buy a second baseline and no additional coverage.
  * PLAYBOOK.md: screenshots live only in `tests/e2e/visual/*.visual.spec.ts`
  * tagged @visual.
@@ -38,16 +36,13 @@ test.describe('@visual preview hardware-encode control', () => {
 			test.skip(testInfo.project.name !== 'desktop', 'one baseline; no responsive branch');
 
 			await bootstrapPreviewEncode(page, { capability: true });
+			await openPreviewEncodeSetting(page);
 
 			const control = page.getByTestId('preview-encode-control');
 			await expect(control).toBeVisible();
 			await expect(page.getByTestId('preview-encode-switch')).toHaveAttribute(
 				'aria-checked',
 				'false',
-			);
-			await expect(page.getByTestId('preview-encode-active')).toHaveAttribute(
-				'data-mode',
-				'none',
 			);
 
 			await expect(control).toHaveScreenshot('preview-encode-capable.png', {
@@ -68,15 +63,15 @@ test.describe('@visual preview hardware-encode control', () => {
 				realized: { ...REALIZED_PROPERTY_FAILURE },
 			});
 
-			const control = page.getByTestId('preview-encode-control');
-			await expect(control).toBeVisible();
-			await expect(page.getByTestId('preview-encode-fallback')).toHaveAttribute(
+			const notice = page.getByTestId('preview-encode-fallback');
+			await expect(notice).toBeVisible();
+			await expect(notice).toHaveAttribute(
 				'data-code',
 				'property-failure',
 			);
 			await expect(page.getByTestId('preview-encode-fallback-property')).toHaveText('bps');
 
-			await expect(control).toHaveScreenshot('preview-encode-fallback.png', {
+			await expect(notice).toHaveScreenshot('preview-encode-fallback.png', {
 				maxDiffPixels: 50,
 			});
 		},

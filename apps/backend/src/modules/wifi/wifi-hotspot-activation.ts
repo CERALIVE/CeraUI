@@ -132,10 +132,16 @@ import {
 	type HotspotStartPublication,
 	type HotspotStartResult,
 	hotspotBindingFields,
+	isHotspot,
 	isHotspotActive,
 	type WifiHotspotMessage,
 	type WifiInterfaceWithHotspot,
 } from "./wifi-hotspot-types.ts";
+import {
+	confirmPlainParentHotspot,
+	HOTSPOT_RADIO_NOT_IDLE,
+	readIdleHybridParent,
+} from "./wifi-hybrid-channel.ts";
 import { releaseHybridLeg } from "./wifi-hybrid-leg-release.ts";
 import {
 	type HybridChannelRefusal,
@@ -931,6 +937,11 @@ export async function startHotspotLocked(
 	const recordChosenMode = (mode: WifiAdapterMode): void => {
 		recordIntent?.(mode);
 	};
+	const acceptAlreadyUp = (mode: WifiAdapterMode): HotspotStartResult => {
+		recordChosenMode(mode);
+		publication.publishOutcome?.("start", wifiInterface.id, { success: true });
+		return { success: true };
+	};
 	let useConcurrentAp =
 		concurrency === true && (deps.preferConcurrentAp?.(intentOwner) ?? true);
 	const profileMatches: ProfileMatches | undefined = binding?.bootRestore
@@ -953,6 +964,35 @@ export async function startHotspotLocked(
 						)
 		: undefined;
 	const diagnosticPath = restoreAttempt ? "activation" : "operator-start";
+	const plainOperatorCandidate =
+		useConcurrentAp &&
+		intent !== "hybrid" &&
+		!restoreAttempt &&
+		!binding?.bootRestore &&
+		!wifiInterface.concurrentHotspot;
+	const ownedPlainAp = () => {
+		const uuid = wifiInterface.hotspot.conn;
+		return uuid &&
+			isHotspot(wifiInterface) &&
+			!wifiInterface.concurrentHotspot &&
+			owned(uuid) &&
+			hasSavedHotspotProfile(deps.credentials.get(owner), uuid)
+			? uuid
+			: undefined;
+	};
+	if (plainOperatorCandidate && isHotspot(wifiInterface)) {
+		const uuid = ownedPlainAp();
+		if (binding && !(await operation.permit())) return wifiOperationChanged;
+		const confirmed = uuid && (await confirmPlainParentHotspot(ifname, uuid));
+		if (!operation.current()) return wifiOperationChanged;
+		return confirmed && ownedPlainAp() === uuid
+			? acceptAlreadyUp("hotspot")
+			: {
+					success: false,
+					error: "activation-failed",
+					reason: HOTSPOT_RADIO_NOT_IDLE,
+				};
+	}
 	let channelRefusal: HybridChannelRefusal | undefined;
 	const hybridChannel =
 		useConcurrentAp && deps.readHybridChannel
@@ -963,15 +1003,15 @@ export async function startHotspotLocked(
 	if (binding && (!(await operation.check()) || !operation.current()))
 		return wifiOperationChanged;
 	if (!owned()) return { success: false, error: "activation-failed" };
-	// With no Wi-Fi link Hybrid has nothing to keep; only an explicit choice or a restore holds to it.
-	if (
+	const idleFallback =
+		plainOperatorCandidate &&
 		channelRefusal?.subReason === "not-associated" &&
-		intent !== "hybrid" &&
-		!restoreAttempt &&
-		!binding?.bootRestore &&
-		!wifiInterface.concurrentHotspot
-	)
-		useConcurrentAp = false;
+		!wifiInterface.concurrentHotspot &&
+		(await readIdleHybridParent(ifname)) &&
+		!wifiInterface.concurrentHotspot;
+	if (binding && !operation.current()) return wifiOperationChanged;
+	if (!owned()) return { success: false, error: "activation-failed" };
+	if (idleFallback) useConcurrentAp = false;
 	if (useConcurrentAp && deps.readHybridChannel && !hybridChannel) {
 		const active = wifiInterface.concurrentHotspot?.activeConn;
 		const stopped =
@@ -990,7 +1030,13 @@ export async function startHotspotLocked(
 		return {
 			success: false,
 			error: "activation-failed",
-			reason: stopped ? HYBRID_CHANNEL_REFUSAL : "deactivation-failed",
+			reason: !stopped
+				? "deactivation-failed"
+				: plainOperatorCandidate &&
+						!wifiInterface.concurrentHotspot &&
+						channelRefusal?.stationAssociated !== true
+					? HOTSPOT_RADIO_NOT_IDLE
+					: HYBRID_CHANNEL_REFUSAL,
 		};
 	}
 	if (
@@ -1040,9 +1086,7 @@ export async function startHotspotLocked(
 		// and this branch owes the terminal frame itself.
 		if (binding && (!(await operation.check()) || !operation.current()))
 			return wifiOperationChanged;
-		recordChosenMode(observedWifiAdapterMode(wifiInterface));
-		publication.publishOutcome?.("start", wifiInterface.id, { success: true });
-		return { success: true };
+		return acceptAlreadyUp(observedWifiAdapterMode(wifiInterface));
 	}
 	/*
 	  Capability answers whether this radio CAN keep its station leg; the operator's
@@ -1058,10 +1102,19 @@ export async function startHotspotLocked(
 		return { success: false, error: "DEVICE_BUSY" };
 	}
 	recordChosenMode(useConcurrentAp ? "hybrid" : "hotspot");
-	const stationCurrent = async () =>
-		!hybridChannel ||
-		(await deps.readHybridChannel?.(ifname))?.identity ===
-			hybridChannel.identity;
+	const stationCurrent = async (afterUp = false) => {
+		if (idleFallback && !afterUp)
+			return (
+				!channelRefused &&
+				(await readIdleHybridParent(ifname)) &&
+				!wifiInterface.concurrentHotspot
+			);
+		return (
+			!hybridChannel ||
+			(await deps.readHybridChannel?.(ifname))?.identity ===
+				hybridChannel.identity
+		);
+	};
 	const restoreProfileAllowsAllocation = async () => {
 		if (!profileMatches) return true;
 		const selection = await selectHotspotProfile(
@@ -1102,6 +1155,9 @@ export async function startHotspotLocked(
 		allocation === HYBRID_CHANNEL_REFUSAL ? undefined : allocation;
 	const activationIfname = concurrentInterface?.ifname ?? ifname;
 	let channelRefused = false;
+	const channelFailure = idleFallback
+		? HOTSPOT_RADIO_NOT_IDLE
+		: HYBRID_CHANNEL_REFUSAL;
 	let channelDownFailed = false;
 	let acceptedAllocation = false;
 	const hotspot = wifiInterface.hotspot;
@@ -1198,7 +1254,7 @@ export async function startHotspotLocked(
 			};
 		}
 		const provenActivationIfname =
-			binding && (!concurrentInterface || targetRadio)
+			idleFallback || (binding && (!concurrentInterface || targetRadio))
 				? activationIfname
 				: undefined;
 		const bindingFields: Record<string, string> = concurrentInterface
@@ -1264,7 +1320,7 @@ export async function startHotspotLocked(
 			return {
 				success: false,
 				error: "activation-failed",
-				...(channelRefused ? { reason: HYBRID_CHANNEL_REFUSAL } : {}),
+				...(channelRefused ? { reason: channelFailure } : {}),
 			};
 		};
 		const rollback = (): HotspotStartResult => {
@@ -1274,7 +1330,7 @@ export async function startHotspotLocked(
 				...(channelDownFailed
 					? { reason: "deactivation-failed" as const }
 					: !operation.changed && channelRefused
-						? { reason: HYBRID_CHANNEL_REFUSAL }
+						? { reason: channelFailure }
 						: {}),
 			};
 			return refusal;
@@ -1293,9 +1349,9 @@ export async function startHotspotLocked(
 			return false;
 		};
 		// Pins and selectors can await I/O; sample live state after those reads.
-		const permitLiveWrite = async () => {
+		const permitLiveWrite = async (afterUp = false) => {
 			if (binding && !(await operation.permit())) return false;
-			if (!(await stationCurrent())) {
+			if (!(await stationCurrent(afterUp))) {
 				channelRefused = true;
 				return false;
 			}
@@ -1356,21 +1412,18 @@ export async function startHotspotLocked(
 			});
 		const ready = async (): Promise<boolean> => {
 			if (!owned(conn, identity.profileMac)) return false;
-			if (!binding?.bootRestore && !(await stationCurrent())) {
+			if (!idleFallback && !binding?.bootRestore && !(await stationCurrent())) {
 				channelRefused = true;
 				return false;
 			}
 			return leg();
 		};
-		const permitBootDispatch = async () => {
-			if (!binding?.bootRestore) return operation.permit();
-			if (!(await operation.permit())) return false;
-			if (!(await stationCurrent())) {
-				channelRefused = true;
-				return false;
-			}
-			return operation.current() && owned(conn, identity.profileMac);
-		};
+		const permitDispatch = async () =>
+			binding?.bootRestore || idleFallback
+				? (await permitLiveWrite()) &&
+					operation.current() &&
+					owned(conn, identity.profileMac)
+				: operation.permit();
 		const confirmed = async (uuid: string): Promise<boolean> => {
 			if (
 				!concurrentInterface ||
@@ -1471,9 +1524,9 @@ export async function startHotspotLocked(
 					if (!current || current.staleMatch !== staleMatch) return false;
 				}
 				// After Up the leg is no longer idle; check its bound lifetime instead.
-				const checkLive =
-					stage === "policy" ? permitLiveWrite : permitBindingWrite;
-				if (!(await checkLive())) return false;
+				const live =
+					stage === "policy" ? permitLiveWrite(true) : permitBindingWrite();
+				if (!(await live)) return false;
 				return () =>
 					operation.current() &&
 					stillOwned() &&
@@ -1511,7 +1564,7 @@ export async function startHotspotLocked(
 				if (!owned(conn, identity.profileMac) || !rebound) return rollback();
 			}
 			if (binding && !(await operation.permit())) return rollback();
-			if (!activateOnly) prune(conn);
+			if (!activateOnly && !idleFallback) prune(conn);
 			const changedAfterUp = async () => {
 				const result = rollback();
 				if (
@@ -1546,7 +1599,8 @@ export async function startHotspotLocked(
 							!allowed.current?.()
 						)
 							return false;
-					} else if (binding && !(await permitBootDispatch())) return false;
+					} else if ((binding || idleFallback) && !(await permitDispatch()))
+						return false;
 					return (
 						stillOwned() &&
 						connect(existingUuid, before, provenActivationIfname)
@@ -1576,6 +1630,7 @@ export async function startHotspotLocked(
 				conn,
 				bindingFields["802-11-wireless.mac-address"],
 			);
+			if (!activateOnly && idleFallback) prune(conn);
 		} else {
 			// First hotspot this adapter has ever hosted, or its profile was deleted
 			// outside CeraUI: the identity resolved (and already persisted) above.
@@ -1602,7 +1657,7 @@ export async function startHotspotLocked(
 						);
 						return creationRecorded;
 					},
-					binding ? permitBootDispatch : undefined,
+					binding || idleFallback ? permitDispatch : undefined,
 				);
 			} catch (error) {
 				if (!(error instanceof NmApConnAddError)) throw error;
@@ -1625,14 +1680,15 @@ export async function startHotspotLocked(
 			await deps.wifiUpdateSavedConns(undefined, undefined, async () => false);
 			if (binding && !(await operation.permit())) return rollback();
 			if (!owned(uuid)) return rollback();
-			prune(uuid);
+			if (!idleFallback) prune(uuid);
 			if (
 				!(await writeProfile({
 					uuid,
 					kind: "up",
 					run: async (before) => {
 						if (!(await ready())) return false;
-						if (binding && !(await permitBootDispatch())) return false;
+						if ((binding || idleFallback) && !(await permitDispatch()))
+							return false;
 						activationAttempted = true;
 						return connect(uuid, before, provenActivationIfname);
 					},
@@ -1647,7 +1703,7 @@ export async function startHotspotLocked(
 					const admission = canWriteSavedHotspotPins(
 						await admitSavedPins(uuid),
 					);
-					if (!admission || !(await permitLiveWrite())) return false;
+					if (!admission || !(await permitLiveWrite(true))) return false;
 					return () =>
 						operation.current() &&
 						owned(uuid) &&
@@ -1665,6 +1721,7 @@ export async function startHotspotLocked(
 				uuid,
 				bindingFields["802-11-wireless.mac-address"],
 			);
+			if (idleFallback) prune(uuid);
 		}
 
 		seedWifiPortMode(owner, portAlias);

@@ -41,6 +41,7 @@ import {
 } from "../disruptive-action-reservation.ts";
 import { withServiceReservation } from "../disruptive-service-reservation.ts";
 import { getIdleStatus } from "../idle-activity.ts";
+import { getIdleMemory } from "../idle-state.ts";
 import {
 	aptUpdatesEnabled,
 	getLastInstallUnitVerdict,
@@ -247,6 +248,7 @@ import { SlotSyncTargetCache } from "./slot-sync-target-cache.ts";
 import {
 	defaultStaleServiceDeps,
 	reconcileStaleUnits,
+	type StaleServiceDeps,
 } from "./stale-services.ts";
 import { UpdateStartupCadence } from "./startup-cadence.ts";
 import { normalizeStartupDiscovery } from "./startup-discovery.ts";
@@ -282,6 +284,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly isIdle: (
 		schedule: UpdateSettings["schedule"],
 		staleService?: string,
+		restartStreamEndedAt?: number,
 	) => Promise<boolean>;
 	readonly isStreamLive: () => boolean;
 	readonly onlyMeteredCandidateExists: () => Promise<boolean>;
@@ -364,7 +367,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly persist: (state: OrchestratorState) => void;
 	readonly quarantine: UpdateQuarantine;
 	readonly restartStale: (
-		isIdle: (unit: string) => Promise<boolean>,
+		isIdle: StaleServiceDeps["isIdle"],
 		transactionRunning: () => boolean,
 	) => Promise<boolean>;
 	/**
@@ -434,11 +437,12 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	random: () => Math.random(),
 	loadSettings: () => loadUpdateSettings(),
 	loadCapabilities: () => readUpdateCapabilities(),
-	isIdle: async (schedule, staleService) =>
+	isIdle: async (schedule, staleService, restartStreamEndedAt) =>
 		(
 			await getIdleStatus({
 				now: Date.now(),
 				schedule,
+				restartStreamEndedAt,
 				...(staleService === undefined ? {} : { staleService }),
 			})
 		).idle,
@@ -535,6 +539,9 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 
 let deps: OrchestratorRuntimeDeps = defaultOrchestratorRuntimeDeps;
 let state: OrchestratorState = initialOrchestratorState(Date.now());
+let resumedRestart:
+	| { readonly owner: OrchestratorState; readonly streamEnd: number }
+	| undefined;
 let tickTimer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
 const startupFlight = new OrchestratorStartupFlight();
@@ -713,6 +720,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	resetRecoveredUpdateExitForTest();
 	pendingPackageSuccess.resetForTest();
 	state = initialOrchestratorState(Date.now());
+	resumedRestart = undefined;
 	deps = defaultOrchestratorRuntimeDeps;
 	osCandidate = undefined;
 	osChannelUnpublished = false;
@@ -880,7 +888,12 @@ function notePackageCommitSucceeded(): void {
 	const now = deps.now();
 	if (state.phase === "downloading")
 		dispatch({ type: "COMMIT_PHASE_ENTERED", now });
-	if (state.phase === "committing") dispatch({ type: "COMMIT_SUCCEEDED", now });
+	if (state.phase === "committing")
+		dispatch({
+			type: "COMMIT_SUCCEEDED",
+			now,
+			restartStreamEndedAt: getIdleMemory().savedStreamEnd,
+		});
 	if (state.phase !== "restarting-services" && state.phase !== "settled")
 		throw new Error("package commit success could not be persisted");
 }
@@ -2969,9 +2982,19 @@ export async function runOrchestratorTick(): Promise<void> {
 		await pollPackageInstallProgress();
 	} else if (state.phase === "restarting-services") {
 		const settings = await deps.loadSettings();
+		const pending = await deps.quarantine.readPending();
 		pendingPackageSuccess.assertEffectsAllowed();
 		const done = await deps.restartStale(
-			(unit) => deps.isIdle(settings.schedule, unit),
+			(unit, soleUnit) =>
+				deps.isIdle(
+					settings.schedule,
+					unit,
+					soleUnit &&
+						resumedRestart?.owner === state &&
+						pending.some((item) => item.name === "cerastream")
+						? resumedRestart.streamEnd
+						: undefined,
+				),
 			() =>
 				["downloading", "installing"].includes(
 					deps.getPackageInstallWireState().kind,
@@ -2979,7 +3002,6 @@ export async function runOrchestratorTick(): Promise<void> {
 		);
 		pendingPackageSuccess.assertEffectsAllowed();
 		if (done) {
-			const pending = await deps.quarantine.readPending();
 			notifyUpdate({
 				kind: "installed",
 				id: String(state.enteredAt),
@@ -3201,6 +3223,8 @@ async function startOrchestratorRuntime(
 		return;
 	}
 	const baseline = persisted ?? initialOrchestratorState(now);
+	// Spend the handoff in the authoritative startup save, before any idle wait.
+	const { restartStreamEndedAt, ...withoutHandoff } = baseline;
 	pendingPackageSuccess.configure(
 		osRecoverySettlementPort(),
 		(success) => {
@@ -3238,7 +3262,7 @@ async function startOrchestratorRuntime(
 			false,
 		);
 	} else {
-		adoptState(await resumeOrchestratorState(baseline, resumeDeps()));
+		adoptState(await resumeOrchestratorState(withoutHandoff, resumeDeps()));
 	}
 	adoptState(normalizeStartupDiscovery(state, deps.now()));
 	await kernelRuntime.reconcile();
@@ -3272,6 +3296,16 @@ async function startOrchestratorRuntime(
 		await deps.quarantine.clearPending();
 	}
 	await saveAuthoritativeStartupState(osRecoverySettlementPort(), persisted);
+	const { bootAt } = getIdleMemory();
+	if (
+		state.phase === "restarting-services" &&
+		baseline.phase === "restarting-services" &&
+		restartStreamEndedAt !== undefined &&
+		restartStreamEndedAt <= baseline.enteredAt &&
+		baseline.enteredAt <= bootAt &&
+		bootAt - baseline.enteredAt < 30 * 60_000
+	)
+		resumedRestart = { owner: state, streamEnd: restartStreamEndedAt };
 	pendingPackageSuccess.acknowledge(state);
 	pendingPackageSuccess.trackStartup(undefined);
 	started = true;

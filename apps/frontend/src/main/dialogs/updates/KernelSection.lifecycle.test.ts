@@ -58,9 +58,7 @@ const wire: UpdateOrchestratorWireState = {
 const props = {
 	wire,
 	ready: true,
-	checking: false,
 	installing: false,
-	onCheck: vi.fn(),
 	onInstall: vi.fn(),
 };
 

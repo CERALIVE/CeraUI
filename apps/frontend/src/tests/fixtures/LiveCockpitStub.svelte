@@ -11,6 +11,7 @@
 const props: {
 	summaryMode?: boolean;
 	bitrateDraft?: number;
+	onStep?: (delta: number) => void;
 	audioCurrent?: string;
 	audioEmbedded?: boolean;
 } = $props();
@@ -22,4 +23,8 @@ const props: {
 	data-bitrate-draft={props.bitrateDraft}
 	data-audio-current={props.audioCurrent}
 	data-audio-embedded={props.audioEmbedded ? 'true' : 'false'}
-></div>
+>
+	{#if props.onStep}
+		<button type="button" onclick={() => props.onStep?.(250)}>Raise bitrate</button>
+	{/if}
+</div>

@@ -56,9 +56,7 @@ function show(
 		wire,
 		kernel: summary,
 		ready: true,
-		checking: false,
 		installing: false,
-		onCheck: vi.fn(),
 		onInstall: vi.fn(),
 	});
 }
@@ -168,8 +166,7 @@ it("missing status and summary stay unknown without granting installation", () =
 	expect(screen.getByTestId("updates-kernel").getAttribute("data-phase")).toBe(
 		"unknown",
 	);
-	expect(
-		screen.getByTestId("update-kernel-install").hasAttribute("disabled"),
-	).toBe(true);
+	expect(screen.queryByTestId("update-kernel-install")).toBeNull();
+	expect(screen.queryByRole("button")).toBeNull();
 	expect(screen.queryByRole("progressbar")).toBeNull();
 });

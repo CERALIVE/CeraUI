@@ -95,6 +95,9 @@ function makeFakeClient(): FakeClient {
 		start: async () => guard("start", { session_id: "s1", state: "streaming" }),
 		prepareStart: unused,
 		cancelStart: unused,
+		getAudioMix: unused,
+		setMeterTargets: unused,
+		switchAudio: unused,
 		stop: async () => guard("stop", { state: "idle" }),
 		reloadConfig: async (params) => guard("reload-config", { applied: params }),
 		setBitrate: async (params) =>

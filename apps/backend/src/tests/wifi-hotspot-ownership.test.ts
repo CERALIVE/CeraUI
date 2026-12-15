@@ -13,6 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as runner from "../helpers/run.ts";
 import * as mockWifi from "../mocks/providers/wifi.ts";
+import {
+	getConfig,
+	getConfigFilePath,
+	setConfigFilePath,
+} from "../modules/config.ts";
 import * as profileFile from "../modules/network/network-manager-profile-file.ts";
 import * as profileWrite from "../modules/network/network-manager-profile-write.ts";
 import {
@@ -109,6 +114,9 @@ let historicalActivity: "yes" | "no" | "unknown" = "no";
 let restoreShadow: () => Promise<void>;
 let resources: ReturnType<typeof firstApInstances>;
 let settleDiscoveryRace: (() => Promise<void>) | undefined;
+let previousModes: ReturnType<typeof getConfig>["wifi_modes"];
+let previousConfigPath: string;
+let configScratch: string;
 
 function profile(mac = "", ifname = "wlan0"): Record<string, string> {
 	return {
@@ -187,6 +195,12 @@ function activationDeps(): HotspotActivationDeps {
 beforeEach(async () => {
 	inherited = isolateWifiRegistry();
 	resetHotspotCredentialsForTest();
+	// Real Start and Prepare paths persist adapter modes: keep them in this file's own config.
+	previousConfigPath = getConfigFilePath();
+	previousModes = getConfig().wifi_modes;
+	configScratch = await mkdtemp(join(tmpdir(), "wifi-ownership-config-"));
+	setConfigFilePath(join(configScratch, "config.json"));
+	getConfig().wifi_modes = {};
 	resetWifiConnectionModeCache();
 	resetWifiInterfaceDiscoveryForTest();
 	resetWifiCapabilitiesForTest();
@@ -400,6 +414,9 @@ afterEach(async () => {
 	await settlePending("wlan0", false);
 	restoreWifiRegistry(inherited);
 	resetHotspotCredentialsForTest();
+	getConfig().wifi_modes = previousModes;
+	setConfigFilePath(previousConfigPath);
+	await rm(configScratch, { recursive: true, force: true });
 	resetWifiConnectionModeCache();
 	resetWifiInterfaceDiscoveryForTest();
 	resetWifiCapabilitiesForTest();

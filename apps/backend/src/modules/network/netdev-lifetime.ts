@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readlinkSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { logger } from "../../helpers/logger.ts";
 import { run } from "../../helpers/run.ts";
 import { advanceNetifTopologyGeneration } from "./netif-topology-generation.ts";
@@ -35,6 +36,35 @@ export const netdevPresence = {
 			index > 0
 			? index
 			: undefined;
+	},
+	/** Positive kernel class evidence, not an interface name or a cached scan. */
+	physicalKind(
+		name: string,
+		netRoot = "/sys/class/net",
+	): "ethernet" | "cellular" | undefined {
+		if (!SAFE_IFNAME_RE.test(name) || name === "." || name === "..")
+			return undefined;
+		const path = `${netRoot}/${name}`;
+		const link = (suffix: string) =>
+			readSysfs(() => basename(readlinkSync(`${path}/${suffix}`)));
+		// A dedicated driver identifies this USB function, not its siblings.
+		switch (link("device/driver")) {
+			case "qmi_wwan":
+			case "cdc_mbim":
+				return "cellular";
+			case "r8152":
+			case "asix":
+			case "ax88179_178a":
+				return "ethernet";
+		}
+		if (link("phydev/subsystem") === "mdio_bus") return "ethernet";
+		if (
+			link("device/subsystem") === "pci" &&
+			readSysfs(() => readFileSync(`${path}/device/class`, "utf8").trim()) ===
+				"0x020000"
+		)
+			return "ethernet";
+		return undefined;
 	},
 };
 

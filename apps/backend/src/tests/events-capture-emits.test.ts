@@ -73,6 +73,7 @@ beforeEach(() => {
 	});
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
+		networkInput: () => false,
 		now: () => now,
 		notify: () => {},
 		removeNotification: () => {},
@@ -224,6 +225,26 @@ test.each([undefined, 20_000])(
 		]);
 	},
 );
+
+test("a network standby entry names its input so the log never promises a camera return", () => {
+	setCaptureResilienceDepsForTest({
+		sources: () => sources,
+		networkInput: () => true,
+		now: () => now,
+		notify: () => {},
+		removeNotification: () => {},
+		setTimer: () => 1,
+		clearTimer: () => {},
+		emitEvent: record,
+	});
+	noteCaptureStatus(standby(), true);
+	expect(events).toEqual([
+		{
+			code: "capture_standby_entered",
+			params: { durationSec: 2, input: "network" },
+		},
+	]);
+});
 
 test("stream stop does not claim standby recovery and a later entry is fresh", () => {
 	noteCaptureStatus(standby(), true);

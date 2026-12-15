@@ -69,6 +69,10 @@ import {
 	firstSightScan,
 } from "./helpers/bond-first-sight-fixture.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
+import {
+	type ChildRun,
+	useImportReadyChild,
+} from "./helpers/import-ready-child.ts";
 import { JournalRetryClock } from "./helpers/journal-reconciliation-harness.ts";
 import {
 	replayHardware,
@@ -96,6 +100,10 @@ const TARGET: HilinkDhcpRecord = {
 	primaryDns: "192.168.9.1",
 };
 const harness = useReplayHarness();
+const crashChild = () =>
+	useImportReadyChild([
+		new URL("./helpers/router-subnet-crash-child.ts", import.meta.url).pathname,
+	]);
 beforeEach(() =>
 	registerMutationRollback("router-subnet", routerSubnetRollback),
 );
@@ -119,7 +127,7 @@ async function scenario(
 			| "legacy";
 		readonly swapAt?: "write session" | "disconnect" | "rollback reply";
 		readonly order?: "address only" | "monitor first" | "poll first";
-		readonly crash?: boolean;
+		readonly crash?: (input: string) => Promise<ChildRun>;
 		readonly live?: boolean;
 	} = {},
 ) {
@@ -297,24 +305,10 @@ async function scenario(
 		};
 	}
 	if (options.crash) {
-		const child = Bun.spawn({
-			cmd: [
-				process.execPath,
-				new URL("./helpers/router-subnet-crash-child.ts", import.meta.url)
-					.pathname,
-				harness.root(),
-				state,
-				JSON.stringify({ plan, netdev }),
-			],
-			stdout: "ignore",
-			stderr: "pipe",
-			timeout: 3000,
-		});
-		const [exit, stderr] = await Promise.all([
-			child.exited,
-			new Response(child.stderr).text(),
-		]);
-		if (child.signalCode !== "SIGKILL" || exit === 0)
+		const { exitCode, signalCode, stderr } = await options.crash(
+			JSON.stringify([harness.root(), state, JSON.stringify({ plan, netdev })]),
+		);
+		if (signalCode !== "SIGKILL" || exitCode === 0)
 			throw new Error(`child did not crash at ${state}: ${stderr}`);
 		return {
 			name,
@@ -653,8 +647,9 @@ for (const order of ["address only", "monitor first", "poll first"] as const) {
 }
 
 for (const state of ["armed", "executing"] as const) {
+	const crash = await crashChild();
 	test(`a process killed at ${state} leaves a compatible slot and does not roll back a successor`, async () => {
-		const unit = await scenario({ state, change: "replaced", crash: true });
+		const unit = await scenario({ state, change: "replaced", crash });
 		const slot = `${mutationSlotName(KEY)}.json`;
 		const raw = await Bun.file(join(harness.root(), slot)).text();
 		const parsed = parseMutationJournalEntry(raw, slot);
@@ -672,8 +667,9 @@ for (const state of ["armed", "executing"] as const) {
 	});
 }
 
+const parserCrash = await crashChild();
 test("the slot parser and rollback plan reader accept the additive witness", async () => {
-	const unit = await scenario({ crash: true });
+	const unit = await scenario({ crash: parserCrash });
 	const slot = `${mutationSlotName(KEY)}.json`;
 	const raw = await Bun.file(join(harness.root(), slot)).text();
 	const parsed = parseMutationJournalEntry(raw, slot);

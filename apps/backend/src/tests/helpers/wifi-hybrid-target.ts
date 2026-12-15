@@ -28,6 +28,8 @@ export async function targetFixture(
 		readonly distinctSentinel?: boolean;
 	} = {},
 ) {
+	// A target an earlier file stored for this leg would refuse the first selection.
+	concurrent.resetConcurrentInterfaceDepsForTest();
 	const parentIfname = options.parentIfname ?? "wlan0";
 	const legIfname = `clap-${parentIfname}`;
 	const objects = new Map([
@@ -55,8 +57,10 @@ export async function targetFixture(
 	let readableProfiles = true;
 	const bindings = new Map<string, string>();
 	let state = "30 (disconnected)";
+	let parentState = "100 (connected)";
 	let active = "";
 	let station = "station-uuid";
+	let parentLink: string | undefined;
 	let frequency = 2412;
 	let channel = 1;
 	let flags = "";
@@ -103,7 +107,7 @@ export async function targetFixture(
 			if (field === "GENERAL.PRODUCT") return "Card";
 			if (field.startsWith("WIFI-PROPERTIES.")) return "yes";
 			if (field === "GENERAL.STATE")
-				return name === parentIfname ? "100 (connected)" : state;
+				return name === parentIfname ? parentState : state;
 			if (field === "GENERAL.NM-MANAGED")
 				return name === parentIfname || managed ? "yes" : "no";
 			if (field === "GENERAL.CON-UUID")
@@ -157,7 +161,10 @@ export async function targetFixture(
 				)
 				.join("\n");
 		if (args.at(-1) === "link")
-			return `Connected to 04:8f:00:07:47:1d (on ${parentIfname})\n freq: ${frequency}\n`;
+			return (
+				parentLink ??
+				`Connected to 04:8f:00:07:47:1d (on ${parentIfname})\n freq: ${frequency}\n`
+			);
 		if (args.includes("station")) return "";
 		const entry =
 			args[0] === "wdev"
@@ -233,6 +240,12 @@ export async function targetFixture(
 		},
 		station: (value: string) => {
 			station = value;
+		},
+		parentState: (value: string) => {
+			parentState = value;
+		},
+		parentLink: (value: string) => {
+			parentLink = value;
 		},
 		driver: (value: string) => {
 			driver.mockReturnValue(`/sys/bus/pci/drivers/${value}`);

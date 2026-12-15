@@ -14,7 +14,7 @@ import ThermometerIcon from '@lucide/svelte/icons/thermometer';
 import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 import WifiIcon from '@lucide/svelte/icons/wifi';
 import ZapIcon from '@lucide/svelte/icons/zap';
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import Badge from '$lib/components/custom/Badge.svelte';
 import BondConstellation from '$lib/components/custom/BondConstellation.svelte';
 import BufferingIndicator from '$lib/components/custom/BufferingIndicator.svelte';
@@ -29,6 +29,7 @@ import { getHudState, getSocTelemetry } from '$lib/stores/hud.svelte';
 import { getStreamHealthRollup, getStreamHealthState, type HealthIndicator, type HealthRollup } from '$lib/stores/stream-health.svelte';
 import type { LinkSignal } from '$lib/types/hud';
 import { cn } from '$lib/utils';
+import { visibleLinkCount } from './hud-links-overflow';
 
 // Rollup state is coded by ICON SHAPE, not color alone — a check, warning
 // triangle, cross, and query glyph stay distinguishable on monochrome / e-ink
@@ -120,6 +121,11 @@ const buffering = $derived(getBufferingState());
 const health = $derived(getStreamHealthState());
 const HealthIcon = $derived(HEALTH_ICON[health]);
 const healthIconColor = $derived(HEALTH_ICON_COLOR[health]);
+// On phones, keep warning words and hide the secondary idle/unknown verdict
+// when there is no live stream. Wider layouts retain all verdicts.
+const healthNeedsWord = $derived(health === 'degraded' || health === 'dead');
+const hideCompactHealth = $derived(!isLive && (health === 'idle' || health === 'unknown'));
+const bufferWarning = $derived(buffering?.active === true && healthNeedsWord);
 const healthLabel = $derived(
 	health === 'healthy'
 		? m["hud.healthHealthy"]()
@@ -181,6 +187,64 @@ const soc = $derived(getSocTelemetry());
 const socUpdatedAt = $derived(hud.lastUpdatedAt.sensors);
 const tempState = $derived<StalenessState>(getStalenessState(soc.temp, socUpdatedAt, soc.isStale));
 const tempText = $derived(soc.temp != null ? formatTemp(loc)(soc.temp) : '—');
+// Phones drop the "C": "45.5°". The chip's accessible name keeps the unit.
+const tempShortText = $derived(
+	soc.temp != null && Number.isFinite(soc.temp) ? `${soc.temp.toLocaleString(loc, { maximumFractionDigits: 1 })}°` : '—',
+);
+
+// Link badges show whole or not at all, from the first; a count after them
+// says how many more Details lists. One measurement decides which badges show,
+// the count, the room kept for it and what the compact accessibility tree
+// lists (`hud-links-overflow.ts`): the links area and every badge are
+// observed, so a narrower strip, a wider badge or a new link all count again.
+// Telemetry ticks that keep the same links reuse the observer.
+let linksArea = $state<HTMLElement | null>(null);
+let linksEl = $state<HTMLElement | null>(null);
+let countProbe = $state<HTMLElement | null>(null);
+let visibleLinks = $state<number | null>(null);
+let countWidth = $state(0);
+let countGap = $state(0);
+const shownLinks = $derived(Math.min(visibleLinks ?? hud.links.length, hud.links.length));
+const hiddenLinks = $derived(hud.links.length - shownLinks);
+const linkKeys = $derived(hud.links.map((l) => l.linkIndex).join(','));
+$effect(() => {
+	const area = linksArea;
+	const el = linksEl;
+	const probe = countProbe;
+	void linkKeys;
+	if (!area || !el) return;
+	const px = (v: string) => Number.parseFloat(v) || 0;
+	const update = () => {
+		const badges = [...el.querySelectorAll<HTMLElement>(':scope > [data-link-badge]')];
+		const box = area.getBoundingClientRect();
+		const width = Math.ceil(probe?.getBoundingClientRect().width ?? 0);
+		const gap = px(getComputedStyle(area).columnGap);
+		countWidth = width;
+		countGap = gap;
+		visibleLinks = visibleLinkCount({
+			area: { width: box.width, height: box.height },
+			badges: badges.map((b) => b.getBoundingClientRect().width),
+			gap: px(getComputedStyle(el).columnGap),
+			countWidth: width,
+			countGap: gap,
+		});
+	};
+	// The effect can be torn down before the tick: measure and observe nothing then.
+	let disposed = false;
+	const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+	void tick().then(() => {
+		if (disposed) return;
+		for (const target of [area, probe, ...el.querySelectorAll(':scope > [data-link-badge]')]) {
+			// Border box: padding counts as a wider badge too.
+			if (target) ro?.observe(target, { box: 'border-box' });
+		}
+		update();
+	});
+	return () => {
+		disposed = true;
+		ro?.disconnect();
+	};
+});
 
 const linkColor = (link: LinkSignal) => `var(--link-${link.linkIndex + 1})`;
 
@@ -286,9 +350,15 @@ $effect(() => {
 	/>
 {/snippet}
 
-{#snippet socValue(state: StalenessState, text: string, label: string)}
+{#snippet socValue(state: StalenessState, text: string, label: string, short?: string)}
 	<span class={cn('shrink-0', state === 'stale' && 'opacity-50')} title={label}>
-		{state === 'nodata' ? '—' : text}
+		{#if state === 'nodata'}
+			—
+		{:else if short}
+			<span class="sm:hidden">{short}</span><span class="hidden sm:inline">{text}</span>
+		{:else}
+			{text}
+		{/if}
 	</span>
 {/snippet}
 
@@ -332,7 +402,7 @@ $effect(() => {
 				  operator cannot recover. The column stays inside the strip's `h-12`
 				  box, so `--mobile-dock-height` does not grow.
 				-->
-				<span data-testid="stream-verdict" class="flex min-w-0 shrink-0 flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+				<span data-testid="stream-verdict" class="flex min-w-0 flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:gap-3">
 					<!-- Keep the visible verdict as the label; telemetry stays independently accessible. -->
 					<button
 						{...props}
@@ -343,7 +413,8 @@ $effect(() => {
 						aria-describedby={detailsDescriptionId}
 						class="pointer-events-none absolute inset-0 border-0 bg-transparent p-0 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none"
 					></button>
-					<span class="inline-flex shrink-0 items-center gap-1.5 min-[400px]:gap-3">
+					<!-- On the inline row the reason gives up space before a warning. -->
+					<span class={cn('inline-flex max-w-full min-w-0 items-center gap-1.5 min-[400px]:gap-3', healthNeedsWord && 'sm:shrink-0')}>
 						<!-- Lead status badge -->
 						{#if isOffline}
 							<span
@@ -371,30 +442,38 @@ $effect(() => {
 							</span>
 						{/if}
 
-						<!-- Stream-health indicator: icon SHAPE + visible label (never color alone) -->
+						<!-- Keep the health word on wider screens and for phone warnings. -->
 						<span
 							data-testid="stream-health"
 							data-state={health}
-							class="inline-flex shrink-0 items-center gap-1"
+							class={cn('inline-flex min-w-0 items-center gap-1', hideCompactHealth && 'max-sm:hidden')}
 							title="{m["hud.streamHealth"]()}: {healthLabel}"
 						>
 							<HealthIcon class={cn('size-3.5 shrink-0', healthIconColor)} aria-hidden="true" />
-							<span id={`${detailsDescriptionId}-health`} class="text-[0.7rem] font-semibold">{healthLabel}</span>
+							<span id={`${detailsDescriptionId}-health`} data-health-word class={cn('min-w-0 truncate text-[0.7rem] font-semibold', !healthNeedsWord && 'max-sm:sr-only', bufferWarning && 'max-sm:hidden')}>{healthLabel}</span>
 							<span class="sr-only">{m["hud.streamHealth"]()}</span>
 						</span>
 					</span>
 
-					{#if healthReason}
-						<!-- Capped at every width: the verdict cluster does not shrink, so an
-						     uncapped reason would take the bitrate's and the links' room.
-						     The full text stays in the title and in the details sheet. -->
+					{#snippet reasonLine(detail: string)}
 						<span
 							data-testid="stream-health-reason"
-							class="text-muted-foreground max-w-[9rem] min-w-0 truncate text-[0.7rem] leading-tight font-medium lg:max-w-[14rem]"
-							title={healthReason.detail}
+							class="text-muted-foreground max-w-[9rem] min-w-0 self-stretch truncate text-[0.7rem] leading-tight font-medium sm:self-auto lg:max-w-[14rem]"
+							title={detail}
 						>
-							{healthReason.detail}
+							{detail}
 						</span>
+					{/snippet}
+					{#if bufferWarning}
+						<!-- When buffering crowds phones, the reason gives up room before the warning word. -->
+						<span class="flex min-w-0 items-baseline gap-1 self-stretch sm:contents">
+							<span data-health-word class="shrink-0 text-[0.7rem] leading-tight font-semibold sm:hidden" aria-hidden="true">{healthLabel}</span>
+							{#if healthReason}
+								{@render reasonLine(healthReason.detail)}
+							{/if}
+						</span>
+					{:else if healthReason}
+						{@render reasonLine(healthReason.detail)}
 					{/if}
 				</span>
 
@@ -445,25 +524,59 @@ $effect(() => {
 
 				<span class="bg-border h-5 w-px shrink-0" aria-hidden="true"></span>
 
-				<!-- Bonded link signals. A badge that does not fit wraps onto a second
-				     row that the fixed height hides, so a badge shows whole or not at
-				     all; when not even one fits, the container query hides them all. -->
+				<!-- Bonded link signals, whole or not at all: badges past the measured
+				     count are invisible (out of the accessibility tree too) and wrap
+				     onto a second row that the fixed height hides. The count of hidden
+				     badges ends the links area, a small gap after it rather than a
+				     full strip gap. While badges are hidden the area keeps the count's
+				     width, so the verdict's reason gives way rather than the count. The
+				     count reads left to right in every direction ("+4"); the probe
+				     sizes it for the widest count the links can need. -->
 				<span
-					data-testid="strip-links"
-					class="@container flex h-4 min-w-0 flex-1 flex-wrap content-start items-center gap-2.5 overflow-hidden"
+					bind:this={linksArea}
+					data-testid="strip-links-area"
+					class="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+					style:min-width={hiddenLinks > 0 && countWidth > 0 ? `${countWidth + countGap}px` : undefined}
 				>
-					{#if hud.links.length === 0}
-						<span class="text-muted-foreground/60 truncate">{m["hud.noData"]()}</span>
-					{:else}
-						{#each hud.links as link (link.linkIndex)}
-							<span
-								class={cn('inline-flex h-4 shrink-0 items-end gap-1.5 @max-[2.5rem]:hidden', link.isStale && 'opacity-50')}
-								role="img"
-								aria-label={linkLabel(link)}
-							>
-								<LinkBadge {link} variant="compact" />
-							</span>
-						{/each}
+					<span
+						bind:this={linksEl}
+						data-testid="strip-links"
+						class="flex h-4 min-w-0 flex-1 flex-wrap content-start items-center gap-2.5 overflow-hidden"
+					>
+						{#if hud.links.length === 0}
+							<span class="text-muted-foreground/60 truncate">{m["hud.noData"]()}</span>
+						{:else}
+							{#each hud.links as link, i (link.linkIndex)}
+								<span
+									data-link-badge
+									class={cn('inline-flex h-4 shrink-0 items-end gap-1.5', i >= shownLinks && 'invisible', link.isStale && 'opacity-50')}
+									role="img"
+									aria-label={linkLabel(link)}
+								>
+									<LinkBadge {link} variant="compact" />
+								</span>
+							{/each}
+						{/if}
+					</span>
+					{#if hiddenLinks > 0}
+						<span
+							data-testid="strip-links-more"
+							dir="ltr"
+							class="text-muted-foreground shrink-0 font-mono text-[0.7rem] whitespace-nowrap tabular-nums"
+							style:width={countWidth > 0 ? `${countWidth}px` : undefined}
+							role="img"
+							aria-label={m["hud.moreLinks"]({ count: hiddenLinks })}
+							title={m["hud.moreLinks"]({ count: hiddenLinks })}
+						>
+							+{hiddenLinks}
+						</span>
+					{/if}
+					{#if hud.links.length > 0}
+						<span
+							bind:this={countProbe}
+							aria-hidden="true"
+							class="invisible absolute font-mono text-[0.7rem] whitespace-nowrap tabular-nums"
+						>+{hud.links.length}</span>
 					{/if}
 				</span>
 
@@ -481,7 +594,7 @@ $effect(() => {
 					{:else}
 						<ThermometerIcon class="text-muted-foreground hidden size-3.5 shrink-0 min-[400px]:block" aria-hidden="true" />
 					{/if}
-					{@render socValue(tempState, tempText, m["hud.temperature"]())}
+					{@render socValue(tempState, tempText, m["hud.temperature"](), tempShortText)}
 				</span>
 			</label>
 		{/snippet}
@@ -503,6 +616,8 @@ $effect(() => {
 			<!-- Streaming -->
 			<section class="flex flex-col gap-2">
 				<h3 class="text-muted-foreground mb-1 text-xs font-medium">{m["hud.streaming"]()}</h3>
+
+				<BufferingIndicator state={buffering} detailed />
 
 				<!-- 1. ONE verdict line: lifecycle status + health rollup verdict (Task 8/15) -->
 				<div class="flex flex-col gap-2 border-b py-2" data-testid="stream-health-detail" data-state={rollupState}>

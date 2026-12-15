@@ -578,6 +578,53 @@ describe("subscribeStats", () => {
 		stop?.();
 	});
 
+	test("each push carries the sender's active and timed-out link counts", async () => {
+		const subscribed = Promise.withResolvers<void>();
+		const server = await startServer(socketPath("counts"), (frame) => {
+			if (frame.method !== "subscribe") return null;
+			subscribed.resolve();
+			return [
+				JSON.stringify({
+					jsonrpc: "2.0",
+					result: { subscription_id: "sub-0" },
+					id: frame.id,
+				}),
+			];
+		});
+		const client = await createControlClient({
+			socketPath: server.path,
+			timeoutMs: 2000,
+		});
+		const counts = Promise.withResolvers<Array<number | undefined>>();
+		const stop = client?.subscribeStats((_snapshot, active, timedOut) =>
+			counts.resolve([active, timedOut]),
+		);
+		await subscribed.promise;
+
+		const stats = statsResult() as { links: Array<Record<string, unknown>> };
+		const link = stats.links[0];
+		server.push(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				method: "stats.update",
+				params: {
+					subscription_id: "sub-0",
+					data: {
+						...stats,
+						links: [
+							{ ...link, conn_id: 0, connected: true, timed_out: false },
+							// Still registering: neither connected nor given up on.
+							{ ...link, conn_id: 1, connected: false, timed_out: false },
+							{ ...link, conn_id: 2, connected: false, timed_out: true },
+						],
+					},
+				},
+			}),
+		);
+		expect(await counts.promise).toEqual([1, 1]);
+		stop?.();
+	});
+
 	test("an unparseable push surfaces null rather than a malformed snapshot", async () => {
 		const server = await startServer(socketPath("badpush"), (frame) =>
 			frame.method === "subscribe"

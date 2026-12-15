@@ -148,9 +148,9 @@ export async function sourceSelectionFixture(
 		cancelTimeout: () => undefined,
 		scheduleLaunchDeadline: () => 0,
 		cancelLaunchDeadline: () => undefined,
-		changeRuntimeConfig: (delta, attemptId) => {
+		changeRuntimeConfig: (delta, attemptId, current) => {
 			deltas.push(delta);
-			return changeRuntimeConfig?.(delta, attemptId) ?? change();
+			return changeRuntimeConfig?.(delta, attemptId, current) ?? change();
 		},
 	});
 	setApplyNowGateForTest(createApplyNowGate(orchestrator));

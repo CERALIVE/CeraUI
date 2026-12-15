@@ -9,6 +9,43 @@ Empty, oversized, non-string or other-character values fail input/output
 validation. Valid values remain opaque and equality-only. An absent field
 retains the legacy shape.
 
+## Local Live labels and session history
+
+Live uses a roster-derived Wi-Fi class and name only when the local sender row's
+`wifi_incarnation` matches the current Wi-Fi roster row's `incarnation` at that
+interface. The backend supplies the token only after `get_stats` from the
+launched sender confirms the socket against a held live proc entry, the live
+interface index matches the radio sample, and that exact Wi-Fi row is still
+publishable. Neither the socket witness nor the interface index is sent to
+clients. The token is not a sender `link_id` or an SSID revision.
+
+`wifi_proof_required: true` on the local telemetry frame means a missing,
+withdrawn, or mismatched row token cannot fall back to Wi-Fi by interface name.
+The view uses the existing unconfirmed link label during that gap. A new match
+can display on either feed's next update, including an association update on the
+same radio, and can supply a session name without adding a throughput sample.
+A presentation-only frame for the same `lastReadMs` and measurements does not
+add a throughput sample or RTT point. The same holds when a browser reconnects
+within the stream and receives the same cached reading after a transport gap.
+A new read or a change in link presence or freshness still counts; frames without
+a timestamp retain per-frame sampling.
+The session keeps attested Wi-Fi names through uncertain gaps. Only a fresh
+local `summary_kind` can replace the Wi-Fi title and details. The backend reads
+positive evidence directly from the held netdev: an attached MDIO PHY, the PCI
+Ethernet class, or a dedicated wired or cellular driver. It rechecks the holder
+after reading, and publishes the result only when both sender interface and
+link ID match the rendered row. A display `verified_kind`, a generic Ethernet
+link type, or a missing Wi-Fi roster entry cannot do this. If no supported
+class evidence is readable, the prior Wi-Fi title stays. Remote status omits
+these local fields, and changes to only these fields are sent locally.
+
+Confirmed pre-4.3 CeraLive Rust senders retain the previous display behavior.
+This uses the existing read-only `srtla_send -v` result from the launched
+executable, not absent bind data or a failed capability request. An unknown
+version is proof-required. This adds no forwarding write, reload, reconnect or
+holdoff. It does not independently timestamp association history: the current
+publishable roster remains the source of the SSID on the proven radio.
+
 Guarded requests now require the expected token at RPC admission and again
 at their transaction lock entry. Config and mode requests also supply the captured
 metadata for the asynchronous frames below. Start also retains the proof it

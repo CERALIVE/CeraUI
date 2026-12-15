@@ -146,6 +146,7 @@ import {
 import {
 	projectWifiRadioIncarnation,
 	projectWifiRadioPublication,
+	setPublishedWifiIncarnationReader,
 	setWifiRadioPublicationListener,
 	wifiDisplayMetadata,
 } from "./wifi-radio-publication.ts";
@@ -576,6 +577,20 @@ export function broadcastWifiModeSettlement() {
 	// Settlement is display-only, not another discovery or telemetry poll.
 	broadcastMsgLocal("status", { wifi: buildWifiSnapshot(false) });
 }
+
+setPublishedWifiIncarnationReader((ifname, ifindex) => {
+	const evidence = wifiRadioIdentity.state.rows.get(ifname);
+	const row = evidence?.row;
+	if (
+		!row ||
+		row.ifname !== ifname ||
+		evidence.lifetime?.ifindex !== ifindex ||
+		!Object.values(getWifiInterfacesByMacAddress()).includes(row) ||
+		!isWifiRowIncarnationCurrent(row)
+	)
+		return undefined;
+	return projectWifiRadioIncarnation(row, evidence);
+});
 
 setWifiRadioPublicationListener(() => {
 	broadcastMsgLocal("status", { wifi: wifiBuildMsg() });

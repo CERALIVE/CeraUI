@@ -18,9 +18,14 @@ import { CONFIG_CLEAR_EVENT } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import { onConfigSave } from "../modules/config-save-listeners.ts";
 import { excludedAudioInputs } from "../modules/streaming/audio-inputs.ts";
+import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { broadcastMsg } from "./compat.ts";
 
 let sent = new Set<string>();
+
+export function configMessage(config: RuntimeConfig) {
+	return { ...config, composition_revision: compositionRevision(config) };
+}
 
 function carried(config: object): Set<string> {
 	return new Set(
@@ -39,7 +44,7 @@ export function rememberConfigSent(config: object): void {
 export function broadcastConfig(config: RuntimeConfig): void {
 	const now = carried(config);
 	const cleared = [...sent].filter((key) => !now.has(key));
-	broadcastMsg("config", config);
+	broadcastMsg("config", configMessage(config));
 	if (cleared.length > 0) broadcastMsg(CONFIG_CLEAR_EVENT, { keys: cleared });
 	sent = now;
 	if (now.has("audio_inputs") || cleared.includes("audio_inputs"))

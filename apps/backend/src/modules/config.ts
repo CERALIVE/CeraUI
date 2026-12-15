@@ -89,7 +89,9 @@ export async function loadConfig() {
 		Object.assign(config, MOCK_CONFIG_PAIRING_DEFAULTS);
 	}
 
-	logger.debug("config loaded", config);
+	// Key names only: config.json holds credentials (ssh_pass, the password and
+	// SSH hashes, remote_key), and the journal keeps whatever is logged here.
+	logger.debug("config loaded", { keys: Object.keys(config).sort() });
 
 	// Lazy import breaks the config↔audio cycle (audio.ts imports getConfig).
 	const { warnIfConfiguredAudioSourceUnavailable } = await import(
@@ -107,11 +109,21 @@ export async function loadConfig() {
 }
 
 export function saveConfig() {
+	writeConfigSnapshot(config);
+}
+
+export function saveSshPersistenceChoice(enabled: boolean): void {
+	// An unrelated whole-config save must not pick up a rejected SSH choice.
+	writeConfigSnapshot({ ...config, ssh_persistent: enabled });
+	config.ssh_persistent = enabled;
+}
+
+function writeConfigSnapshot(snapshot: RuntimeConfig): void {
 	if (authorityFailure) throw authorityFailure;
-	// Before the write: a save that fails leaves the device on the new values too.
+	// Listeners observe the live config, not an uncommitted snapshot.
 	announceConfigSave(config);
 	const dataToSave: RuntimeConfig = {
-		...config,
+		...snapshot,
 		password_hash: getPasswordHash(),
 		ssh_pass_hash: getSshPasswordHash(),
 	};

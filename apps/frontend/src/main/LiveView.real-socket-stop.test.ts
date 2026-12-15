@@ -13,10 +13,12 @@
  * open is a connection-ownership violation), and the async-operation sweep is
  * created AFTER the fake clock, or its 15 s valve would run on real time.
  */
-import type {
-	LinkTelemetryMessage,
-	ModemList,
-	UplinksMessage,
+import {
+	COMPOSITION_FEATURE,
+	type LinkTelemetryMessage,
+	type ModemList,
+	streamingSetConfigInputSchema,
+	type UplinksMessage,
 } from "@ceraui/rpc/schemas";
 import {
 	fireEvent,
@@ -72,6 +74,7 @@ const session = vi.hoisted(() => ({
 	realStartInputs: false,
 }));
 const device = vi.hoisted(() => ({
+	composition: false,
 	engineUnavailable: false,
 	usePushedConfig: false,
 }));
@@ -96,6 +99,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async (importOriginal) => {
 	).deviceGettersMock(original);
 	return {
 		...fixture,
+		getConfigChange: original.getConfigChange,
 		getLinkTelemetry: original.getLinkTelemetry,
 		getConfig: (current?: boolean) =>
 			(session.realStartInputs || device.usePushedConfig
@@ -105,9 +109,11 @@ vi.mock("$lib/rpc/subscriptions.svelte", async (importOriginal) => {
 		getCapabilities: (current?: boolean) =>
 			device.engineUnavailable
 				? { engineUnavailable: true }
-				: (session.realStartInputs ? original : fixture).getCapabilities(
-						current,
-					),
+				: device.composition
+					? { encoder: {}, features: [COMPOSITION_FEATURE] }
+					: (session.realStartInputs ? original : fixture).getCapabilities(
+							current,
+						),
 		getNetif: (current?: boolean) =>
 			(session.realStartInputs ? original : fixture).getNetif(current),
 		getSources: (current?: boolean) =>
@@ -175,6 +181,7 @@ import {
 } from "../lib/rpc/async-operation.svelte";
 import { rpcClient } from "../lib/rpc/client";
 import { pullStatusEvidence } from "../lib/rpc/pulled-status";
+import { RPC_CALL_TIMEOUT_MS } from "../lib/rpc/rpc-timeouts";
 import { getRestoredSessions } from "../lib/rpc/session-epoch.svelte";
 import {
 	destroyStreamingOptimism,
@@ -413,6 +420,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+	device.composition = false;
 	device.engineUnavailable = false;
 	device.usePushedConfig = false;
 	vi.useFakeTimers();
@@ -453,6 +461,80 @@ afterEach(() => {
 	vi.useRealTimers();
 	localStorage.clear();
 	document.body.innerHTML = "";
+});
+
+it("retiring a legacy Apply clears Applying and frees the next stream's controls in the same tab", async () => {
+	device.composition = true;
+	device.usePushedConfig = true;
+	socket().deliver({
+		config: {
+			source: "cam-1",
+			pipeline: "cam-1-pipe",
+			relay_server: "fra",
+			composition: {
+				secondary_input_id: "/dev/cam-2",
+				layout: "pip-top-right",
+				alpha: 0.5,
+			},
+		},
+	});
+	const { container } = render(LiveView);
+	const applying = () => queryByTestId(container, "config-change-applying");
+	const audio = () =>
+		within(getByTestId(container, "live-cockpit")).queryByRole("button", {
+			name: "Audio Settings",
+		});
+	const layout = () =>
+		getByTestId(container, "composition-layout-pbp-left-right");
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	await settle();
+	expect(audio()?.hasAttribute("disabled")).toBe(false);
+	expect(layout().hasAttribute("disabled")).toBe(false);
+
+	const legacy = "legacy-1-old-apply";
+	const retirement = {
+		"config-change": { attemptId: legacy, phase: "retired" },
+	};
+	socket().deliver({
+		"config-change": { attemptId: legacy, phase: "applying" },
+	});
+	await settle();
+	expect(applying()).not.toBeNull();
+	expect(audio()).toBeNull();
+	expect(layout().hasAttribute("disabled")).toBe(true);
+
+	await endLiveStream(container);
+	await settle();
+	socket().deliver(retirement);
+	deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+	answer("streaming.stop", { result: "stopped", success: true });
+	await settle();
+	await fireEvent.click(button(container, "Done"));
+	await settle();
+	await fireEvent.click(button(container, "Start Stream"));
+	await settle();
+	answer("streaming.start", { success: true });
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	await settle();
+	expect(applying()).toBeNull();
+	expect(audio()?.hasAttribute("disabled")).toBe(false);
+	expect(layout().hasAttribute("disabled")).toBe(false);
+	await fireEvent.click(layout());
+	await settle();
+	expect(sentCount("streaming.setConfig")).toBe(1);
+	answer("streaming.setConfig", {
+		success: true,
+		configChange: { result: "applied", attemptId: "layout-apply" },
+	});
+	await settle();
+
+	socket().deliver({
+		"config-change": { attemptId: "new-apply", phase: "applying" },
+	});
+	socket().deliver(retirement);
+	await settle();
+	expect(applying()).not.toBeNull();
+	expect(layout().hasAttribute("disabled")).toBe(true);
 });
 
 describe("Live bar Stop confirmation over the real socket", () => {
@@ -698,7 +780,7 @@ describe("Live bar Stop confirmation over the real socket", () => {
 		{ host: true, replaced: true },
 		{ host: true, replaced: false },
 	])(
-		"dispatches a confirmed End behind a composition write only for its own stream (toast host=$host, replaced=$replaced)",
+		"waits for layout before dispatching End and never sends it against a replacement (toast host=$host, replaced=$replaced)",
 		async ({ host, replaced }) => {
 			vi.stubGlobal("stopStreamingWithNotificationClear", undefined);
 			try {
@@ -720,14 +802,13 @@ describe("Live bar Stop confirmation over the real socket", () => {
 				expect(getStreamingOptimismState()).toBe("stopping");
 				unmount();
 
-				deliverStatus({ stream_lifecycle: "stopping" });
 				if (replaced) {
 					deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
 					deliverStatus({ stream_lifecycle: "starting" });
 					deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
 				}
 				answer("streaming.setConfig", { success: true });
-				await write;
+				await expect(write).resolves.toBeUndefined();
 				await settle();
 				if (outstanding("streaming.stop").length)
 					answer("streaming.stop", { success: true, result: "stopped" });
@@ -788,6 +869,239 @@ describe("Live bar Stop confirmation over the real socket", () => {
 		answer("streaming.stop", { success: true, result: "stopped" });
 		await settle();
 	});
+
+	it.each([
+		{ composition_patch: { layout: "pbp-left-right" } } as const,
+		{ composition_patch: { alpha: 0.5 } },
+		{ composition_patch: { secondary_input_id: "/dev/video1" } },
+		{ composition_rect: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 } },
+	])(
+		"End waits for a held composition edit (%j) and its queued save-only edit",
+		async (input) => {
+			const { container } = render(LiveView);
+			deliverStatus({
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				stop_authority: true,
+			});
+			const dialog = await openLiveStopConfirmation(container);
+			const held = sendCompositionWrite(input, () => true);
+			const next = { composition_patch: { alpha: 0.3 } };
+			const queued = sendCompositionWrite(next, () => true);
+			expect(
+				outstanding("streaming.setConfig").map(({ input }) => input),
+			).toEqual([{ ...input, apply_now: true }]);
+
+			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
+			await settle();
+			expect(sentCount("streaming.stop")).toBe(0);
+			expect(sentCount("streaming.setConfig")).toBe(1);
+			answer("streaming.setConfig", {
+				success: true,
+				applied: {},
+				configChange: { result: "applied", attemptId: "held-edit" },
+			});
+			await expect(held).resolves.toBeUndefined();
+			await settle();
+			expect(
+				outstanding("streaming.setConfig").map(({ input }) => input),
+			).toEqual([next]);
+			expect(sentCount("streaming.stop")).toBe(0);
+			const saved = { success: true, applied: {} };
+			answer("streaming.setConfig", saved);
+			await expect(queued).resolves.toEqual(saved);
+			expect(sentCount("streaming.stop")).toBe(1);
+			answer("streaming.stop", { success: true, result: "stopped" });
+			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+			await settle();
+			expect(getStreamingOptimismState()).toBe("idle");
+		},
+	);
+
+	it("sends Stop at the real RPC timeout when an in-flight layout never answers", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const dialog = await openLiveStopConfirmation(container);
+		const write = sendCompositionWrite(
+			{ composition_patch: { alpha: 0.5 } },
+			() => true,
+		);
+		expect(outstanding("streaming.setConfig")).toHaveLength(1);
+		await fireEvent.click(getByTestId(dialog, "live-stop-end"));
+		await settle();
+		await elapse(RPC_CALL_TIMEOUT_MS - 1);
+		expect(sentCount("streaming.stop")).toBe(0);
+		await elapse(1);
+		await expect(write).resolves.toBeUndefined();
+		expect(sentCount("streaming.stop")).toBe(1);
+		answer("streaming.stop", { success: true, result: "stopped" });
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		await settle();
+	});
+
+	it.each([
+		{ outcome: "busy", notice: "Couldn't save that change. Please try again." },
+		{
+			outcome: "stale",
+			notice: "Couldn't save that change. Please try again.",
+		},
+		{ outcome: "saved", notice: undefined },
+		{
+			outcome: "timeout",
+			notice:
+				"The device did not confirm whether it saved this change. The settings shown are the last ones it reported.",
+		},
+	])(
+		"reports a queued layout save's $outcome without retrying after Stop",
+		async ({ outcome, notice }) => {
+			vi.mocked(toast.error).mockClear();
+			const { container } = render(LiveView);
+			deliverStatus({
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				stop_authority: true,
+			});
+			const dialog = await openLiveStopConfirmation(container);
+			const first = { x: 0.1, y: 0.1, width: 0.4, height: 0.4 };
+			const last = { ...first, x: 0.2 };
+			const versioned = outcome === "stale" || outcome === "saved";
+			if (versioned) {
+				socket().deliver({
+					config: {
+						composition_revision: "original-layout",
+						composition: {
+							layout: "pip-top-right",
+							secondary_input_id: "camera-b",
+						},
+					},
+				});
+				await settle();
+			}
+			const held = sendCompositionWrite(
+				{ composition_rect: first },
+				() => true,
+			);
+			void sendCompositionWrite({ composition_rect: last }, () => true);
+			const staged = outstanding("streaming.setConfig")[0];
+			const firstWrite = versioned
+				? { expected: "original-layout", next: expect.any(String) }
+				: undefined;
+			expect(staged?.input).toEqual({
+				composition_rect: first,
+				apply_now: true,
+			});
+			expect(staged?.composition_write).toEqual(firstWrite);
+
+			await fireEvent.click(getByTestId(dialog, "live-stop-end"));
+			await settle();
+			await elapse(RPC_CALL_TIMEOUT_MS - 1);
+			if (outcome === "stale") {
+				socket().deliver({
+					config: {
+						composition_revision: "another-tab-layout",
+						composition: {
+							layout: "pip-bottom-left",
+							secondary_input_id: "camera-b",
+						},
+					},
+				});
+				await settle();
+			}
+			expect(sentCount("streaming.stop")).toBe(0);
+			expect(sentCount("streaming.setConfig")).toBe(1);
+			const beforeDeadline = socket().sent.length;
+			await elapse(1);
+			await expect(held).resolves.toBeUndefined();
+			expect(
+				socket()
+					.sent.slice(beforeDeadline)
+					.map(({ path }) => path)
+					.filter(
+						(path) =>
+							path === "streaming.stop" || path === "streaming.setConfig",
+					),
+			).toEqual(["streaming.stop", "streaming.setConfig"]);
+			expect(sentCount("streaming.stop")).toBe(1);
+			const firstId = streamingSetConfigInputSchema.parse({
+				composition_write: staged?.composition_write,
+			}).composition_write?.next;
+			const queued = outstanding("streaming.setConfig");
+			expect(queued.map(({ input }) => input)).toEqual([
+				{ composition_rect: last },
+			]);
+			expect(queued[0]?.composition_write).toEqual(
+				versioned
+					? {
+							expected: "original-layout",
+							after: firstId,
+							next: expect.any(String),
+						}
+					: undefined,
+			);
+			// The device still owns A's stage even though the client forgot A's reply.
+			if (outcome === "busy") {
+				answer("streaming.setConfig", {
+					success: false,
+					applied: {},
+					configChange: { result: "busy" },
+				});
+			} else if (outcome === "stale") {
+				answer("streaming.setConfig", {
+					success: false,
+					applied: {},
+					error: "composition_stale",
+				});
+			} else if (outcome === "saved") {
+				answer("streaming.setConfig", {
+					success: true,
+					applied: {
+						composition: {
+							layout: "custom",
+							secondary_input_id: "camera-b",
+							rect: last,
+						},
+					},
+				});
+			}
+			await settle();
+			answer("streaming.stop", { success: true, result: "stopped" });
+			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+			await settle();
+			await fireEvent.click(getByTestId(container, "summary-done"));
+			await fireEvent.click(button(container, "Start Stream"));
+			await settle();
+			expect(sentCount("streaming.start")).toBe(outcome === "timeout" ? 0 : 1);
+			if (outcome === "timeout") {
+				expect(toast.error).not.toHaveBeenCalled();
+			}
+
+			// A's late reply must neither settle B nor cause it to be sent again.
+			socket().deliver({
+				id: staged?.id,
+				result: {
+					success: true,
+					configChange: { result: "applied", attemptId: "first" },
+				},
+			});
+			await elapse(1_000);
+			if (outcome === "timeout") {
+				expect(sentCount("streaming.start")).toBe(0);
+				expect(toast.error).not.toHaveBeenCalled();
+				await elapse(RPC_CALL_TIMEOUT_MS - 1_000);
+			}
+			expect(sentCount("streaming.setConfig")).toBe(2);
+			expect(outstanding("streaming.setConfig")).toEqual([]);
+			if (notice === undefined) expect(toast.error).not.toHaveBeenCalled();
+			else
+				expect(toast.error).toHaveBeenCalledExactlyOnceWith("Layout", {
+					description: notice,
+				});
+			expect(sentCount("streaming.stop")).toBe(1);
+			expect(sentCount("streaming.start")).toBe(1);
+			answer("streaming.start", { success: true });
+			await settle();
+		},
+	);
 
 	it("an external idle commit disarms End and returns focus to main content", async () => {
 		const main = document.createElement("main");
@@ -900,6 +1214,23 @@ describe("the running audio label during sign-in hydration", () => {
 		deliverStatus({ is_streaming: true, audio_mix_active: false });
 		await settle();
 		expect(audioLine(container)).toBe("No audio");
+	});
+
+	it("withdraws the old audio mode on a new full engine sample with no mode", () => {
+		deliverStatus({
+			is_streaming: true,
+			audio_mix_active: false,
+			active_encode: null,
+			audio_off_active: true,
+		});
+		expect(getStatus()?.audio_off_active).toBe(true);
+
+		deliverStatus({
+			is_streaming: true,
+			audio_mix_active: false,
+			active_encode: null,
+		});
+		expect(getStatus()?.audio_off_active).toBeUndefined();
 	});
 
 	it("keeps the newer audio push across a superseded status pull, but not an admissible full snapshot", async () => {
@@ -1257,6 +1588,110 @@ describe.each(["stop_failed", "reconciling"] as const)(
 		);
 	},
 );
+
+describe("a device that settles its own Stop", () => {
+	it.each([false, true])(
+		"the watchdog never resends onto a stream the device adopted (lifecycle authority=%s)",
+		async (authority) => {
+			const { container } = render(LiveView);
+			const live = {
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				...(authority ? { stop_authority: true } : {}),
+			};
+			deliverStatus(live);
+			await endLiveStream(container);
+			await settle();
+			expect(sentCount("streaming.stop")).toBe(1);
+			// The target ended, another stream went live, and the device adopted it.
+			// The adoption's pushes are lost: only the watchdog's own read sees it.
+			answer("streaming.stop", {
+				success: false,
+				result: "stop_failed",
+				reason: "another_stream_live",
+			});
+			await settle();
+
+			await elapse(15_000);
+			answer("status.getStatus", live);
+			await settle();
+			await elapse(2_000);
+			answer("status.getStatus", live);
+			await settle();
+			// Legacy keeps today's one automatic resend; a device that settles its own
+			// Stop is only observed.
+			expect(sentCount("streaming.stop")).toBe(authority ? 1 : 2);
+			expect(queryByTestId(container, "stop-stuck-banner")).not.toBeNull();
+			if (!authority) return;
+
+			// A new press may still target the adopted stream.
+			button(container, "Retry").click();
+			await settle();
+			answer("status.getStatus", live);
+			await settle();
+			expect(sentCount("streaming.stop")).toBe(2);
+		},
+	);
+
+	it("stays observation-only for the whole Stop, even after a rollback reports no authority", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: true,
+		});
+		await endLiveStream(container);
+		await settle();
+		answer("streaming.stop", {
+			success: false,
+			result: "stop_failed",
+			reason: "authority_lost",
+		});
+		await settle();
+		// The replacement engine is live and does not settle its own Stop.
+		const rolledBack = {
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: false,
+		};
+		deliverStatus(rolledBack);
+		await elapse(15_000);
+		answer("status.getStatus", rolledBack);
+		await settle();
+		await elapse(2_000);
+		answer("status.getStatus", rolledBack);
+		await settle();
+		expect(sentCount("streaming.stop")).toBe(1);
+		expect(queryByTestId(container, "stop-stuck-banner")).not.toBeNull();
+	});
+
+	it("a later lifecycle frame without the field clears a stale authority, so a legacy device keeps its resend", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: true,
+			stream_lifecycle: "streaming",
+			stop_authority: true,
+		});
+		// The engine was replaced by one without lifecycle authority before the press.
+		const live = { is_streaming: true, stream_lifecycle: "streaming" };
+		deliverStatus(live);
+		await endLiveStream(container);
+		await settle();
+		answer("streaming.stop", {
+			success: false,
+			result: "stop_failed",
+			reason: "another_stream_live",
+		});
+		await settle();
+		await elapse(15_000);
+		answer("status.getStatus", live);
+		await settle();
+		await elapse(2_000);
+		answer("status.getStatus", live);
+		await settle();
+		expect(sentCount("streaming.stop")).toBe(2);
+	});
+});
 
 describe("Stop Retry ownership across read and dispatch", () => {
 	const live = { is_streaming: true, stream_lifecycle: "reconciling" };
@@ -1631,39 +2066,39 @@ it.each([
 		host: false,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "reconciling" },
-		stops: 1,
+		stopSends: 1,
 	},
 	{
 		name: "a reconciling snapshot through the toast host",
 		host: true,
 		before: "reconciling",
 		receipt: { is_streaming: true, stream_lifecycle: "reconciling" },
-		stops: 1,
+		stopSends: 1,
 	},
 	{
 		name: "entry into reconciliation from stop_failed",
 		host: true,
 		before: "stop_failed",
 		receipt: { stream_lifecycle: "reconciling" },
-		stops: 0,
+		stopSends: 0,
 	},
 	{
 		name: "idle before the live flag clears",
 		host: false,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "idle" },
-		stops: 0,
+		stopSends: 0,
 	},
 	{
 		name: "a newer Start",
 		host: true,
 		before: "reconciling",
 		receipt: { stream_lifecycle: "starting" },
-		stops: 0,
+		stopSends: 0,
 	},
 ])(
-	"an End confirmed in an uncertain phase and queued behind composition: $name sends $stops",
-	async ({ host, before, receipt, stops }) => {
+	"an End in an uncertain phase waits for composition: $name cannot replay it",
+	async ({ host, before, receipt, stopSends }) => {
 		vi.stubGlobal("stopStreamingWithNotificationClear", undefined);
 		try {
 			if (host) render(LayoutToastHost);
@@ -1683,15 +2118,12 @@ it.each([
 
 			deliverStatus(receipt);
 			answer("streaming.setConfig", { success: true });
-			await write;
+			await expect(write).resolves.toBeUndefined();
 			await settle();
-			expect(sentCount("streaming.stop")).toBe(stops);
-			if (stops === 1) {
+			expect(sentCount("streaming.stop")).toBe(stopSends);
+			if (stopSends !== 0) {
 				answer("streaming.stop", { success: true, result: "stopped" });
 				await settle();
-			} else {
-				await elapse(15_000);
-				expect(sentCount("status.getStatus")).toBe(0);
 			}
 		} finally {
 			vi.unstubAllGlobals();
@@ -1699,28 +2131,33 @@ it.each([
 	},
 );
 
-it("a queued End in reconciliation does not survive reconnect, but a fresh End sends once", async () => {
+it("an End held behind layout in reconciliation cannot send on a replacement authority link", async () => {
 	const { container } = render(LiveView);
-	const live = { is_streaming: true, stream_lifecycle: "reconciling" };
+	const live = {
+		is_streaming: true,
+		stream_lifecycle: "reconciling",
+		stop_authority: true,
+	};
 	deliverStatus(live);
 	const write = sendCompositionWrite(
 		{ composition_patch: { alpha: 0.5 } },
 		() => true,
 	);
-	const rejectedWrite = expect(write).rejects.toBeInstanceOf(Error);
 	await endLiveStream(container);
 	await settle();
 	expect(sentCount("streaming.stop")).toBe(0);
 
 	await reconnectAwaitingHydrate();
-	await rejectedWrite;
+	await expect(write).resolves.toBeUndefined();
 	answer("streaming.getConfig", {});
 	answer("status.getStatus", live);
 	await settle();
 	await elapse(15_000);
-	expect(sentCount("status.getStatus")).toBe(1);
+	expect(sentCount("status.getStatus")).toBeGreaterThanOrEqual(1);
 	expect(sentCount("streaming.stop")).toBe(0);
 
+	deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+	deliverStatus(live);
 	await endLiveStream(container);
 	await settle();
 	expect(sentCount("streaming.stop")).toBe(1);
@@ -1762,6 +2199,370 @@ it("a device already stopping keeps the Live bar Stop inert", async () => {
 	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
 	expect(sentCount("streaming.stop")).toBe(0);
 });
+
+it("does not combine a stopping push after reconnect with the previous link's live flag", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+
+	await reconnectAwaitingHydrate();
+	deliverStatus({ stream_lifecycle: "stopping" });
+
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+	const stop = getByTestId(container, "live-bar-stop");
+	// Still not authorized to open the dialog on stale live evidence.
+	expect(stop.getAttribute("aria-disabled")).toBe("true");
+	await fireEvent.click(stop);
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ is_streaming: true });
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+	await fireEvent.click(stop);
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+});
+
+it.each(["idle", "starting"] as const)(
+	"does not carry live Stop evidence through a lifecycle-only %s boundary",
+	(boundary) => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		deliverStatus({ stream_lifecycle: boundary });
+		deliverStatus({ stream_lifecycle: "stopping" });
+
+		expect(header(container)).not.toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stop Stream", disabled: false },
+		]);
+		deliverStatus({ is_streaming: true });
+		expect(header(container)).toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stopping...", disabled: true },
+		]);
+	},
+);
+
+it("does not reuse a retired stream's stopping phase for a replacement live flag", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "stopping" });
+	expect(header(container)).toContain("Stopping...");
+	deliverStatus({ is_streaming: false });
+	expect(header(container)).not.toContain("Stopping...");
+
+	deliverStatus({ is_streaming: true });
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+	await fireEvent.click(getByTestId(container, "live-bar-stop"));
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ stream_lifecycle: "stopping" });
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+});
+
+it.each(["missing", "older", "newer"] as const)(
+	"uses only admitted pending Stop facts after two superseded hydrates (false receipt: %s)",
+	async (falseReceipt) => {
+		const { container } = render(LiveView);
+		const pending = { is_streaming: true, stream_lifecycle: "stopping" };
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const read = pullStatusEvidence();
+		answer("status.getStatus", pending);
+		const oldLink = await read;
+		if (oldLink === undefined)
+			throw new Error("old-link reply was not buffered");
+
+		await reconnectAwaitingHydrate();
+		answer("streaming.getConfig", {});
+		if (falseReceipt === "older")
+			deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		deliverStatus({ stream_lifecycle: "stopping" });
+		ingestPulledStatus(oldLink.status, oldLink.receipt);
+		await settle();
+		expect(header(container)).not.toContain("Stopping...");
+
+		answer("status.getStatus", pending);
+		await settle();
+		expect(outstanding("status.getStatus")).toHaveLength(1);
+		deliverStatus({ stream_lifecycle: "stopping" });
+		if (falseReceipt === "newer") deliverStatus({ is_streaming: false });
+		answer("status.getStatus", pending);
+		await settle();
+		expect(header(container)).not.toContain("Stopping...");
+		expect(outstanding("status.getStatus")).toHaveLength(0);
+		expect(sentCount("status.getStatus")).toBe(3); // One old link, two new.
+		if (falseReceipt === "missing") {
+			expect(header(container)).toContain("Streaming");
+			const stop = getByTestId(container, "live-bar-stop");
+			expect(stop.getAttribute("aria-disabled")).toBe("true");
+			await fireEvent.click(stop);
+			expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+		} else {
+			expect(header(container)).toContain("Not streaming");
+		}
+
+		deliverStatus({ is_streaming: true });
+		if (falseReceipt === "newer") {
+			expect(header(container)).not.toContain("Stopping...");
+			expect(controls(container)).toEqual([
+				{ label: "Stop Stream", disabled: false },
+			]);
+			deliverStatus({ stream_lifecycle: "stopping" });
+		}
+		expect(header(container)).toContain("Stopping...");
+		expect(controls(container)).toEqual([
+			{ label: "Stopping...", disabled: true },
+		]);
+		expect(sentCount("streaming.stop")).toBe(0);
+	},
+);
+
+it.each(["false", "true", 1, null])(
+	"does not project or announce pending Stop from malformed live flag %j",
+	(is_streaming) => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		deliverStatus({ is_streaming, stream_lifecycle: "stopping" });
+
+		expect(header(container)).not.toContain("Stopping...");
+		expect(getByTestId(container, "live-stop-status").textContent).toBe("");
+	},
+);
+
+it("announces pending Stop once in an existing polite region", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	const announcement = getByTestId(container, "live-stop-status");
+	expect(announcement.getAttribute("role")).toBe("status");
+	expect(announcement.getAttribute("aria-live")).toBe("polite");
+	expect(announcement.textContent).toBe("");
+	const updates: string[] = [];
+	const observer = new MutationObserver(() => {
+		updates.push(announcement.textContent ?? "");
+	});
+	observer.observe(announcement, {
+		characterData: true,
+		childList: true,
+		subtree: true,
+	});
+	try {
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+		expect(announcement.textContent).toBe("Stopping...");
+		const pendingAnnouncements = [
+			...container.querySelectorAll(
+				'[role="status"], [role="alert"], [role="log"], [aria-live]',
+			),
+		].filter((region) => region.textContent?.includes("Stopping..."));
+		expect(pendingAnnouncements).toEqual([announcement]);
+		deliverStatus({ is_streaming: true, stream_lifecycle: "stopping" });
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+		expect(getByTestId(container, "live-stop-status")).toBe(announcement);
+		expect(updates).toEqual(["Stopping..."]);
+		expect(
+			within(container).getByRole("heading", { level: 1, name: "Live" }),
+		).toBeDefined();
+	} finally {
+		observer.disconnect();
+	}
+});
+
+it.each([false, true])(
+	"Stop decision table / quarantine status / prior streaming=%s / announce hold and withhold Stop",
+	async (is_streaming) => {
+		const { container } = render(LiveView);
+		const announcement = getByTestId(container, "live-stop-status");
+		deliverStatus({
+			is_streaming,
+			stream_lifecycle: is_streaming ? "streaming" : "reconciling",
+		});
+		await settle();
+		if (!is_streaming)
+			expect(announcement.textContent?.trim()).toBe(
+				"Stream state not confirmed",
+			);
+		const previousStop = getByTestId(
+			container,
+			is_streaming ? "live-bar-stop" : "unconfirmed-stream-stop",
+		);
+		previousStop.focus();
+		expect(document.activeElement).toBe(previousStop);
+		deliverStatus({
+			is_streaming,
+			stream_lifecycle: "stop_failed",
+			stop_restart_required: true,
+		});
+		await settle();
+		const notice =
+			"Stop not confirmed. You can start another stream when the streaming service is idle.";
+		expect(
+			getByTestId(container, "stop-restart-required").textContent?.trim(),
+		).toBe(notice);
+		expect(announcement.textContent?.trim()).toBe(notice);
+		expect(document.activeElement).toBe(
+			within(container).getByRole("heading", { level: 1, name: "Live" }),
+		);
+		expect(queryByTestId(container, "stop-stuck-retry")).toBeNull();
+		expect(queryByTestId(container, "live-bar-stop")).toBeNull();
+		expect(controls(container)).toEqual([]);
+		expect(sentCount("streaming.stop")).toBe(0);
+
+		deliverStatus({
+			is_streaming: false,
+			stream_lifecycle: "idle",
+			stop_restart_required: false,
+			stop_restart_recovered: true,
+		});
+		await settle();
+		expect(queryByTestId(container, "stop-restart-required")).toBeNull();
+		expect(
+			getByTestId(container, "stop-not-confirmed").textContent?.trim(),
+		).toBe("Stop not confirmed");
+		expect(announcement.textContent?.trim()).toBe("Stop not confirmed");
+		expect(controls(container)).toEqual([
+			{ label: "Start Stream", disabled: false },
+		]);
+		expect(sentCount("streaming.start")).toBe(0);
+	},
+);
+
+it("shows the old Stop as unconfirmed on a fresh Live view after restart", async () => {
+	deliverStatus({
+		is_streaming: false,
+		stream_lifecycle: "idle",
+		stop_restart_required: false,
+		stop_restart_recovered: true,
+	});
+	const { container } = render(LiveView);
+	await settle();
+	expect(getByTestId(container, "stop-not-confirmed").textContent?.trim()).toBe(
+		"Stop not confirmed",
+	);
+	expect(controls(container)).toEqual([
+		{ label: "Start Stream", disabled: false },
+	]);
+	expect(sentCount("streaming.start")).toBe(0);
+	deliverStatus({
+		is_streaming: true,
+		stream_lifecycle: "streaming",
+		stop_restart_recovered: false,
+	});
+	await settle();
+	expect(queryByTestId(container, "stop-not-confirmed")).toBeNull();
+});
+
+it("focuses the heading on entry without focusing the live announcement, then restores Start", async () => {
+	deliverStatus({
+		is_streaming: false,
+		stream_lifecycle: "stop_failed",
+		stop_restart_required: true,
+	});
+	const { container } = render(LiveView);
+	await settle();
+	expect(document.activeElement).toBe(
+		within(container).getByRole("heading", { level: 1, name: "Live" }),
+	);
+	deliverStatus({
+		is_streaming: false,
+		stream_lifecycle: "idle",
+		stop_restart_required: false,
+		stop_restart_recovered: true,
+	});
+	await settle();
+	expect(document.activeElement).toBe(button(container, "Start Stream"));
+	expect(sentCount("streaming.start")).toBe(0);
+});
+
+it("moves focus off a disappearing idle Retry without resending Stop", async () => {
+	const { container } = render(LiveView);
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	await endLiveStream(container);
+	await settle();
+	answer("streaming.stop", { success: false, result: "stopping" });
+	await elapse(15_000);
+	answer("status.getStatus", {});
+	await settle();
+	getByTestId(container, "stop-stuck-retry").focus();
+	deliverStatus({
+		is_streaming: false,
+		stream_lifecycle: "stop_failed",
+		stop_restart_required: true,
+	});
+	await settle();
+	expect(document.activeElement).toBe(
+		within(container).getByRole("heading", { level: 1, name: "Live" }),
+	);
+	expect(queryByTestId(container, "stop-stuck-retry")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(1);
+});
+
+it("restores pending Stop controls from reconnect hydration without resending Stop", async () => {
+	const { container } = render(LiveView);
+	const pending = { is_streaming: true, stream_lifecycle: "stopping" };
+	deliverStatus(pending);
+
+	await reconnectAwaitingHydrate();
+	expect(header(container)).not.toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+
+	answer("streaming.getConfig", {});
+	answer("status.getStatus", pending);
+	await settle();
+
+	expect(header(container)).toContain("Stopping...");
+	expect(controls(container)).toEqual([
+		{ label: "Stopping...", disabled: true },
+	]);
+	await fireEvent.click(getByTestId(container, "live-bar-stop"));
+	expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+	expect(sentCount("streaming.stop")).toBe(0);
+
+	deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+	expect(header(container)).toContain("Not streaming");
+	await fireEvent.click(getByTestId(container, "summary-done"));
+	expect(controls(container)).toEqual(START_ONLY);
+	expect(sentCount("streaming.stop")).toBe(0);
+});
+
+it.each(["Stop button", "main landmark"] as const)(
+	"a pending Stop push preserves focus ownership from the %s",
+	async (focused) => {
+		const main = document.createElement("main");
+		main.id = "main-content";
+		main.tabIndex = -1;
+		document.body.append(main);
+		const { container } = render(LiveView, {}, { baseElement: main });
+		deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+		const stop = button(container, "Stop Stream");
+		const heading = within(container).getByRole("heading", { level: 1 });
+		const initialFocus = focused === "Stop button" ? stop : main;
+		initialFocus.focus();
+		expect(document.activeElement).toBe(initialFocus);
+		expect(queryByTestId(document.body, "live-stop-confirm")).toBeNull();
+
+		deliverStatus({ stream_lifecycle: "stopping" });
+		await settle();
+
+		expect(stop.disabled).toBe(true);
+		expect(document.activeElement).toBe(
+			focused === "Stop button" ? heading : main,
+		);
+	},
+);
 
 it("updates the live link after a standalone modems frame and records the next sample", () => {
 	const roster = (network: string): ModemList => ({
@@ -1941,6 +2742,35 @@ describe("start refusal presentation across the socket", () => {
 			);
 		},
 	);
+
+	// One test, three attempts: the once-per-attempt toast claim outlives a test.
+	it("a Start a person's or a profile switch's Stop cut short ends quietly; any other cancel still reports it", async () => {
+		const { container } = render(LiveView);
+		const cancelStart = async (
+			stopCause?: "operator" | "reconfigure" | "engine_loss",
+		) => {
+			await fireEvent.click(button(container, "Start Stream"));
+			await settle();
+			answer("streaming.start", {
+				success: false,
+				result: "cancelled",
+				attemptId: `cancelled-by-${stopCause}`,
+				error: "START_CANCELLED",
+				...(stopCause === undefined ? {} : { stopCause }),
+			});
+			await settle();
+		};
+		await cancelStart("operator");
+		expect(toast.error).not.toHaveBeenCalled();
+		// The device restarts on the new profile itself: nothing for the person to retry.
+		await cancelStart("reconfigure");
+		expect(toast.error).not.toHaveBeenCalled();
+		await cancelStart("engine_loss");
+		expect(toast.error).toHaveBeenCalledTimes(1);
+		await cancelStart();
+		expect(toast.error).toHaveBeenCalledTimes(2);
+		expect(sentCount("streaming.start")).toBe(4);
+	});
 
 	it("keeps an unpaired device failure when the local Start reply is lost", async () => {
 		render(LayoutToastHost);
@@ -2593,8 +3423,10 @@ describe("F11 real-socket Start timeout probe", () => {
 					expect(controls(container)).toEqual(F8_RECOVERY_CONTROLS);
 					expect(getStreamingOptimismState()).toBe("starting");
 					expect(startRecoveryUnknown(generation)).toBe(true);
-					expect(band(container)?.getAttribute("role")).toBe("status");
-					expect(band(container)?.getAttribute("aria-live")).toBe("polite");
+					expect(
+						getByTestId(container, "live-stop-status").getAttribute("role"),
+					).toBe("status");
+					expect(band(container)?.hasAttribute("aria-live")).toBe(false);
 					expect(band(container)?.textContent).toContain(
 						"The device can't confirm whether a stream is still running",
 					);
@@ -4284,7 +5116,10 @@ describe("F8 bounded Start recovery escape", () => {
 					band(container),
 				);
 				expect(controls(container)).toEqual(F8_RECOVERY_CONTROLS);
-				expect(band(container)?.getAttribute("aria-live")).toBe("polite");
+				const status = getByTestId(container, "live-stop-status");
+				expect(status.getAttribute("aria-live")).toBe("polite");
+				expect(status.textContent?.trim()).toBe("Stream state not confirmed");
+				expect(band(container)?.hasAttribute("aria-live")).toBe(false);
 				expect(sentCount("streaming.stop")).toBe(0);
 			} finally {
 				Object.defineProperty(window, "innerWidth", { value: previousWidth });
@@ -4949,6 +5784,137 @@ describe("F5 F4-R1: a status answer is evidence at its own receipt", () => {
 		expect(controls(container)).toEqual(STOP_AND_START);
 		expect(header(container)).not.toContain("Not streaming");
 		expect(sentCount("streaming.stop")).toBe(1);
+	});
+
+	it("retiring an outstanding Stop claim after handback never confirms it", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({ is_streaming: false, stream_lifecycle: "stop_failed" });
+		const log = recordOperationPhases(KEY);
+		await stopUnconfirmedStream(container);
+		await settle();
+		expect(getOperationPhase(KEY)).toBe("pending");
+		deliverStatus({ stop_restart_required: true });
+		await settle();
+		deliverStatus({
+			stop_restart_required: true,
+			stop_restart_recovered: true,
+		});
+		await settle();
+		deliverStatus({ stream_lifecycle: "idle" });
+		deliverStatus({ is_streaming: false });
+		await settle();
+		deliverStatus({
+			stop_restart_required: false,
+			stop_restart_recovered: true,
+		});
+		await settle();
+		expect(log.phases).not.toContain("confirmed");
+		expect(getOperationPhase(KEY)).toBe("failed");
+		expect(controls(container)).toEqual(START_ONLY);
+		expect(sentCount("streaming.start")).toBe(0);
+		expect(sentCount("streaming.stop")).toBe(1);
+		log.stop();
+	});
+
+	it("full older-backend hydration retracts a retained restart warning", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: false,
+			stream_lifecycle: "stop_failed",
+			stop_restart_required: true,
+		});
+		await settle();
+		await reconnectAwaitingHydrate();
+		answer("streaming.getConfig", {});
+		answer("status.getStatus", {
+			is_streaming: false,
+			stream_lifecycle: "idle",
+		});
+		await settle();
+		expect(queryByTestId(container, "stop-restart-required")).toBeNull();
+		expect(controls(container)).toEqual(START_ONLY);
+		expect(sentCount("streaming.start")).toBe(0);
+	});
+
+	it.each(["retained", "reloaded before Idle", "reloaded after Idle"] as const)(
+		"admission handback without quarantine shows Start and a historical failure (%s)",
+		async (tab) => {
+			let view = render(LiveView);
+			deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+			await settle();
+			deliverStatus({ stream_lifecycle: "stop_failed" });
+			await settle();
+			if (tab === "reloaded before Idle") {
+				view.unmount();
+				view = render(LiveView);
+				await settle();
+			}
+			deliverStatus({
+				stop_restart_recovered: true,
+				stop_outcome_id: "earlier-stop",
+			});
+			await settle();
+			deliverStatus({ stream_lifecycle: "idle" });
+			deliverStatus({ is_streaming: false });
+			await settle();
+			if (tab === "reloaded after Idle") {
+				view.unmount();
+				view = render(LiveView);
+				await settle();
+			}
+			expect(
+				getByTestId(view.container, "stop-not-confirmed").textContent,
+			).toContain("Stop not confirmed");
+			expect(controls(view.container)).toEqual(START_ONLY);
+			expect(sentCount("streaming.start")).toBe(0);
+
+			await fireEvent.click(button(view.container, "Start Stream"));
+			await settle();
+			expect(sentCount("streaming.start")).toBe(1);
+			expect(outstanding("streaming.start")).toHaveLength(1);
+			deliverStatus({ is_streaming: false, stream_lifecycle: "stop_failed" });
+			await settle();
+			expect(band(view.container)).not.toBeNull();
+			expect(controls(view.container)).toEqual(STOP_AND_START);
+			const phases = recordOperationPhases(KEY);
+			await stopUnconfirmedStream(view.container);
+			await settle();
+			expect(getOperationPhase(KEY)).toBe("pending");
+			deliverStatus({ stream_lifecycle: "stopping" });
+			deliverStatus({
+				stop_restart_recovered: true,
+				stop_outcome_id: "earlier-stop",
+			});
+			await settle();
+			deliverStatus({ stream_lifecycle: "idle", is_streaming: false });
+			await settle();
+			expect(getOperationPhase(KEY)).toBe("confirmed");
+			answer("streaming.stop", { success: true, result: "stopped" });
+			await settle();
+			expect(phases.phases).not.toContain("failed");
+			expect(sentCount("streaming.stop")).toBe(1);
+			expect(controls(view.container)).toEqual(START_ONLY);
+			phases.stop();
+		},
+	);
+
+	it("the held announcement describes waiting, not a mandatory restart", async () => {
+		const { container } = render(LiveView);
+		deliverStatus({
+			is_streaming: false,
+			stream_lifecycle: "stop_failed",
+			stop_restart_required: true,
+		});
+		await settle();
+		const copy =
+			"Stop not confirmed. You can start another stream when the streaming service is idle.";
+		expect(
+			getByTestId(container, "stop-restart-required").textContent?.trim(),
+		).toBe(copy);
+		expect(getByTestId(container, "live-stop-status").textContent?.trim()).toBe(
+			copy,
+		);
+		expect(controls(container)).toEqual([]);
 	});
 
 	it("the status answer applies at its own receipt and never over a newer push", async () => {

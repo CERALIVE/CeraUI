@@ -1,17 +1,30 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { BoundStream } from "./authority-stop.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
 
-const observations = new AsyncLocalStorage<{
+type RuntimeObservation = {
 	readonly current: () => boolean;
-	readonly uncertainStatus: (() => void) | undefined;
-}>();
+	readonly uncertainStatus: () => void;
+	readonly quarantine: (target: BoundStream) => void;
+	readonly adopt: (binding: BoundStream | undefined) => void;
+};
+const observations = new AsyncLocalStorage<RuntimeObservation>();
 
 export function withRuntimeObservationOwner(
-	current: () => boolean,
+	observation: RuntimeObservation,
 	query: () => Promise<EngineRuntimeState>,
-	uncertainStatus?: () => void,
 ): Promise<EngineRuntimeState> {
-	return observations.run({ current, uncertainStatus }, query);
+	return observations.run(observation, query);
+}
+
+export function reportRuntimeAdoption(binding: BoundStream | undefined): void {
+	const observation = observations.getStore();
+	if (observation?.current()) observation.adopt(binding);
+}
+
+export function reportRuntimeQuarantine(target: BoundStream): void {
+	const observation = observations.getStore();
+	if (observation?.current()) observation.quarantine?.(target);
 }
 
 export function currentRuntimeObservationOwner(): () => boolean {

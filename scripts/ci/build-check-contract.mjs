@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { file, YAML } from 'bun';
 
 const expression = (body) => `${'$' + '{{'} ${body} }}`;
@@ -5,7 +6,6 @@ const shellVar = (name) => `${'$' + '{'}${name}}`;
 const matrixProject = expression('matrix.project');
 const matrixShard = expression('matrix.shard');
 const matrixTotal = expression('matrix.total');
-const totalShards = expression('env.TOTAL_SHARDS');
 // The FE unit lane is sharded STATICALLY. The workspace CI manifest models each
 // leg by literal id, so the shard list is a contract, not a tuning knob.
 const FE_SHARDS = [1, 2, 3, 4];
@@ -13,10 +13,14 @@ const FE_SHARD_SPEC = `${matrixShard}/${FE_SHARDS.length}`;
 const FE_BLOB_ARTIFACT = `vitest-blob-${matrixShard}`;
 const FE_BLOB_DIR = 'apps/frontend/.vitest/blob';
 const E2E_MATRIX = [
-	{ project: 'desktop', shard: 1, total: 3 },
-	{ project: 'desktop', shard: 2, total: 3 },
-	{ project: 'desktop', shard: 3, total: 3 },
-	{ project: 'mobile', shard: 1, total: 1 },
+	{ project: 'desktop', shard: 1, total: 5 },
+	{ project: 'desktop', shard: 2, total: 5 },
+	{ project: 'desktop', shard: 3, total: 5 },
+	{ project: 'desktop', shard: 4, total: 5 },
+	{ project: 'desktop', shard: 5, total: 5 },
+	{ project: 'mobile', shard: 1, total: 3 },
+	{ project: 'mobile', shard: 2, total: 3 },
+	{ project: 'mobile', shard: 3, total: 3 },
 ];
 const E2E_REPORT_SUFFIX = `${matrixProject}-${matrixShard}-of-${matrixTotal}`;
 // `-v2-` retires a cache entry that was missing chromium_headless_shell. Bumping
@@ -45,6 +49,7 @@ const GATED_JOBS = [
 	'merge-fe-reports',
 	'guardrails',
 	'test-be',
+	'package-contracts',
 	'journal-conformance',
 	'setup-e2e',
 	'test-e2e',
@@ -183,40 +188,301 @@ function assertBrowserCache(steps, label) {
 	);
 }
 
-function assertA11yShard(e2eSteps) {
-	const a11y = findStep(
-		e2eSteps,
-		'Accessibility gate (axe-core — critical/serious, baselined)',
-		'test-e2e',
+// Discovery is independent in each job. Compare before spending time on servers;
+// merge still verifies actual outcomes and reconstructs the authoritative plans.
+async function checkLane() {
+	const { PROJECT: project, SHARD: shard } = process.env;
+	const id = `${project}-${shard}`;
+	const root = 'apps/frontend/test-results';
+	const reference = await file(`${root}/reference/EXPECTED.json`).json();
+	const input = await file(`${root}/list-${id}/input.json`).json();
+	const plan = input.plans[id];
+	const access = id === 'desktop-1';
+	const positions = plan.passes.flatMap((pass, i) => (pass.name === 'a11y' ? [i] : []));
+	if (
+		!plan.planDigest ||
+		!isDeepStrictEqual(plan, reference.plans[id]) ||
+		!isDeepStrictEqual(input[project], reference[project]) ||
+		!isDeepStrictEqual(input.a11y, access ? reference.a11y : undefined) ||
+		!isDeepStrictEqual(positions, access ? [0] : [])
+	) {
+		fail(`Census or plan mismatch: ${id}. Re-run all jobs in one attempt.`);
+	}
+}
+
+const runStep = (name, run, env) => ({
+	name,
+	'working-directory': 'CeraUI',
+	...(env && { env }),
+	run,
+});
+const script = (...lines) => `${lines.join('\n')}\n`;
+const nodeStep = {
+	name: 'Setup Node.js',
+	uses: 'actions/setup-node@v7',
+	with: { 'node-version': expression('env.NODE_VERSION') },
+};
+
+function assertBrowserGraph(root) {
+	const { jobs } = root;
+	assertList(
+		[root.on],
+		[{ push: { branches: ['main'] }, pull_request: { branches: ['main'] } }],
+		'triggers',
 	);
-	assertExact(
-		a11y.if,
-		expression("matrix.project == 'desktop' && matrix.shard == 1"),
-		'test-e2e a11y shard condition',
-	);
-	const a11yEnv = asRecord(a11y.env, 'test-e2e a11y env');
-	assertExact(
-		a11yEnv.PLAYWRIGHT_JSON_OUTPUT_NAME,
-		`test-results/a11y-desktop-${matrixShard}-of-${matrixTotal}.json`,
-		'test-e2e a11y JSON output name',
-	);
-	assertExact(
-		a11yEnv.PLAYWRIGHT_BLOB_OUTPUT_DIR,
-		`test-results/blob-report-a11y-desktop-${matrixShard}-of-${matrixTotal}`,
-		'test-e2e a11y blob output directory',
+	assertList([root.permissions], [{ contents: 'read' }], 'permissions');
+	assertList([root.env], [{ NODE_VERSION: '26' }], 'workflow env');
+	const common = {
+		CI: 'true',
+		CERAUI_E2E_ISOLATED: '1',
+		E2E_IMPACT: expression('needs.changes.outputs.impact'),
+	};
+	for (const id of ['changes', 'guardrails', 'setup-e2e', 'test-e2e', 'merge-e2e-reports']) {
+		const job = jobs[id];
+		assertExact(job['runs-on'], 'ubuntu-latest', `${id} runner`);
+		for (const key of ['defaults', 'continue-on-error', 'container']) {
+			assertExact(job[key], undefined, `${id} ${key}`);
+		}
+		if (id !== 'changes') assertExact(job.permissions, undefined, `${id} permissions`);
+		if (id !== 'test-e2e') assertExact(job.strategy, undefined, `${id} strategy`);
+		if (id === 'changes' || id === 'guardrails') {
+			assertExact(job.env, undefined, `${id} env`);
+			continue;
+		}
+		const env =
+			id === 'test-e2e'
+				? {
+						...common,
+						PROJECT: matrixProject,
+						SHARD: matrixShard,
+						TOTAL_SHARDS: matrixTotal,
+						CERAUI_BUILD_ID: 'ci-e2e',
+					}
+				: common;
+		assertList([job.env], [env], `${id} env`);
+		assertList(
+			job.steps.slice(0, 5),
+			[
+				{ name: 'Checkout CeraUI', uses: 'actions/checkout@v7', with: { path: 'CeraUI' } },
+				nodeStep,
+				...jobs['package-contracts'].steps.slice(2, 4),
+				runStep('Install dependencies', 'bun install --frozen-lockfile'),
+			],
+			`${id} setup`,
+		);
+		for (const step of job.steps) {
+			assertExact(step['continue-on-error'], undefined, `${id} failure policy`);
+			assertExact(step.shell, undefined, `${id} shell`);
+		}
+	}
+	assertExact(jobs['setup-e2e'].needs, 'changes', 'setup-e2e.needs');
+	assertExact(jobs['test-e2e'].strategy['fail-fast'], false, 'test-e2e fail-fast');
+	assertList(jobs['merge-e2e-reports'].needs, ['changes', 'test-e2e'], 'merge-e2e-reports.needs');
+	const guards = jobs.guardrails.steps;
+	assertExact(guards.length, 12, 'guardrails step count');
+	assertList(
+		guards.slice(-4, -1),
+		[
+			nodeStep,
+			runStep(
+				'Prepare headless Chromium for lane cleanup tests',
+				script(
+					'set -euo pipefail',
+					'command -v zip',
+					'command -v unzip',
+					'bun run --filter frontend test:e2e:install-deps',
+					'bun run --filter frontend test:e2e:install-browser',
+				),
+			),
+			runStep('Build Check workflow shape gate', 'bun run test:build-check-shape'),
+		],
+		'guardrails browser prerequisites',
 	);
 
-	const upload = findStep(e2eSteps, 'Upload a11y blob report', 'test-e2e');
-	const uploadWith = withValues(upload, 'test-e2e a11y blob upload');
-	assertExact(
-		uploadWith.name,
-		`blob-report-a11y-desktop-${matrixShard}-of-${matrixTotal}`,
-		'test-e2e a11y blob artifact name',
+	const setup = jobs['setup-e2e'].steps;
+	const lane = jobs['test-e2e'].steps;
+	const results = 'CeraUI/apps/frontend/test-results';
+	const expected = `e2e-expected-${expression('github.run_attempt')}`;
+	const artifact = `e2e-lane-${E2E_REPORT_SUFFIX}`;
+	const diagnostic = expression('!cancelled()');
+	const upload = 'actions/upload-artifact@v7';
+	const download = 'actions/download-artifact@v8';
+	const required = { 'if-no-files-found': 'error', 'retention-days': 1 };
+	const scenario = { MOCK_SCENARIO: 'multi-modem-wifi' };
+	const auth = { ...scenario, E2E_PASSWORD: '12345678' };
+	const catalogs = 'bun run --filter @ceraui/i18n generate:i18n';
+	const seed = 'bun run scripts/ci/seed-e2e-auth.ts';
+	const cli = 'bun scripts/ci/run-e2e-lane.mjs';
+	const browser = [
+		'Resolve Playwright browser version',
+		'Cache Playwright browsers',
+		'Install Playwright browsers',
+	];
+	for (const [id, steps, names] of [
+		['setup-e2e', setup, [...browser, 'Prepare pinned srtla-send runtime']],
+		['test-e2e', lane, ['Install Playwright system dependencies', ...browser]],
+	]) {
+		assertList(
+			steps.slice(5, 9).map((step) => step.name),
+			names,
+			`${id} browser order`,
+		);
+		for (const step of steps.slice(5, 9)) {
+			assertExact(step.if, undefined, `${id} browser condition`);
+			assertExact(step.env, undefined, `${id} browser env`);
+		}
+	}
+	assertList(
+		setup.slice(9),
+		[
+			runStep('Frontend typecheck (svelte-check)', 'bun run --filter frontend check'),
+			runStep('Build frontend once', 'bun run build:frontend', { CERAUI_BUILD_ID: 'ci-e2e' }),
+			runStep(
+				'Bundle size report (initial-route JS gzip budget)',
+				'bun scripts/ci/bundle-report.mjs',
+			),
+			{
+				name: 'Upload frontend dist',
+				uses: upload,
+				with: { name: 'frontend-dist', path: 'CeraUI/dist/public/', ...required },
+			},
+			{
+				name: 'Upload srtla-send runtime',
+				uses: upload,
+				with: { name: SRTLA_RUNTIME_ARTIFACT, path: 'CeraUI/dist/ci-runtime/', ...required },
+			},
+			runStep(
+				'List independent E2E census and planned partitions',
+				script(
+					'set -euo pipefail',
+					catalogs,
+					`E2E_PASSWORD=12345678 ${seed}`,
+					`E2E_PASSWORD=12345678 ${cli} list`,
+				),
+				{ ...scenario, CERAUI_BUILD_ID: 'ci-e2e' },
+			),
+			{
+				name: 'Upload independent E2E census',
+				uses: upload,
+				with: { name: expected, path: `${results}/EXPECTED.json`, ...required },
+			},
+		],
+		'setup-e2e build and census',
 	);
+	const start = findStep(lane, 'Start E2E servers', 'test-e2e');
+	const stop = findStep(lane, 'Stop E2E servers', 'test-e2e');
+	assertIncludes(stop.run, 'kill "$(cat "$pidfile")"', 'test-e2e cleanup');
 	assertExact(
-		uploadWith.path,
-		`CeraUI/apps/frontend/test-results/blob-report-a11y-desktop-${matrixShard}-of-${matrixTotal}`,
-		'test-e2e a11y blob artifact path',
+		findStep(lane, 'Upload lane receipt and blobs', 'test-e2e').with.name,
+		artifact,
+		'functional blob artifact name',
+	);
+	assertList(
+		lane.slice(9),
+		[
+			{
+				name: 'Download frontend dist',
+				uses: download,
+				with: { name: 'frontend-dist', path: 'CeraUI/dist/public' },
+			},
+			{
+				name: 'Download srtla-send runtime',
+				uses: download,
+				with: { name: SRTLA_RUNTIME_ARTIFACT, path: 'CeraUI/dist/ci-runtime' },
+			},
+			runStep(
+				'Activate srtla-send runtime',
+				findStep(lane, 'Activate srtla-send runtime', 'test-e2e').run,
+			),
+			{
+				name: 'Download independent E2E census',
+				uses: download,
+				with: { name: expected, path: `${results}/reference` },
+			},
+			runStep('Generate source component catalogs', catalogs),
+			runStep('Seed E2E auth state', `E2E_PASSWORD=12345678 ${seed}`),
+			runStep(
+				'List unsharded project and restore seeded backend config',
+				script('set -euo pipefail', `${cli} list`, seed),
+				auth,
+			),
+			runStep(
+				'Check lane against independent E2E census',
+				'bun scripts/ci/build-check-contract.mjs --lane',
+			),
+			runStep(start.name, start.run),
+			runStep('Run accessibility then planned functional passes', `${cli} run`, auth),
+			{ name: stop.name, if: 'always()', 'working-directory': 'CeraUI', run: stop.run },
+			{
+				name: 'Upload E2E timing artifacts',
+				if: 'always()',
+				uses: upload,
+				with: {
+					name: `e2e-timing-${matrixProject}-${matrixShard}`,
+					path: script(`${results}/*.json`, `${results}/*.log`, `${results}/*-blob/`),
+					'if-no-files-found': 'ignore',
+				},
+			},
+			{
+				name: 'Upload lane receipt and blobs',
+				if: diagnostic,
+				uses: upload,
+				with: {
+					name: artifact,
+					path: `${results}/artifacts/${artifact}/`,
+					...required,
+				},
+			},
+		],
+		'test-e2e execution',
+	);
+	assertList(
+		jobs['merge-e2e-reports'].steps.slice(5),
+		[
+			{
+				name: 'Download lane receipts and blobs',
+				uses: download,
+				with: {
+					pattern: 'e2e-lane-*-of-*',
+					path: `${results}/artifacts`,
+					'merge-multiple': false,
+				},
+			},
+			{
+				name: 'Download independent E2E census',
+				if: diagnostic,
+				uses: download,
+				with: { name: expected, path: results },
+			},
+			{
+				name: 'Replay available reports and verify complete membership',
+				if: diagnostic,
+				'working-directory': 'CeraUI',
+				run: `${cli} merge`,
+			},
+			{
+				name: 'Upload rejected E2E archive diagnostics',
+				if: expression('failure() && !cancelled()'),
+				uses: upload,
+				with: {
+					name: `e2e-merge-diagnostic-${expression('github.run_attempt')}`,
+					path: `${results}/verified/diagnostic.json`,
+					'if-no-files-found': 'ignore',
+					'retention-days': 1,
+				},
+			},
+			{
+				name: 'Upload merged E2E report',
+				if: 'always()',
+				uses: upload,
+				with: {
+					name: 'e2e-html-report',
+					path: 'CeraUI/apps/frontend/playwright-report/',
+					'if-no-files-found': 'ignore',
+				},
+			},
+		],
+		'merge-e2e-reports verification',
 	);
 }
 
@@ -350,6 +616,46 @@ function assertChangesGate(jobs) {
 	// A second positive filter sharing this step would be ANDed by `every` and
 	// could never match a file; the `code` exclusion list must stand alone.
 	assertList(Object.keys(filters), ['code'], 'changes filter names');
+	assertList([permissions], [{ contents: 'read', 'pull-requests': 'read' }], 'changes permissions');
+	assertExact(
+		changes.outputs.impact,
+		expression("steps.impact.outputs.paths || 'null'"),
+		'changes impact',
+	);
+	const condition = expression(
+		"github.event_name == 'pull_request' && steps.filter.outputs.code == 'true'",
+	);
+	const visual = findStep(steps, 'Detect visual inputs', 'changes');
+	assertList(
+		steps,
+		[
+			{ name: 'Checkout', uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } },
+			{ name: filter.name, uses: filter.uses, id: filter.id, with: filterWith },
+			{ name: visual.name, uses: visual.uses, id: visual.id, with: visual.with },
+			{
+				name: 'Setup Bun for impact data',
+				if: condition,
+				uses: 'oven-sh/setup-bun@v2',
+				with: { 'bun-version': '1.4.5' },
+			},
+			{
+				name: 'Bound changed paths for E2E ordering',
+				id: 'impact',
+				if: condition,
+				'continue-on-error': true,
+				env: {
+					E2E_PATHS: expression('steps.visual.outputs.all_files'),
+					E2E_CHANGED_COUNT: expression('github.event.pull_request.changed_files'),
+				},
+				run: script(
+					'set -euo pipefail',
+					'paths="$(bun scripts/ci/e2e-plan.mjs impact)"',
+					`printf 'paths=%s\\n' "$paths" >> "$GITHUB_OUTPUT"`,
+				),
+			},
+		],
+		'changes steps',
+	);
 }
 
 function assertGatedJobs(jobs) {
@@ -366,12 +672,94 @@ function assertGatedJobs(jobs) {
 	}
 }
 
+function assertPackageSplit(root, backendSteps) {
+	const packages = root.jobs['package-contracts'];
+	assertExact(root.env.NODE_VERSION, '26', 'Build Check Node pin');
+	assertExact(root.defaults, undefined, 'Build Check defaults');
+	assertExact(packages.defaults, undefined, 'package-contracts defaults');
+	for (const id of ['test-be', 'package-contracts']) {
+		const job = root.jobs[id];
+		assertExact(job.needs, 'changes', `${id}.needs`);
+		assertExact(job['runs-on'], 'ubuntu-latest', `${id} runner`);
+		assertExact(job['continue-on-error'], undefined, `${id} failure policy`);
+	}
+
+	const setup = [
+		{
+			name: 'Checkout CeraUI',
+			uses: 'actions/checkout@v7',
+			with: { path: 'CeraUI', 'fetch-depth': 0 },
+		},
+		{
+			name: 'Setup Node.js',
+			uses: 'actions/setup-node@v7',
+			with: { 'node-version': expression('env.NODE_VERSION') },
+		},
+		{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@v2', with: { 'bun-version': '1.4.5' } },
+		{
+			name: 'Cache Bun install',
+			uses: 'actions/cache@v6',
+			with: {
+				path: '~/.bun/install/cache',
+				key: `${expression('runner.os')}-bun-store-${expression("hashFiles('CeraUI/bun.lock')")}`,
+				'restore-keys': `${expression('runner.os')}-bun-store-\n`,
+			},
+		},
+	];
+	const install = {
+		name: 'Install dependencies',
+		'working-directory': 'CeraUI',
+		run: 'bun install --frozen-lockfile',
+	};
+	assertList(backendSteps.slice(0, setup.length + 1), [...setup, install], 'test-be setup');
+	if (
+		backendSteps.some(
+			(step) =>
+				step.with?.path === '/var/lib/gems' ||
+				/ruby|fpm|release-package-contracts/iu.test(step.run),
+		)
+	) {
+		fail('test-be must not run packaging');
+	}
+	assertList(
+		packages.steps,
+		[
+			...setup,
+			{
+				name: 'Cache Ruby gems (fpm)',
+				uses: 'actions/cache@v6',
+				with: {
+					path: '/var/lib/gems',
+					key: `${expression('runner.os')}-ruby-gems-fpm-v1`,
+					'restore-keys': `${expression('runner.os')}-ruby-gems-fpm-\n`,
+				},
+			},
+			{
+				name: 'Install Ruby and FPM',
+				run: 'sudo apt-get update\nsudo apt-get install -y ruby-dev gcc g++\nsudo gem install --no-document fpm\n',
+			},
+			install,
+			{
+				name: 'Release/package contract gate',
+				'working-directory': 'CeraUI',
+				run: 'bun run test:release-package-contracts',
+			},
+		],
+		'package-contracts.steps',
+	);
+}
+
 function assertSummary(finalTest) {
 	assertExact(finalTest.if, expression('always()'), 'test summary condition');
+	assertExact(finalTest.defaults, undefined, 'test summary defaults');
+	assertExact(finalTest['continue-on-error'], undefined, 'test job failure policy');
 	assertList(finalTest.needs, SUMMARY_NEEDS, 'test.needs');
 	const steps = stepsOf(finalTest, 'test');
 	assertExact(steps.length, 1, 'test summary step count');
 	const verify = findStep(steps, 'Verify every gated job reported', 'test');
+	assertExact(verify.if, undefined, 'test summary step condition');
+	assertExact(verify['continue-on-error'], undefined, 'test summary failure policy');
+	assertExact(verify.shell, undefined, 'test summary shell');
 	const env = asRecord(verify.env, 'test summary env');
 	assertExact(
 		env.CODE_CHANGED,
@@ -384,16 +772,13 @@ function assertSummary(finalTest) {
 		'test summary visual input',
 	);
 	// A result this step never reads is a job whose failure it cannot see.
-	for (const jobId of SUMMARY_NEEDS) {
+	const results = SUMMARY_NEEDS.map((jobId) => {
 		const reference = /^[A-Za-z_][A-Za-z0-9_]*$/u.test(jobId)
 			? `needs.${jobId}.result`
 			: `needs['${jobId}'].result`;
-		assertIncludes(
-			String(env.RESULTS),
-			`${jobId}=${expression(reference)}`,
-			'test summary results',
-		);
-	}
+		return `${jobId}=${expression(reference)}`;
+	});
+	assertExact(env.RESULTS, results.join(' '), 'test summary results');
 	assertIncludes(
 		String(verify.run),
 		`if [ -n "${shellVar('failed')}" ]; then`,
@@ -430,7 +815,8 @@ function assertVisualLane(jobs) {
 	assertExact(filterWith['predicate-quantifier'] ?? 'some', 'some', 'visual OR quantifier');
 	assertExact(filterWith['list-files'], 'json', 'visual snapshot filenames');
 	const scopes = asRecord(YAML.parse(String(filterWith.filters)), 'visual scopes');
-	assertList(Object.keys(scopes), ['visual', 'snapshots'], 'visual scope names');
+	assertList(Object.keys(scopes), ['visual', 'snapshots', 'all'], 'visual scope names');
+	assertList(scopes.all, ['**'], 'changes all paths');
 	assertList(scopes.snapshots, ['apps/frontend/tests/e2e/**/*-snapshots/*.png'], 'snapshot scope');
 	if (asList(scopes.visual, 'visual paths').some((pattern) => pattern.startsWith('!'))) {
 		fail('visual paths must be a positive OR list');
@@ -619,7 +1005,6 @@ export function assertBuildCheckContract(source) {
 	const jobs = asRecord(root.jobs, 'workflow.jobs');
 	const setup = asRecord(jobs['setup-e2e'], 'setup-e2e');
 	const e2e = asRecord(jobs['test-e2e'], 'test-e2e');
-	const merge = asRecord(jobs['merge-e2e-reports'], 'merge-e2e-reports');
 	const finalTest = asRecord(jobs.test, 'test');
 	const frontendTest = asRecord(jobs['test-fe'], 'test-fe');
 	const mergeFrontend = asRecord(jobs['merge-fe-reports'], 'merge-fe-reports');
@@ -658,7 +1043,6 @@ export function assertBuildCheckContract(source) {
 	assertExact(laneDeps[0].if, undefined, 'test-e2e install-deps condition');
 	assertBrowserCache(setupSteps, 'setup-e2e');
 	assertBrowserCache(e2eSteps, 'test-e2e');
-	assertA11yShard(e2eSteps);
 	assertSrtlaRuntime(setupSteps, e2eSteps, backendSteps);
 	const catalogs = findStep(e2eSteps, 'Generate source component catalogs', 'test-e2e');
 	assertExact(catalogs.if, undefined, 'test-e2e catalog generation condition');
@@ -705,60 +1089,19 @@ export function assertBuildCheckContract(source) {
 		'test-be service contract command',
 	);
 
-	const functional = findStep(
-		e2eSteps,
-		'Functional E2E (screenshot-free, no @visual, a11y gated separately)',
-		'test-e2e',
-	);
-	assertIncludes(functional.run, `--project=${matrixProject}`, 'functional project');
-	assertIncludes(functional.run, `--shard=${matrixShard}/${totalShards}`, 'functional shard');
-	assertIncludes(functional.run, '--reporter=line,json,blob', 'functional reporters');
-	const functionalEnv = asRecord(functional.env, 'functional env');
-	assertExact(
-		functionalEnv.PLAYWRIGHT_BLOB_OUTPUT_DIR,
-		`test-results/blob-report-e2e-${E2E_REPORT_SUFFIX}`,
-		'functional blob output directory',
-	);
-	assertExact(
-		functionalEnv.PLAYWRIGHT_JSON_OUTPUT_NAME,
-		`test-results/e2e-${E2E_REPORT_SUFFIX}.json`,
-		'functional JSON output name',
-	);
-
-	const blobUpload = findStep(e2eSteps, 'Upload E2E blob report', 'test-e2e');
-	assertExact(blobUpload.uses, 'actions/upload-artifact@v7', 'blob upload action');
-	const blobWith = withValues(blobUpload, 'blob upload');
-	assertExact(
-		blobWith.name,
-		`blob-report-e2e-${E2E_REPORT_SUFFIX}`,
-		'functional blob artifact name',
-	);
-	assertExact(
-		blobWith.path,
-		`CeraUI/apps/frontend/test-results/blob-report-e2e-${E2E_REPORT_SUFFIX}`,
-		'functional blob artifact path',
-	);
-
-	assertList(merge.needs, ['changes', 'test-e2e'], 'merge-e2e-reports.needs');
-	const download = findStep(
-		stepsOf(merge, 'merge-e2e-reports'),
-		'Download blob reports',
-		'merge-e2e-reports',
-	);
-	assertExact(download.uses, 'actions/download-artifact@v8', 'blob download action');
-	const downloadWith = withValues(download, 'blob download');
-	assertExact(downloadWith.pattern, 'blob-report-*-of-*', 'blob download pattern');
-	assertExact(downloadWith['merge-multiple'], true, 'blob download merge-multiple');
-
 	assertChangesGate(jobs);
 	assertGatedJobs(jobs);
+	assertPackageSplit(root, backendSteps);
 	assertVisualLane(jobs);
 	assertSummary(finalTest);
 	assertFrontendShards(frontendTest, mergeFrontend, guardrails);
+	assertBrowserGraph(root);
 	return root;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === '--lane') {
+	await checkLane();
+} else if (import.meta.main) {
 	const target =
 		process.argv[2] ?? new URL('../../.github/workflows/build-check.yml', import.meta.url);
 	assertBuildCheckContract(await file(target).text());

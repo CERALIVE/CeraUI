@@ -49,6 +49,7 @@ export function createIngestLinkObservations() {
 	): ReadonlyMap<string, IngestLinkObservation> {
 		const observed = new Map<string, IngestLinkObservation>();
 		const links = frame?.links ?? [];
+		const proofRequired = frame?.wifi_proof_required === true;
 		const received = health?.sender;
 		for (const link of sample ? links : []) {
 			const peers = seenNames.get(link.iface);
@@ -83,27 +84,38 @@ export function createIngestLinkObservations() {
 				inventoryKind === "cellular";
 			// The device says a proof it gave is gone: nothing older may stand in.
 			const withdrawn = link.verified_kind === null;
-			const wifiCurrent =
+			const wifiAttested =
 				!withdrawn &&
 				fresh &&
-				!competing &&
-				!cellular &&
-				inventoryKind === "wifi";
+				link.wifi_incarnation !== undefined &&
+				link.wifi_incarnation === names?.wifiIncarnation?.(link.iface);
+			const wifiCurrent =
+				wifiAttested ||
+				(!proofRequired &&
+					!withdrawn &&
+					fresh &&
+					!competing &&
+					!cellular &&
+					inventoryKind === "wifi");
 			if (sample && !firstKinds.has(key)) {
 				const kind =
 					!link.link_id || !fresh || competing
 						? undefined
 						: cellular
 							? "cellular"
-							: wifiCurrent
+							: wifiCurrent && !proofRequired
 								? "wifi"
 								: undefined;
-				firstKinds.set(key, kind);
+				// A still-unidentified sender may later positively qualify as legacy.
+				if (!proofRequired || kind !== undefined) firstKinds.set(key, kind);
 			}
-			// The backend's adapter proof outranks the first-sight inventory guess.
-			const kind = withdrawn
-				? undefined
-				: (link.verified_kind ?? firstKinds.get(key));
+			// The backend display class outranks the first-sight inventory guess.
+			const inferred = link.verified_kind ?? firstKinds.get(key);
+			const kind = wifiAttested
+				? "wifi"
+				: withdrawn || (proofRequired && inferred === "wifi")
+					? undefined
+					: inferred;
 			if (
 				sample &&
 				kind === "cellular" &&
@@ -140,6 +152,11 @@ export function createIngestLinkObservations() {
 			observed.set(ingestLinkKey(link), {
 				kind,
 				wifiCurrent,
+				wifiAttested,
+				summaryKind:
+					fresh && !wifiAttested && link.link_id
+						? link.summary_kind
+						: undefined,
 				ethernetCurrent,
 				competing,
 				withdrawn,

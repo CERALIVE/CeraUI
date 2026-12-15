@@ -28,6 +28,40 @@ adapter row's `leaving` witness even if they missed the pending event and never
 received `getAdapterModes`. `leaving: null` means the prior mode is unknown.
 Older rows without that witness keep the existing fallbacks.
 
+Every Station request needs confirmation, including an unknown mode with a
+saved hotspot or a stale AP label on an older device. Station without an AP
+or a saved AP preference stays inert when already selected. Enable Hotspot
+and the mode picker never own consent together. Dismissing the picker cancels
+optional retries, not settlement on the original link.
+
+`wifi-adapter-modes.svelte.ts` invalidates the affected choice before reading
+`getAdapterModes` again. Mode and hotspot frames, same-link mutation replies,
+radio mode or token changes and expiry feed this rule even when no operation
+matches. Authenticated reconnect refreshes the whole offering. A pending or
+failed read cannot restore a stale prompt. Only the device's latest answer says
+whether Station is saved (no prompt) or Hotspot or Hybrid is saved (ask).
+
+`WifiModeAttempt` lives on the original command key. Only its reply, rejection
+or deadline settles admission. Broadcasts advance observed generations. The
+first matching start or mode-specific success takes precedence over provisional
+failures. A failure inherits the mode of the start it closes. Without a start,
+the reducer retains its generation until a compatible reply can identify it.
+A later change keeps its lock and result even if it finishes before that reply.
+Cleanup failures are public. Busy, missing-device, unsupported, unverified
+radio and channel refusals require a matching start and sequenced failure
+to become public, in either reply order. For `radio-changed` a matching
+publication can identify a missing start until another generation intervenes.
+Private refusals survive peer recovery. A pending echo alone is not proof.
+The protocol cannot distinguish identical overlapping same-mode attempts.
+The 30-second feedback window for an early AP failure starts when the accepted reply
+reveals it. A private refusal survives peer activity until expiry or a new
+local attempt. The row shows feedback only for its current radio key:
+withholding or restoring a token can hide feedback stored under another key.
+
+Known limit: when the device explicitly reports unknown, the fallback is
+Station and no AP preference is saved, Station stays inert despite having
+no selected marker. This differs from unknown with a saved AP, which asks.
+
 The Wi-Fi row and Hotspot Setup use the same transition lock. Setup remains
 readable, but start, stop, save and mode changes are disabled with the existing
 localized reason. A terminal event alone does not unlock a row still reporting
@@ -95,9 +129,9 @@ interface leaves Ethernet when it carries `router_cellular`, `usb_modem_net` or
 interface only through `modemRowEntry`, the same rule, so a stale modem frame
 cannot arm a second switch on an unmarked interface that reuses a retired veth's
 name. Names wrap across the whole destination, Bonded Links' `LinkBadge` row
-included, and a Network switch adds `RTL_SWITCH_THUMB`
-(`lib/components/custom/rtl-switch.ts`) so its checked thumb stays inside the
-track in Arabic; the switch primitive itself is CLI-managed and never edited.
+included. The shared RTL thumb rule in [`src/app.css`](../../src/app.css)
+(`html[dir='rtl'] [data-slot='switch-thumb'][data-state='checked']`) keeps checked
+switch thumbs inside their tracks in Arabic. The switch primitive is CLI-managed.
 The row hooks `data-net-row`, `data-net-row-title`, `data-net-row-dot`,
 `data-net-row-status`, `data-net-row-bond`, `data-net-row-body`,
 `data-net-row-actions` and `data-net-row-wide` are what

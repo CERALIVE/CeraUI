@@ -260,7 +260,9 @@ describe("a refused restoration releases the adapter holders", () => {
 			expect(attempts).toBe(2);
 			// Rewriting the files for labels could leave them half-updated.
 			expect(prepares).toBe(1);
-			expect(leases.verifiedLinkKind(row)).toBe("wifi");
+			expect(leases.wireLinkPresentation(row, false).verified_kind).toBe(
+				"wifi",
+			);
 		} finally {
 			for (const spy of spies) spy.mockRestore();
 			leases.setAdapterKindResolverForTest(null);
@@ -339,7 +341,9 @@ describe("a refused restoration releases the adapter holders", () => {
 					sender_pid: 7,
 					links: [{ ...row, conn_id: 0 } as never],
 				}));
-				expect(leases.verifiedLinkKind(row)).toBe("wifi");
+				expect(leases.wireLinkPresentation(row, false).verified_kind).toBe(
+					"wifi",
+				);
 			} finally {
 				for (const spy of spies) spy.mockRestore();
 				leases.setAdapterKindResolverForTest(null);

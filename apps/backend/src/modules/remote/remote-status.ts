@@ -54,11 +54,20 @@ function omitLocalWifiStatus(value: unknown): unknown {
 	return omitIncarnation(status);
 }
 
-function omitVerifiedKind(link: unknown): unknown {
-	if (typeof link !== "object" || link === null || !("verified_kind" in link)) {
+function omitLocalLinkEvidence(link: unknown): unknown {
+	if (
+		typeof link !== "object" ||
+		link === null ||
+		(!("verified_kind" in link) &&
+			!("wifi_incarnation" in link) &&
+			!("summary_kind" in link))
+	) {
 		return link;
 	}
-	const { verified_kind: _verifiedKind, ...remote } = link;
+	const remote = { ...link };
+	Reflect.deleteProperty(remote, "verified_kind");
+	Reflect.deleteProperty(remote, "wifi_incarnation");
+	Reflect.deleteProperty(remote, "summary_kind");
 	return remote;
 }
 
@@ -74,11 +83,17 @@ function omitLocalLinkClass(payload: object): object {
 		return payload;
 	}
 	const { links } = payload.linkTelemetry;
-	const remote = links.map(omitVerifiedKind);
-	if (remote.every((link, i) => link === links[i])) return payload;
+	const remote = links.map(omitLocalLinkEvidence);
+	if (
+		!("wifi_proof_required" in payload.linkTelemetry) &&
+		remote.every((link, i) => link === links[i])
+	)
+		return payload;
+	const linkTelemetry = { ...payload.linkTelemetry, links: remote };
+	Reflect.deleteProperty(linkTelemetry, "wifi_proof_required");
 	return {
 		...payload,
-		linkTelemetry: { ...payload.linkTelemetry, links: remote },
+		linkTelemetry,
 	};
 }
 

@@ -27,6 +27,7 @@ import {
 import type WebSocket from "ws";
 import {
 	type Framerate,
+	parseNamespacedRelayId,
 	type RelayProtocol,
 	type Resolution,
 	type RuntimeConfig,
@@ -37,6 +38,7 @@ import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import {
 	convertManualToRemoteRelay,
+	getRelayOwnerGeneration,
 	getRelays,
 } from "../remote/remote-relays.ts";
 import { noteStreamEnded } from "../system/idle-state.ts";
@@ -54,13 +56,16 @@ import { getAudioDevices } from "./audio.ts";
 import { getAudioMixActive, getAudioOffActive } from "./audio-mix-status.ts";
 import { getLastCapabilities, getSupportedTransports } from "./capabilities.ts";
 import { isCompositionSupported } from "./composition.ts";
-import { validateBitrate } from "./encoder.ts";
+import { noteBitratePreferenceWrite, validateBitrate } from "./encoder.ts";
 import { AUDIO_CODECS } from "./pipeline-sources.ts";
 import { searchPipelines } from "./pipelines.ts";
-import { noteSourceSelectionWrite } from "./sources.ts";
 import { resolveSrtla } from "./srtla.ts";
 import { acceptStartAudio, type StartAudio } from "./start-audio.ts";
 import { mergePersistedStartConfig } from "./start-config-merge.ts";
+import {
+	assertStreamLaunchOwnership,
+	currentProfileRestart,
+} from "./stream-launch-ownership.ts";
 import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
 
 export type StartMessage = { start: ConfigParameters };
@@ -244,6 +249,11 @@ export async function validateConfig(
 		throw new Error("Invalid SRT latency");
 	params.srt_latency = Math.max(validated.srt_latency, SRTLA_MIN_LATENCY_MS);
 
+	const relays = getRelays();
+	const ownerGeneration = getRelayOwnerGeneration();
+	const accountId = params.relay_account
+		? parseNamespacedRelayId(params.relay_account).serverId
+		: undefined;
 	const { srtlaAddr, srtlaPort, streamid } = resolveStreamEndpoint(
 		{
 			...(params.relay_server !== undefined
@@ -268,25 +278,50 @@ export async function validateConfig(
 				? { relay_protocol: params.relay_protocol }
 				: {}),
 		},
-		getRelays(),
+		relays,
 		config.relay_protocol,
 		{ ristAvailable: getSupportedTransports().includes(RIST_TRANSPORT) },
 	);
+	const usesManualStreamId = Boolean(params.relay_streamid_override);
+	const relaySelectionCurrent =
+		relays && params.relay_server
+			? () => {
+					const current = getRelays();
+					if (!current || getRelayOwnerGeneration() !== ownerGeneration)
+						return false;
+					if (accountId === undefined) return true;
+					const account = current.accounts[accountId];
+					return (
+						account !== undefined &&
+						!account.disabled &&
+						(usesManualStreamId || account.ingest_key === streamid)
+					);
+				}
+			: undefined;
 
-	return { pipeline, srtlaAddr, srtlaPort, streamid };
+	return { pipeline, srtlaAddr, srtlaPort, streamid, relaySelectionCurrent };
 }
 
 export async function updateConfig(
 	requestedParams: ConfigParameters,
 	startAudio: StartAudio = acceptStartAudio(requestedParams),
+	video?: StartVideo,
 ) {
 	// Every start is a partial update over the persisted stream config. Keep the
 	// merge at this shared seam: UI starts arrive through session.start, while a
 	// set-profile reconnect calls it directly with {}. Parsing through the wire
 	// schema projects only stream fields, so credentials in runtime config can
 	// never ride the applied start object.
-	const params: ConfigParameters = {
-		...mergePersistedStartConfig(getConfig(), requestedParams),
+	const saved = video?.saved ?? structuredClone(getConfig());
+	const writtenLatency = currentProfileRestart()?.firstWritten?.latencyMs;
+	const launchConfig =
+		writtenLatency === undefined
+			? saved
+			: { ...saved, srt_latency: writtenLatency };
+	const params = {
+		...launchConfig,
+		...mergePersistedStartConfig(launchConfig, requestedParams),
+		...video?.routing,
 		...startAudio.config,
 	};
 
@@ -295,27 +330,28 @@ export async function updateConfig(
 		srtlaAddr: initialAddr,
 		srtlaPort,
 		streamid,
+		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 
 	const srtlaAddr = await resolveSrtla(initialAddr);
+	assertStreamLaunchOwnership();
+	if (relaySelectionCurrent?.() === false)
+		throw new Error("Relay selection changed during Start");
+	if (video?.commitBootstrap !== undefined) {
+		await video.commitBootstrap();
+		assertStreamLaunchOwnership();
+		if (relaySelectionCurrent?.() === false)
+			throw new Error("Relay selection changed during Start");
+	}
 	const config = getConfig();
 	// Save the updated config
-	config.pipeline = params.pipeline;
-	config.max_br = params.max_br;
-	config.srt_latency = params.srt_latency;
-	config.bitrate_overlay = params.bitrate_overlay;
-
-	if (params.resolution !== undefined) config.resolution = params.resolution;
-	if (params.framerate !== undefined) config.framerate = params.framerate;
-
-	// Device-first source: the procedure pre-resolved it to pipeline (persisted
-	// above) + selected_video_input, which follows the source verbatim here —
-	// undefined deliberately CLEARS a stale capture input for a non-capture source.
-	if (params.source !== undefined) {
-		config.source = params.source;
-		config.selected_video_input = params.selected_video_input;
-		noteSourceSelectionWrite(params.source);
+	if (config.max_br === saved.max_br) {
+		noteBitratePreferenceWrite(config);
+		config.max_br = params.max_br;
 	}
+	if (writtenLatency === undefined && config.srt_latency === saved.srt_latency)
+		config.srt_latency = params.srt_latency;
+	config.bitrate_overlay = params.bitrate_overlay;
 
 	// Anything saved since the press is the next Start's and stays.
 	const { asrc, acodec, ...audio } = startAudio.unsaved();
@@ -352,5 +388,26 @@ export async function updateConfig(
 	saveConfig();
 	broadcastConfig(config);
 
-	return { pipeline, srtlaAddr, srtlaPort, streamid };
+	const snapshot: RuntimeConfig = {
+		...params,
+		composition: params.composition ?? undefined,
+		video_codec: params.video_codec ?? undefined,
+	};
+	return {
+		pipeline,
+		srtlaAddr,
+		srtlaPort,
+		streamid,
+		snapshot,
+		relaySelectionCurrent,
+	};
+}
+
+export interface StartVideo {
+	readonly saved: RuntimeConfig;
+	readonly routing?: Pick<
+		RuntimeConfig,
+		"source" | "pipeline" | "selected_video_input" | "source_stable_id"
+	>;
+	readonly commitBootstrap?: () => Promise<void>;
 }

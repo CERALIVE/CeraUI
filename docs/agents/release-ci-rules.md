@@ -11,10 +11,9 @@ It inherits read-only contents permission and workflow cancellation, pins Bun
 The required `test` summary depends on this job and reads its result; failure,
 cancellation or a code-change skip therefore fails the summary.
 
-Workflow expectation change: `GATED_JOBS` previously contained `test-fe`,
-`merge-fe-reports`, `guardrails`, `test-be`, `setup-e2e`, `test-e2e`,
-`merge-e2e-reports`, `build` (8). It now inserts `journal-conformance` after
-`test-be` (9). The required `test` summary lists 11 dependencies and 11
+Build Check has 13 jobs. The ten code jobs include `journal-conformance` and
+`package-contracts`, which runs `bun run test:release-package-contracts`
+independently of `test-be`. The `test` summary lists 12 dependencies and 12
 results, including `changes` and the independently path-gated `test-visual`
 job. The workspace CI manifest must model the additional job and run steps.
 
@@ -34,12 +33,23 @@ Rebase onto `origin/<canonical>` between waves (Rule B); conflicts STOP-and-surf
 R2 is a COMPLEMENT to Rule C ("one focused PR per repo"), not an override.
 
 The Build Check E2E topology is intentionally split: `setup-e2e` builds and
-uploads the frontend and caches only Playwright browser binaries, while four
+uploads the frontend and caches only Playwright browser binaries, while eight
 isolated runners install their own Playwright OS dependencies: desktop shards
-1–3 and mobile shard 1. The matrix `include` row carries each project's `total`
-so the functional command and `-of-<total>` blob artifact names remain
-project-correct. Browser cache keys use the exact installed Playwright CLI
-version, and the four lanes retain unique blob artifacts for the merged report. The
+1 to 5 and mobile shards 1 to 3. The matrix `include` row carries each project's
+`total` so the functional command and `-of-<total>` blob artifact names remain
+project-correct. Setup lists an independent census and lane plan. Each lane
+checks its own listing and plan against that census, then runs its planned
+passes; desktop 1 also runs accessibility. Missing or invalid calibration
+selects native sharding. Merge replays the lane blobs and, when it accepts
+the archives, verifies membership against the census; a rejected archive
+fails the job, and a partial HTML report can exist either way. The
+guardrails suite needs Linux, Node 26, zip, unzip and headless Chromium. If
+the census or plan check refuses, use **Re-run all jobs** or push a new
+commit; never mix artifacts from different attempts. Tools, recovery,
+calibration, upgrades and rollback: [E2E CI](../E2E-CI.md). Browser
+cache keys use the exact
+installed Playwright CLI version, and the eight lanes retain unique blob
+artifacts for the merged report. The
 setup job also downloads the published `srtla` 4.2.0 amd64 `.deb`,
 verifies its pinned SHA-256 and Debian package metadata, extracts only its runtime
 payload, and uploads that payload as a one-day artifact. The backend unit lane
@@ -114,10 +124,11 @@ Four further Build Check facts, all landed 2026-08-14:
 - **`setup-e2e` typechecks and measures before it uploads**: `bun run --filter
   frontend check` gates the build, and `bun scripts/ci/bundle-report.mjs` fails
   the job when the initial-route JS gzip set exceeds its documented budget.
-- **The e2e exclusion tag list lives in TWO files** — the root `test:e2e` script
-  and the Functional E2E step's `--grep-invert`. Both carry
-  `@visual|@a11y|@gallery|@premigration-upgrade`; change one and you must change
-  the other (and the workspace manifest legs with it).
+- **The e2e exclusion tag list lives in THREE places**: the root `test:e2e`
+  script in `package.json`, the lane command in `scripts/ci/run-e2e-lane.mjs`,
+  and the standalone census listing in `scripts/ci/e2e-receipts.mjs`. Each
+  passes `--grep-invert` with `@visual|@a11y|@gallery|@premigration-upgrade`.
+  Change all three together, and the workspace manifest legs with them.
 
 The additional `test-visual` job uses its own positive OR scope and a
 digest-pinned rendering image. It consumes `setup-e2e` artifacts and runs the
@@ -164,5 +175,5 @@ matrix plus two sibling jobs, and five properties of that split are load-bearing
   deliberately does not, so the only thing keeping that gate in CI is the explicit
   `guardrails` step. `scripts/ci/build-check-contract.mjs` asserts it, along with
   the shard width, the `VITEST_SHARD` spec, both upload flags, the artifact name
-  template, and the six-way `test.needs` closure.
+  template, and the full `test.needs` closure.
 

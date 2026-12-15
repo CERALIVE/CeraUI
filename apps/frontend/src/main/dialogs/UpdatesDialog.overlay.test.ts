@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	initSubscriptions,
 	resetState,
-} from "../../lib/rpc/subscriptions.svelte.ts";
+} from "../../lib/rpc/subscriptions.svelte";
 import Layout from "../Layout.svelte";
 import UpdatesDialog from "./UpdatesDialog.svelte";
 
@@ -84,6 +84,30 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	resetState();
+});
+
+it("shows a retry's lower install percentage even if the previous result was missed", async () => {
+	const frame = (run: number, percent: number) => {
+		const progress = {
+			run,
+			percent,
+			total: 1,
+			downloading: 0,
+			unpacking: 0,
+			setting_up: 1,
+		};
+		transport.message?.("status", {
+			updating: progress,
+			update_state: { kind: "installing", progress },
+		});
+	};
+	frame(1000, 75);
+	const { findByTestId } = render(UpdatesDialog, { open: true });
+	const phase = await findByTestId("update-package-phase");
+	expect(phase.textContent).toBe("Installing · 75%");
+	frame(2000, 25);
+	flushSync();
+	expect(phase.textContent).toBe("Installing · 25%");
 });
 
 it("retracts the global overlay on the atomic refusal and preserves that clear on later omission", async () => {

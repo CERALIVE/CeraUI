@@ -24,6 +24,8 @@ import {
 	ipForConnId,
 	isLinkTelemetryActive,
 	linkTelemetryStatus,
+	onLinkTelemetrySnapshot,
+	registerSrtlaBond,
 	registerSrtlaIpList,
 	resetLinkTelemetryBroadcastState,
 	setControlClientFactoryForTest,
@@ -32,6 +34,7 @@ import {
 	startLinkTelemetry,
 	stopLinkTelemetry,
 } from "../modules/streaming/link-telemetry.ts";
+import { buildLinkRows } from "../modules/streaming/link-telemetry-rows.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
 
@@ -284,6 +287,34 @@ describe("watch lifecycle + null propagation", () => {
 });
 
 describe("ingestion + mapping + payload shape", () => {
+	test.each([
+		{ iface: "eth9", linkId: "old-port", attested: true },
+		{ iface: "eth10", linkId: "old-port", attested: false },
+		{ iface: "eth9", linkId: "new-port", attested: false },
+	])(
+		"keeps class authority on the exact sender identity: $iface $linkId",
+		({ iface, linkId, attested }) => {
+			registerSrtlaBond([{ ip: "192.0.2.9", iface, linkId }]);
+			const presentation = {
+				verified_kind: "ethernet",
+				summary_kind: "ethernet",
+			} as const;
+			const [row] = buildLinkRows(
+				snapshot([{ iface: "eth9", link_id: "old-port" }]),
+				false,
+				false,
+				() => presentation,
+			);
+			expect(row).toMatchObject({
+				iface,
+				link_id: linkId,
+				verified_kind: "ethernet",
+			});
+			if (attested) expect(row).toHaveProperty("summary_kind", "ethernet");
+			else expect(row).not.toHaveProperty("summary_kind");
+		},
+	);
+
 	test("live snapshot maps conn_id to the correct iface name", () => {
 		const w = captureWatch();
 		const ipToIface: Record<string, string> = {
@@ -699,6 +730,52 @@ describe("broadcastLinkTelemetryIfChanged — status flow integration", () => {
 	});
 });
 
+describe("sender snapshot publication", () => {
+	// The sender reports once a second; the 5 s heartbeat used to be the only
+	// publisher, so a Start-time snapshot stayed on screen for up to 5 s.
+	test("each fresh snapshot is published as it arrives; a silent tick is left to the heartbeat", async () => {
+		const published: Array<number | undefined> = [];
+		const unsubscribe = onLinkTelemetrySnapshot(() => {
+			published.push(buildLinkTelemetry()?.links[0]?.nak_count);
+		});
+		try {
+			const fake = fakeControlClient({ methods: ["subscribe", "unsubscribe"] });
+			setControlClientFactoryForTest(async () => fake.client);
+			setIfaceResolverForTest(() => "usb0");
+			startLinkTelemetry("/tmp/stats.json", ["10.0.0.1"], {
+				watch: captureWatch().watch,
+				controlSocket: "/tmp/srtla-send-control-9000.sock",
+			});
+			await fake.subscribed;
+			fake.emit(snapshot([{ conn_id: "0", nak_count: 1 }]));
+			// A dropped subscription is no new reading.
+			fake.emit(null);
+			stopLinkTelemetry();
+
+			const poll = captureWatch();
+			startLinkTelemetry("/tmp/stats.json", ["10.0.0.1"], {
+				watch: poll.watch,
+			});
+			poll.emit(snapshot([{ conn_id: "0", nak_count: 2 }]));
+			poll.emit(null);
+
+			expect(published).toEqual([1, 2]);
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	test("main.ts hands each sender snapshot to stream health and the status flow", async () => {
+		const main = await Bun.file(new URL("../main.ts", import.meta.url)).text();
+		expect(main).toContain(
+			"onLinkTelemetrySnapshot(broadcastHealthIfChanged);",
+		);
+		expect(main).toContain(
+			"onLinkTelemetrySnapshot(broadcastLinkTelemetryIfChanged);",
+		);
+	});
+});
+
 describe("control-socket subscription cutover + airtight file-poll fallback", () => {
 	test("a new browser's status pull sees silent sender data as stale until a new observation", async () => {
 		let now = Date.now();
@@ -983,8 +1060,10 @@ describe("verified link class", () => {
 		// Shown earlier, unprovable now: said explicitly, not left absent.
 		expect(kind()).toBeNull();
 		fake.emit(reading(true));
+		expect(kind()).toBeNull();
+		await flushCutover();
 		expect(kind()).toBe("wifi");
-		expect(getStatsCalls).toBe(1);
+		expect(getStatsCalls).toBe(2);
 
 		now += SENDER_TELEMETRY_STALE_MS + 1;
 		expect(buildLinkTelemetry()?.links[0]?.stale).toBe(true);

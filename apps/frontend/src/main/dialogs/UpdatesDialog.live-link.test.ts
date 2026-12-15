@@ -91,8 +91,7 @@ beforeAll(() => {
 });
 
 const NO_NEWER = "No newer system image has been found.";
-const NOT_KNOWN =
-	"It is not known yet whether a newer system image is available.";
+const NOT_KNOWN = "Update availability unknown.";
 
 function nothingFound(at: number): UpdateDetails {
 	return deviceDetails({ checkedAt: at, candidate: null });

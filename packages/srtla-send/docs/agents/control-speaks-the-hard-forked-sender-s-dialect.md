@@ -30,7 +30,10 @@ Three things are load-bearing and were each verified live against
   file document's shape, mirroring the producer's own `conns_from_stats`
   (`src/telemetry_doc.rs`) field for field — including the
   `base_score × quality_multiplier` weight normalization and its equal-share
-  fallback for a bond with no capacity signal yet.
+  fallback for a bond with no capacity signal yet. Each `stats.update` also
+  hands the observer two counts the projection drops: links that are connected
+  and not timed out, and links the sender has timed out. A link that is
+  neither is still registering.
 
 The connection is a demultiplexer, not a single-slot line handler: a live
 subscription holds the socket for the rest of its life, so responses are routed

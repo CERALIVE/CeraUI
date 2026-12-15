@@ -40,8 +40,10 @@ import {
 	getCapabilities,
 } from "../modules/streaming/capabilities.ts";
 import {
+	getEngineDeviceCache,
 	getSourcesMessage,
 	refreshEngineDeviceCache,
+	refreshSourcesForHotplug,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
@@ -176,6 +178,35 @@ describe("setMockDeviceAttached seam (C7)", () => {
 				| undefined
 		)?.sources;
 		expect(sources?.find((s) => s.id === USB_INPUT_ID)?.lost).toBe(true);
+	});
+
+	test("a camera detached while an overtaken hotplug is still owed does not come back with the next probe", async () => {
+		const hotplugAnswer =
+			Promise.withResolvers<ReturnType<typeof getMockEngineDevices>>();
+		const hotplugProbing = Promise.withResolvers<void>();
+		// A hotplug observes the scenario with usb attached; its probe is still out.
+		const hotplug = refreshSourcesForHotplug([], {
+			fetchEngineDevices: () => {
+				hotplugProbing.resolve();
+				return hotplugAnswer.promise;
+			},
+		});
+		await hotplugProbing.promise;
+		setMockDeviceAttached(USB_INPUT_ID, false);
+		hotplugAnswer.resolve(getMockEngineDevices());
+		await hotplug;
+
+		// The next current probe, such as a Start's camera probe.
+		await refreshEngineDeviceCache({
+			fetchEngineDevices: async () => getMockEngineDevices(),
+		});
+
+		const row = getSourcesMessage().sources.find((s) => s.id === USB_INPUT_ID);
+		expect({
+			cached: getEngineDeviceCache().some((d) => d.input_id === USB_INPUT_ID),
+			lost: row?.lost,
+			available: row?.available,
+		}).toEqual({ cached: false, lost: true, available: false });
 	});
 
 	test("resetMockState() restores attachment", () => {

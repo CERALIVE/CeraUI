@@ -3,6 +3,8 @@ import { cleanup, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { STALE_THRESHOLD_MS } from "$lib/stores/hud/constants";
+
 import { en } from "./helpers/catalog";
 
 vi.mock("$lib/components/custom/IngestStats.svelte", async () => ({
@@ -181,6 +183,69 @@ describe("LiveCockpit — active audio device loss banner", () => {
 });
 
 describe("LiveCockpit — all-links-down banner", () => {
+	it("allows one bounded registration window for a newly started bond", async () => {
+		vi.useFakeTimers();
+		try {
+			const { rerender, queryByTestId, getByTestId } = render(
+				LiveCockpit,
+				baseProps({ isStreaming: false, optimismState: "starting" }),
+			);
+			await rerender({
+				isStreaming: true,
+				optimismState: "idle",
+				telemetry: { links: [link(false)], active_links: 0 },
+			});
+			expect(queryByTestId("all-links-down-banner")).toBeNull();
+
+			vi.advanceTimersByTime(STALE_THRESHOLD_MS - 1);
+			await rerender({ telemetry: { links: [link(false)], active_links: 0 } });
+			expect(queryByTestId("all-links-down-banner")).toBeNull();
+
+			vi.advanceTimersByTime(1);
+			await tick();
+			expect(getByTestId("all-links-down-banner").getAttribute("role")).toBe(
+				"alert",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("alarms immediately after a connected link drops and resets for the next Start", async () => {
+		vi.useFakeTimers();
+		try {
+			const down = { links: [link(false)], active_links: 0 };
+			const { rerender, queryByTestId, getByTestId } = render(
+				LiveCockpit,
+				baseProps({ isStreaming: false, optimismState: "starting" }),
+			);
+			await rerender({
+				isStreaming: true,
+				optimismState: "idle",
+				telemetry: { ...down, active_links: 1 },
+			});
+			expect(queryByTestId("all-links-down-banner")).toBeNull();
+			await rerender({ telemetry: down });
+			expect(getByTestId("all-links-down-banner").getAttribute("role")).toBe(
+				"alert",
+			);
+			await rerender({
+				isStreaming: false,
+				summaryMode: true,
+				telemetry: null,
+			});
+			await rerender({ optimismState: "starting", summaryMode: false });
+			await rerender({
+				isStreaming: true,
+				optimismState: "idle",
+				telemetry: down,
+			});
+			expect(queryByTestId("all-links-down-banner")).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("reports observation loss, not a dead bond, when every link is stale", async () => {
 		const { getByTestId, queryByTestId } = render(
 			LiveCockpit,

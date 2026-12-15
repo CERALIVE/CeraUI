@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import type { UpdateCapabilities } from "@ceraui/rpc/schemas";
+import {
+	kernelUpdateFailureReasonSchema,
+	type UpdateCapabilities,
+} from "@ceraui/rpc/schemas";
 import {
 	createKernelRuntime,
 	defaultKernelEffects,
@@ -241,6 +244,9 @@ test("an unowned or unreadable recovery unit refuses another recovery", async ()
 		phase: "kernel-staging",
 		failureReason: "kernel_stage_ownership_unknown",
 	});
+	expect(kernelUpdateFailureReasonSchema.parse(f.state().failureReason)).toBe(
+		"kernel_stage_ownership_unknown",
+	);
 	expect(f.recoveries).toEqual([]);
 	expect(f.lane.busy()).toBe(true);
 	expect(await f.lane.install(true)).toBe(false);
@@ -570,6 +576,9 @@ test("a lost submission reply whose unit never started is retried only after the
 		phase: "kernel-failed",
 		failureReason: "kernel_interrupted_reconnect",
 	});
+	expect(kernelUpdateFailureReasonSchema.parse(f.state().failureReason)).toBe(
+		"kernel_interrupted_reconnect",
+	);
 	expect(f.recoveries).toEqual([owner.id]);
 	f.advance(KERNEL_RECOVERY_RETRY_MS);
 	await f.lane.reconcile();

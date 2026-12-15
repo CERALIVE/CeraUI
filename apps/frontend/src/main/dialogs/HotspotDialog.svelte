@@ -44,6 +44,7 @@ import {
 	Wifi,
 } from '@lucide/svelte';
 import { onDestroy, untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 
 import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
@@ -60,13 +61,11 @@ import {
 	confirmOperation,
 	getOperationPhase,
 	getOperationReason,
-	getOperationTarget,
 	osCommand,
 } from '$lib/rpc/async-operation.svelte';
-import { rpc } from '$lib/rpc/client';
 import { hotspotIsActive, hotspotToggleConfirmed } from '$lib/rpc/os-toggle-predicates';
 import { getLinkEpoch } from '$lib/rpc/session-epoch.svelte';
-import { getWifiAdapterModeEntry } from '$lib/rpc/wifi-adapter-modes.svelte';
+import { getWifiAdapterModeEntry, wifiModeRpc } from '$lib/rpc/wifi-adapter-modes.svelte';
 import { withWifiConfigReceipt, withWifiStartReceipt } from '$lib/rpc/wifi-status-receipt';
 import { cn } from '$lib/utils';
 import HotspotActivationConfirm from '$main/network/HotspotActivationConfirm.svelte';
@@ -76,12 +75,11 @@ import {
 	actionableWifiModeConsequence,
 	deriveWifiAdapterModeView,
 	type WifiModeConfirmation,
-	wifiModeFrom,
-	wifiModeTarget,
 } from '$main/network/wifi-adapter-mode-view';
 import { withWifiEntryRetry } from '$main/network/wifi-entry-request';
+import { wifiModeOperation } from '$main/network/wifi-mode-operation';
 import { sameWifiRadio, type WifiRadioBinding, wifiRadioChanged } from '$main/network/wifi-radio-binding';
-import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey, wifiModeOpKey } from '$main/network/wifi-station-lock';
+import { deriveWifiStationLock, wifiHotspotConfigOpKey, wifiHotspotOpKey } from '$main/network/wifi-station-lock';
 
 import {
 	deriveHotspotRadioTruth,
@@ -118,6 +116,9 @@ let admissionOwner: WifiRadioBinding | undefined;
 let saveReceiptOwner: WifiRadioBinding | undefined;
 let configAdmissionKey = $state<string>();
 let startAdmission = $state.raw<{ readonly key: string; readonly controller: AbortController }>();
+// A start's failure toast is retired with its inline refusal by the next start
+// on the same radio (op key); this dialog stays mounted across radio picks.
+const startRefusalToasts = new SvelteMap<string, ReturnType<typeof toast.error>>();
 
 function capture(): WifiRadioBinding {
 	return { device: deviceId, incarnation: radioToken, link: getLinkEpoch(), session: ownerSession };
@@ -144,16 +145,14 @@ function ownsAdmission(binding: WifiRadioBinding): boolean {
 
 // The shared adapter-mode derivation. `undefined` only while the dialog has no
 // interface to describe — never a fallback rendering of its own.
+const modeOperation = $derived(wifiModeOperation(deviceId, radioToken));
 const modeView = $derived(
 	iface
 		? deriveWifiAdapterModeView({
 				device: deviceId,
 				iface,
 				entry: getWifiAdapterModeEntry(deviceId),
-				phase: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
-				target: wifiModeTarget(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
-				from: wifiModeFrom(getOperationTarget(wifiModeOpKey(deviceId, radioToken))),
-				failureReason: getOperationReason(wifiModeOpKey(deviceId, radioToken)),
+				...modeOperation,
 			})
 		: undefined,
 );
@@ -168,7 +167,7 @@ const togglePhase = $derived(getOperationPhase(toggleKey));
 const toggling = $derived(togglePhase === 'pending');
 const stationLock = $derived(deriveWifiStationLock({
 	hotspot: togglePhase,
-	mode: getOperationPhase(wifiModeOpKey(deviceId, radioToken)),
+	mode: modeOperation.phase,
 	status: iface,
 }));
 const stationLockReason = $derived(stationLock.reasonKey === undefined
@@ -176,6 +175,8 @@ const stationLockReason = $derived(stationLock.reasonKey === undefined
 const configuring = $derived(getOperationPhase(configKey) === 'pending');
 const configFailure = $derived(getOperationReason(configKey));
 const toggleFailure = $derived(getOperationReason(toggleKey));
+const radioNotIdleMessage = () =>
+	m['network.wifiMode.error.hotspotRadioNotIdle']({ button: m['network.status.enableHotspot']() });
 const followsStationChannel = $derived(
 	modeView?.desiredMode === 'hybrid' && iface?.capabilities?.staApCombo.sameChannelOnly === true,
 );
@@ -393,7 +394,7 @@ async function handleSave() {
 			const result = await withWifiEntryRetry(original,
 				(incarnation, unobserved) => withWifiConfigReceipt(
 					{ device: original.device, incarnation },
-					() => rpc.wifi.hotspotConfigure({ ...input, incarnation }),
+					() => wifiModeRpc.hotspotConfigure({ ...input, incarnation }),
 					{ signal: controller.signal, unobserved },
 				),
 				{
@@ -439,7 +440,7 @@ async function handleToggle() {
 		await osCommand({
 			key: toggleKey,
 			target: 'station',
-			rpc: () => rpc.wifi.hotspotStop({
+			rpc: () => wifiModeRpc.hotspotStop({
 				device: binding.device,
 				...(binding.incarnation !== undefined ? { incarnation: binding.incarnation } : {}),
 			}),
@@ -462,6 +463,9 @@ async function startConfirmed(incarnation: string) {
 	startRefused = undefined;
 	const controller = beginAdmission(original);
 	const key = wifiHotspotOpKey(original.device, incarnation);
+	const priorRefusal = startRefusalToasts.get(key);
+	if (priorRefusal !== undefined) toast.dismiss(priorRefusal);
+	startRefusalToasts.delete(key);
 	let correlated = false;
 	let replaced = false;
 	const ownsStart = () => admission === controller && !controller.signal.aborted && ownsAdmission(original);
@@ -475,7 +479,7 @@ async function startConfirmed(incarnation: string) {
 			startAdmission = { key, controller };
 			const result = await withWifiEntryRetry(original,
 				(token) => withWifiStartReceipt(original.device,
-					(attempt) => rpc.wifi.hotspotStart({ device: original.device, incarnation: token, attempt }),
+					(attempt) => wifiModeRpc.hotspotStart({ device: original.device, incarnation: token, attempt }),
 					controller.signal,
 				),
 				{
@@ -497,11 +501,16 @@ async function startConfirmed(incarnation: string) {
 				if (startRefused === 'radio-changed') reopenStartGate();
 			}
 		},
-		failMessage: (result) => wifiFailureReason(result ?? {}) === 'hybrid-channel-not-permitted'
-			? m['network.wifiMode.error.hybridChannelNotPermitted']()
-			: result?.error === 'radio-unverified'
-			? m['hotspotConfirm.radioUnverified']() : m["network.os.operationFailed"](),
+		failMessage: (result) => {
+			switch (wifiFailureReason(result ?? {})) {
+				case 'hotspot-radio-not-idle': return radioNotIdleMessage();
+				case 'hybrid-channel-not-permitted': return m['network.wifiMode.error.hybridChannelNotPermitted']();
+				case 'radio-unverified': return m['hotspotConfirm.radioUnverified']();
+				default: return m["network.os.operationFailed"]();
+			}
+		},
 		busyMessage: () => m["network.os.deviceBusy"](),
+		onFailureToast: (id) => { startRefusalToasts.set(key, id); },
 	});
 	if (startAdmission?.controller === controller) startAdmission = undefined;
 }
@@ -559,7 +568,9 @@ async function copyPassword() {
 				{radioReason ? m['hotspotConfigurator.radioUnverified']() : m['hotspotConfirm.bindingUnsupported']()}
 			</p>
 		{/if}
-		{#if configFailure === 'hybrid-channel-not-permitted' || toggleFailure === 'hybrid-channel-not-permitted'}
+		{#if toggleFailure === 'hotspot-radio-not-idle'}
+			<p class="text-muted-foreground text-xs" role="status">{radioNotIdleMessage()}</p>
+		{:else if configFailure === 'hybrid-channel-not-permitted' || toggleFailure === 'hybrid-channel-not-permitted'}
 			<p class="text-muted-foreground text-xs" role="status">{m['network.wifiMode.error.hybridChannelNotPermitted']()}</p>
 		{:else if configFailure === 'radio-unverified'}
 			<p class="text-muted-foreground text-xs" role="status">{m['hotspotConfigurator.radioUnverified']()}</p>

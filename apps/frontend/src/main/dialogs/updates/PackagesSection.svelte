@@ -36,6 +36,7 @@ import ActionOutcomeBand from './ActionOutcomeBand.svelte';
 import PackagesSummary from './PackagesSummary.svelte';
 
 interface Props {
+	combined?: boolean;
 	surface: Pick<UpdateSurface, 'packagesReady' | 'packagesOutcome' | 'installPackages' | 'observeLegacy' | 'pending'>;
 	clock?: UpdateCheckClockSummary;
 	autoEnabled?: boolean;
@@ -43,7 +44,7 @@ interface Props {
 	wifiRadioLabel?: ((ifname: string) => string | undefined) | undefined;
 }
 
-let { surface, clock, autoEnabled, aptTransport, wifiRadioLabel }: Props = $props();
+let { surface, clock, autoEnabled, aptTransport, wifiRadioLabel, combined = false }: Props = $props();
 
 const updateState = $derived(getUpdateState());
 const actionableCount = $derived(actionableCountOf(availableOf(updateState)));
@@ -54,12 +55,20 @@ const lastCheckedAt = $derived(checkedAtOf(updateState));
 // What this dialog last showed for the running install; a stale frame never moves it back.
 // `inProgress` reads it on every state, so the hold also ends with the run.
 let shownProgress: UpdateProgress | undefined;
-const liveProgress = createLiveProgress();
+let shownRun: number | undefined;
+let liveProgress = createLiveProgress();
 // Outside the layout (a test mount) the connection counts as up.
 const connectionDropped = getContext<((field: string) => boolean) | undefined>(CONNECTION_DROPPED);
 const progress = $derived.by(() => {
 	const frame =
 		updateState?.kind === 'downloading' || updateState?.kind === 'installing' ? updateState.progress : undefined;
+	// A retry can arrive without the prior result. Recovered units omit run.
+	if (frame?.run !== undefined && frame.run !== shownRun) {
+		shownProgress = undefined;
+		liveProgress = createLiveProgress();
+		shownRun = frame.run;
+	}
+	if (!frame) shownRun = undefined;
 	shownProgress = frame ? holdUpdateProgress(shownProgress, frame) : undefined;
 	return liveProgress(shownProgress, frame, connectionDropped?.('update_state') ?? false);
 });
@@ -190,8 +199,22 @@ $effect(() => {
 $effect(() => () => clearTimeout(checkTimeout));
 </script>
 
-<section aria-labelledby="updates-packages-heading" class="space-y-5" data-testid="updates-packages">
-	<h3 class="text-sm font-semibold" id="updates-packages-heading">{m['settings.updates.packages.title']()}</h3>
+<section aria-labelledby="updates-packages-heading" class="space-y-2" data-testid="updates-packages">
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<h3 class="font-semibold" id="updates-packages-heading">{m['settings.updates.packages.title']()}</h3>
+		{#if combined && !inProgress && !starting && !failed && !preflightFailed}
+			<Button
+				aria-busy={checking}
+				class="text-muted-foreground min-h-11 gap-2 px-2 text-sm"
+				disabled={checking || surface.pending('check')}
+				onclick={doCheck}
+				variant="ghost"
+			>
+				<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
+				{checking ? m['general.checkingForUpdates']() : m['settings.updates.packages.check']()}
+			</Button>
+		{/if}
+	</div>
 	<PackagesSummary {aptTransport} {clock} {autoEnabled} {checking} {updateState} {wifiRadioLabel} />
 
 	{#if inProgress}
@@ -288,10 +311,12 @@ $effect(() => () => clearTimeout(checkTimeout));
 					</span>
 				</Button>
 			{/if}
-			<Button aria-busy={checking} class="w-full gap-2" disabled={checking} onclick={doCheck} variant="outline">
-				<RefreshCw class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
-				{checking ? m["general.checkingForUpdates"]() : m["general.checkForUpdates"]()}
-			</Button>
+			{#if !combined}
+				<Button aria-busy={checking} class="w-full gap-2" disabled={checking} onclick={doCheck} variant="outline">
+					<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
+					{checking ? m["general.checkingForUpdates"]() : m["general.checkForUpdates"]()}
+				</Button>
+			{/if}
 		{/if}
 	{/if}
 </section>

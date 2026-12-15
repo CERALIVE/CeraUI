@@ -4,6 +4,7 @@ import type { BitrateOutput, LinkTelemetryEntry, StatusResponse } from "@ceraui/
 import type { Page, WebSocketRoute } from "@playwright/test";
 
 import { expect, test } from "./fixtures/index.js";
+import { measureHitAreas } from "./helpers/hit-area.js";
 import { endStream, ensureAuthenticated, evidencePath, navigateTo, openLiveDetails } from "./helpers/index.js";
 
 /**
@@ -275,6 +276,40 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 			await expect(stop).toHaveCount(0);
 			await expect(page.getByTestId("ingest-summary")).toBeVisible();
 			expect(stopRequests).toBe(1);
+		});
+	}
+
+	for (const [width, focusOwner] of [
+		[1024, "Stop"],
+		[1024, "bitrate"],
+		[390, "Stop"],
+		[390, "bitrate"],
+	] as const) {
+		test(`device pending Stop preserves focus ownership from ${focusOwner} at ${width}px`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 800 });
+			sendConfig();
+			desiredStreaming = true;
+			pushStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+			const bar = page.getByTestId("live-bar");
+			const stop = bar.getByTestId("live-bar-stop");
+			const bitrate = width === 390
+				? bar.getByRole("button", { name: /change bitrate limit/i })
+				: bar.getByRole("slider", { name: "Adjust Bitrate" });
+			const heading = page.getByRole("heading", { level: 1, name: "Live" });
+			const announcement = page.getByTestId("live-stop-status");
+			await expect(stop).toBeEnabled();
+			await expect(announcement).toHaveText("");
+			const active = focusOwner === "Stop" ? stop : bitrate;
+			await active.focus();
+			await expect(active).toBeFocused();
+
+			pushStatus({ stream_lifecycle: "stopping" });
+
+			await expect(stop).toHaveJSProperty("disabled", true);
+			await expect(announcement).toHaveText("Stopping...");
+			await expect(focusOwner === "Stop" ? heading : bitrate).toBeFocused();
+			await expect(page.getByTestId("live-stop-confirm")).toHaveCount(0);
+			expect(stopRequests).toBe(0);
 		});
 	}
 
@@ -753,6 +788,42 @@ test.describe("Telemetry lifecycle (clears on stop)", () => {
 		t13Evidence.push({
 			case: "done-double-click-idempotent",
 			result: "double-click Done: no error, stays idle",
+		});
+	});
+
+	test("SUMMARY CLOSE: the X beside the summary heading returns to IdleCockpit like Done", async ({
+		page,
+	}) => {
+		await setWindowNumber(page, "__ceraSummaryWindowMs", 20_000);
+
+		sendConfig();
+		desiredStreaming = true;
+		pushStatus({ is_streaming: true, linkTelemetry: { links: TWO_LINKS } });
+
+		const live = page.getByTestId("live-cockpit");
+		await expect(live).toBeVisible({ timeout: 15_000 });
+		// While live, the heading row must not reserve space for the summary's X.
+		const heading = live.getByRole("heading", { name: "Telemetry", exact: true });
+		await expect(heading).toBeVisible();
+		expect(await heading.evaluate((el) => el.parentElement?.clientHeight === el.clientHeight)).toBe(true);
+
+		desiredStreaming = false;
+		pushStatus({ is_streaming: false, linkTelemetry: null });
+
+		await expect(page.getByTestId("ingest-summary")).toBeVisible();
+		const close = live.getByRole("button", { name: "Close summary" });
+		await expect(close).toBeVisible();
+		// On a phone the X is a full 44 px target on both axes.
+		await page.setViewportSize({ width: 390, height: 844 });
+		const [hit] = await measureHitAreas(page, '[data-testid="summary-close"]');
+		expect(Math.min(hit?.hitWidth ?? 0, hit?.hitHeight ?? 0)).toBeGreaterThanOrEqual(44);
+		await close.click();
+		await expect(page.getByTestId("idle-cockpit")).toBeVisible({ timeout: 1_000 });
+		await expect(page.getByTestId("live-cockpit")).toHaveCount(0);
+
+		t13Evidence.push({
+			case: "summary-x-closes",
+			result: "X beside the summary heading → idle within 1s",
 		});
 	});
 

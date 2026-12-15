@@ -31,6 +31,7 @@
 -->
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
+import { DEVICE_KIND_TO_PIPELINE_ID } from '@ceraui/rpc';
 import type {
 	ActiveEncode,
 	AudioSource,
@@ -54,11 +55,11 @@ import {
 	Copy,
 	QrCode,
 	Radio,
-	SignalZero,
 	TriangleAlert,
 	Unplug,
 	Usb,
 	Video,
+	VideoOff,
 	Volume2,
 } from '@lucide/svelte';
 import { toast } from 'svelte-sonner';
@@ -560,6 +561,15 @@ function frameClass(selected: boolean, unbound: boolean, dimmed: boolean): strin
 }
 function rowIcon(source: StreamSource) {
 	if (source.origin === 'capture') return KIND_ICON[kindFamily(source.kind)];
+	// A coarse row is an input with no device enumerated behind it yet, so it takes
+	// the icon that input's device gets: HDMI keeps the cable whether or not it is
+	// connected. A pipeline no device kind reaches keeps the generic camera.
+	if (source.origin === 'coarse') {
+		const kind = Object.entries(DEVICE_KIND_TO_PIPELINE_ID).find(
+			([, pipelineId]) => pipelineId === source.pipelineId,
+		)?.[0] as DeviceKind | undefined;
+		return kind ? KIND_ICON[kindFamily(kind)] : Video;
+	}
 	// The virtual row is the generated test pattern: `Columns3` is a framed screen
 	// split into three vertical bars, which reads as broadcast colour bars. The
 	// previous `SquareDashed` rendered as a plain empty square and carried no
@@ -754,11 +764,13 @@ const showEmbedded = $derived(
 					{/if}
 				</span>
 				<!-- At the inline end, like an option's help, centred on the first line: it
-				     reaches 14 px above the line, where nothing can be tapped, and keeps its
-				     whole height below, so a control under the line stays 8 px away. -->
+				     reaches 14 px above the line, where nothing can be tapped. Hosted in an
+				     option it keeps its whole height below, so a control under the line stays
+				     8 px away; in the card it reaches 14 px below as well, so a one-line card
+				     keeps no empty band under its text (the next option is 20 px down). -->
 				<InfoPopover
 					body={m["live.education.field.mode.body"]()}
-					class="-mt-3.5 {HELP_TARGET}"
+					class="{hosted ? '-mt-3.5' : '-my-3.5'} {HELP_TARGET}"
 					testId="info-mode"
 					title={m["live.education.field.mode.title"]()}
 				/>
@@ -908,6 +920,15 @@ const showEmbedded = $derived(
 								(rowDisabled(source) && source.origin === 'network') ||
 								isOperatorDisabled(source),
 						)}
+						<!-- An option with capture formats opens 2 px higher (pt-2.5). The formats keep
+						     their own 8 px from the select (pt-2), so while they are the first thing
+						     under it the select gives 8 px of its bottom padding back: they sit 12 px
+						     under the subtitle, as the summary does. The select's min-h-11 keeps a
+						     one-line title (its kind hidden because the name says it) a 44 px target. -->
+						{const hasFormats = $derived(modeOptionsFor(source).length > 0)}
+						{const formatsLead = $derived(
+							hasFormats && !(selected && (hasActiveConfig || hasCapSummary)),
+						)}
 						<!-- ONE option pattern: the frame carries the state; inside it the
 						     kind icon, the name, one subtitle (kind or service), one chip slot
 						     (Selected first, then every status), and the "?" at the inline
@@ -922,7 +943,9 @@ const showEmbedded = $derived(
 						>
 							<div class="flex items-start gap-2">
 								<button
-									class="group/row focus-visible:ring-ring flex min-w-0 flex-1 items-start gap-3 rounded-lg py-3 ps-3 pe-2 text-start outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed"
+									class="group/row focus-visible:ring-ring flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-lg {hasFormats
+										? 'pt-2.5'
+										: 'pt-3'} {formatsLead ? 'pb-1' : 'pb-3'} ps-3 pe-2 text-start outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed"
 									data-select
 									data-selected={selected}
 									data-testid={source.origin === 'network'
@@ -1016,7 +1039,7 @@ const showEmbedded = $derived(
 															class="{CHIP} border-status-warning/60 bg-status-warning/10 text-status-warning group-disabled/row:opacity-60"
 															data-testid={`source-no-signal-${source.id}`}
 														>
-															<SignalZero aria-hidden={true} class="size-3" />
+															<VideoOff aria-hidden={true} class="size-3" />
 															{m["live.source.noSignal"]()}
 														</span>
 													{/if}
@@ -1092,51 +1115,65 @@ const showEmbedded = $derived(
 									{#if selected && (hasActiveConfig || hasCapSummary)}
 										{@render activeConfigPanel(true)}
 									{/if}
-									{#if modeOptionsFor(source).length > 0}
+									{#if hasFormats}
 										{const activeMode = $derived(selectedModeFor(source))}
-										<!-- The heading carries its "?" right after the words: the line is the help's
-										     44 px, 8 px (pt-2, space-y-2) from the select button above and the
-										     choices below, so the "?" shows on a phone's first screen. -->
-										<div class="space-y-2 pt-2" data-testid={`source-modes-${source.id}`}>
-											<div class="flex items-center gap-1">
+										<!-- The heading is one short line of text; the choices follow it on the same
+										     line where they fit, else on their own. The "?" ends the choices at the
+										     inline end, as every option's "?" ends its frame, centred on them and 8 px
+										     from the last (gap-2); where they do not fit beside it they wrap among
+										     themselves, never under it. The line is 8 px from the select button when
+										     it sits right under it (pt-2; under the summary its 12 px already clear
+										     the summary's "?"). The note follows only while a format can be picked. -->
+										<div
+											class="space-y-1.5 {formatsLead ? 'pt-2' : ''}"
+											data-testid={`source-modes-${source.id}`}
+										>
+											<div class="flex flex-wrap items-center gap-x-1 gap-y-1.5">
 												<span class="text-muted-foreground text-xs font-medium">
 													{m["live.source.modeLabel"]()}
 												</span>
-												<InfoPopover
-													body={m["live.source.modeHint"]()}
-													class={HELP_TARGET}
-													testId={`source-mode-info-${source.id}`}
-													title={m["live.source.modeLabel"]()}
-												/>
-											</div>
-											<div
-												aria-label={m["live.source.modeLabel"]()}
-												class="flex flex-wrap gap-1.5"
-												role="radiogroup"
-											>
-												{#each modeOptionsFor(source) as option (option.inputMode)}
-													{const active = $derived(option.inputMode === activeMode)}
-													<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
-													<button
-														aria-checked={active}
-														class="min-h-11 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors {active
-															? 'border-primary bg-primary/10 text-primary'
-															: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
-														data-active={active}
-														data-input-mode={option.inputMode}
-														data-testid={`source-mode-${source.id}-${option.inputMode}`}
-														disabled={isStreaming || rowDisabled(source)}
-														onclick={() => handleSelectMode(source, option.inputMode)}
-														role="radio"
-														type="button"
+												<div class="flex flex-auto items-end gap-2">
+													<div
+														aria-label={m["live.source.modeLabel"]()}
+														class="flex flex-wrap gap-1.5"
+														role="radiogroup"
 													>
-														{t(inputModeLabelKey(option.inputMode))}
-													</button>
-												{/each}
+														{#each modeOptionsFor(source) as option (option.inputMode)}
+															{const active = $derived(option.inputMode === activeMode)}
+															<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
+															<button
+																aria-checked={active}
+																class="min-h-11 min-w-11 rounded-md border px-1 py-1 text-xs font-medium transition-colors {active
+																	? 'border-primary bg-primary/10 text-primary'
+																	: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+																data-active={active}
+																data-input-mode={option.inputMode}
+																data-testid={`source-mode-${source.id}-${option.inputMode}`}
+																disabled={isStreaming || rowDisabled(source)}
+																onclick={() => handleSelectMode(source, option.inputMode)}
+																role="radio"
+																type="button"
+															>
+																{t(inputModeLabelKey(option.inputMode))}
+															</button>
+														{/each}
+													</div>
+													<InfoPopover
+														body={m["live.source.modeHint"]()}
+														class="-me-2 ms-auto shrink-0 {HELP_TARGET}"
+														testId={`source-mode-info-${source.id}`}
+														title={m["live.source.modeLabel"]()}
+													/>
+												</div>
 											</div>
-											<p class="text-muted-foreground text-xs">
-												{m["live.source.modeApplyNote"]()}
-											</p>
+											{#if !(isStreaming || rowDisabled(source))}
+												<p
+													class="text-muted-foreground text-xs"
+													data-testid={`source-mode-note-${source.id}`}
+												>
+													{m["live.source.modeApplyNote"]()}
+												</p>
+											{/if}
 										</div>
 									{/if}
 

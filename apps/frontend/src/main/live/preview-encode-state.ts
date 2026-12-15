@@ -1,8 +1,9 @@
 /**
- * Pure, rune-free derivation behind `PreviewEncodeControl.svelte`.
+ * Pure, rune-free derivation behind `PreviewEncodeNotice.svelte` (Live) and
+ * `settings/PreviewEncodeSetting.svelte`.
  *
- * The hardware-preview control pairs THREE independent facts that arrive on
- * three different channels, and the whole value of the control is that it never
+ * The hardware-preview surfaces pair THREE independent facts that arrive on
+ * three different channels, and the whole value of this module is that it never
  * conflates them:
  *
  *  - CAPABILITY — `capabilities.preview.preview_hw_capability`. A PLATFORM fact

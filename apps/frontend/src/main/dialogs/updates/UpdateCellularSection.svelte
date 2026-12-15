@@ -25,6 +25,7 @@ import { getLocale, m } from '@ceraui/i18n/svelte';
 import type { UpdateDetails, UpdateSettings } from '@ceraui/rpc/schemas';
 import { Download, TriangleAlert } from '@lucide/svelte';
 
+import CollapsibleSection from '$lib/components/custom/CollapsibleSection.svelte';
 import { Button } from '$lib/components/ui/button';
 import { Switch } from '$lib/components/ui/switch';
 
@@ -44,7 +45,7 @@ const locale = $derived(getLocale());
 </script>
 
 <section aria-labelledby="updates-cellular-heading" class="space-y-2.5" data-testid="updates-cellular">
-	<h3 class="text-sm font-semibold" id="updates-cellular-heading">{m['settings.updates.cellular.title']()}</h3>
+	<h3 class="sr-only" id="updates-cellular-heading">{m['settings.updates.cellular.title']()}</h3>
 
 	{#if system && pending}
 		<div
@@ -78,7 +79,12 @@ const locale = $derived(getLocale());
 		</div>
 	{/if}
 
-	<div class="divide-border divide-y overflow-hidden rounded-lg border">
+	<CollapsibleSection
+		bodyId="update-cellular-body"
+		title={m['settings.updates.cellular.title']()}
+		toggleTestid="update-cellular-toggle"
+	>
+	<div class="divide-border divide-y">
 		<div class="flex items-center justify-between gap-4 px-4 py-3">
 			<p class="min-w-0 text-sm font-medium">{m['settings.updates.cellular.packages']()}</p>
 			<Switch
@@ -95,9 +101,10 @@ const locale = $derived(getLocale());
 			<div class="flex items-center justify-between gap-4 px-4 py-3">
 				<div class="min-w-0">
 					<p class="text-sm font-medium">{m['settings.updates.cellular.system']()}</p>
-					<p class="text-muted-foreground mt-0.5 text-xs">{m['settings.updates.cellular.systemHint']()}</p>
+					<p class="text-muted-foreground mt-0.5 text-xs" id="update-cellular-hint">{m['settings.updates.cellular.systemHint']()}</p>
 				</div>
 				<Switch
+					aria-describedby="update-cellular-hint"
 					aria-label={m['settings.updates.cellular.system']()}
 					bind:checked={
 						() => settings.allowSystemOverCellular,
@@ -109,4 +116,5 @@ const locale = $derived(getLocale());
 			</div>
 		{/if}
 	</div>
+	</CollapsibleSection>
 </section>

@@ -50,6 +50,8 @@ export const KERNEL_UPDATE_FAILURE_REASONS = [
 	'kernel_identity_mismatch',
 	'kernel_boot_failed',
 	'kernel_interrupted',
+	'kernel_interrupted_reconnect',
+	'kernel_stage_ownership_unknown',
 ] as const;
 export const kernelUpdateFailureReasonSchema = z.enum(KERNEL_UPDATE_FAILURE_REASONS);
 export type KernelUpdateFailureReason = z.infer<typeof kernelUpdateFailureReasonSchema>;
@@ -113,6 +115,7 @@ export const updateOrchestratorPersistedStateSchema = z
 		schema: z.literal(1),
 		phase: updateOrchestratorPhaseSchema,
 		enteredAt: z.number(),
+		restartStreamEndedAt: z.number().int().positive().optional(),
 		progress: updateOrchestratorProgressSchema.nullable(),
 		failureReason: z.string().nullable(),
 		packageCheck: updateOrchestratorScheduleClockSchema,

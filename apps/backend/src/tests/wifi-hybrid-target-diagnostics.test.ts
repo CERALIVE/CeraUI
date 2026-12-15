@@ -1,5 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { getRecentLogLines, logger } from "../helpers/logger.ts";
+import {
+	getLogRingOffset,
+	getRecentLogLines,
+	logger,
+	onLogLine,
+} from "../helpers/logger.ts";
 import { getConfig } from "../modules/config.ts";
 import {
 	notifyWifiAdapterModeDiscovery,
@@ -684,9 +689,35 @@ test.each([
 	},
 );
 
-function newJournalEvents(offset: number): unknown[] {
+// The ring is capped, so its length stops growing once full; mark and read by
+// the stable sequence (evicted offset + ring index) instead.
+let journalBarriers = 0;
+
+// Winston delivers to the ring in order but can defer delivery behind a
+// draining transport: a marker that has arrived proves every earlier line has.
+async function journalBarrier(): Promise<void> {
+	const barrier = `hybrid diagnostics journal barrier ${++journalBarriers}`;
+	const delivered = Promise.withResolvers<void>();
+	const stop = onLogLine((line) => {
+		if (line.includes(barrier)) delivered.resolve();
+	});
+	try {
+		logger.warn(barrier);
+		await delivered.promise;
+	} finally {
+		stop();
+	}
+}
+
+async function journalMark(): Promise<number> {
+	await journalBarrier();
+	return getLogRingOffset() + getRecentLogLines().length;
+}
+
+async function newJournalEvents(mark: number): Promise<unknown[]> {
+	await journalBarrier();
 	return getRecentLogLines()
-		.slice(offset)
+		.slice(Math.max(0, mark - getLogRingOffset()))
 		.flatMap((line) => {
 			const entry = JSON.parse(line);
 			return entry.meta?.event === "wifi-hybrid-target-refused"
@@ -714,7 +745,7 @@ test.each([
 					`global\ncountry US: DFS-FCC\n (5150 - 5250 @ 80), (N/A, 20), (N/A)${subReason === "dfs-or-no-ir" ? ", NO-IR" : ""}`,
 				);
 			}
-			const offset = getRecentLogLines().length;
+			const offset = await journalMark();
 			expect(
 				await startHotspotLocked(MAC, f.row, f.activationDeps, {
 					restoreAttempt: { attempt: 2, maxAttempts: 3 },
@@ -723,7 +754,7 @@ test.each([
 				success: false,
 				reason: "hybrid-channel-not-permitted",
 			});
-			expect(newJournalEvents(offset)).toEqual([
+			expect(await newJournalEvents(offset)).toEqual([
 				expect.objectContaining({
 					reasonCode: "station-channel-unavailable",
 					path: "activation",
@@ -747,12 +778,12 @@ test.each([
 test("operator Start reports an uninstrumented allocator refusal with null retry coordinates", async () => {
 	const f = await hybridFixture();
 	try {
-		const offset = getRecentLogLines().length;
+		const offset = await journalMark();
 		await startHotspotLocked(MAC, f.row, {
 			...f.activationDeps,
 			ensureConcurrentInterface: async () => undefined,
 		});
-		expect(newJournalEvents(offset)).toEqual([
+		expect(await newJournalEvents(offset)).toEqual([
 			expect.objectContaining({
 				reasonCode: "target-allocation-unreported",
 				path: "operator-start",
@@ -773,9 +804,9 @@ test("operator preselector rejection carries its own diagnostic path", async () 
 		f.target.reg(
 			"global\ncountry US: DFS-FCC\n (5150 - 5250 @ 80), (N/A, 20), (N/A), NO-IR",
 		);
-		const offset = getRecentLogLines().length;
+		const offset = await journalMark();
 		await startHotspotLocked(MAC, f.row, f.activationDeps);
-		expect(newJournalEvents(offset)).toEqual([
+		expect(await newJournalEvents(offset)).toEqual([
 			expect.objectContaining({
 				reasonCode: "station-channel-unavailable",
 				path: "operator-start",

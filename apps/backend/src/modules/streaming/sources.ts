@@ -81,6 +81,7 @@ import {
 	type CaptureDegradedSnapshot,
 	getSelectedCaptureDegraded,
 } from "./capture-degraded.ts";
+import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
 import { releasesV4l2Node } from "./held-devices.ts";
 import { applyOnboardVideoDisplayRule } from "./onboard-display-names.ts";
@@ -1093,22 +1094,11 @@ export function configuredSelectionAnchor(
  * camera simply stops being remembered. Superseding and clearing are the same
  * operation here, which is why there is no separate clear path.
  */
-export function noteStreamedSourceCommitted(): boolean {
+export function noteStreamedSourceCommitted({
+	sourceId,
+	stableId,
+}: import("./stream-launch-ownership.ts").ConfirmedLaunchSource): boolean {
 	const config = getConfig();
-	const configured = config.source;
-	if (configured === undefined) return false;
-
-	const sources = getSourcesMessage().sources;
-	// The same resolution the start path routed with, for the same reason: the
-	// persisted id can be a node path the device has since left behind, and the
-	// slot must name the hardware that actually went live.
-	const sourceId = resolveSourceIdentity(
-		configured,
-		sources,
-		config.last_seen_devices,
-		configuredSelectionAnchor(configured),
-	);
-	const stableId = resolveSelectionAnchor(sourceId, sources);
 	if (
 		config.last_streamed_source === sourceId &&
 		config.last_streamed_source_stable_id === stableId
@@ -1130,7 +1120,7 @@ export function noteStreamedSourceCommitted(): boolean {
 		source: sourceId,
 		stableId,
 	});
-	broadcastSourcesIfChanged();
+	publishSourcesIfChanged(getSourcesMessage());
 	return true;
 }
 
@@ -1155,6 +1145,16 @@ export function getSourceSelectionTokens(): {
 // kind-heuristic mislabel this whole model removes).
 
 let engineDeviceCache: CaptureDevice[] = [];
+// Order by initiation, not completion, across all video observation paths.
+let videoObservationGeneration = 0;
+
+function beginVideoObservation(): () => boolean {
+	const generation = ++videoObservationGeneration;
+	return () => generation === videoObservationGeneration;
+}
+// A hotplug overtaken before it published still owes its transition: the
+// observation that is current when it answers publishes it instead.
+let owedHotplug: { observed: readonly CaptureDevice[] } | undefined;
 
 // The parallel AUDIO cache (T4). The video cache above overlays into
 // `buildSources`; audio devices are DELIBERATELY excluded from that video list,
@@ -1357,7 +1357,7 @@ export function getSessionSeenDeviceSnapshots(): ReadonlyMap<
 
 /** Injected fetcher so the cache is exercisable without a real engine. */
 export interface EngineDeviceCacheDeps {
-	fetchEngineDevices: () => Promise<ListDevicesResult>;
+	fetchEngineDevices: (current: () => boolean) => Promise<ListDevicesResult>;
 }
 
 const defaultEngineDeviceCacheDeps: EngineDeviceCacheDeps = {
@@ -1415,12 +1415,13 @@ interface EngineDeviceProbe {
 async function probeEngineDevices(
 	deps: EngineDeviceCacheDeps,
 	current: () => boolean = () => true,
+	ownsDiagnostic: () => boolean = current,
 ): Promise<EngineDeviceProbe | undefined> {
 	const selectionToken = sourceSelectionToken;
 	const audioScan = audioCardScan?.complete ? audioCardScan : undefined;
 	const audioSequence = ++audioProbeSequence;
 	try {
-		const result = await deps.fetchEngineDevices();
+		const result = await deps.fetchEngineDevices(ownsDiagnostic);
 		// A caller torn down while the probe was in flight keeps nothing, not
 		// even the identities a later failed probe would fall back to.
 		if (!current()) return undefined;
@@ -1437,7 +1438,6 @@ async function probeEngineDevices(
 				physical_group_id: d.physical_group_id,
 			});
 		});
-		rememberEngineVideoDevices(devices);
 		return {
 			devices,
 			selectionToken,
@@ -1577,19 +1577,19 @@ export function setEngineAudioChangeHandler(
  */
 function commitEngineDevices(
 	devices: readonly CaptureDevice[],
-	audio?: Pick<EngineDeviceProbe, "audio" | "audioScan" | "audioSequence">,
-	viewSelectionToken: number = sourceSelectionToken,
+	probe?: EngineDeviceProbe,
 	// The committing caller's guard, carried into the queued audio re-resolve.
 	current: () => boolean = () => true,
 ): void {
+	if (probe !== undefined) rememberEngineVideoDevices(probe.devices);
 	engineDeviceCache = [...devices];
-	engineViewSelectionToken = viewSelectionToken;
+	engineViewSelectionToken = probe?.selectionToken ?? sourceSelectionToken;
 	recordObservedDevices(engineDeviceCache);
 	// Deliberately on EVERY commit, not only a changed one: a transient
 	// `timing is invalid` dmesg line raises the notification while the engine's
 	// own view never varies, so a change-gated hook would never retract it.
 	clearHdmiSignalErrorOnRecovery(engineDeviceCache);
-	if (audio !== undefined) commitEngineAudioDevices(audio, current);
+	if (probe !== undefined) commitEngineAudioDevices(probe, current);
 }
 
 function commitEngineAudioDevices(
@@ -1623,22 +1623,24 @@ export async function refreshEngineAudioDevices(): Promise<void> {
 }
 
 /**
- * Refresh the engine-device cache from a fresh `list-devices` probe, reporting
- * whether the probe actually answered. A throwing fetch (engine unavailable)
- * RETAINS the prior cache — the last-known device list is never lost to a
- * transient outage — and returns `false`, so a caller holding its OWN truthful
- * observation can tell "the engine confirmed this" from "the engine said nothing
- * and you are looking at the previous answer".
+ * Commit a current `list-devices` answer and return its authority check.
+ * A writing caller checks it after awaiting, immediately before using the view.
+ * A failed or superseded probe leaves the last-known view alone, except that a
+ * current one publishes the hotplug it overtook.
  */
 export async function tryRefreshEngineDeviceCache(
 	deps: EngineDeviceCacheDeps = defaultEngineDeviceCacheDeps,
 	current: () => boolean = () => true,
-): Promise<boolean> {
-	const probe = await probeEngineDevices(deps, current);
-	// A caller torn down while the probe was in flight commits nothing.
-	if (probe === undefined || !current()) return false;
-	commitEngineDevices(probe.devices, probe, probe.selectionToken, current);
-	return true;
+): Promise<(() => boolean) | undefined> {
+	const latest = beginVideoObservation();
+	const authoritative = () => latest() && current();
+	const probe = await probeEngineDevices(deps, current, authoritative);
+	if (!latest()) return undefined;
+	if (owedHotplug !== undefined)
+		publishHotplug(owedHotplug.observed, probe, current);
+	else if (probe !== undefined)
+		commitEngineDevices(probe.devices, probe, current);
+	return probe === undefined ? undefined : authoritative;
 }
 
 /**
@@ -1658,6 +1660,8 @@ export async function refreshEngineDeviceCache(
 /** Drop the cached engine device lists (video + audio) AND the session-seen
  *  snapshot map for test isolation (restart simulation). */
 export function resetEngineDeviceCache(): void {
+	videoObservationGeneration += 1;
+	owedHotplug = undefined;
 	engineDeviceCache = [];
 	engineAudioDeviceCache = [];
 	observedAudioCardScan = undefined;
@@ -1680,6 +1684,9 @@ export function resetEngineDeviceCache(): void {
 export function applyObservedEngineDevices(
 	devices: readonly CaptureDevice[],
 ): void {
+	videoObservationGeneration += 1;
+	// This observation is newer than any owed hotplug, so that one is settled.
+	owedHotplug = undefined;
 	commitEngineDevices(devices);
 }
 
@@ -1786,6 +1793,7 @@ export function reconcileConfiguredSourceIdentity(
 		return false;
 	}
 
+	if (captureWritePending()) return false;
 	config.source = successor;
 	if (config.selected_video_input === configured) {
 		config.selected_video_input = successor;
@@ -1848,6 +1856,10 @@ function broadcastSourcesIfChanged(): void {
 	const message = reconcileConfiguredSourceIdentity(built.sources)
 		? getSourcesMessage()
 		: built;
+	publishSourcesIfChanged(message);
+}
+
+function publishSourcesIfChanged(message: SourcesMessage): void {
 	const serialized = JSON.stringify(message);
 	if (serialized === lastBroadcastSources) return;
 	lastBroadcastSources = serialized;
@@ -1932,10 +1944,6 @@ export function mergeObservedWithProbe(
 	return [...confirmed, ...unprobed];
 }
 
-// Monotonic, never reset: a superseded probe answering late must stay superseded
-// even across a `resetEngineDeviceCache()`.
-let hotplugRefreshGeneration = 0;
-
 /**
  * Rebuild + broadcast `sources` for a hotplug transition the device registry
  * detected with its OWN scan.
@@ -1955,7 +1963,8 @@ let hotplugRefreshGeneration = 0;
  * And because each transition starts its own round-trip, an OLDER refresh can
  * answer after a NEWER one has already published: a generation fence drops any
  * result that is no longer the current view rather than reviving the world it
- * asked about.
+ * asked about. The transition itself is not dropped: the newer observation
+ * publishes it when it answers, even if its own probe fails.
  */
 /**
  * The device set to REBUILD `sources` from.
@@ -2000,10 +2009,23 @@ export async function refreshSourcesForHotplug(
 ): Promise<void> {
 	// The ticket is taken SYNCHRONOUSLY, before any await, so two transitions
 	// still order by the moment they were RAISED (the fence's whole premise).
-	const generation = ++hotplugRefreshGeneration;
+	const latest = beginVideoObservation();
+	const owed = { observed: hostObserved };
+	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
-	const probe = await probeEngineDevices(deps);
-	if (generation !== hotplugRefreshGeneration) return;
+	owed.observed = observed;
+	const probe = await probeEngineDevices(deps, undefined, latest);
+	if (!latest()) return;
+	publishHotplug(observed, probe);
+}
+
+/** Publish a hotplug observation, with the probe's metadata when it answered. */
+function publishHotplug(
+	observed: readonly CaptureDevice[],
+	probe: EngineDeviceProbe | undefined,
+	current: () => boolean = () => true,
+): void {
+	owedHotplug = undefined;
 	if (probe === undefined) {
 		applyObservedDevicesAndBroadcast(
 			observed.map((d) => withKnownEngineMetadata(d, lastEngineVideoDevices)),
@@ -2013,7 +2035,7 @@ export async function refreshSourcesForHotplug(
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
 		probe,
-		probe.selectionToken,
+		current,
 	);
 	broadcastSources();
 }
@@ -2041,7 +2063,8 @@ let signalRecheckInFlight = false;
  * A probe that says nothing changes nothing. This tick carries no detected
  * transition to publish, so falling back to `observed` the way a hotplug tick
  * must would republish a coarse guess over the engine's last real answer for no
- * reason at all.
+ * reason at all. The exception is a hotplug this tick overtook: its newer
+ * observation is then published exactly as that hotplug's would have been.
  *
  * And a tick that finds one already in flight yields instead of starting a
  * second. Unlike a hotplug refresh this one fires unconditionally on a fixed
@@ -2070,15 +2093,15 @@ async function runSignalRecheck(
 	hostObserved: readonly CaptureDevice[],
 	deps: EngineDeviceCacheDeps,
 ): Promise<void> {
-	const generation = ++hotplugRefreshGeneration;
+	const latest = beginVideoObservation();
 	const observed = await observedForSourcesRebuild(hostObserved);
-	const probe = await probeEngineDevices(deps);
-	if (generation !== hotplugRefreshGeneration) return;
+	const probe = await probeEngineDevices(deps, undefined, latest);
+	if (!latest()) return;
+	if (owedHotplug !== undefined) {
+		publishHotplug(observed, probe);
+		return;
+	}
 	if (probe === undefined) return;
-	commitEngineDevices(
-		mergeObservedWithProbe(observed, probe.devices),
-		probe,
-		probe.selectionToken,
-	);
+	commitEngineDevices(mergeObservedWithProbe(observed, probe.devices), probe);
 	broadcastSourcesIfChanged();
 }

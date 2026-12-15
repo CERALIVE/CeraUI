@@ -1,13 +1,18 @@
 import {
 	CAPTURE_SELECTION_CLEAR_FEATURE,
 	CerastreamRpcError,
+	CerastreamTimeoutError,
+	CHANGE_RECEIPT_CAPACITY,
+	CHANGE_RECEIPT_DUPLICATE,
 	type ChangeConfigResult,
 } from "@ceralive/cerastream";
 import {
 	CONFIG_CHANGE_EVENT,
+	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
 	CONFIG_CHANGE_REASON_REJECTED,
 	type ConfigChangeResult,
+	type ConfigChangeState,
 	type LifecycleState,
 	type Resolution,
 	resolutionSchema,
@@ -21,7 +26,10 @@ import { broadcastMsg } from "../../rpc/compat.ts";
 import { getCurrentCapabilities } from "./capabilities.ts";
 import type { CerastreamBackend } from "./cerastream-backend.ts";
 import {
-	type ConfigChangePhaseEvent,
+	dispatchConfigChangeReceipt,
+	getStagedConfigChange,
+} from "./config-change-staging.ts";
+import {
 	changeStreamSessionConfig,
 	type EngineConfigChangeOutcome,
 	getStreamSessionSnapshot,
@@ -57,15 +65,15 @@ function encodeResolutionForEngine(token: string): string {
 /**
  * Dispatch one `change-config` transaction to the engine.
  *
- * The engine answers `Ok` for EVERY phase it actually reached — including
- * `rollback_failed` — and errors ONLY when the transaction never started. So a
- * resolved reply is a real outcome to render, not a success, and a rejection
- * genuinely means nothing happened.
+ * A decoded reply that cannot prove this attempt's terminal phase has no
+ * verdict. Leave the matching engine event and the transaction deadline armed.
  */
 export async function changeEngineRuntimeConfig(
 	delta: StreamConfigChangeDelta,
 	attemptId: string,
-): Promise<EngineConfigChangeOutcome> {
+	current?: () => boolean,
+	stageId?: string,
+): Promise<EngineConfigChangeOutcome | undefined> {
 	const params = {
 		...(delta.resolution === undefined
 			? {}
@@ -80,7 +88,7 @@ export async function changeEngineRuntimeConfig(
 
 	// The mock engine answers a layout-only change, as it answers set-audio-mix;
 	// any other live change has no mock engine and stays an engine fault.
-	let result: ChangeConfigResult;
+	let result: (ChangeConfigResult & { legacyReply?: true }) | undefined;
 	if (
 		shouldUseMocks() &&
 		params.composition !== undefined &&
@@ -92,8 +100,22 @@ export async function changeEngineRuntimeConfig(
 		const dispatch = backend.changeConfig;
 		if (dispatch === undefined)
 			throw new Error("engine does not support change-config");
-		result = await dispatch.call(backend, params, delta.composition === null);
+		const staged = getStagedConfigChange();
+		result = await dispatch.call(
+			backend,
+			params,
+			delta.composition === null,
+			attemptId,
+			current,
+			stageId !== undefined &&
+				staged?.attemptId === stageId &&
+				staged.receipt !== undefined
+				? (key) => dispatchConfigChangeReceipt(stageId, key)
+				: undefined,
+		);
 	}
+
+	if (result === undefined || result.phase === "applying") return undefined;
 
 	logger.info("config change transaction settled", {
 		module: "streaming",
@@ -103,26 +125,56 @@ export async function changeEngineRuntimeConfig(
 		reason: result.reason,
 	});
 
-	return result.reason === undefined
-		? { phase: result.phase }
-		: { phase: result.phase, reason: result.reason };
+	return {
+		phase: result.phase,
+		...(result.reason === undefined ? {} : { reason: result.reason }),
+		...(result.legacyReply === true ? { legacyReply: true } : {}),
+	};
 }
 
 /**
- * Two failure modes hide behind one rejected dispatch and they mean OPPOSITE
- * things to an operator. The engine returns a JSON-RPC error ONLY when the
- * transaction never began, so a `CerastreamRpcError` proves the live session was
- * never touched and the previous config is still on air — `reverted`, because
- * nothing was torn down and there was no rollback to fail. Every other rejection
- * (dead socket, timeout, unknown fault) leaves the engine's state unprovable, so
- * `rollback_failed` stays the DEFAULT and an unrecognised failure can never
- * claim the stream is fine.
+ * The SDK correlates this reply with the actual change-config call. Only codes
+ * that cannot come from applying the change prove a refusal, not on-air state.
  */
 export function classifyConfigChangeDispatchError(
 	error: unknown,
+	keepsReceipt = false,
 ): EngineConfigChangeOutcome {
-	if (error instanceof CerastreamRpcError)
+	if (error instanceof CerastreamRpcError) {
+		if (error.dataCode === "cerastream.state.not_streaming")
+			return { phase: "rejected", reason: CONFIG_CHANGE_REASON_REJECTED };
+		if (
+			error.dataCode === "cerastream.state.change_receipt_capacity" ||
+			(error.dataCode === "cerastream.state.attempt_capacity" &&
+				typeof error.data === "object" &&
+				error.data !== null &&
+				"reason" in error.data &&
+				error.data.reason === CHANGE_RECEIPT_CAPACITY)
+		)
+			return { phase: "rejected", reason: CHANGE_RECEIPT_CAPACITY };
+		if (
+			keepsReceipt &&
+			(error.dataCode === "cerastream.state.already_streaming" ||
+				error.dataCode === "cerastream.state.start_cancelled" ||
+				error.dataCode === "cerastream.device.not_found" ||
+				(error.dataCode === "cerastream.params.invalid" &&
+					!error.message.startsWith(
+						`invalid params: ${CHANGE_RECEIPT_DUPLICATE}`,
+					) &&
+					!error.message.startsWith(CHANGE_RECEIPT_DUPLICATE)))
+		)
+			return { phase: "rejected", reason: CONFIG_CHANGE_REASON_REJECTED };
+		// A duplicate is a refusal of this delivery, but the exact key has
+		// evidence from an earlier delivery. Use the lookup path.
+		if (keepsReceipt)
+			return {
+				phase: "rollback_failed",
+				reason: CONFIG_CHANGE_REASON_ENGINE_LOST,
+			};
 		return { phase: "reverted", reason: CONFIG_CHANGE_REASON_REJECTED };
+	}
+	if (error instanceof CerastreamTimeoutError)
+		return { phase: "rollback_failed", reason: CONFIG_CHANGE_REASON_DEADLINE };
 	return { phase: "rollback_failed", reason: CONFIG_CHANGE_REASON_ENGINE_LOST };
 }
 
@@ -131,6 +183,7 @@ export type ApplyNowGate = {
 	readonly prepareCaptureSelectionClear?: () => Promise<void>;
 	readonly dispatch: (
 		delta: StreamConfigChangeDelta,
+		stageId?: string,
 	) => Promise<ConfigChangeResult>;
 };
 
@@ -174,14 +227,14 @@ export function createApplyNowGate(
 		...(prepareCaptureSelectionClear === undefined
 			? {}
 			: { prepareCaptureSelectionClear }),
-		dispatch: (delta) =>
+		dispatch: (delta, stageId) =>
 			(delta.input_mode === null || delta.input_id === null) &&
 			!supportsCaptureSelectionClear()
 				? Promise.resolve({
 						result: "rejected",
 						reason: "change_config_unsupported",
 					})
-				: session.changeConfig(delta),
+				: session.changeConfig(delta, stageId),
 	};
 }
 
@@ -203,9 +256,7 @@ export function setApplyNowGateForTest(gate: ApplyNowGate | null): void {
 	activeGate = gate ?? productionGate;
 }
 
-export function broadcastConfigChangePhase(
-	event: ConfigChangePhaseEvent,
-): void {
+export function broadcastConfigChangePhase(event: ConfigChangeState): void {
 	broadcastMsg(CONFIG_CHANGE_EVENT, {
 		attemptId: event.attemptId,
 		phase: event.phase,

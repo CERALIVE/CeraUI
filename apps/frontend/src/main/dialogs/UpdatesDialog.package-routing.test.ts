@@ -133,6 +133,49 @@ it.each(["os-available", "idle", "failed", "quarantined", "legacy"] as const)(
 	},
 );
 
+it.each(["rauc-verity-streaming", "kernel-apt-stage"] as const)(
+	"keeps one shared check separate from the package refresh with %s",
+	async (feature) => {
+		capabilities = { mode: "capable", features: ["apt-all-packages", feature] };
+		phase = "idle";
+		render(UpdatesDialog, { open: true });
+		await screen.findByTestId("update-automation-toggle");
+		const check = screen.getByRole("button", { name: "Check for updates" });
+		expect(check.closest("[data-app-dialog-footer]")).not.toBeNull();
+		expect(screen.queryByTestId("update-kernel-check")).toBeNull();
+		await fireEvent.click(check);
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+		expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+		const refresh = screen.getByRole("button", {
+			name: "Check packages",
+		});
+		await waitFor(() => expect(refresh.hasAttribute("disabled")).toBe(false));
+		await fireEvent.click(refresh);
+		expect(rpc.system.checkForUpdates).toHaveBeenCalledOnce();
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+	},
+);
+
+it("names a refused shared check after the button that started it", async () => {
+	capabilities = {
+		mode: "capable",
+		features: ["apt-all-packages", "rauc-verity-streaming"],
+	};
+	phase = "idle";
+	vi.mocked(rpc.system.checkUpdatesNow).mockResolvedValueOnce({
+		success: false,
+		error: "busy",
+	});
+	render(UpdatesDialog, { open: true });
+	const check = await screen.findByTestId("update-system-check");
+	const label = check.textContent?.trim();
+
+	await fireEvent.click(check);
+
+	const outcome = await screen.findByTestId("update-action-label");
+	expect(outcome.textContent?.trim()).toBe(label);
+});
+
 it("disables capable package installation until a phase is received", async () => {
 	// Given a capable declaration without the orchestrator status hydrate.
 	phase = undefined;

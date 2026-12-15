@@ -13,39 +13,61 @@ import type {
 	AudioCodec,
 	CapabilitiesMessage,
 	ConfigMessage,
+	StatusResponse,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
-import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import {
+	AUDIO_SOURCE_AUTO,
+	type ReloadAudioDelayOutput,
+} from "@ceraui/rpc/schemas";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
+import { fromStore, writable } from "svelte/store";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { audioCodecAllowedForTransport } from "$lib/components/streaming/ValidationAdapter";
+import { noteStreamSessionBoundary } from "$lib/rpc/session-epoch.svelte";
+import { sendSessionTransition } from "$lib/streaming/compositionWrites.svelte";
 
 // Mutable snapshot the mocked subscriptions read from — each test seeds it.
 const state = vi.hoisted(() => ({
 	sources: undefined as unknown,
 	capabilities: undefined as unknown,
-	config: undefined as unknown,
 	audioCodecs: undefined as unknown,
-	status: undefined as unknown,
 	isStreaming: false,
 }));
+const status = writable<
+	Pick<
+		StatusResponse,
+		| "asrcs"
+		| "audio_off_active"
+		| "resolved_asrc"
+		| "resolved_asrc_reason"
+		| "stop_authority"
+	>
+>({});
+const deliveredStatus = fromStore(status);
+// A store, so a later config broadcast reaches the open dialog.
+const deviceConfig = writable<ConfigMessage | undefined>(undefined);
+const deliveredConfig = fromStore(deviceConfig);
 
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getSources: () => state.sources,
 	getCapabilities: () => state.capabilities,
 	getAudioCodecs: () => state.audioCodecs,
 	getIsStreaming: () => state.isStreaming,
-	getConfig: () => state.config,
-	getStatus: () => state.status,
+	getConfig: () => deliveredConfig.current,
+	getStatus: () => deliveredStatus.current,
 }));
 
 const setConfig = vi.hoisted(() =>
-	vi.fn(async () => ({ success: true, applied: {} }) as unknown),
+	vi.fn(async (_input: unknown) => ({ success: true, applied: {} }) as unknown),
+);
+const reloadAudioDelay = vi.hoisted(() =>
+	vi.fn<(input: { delay_ms: number }) => Promise<ReloadAudioDelayOutput>>(),
 );
 vi.mock("$lib/rpc", () => ({
-	rpc: { streaming: { setConfig } },
+	rpc: { streaming: { setConfig, reloadAudioDelay } },
 	rpcClient: {},
 }));
 
@@ -90,11 +112,11 @@ function seed(
 	state.audioCodecs = { aac: { name: "AAC" }, opus: { name: "Opus" } };
 	state.capabilities = (overrides.capabilities ?? {}) as CapabilitiesMessage;
 	state.isStreaming = overrides.isStreaming ?? false;
-	state.status = { asrcs: overrides.audioSources ?? ["Built-in Mic"] };
-	state.config = {
+	status.set({ asrcs: overrides.audioSources ?? ["Built-in Mic"] });
+	deviceConfig.set({
 		pipeline: "hdmi",
 		...overrides.config,
-	} as ConfigMessage;
+	} as ConfigMessage);
 }
 
 // AppDialog picks Dialog vs Sheet via `new MediaQuery(...)` → window.matchMedia,
@@ -117,7 +139,390 @@ beforeAll(() => {
 afterEach(() => {
 	setConfig.mockReset();
 	setConfig.mockResolvedValue({ success: true, applied: {} } as unknown);
+	reloadAudioDelay.mockReset();
 	toastError.mockClear();
+});
+
+describe("Audio Settings while live", () => {
+	function openLive() {
+		seed({
+			config: { asrc: "Built-in Mic", delay: 60 },
+			isStreaming: true,
+			capabilities: {
+				audio_backends: { supported: ["alsa", "pipewire"], active: "alsa" },
+			},
+		});
+		status.update((current) => ({
+			...current,
+			audio_off_active: false,
+			stop_authority: true,
+		}));
+		const onSave = vi.fn();
+		const view = render(AudioDialog, {
+			props: {
+				open: true,
+				audioDelay: 120,
+				audioSource: "Built-in Mic",
+				audioCodec: "opus",
+				onSave,
+			},
+		});
+		const slider = screen.getByRole<HTMLInputElement>("slider", {
+			name: /audio delay/i,
+		});
+		const save = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Apply and save",
+		});
+		return { onSave, slider, save, view };
+	}
+	const delaySlider = () =>
+		screen.getByRole<HTMLInputElement>("slider", { name: /audio delay/i });
+	const reopen = async ({ rerender }: ReturnType<typeof openLive>["view"]) => {
+		await rerender({ open: false });
+		await rerender({ open: true });
+	};
+
+	it("locks everything but delay and shows the engine-confirmed saved value after the request", async () => {
+		const reply = Promise.withResolvers<ReloadAudioDelayOutput>();
+		reloadAudioDelay.mockReturnValue(reply.promise);
+		const { onSave, slider, save } = openLive();
+		expect(slider.value).toBe("60");
+		expect(
+			screen.getByRole<HTMLButtonElement>("combobox", { name: /audio codec/i })
+				.disabled,
+		).toBe(true);
+		expect(
+			screen.getByRole<HTMLButtonElement>("radio", { name: "PipeWire" })
+				.disabled,
+		).toBe(true);
+		expect(document.querySelector("#audioSource")).toBeNull();
+
+		await fireEvent.input(slider, { target: { value: "-120" } });
+		await fireEvent.click(save);
+		expect(save.disabled).toBe(true);
+		expect(slider.disabled).toBe(true);
+		expect(reloadAudioDelay).toHaveBeenCalledExactlyOnceWith({
+			delay_ms: -120,
+			confirm_persisted: true,
+		});
+		expect(setConfig).not.toHaveBeenCalled();
+		expect(onSave).not.toHaveBeenCalled();
+
+		reply.resolve({ success: true, delay_ms: -119, applied_and_saved: true });
+		await waitFor(() =>
+			expect(screen.getByRole("status").textContent).toBe(
+				"Audio delay applied and saved.",
+			),
+		);
+		expect(slider.value).toBe("-119");
+	});
+
+	it("does not announce applied and saved for the pre-contract backend's successful echo", async () => {
+		reloadAudioDelay.mockResolvedValue({ success: true, delay_ms: 150 });
+		const { slider, save } = openLive();
+		await fireEvent.input(slider, { target: { value: "150" } });
+		await fireEvent.click(save);
+		expect(reloadAudioDelay).toHaveBeenCalledExactlyOnceWith({
+			delay_ms: 150,
+			confirm_persisted: true,
+		});
+		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(screen.getByRole("status").textContent).toBe("");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Could not confirm the result. Check the saved delay after reconnecting.",
+		);
+		expect(slider.value).toBe("60");
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			outcome: "success",
+			result: { success: true, delay_ms: 151, applied_and_saved: true },
+			role: "status",
+			message: "Audio delay applied and saved.",
+			delay: "151",
+		},
+		{
+			outcome: "refusal",
+			result: { success: false, error: "RELOAD_FAILED" },
+			role: "alert",
+			message:
+				"The engine did not confirm the audio delay. This change was not saved.",
+			delay: "60",
+		},
+	] satisfies {
+		outcome: string;
+		result: ReloadAudioDelayOutput;
+		role: string;
+		message: string;
+		delay: string;
+	}[])(
+		"reports live Apply $outcome after audio mode becomes unknown mid-request",
+		async ({ result, role, message, delay }) => {
+			const reply = Promise.withResolvers<ReloadAudioDelayOutput>();
+			reloadAudioDelay.mockReturnValue(reply.promise);
+			const { slider, save } = openLive();
+			await fireEvent.input(slider, { target: { value: "150" } });
+			await fireEvent.click(save);
+
+			status.set({ asrcs: ["Built-in Mic"] });
+			await tick();
+			const nextSave = screen.getByRole<HTMLButtonElement>("button", {
+				name: "Save for next start",
+			});
+			expect(nextSave.disabled).toBe(true);
+			expect(slider.value).toBe("150");
+
+			reply.resolve(result);
+			await waitFor(() =>
+				expect(screen.getByRole(role).textContent).toBe(message),
+			);
+			expect(slider.value).toBe(delay);
+			expect(nextSave.disabled).toBe(false);
+			expect(setConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it("saves only for the next Start when this stream launched with No Audio", async () => {
+		seed({ config: { asrc: "Built-in Mic", delay: 60 }, isStreaming: true });
+		status.update((current) => ({ ...current, audio_off_active: true }));
+		setConfig.mockResolvedValue({ success: true, applied: { delay: 150 } });
+		render(AudioDialog, {
+			props: {
+				open: true,
+				audioSource: "Built-in Mic",
+				audioCodec: "opus",
+			},
+		});
+
+		expect(screen.queryByRole("button", { name: "Apply and save" })).toBeNull();
+		await fireEvent.input(
+			screen.getByRole("slider", { name: /audio delay/i }),
+			{
+				target: { value: "150" },
+			},
+		);
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Save for next start" }),
+		);
+
+		expect(setConfig).toHaveBeenCalledExactlyOnceWith({ delay: 150 });
+		expect(reloadAudioDelay).not.toHaveBeenCalled();
+		await waitFor(() =>
+			expect(screen.getByRole("status").textContent).toBe(
+				"Audio delay saved for the next start with audio.",
+			),
+		);
+	});
+
+	it.each(["Built-in Mic", "No audio"])(
+		"offers only a next-Start save when launch audio is unknown and %s is saved",
+		async (audioSource) => {
+			seed({ config: { asrc: audioSource, delay: 60 }, isStreaming: true });
+			setConfig.mockResolvedValue({ success: true, applied: { delay: 60 } });
+			render(AudioDialog, { props: { open: true, audioSource } });
+
+			expect(
+				screen.queryByRole("button", { name: "Apply and save" }),
+			).toBeNull();
+			screen.getByText("Current audio source unconfirmed");
+			expect(screen.queryByText("No audio")).toBeNull();
+			await fireEvent.click(
+				screen.getByRole("button", { name: "Save for next start" }),
+			);
+
+			expect(setConfig).toHaveBeenCalledExactlyOnceWith({ delay: 60 });
+			expect(reloadAudioDelay).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		[
+			{ success: false, error: "NEGATIVE_NEXT_START_ONLY" },
+			"This engine can apply a negative delay only at the next Start. Stop streaming and save it again. The saved delay has not changed.",
+		],
+		[
+			{ success: false, error: "RELOAD_FAILED" },
+			"The engine did not confirm the audio delay. This change was not saved.",
+		],
+		[
+			{ success: true },
+			"Could not confirm the result. Check the saved delay after reconnecting.",
+		],
+		[
+			{ success: false, error: "SAVE_FAILED" },
+			"The delay was applied to the live stream, but it could not be saved. The saved delay has not changed.",
+		],
+		[
+			{ success: false, error: "LIVE_NEXT_START_ONLY" },
+			"You can save the delay for the next start with audio. The live stream won't change.",
+		],
+	] satisfies [ReloadAudioDelayOutput, string][])(
+		"keeps the old saved delay on %j and explains why",
+		async (reply, message) => {
+			reloadAudioDelay.mockResolvedValue(reply);
+			const { onSave, slider, save } = openLive();
+			await fireEvent.input(slider, { target: { value: "-120" } });
+			await fireEvent.click(save);
+
+			expect((await screen.findByRole("alert")).textContent).toBe(message);
+			expect(slider.value).toBe("60");
+			expect(setConfig).not.toHaveBeenCalled();
+			expect(onSave).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		["a refused save", { success: false, error: "SAVE_FAILED" }],
+		["a save without the saved delay", { success: true, applied: {} }],
+	])(
+		"reports %s for the next Start and keeps the saved delay",
+		async (_case, reply) => {
+			seed({ config: { asrc: "Built-in Mic", delay: 60 }, isStreaming: true });
+			status.update((current) => ({ ...current, audio_off_active: true }));
+			setConfig.mockResolvedValue(reply);
+			render(AudioDialog, {
+				props: { open: true, audioSource: "Built-in Mic", audioCodec: "opus" },
+			});
+			await fireEvent.input(delaySlider(), { target: { value: "150" } });
+			await fireEvent.click(
+				screen.getByRole("button", { name: "Save for next start" }),
+			);
+
+			expect((await screen.findByRole("alert")).textContent).toBe(
+				"Failed to save",
+			);
+			expect(screen.getByRole("status").textContent).toBe("");
+			expect(delaySlider().value).toBe("60");
+			expect(setConfig).toHaveBeenCalledExactlyOnceWith({ delay: 150 });
+			expect(reloadAudioDelay).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		["the dialog closes and opens again", reopen],
+		[
+			"an operator Stop from this tab",
+			async () => {
+				await sendSessionTransition("idle", () =>
+					Promise.resolve({ success: true }),
+				);
+			},
+		],
+		[
+			"a new stream session",
+			async () => {
+				noteStreamSessionBoundary();
+				await tick();
+			},
+		],
+	] satisfies [
+		string,
+		(view: ReturnType<typeof openLive>["view"]) => Promise<void>,
+	][])(
+		"ignores a live Apply reply that arrives after %s",
+		async (_case, interrupt) => {
+			const reply = Promise.withResolvers<ReloadAudioDelayOutput>();
+			reloadAudioDelay.mockReturnValue(reply.promise);
+			const { slider, save, view } = openLive();
+			await fireEvent.input(slider, { target: { value: "150" } });
+			await fireEvent.click(save);
+			expect(reloadAudioDelay).toHaveBeenCalledOnce();
+
+			await interrupt(view);
+			reply.resolve({ success: true, delay_ms: 151, applied_and_saved: true });
+			// The dialog awaited this reply first, so its continuation has run by now.
+			await reply.promise;
+			await tick();
+
+			expect(delaySlider().value).toBe("60");
+			expect(screen.getByRole("status").textContent).toBe("");
+			expect(screen.queryByRole("alert")).toBeNull();
+			expect(setConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it("shows a later saved delay instead of the last Apply receipt", async () => {
+		reloadAudioDelay.mockResolvedValue({
+			success: true,
+			delay_ms: -119,
+			applied_and_saved: true,
+		});
+		const { slider, save } = openLive();
+		await fireEvent.input(slider, { target: { value: "-120" } });
+		await fireEvent.click(save);
+		await waitFor(() => expect(slider.value).toBe("-119"));
+
+		// Another tab saves a newer delay; its config broadcast replaces the receipt.
+		deviceConfig.update((config) => config && { ...config, delay: 200 });
+
+		await waitFor(() => expect(slider.value).toBe("200"));
+	});
+
+	it("opens again on the saved delay, without the last receipt, outcome or unsent edit", async () => {
+		reloadAudioDelay
+			.mockResolvedValueOnce({
+				success: true,
+				delay_ms: -119,
+				applied_and_saved: true,
+			})
+			.mockResolvedValueOnce({ success: false, error: "RELOAD_FAILED" });
+		const { slider, save, view } = openLive();
+		await fireEvent.input(slider, { target: { value: "-120" } });
+		await fireEvent.click(save);
+		await waitFor(() =>
+			expect(screen.getByRole("status").textContent).toBe(
+				"Audio delay applied and saved.",
+			),
+		);
+		expect(slider.value).toBe("-119");
+		await reopen(view);
+		expect(delaySlider().value).toBe("60");
+		expect(screen.getByRole("status").textContent).toBe("");
+
+		await fireEvent.input(delaySlider(), { target: { value: "150" } });
+		expect(delaySlider().value).toBe("150");
+		await reopen(view);
+		expect(delaySlider().value).toBe("60");
+
+		await fireEvent.input(delaySlider(), { target: { value: "150" } });
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Apply and save" }),
+		);
+		await screen.findByRole("alert");
+		await reopen(view);
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(delaySlider().value).toBe("60");
+	});
+
+	it.each([
+		[false, "While streaming, you can only change the audio delay."],
+		[
+			true,
+			"You can save the delay for the next start with audio. The live stream won't change.",
+		],
+	])(
+		"describes the live delay slider by its mode when launch audio off is %s",
+		(audioOff, hint) => {
+			seed({ config: { asrc: "Built-in Mic", delay: 60 }, isStreaming: true });
+			status.update((current) => ({
+				...current,
+				audio_off_active: audioOff,
+				stop_authority: true,
+			}));
+			render(AudioDialog, {
+				props: { open: true, audioSource: "Built-in Mic", audioCodec: "opus" },
+			});
+
+			const described =
+				delaySlider().getAttribute("aria-describedby")?.split(" ") ?? [];
+			expect(described.at(-1)).toBe("live-audio-delay-mode");
+			expect(
+				document.getElementById("live-audio-delay-mode")?.textContent,
+			).toBe(hint);
+		},
+	);
 });
 
 describe("AudioDialog — codec + delay only (Task 15)", () => {
@@ -190,7 +595,7 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 
 	it("shows 'Auto — currently: device' when Auto is active and status carries resolved_asrc", () => {
 		seed({ config: { asrc: AUDIO_SOURCE_AUTO } });
-		state.status = { asrcs: ["Built-in Mic"], resolved_asrc: "Built-in Mic" };
+		status.set({ asrcs: ["Built-in Mic"], resolved_asrc: "Built-in Mic" });
 		render(AudioDialog, {
 			props: { open: true, audioSource: AUDIO_SOURCE_AUTO, audioCodec: "aac" },
 		});
@@ -199,7 +604,7 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 
 	it("shows an em-dash when Auto is active but unresolved (old backend)", () => {
 		seed({ config: { asrc: AUDIO_SOURCE_AUTO } });
-		state.status = { asrcs: ["Built-in Mic"] };
+		status.set({ asrcs: ["Built-in Mic"] });
 		render(AudioDialog, {
 			props: { open: true, audioSource: AUDIO_SOURCE_AUTO, audioCodec: "aac" },
 		});
@@ -208,11 +613,11 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 
 	it("shows the Embedded audio state for the embedded reason", () => {
 		seed({ config: { asrc: AUDIO_SOURCE_AUTO } });
-		state.status = {
+		status.set({
 			asrcs: ["Built-in Mic"],
 			resolved_asrc: null,
 			resolved_asrc_reason: "embedded",
-		};
+		});
 		render(AudioDialog, {
 			props: { open: true, audioSource: AUDIO_SOURCE_AUTO, audioCodec: "aac" },
 		});
@@ -239,11 +644,11 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 				},
 			],
 		};
-		state.status = {
+		status.set({
 			asrcs: ["Built-in Mic", "No audio"],
 			resolved_asrc: null,
 			resolved_asrc_reason: "embedded",
-		};
+		});
 		render(AudioDialog, {
 			props: { open: true, audioSource: "No audio", audioCodec: "aac" },
 		});
@@ -252,11 +657,11 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 
 	it("STALE-VALUE GATE: an explicit pick renders its own label, never a stale resolved_asrc", () => {
 		seed({ config: { asrc: "Built-in Mic" }, audioSources: ["Built-in Mic"] });
-		state.status = {
+		status.set({
 			asrcs: ["Built-in Mic"],
 			resolved_asrc: "HDMI",
 			resolved_asrc_reason: "hdmi",
-		};
+		});
 		render(AudioDialog, {
 			props: { open: true, audioSource: "Built-in Mic", audioCodec: "aac" },
 		});
@@ -291,7 +696,7 @@ describe("AudioDialog — transport-aware codec gating (C5)", () => {
 
 	it("does NOT gate any codec when config is absent (federation standalone fail-open)", async () => {
 		seed();
-		state.config = undefined;
+		deviceConfig.set(undefined);
 		render(AudioDialog, {
 			props: {
 				open: true,

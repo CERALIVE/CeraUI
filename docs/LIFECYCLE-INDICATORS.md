@@ -151,7 +151,9 @@ detects zero-of-N active links while streaming;
 (`reportAllLinksDown`) raises the dedicated persistent notification, and
 `deriveReason` returns a message **distinct** from the partial-drop case ("All N
 links down — no data can be sent"); `apps/frontend/src/main/live/LiveCockpit.svelte:150-207`
-renders the `all-links-down-banner` from telemetry.
+renders the `all-links-down-banner` from telemetry. A bond whose links are all
+still registering in the first five seconds after the sender starts is not
+counted as down (`link-telemetry.ts`, `SRTLA_REGISTRATION_GRACE_MS`).
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — **logic is
 implemented and covered by unit (`reportAllLinksDown`, distinct HUD reason) and
 render (`all-links-down-banner`) tests, but the LIVE drill was DEFERRED**: the
@@ -360,10 +362,16 @@ a frontend warning band/toast in `HudBar.svelte` when the level crosses
 Named Follow-ups below).
 
 ### `engine-schema-skew`
-**Current indicator:** `apps/backend/src/modules/streaming/capabilities.ts:361-375,392-400`
+**Current indicator:** `getCapabilities` in `apps/backend/src/modules/streaming/capabilities.ts`
 compares the engine's reported `schema_version` against the binding's expected
-version, logs a warning, and sets a `schemaVersionMismatch` flag;
-`apps/frontend/src/lib/streaming/go-live-readiness.ts:270-295` surfaces it as an
+version and sets a `schemaVersionMismatch` flag. Startup and liveness probes
+share the warning with capability reads and adopted sessions. The warning uses
+the socket's `hello`, not the later capability RPC reply. An older connection
+attempt cannot replace a newer accepted hello. A new engine instance re-arms
+the warning even if the restart happened between probes. For older peers
+without an instance ID, current transport loss can re-arm it. Cache
+invalidation, timeouts, and deliberate socket closure do not re-arm it.
+`apps/frontend/src/lib/streaming/go-live-readiness.ts` surfaces the flag as an
 advisory (non-blocking) readiness warning.
 **Status: EXISTS**
 

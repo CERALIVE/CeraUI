@@ -36,15 +36,77 @@ The `streaming` router exposes these procedures:
 
 | Procedure | Purpose |
 |-----------|---------|
-| `start(config)` | Overlay optional fields on persisted stream config, validate, launch, persist |
+| `start(config)` | Launch a snapshot of saved video settings; accept the existing non-video overrides |
 | `stop()` | Stop active stream |
 | `setConfig(fields)` | Persist config fields **without** starting the stream (added Task 19) |
 | `setBitrate({ max_br })` | Hot-adjust bitrate while streaming |
+| `reloadAudioDelay({ delay_ms })` | Hot-apply and persist the engine-confirmed global audio delay |
 | `getPipelines()` | List available capture sources, derived from the capability contract (`getCapabilities`) — NOT the `pipeline-sources.ts` tables directly |
 | `getAudioCodecs()` | List available audio codecs |
 | `getConfig()` | Return current config snapshot |
 
+While live, `setBitrate` publishes and saves only the ceiling acknowledged by
+the current engine session. An engine refusal or a `source-fixed` echo returns a
+failed result without changing the saved preference. A reply cannot overwrite an
+explicit preference saved while it was in flight. A queued `reload-config`
+reads the ceiling at dispatch rather than replaying a value from before the
+preceding live write settled. An echoed ceiling on reload does not establish
+an applied value. The Live slider keeps its pending draft separate from the
+shared, server-owned config snapshot.
+
 `setConfig` writes the provided fields onto the running config (same relay/manual mutual-exclusion logic as `updateConfig`, minus DNS/pipeline validation), then calls `saveConfig` and broadcasts a `config` message. Use this for all config-only dialogs that must not start the stream.
+
+Subscription preload selects the server and account, not a Stream ID override.
+Start reads the account's current key unless a non-empty override is saved.
+Older values in the override field have no origin marker and are left intact.
+Managed Start rechecks the catalog owner and selected account before saving
+config and again before dispatch to the engine. If the account disappears, is
+disabled, or its automatically selected key changes, retry Start with the
+current selection. A key-only change does not invalidate an explicit override.
+
+On a stream with audio, Audio Settings sends only `reloadAudioDelay`. The
+procedure admits one delay write at a time and checks that the same live
+session still owns the receipt. After reattaching to a legacy peer, a cached
+streaming snapshot can establish ownership but cannot authorize a delay
+write. The current socket must report a non-snapshot producing status. A
+locally confirmed Start still qualifies unless later status contradicts it.
+A scoped engine must confirm `live: "applied"` with
+`applied.audio.delay_ms_signed`; a legacy peer must return `applied.audio.delay_ms`.
+Only a confirmed in-range value is atomically saved to `config.delay` and
+broadcast. Other tabs and reconnect snapshots read that saved value. An
+unconfirmed or refused write does not save; legacy negative requests are
+refused unsent, and the operator must stop and save the setting for the next
+Start. `SAVE_FAILED` means the engine applied the delay, but the previous saved
+value was kept. On a known No Audio launch or an unconfirmed running audio
+mode, `reloadAudioDelay` refuses before sending anything to the engine.
+Adoption uses the engine's reported audio mode or the same-boot marker for
+the exact Start UUID, never the saved input. The dialog instead labels and performs a
+delay-only `setConfig` save for the next Start with audio. That save does not
+follow the running delay into the restoration marker.
+
+Save video settings before calling `start`. A Start never writes a configured
+video tuple back. It resolves the saved source with its saved identity anchor
+and validates the launch snapshot after admission. A later save or discovery
+migration persists for the next Start. Ordinary Start and autostart read the
+current bitrate when submitting to the engine adapter. Restoration submits the
+recorded bitrate instead. Neither dispatch writes that bitrate back to saved
+settings. A legacy saved pipeline without a source still works.
+The only video write at Start is the first-start convenience: a device with no
+saved routing can remember its sole camera after fresh discovery confirms the
+same camera, the probe is still authoritative, and neither the launch nor the
+blank selection has been superseded. Bootstrap, hotplug and signal rechecks
+share the video discovery order. A late answer cannot replace a newer device
+view or authorize a selection at a recycled input ID. A plug or unplug that
+Start's camera probe overtakes still reaches the Source list, even when that
+probe fails.
+
+Only a confirmed launch updates the last-streamed source. It records the
+routed input and stable identity carried by that attempt, including on
+restoration, without changing the camera saved for the next Start.
+
+Stop still interrupts a settings change. If a client calls Start while its
+verdict is outstanding, it receives `busy` / `change_settling` and must ask
+again. A queued automatic restoration checks its marker again after admission.
 
 ### Cleared settings and out-of-date pages [EXISTS]
 
@@ -61,9 +123,12 @@ more of `layout`, `secondary_input_id` and `alpha` onto the saved composition
 the same way (a patch to `custom` takes the saved preset's rectangle).
 Refusals, before any write: `composition_unsupported`,
 `composition_geometry_unsupported`, `composition_rect_invalid` (also for a
-rectangle beside an explicit preset layout) and `composition_off` (a placement
-or patch with no saved composition). With `apply_now`, the composed
-composition is the staged change;
+rectangle beside an explicit preset layout), `composition_off` (a placement
+or patch with no saved composition) and, live with `apply_now`,
+`composition_running_unknown` (a placement or a patch naming no second input,
+on a stream this process adopted instead of launching, checked before the
+saved composition, so also when none is saved). With `apply_now`, the
+composed composition is the staged change;
 [composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md).
 
 ### Format settings [EXISTS]
@@ -79,10 +144,17 @@ alone. Disk and config messages retain an optional, non-null codec. The next
 start therefore omits engine `codec` after a clear. Balancer saves and codec
 clears make no engine call while streaming, including a clear with `apply_now`.
 Explicit non-null codec choices retain the existing apply-now transaction.
-`video_passthrough` remains accepted, stored and forwarded unchanged. Loading
-saved settings does not rewrite values, and runtime defaults and start assembly
-are unchanged. Coverage: `streaming-format-settings.test.ts` and the unedited
-`on-air-baseline.test.ts`.
+`video_passthrough` remains accepted and stored, and also takes `on`: the
+operator turned on sending the camera's own stream, whose bitrate the camera
+sets (owner decision, 2026-12-14). Start and Apply send `on` only when the engine
+lists `video-passthrough-on` in `get-capabilities.features`; otherwise a saved
+`on` starts as `auto`. `off` is forwarded unchanged and anything else, a legacy
+`force` included, starts as `auto`, which every engine re-encodes, so nothing
+changes for a device until the operator turns it on, whichever package updates
+first. A CeraUI that predates `on` drops it on load and falls back to the `auto`
+default. Loading saved settings does not rewrite values, and runtime defaults are
+unchanged. Coverage: `streaming-format-settings.test.ts`,
+`on-air-baseline.test.ts` and `cerastream-start-assembly.test.ts`.
 
 ### Audio inputs [EXISTS]
 
@@ -220,4 +292,13 @@ remains optional: when neither the request nor persisted config states one,
 validation leaves it absent so cerastream applies its engine default; an explicitly
 stated codec is still checked against the supported codec registry. Keep the merge
 below the RPC layer so every start origin receives identical behavior.
+
+The SRTLA and RIST endpoint resolvers reject a selected managed-relay account
+that is missing or disabled before choosing a stream ID. An explicit stream ID
+override does not bypass that check. Manual endpoints keep their existing rules.
+
+A profile push saves its settings even when an operator Stop is pending. Only
+the push that owns and settles its own reconfigure Stop may restart, and only
+while its original operator intent and stream generation still hold at Start
+admission. Retries of the same command share one application and acknowledgement.
 

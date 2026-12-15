@@ -40,7 +40,6 @@
  * working directory.
  */
 
-import { chmodSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
@@ -125,8 +124,9 @@ export const defaultBluetoothPreferenceStore: BluetoothPreferenceStore = {
 			enabled: preference.enabled,
 		};
 		try {
-			writeFileAtomicSync(file, `${JSON.stringify(body, null, 2)}\n`);
-			chmodSync(file, 0o600);
+			writeFileAtomicSync(file, `${JSON.stringify(body, null, 2)}\n`, {
+				mode: 0o600,
+			});
 		} catch (err) {
 			logger.warn(
 				`bluetooth: could not persist the preference: ${String(err)}`,

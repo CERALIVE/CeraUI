@@ -51,6 +51,7 @@ import {
 	type StagingDeps,
 	stageConfigChange,
 } from "../modules/streaming/config-change-staging.ts";
+import { broadcastConfig } from "../rpc/config-broadcast.ts";
 
 let markerDir: string;
 let markerPath: string;
@@ -147,6 +148,8 @@ describe("F11 — crash-window reconciliation is wired into production", () => {
 		config.framerate = priorFramerate;
 		clearStagedConfigChange(fileStagingDeps());
 		rmSync(markerDir, { recursive: true, force: true });
+		// Forget the keys a save told clients, or a later file's save re-broadcasts them.
+		broadcastConfig({});
 	});
 
 	test("NO marker ⇒ no_marker, and the engine is never even asked", async () => {

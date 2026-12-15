@@ -492,10 +492,20 @@ resolution or profile adoption. Verified store keys and credential continuity
 are unchanged. Limited-mode requests and read-only live-profile handling follow
 the rules below.
 
-**A monitor event carries an ifname, never a MAC.** `getWifiInterfaceByIfname()`
+**A device-state monitor event carries an ifname, never a MAC.** `getWifiInterfaceByIfname()`
 (`wifi-connections.ts`) is the bridge; do NOT route a device-state event through
 `wifiDeviceListGetMacAddress()` — that returns the operational address and will
 miss the registry.
+
+A device `connected` event triggers discovery as well as the existing scan
+refresh. The NetworkManager device roster identifies each radio's active
+profile UUID; a shared scan does not. A connection-name event that matches
+multiple radios also triggers discovery instead of changing their state by name.
+Within a discovery pass, a later device disconnect overrides an older active
+UUID, even before the radio is registered. It does not remove the radio or
+discard a still-present registered hotspot leg. A reconnect for a radio already
+in the Wi-Fi device list queues a new roster read even before its first row is
+published; the original pass still ignores the stale UUID.
 
 ### Hotspot profile ownership [EXISTS; host-tested only]
 
@@ -970,10 +980,19 @@ false or unknown concurrency refuses with `activation-failed`, without effects
 or a persistence write. An explicit hybrid mode switch retains its existing
 `capability-unproven` refusal. With absent or station intent, a proven non-hybrid
 radio still starts exclusively. An operator Start with absent or station intent on a
-Hybrid-capable radio also starts exclusively when the station sample says
-`not-associated`: there is no Wi-Fi link for Hybrid to keep. Explicit hybrid
-intent, restore, a live concurrent leg and unreadable evidence still refuse. If concurrency is unknown, the existing
-exclusive path remains available. Every successful exclusive Start records
+Hybrid-capable radio can start exclusively only with a fresh, readable
+`iw` disconnect on the same managed parent, a disconnected NetworkManager
+device, and no active or activating profile on that device. The fallback
+ignores terminal NetworkManager connections but still checks for queued
+activation: the device's current activation does not expose that queue.
+An operator repeating Start on a proven owned parent AP repairs the saved
+`hotspot` intent without restarting it. The fallback rechecks at profile-write
+and Up permits. A busy or unreadable result refuses
+the fallback and preserves the previous mode. Explicit Hybrid intent, boot
+restore, and a live concurrent leg cannot take this fallback. The final
+reads and NetworkManager Up are separate operations, not an atomic compare
+and activate. If concurrency is unknown, the existing exclusive path remains
+available. Every successful exclusive Start records
 `hotspot` for reboot, including unknown-capability and already-active Starts,
 so an AP without safe autoconnect has a restore intent. An observed hybrid
 Start records `hybrid`; refused Starts still restore their previous intent.

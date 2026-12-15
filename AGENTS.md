@@ -50,6 +50,7 @@ bun run test:release-package-contracts
 | Task / code scope | Contract |
 |---|---|
 | Host visual gate, required container subset and baseline recording | [Visual CI](docs/VISUAL-CI.md) |
+| Functional E2E lanes, receipts, partial-attempt recovery, cost calibration | [E2E CI](docs/E2E-CI.md) |
 | Real systemd journal behavior and CI conformance | `apps/backend/test-harness/journal-conformance/README.md` |
 | Device logs and events (System Logs) | [Logs](apps/backend/docs/agents/device-logs.md); [Events](apps/backend/docs/agents/device-events.md); [View](apps/frontend/docs/agents/system-logs-view.md) |
 | Brand logo / favicons / PWA icons (vendored, lock-verified) | `brand-assets.lock.json`, `scripts/sync-brand-assets.ts`, `apps/frontend/src/lib/components/icons/Logo.svelte`, `BRAND-ASSETS-NOTICE.md` |
@@ -75,6 +76,7 @@ bun run test:release-package-contracts
 | THE BT MICROPHONE IS A SOURCE, NOT A SPECIAL CASE / ANTI-PATTERNS | [Contract 35](docs/agents/the-bt-microphone-is-a-source-not-a-special-case.md); [Contract 36](docs/agents/anti-patterns.md) |
 | UVC package identity | [Contract 37](docs/agents/uvc-package-identity.md) |
 | Device updates, D8 admission and known gaps | [Update-system contract](docs/agents/the-device-update-system.md) |
+| Shared check, package refresh and update disclosures | [Compact dialog](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) |
 | Kernel discovery, guarded staging, state/overlay and OS kernel floor | [Kernel backend contract](docs/DEVICE-UPDATES.md#kernel-contract-partial----backend-host-proof) |
 | Capability-gated kernel dialog, actions and EN/es-419 labels | [Kernel UI contract](docs/DEVICE-UPDATES.md#kernel-update-dialog-exists--browser-tested) |
 

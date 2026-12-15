@@ -24,6 +24,7 @@ import {
 import { getConfig } from "../modules/config.ts";
 import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
+import { reconcileStreamSession } from "../modules/streaming/stream-session-orchestrator.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
 import { handleORPCMessage } from "../rpc/adapter.ts";
 import { initSocketData } from "../rpc/context.ts";
@@ -97,9 +98,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await initUiBuildIdentity(async () => undefined);
+	resetMockState();
 	setStreamingState(false);
 	updateStatus(false);
-	resetMockState();
+	// Let the shared orchestrator observe mock idle before removing its evidence.
+	await reconcileStreamSession();
 	stopMockService();
 	clearCapabilitiesCache();
 	getConfig().max_br = previousMaxBr;

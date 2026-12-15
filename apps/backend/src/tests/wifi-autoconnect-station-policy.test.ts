@@ -1,16 +1,24 @@
 import { expect, spyOn, test } from "bun:test";
+import { dirname, join } from "node:path";
 import { call } from "@orpc/server";
 import {
 	getConfig,
 	getConfigFilePath,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { parseMonitorLine } from "../modules/network/monitor/monitor-manager.ts";
 import * as nm from "../modules/network/network-manager.ts";
+import { readNmProfileInstance } from "../modules/network/network-manager-profile-instance.ts";
 import {
 	getBootReadiness,
 	resetBootReadiness,
 } from "../modules/system/readiness.ts";
-import { rememberHotspotCredentials } from "../modules/wifi/hotspot-credentials.ts";
+import {
+	getPendingHotspotCreation,
+	initHotspotCredentials,
+	recordHotspotProfileCreation,
+	rememberHotspotCredentials,
+} from "../modules/wifi/hotspot-credentials.ts";
 import { observedWifiAdapterMode } from "../modules/wifi/wifi-adapter-mode.ts";
 import {
 	defaultAdapterModeDeps,
@@ -23,6 +31,7 @@ import { hotspotAutoconnectPolicy } from "../modules/wifi/wifi-autoconnect-polic
 import * as concurrent from "../modules/wifi/wifi-concurrent-interface.ts";
 import {
 	getWifiInterfacesByMacAddress,
+	handleWifiMonitorEvent,
 	removeWifiInterface,
 } from "../modules/wifi/wifi-connections.ts";
 import {
@@ -477,6 +486,36 @@ test("Stop cannot use cached AP state to Down after the roster becomes unreadabl
 	expect(down).not.toHaveBeenCalled();
 });
 
+test("confirmed Station retires an unconfirmed first Start without disconnecting an idle radio", async () => {
+	profile()["match.path"] = PORT;
+	f.persistMode(MAC, "hotspot");
+	await f.discover();
+	const store = join(dirname(getConfigFilePath()), "hotspot_credentials.json");
+	await initHotspotCredentials(store);
+	rememberHotspotCredentials(MAC, {
+		ssid: "Policy AP",
+		password: "fixture-password",
+		conn: PROFILE,
+	});
+	const instance = await readNmProfileInstance(PROFILE);
+	if (!instance) throw new Error("Missing fixture profile instance");
+	expect(recordHotspotProfileCreation(MAC, PROFILE, instance)).toBe(true);
+	expect(getPendingHotspotCreation(MAC)).toBe(PROFILE);
+	const down = spyOn(nm, "nmDisconnect");
+	const stop = spyOn(defaultHotspotStopDeps, "nmDisconnect");
+
+	expect(await setWifiAdapterMode(f.row().id, "station")).toEqual({
+		success: true,
+		applied: "station",
+	});
+	await initHotspotCredentials(store);
+	expect(getPendingHotspotCreation(MAC)).toBeUndefined();
+	expect(getConfig().wifi_modes?.[MAC]).toBe("station");
+	expect(profile()["connection.autoconnect"]).toBe("no");
+	expect(down).not.toHaveBeenCalled();
+	expect(stop).not.toHaveBeenCalled();
+});
+
 test("Station checks for a local AP that came up after the last discovery", async () => {
 	await f.discover();
 	f.list([`wlan0:wifi:connected:${PROFILE}`]);
@@ -568,7 +607,47 @@ test("discovery Station Down cannot hit an activation that moves after the devic
 		active: new Map([["wlan0", PROFILE]]),
 	});
 	expect(await nm.nmDevices("device,type,state,con-uuid")).toEqual(foreign);
-	expect(down.mock.calls).toEqual([[PROFILE, oldPath, RUN_ID, "wlan0"]]);
+	expect(down.mock.calls).toEqual([
+		[PROFILE, oldPath, RUN_ID, "wlan0", expect.any(Function)],
+	]);
+});
+
+test("Station discovery finishes policy when the AP disconnects during activation readback", async () => {
+	f.persistMode(MAC, "hotspot");
+	f.list([`wlan0:wifi:connected:${PROFILE}`]);
+	await f.discover();
+	profile()["connection.autoconnect"] = "no";
+	f.persistMode(MAC, "station");
+
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const deviceProp = spyOn(nm, "nmDeviceProp");
+	const readDevice = deviceProp.getMockImplementation();
+	deviceProp.mockImplementation(async (ifname, fields, mode) => {
+		if (ifname === "wlan0" && fields.startsWith("GENERAL.STATE")) {
+			entered.resolve();
+			await release.promise;
+			return ["30", "", ""];
+		}
+		return readDevice?.(ifname, fields, mode);
+	});
+	const discovery = f.discover();
+	try {
+		expect(
+			await Promise.race([
+				entered.promise.then(() => "activation-read"),
+				discovery.then(() => "discovery-ended"),
+			]),
+		).toBe("activation-read");
+		const event = parseMonitorLine("wlan0: disconnected");
+		if (event === null) throw new Error("Monitor line did not parse");
+		handleWifiMonitorEvent(event);
+	} finally {
+		release.resolve();
+		await discovery;
+	}
+	expect(await discovery).toBeBoolean();
+	expect(getWifiInterfacesByMacAddress()[MAC]?.activeConn).toBeNull();
 });
 
 test.each(["1", "3"])(

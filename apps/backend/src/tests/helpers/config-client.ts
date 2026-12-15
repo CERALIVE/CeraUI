@@ -43,6 +43,9 @@ export function useConfigClient() {
 		removeClient(client);
 		for (const key of Object.keys(getConfig()))
 			Reflect.deleteProperty(getConfig(), key);
+		// Forget the keys the tab was told, or a later save re-broadcasts the ones
+		// the restored config lacks.
+		broadcastConfig(getConfig());
 		Object.assign(getConfig(), previousConfig);
 		setConfigFilePath(previousPath);
 		await rm(tab.directory, { recursive: true, force: true });

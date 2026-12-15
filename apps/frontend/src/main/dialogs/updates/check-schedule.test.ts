@@ -59,7 +59,6 @@ function mount(
 			checking: false,
 			installing: false,
 			wire: undefined,
-			onCheck: () => undefined,
 			onInstall: () => undefined,
 		});
 		return {

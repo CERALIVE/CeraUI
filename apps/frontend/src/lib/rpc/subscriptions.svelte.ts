@@ -60,6 +60,10 @@ import {
 import { deliverLegacyLog } from "$lib/device-logs/download-gate.svelte";
 import { wifiFailureReason } from "$lib/helpers/wifi-mode-outcome";
 import { isSameWireValue, preserveWireIdentity } from "$lib/rpc/value-identity";
+import {
+	wifiHotspotConfigOpKey,
+	wifiModeOpKey,
+} from "$lib/rpc/wifi-operation-keys";
 import { authStatusStore } from "$lib/stores/auth-status.svelte";
 import { ingestBuffering } from "$lib/stores/buffering.svelte";
 import { markSessionExpired } from "$lib/stores/connection-ux.svelte";
@@ -81,11 +85,10 @@ import {
 	type ManagedIngestAccount,
 	parseIngestSlots,
 } from "$lib/streaming/receiver-experience";
-import { settleStartRecoveryEvidence } from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
-	wifiHotspotConfigOpKey,
-	wifiModeOpKey,
-} from "$main/network/wifi-station-lock";
+	noteStopHandbackEvidence,
+	settleStartRecoveryEvidence,
+} from "$lib/streaming/unresolved-stream-actions.svelte";
 import {
 	beginOperation,
 	confirmOperation,
@@ -117,6 +120,7 @@ import {
 	getLinkEpoch,
 	getStreamSessionEpoch,
 	noteAuthenticatedLink,
+	noteCompositionRevision,
 	noteLifecycleDelivered,
 	noteLinkState,
 	noteSessionRestored,
@@ -133,9 +137,10 @@ import {
 	supersedeStartingOptimism,
 } from "./streaming-optimism.svelte";
 import {
-	refreshWifiAdapterModes,
+	observeWifiModes,
 	resetWifiAdapterModes,
 } from "./wifi-adapter-modes.svelte";
+import { wifiModeAttempt } from "./wifi-mode-attempt";
 import {
 	noteWifiConfig,
 	noteWifiStart,
@@ -201,6 +206,7 @@ let statusState = $state.raw<
 // Individual status components
 let isStreamingState = $state<boolean>(false);
 let streamingStatusReceipt = $state.raw<Receipt>();
+let pendingStopBoundary = $state(0);
 let sshState = $state.raw<StatusResponse["ssh"] | undefined>(undefined);
 let availableUpdatesState = $state.raw<
 	StatusResponse["available_updates"] | undefined
@@ -406,14 +412,37 @@ export function getStatus(currentLifecycleOnly = false) {
 		: undefined;
 }
 
+let stopProgressLink = $state<number | undefined>();
+export function getDeviceStopProgress(): boolean {
+	return (
+		stopProgressLink === getLinkEpoch() &&
+		getStatus(true)?.stream_lifecycle === "stopping"
+	);
+}
+
 export function clearPasswordSetup(): void {
 	if (statusState?.set_password) {
 		statusState = { ...statusState, set_password: false };
 	}
 }
 
-export function getIsStreaming() {
-	return isStreamingState;
+/**
+ * Pending Stop pairs an admitted explicit true and a stopping phase only if
+ * both are from the current link and follow the last false, idle or starting
+ * receipt. An earlier false does not retire a later stopping observation; a
+ * later false does. Superseded replies never supply either fact.
+ */
+export function getIsStreaming(confirmedForPendingStop = false): boolean {
+	if (!confirmedForPendingStop) return isStreamingState;
+	const link = getLinkEpoch();
+	const lifecycle = getLifecycleDelivery();
+	return (
+		isStreamingState === true &&
+		streamingStatusReceipt?.link === link &&
+		streamingStatusReceipt.at > pendingStopBoundary &&
+		lifecycle.link === link &&
+		lifecycle.seq > pendingStopBoundary
+	);
 }
 
 /** Only this socket's admitted stream facts can authorize a Live-bar Stop. */
@@ -729,6 +758,12 @@ function handleMessage(
 				statusData.is_streaming !== undefined &&
 				statusData.is_streaming !== isStreamingState;
 			const lifecycle = statusData.stream_lifecycle;
+			if (
+				statusData.is_streaming === false ||
+				lifecycle === "idle" ||
+				lifecycle === "starting"
+			)
+				pendingStopBoundary = received.at;
 			const repeatedUncertainPhase =
 				(lifecycle === "reconciling" || lifecycle === "stop_failed") &&
 				lifecycle === getStatus(true)?.stream_lifecycle;
@@ -774,6 +809,7 @@ function handleMessage(
 				);
 			}
 			if (statusData.wifi !== undefined) {
+				observeWifiModes({ status: statusData.wifi, previous: wifiState });
 				wifiState = preserveWireIdentity(wifiState, statusData.wifi);
 				noteWifiStatus(statusData.wifi);
 			}
@@ -800,15 +836,31 @@ function handleMessage(
 			// Update aggregated status
 			const nextStatus = {
 				...statusState,
-				...(streamingChanged ? { audio_off_active: undefined } : {}),
+				// The engine's audio/encode status is a full sample of these facts.
+				...(streamingChanged ||
+				("active_encode" in statusData && "audio_mix_active" in statusData)
+					? { audio_off_active: undefined }
+					: {}),
 				...statusData,
+				// Stop authority travels with its lifecycle: a lifecycle frame without it has none.
+				...("stream_lifecycle" in statusData &&
+				!("stop_authority" in statusData)
+					? { stop_authority: undefined }
+					: {}),
 				is_streaming: isStreamingState,
 				wifi: wifiState ?? {},
 				modems: modemsState ?? {},
 			} as Exclude<typeof statusState, undefined>;
 			statusState = preserveWireIdentity(statusState, nextStatus);
+			noteStopHandbackEvidence(statusData, received);
 			if ("stream_lifecycle" in statusData) {
 				noteLifecycleDelivered(received);
+				const flag = (data as StatusResponse).is_streaming;
+				stopProgressLink =
+					lifecycle === "stopping" &&
+					(flag === undefined || typeof flag === "boolean")
+						? received.link
+						: undefined;
 				// Invalidate even if a replacement live frame arrives before render
 				// or the device has not published is_streaming=false yet. A live
 				// apply-now edit, by contrast, keeps the same stream and Stop intent.
@@ -1088,6 +1140,7 @@ function handleMessage(
 					failOperation(key, wifiData.new.error);
 				}
 			}
+			observeWifiModes({ wifi: wifiData });
 			if (wifiData.hotspot?.start) noteWifiStart(wifiData.hotspot.start);
 			// Deferred hotspot reconfigure result. `hotspotConfigure` only acks the
 			// dispatch; the real outcome arrives here and resolves the separate
@@ -1120,6 +1173,8 @@ function handleMessage(
 					}
 				}
 			}
+			const shownToken =
+				wifiState?.[String(wifiData.adapter_mode?.device)]?.incarnation;
 			// `begin` on the pending frame is deliberate: it re-arms the TTL and
 			// makes a transition dispatched from ANOTHER client visible here too.
 			if (
@@ -1128,38 +1183,42 @@ function handleMessage(
 				(seq !== undefined ||
 					(wifiData.adapter_mode.error !== "binding-required" &&
 						wifiData.adapter_mode.error !== "radio-changed")) &&
-				wifiData.adapter_mode.incarnation ===
-					wifiState?.[String(wifiData.adapter_mode.device)]?.incarnation
+				(shownToken === undefined ||
+					wifiData.adapter_mode.incarnation === shownToken)
 			) {
 				const key = wifiModeOpKey(
 					String(wifiData.adapter_mode.device),
 					wifiData.adapter_mode.incarnation,
 				);
+				const phase = getOperationPhase(key);
+				const rearm =
+					phase === "idle" || (phase !== "pending" && seq !== undefined);
+				const call = wifiModeAttempt(key);
+				const echo = call?.observe(wifiData.adapter_mode);
+				const held = phase === "pending" ? getOperationTarget(key) : undefined;
+				const target =
+					typeof held === "object" && held && "mode" in held ? held.mode : held;
 				if (wifiData.adapter_mode.pending === true) {
-					// This client's own echo keeps its request, so the prior mode it
-					// recorded holds until the terminal. Read inline, like the eth_role
-					// key, rather than importing the Network view into `lib/rpc/`.
-					const held = getOperationTarget(key) as
-						| { mode?: unknown }
-						| undefined;
 					beginOperation(
 						key,
-						isOperationPending(key) && held?.mode === wifiData.adapter_mode.mode
-							? held
-							: wifiData.adapter_mode.mode,
+						call
+							? echo
+							: target === wifiData.adapter_mode.mode
+								? held
+								: wifiData.adapter_mode.mode,
+						90_000, // Allow for admission and the device's 30 s activation watchdog.
 					);
 				} else if (wifiData.adapter_mode.error !== undefined) {
-					// A reconnect can clear the latch before its terminal arrives.
-					if (getOperationPhase(key) === "idle") beginOperation(key);
+					if (rearm) beginOperation(key);
 					failOperation(
 						key,
 						wifiFailureReason(wifiData.adapter_mode) ?? "failed",
 					);
 				} else if (wifiData.adapter_mode.success === true) {
-					if (getOperationPhase(key) === "idle")
-						beginOperation(key, wifiData.adapter_mode.mode);
-					confirmOperation(key);
-					void refreshWifiAdapterModes();
+					const mode = wifiData.adapter_mode.mode;
+					if (rearm) beginOperation(key, mode);
+					if (mode === undefined || target === undefined || target === mode)
+						confirmOperation(key);
 				}
 			}
 			break;
@@ -1401,6 +1460,8 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 			? configHeard.by
 			: undefined;
 	const partial = heard === "push" || heard === by;
+	if (incoming.composition_revision !== undefined || !partial)
+		noteCompositionRevision(incoming.composition_revision);
 	const spokenFor = (key: string) =>
 		!partial &&
 		(by === "push" || GET_CONFIG_KEYS.some((listed) => listed === key));
@@ -1408,6 +1469,13 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 		if (spokenFor(key)) delete deferredConfig[key];
 	const merged: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(configState ?? {})) {
+		// A revision describes the composition in this same snapshot, including off.
+		if (
+			key === "composition" &&
+			incoming.composition_revision !== undefined &&
+			incoming.composition === undefined
+		)
+			continue;
 		const listed = Object.hasOwn(incoming, key);
 		if (!spokenFor(key)) merged[key] = value;
 		else if (listed ? isPending(key) : holdsValueReactive(key)) {
@@ -1511,7 +1579,14 @@ export function ingestPulledConfig(config: unknown): void {
 export function ingestPulledStatus(status: unknown, receipt?: Receipt): void {
 	const snapshot =
 		typeof status === "object" && status !== null
-			? { stream_lifecycle: undefined, audio_off_active: undefined, ...status }
+			? {
+					stream_lifecycle: undefined,
+					audio_off_active: undefined,
+					stop_restart_required: undefined,
+					stop_restart_recovered: undefined,
+					stop_outcome_id: undefined,
+					...status,
+				}
 			: status;
 	handleMessage("status", snapshot, undefined, receipt);
 }
@@ -1552,6 +1627,7 @@ async function runReconnectReauth(link: number): Promise<void> {
 		login: (token) => rpc.auth.login({ token, persistent_token: true }),
 		onAuthenticated: () => {
 			noteAuthenticatedLink(link);
+			observeWifiModes("reconnected");
 			pushNotification({
 				name: "connection-recovered",
 				type: "success",
@@ -1563,7 +1639,7 @@ async function runReconnectReauth(link: number): Promise<void> {
 			});
 		},
 		getConfig: () => rpc.streaming.getConfig(),
-		getStatus: () => pullStatusEvidence(),
+		getStatus: () => pullStatusEvidence(isCurrent),
 		dispatch: (type, data) => {
 			if (type === "status") {
 				const answer = data as ReceivedStatus | undefined;
@@ -1670,6 +1746,7 @@ export function resetState(): void {
 	logFollowListener = undefined;
 	authState = undefined;
 	configState = undefined;
+	noteCompositionRevision(undefined);
 	configHeard = undefined;
 	deferredConfig = {};
 	startConfigGeneration += 1;

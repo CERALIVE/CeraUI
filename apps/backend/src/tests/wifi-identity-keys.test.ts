@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { logger } from "../helpers/logger.ts";
 import * as runner from "../helpers/run.ts";
+import { parseMonitorLine } from "../modules/network/monitor/monitor-manager.ts";
 import * as nm from "../modules/network/network-manager.ts";
 import * as nmSecrets from "../modules/network/network-manager-secret.ts";
 import * as credentials from "../modules/wifi/hotspot-credentials.ts";
@@ -30,6 +31,7 @@ import {
 	wifiDeviceListStartUpdate,
 } from "../modules/wifi/wifi-device-list.ts";
 import { wifiHotspotPrepare } from "../modules/wifi/wifi-hotspot-activation.ts";
+import { resetHotspotClientsForTest } from "../modules/wifi/wifi-hotspot-clients.ts";
 import * as hotspotConfig from "../modules/wifi/wifi-hotspot-config.ts";
 import { wifiHotspotStop } from "../modules/wifi/wifi-hotspot-config.ts";
 import { canHotspot } from "../modules/wifi/wifi-hotspot-types.ts";
@@ -50,6 +52,7 @@ import {
 } from "../modules/wifi/wifi-radio-identity.ts";
 import { wifiRadioObservation } from "../modules/wifi/wifi-radio-observation.ts";
 import { readWifiRadio } from "../modules/wifi/wifi-radio-read-budget.ts";
+import { transitionVirtualBinding } from "../modules/wifi/wifi-virtual-binding.ts";
 import * as compat from "../rpc/compat.ts";
 import { radioEquivalenceCases } from "./fixtures/wifi/radio-equivalence-cases.ts";
 import {
@@ -160,7 +163,11 @@ beforeEach(async () => {
 		if (args.includes("IN-USE,BSSID,SSID,MODE,CHAN,RATE,SIGNAL,BARS,SECURITY"))
 			return "";
 		if (nmcliFieldNames(args).length > 0) {
-			if (["station", "virtual-station"].includes(args.at(-1) ?? ""))
+			if (
+				["station", "virtual-station", "rejoined-station"].includes(
+					args.at(-1) ?? "",
+				)
+			)
 				return nmcliFieldOutput(args, (field) =>
 					field === "802-11-wireless.mode" ? "infrastructure" : "",
 				);
@@ -208,6 +215,8 @@ afterEach(async () => {
 	setApStaCapabilityRunnerForTest(null);
 	capabilities.resetWifiCapabilitiesForTest();
 	onWifiChange(() => undefined);
+	// wifiStateInit's roster listener and poll would otherwise outlive this file.
+	resetHotspotClientsForTest();
 	setWifiState({});
 	wifiDeviceListStartUpdate();
 	wifiDeviceListEndUpdate();
@@ -402,19 +411,19 @@ test("a tool-created wl witness makes both twins Limited, but not an unrelated r
 		{ ...radio, ifname: "wlan2", ifindex: 6, phy: 2, permanent: OTHER_MAC },
 	];
 	const first = await discover(topology);
-	expect(first.keys.toSorted()).toEqual(
+	expect([...first.keys].sort()).toEqual(
 		[
 			`${MAC}@platform-equivalence-phy0`,
 			`${MAC}@platform-equivalence-phy1`,
 			OTHER_MAC,
-		].toSorted(),
+		].sort(),
 	);
 	const after = await discover([
 		...topology,
 		{ ...radio, ifname: "wlan0mon", ifindex: 7 },
 	]);
-	expect(after.keys.toSorted()).toEqual(
-		["limited:3:0", "limited:5:1", OTHER_MAC].toSorted(),
+	expect([...after.keys].sort()).toEqual(
+		["limited:3:0", "limited:5:1", OTHER_MAC].sort(),
 	);
 });
 
@@ -1065,6 +1074,210 @@ test("round four sibling: unrelated connection down preserves the current connec
 		activeConn: "new-uuid",
 		activeMode: "infrastructure",
 	});
+});
+
+test.each([
+	'"Shared" (wifi, 192.0.2.2): connection activated',
+	'"Shared" (wifi): connection deactivated',
+	"wlan0: connected",
+])("monitor line %s refreshes both radios", async (line) => {
+	const peer = {
+		...radio,
+		ifname: "wlan1",
+		ifindex: 5,
+		phy: 1,
+		permanent: OTHER_MAC,
+		operational: "02:00:00:00:00:02",
+	};
+	await discover([radio, peer]);
+	const first = connections.getWifiInterfacesByMacAddress()[MAC];
+	const second = connections.getWifiInterfacesByMacAddress()[OTHER_MAC];
+	if (!first || !second) throw new Error("Missing fixture radios");
+	first.saved.Shared = "station";
+	second.saved.Shared = "virtual-station";
+	const deactivated = line.endsWith("deactivated");
+	if (deactivated) {
+		first.conn = first.activeConn = "station";
+		first.activeMode = "infrastructure";
+		second.conn = second.activeConn = "virtual-station";
+		second.activeMode = "infrastructure";
+	}
+	spyOn(nm, "nmDevices").mockResolvedValue([
+		"wlan0:wifi:connected:station",
+		"wlan1:wifi:disconnected:",
+	]);
+	wifiDeviceListStartUpdate();
+	wifiDeviceListAdd(radio.ifname, radio.operational ?? "", "192.0.2.2");
+	wifiDeviceListAdd(peer.ifname, peer.operational);
+	wifiDeviceListEndUpdate();
+
+	const published = Promise.withResolvers<unknown>();
+	spyOn(compat, "broadcastMsg").mockImplementation((type, data) => {
+		if (type === "status" && data && typeof data === "object" && "wifi" in data)
+			published.resolve(data.wifi);
+	});
+	const event = parseMonitorLine(line);
+	if (event === null) throw new Error("Monitor line did not parse");
+	connections.handleWifiMonitorEvent(event);
+	expect([first.conn, second.conn]).toEqual(
+		deactivated ? ["station", "virtual-station"] : [null, null],
+	);
+	expect(await published.promise).toMatchObject({
+		"0": { ifname: "wlan0", conn: "station" },
+		"1": { ifname: "wlan1", conn: "" },
+	});
+});
+
+for (const scenario of [
+	"registered",
+	"first admission",
+	"reconnect",
+] as const) {
+	test(`a device disconnect wins over a held Wi-Fi roster read: ${scenario}`, async () => {
+		const peer = {
+			...radio,
+			ifname: "wlan1",
+			ifindex: 5,
+			phy: 1,
+			permanent: OTHER_MAC,
+			operational: "02:00:00:00:00:02",
+		};
+		await discover(scenario === "registered" ? [radio, peer] : [radio]);
+		radios = [radio, peer];
+		wifiDeviceListStartUpdate();
+		wifiDeviceListAdd(radio.ifname, radio.operational ?? "", "192.0.2.2");
+		wifiDeviceListAdd(peer.ifname, peer.operational, "192.0.2.3");
+		wifiDeviceListEndUpdate();
+		let roster = [
+			"wlan0:wifi:connected:station",
+			"wlan1:wifi:connected:virtual-station",
+		];
+		let readRejoinedProfile = false;
+		spyOn(nm, "nmDevices").mockImplementation(async () => {
+			readRejoinedProfile ||= roster.some((line) =>
+				line.endsWith(":rejoined-station"),
+			);
+			return [...roster];
+		});
+		const frames: string[] = [];
+		const reconnected = Promise.withResolvers<void>();
+		if (scenario === "reconnect") {
+			spyOn(compat, "broadcastMsg").mockImplementation((type, data) => {
+				if (
+					type !== "status" ||
+					!data ||
+					typeof data !== "object" ||
+					!("wifi" in data)
+				)
+					return;
+				const wifi = data.wifi;
+				if (!(wifi && typeof wifi === "object" && "1" in wifi)) return;
+				const peer = wifi["1"];
+				const peerConn =
+					peer && typeof peer === "object" && "conn" in peer
+						? peer.conn
+						: undefined;
+				if (typeof peerConn !== "string") return;
+				frames.push(peerConn);
+				if (peerConn === "rejoined-station") reconnected.resolve();
+			});
+		}
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const readFields = nm.nmConnGetFields;
+		spyOn(nm, "nmConnGetFields").mockImplementation(async (uuid, fields) => {
+			if (uuid === "virtual-station" && fields[0] === "802-11-wireless.mode") {
+				entered.resolve();
+				await release.promise;
+			}
+			return readFields(uuid, fields);
+		});
+		const run = wifiUpdateDevices();
+		await entered.promise;
+		try {
+			const event = parseMonitorLine("wlan1: disconnected");
+			if (event === null) throw new Error("Monitor line did not parse");
+			connections.handleWifiMonitorEvent(event);
+			if (scenario === "reconnect") {
+				roster = [
+					"wlan0:wifi:connected:station",
+					"wlan1:wifi:connected:rejoined-station",
+				];
+				const connected = parseMonitorLine("wlan1: connected");
+				if (connected === null) throw new Error("Monitor line did not parse");
+				connections.handleWifiMonitorEvent(connected);
+			}
+		} finally {
+			release.resolve();
+			await run;
+		}
+		if (scenario === "reconnect") {
+			// The monitor must start the queued pass as the held pass settles.
+			expect(readRejoinedProfile).toBe(true);
+			await reconnected.promise;
+			expect(frames[0]).toBe("");
+			expect(frames).not.toContain("virtual-station");
+		}
+		expect(wifiBuildMsg()).toMatchObject({
+			"0": { ifname: "wlan0", conn: "station" },
+			"1": {
+				ifname: "wlan1",
+				conn: scenario === "reconnect" ? "rejoined-station" : "",
+			},
+		});
+	});
+}
+
+test("a disconnect during discovery keeps the registered hotspot leg inactive", async () => {
+	const leg = "clap-wlan0";
+	const parent = { ...radio, permanent: undefined };
+	spyOn(nm, "nmDevices").mockResolvedValue([
+		"wlan0:wifi:connected:station",
+		`${leg}:wifi:connected:active-ap`,
+	]);
+	await discover([parent, { ...parent, ifname: leg, ifindex: 4 }]);
+	const row = connections.getWifiInterfacesByMacAddress()["limited:3:0"];
+	if (!row || !canHotspot(row)) throw new Error("Missing fixture hotspot");
+	transitionVirtualBinding(row, {
+		kind: "set",
+		ifname: leg,
+		activeConn: "active-ap",
+	});
+	expect(row.concurrentHotspot).toMatchObject({
+		ifname: leg,
+		activeConn: "active-ap",
+	});
+
+	resetWifiConnectionModeCache();
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const readFields = nm.nmConnGetFields;
+	spyOn(nm, "nmConnGetFields").mockImplementation(async (uuid, fields) => {
+		if (uuid === "station" && fields[0] === "802-11-wireless.mode") {
+			entered.resolve();
+			await release.promise;
+		}
+		return readFields(uuid, fields);
+	});
+	wifiDeviceListStartUpdate();
+	wifiDeviceListAdd(parent.ifname, parent.operational ?? "", "192.0.2.2");
+	wifiDeviceListAdd(leg, parent.operational ?? "");
+	wifiDeviceListEndUpdate();
+	const run = wifiUpdateDevices();
+	await entered.promise;
+	try {
+		const event = parseMonitorLine(`${leg}: disconnected`);
+		if (event === null) throw new Error("Monitor line did not parse");
+		connections.handleWifiMonitorEvent(event);
+	} finally {
+		release.resolve();
+		await run;
+	}
+	expect(row.concurrentHotspot).toMatchObject({
+		ifname: leg,
+		activeConn: null,
+	});
+	expect(row.conn).toBe("station");
 });
 
 for (const deviceEvent of [false, true]) {

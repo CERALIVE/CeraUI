@@ -44,6 +44,16 @@ The cold-start fallback itself is CORRECT and must not be "fixed": on a stream's
 very first heartbeat window no frame telemetry exists to judge advancement, so
 raw process liveness is the only honest signal available.
 
+Once telemetry exists, a new session gets one `FRAMES_FRESHNESS_MS` window from
+its first liveness status. The Live edge and the first periodic status can see
+the same first buffer, even when both say `pipeline_playing: true`. A flat
+counter at startup is unknown rather than no video until the deadline or until
+the cumulative count shows more than one buffer. Without a counter,
+`pipeline_playing` still supplies the production signal. Once frame flow has
+been observed, the grace cannot re-arm within that session. If the initial
+counter stays flat through the deadline, or stalls after frame flow, the next
+health evaluation reports no video.
+
 Coverage: `tests/liveness-bridge-reconnect.test.ts` (the blip drives the real
 `close`/`error` handlers over an injected socket; the engine-authored stop, the
 fresh-start reset, and both cold-start cases are the controls).

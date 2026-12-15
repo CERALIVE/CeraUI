@@ -1,15 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
 	type CerastreamClient,
+	type GetCapabilitiesResult,
 	readCerastreamConfig,
+	SCHEMA_VERSION,
 } from "@ceralive/cerastream";
 import { fromEngineResolution, toEngineResolution } from "@ceraui/rpc/schemas";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
+import {
+	clearCapabilitiesCache,
+	getCapabilities,
+} from "../modules/streaming/capabilities.ts";
 import {
 	CerastreamBackend,
 	type CerastreamBackendDeps,
@@ -329,13 +335,69 @@ describe("buildStartParams — video_passthrough wire contract (Todo 18)", () =>
 		srt_latency: 2000,
 		balancer: "adaptive",
 	};
+	const CAPS: GetCapabilitiesResult = {
+		platform: {
+			supports_h265: true,
+			hardware_accelerated: true,
+			max_resolution: "1920x1080",
+		},
+		encoder: {
+			codecs: ["h264"],
+			bitrate_range: { min: 500, max: 8000, unit: "kbps" },
+		},
+		sources: [],
+	};
+	async function engineLists(features: string[]): Promise<void> {
+		await getCapabilities({
+			fetchEngineCapabilities: async () => ({
+				caps: { ...CAPS, features },
+				schemaVersion: SCHEMA_VERSION,
+			}),
+			fetchEngineDevices: async () => ({ devices: [] }),
+		});
+	}
+	afterEach(() => clearCapabilitiesCache());
 
-	test("video_passthrough rides the start params verbatim (≥0.5.0)", async () => {
+	test("a saved legacy force starts as auto (≥0.5.0)", async () => {
 		const params = await startParamsFor(
 			{ ...BASE, video_passthrough: "force" },
 			{ schemaVersion: "0.6.0" },
 		);
-		expect(params.video_passthrough).toBe("force");
+		expect(params.video_passthrough).toBe("auto");
+	});
+
+	test("a saved on is sent only to an engine that lists video-passthrough-on", async () => {
+		const saved = {
+			...BASE,
+			balancer: "fixed",
+			video_passthrough: "on",
+		} as const;
+		await engineLists(["video-passthrough-on"]);
+		expect(
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
+				.video_passthrough,
+		).toBe("on");
+		clearCapabilitiesCache();
+		await engineLists(["video-passthrough"]);
+		expect(
+			(await startParamsFor(saved, { schemaVersion: "0.6.0" }))
+				.video_passthrough,
+		).toBe("auto");
+	});
+
+	test("auto, off and a legacy force never become on, even where the engine honors it", async () => {
+		await engineLists(["video-passthrough-on"]);
+		for (const [saved, wire] of [
+			["auto", "auto"],
+			["off", "off"],
+			["force", "auto"],
+		] as const) {
+			const params = await startParamsFor(
+				{ ...BASE, balancer: "fixed", video_passthrough: saved },
+				{ schemaVersion: "0.6.0" },
+			);
+			expect(params.video_passthrough, saved).toBe(wire);
+		}
 	});
 
 	test("absent video_passthrough sends no field (legacy compat)", async () => {
@@ -453,39 +515,39 @@ describe("supportsSignedReloadDelay — schema_version gate", () => {
 	});
 });
 
-describe("reloadAudioDelay — delay routing by engine hello version", () => {
-	test("a >= 0.4.0 engine receives delay_ms_signed verbatim", async () => {
-		const { backend, fake } = makeBackend(FULL_CONFIG, {
-			schemaVersion: "0.4.0",
-		});
-		await backend.start(FULL_CONFIG, RUN_OPTS);
-		await backend.settle();
-		await backend.reloadAudioDelay(-500);
-		const reload = fake.calls.find((c) => c.op === "reload-config");
-		const audio = (
-			reload?.params as { audio?: Record<string, unknown> } | undefined
-		)?.audio;
-		expect(audio?.delay_ms_signed).toBe(-500);
-		expect(audio).not.toHaveProperty("delay_ms");
-	});
+// Without lifecycle authority an unscoped reload applies only `delay_ms`; the
+// signed member is echoed unapplied whatever the hello version says.
+describe("reloadAudioDelay — live delay routing without lifecycle authority", () => {
+	test.each(["0.4.0", "0.3.0"])(
+		"a %s engine refuses an unprovable live delay without sending a reload",
+		async (schemaVersion) => {
+			const { backend, fake } = makeBackend(FULL_CONFIG, { schemaVersion });
+			await backend.start(FULL_CONFIG, RUN_OPTS);
+			await backend.settle();
+			expect(await backend.reloadAudioDelay(250)).toEqual({
+				error: "LIVE_NEXT_START_ONLY",
+			});
+			expect(fake.calls.filter((c) => c.op === "reload-config")).toEqual([]);
+		},
+	);
 
-	test("a 0.3.0 engine receives legacy delay_ms=max(0,delay) + one log line", async () => {
-		const logger = recordingLogger();
-		const { backend, fake } = makeBackend(FULL_CONFIG, {
-			schemaVersion: "0.3.0",
-			logger,
-		});
-		await backend.start(FULL_CONFIG, RUN_OPTS);
-		await backend.settle();
-		await backend.reloadAudioDelay(-500);
-		const reload = fake.calls.find((c) => c.op === "reload-config");
-		const audio = (
-			reload?.params as { audio?: Record<string, unknown> } | undefined
-		)?.audio;
-		expect(audio?.delay_ms).toBe(0);
-		expect(audio).not.toHaveProperty("delay_ms_signed");
-		expect(logger.infos.length).toBe(1);
-	});
+	test.each(["0.4.0", "0.3.0"])(
+		"a %s engine is sent no negative delay + one log line",
+		async (schemaVersion) => {
+			const logger = recordingLogger();
+			const { backend, fake } = makeBackend(FULL_CONFIG, {
+				schemaVersion,
+				logger,
+			});
+			await backend.start(FULL_CONFIG, RUN_OPTS);
+			await backend.settle();
+			expect(await backend.reloadAudioDelay(-500)).toEqual({
+				error: "NEGATIVE_NEXT_START_ONLY",
+			});
+			expect(fake.calls.some((c) => c.op === "reload-config")).toBe(false);
+			expect(logger.infos.length).toBe(1);
+		},
+	);
 });
 
 describe("toReloadParams — general reload carries the signed delay", () => {

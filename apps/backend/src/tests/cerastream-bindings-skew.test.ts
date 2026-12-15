@@ -141,8 +141,16 @@ describe("cerastream bindings version-skew guard", () => {
 		},
 	);
 
-	test("SCHEMA_VERSION matches the status snapshot 0.26.0 contract", () => {
-		expect(SCHEMA_VERSION).toBe("0.26.0");
+	test("SCHEMA_VERSION matches the camera pass-through opt-in 0.32.0 contract", () => {
+		expect(SCHEMA_VERSION).toBe("0.32.0");
+		expect(bindings.VIDEO_PASSTHROUGH_ON_FEATURE).toBe("video-passthrough-on");
+		expect(bindings.videoPassthroughSchema.parse("on")).toBe("on");
+		expect(
+			bindings.RPC_ERROR_NUMERIC["cerastream.state.change_receipt_capacity"],
+		).toBe(-32011);
+		expect(
+			bindings.RPC_ERROR_NUMERIC["cerastream.state.attempt_capacity"],
+		).toBe(-32009);
 	});
 
 	test("a rejected start carries the engine's typed capture causes", () => {

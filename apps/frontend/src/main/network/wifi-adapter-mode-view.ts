@@ -122,7 +122,10 @@ export function wifiModeErrorKey(reason: string | undefined): string {
 }
 
 /** What changing to a mode costs the operator, when it costs anything. */
-export type WifiModeConsequence = "drops-uplink" | "drops-hotspot";
+export type WifiModeConsequence =
+	| "drops-uplink"
+	| "drops-hotspot"
+	| "clears-hotspot";
 
 export interface WifiModeConfirmation {
 	readonly kind: "inline" | "credentials";
@@ -143,6 +146,12 @@ export function actionableWifiModeConsequence(
 		(mode !== "station" && (!view.incarnation || view.degradedReason))
 	)
 		return undefined;
+	if (mode === "station") {
+		if (context.hotspotLive) return "drops-hotspot";
+		if (view.desiredMode === "hotspot" || view.desiredMode === "hybrid")
+			return "clears-hotspot";
+		if (view.displayMode !== "station") return "drops-hotspot";
+	}
 	return deriveWifiModeConsequence(view.displayMode, mode, context);
 }
 
@@ -159,6 +168,11 @@ const CONSEQUENCE_KEY: Record<
 		title: "network.wifiMode.confirm.dropsHotspotTitle",
 		body: "network.wifiMode.confirm.dropsHotspotBody",
 		confirm: "network.wifiMode.confirm.dropsHotspotAction",
+	},
+	"clears-hotspot": {
+		title: "network.wifiMode.confirm.clearHotspotTitle",
+		body: "network.wifiMode.confirm.clearHotspotBody",
+		confirm: "network.dialog.turnOff",
 	},
 };
 
@@ -336,6 +350,8 @@ export interface WifiAdapterModeInput {
 	entry?: WifiAdapterModeEntry;
 	/** The `wifi-mode:<device>` async-op phase. */
 	phase: AsyncOpPhase;
+	/** A private refusal stays readable even while another tab is changing mode. */
+	failurePhase?: AsyncOpPhase;
 	/** The mode the in-flight transition is driving toward. */
 	target?: WifiAdapterMode;
 	/** The mode on screen when this client began that transition. */
@@ -383,7 +399,8 @@ export function deriveWifiAdapterModeView(
 		};
 	});
 
-	const failed = input.phase === "failed" || input.phase === "timed_out";
+	const feedback = input.failurePhase ?? input.phase;
+	const failed = feedback === "failed" || feedback === "timed_out";
 	return {
 		device: input.device,
 		...(input.iface.incarnation !== undefined
@@ -408,7 +425,7 @@ export function deriveWifiAdapterModeView(
 		...(failed
 			? {
 					errorKey:
-						input.phase === "timed_out"
+						feedback === "timed_out"
 							? "network.wifiMode.error.notConfirmed"
 							: wifiModeErrorKey(input.failureReason),
 					...(input.failureReason !== undefined
@@ -435,7 +452,7 @@ function previousMode(
 	input: WifiAdapterModeInput,
 	observedMode: WifiAdapterMode,
 ): WifiAdapterMode {
-	if (input.from !== undefined && input.from !== input.target) {
+	if (input.from !== undefined) {
 		return input.from;
 	}
 	if (input.target === undefined || observedMode !== input.target) {

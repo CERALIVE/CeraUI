@@ -449,6 +449,29 @@ describe("stream-health store (reactive API)", () => {
 		expect(getActive()).toHaveLength(0);
 	});
 
+	it("shows a session still warming up as unknown, then healthy, without a toast", () => {
+		const bond = { linkCount: 1, activeLinks: 1 };
+		ingestStreamHealth({ state: "idle" });
+		ingestStreamHealth({
+			state: "unknown",
+			process: { alive: true },
+			frames: { advancing: null, count: 0 },
+			bond,
+		});
+		expect(getStreamHealthState()).toBe("unknown");
+		expect(isVideoSignalLost(getStreamHealthRollup())).toBe(false);
+		expect(getActive()).toHaveLength(0);
+
+		ingestStreamHealth({
+			state: "healthy",
+			process: { alive: true },
+			frames: { advancing: true, count: 58 },
+			bond,
+		});
+		expect(getStreamHealthState()).toBe("healthy");
+		expect(getActive()).toHaveLength(0);
+	});
+
 	it("never crashes and settles on the final state across 20 rapid flaps", () => {
 		const cycle: HealthIndicator[] = ["healthy", "degraded", "dead"];
 		let last: HealthIndicator = "unknown";

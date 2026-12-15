@@ -9,10 +9,19 @@
     concurrently against one radio with nothing refusing either.
 */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	mock,
+	spyOn,
+	test,
+} from "bun:test";
 
 import { call } from "@orpc/server";
 
+import * as networkManager from "../modules/network/network-manager.ts";
 import { withDeviceLock } from "../modules/network/state/device-lock.ts";
 import {
 	getWifiState,
@@ -106,6 +115,8 @@ function makeDeps(over: Partial<HotspotActivationDeps>): HotspotActivationDeps {
 let joinCalls: string[][] = [];
 let inherited: ReturnType<typeof isolateWifiRegistry> = [];
 let iface: WifiInterfaceWithHotspot;
+/** Resolves when a join's fire-and-forget saved-profile refresh lists profiles. */
+let profilesListed: ReturnType<typeof deferred<void>>;
 
 /** `wifiNew` dispatches with `void`; let its microtask chain settle. */
 async function settle(): Promise<void> {
@@ -124,9 +135,16 @@ beforeEach(() => {
 		joinCalls.push(args);
 		return { stdout: "", stderr: "", exitCode: 0 };
 	});
+	// Answer the refresh here so it cannot outlive this file or reach host nmcli.
+	profilesListed = deferred<void>();
+	spyOn(networkManager, "nmConnsGet").mockImplementation(async () => {
+		profilesListed.resolve();
+		return [];
+	});
 });
 
 afterEach(() => {
+	mock.restore();
 	setWifiJoinNmcliRunner(null);
 	delete getWifiIdToMacAddress()[0];
 	setWifiState({});
@@ -209,6 +227,7 @@ describe("connectNew races a hotspot start on ONE adapter (F-01 + F-10)", () => 
 		await settle();
 		expect(admitted).toEqual({ success: true });
 		expect(joinCalls.length).toBeGreaterThan(0);
+		await profilesListed.promise;
 
 		// The second op ran strictly AFTER the first settled: the rollback is
 		// fully applied and no transition is left mid-flight.

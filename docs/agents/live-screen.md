@@ -53,7 +53,7 @@ tokens, motion, copy tone and states.
 | `output-card` | The encoder row and the destination row of the stream setup, with the bitrate-ceiling chip (the bitrate in the encoder summary, tappable) and the destination traffic light. | Idle, when those rows render. |
 | `connections-card` | The network row. | Idle. |
 | `telemetry-card` | `StreamTelemetryStrip` and `IngestStats`. | Live, and in the post-stream summary window. |
-| `live-bar` | Idle: compact readiness, actionable disclosure when needed, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done. | In both cockpits. |
+| `live-bar` | Idle: compact readiness, actionable disclosure when needed, and Start. Live: `BitrateAdjuster` and Stop. Summary window: Done, its primary action. | In both cockpits. |
 
 These test ids must keep their names and meaning: `idle-cockpit`,
 `live-cockpit`, `source-section`, `source-audio`, `open-audio-dialog`,
@@ -121,7 +121,22 @@ must contain the `source-audio` block with its ids unchanged.
    shown in `LiveSummaryStrip`.
 4. `telemetry-card`, with `StreamTelemetryStrip` and `IngestStats`.
 5. `live-bar`, with `BitrateAdjuster` and the Stop button, or the Done button
-   in the post-stream summary window.
+   in the post-stream summary window. In that window `telemetry-card` is headed
+   Summary, with a close button (`summary-close`) beside the heading that does
+   what Done does.
+
+After playback is confirmed, the summary header opens Audio Settings. Only the delay is
+editable there. **Apply and save** sends a delay-only write, and the receipt
+must confirm both application and persistence. If the stream started with
+**No audio**, or the running audio mode cannot be confirmed, **Save for next
+start** changes only the saved delay. An unconfirmed mode is not labeled
+**No audio**, and a saved source never proves the running mode. New or reconnecting tabs
+seed the slider from saved config. A refusal keeps the saved delay; a negative
+delay not supported live is saved only by stopping and using the idle dialog.
+The dialog reports the completed action's outcome even if the audio mode
+changed while it was pending and the next action now has a different label.
+The codec, source and engine audio backend cannot be changed from this live
+dialog. The existing idle **Codec & delay** entry and Save behavior are unchanged.
 
 **Stream-first Live layout [EXISTS].** Below 1024 px, the order while live is
 alerts → Stream glance → program desk → Audio (when supported) → engineering
@@ -149,7 +164,16 @@ copy. A replaced control socket must deliver new evidence before readings can
 look fresh again. Even after reconnect, the producer expires a silent sender's
 cached measurements at the stats-file age limit. Stale readings raise an
 observation warning, not an outage; only fresh sender connection state can
-raise All bonded links down. The headline stays Sending for a fresh aggregate
+raise All bonded links down. After a Start seen by the cockpit, Live gives the
+bond one registration window (the HUD's five-second staleness threshold).
+The first connected link ends that grace immediately. Opening or reloading
+the cockpit into an already-live stream never starts a new grace. The backend
+keeps the same rule for its own alarm: while every link of a newly started
+sender is still registering (at most five seconds), bond activity is unknown,
+not zero. It also publishes each sender report as it arrives, about once a
+second, so the first connected link and every Session Summary sample arrive
+without waiting for the five-second heartbeat.
+The headline stays Sending for a fresh aggregate
 (including zero), otherwise Target or a dash. Session Summary peak and average
 use fresh measured samples only, never Target. With no measurement both
 display a dash. The summary tiles follow the card's width, not the window's:
@@ -262,7 +286,18 @@ rollup visible after Stop even if Details was never opened.
   watchdog read, once the connection is up. A newer live flag can precede the
   lifecycle update at the start edge, and live reconfiguration can still be
   stopped. An explicit `true` on this connection keeps Stop usable while the
-  device reports `stop_failed` or `reconciling`; a reported `stopping` withholds it.
+  device reports `stop_failed` or `reconciling`. A live flag and a `stopping`
+  report from the current link show **Stopping...** in the header and disable
+  the Live bar's Stop, even if this tab did not send the request. Reconnect
+  hydration restores that display without sending a Stop. Neither fact
+  can be carried over from the previous connection. Both receipts must
+  follow the last explicit false, `idle` or `starting` receipt. A missing
+  pair does not show pending. Hydration allows at most one fresh read
+  after supersession and never takes stream facts from discarded replies.
+  One persistent polite status region announces **Stopping...**
+  without repeating it on unchanged status.
+  If pending Stop disables the focused button, focus moves to the
+  Live heading unless it has already moved elsewhere.
   Applying a live setting or repeating the current uncertain phase keeps an
   open question. Entry into an uncertain phase, `idle`, `starting`, `stopping`,
   loss of the live flag, or a connection drop invalidates it.
@@ -408,14 +443,22 @@ must keep that ABI.
   saved balancer of `adaptive`, `aimd` or none and writes `fixed` or `adaptive`
   only when the operator flips it. It is disabled while live, beside the
   "Applies on next start" text.
+- The switch `encoder-camera-stream` ("Send the camera's stream untouched") is
+  shown only with adaptive bitrate off, on an engine that lists
+  `video-passthrough-on`. Its text says the camera sets the bitrate and the
+  bitrate limit does not apply. On saves `video_passthrough: 'on'`; off returns
+  to the saved value, or `auto` from a saved `on`. It is disabled while live.
+  Nothing else lets the camera set the bitrate (owner decision, 2026-12-14).
 - The route line `encoder-route` (`data-route` names the outcome) comes from
   `resolveRoute` in `apps/frontend/src/lib/streaming/outputFormat.ts`: the
   engine's active encode and its `route_reason` while live, the saved
-  passthrough, the adaptive switch and the active source before start. The
-  encoder row in `output-card` shows the same line.
-- A Save writes only the format keys the operator changed. `video_passthrough`
-  is never written by Save: a saved `force` or `off` shows the notice
-  `encoder-legacy-passthrough` with the button
+  passthrough, the adaptive switch and the active source before start. It
+  predicts `willTryUntouched` only for a saved `on` the engine honors; `auto`
+  and a saved `force` predict a re-encode. The encoder row in `output-card`
+  shows the same line.
+- A Save writes only the format keys the operator changed; `video_passthrough`
+  only when the camera-stream switch was flipped. A saved `force` or `off` shows
+  the notice `encoder-legacy-passthrough` with the button
   `encoder-legacy-passthrough-reset`, which saves `video_passthrough: 'auto'` on
   its own. The federated Encoder bundle reads the host's `balancer` and
   `video_passthrough` and resets through `host.setConfig`; the ABI stays 1.
@@ -579,8 +622,10 @@ must keep that ABI.
   (`compositionRectFits` in `@ceraui/rpc/schemas`); a rectangle sent with an
   explicit preset layout is a contradiction and is refused. Every refusal
   happens before anything is written: `composition_geometry_unsupported`,
-  `composition_rect_invalid`, `composition_unsupported`, or `composition_off`
-  for a change to a composition the device no longer has.
+  `composition_rect_invalid`, `composition_unsupported`, `composition_off`
+  for a change to a composition the device no longer has, or, live,
+  `composition_running_unknown` for a layout-only change to a stream CeraUI
+  adopted after a restart (its copy says to stop and start the stream).
 - Every composition write of a tab, from the card and the designer alike,
   goes through one ordered lane (`lib/streaming/compositionWrites.svelte.ts`):
   one write in flight at a time, in the order made. A placement released
@@ -592,19 +637,30 @@ must keep that ABI.
   or the engine's outcome; the designer then falls back to the device's saved
   rectangle, in an alert over the picture that is mounted for the whole
   session.
-- Start and Stop go through the same lane (`SystemHelper.startStreaming` and
-  `stopStreaming`, which the Live bar, the stop watchdog, its Retry and the
-  toast host all use, and `UnconfirmedStreamBand`'s Stop). One rule holds at
-  every session change: a Start or a Stop drops nothing; a write made before it
-  is sent before it and one made after it is sent after its answer. So a
-  placement released just before Start is saved first and Start runs it; one
-  released just before Stop changes the running stream first and the next
-  Start begins from it. A Start or a Stop waits only for a write, never for an
-  earlier Start or Stop, so a redispatched Stop still reaches a device that has
-  not answered the first. Only a newer composition write drops a waiting
-  placement, the round-2 rule, wherever the transitions fall.
-- Whether a write changes the running stream is decided when the lane SENDS
-  it: `apply_now: true` while the device reports a live stream
+- Start waits for earlier composition writes. A confirmed End through the
+  Live bar, the toast host, or unconfirmed-stream Retry waits for the layout
+  RPC's reply or 30-second timeout and saves the layouts already waiting at
+  the press without applying them live. If the first write times out, Stop is
+  sent first. Queued saves are attempted once on the same link. A refusal or
+  unconfirmed save appears in a toast even if the preview is closed. Start
+  waits only for that attempt to settle. Stop drops feedback from the held edit,
+  and newer queued transitions cannot send ahead of Stop. This does not delay
+  Stop behind other live setting changes. A watchdog read or resend is not a
+  new operator intent and does not reclassify queued edits.
+- When status carries `stop_authority: true` at the press or at any read during
+  that Stop, the device settles its own Stop and may adopt another live stream
+  when the target ends. The stop watchdog then only reads for the rest of that
+  Stop, even if a rollback later clears the field: it never resends by itself,
+  and only its Retry (a person's press) sends again. The field travels with
+  `stream_lifecycle`: a lifecycle frame or full pull without it clears it.
+  Without the field the watchdog keeps its one resend.
+- A save-only entry never sends `apply_now`, even if a Start answers before the
+  entry is sent. If reconnect withdraws Stop before it is sent, or Stop fails,
+  the entries marked at the press still only save. If the stream keeps running,
+  the controls can show the new saved value while the video still uses the old
+  one, until the operator edits the control again or the stream restarts.
+  For other writes the lane decides when it SENDS them:
+  `apply_now: true` while the device reports a live stream
   (`getIsStreaming`) or right after this tab's Start was answered, before that
   status arrives. Callers pass no directive. Sending `apply_now` to an idle
   device only saves; a live write without it would be saved for the next Start
@@ -617,8 +673,8 @@ must keep that ABI.
   radio, `composition-layout-custom`. Choosing it sends `custom` alone; the
   device takes the rectangle of the preset it has saved. With the preview
   closed the radio is described by `live.layout.openPreviewToPlace`.
-- Under mocks, a live layout-only change reaches the mock engine
-  (`changeMockComposition`), as `set-audio-mix` does.
+- Under mocks, Start records the launch, and a live layout-only change
+  reaches the mock engine (`changeMockComposition`), as `set-audio-mix` does.
 
 #### The final design pass [EXISTS]
 
@@ -666,7 +722,9 @@ disabled state, audio meter rule or dialog, and added no string or test id. It
 set these rules:
 
 - **One option pattern.** Every source option is a framed tile in one column:
-  the kind icon, the name, one subtitle line (the capture kind, unless the
+  the kind icon (a Not connected row takes the icon of the device kind that
+  bridges to its pipeline, so HDMI shows the cable whether or not anything is
+  plugged in), the name, one subtitle line (the capture kind, unless the
   name already says it, so "HDMI Input" shows no "HDMI" under it; or the ingest
   service state; then the chips: Selected first, then Lost, Degraded, No
   signal, Not connected or Includes audio, each wrapping on its own when the
@@ -681,18 +739,32 @@ set these rules:
   control in the option (`DESIGN.md` TT-2), so its hit area is its box: the
   touch layout's `::after` overlay on the old 24 px icon reached 10 px into the
   select button at 1024x600, so a tap meant for Select opened Help. The
-  capture-format "?" follows its heading's words: that line is the help's
-  44 px, 8 px from the select button above and the choices below, so on a
-  390x844 phone's first screen the heading and the "?" are above the Live bar
-  (the owner asked for that). Against main, on the first screen at 320, 375 and
+  capture-format heading is one short line of text, and the choices follow it
+  on that line where they fit, else on their own line under it. The
+  capture-format "?" ends the choices at the inline end of the option (the
+  owner moved it there so it sits where every option's "?" sits), centred on
+  them and 8 px from the last one; where the choices do not fit beside it they
+  wrap among themselves, never under it. An option with formats opens 2 px
+  higher (10 px), and its select gives 8 px of its bottom padding back while
+  the formats are the first thing under it (keeping a 44 px minimum), so the
+  formats sit 12 px under the subtitle as the summary does; under the summary
+  the formats add nothing to the summary's 12 px. On a 390x844 phone's first
+  screen the heading and the "?" are above the Live bar. The note under the
+  choices shows only while a format can be picked: live, or with the camera
+  gone, the choices are locked and the note steps back. Against main, on the first screen at 320, 375 and
   390 px, nothing selected and with HDMI selected, in en, de and ar, the "?"'s
   whole 44 px target sits nearer the top here in every case; main shows it
   whole only at 390 px in ar with nothing selected, and so does this layout
   (in en and de its target ends 1 px under the bar, where main's ended 12 px
   under). The summary's "?" sits at the inline end of its
   Source max line, reaching only into the space above it where nothing can be
-  tapped. The 8 px rule is for a help beside another control; the
-  capture-format choices keep their 6 px gap. An option with no help or switch beside its select renders no
+  tapped; when the summary stands alone above the options it reaches 14 px
+  below as well, so a one-line summary keeps no empty band under its text (the
+  first option is 20 px further down). The 8 px rule is for a help beside
+  another control; the capture-format choices keep their 6 px gap (with 4 px of
+  inline padding and a 44 px minimum, 4 px after the heading, and the "?"
+  target reaching 8 px into the option's end padding, "Format", both choices
+  and the "?" share one line on a phone from 375 px). An option with no help or switch beside its select renders no
   slot and no gap there, so the select keeps the header's whole width (a longer
   title still wraps, up to two lines).
 - **The summary belongs to the selected option.** `source-active-config` sits
@@ -751,7 +823,8 @@ set these rules:
 
 Pinned by `StreamSetupChain.test.ts` ("one row pattern" and "keeps the
 bitrate editable while Edit waits for a source"), `SourceSection.test.ts` ("one
-option pattern"), the column and fold checks in
+option pattern", "ends the format choices with their help, beside them on one
+line" and "shows the restart note only while a format can be picked"), the column and fold checks in
 `apps/frontend/tests/e2e/visual/live.visual.spec.ts` (at 375 px and 1024x600
 touch the capture-format note sits whole between the header and the Live bar),
 its Live page baselines (the first screen at 1280x800 and 390x844, as on main,

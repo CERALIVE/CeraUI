@@ -188,6 +188,9 @@ hotspot's details and turn it off.
 If the adapter changes after you select Enable Hotspot, the dialog can report
 that the hotspot did not start. If it cannot confirm that the hotspot stopped,
 check the adapter's current status before trying again.
+If the adapter is still joining a Wi-Fi network, wait for the connection
+attempt to finish before selecting Enable Hotspot again. CeraLive won't switch
+to a standalone hotspot from Hybrid unless it can verify the adapter is idle.
 
 es-419 (native review pending): Cuando abras la configuración del punto de
 acceso, guarda el nombre de la red y la contraseña que aparecen antes de
@@ -197,9 +200,13 @@ pide que confirmes otra vez. Si la identificación está pendiente, espera a
 que aparezcan los datos; actualiza el software del equipo si sigue sin
 identificarse. Puedes leer y copiar los datos de un punto de acceso activo
 y apagarlo de todos modos.
-Si el adaptador cambia después de seleccionar Activar punto de acceso, el
+Si el adaptador cambia después de seleccionar Habilitar Hotspot, el
 cuadro puede indicar que el punto de acceso no se activó. Si no puede confirmar
 que se apagó, revisa el estado actual del adaptador antes de volver a intentarlo.
+Si el adaptador aún está intentando conectarse a una red Wi-Fi, espera a que
+termine antes de volver a seleccionar Habilitar Hotspot. CeraLive solo
+cambia del modo híbrido a un punto de acceso independiente si puede confirmar
+que el adaptador está libre.
 
 ## Tests and authorized existing-assertion updates
 

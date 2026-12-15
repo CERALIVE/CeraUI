@@ -12,6 +12,7 @@ node_version="$(node -p 'process.versions.node.split(".")[0]')"
 expected_node="$(bun scripts/ci/visual-container.mjs node)"
 test "$node_version" = "$expected_node"
 image="$(bun scripts/ci/visual-container.mjs image)"
+build_id="$(bun scripts/ci/visual-container.mjs build-id)"
 identity="$(bun scripts/ci/visual-container.mjs identity)"
 bun_binary="$(command -v bun)"
 bun_binary="$(readlink -f "$bun_binary")"
@@ -40,6 +41,7 @@ docker run --rm --platform=linux/amd64 --ipc=host --init \
   --env PATH=/workspace/CeraUI/.visual-home/.bun/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   --env VISUAL_UID="$caller_uid" --env VISUAL_GID="$caller_gid" --env VISUAL_IDENTITY="$identity" \
   --env CI=true --env TZ=UTC --env LANG=C.UTF-8 --env LC_ALL=C.UTF-8 \
+  --env CERAUI_BUILD_ID="$build_id" \
   --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright --env CHANGED_SNAPSHOTS='[]' \
   --env PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/visual-pr.json \
   --env PLAYWRIGHT_BLOB_OUTPUT_DIR=test-results/blob-report-visual-pr \

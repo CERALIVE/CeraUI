@@ -15,7 +15,7 @@ its pending error and fails the install after dpkg ran (`FileFd::Write`,
 such descriptor nothing that reads progress can stall or fail APT. A reader
 that lags, dies or cannot read loses only display.
 
-`apt-progress.ts` counts only whole lines in APT's and dpkg's own shape, each
+`apt-progress.ts` counts only whole LF or CRLF lines in APT's and dpkg's own shape, each
 archive and each package step once; a hook or script line that quotes them
 counts nothing:
 
@@ -30,15 +30,16 @@ counts nothing:
   (<version>) ...`, two steps per package named in the plan's own lists
   (upgraded, newly installed, reinstalled, downgraded): a step is done once
   the next starts (**Installing**). A step of a package outside those lists
-  shows the phase and counts nothing.
+  shows the phase and counts nothing. An exact `name:arch` plan entry takes
+  precedence over the bare name APT can print for the native instance.
 
 The UI shows three phases: **Preparing or downloading packages**,
 **Downloading** and **Installing**. A number appears only when the transcript
 proves one for the phase on screen (only **Installing** has one); it is
 floored and capped at 99 while the unit runs, and only a
 successful detached result shows 100%. A failure or interruption never shows
-completion. The percentage restarts when installing begins, so Settings names
-the phase next to the bar. A unit started by an older release (for example
+completion. Settings names the phase next to the bar. A unit started by an
+older release (for example
 the very update that installs this version, adopted after the package
 restarts CeraUI) is read the same way: its stdout is the same transcript.
 
@@ -84,9 +85,10 @@ frame is an earlier phase and never shown, and the number returns only when a
 fresh frame carries it. Settings → Software Updates shows the device's own
 `update_state`: it holds within one continuous run of frames and starts over
 from what the device reports after the restart's gap (main's first status
-says nothing is updating); the overlay covers it meanwhile. A frame that names
-another vector (`updating.targets`) is another run: the overlay's hold and its
-live-number guard start over.
+says nothing is updating); the overlay covers it meanwhile. A different `run`
+resets both views' phase and percentage even if the previous result never arrived.
+If preparation loses stream clearance before launch, the backend clears
+`updating` explicitly. The tab can then ask about the outcome as below.
 
 ### How an install ended, after CeraUI restarted [EXISTS; host-tested]
 
@@ -812,15 +814,22 @@ remote operator can be missed.
 
 For the post-update restart of `cerastream.service` only, a passive UI
 heartbeat does not defer maintenance while Go Live is already waiting for that
-restart. Stream liveness, preview, remote and Start activity, the maintenance
+restart. When the committed package plan includes `cerastream` and this is the
+only stale unit, the first backend to resume within 30 minutes of commit can
+exclude startup from the idle window. It needs confirmed idle and a readable
+`idle.json` matching the last stream end successfully saved by the committing
+backend. The full 30 minutes since that end still apply. Startup consumes this
+one-use timestamp in `agent.json` even when another guard defers the restart.
+Stream liveness, preview, remote and Start activity, the installer, the maintenance
 schedule, and the final disruptive-action gate still apply. Package installation
 and other stale-service restarts still count UI heartbeat activity.
 
 Present unreadable or ambiguous stored idle evidence is not quiet activity:
 `getIdleStatus()` returns the existing `activity-unknown` blocker, and a package
 attempt stays `awaiting-idle` without submitting an install. Genuine absence
-keeps the conservative boot-time baseline. Read errors do not cache defaults or
-repair the file; after storage repair the next evaluation retries it. Metadata
+keeps the conservative boot-time baseline, as do missing or stale handoffs.
+Read errors do not cache defaults or repair the file; after storage repair the
+next evaluation retries it. Metadata
 link support and host-proof limits are in
 [`UPDATE-RECOVERY.md`](UPDATE-RECOVERY.md#metadata-and-idle-boundaries).
 
@@ -2010,6 +2019,23 @@ successful transport probe.
   the live `update_orchestrator` push and falls back to a typed
   `update_in_progress` start failure. Admission stays on the device.
 
+### Compact Software Updates dialog [EXISTS]
+
+On devices with image or kernel support, the pinned **Check for updates**
+button calls `checkUpdatesNow` once. It checks packages first and only checks
+the image if the orchestrator returns to idle and the image agent is present.
+The refresh icon beside Packages still calls `checkForUpdates` for packages
+alone. Package-only devices keep the labeled package button.
+
+Automatic updates contains the schedule and image channel. Over cellular
+contains the standing permissions, not the one-time download approval.
+Update connection groups slots with the last transport report. It opens
+for missing or bad slots, problematic credentials or no selected transport.
+A failed alternative family is not evidence that the selected link failed.
+In the package summary `used` names the chosen family. Only show a single-family
+result when that probe passed and the other reported no route, blocking or DNS
+failure. A missing probe, a credential problem or two successes cannot prove it.
+
 ### Kernel update dialog [EXISTS -- browser-tested]
 
 `KernelSection.svelte` renders only when the current capability declaration is
@@ -2051,10 +2077,11 @@ No UI action forces a reboot or activates a slot.
 
 **Install kernel now** sends only `installUpdatesNow({scope: "kernel"})` through
 the existing action machine, with a separate `kernel` owner. Its button is
-disabled without a candidate, during any kernel lifecycle phase, or without a
+absent without a candidate unless a request is pending, and disabled during
+any kernel lifecycle phase or without a
 current capability read. Eligible idle/package-offer/OS-offer phases match backend
-admission; pending or unknown retained records stay closed. **Check now** uses
-the same check action as the OS section and is disabled during active work or a
+admission; pending or unknown retained records stay closed. The shared footer
+check is disabled during active work or a
 pending kernel activation/verification. Start evidence and later changed kernel
 details settle an uncertain kernel request; unrelated OS evidence does not.
 Duplicate clicks, refusals, lost replies and closed sessions retain the existing

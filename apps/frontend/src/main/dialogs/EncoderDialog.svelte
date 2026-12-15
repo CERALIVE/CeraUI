@@ -29,8 +29,7 @@
   • Errors render INLINE (aria-invalid + message below the field) — never toasts.
   • `normalizeValue` (StreamingUtils) clamps/steps the bitrate before commit.
   • On save the live bitrate is applied via `updateMaxBitrate` (no-op unless
-    streaming); the full selection is written to the bound `config` draft LiveView
-    owns, and `onSave` notifies LiveView so it can persist via setConfig (Task 14).
+    streaming); `onSave` sends the changed settings to the caller to persist.
   • The compact `PreviewCanvas` stays mounted (#72) — it owns its own socket and
     tears down on dialog close.
   • RTL-safe (logical spacing), reduced-motion inherits AppDialog suppression, and
@@ -58,8 +57,7 @@ const FAILOVER_RATE_POLICY_FEATURE = 'failover-rate-policy';
 export interface EncoderConfig {
 	// Legacy field: the encoder dialog is pure encoding and no longer selects or
 	// emits a source — the active input is owned by the Source section and echoed
-	// on `config.source`. Kept optional so existing consumers (LiveView's draft)
-	// stay compile-compatible; the dialog never sets it.
+	// on the device config. The dialog never sets it.
 	source?: string;
 	resolution: Resolution | undefined;
 	framerate: Framerate | undefined;
@@ -73,8 +71,9 @@ export interface EncoderConfig {
 	// The bitrate balancer, same in/out rule: OUT only when the operator flipped
 	// the adaptive switch (`adaptive` or `fixed`); a saved `aimd` is never rewritten.
 	balancer?: BalancerAlgorithm;
-	// The saved same-codec passthrough policy, IN only (a hosted mount's seed). The
-	// dialog never writes it on Save; its reset is a separate save.
+	// The saved same-codec passthrough policy, same in/out rule: OUT only when the
+	// operator flipped the camera-stream switch (`on`, or back off). The legacy
+	// notice's reset is a separate save.
 	passthrough?: VideoPassthrough;
 	// What the engine does when a backup camera cannot deliver the stream's rate
 	// or size (`retime` repeats frames, `adapt` follows the camera). Present on
@@ -105,7 +104,6 @@ import {
 	Columns3,
 	Cpu,
 	Radio,
-	TriangleAlert,
 	Usb,
 	Video,
 	Zap,
@@ -155,6 +153,7 @@ import {
 } from '$lib/streaming/capture-modes';
 import {
 	automaticCodec,
+	cameraStreamOffered,
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
@@ -170,6 +169,7 @@ import {
 
 interface Props {
 	open?: boolean;
+	/** Initial settings from a federated host without a device config subscription. */
 	config?: EncoderConfig;
 	/**
 	 * Commit handler — receives the assembled encoder draft when Save is pressed,
@@ -194,7 +194,7 @@ interface Props {
 
 let {
 	open = $bindable(false),
-	config = $bindable(),
+	config,
 	onSave,
 	capabilities: capabilitiesOverride,
 	activeEncode = null,
@@ -216,6 +216,7 @@ const capabilities = $derived(capabilitiesOverride ?? getCapabilities());
 const failoverPolicyOffered = $derived(
 	capabilities?.features?.includes(FAILOVER_RATE_POLICY_FEATURE) === true,
 );
+const cameraOffered = $derived(cameraStreamOffered(capabilities));
 const platformCaps = $derived(capabilities?.platform ?? platformCapsForHardware(hardware));
 // Bitrate clamps to the board's real window (encoder.bitrate_range), falling
 // back to the schema-wide range only until the contract arrives.
@@ -271,9 +272,10 @@ const effectiveBalancer = $derived<BalancerAlgorithm | undefined>(
 	balancerChanged ? (localAdaptive ? 'adaptive' : 'fixed') : seededBalancer,
 );
 
-// The saved same-codec passthrough policy. Never written on Save; the notice's
-// reset saves `auto` on its own.
+// The saved same-codec passthrough policy. Save writes it only when the operator
+// flipped the camera-stream switch; the legacy notice's reset saves `auto` on its own.
 let localPassthrough = $state<VideoPassthrough>('auto');
+let seededPassthrough = $state<VideoPassthrough>('auto');
 let resettingPassthrough = $state(false);
 
 // Backup-camera rate policy. `retime` is the device's own default, so an
@@ -294,10 +296,10 @@ let seededBitrate = $state<number>(BITRATE_DEFAULT_MIN);
 let seededOverlay = $state(false);
 let seededFailoverPolicy = $state<FailoverRatePolicy>('retime');
 
-// Seed the working copy from the bound draft first, falling back to the saved
-// device config. Re-seed on every open so a cancelled edit is fully discarded.
+// Each open seeds from the saved device config or the federated host's settings,
+// never from the last submission, which the device may not have saved.
 let seeded = $state(false);
-// The source id the draft was last seeded for. When `config.source` changes while
+// The source id the draft was last seeded for. When the saved source changes while
 // the dialog is open (the operator picked a new input in the Source section) the
 // draft is RE-seeded from the NEW active config and a calm note is surfaced —
 // never a silent swap. Federation-safe: with no source in config both stay
@@ -307,9 +309,7 @@ let sourceChangedNote = $state(false);
 
 function seedDraft(fromSaved: boolean): void {
 	if (fromSaved) {
-		// Re-seed from the NEW active config (getConfig): the operator switched
-		// source in the Source section, so the bound draft is stale — the device
-		// config is the truth for the new input.
+		// Re-seed from the new active config when the operator switches source.
 		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
 			resolution: savedConfig?.resolution,
 			framerate: savedConfig?.framerate,
@@ -347,6 +347,7 @@ function seedFormat(): void {
 	localCodec = saved ? saved.video_codec : (config?.codec ?? undefined);
 	seededBalancer = saved ? saved.balancer : config?.balancer;
 	localPassthrough = (saved ? saved.video_passthrough : config?.passthrough) ?? 'auto';
+	seededPassthrough = localPassthrough;
 	seededCodec = localCodec;
 	localAdaptive = seededBalancer !== 'fixed';
 }
@@ -386,6 +387,7 @@ const route = $derived(
 		outputCodec: expectedOutputCodec(localCodec, capabilities, platformCaps),
 		balancer: effectiveBalancer,
 		passthrough: localPassthrough,
+		cameraStreamOffered: cameraOffered,
 		source: activeSource,
 		activeEncode: isStreaming ? activeEncode : null,
 	}),
@@ -401,7 +403,6 @@ const routeReasonText = $derived.by(() => {
 const ROUTE_ICON: Record<RouteOutcome, typeof Zap> = {
 	untouched: Zap,
 	willTryUntouched: Zap,
-	forceUnavailable: TriangleAlert,
 	sameFormatAdapted: ArrowRightLeft,
 	sameFormatFixed: ArrowRightLeft,
 	converted: ArrowRightLeft,
@@ -413,6 +414,14 @@ const passthroughActive = $derived(route.outcome === 'untouched');
 const legacyPassthrough = $derived(
 	localPassthrough === 'force' || localPassthrough === 'off' ? localPassthrough : undefined,
 );
+
+// Sending the camera's own stream means the camera sets the bitrate, so it is the
+// operator's explicit choice, offered only with a fixed bitrate on an engine that
+// honors it. Turning it off returns to the saved value, or `auto` from a saved `on`.
+function setCameraStream(on: boolean): void {
+	if (on) localPassthrough = 'on';
+	else localPassthrough = seededPassthrough === 'on' ? 'auto' : seededPassthrough;
+}
 
 function setManual(on: boolean): void {
 	if (!on) {
@@ -427,7 +436,10 @@ async function resetPassthrough(): Promise<void> {
 	if (!onResetPassthrough || resettingPassthrough) return;
 	resettingPassthrough = true;
 	try {
-		if (await onResetPassthrough()) localPassthrough = 'auto';
+		if (await onResetPassthrough()) {
+			localPassthrough = 'auto';
+			seededPassthrough = 'auto';
+		}
 	} finally {
 		resettingPassthrough = false;
 	}
@@ -583,9 +595,8 @@ function handleSave() {
 	const normalized = normalizeValue(localBitrate, BITRATE.min, BITRATE.max, BITRATE_STEP);
 	localBitrate = normalized;
 
-	// Persist the encoding selection into the draft LiveView owns + feeds the start
-	// flow. This dialog is pure encoding: it NEVER writes `source`/`pipeline` (the
-	// Source section owns the active input). Resolution/framerate stay capability-
+	// This dialog never writes `source`/`pipeline` (the Source section owns the
+	// active input). Resolution/framerate stay capability-
 	// gated against the active source's override support; when no source is known
 	// (federated mount) they pass through and the consumer re-gates on the pipeline.
 	const allowResolution = activeSource?.supportsResolutionOverride ?? true;
@@ -600,13 +611,12 @@ function handleSave() {
 		bitrateOverlay: localOverlay !== seededOverlay ? localOverlay : undefined,
 		...(localCodec !== seededCodec ? { codec: localCodec ?? null } : {}),
 		...(balancerChanged ? { balancer: localAdaptive ? 'adaptive' : 'fixed' } : {}),
+		...(localPassthrough !== seededPassthrough ? { passthrough: localPassthrough } : {}),
 		...(failoverPolicyOffered && localFailoverPolicy !== seededFailoverPolicy
 			? { failoverRatePolicy: localFailoverPolicy }
 			: {}),
 		applyNow: choiceRequired && applyMode === 'now',
 	};
-	config = next;
-
 	// Apply a changed bitrate live; no-op unless currently streaming.
 	if (bitrateChanged) updateMaxBitrate(normalized, isStreaming);
 
@@ -804,24 +814,43 @@ function handleSave() {
 						<p class="text-muted-foreground text-xs">{m["live.encoder.adaptive.offHint"]()}</p>
 					{/if}
 				</div>
+				{#if cameraOffered && !localAdaptive}
+					<div class="space-y-1 p-3">
+						<div class="flex min-h-[44px] items-center justify-between gap-3">
+							<Label class="flex-1 cursor-pointer text-sm font-medium" for="encoder-camera-stream">
+								{m["live.encoder.cameraStream.title"]()}
+							</Label>
+							<Switch
+								aria-describedby="encoder-camera-stream-hint"
+								checked={localPassthrough === 'on'}
+								data-testid="encoder-camera-stream"
+								disabled={isStreaming}
+								id="encoder-camera-stream"
+								onCheckedChange={setCameraStream}
+							/>
+						</div>
+						<p class="text-muted-foreground text-xs" id="encoder-camera-stream-hint">
+							{m["live.encoder.cameraStream.hint"]()}
+						</p>
+						{#if isStreaming}
+							<AppliesNextStart label={m["live.encoder.appliesNextStart"]()} show={true} />
+						{/if}
+					</div>
+				{/if}
 			</div>
 			<div
-				class="flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-xs {route.outcome === 'forceUnavailable'
-					? 'border-status-warning/50 bg-status-warning/10 border'
-					: route.outcome === 'untouched'
-						? 'bg-primary/5'
-						: 'bg-muted/40'}"
+				class="flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-xs {route.outcome === 'untouched'
+					? 'bg-primary/5'
+					: 'bg-muted/40'}"
 				data-route={route.outcome}
 				data-testid="encoder-route"
 				role="status"
 			>
 				<RouteIcon
 					aria-hidden={true}
-					class="mt-px size-3.5 shrink-0 rtl:-scale-x-100 {route.outcome === 'forceUnavailable'
-						? 'text-status-warning'
-						: route.outcome === 'untouched'
-							? 'text-primary'
-							: 'text-muted-foreground'}"
+					class="mt-px size-3.5 shrink-0 rtl:-scale-x-100 {route.outcome === 'untouched'
+						? 'text-primary'
+						: 'text-muted-foreground'}"
 				/>
 				<p class="text-foreground min-w-0 space-y-0.5">
 					<span class="block">{routeText}</span>

@@ -1,10 +1,12 @@
 import type { CaptureStatus } from "@ceralive/cerastream";
-import type {
-	StreamHealthOutput,
-	StreamHealthReason,
+import {
+	isNetworkSourceSelected,
+	type StreamHealthOutput,
+	type StreamHealthReason,
 } from "@ceraui/rpc/schemas";
 import { getMockHealth, shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcast } from "../../rpc/events.ts";
+import { getConfig } from "../config.ts";
 import { getActiveEncodeStatus } from "./active-encode-status.ts";
 import { getActiveEncodeLiveness } from "./active-passthrough.ts";
 import { reportAllLinksDown } from "./lifecycle-indicators.ts";
@@ -22,6 +24,8 @@ import { getIsStreaming } from "./streaming.ts";
  */
 export interface LivenessSources {
 	captureState?: CaptureStatus["state"];
+	/** The stream reads a network input, so standby means no camera was lost. */
+	networkInput?: true;
 	isStreaming: boolean;
 	processAlive: boolean | null;
 	framesAdvancing: boolean | null;
@@ -85,10 +89,12 @@ function deriveReason(s: LivenessSources): StreamHealthReason | undefined {
 	if (s.captureState === "standby") {
 		return {
 			component: "capture",
-			detail: "All cameras lost — stream on standby",
+			detail: s.networkInput
+				? "Network video stopped, stream on standby"
+				: "All cameras lost — stream on standby",
 		};
 	}
-	if (s.framesAdvancing !== true) {
+	if (s.framesAdvancing === false) {
 		return { component: "frames", detail: "No frames advancing" };
 	}
 	if (s.bondActivityUnknown) {
@@ -122,12 +128,12 @@ export function deriveStreamHealth(s: LivenessSources): StreamHealthOutput {
 		state = "dead";
 	} else if (
 		s.captureState === "standby" ||
-		s.framesAdvancing !== true ||
+		s.framesAdvancing === false ||
 		(!s.bondActivityUnknown &&
 			(s.linkCount === 0 || s.activeLinks < s.linkCount))
 	) {
 		state = "degraded";
-	} else if (s.bondActivityUnknown) {
+	} else if (s.bondActivityUnknown || s.framesAdvancing === null) {
 		state = "unknown";
 	} else {
 		state = "healthy";
@@ -238,18 +244,24 @@ function collectRealLiveness(): LivenessSources {
 	// not yet arrived): no frame signal exists to prove advancement or a stall, so
 	// fall back to process liveness. Once the engine reports `active_encode`
 	// liveness, the truthful counter/PLAYING derivation takes over.
-	let framesAdvancing: boolean;
+	let framesAdvancing: boolean | null;
 	let frameCount: number | null;
 	if (live === undefined) {
 		framesAdvancing = processAlive;
 		frameCount = null;
 	} else {
-		const fresh = nowFn() - live.lastStatusAtMs <= FRAMES_FRESHNESS_MS;
-		framesAdvancing = deriveFramesAdvancing(
+		const now = nowFn();
+		const fresh = now - live.lastStatusAtMs <= FRAMES_FRESHNESS_MS;
+		const advancing = deriveFramesAdvancing(
 			fresh,
 			live.framesAdvancing,
 			live.pipelinePlaying,
 		);
+		// A new session's encode gets one freshness window to produce its first
+		// frames; before that, "not advancing" is not yet an outage.
+		const warmingUp =
+			!live.produced && now - live.firstStatusAtMs < FRAMES_FRESHNESS_MS;
+		framesAdvancing = advancing || !warmingUp ? advancing : null;
 		frameCount = live.framesEmitted ?? null;
 	}
 
@@ -257,6 +269,7 @@ function collectRealLiveness(): LivenessSources {
 	return {
 		isStreaming: true,
 		...(captureState !== undefined ? { captureState } : {}),
+		...(isNetworkSourceSelected(getConfig()) ? { networkInput: true } : {}),
 		processAlive,
 		framesAdvancing,
 		frameCount,

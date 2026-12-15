@@ -35,6 +35,8 @@ export function ingestLinkKey(link: LinkTelemetryEntry): string {
 export interface IngestLinkObservation {
 	readonly kind: UplinkKind | undefined;
 	readonly wifiCurrent?: boolean;
+	readonly wifiAttested?: boolean;
+	readonly summaryKind?: LinkTelemetryEntry["summary_kind"];
 	readonly ethernetCurrent?: boolean;
 	readonly competing?: boolean;
 	/** The backend proved this row's adapter earlier and no longer does. */
@@ -77,6 +79,7 @@ export function projectIngestLinks(
 	return identified.map((row) => {
 		const observation = observations?.get(row.key);
 		const kind = observation?.kind;
+		const summaryKind = observation?.summaryKind;
 		const iface = row.link.iface;
 		const currentKind = names?.inventoryKind?.(iface);
 		const wifiLabel =
@@ -112,6 +115,10 @@ export function projectIngestLinks(
 							(observation?.ethernetCurrent
 								? interfaceLabel(iface, "ethernet")
 								: unconfirmedLinkLabel(iface)));
+		const summaryModem =
+			summaryKind === "cellular" && kind === "cellular"
+				? (currentModem ?? observation?.cellularLabel)
+				: undefined;
 		return {
 			link: row.link,
 			key: row.key,
@@ -126,6 +133,11 @@ export function projectIngestLinks(
 				(kind === undefined || kind === "wifi"),
 			observedLabel:
 				kind === "wifi" ? wifiLabel : kind === undefined ? undefined : label,
+			wifiAttested: observation?.wifiAttested === true,
+			nonWifiSummaryLabel:
+				summaryKind === undefined
+					? undefined
+					: (summaryModem ?? interfaceLabel(iface, summaryKind, "proved")),
 			identity:
 				kind === "cellular" && currentKind === "cellular"
 					? names?.correlation?.(iface)

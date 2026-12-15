@@ -6,6 +6,9 @@
 		// Resolve Vitest's transitive types through Bun's real package paths.
 		"preserveSymlinks": false
 	},
-	"files": ["src/main/LiveView.engine-restart.test.ts"],
+	"files": [
+		"src/main/LiveView.engine-restart.test.ts",
+		"src/lib/rpc/wifi-mode-attempt.test.ts"
+	],
 	"include": ["src/**/*.d.ts"]
 }

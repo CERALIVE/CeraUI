@@ -80,6 +80,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 	getStartConfigGeneration: () => 0,
 	getConfig: () => state.config,
 	getIsStreaming: () => false,
+	getDeviceStopProgress: () => false,
 	getSensors: () => ({}),
 	getLinkTelemetry: () => null,
 	getAudioLevel: () => undefined,
@@ -236,6 +237,7 @@ describe("LiveView start-failure output", () => {
 		"audio_codec_unsupported_transport",
 		"source_lost",
 		"source_unavailable",
+		"change_settling",
 	])("shows the localized reason for %s", async (reason) => {
 		state.stopReason = reason;
 
@@ -245,6 +247,29 @@ describe("LiveView start-failure output", () => {
 		expect(toastError).toHaveBeenCalledWith(startFailed[reason]);
 		expect(toastError.mock.calls[0]).toHaveLength(1);
 		expect(startFailed[reason]).not.toBe(startFailed.generic);
+	});
+
+	it("a Go Live refused while a settings change settles carries that reason to the toast", async () => {
+		state.startOptimism.mockImplementation(() => {
+			state.optimismState = "starting";
+		});
+		startStreaming.mockResolvedValueOnce({
+			success: false,
+			is_streaming: false,
+			result: "busy",
+			attemptId: "att_settling",
+			error: "change_settling",
+		});
+
+		const view = render(LiveView);
+		await fireEvent.click(view.getByTestId("start-stream"));
+
+		await waitFor(() =>
+			expect(state.revertOptimism).toHaveBeenCalledWith(
+				"change_settling",
+				state.generation,
+			),
+		);
 	});
 
 	it("shows the generic message for an unknown reason", async () => {

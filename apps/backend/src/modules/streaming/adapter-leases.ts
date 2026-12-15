@@ -26,9 +26,9 @@
     - a fresh `get_stats` from the sender process this session launched repeats
       the exact proof for that `link_id`.
 
-  Anything else is unknown, never a guess. The class is read each time rather
-  than stored, so a USB scan that finishes later corrects it. The proof stays
-  inside the backend: rows carry only the resulting `verified_kind`.
+  Socket confirmation alone permits the existing display classifier, not
+  rewriting a session title: that requires independent netdev class evidence.
+  The raw bind evidence stays in the backend.
 */
 
 import { constants, fstatSync, statSync } from "node:fs";
@@ -44,6 +44,7 @@ import {
 	isBondIdentityPending,
 } from "../network/network-interfaces.ts";
 import { resolveUplinkIdentity } from "../network/uplink-identity.ts";
+import { publishedWifiIncarnation } from "../wifi/wifi-radio-publication.ts";
 import type { BondEntry } from "./bind-map.ts";
 
 export interface ObservedRow {
@@ -335,6 +336,8 @@ let leases: PublicationLeases | null = null;
 // Counts closes, so a publication requested before one cannot reopen holders.
 let closes = 0;
 let confirmed = new Map<string, { key: string; holder: HeldAdapter }>();
+// Object identity distinguishes a returning proof from one never withdrawn.
+let observed = new Map<string, { readonly key: string }>();
 // Links whose class has been shown to a page this session.
 const shown = new Set<string>();
 const inFlight = new Set<string>();
@@ -385,6 +388,7 @@ export async function closeAdapterLeases(): Promise<void> {
 	closes++;
 	leases = null;
 	confirmed = new Map();
+	observed.clear();
 	shown.clear();
 	inFlight.clear();
 	try {
@@ -405,46 +409,75 @@ function isConfirmed(row: ObservedRow): boolean {
 	);
 }
 
-/** The class of a confirmed row, rechecked against its live holder. */
-export function verifiedLinkKind(row: ObservedRow): UplinkKind | undefined {
-	return row.iface && isConfirmed(row) ? classOf(row.iface) : undefined;
+function publishKind(linkId: string | undefined, kind: UplinkKind | undefined) {
+	if (!linkId) return kind;
+	if (kind) shown.add(linkId);
+	return kind ?? (shown.has(linkId) ? null : undefined);
+}
+
+/** Publish null when a previously shown class can no longer be proved. */
+export function wireLinkPresentation(row: ObservedRow, stale: boolean) {
+	const iface = row.iface;
+	const proof = row.bind_observation;
+	if (!stale && iface !== undefined && proof && isConfirmed(row)) {
+		const incarnation = publishedWifiIncarnation(iface, Number(proof.ifindex));
+		const classified = incarnation === undefined ? classOf(iface) : "wifi";
+		const summaryKind =
+			incarnation === undefined
+				? netdevPresence.physicalKind(iface)
+				: undefined;
+		// Neither a class nor a roster token survives a holder lost during the read.
+		if (isConfirmed(row)) {
+			const verified = publishKind(row.link_id, classified);
+			return {
+				...(verified === undefined ? {} : { verified_kind: verified }),
+				...(incarnation === undefined ? {} : { wifi_incarnation: incarnation }),
+				...(summaryKind === undefined ? {} : { summary_kind: summaryKind }),
+			};
+		}
+	}
+	const verified = publishKind(row.link_id, undefined);
+	return verified === undefined ? {} : { verified_kind: verified };
 }
 
 /**
- * The row's wire value: null once a class was shown and can no longer be proven,
- * so a page opened during the gap does not guess what an older one hides.
- */
-export function wireLinkKind(
-	row: ObservedRow,
-	stale: boolean,
-): UplinkKind | null | undefined {
-	const kind = stale ? undefined : verifiedLinkKind(row);
-	if (!row.link_id) return kind;
-	if (kind) shown.add(row.link_id);
-	return kind ?? (shown.has(row.link_id) ? null : undefined);
-}
-
-/**
- * Confirm each proven row once per socket, on a fresh reply from the launched
- * sender. A failed or late confirmation leaves the row unknown and is retried
- * by the next telemetry tick.
+ * Confirm each uninterrupted socket proof with a fresh reply from the launched
+ * sender. A withdrawal invalidates even an in-flight reply; a returning proof
+ * must confirm again.
  */
 export async function confirmAdapterLeases(
 	rows: readonly ObservedRow[],
 	getStats: (() => Promise<SenderStats | null>) | undefined,
 ): Promise<void> {
+	const next = new Map<string, { readonly key: string }>();
+	for (const row of rows) {
+		if (row.link_id === undefined || row.bind_observation === undefined)
+			continue;
+		const key = proofKey(row, row.bind_observation);
+		const prior = observed.get(row.link_id);
+		next.set(row.link_id, prior?.key === key ? prior : { key });
+	}
+	for (const linkId of confirmed.keys()) {
+		if (observed.get(linkId) !== next.get(linkId)) confirmed.delete(linkId);
+	}
+	observed = next;
 	const session = leases;
 	if (!session?.senderPid || !getStats) return;
 	await session.prune(rows);
 	// Stop may have run meanwhile; claiming now would block the next session.
 	if (leases !== session) return;
-	const candidates = rows.filter(
-		(row) =>
-			row.bind_observation?.birth_map !== undefined &&
-			row.link_id !== undefined &&
+	const candidates = rows.filter((row) => {
+		if (
+			row.link_id === undefined ||
+			row.bind_observation?.birth_map === undefined
+		)
+			return false;
+		return (
+			observed.get(row.link_id) === next.get(row.link_id) &&
 			!inFlight.has(row.link_id) &&
-			!isConfirmed(row),
-	);
+			!isConfirmed(row)
+		);
+	});
 	if (candidates.length === 0) return;
 	for (const row of candidates) if (row.link_id) inFlight.add(row.link_id);
 	try {
@@ -465,7 +498,13 @@ export async function confirmAdapterLeases(
 		for (const row of pending) {
 			const proof = row.bind_observation;
 			const holder = session.lookup(row);
-			if (!proof || !row.link_id || !holder) continue;
+			if (
+				!proof ||
+				!row.link_id ||
+				!holder ||
+				observed.get(row.link_id) !== next.get(row.link_id)
+			)
+				continue;
 			const matched = fresh.links.filter((l) => l.link_id === row.link_id);
 			const echo = matched.length === 1 ? matched[0] : undefined;
 			const again = echo?.bind_observation;

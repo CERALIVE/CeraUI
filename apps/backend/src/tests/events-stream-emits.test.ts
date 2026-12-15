@@ -115,12 +115,12 @@ test("same-state streaming publication does not record a start", () => {
 	expect(emit.mock.calls).toEqual([]);
 });
 
-test("stopping an adopted session uses zero for an unobserved start", async () => {
+test("stopping an adopted session does not invent an unobserved duration", async () => {
 	const h = session({ queryRuntime: async () => "streaming" });
 	await h.reconcile();
 	await h.stop("engine_loss");
 	expect(emit.mock.calls).toEqual([
-		["stream_stopped", { cause: "engine_loss", durationSec: 0 }],
+		["stream_stopped", { cause: "engine_loss" }],
 	]);
 });
 
@@ -135,14 +135,14 @@ test("a new lifecycle seed forgets a prior session's elapsed time", async () => 
 		await h.stop("operator");
 		expect(emit.mock.calls.at(-1)).toEqual([
 			"stream_stopped",
-			{ cause: "operator", durationSec: 0 },
+			{ cause: "operator" },
 		]);
 	} finally {
 		clock.mockRestore();
 	}
 });
 
-test("repeated stop intent has no retained duration", async () => {
+test("repeated Stop does not emit a second stream ended event", async () => {
 	const clock = spyOn(Date, "now").mockReturnValue(10_000);
 	try {
 		const h = session();
@@ -153,8 +153,11 @@ test("repeated stop intent has no retained duration", async () => {
 		await h.stop("operator");
 		expect(emit.mock.calls.at(-1)).toEqual([
 			"stream_stopped",
-			{ cause: "operator", durationSec: 0 },
+			{ cause: "operator", durationSec: 10 },
 		]);
+		expect(
+			emit.mock.calls.filter(([code]) => code === "stream_stopped"),
+		).toHaveLength(1);
 	} finally {
 		clock.mockRestore();
 	}
@@ -286,14 +289,31 @@ test("failed stop records the failure edge without changing lifecycle", async ()
 		reason: "stop refused",
 	});
 	streamSessionProductionDeps.setLifecycleState?.("stop_failed");
-	expect(emit.mock.calls).toEqual([
-		[
-			"stream_stopped",
-			{ cause: "engine_loss", durationSec: expect.any(Number) },
-		],
-		["stream_stop_failed", {}],
-	]);
+	expect(emit.mock.calls).toEqual([["stream_stop_failed", {}]]);
 	expect(getStreamLifecycleState()).toBe("stop_failed");
+});
+
+test("an adopted stream's engine loss is logged once after cleanup and observed Idle", async () => {
+	let runtime: "streaming" | "unknown" | "idle" = "streaming";
+	const retired = Promise.withResolvers<void>();
+	const h = session({
+		queryRuntime: async () => runtime,
+		retireRuntime: () => retired.promise,
+	});
+	await h.reconcile();
+	runtime = "unknown";
+	const loss = h.retireLostSession();
+	expect(emit.mock.calls).toEqual([]);
+	retired.resolve();
+	await loss;
+	await h.reconcileLostSession(() => true);
+	expect(emit.mock.calls).toEqual([]);
+	runtime = "idle";
+	await h.reconcileLostSession(() => true);
+	await h.reconcileLostSession(() => true);
+	expect(emit.mock.calls).toEqual([
+		["stream_stopped", { cause: "engine_loss" }],
+	]);
 });
 
 test.each([

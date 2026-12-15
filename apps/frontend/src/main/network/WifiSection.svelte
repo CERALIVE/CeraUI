@@ -22,8 +22,6 @@ import * as Popover from '$lib/components/ui/popover';
 import { wifiLinkNames } from '$lib/helpers/wifi-link-names';
 import {
 	getOperationPhase,
-	getOperationReason,
-	getOperationTarget,
 	isOperationPending,
 } from '$lib/rpc/async-operation.svelte';
 import { hotspotIsActive } from '$lib/rpc/os-toggle-predicates';
@@ -37,17 +35,17 @@ import NetworkRow from './NetworkRow.svelte';
 import WifiModeBadge from './WifiModeBadge.svelte';
 import WifiModeErrorBand from './WifiModeErrorBand.svelte';
 import WifiModeSelector from './WifiModeSelector.svelte';
-import { deriveWifiAdapterModeView, wifiModeFrom, wifiModeTarget } from './wifi-adapter-mode-view';
+import { deriveWifiAdapterModeView } from './wifi-adapter-mode-view';
 import {
 	blockIsOperatorActionable,
 	deriveWifiCapabilityView,
 	deriveWifiLinkView,
 	wpa3ChipKey,
 } from './wifi-capability-view';
+import { wifiModeOperation } from './wifi-mode-operation';
 import {
 	deriveWifiStationLock,
 	wifiHotspotOpKey,
-	wifiModeOpKey,
 } from './wifi-station-lock';
 
 interface Props {
@@ -129,14 +127,12 @@ $effect(() => {
 				<!-- ONE derivation per adapter. The row's identity line, its selector,
 				     HotspotSection's card and HotspotDialog's header all read this same
 				     shape, so the mode they display cannot disagree. -->
+				{const operation = $derived(wifiModeOperation(id, iface.incarnation))}
 				{const modeView = $derived(deriveWifiAdapterModeView({
 					device: id,
 					iface,
 					entry: getWifiAdapterModeEntry(id),
-					phase: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
-					target: wifiModeTarget(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
-					from: wifiModeFrom(getOperationTarget(wifiModeOpKey(id, iface.incarnation))),
-					failureReason: getOperationReason(wifiModeOpKey(id, iface.incarnation)),
+					...operation,
 				}))}
 				{const isHotspot = $derived(modeView.displayMode === 'hotspot')}
 				<!-- A radio mid-transition holds its own adapter lock, so every station
@@ -147,7 +143,7 @@ $effect(() => {
 				     mid-change get the lock from the row before any outcome arrives. -->
 				{const stationLock = $derived(deriveWifiStationLock({
 					hotspot: getOperationPhase(wifiHotspotOpKey(id, iface.incarnation)),
-					mode: getOperationPhase(wifiModeOpKey(id, iface.incarnation)),
+					mode: operation.phase,
 					status: iface,
 				}))}
 				{const stationLockReason = $derived(stationLock.reasonKey

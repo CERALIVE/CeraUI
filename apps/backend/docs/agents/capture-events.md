@@ -26,6 +26,16 @@ Partial capture frames do not imply recovery. Stream-stop cleanup emits no
 input-return or standby-exit event. No probe, timer, capture identity, black
 standby action or rejoin behavior is added or changed.
 
+The engine retires an ended RTMP or SRT input from selection and never reopens
+it, so standby is camera loss only when the configured source is not a network
+source (`isNetworkSourceSelected` in `@ceraui/rpc/schemas`; config persists
+only applied selections). For a network source the standing notice is
+`notifications.networkInputStandby` (press Stop Stream, then Start Stream), no
+10-minute reminder is armed, standby entry records `input: "network"`, and the
+health reason names no lost camera. A standby frame always comes from an engine
+report, so an SRT drop that reconnects in place raises nothing, and any
+non-standby frame retracts the notice as before.
+
 Both producers resolve `emitEvent` through their existing dependency seams;
 omitting that dependency uses the real emitter. Its subject coalescing still
 applies: a quick recovery is delivered by the trailing record. Tests in

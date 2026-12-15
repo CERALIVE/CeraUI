@@ -101,7 +101,8 @@ test.each(["yes", "no"])(
 		profile()["connection.autoconnect"] = autoconnect;
 		f.list([`wlan0:wifi:connected:${PROFILE}`]);
 		const disconnect = spyOn(nm, "nmDisconnect").mockImplementation(
-			async () => {
+			async (_uuid, _path, _runId, _ifname, current) => {
+				if (!current?.()) return false;
 				f.list(["wlan0:wifi:disconnected:"]);
 				return true;
 			},
@@ -114,6 +115,7 @@ test.each(["yes", "no"])(
 			ACTIVE_PATH,
 			RUN_ID,
 			"wlan0",
+			expect.any(Function),
 		);
 		expect(observedWifiAdapterMode(f.row())).toBe("station");
 		expect(profile()["connection.autoconnect"]).toBe("no");

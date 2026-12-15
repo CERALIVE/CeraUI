@@ -161,6 +161,31 @@ describe("PreviewCanvas", () => {
 		expect(toggle.getAttribute("aria-pressed")).toBe("false");
 	});
 
+	it("untitled (the host names the preview): no inner title, no off line, a primary Start preview", () => {
+		const { container, getByTestId, queryByTestId } = render(PreviewCanvas, {
+			props: { compact: true, titled: false },
+		});
+		expect(container.querySelector("h2")).toBeNull();
+		expect(queryByTestId("preview-off")).toBeNull();
+		const toggle = getByTestId("preview-toggle");
+		expect(toggle.hasAttribute("aria-label")).toBe(false);
+		// Says preview, so it never reads as the stream's Start.
+		expect(toggle.textContent?.trim()).toBe("Start preview");
+		expect(toggle.className).toContain("bg-primary");
+		expect(container.textContent?.match(/preview/gi)).toHaveLength(1);
+	});
+
+	it("untitled: the toggle reads Stop preview once on", async () => {
+		const { getByTestId, queryByTestId } = render(PreviewCanvas, {
+			props: { compact: true, titled: false },
+		});
+		await fireEvent.click(getByTestId("preview-toggle"));
+		expect(getByTestId("preview-toggle").textContent?.trim()).toBe(
+			"Stop preview",
+		);
+		expect(queryByTestId("preview-off")).toBeNull();
+	});
+
 	it("shows the 'preview off' copy (not noSignal) while the toggle is off", () => {
 		const { getByTestId } = render(PreviewCanvas);
 		const off = getByTestId("preview-off");
@@ -748,6 +773,53 @@ describe("PreviewCanvas", () => {
 		// Disabled → the follow effect is a no-op: no token minted, no socket dialed.
 		expect(mintMock).not.toHaveBeenCalled();
 		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("resumes an enabled preview when HDMI is applied after no-source-applied", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+
+		const { getByTestId, queryByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+
+		const first = FakeWebSocket.instances[0];
+		assert(first);
+		first.onopen?.({});
+		expect(first.sent).toEqual([
+			JSON.stringify({ action: "start", tier: "webcodecs" }),
+		]);
+		first.onmessage?.({
+			data: JSON.stringify({
+				type: "preview-error",
+				reason: "no-source-applied",
+			}),
+		});
+		await tick();
+		expect(getByTestId("preview-unavailable").getAttribute("data-reason")).toBe(
+			"noSourceApplied",
+		);
+		expect(first.readyState).toBe(3);
+
+		setHarnessSource("video0");
+		await flush();
+
+		expect(queryByTestId("preview-unavailable")).toBeNull();
+		expect(getByTestId("preview-toggle").getAttribute("aria-pressed")).toBe(
+			"true",
+		);
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const retry = FakeWebSocket.instances[1];
+		assert(retry);
+		goLive(retry);
+		expect(retry.sent).toEqual([
+			JSON.stringify({
+				action: "start",
+				tier: "webcodecs",
+				input_id: "video0",
+			}),
+		]);
+		await tick();
+		expect(getByTestId("preview").getAttribute("data-status")).toBe("waiting");
 	});
 
 	it("dials exactly one live socket on a rapid double source change with a delayed mint (double-dial guard)", async () => {
