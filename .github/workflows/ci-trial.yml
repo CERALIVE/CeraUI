@@ -55,8 +55,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: "trial-microsoft-f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366-bun-${{ hashFiles('CeraUI/bun.lock') }}"
-          restore-keys: trial-microsoft-f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366-bun-
+          key: "trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
@@ -110,7 +110,7 @@ jobs:
           SHARED: "[\"apps/frontend/src/main/dialogs/WifiNetworkList.svelte\",\"apps/frontend/tests/e2e/wifi-surface.spec.ts\",\"packages/rpc/package.json\"]"
         run: "bun -e '\nimport assert from \"node:assert/strict\";\nimport { plan, readCosts } from \"./scripts/ci/e2e-plan.mjs\";\nconst input = await Bun.file(\"apps/frontend/test-results/EXPECTED.json\").json();\nfor (const project of [\"desktop\", \"mobile\"]) {\n  const costs = readCosts();\n  const result = plan(input[project], costs, JSON.parse(process.env.E2E_IMPACT));\n  assert(result.predicted.includes(\"apps/frontend/tests/e2e/wifi-surface.spec.ts\"));\n  assert(result.lanes.some(l => l.priority.length && l.remainder.length));\n  assert.equal(input.plans[project + \"-1\"].planDigest, result.planDigest);\n  const shared = plan(input[project], costs, JSON.parse(process.env.SHARED));\n  assert.equal(shared.mode, \"balanced\");\n  assert.equal(shared.predicted, null);\n}'"
     container:
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366
+      image: ghcr.io/chialab/playwright-browser:chromium-1.65.0@sha256:6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c
       options: "--platform=linux/amd64 --ipc=host --init"
     defaults:
       run:
@@ -182,8 +182,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: "trial-microsoft-f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366-bun-${{ hashFiles('CeraUI/bun.lock') }}"
-          restore-keys: trial-microsoft-f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366-bun-
+          key: "trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
@@ -256,7 +256,7 @@ jobs:
         working-directory: CeraUI
         run: "set -euo pipefail\ncd apps/frontend/test-results\ntest -f \"backend-$PROJECT-$SHARD.log\"\ntest -f \"vite-preview-$PROJECT-$SHARD.log\"\nbun -e '\nconst { times } = await Bun.file(process.argv[1]).json();\nconst first = Math.min(...times.filter(t => t.status !== \"skipped\").map(t => t.start));\nif (!Number.isSafeInteger(first)) throw new Error(\"missing first test\");\nconsole.log(\"firstMs=\" + first);\n' \"shadow-$PROJECT-$SHARD-of-$TOTAL_SHARDS.json\" | tee -a \"$GITHUB_OUTPUT\""
     container:
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366
+      image: ghcr.io/chialab/playwright-browser:chromium-1.65.0@sha256:6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c
       options: "--platform=linux/amd64 --ipc=host --init"
     defaults:
       run:
@@ -330,7 +330,7 @@ jobs:
       - name: Trial receipt
         working-directory: CeraUI
         if: "${{ !cancelled() }}"
-        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"microsoft\",\"native\":false,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
+        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"chialab\",\"native\":false,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
       - name: Trial evidence
         if: "${{ !cancelled() }}"
         uses: actions/upload-artifact@v7
