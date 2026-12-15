@@ -566,7 +566,6 @@
 	"live.preview.encode.helper": "يُطبَّق على البث التالي.",
 	"live.preview.encode.label": "ترميز المعاينة بالعتاد",
 	"live.preview.error": "المعاينة غير متاحة",
-	"live.preview.noSignal": "لا توجد إشارة",
 	"live.preview.off": "المعاينة متوقفة — ابدأ لعرض الإشارة الواردة",
 	"live.preview.reconnecting": "جارٍ إعادة الاتصال…",
 	"live.preview.reconnectingAttempt": "جارٍ إعادة الاتصال… (المحاولة <attempt>)",

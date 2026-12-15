@@ -680,7 +680,6 @@
 	"live.preview.encode.label": "Hardware preview encoding",
 	"live.preview.encode.software": "Preview encoder: Software",
 	"live.preview.error": "Preview unavailable",
-	"live.preview.noSignal": "No signal",
 	"live.preview.off": "Preview off — start to view the incoming signal",
 	"live.preview.reconnecting": "Reconnecting…",
 	"live.preview.reconnectingAttempt": "Reconnecting… (attempt {attempt})",

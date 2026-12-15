@@ -635,7 +635,6 @@
 	"live.preview.encode.label": "プレビューのハードウェアエンコード",
 	"live.preview.encode.software": "プレビューエンコーダー: ソフトウェア",
 	"live.preview.error": "プレビュー利用不可",
-	"live.preview.noSignal": "信号なし",
 	"live.preview.off": "プレビューはオフです — 開始すると入力信号を確認できます",
 	"live.preview.reconnecting": "再接続中…",
 	"live.preview.reconnectingAttempt": "再接続中…（試行 {attempt}）",

@@ -566,7 +566,6 @@
 	"live.preview.encode.helper": "S'applique au prochain flux.",
 	"live.preview.encode.label": "Encodage matériel de l'aperçu",
 	"live.preview.error": "Aperçu indisponible",
-	"live.preview.noSignal": "Pas de signal",
 	"live.preview.off": "Aperçu désactivé — démarrez pour voir le signal entrant",
 	"live.preview.reconnecting": "Reconnexion…",
 	"live.preview.reconnectingAttempt": "Reconnexion… (tentative <attempt>)",

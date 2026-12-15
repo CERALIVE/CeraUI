@@ -566,7 +566,6 @@
 	"live.preview.encode.helper": "Se aplica en la próxima transmisión.",
 	"live.preview.encode.label": "Codificación de vista previa por hardware",
 	"live.preview.error": "Vista previa no disponible",
-	"live.preview.noSignal": "Sin señal",
 	"live.preview.off": "Vista previa desactivada: inicia la transmisión para ver la señal entrante",
 	"live.preview.reconnecting": "Reconectando…",
 	"live.preview.reconnectingAttempt": "Reconectando… (intento <attempt>)",
