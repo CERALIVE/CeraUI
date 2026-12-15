@@ -761,9 +761,10 @@ set these rules:
   tapped; when the summary stands alone above the options it reaches 14 px
   below as well, so a one-line summary keeps no empty band under its text (the
   first option is 20 px further down). The 8 px rule is for a help beside
-  another control; the capture-format choices keep their 6 px gap (and 6 px of
-  inline padding, with a 44 px minimum, so "Format", both choices and the "?"
-  share one line from 375 px). An option with no help or switch beside its select renders no
+  another control; the capture-format choices keep their 6 px gap (with 4 px of
+  inline padding and a 44 px minimum, 4 px after the heading, and the "?"
+  target reaching 8 px into the option's end padding, "Format", both choices
+  and the "?" share one line on a phone from 375 px). An option with no help or switch beside its select renders no
   slot and no gap there, so the select keeps the header's whole width (a longer
   title still wraps, up to two lines).
 - **The summary belongs to the selected option.** `source-active-config` sits

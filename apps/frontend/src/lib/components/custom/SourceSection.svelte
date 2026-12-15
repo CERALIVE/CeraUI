@@ -1128,7 +1128,7 @@ const showEmbedded = $derived(
 											class="space-y-1.5 {formatsLead ? 'pt-2' : ''}"
 											data-testid={`source-modes-${source.id}`}
 										>
-											<div class="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
+											<div class="flex flex-wrap items-center gap-x-1 gap-y-1.5">
 												<span class="text-muted-foreground text-xs font-medium">
 													{m["live.source.modeLabel"]()}
 												</span>
@@ -1143,7 +1143,7 @@ const showEmbedded = $derived(
 															<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
 															<button
 																aria-checked={active}
-																class="min-h-11 min-w-11 rounded-md border px-1.5 py-1 text-xs font-medium transition-colors {active
+																class="min-h-11 min-w-11 rounded-md border px-1 py-1 text-xs font-medium transition-colors {active
 																	? 'border-primary bg-primary/10 text-primary'
 																	: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
 																data-active={active}
@@ -1160,7 +1160,7 @@ const showEmbedded = $derived(
 													</div>
 													<InfoPopover
 														body={m["live.source.modeHint"]()}
-														class="-me-1.5 ms-auto shrink-0 {HELP_TARGET}"
+														class="-me-2 ms-auto shrink-0 {HELP_TARGET}"
 														testId={`source-mode-info-${source.id}`}
 														title={m["live.source.modeLabel"]()}
 													/>
