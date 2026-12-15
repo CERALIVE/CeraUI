@@ -3,10 +3,30 @@ import type { DnsCache } from "../../helpers/config-schemas.ts";
 
 const MIXED_PREFIX = "mixed:";
 const UNTYPED_PREFIX = "untyped:";
+const AAAA_PREFIX = "aaaa:";
 const WITNESS_PREFIX = "untyped-base:";
 
 export function untypedKey(name: string): string {
 	return `${UNTYPED_PREFIX}${name}`;
+}
+
+// Only carried AAAA (ts 0) depends on the bare record. A separately
+// validated AAAA answer has its own lifetime.
+function boundHostname(key: string, ts: number): string | undefined {
+	if (key.startsWith(UNTYPED_PREFIX)) return key.slice(UNTYPED_PREFIX.length);
+	if (ts === 0 && key.startsWith(AAAA_PREFIX))
+		return key.slice(AAAA_PREFIX.length);
+	return undefined;
+}
+
+export function sameAddressOrder(
+	first: readonly string[],
+	second: readonly string[],
+): boolean {
+	return (
+		first.length === second.length &&
+		first.every((address, index) => address === second[index])
+	);
 }
 
 // The previous release reads only the bare hostname, even for an A lookup.
@@ -28,15 +48,14 @@ export function splitLegacyMixedEntries(disk: DnsCache): DnsCache {
 export function encodeDnsCache(cache: DnsCache): DnsCache {
 	const disk = splitLegacyMixedEntries(cache);
 	for (const [key, entry] of Object.entries(cache)) {
-		if (!key.startsWith(UNTYPED_PREFIX)) continue;
-		const name = key.slice(UNTYPED_PREFIX.length);
+		const name = boundHostname(key, entry.ts);
+		if (name === undefined) continue;
 		const bare = disk[name];
 		if (!bare) continue;
-		// The untyped view keeps its own throttle timestamp. Bind it to the
-		// exact bare entry separately, using the old reader's record schema.
+		// Both companions can share the same exact bare record as their witness.
 		disk[key] = entry;
 		disk[`${WITNESS_PREFIX}${name}`] = bare;
-		delete disk[`${MIXED_PREFIX}${name}`];
+		if (key.startsWith(UNTYPED_PREFIX)) delete disk[`${MIXED_PREFIX}${name}`];
 	}
 	return disk;
 }
@@ -48,17 +67,14 @@ export function decodeDnsCache(disk: DnsCache): DnsCache {
 			delete cache[key];
 			continue;
 		}
-		if (key.startsWith(UNTYPED_PREFIX)) {
-			const name = key.slice(UNTYPED_PREFIX.length);
-			const bare = disk[name];
-			const witness = disk[`${WITNESS_PREFIX}${name}`];
+		const bound = boundHostname(key, mixed.ts);
+		if (bound !== undefined) {
+			const bare = disk[bound];
+			const witness = disk[`${WITNESS_PREFIX}${bound}`];
 			if (
 				!witness ||
 				bare?.ts !== witness.ts ||
-				bare.results.length !== witness.results.length ||
-				bare.results.some(
-					(address, index) => address !== witness.results[index],
-				)
+				!sameAddressOrder(bare.results, witness.results)
 			) {
 				delete cache[key];
 			}
@@ -70,11 +86,7 @@ export function decodeDnsCache(disk: DnsCache): DnsCache {
 		const bare = disk[name];
 		const ipv4 = mixed.results.filter(isIPv4);
 		// A rollback can replace the bare entry without touching the companion.
-		if (
-			bare?.ts === mixed.ts &&
-			ipv4.length === bare.results.length &&
-			ipv4.every((address, index) => address === bare.results[index])
-		) {
+		if (bare?.ts === mixed.ts && sameAddressOrder(ipv4, bare.results)) {
 			cache[name] = mixed;
 		}
 	}
