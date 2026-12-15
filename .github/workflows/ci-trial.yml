@@ -31,9 +31,14 @@ jobs:
       CI: "true"
       CERAUI_E2E_ISOLATED: "1"
       E2E_IMPACT: "${{ needs.changes.outputs.impact }}"
+      TZ: UTC
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
-      - name: Trial unzip
-        run: command -v unzip
+      - name: Trial bootstrap
+        shell: sh
+        run: "set -eu\ndate -u +%s%3N\ntest \"$(id -u)\" = 0\ntest \"$(uname -m)\" = x86_64\nset --\nfor tool in git bash curl tar zstd unzip; do\n  command -v \"$tool\" || set -- \"$@\" \"$tool\"\ndone\ntest -s /etc/ssl/certs/ca-certificates.crt || set -- \"$@\" ca-certificates\nif [ \"$#\" -gt 0 ]; then\n  apt-get update\n  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \"$@\"\nfi\nfor tool in git bash curl tar zstd unzip; do command -v \"$tool\"; done\ntest -s /etc/ssl/certs/ca-certificates.crt\ntest -w \"$GITHUB_WORKSPACE\"\nGIT_MASTER=1 git config --global --add safe.directory \"$GITHUB_WORKSPACE/CeraUI\"\ndate -u +%s%3N"
       - name: Checkout CeraUI
         uses: actions/checkout@v7
         with:
@@ -50,25 +55,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: "${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}"
-          restore-keys: "${{ runner.os }}-bun-store-\n"
+          key: "trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-      - name: Resolve Playwright browser version
-        id: playwright-version
+      - name: Trial browser identity
         working-directory: CeraUI
-        run: "version=\"$(bunx --bun playwright --version | sed -n 's/^Version //p')\"\ntest -n \"$version\"\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\n"
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: "${{ runner.os }}-ms-playwright-v2-${{ steps.playwright-version.outputs.version }}"
-          restore-keys: "${{ runner.os }}-ms-playwright-v2-\n"
-      - name: Install Playwright browsers
-        working-directory: CeraUI
-        run: bun run --filter frontend test:e2e:install-browser
+        run: "set -euo pipefail\ntest \"$(node -p 'process.versions.node.split(\".\")[0]')\" = 26\nnode --version\ntest \"$(command -v bun)\" = \"$HOME/.bun/bin/bun\"\ntest \"$(bun --version)\" = 1.4.5\ntest \"$(bun pm cache)\" = \"$HOME/.bun/install/cache\"\ntest -w .\ntest -w \"$HOME\"\ntest \"$PLAYWRIGHT_BROWSERS_PATH\" = /ms-playwright\ntest \"$TZ:$LANG:$LC_ALL\" = UTC:C.UTF-8:C.UTF-8\nfonts=\"$(fc-list | sort)\"\ntest -n \"$fonts\"\nprintf '%s\\n' \"$fonts\" | sha256sum\nldd --version\ncd apps/frontend\nnode --input-type=module <<'NODE'\nimport assert from 'node:assert/strict';\nimport { accessSync, constants, realpathSync } from 'node:fs';\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nassert.equal(require('@playwright/test/package.json').version, '1.65.0');\nconst { chromium } = require('@playwright/test');\nconst path = realpathSync(chromium.executablePath());\nassert(path.startsWith('/ms-playwright/chromium-1254/'));\naccessSync(path, constants.X_OK);\nconst browser = await chromium.launch({ headless: true });\ntry {\n  console.log(path, browser.version());\n  assert.equal(browser.version(), '158.0.8127.18');\n} finally {\n  await browser.close();\n}\nNODE"
       - name: Prepare pinned srtla-send runtime
         working-directory: CeraUI
         run: "set -euo pipefail\npackage_dir=\"dist/ci-packages\"\npackage_path=\"$package_dir/srtla_4.2.0_amd64.deb\"\nruntime_root=\"dist/ci-runtime\"\nmkdir -p \"$package_dir\" \"$runtime_root\"\n\ncurl --fail --location --silent --show-error \\\n  --output \"$package_path\" \\\n  https://github.com/CERALIVE/srtla-send-rs/releases/download/v4.2.0/srtla_4.2.0_amd64.deb\nprintf '%s  %s\\n' \\\n  ec6ed389cf80c472dd1ebf3d8fd820c3bd1517517d54fbf24420322a7affd14f \\\n  \"$package_path\" | sha256sum --check\ntest \"$(dpkg-deb --field \"$package_path\" Package)\" = srtla\ntest \"$(dpkg-deb --field \"$package_path\" Version)\" = 4.2.0\ntest \"$(dpkg-deb --field \"$package_path\" Architecture)\" = amd64\ndpkg-deb --extract \"$package_path\" \"$runtime_root\"\ntest -f \"$runtime_root/usr/bin/srtla_send\"\n"
@@ -115,6 +109,12 @@ jobs:
         env:
           SHARED: "[\"apps/frontend/src/main/dialogs/WifiNetworkList.svelte\",\"apps/frontend/tests/e2e/wifi-surface.spec.ts\",\"packages/rpc/package.json\"]"
         run: "bun -e '\nimport assert from \"node:assert/strict\";\nimport { plan, readCosts } from \"./scripts/ci/e2e-plan.mjs\";\nconst input = await Bun.file(\"apps/frontend/test-results/EXPECTED.json\").json();\nfor (const project of [\"desktop\", \"mobile\"]) {\n  const costs = readCosts();\n  const result = plan(input[project], costs, JSON.parse(process.env.E2E_IMPACT));\n  assert(result.predicted.includes(\"apps/frontend/tests/e2e/wifi-surface.spec.ts\"));\n  assert(result.lanes.some(l => l.priority.length && l.remainder.length));\n  assert.equal(input.plans[project + \"-1\"].planDigest, result.planDigest);\n  const shared = plan(input[project], costs, JSON.parse(process.env.SHARED));\n  assert.equal(shared.mode, \"balanced\");\n  assert.equal(shared.predicted, null);\n}'"
+    container:
+      image: ghcr.io/chialab/playwright-browser:chromium-1.65.0@sha256:6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c
+      options: "--platform=linux/amd64 --ipc=host --init"
+    defaults:
+      run:
+        shell: bash
   test-e2e:
     name: "E2E (${{ matrix.project }} shard ${{ matrix.shard }}/${{ matrix.total }})"
     needs:
@@ -158,9 +158,14 @@ jobs:
       SHARD: "${{ matrix.shard }}"
       TOTAL_SHARDS: "${{ matrix.total }}"
       CERAUI_BUILD_ID: ci-e2e
+      TZ: UTC
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
-      - name: Trial unzip
-        run: command -v unzip
+      - name: Trial bootstrap
+        shell: sh
+        run: "set -eu\ndate -u +%s%3N\ntest \"$(id -u)\" = 0\ntest \"$(uname -m)\" = x86_64\nset --\nfor tool in git bash curl tar zstd unzip; do\n  command -v \"$tool\" || set -- \"$@\" \"$tool\"\ndone\ntest -s /etc/ssl/certs/ca-certificates.crt || set -- \"$@\" ca-certificates\nif [ \"$#\" -gt 0 ]; then\n  apt-get update\n  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \"$@\"\nfi\nfor tool in git bash curl tar zstd unzip; do command -v \"$tool\"; done\ntest -s /etc/ssl/certs/ca-certificates.crt\ntest -w \"$GITHUB_WORKSPACE\"\nGIT_MASTER=1 git config --global --add safe.directory \"$GITHUB_WORKSPACE/CeraUI\"\ndate -u +%s%3N"
       - name: Checkout CeraUI
         uses: actions/checkout@v7
         with:
@@ -177,28 +182,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: "${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}"
-          restore-keys: "${{ runner.os }}-bun-store-\n"
+          key: "trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-${{ hashFiles('CeraUI/bun.lock') }}"
+          restore-keys: trial-chialab-6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c-bun-
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile
-      - name: Install Playwright system dependencies
+      - name: Trial browser identity
         working-directory: CeraUI
-        run: bun run --filter frontend test:e2e:install-deps
-      - name: Resolve Playwright browser version
-        id: playwright-version
-        working-directory: CeraUI
-        run: "version=\"$(bunx --bun playwright --version | sed -n 's/^Version //p')\"\ntest -n \"$version\"\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\n"
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: "${{ runner.os }}-ms-playwright-v2-${{ steps.playwright-version.outputs.version }}"
-          restore-keys: "${{ runner.os }}-ms-playwright-v2-\n"
-      - name: Install Playwright browsers
-        working-directory: CeraUI
-        run: bun run --filter frontend test:e2e:install-browser
+        run: "set -euo pipefail\ntest \"$(node -p 'process.versions.node.split(\".\")[0]')\" = 26\nnode --version\ntest \"$(command -v bun)\" = \"$HOME/.bun/bin/bun\"\ntest \"$(bun --version)\" = 1.4.5\ntest \"$(bun pm cache)\" = \"$HOME/.bun/install/cache\"\ntest -w .\ntest -w \"$HOME\"\ntest \"$PLAYWRIGHT_BROWSERS_PATH\" = /ms-playwright\ntest \"$TZ:$LANG:$LC_ALL\" = UTC:C.UTF-8:C.UTF-8\nfonts=\"$(fc-list | sort)\"\ntest -n \"$fonts\"\nprintf '%s\\n' \"$fonts\" | sha256sum\nldd --version\ncd apps/frontend\nnode --input-type=module <<'NODE'\nimport assert from 'node:assert/strict';\nimport { accessSync, constants, realpathSync } from 'node:fs';\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nassert.equal(require('@playwright/test/package.json').version, '1.65.0');\nconst { chromium } = require('@playwright/test');\nconst path = realpathSync(chromium.executablePath());\nassert(path.startsWith('/ms-playwright/chromium-1254/'));\naccessSync(path, constants.X_OK);\nconst browser = await chromium.launch({ headless: true });\ntry {\n  console.log(path, browser.version());\n  assert.equal(browser.version(), '158.0.8127.18');\n} finally {\n  await browser.close();\n}\nNODE"
       - name: Download frontend dist
         uses: actions/download-artifact@v8
         with:
@@ -264,6 +255,12 @@ jobs:
         if: "${{ !cancelled() }}"
         working-directory: CeraUI
         run: "set -euo pipefail\ncd apps/frontend/test-results\ntest -f \"backend-$PROJECT-$SHARD.log\"\ntest -f \"vite-preview-$PROJECT-$SHARD.log\"\nbun -e '\nconst { times } = await Bun.file(process.argv[1]).json();\nconst first = Math.min(...times.filter(t => t.status !== \"skipped\").map(t => t.start));\nif (!Number.isSafeInteger(first)) throw new Error(\"missing first test\");\nconsole.log(\"firstMs=\" + first);\n' \"shadow-$PROJECT-$SHARD-of-$TOTAL_SHARDS.json\" | tee -a \"$GITHUB_OUTPUT\""
+    container:
+      image: ghcr.io/chialab/playwright-browser:chromium-1.65.0@sha256:6a733f3fce70a892c9059e4ec6350cbc3f7eaaa5e9cb54e665f7c3b19eb3bf8c
+      options: "--platform=linux/amd64 --ipc=host --init"
+    defaults:
+      run:
+        shell: bash
   merge-e2e-reports:
     name: Merge E2E blob reports
     if: "${{ !cancelled() && needs.changes.outputs.code == 'true' }}"
@@ -333,7 +330,7 @@ jobs:
       - name: Trial receipt
         working-directory: CeraUI
         if: "${{ !cancelled() }}"
-        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"ubuntu\",\"native\":false,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
+        run: "set -euo pipefail\ntest -s apps/frontend/playwright-report/index.html\ntree=\"$(GIT_MASTER=1 git ls-files -s -z -- . ':(exclude).github/workflows/ci-trial.yml' | sha1sum | cut -d' ' -f1)\"\ndigest=\"$(sha256sum .github/workflows/ci-trial.yml | cut -d' ' -f1)\"\nprintf '{\"arm\":\"chialab\",\"native\":false,\"appTree\":\"%s\",\"workflow\":\"%s\"}\\n' \"$tree\" \"$digest\" > apps/frontend/test-results/trial.json"
       - name: Trial evidence
         if: "${{ !cancelled() }}"
         uses: actions/upload-artifact@v7
