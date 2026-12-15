@@ -566,7 +566,6 @@
 	"live.preview.encode.helper": "Applies to the next stream.",
 	"live.preview.encode.label": "Hardware preview encoding",
 	"live.preview.error": "Preview unavailable",
-	"live.preview.noSignal": "No signal",
 	"live.preview.off": "Preview off — start to view the incoming signal",
 	"live.preview.reconnecting": "Reconnecting…",
 	"live.preview.reconnectingAttempt": "Reconnecting… (attempt <attempt>)",

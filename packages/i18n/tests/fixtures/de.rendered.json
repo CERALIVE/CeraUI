@@ -566,7 +566,6 @@
 	"live.preview.encode.helper": "Gilt ab dem nächsten Stream.",
 	"live.preview.encode.label": "Hardware-Vorschaukodierung",
 	"live.preview.error": "Vorschau nicht verfügbar",
-	"live.preview.noSignal": "Kein Signal",
 	"live.preview.off": "Vorschau aus — starten, um das Eingangssignal zu sehen",
 	"live.preview.reconnecting": "Verbinde erneut…",
 	"live.preview.reconnectingAttempt": "Verbinde erneut… (Versuch <attempt>)",
