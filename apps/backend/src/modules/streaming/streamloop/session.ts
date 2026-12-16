@@ -42,6 +42,7 @@ import {
 } from "../start-failure-taxonomy.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentStreamLaunchOwner,
 } from "../stream-launch-ownership.ts";
 import {
@@ -80,6 +81,8 @@ export function followNetworkChanges(
 	generation: number,
 ): void {
 	const ownsLaunch = currentStreamLaunchOwner();
+	const managed = currentManagedLaunch();
+	const bond = managed?.bond;
 	sessionResources?.removeNetworkInterfacesChangeListener();
 	let refreshing = Promise.resolve();
 	const refreshSrtlaIpAddresses = () => {
@@ -93,8 +96,14 @@ export function followNetworkChanges(
 			// from one interface to another leaves the IP bytes byte-identical, so a
 			// SIGHUP keyed on the list alone would skip the very reload that carries
 			// the new mapping.
-			const publication = await prepareSrtlaIpAddresses(srtlaAddr);
+			const publication = await prepareSrtlaIpAddresses(
+				srtlaAddr,
+				undefined,
+				managed,
+				() => sessionResources?.generation === generation && ownsLaunch(),
+			);
 			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			if (bond && !publication.ok) return;
 			if (publication.changed && getIsStreaming()) restartSrtla();
 		} catch (error) {
 			logger.warn("Failed to refresh SRTLA IP addresses", { error });
@@ -104,9 +113,11 @@ export function followNetworkChanges(
 		refreshSrtlaIpAddresses,
 	);
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
+	if (bond) bond.refresh = refreshSrtlaIpAddresses;
 	sessionResources = {
 		generation,
 		removeNetworkInterfacesChangeListener: () => {
+			if (bond) bond.refresh = undefined;
 			removeNetifListener();
 			removeScanListener();
 		},
@@ -185,6 +196,7 @@ export async function start(
 	} catch (error) {
 		// Publication opened adapter holders that no sender will ever use.
 		await closeAdapterLeases();
+		if (error instanceof StreamStartFailure) throw error;
 		throw new StreamStartFailure(
 			classifyStartFailure("params", error, attemptId, {
 				warn: (message, meta) => logger.warn(message, meta),

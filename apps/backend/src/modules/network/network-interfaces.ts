@@ -148,6 +148,7 @@ import {
 export { getNetifTopologyGeneration } from "./netif-topology-generation.ts";
 
 export type NetworkInterface = {
+	ipv6?: string;
 	usb?: boolean;
 	busUnreadable?: boolean;
 	busReadWarned?: boolean;
@@ -716,6 +717,7 @@ function syncNetifState(): void {
 		const i = netif[name];
 		if (!i) continue;
 		next[name] = {
+			...(i.ipv6 && { ipv6: i.ipv6 }),
 			...(i.ip !== undefined ? { ip: i.ip } : {}),
 			up: i.enabled,
 			tp: i.tp,
@@ -1058,7 +1060,7 @@ function publishIfconfigEntries(
 
 	wifiDeviceListStartUpdate();
 
-	for (const { name, block: int } of entries) {
+	for (const { name, block: int, ipv6 } of entries) {
 		try {
 			if (!isNetifRosterName(name)) continue;
 
@@ -1137,6 +1139,7 @@ function publishIfconfigEntries(
 					: previous?.busUnreadable === true ||
 						((!hadRow || replaced) && netdevLifetime(name) !== undefined));
 			newInterfaces[name] = {
+				...(ipv6 && { ipv6 }),
 				...(inetAddr !== undefined ? { ip: inetAddr } : {}),
 				...(netmask !== undefined ? { netmask } : {}),
 				txb: txBytes,
@@ -1171,7 +1174,11 @@ function publishIfconfigEntries(
 			}
 
 			// Detect interfaces that are new or with a different address
-			if (!netif[name] || netif[name].ip !== inetAddr) {
+			if (
+				!netif[name] ||
+				netif[name].ip !== inetAddr ||
+				netif[name].ipv6 !== ipv6
+			) {
 				intsChanged = true;
 			}
 		} catch (err) {
@@ -1226,7 +1233,11 @@ function publishIfconfigEntries(
 
 	let released = false;
 	for (const [name, int] of Object.entries(netif)) {
-		if (int.ip && !int.identitySettled && !isBondIdentityPending(name, int)) {
+		if (
+			(int.ip || int.ipv6) &&
+			!int.identitySettled &&
+			!isBondIdentityPending(name, int)
+		) {
 			if (int.usb || previousNetif[name]?.busUnreadable) released = true;
 			int.identitySettled = true;
 		}
@@ -1476,6 +1487,7 @@ export function getNetifErrorMsg(i: NetworkInterface) {
 
 type NetworkInterfaceResponseMessage = {
 	[key: string]: Pick<NetworkInterface, "ip" | "tp" | "enabled"> & {
+		ipv6Eligible?: boolean;
 		error?: string;
 		same_subnet_group?: string;
 		tx_bps?: number;
@@ -1510,6 +1522,12 @@ export function netIfBuildMsg() {
 		if (!networkInterface) continue;
 
 		const entry: NetworkInterfaceResponseMessage[string] = {
+			...(networkInterface.ipv6 && {
+				ipv6Eligible: isBondCandidate(i, {
+					...networkInterface,
+					ip: networkInterface.ipv6,
+				}),
+			}),
 			...(networkInterface.ip !== undefined ? { ip: networkInterface.ip } : {}),
 			tp: networkInterface.tp,
 			enabled: isBondCandidate(i, networkInterface),

@@ -238,11 +238,14 @@ function deriveSourceGate(
 function deriveNetworkGate(
 	netif: NetifMessage | undefined,
 	isConnected: boolean,
+	managed: boolean,
 ): GateState {
 	if (!isConnected || !netif) return UNKNOWN;
 
 	const hasNetwork = Object.values(netif).some(
-		(entry) => Boolean(entry?.enabled) && Boolean(entry?.ip),
+		(entry) =>
+			(Boolean(entry?.enabled) && Boolean(entry?.ip)) ||
+			(managed && entry?.ipv6Eligible),
 	);
 	return hasNetwork ? OK : blocked(READINESS_NETWORK_REASON, "goNetwork");
 }
@@ -356,7 +359,13 @@ export function deriveGoLiveGates(
 			source.rejectedPipeline,
 		),
 		audio: input.audio ?? OK,
-		network: deriveNetworkGate(input.netif, input.isConnected),
+		network: deriveNetworkGate(
+			input.netif,
+			input.isConnected,
+			Boolean(input.config?.selected_ingest_endpoint) &&
+				(!input.config?.relay_protocol ||
+					input.config.relay_protocol === "srtla"),
+		),
 		destination: deriveDestinationGate(
 			input.config,
 			input.relays,

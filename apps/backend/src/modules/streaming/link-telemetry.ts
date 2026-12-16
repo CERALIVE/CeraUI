@@ -92,6 +92,7 @@ import {
 	registerSrtlaIpList,
 	resetConnIdRegistry,
 } from "./link-telemetry-rows.ts";
+import type { PairedBond } from "./paired-bond.ts";
 import { probeLegacyWifiSender } from "./srtla-capabilities.ts";
 
 export type {
@@ -172,6 +173,7 @@ export function setTelemetryClockForTest(fn: (() => number) | null): void {
 }
 
 export interface StartLinkTelemetryOptions {
+	receiverBond?: PairedBond;
 	intervalMs?: number;
 	/** Test seam: inject a fake watch implementation. */
 	watch?: typeof watchTelemetry;
@@ -193,11 +195,13 @@ let subscriptionCleanup: (() => void) | null = null;
 const CONTROL_RETRY_MS = 1_000;
 let controlRetry: ReturnType<typeof setTimeout> | undefined;
 let controlSession = 0;
+let receiverBond: PairedBond | undefined;
 let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
 function retireControlSession(): void {
+	receiverBond = undefined;
 	controlSession++;
 	clearTimeout(controlRetry);
 	controlRetry = undefined;
@@ -339,6 +343,7 @@ export function startLinkTelemetry(
 	lastTickFresh = false;
 	lastReadMs = 0;
 	bindAdapterLeasesToSender(opts.senderPid);
+	receiverBond = opts.receiverBond;
 	wifiProofRequired =
 		opts.senderPid !== undefined || opts.senderExecutable !== undefined;
 	if (opts.senderExecutable !== undefined) {
@@ -386,6 +391,7 @@ export function startLinkTelemetry(
 		const connect = () => {
 			void attemptSubscriptionCutover(socketPath, {
 				current,
+				opts,
 				scheduleRetry,
 				resumePoll: () => {
 					if (!handle) startFilePollWatcher(watch, statsFile, watchOpts);
@@ -430,6 +436,7 @@ function startFilePollWatcher(
 async function attemptSubscriptionCutover(
 	socketPath: string,
 	session: {
+		opts: StartLinkTelemetryOptions;
 		current: () => boolean;
 		scheduleRetry: () => void;
 		resumePoll: () => void;
@@ -480,15 +487,23 @@ async function attemptSubscriptionCutover(
 			session.resumePoll();
 			session.scheduleRetry();
 		};
-		cleanup = client.subscribeStats((snapshot, activeLinks, timedOutLinks) => {
-			if (!session.current() || disconnected) return;
-			if (snapshot === null) {
-				disconnected = true;
-				if (cleanup) disconnect();
-				return;
-			}
-			ingestTelemetry(snapshot, activeLinks, timedOutLinks);
-		});
+		cleanup = client.subscribeStats(
+			(snapshot, activeLinks, timedOutLinks, stats) => {
+				if (!session.current() || disconnected) return;
+				if (snapshot === null) {
+					disconnected = true;
+					if (cleanup) disconnect();
+					return;
+				}
+				if (
+					stats &&
+					stats.sender_pid !== undefined &&
+					stats.sender_pid === session.opts.senderPid
+				)
+					session.opts.receiverBond?.observe(stats);
+				ingestTelemetry(snapshot, activeLinks, timedOutLinks);
+			},
+		);
 		retained = true;
 		if (disconnected) {
 			disconnect();
@@ -571,6 +586,7 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 		stale,
 		isBondMappingActive(),
 		(conn) => wireLinkPresentation(conn, stale),
+		receiverBond,
 	);
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.

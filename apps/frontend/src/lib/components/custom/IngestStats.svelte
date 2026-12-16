@@ -585,6 +585,9 @@ function exportCsv(): void {
 							></span>
 							<span class="min-w-0">
 								<span class="line-clamp-2 block font-medium break-words" data-link-name>{view.label}</span>
+								{#if link.source_family && !link.stale}
+									<span class="text-muted-foreground block font-mono text-xs">{link.source_family}</span>
+								{/if}
 								{#if !view.interfaceInDetails && !view.unconfirmed && view.label !== link.iface}
 									<span class="text-muted-foreground block truncate font-mono text-xs">{link.iface}</span>
 								{/if}

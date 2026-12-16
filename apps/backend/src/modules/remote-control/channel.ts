@@ -43,8 +43,8 @@
  * `isConnected()` exported here.
  */
 
+import { RELAY_SESSION_PREPARE_COMMAND } from "@ceralive/control-protocol/schemas";
 import WebSocket, { type RawData } from "ws";
-
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
@@ -64,6 +64,7 @@ import {
 	type Handshake,
 	PROTOCOL_VERSION,
 } from "./protocol.ts";
+import { RelayPrepare } from "./relay-prepare.ts";
 
 /**
  * Reconnect backoff bounds. Independent of the BCRPT relay's fixed 1s retry: the
@@ -141,6 +142,7 @@ export interface ControlChannelDeps {
 	setKeepalive: (fn: () => void, ms: number) => IntervalHandle;
 	clearKeepalive: (timer: IntervalHandle) => void;
 	uuid: () => string;
+	probePair?: () => Promise<boolean>;
 }
 
 function defaultCreateSocket(url: string, authToken?: string): ControlSocket {
@@ -184,10 +186,22 @@ function defaultDeps(isReal: boolean): ControlChannelDeps {
 		setKeepalive: (fn, ms) => setInterval(fn, ms),
 		clearKeepalive: (timer) => clearInterval(timer),
 		uuid: () => crypto.randomUUID(),
+		probePair: async () => {
+			const { probeSrtlaSenderCapabilities } = await import(
+				"../streaming/srtla-capabilities.ts"
+			);
+			const { srtlaSendExec } = await import(
+				"../streaming/streamloop/exec-paths.ts"
+			);
+			const caps = await probeSrtlaSenderCapabilities(srtlaSendExec);
+			return caps.bindMap && caps.receiverPair === true;
+		},
 	};
 }
 
 interface ChannelState {
+	relay?: RelayPrepare | undefined;
+	advertisePair?: boolean;
 	deps: ControlChannelDeps;
 	socket: ControlSocket | undefined;
 	connected: boolean;
@@ -254,12 +268,13 @@ export function deriveReceiverKind(
  *   - `profile_catalog_version` — the engine's advertised profile-catalog
  *     version, when a capability snapshot carries one.
  */
-function buildDeviceHello(deps: ControlChannelDeps): Handshake {
+function buildDeviceHello(deps: ControlChannelDeps, pair: boolean): Handshake {
 	const config = deps.getConfig();
 	const receiverKind = deriveReceiverKind(config);
 	const preferredProfile = config.stream_profile;
 	const profileCatalogVersion = deps.getProfileCatalogVersion();
 	const deviceCaps: Record<string, unknown> = {
+		...(pair && { srtla_endpoint_pair_version: 1 }),
 		...(receiverKind !== undefined ? { receiverKind } : {}),
 		...(preferredProfile !== undefined
 			? { preferred_profile: preferredProfile }
@@ -275,7 +290,10 @@ function buildDeviceHello(deps: ControlChannelDeps): Handshake {
 		cid: deps.uuid(),
 		payload: {
 			v: PROTOCOL_VERSION,
-			supportedTypes: [...DOWNSTREAM_COMMAND_TYPES],
+			supportedTypes: [
+				...DOWNSTREAM_COMMAND_TYPES,
+				...(pair ? [RELAY_SESSION_PREPARE_COMMAND] : []),
+			],
 			deviceCaps,
 		},
 	};
@@ -319,7 +337,7 @@ function handleOpen(): void {
 	state.reconnectAttempt = 0;
 
 	deps.logger.info("control-channel: connected, sending device.hello");
-	void sendFrame(buildDeviceHello(deps));
+	void sendFrame(buildDeviceHello(deps, state.advertisePair === true));
 	// Re-seed the hub with the device's EFFECTIVE active profile on every
 	// (re)connect (cloud Todo 15): the hub loses the snapshot on disconnect, so
 	// force past the de-dup even when the config is unchanged.
@@ -331,6 +349,8 @@ function handleClose(): void {
 	if (!state) return;
 	const { deps } = state;
 	const wasConnected = state.connected;
+	state.relay?.close();
+	state.relay = undefined;
 	state.connected = false;
 	state.socket = undefined;
 	stopKeepalive();
@@ -355,9 +375,8 @@ function handleMessage(data: string): void {
 		return;
 	}
 
-	// Only `command` frames are routed here (spec §5). Non-command inbound frames
-	// (the hub.hello handshake, acks) and malformed commands are silently ignored;
-	// the handshake reply is sent on open and status relay is the outbound path.
+	if (!state?.connected) return;
+	state.relay?.receive(parsed);
 	const command = CommandSchema.safeParse(parsed);
 	if (!command.success) {
 		return;
@@ -367,7 +386,10 @@ function handleMessage(data: string): void {
 	// module-load path (and breaks the channel↔router import cycle): it is pulled
 	// in only when the first command actually arrives. routeCommand is best-effort
 	// and never throws — fire-and-forget.
-	void import("./command-router.ts").then((m) => m.routeCommand(command.data));
+	const socket = state.socket;
+	void import("./command-router.ts").then((m) => {
+		if (socket && state?.socket === socket) void m.routeCommand(command.data);
+	});
 }
 
 function scheduleReconnect(): void {
@@ -409,6 +431,9 @@ function dial(): void {
 	}
 
 	const authToken = resolveAuthToken(deps);
+	state.relay = authToken
+		? new RelayPrepare(sendFrame, state.advertisePair === true)
+		: undefined;
 
 	deps.logger.info(`control-channel: dialing hub ${endpoint.host}`);
 	const socket = deps.createSocket(endpoint.url, authToken);
@@ -440,6 +465,7 @@ function teardown(): void {
 	}
 	stopKeepalive();
 	const socket = state.socket;
+	state.relay?.close();
 	state = undefined;
 	if (socket !== undefined) {
 		try {
@@ -520,5 +546,18 @@ export async function initControlChannel(
 		return;
 	}
 
+	const owner = state;
+	const pair = await deps.probePair?.();
+	if (state !== owner) return;
+	state.advertisePair = pair === true;
 	dial();
+}
+
+export function prepareManagedRelay(id: string) {
+	if (!state?.connected || !state.relay)
+		throw new Error("managed_slot_unavailable");
+	return state.relay.prepare(id, async (name) => {
+		const { dnsCacheResolve } = await import("../network/dns.ts");
+		return (await dnsCacheResolve(name, "a")).addrs ?? [];
+	});
 }

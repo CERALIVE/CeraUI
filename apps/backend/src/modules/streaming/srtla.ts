@@ -206,21 +206,21 @@ export function captureBond(
 	eligible: () => readonly BondEntry[] = genSrtlaBondEntries,
 ): InterfaceCheck {
 	const witnesses = entries.map(({ iface, ip }) => {
-		return captureInterface(
-			iface,
-			() => getNetworkInterfaces()[iface]?.ip === ip,
-		);
+		return captureInterface(iface, () => {
+			const row = getNetworkInterfaces()[iface];
+			return row?.ip === ip || row?.ipv6 === ip;
+		});
 	});
 	return () => {
 		if (!witnesses.every((current) => current())) return false;
-		const current = new Map(eligible().map((entry) => [entry.iface, entry]));
+		const current = eligible();
 		return entries.every((entry) => {
-			const live = current.get(entry.iface);
-			return (
-				live !== undefined &&
-				live.ip === entry.ip &&
-				live.linkId === entry.linkId &&
-				live.identityState === entry.identityState
+			return current.some(
+				(live) =>
+					live.iface === entry.iface &&
+					live.ip === entry.ip &&
+					live.linkId === entry.linkId &&
+					live.identityState === entry.identityState,
 			);
 		});
 	};

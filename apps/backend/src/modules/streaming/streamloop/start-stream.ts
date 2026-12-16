@@ -71,6 +71,7 @@ import {
 } from "../start-failure-taxonomy.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentProfileRestart,
 	noteConfirmedLaunchSource,
 	recordAcceptedStreamProfile,
@@ -301,13 +302,36 @@ export async function startStream(
 	}
 	// ADR-003 §7: the capability probe runs BEFORE the argument vector is built,
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
-	const bindMapArgs = await resolveBindMapArgs(
-		srtlaSendExec,
-		defaultBindMapSpawnDeps(() => admittedBond),
-	);
+	const managed = currentManagedLaunch();
+	const pair = managed?.bond;
+	const bindDeps = defaultBindMapSpawnDeps(() => admittedBond);
+	const probe = await bindDeps.probe(srtlaSendExec);
+	const bindMapArgs = await resolveBindMapArgs(srtlaSendExec, {
+		...bindDeps,
+		probe: async () => probe,
+	});
 	assertStreamLaunchOwnership();
+	if (
+		managed?.endpoint.hostIpv6 &&
+		(!pair || !probe.bindMap || !probe.receiverPair || !bindMapArgs.length)
+	)
+		throw new StreamStartFailure(
+			typedStartFailure(
+				attemptId,
+				"params",
+				"start_invalid",
+				"relay_family_unavailable",
+			),
+		);
 	const assertRelaySelection = () => {
-		if (relaySelectionCurrent?.() === false)
+		if (
+			relaySelectionCurrent?.() === false ||
+			(managed &&
+				(!managed.current() ||
+					managed.endpoint.host !== srtlaAddr ||
+					managed.endpoint.srtlaPort !== srtlaPort ||
+					managed.streamid !== streamid))
+		)
 			throw new StreamStartFailure(
 				typedStartFailure(attemptId, "params", "start_invalid"),
 			);
@@ -324,6 +348,9 @@ export async function startStream(
 					...buildSrtlaSendArgs({
 						listenPort: SRTLA_LISTEN_PORT,
 						srtlaHost: srtlaAddr,
+						...(managed?.endpoint.hostIpv6 && {
+							srtlaHostIpv6: managed.endpoint.hostIpv6,
+						}),
 						srtlaPort,
 						ipsFile: setup.ips_file,
 						statsFile,
@@ -356,6 +383,7 @@ export async function startStream(
 			controlSocket,
 			senderPid: sender.proc.pid,
 			senderExecutable: srtlaSendExec,
+			...(pair && { receiverBond: pair }),
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 

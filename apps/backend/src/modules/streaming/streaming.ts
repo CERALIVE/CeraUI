@@ -64,6 +64,7 @@ import { acceptStartAudio, type StartAudio } from "./start-audio.ts";
 import { mergePersistedStartConfig } from "./start-config-merge.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentProfileRestart,
 } from "./stream-launch-ownership.ts";
 import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
@@ -71,6 +72,7 @@ import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
 export type StartMessage = { start: ConfigParameters };
 
 export type ConfigParameters = {
+	selected_ingest_endpoint?: string | undefined;
 	delay?: number | undefined;
 	srt_latency?: number | undefined;
 	pipeline?: string | undefined;
@@ -248,6 +250,19 @@ export async function validateConfig(
 	if (validated.srt_latency === undefined)
 		throw new Error("Invalid SRT latency");
 	params.srt_latency = Math.max(validated.srt_latency, SRTLA_MIN_LATENCY_MS);
+	const managed = currentManagedLaunch();
+	if (managed) {
+		if (params.selected_ingest_endpoint !== managed.id || !managed.current())
+			throw new Error("Managed relay selection changed");
+		return {
+			pipeline,
+			managed,
+			srtlaAddr: managed.endpoint.host,
+			srtlaPort: managed.endpoint.srtlaPort,
+			streamid: managed.streamid,
+			relaySelectionCurrent: managed.current,
+		};
+	}
 
 	const relays = getRelays();
 	const ownerGeneration = getRelayOwnerGeneration();
@@ -333,7 +348,9 @@ export async function updateConfig(
 		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 
-	const srtlaAddr = await resolveSrtla(initialAddr);
+	const srtlaAddr = currentManagedLaunch()
+		? initialAddr
+		: await resolveSrtla(initialAddr);
 	assertStreamLaunchOwnership();
 	if (relaySelectionCurrent?.() === false)
 		throw new Error("Relay selection changed during Start");
@@ -381,7 +398,10 @@ export async function updateConfig(
 		config.relay_account = undefined;
 	}
 
-	if (!params.relay_server || !params.relay_account) {
+	if (
+		!params.selected_ingest_endpoint &&
+		(!params.relay_server || !params.relay_account)
+	) {
 		convertManualToRemoteRelay();
 	}
 

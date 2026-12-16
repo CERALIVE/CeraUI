@@ -1,0 +1,130 @@
+import { expect, test } from "bun:test";
+import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
+import { mintLinkId } from "../modems/physical-identity.ts";
+import { globalIpv6Sources } from "../network/netif-admission.ts";
+import { PairedBond } from "./paired-bond.ts";
+import { classifyCapabilityDocument } from "./srtla-capabilities.ts";
+
+test("pair negotiation requires the binary's explicit v1 bind map and endpoint pair", () => {
+	const caps = {
+		bind_map: true,
+		bind_map_schema_version: 1,
+		receiver_endpoint_pair: true,
+		receiver_endpoint_pair_version: 1,
+		stats_file: true,
+		dry_run: true,
+		control_socket_jsonrpc: true,
+		conn_timeout_ms: true,
+		modes: ["classic", "enhanced"],
+	};
+	const supports = (override: Record<string, unknown>) => {
+		const result = classifyCapabilityDocument(
+			0,
+			JSON.stringify({
+				schema_version: 1,
+				binary: "srtla_send",
+				version: "4.3.0",
+				capabilities: { ...caps, ...override },
+			}),
+		);
+		return result.bindMap && result.receiverPair === true;
+	};
+	expect(supports({})).toBe(true);
+	for (const missing of [
+		{ bind_map: false },
+		{ bind_map_schema_version: undefined },
+		{ receiver_endpoint_pair: false },
+		{ receiver_endpoint_pair_version: "1" },
+		{ receiver_endpoint_pair_version: 2 },
+	])
+		expect(supports(missing)).toBe(false);
+});
+
+test("only preferred global unicast addresses are eligible", () => {
+	const rows = [
+		"temporary",
+		"dynamic",
+		"tentative",
+		"dadfailed",
+		"deprecated",
+		"preferred_lft 0sec",
+		"valid_lft 0sec",
+	].map(
+		(flags, index) =>
+			`3: eth0    inet6 2001:db8::${index}/64 scope global ${flags}`,
+	);
+	rows.push(
+		"4: usb0 inet6 fe80::1/64 scope link",
+		"5: wlan0 inet6 fd00::1/64 scope global",
+	);
+	expect([...globalIpv6Sources(rows.join("\n"))]).toEqual([
+		["eth0", "2001:db8::1"],
+	]);
+});
+
+test("one row per modem; prefer IPv4, keep a working IPv6 incumbent, retry only a timed-out current socket", async () => {
+	const first = {
+		iface: "eth0",
+		linkId: mintLinkId("ifname:eth0"),
+		ip: "10.0.0.1",
+	};
+	const alternate = { ...first, ip: "2001:db8::1" };
+	const second = {
+		iface: "eth1",
+		linkId: mintLinkId("ifname:eth1"),
+		ip: "2001:db8::2",
+	};
+	const bond = new PairedBond();
+	const choose = (blocked = "") =>
+		bond.choose(
+			vectors.endpointPair,
+			[first, alternate, second],
+			async (entry, host) => {
+				expect(host).toBe(
+					entry.ip.includes(":")
+						? vectors.endpointPair.hostIpv6
+						: vectors.endpointPair.host,
+				);
+				return entry.ip !== blocked;
+			},
+		);
+	expect(await choose()).toEqual([first, second]);
+	expect(await choose(first.ip)).toEqual([alternate, second]);
+	bond.published([first, second], 1);
+	const observe = (birth_map: string) =>
+		bond.observe({
+			mode: "enhanced",
+			links: [
+				{
+					conn_id: 0,
+					iface: first.iface,
+					link_id: first.linkId,
+					connected: false,
+					timed_out: true,
+					bind_observation: {
+						generation: "1",
+						dev: "1",
+						inode: "2",
+						ifindex: "3",
+						birth_map,
+					},
+					window: 0,
+					in_flight: 0,
+					rtt_ms: 0,
+					nak_count: 0,
+					bitrate_bytes_per_sec: 0,
+					base_score: 0,
+					quality_multiplier: 1,
+				},
+			],
+		});
+	expect(observe("2")).toBe(false);
+	expect(observe("1")).toBe(true);
+	expect(await choose()).toEqual([alternate, second]);
+	bond.published([alternate, second], 2);
+	expect(bond.family(first.linkId, "eth0", "1")).toBeUndefined();
+	expect(bond.family(first.linkId, "eth0", "2")).toBe("IPv6");
+	expect(bond.family(second.linkId, "eth1", "1")).toBe("IPv6");
+	expect(observe("2")).toBe(false);
+	expect(await choose()).toEqual([alternate, second]);
+});
