@@ -57,7 +57,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 						? { percent: 48, etaSeconds: 120 }
 						: null,
 					failure_reason: failureReason,
-					can_check_now: canCheckNow,
+					...(canCheckNow === undefined ? {} : { can_check_now: canCheckNow }),
 					cellular_override_id: null,
 				},
 }));
@@ -193,8 +193,22 @@ it.each(["pending", "failed"])(
 	},
 );
 
+it.each(["idle", undefined] as const)(
+	"keeps the shared check on a legacy device without an admission flag (phase %s)",
+	async (next) => {
+		capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+		phase = next;
+		canCheckNow = undefined;
+		render(UpdatesDialog, { open: true });
+		const check = await screen.findByTestId("update-system-check");
+		expect(check.hasAttribute("disabled")).toBe(false);
+		await fireEvent.click(check);
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+		expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+	},
+);
+
 it.each([
-	undefined,
 	"checking",
 	"downloading",
 	"awaiting-idle",
@@ -254,7 +268,6 @@ it.each([
 	["kernel-failed", "kernel_interrupted", true],
 	["failed", "rauc_recovery_unproven", false],
 	["idle", null, false],
-	["idle", null, undefined],
 ] as const)(
 	"uses device admission for %s / %s / %s",
 	async (next, reason, allowed) => {

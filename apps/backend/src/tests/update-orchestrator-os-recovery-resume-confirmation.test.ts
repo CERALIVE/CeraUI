@@ -96,6 +96,7 @@ describe("a manual recovery check of an unsafe OS record", () => {
 			started: false,
 			reason: "busy",
 		});
+		expect(getOrchestratorWireState().can_check_now).toBe(false);
 		expect(getOrchestratorState().phase).toBe("failed");
 	});
 

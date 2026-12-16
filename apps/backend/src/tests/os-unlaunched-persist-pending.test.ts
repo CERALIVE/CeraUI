@@ -7,6 +7,7 @@ import {
 import {
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	installUpdatesNow,
 	resetOrchestratorRuntimeForTest,
 	runOrchestratorTick,
@@ -60,6 +61,7 @@ test("keeps admission closed after failed persistence when fresh evidence become
 	// When manual admission races a later inconclusive read, followed by a backend crash.
 	const install = await installUpdatesNow();
 	const check = await checkUpdatesNow();
+	expect(getOrchestratorWireState().can_check_now).toBe(false);
 	resetOrchestratorRuntimeForTest();
 	// Then the durable unsafe record still has its recovery witness, with no new attempt dispatched.
 	expect(install).toEqual({ started: false, reason: "busy" });
@@ -90,10 +92,12 @@ test("opens admission only after a later successful settlement persist", async (
 		},
 	});
 	await expect(runOrchestratorTick()).rejects.toThrow("persist fault");
+	expect(getOrchestratorWireState().can_check_now).toBe(false);
 	// When a subsequent tick can prove and durably finish that same settlement.
 	setOrchestratorRuntimeDepsForTest(f.deps);
 	await runOrchestratorTick();
 	// Then manual admission can proceed without recounting the old attempt.
+	expect(getOrchestratorWireState().can_check_now).toBe(true);
 	expect((await checkUpdatesNow()).started).toBe(true);
 	expect(readOsUnlaunchedWitness(f.witnessDeps)).toBeNull();
 	expect(

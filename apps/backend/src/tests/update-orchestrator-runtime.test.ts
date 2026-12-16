@@ -31,6 +31,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { ORCHESTRATOR_PHASES } from "@ceraui/rpc/schemas";
+import { UpdateCapabilityReadError } from "../modules/system/update-capabilities.ts";
 import {
 	allowCellularOnce,
 	checkUpdatesNow,
@@ -54,6 +55,38 @@ afterEach(() => {
 });
 
 describe("checkUpdatesNow", () => {
+	test.each(["readiness", "capabilities"])(
+		"a refused %s probe closes the wire until a fresh successful observation",
+		async (gate) => {
+			let available = false;
+			const pushes: (boolean | undefined)[] = [];
+			setOrchestratorRuntimeDepsForTest(
+				fakeDeps({
+					publishWireState: (wire) => pushes.push(wire.can_check_now),
+					isUpdateAdmissionReady: async () => gate !== "readiness" || available,
+					loadCapabilities: async () => {
+						if (gate === "capabilities" && !available)
+							throw new UpdateCapabilityReadError(new Error("unreadable"));
+						return { mode: "legacy", features: [] };
+					},
+				}),
+			);
+			expect(await checkUpdatesNow()).toEqual({
+				started: false,
+				reason: "busy",
+			});
+			expect(getOrchestratorWireState().can_check_now).toBe(false);
+			expect(pushes.at(-1)).toBe(false);
+			await runOrchestratorTick();
+			expect(getOrchestratorWireState().can_check_now).toBe(false);
+			available = true;
+			await runOrchestratorTick();
+			expect(getOrchestratorWireState().can_check_now).toBe(true);
+			expect(pushes.at(-1)).toBe(true);
+			expect(await checkUpdatesNow()).toEqual({ started: true });
+		},
+	);
+
 	test.each(ORCHESTRATOR_PHASES)(
 		"published eligibility matches manual admission without a journal: %s",
 		async (phase) => {
@@ -62,6 +95,8 @@ describe("checkUpdatesNow", () => {
 			const wire = getOrchestratorWireState();
 			const result = await checkUpdatesNow();
 			expect(wire.can_check_now).toBe(result.started);
+			if (!result.started)
+				expect(getOrchestratorWireState().can_check_now).toBe(false);
 		},
 	);
 

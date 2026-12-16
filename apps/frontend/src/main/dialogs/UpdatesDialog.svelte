@@ -69,7 +69,7 @@ const details = $derived(surface.details);
 const combined = $derived(view.system || view.kernel);
 const checking = $derived(surface.pending('check'));
 const checkBlocked = $derived(
-	!surface.capabilitiesReady || orchestrator?.can_check_now !== true ||
+	!surface.capabilitiesReady || orchestrator?.can_check_now === false ||
 	checking || surface.pending('install') || surface.pending('kernel')
 );
 

@@ -112,17 +112,24 @@ test(
 				syncOrchestratorDirectory(path);
 			},
 		});
-		await f.offer({ osAttemptIntentStore: store });
+		const decisions: (boolean | undefined)[] = [];
+		await f.offer({
+			osAttemptIntentStore: store,
+			publishWireState: (wire) => decisions.push(wire.can_check_now),
+		});
 		const before = getOrchestratorState();
+		expect(decisions.at(-1)).toBe(true);
 		expect((await installUpdatesNow()).started).toBe(false);
 		expect(await loadOrchestratorState(f.file)).toEqual(before);
 		expect(store.read()?.phase).toBe("publishing");
+		expect(decisions.at(-1)).toBe(false);
 		// When storage recovers and the tick re-enters the normal recovery seam.
 		fault = false;
 		await runOrchestratorTick();
 		// Then exact baseline/intent cleanup permits the next Install immediately.
 		expect(getOrchestratorState()).toEqual(before);
 		expect(store.read()).toBeNull();
+		expect(decisions.at(-1)).toBe(true);
 		expect(f.effects.stages).toBe(0);
 		expect((await installUpdatesNow()).started).toBe(true);
 		expect(f.effects.stages).toBe(1);

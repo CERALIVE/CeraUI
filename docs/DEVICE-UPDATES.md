@@ -2030,19 +2030,22 @@ Package-only devices keep the labeled package button.
 
 **Check for updates** waits for capabilities from the current connection.
 If that read fails, **Try again** retries the read rather than guessing the
-device supports only packages. The shared button also requires the device's
-`update_orchestrator.can_check_now` to be true and no local check, image
-install or kernel install pending. A missing decision on older status frames
-does not enable the shared check. Package-only checks remain independent.
+device supports only packages. Once capabilities are known, only an explicit
+`update_orchestrator.can_check_now: false` from the device disables the shared
+button. Older devices that omit the flag or status block keep their shared
+check. A local check, image install or kernel install still blocks another
+check while pending. Package-only checks remain independent.
 
 The backend offers Check for ordinary discovery or a recovery it can evaluate.
 It uses the kernel journal, not just the reported phase: an abandoned stage
 without an owner or an armed record with an invalid overlay holds the button
 closed. A settled failure can permit Check even with the same reason. The
 backend also recognizes confirmable unsafe OS records, legacy failures and
-interrupted attempts eligible for unlaunched settlement. The flag is not
-authorization. Status reads do not run probes or mutate records; the RPC
-still checks fresh evidence and may refuse.
+interrupted attempts eligible for unlaunched settlement. Status and
+`checkUpdatesNow` use `manualCheckAdmission`. Status reports the current
+holds without running recovery. A failed asynchronous probe withdraws the
+offer until the scheduler rechecks or a fresh request succeeds. The flag is
+not authorization: each request gathers fresh evidence and can still refuse.
 
 A shared check supersedes earlier package refusals, including late replies,
 and disables package refresh and retry until it settles. Image and kernel progress bars

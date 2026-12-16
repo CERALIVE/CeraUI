@@ -7,6 +7,7 @@ import { reduceOrchestrator } from "../modules/system/update-orchestrator/reduce
 import {
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	runOrchestratorTick,
 	setOrchestratorRuntimeDepsForTest,
 	setOrchestratorStateForTest,
@@ -53,8 +54,12 @@ for (const writer of ["interrupted", "confirmation", "legacy"] as const) {
 		let clock = NOW;
 		let writes = 0;
 		const snapshots: ReturnType<typeof getOrchestratorState>[] = [];
+		const published: ReturnType<typeof getOrchestratorWireState>[] = [];
+		const duringWrite: (boolean | undefined)[] = [];
 		const dependencies = {
 			...f.deps,
+			publishWireState: (wire: ReturnType<typeof getOrchestratorWireState>) =>
+				published.push(wire),
 			now: () => clock,
 			readRootSlots: async () =>
 				GOOD_SLOTS.map((slot) =>
@@ -64,6 +69,7 @@ for (const writer of ["interrupted", "confirmation", "legacy"] as const) {
 				),
 			persist: (snapshot: ReturnType<typeof getOrchestratorState>) => {
 				snapshots.push(snapshot);
+				duringWrite.push(getOrchestratorWireState().can_check_now);
 				if (++writes === 1) throw new Error("write before rename failed");
 				f.deps.persist(snapshot);
 			},
@@ -75,14 +81,20 @@ for (const writer of ["interrupted", "confirmation", "legacy"] as const) {
 		await expect(action).rejects.toThrow("write before rename failed");
 		const settled = getOrchestratorState();
 		expect(await loadOrchestratorState(f.file)).toEqual(baseline);
+		expect(getOrchestratorWireState().can_check_now).toBe(false);
+		expect(published.at(-1)?.can_check_now).toBe(false);
 		await expect(checkUpdatesNow()).rejects.toMatchObject({
 			code: "UPDATE_ORCHESTRATOR_INITIALIZING",
 			data: { retryable: true },
 		});
 		clock += 100_000;
-		await runOrchestratorTick();
+		// Two callers join the same replay. Only its owner can publish release.
+		await Promise.all([runOrchestratorTick(), runOrchestratorTick()]);
 		// Then the saved intent is identical despite the new clock, with one successful write.
 		expect(snapshots).toEqual([settled, settled]);
+		expect(duringWrite).toEqual([false, false]);
+		expect(published.map((wire) => wire.can_check_now)).toEqual([false, true]);
+		expect(published.at(-1)).toEqual(getOrchestratorWireState());
 		expect(await loadOrchestratorState(f.file)).toEqual(settled);
 		expect(getOrchestratorState().osStageRecovery?.failedRounds).toBe(
 			writer === "legacy" ? undefined : 1,
@@ -90,3 +102,28 @@ for (const writer of ["interrupted", "confirmation", "legacy"] as const) {
 		expect((await checkUpdatesNow()).started).toBe(true);
 	});
 }
+
+test("a recovery write that succeeds immediately publishes the released decision", async () => {
+	const published: (boolean | undefined)[] = [];
+	const f = runtimeFixture({
+		publishWireState: (wire) => published.push(wire.can_check_now),
+		readRootSlots: async () =>
+			GOOD_SLOTS.map((slot) =>
+				slot.state === "inactive"
+					? { ...slot, bootStatus: "bad" as const }
+					: slot,
+			),
+	});
+	fixtures.push(f);
+	const legacy = {
+		...initialOrchestratorState(0),
+		phase: "failed" as const,
+		failureReason: "rauc_install_failed",
+	};
+	saveOrchestratorState(legacy, f.file);
+	setOrchestratorStateForTest(legacy);
+	setOrchestratorRuntimeDepsForTest(f.deps);
+	await runOrchestratorTick();
+	expect(getOrchestratorState().phase).toBe("idle");
+	expect(published).toEqual([true]);
+});

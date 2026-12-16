@@ -567,6 +567,8 @@ let raucStreamAbortInProcess = false;
 let packageInstallStarting = false;
 let packageHoldAttempt: DownloadInterruption | undefined;
 let updateAdmissionProbe: Promise<boolean> | undefined;
+// A failed observation withholds the offer, never permission to probe again.
+let manualCheckHold: "capabilities" | "probe" | undefined;
 let osForceActivated = false;
 let osActivationInFlight = false;
 let slotSyncUndecidedReason: string | null = null;
@@ -575,8 +577,9 @@ const slotSyncTargetCache = new SlotSyncTargetCache();
 let legacyOsFailureWarned = false;
 let consumedReceiptWarned = false;
 let recoveryPersistenceValid = true;
-const osSettlementPersistence = new OsSettlementPersistence(() =>
-	publishingIntentPending(deps.osAttemptIntentStore),
+const osSettlementPersistence = new OsSettlementPersistence(
+	() => publishingIntentPending(deps.osAttemptIntentStore),
+	publishWireState,
 );
 let pendingCellularApproval:
 	| { readonly id: string; readonly sizeBytes: number }
@@ -691,10 +694,7 @@ function dispatchOsSettlement(event: OrchestratorEvent): OrchestratorState {
 }
 
 function replayPendingOsSettlement(): Promise<boolean> {
-	return osSettlementPersistence.replay({
-		...osRecoverySettlementPort(),
-		publish: publishWireState,
-	});
+	return osSettlementPersistence.replay(osRecoverySettlementPort());
 }
 
 const IDLE_TICK_MS = 60_000;
@@ -735,6 +735,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	raucStreamAbortInProcess = false;
 	packageInstallStarting = false;
 	updateAdmissionProbe = undefined;
+	manualCheckHold = undefined;
 	osForceActivated = false;
 	osActivationInFlight = false;
 	slotSyncUndecidedReason = null;
@@ -789,22 +790,6 @@ export function setOrchestratorStateForTest(next: OrchestratorState): void {
 	adoptState(next);
 }
 
-// Offer the same entry points as checkUpdatesNow, without running probes or
-// mutating a journal during a status read. Dispatch still needs fresh proof.
-function canRequestManualCheck(): boolean {
-	if (!startupReadiness.isReady() || kernelRuntime.holdsManualCheck())
-		return false;
-	if (canStartManualCheck(state.phase) || terminalKernelPhase(state.phase))
-		return true;
-	if (canMigrateLegacyOsFailure() || confirmableOsStageRecovery()) return true;
-	return (
-		recoveryPersistenceValid &&
-		!osStageInProcess &&
-		!activeOsStage &&
-		hasUnlaunchedStageCandidate(state)
-	);
-}
-
 export function getOrchestratorWireState(): UpdateOrchestratorWireState {
 	const rollbackAttemptId =
 		state.phase === "kernel-rolled-back" ? state.kernelAttempt?.id : undefined;
@@ -813,7 +798,7 @@ export function getOrchestratorWireState(): UpdateOrchestratorWireState {
 		phase: state.phase,
 		progress: state.progress,
 		failure_reason: state.failureReason,
-		can_check_now: canRequestManualCheck(),
+		can_check_now: manualCheckAdmission() === "allowed",
 		cellular_override_id: state.cellularOverrideId,
 		...(rollbackAttemptId === undefined ? {} : { rollbackAttemptId }),
 	};
@@ -899,7 +884,8 @@ function dispatch(event: OrchestratorEvent): OrchestratorState {
 			// Event history must not interrupt transition persistence or publication.
 		}
 		deps.persist(state);
-		publishWireState();
+		// Settlement owns publication until its pending and replay flags settle.
+		if (!osSettlementPersistence.snapshotPending) publishWireState();
 	}
 	return state;
 }
@@ -948,27 +934,91 @@ function updateAdmissionReady(): Promise<boolean> {
 	return probe;
 }
 
-export async function checkUpdatesNow(): Promise<ManualCheckOutcome> {
-	startupReadiness.assertReady(
-		!osSettlementPersistence.replayPending &&
-			!publishingIntentPending(deps.osAttemptIntentStore),
-	);
-	if (!(await updateAdmissionReady()))
-		return { started: false, reason: "busy" };
-	if ((await readCapabilityRegime()) === null)
-		return { started: false, reason: "busy" };
-	if (await kernelRuntime.reconcile())
-		return { started: false, reason: "busy" };
-	await maybeRetireConsumedOsReceipt();
-	await maybeSettleOsUnlaunchedWitness();
-	if (osSettlementPersistence.pending)
-		return { started: false, reason: "busy" };
-	if (state.phase === "failed") {
-		await maybeMigrateLegacyOsFailure();
-		await maybeConfirmOsStageRecovery();
+type ManualCheckProgress = {
+	ready?: boolean;
+	capable?: boolean;
+	kernelHeld?: boolean;
+	settled?: boolean;
+	recovered?: boolean;
+};
+
+// With no request this projects the offer. A request always gathers its own
+// evidence in order: neither a wire offer nor an earlier probe grants a check.
+function manualCheckAdmission(request?: ManualCheckProgress) {
+	const replay = osSettlementPersistence.replayPending;
+	// Retain the retryable startup error at entry. A hold acquired during
+	// an awaited probe is a busy refusal, not permission to continue.
+	if (request && request.ready === undefined) {
+		startupReadiness.assertReady(
+			!replay && !publishingIntentPending(deps.osAttemptIntentStore),
+		);
+		return "probe";
 	}
-	if (!canStartManualCheck(state.phase))
-		return { started: false, reason: "busy" };
+	if (!startupReadiness.isReady() || replay) return "busy";
+	if (request) {
+		if (!request.ready) return "busy";
+		if (request.capable === undefined) return "read-capabilities";
+		if (!request.capable) return "busy";
+		if (request.kernelHeld === undefined) return "reconcile";
+		if (request.kernelHeld) return "busy";
+		if (!request.settled) return "settle";
+	}
+	if (osSettlementPersistence.pending) return "busy";
+	if (request && !request.recovered && state.phase === "failed")
+		return "recover";
+	if (kernelRuntime.holdsManualCheck() || (!request && manualCheckHold))
+		return "busy";
+	if (canStartManualCheck(state.phase)) return "allowed";
+	// Recovery is a possible entry point, not permission to start discovery.
+	if (request) return "busy";
+	if (
+		terminalKernelPhase(state.phase) ||
+		canMigrateLegacyOsFailure() ||
+		confirmableOsStageRecovery()
+	)
+		return "allowed";
+	return recoveryPersistenceValid &&
+		!osStageInProcess &&
+		!activeOsStage &&
+		hasUnlaunchedStageCandidate(state)
+		? "allowed"
+		: "busy";
+}
+
+export async function checkUpdatesNow(): Promise<ManualCheckOutcome> {
+	const request: ManualCheckProgress = {};
+	for (;;) {
+		const step = manualCheckAdmission(request);
+		if (step === "allowed") break;
+		switch (step) {
+			case "busy":
+				if (request.capable === false) manualCheckHold = "capabilities";
+				else if (manualCheckAdmission() === "allowed")
+					manualCheckHold = "probe";
+				publishWireState();
+				return { started: false, reason: "busy" };
+			case "probe":
+				request.ready = await updateAdmissionReady();
+				break;
+			case "read-capabilities":
+				request.capable = (await readCapabilityRegime()) !== null;
+				break;
+			case "reconcile":
+				request.kernelHeld = await kernelRuntime.reconcile();
+				break;
+			case "settle":
+				await maybeRetireConsumedOsReceipt();
+				await maybeSettleOsUnlaunchedWitness();
+				request.settled = true;
+				break;
+			case "recover":
+				await maybeMigrateLegacyOsFailure();
+				await maybeConfirmOsStageRecovery();
+				request.recovered = true;
+				break;
+		}
+	}
+	manualCheckHold = undefined;
 	await runPackageCheckCycle();
 	if (state.phase === "idle") {
 		const capabilities = await deps.loadCapabilities();
@@ -2185,6 +2235,8 @@ async function maybeStartOsStage(
 			if (activeOsStage === token) {
 				activeOsStage = undefined;
 				osStageInProcess = false;
+				// Intent creation or retirement can fail without a phase change.
+				if (osSettlementPersistence.pending) publishWireState();
 			}
 		}
 	}
@@ -2637,8 +2689,12 @@ async function maybeSettleOsUnlaunchedWitness(): Promise<boolean> {
 		},
 		osSettlementPersistence,
 	);
+	if (restoredIntent) {
+		// The restored snapshot was written before the intent was retired.
+		publishWireState();
+		return true;
+	}
 	if (
-		restoredIntent ||
 		osSettlementPersistence.intentCleanup.pending ||
 		publishingIntentPending(deps.osAttemptIntentStore)
 	)
@@ -2931,6 +2987,14 @@ export async function runOrchestratorTick(): Promise<void> {
 	if (await kernelRuntime.reconcile()) {
 		scheduleNextTick();
 		return;
+	}
+	if (
+		manualCheckHold &&
+		(manualCheckHold !== "capabilities" ||
+			(await readCapabilityRegime()) !== null)
+	) {
+		manualCheckHold = undefined;
+		publishWireState();
 	}
 	await maybeSettleRecordedOsRollback();
 	if (state.phase === "available" || state.phase === "awaiting-idle")

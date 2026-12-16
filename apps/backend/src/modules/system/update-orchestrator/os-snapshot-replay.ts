@@ -12,7 +12,6 @@ export type OsSnapshotReplayPort = {
 	readonly acquireControl: () => Promise<OsStageControlLease>;
 	readonly readPersisted: typeof loadOrchestratorState;
 	readonly persist: (state: OrchestratorState) => void;
-	readonly publish: () => void;
 };
 
 export class OsSnapshotReplay {
@@ -49,7 +48,6 @@ export class OsSnapshotReplay {
 		)
 			throw new OsStageError("rauc_recovery_unproven");
 		port.persist(this.settled);
-		port.publish();
 		if (this.baseline?.osStageRecovery && !this.settled.osStageRecovery)
 			clearOsStageNotices(
 				osStageNoticeId(this.baseline.osStageRecovery.candidateKey),

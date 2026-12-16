@@ -281,7 +281,7 @@ test("missing kernel details and status remain unknown on a capable image @visua
 	const section = dialog.getByTestId("updates-kernel");
 	await expect(section.getByTestId("update-kernel-status")).toHaveText(COPY.en.unknown);
 	await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
-	await expect(dialog.getByTestId("update-system-check")).toBeDisabled();
+	await expect(dialog.getByTestId("update-system-check")).toBeEnabled();
 	await expect(dialog.getByRole("button", { name: "Check packages" })).toBeEnabled();
 	await expect(section.getByTestId("update-kernel-version")).toHaveCount(0);
 });

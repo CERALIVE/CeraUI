@@ -6,6 +6,7 @@ import {
 	allowCellularOnce,
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	installUpdatesNow,
 	runOrchestratorTick,
 } from "../modules/system/update-orchestrator/runtime.ts";
@@ -84,6 +85,7 @@ test("unproven publishing recovery keeps every manual update mutation closed", a
 	const before = getOrchestratorState();
 	await installUpdatesNow();
 	// When all mutation entrypoints and the tick encounter unresolved authority.
+	expect(getOrchestratorWireState().can_check_now).toBe(false);
 	expect(() => allowCellularOnce("different-candidate")).toThrow();
 	await expect(checkUpdatesNow()).rejects.toMatchObject({
 		code: "UPDATE_ORCHESTRATOR_INITIALIZING",
