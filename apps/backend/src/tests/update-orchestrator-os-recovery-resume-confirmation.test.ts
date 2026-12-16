@@ -14,6 +14,7 @@ import {
 import {
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	resetOrchestratorRuntimeForTest,
 	runOrchestratorTick,
 	setOrchestratorRuntimeDepsForTest,
@@ -36,6 +37,30 @@ afterEach(() => {
 });
 
 describe("a manual recovery check of an unsafe OS record", () => {
+	test.each([
+		"rauc_recovery_unproven",
+		"os_stage_outcome_unknown_after_restart",
+		"rauc_install_failed",
+	])(
+		"the published manual check reaches positive proof for %s",
+		async (reason) => {
+			setOrchestratorStateFilePathForTest(join(tempDir(), "agent.json"));
+			setOrchestratorRuntimeDepsForTest(deps(PROOF, { stages: 0 }));
+			setOrchestratorStateForTest({
+				...initialOrchestratorState(0),
+				phase: "failed",
+				failureReason: reason,
+				...(reason === "rauc_install_failed"
+					? {}
+					: { osStageRecovery: { ...unsafeRecord(), reason } }),
+			});
+			saveOrchestratorState(getOrchestratorState());
+			const wire = getOrchestratorWireState();
+			const result = await checkUpdatesNow();
+			expect(result.started).toBe(true);
+			expect(wire.can_check_now).toBe(result.started);
+		},
+	);
 	test("clears it on positive proof and hands the next round to the operator", async () => {
 		const calls = { stages: 0 };
 		setOrchestratorStateFilePathForTest(join(tempDir(), "agent.json"));
@@ -96,6 +121,7 @@ describe("a manual recovery check of an unsafe OS record", () => {
 		]) {
 			setOrchestratorRuntimeDepsForTest(deps(PROOF, { stages: 0 }));
 			setOrchestratorStateForTest(state);
+			expect(getOrchestratorWireState().can_check_now).toBe(false);
 			expect(await checkUpdatesNow()).toEqual({
 				started: false,
 				reason: "busy",

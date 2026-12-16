@@ -11,6 +11,7 @@ import {
 import {
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	installUpdatesNow,
 	resetOrchestratorRuntimeForTest,
 	runOrchestratorTick,
@@ -87,35 +88,44 @@ test.each(["startup", "tick", "manual-check", "manual-install"] as const)(
 	},
 );
 
-test("settles interrupted staging directly when a completed witness is present", async () => {
-	// Given an interrupted attempt not yet counted.
-	const f = fixture();
-	f.writeWitness();
-	const state = identifiedState();
-	setOrchestratorStateForTest({
-		...state,
-		phase: "os-staging",
-		failureReason: null,
-		osStageRecovery: {
-			candidateKey: input.manifestJson,
-			...state.osStageRecovery,
-			activeAttemptId: input.attemptId,
-			failedRounds: 0,
-			nextRetryAt: null,
-			mode: "automatic",
-			reason: null,
-		},
-	});
-	setOrchestratorRuntimeDepsForTest(f.deps);
-	// When the scheduling tick settles the interrupted attempt.
-	saveOrchestratorState(getOrchestratorState(), f.file);
-	await runOrchestratorTick();
-	// Then it never records an intermediate unsafe outcome.
-	expect(getOrchestratorState()).toMatchObject({
-		phase: "os-available",
-		osStageRecovery: { failedRounds: 1, mode: "operator" },
-	});
-});
+test.each(["tick", "manual"] as const)(
+	"settles interrupted staging directly with a completed witness via %s",
+	async (path) => {
+		// Given an interrupted attempt not yet counted.
+		const f = fixture();
+		f.writeWitness();
+		const state = identifiedState();
+		setOrchestratorStateForTest({
+			...state,
+			phase: "os-staging",
+			failureReason: null,
+			osStageRecovery: {
+				candidateKey: input.manifestJson,
+				...state.osStageRecovery,
+				activeAttemptId: input.attemptId,
+				failedRounds: 0,
+				nextRetryAt: null,
+				mode: "automatic",
+				reason: null,
+			},
+		});
+		setOrchestratorRuntimeDepsForTest(f.deps);
+		// The same interrupted attempt is eligible for manual settlement.
+		saveOrchestratorState(getOrchestratorState(), f.file);
+		if (path === "tick") await runOrchestratorTick();
+		else {
+			const wire = getOrchestratorWireState();
+			const result = await checkUpdatesNow();
+			expect(result.started).toBe(true);
+			expect(wire.can_check_now).toBe(result.started);
+		}
+		// Then it never records an intermediate unsafe outcome.
+		expect(getOrchestratorState()).toMatchObject({
+			phase: "os-available",
+			osStageRecovery: { failedRounds: 1, mode: "operator" },
+		});
+	},
+);
 
 test.each([
 	"missing",

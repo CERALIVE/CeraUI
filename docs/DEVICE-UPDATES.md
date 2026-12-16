@@ -729,7 +729,8 @@ to bypass adjudication.
 
 The additive wire field is `status.update_orchestrator`
 (`updateOrchestratorWireStateSchema`): `{schema: 1, phase, progress,
-failure_reason, cellular_override_id}`. `getOrchestratorWireState()` builds it.
+failure_reason, cellular_override_id, rollbackAttemptId?, can_check_now?}`.
+`getOrchestratorWireState()` builds it for both status reads and pushes.
 The older `update_state` union keeps its original meaning.
 
 ### Persistence and resume
@@ -2029,13 +2030,19 @@ Package-only devices keep the labeled package button.
 
 **Check for updates** waits for capabilities from the current connection.
 If that read fails, **Try again** retries the read rather than guessing the
-device supports only packages. Discovery starts only from `idle`, `available`
-or `os-available`, but `checkUpdatesNow` can first reconcile a terminal kernel
-outcome, settle an interrupted `os-staging` attempt proven unlaunched, or
-recover a `failed` OS stage. The button therefore also permits these requests.
-For `failed`, only `OS_STAGE_CONFIRMABLE_UNSAFE_REASONS` and the exact legacy
-`rauc_install_failed` qualify. The device verifies the record and writer
-evidence and may still refuse. A pending image or kernel install blocks Check.
+device supports only packages. The shared button also requires the device's
+`update_orchestrator.can_check_now` to be true and no local check, image
+install or kernel install pending. A missing decision on older status frames
+does not enable the shared check. Package-only checks remain independent.
+
+The backend offers Check for ordinary discovery or a recovery it can evaluate.
+It uses the kernel journal, not just the reported phase: an abandoned stage
+without an owner or an armed record with an invalid overlay holds the button
+closed. A settled failure can permit Check even with the same reason. The
+backend also recognizes confirmable unsafe OS records, legacy failures and
+interrupted attempts eligible for unlaunched settlement. The flag is not
+authorization. Status reads do not run probes or mutate records; the RPC
+still checks fresh evidence and may refuse.
 
 A shared check supersedes earlier package refusals, including late replies,
 and disables package refresh and retry until it settles. Image and kernel progress bars

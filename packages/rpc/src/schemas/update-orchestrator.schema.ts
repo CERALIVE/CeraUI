@@ -207,6 +207,8 @@ export const updateOrchestratorWireStateSchema = z.object({
 	progress: updateOrchestratorProgressSchema.nullable(),
 	failure_reason: z.string().nullable(),
 	cellular_override_id: z.string().nullable(),
+	/** Offer manual Check, including recovery. Older devices omit this decision. */
+	can_check_now: z.boolean().optional(),
 	rollbackAttemptId: z.uuid().optional(),
 });
 export type UpdateOrchestratorWireState = z.infer<typeof updateOrchestratorWireStateSchema>;

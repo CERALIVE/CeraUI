@@ -38,6 +38,7 @@ export function orchestratorState(
 		schema: 1,
 		phase,
 		progress: progress ?? null,
+		can_check_now: phase === "idle",
 		failure_reason: null,
 		cellular_override_id: null,
 	};

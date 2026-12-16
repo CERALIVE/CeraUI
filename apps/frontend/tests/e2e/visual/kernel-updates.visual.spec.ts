@@ -39,15 +39,16 @@ const COPY = {
 const STATES: readonly {
 	readonly phase: UpdateOrchestratorPhase;
 	readonly state: string | null;
+	readonly canCheck: boolean;
 }[] = [
-	{ phase: "kernel-downloading", state: null },
-	{ phase: "kernel-staging", state: "staging" },
-	{ phase: "kernel-staged", state: "staged" },
+	{ phase: "kernel-downloading", state: null, canCheck: false },
+	{ phase: "kernel-staging", state: "staging", canCheck: false },
+	{ phase: "kernel-staged", state: "staged", canCheck: false },
 	// A socket can skip verifying; this must update the already-open staged dialog.
-	{ phase: "kernel-succeeded", state: "succeeded" },
-	{ phase: "kernel-verifying", state: "activated" },
-	{ phase: "kernel-rolled-back", state: "rolled_back" },
-	{ phase: "kernel-failed", state: "failed" },
+	{ phase: "kernel-succeeded", state: "succeeded", canCheck: true },
+	{ phase: "kernel-verifying", state: "activated", canCheck: false },
+	{ phase: "kernel-rolled-back", state: "rolled_back", canCheck: true },
+	{ phase: "kernel-failed", state: "failed", canCheck: true },
 ];
 
 async function openUpdates(page: Page, dialogName: string = COPY.en.dialog): Promise<Locator> {
@@ -118,9 +119,12 @@ for (const lang of ["en", "es"] as const) {
 						version: state.phase === "kernel-succeeded" ? "7.2.0-ceralive2" : "7.2.0-ceralive1",
 					},
 				}));
-				wire.setOrchestrator(orchestratorState(state.phase,
-					state.phase === "kernel-downloading" || state.phase === "kernel-staging"
-						? { percent: 42, etaSeconds: 90 } : undefined));
+				wire.setOrchestrator({
+					...orchestratorState(state.phase,
+						state.phase === "kernel-downloading" || state.phase === "kernel-staging"
+							? { percent: 42, etaSeconds: 90 } : undefined),
+					can_check_now: state.canCheck,
+				});
 				// Then both the visible words and the real action affordances agree.
 				await expect(section.getByTestId("update-kernel-status")).toHaveText(copy.phases[index] ?? "");
 				await expect(section).toHaveAttribute("data-phase", state.phase);

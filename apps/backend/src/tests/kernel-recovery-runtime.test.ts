@@ -2,7 +2,11 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { UpdateCapabilities } from "@ceraui/rpc/schemas";
+import {
+	type UpdateCapabilities,
+	type UpdateOrchestratorWireState,
+	updateOrchestratorWireStateSchema,
+} from "@ceraui/rpc/schemas";
 import { SpawnTimeoutError } from "../helpers/bounded-spawn.ts";
 import { logger } from "../helpers/logger.ts";
 import {
@@ -24,6 +28,7 @@ import { saveOrchestratorState } from "../modules/system/update-orchestrator/per
 import {
 	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	installUpdatesNow,
 	resetOrchestratorRuntimeForTest,
 	runOrchestratorTick,
@@ -181,6 +186,114 @@ function adopt(device: Awaited<ReturnType<typeof producer>>) {
 		kernelAttempt: owner,
 	});
 }
+
+test.each([
+	["staging", "kernel_interrupted"],
+	["armed", "kernel_identity_mismatch"],
+] as const)(
+	"manual check stays closed for an unresolved %s journal",
+	async (state, reason) => {
+		await using device = await producer(recoverable);
+		if (state === "armed") {
+			await device.write("kernel-state.json", { ...kernelState, state });
+			await device.write("slot-overlay-B.json", {
+				status: "invalid",
+				attempt: owner.id,
+				reason: "kernel_staging",
+			});
+		}
+		const pushes: UpdateOrchestratorWireState[] = [];
+		setOrchestratorRuntimeDepsForTest(
+			fakeDeps({
+				...device.deps,
+				publishWireState: (wire) => pushes.push(wire),
+			}),
+		);
+		setOrchestratorStateForTest({
+			...initialOrchestratorState(0),
+			phase: "kernel-staging",
+			...(state === "armed" ? { kernelAttempt: owner } : {}),
+		});
+		await runOrchestratorTick();
+		const wire = updateOrchestratorWireStateSchema.parse(
+			getOrchestratorWireState(),
+		);
+		expect(wire).toMatchObject({
+			phase: "kernel-failed",
+			failure_reason: reason,
+		});
+		expect(pushes.at(-1)).toEqual(wire);
+		const result = await checkUpdatesNow();
+		expect(result).toEqual({ started: false, reason: "busy" });
+		expect(wire.can_check_now).toBe(result.started);
+		expect(device.recoveries).toEqual([]);
+		expect(device.arms).toEqual([]);
+	},
+);
+
+test("an unrelated pending journal does not block the next manual check", async () => {
+	await using device = await producer(recoverable);
+	await device.write("kernel-state.json", {
+		...stagingRecord,
+		attempt: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+	});
+	adopt(device);
+	await runOrchestratorTick();
+	const wire = getOrchestratorWireState();
+	expect(wire.phase).toBe("idle");
+	const result = await checkUpdatesNow();
+	expect(result.started).toBe(true);
+	expect(wire.can_check_now).toBe(result.started);
+	expect(device.recoveries).toEqual([]);
+});
+
+test("a settled kernel failure permits reconciliation and discovery on the same click", async () => {
+	await using device = await producer(recoverable);
+	await device.settle();
+	setOrchestratorRuntimeDepsForTest(fakeDeps(device.deps));
+	setOrchestratorStateForTest({
+		...initialOrchestratorState(0),
+		phase: "kernel-staging",
+	});
+	await runOrchestratorTick();
+	const terminal = getOrchestratorWireState();
+	expect(terminal.phase).toBe("kernel-failed");
+	const result = await checkUpdatesNow();
+	expect(result.started).toBe(true);
+	expect(terminal.can_check_now).toBe(result.started);
+});
+
+test("the same kernel failure releases Check only with a settled journal", async () => {
+	await using device = await producer(recoverable);
+	await device.settle();
+	const pushes: UpdateOrchestratorWireState[] = [];
+	setOrchestratorRuntimeDepsForTest(
+		fakeDeps({
+			...device.deps,
+			publishWireState: (wire) => pushes.push(wire),
+		}),
+	);
+	setOrchestratorStateForTest({
+		...initialOrchestratorState(0),
+		phase: "kernel-staging",
+	});
+	await runOrchestratorTick();
+	const terminal = getOrchestratorWireState();
+	expect(terminal).toMatchObject({
+		phase: "kernel-failed",
+		failure_reason: "kernel_interrupted",
+	});
+	expect(terminal.can_check_now).toBe(true);
+	// A new hold with identical phase and reason must still reach an open dialog.
+	await device.write("kernel-state.json", stagingRecord);
+	await runOrchestratorTick();
+	expect(pushes.at(-1)).toEqual({ ...terminal, can_check_now: false });
+	expect((await checkUpdatesNow()).started).toBe(false);
+	await device.settle();
+	await runOrchestratorTick();
+	expect(getOrchestratorState().phase).toBe("idle");
+	expect(pushes.at(-1)?.can_check_now).toBe(true);
+});
 
 test("the scheduler recovers an orphaned staging record once, then the normal install path admits one new attempt", async () => {
 	await using device = await producer(recoverable);

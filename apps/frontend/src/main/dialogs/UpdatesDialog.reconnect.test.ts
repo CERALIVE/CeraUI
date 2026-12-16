@@ -66,6 +66,7 @@ function details(checkedAt: number): UpdateDetails {
 const IDLE = {
 	schema: 1,
 	phase: "idle",
+	can_check_now: true,
 	progress: null,
 	failure_reason: null,
 	cellular_override_id: null,
@@ -190,6 +191,20 @@ afterEach(() => {
 });
 
 describe("UpdatesDialog — a check hidden by an outage (M2)", () => {
+	it("updates Check when only the device's eligibility changes", async () => {
+		render(UpdatesDialog, { open: true });
+		const check = await screen.findByTestId("update-system-check");
+		await waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+		device.message?.("status", {
+			update_orchestrator: { ...IDLE, can_check_now: false },
+		});
+		await waitFor(() => expect(check.hasAttribute("disabled")).toBe(true));
+		check.click();
+		expect(rpc.system.checkUpdatesNow).not.toHaveBeenCalled();
+		device.message?.("status", { update_orchestrator: IDLE });
+		await waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+	});
+
 	it("re-reads the details once the session is restored, even though the phase never moved", async () => {
 		// Given the dialog open at idle, its details read.
 		render(UpdatesDialog, { open: true });

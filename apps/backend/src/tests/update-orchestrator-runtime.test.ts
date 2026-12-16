@@ -30,6 +30,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { ORCHESTRATOR_PHASES } from "@ceraui/rpc/schemas";
 import {
 	allowCellularOnce,
 	checkUpdatesNow,
@@ -53,6 +54,17 @@ afterEach(() => {
 });
 
 describe("checkUpdatesNow", () => {
+	test.each(ORCHESTRATOR_PHASES)(
+		"published eligibility matches manual admission without a journal: %s",
+		async (phase) => {
+			setOrchestratorRuntimeDepsForTest(fakeDeps());
+			setOrchestratorStateForTest({ ...initialOrchestratorState(0), phase });
+			const wire = getOrchestratorWireState();
+			const result = await checkUpdatesNow();
+			expect(wire.can_check_now).toBe(result.started);
+		},
+	);
+
 	test("refuses when the phase is already busy (not idle/available/os-available)", async () => {
 		setOrchestratorRuntimeDepsForTest(fakeDeps());
 		setOrchestratorStateForTest({
@@ -171,6 +183,7 @@ describe("getOrchestratorWireState — additive wire projection", () => {
 			progress: { percent: 55, etaSeconds: 12 },
 			failure_reason: null,
 			cellular_override_id: "x",
+			can_check_now: false,
 		});
 	});
 });

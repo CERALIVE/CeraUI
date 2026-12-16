@@ -9,6 +9,15 @@ export type OsUnlaunchedStageSettlement = {
 	readonly witness: NonNullable<ReturnType<typeof readOsUnlaunchedWitness>>;
 };
 
+export function hasUnlaunchedStageCandidate(state: OrchestratorState): boolean {
+	const record = state.osStageRecovery;
+	return (
+		state.phase === "os-staging" &&
+		!!record?.attemptId &&
+		record.activeAttemptId === record.attemptId
+	);
+}
+
 export function reduceOsUnlaunchedSettlement(
 	state: OrchestratorState,
 	event: OsUnlaunchedStageSettlement,
@@ -25,7 +34,7 @@ export function reduceOsUnlaunchedSettlement(
 	let failedRounds: number;
 	switch (state.phase) {
 		case "os-staging":
-			if (record.activeAttemptId !== record.attemptId) return state;
+			if (!hasUnlaunchedStageCandidate(state)) return state;
 			failedRounds = record.failedRounds + 1;
 			break;
 		case "failed":

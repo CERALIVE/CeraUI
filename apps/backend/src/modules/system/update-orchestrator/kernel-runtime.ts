@@ -37,6 +37,7 @@ import {
 import {
 	acknowledgeKernelState,
 	baseInstalledImageSchema,
+	type KernelState,
 	KernelUpdateError,
 	kernelIdentityMatches,
 	kernelPending,
@@ -108,6 +109,7 @@ export type KernelRuntimePort = {
 	readonly effects: () => KernelEffects;
 	readonly state: () => OrchestratorState;
 	readonly set: (patch: Partial<OrchestratorState>) => void;
+	readonly onAdmissionChange?: () => void;
 	readonly now: () => number;
 	readonly capabilities: () => Promise<UpdateCapabilities>;
 	readonly settings: () => Promise<UpdateSettings>;
@@ -127,6 +129,21 @@ const openPhases: readonly OrchestratorPhase[] = [
 	"kernel-verifying",
 ];
 
+export function terminalKernelPhase(phase: OrchestratorPhase): boolean {
+	return (
+		phase === "kernel-succeeded" ||
+		phase === "kernel-rolled-back" ||
+		phase === "kernel-failed"
+	);
+}
+
+function matchesAttempt(
+	record: KernelState,
+	attempt: KernelAttempt | undefined,
+): boolean {
+	return !attempt || record.attempt === attempt.id;
+}
+
 export function createKernelRuntime(port: KernelRuntimePort) {
 	let candidate: KernelPackageRecord | null = null;
 	let flight: AbortController | null = null;
@@ -139,6 +156,19 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		null;
 	let recovery: { readonly attemptId: string; readonly at: number } | null =
 		null;
+	const busyWith = (journal: KernelState | null) =>
+		flight !== null ||
+		conflictingJournal ||
+		kernelPending(journal) ||
+		openPhases.includes(port.state().phase);
+	// Reconciliation ignores other attempts; disruptive operations still
+	// respect every pending journal, regardless of ownership.
+	const holdsManualCheck = () =>
+		busyWith(
+			record && matchesAttempt(record, port.state().kernelAttempt)
+				? record
+				: null,
+		);
 	const publish = (
 		phase: OrchestratorPhase,
 		failureReason: string | null = null,
@@ -301,7 +331,10 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			}
 			return false;
 		} finally {
-			if (flight === controller) flight = null;
+			if (flight === controller) {
+				flight = null;
+				if (!holdsManualCheck()) port.onAdmissionChange?.();
+			}
 		}
 	}
 	/** Settlement is read from the next record, never from this submission or its exit. */
@@ -355,7 +388,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			publish("kernel-staging");
 			return true;
 		}
-		if (!record || (attempt && record.attempt !== attempt.id)) {
+		if (!record || !matchesAttempt(record, attempt)) {
 			conflictingJournal = false;
 			if (
 				attempt?.deb &&
@@ -477,10 +510,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			}
 		}
 		const alreadyTerminal =
-			phase === verdict.phase &&
-			["kernel-succeeded", "kernel-rolled-back", "kernel-failed"].includes(
-				phase,
-			);
+			phase === verdict.phase && terminalKernelPhase(phase);
 		publish(verdict.phase, verdict.reason);
 		if (verdict.phase === "kernel-staged") {
 			effects.notify({
@@ -529,8 +559,14 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 		check,
 		install,
 		reconcile: () => {
-			reconciling ??= reconcile().finally(() => {
+			if (reconciling) return reconciling;
+			const before = port.state();
+			const held = holdsManualCheck();
+			reconciling = reconcile().finally(() => {
 				reconciling = null;
+				// The journal can change admission without changing phase or reason.
+				if (before === port.state() && held !== holdsManualCheck())
+					port.onAdmissionChange?.();
 			});
 			return reconciling;
 		},
@@ -539,11 +575,8 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 			flight?.abort();
 			publish("idle");
 		},
-		busy: () =>
-			flight !== null ||
-			conflictingJournal ||
-			kernelPending(record) ||
-			openPhases.includes(port.state().phase),
+		busy: () => busyWith(record),
+		holdsManualCheck,
 		summary: async (): Promise<NonNullable<UpdateDetails["kernel"]>> => {
 			const booted = await port.effects().readBooted();
 			const state = port.state();
@@ -558,7 +591,7 @@ export function createKernelRuntime(port: KernelRuntimePort) {
 					? failure.reason
 					: persistedFailure;
 			const outcome =
-				record && (!attempt || record.attempt === attempt.id)
+				record && matchesAttempt(record, attempt)
 					? {
 							state: record.state,
 							version: record.version,

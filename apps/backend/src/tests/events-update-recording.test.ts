@@ -455,6 +455,7 @@ test.each(faultStages)(
 				progress: null,
 				failure_reason: reason,
 				cellular_override_id: null,
+				can_check_now: false,
 			},
 		]);
 		expect(

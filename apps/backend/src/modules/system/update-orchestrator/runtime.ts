@@ -84,6 +84,7 @@ import {
 	createKernelRuntime,
 	defaultKernelEffects,
 	type KernelEffects,
+	terminalKernelPhase,
 } from "./kernel-runtime.ts";
 import { KernelUpdateError } from "./kernel-state.ts";
 import {
@@ -188,6 +189,7 @@ import {
 	retireStagedReceipt,
 } from "./os-staged-receipt-retirement.ts";
 import { settleOsUnlaunchedWitness } from "./os-unlaunched-adapter.ts";
+import { hasUnlaunchedStageCandidate } from "./os-unlaunched-state.ts";
 import {
 	retireFulfilledPackageNotices,
 	scheduledPackageNoticeIdentity,
@@ -594,6 +596,7 @@ let failedRecoveryInFlight = false;
 // Absent provenance only withholds automatic recovery of that attempt.
 let packageProvenance: OrchestratorState["packageAttempt"];
 const kernelRuntime = createKernelRuntime({
+	onAdmissionChange: publishWireState,
 	effects: () => deps.kernel ?? defaultKernelEffects,
 	state: () => state,
 	set: (patch) => {
@@ -786,6 +789,22 @@ export function setOrchestratorStateForTest(next: OrchestratorState): void {
 	adoptState(next);
 }
 
+// Offer the same entry points as checkUpdatesNow, without running probes or
+// mutating a journal during a status read. Dispatch still needs fresh proof.
+function canRequestManualCheck(): boolean {
+	if (!startupReadiness.isReady() || kernelRuntime.holdsManualCheck())
+		return false;
+	if (canStartManualCheck(state.phase) || terminalKernelPhase(state.phase))
+		return true;
+	if (canMigrateLegacyOsFailure() || confirmableOsStageRecovery()) return true;
+	return (
+		recoveryPersistenceValid &&
+		!osStageInProcess &&
+		!activeOsStage &&
+		hasUnlaunchedStageCandidate(state)
+	);
+}
+
 export function getOrchestratorWireState(): UpdateOrchestratorWireState {
 	const rollbackAttemptId =
 		state.phase === "kernel-rolled-back" ? state.kernelAttempt?.id : undefined;
@@ -794,6 +813,7 @@ export function getOrchestratorWireState(): UpdateOrchestratorWireState {
 		phase: state.phase,
 		progress: state.progress,
 		failure_reason: state.failureReason,
+		can_check_now: canRequestManualCheck(),
 		cellular_override_id: state.cellularOverrideId,
 		...(rollbackAttemptId === undefined ? {} : { rollbackAttemptId }),
 	};
@@ -2652,14 +2672,17 @@ async function maybeSettleOsUnlaunchedWitness(): Promise<boolean> {
 // Only the exact pre-metadata RAUC failure, and only once the device proves
 // the failed stage left nothing behind. It returns through fresh discovery,
 // delayed like a first automatic retry.
+function canMigrateLegacyOsFailure(): boolean {
+	return (
+		recoveryPersistenceValid &&
+		state.phase === "failed" &&
+		state.failureReason === "rauc_install_failed" &&
+		!state.osStageRecovery
+	);
+}
+
 async function maybeMigrateLegacyOsFailure(): Promise<void> {
-	if (
-		!recoveryPersistenceValid ||
-		state.phase !== "failed" ||
-		state.failureReason !== "rauc_install_failed" ||
-		state.osStageRecovery
-	)
-		return;
+	if (!canMigrateLegacyOsFailure()) return;
 	await using settlement = await beginOsRecoverySettlement(
 		osRecoverySettlementPort(),
 	);
@@ -2683,7 +2706,7 @@ async function maybeMigrateLegacyOsFailure(): Promise<void> {
 	});
 }
 
-async function maybeConfirmOsStageRecovery(): Promise<void> {
+function confirmableOsStageRecovery(): OrchestratorState["osStageRecovery"] {
 	const record = state.osStageRecovery;
 	if (
 		state.phase !== "failed" ||
@@ -2694,7 +2717,13 @@ async function maybeConfirmOsStageRecovery(): Promise<void> {
 		) ||
 		state.failureReason !== record.reason
 	)
-		return;
+		return undefined;
+	return record;
+}
+
+async function maybeConfirmOsStageRecovery(): Promise<void> {
+	const record = confirmableOsStageRecovery();
+	if (!record) return;
 	await using settlement = await beginOsRecoverySettlement(
 		osRecoverySettlementPort(),
 	);
@@ -3310,6 +3339,7 @@ async function startOrchestratorRuntime(
 	pendingPackageSuccess.trackStartup(undefined);
 	started = true;
 	startupReadiness.setReady(true);
+	publishWireState();
 	hydrateOsStageRecoveryNotice(state);
 	try {
 		if (state.recoveredNotice) notifyUpdate(state.recoveredNotice);

@@ -13,6 +13,7 @@ import UpdatesDialog from "./UpdatesDialog.svelte";
 
 let phase: UpdateOrchestratorPhase | undefined;
 let failureReason: string | null;
+let canCheckNow: boolean | undefined;
 let capabilities: UpdateCapabilities;
 let packagesAuto: boolean;
 
@@ -56,6 +57,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 						? { percent: 48, etaSeconds: 120 }
 						: null,
 					failure_reason: failureReason,
+					can_check_now: canCheckNow,
 					cellular_override_id: null,
 				},
 }));
@@ -68,6 +70,7 @@ vi.mock("$lib/rpc/async-operation.svelte", () => ({
 beforeEach(() => {
 	phase = "available";
 	failureReason = null;
+	canCheckNow = true;
 	packagesAuto = true;
 	capabilities = { mode: "capable", features: ["apt-all-packages"] };
 	reactiveUpdateState.value = {
@@ -216,6 +219,7 @@ it.each([
 	};
 	phase = next;
 	if (next === "quarantined") failureReason = "rauc_recovery_unproven";
+	canCheckNow = false;
 	render(UpdatesDialog, { open: true });
 	const check = await screen.findByTestId("update-system-check");
 	check.click();
@@ -230,6 +234,7 @@ it.each([
 	"rauc_install_failed_extra",
 	"rauc_stage_failed",
 ])("blocks failed updates unrelated to manual recovery: %s", async (reason) => {
+	canCheckNow = false;
 	capabilities = {
 		mode: "capable",
 		features: ["apt-all-packages", "rauc-verity-streaming"],
@@ -242,6 +247,29 @@ it.each([
 	expect(check.hasAttribute("disabled")).toBe(true);
 	expect(rpc.system.checkUpdatesNow).not.toHaveBeenCalled();
 });
+
+it.each([
+	["kernel-failed", "kernel_interrupted", false],
+	["kernel-failed", "kernel_identity_mismatch", false],
+	["kernel-failed", "kernel_interrupted", true],
+	["failed", "rauc_recovery_unproven", false],
+	["idle", null, false],
+	["idle", null, undefined],
+] as const)(
+	"uses device admission for %s / %s / %s",
+	async (next, reason, allowed) => {
+		capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+		phase = next;
+		failureReason = reason;
+		canCheckNow = allowed;
+		render(UpdatesDialog, { open: true });
+		const check = await screen.findByTestId("update-system-check");
+		expect(check.hasAttribute("disabled")).toBe(!allowed);
+		check.click();
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledTimes(allowed ? 1 : 0);
+		expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+	},
+);
 
 it.each([
 	"rauc_recovery_unproven",
