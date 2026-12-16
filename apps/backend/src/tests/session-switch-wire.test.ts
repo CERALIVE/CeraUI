@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	connect,
 	activeEncodeSchema as producerSchema,
@@ -11,7 +11,7 @@ import {
 	SCHEMA_VERSION,
 	type SessionSwitchTarget,
 	switchInputParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { activeEncodeSchema } from "@ceraui/rpc/schemas";
 import { extractActiveEncode } from "../modules/streaming/cerastream-backend.ts";
 
@@ -43,23 +43,25 @@ test.each([{ roster: undefined }, { roster: [] }, { roster: targets }])(
 	},
 );
 
-test("both consumer packages resolve the exact installed registry version inside this checkout", async () => {
+test("both consumer packages resolve the exact workspace source and manifest", async () => {
 	const root = join(import.meta.dir, "../../../..");
 	for (const consumer of ["apps/backend", "packages/rpc"]) {
 		const entry = await realpath(
-			Bun.resolveSync("@ceralive/cerastream", join(root, consumer)),
+			Bun.resolveSync("@ceraui/cerastream", join(root, consumer)),
 		);
-		const inModules = relative(join(root, "node_modules"), entry);
-		expect(inModules.startsWith("..")).toBe(false);
-		const manifest = await Bun.file(
+		const pkg = join(root, "packages/cerastream");
+		expect(entry).toBe(join(pkg, "src/index.ts"));
+		const manifestPath = await realpath(
 			join(dirname(entry), "../package.json"),
-		).json();
-		expect(manifest.version).toBe("2026.12.3");
+		);
+		expect(manifestPath).toBe(join(pkg, "package.json"));
+		const manifest = await Bun.file(manifestPath).json();
+		expect(manifest.name).toBe("@ceraui/cerastream");
 	}
 	expect(SCHEMA_VERSION).toBe("0.32.0");
 });
 
-test("the registry client sends list-switch-targets and switch-input over real NDJSON/UDS", async () => {
+test("the workspace client sends list-switch-targets and switch-input over real NDJSON/UDS", async () => {
 	// Given: a hermetic protocol peer, not a linked producer or a hardware engine.
 	const dir = await mkdtemp(join(tmpdir(), "u6-wire-"));
 	const socketPath = join(dir, "control.sock");
@@ -113,7 +115,7 @@ test("the registry client sends list-switch-targets and switch-input over real N
 	try {
 		const client = await connect({ socketPath });
 		try {
-			// When: the published client queries and selects the synthetic leg.
+			// When: the in-repo @ceraui/cerastream client queries and selects the synthetic leg.
 			const roster = await client.listSwitchTargets();
 			const switched = await client.switchInput({
 				input_id: "b",

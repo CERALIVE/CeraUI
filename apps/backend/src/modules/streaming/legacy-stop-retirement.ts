@@ -3,7 +3,7 @@ import {
 	CerastreamRpcError,
 	STATUS_SNAPSHOT_FEATURE,
 	startAttemptIdSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	type AuthorityIo,
 	type LegacyStopProof,

@@ -43,7 +43,7 @@ import {
 	getCapabilitiesResultSchema,
 	type ListDevicesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	type DeviceMode,
 	type DeviceModeGroup,

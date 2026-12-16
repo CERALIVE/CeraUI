@@ -1,0 +1,607 @@
+{
+  "fixtures": [
+    {
+      "file": "hello.params.json",
+      "group": "method-params",
+      "method": "hello",
+      "name": "hello.params"
+    },
+    {
+      "file": "hello.result.json",
+      "group": "method-result",
+      "method": "hello",
+      "name": "hello.result"
+    },
+    {
+      "file": "hello.result-previous-stream.json",
+      "group": "method-result",
+      "method": "hello",
+      "name": "hello.result-previous-stream"
+    },
+    {
+      "file": "start.params.json",
+      "group": "method-params",
+      "method": "start",
+      "name": "start.params"
+    },
+    {
+      "file": "start.result.json",
+      "group": "method-result",
+      "method": "start",
+      "name": "start.result"
+    },
+    {
+      "file": "stop.params.json",
+      "group": "method-params",
+      "method": "stop",
+      "name": "stop.params"
+    },
+    {
+      "file": "stop.result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.result"
+    },
+    {
+      "file": "reload-config.params.json",
+      "group": "method-params",
+      "method": "reload-config",
+      "name": "reload-config.params"
+    },
+    {
+      "file": "reload-config.result.json",
+      "group": "method-result",
+      "method": "reload-config",
+      "name": "reload-config.result"
+    },
+    {
+      "file": "set-bitrate.params.json",
+      "group": "method-params",
+      "method": "set-bitrate",
+      "name": "set-bitrate.params"
+    },
+    {
+      "file": "set-bitrate.result.json",
+      "group": "method-result",
+      "method": "set-bitrate",
+      "name": "set-bitrate.result"
+    },
+    {
+      "file": "request-keyframe.params.json",
+      "group": "method-params",
+      "method": "request-keyframe",
+      "name": "request-keyframe.params"
+    },
+    {
+      "file": "request-keyframe.result.json",
+      "group": "method-result",
+      "method": "request-keyframe",
+      "name": "request-keyframe.result"
+    },
+    {
+      "file": "list-switch-targets.params.json",
+      "group": "method-params",
+      "method": "list-switch-targets",
+      "name": "list-switch-targets.params"
+    },
+    {
+      "file": "list-switch-targets.result.json",
+      "group": "method-result",
+      "method": "list-switch-targets",
+      "name": "list-switch-targets.result"
+    },
+    {
+      "file": "hdmirx.setEdidProfile.params.json",
+      "group": "method-params",
+      "method": "hdmirx.setEdidProfile",
+      "name": "hdmirx.setEdidProfile.params"
+    },
+    {
+      "file": "hdmirx.setEdidProfile.result.json",
+      "group": "method-result",
+      "method": "hdmirx.setEdidProfile",
+      "name": "hdmirx.setEdidProfile.result"
+    },
+    {
+      "file": "switch-input.params.json",
+      "group": "method-params",
+      "method": "switch-input",
+      "name": "switch-input.params"
+    },
+    {
+      "file": "switch-input.result.json",
+      "group": "method-result",
+      "method": "switch-input",
+      "name": "switch-input.result"
+    },
+    {
+      "file": "switch-audio.params.json",
+      "group": "method-params",
+      "method": "switch-audio",
+      "name": "switch-audio.params"
+    },
+    {
+      "file": "switch-audio.result.json",
+      "group": "method-result",
+      "method": "switch-audio",
+      "name": "switch-audio.result"
+    },
+    {
+      "file": "list-devices.params.json",
+      "group": "method-params",
+      "method": "list-devices",
+      "name": "list-devices.params"
+    },
+    {
+      "file": "list-devices.result.json",
+      "group": "method-result",
+      "method": "list-devices",
+      "name": "list-devices.result"
+    },
+    {
+      "file": "subscribe-events.params.json",
+      "group": "method-params",
+      "method": "subscribe-events",
+      "name": "subscribe-events.params"
+    },
+    {
+      "file": "method.subscribe-events.params-snapshot.json",
+      "group": "method-params",
+      "method": "subscribe-events",
+      "name": "method.subscribe-events.params-snapshot"
+    },
+    {
+      "file": "event.status-snapshot.json",
+      "group": "event",
+      "name": "event.status-snapshot",
+      "topic": "status"
+    },
+    {
+      "file": "subscribe-events.result.json",
+      "group": "method-result",
+      "method": "subscribe-events",
+      "name": "subscribe-events.result"
+    },
+    {
+      "file": "preview-session.params.json",
+      "group": "method-params",
+      "method": "preview-session",
+      "name": "preview-session.params"
+    },
+    {
+      "file": "preview-session.result.json",
+      "group": "method-result",
+      "method": "preview-session",
+      "name": "preview-session.result"
+    },
+    {
+      "file": "get-capabilities.result.json",
+      "group": "method-result",
+      "method": "get-capabilities",
+      "name": "get-capabilities.result"
+    },
+    {
+      "file": "change-config.params.json",
+      "group": "method-params",
+      "method": "change-config",
+      "name": "change-config.params"
+    },
+    {
+      "file": "change-config.result.json",
+      "group": "method-result",
+      "method": "change-config",
+      "name": "change-config.result"
+    },
+    {
+      "file": "change-config.receipt-params.json",
+      "group": "method-params",
+      "method": "change-config",
+      "name": "change-config.receipt-params"
+    },
+    {
+      "file": "get-change-receipt.params.json",
+      "group": "method-params",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.params"
+    },
+    {
+      "file": "get-change-receipt.result.json",
+      "group": "method-result",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.result"
+    },
+    {
+      "file": "get-change-receipt.stopped-result.json",
+      "group": "method-result",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.stopped-result"
+    },
+    {
+      "file": "get-change-receipt.pending-result.json",
+      "group": "method-result",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.pending-result"
+    },
+    {
+      "file": "get-change-receipt.not-found-result.json",
+      "group": "method-result",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.not-found-result"
+    },
+    {
+      "file": "get-change-receipt.instance-mismatch-result.json",
+      "group": "method-result",
+      "method": "get-change-receipt",
+      "name": "get-change-receipt.instance-mismatch-result"
+    },
+    {
+      "file": "ack-change-receipt.params.json",
+      "group": "method-params",
+      "method": "ack-change-receipt",
+      "name": "ack-change-receipt.params"
+    },
+    {
+      "file": "ack-change-receipt.result.json",
+      "group": "method-result",
+      "method": "ack-change-receipt",
+      "name": "ack-change-receipt.result"
+    },
+    {
+      "file": "envelope.error-change-receipt-capacity.json",
+      "group": "envelope",
+      "name": "envelope.error-change-receipt-capacity",
+      "schema": "error"
+    },
+    {
+      "file": "prepare-start.result.json",
+      "group": "method-result",
+      "method": "prepare-start",
+      "name": "prepare-start.result"
+    },
+    {
+      "file": "cancel-start.params.json",
+      "group": "method-params",
+      "method": "cancel-start",
+      "name": "cancel-start.params"
+    },
+    {
+      "file": "cancel-start.result.json",
+      "group": "method-result",
+      "method": "cancel-start",
+      "name": "cancel-start.result"
+    },
+    {
+      "file": "stop.targeted-params.json",
+      "group": "method-params",
+      "method": "stop",
+      "name": "stop.targeted-params"
+    },
+    {
+      "file": "stop.targeted-released-result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.targeted-released-result"
+    },
+    {
+      "file": "stop.targeted-retiring-result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.targeted-retiring-result"
+    },
+    {
+      "file": "stop.targeted-quarantined-result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.targeted-quarantined-result"
+    },
+    {
+      "file": "stop.targeted-not-started-result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.targeted-not-started-result"
+    },
+    {
+      "file": "stop.targeted-not-target-result.json",
+      "group": "method-result",
+      "method": "stop",
+      "name": "stop.targeted-not-target-result"
+    },
+    {
+      "file": "method.subscribe-events.params-authority.json",
+      "group": "method-params",
+      "method": "subscribe-events",
+      "name": "method.subscribe-events.params-authority"
+    },
+    {
+      "file": "reload-config.live-only-params.json",
+      "group": "method-params",
+      "method": "reload-config",
+      "name": "reload-config.live-only-params"
+    },
+    {
+      "file": "reload-config.live-applied-result.json",
+      "group": "method-result",
+      "method": "reload-config",
+      "name": "reload-config.live-applied-result"
+    },
+    {
+      "file": "reload-config.live-next-only-result.json",
+      "group": "method-result",
+      "method": "reload-config",
+      "name": "reload-config.live-next-only-result"
+    },
+    {
+      "file": "reload-config.live-not-live-result.json",
+      "group": "method-result",
+      "method": "reload-config",
+      "name": "reload-config.live-not-live-result"
+    },
+    {
+      "file": "event.status-authority-encode-snapshot.json",
+      "group": "event",
+      "name": "event.status-authority-encode-snapshot",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-authority-recovery-snapshot.json",
+      "group": "event",
+      "name": "event.status-authority-recovery-snapshot",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-authority-live.json",
+      "group": "event",
+      "name": "event.status-authority-live",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-authority-ended.json",
+      "group": "event",
+      "name": "event.status-authority-ended",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-authority-snapshot.json",
+      "group": "event",
+      "name": "event.status-authority-snapshot",
+      "topic": "status"
+    },
+    {
+      "file": "start.scoped-params.json",
+      "group": "method-params",
+      "method": "start",
+      "name": "start.scoped-params"
+    },
+    {
+      "file": "start.scoped-result.json",
+      "group": "method-result",
+      "method": "start",
+      "name": "start.scoped-result"
+    },
+    {
+      "file": "event.status-scoped.json",
+      "group": "event",
+      "name": "event.status-scoped",
+      "topic": "status"
+    },
+    {
+      "file": "envelope.error-stop-retiring.json",
+      "group": "envelope",
+      "name": "envelope.error-stop-retiring",
+      "schema": "error"
+    },
+    {
+      "file": "event.status-stop-released.json",
+      "group": "event",
+      "name": "event.status-stop-released",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-stop-quarantined-snapshot.json",
+      "group": "event",
+      "name": "event.status-stop-quarantined-snapshot",
+      "topic": "status"
+    },
+    {
+      "file": "envelope.error-not-owner.json",
+      "group": "envelope",
+      "name": "envelope.error-not-owner",
+      "schema": "error"
+    },
+    {
+      "file": "set-audio-mix.params.json",
+      "group": "method-params",
+      "method": "set-audio-mix",
+      "name": "set-audio-mix.params"
+    },
+    {
+      "file": "set-audio-mix.result.json",
+      "group": "method-result",
+      "method": "set-audio-mix",
+      "name": "set-audio-mix.result"
+    },
+    {
+      "file": "event.status.json",
+      "group": "event",
+      "name": "event.status",
+      "topic": "status"
+    },
+    {
+      "file": "event.switch.json",
+      "group": "event",
+      "name": "event.switch",
+      "topic": "switch"
+    },
+    {
+      "file": "event.device.json",
+      "group": "event",
+      "name": "event.device",
+      "topic": "device"
+    },
+    {
+      "file": "event.bitrate.json",
+      "group": "event",
+      "name": "event.bitrate",
+      "topic": "bitrate"
+    },
+    {
+      "file": "event.srt-stats.json",
+      "group": "event",
+      "name": "event.srt-stats",
+      "topic": "srt-stats"
+    },
+    {
+      "file": "event.error.json",
+      "group": "event",
+      "name": "event.error",
+      "topic": "error"
+    },
+    {
+      "file": "event.preview.json",
+      "group": "event",
+      "name": "event.preview",
+      "topic": "preview"
+    },
+    {
+      "file": "event.audio-level.json",
+      "group": "event",
+      "name": "event.audio-level",
+      "topic": "audio-level"
+    },
+    {
+      "file": "event.config-change.json",
+      "group": "event",
+      "name": "event.config-change",
+      "topic": "config-change"
+    },
+    {
+      "file": "event.status-capture-standby.json",
+      "group": "event",
+      "name": "event.status-capture-standby",
+      "topic": "status"
+    },
+    {
+      "file": "event.status-capture-suspended.json",
+      "group": "event",
+      "name": "event.status-capture-suspended",
+      "topic": "status"
+    },
+    {
+      "file": "envelope.request.json",
+      "group": "envelope",
+      "name": "envelope.request",
+      "schema": "request"
+    },
+    {
+      "file": "envelope.response.json",
+      "group": "envelope",
+      "name": "envelope.response",
+      "schema": "response"
+    },
+    {
+      "file": "envelope.error.json",
+      "group": "envelope",
+      "name": "envelope.error",
+      "schema": "error"
+    },
+    {
+      "file": "set-meter-targets.params.json",
+      "group": "method-params",
+      "method": "set-meter-targets",
+      "name": "set-meter-targets.params"
+    },
+    {
+      "file": "set-meter-targets.result.json",
+      "group": "method-result",
+      "method": "set-meter-targets",
+      "name": "set-meter-targets.result"
+    },
+    {
+      "file": "event.audio-level-input-states.json",
+      "group": "event",
+      "name": "event.audio-level-input-states",
+      "topic": "audio-level"
+    },
+    {
+      "file": "switch-audio.rebind-silence-params.json",
+      "group": "method-params",
+      "method": "switch-audio",
+      "name": "switch-audio.rebind-silence-params"
+    },
+    {
+      "file": "switch-audio.rebind-silence-result.json",
+      "group": "method-result",
+      "method": "switch-audio",
+      "name": "switch-audio.rebind-silence-result"
+    },
+    {
+      "file": "switch-audio.rebind-device-params.json",
+      "group": "method-params",
+      "method": "switch-audio",
+      "name": "switch-audio.rebind-device-params"
+    },
+    {
+      "file": "switch-audio.rebind-device-result.json",
+      "group": "method-result",
+      "method": "switch-audio",
+      "name": "switch-audio.rebind-device-result"
+    },
+    {
+      "file": "get-audio-mix.params.json",
+      "group": "method-params",
+      "method": "get-audio-mix",
+      "name": "get-audio-mix.params"
+    },
+    {
+      "file": "get-audio-mix.result.json",
+      "group": "method-result",
+      "method": "get-audio-mix",
+      "name": "get-audio-mix.result"
+    },
+    {
+      "file": "start.source-leg-params.json",
+      "group": "method-params",
+      "method": "start",
+      "name": "start.source-leg-params"
+    },
+    {
+      "file": "start.silent-source-params.json",
+      "group": "method-params",
+      "method": "start",
+      "name": "start.silent-source-params"
+    },
+    {
+      "file": "start.session-audio-result.json",
+      "group": "method-result",
+      "method": "start",
+      "name": "start.session-audio-result"
+    },
+    {
+      "file": "event.status-session-audio.json",
+      "group": "event",
+      "name": "event.status-session-audio",
+      "topic": "status"
+    },
+    {
+      "file": "check-mic-routes.params.json",
+      "group": "method-params",
+      "method": "check-mic-routes",
+      "name": "check-mic-routes.params"
+    },
+    {
+      "file": "check-mic-routes.result.json",
+      "group": "method-result",
+      "method": "check-mic-routes",
+      "name": "check-mic-routes.result"
+    },
+    {
+      "file": "check-mic-routes.unavailable-result.json",
+      "group": "method-result",
+      "method": "check-mic-routes",
+      "name": "check-mic-routes.unavailable-result"
+    }
+  ],
+  "note": "Generated by crates/cerastream-ipc/tests/conformance.rs — DO NOT EDIT BY HAND.",
+  "protocol": "cerastream-ipc/1",
+  "schema_version": "0.32.0"
+}

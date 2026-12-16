@@ -16,7 +16,7 @@
 */
 
 /*
- * The published `@ceralive/cerastream` client exposes `rawRequest` at runtime
+ * The in-repo `@ceraui/cerastream` client exposes `rawRequest` at runtime
  * but omits it from the exported `CerastreamClient` interface, so every caller
  * that needs the escape hatch — an additive engine method, or a field the
  * binding's Zod schemas strip — used to launder the client through a cast.

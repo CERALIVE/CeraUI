@@ -23,12 +23,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-import type {
-	CerastreamClient,
-	EventHandler,
-	Subscription as EventSubscription,
-} from "@ceralive/cerastream";
 import type {
 	DbusTransport,
 	DbusValue,
@@ -39,6 +33,11 @@ import type {
 	Subscription,
 } from "@ceralive/modem-control/transport";
 import { variant } from "@ceralive/modem-control/transport";
+import type {
+	CerastreamClient,
+	EventHandler,
+	Subscription as EventSubscription,
+} from "@ceraui/cerastream";
 
 import { resetAdapterLocks } from "../modules/bluetooth/adapter-lock.ts";
 import { DEVICE_IFACE } from "../modules/bluetooth/bluetooth-constants.ts";

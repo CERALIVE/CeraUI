@@ -27,7 +27,7 @@ Typed modules:
 The wire schema is browser-safe (pure Zod, no Node/Bun deps) so the backend
 producer (Todos 26-28) and the frontend renderer (Todo 29) consume the identical
 types. The mapping table is backend-only because it consumes the external
-`@ceralive/cerastream` error classes.
+`@ceraui/cerastream` error classes.
 
 ---
 

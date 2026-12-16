@@ -5,7 +5,7 @@ import {
 	type CompositionConfig,
 	changeConfigResultSchema,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	getMockState,
 	getStreamingStats,

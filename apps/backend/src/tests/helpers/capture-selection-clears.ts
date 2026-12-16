@@ -4,7 +4,7 @@ import {
 	type ChangeConfigParams,
 	type ChangeConfigResult,
 	changeConfigParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { getConfig } from "../../modules/config.ts";
 import { getCapabilities } from "../../modules/streaming/capabilities.ts";
 import { cerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";

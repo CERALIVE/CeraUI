@@ -11,7 +11,7 @@ import {
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CerastreamClient } from "@ceralive/cerastream";
+import type { CerastreamClient } from "@ceraui/cerastream";
 import { call } from "@orpc/server";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { CerastreamConnectionError } from "@ceralive/cerastream";
+import { CerastreamConnectionError } from "@ceraui/cerastream";
 import type { StartFailurePhase } from "@ceraui/rpc/schemas";
 import {
 	createLaunchTransaction,

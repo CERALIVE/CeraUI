@@ -1,0 +1,42 @@
+{
+	"root": false,
+	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+	"files": {
+		"includes": ["package.json", "src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "!fixtures"]
+	},
+	"formatter": { "lineWidth": 100 },
+	"javascript": {
+		"formatter": { "quoteStyle": "single" },
+		"globals": ["Bun"]
+	},
+	"linter": {
+		"rules": {
+			"correctness": {
+				"noUndeclaredVariables": "off"
+			},
+			"suspicious": {
+				"noConsole": { "level": "error", "options": { "allow": ["warn", "error"] } },
+				"noEmptyBlockStatements": "error"
+			},
+			"nursery": {
+				"noFloatingPromises": "warn"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["**/*.test.ts"],
+			"linter": {
+				"rules": {
+					"performance": {
+						"noDelete": "off"
+					},
+					"suspicious": {
+						"noConsole": "off",
+						"noEmptyBlockStatements": "off"
+					}
+				}
+			}
+		}
+	]
+}

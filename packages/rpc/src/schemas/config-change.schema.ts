@@ -4,7 +4,7 @@
  *
  * WHY THIS FILE EXISTS AT ALL: the engine publishes a worst-case transaction
  * bound so a client can size its own timeout from a declared number instead of
- * guessing, but the published `@ceralive/cerastream` bindings deliberately do
+ * guessing, but the in-repo `@ceraui/cerastream` bindings deliberately do
  * NOT ship that constant (it lives in the engine's `bin` crate, not in
  * `cerastream-ipc`). So CeraUI has to carry it — and carrying it as a bare
  * `65_000` typed into an orchestrator would be exactly the silent hardcode the

@@ -32,7 +32,7 @@ import {
 	type StartParams,
 	setAudioMixParamsSchema,
 	startParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { mediaTypeToSourceKind } from "@ceraui/rpc";
 import type {
 	ActiveEncode,
@@ -1104,7 +1104,7 @@ export function changeMockComposition(
 	}
 }
 
-// shortcut: the pinned @ceralive/cerastream does not export this feature token
+// shortcut: the in-repo @ceraui/cerastream does not export this feature token
 // yet; import it from the bindings once a pinned release does.
 const AUDIO_IDLE_INPUT_METERS_FEATURE = "audio-idle-input-meters";
 

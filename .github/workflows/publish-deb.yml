@@ -207,10 +207,8 @@ jobs:
           sudo apt-get install -y ruby-dev gcc g++
           sudo gem install fpm
 
-      # Resolves @ceralive/cerastream into node_modules so the build recipe can
-      # derive cerastream-ipc-<major> from the installed bindings' constants.js
-      # (the engine↔UI protocol-skew guard). Without this install the recipe
-      # aborts — the major is NEVER hardcoded.
+      # Install build dependencies. The recipe derives the protocol major from
+      # packages/cerastream/src/constants.ts and verifies the finished deb.
       - name: Install dependencies
         working-directory: CeraUI
         run: bun install --frozen-lockfile

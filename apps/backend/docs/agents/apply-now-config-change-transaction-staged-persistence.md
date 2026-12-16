@@ -3,7 +3,7 @@
 ## APPLY-NOW CONFIG CHANGE — TRANSACTION + STAGED PERSISTENCE [EXISTS]
 
 Composition now follows the same staging/dispatch/outcome path, including explicit
-null. Both consumers now pin the verified published `@ceralive/cerastream@2026.11.2`,
+null. Both consumers use the in-repo `@ceraui/cerastream`,
 whose exported `ChangeConfigParams` and schema preserve null. Nullable
 capture-selection clears, including combined composition clears, use the binding's
 validated `changeConfig`. Composition-only clears retain their established raw
@@ -41,7 +41,7 @@ codec choices retain the transaction described below.
 
 **Everything routes through the orchestrator seam.** `changeStreamSessionConfig`
 → `stream-session-orchestrator.ts` → `config-change-bridge.ts` → the pinned
-`@ceralive/cerastream` `changeConfig()`. There is NO direct streamloop
+`@ceraui/cerastream` `changeConfig()`. There is NO direct streamloop
 manipulation on this path, and `cerastream-backend.ts` gains only the additive
 `changeConfig` passthrough beside `switchInput`/`listDevices`.
 
@@ -413,7 +413,7 @@ Missing runtime measurements and omitted previous values remain unknown; a
 decisive live verdict requires one side to match and the other to contradict the
 same observations. Identical compared facts defer in either direction.
 
-The published `@ceralive/cerastream@2026.11.2` status has no exact capture-mode or
+The in-repo `@ceraui/cerastream` status has no exact capture-mode or
 routed-pipeline measurement. Its output codec, incoming `input_codec`, geometry
 and active input cannot establish those request fields. If the candidate changes
 `input_mode` or `pipeline`, including a local mode clear, recovery therefore keeps

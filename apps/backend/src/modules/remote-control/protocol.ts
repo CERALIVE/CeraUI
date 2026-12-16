@@ -23,8 +23,8 @@
  * Registry-dependency consumption stays Rule-D-compatible (workspace rules:
  * https://github.com/CERALIVE/ceralive/blob/master/docs/governance/workspace-reference.md#rule-d--repos-are-self-contained-never-reference-the-workspace-from-inside-a-repo):
  * `@ceralive/control-protocol` resolves through the package registry identically
- * whether or not the sibling repo is checked out — it is a CalVer registry dep like
- * `@ceralive/cerastream` / `@ceraui/srtla-send`, NOT a sibling `link:` or a `../`
+ * whether or not the sibling repo is checked out — it is a CalVer registry dep,
+ * NOT a sibling `link:` or a `../`
  * path reference. Evolution is additive-optional forever (see the package README →
  * "Evolution policy"): a change that would make a currently-optional field required
  * is a new protocol `v`, never a version bump of the package.

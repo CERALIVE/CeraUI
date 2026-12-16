@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "preview",
+    "seq": 7,
+    "session_id": "sess-1",
+    "phase": "active"
+  }
+}

@@ -22,7 +22,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { ListDevicesResult } from "@ceralive/cerastream";
+import type { ListDevicesResult } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	DeviceKind,

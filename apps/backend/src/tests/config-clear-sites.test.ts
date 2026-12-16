@@ -14,10 +14,7 @@ import {
 } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	AddonDescriptor,
 	StreamingSetConfigInput,

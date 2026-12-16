@@ -7,7 +7,7 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
-import { CerastreamRpcError, RPC_ERROR_NUMERIC } from "@ceralive/cerastream";
+import { CerastreamRpcError, RPC_ERROR_NUMERIC } from "@ceraui/cerastream";
 import {
 	CHANGE_CONFIG_WORST_CASE_BOUND_MS,
 	CONFIG_CHANGE_REASON_DEADLINE,

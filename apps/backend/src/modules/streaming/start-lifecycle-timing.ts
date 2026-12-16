@@ -1,4 +1,4 @@
-import { INTERNAL_TRANSITION_WORST_CASE_BOUND_MS } from "@ceralive/cerastream";
+import { INTERNAL_TRANSITION_WORST_CASE_BOUND_MS } from "@ceraui/cerastream";
 import {
 	CHANGE_CONFIG_WORST_CASE_BOUND_MS,
 	type StartFailurePhase,

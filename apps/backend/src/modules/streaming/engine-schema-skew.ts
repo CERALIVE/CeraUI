@@ -12,7 +12,7 @@ import {
 	type CerastreamClient,
 	CerastreamProtocolError,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { isEngineControlLoss } from "./engine-control-loss.ts";
 
 interface SkewLogger {

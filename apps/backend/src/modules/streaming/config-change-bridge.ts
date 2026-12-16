@@ -5,7 +5,7 @@ import {
 	CHANGE_RECEIPT_CAPACITY,
 	CHANGE_RECEIPT_DUPLICATE,
 	type ChangeConfigResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CONFIG_CHANGE_EVENT,
 	CONFIG_CHANGE_REASON_DEADLINE,
@@ -187,7 +187,7 @@ export type ApplyNowGate = {
 	) => Promise<ConfigChangeResult>;
 };
 
-/** A registry binding permits the syntax; only a live engine permits the clear. */
+/** The in-repo @ceraui/cerastream binding permits the syntax; only a live engine permits the clear. */
 export function supportsCaptureSelectionClear(): boolean {
 	const caps = getCurrentCapabilities();
 	return (

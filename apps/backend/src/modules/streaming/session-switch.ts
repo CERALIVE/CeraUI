@@ -1,7 +1,7 @@
 import type {
 	ListSwitchTargetsResult,
 	SwitchInputResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	SWITCH_INPUT_ERRORS,
 	type SwitchInputOutput,

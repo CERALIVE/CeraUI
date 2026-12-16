@@ -3,8 +3,8 @@
 ## THE CHANGE-CONFIG BOUND IS MIRRORED HERE, WITH ITS DERIVATION
 
 `schemas/config-change.schema.ts` carries cerastream's declared worst-case
-`change-config` transaction bound (65 000 ms). The published
-`@ceralive/cerastream` bindings deliberately do NOT ship this constant — it lives
+`change-config` transaction bound (65 000 ms). The in-repo
+`@ceraui/cerastream` bindings deliberately do NOT ship this constant — it lives
 in the engine's `bin` crate, not `cerastream-ipc` — so CeraUI has to carry it.
 
 It is reproduced as the DERIVATION (`3 × teardown + 2 × start`, per

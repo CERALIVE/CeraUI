@@ -4,7 +4,7 @@ import {
 	type GetCapabilitiesResult,
 	type ListDevicesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	type CapabilitiesLogger,
 	clearCapabilitiesCache,

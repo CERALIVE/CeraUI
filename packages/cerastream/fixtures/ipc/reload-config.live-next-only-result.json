@@ -1,0 +1,9 @@
+{
+  "applied": {
+    "audio": {
+      "backend": "alsa"
+    }
+  },
+  "applies": "next-session",
+  "live": "next_only"
+}

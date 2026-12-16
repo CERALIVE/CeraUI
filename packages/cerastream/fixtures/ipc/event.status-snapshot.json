@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 0,
+    "state": "idle",
+    "streaming": false,
+    "snapshot": true
+  }
+}

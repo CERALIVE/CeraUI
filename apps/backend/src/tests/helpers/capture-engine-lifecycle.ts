@@ -7,7 +7,7 @@ import {
 	connect,
 	listDevicesResultSchema,
 	rpcRequestSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { getConfig } from "../../modules/config.ts";
 import {
 	CerastreamBackend,

@@ -7,7 +7,7 @@ import {
 	PROTOCOL_VERSION,
 	rpcRequestSchema,
 	startParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { configMessageSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";

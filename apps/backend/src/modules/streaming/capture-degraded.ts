@@ -21,7 +21,7 @@
  *
  * cerastream's capture-resilience layer reports that the operator's OWN selected
  * capture leg came up degraded. It is NOT a distinct wire event — `grep
- * capture_degraded` across the published `@ceralive/cerastream` bindings returns
+ * capture_degraded` across the in-repo `@ceraui/cerastream` bindings returns
  * nothing, because the engine emits it as the EXISTING `capture_video_error`
  * runtime error additionally carrying `selected: true`.
  *

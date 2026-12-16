@@ -4,7 +4,7 @@ import {
 	CerastreamRpcError,
 	type CompositionConfig,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	getMockState,
 	initMockService,

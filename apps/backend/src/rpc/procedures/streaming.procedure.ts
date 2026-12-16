@@ -3,7 +3,7 @@
  * Wraps existing streaming logic from modules/streaming/
  */
 
-import { CerastreamRpcError, type StartParams } from "@ceralive/cerastream";
+import { CerastreamRpcError, type StartParams } from "@ceraui/cerastream";
 import { unsupportedPipelineOverrides } from "@ceraui/rpc";
 import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
 import {

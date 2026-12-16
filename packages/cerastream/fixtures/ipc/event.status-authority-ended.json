@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 0,
+    "state": "idle",
+    "streaming": false,
+    "vacant": true,
+    "capture_transition_active": false,
+    "last_end": {
+      "stream_id": "987fa037-ff9a-4dfa-b1e3-1c23ef05a6ca",
+      "outcome": "released",
+      "cause": "operator",
+      "live_ms": 61000
+    }
+  }
+}

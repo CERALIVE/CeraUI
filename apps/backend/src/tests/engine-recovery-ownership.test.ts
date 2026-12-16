@@ -4,7 +4,7 @@ import {
 	CerastreamRpcError,
 	CerastreamTimeoutError,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	clearCapabilitiesCache,
 	MINIMAL_SAFE_CAPABILITIES,

@@ -27,7 +27,7 @@
 		"test:federation-abi": "bun run build:federation && bun run --filter frontend test:federation-abi",
 		"build:backend": "bun run --filter backend build:backend-only",
 		"preview": "bun run --filter frontend preview",
-		"test": "bun run --filter @ceraui/rpc test && bun run --filter @ceraui/i18n test && bun run --filter @ceraui/srtla-send test && bun run --filter frontend test && bun run --filter backend test",
+		"test": "bun run --filter @ceraui/rpc test && bun run --filter @ceraui/i18n test && bun run --filter @ceraui/srtla-send test && bun run --filter @ceraui/cerastream test && bun run --filter frontend test && bun run --filter backend test",
 		"test:build-check-shape": "bun test ./scripts/ci/build-check-shape.test.mjs ./scripts/ci/publish-release-guard.test.mjs ./scripts/ci/visual-pr.test.mjs ./scripts/ci/visual-container.test.mjs ./scripts/ci/journal-conformance.test.mjs ./scripts/ci/bundle-report.test.mjs ./scripts/ci/pr-timing.test.mjs ./scripts/ci/e2e-receipts.test.mjs ./scripts/ci/e2e-plan.test.mjs ./scripts/ci/run-e2e-lane.test.mjs ./scripts/tailwind-variants.test.mjs",
 		"test:journal-conformance": "bash apps/backend/test-harness/journal-conformance/run.sh",
 		"test:release-package-contracts": "bash scripts/build/release-package-contracts.sh",
@@ -40,7 +40,7 @@
 		"test:e2e:visual:container": "bash scripts/ci/run-visual-container.sh",
 		"test:e2e:visual:pr": "bun scripts/ci/visual-pr.mjs --grep @visual --workers=2 --retries=0 --update-snapshots=none --output=test-results/visual-pr --reporter=line,json,blob",
 		"screenshots": "bun run --filter frontend test:e2e:gallery",
-		"lint": "biome check . && bun run --filter backend check && bun run --filter @ceraui/rpc check && bun run --filter @ceraui/i18n check && bun run --filter @ceraui/srtla-send check && bun run --filter frontend check && bun run --filter backend lint && bun run --filter frontend lint",
+		"lint": "biome check . && bun run --filter backend check && bun run --filter @ceraui/rpc check && bun run --filter @ceraui/i18n check && bun run --filter @ceraui/srtla-send check && bun run --filter @ceraui/cerastream check && bun run --filter frontend check && bun run --filter backend lint && bun run --filter frontend lint",
 		"lint:fix": "biome check --write . ; bun run --filter backend lint:fix ; bun run --filter frontend lint:fix",
 		"clean": "rm -rf dist/ && bun run --filter './apps/*' clean && rm -rf node_modules",
 		"clean:all": "bun run clean"

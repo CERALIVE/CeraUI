@@ -5,7 +5,7 @@ import {
 	type ChangeReceiptKey,
 	connect,
 	LIFECYCLE_AUTHORITY_FEATURE,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,

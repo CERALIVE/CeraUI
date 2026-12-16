@@ -1,0 +1,8 @@
+{
+  "session_id": "cs-2",
+  "state": "streaming",
+  "session_seq": 4,
+  "audio_launch": "single",
+  "audio_device": "hw:CARD=USB",
+  "audio_silenced": false
+}

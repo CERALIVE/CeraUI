@@ -18,7 +18,7 @@
 
 // CerastreamBackend: the StreamingBackend implementation for the Rust `cerastream`
 // engine — the only engine CeraUI drives. Every operation is a structured
-// JSON-RPC call over cerastream's control socket (`@ceralive/cerastream`):
+// JSON-RPC call over cerastream's control socket (`@ceraui/cerastream`):
 //
 //   * config  -> the unified config is serialized via the binding's canonical
 //                serializer + pushed over IPC (`start` / `reload-config`).
@@ -35,7 +35,7 @@
 // THE SESSION-SCOPED CONTROL CONNECTION *IS* THE SESSION.
 //
 // `this.client` is opened once, in `start()`, and held for the session's whole
-// lifetime. The published `@ceralive/cerastream` client is dialled with
+// lifetime. The in-repo `@ceraui/cerastream` client is dialled with
 // `autoReconnect` at its default (false) and exposes NO close/error event, no
 // `isConnected()`, and no `reconnect()` — so once its Unix socket drops, that
 // instance is permanently unusable and every later call rejects with
@@ -106,7 +106,7 @@ import {
 	switchAudioParamsSchema,
 	switchAudioResultSchema,
 	writeCerastreamConfig,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type {
 	ActiveEncode,
 	BufferingStatus,
@@ -563,7 +563,7 @@ export function supportsSignedReloadDelay(
 
 /**
  * Whether the engine understands the additive `audio.mode` discriminator
- * (schema ≥ 0.6.0). The published `@ceralive/cerastream` client Zod-STRIPS the
+ * (schema ≥ 0.6.0). The in-repo `@ceraui/cerastream` client Zod-STRIPS the
  * unknown `mode` field, so a supporting engine must be driven through the raw
  * `start` bridge below; an older engine is sent the typed (mode-less) params and
  * falls back to its legacy device inference. Fail-safe `false` on an
@@ -579,7 +579,7 @@ export function supportsAudioMode(schemaVersion: string | undefined): boolean {
 
 /**
  * Whether the engine understands the additive `video_passthrough` start field
- * (schema ≥ 0.5.0, cerastream Todo 16). Like `audio.mode`, the published client
+ * (schema ≥ 0.5.0, cerastream Todo 16). Like `audio.mode`, the in-repo @ceraui/cerastream client
  * strips the unknown field, so a supporting engine is driven through the raw
  * `start` bridge. Fail-safe `false` on an absent/unparseable version.
  */
@@ -808,7 +808,7 @@ export function classifyEngineProbeError(err: unknown): EngineProbe {
 	return { status: "error", detail: probeErrorMessage(err) };
 }
 
-/** Only the pinned SDK's guards before socket.write prove zero Start bytes. */
+/** Only the in-repo @ceraui/cerastream client's guards before socket.write prove zero Start bytes. */
 function startNotWritten(error: unknown): boolean {
 	return (
 		error instanceof CerastreamConnectionError &&

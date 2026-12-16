@@ -1,0 +1,14 @@
+{
+  "applied": {
+    "bitrate": {
+      "min_bitrate": 500,
+      "max_bitrate": 4000
+    },
+    "audio": {
+      "backend": "alsa"
+    }
+  },
+  "bitrate_control": "encoder",
+  "applies": "next-session",
+  "live": "applied"
+}

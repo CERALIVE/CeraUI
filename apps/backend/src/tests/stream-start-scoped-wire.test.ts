@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { RPC_ERROR_NUMERIC } from "@ceralive/cerastream";
+import { RPC_ERROR_NUMERIC } from "@ceraui/cerastream";
 import { launchHarness } from "./helpers/scoped-start-harness.ts";
 import {
 	attempt,

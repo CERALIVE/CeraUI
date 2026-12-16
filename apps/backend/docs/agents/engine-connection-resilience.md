@@ -57,7 +57,7 @@ are the test/teardown seams. main.ts threads the dev/e2e mock fetchers via the
 `capabilities`/`sources` override bags (same fetchers the boot `initPipelines`/
 `refreshAndBroadcastSources` already used) so dev exercises the identical loop.
 
-The `@ceralive/cerastream` client's `ConnectOptions.autoReconnect` does NOT cover
+The `@ceraui/cerastream` client's `ConnectOptions.autoReconnect` does NOT cover
 this: it only rescues an already-established connection that later drops and throws
 immediately on the first connect failure — useless for a fresh per-fetch probe, and
 it emits no "became available" event. Recovery therefore lives backend-side here.

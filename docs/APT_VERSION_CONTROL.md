@@ -139,7 +139,7 @@ Append `-rc.N` (starting at `1`) for release candidates:
 2026.6.1          ← stable release
 ```
 
-When publishing to npm, `-rc.N` versions go to the `next` dist-tag; stable versions go to `latest`, following the `@ceralive/cerastream` publish flow (tag `bindings-vYYYY.M.P-rc.N` → `next`; `bindings-vYYYY.M.P` → `latest`).
+When publishing to npm, `-rc.N` versions go to the `next` dist-tag; stable versions go to `latest`.
 
 ### Per-Repo Bump Artifact
 

@@ -7,7 +7,7 @@ together: the same event (a socket closing) carries opposite authority depending
 on what the socket is FOR.
 
 `cerastream-backend.ts`'s `this.client` is opened once in `start()` and held for
-the session's whole lifetime. It is dialled with the published client's
+the session's whole lifetime. It is dialled with the in-repo `@ceraui/cerastream` client's
 `autoReconnect` at its default (**false**), and that client — inspected in the
 shipped `dist/client.js`, v2026.7.3 — exposes **no** close/error event, **no**
 `isConnected()`, and **no** `reconnect()`. Once its Unix socket drops, the

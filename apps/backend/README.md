@@ -4,11 +4,11 @@ Bun/TypeScript HTTP + WebSocket server for CeraLive streaming hardware. Serves t
 
 ## Overview
 
-The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the `@ceralive/cerastream` npm package, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`). Only `@ceralive/cerastream` is a public-npm registry dep (`@ceralive` scope).
+The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the private workspace client `@ceraui/cerastream`, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`).
 
 **Stack**: Bun, TypeScript, oRPC (`@orpc/server`), Zod, WebSocket RPC  
 **Shared contract**: `@ceraui/rpc` (workspace package at `packages/rpc/`)  
-**Engine/bindings**: `@ceralive/cerastream` (public-npm registry dep — JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
+**Engine/bindings**: `@ceraui/cerastream` (private workspace JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
 
 Remote configuration [EXISTS]: config responses and results withhold only the
 internal `pairing_secret`. SSH passwords, APN credentials, media stream IDs and

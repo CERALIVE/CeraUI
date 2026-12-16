@@ -1,7 +1,7 @@
 /*
  * The mock engine answers the way cerastream does. Every `set-audio-mix` result
  * and `audio-level` frame it produces parses with the producer schemas of the
- * installed `@ceralive/cerastream`, every audio refusal carries the exact token
+ * in-repo `@ceraui/cerastream`, every audio refusal carries the exact token
  * cerastream returns for that rule, and its test controls (held and refused
  * replies, the last start request, an audio device unplug and replug, idle
  * per-input meters) keep that contract.
@@ -17,7 +17,7 @@ import {
 	CerastreamRpcError,
 	type StartParams,
 	setAudioMixResultSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	ENGINE_AUDIO_TOKENS,
 	type EngineAudioToken,

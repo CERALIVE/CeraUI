@@ -1,7 +1,7 @@
 /**
  * Audio-level broadcast message schema.
  *
- * Mirrors the cerastream `audio-level` event topic (`@ceralive/cerastream`
+ * Mirrors the cerastream `audio-level` event topic (`@ceraui/cerastream`
  * `audioLevelEventSchema`, ADR-0007) as it is re-broadcast over the MAIN
  * authenticated backend WS — NOT the preview socket. The envelope `type`/`seq`
  * are stripped by the broadcast layer, so this schema carries only the payload.
@@ -11,7 +11,7 @@
  * a silence level for a missing device or a degenerate `audio.mode` — a gap is
  * always the explicit `unavailable` variant.
  */
-import { audioInputLevelSchema } from '@ceralive/cerastream/dist/events.js';
+import { audioInputLevelSchema } from '@ceraui/cerastream/events';
 import { z } from 'zod';
 
 export const AUDIO_LEVEL_OWNERS = ['sidecar', 'streaming'] as const;

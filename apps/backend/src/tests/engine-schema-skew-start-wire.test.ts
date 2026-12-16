@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
 	rpcRequestSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	clearCapabilitiesCache,
 	MINIMAL_SAFE_CAPABILITIES,

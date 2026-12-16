@@ -6,7 +6,7 @@
  * call's result.
  */
 import { createInterface } from "node:readline";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import { call } from "@orpc/server";
 
 import { initMockService } from "../../mocks/mock-service.ts";

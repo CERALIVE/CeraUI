@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	statusEventSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	ENGINE_TRANSITION_STOP_DEADLINE_MS,
 	STOP_DEADLINE_MS,

@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 0,
+    "state": "streaming",
+    "streaming": true,
+    "active_input": "video0",
+    "session_seq": 4,
+    "audio_launch": "single",
+    "audio_device": "hw:CARD=USB",
+    "audio_silenced": true
+  }
+}

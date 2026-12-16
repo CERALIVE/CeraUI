@@ -1,0 +1,6 @@
+{
+  "applied": {
+    "max_bitrate": 6000
+  },
+  "bitrate_control": "encoder"
+}

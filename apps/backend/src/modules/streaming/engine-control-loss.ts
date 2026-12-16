@@ -1,4 +1,4 @@
-import { CerastreamConnectionError } from "@ceralive/cerastream";
+import { CerastreamConnectionError } from "@ceraui/cerastream";
 
 const intentionalCloses = new WeakSet<object>();
 let lossListener: ((site: string, proven: boolean) => void) | undefined;

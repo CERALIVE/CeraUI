@@ -11,14 +11,14 @@ unsupported query uses the legacy registry path. See
 source-mode fields;
 membership is authoritative, including explicit `[]` for passthrough/composition.
 Non-membership is `SWITCH_FAILED`, not evidence of a physical unplug. The
-`session-switch-adapter.test.ts` gate drives the real published UDS client through
+`session-switch-adapter.test.ts` gate drives the real in-repo `@ceraui/cerastream` UDS client through
 the adapter and authenticated procedure: only numeric RPC `-32601` permits
 legacy discovery. Other RPC errors, transport failures and malformed replies
 leave discovery, capture persistence and pending audio follow untouched.
 
 ### Engine-owned encoder ladder [EXISTS]
 
-`@ceralive/cerastream@2026.11.1` parses the additive `encoders[]` block before
+`@ceraui/cerastream` parses the additive `encoders[]` block before
 `capabilities.ts` caches or broadcasts it. The backend performs no codec-table
 reconstruction: live and cached snapshots retain the producer-owned
 `EncoderCapability[]`, while the minimal cold-start floor omits it so the frontend
@@ -272,7 +272,7 @@ message and data, including capture causes, under `engine_error`.
 Per-input meter entries keep their measured values and map engine `input_id`
 back to picker ids. Live mix meters follow the admitted stream even if a
 deferred audio pick changes; idle meter selection is unchanged. Coverage:
-`audio-inputs.test.ts` drives the published UDS client, persistence and RPC;
+`audio-inputs.test.ts` drives the in-repo `@ceraui/cerastream` UDS client, persistence and RPC;
 `mock-audio-contract.test.ts` pins native error serialization. The mixer UI is
 the Audio card's strips ([live screen contract](../../../../docs/agents/live-screen.md#the-audio-cards-mixer-exists));
 the layout designer is [composition placement](#composition-placement-exists). No hardware qualification or

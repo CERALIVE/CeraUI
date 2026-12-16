@@ -41,11 +41,13 @@ class oracle runs with `bun run test:build-check-shape` from the workspace root.
 
 ## Registry Dependencies
 
-The `backend` app consumes the streaming engine binding as a pinned public npm
-package:
+The backend and RPC use the private workspace client in `packages/cerastream`.
+Control and modem schemas still come from the registry.
 
 ```
-"@ceralive/cerastream": "2026.12.3"   (public npm, @ceralive scope)
+"@ceraui/cerastream": "workspace:*"
+"@ceralive/control-protocol": "2026.11.0"
+"@ceralive/modem-control": "1.4.0"
 ```
 
 No sibling checkout or vendored tarball is required for CeraUI to install or

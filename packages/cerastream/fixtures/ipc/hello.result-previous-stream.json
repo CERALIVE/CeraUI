@@ -1,0 +1,15 @@
+{
+  "protocol": "cerastream-ipc/1",
+  "schema_version": "0.32.0",
+  "engine_version": "2026.6.0",
+  "instance_id": "f40cf49d-8284-4fab-b1b5-91e11b77432b",
+  "previous_stream": {
+    "instance_id": "b44641cc-1709-4c46-a523-154de9f87148",
+    "stream_id": "08359e22-118b-47cc-860c-8535c31faeed",
+    "cause": "operator",
+    "end": {
+      "outcome": "released",
+      "live_ms": 1550
+    }
+  }
+}

@@ -34,7 +34,7 @@ import {
 	type CerastreamClient,
 	type ListDevicesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
 
 import { getConfig } from "../modules/config.ts";

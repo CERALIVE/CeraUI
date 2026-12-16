@@ -8,10 +8,7 @@ import {
 	spyOn,
 } from "bun:test";
 
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { BITRATE_MAX, BITRATE_MIN } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { logger } from "../helpers/logger.ts";

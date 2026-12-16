@@ -18,9 +18,9 @@
       "name": "backend",
       "version": "2026.6.2",
       "dependencies": {
-        "@ceralive/cerastream": "2026.12.3",
         "@ceralive/control-protocol": "2026.11.0",
         "@ceralive/modem-control": "1.4.0",
+        "@ceraui/cerastream": "workspace:*",
         "@ceraui/rpc": "workspace:*",
         "@ceraui/srtla-send": "workspace:*",
         "@httptoolkit/dbus-native": "0.1.5",
@@ -87,6 +87,17 @@
         "workbox-window": "^7.4.1",
       },
     },
+    "packages/cerastream": {
+      "name": "@ceraui/cerastream",
+      "version": "2026.12.3",
+      "dependencies": {
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@types/bun": "1.4.5",
+        "typescript": "catalog:",
+      },
+    },
     "packages/i18n": {
       "name": "@ceraui/i18n",
       "version": "2026.6.1",
@@ -101,7 +112,7 @@
       "name": "@ceraui/rpc",
       "version": "2026.6.1",
       "dependencies": {
-        "@ceralive/cerastream": "2026.12.3",
+        "@ceraui/cerastream": "workspace:*",
         "@orpc/contract": "2.0.0-beta.49",
         "zod": "catalog:",
       },
@@ -367,13 +378,13 @@
 
     "@ceralive/biome-config": ["@ceralive/biome-config@2026.11.0", "", { "peerDependencies": { "@biomejs/biome": ">=2.6.6 <2.7.0" } }, "sha512-PtZ9vx/SEDv9cLpvTGOB8rkpD2wWqJB/DutWwgVf+6bhZbzPlniIMfNGuRRvaz8qbXJTJjREK2w+LUKY6HZ2IQ=="],
 
-    "@ceralive/cerastream": ["@ceralive/cerastream@2026.12.3", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-PNMx4UY2qzvExXciXQOK6kQ76tcNGiqQWd8hme+g6ibdshfYoIAwm6eJ/i1U+xO7cgK6SuXfAxoggiE7TKsnyw=="],
-
     "@ceralive/control-protocol": ["@ceralive/control-protocol@2026.11.0", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-aOIlrlziOYRjYXCxJdpmGkJwPApVAdomP3XZCJH9Ur3Lx2TdxyjMkXQzwvSC2YHA7776VvnmZTWsogLjmBTBSA=="],
 
     "@ceralive/design-tokens": ["@ceralive/design-tokens@2026.6.1", "", {}, "sha512-u0Ja75p7rcJY9anvU+Ke/0PKLWrK6Y8bNO1RnrbNDuQduiKLXK0bgWnsOIMtuv3mxDgp2Kvshpc7cog20znOzw=="],
 
     "@ceralive/modem-control": ["@ceralive/modem-control@1.4.0", "", { "dependencies": { "@httptoolkit/dbus-native": "0.1.5", "zod": "4.4.3" } }, "sha512-z2waEoxWmPwezPJB/HDKfaglRCfk4nYxEmVy7yk6N6vgRl9u8czSWQvSiWjl0RmpCaZDVKUwIMCKcyInh6dvNQ=="],
+
+    "@ceraui/cerastream": ["@ceraui/cerastream@workspace:packages/cerastream"],
 
     "@ceraui/i18n": ["@ceraui/i18n@workspace:packages/i18n"],
 

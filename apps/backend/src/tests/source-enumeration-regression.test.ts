@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { VideoSourceCap } from "@ceralive/cerastream";
+import type { VideoSourceCap } from "@ceraui/cerastream";
 import {
 	resolveAudioDisplays,
 	resolveOnboardDisplayName,

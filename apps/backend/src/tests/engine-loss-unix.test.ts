@@ -2,11 +2,7 @@ import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	connect,
-	rpcRequestSchema,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { connect, rpcRequestSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { getConfigFilePath, setConfigFilePath } from "../modules/config.ts";
 import { defaultArmedStreamMarkerDeps } from "../modules/streaming/armed-stream-marker.ts";
 import {

@@ -608,20 +608,15 @@ register entry is the durable record of the "kept but dead" decision instead.
 
 ```debt
 id: TD-ler-engine-pin
-title: CeraUI @ceralive/cerastream pin not yet bumped to a release carrying alsa_card_id + input_codec
+title: Both audio card identity and incoming codec are available in the client
 track: 2
-status: open
-exit_criteria: `pin @ceralive/cerastream >= the cerastream release carrying alsa_card_id + input_codec`
+status: resolved
+exit_criteria: `grep -q alsa_card_id packages/cerastream/src/types.ts && grep -q input_codec packages/cerastream/src/events.ts`
 owner: ceraui-team
 registered_at: 2026-07-05
-resolved_at: null
-unblock: The live-experience-refinement plan's additive `alsa_card_id` and `input_codec` fields remain unreleased. CeraUI now pins public-npm `@ceralive/cerastream` 2026.7.1 for the test-pattern audio contract, but that release's 0.4.0 binding surface still omits both fields. The permanent fallback remains intentional: audio naming falls back to `/proc/asound/cards`, and the incoming-codec chip stays absent when `active_encode.input_codec` is undefined. To clear, wait for a CalVer release that publishes both fields, bump the registry pin, run `bun install` and the bindings-skew test, retain the fallback paths for older engines, then resolve this entry. Never work around the release dependency with `link:`, `file:`, or a vendored tarball.
+resolved_at: 2026-12-16
+unblock: `packages/cerastream/src/types.ts` declares optional `alsa_card_id` and `packages/cerastream/src/events.ts` declares optional `input_codec`. Older engines still use `/proc/asound/cards` and omit the codec chip when unknown.
 ```
-
-This entry carries no source `data-debt-id` marker — the deferral is a backend
-dependency-pin decision (an external cerastream-release dependency), not a UI
-affordance, so there is no live element to bind a marker to. The register entry
-is the durable, dated record of the deferred pin bump instead.
 
 ```debt
 id: TD-test-pattern-audio-override

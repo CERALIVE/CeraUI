@@ -1,4 +1,4 @@
-import { rpcRequestSchema, SCHEMA_VERSION } from "@ceralive/cerastream";
+import { rpcRequestSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { MINIMAL_SAFE_CAPABILITIES } from "../src/modules/streaming/capabilities.ts";
 import { cerastreamBackend } from "../src/modules/streaming/cerastream-backend.ts";
 import {

@@ -27,7 +27,7 @@ import {
 	type GetCapabilitiesResult,
 	type ListDevicesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { CaptureDevice, StreamSource } from "@ceraui/rpc/schemas";
 
 import { getConfig } from "../modules/config.ts";

@@ -43,20 +43,12 @@ MAINTAINER="Andrés Cera <andres@ceralive.com>"
 DESCRIPTION="CeraLive device software - live streaming hardware controller"
 URL="https://github.com/CERALIVE/CeraUI"
 
-# Engine protocol-major coupling (engine ↔ UI version-skew guard). The cerastream
-# .deb provides cerastream-ipc-<major>; we depend on the major our installed
-# bindings speak, so apt refuses a cross-protocol-major skew on-device and mkosi
-# fails a mismatched pair at image-build time. Derived from the installed
-# @ceralive/cerastream package (the single source of truth for what's compiled
-# in) — never hardcoded. Requires `bun install` to have run first.
-CERASTREAM_CONSTANTS="$BUILD_REPO_ROOT/apps/backend/node_modules/@ceralive/cerastream/dist/constants.js"
-IPC_PROTOCOL="$(grep -oE 'cerastream-ipc/[0-9]+' "$CERASTREAM_CONSTANTS" 2>/dev/null | head -1)"
-IPC_MAJOR="${IPC_PROTOCOL##*/}"
-if ! printf '%s' "$IPC_MAJOR" | grep -qE '^[0-9]+$'; then
-    log_error "Could not derive cerastream protocol major from installed bindings: $CERASTREAM_CONSTANTS"
+# Require the exact protocol major compiled into the workspace client.
+source "$SCRIPT_DIR/cerastream-ipc.sh"
+IPC_VPKG=$(ipc_dependency "$BUILD_REPO_ROOT/packages/cerastream/src/constants.ts") || {
+    log_error "Expected exactly one cerastream PROTOCOL_VERSION declaration"
     exit 1
-fi
-IPC_VPKG="cerastream-ipc-${IPC_MAJOR}"
+}
 log_info "Engine protocol coupling: Depends $IPC_VPKG"
 
 # Clean previous builds
@@ -429,6 +421,11 @@ cd ../..
 
 # Generate package info
 PACKAGE_FILE=$(ls dist/debian/*.deb)
+depends=$(dpkg-deb -f "$PACKAGE_FILE" Depends)
+if ! has_ipc_dependency "$IPC_VPKG" "$depends"; then
+    log_error "Missing exact dependency $IPC_VPKG in $PACKAGE_FILE"
+    exit 1
+fi
 PACKAGE_FILENAME=$(basename "$PACKAGE_FILE")
 
 log_step "Creating package metadata"

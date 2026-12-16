@@ -2,7 +2,7 @@ import { describe, expect, onTestFinished, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { file, YAML } from 'bun';
+import { file, Glob, YAML } from 'bun';
 import { globSync } from 'glob';
 import ts from 'typescript';
 
@@ -13,6 +13,20 @@ const caller = await file(workflowUrl).text();
 const shared = await file(new URL('shared-tests.yml', workflowUrl)).text();
 // Keep comments and whitespace for the source-level mutation tests.
 const workflowSource = `${caller}\n${shared.split('\njobs:\n')[1]}`;
+test('client runtime changes require visual coverage but client docs alone do not', () => {
+	const { steps, outputs } = YAML.parse(caller).jobs.changes;
+	const rules = (id) =>
+		YAML.parse(steps.find((step) => step.id === (id === 'code' ? 'filter' : id)).with.filters)[id];
+	expect(outputs.visual).toBe(
+		expression("steps.filter.outputs.code == 'true' && steps.visual.outputs.visual == 'true'"),
+	);
+	const visual = (path) =>
+		rules('code').every((pattern) => new Glob(pattern).match(path)) &&
+		rules('visual').some((pattern) => new Glob(pattern).match(path));
+	expect(visual('packages/cerastream/src/constants.ts')).toBe(true);
+	expect(visual('packages/cerastream/README.md')).toBe(false);
+});
+
 const repoRoot = new URL('../../', import.meta.url).pathname;
 
 test('federation publication enforces gzip budgets after building and before signing or upload', async () => {
@@ -464,6 +478,18 @@ for (const [name, edit, error] of [
 		'missing shared dependency',
 		(jobs) => (jobs.test.needs = jobs.test.needs.filter((id) => id !== 'shared-tests')),
 		'test.needs must equal',
+	],
+	[
+		'missing live client result',
+		(jobs) => {
+			const env = jobs.test.steps[0].env;
+			env.RESULTS = replaceExactly(
+				env.RESULTS,
+				`cerastream-client-live=${expression("needs['cerastream-client-live'].result")} `,
+				'',
+			);
+		},
+		'test summary results',
 	],
 	[
 		'missing shared result',

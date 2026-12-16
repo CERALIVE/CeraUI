@@ -1,0 +1,26 @@
+{
+  "session_seq": 7,
+  "inputs": [
+    {
+      "input_id": "source",
+      "gain_db": -3.0,
+      "mute": false,
+      "delay_ms": 120,
+      "bound_device": "hw:CARD=HDMI",
+      "tracks": [
+        1
+      ]
+    },
+    {
+      "input_id": "hw:CARD=USB",
+      "gain_db": 0.0,
+      "mute": true,
+      "delay_ms": 0,
+      "bound_device": "hw:CARD=USB",
+      "tracks": [
+        1,
+        2
+      ]
+    }
+  ]
+}

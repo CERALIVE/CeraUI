@@ -8,10 +8,7 @@
  * not a UI socket and is never gated, and nothing gates a read.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { streamingStartOutputSchemaExtended } from "@ceraui/rpc/schemas";
 import { call, type Procedure } from "@orpc/server";
 import {

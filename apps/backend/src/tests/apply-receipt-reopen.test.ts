@@ -8,7 +8,7 @@ import {
 	type ChangeReceipt,
 	connect,
 	type RpcErrorCode,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	authorityEnginePeer,
 	INSTANCE_A,

@@ -42,7 +42,7 @@ import {
 	expect,
 	test,
 } from "bun:test";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	DeviceKind,

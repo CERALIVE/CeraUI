@@ -63,7 +63,7 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   directly.
 - **Registry-dep, Rule-D-compatible.** `@ceralive/control-protocol` resolves through
   the package registry identically whether or not the sibling repo is checked out —
-  a CalVer registry dep like `@ceralive/cerastream`, NOT a
+  a CalVer registry dep, NOT a
   sibling `link:` or a `../` path. Evolution is **additive-optional forever**: a
   change that would make a currently-optional field required is a new protocol `v`,
   never a package version bump.
@@ -71,7 +71,7 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   EXACT prerelease (`2026.7.0-rc.1`). `scripts/check-rc-pins.sh` (root script
   `check:rc-pins`, wired into the `shared-tests.yml` BE job) FAILS the build while any
   `package.json`/`bun.lock` still carries an `-rc.` pin of
-  `@ceralive/control-protocol` or `@ceralive/cerastream` — it MUST be swapped for the
+  `@ceralive/control-protocol`; it MUST be swapped for the
   exact stable CalVer before merging to a canonical branch.
 - **Contract coverage.** `protocol.export-surface.test.ts` is a regression lock over
   the module's runtime export surface (every symbol + typeof); `protocol.contract.test.ts`

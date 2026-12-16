@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
-import { type ListDevicesResult, SCHEMA_VERSION } from "@ceralive/cerastream";
+import { type ListDevicesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { AUDIO_SOURCE_AUTO, type SwitchInputOutput } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 

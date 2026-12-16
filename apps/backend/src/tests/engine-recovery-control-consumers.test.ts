@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rpcRequestSchema, SCHEMA_VERSION } from "@ceralive/cerastream";
+import { rpcRequestSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { setup } from "../modules/setup.ts";
 import {
 	AUDIO_METER_FRAME_ABSENCE_MS,

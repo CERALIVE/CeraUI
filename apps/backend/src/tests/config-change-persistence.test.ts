@@ -28,7 +28,7 @@ import {
 	CAPTURE_SELECTION_CLEAR_FEATURE,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CONFIG_CHANGE_REASON_REJECTED,
 	type ConfigChangeResult,

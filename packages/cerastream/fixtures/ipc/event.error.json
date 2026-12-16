@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "error",
+    "seq": 6,
+    "code": "capture_video_error",
+    "source": "engine",
+    "reason": "connection timed out",
+    "capture_cause": "negotiation_failed"
+  }
+}

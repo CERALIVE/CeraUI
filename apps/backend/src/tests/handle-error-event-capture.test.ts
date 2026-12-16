@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import type {
 	GetCapabilitiesResult,
 	RuntimeErrorEvent,
-} from "@ceralive/cerastream";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,

@@ -31,7 +31,7 @@ function markdownSection(markdown, headingPattern) {
 
 function documentedDependencyPins(markdown) {
 	const pins = new Map();
-	for (const match of markdown.matchAll(/"(@ceralive\/[^"]+)"\s*:\s*"([^"]+)"/g)) {
+	for (const match of markdown.matchAll(/"(@ceralive\/[^"]+|@ceraui\/cerastream)"\s*:\s*"([^"]+)"/g)) {
 		pins.set(match[1], match[2]);
 	}
 	return pins;
@@ -94,7 +94,7 @@ function ignoredEvidenceCitations(filename, markdown) {
 describe("documentation contracts", () => {
 	it("documents the installed registry dependency pins as standalone packages", () => {
 		const expected = new Map(
-			["@ceralive/cerastream"].map((name) => [
+			["@ceralive/control-protocol", "@ceralive/modem-control"].map((name) => [
 				name,
 				backendManifest.dependencies[name],
 			]),
@@ -103,6 +103,14 @@ describe("documentation contracts", () => {
 		const readmePins = documentedDependencyPins(
 			markdownSection(readRepoFile("apps/frontend/README.md"), /^Registry Dependencies$/i),
 		);
+
+		const client = JSON.parse(readRepoFile("packages/cerastream/package.json"));
+		expect(client.name).toBe("@ceraui/cerastream");
+		expect(client.private).toBe(true);
+		for (const pins of [rootPins, readmePins]) {
+			expect(pins.get(client.name)).toBe("workspace:*");
+			expect([...pins.keys()].sort()).toEqual([...expected.keys(), client.name].sort());
+		}
 
 		for (const [name, version] of expected) {
 			expect(rootPins.get(name)).toBe(version);

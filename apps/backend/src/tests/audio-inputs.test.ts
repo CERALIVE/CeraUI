@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ListDevicesResult } from "@ceralive/cerastream";
+import type { ListDevicesResult } from "@ceraui/cerastream";
 import {
 	type AudioInputConfig,
 	connect,
@@ -13,7 +13,7 @@ import {
 	SCHEMA_VERSION,
 	setAudioMixParamsSchema,
 	startParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { AudioLevelMessage } from "@ceraui/rpc/schemas";
 import {
 	type AudioInputSetting,
@@ -755,7 +755,7 @@ test("a saved RTMP embedded input stays visible but is not sent to a USB Start",
 	]);
 });
 
-test("live mix update drives the published client once and persists applied values", async () => {
+test("live mix update drives the in-repo @ceraui/cerastream client once and persists applied values", async () => {
 	await save([entry("Second", [2]), entry("Primary")]);
 	await start();
 	routeLiveProcedure();
