@@ -58,9 +58,8 @@ calls back to `spawnSync`. No test or production timeout was increased.
 The historical source-routing Git guard requires a full checkout. At a depth-one
 boundary Git reports the checkout commit as the file's addition; its parent is
 unavailable, so `git diff <addition>^` exits 128. The guard checks exit status and
-prints stderr rather than accepting an empty failed diff. Both Build Check's
-`test-be` checkout and `publish-release.yml`'s `release-package-contracts` checkout
-use `fetch-depth: 0`, enforced by `scripts/ci/build-check-shape.test.mjs`.
+prints stderr rather than accepting an empty failed diff. Build Check and Publish Release
+both use `shared-tests.yml` whose `test-be` checkout uses `fetch-depth: 0`, enforced by `scripts/ci/build-check-shape.test.mjs`.
 Twenty local passes are stability evidence, not a substitute for the complete
 hosted PR gate. Readiness requires every check on the current hosted run to pass.
 

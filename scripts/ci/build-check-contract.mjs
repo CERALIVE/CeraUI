@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { file, YAML } from 'bun';
 
@@ -8,6 +9,7 @@ const matrixShard = expression('matrix.shard');
 const matrixTotal = expression('matrix.total');
 // The FE unit lane is sharded STATICALLY. The workspace CI manifest models each
 // leg by literal id, so the shard list is a contract, not a tuning knob.
+const sharedBun = 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6';
 const FE_SHARDS = [1, 2, 3, 4];
 const FE_SHARD_SPEC = `${matrixShard}/${FE_SHARDS.length}`;
 const FE_BLOB_ARTIFACT = `vitest-blob-${matrixShard}`;
@@ -44,12 +46,16 @@ const CODE_FILTER_PATTERNS = [
 ];
 const CODE_GATE = expression("needs.changes.outputs.code == 'true'");
 const MERGE_GATE = expression("!cancelled() && needs.changes.outputs.code == 'true'");
-const GATED_JOBS = [
+const SHARED_JOBS = [
 	'test-fe',
 	'merge-fe-reports',
 	'guardrails',
 	'test-be',
 	'package-contracts',
+	'quality',
+];
+const GATED_JOBS = [
+	'shared-tests',
 	'journal-conformance',
 	'setup-e2e',
 	'test-e2e',
@@ -265,7 +271,8 @@ function assertBrowserGraph(root) {
 			[
 				{ name: 'Checkout CeraUI', uses: 'actions/checkout@v7', with: { path: 'CeraUI' } },
 				nodeStep,
-				...jobs['package-contracts'].steps.slice(2, 4),
+				{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@v2', with: { 'bun-version': '1.4.5' } },
+				{ ...jobs['package-contracts'].steps[3], uses: 'actions/cache@v6' },
 				runStep('Install dependencies', 'bun install --frozen-lockfile'),
 			],
 			`${id} setup`,
@@ -679,7 +686,6 @@ function assertPackageSplit(root, backendSteps) {
 	assertExact(packages.defaults, undefined, 'package-contracts defaults');
 	for (const id of ['test-be', 'package-contracts']) {
 		const job = root.jobs[id];
-		assertExact(job.needs, 'changes', `${id}.needs`);
 		assertExact(job['runs-on'], 'ubuntu-latest', `${id} runner`);
 		assertExact(job['continue-on-error'], undefined, `${id} failure policy`);
 	}
@@ -695,10 +701,14 @@ function assertPackageSplit(root, backendSteps) {
 			uses: 'actions/setup-node@v7',
 			with: { 'node-version': expression('env.NODE_VERSION') },
 		},
-		{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@v2', with: { 'bun-version': '1.4.5' } },
+		{
+			name: 'Setup Bun',
+			uses: sharedBun,
+			with: { 'bun-version': '1.4.5', 'no-cache': true },
+		},
 		{
 			name: 'Cache Bun install',
-			uses: 'actions/cache@v6',
+			uses: 'actions/cache/restore@v6',
 			with: {
 				path: '~/.bun/install/cache',
 				key: `${expression('runner.os')}-bun-store-${expression("hashFiles('CeraUI/bun.lock')")}`,
@@ -727,7 +737,7 @@ function assertPackageSplit(root, backendSteps) {
 			...setup,
 			{
 				name: 'Cache Ruby gems (fpm)',
-				uses: 'actions/cache@v6',
+				uses: 'actions/cache/restore@v6',
 				with: {
 					path: '/var/lib/gems',
 					key: `${expression('runner.os')}-ruby-gems-fpm-v1`,
@@ -739,6 +749,10 @@ function assertPackageSplit(root, backendSteps) {
 				run: 'sudo apt-get update\nsudo apt-get install -y ruby-dev gcc g++\nsudo gem install --no-document fpm\n',
 			},
 			install,
+			{
+				name: 'Enable unprivileged user namespaces for package fixtures',
+				run: 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
+			},
 			{
 				name: 'Release/package contract gate',
 				'working-directory': 'CeraUI',
@@ -944,7 +958,7 @@ function assertFrontendShards(frontendTest, mergeFe, guardrails) {
 	assertExact(uploadWith['if-no-files-found'], 'error', 'test-fe blob missing-file policy');
 	assertExact(uploadWith['retention-days'], 1, 'test-fe blob artifact retention');
 
-	assertList(mergeFe.needs, ['changes', 'test-fe'], 'merge-fe-reports.needs');
+	assertExact(mergeFe.needs, 'test-fe', 'merge-fe-reports.needs');
 	const mergeSteps = stepsOf(mergeFe, 'merge-fe-reports');
 	const download = findStep(mergeSteps, 'Download vitest blob reports', 'merge-fe-reports');
 	assertExact(download.uses, 'actions/download-artifact@v8', 'merge-fe-reports download action');
@@ -994,13 +1008,21 @@ function assertFrontendShards(frontendTest, mergeFe, guardrails) {
 }
 
 export function assertBuildCheckContract(source) {
-	let document;
-	try {
-		document = YAML.parse(source);
-	} catch (error) {
-		fail(`build-check workflow must be valid YAML: ${String(error)}`);
-	}
+	const shared = YAML.parse(
+		readFileSync(new URL('../../.github/workflows/shared-tests.yml', import.meta.url), 'utf8'),
+	);
+	assertList([shared.permissions], [{ contents: 'read' }], 'shared permissions');
+	assertList([shared.env], [{ NODE_VERSION: '26' }], 'shared runtime');
+	assertExact(shared.defaults, undefined, 'shared defaults');
+	assertList(Object.keys(shared.jobs).sort(), [...SHARED_JOBS, 'verify'].sort(), 'shared jobs');
+	const root = YAML.parse(source);
+	for (const id of Object.keys(shared.jobs))
+		assertExact(root.jobs[id], undefined, `duplicate ${id}`);
+	Object.assign(root.jobs, shared.jobs);
+	return assertBuildCheckGraph(root);
+}
 
+export function assertBuildCheckGraph(document) {
 	const root = asRecord(document, 'workflow');
 	const jobs = asRecord(root.jobs, 'workflow.jobs');
 	const setup = asRecord(jobs['setup-e2e'], 'setup-e2e');
@@ -1091,6 +1113,21 @@ export function assertBuildCheckContract(source) {
 
 	assertChangesGate(jobs);
 	assertGatedJobs(jobs);
+	assertExact(jobs['shared-tests'].uses, './.github/workflows/shared-tests.yml', 'shared workflow');
+	assertExact(jobs['shared-tests'].needs, 'changes', 'shared-tests.needs');
+	for (const id of SHARED_JOBS) {
+		const job = asRecord(jobs[id], id);
+		assertExact(
+			job.if,
+			id === 'merge-fe-reports' ? expression('!cancelled()') : undefined,
+			`${id} change gate`,
+		);
+		assertExact(job['continue-on-error'], undefined, `${id} failure policy`);
+		assertExact(findStep(job.steps, 'Setup Bun', id).uses, sharedBun, `${id} setup-bun pin`);
+		if (id !== 'merge-fe-reports') assertExact(job.needs, undefined, `${id}.needs`);
+	}
+	assertList(jobs.verify.needs, SHARED_JOBS, 'verify.needs');
+	assertExact(jobs.verify.if, expression('always()'), 'verify condition');
 	assertPackageSplit(root, backendSteps);
 	assertVisualLane(jobs);
 	assertSummary(finalTest);

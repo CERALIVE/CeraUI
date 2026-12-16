@@ -69,7 +69,7 @@ hand-written, independently-drifting per-repo `protocol.ts` derivations.
   never a package version bump.
 - **RC bridge + merge gate.** During the W2/W3 integration bridge the pin is an
   EXACT prerelease (`2026.7.0-rc.1`). `scripts/check-rc-pins.sh` (root script
-  `check:rc-pins`, wired into the `build-check.yml` BE job) FAILS the build while any
+  `check:rc-pins`, wired into the `shared-tests.yml` BE job) FAILS the build while any
   `package.json`/`bun.lock` still carries an `-rc.` pin of
   `@ceralive/control-protocol` or `@ceralive/cerastream` — it MUST be swapped for the
   exact stable CalVer before merging to a canonical branch.

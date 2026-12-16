@@ -11,11 +11,22 @@ It inherits read-only contents permission and workflow cancellation, pins Bun
 The required `test` summary depends on this job and reads its result; failure,
 cancellation or a code-change skip therefore fails the summary.
 
-Build Check has 13 jobs. The ten code jobs include `journal-conformance` and
-`package-contracts`, which runs `bun run test:release-package-contracts`
-independently of `test-be`. The `test` summary lists 12 dependencies and 12
-results, including `changes` and the independently path-gated `test-visual`
-job. The workspace CI manifest must model the additional job and run steps.
+### Shared tests [EXISTS]
+
+`build-check.yml` calls `shared-tests.yml` only for code changes. Its required
+`Test (unit + E2E guardrails)` summary checks the call alongside change detection,
+journal, E2E setup, shards and report, visual scope and build. The called workflow
+requires all six results: frontend shards, merged report, guardrails, backend,
+package contracts and quality (full lint, typechecks and RPC tests). A failed,
+cancelled or skipped lane fails the call. Only callers own concurrency: Build Check
+cancels superseded runs and Publish Release never cancels a running release.
+
+`publish-release.yml` calls the same jobs after version calculation and validated
+notes. On dispatch the quality job compares the calculated version with the
+manifest. Shared jobs restore caches without saving them. Only the temporary
+Vitest blobs are uploaded inside the call. Debian verification still precedes
+release assets, federation and publication. `publish-deb.yml` stays separate:
+manual recovery tests the resolved release commit, not the dispatch commit.
 
 These two rules govern how multi-repo efforts land. They COMPLEMENT — never replace
 — the root workflow rules (`../AGENTS.md` Rules A–E) and CeraUI's testing gate.
@@ -94,10 +105,9 @@ descendant cases and receipt-set test with zero skips or failures. The checker
 unit tests run separately from backend discovery. Add future kernel files to both
 the manifest and `apps/backend/tsconfig.tests.json`.
 
-Publish Release keeps frontend unit tests first and enables unprivileged user
-namespaces before package and backend contracts. Its release/package gate mirrors
-the Build Check sender fixture and runs the opt-in netns cases separately,
-including rootful UID routing, so the bundled backend run's skips are covered.
+Each frontend shard starts on a fresh runner. The package and backend jobs
+enable user namespaces independently. The backend job exports the pinned sender
+before the suite and runs isolated netns and rootful UID routing afterwards.
 
 Four further Build Check facts, all landed 2026-08-14:
 
@@ -147,7 +157,7 @@ per-job run-step digests with SET EQUALITY and fail on anything unmodeled.
 also carried five unrelated seconds-long gates. It is now a static four-way shard
 matrix plus two sibling jobs, and five properties of that split are load-bearing:
 
-- **`test` is unchanged; the shard scripts are additive.** `test:ci-shard` and
+- **The local frontend `test` is unchanged; the shard scripts are additive.** `test:ci-shard` and
   `test:ci-merge` are CI-only; `bun run --filter frontend test` still runs the
   whole suite plus the preflight locally. Do not "unify" them — a developer running
   the local script must not need a `VITEST_SHARD` in their environment.

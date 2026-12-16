@@ -63,7 +63,7 @@ bun run test:release-package-contracts
 | MOCK SUBSYSTEM / DEVICE STATS | [Contract 9](docs/agents/mock-subsystem.md); [Contract 10](docs/agents/device-stats.md) |
 | HARDWARE PREVIEW ENCODE / DEVICE DETECTION + KIOSK EMULATION SAFETY | [Contract 11](docs/agents/hardware-preview-encode.md); [Contract 12](docs/agents/device-detection-kiosk-emulation-safety.md) |
 | DEP BASELINE (as of 2026-11) / LOCAL DEV: CONTROL-CHANNEL OVERRIDE | [Contract 13](docs/agents/dep-baseline-as-of-2026-11.md); [Contract 14](docs/agents/local-dev-control-channel-override.md) |
-| CONVENTIONS / Release & CI rules | [Contract 15](docs/agents/conventions.md); [Contract 16](docs/agents/release-ci-rules.md) |
+| CONVENTIONS / Release & CI rules (shared-tests.yml and callers) | [Contract 15](docs/agents/conventions.md); [Contract 16](docs/agents/release-ci-rules.md) |
 | BUN-NATIVE CONVENTIONS (as of 2026-06) / CAPABILITY CONSUMER | [Contract 17](docs/agents/bun-native-conventions-as-of-2026-06.md); [Contract 18](docs/agents/capability-consumer.md) |
 | THE GATES HAVE AN OPERATOR SURFACE / HOTSPOT QR SURFACE — ONE QR, AND IT IS ESCAPED | [Contract 19](docs/agents/the-gates-have-an-operator-surface.md); [Contract 20](docs/agents/hotspot-qr-surface-one-qr-and-it-is-escaped.md) |
 | STREAMING BACKEND QUALITY / INGEST HARDENING | [Contract 21](docs/agents/streaming-backend-quality.md); [Contract 22](docs/agents/ingest-hardening.md) |
