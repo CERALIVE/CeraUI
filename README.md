@@ -734,6 +734,7 @@ This is not a claim of full board qualification.
 **AMD64**: Intel N100/N200 Mini PCs, standard x86 computers
 
 See [BUILD_PIPELINE.md](docs/BUILD_PIPELINE.md) for full build documentation.
+Start `release_notes` with the summary, not the version title GitHub already shows.
 
 ## Documentation
 

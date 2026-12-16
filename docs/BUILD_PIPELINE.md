@@ -196,7 +196,14 @@ The build pipeline runs manually via workflow dispatch.
    - Outputs version, tag, and beta status
 
 2. **prepare-release-body**
-   - Leads with the supplied Markdown under **Release Notes**. Blank input uses
+   - GitHub shows the release title. Start `release_notes` with a summary and
+     use `##` for sections. The body adds no title or **Release Notes** heading.
+     Preflight rejects a first heading that starts with the release version
+     (with or without `CeraUI`) if no visible text comes before it. Spacers,
+     comments, inline formatting and punctuation after the version do not
+     hide a duplicate. A summary paragraph can start with the version.
+     Beta and stable versions are distinct. Accepted Markdown is preserved.
+   - Blank input uses
      GitHub's **What's Changed** list of merged PR titles and numbers since the
      nearest CeraUI CalVer tag on the dispatch commit's first-parent history.
      If there is no such tag, GitHub chooses its initial range. If there are

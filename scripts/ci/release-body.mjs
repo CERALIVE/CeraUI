@@ -10,6 +10,28 @@ function command(args) {
 	return spawnSync(args, { env: process.env, stdin: 'ignore', timeout: 30_000 });
 }
 
+function visibleText(text) {
+	// Raw HTML blocks retain character references that Markdown normally decodes.
+	return text
+		.replace(/&(?:#\d+|#x[\da-f]+|[a-z]\w*);/gi, (entity) =>
+			markdown.html(entity).replace(/^<p>|<\/p>\n$/g, ''),
+		)
+		.replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+		.trim();
+}
+
+function openingVersion(html) {
+	// Keep only heading boundaries so spacers cannot hide the first title.
+	const text = html.replace(/<!--.*?-->|<(?:"[^"]*"|'[^']*'|[^"'<>])*>/gs, (tag) =>
+		/^<\/?h[1-6](?=[\s>])/i.test(tag) ? '<h>' : '',
+	);
+	const [before, heading] = text.split('<h>', 2);
+	if (!heading || visibleText(before)) return;
+	const title = visibleText(heading);
+	// Include the beta suffix before treating punctuation as a title separator.
+	return title.match(/^(?:CeraUI\s+)?v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?=$|[\s\p{P}])/iu)?.[1];
+}
+
 function generateNotes() {
 	const tags = command(['git', 'tag', '--list']);
 	if (!tags.success) throw new Error('Could not list release tags');
@@ -67,7 +89,6 @@ try {
 			`${source} line ${detailsLine + 1}: <details> tags are reserved for the Dependencies section`,
 		);
 	}
-	const description = supplied ? `## 📝 Release Notes\n\n${notes}` : notes;
 	const beta =
 		IS_BETA === 'true'
 			? '> ⚠️ **This is a beta release.** It may contain bugs or incomplete features. Use in production at your own risk.\n\n'
@@ -100,12 +121,17 @@ ${beta}**Release Date:** ${date}
 ${dependencies}
 </details>
 `;
-	const body = `# CeraUI ${TAG}\n\n${description}\n\n${tail}`;
+	const body = `${notes}\n\n${tail}`;
 	if (body.length > bodyLimit) {
 		throw new Error(`Release body exceeds ${bodyLimit} UTF-16 code units; shorten release_notes`);
 	}
+	const html = markdown.html(body);
+	const version = openingVersion(html);
+	if (supplied && version && `v${version}` === TAG) {
+		throw new Error(`Remove the CeraUI ${TAG} heading from release_notes; GitHub shows it already`);
+	}
 	// A fence still open at the document boundary would consume the generated tail.
-	if (!markdown.html(body).endsWith(markdown.html(tail))) {
+	if (!html.endsWith(markdown.html(tail))) {
 		throw new Error('Release notes have an unclosed code fence or HTML block before Dependencies');
 	}
 	await write(outputPath, body);

@@ -44,7 +44,12 @@ test('release reads the validated artifact without generating notes again', () =
 });
 
 const maintainerNotes =
-	'The audio meter now follows the running source.\n\n- Keeps idle HDMI quiet.';
+	'The audio meter now follows the running source.\n\n## Audio\n\n- Keeps idle HDMI quiet.';
+const laterHeading = '<!-- draft -->\n\nSummary.\n\n## **CeraUI v2026.11.4**';
+const versionSummary = 'CeraUI v2026.11.4 is ready.\n\n## CeraUI v2026.11.4: Highlights';
+const visibleEntity = '<p>&amp;</p>\n\n# CeraUI v2026.11.4';
+const otherHeading = '## Changes\n\n## CeraUI v2026.11.4';
+const betaHeading = '# CeraUI v2026.11.4-beta.1: Highlights';
 const mergedPrs = [
 	"## What's Changed",
 	'* Keep the audio meter on its running source by @contributor in https://github.com/CERALIVE/CeraUI/pull/683',
@@ -66,7 +71,7 @@ const specialNotes = [
 	'',
 ].join('\n');
 
-async function runBody(input, { prNotes, firstRelease = false } = {}) {
+async function runBody(input, { prNotes, firstRelease = false, version = '2026.11.4' } = {}) {
 	const work = mkdtempSync(join(tmpdir(), 'release-body-'));
 	try {
 		const env = {
@@ -77,10 +82,10 @@ async function runBody(input, { prNotes, firstRelease = false } = {}) {
 			GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
 			GIT_COMMITTER_NAME: 'Fixture',
 			GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
-			IS_BETA: 'false',
+			IS_BETA: String(version.includes('-beta.')),
 			RELEASE_NOTES: input,
-			TAG: 'v2026.11.4',
-			VERSION: '2026.11.4',
+			TAG: `v${version}`,
+			VERSION: version,
 			PR_NOTES: prNotes ?? 'unexpected',
 			PR_ENVELOPE: JSON.stringify({ name: 'v2026.11.4', body: prNotes }),
 			FIRST_RELEASE: String(firstRelease),
@@ -166,8 +171,14 @@ fi
 }
 
 test.each([
-	['maintainer notes', maintainerNotes, {}, `## 📝 Release Notes\n\n${maintainerNotes}`],
-	['special characters', specialNotes, {}, `## 📝 Release Notes\n\n${specialNotes}`],
+	['maintainer notes', maintainerNotes, {}, maintainerNotes],
+	['special characters', specialNotes, {}, specialNotes],
+	['another version', '## CeraUI v2026.11.40', {}, '## CeraUI v2026.11.40'],
+	['a beta heading for a stable release', betaHeading, {}, betaHeading],
+	['a later version heading', laterHeading, {}, laterHeading],
+	['a version-led paragraph', versionSummary, {}, versionSummary],
+	['a visible entity', visibleEntity, {}, visibleEntity],
+	['a different first heading', otherHeading, {}, otherHeading],
 	['empty input', '', { prNotes: mergedPrs }, mergedPrs],
 	['blank input', ' \t\n', { prNotes: mergedPrs }, mergedPrs],
 	['first release', '', { prNotes: mergedPrs, firstRelease: true }, mergedPrs],
@@ -180,11 +191,38 @@ test.each([
 ])('release body with %s leads with changes', async (_label, input, options, description) => {
 	const { body, code, error } = await runBody(input, options);
 	expect(code, error).toBe(0);
-	expect(body.startsWith(`# CeraUI v2026.11.4\n\n${description}\n\n`)).toBe(true);
+	const [changes] = body.split('\n\n---\n');
+	expect(changes).toBe(description);
 	const [intro, inventory] = body.split('<details>\n<summary>Dependencies</summary>\n\n');
 	expect(intro).not.toContain('## 📦 Downloads');
 	expect(inventory).toContain('## 📦 Downloads\n\n');
 	expect(inventory).toEndWith(`\n${dependencyTree}\n</details>\n`);
+});
+
+test.each([
+	['# CeraUI v2026.11.4', '2026.11.4'],
+	['\r\n  ## CeraUI 2026.11.4 ##', '2026.11.4'],
+	['# **CeraUI v2026.11.4**', '2026.11.4'],
+	['# CeraUI `v2026.11.4`', '2026.11.4'],
+	['# `v2026.11.4` styled', '2026.11.4'],
+	['<!-- draft -->\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<br>\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<br/>\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<br />\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<p></p>\n\n<div></div>\n\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<div class="space"><p>&nbsp;&#160;&#x200B;</p></div>\n\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<!-- <h2>Draft</h2> -->\n\n<hr>\n\n# **CeraUI v2026.11.4**', '2026.11.4'],
+	['\n<!-- a\nb -->\n\n&nbsp;\n\n<!-- c -->\n\n# **CeraUI v2026.11.4**', '2026.11.4'],
+	['# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['# CeraUI v2026.11.4!', '2026.11.4'],
+	[betaHeading, '2026.11.4-beta.1'],
+	['# CeraUI v2026.11.4-beta.1 (Beta)', '2026.11.4-beta.1'],
+])('preflight rejects a duplicate release title: %s', async (title, version) => {
+	const { body, code, error } = await runBody(`${title}\r\n\r\n${maintainerNotes}`, { version });
+	expect(code).toBe(1);
+	expect(error).toContain('release_notes');
+	expect(error).toContain(`v${version}`);
+	expect(body).toBeNull();
 });
 
 test.each([
