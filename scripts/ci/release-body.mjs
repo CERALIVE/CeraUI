@@ -104,8 +104,10 @@ ${dependencies}
 		throw new Error(`Release body exceeds ${bodyLimit} UTF-16 code units; shorten release_notes`);
 	}
 	const html = markdown.html(body);
-	const title = html.match(/^<h[1-6]>CeraUI\s+v?([^<\s]+)(?: \(Beta\))?<\/h[1-6]>/i);
-	if (supplied && title && `v${title[1]}` === TAG) {
+	const heading = html.match(/^<h[1-6]>(.*?)<\/h[1-6]>/s)?.[1];
+	const title = heading?.replace(/<[^>]+>/g, '').trim();
+	const version = title?.match(/^(?:CeraUI\s+)?v?(\S+)/i)?.[1];
+	if (supplied && version && `v${version}` === TAG) {
 		throw new Error(`Remove the CeraUI ${TAG} heading from release_notes; GitHub shows it already`);
 	}
 	// A fence still open at the document boundary would consume the generated tail.
