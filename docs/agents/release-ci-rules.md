@@ -18,7 +18,8 @@ cancellation or a code-change skip therefore fails the summary.
 journal, E2E setup, shards and report, visual scope and build. The called workflow
 requires all six results: frontend shards, merged report, guardrails, backend,
 package contracts and quality (full lint, typechecks and RPC tests). A failed,
-cancelled or skipped lane fails the call. Only a PR can cancel a shared run.
+cancelled or skipped lane fails the call. Only callers own concurrency: Build Check
+cancels superseded runs and Publish Release never cancels a running release.
 
 `publish-release.yml` calls the same jobs after version calculation and validated
 notes. On dispatch the quality job compares the calculated version with the

@@ -9,6 +9,7 @@ const matrixShard = expression('matrix.shard');
 const matrixTotal = expression('matrix.total');
 // The FE unit lane is sharded STATICALLY. The workspace CI manifest models each
 // leg by literal id, so the shard list is a contract, not a tuning knob.
+const sharedBun = 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6';
 const FE_SHARDS = [1, 2, 3, 4];
 const FE_SHARD_SPEC = `${matrixShard}/${FE_SHARDS.length}`;
 const FE_BLOB_ARTIFACT = `vitest-blob-${matrixShard}`;
@@ -702,7 +703,7 @@ function assertPackageSplit(root, backendSteps) {
 		},
 		{
 			name: 'Setup Bun',
-			uses: 'oven-sh/setup-bun@v2',
+			uses: sharedBun,
 			with: { 'bun-version': '1.4.5', 'no-cache': true },
 		},
 		{
@@ -1122,6 +1123,7 @@ export function assertBuildCheckGraph(document) {
 			`${id} change gate`,
 		);
 		assertExact(job['continue-on-error'], undefined, `${id} failure policy`);
+		assertExact(findStep(job.steps, 'Setup Bun', id).uses, sharedBun, `${id} setup-bun pin`);
 		if (id !== 'merge-fe-reports') assertExact(job.needs, undefined, `${id}.needs`);
 	}
 	assertList(jobs.verify.needs, SHARED_JOBS, 'verify.needs');

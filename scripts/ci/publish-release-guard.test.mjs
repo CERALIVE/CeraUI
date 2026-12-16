@@ -361,10 +361,10 @@ test('release calls the same gated tests after approval and validated notes', ()
 		with: { 'release-version': expression('needs.calculate-version.outputs.version') },
 	});
 	expect(buildCheck.jobs['shared-tests'].uses).toBe(call.uses);
-	expect(shared.concurrency['cancel-in-progress']).toBe(
-		expression("github.event_name == 'pull_request'"),
-	);
-	expect(shared.concurrency.group).not.toBe(workflow.concurrency.group);
+	expect(shared.concurrency).toBeUndefined();
+	const group = `${expression('github.workflow')}-${expression('github.ref')}`;
+	expect(workflow.concurrency).toEqual({ group, 'cancel-in-progress': false });
+	expect(buildCheck.concurrency).toEqual({ group, 'cancel-in-progress': true });
 	const writes = Object.values(shared.jobs).flatMap((job) => job.steps.filter(publishes));
 	expect(writes).toHaveLength(1);
 	expect(writes[0].uses).toBe('actions/upload-artifact@v7');

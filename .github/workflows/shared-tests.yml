@@ -10,11 +10,6 @@ on:
 permissions:
   contents: read
 
-# Never share a concurrency group with the caller or cancel a release.
-concurrency:
-  group: shared-tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
   NODE_VERSION: "26"
 
@@ -43,7 +38,7 @@ jobs:
           fetch-depth: 0 # old-tab-config-clear.test.ts runs a historical commit's handler.
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
@@ -92,7 +87,7 @@ jobs:
           path: CeraUI
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
@@ -132,7 +127,7 @@ jobs:
           path: CeraUI
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
@@ -210,7 +205,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
@@ -350,7 +345,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
@@ -398,7 +393,7 @@ jobs:
           path: CeraUI
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
           no-cache: true
