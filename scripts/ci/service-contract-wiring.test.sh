@@ -15,8 +15,10 @@ test -x scripts/ci/run-service-contract.sh || {
   exit 1
 }
 
-grep -Fq -- '- name: Mock device attach service contract' .github/workflows/build-check.yml
-grep -Fq 'run: bun run test:service-contract' .github/workflows/build-check.yml
-grep -Fq -- '- name: Run service contract' .github/workflows/publish-release.yml
+grep -Fq -- '- name: Mock device attach service contract' .github/workflows/shared-tests.yml
+grep -Fq 'run: bun run test:service-contract' .github/workflows/shared-tests.yml
+for caller in build-check publish-release; do
+  grep -Fq 'uses: ./.github/workflows/shared-tests.yml' ".github/workflows/$caller.yml"
+done
 
 printf 'PASS: mock-device-attach service contract is package-addressable and CI-gated\n'

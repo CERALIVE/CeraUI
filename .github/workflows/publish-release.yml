@@ -238,145 +238,10 @@ jobs:
           if-no-files-found: error
 
   release-package-contracts:
-    name: Release/package contracts
-    runs-on: ubuntu-latest
     needs: [calculate-version, prepare-release-body]
-    steps:
-      - name: Checkout CeraUI
-        uses: actions/checkout@v7
-        with:
-          path: CeraUI
-          fetch-depth: 0 # This job runs the same history-dependent backend suite as Build Check.
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-          no-cache: true
-
-      - name: Restore Bun install cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-store-${{ hashFiles('CeraUI/bun.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-store-
-
-      - name: Install dependencies
-        working-directory: CeraUI
-        run: bun install --frozen-lockfile
-
-      # FIRST, and that ordering is the point. Several frontend specs render a
-      # full dialog SYNCHRONOUSLY against vitest's 5 s default, so they are
-      # sensitive to how loaded the runner already is. Run after this job's .deb
-      # builds and lint, the heaviest of them took 5480-5544 ms and timed out on
-      # two consecutive release dispatches — while the same commit passed in
-      # build-check, whose test-fe job runs vitest immediately after `bun install`
-      # on a fresh runner. This reproduces those conditions exactly: nothing but
-      # checkout, Bun and install precede it. Do not move it below the packaging
-      # steps, and do not "tidy" the ruby/fpm install back above it.
-      - name: Frontend unit tests (vitest)
-        working-directory: CeraUI
-        run: bun run --filter frontend test
-
-      - name: Restore Ruby gems cache (fpm)
-        uses: actions/cache/restore@v6
-        with:
-          path: /var/lib/gems
-          key: ${{ runner.os }}-ruby-gems-fpm-v1
-          restore-keys: |
-            ${{ runner.os }}-ruby-gems-fpm-
-
-      # Two of the contracts this job runs BUILD a .deb to inspect its payload
-      # (deb-reconciler-staging, deb-sourcemap-policy), so fpm is a dependency of
-      # the gate itself — not only of build-debian-package, which installs it
-      # separately and runs later.
-      - name: Install Ruby and FPM
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ruby-dev gcc g++
-          sudo gem install --no-document fpm
-
-      # Both the package mount fixture and the backend kernel tests need real user namespaces.
-      - name: Enable unprivileged user namespaces (Ubuntu AppArmor restriction)
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Run release/package contracts
-        working-directory: CeraUI
-        run: bun run test:release-package-contracts
-
-      - name: Verify package version matches release
-        working-directory: CeraUI
-        env:
-          RELEASE_VERSION: ${{ needs.calculate-version.outputs.version }}
-        run: |
-          PACKAGE_VERSION="$(bun -p 'require("./package.json").version')"
-          test "$PACKAGE_VERSION" = "$RELEASE_VERSION" || {
-            echo "::error::package.json version ${PACKAGE_VERSION} does not match release ${RELEASE_VERSION}"
-            exit 1
-          }
-
-      - name: Lint and typecheck
-        working-directory: CeraUI
-        run: bun run lint
-
-      - name: Prepare backend test runtime directories
-        run: sudo install -d -o "$(id -u)" -g "$(id -g)" /run/ceralive /var/run/bcrpt
-
-      - name: Run service contract
-        working-directory: CeraUI
-        run: bun run test:service-contract
-
-      # The live-producer contract skips unless this verified sender is exported.
-      - name: Prepare pinned srtla-send runtime
-        working-directory: CeraUI
-        run: |
-          set -euo pipefail
-          package_dir="dist/ci-packages"
-          package_path="$package_dir/srtla_4.2.0_amd64.deb"
-          runtime_root="dist/ci-runtime"
-          mkdir -p "$package_dir" "$runtime_root"
-
-          curl --fail --location --silent --show-error \
-            --output "$package_path" \
-            https://github.com/CERALIVE/srtla-send-rs/releases/download/v4.2.0/srtla_4.2.0_amd64.deb
-          printf '%s  %s\n' \
-            ec6ed389cf80c472dd1ebf3d8fd820c3bd1517517d54fbf24420322a7affd14f \
-            "$package_path" | sha256sum --check
-          test "$(dpkg-deb --field "$package_path" Package)" = srtla
-          test "$(dpkg-deb --field "$package_path" Version)" = 4.2.0
-          test "$(dpkg-deb --field "$package_path" Architecture)" = amd64
-          dpkg-deb --extract "$package_path" "$runtime_root"
-          test -f "$runtime_root/usr/bin/srtla_send"
-
-      - name: Export the live sender binary
-        working-directory: CeraUI
-        run: |
-          set -euo pipefail
-          runtime_bin="$GITHUB_WORKSPACE/CeraUI/dist/ci-runtime/usr/bin/srtla_send"
-          chmod +x "$runtime_bin"
-          test -x "$runtime_bin"
-          echo "SRTLA_SEND_BIN=$runtime_bin" >> "$GITHUB_ENV"
-
-      # The frontend suite already ran above on a fresh runner.
-      - name: Run unit tests
-        working-directory: CeraUI
-        run: |
-          bun run --filter @ceraui/rpc test
-          bun run --filter @ceraui/i18n test
-          bun run --filter backend test
-
-      # The bundled run skips these opt-in cases; the statistical tests need CPU headroom.
-      - name: netns-semantics (isolated — statistical assertions need CPU headroom)
-        working-directory: CeraUI
-        env:
-          CERALIVE_NETNS_ISOLATED: "1"
-        run: bun test apps/backend/src/tests/uplink-steering-netns.test.ts apps/backend/src/tests/uplink-shaper-netns.test.ts apps/backend/src/tests/update-transport-netns.test.ts
-
-      # The UID-routing fixture needs a nonzero UID in a private rootful network namespace.
-      - name: update UID routing (rootful netns)
-        working-directory: CeraUI
-        run: sudo -n unshare -n env CERALIVE_NETNS_ISOLATED=1 "$(command -v bun)" test apps/backend/src/tests/update-transport-pin-netns.test.ts
+    uses: ./.github/workflows/shared-tests.yml
+    with:
+      release-version: ${{ needs.calculate-version.outputs.version }}
 
   build-ceraui-system:
     name: Build CeraUI Full System
@@ -688,10 +553,11 @@ jobs:
         with:
           path: CeraUI
 
-      - name: Download all artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@v8
         with:
           path: release-assets
+          pattern: '{release-body,ceraui-system-*,ceraui-debian}'
 
       - name: Prepare release assets
         run: |

@@ -35,6 +35,7 @@ test('release reads the validated artifact without generating notes again', () =
 	expect(requiresSuccess(store)).toBe(true);
 	expect(store.with['if-no-files-found']).toBe('error');
 	expect(releaseSteps.indexOf(download)).toBeLessThan(releaseSteps.indexOf(publish));
+	expect(download.with.pattern).toBe('{release-body,ceraui-system-*,ceraui-debian}');
 	expect(download.with['merge-multiple']).not.toBe(true);
 	expect(publish.with.body_path).toBe(
 		`${download.with.path}/${store.with.name}/${store.with.path}`,
@@ -293,7 +294,9 @@ function publishes(step) {
 }
 
 test('release publishers and artifact uploads wait for successful commit approval', () => {
-	const publishers = Object.entries(workflow.jobs).filter(([, job]) => job.steps.some(publishes));
+	const publishers = Object.entries(workflow.jobs).filter(([, job]) =>
+		(job.steps ?? []).some(publishes),
+	);
 	expect(publishers.map(([name]) => name)).toEqual(
 		expect.arrayContaining(['publish-federation', 'create-release', 'dispatch-apt-reindex']),
 	);
@@ -308,7 +311,7 @@ test('release publishers and artifact uploads wait for successful commit approva
 test('every publisher waits for validated notes before uploading or dispatching', () => {
 	expect([workflow.jobs['release-package-contracts'].needs].flat()).toContain(gate);
 	const publishers = Object.entries(workflow.jobs).filter(
-		([name, job]) => name !== preflight && job.steps.some(publishes),
+		([name, job]) => name !== preflight && (job.steps ?? []).some(publishes),
 	);
 	expect(publishers.map(([name]) => name)).toEqual(
 		expect.arrayContaining([
@@ -338,23 +341,77 @@ test('release tests built federation assets before signing', () => {
 	expect(federation[assets]['continue-on-error']).toBeUndefined();
 });
 
-const releaseTestSteps = workflow.jobs['release-package-contracts'].steps;
+const shared = YAML.parse(
+	await file(new URL('../../.github/workflows/shared-tests.yml', import.meta.url)).text(),
+);
+const releaseTestSteps = shared.jobs['test-be'].steps;
 const backendUnitIndex = releaseTestSteps.findIndex((step) =>
-	step.run?.split('\n').includes('bun run --filter backend test'),
+	step.run
+		?.split('\n')
+		.includes(
+			'bun run --filter backend test -- --reporter=junit --reporter-outfile=dist/backend-junit.xml',
+		),
 );
 
+test('release calls the same gated tests after approval and validated notes', () => {
+	const call = workflow.jobs['release-package-contracts'];
+	expect(call).toEqual({
+		needs: [gate, preflight],
+		uses: './.github/workflows/shared-tests.yml',
+		with: { 'release-version': expression('needs.calculate-version.outputs.version') },
+	});
+	expect(buildCheck.jobs['shared-tests'].uses).toBe(call.uses);
+	expect(shared.concurrency['cancel-in-progress']).toBe(
+		expression("github.event_name == 'pull_request'"),
+	);
+	expect(shared.concurrency.group).not.toBe(workflow.concurrency.group);
+	const writes = Object.values(shared.jobs).flatMap((job) => job.steps.filter(publishes));
+	expect(writes).toHaveLength(1);
+	expect(writes[0].uses).toBe('actions/upload-artifact@v7');
+	expect(writes[0].with.path).toBe('CeraUI/apps/frontend/.vitest/blob');
+});
+
+test('release checks its version, full lint and RPC suite', () => {
+	const steps = shared.jobs.quality.steps;
+	const version = steps.find((step) => step.name === 'Verify package version matches release');
+	expect(version.if).toBe(expression("github.event_name == 'workflow_dispatch'"));
+	expect(version.env.RELEASE_VERSION).toBe(expression('inputs.release-version'));
+	expect(version['continue-on-error']).toBeUndefined();
+	for (const run of ['bun run lint', 'bun run --filter @ceraui/rpc test']) {
+		const step = steps.find((step) => step.run === run);
+		expect(step.if).toBeUndefined();
+		expect(step['continue-on-error']).toBeUndefined();
+	}
+});
+
+test('shared summary rejects any failed, cancelled, skipped or missing lane', () => {
+	const [step] = shared.jobs.verify.steps;
+	expect(step.env.RESULTS).toBe(expression('toJSON(needs.*.result)'));
+	expect(step.if).toBeUndefined();
+	expect(step['continue-on-error']).toBeUndefined();
+	const results = shared.jobs.verify.needs.map(() => 'success');
+	for (const state of ['success', 'failure', 'cancelled', 'skipped', undefined]) {
+		const values = results.slice(1);
+		if (state) values.push(state);
+		const run = spawnSync(['bash', '-ec', step.run], { env: { RESULTS: JSON.stringify(values) } });
+		expect(run.exitCode === 0).toBe(state === 'success');
+	}
+});
+
 test('release enables unprivileged namespaces before package and backend contracts', () => {
-	const enable = releaseTestSteps.findIndex(
-		(step) => step.run === 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
-	);
-	const packages = releaseTestSteps.findIndex(
-		(step) => step.run === 'bun run test:release-package-contracts',
-	);
-	expect(enable).toBeGreaterThanOrEqual(0);
-	expect(packages).toBeGreaterThan(enable);
-	expect(backendUnitIndex).toBeGreaterThan(enable);
-	expect(releaseTestSteps[enable].if).toBeUndefined();
-	expect(releaseTestSteps[enable]['continue-on-error']).toBeUndefined();
+	const packages = shared.jobs['package-contracts'].steps;
+	for (const [steps, index] of [
+		[packages, packages.findIndex((step) => step.run === 'bun run test:release-package-contracts')],
+		[releaseTestSteps, backendUnitIndex],
+	]) {
+		const enable = steps.findIndex(
+			(step) => step.run === 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
+		);
+		expect(enable).toBeGreaterThanOrEqual(0);
+		expect(index).toBeGreaterThan(enable);
+		expect(steps[enable].if).toBeUndefined();
+		expect(steps[enable]['continue-on-error']).toBeUndefined();
+	}
 });
 
 const buildCheck = YAML.parse(
@@ -367,12 +424,25 @@ test.each([
 	['netns-semantics (isolated — statistical assertions need CPU headroom)', 'after'],
 	['update UID routing (rootful netns)', 'after'],
 ])('release runs %s %s bundled backend tests, as in Build Check', (name, order) => {
-	const reference = buildCheck.jobs['test-be'].steps.find((step) => step.name === name);
+	expect(buildCheck.jobs['shared-tests'].uses).toBe(
+		workflow.jobs['release-package-contracts'].uses,
+	);
 	const index = releaseTestSteps.findIndex((step) => step.name === name);
-	expect(reference).toBeDefined();
 	expect(index).toBeGreaterThanOrEqual(0);
 	expect(backendUnitIndex).toBeGreaterThanOrEqual(0);
-	expect(releaseTestSteps[index]).toEqual(reference);
+	const step = releaseTestSteps[index];
+	expect(step.if).toBeUndefined();
+	expect(step['continue-on-error']).toBeUndefined();
+	if (name.startsWith('netns-semantics')) {
+		expect(step.env.CERALIVE_NETNS_ISOLATED).toBe('1');
+		expect(step.run).toBe(
+			'bun test apps/backend/src/tests/uplink-steering-netns.test.ts apps/backend/src/tests/uplink-shaper-netns.test.ts apps/backend/src/tests/update-transport-netns.test.ts',
+		);
+	}
+	if (name.startsWith('update UID'))
+		expect(step.run).toBe(
+			'sudo -n unshare -n env CERALIVE_NETNS_ISOLATED=1 "$(command -v bun)" test apps/backend/src/tests/update-transport-pin-netns.test.ts',
+		);
 	expect(order === 'before' ? index < backendUnitIndex : index > backendUnitIndex).toBe(true);
 });
 
@@ -414,7 +484,7 @@ test('no release publication can bypass the Debian verification job', () => {
 		.filter(
 			([name, job]) =>
 				name !== debJobId &&
-				job.steps.some(
+				(job.steps ?? []).some(
 					(step) =>
 						publishes(step) &&
 						!(

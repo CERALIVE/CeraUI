@@ -5,6 +5,7 @@ set -euo pipefail
 release_workflow=".github/workflows/publish-release.yml"
 deb_workflow=".github/workflows/publish-deb.yml"
 build_check_workflow=".github/workflows/build-check.yml"
+shared_workflow=".github/workflows/shared-tests.yml"
 package_manifest="package.json"
 contract_runner="scripts/build/release-package-contracts.sh"
 temp_dir="$(mktemp -d)"
@@ -153,17 +154,17 @@ require_file_contract "$contract_runner" 'bash scripts/ci/service-contract-wirin
   'named release/package contract command must run service wiring tests'
 require_file_contract "$contract_runner" 'bash scripts/build/release-input-security.test.sh' \
   'named release/package contract command must run the input-security test'
-require_file_contract "$build_check_workflow" 'run: bun run test:release-package-contracts' \
+require_file_contract "$build_check_workflow" 'uses: ./.github/workflows/shared-tests.yml' \
   'required Build Check must run the named release/package contract command'
 require_file_contract "$release_workflow" '  release-package-contracts:' \
   'primary release workflow must define a release/package contract gate'
 require_file_contract "$release_workflow" 'needs: [calculate-version, release-package-contracts]' \
   'primary release builds must depend on the release/package contract gate'
-require_file_contract "$release_workflow" 'run: bun run test:release-package-contracts' \
+require_file_contract "$shared_workflow" 'run: bun run test:release-package-contracts' \
   'primary release contract gate must run the named package command'
-require_file_contract "$release_workflow" '- name: Verify package version matches release' \
+require_file_contract "$shared_workflow" '- name: Verify package version matches release' \
   'primary release contract gate must reject a package.json version mismatch'
-require_file_contract "$release_workflow" 'PACKAGE_VERSION="$(bun -p' \
+require_file_contract "$shared_workflow" 'PACKAGE_VERSION="$(bun -p' \
   'primary release package version must be read with the pinned Bun runtime'
 require_file_contract "$release_workflow" 'FORCE_VERSION_INPUT: ${{ inputs.force_version }}' \
   'primary force_version must enter calculate-version through env'
@@ -209,7 +210,7 @@ if grep -Fq 'github.ref_protected' "$release_workflow" "$deb_workflow"; then
   exit 1
 fi
 
-assert_release_quality_gate "$release_workflow" 'build-ceraui-system'
+extract_job_block "$release_workflow" release-package-contracts | grep -Fx '    uses: ./.github/workflows/shared-tests.yml'
 assert_release_quality_gate "$deb_workflow" 'build-deb'
 assert_recovery_gate_uses_resolved_commit
 
@@ -224,13 +225,9 @@ for job in build-ceraui-system build-debian-package publish-federation; do
   fi
 done
 
-release_contract_job="$(grep -n '^  release-package-contracts:' "$release_workflow" | cut -d: -f1)"
-first_release_build="$(grep -n '^  build-ceraui-system:' "$release_workflow" | cut -d: -f1)"
-package_version_guard="$(grep -n -- '- name: Verify package version matches release' "$release_workflow" | cut -d: -f1)"
-if ((package_version_guard <= release_contract_job || package_version_guard >= first_release_build)); then
-  printf 'package.json version validation must run inside the primary release contract gate\n' >&2
-  exit 1
-fi
+extract_job_block "$shared_workflow" quality | grep -F -- '- name: Verify package version matches release'
+extract_job_block "$shared_workflow" quality | grep -Fx '        run: bun run lint'
+extract_job_block "$shared_workflow" test-be | grep -F 'sudo install -d -o "$(id -u)" -g "$(id -g)" /run/ceralive /var/run/bcrpt'
 
 # The shared contract checks the exact package-contracts steps, code gate,
 # summary and absence of packaging in test-be. Job order in YAML is irrelevant.
@@ -253,7 +250,7 @@ grep -Fq 'needs: [calculate-version, create-release]' "$release_workflow"
 grep -Fq 'event-type: apt-reindex' "$release_workflow"
 grep -Fq '"channel":"stable"' "$release_workflow"
 grep -Fq "if: success() && needs.calculate-version.outputs.is_beta != 'true'" "$release_workflow"
-grep -Fq 'test "$PACKAGE_VERSION" = "$RELEASE_VERSION"' "$release_workflow"
+grep -Fq 'test "$PACKAGE_VERSION" = "$RELEASE_VERSION"' "$shared_workflow"
 grep -Fq 'workflow_dispatch:' "$deb_workflow"
 grep -Fq 'tag must equal v<version>' "$deb_workflow"
 require_deb_contract 'commit: ${{ steps.release.outputs.commit }}' \

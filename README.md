@@ -429,6 +429,9 @@ rather than a false Cam Link identity. Both consumers now pin published bindings
 [![CI](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml)
 [![Release](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml)
 
+Build Check and Publish Release use the same [parallel test jobs](.github/workflows/shared-tests.yml),
+including four frontend shards and a merged report. See [release gates](docs/agents/release-ci-rules.md).
+
 Build Check includes a path-filtered visual subset in a digest-pinned container.
 See [Visual CI](docs/VISUAL-CI.md) for its scope and baseline recording procedure.
 The eight functional E2E lanes verify complete test membership; see

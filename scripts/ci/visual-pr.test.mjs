@@ -236,7 +236,7 @@ for (const [code, visual, overrides, expected] of [
 	['true', 'true', { 'test-visual': 'failure' }, 1],
 	['true', 'false', { 'test-visual': 'cancelled' }, 1],
 	['true', 'true', { 'test-visual': 'skipped' }, 1],
-	['true', 'false', { 'test-be': 'skipped', 'test-visual': 'skipped' }, 1],
+	['true', 'false', { 'shared-tests': 'skipped', 'test-visual': 'skipped' }, 1],
 	['true', '', { 'test-visual': 'skipped' }, 1],
 	['true', 'true', { 'setup-e2e': 'failure', 'test-visual': 'skipped' }, 1],
 ]) {

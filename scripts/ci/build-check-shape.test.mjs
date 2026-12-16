@@ -6,10 +6,13 @@ import { file, YAML } from 'bun';
 import { globSync } from 'glob';
 import ts from 'typescript';
 
-import { assertBuildCheckContract } from './build-check-contract.mjs';
+import { assertBuildCheckContract, assertBuildCheckGraph } from './build-check-contract.mjs';
 
 const workflowUrl = new URL('../../.github/workflows/build-check.yml', import.meta.url);
-const workflowSource = await file(workflowUrl).text();
+const caller = await file(workflowUrl).text();
+const shared = await file(new URL('shared-tests.yml', workflowUrl)).text();
+// Keep comments and whitespace for the source-level mutation tests.
+const workflowSource = `${caller}\n${shared.split('\njobs:\n')[1]}`;
 const repoRoot = new URL('../../', import.meta.url).pathname;
 
 test('federation publication enforces gzip budgets after building and before signing or upload', async () => {
@@ -38,7 +41,7 @@ for (const [filename, suite, command] of [
 	['build-check.yml', 'backend', 'bun run --filter backend test'],
 	['publish-release.yml', 'backend', 'bun run --filter backend test'],
 	['build-check.yml', 'frontend', 'bun run --filter frontend test:ci-shard'],
-	['publish-release.yml', 'frontend', 'bun run --filter frontend test'],
+	['publish-release.yml', 'frontend', 'bun run --filter frontend test:ci-shard'],
 	['publish-deb.yml', 'workspace', 'bun run test'],
 ]) {
 	test(`${filename} supplies full history to every ${suite} unit-test job`, async () => {
@@ -46,6 +49,12 @@ for (const [filename, suite, command] of [
 			new URL(`../../.github/workflows/${filename}`, import.meta.url),
 		).text();
 		const workflow = YAML.parse(source);
+		const call =
+			workflow.jobs[filename === 'build-check.yml' ? 'shared-tests' : 'release-package-contracts'];
+		if (filename !== 'publish-deb.yml') {
+			expect(call.uses).toBe('./.github/workflows/shared-tests.yml');
+			Object.assign(workflow.jobs, YAML.parse(shared).jobs);
+		}
 		const jobs = Object.values(workflow.jobs).filter((job) =>
 			job.steps?.some((step) => String(step.run ?? '').includes(command)),
 		);
@@ -63,7 +72,7 @@ test('every Build Check Bun runner matches the workspace runtime pin', async () 
 	const { packageManager } = await file(new URL('../../package.json', import.meta.url)).json();
 	const workflow = YAML.parse(workflowSource);
 	// When provisioning steps are selected across all shard and report jobs
-	const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+	const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
 	const bunSteps = steps.filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
 	// Then no newly introduced job can silently retain an older runtime
 	expect(bunSteps.length).toBeGreaterThan(0);
@@ -158,7 +167,7 @@ const catalogGenerationStep = [
 ].join('\n');
 
 const packageId = 'package-contracts';
-const packageResult = `package-contracts=${expression("needs['package-contracts'].result")}`;
+const sharedResult = `shared-tests=${expression("needs['shared-tests'].result")}`;
 
 test('functional CI keeps four workers in the actual Playwright configuration', () => {
 	// Importing the config would write backend state in the developer's checkout.
@@ -302,7 +311,7 @@ for (const id of ['setup-e2e', 'test-e2e', 'merge-e2e-reports']) {
 		test(`${id} rejects ${label}`, () => {
 			const workflow = YAML.parse(workflowSource);
 			edit(workflow.jobs[id], workflow.jobs.test);
-			expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(error);
+			expect(() => assertBuildCheckGraph(workflow)).toThrow(error);
 		});
 	}
 }
@@ -326,10 +335,10 @@ for (const [id, command] of [
 			{ shell: 'echo {0}' },
 		]) {
 			steps[index] = { ...matches[0], ...change };
-			expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(id);
+			expect(() => assertBuildCheckGraph(workflow)).toThrow(id);
 		}
 		steps.splice(index, 1);
-		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(id);
+		expect(() => assertBuildCheckGraph(workflow)).toThrow(id);
 	});
 }
 
@@ -452,28 +461,28 @@ for (const [name, edit, error] of [
 		'test-be must not run packaging',
 	],
 	[
-		'missing package dependency',
-		(jobs) => (jobs.test.needs = jobs.test.needs.filter((id) => id !== packageId)),
+		'missing shared dependency',
+		(jobs) => (jobs.test.needs = jobs.test.needs.filter((id) => id !== 'shared-tests')),
 		'test.needs must equal',
 	],
 	[
-		'missing package result',
+		'missing shared result',
 		(jobs) => {
 			const env = jobs.test.steps[0].env;
-			env.RESULTS = replaceExactly(env.RESULTS, `${packageResult} `, '');
+			env.RESULTS = replaceExactly(env.RESULTS, `${sharedResult} `, '');
 		},
 		'test summary results',
 	],
 	[
-		'duplicate package result',
-		(jobs) => (jobs.test.steps[0].env.RESULTS += ` ${packageResult}`),
+		'duplicate shared result',
+		(jobs) => (jobs.test.steps[0].env.RESULTS += ` ${sharedResult}`),
 		'test summary results',
 	],
 ]) {
 	test(`workflow rejects ${name}`, () => {
 		const workflow = YAML.parse(workflowSource);
 		edit(workflow.jobs, workflow);
-		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(error);
+		expect(() => assertBuildCheckGraph(workflow)).toThrow(error);
 	});
 }
 
@@ -490,9 +499,7 @@ for (const [name, edit] of [
 	test(`package-contracts rejects ${name}`, () => {
 		const workflow = YAML.parse(workflowSource);
 		edit(workflow.jobs[packageId].steps);
-		expect(() => assertBuildCheckContract(YAML.stringify(workflow))).toThrow(
-			'package-contracts.steps',
-		);
+		expect(() => assertBuildCheckGraph(workflow)).toThrow('package-contracts.steps');
 	});
 }
 
@@ -506,12 +513,12 @@ for (const [code, visual, result] of [
 	['false', 'false', 'failure'],
 	['false', 'false', 'cancelled'],
 ]) {
-	test(`summary rejects package-contracts=${result} code=${code} visual=${visual}`, () => {
+	test(`summary rejects shared-tests=${result} code=${code} visual=${visual}`, () => {
 		const step = YAML.parse(workflowSource).jobs.test.steps[0];
 		const results = replaceExactly(
 			step.env.RESULTS,
-			packageResult,
-			`package-contracts=${result}`,
+			sharedResult,
+			`shared-tests=${result}`,
 		).replaceAll(/([\w-]+)=\$\{\{ needs[^}]+\.result \}\}/gu, (_, id) => {
 			const selected = id === 'test-visual' ? visual : code;
 			return `${id}=${id === 'changes' || selected === 'true' ? 'success' : 'skipped'}`;
@@ -524,8 +531,8 @@ for (const [code, visual, result] of [
 		expect(run.status, run.stdout + run.stderr).toBe(1);
 		const reason =
 			result === 'skipped'
-				? 'code changed but these jobs skipped: package-contracts'
-				: `Build Check job(s) did not succeed: package-contracts=${result}`;
+				? 'code changed but these jobs skipped: shared-tests'
+				: `Build Check job(s) did not succeed: shared-tests=${result}`;
 		expect(run.stdout.trimEnd().split('\n').at(-1)).toBe(`::error::${reason}`);
 	});
 }
@@ -683,12 +690,12 @@ const mutations = [
 	},
 	{
 		name: 'summary job no longer gated on the merged FE report',
-		expectedError: 'test.needs must equal',
+		expectedError: 'verify.needs must equal',
 		apply: (source) =>
 			replaceExactly(
 				source,
-				'      - merge-fe-reports\n      - guardrails\n',
-				'      - guardrails\n',
+				'    needs: [test-fe, merge-fe-reports, guardrails,',
+				'    needs: [test-fe, guardrails,',
 			),
 	},
 	{
@@ -722,13 +729,9 @@ const mutations = [
 	},
 	{
 		name: 'code job gated on an output whose changes dependency was dropped',
-		expectedError: 'test-be.needs must include "changes"',
+		expectedError: 'shared-tests.needs must include "changes"',
 		apply: (source) =>
-			replaceExactly(
-				source,
-				'    name: BE unit (bun) + exec-guard + biome\n    needs: changes\n',
-				'    name: BE unit (bun) + exec-guard + biome\n',
-			),
+			replaceExactly(source, '  shared-tests:\n    needs: changes\n', '  shared-tests:\n'),
 	},
 	{
 		name: 'summary job that stops running when its needs skip',
@@ -957,14 +960,14 @@ describe('Build Check semantic workflow contract', () => {
 	});
 
 	test('accepts the committed workflow', () => {
-		expect(() => assertBuildCheckContract(workflowSource)).not.toThrow();
+		expect(() => assertBuildCheckContract(caller)).not.toThrow();
 	});
 
 	for (const mutation of mutations) {
 		test(`rejects an actionlint-valid ${mutation.name}`, () => {
 			const mutated = mutation.apply(workflowSource);
 			expect(() => YAML.parse(mutated)).not.toThrow();
-			expect(() => assertBuildCheckContract(mutated)).toThrow(mutation.expectedError);
+			expect(() => assertBuildCheckGraph(YAML.parse(mutated))).toThrow(mutation.expectedError);
 		});
 	}
 
@@ -972,7 +975,7 @@ describe('Build Check semantic workflow contract', () => {
 		test(`rejects static-only false-green: ${mutation.name}`, () => {
 			const mutated = mutation.apply(workflowSource);
 			expect(() => YAML.parse(mutated)).not.toThrow();
-			expect(() => assertBuildCheckContract(mutated)).toThrow(mutation.expectedError);
+			expect(() => assertBuildCheckGraph(YAML.parse(mutated))).toThrow(mutation.expectedError);
 		});
 	}
 });
