@@ -311,8 +311,7 @@ export async function startStream(
 		if (
 			!admittedBond ||
 			admittedBond.publication !== publication ||
-			(!publication.ok && publication.reason === "ips_write_failed") ||
-			admittedBond.entries.some((entry) => entry.ip.includes(":"))
+			(!publication.ok && publication.reason === "ips_write_failed")
 		)
 			throw new StreamStartFailure(
 				typedStartFailure(

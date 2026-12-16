@@ -2,9 +2,13 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
 import { logger } from "../../../helpers/logger.ts";
 import { getConfig } from "../../config.ts";
-import { initControlChannel } from "../../remote-control/channel.ts";
+import {
+	initControlChannel,
+	isConnected,
+} from "../../remote-control/channel.ts";
 import { initPipelines } from "../pipelines.ts";
 import * as srtla from "../srtla.ts";
 import { runStreamRestoration } from "../stream-restoration.ts";
@@ -13,8 +17,13 @@ import { autoStartStream } from "./autostart.ts";
 import * as preparation from "./srtla-ip-preparation.ts";
 import * as launcher from "./start-stream.ts";
 
-test.each(["boot autostart", "crash restoration"])(
-	"%s reaches the saved IPv4 destination before the control hub connects",
+test.each([
+	"boot autostart",
+	"crash restoration",
+	"socket dialing",
+	"connected legacy sender",
+])(
+	"%s reaches the saved IPv4 destination without pair negotiation",
 	async (origin) => {
 		await initControlChannel({ canDial: () => false });
 		await initPipelines();
@@ -48,6 +57,53 @@ test.each(["boot autostart", "crash restoration"])(
 			failureClass: "start_invalid",
 		});
 		try {
+			const connected = origin === "connected legacy sender";
+			if (origin === "socket dialing" || connected) {
+				let open: (() => void) | undefined;
+				let deliver: ((data: string) => void) | undefined;
+				await initControlChannel({
+					canDial: () => true,
+					probePair: async () => false,
+					getControlToken: () => "fixture",
+					verifyToken: () => ({}),
+					resolveEndpoint: () => ({
+						url: "wss://example.test",
+						host: "example.test",
+						pinned: true,
+					}),
+					createSocket: () => ({
+						onOpen(fn) {
+							open = fn;
+						},
+						onMessage(fn) {
+							deliver = fn;
+						},
+						onClose() {},
+						onError() {},
+						ping() {},
+						close() {},
+						send(_data, done) {
+							done();
+						},
+					}),
+				});
+				if (!open || !deliver) throw new Error("Control socket did not dial");
+				if (connected) {
+					open();
+					deliver(JSON.stringify(vectors.hubHello));
+					// The live slot deliberately disagrees with all three saved fields.
+					deliver(
+						JSON.stringify({
+							...vectors.prepareRequest,
+							type: "ingest.slots",
+							payload: {
+								slots: [{ ...vectors.dualSlot, streamId: "live-slot-stream" }],
+							},
+						}),
+					);
+				}
+				expect(isConnected()).toBe(connected);
+			}
 			Object.assign(config, {
 				delay: 0,
 				pipeline: "test",
@@ -93,7 +149,7 @@ test.each(["boot autostart", "crash restoration"])(
 			expect(launch).toHaveBeenCalledTimes(1);
 			expect(info).toHaveBeenCalledWith(
 				"Managed SRTLA: using saved destination",
-				{ reason: "hub_disconnected" },
+				{ reason: connected ? "sender_unsupported" : "hub_disconnected" },
 			);
 			expect(launch.mock.calls[0]?.slice(1, 4)).toEqual([
 				restoring ? "192.0.2.66" : "192.0.2.55",
@@ -101,6 +157,7 @@ test.each(["boot autostart", "crash restoration"])(
 				restoring ? "marker-stream" : "fixture-stream",
 			]);
 		} finally {
+			await initControlChannel({ canDial: () => false });
 			launch.mockRestore();
 			publish.mockRestore();
 			errors.mockRestore();
