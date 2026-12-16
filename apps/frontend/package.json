@@ -5,7 +5,7 @@
 	"description": "A modern UI built with Svelte + Vite for CeraLive streaming hardware.",
 	"type": "module",
 	"author": "Andr\u00e9s Cera",
-	"license": "GPL-3.0",
+	"license": "GPL-3.0-or-later",
 	"scripts": {
 		"dev": "vite",
 		"build": "bun run generate:i18n && bun ../../scripts/ci/build-warnings-gate.mjs && bun ../../scripts/ci/notification-bundle.ts",

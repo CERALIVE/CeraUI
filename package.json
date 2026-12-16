@@ -9,7 +9,7 @@
 		"url": "https://github.com/CERALIVE/CeraUI.git"
 	},
 	"author": "Andrés Cera",
-	"license": "GPL-3.0",
+	"license": "GPL-3.0-or-later",
 	"scripts": {
 		"prepare": "git config core.hooksPath .githooks",
 		"dev": "dotenv -e .env.development -- mprocs",

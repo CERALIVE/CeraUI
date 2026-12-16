@@ -4,7 +4,7 @@
 	"description": "CeraUI backend - Bun server for CeraLive streaming hardware",
 	"type": "module",
 	"author": "Andrés Cera",
-	"license": "GPL-3.0",
+	"license": "GPL-3.0-or-later",
 	"engines": {
 		"bun": ">=1.3.0"
 	},
