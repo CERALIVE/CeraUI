@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { file, spawnSync, write, YAML } from 'bun';
+import { file, markdown, spawnSync, write, YAML } from 'bun';
 
 const workflow = YAML.parse(
 	await file(new URL('../../.github/workflows/publish-release.yml', import.meta.url)).text(),
@@ -43,7 +43,7 @@ test('release reads the validated artifact without generating notes again', () =
 });
 
 const maintainerNotes =
-	'The audio meter now follows the running source.\n\n- Keeps idle HDMI quiet.';
+	'The audio meter now follows the running source.\n\n## Audio\n\n- Keeps idle HDMI quiet.';
 const mergedPrs = [
 	"## What's Changed",
 	'* Keep the audio meter on its running source by @contributor in https://github.com/CERALIVE/CeraUI/pull/683',
@@ -165,8 +165,9 @@ fi
 }
 
 test.each([
-	['maintainer notes', maintainerNotes, {}, `## 📝 Release Notes\n\n${maintainerNotes}`],
-	['special characters', specialNotes, {}, `## 📝 Release Notes\n\n${specialNotes}`],
+	['maintainer notes', maintainerNotes, {}, maintainerNotes],
+	['special characters', specialNotes, {}, specialNotes],
+	['another version', '## CeraUI v2026.11.40', {}, '## CeraUI v2026.11.40'],
 	['empty input', '', { prNotes: mergedPrs }, mergedPrs],
 	['blank input', ' \t\n', { prNotes: mergedPrs }, mergedPrs],
 	['first release', '', { prNotes: mergedPrs, firstRelease: true }, mergedPrs],
@@ -179,12 +180,25 @@ test.each([
 ])('release body with %s leads with changes', async (_label, input, options, description) => {
 	const { body, code, error } = await runBody(input, options);
 	expect(code, error).toBe(0);
-	expect(body.startsWith(`# CeraUI v2026.11.4\n\n${description}\n\n`)).toBe(true);
+	const [changes] = body.split('\n\n---\n');
+	expect(markdown.html(changes)).toBe(markdown.html(description));
+	expect(changes).toBe(description);
 	const [intro, inventory] = body.split('<details>\n<summary>Dependencies</summary>\n\n');
 	expect(intro).not.toContain('## 📦 Downloads');
 	expect(inventory).toContain('## 📦 Downloads\n\n');
 	expect(inventory).toEndWith(`\n${dependencyTree}\n</details>\n`);
 });
+
+test.each(['# CeraUI v2026.11.4', '\r\n  ## CeraUI 2026.11.4 ##'])(
+	'preflight rejects a duplicate release title: %s',
+	async (title) => {
+		const { body, code, error } = await runBody(`${title}\r\n\r\n${maintainerNotes}`);
+		expect(code).toBe(1);
+		expect(error).toContain('release_notes');
+		expect(error).toContain('v2026.11.4');
+		expect(body).toBeNull();
+	},
+);
 
 test.each([
 	['an opening tag', '<details>', 1],

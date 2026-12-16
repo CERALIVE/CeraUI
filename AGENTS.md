@@ -49,6 +49,7 @@ bun run test:release-package-contracts
 
 | Task / code scope | Contract |
 |---|---|
+| Release notes and publication preflight | [Build pipeline](docs/BUILD_PIPELINE.md#jobs) |
 | Host visual gate, required container subset and baseline recording | [Visual CI](docs/VISUAL-CI.md) |
 | Functional E2E lanes, receipts, partial-attempt recovery, cost calibration | [E2E CI](docs/E2E-CI.md) |
 | Real systemd journal behavior and CI conformance | `apps/backend/test-harness/journal-conformance/README.md` |

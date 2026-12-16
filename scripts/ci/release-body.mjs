@@ -67,7 +67,6 @@ try {
 			`${source} line ${detailsLine + 1}: <details> tags are reserved for the Dependencies section`,
 		);
 	}
-	const description = supplied ? `## 📝 Release Notes\n\n${notes}` : notes;
 	const beta =
 		IS_BETA === 'true'
 			? '> ⚠️ **This is a beta release.** It may contain bugs or incomplete features. Use in production at your own risk.\n\n'
@@ -100,12 +99,17 @@ ${beta}**Release Date:** ${date}
 ${dependencies}
 </details>
 `;
-	const body = `# CeraUI ${TAG}\n\n${description}\n\n${tail}`;
+	const body = `${notes}\n\n${tail}`;
 	if (body.length > bodyLimit) {
 		throw new Error(`Release body exceeds ${bodyLimit} UTF-16 code units; shorten release_notes`);
 	}
+	const html = markdown.html(body);
+	const title = html.match(/^<h[1-6]>CeraUI\s+v?([^<\s]+)(?: \(Beta\))?<\/h[1-6]>/i);
+	if (supplied && title && `v${title[1]}` === TAG) {
+		throw new Error(`Remove the CeraUI ${TAG} heading from release_notes; GitHub shows it already`);
+	}
 	// A fence still open at the document boundary would consume the generated tail.
-	if (!markdown.html(body).endsWith(markdown.html(tail))) {
+	if (!html.endsWith(markdown.html(tail))) {
 		throw new Error('Release notes have an unclosed code fence or HTML block before Dependencies');
 	}
 	await write(outputPath, body);
