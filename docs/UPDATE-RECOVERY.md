@@ -916,6 +916,10 @@ The three non-witness recovery writers (interrupted settlement, generic
 confirmation, legacy migration) retain a baseline plus exact settled snapshot
 before dispatch. Write failure closes mutation admission; internal tick/startup
 replay re-persist that snapshot under CONTROL, without a second reducer event.
+The settlement owner publishes `can_check_now: false` on a failed write.
+It publishes the next decision only after the write or exact replay succeeds
+and both pending flags clear. Joined replay callers publish once. Other
+admission holds still apply.
 Only the exact baseline or exact intent may be authoritative at replay. A changed
 disk record or a safety refusal without an I/O cause never becomes retry-to-clear.
 

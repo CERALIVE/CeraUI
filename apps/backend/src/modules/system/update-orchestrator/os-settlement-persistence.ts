@@ -13,7 +13,10 @@ export class OsSettlementPersistence {
 	readonly intentRecovery = new OsAttemptIntentRecoveryFlight();
 	#pending = false;
 	#replay: OsSnapshotReplay | undefined;
-	constructor(readonly publishingPending: () => boolean = () => false) {}
+	constructor(
+		readonly publishingPending: () => boolean = () => false,
+		readonly publish?: () => void,
+	) {}
 
 	get pending(): boolean {
 		return (
@@ -38,12 +41,10 @@ export class OsSettlementPersistence {
 	): OrchestratorState {
 		const baseline = port.snapshot();
 		const settled = reduceOrchestrator(baseline, event);
-		this.#replay = new OsSnapshotReplay(baseline, settled);
 		let result = baseline;
-		this.persist(() => {
+		this.save(baseline, settled, () => {
 			result = port.dispatch(event);
 		});
-		this.#replay = undefined;
 		return result;
 	}
 
@@ -51,8 +52,11 @@ export class OsSettlementPersistence {
 		const replay = this.#replay;
 		if (!replay) return false;
 		await replay.replay(port);
+		// Joined callers must not release a replacement or publish twice.
+		if (this.#replay !== replay) return true;
 		this.#replay = undefined;
 		this.#pending = false;
+		this.publish?.();
 		return true;
 	}
 
@@ -62,14 +66,21 @@ export class OsSettlementPersistence {
 		write: () => void,
 	): void {
 		this.#replay = new OsSnapshotReplay(baseline, settled);
-		this.persist(write);
-		this.#replay = undefined;
+		this.persist(() => {
+			write();
+			this.#replay = undefined;
+		});
 	}
 
 	persist(write: () => void): void {
 		this.#pending = true;
-		write();
-		this.#pending = false;
+		try {
+			write();
+			this.#pending = false;
+		} finally {
+			// A throw leaves the hold visible; success publishes only after release.
+			this.publish?.();
+		}
 	}
 
 	resetForTest(): void {

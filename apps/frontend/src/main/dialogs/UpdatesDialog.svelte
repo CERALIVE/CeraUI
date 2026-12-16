@@ -32,14 +32,12 @@ import { Progress } from '$lib/components/ui/progress';
 import { Skeleton } from '$lib/components/ui/skeleton';
 import { getUpdateOrchestratorState } from '$lib/rpc/subscriptions.svelte';
 import { credentialExpiryView } from '$lib/updates/credential-expiry';
-import { kernelUpdatePhase } from '$lib/updates/kernel-update-view';
 import { transportCredentialsRejected } from '$lib/updates/update-bands';
 import { followDeviceState } from '$lib/updates/update-device-follow.svelte';
 import { dialogActivityPhase } from '$lib/updates/update-dialog-view';
 import { createUpdateSurface } from '$lib/updates/update-surface.svelte';
 import {
 	etaMinutes,
-	isUpdateBusy,
 	phaseLabelKey,
 	progressPercent,
 	updateCapabilityView,
@@ -70,11 +68,9 @@ const settings = $derived(surface.settings);
 const details = $derived(surface.details);
 const combined = $derived(view.system || view.kernel);
 const checking = $derived(surface.pending('check'));
-const kernelPhase = $derived(view.kernel && kernelUpdatePhase(orchestrator, details?.kernel));
 const checkBlocked = $derived(
-	checking || surface.pending('install') || isUpdateBusy(orchestrator) ||
-	(view.kernel && (!surface.kernelReady || surface.pending('kernel') ||
-		kernelPhase === 'kernel-staged' || kernelPhase === 'kernel-verifying'))
+	!surface.capabilitiesReady || orchestrator?.can_check_now === false ||
+	checking || surface.pending('install') || surface.pending('kernel')
 );
 
 // Read on every OPEN: the dialog stays mounted, and every one of these facts
@@ -122,7 +118,7 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 			class="min-h-11 w-full gap-2"
 			data-testid="update-system-check"
 			disabled={checkBlocked}
-			onclick={() => void surface.checkNow()}
+			onclick={() => { if (!checkBlocked) void surface.checkNow(); }}
 		>
 			<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
 			{checking ? m['general.checkingForUpdates']() : m['general.checkForUpdates']()}

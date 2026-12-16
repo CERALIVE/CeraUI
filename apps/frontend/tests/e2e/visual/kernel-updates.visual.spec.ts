@@ -39,16 +39,16 @@ const COPY = {
 const STATES: readonly {
 	readonly phase: UpdateOrchestratorPhase;
 	readonly state: string | null;
-	readonly busy: boolean;
+	readonly canCheck: boolean;
 }[] = [
-	{ phase: "kernel-downloading", state: null, busy: true },
-	{ phase: "kernel-staging", state: "staging", busy: true },
-	{ phase: "kernel-staged", state: "staged", busy: true },
+	{ phase: "kernel-downloading", state: null, canCheck: false },
+	{ phase: "kernel-staging", state: "staging", canCheck: false },
+	{ phase: "kernel-staged", state: "staged", canCheck: false },
 	// A socket can skip verifying; this must update the already-open staged dialog.
-	{ phase: "kernel-succeeded", state: "succeeded", busy: false },
-	{ phase: "kernel-verifying", state: "activated", busy: true },
-	{ phase: "kernel-rolled-back", state: "rolled_back", busy: false },
-	{ phase: "kernel-failed", state: "failed", busy: false },
+	{ phase: "kernel-succeeded", state: "succeeded", canCheck: true },
+	{ phase: "kernel-verifying", state: "activated", canCheck: false },
+	{ phase: "kernel-rolled-back", state: "rolled_back", canCheck: true },
+	{ phase: "kernel-failed", state: "failed", canCheck: true },
 ];
 
 async function openUpdates(page: Page, dialogName: string = COPY.en.dialog): Promise<Locator> {
@@ -119,9 +119,12 @@ for (const lang of ["en", "es"] as const) {
 						version: state.phase === "kernel-succeeded" ? "7.2.0-ceralive2" : "7.2.0-ceralive1",
 					},
 				}));
-				wire.setOrchestrator(orchestratorState(state.phase,
-					state.phase === "kernel-downloading" || state.phase === "kernel-staging"
-						? { percent: 42, etaSeconds: 90 } : undefined));
+				wire.setOrchestrator({
+					...orchestratorState(state.phase,
+						state.phase === "kernel-downloading" || state.phase === "kernel-staging"
+							? { percent: 42, etaSeconds: 90 } : undefined),
+					can_check_now: state.canCheck,
+				});
 				// Then both the visible words and the real action affordances agree.
 				await expect(section.getByTestId("update-kernel-status")).toHaveText(copy.phases[index] ?? "");
 				await expect(section).toHaveAttribute("data-phase", state.phase);
@@ -132,10 +135,11 @@ for (const lang of ["en", "es"] as const) {
 				await frameSection(page, section);
 				if (state.state === null) await expect(install).toBeDisabled();
 				else await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
-				if (state.busy) await expect(check).toBeDisabled();
-				else await expect(check).toBeEnabled();
+				if (state.phase === "kernel-succeeded" || state.phase === "kernel-rolled-back" || state.phase === "kernel-failed") {
+					await expect(check).toBeEnabled();
+				} else await expect(check).toBeDisabled();
 				if (state.phase === "kernel-downloading" || state.phase === "kernel-staging") {
-					await expect(section.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+					await expect(section.getByRole("progressbar", { name: copy.title, exact: true })).toHaveAttribute("aria-valuenow", "42");
 					await expect(section.getByTestId("update-kernel-reason")).toHaveCount(0);
 				} else await expect(section.getByRole("progressbar")).toHaveCount(0);
 				if (state.phase === "kernel-staged") {
@@ -156,8 +160,11 @@ for (const lang of ["en", "es"] as const) {
 						scale: "css",
 					});
 					if (state.phase === "kernel-rolled-back") {
+						expect(wire.calls("system.checkUpdatesNow")).toEqual([]);
 						await check.click();
 						await expect.poll(() => wire.calls("system.checkUpdatesNow")).toEqual([undefined]);
+						wire.setOrchestrator(orchestratorState("idle"));
+						await expect(check).toBeEnabled();
 					}
 				}
 			}
@@ -275,5 +282,6 @@ test("missing kernel details and status remain unknown on a capable image @visua
 	await expect(section.getByTestId("update-kernel-status")).toHaveText(COPY.en.unknown);
 	await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
 	await expect(dialog.getByTestId("update-system-check")).toBeEnabled();
+	await expect(dialog.getByRole("button", { name: "Check packages" })).toBeEnabled();
 	await expect(section.getByTestId("update-kernel-version")).toHaveCount(0);
 });

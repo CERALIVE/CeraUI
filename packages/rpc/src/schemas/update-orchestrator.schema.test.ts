@@ -78,6 +78,10 @@ test.each([
 		// When parsed, then phase and named reason round-trip without a schema bump.
 		expect(updateOrchestratorPersistedStateSchema.parse(persisted)).toEqual(persisted);
 		expect(updateOrchestratorWireStateSchema.parse(wire)).toEqual(wire);
+		for (const can_check_now of [true, false]) {
+			const status = { ...wire, can_check_now };
+			expect(updateOrchestratorWireStateSchema.parse(status)).toEqual(status);
+		}
 	},
 );
 

@@ -34,7 +34,9 @@ test("update mutations refuse while startup awaits recovery and the same cellula
 	// Given a persisted unsafe record and startup paused at its recovery evidence.
 	const entered = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<boolean>();
+	const published: boolean[] = [];
 	const f = runtimeFixture({
+		publishWireState: (wire) => published.push(wire.can_check_now === true),
 		proveOsWriterQuiescent: () => {
 			entered.resolve();
 			return release.promise;
@@ -67,11 +69,14 @@ test("update mutations refuse while startup awaits recovery and the same cellula
 		// Then the unsafe bytes survive, and reads/stream admission are not gated.
 		expect(await Bun.file(f.file).text()).toBe(before);
 		expect(getOrchestratorWireState().phase).toBe("failed");
+		expect(getOrchestratorWireState().can_check_now).toBe(false);
 		expect(await admitAndPrepareStreamStart()).toEqual({ allowed: true });
 	} finally {
 		release.resolve(true);
 		await startup;
 	}
+	expect(published.at(-1)).toBe(true);
+	expect(getOrchestratorWireState().can_check_now).toBe(true);
 	expect(
 		await call(allowCellularOnceProcedure, { id: "grant" }, { context }),
 	).toEqual({ success: true });

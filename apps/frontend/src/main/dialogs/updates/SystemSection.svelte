@@ -132,7 +132,7 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 						{/if}
 					</span>
 					{#if percent !== undefined}
-						<Progress value={percent} />
+						<Progress aria-labelledby="updates-system-heading" value={percent} />
 						<span class="text-muted-foreground flex justify-between text-xs tabular-nums">
 							<span>{formatPercent(locale)(percent)}</span>
 							{#if eta !== undefined}

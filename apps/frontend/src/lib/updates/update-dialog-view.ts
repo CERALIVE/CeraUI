@@ -1,5 +1,5 @@
 /**
- * Two small derivations the Updates dialog's sections read (Todo 41) that
+ * Derivations the Updates dialog's sections read (Todo 41) that
  * `update-view.ts` does not already answer. Pure and rune-free.
  */
 import type {
