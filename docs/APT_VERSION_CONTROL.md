@@ -67,10 +67,14 @@ This means a rebuild of the same tagged version still wins over an older build, 
 
 ## Upgrade Requirement
 
-`ceralive-device` requires systemd 257 or newer. Devices that cannot satisfy
-that dependency stay on their current CeraLive version. Both stable and beta
-release builds check the `Depends` fields of the arm64 and amd64 packages
-before any release artifact upload or publication.
+`ceralive-device` requires cerastream 2026.12.0 or newer **and** the IPC major
+derived from the installed bindings. APT can upgrade both packages together.
+To roll back below that engine version, restore a compatible `ceralive-device`
+first or in the same transaction. Package updates have no automatic slot rollback.
+
+The systemd minimum remains 257. Both stable and beta release builds check
+that floor in the arm64 and amd64 `Depends` fields before artifact upload
+or publication.
 
 ## Build Metadata
 

@@ -44,7 +44,7 @@ DESCRIPTION="CeraLive device software - live streaming hardware controller"
 URL="https://github.com/CERALIVE/CeraUI"
 
 # Engine protocol-major coupling (engine ↔ UI version-skew guard). The cerastream
-# .deb Provides cerastream-ipc-<major>; we Depends on the major our installed
+# .deb provides cerastream-ipc-<major>; we depend on the major our installed
 # bindings speak, so apt refuses a cross-protocol-major skew on-device and mkosi
 # fails a mismatched pair at image-build time. Derived from the installed
 # @ceralive/cerastream package (the single source of truth for what's compiled
@@ -385,6 +385,9 @@ chmod +x dist/debian/{postinst,prerm,postrm}
 
 log_step "Building Debian package with FPM"
 
+# Older engines can provide the same IPC major without the required features.
+CERASTREAM_DEPENDS="cerastream (>= 2026.12.0)"
+
 # Build the package
 cd dist/debian
 (
@@ -409,7 +412,7 @@ fpm -s dir -t deb \
     --depends "debian-archive-keyring" \
     --depends "network-manager" \
     --depends "modemmanager" \
-    --depends "cerastream" \
+    --depends "$CERASTREAM_DEPENDS" \
     --depends "$IPC_VPKG" \
     --conflicts "belaui" \
     --replaces "belaui" \
@@ -459,7 +462,7 @@ cat > "dist/debian/package-info-${ARCHITECTURE}.json" << EOF
     "debian-archive-keyring",
     "network-manager",
     "modemmanager",
-    "cerastream",
+    "$CERASTREAM_DEPENDS",
     "$IPC_VPKG"
   ],
   "apt": {
@@ -496,8 +499,8 @@ cat > "dist/debian/INSTALL-${ARCHITECTURE}.md" << EOF
 
 ## Installation
 
-This package requires systemd 257 or newer. Devices that cannot satisfy this
-dependency stay on their currently installed version of CeraLive.
+This package requires systemd 257 or newer, $CERASTREAM_DEPENDS and $IPC_VPKG.
+APT can upgrade the engine and CeraLive together.
 
 ### 1. Install the package
 \`\`\`bash
