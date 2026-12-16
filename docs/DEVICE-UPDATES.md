@@ -2029,10 +2029,16 @@ Package-only devices keep the labeled package button.
 
 **Check for updates** waits for capabilities from the current connection.
 If that read fails, **Try again** retries the read rather than guessing the
-device supports only packages. The shared button also requires `idle`,
-`available` or `os-available`, matching `canStartManualCheck`. A shared check
-supersedes earlier package refusals, including late replies, and disables
-package refresh and retry until it settles. Image and kernel progress bars
+device supports only packages. Discovery starts only from `idle`, `available`
+or `os-available`, but `checkUpdatesNow` can first reconcile a terminal kernel
+outcome, settle an interrupted `os-staging` attempt proven unlaunched, or
+recover a `failed` OS stage. The button therefore also permits these requests.
+For `failed`, only `OS_STAGE_CONFIRMABLE_UNSAFE_REASONS` and the exact legacy
+`rauc_install_failed` qualify. The device verifies the record and writer
+evidence and may still refuse. A pending image or kernel install blocks Check.
+
+A shared check supersedes earlier package refusals, including late replies,
+and disables package refresh and retry until it settles. Image and kernel progress bars
 use their translated section headings as accessible names.
 
 Automatic updates contains the schedule and image channel. Over cellular

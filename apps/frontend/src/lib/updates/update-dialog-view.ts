@@ -1,15 +1,42 @@
 /**
- * Two small derivations the Updates dialog's sections read (Todo 41) that
+ * Derivations the Updates dialog's sections read (Todo 41) that
  * `update-view.ts` does not already answer. Pure and rune-free.
  */
-import type {
-	UpdateDetails,
-	UpdateOrchestratorPhase,
-	UpdateOrchestratorWireState,
-	UpdatePackage,
+import {
+	OS_STAGE_CONFIRMABLE_UNSAFE_REASONS,
+	type UpdateDetails,
+	type UpdateOrchestratorPhase,
+	type UpdateOrchestratorWireState,
+	type UpdatePackage,
 } from "@ceraui/rpc/schemas";
 import { KERNEL_UPDATE_PHASES } from "./kernel-update-view";
 import { isUpdateBusy } from "./update-view";
+
+/** checkUpdatesNow reconciles attempts BEFORE testing canStartManualCheck.
+ * Only the device has the persisted records and writer evidence to decide. */
+export function canRequestManualCheck(
+	wire: UpdateOrchestratorWireState | undefined,
+): boolean {
+	switch (wire?.phase) {
+		case "idle":
+		case "available":
+		case "os-available":
+		case "os-staging": // An interrupted attempt may be proven unlaunched.
+		case "kernel-succeeded":
+		case "kernel-rolled-back":
+		case "kernel-failed":
+			return true;
+		case "failed":
+			return (
+				wire.failure_reason === "rauc_install_failed" || // Legacy migration.
+				OS_STAGE_CONFIRMABLE_UNSAFE_REASONS.some(
+					(reason) => reason === wire.failure_reason,
+				)
+			);
+		default:
+			return false;
+	}
+}
 
 /** The orchestrator phases that describe the system image rather than packages. */
 export const SYSTEM_IMAGE_PHASES: readonly UpdateOrchestratorPhase[] = [

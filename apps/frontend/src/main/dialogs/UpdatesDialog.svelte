@@ -35,7 +35,7 @@ import { credentialExpiryView } from '$lib/updates/credential-expiry';
 import { kernelUpdatePhase } from '$lib/updates/kernel-update-view';
 import { transportCredentialsRejected } from '$lib/updates/update-bands';
 import { followDeviceState } from '$lib/updates/update-device-follow.svelte';
-import { dialogActivityPhase } from '$lib/updates/update-dialog-view';
+import { canRequestManualCheck, dialogActivityPhase } from '$lib/updates/update-dialog-view';
 import { createUpdateSurface } from '$lib/updates/update-surface.svelte';
 import {
 	etaMinutes,
@@ -70,11 +70,9 @@ const details = $derived(surface.details);
 const combined = $derived(view.system || view.kernel);
 const checking = $derived(surface.pending('check'));
 const kernelPhase = $derived(view.kernel && kernelUpdatePhase(orchestrator, details?.kernel));
-// Match canStartManualCheck, not the broader activity display rules.
-const phase = $derived(orchestrator?.phase);
 const checkBlocked = $derived(
 	!surface.capabilitiesReady || checking || surface.pending('install') ||
-	(phase !== 'idle' && phase !== 'available' && phase !== 'os-available') ||
+	!canRequestManualCheck(orchestrator) ||
 	(view.kernel && (surface.pending('kernel') ||
 		kernelPhase === 'kernel-staged' || kernelPhase === 'kernel-verifying'))
 );

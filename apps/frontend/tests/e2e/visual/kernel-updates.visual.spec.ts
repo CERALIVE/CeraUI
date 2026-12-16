@@ -131,7 +131,9 @@ for (const lang of ["en", "es"] as const) {
 				await frameSection(page, section);
 				if (state.state === null) await expect(install).toBeDisabled();
 				else await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
-				await expect(check).toBeDisabled();
+				if (state.phase === "kernel-succeeded" || state.phase === "kernel-rolled-back" || state.phase === "kernel-failed") {
+					await expect(check).toBeEnabled();
+				} else await expect(check).toBeDisabled();
 				if (state.phase === "kernel-downloading" || state.phase === "kernel-staging") {
 					await expect(section.getByRole("progressbar", { name: copy.title, exact: true })).toHaveAttribute("aria-valuenow", "42");
 					await expect(section.getByTestId("update-kernel-reason")).toHaveCount(0);
@@ -155,10 +157,10 @@ for (const lang of ["en", "es"] as const) {
 					});
 					if (state.phase === "kernel-rolled-back") {
 						expect(wire.calls("system.checkUpdatesNow")).toEqual([]);
-						wire.setOrchestrator(orchestratorState("idle"));
-						await expect(check).toBeEnabled();
 						await check.click();
 						await expect.poll(() => wire.calls("system.checkUpdatesNow")).toEqual([undefined]);
+						wire.setOrchestrator(orchestratorState("idle"));
+						await expect(check).toBeEnabled();
 					}
 				}
 			}
