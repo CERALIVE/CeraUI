@@ -62,7 +62,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 	);
 	return {
 		getUpdateState: () => state.value,
-		getUpdateOrchestratorState: () => undefined,
+		getUpdateOrchestratorState: () => ({ phase: "idle" }),
 	};
 });
 

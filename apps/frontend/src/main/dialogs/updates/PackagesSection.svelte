@@ -37,7 +37,7 @@ import PackagesSummary from './PackagesSummary.svelte';
 
 interface Props {
 	combined?: boolean;
-	surface: Pick<UpdateSurface, 'packagesReady' | 'packagesOutcome' | 'installPackages' | 'observeLegacy' | 'pending'>;
+	surface: Pick<UpdateSurface, 'capabilitiesReady' | 'packagesReady' | 'packagesOutcome' | 'installPackages' | 'observeLegacy' | 'pending'>;
 	clock?: UpdateCheckClockSummary;
 	autoEnabled?: boolean;
 	aptTransport?: UpdateTransportSummary;
@@ -153,6 +153,8 @@ const checkRefusalMessage = $derived.by(() => {
 });
 
 let checking = $state(false);
+const checkBlocked = $derived(checking || surface.pending('check'));
+let checkAttempt = 0;
 let checkTimeout: ReturnType<typeof setTimeout> | undefined;
 let checkedAtOnDispatch = $state<number | undefined>();
 
@@ -161,8 +163,19 @@ function stopChecking(): void {
 	clearTimeout(checkTimeout);
 }
 
+// The shared check starts with packages. An older package reply must not
+// put its refusal back after that new attempt.
+$effect(() => {
+	if (surface.pending('check')) {
+		checkAttempt++;
+		checkRefusal = undefined;
+		stopChecking();
+	}
+});
+
 async function doCheck() {
-	if (checking || inProgress) return;
+	if (checkBlocked || inProgress) return;
+	const attempt = ++checkAttempt;
 	checkRefusal = undefined;
 	checkedAtOnDispatch = lastCheckedAt;
 	checking = true;
@@ -176,13 +189,13 @@ async function doCheck() {
 	} catch (error) {
 		// Only a request never sent proves the check did not run; a lost reply
 		// leaves the spinner to the device's completed-check stamp.
-		if (error instanceof NotSentError) {
+		if (attempt === checkAttempt && error instanceof NotSentError) {
 			stopChecking();
 			checkRefusal = 'not_connected';
 		}
 		return;
 	}
-	if (!res.success) {
+	if (attempt === checkAttempt && !res.success) {
 		stopChecking();
 		checkRefusal = res.error ?? 'unknown';
 	}
@@ -206,7 +219,7 @@ $effect(() => () => clearTimeout(checkTimeout));
 			<Button
 				aria-busy={checking}
 				class="text-muted-foreground min-h-11 gap-2 px-2 text-sm"
-				disabled={checking || surface.pending('check')}
+				disabled={checkBlocked}
 				onclick={doCheck}
 				variant="ghost"
 			>
@@ -292,7 +305,7 @@ $effect(() => () => clearTimeout(checkTimeout));
 				aria-busy={checking}
 				class="w-full gap-2"
 				data-testid="update-retry"
-				disabled={checking}
+				disabled={checkBlocked}
 				onclick={doCheck}
 				variant="outline"
 			>
@@ -312,7 +325,7 @@ $effect(() => () => clearTimeout(checkTimeout));
 				</Button>
 			{/if}
 			{#if !combined}
-				<Button aria-busy={checking} class="w-full gap-2" disabled={checking} onclick={doCheck} variant="outline">
+				<Button aria-busy={checking} class="w-full gap-2" disabled={checkBlocked || !surface.capabilitiesReady} onclick={doCheck} variant="outline">
 					<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
 					{checking ? m["general.checkingForUpdates"]() : m["general.checkForUpdates"]()}
 				</Button>

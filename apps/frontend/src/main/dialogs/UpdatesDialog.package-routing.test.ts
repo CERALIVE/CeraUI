@@ -51,7 +51,9 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 			: {
 					schema: 1,
 					phase,
-					progress: null,
+					progress: phase.endsWith("-staging")
+						? { percent: 48, etaSeconds: 120 }
+						: null,
 					failure_reason: null,
 					cellular_override_id: null,
 				},
@@ -156,6 +158,141 @@ it.each(["rauc-verity-streaming", "kernel-apt-stage"] as const)(
 	},
 );
 
+it.each(["pending", "failed"])(
+	"blocks a packages-only shortcut while capabilities are %s",
+	async (state) => {
+		const read = Promise.withResolvers<UpdateCapabilities>();
+		vi.mocked(rpc.system.getUpdateCapabilities).mockReturnValueOnce(
+			read.promise,
+		);
+		capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+		render(UpdatesDialog, { open: true });
+		if (state === "failed") {
+			read.reject(new Error("unavailable"));
+			await screen.findByTestId("update-details-failed");
+		}
+		const check = screen.getByRole("button", { name: "Check for updates" });
+		check.click();
+		expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+		expect(check.hasAttribute("disabled")).toBe(true);
+		if (state === "failed") {
+			await fireEvent.click(
+				screen.getByRole("button", {
+					name: m["settings.updates.retryDetails"](),
+				}),
+			);
+		} else read.resolve(capabilities);
+		await fireEvent.click(await screen.findByTestId("update-system-check"));
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+		expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+	},
+);
+
+it.each([
+	undefined,
+	"checking",
+	"os-staged",
+	"os-verifying",
+	"kernel-rolled-back",
+	"failed",
+] as const)("blocks the shared check in phase %s", async (next) => {
+	capabilities = {
+		mode: "capable",
+		features: ["apt-all-packages", "rauc-verity-streaming"],
+	};
+	phase = next;
+	render(UpdatesDialog, { open: true });
+	const check = await screen.findByTestId("update-system-check");
+	check.click();
+	expect(rpc.system.checkUpdatesNow).not.toHaveBeenCalled();
+	expect(check.hasAttribute("disabled")).toBe(true);
+});
+
+it.each(["available", "os-available"] as const)(
+	"allows a shared check from %s",
+	async (next) => {
+		capabilities = {
+			mode: "capable",
+			features: ["apt-all-packages", "rauc-verity-streaming"],
+		};
+		phase = next;
+		render(UpdatesDialog, { open: true });
+		await fireEvent.click(await screen.findByTestId("update-system-check"));
+		expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+	},
+);
+
+it("retires a package refusal after a successful shared check", async () => {
+	capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+	vi.mocked(rpc.system.checkForUpdates).mockResolvedValueOnce({
+		success: false,
+		error: "check_unavailable",
+	});
+	render(UpdatesDialog, { open: true });
+	await fireEvent.click(
+		await screen.findByRole("button", { name: "Check packages" }),
+	);
+	await screen.findByTestId("update-check-refused");
+	await fireEvent.click(screen.getByTestId("update-system-check"));
+	expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+	await waitFor(() =>
+		expect(
+			screen.getByTestId("update-system-check").getAttribute("aria-busy"),
+		).toBe("false"),
+	);
+	expect(screen.queryByTestId("update-check-refused")).toBeNull();
+});
+
+it("ignores a package refusal arriving after a newer shared check", async () => {
+	capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+	const reply = Promise.withResolvers<{ success: boolean; error: string }>();
+	vi.mocked(rpc.system.checkForUpdates).mockReturnValueOnce(reply.promise);
+	render(UpdatesDialog, { open: true });
+	const refresh = await screen.findByRole("button", { name: "Check packages" });
+	await fireEvent.click(refresh);
+	expect(rpc.system.checkForUpdates).toHaveBeenCalledOnce();
+	await fireEvent.click(screen.getByTestId("update-system-check"));
+	expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+	reply.resolve({ success: false, error: "check_unavailable" });
+	await waitFor(() => expect(refresh.hasAttribute("disabled")).toBe(false));
+	expect(screen.queryByTestId("update-check-refused")).toBeNull();
+});
+
+it("blocks package retry until the shared check settles", async () => {
+	capabilities = { mode: "capable", features: ["kernel-apt-stage"] };
+	reactiveUpdateState.value = { kind: "failed", reason: "repos_unreachable" };
+	const reply = Promise.withResolvers<{ success: boolean }>();
+	vi.mocked(rpc.system.checkUpdatesNow).mockReturnValueOnce(reply.promise);
+	render(UpdatesDialog, { open: true });
+	await fireEvent.click(await screen.findByTestId("update-system-check"));
+	const retry = screen.getByTestId("update-retry");
+	retry.click();
+	expect(rpc.system.checkForUpdates).not.toHaveBeenCalled();
+	expect(retry.hasAttribute("disabled")).toBe(true);
+	reply.resolve({ success: true });
+	await waitFor(() => expect(retry.hasAttribute("disabled")).toBe(false));
+	await fireEvent.click(retry);
+	expect(rpc.system.checkForUpdates).toHaveBeenCalledOnce();
+});
+
+it.each([
+	["os-staging", "settings.updates.system.title"],
+	["kernel-staging", "settings.updates.kernel.title"],
+] as const)("names the %s progress bar", async (next, key) => {
+	capabilities = {
+		mode: "capable",
+		features: ["apt-all-packages", "rauc-verity-streaming", "kernel-apt-stage"],
+	};
+	phase = next;
+	render(UpdatesDialog, { open: true });
+	await screen.findByTestId("updates-kernel");
+	expect(
+		screen
+			.getByRole("progressbar", { name: m[key]() })
+			.getAttribute("aria-valuenow"),
+	).toBe("48");
+});
+
 it("names a refused shared check after the button that started it", async () => {
 	capabilities = {
 		mode: "capable",
@@ -206,6 +343,7 @@ it("installs after Packages Check on an idle capable device with automatic packa
 	});
 	render(UpdatesDialog, { open: true });
 	// When the operator follows the Packages section's Check -> offer -> Update flow.
+	await screen.findByTestId("update-automation-toggle");
 	await fireEvent.click(
 		screen.getByRole("button", { name: m["general.checkForUpdates"]() }),
 	);

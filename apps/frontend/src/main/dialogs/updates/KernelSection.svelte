@@ -81,7 +81,7 @@ const reasonMoment = $derived.by((): LogMoment => {
 			{/if}
 			{#if percent !== undefined}
 				<div class="space-y-2">
-					<Progress value={percent} />
+					<Progress aria-labelledby="updates-kernel-heading" value={percent} />
 					<span class="text-muted-foreground flex justify-between text-xs tabular-nums">
 						<span>{formatPercent(locale)(percent)}</span>
 						{#if eta !== undefined}

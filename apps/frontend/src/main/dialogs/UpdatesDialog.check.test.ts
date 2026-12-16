@@ -109,12 +109,17 @@ function checkButton(): HTMLButtonElement {
 	return button as HTMLButtonElement;
 }
 
+async function clickLegacyCheck(): Promise<void> {
+	await waitFor(() => expect(checkButton().disabled).toBe(false));
+	await fireEvent.click(checkButton());
+}
+
 describe("UpdatesDialog — the check reports that it is running", () => {
 	it("stays busy until the device stamps a completed check", async () => {
 		reactiveUpdateState.value = { kind: "idle", checked_at: 1000 };
 		render(UpdatesDialog, { open: true });
 
-		await fireEvent.click(checkButton());
+		await clickLegacyCheck();
 
 		// Pre-fix this read "false" here: the dialog had already cancelled itself.
 		await waitFor(() => {
@@ -137,7 +142,7 @@ describe("UpdatesDialog — the check reports that it is running", () => {
 		reactiveUpdateState.value = { ...AVAILABLE, checked_at: 1000 };
 		render(UpdatesDialog, { open: true });
 
-		await fireEvent.click(checkButton());
+		await clickLegacyCheck();
 
 		await waitFor(() => {
 			expect(checkButton().getAttribute("aria-busy")).toBe("true");
@@ -221,7 +226,7 @@ describe("UpdatesDialog — a check that fails says so, never 'up to date'", () 
 		};
 		render(UpdatesDialog, { open: true });
 
-		await fireEvent.click(checkButton());
+		await clickLegacyCheck();
 		expect(checkForUpdates).toHaveBeenCalledTimes(1);
 	});
 });
@@ -235,7 +240,7 @@ describe("UpdatesDialog — a refused check names itself", () => {
 		});
 		render(UpdatesDialog, { open: true });
 
-		await fireEvent.click(checkButton());
+		await clickLegacyCheck();
 
 		await waitFor(() => {
 			expect(
@@ -251,7 +256,7 @@ describe("UpdatesDialog — a refused check names itself", () => {
 		checkForUpdates.mockResolvedValueOnce({ success: false });
 		render(UpdatesDialog, { open: true });
 
-		await fireEvent.click(checkButton());
+		await clickLegacyCheck();
 
 		await waitFor(() => {
 			expect(

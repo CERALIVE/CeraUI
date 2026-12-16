@@ -2024,8 +2024,16 @@ successful transport probe.
 On devices with image or kernel support, the pinned **Check for updates**
 button calls `checkUpdatesNow` once. It checks packages first and only checks
 the image if the orchestrator returns to idle and the image agent is present.
-The refresh icon beside Packages still calls `checkForUpdates` for packages
-alone. Package-only devices keep the labeled package button.
+**Check packages** still calls `checkForUpdates` for packages alone.
+Package-only devices keep the labeled package button.
+
+**Check for updates** waits for capabilities from the current connection.
+If that read fails, **Try again** retries the read rather than guessing the
+device supports only packages. The shared button also requires `idle`,
+`available` or `os-available`, matching `canStartManualCheck`. A shared check
+supersedes earlier package refusals, including late replies, and disables
+package refresh and retry until it settles. Image and kernel progress bars
+use their translated section headings as accessible names.
 
 Automatic updates contains the schedule and image channel. Over cellular
 contains the standing permissions, not the one-time download approval.

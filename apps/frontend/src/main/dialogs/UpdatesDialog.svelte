@@ -39,7 +39,6 @@ import { dialogActivityPhase } from '$lib/updates/update-dialog-view';
 import { createUpdateSurface } from '$lib/updates/update-surface.svelte';
 import {
 	etaMinutes,
-	isUpdateBusy,
 	phaseLabelKey,
 	progressPercent,
 	updateCapabilityView,
@@ -71,9 +70,12 @@ const details = $derived(surface.details);
 const combined = $derived(view.system || view.kernel);
 const checking = $derived(surface.pending('check'));
 const kernelPhase = $derived(view.kernel && kernelUpdatePhase(orchestrator, details?.kernel));
+// Match canStartManualCheck, not the broader activity display rules.
+const phase = $derived(orchestrator?.phase);
 const checkBlocked = $derived(
-	checking || surface.pending('install') || isUpdateBusy(orchestrator) ||
-	(view.kernel && (!surface.kernelReady || surface.pending('kernel') ||
+	!surface.capabilitiesReady || checking || surface.pending('install') ||
+	(phase !== 'idle' && phase !== 'available' && phase !== 'os-available') ||
+	(view.kernel && (surface.pending('kernel') ||
 		kernelPhase === 'kernel-staged' || kernelPhase === 'kernel-verifying'))
 );
 
@@ -122,7 +124,7 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 			class="min-h-11 w-full gap-2"
 			data-testid="update-system-check"
 			disabled={checkBlocked}
-			onclick={() => void surface.checkNow()}
+			onclick={() => { if (!checkBlocked) void surface.checkNow(); }}
 		>
 			<RefreshCw aria-hidden="true" class="size-4 {checking ? 'motion-safe:animate-spin' : ''}" />
 			{checking ? m['general.checkingForUpdates']() : m['general.checkForUpdates']()}

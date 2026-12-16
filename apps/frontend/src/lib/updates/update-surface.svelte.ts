@@ -69,6 +69,7 @@ export {
 
 export interface UpdateSurface {
 	readonly capabilities: UpdateCapabilities | undefined;
+	readonly capabilitiesReady: boolean;
 	readonly packagesReady: boolean;
 	readonly kernelReady: boolean;
 	readonly settings: UpdateSettings | undefined;
@@ -216,19 +217,20 @@ export function createUpdateSurface(): UpdateSurface {
 		}
 	}
 
+	function capabilitiesReady(): boolean {
+		return capabilities !== undefined && capsLink === getLinkEpoch();
+	}
+
 	function packagesReady(): boolean {
 		return (
-			capabilities !== undefined &&
-			capsLink === getLinkEpoch() &&
-			(capabilities.mode === "legacy" ||
+			capabilitiesReady() &&
+			(capabilities?.mode === "legacy" ||
 				getUpdateOrchestratorState()?.phase !== undefined)
 		);
 	}
 
 	function kernelReady(): boolean {
-		return (
-			capsLink === getLinkEpoch() && updateCapabilityView(capabilities).kernel
-		);
+		return capabilitiesReady() && updateCapabilityView(capabilities).kernel;
 	}
 
 	return {
@@ -237,6 +239,9 @@ export function createUpdateSurface(): UpdateSurface {
 		},
 		get capabilities() {
 			return capabilities;
+		},
+		get capabilitiesReady() {
+			return capabilitiesReady();
 		},
 		get packagesReady() {
 			return packagesReady();

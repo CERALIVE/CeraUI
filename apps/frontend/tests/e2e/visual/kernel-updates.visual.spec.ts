@@ -39,16 +39,15 @@ const COPY = {
 const STATES: readonly {
 	readonly phase: UpdateOrchestratorPhase;
 	readonly state: string | null;
-	readonly busy: boolean;
 }[] = [
-	{ phase: "kernel-downloading", state: null, busy: true },
-	{ phase: "kernel-staging", state: "staging", busy: true },
-	{ phase: "kernel-staged", state: "staged", busy: true },
+	{ phase: "kernel-downloading", state: null },
+	{ phase: "kernel-staging", state: "staging" },
+	{ phase: "kernel-staged", state: "staged" },
 	// A socket can skip verifying; this must update the already-open staged dialog.
-	{ phase: "kernel-succeeded", state: "succeeded", busy: false },
-	{ phase: "kernel-verifying", state: "activated", busy: true },
-	{ phase: "kernel-rolled-back", state: "rolled_back", busy: false },
-	{ phase: "kernel-failed", state: "failed", busy: false },
+	{ phase: "kernel-succeeded", state: "succeeded" },
+	{ phase: "kernel-verifying", state: "activated" },
+	{ phase: "kernel-rolled-back", state: "rolled_back" },
+	{ phase: "kernel-failed", state: "failed" },
 ];
 
 async function openUpdates(page: Page, dialogName: string = COPY.en.dialog): Promise<Locator> {
@@ -132,10 +131,9 @@ for (const lang of ["en", "es"] as const) {
 				await frameSection(page, section);
 				if (state.state === null) await expect(install).toBeDisabled();
 				else await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
-				if (state.busy) await expect(check).toBeDisabled();
-				else await expect(check).toBeEnabled();
+				await expect(check).toBeDisabled();
 				if (state.phase === "kernel-downloading" || state.phase === "kernel-staging") {
-					await expect(section.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+					await expect(section.getByRole("progressbar", { name: copy.title, exact: true })).toHaveAttribute("aria-valuenow", "42");
 					await expect(section.getByTestId("update-kernel-reason")).toHaveCount(0);
 				} else await expect(section.getByRole("progressbar")).toHaveCount(0);
 				if (state.phase === "kernel-staged") {
@@ -156,6 +154,9 @@ for (const lang of ["en", "es"] as const) {
 						scale: "css",
 					});
 					if (state.phase === "kernel-rolled-back") {
+						expect(wire.calls("system.checkUpdatesNow")).toEqual([]);
+						wire.setOrchestrator(orchestratorState("idle"));
+						await expect(check).toBeEnabled();
 						await check.click();
 						await expect.poll(() => wire.calls("system.checkUpdatesNow")).toEqual([undefined]);
 					}
@@ -274,6 +275,7 @@ test("missing kernel details and status remain unknown on a capable image @visua
 	const section = dialog.getByTestId("updates-kernel");
 	await expect(section.getByTestId("update-kernel-status")).toHaveText(COPY.en.unknown);
 	await expect(section.getByTestId("update-kernel-install")).toHaveCount(0);
-	await expect(dialog.getByTestId("update-system-check")).toBeEnabled();
+	await expect(dialog.getByTestId("update-system-check")).toBeDisabled();
+	await expect(dialog.getByRole("button", { name: "Check packages" })).toBeEnabled();
 	await expect(section.getByTestId("update-kernel-version")).toHaveCount(0);
 });
