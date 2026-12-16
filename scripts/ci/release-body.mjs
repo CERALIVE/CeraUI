@@ -10,6 +10,15 @@ function command(args) {
 	return spawnSync(args, { env: process.env, stdin: 'ignore', timeout: 30_000 });
 }
 
+function openingVersion(html) {
+	const uncommented = html.replace(/<!--.*?-->/gs, '');
+	const visible = uncommented.replace(/^(?:\s|<(\w+)>\s*<\/\1>)*/, '');
+	const heading = visible.match(/^<h[1-6]>(.*?)<\/h[1-6]>/s)?.[1];
+	const title = heading?.replace(/<[^>]+>/g, '').trim();
+	// Include the beta suffix before treating punctuation as a title separator.
+	return title?.match(/^(?:CeraUI\s+)?v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?=$|[\s\p{P}])/iu)?.[1];
+}
+
 function generateNotes() {
 	const tags = command(['git', 'tag', '--list']);
 	if (!tags.success) throw new Error('Could not list release tags');
@@ -104,9 +113,7 @@ ${dependencies}
 		throw new Error(`Release body exceeds ${bodyLimit} UTF-16 code units; shorten release_notes`);
 	}
 	const html = markdown.html(body);
-	const heading = html.match(/^<h[1-6]>(.*?)<\/h[1-6]>/s)?.[1];
-	const title = heading?.replace(/<[^>]+>/g, '').trim();
-	const version = title?.match(/^(?:CeraUI\s+)?v?(\S+)/i)?.[1];
+	const version = openingVersion(html);
 	if (supplied && version && `v${version}` === TAG) {
 		throw new Error(`Remove the CeraUI ${TAG} heading from release_notes; GitHub shows it already`);
 	}

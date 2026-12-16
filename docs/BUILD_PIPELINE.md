@@ -198,8 +198,10 @@ The build pipeline runs manually via workflow dispatch.
 2. **prepare-release-body**
    - GitHub shows the release title. Start `release_notes` with a summary and
      use `##` for sections. The body adds no title or **Release Notes** heading.
-     Preflight rejects an opening heading that starts with the release version,
-     with or without `CeraUI`, even in bold or inline code. Later headings
+     Preflight ignores leading comments and blank content. If the first visible
+     element is a heading that starts with the release version, with or without
+     `CeraUI`, it rejects the notes even with inline formatting or punctuation
+     after the version. Beta and stable versions are distinct. Later headings
      are fine. Accepted Markdown is preserved.
    - Blank input uses
      GitHub's **What's Changed** list of merged PR titles and numbers since the

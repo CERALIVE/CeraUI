@@ -44,7 +44,8 @@ test('release reads the validated artifact without generating notes again', () =
 
 const maintainerNotes =
 	'The audio meter now follows the running source.\n\n## Audio\n\n- Keeps idle HDMI quiet.';
-const laterHeading = 'Summary.\n\n## **CeraUI v2026.11.4**';
+const laterHeading = '<!-- draft -->\n\nSummary.\n\n## **CeraUI v2026.11.4**';
+const betaHeading = '# CeraUI v2026.11.4-beta.1: Highlights';
 const mergedPrs = [
 	"## What's Changed",
 	'* Keep the audio meter on its running source by @contributor in https://github.com/CERALIVE/CeraUI/pull/683',
@@ -169,6 +170,7 @@ test.each([
 	['maintainer notes', maintainerNotes, {}, maintainerNotes],
 	['special characters', specialNotes, {}, specialNotes],
 	['another version', '## CeraUI v2026.11.40', {}, '## CeraUI v2026.11.40'],
+	['a beta heading for a stable release', betaHeading, {}, betaHeading],
 	['a later version heading', laterHeading, {}, laterHeading],
 	['empty input', '', { prNotes: mergedPrs }, mergedPrs],
 	['blank input', ' \t\n', { prNotes: mergedPrs }, mergedPrs],
@@ -196,6 +198,11 @@ test.each([
 	['# **CeraUI v2026.11.4**', '2026.11.4'],
 	['# CeraUI `v2026.11.4`', '2026.11.4'],
 	['# `v2026.11.4` styled', '2026.11.4'],
+	['<!-- draft -->\n# CeraUI v2026.11.4', '2026.11.4'],
+	['\n<!-- a\nb -->\n\n&nbsp;\n\n<!-- c -->\n\n# **CeraUI v2026.11.4**', '2026.11.4'],
+	['# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['# CeraUI v2026.11.4!', '2026.11.4'],
+	[betaHeading, '2026.11.4-beta.1'],
 	['# CeraUI v2026.11.4-beta.1 (Beta)', '2026.11.4-beta.1'],
 ])('preflight rejects a duplicate release title: %s', async (title, version) => {
 	const { body, code, error } = await runBody(`${title}\r\n\r\n${maintainerNotes}`, { version });
