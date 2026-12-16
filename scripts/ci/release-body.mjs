@@ -10,13 +10,26 @@ function command(args) {
 	return spawnSync(args, { env: process.env, stdin: 'ignore', timeout: 30_000 });
 }
 
+function visibleText(text) {
+	// Raw HTML blocks retain character references that Markdown normally decodes.
+	return text
+		.replace(/&(?:#\d+|#x[\da-f]+|[a-z]\w*);/gi, (entity) =>
+			markdown.html(entity).replace(/^<p>|<\/p>\n$/g, ''),
+		)
+		.replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+		.trim();
+}
+
 function openingVersion(html) {
-	const uncommented = html.replace(/<!--.*?-->/gs, '');
-	const visible = uncommented.replace(/^(?:\s|<(\w+)>\s*<\/\1>)*/, '');
-	const heading = visible.match(/^<h[1-6]>(.*?)<\/h[1-6]>/s)?.[1];
-	const title = heading?.replace(/<[^>]+>/g, '').trim();
+	// Keep only heading boundaries so spacers cannot hide the first title.
+	const text = html.replace(/<!--.*?-->|<(?:"[^"]*"|'[^']*'|[^"'<>])*>/gs, (tag) =>
+		/^<\/?h[1-6](?=[\s>])/i.test(tag) ? '<h>' : '',
+	);
+	const [before, heading] = text.split('<h>', 2);
+	if (!heading || visibleText(before)) return;
+	const title = visibleText(heading);
 	// Include the beta suffix before treating punctuation as a title separator.
-	return title?.match(/^(?:CeraUI\s+)?v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?=$|[\s\p{P}])/iu)?.[1];
+	return title.match(/^(?:CeraUI\s+)?v?(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?=$|[\s\p{P}])/iu)?.[1];
 }
 
 function generateNotes() {

@@ -45,6 +45,9 @@ test('release reads the validated artifact without generating notes again', () =
 const maintainerNotes =
 	'The audio meter now follows the running source.\n\n## Audio\n\n- Keeps idle HDMI quiet.';
 const laterHeading = '<!-- draft -->\n\nSummary.\n\n## **CeraUI v2026.11.4**';
+const versionSummary = 'CeraUI v2026.11.4 is ready.\n\n## CeraUI v2026.11.4: Highlights';
+const visibleEntity = '<p>&amp;</p>\n\n# CeraUI v2026.11.4';
+const otherHeading = '## Changes\n\n## CeraUI v2026.11.4';
 const betaHeading = '# CeraUI v2026.11.4-beta.1: Highlights';
 const mergedPrs = [
 	"## What's Changed",
@@ -172,6 +175,9 @@ test.each([
 	['another version', '## CeraUI v2026.11.40', {}, '## CeraUI v2026.11.40'],
 	['a beta heading for a stable release', betaHeading, {}, betaHeading],
 	['a later version heading', laterHeading, {}, laterHeading],
+	['a version-led paragraph', versionSummary, {}, versionSummary],
+	['a visible entity', visibleEntity, {}, visibleEntity],
+	['a different first heading', otherHeading, {}, otherHeading],
 	['empty input', '', { prNotes: mergedPrs }, mergedPrs],
 	['blank input', ' \t\n', { prNotes: mergedPrs }, mergedPrs],
 	['first release', '', { prNotes: mergedPrs, firstRelease: true }, mergedPrs],
@@ -199,6 +205,12 @@ test.each([
 	['# CeraUI `v2026.11.4`', '2026.11.4'],
 	['# `v2026.11.4` styled', '2026.11.4'],
 	['<!-- draft -->\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<br>\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<br/>\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<br />\n\n# CeraUI v2026.11.4: Highlights', '2026.11.4'],
+	['<p></p>\n\n<div></div>\n\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<div class="space"><p>&nbsp;&#160;&#x200B;</p></div>\n\n# CeraUI v2026.11.4', '2026.11.4'],
+	['<!-- <h2>Draft</h2> -->\n\n<hr>\n\n# **CeraUI v2026.11.4**', '2026.11.4'],
 	['\n<!-- a\nb -->\n\n&nbsp;\n\n<!-- c -->\n\n# **CeraUI v2026.11.4**', '2026.11.4'],
 	['# CeraUI v2026.11.4: Highlights', '2026.11.4'],
 	['# CeraUI v2026.11.4!', '2026.11.4'],
