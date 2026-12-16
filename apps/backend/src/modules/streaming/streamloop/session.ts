@@ -103,7 +103,7 @@ export function followNetworkChanges(
 				() => sessionResources?.generation === generation && ownsLaunch(),
 			);
 			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			if (bond && !publication.ok) return;
+			if (managed?.bond && !publication.ok) return;
 			if (publication.changed && getIsStreaming()) restartSrtla();
 		} catch (error) {
 			logger.warn("Failed to refresh SRTLA IP addresses", { error });

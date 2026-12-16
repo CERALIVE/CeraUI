@@ -89,7 +89,10 @@ export async function prepareSrtlaIpAddresses(
 		throw new Error("no_available_network_connections");
 	}
 	const current = rosterCurrent ?? captureBond(entries, eligible);
-	const publication = await deps.writeList(entries, () => owns() && current());
+	const publication = await deps.writeList(
+		entries,
+		() => owns() && managed?.bond === bond && current(),
+	);
 	if (bond && publication.ok) bond.published(entries, publication.generation);
 	return publication;
 }

@@ -99,7 +99,8 @@ import {
 
 type ManagedLaunch = PreparedRelay & {
 	readonly attemptId: string;
-	readonly bond?: PairedBond;
+	/** A launch-time sender downgrade permanently disables paired reloads. */
+	bond?: PairedBond;
 };
 
 export type StreamLaunchContext = {
@@ -888,9 +889,21 @@ export function createStreamSessionOrchestrator(
 			if (request.prepareManaged) {
 				try {
 					managed = await request.prepareManaged(attemptId);
-				} catch {
+				} catch (error) {
 					if (attempt.cancelled || active !== attempt)
 						return cancelledStart(attempt);
+					const reason =
+						error instanceof Error &&
+						[
+							"managed_slot_unavailable",
+							"invalid_automatic_endpoint",
+							"ambiguous_managed_address",
+							"invalid_managed_endpoint",
+							"relay_prepare_failed",
+						].includes(error.message)
+							? error.message
+							: "invalid_relay_response";
+					logger.warn("Managed SRTLA: launch refused", { reason });
 					return refuseStart(
 						attemptId,
 						"start_invalid",
@@ -2220,6 +2233,7 @@ export function startStreamSession(
 				"../remote-control/channel.ts"
 			);
 			const relay = await prepareManagedRelay(id);
+			if (!relay || relay.legacyReason) return;
 			if (!relay.endpoint.hostIpv6) return { ...relay, attemptId };
 			const { PairedBond } = await import("./paired-bond.ts");
 			return { ...relay, attemptId, bond: new PairedBond() };

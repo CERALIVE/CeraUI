@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DUAL_STACK_FIXTURES } from "@ceralive/control-protocol/fixtures";
 import { getConfig } from "../../config.ts";
+import { getNetworkInterfaces } from "../../network/network-interfaces.ts";
 import { setup } from "../../setup.ts";
 import { resetBindMapWriter } from "../bind-map-writer.ts";
 import { PairedBond } from "../paired-bond.ts";
@@ -14,7 +15,7 @@ import { acceptStartAudio } from "../start-audio.ts";
 import { withStreamLaunchOwnership } from "../stream-launch-ownership.ts";
 import { setStartStreamDepsForTest, startStream } from "./start-stream.ts";
 
-test("the app spawns with a pinned pair and current map, never after a sender downgrade", async () => {
+test("the app spawns with a pinned pair and current map, never a mixed list after a sender downgrade", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "paired-start-"));
 	const ips = setup.ips_file;
 	const sidecar = setup.bind_map_file;
@@ -22,7 +23,11 @@ test("the app spawns with a pinned pair and current map, never after a sender do
 	const probe = spyOn(capabilities, "probeSrtlaSenderCapabilities");
 	const endpoint = DUAL_STACK_FIXTURES.endpointPair;
 	const args: string[][] = [];
+	const interfaces = getNetworkInterfaces();
+	const saved = { ...interfaces };
 	try {
+		for (const key of Object.keys(interfaces))
+			Reflect.deleteProperty(interfaces, key);
 		setup.ips_file = join(dir, "ips");
 		setup.bind_map_file = join(dir, "map");
 		getConfig().previewEncode = undefined;
@@ -109,7 +114,36 @@ test("the app spawns with a pinned pair and current map, never after a sender do
 			failure: { code: "relay_family_unavailable" },
 		});
 		expect(args).toHaveLength(1);
+		interfaces.eth0 = {
+			ip: "192.0.2.88",
+			ipv6: "2001:db8::88",
+			enabled: true,
+			error: 0,
+			tp: 0,
+			txb: 0,
+			rxb: 0,
+		};
+		await expect(launch()).rejects.toThrow("captured spawn");
+		expect(args).toHaveLength(2);
+		expect(args[1]?.slice(1, 6)).toEqual([
+			endpoint.host,
+			"5000",
+			setup.ips_file,
+			"--conn-timeout-ms",
+			"15000",
+		]);
+		expect(args[1]).not.toContain("--receiver-ipv6");
+		expect(await Bun.file(setup.ips_file).text()).toBe("192.0.2.88");
+		probe.mockResolvedValue({ bindMap: false, reason: "timeout" });
+		await expect(launch()).rejects.toThrow("captured spawn");
+		expect(args).toHaveLength(3);
+		expect(args[2]).not.toContain("--receiver-ipv6");
+		expect(args[2]).not.toContain("--bind-map");
+		expect(await Bun.file(setup.ips_file).text()).toBe("192.0.2.88");
 	} finally {
+		for (const key of Object.keys(interfaces))
+			Reflect.deleteProperty(interfaces, key);
+		Object.assign(interfaces, saved);
 		probe.mockRestore();
 		setStartStreamDepsForTest(null);
 		setPreviewEncodeReplayTransport(null);

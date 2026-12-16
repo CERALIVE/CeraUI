@@ -12,11 +12,13 @@ import {
 	SrtlaEndpointSchema,
 } from "@ceralive/control-protocol/schemas";
 import { nativeReceiverIpv6 } from "@ceraui/srtla-send/sender";
+import { logger } from "../../helpers/logger.ts";
 import { CommandSchema, type Frame, PROTOCOL_VERSION } from "./protocol.ts";
 
 // Keep the candidate inventory off the managed-account projection and result echo.
 export class RelayPrepare {
-	private slots: IngestSlotTolerant[] = [];
+	// No snapshot yet is different from an authoritative empty or invalid push.
+	private slots: IngestSlotTolerant[] | undefined;
 	private paired = false;
 	private pending?:
 		| {
@@ -31,7 +33,7 @@ export class RelayPrepare {
 	) {}
 
 	close() {
-		this.slots = [];
+		this.slots = undefined;
 		this.paired = false;
 		this.pending?.finish(null);
 	}
@@ -65,18 +67,27 @@ export class RelayPrepare {
 		if (!parsed.success) return pending.finish(null);
 		const { ok, applied, error } = parsed.data.payload;
 		if (!ok) {
-			pending.finish(
-				error === "unknown_command" && applied === null ? undefined : null,
-			);
+			if (error === "unknown_command" && applied === null) {
+				logger.info("Managed SRTLA: using automatic IPv4", {
+					reason: "unknown_command",
+				});
+				pending.finish(undefined);
+			} else {
+				logger.warn("Managed SRTLA: prepare refused", { reason: "hub_denied" });
+				pending.finish(null);
+			}
 			return;
 		}
 		const confirmed = RelaySessionPrepareResponseSchema.safeParse(applied);
+		if (confirmed.success && !error && !confirmed.data.hostIpv6)
+			logger.info("Managed SRTLA: using confirmed IPv4", {
+				reason: "ipv4_only",
+			});
 		pending.finish(confirmed.success && !error ? confirmed.data : null);
 	}
 
-	async prepare(id: string, resolveA: (name: string) => Promise<string[]>) {
-		const slots = this.slots;
-		const matches = slots.filter((slot) => slot.endpointId === id);
+	private selected(id: string) {
+		const matches = this.slots?.filter((slot) => slot.endpointId === id) ?? [];
 		const slot = matches[0];
 		if (
 			!slot ||
@@ -85,7 +96,6 @@ export class RelayPrepare {
 			slot.protocol.toLowerCase() !== "srtla"
 		)
 			throw new Error("managed_slot_unavailable");
-		let endpoint: SrtlaEndpoint | undefined;
 		if (
 			slot.edgeCandidates !== undefined ||
 			slot.automaticLocationSlug !== undefined
@@ -99,6 +109,9 @@ export class RelayPrepare {
 			if (
 				!locationSlug ||
 				!current ||
+				!Number.isInteger(slot.port) ||
+				slot.port < 1 ||
+				slot.port > 65535 ||
 				current.length > 1 ||
 				(current[0] && current[0].host !== slot.host) ||
 				slot.edgeCandidates?.some(
@@ -109,8 +122,25 @@ export class RelayPrepare {
 				!isIPv4(slot.host)
 			)
 				throw new Error("invalid_automatic_endpoint");
-			if (this.paired) endpoint = await this.request(id, locationSlug);
 		}
+		return slot;
+	}
+
+	legacyReason(id: string) {
+		if (!this.slots) return "slots_pending";
+		const slot = this.selected(id);
+		if (!slot.automaticLocationSlug) return "legacy_slot";
+		if (!this.advertised) return "sender_unsupported";
+		if (!this.paired) return "hub_unsupported";
+		return undefined;
+	}
+
+	async prepare(id: string, resolveA: (name: string) => Promise<string[]>) {
+		const slots = this.slots;
+		const slot = this.selected(id);
+		let endpoint: SrtlaEndpoint | undefined;
+		if (this.paired && slot.automaticLocationSlug)
+			endpoint = await this.request(id, slot.automaticLocationSlug);
 		if (!endpoint) {
 			const answers = isIPv4(slot.host)
 				? [slot.host]
@@ -143,7 +173,12 @@ export class RelayPrepare {
 		});
 		this.pending?.finish(null);
 		return new Promise<SrtlaEndpoint | undefined>((resolve, reject) => {
-			const timer = setTimeout(() => finish(undefined), 6000);
+			const timer = setTimeout(() => {
+				logger.info("Managed SRTLA: using automatic IPv4", {
+					reason: "prepare_timeout",
+				});
+				finish(undefined);
+			}, 6000);
 			const finish = (result: SrtlaEndpoint | null | undefined) => {
 				if (this.pending?.cid !== cid) return;
 				this.pending = undefined;

@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
 import { buildSrtlaSendArgs } from "@ceraui/srtla-send/sender";
 import { initControlChannel, prepareManagedRelay } from "./channel.ts";
-import type { Frame } from "./protocol.ts";
+import {
+	DOWNSTREAM_COMMAND_TYPES,
+	type Frame,
+	HandshakeDeviceSchema,
+} from "./protocol.ts";
 import { RelayPrepare } from "./relay-prepare.ts";
 
 const push = (slot: unknown) => ({
@@ -25,59 +29,93 @@ function channel(advertised = true) {
 	return { sent, relay };
 }
 
-test("the verified channel advertises prepare, consumes slots and retires pending replies on disconnect", async () => {
-	const frames: Frame[] = [];
-	let open: () => void = () => {};
-	let close: () => void = () => {};
-	let deliver: (data: string) => void = () => {};
-	try {
-		await initControlChannel({
-			canDial: () => true,
-			probePair: async () => true,
-			getControlToken: () => "fixture",
-			verifyToken: () => ({}),
-			getConfig: () => ({}),
-			resolveEndpoint: () => ({
-				url: "wss://example.test",
-				host: "example.test",
-				pinned: true,
-			}),
-			createSocket: () => ({
-				onOpen(fn) {
-					open = fn;
-				},
-				onClose(fn) {
-					close = fn;
-				},
-				onMessage(fn) {
-					deliver = fn;
-				},
-				onError() {},
-				ping() {},
-				close() {},
-				send(data, done) {
-					frames.push(JSON.parse(data));
-					done();
-				},
-			}),
-		});
-		open();
-		expect(frames[0]?.payload).toMatchObject({
-			deviceCaps: { srtla_endpoint_pair_version: 1 },
-			supportedTypes: expect.arrayContaining(["relaySessionPrepare"]),
-		});
-		deliver(JSON.stringify(vectors.hubHello));
-		deliver(JSON.stringify(push(vectors.dualSlot)));
-		const launching = prepareManagedRelay("slot-example");
-		const request = frames.at(-1);
-		expect(request?.type).toBe("relaySessionPrepare");
-		close();
-		deliver(JSON.stringify({ ...vectors.prepareSuccess, cid: request?.cid }));
-		await expect(launching).rejects.toThrow("relay_prepare_failed");
-	} finally {
-		await initControlChannel({ canDial: () => false });
-	}
-});
+test.each([true, false])(
+	"verified channel: advertise and send prepare only with sender support (%s)",
+	async (supported) => {
+		const frames: Frame[] = [];
+		let open: () => void = () => {};
+		let close: () => void = () => {};
+		let deliver: (data: string) => void = () => {};
+		try {
+			await initControlChannel({
+				canDial: () => true,
+				probePair: async () => supported,
+				getControlToken: () => "fixture",
+				verifyToken: () => ({}),
+				getConfig: () => ({}),
+				resolveEndpoint: () => ({
+					url: "wss://example.test",
+					host: "example.test",
+					pinned: true,
+				}),
+				createSocket: () => ({
+					onOpen(fn) {
+						open = fn;
+					},
+					onClose(fn) {
+						close = fn;
+					},
+					onMessage(fn) {
+						deliver = fn;
+					},
+					onError() {},
+					ping() {},
+					close() {},
+					send(data, done) {
+						frames.push(JSON.parse(data));
+						done();
+					},
+				}),
+			});
+			open();
+			if (!supported) {
+				const hello = frames[0];
+				expect(hello?.type).toBe("device.hello");
+				const { supportedTypes, deviceCaps } = HandshakeDeviceSchema.parse(
+					hello?.payload,
+				);
+				expect(supportedTypes).toEqual([...DOWNSTREAM_COMMAND_TYPES]);
+				expect(deviceCaps).not.toHaveProperty("srtla_endpoint_pair_version");
+				expect(supportedTypes).not.toContain("relaySessionPrepare");
+				deliver(JSON.stringify(vectors.hubHello));
+				deliver(JSON.stringify(push(vectors.dualSlot)));
+				const result = await prepareManagedRelay("slot-example");
+				expect(result?.endpoint).toEqual(vectors.endpointIpv4Legacy);
+				expect(
+					frames.some((frame) => frame.type === "relaySessionPrepare"),
+				).toBe(false);
+				return;
+			}
+			expect(frames[0]?.payload).toMatchObject({
+				deviceCaps: { srtla_endpoint_pair_version: 1 },
+				supportedTypes: expect.arrayContaining(["relaySessionPrepare"]),
+			});
+			deliver(JSON.stringify(vectors.hubHello));
+			expect(await prepareManagedRelay("slot-example")).toBeUndefined();
+			deliver(
+				JSON.stringify({ ...push(vectors.dualSlot), payload: { slots: [] } }),
+			);
+			await expect(prepareManagedRelay("slot-example")).rejects.toThrow(
+				"managed_slot_unavailable",
+			);
+			deliver(
+				JSON.stringify(push({ ...vectors.dualSlot, edgeCandidates: null })),
+			);
+			await expect(prepareManagedRelay("slot-example")).rejects.toThrow(
+				"managed_slot_unavailable",
+			);
+			deliver(JSON.stringify(push(vectors.dualSlot)));
+			const launching = prepareManagedRelay("slot-example");
+			const request = frames.at(-1);
+			expect(request?.type).toBe("relaySessionPrepare");
+			close();
+			deliver(JSON.stringify({ ...vectors.prepareSuccess, cid: request?.cid }));
+			await expect(launching).rejects.toThrow("relay_prepare_failed");
+		} finally {
+			await initControlChannel({ canDial: () => false });
+		}
+	},
+);
 
 test("six-second deadline pins IPv4 and a late result cannot change the next launch", async () => {
 	const { relay, sent } = channel();

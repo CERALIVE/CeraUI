@@ -553,11 +553,23 @@ export async function initControlChannel(
 	dial();
 }
 
-export function prepareManagedRelay(id: string) {
-	if (!state?.connected || !state.relay)
-		throw new Error("managed_slot_unavailable");
-	return state.relay.prepare(id, async (name) => {
+export async function prepareManagedRelay(id: string) {
+	const reason = !state?.connected
+		? "hub_disconnected"
+		: !state.relay
+			? "hub_unverified"
+			: state.relay.legacyReason(id);
+	if (reason) logger.info("Managed SRTLA: using saved destination", { reason });
+	if (
+		!state?.relay ||
+		!state.connected ||
+		reason === "slots_pending" ||
+		reason === "legacy_slot"
+	)
+		return undefined;
+	const relay = await state.relay.prepare(id, async (name) => {
 		const { dnsCacheResolve } = await import("../network/dns.ts");
 		return (await dnsCacheResolve(name, "a")).addrs ?? [];
 	});
+	return { ...relay, legacyReason: reason };
 }

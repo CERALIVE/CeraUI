@@ -31,8 +31,12 @@ scoped or bracketed IPv6 and IPv4-mapped IPv6. No new package pin is required.
 The backend negotiates v1 only after a positive `--capabilities-json` probe
 for both the pair and the v1 bind map. Only the authenticated control channel's
 correlated prepare response supplies a pair. A candidate alone never supplies
-IPv6. Without support or after six seconds the current automatic IPv4 is used;
-an explicit denial is not a fallback. A launch checks the sender and map again
-before spawn. Source changes reload the same process, not a new destination.
+IPv6. Before negotiation (including boot before the first slot push), Start
+keeps the existing saved destination. A current withdrawal, invalid advertised
+set or explicit denial never authorizes that fallback. A six-second timeout
+or unknown command uses the current automatic IPv4. If the sender or map loses
+pair support before spawn, rebuild an IPv4-only source list for the confirmed
+receiver. Refuse if no such link exists. Source changes reload the same process,
+not a new destination.
 The selected endpoint pair is not saved in stream preferences.
 
