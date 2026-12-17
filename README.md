@@ -423,8 +423,7 @@ host refusal and helper-only packaging tests do not qualify the hardened bytes o
 a board. See the same recovery contract for scope and remaining drills.
 
 Generic raw capture inputs now have an honest, non-streamable **Raw video** row
-rather than a false Cam Link identity. Both consumers now pin published bindings
-2026.9.11; see [publication and rollout](docs/RAW-CAPTURE-CLASSIFICATION.md).
+rather than a false Cam Link identity. Both consumers use `@ceraui/cerastream`; see [publication and rollout](docs/RAW-CAPTURE-CLASSIFICATION.md).
 
 [![CI](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml)
 [![Release](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml)
@@ -458,6 +457,7 @@ CeraUI/
 │   ├── frontend/     # Svelte 5 PWA
 │   └── backend/      # Bun/TypeScript server
 ├── packages/
+│   ├── cerastream/   # @ceraui/cerastream private workspace IPC client
 │   ├── rpc/          # Shared RPC schemas + validation constants
 │   └── i18n/         # Internationalization (10 languages)
 └── docs/             # Documentation
@@ -704,9 +704,9 @@ original entry; any repair/restore error warns without failing configure. See
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
 The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
-The engine version is independent of the npm bindings.
+The engine version is independent of the workspace client.
 
-CeraUI pins the published `@ceralive/cerastream@2026.12.3` (IPC schema `0.32.0`)
+CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.32.0`)
 in both the backend and shared RPC package. The bindings include the opt-in
 `video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
 dedicated capacity refusal, `lifecycle-authority` Stop

@@ -5,7 +5,7 @@ import {
 	type CompositionConfig,
 	type SetAudioMixParams,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	getMockState,
 	initMockService,

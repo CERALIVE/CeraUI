@@ -1,5 +1,5 @@
-import { CerastreamRpcError } from "@ceralive/cerastream";
-import { rpcErrorSchema } from "@ceralive/cerastream/dist/envelope.js";
+import { CerastreamRpcError } from "@ceraui/cerastream";
+import { rpcErrorSchema } from "@ceraui/cerastream/envelope";
 import {
 	setAudioMixInputSchema,
 	setAudioMixOutputSchema,

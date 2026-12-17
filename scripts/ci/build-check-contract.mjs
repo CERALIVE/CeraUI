@@ -56,6 +56,7 @@ const SHARED_JOBS = [
 ];
 const GATED_JOBS = [
 	'shared-tests',
+	'cerastream-client-live',
 	'journal-conformance',
 	'setup-e2e',
 	'test-e2e',

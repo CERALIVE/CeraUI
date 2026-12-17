@@ -16,7 +16,7 @@
 //           timer — side-effect-clean, so each test starts from the scenario's
 //           seeded state with no leaked intervals or cross-test bleed.
 
-import type { StartParams } from "@ceralive/cerastream";
+import type { StartParams } from "@ceraui/cerastream";
 import type {
 	AddonConfig,
 	AddonState,

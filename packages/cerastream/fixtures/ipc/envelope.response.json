@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "result": {
+    "applied": {
+      "max_bitrate": 6000
+    }
+  }
+}

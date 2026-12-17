@@ -20,6 +20,7 @@
 			"!**/node_modules",
 			"!**/.build-cache",
 			"!**/test-results",
+			"!packages/cerastream/fixtures",
 			"!packages/srtla-send/tests/fixtures"
 		]
 	},

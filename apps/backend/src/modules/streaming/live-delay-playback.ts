@@ -1,7 +1,4 @@
-import type {
-	CerastreamClient,
-	ReloadConfigResult,
-} from "@ceralive/cerastream";
+import type { CerastreamClient, ReloadConfigResult } from "@ceraui/cerastream";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";
 
 type ScopedDelay = {

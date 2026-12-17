@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "config-change",
+    "seq": 9,
+    "attempt_id": "cc-1",
+    "phase": "applied"
+  }
+}

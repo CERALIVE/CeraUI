@@ -7,7 +7,7 @@ import {
 	rpcErrorCodeSchema,
 	SCHEMA_VERSION,
 	statusEventSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../helpers/timing-constants.ts";
 import { setMockAudioDevicesProvider } from "../modules/streaming/audio.ts";

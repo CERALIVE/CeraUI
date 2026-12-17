@@ -19,7 +19,7 @@ import {
 	STATUS_SNAPSHOT_FEATURE,
 	type StreamEnd,
 	type TargetedStopOutcome,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 export const INSTANCE_A = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 export const INSTANCE_B = "6fa459ea-ee8a-4ca4-894e-db77e160355e";

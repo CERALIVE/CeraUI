@@ -10,10 +10,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";
 import {
 	getConfig,

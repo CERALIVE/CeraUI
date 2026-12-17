@@ -1,0 +1,5 @@
+{
+  "active_audio_input": "source",
+  "mode": "manual",
+  "bound_device": "hw:CARD=USB"
+}

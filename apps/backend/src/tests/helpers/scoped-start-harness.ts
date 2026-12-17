@@ -1,5 +1,5 @@
 import { onTestFinished } from "bun:test";
-import { connect, type EventParams } from "@ceralive/cerastream";
+import { connect, type EventParams } from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { CerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";
 import { createStreamSessionOrchestrator } from "../../modules/streaming/stream-session-orchestrator.ts";

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import type { ListDevicesResult } from "@ceralive/cerastream";
+import type { ListDevicesResult } from "@ceraui/cerastream";
 import { logger } from "../helpers/logger.ts";
 import { resetMockState } from "../mocks/mock-service.ts";
 import { deriveAudioSources } from "../modules/streaming/audio.ts";

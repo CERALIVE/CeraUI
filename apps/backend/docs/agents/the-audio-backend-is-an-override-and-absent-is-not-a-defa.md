@@ -16,8 +16,8 @@ exists to catch. Do NOT add a `?? "alsa"` to `encodeInputAudioFields`, to
 `toReloadParams`, or to the schema.
 
 - **The wire enum is a MIRROR with a compile-time gate.** `@ceraui/rpc`'s
-  `audioBackendSchema` is CeraUI-owned (that package is browser-safe and carries
-  no `@ceralive/cerastream` dependency), so drift is caught by the S6 assertion in
+  `audioBackendSchema` is CeraUI-owned (that package is browser-safe and avoids
+  the `@ceraui/cerastream` transport), so drift is caught by the S6 assertion in
   `cerastream-wire-skew.ts` rather than by prose. The backend module itself
   imports the producer's `AudioBackend`/`audioBackendSchema` directly.
 - **`startParamsWithAudioModeSchema` must RESTATE `backend`.** Zod's `.extend`

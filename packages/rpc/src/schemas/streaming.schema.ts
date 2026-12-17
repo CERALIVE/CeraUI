@@ -1,19 +1,16 @@
 /**
  * Streaming configuration and status Zod schemas
  */
-// The composition object is producer-owned wire data, so it is IMPORTED rather
-// than redeclared (`docs/agents/a-registry-pin-is-a-version-boundary-and-the-gate-is-the.md`). The DEEP path is
-// deliberate and must not be "cleaned up" to the root barrel: that barrel
-// re-exports the UDS client (`node:fs`, `node:child_process`), which this
-// browser-safe package cannot pull into the frontend graph. `types.js` imports
-// nothing but zod, and the package ships no `exports` map to forbid the path.
-import { failoverRatePolicyInputSchema } from '@ceralive/cerastream/dist/capture-status.js';
+// Import producer-owned schemas through the workspace client's browser-safe
+// subpath exports. The root also exports the Unix socket transport, which
+// must stay out of the frontend bundle.
+import { failoverRatePolicyInputSchema } from '@ceraui/cerastream/capture-status';
 import {
 	COMPOSITION_FEATURE,
 	COMPOSITION_GEOMETRY_FEATURE,
 	COMPOSITION_RECT_MIN,
-} from '@ceralive/cerastream/dist/constants.js';
-import { rpcErrorSchema } from '@ceralive/cerastream/dist/envelope.js';
+} from '@ceraui/cerastream/constants';
+import { rpcErrorSchema } from '@ceraui/cerastream/envelope';
 import {
 	audioMixCapsSchema,
 	audioMixStateSchema,
@@ -23,7 +20,7 @@ import {
 	encoderCapsSchema,
 	platformCapsSchema,
 	videoSourceCapSchema,
-} from '@ceralive/cerastream/dist/messages.js';
+} from '@ceraui/cerastream/messages';
 import {
 	audioInputConfigSchema,
 	balancerAlgorithmSchema,
@@ -33,7 +30,7 @@ import {
 	compositionConfigSchema,
 	compositionLayoutSchema,
 	compositionRectSchema,
-} from '@ceralive/cerastream/dist/types.js';
+} from '@ceraui/cerastream/types';
 import { z } from 'zod';
 import { configChangeResultSchema } from './config-change.schema';
 import {
@@ -409,8 +406,7 @@ export type VideoCodec = z.infer<typeof videoCodecSchema>;
 // Engine audio backend. Mirrors the cerastream `audioBackendSchema` / StartParams
 // `audio.backend` wire enum (alsa|pipewire) — the SAME kind of mirror as
 // `videoCodecSchema` above, and CeraUI-owned for the SAME reason: this package
-// is browser-safe and carries no `@ceralive/cerastream` dependency, so it cannot
-// import the producer type. Drift is caught at compile time instead, by the S6
+// must stay browser-safe and avoid the `@ceraui/cerastream` transport. Drift is caught at compile time instead, by the S6
 // assertion in `apps/backend/src/modules/streaming/cerastream-wire-skew.ts`.
 //
 // It is ADDITIVE-OPTIONAL everywhere it is used, and ABSENT IS NOT A DEFAULT: an
@@ -704,7 +700,7 @@ export const pipelinesSchema = z.record(z.string(), pipelineSchema);
 export type Pipelines = z.infer<typeof pipelinesSchema>;
 
 // Capability contract broadcast (Option A: cerastream emits, CeraUI consumes).
-// Producer-owned schemas come directly from the published binding. CeraUI adds
+// Producer-owned schemas come directly from the in-repo @ceraui/cerastream binding. CeraUI adds
 // only its own freshness and compatibility fields around that parsed payload.
 
 // Per-device capture mode (Task 4). Mirrors one grouped entry derived from
@@ -754,7 +750,7 @@ export type DeviceModeGroup = z.infer<typeof deviceModeGroupSchema>;
 
 export const capabilitiesMessageSchema = z.object({
 	platform: platformCapsSchema,
-	// The published encoder schema retains optional default_codec (schema 0.22.0).
+	// The workspace encoder schema retains optional default_codec (since schema 0.22.0).
 	encoder: encoderCapsSchema,
 	encoders: z.array(encoderCapabilitySchema).optional(),
 	sources: z.array(videoSourceCapSchema),

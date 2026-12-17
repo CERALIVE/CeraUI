@@ -16,7 +16,7 @@ import {
 	type ChangeConfigParams,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { StreamingSetConfigInput } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {

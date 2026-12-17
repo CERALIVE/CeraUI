@@ -1,21 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-// Version-skew guard for the @ceralive/cerastream binding surface (lifted from
-// the template the package ships at tests/cerastream-bindings-skew.test.ts).
-//
-// UNLIKE @ceralive/srtla (a sibling `link:` dep), @ceralive/cerastream is a
-// vendored npm package — but it is still subject to skew: CerastreamBackend
-// (this repo) and the Rust IPC server both derive from THIS contract, and a
-// rename / removal / signature change here breaks every consumer silently if
-// nothing pins the surface. The exact symbols CerastreamBackend +
-// cerastream-error-mapping import are asserted here so a refreshed tarball whose
-// surface drifted fails loud and immediately instead of at stream start.
-//
-// Schema-shape assertions use `.parse` duck-typing rather than `instanceof
-// z.ZodType`: the vendored package bundles its own zod, so a cross-instance
-// `instanceof` is not a reliable guard for a consumer copy.
+// Guard the in-repo @ceraui/cerastream client surface used by CerastreamBackend
+// and cerastream-error-mapping. Fail on skew before stream start. Duck-type
+// schemas to avoid relying on Zod instance identity across packages.
 
-import * as bindings from "@ceralive/cerastream";
+import * as bindings from "@ceraui/cerastream";
 import {
 	CERASTREAM_BIN,
 	CONTROL_SOCKET_PATH,
@@ -35,7 +24,7 @@ import {
 	startParamsSchema,
 	V1_METHODS,
 	writeCerastreamConfig,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 function isZodSchema(value: unknown): boolean {
 	return (
@@ -210,7 +199,7 @@ describe("cerastream bindings version-skew guard", () => {
 				null,
 				{ capture_causes: [{ device: "/dev/video0", cause }] },
 			);
-			// When the published client's accessor parses the error data.
+			// When the in-repo client's accessor parses the error data.
 			const causes = rejected.captureCauses();
 			// Then the cause survives instead of silently becoming an empty list.
 			expect(causes).toEqual([{ device: "/dev/video0", cause }]);

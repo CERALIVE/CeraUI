@@ -42,7 +42,7 @@ import {
 	type CerastreamClient,
 	type ConnectOptions,
 	connect,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { PreviewEncodeMode } from "@ceraui/rpc/schemas";
 
 import { logger } from "../../helpers/logger.ts";

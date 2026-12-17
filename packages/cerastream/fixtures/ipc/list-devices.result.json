@@ -1,0 +1,48 @@
+{
+  "devices": [
+    {
+      "input_id": "video0",
+      "device_path": "/dev/video0",
+      "display_name": "Cam Link 4K",
+      "media_class": "video",
+      "caps": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "framerate": "30/1",
+          "media_type": "video/x-h265"
+        }
+      ]
+    },
+    {
+      "input_id": "audio0",
+      "device_path": "hw:1,0",
+      "display_name": "USB Audio Device",
+      "media_class": "audio",
+      "kind": "audio",
+      "alsa_card_id": "Device"
+    },
+    {
+      "input_id": "/dev/video9",
+      "device_path": "/dev/video9",
+      "display_name": "Monochrome camera",
+      "media_class": "video",
+      "caps": [
+        {
+          "width": 340,
+          "height": 340,
+          "framerate": "30/1",
+          "media_type": "video/x-raw"
+        }
+      ],
+      "kind": "raw_video"
+    },
+    {
+      "input_id": "/dev/video8",
+      "device_path": "/dev/video8",
+      "display_name": "Metadata node",
+      "media_class": "video",
+      "kind": "unknown"
+    }
+  ]
+}

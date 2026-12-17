@@ -1,4 +1,4 @@
-import type { StartParams } from "@ceralive/cerastream";
+import type { StartParams } from "@ceraui/cerastream";
 
 export const forcedLegacy: StartParams = {
 	pipeline: "usb",

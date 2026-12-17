@@ -19,7 +19,7 @@
 import type {
 	CaptureDeviceKind,
 	GetCapabilitiesResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { DEVICE_KIND_TO_PIPELINE_ID as SHARED_DEVICE_KIND_TO_PIPELINE_ID } from "@ceraui/rpc";
 import type { PipelineAudioKind, RequiresGateway } from "@ceraui/rpc/schemas";
 import {

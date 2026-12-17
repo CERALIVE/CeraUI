@@ -1,4 +1,4 @@
-import { CerastreamTimeoutError } from "@ceralive/cerastream";
+import { CerastreamTimeoutError } from "@ceraui/cerastream";
 import {
 	classifyStartFailure,
 	StreamStartFailure,

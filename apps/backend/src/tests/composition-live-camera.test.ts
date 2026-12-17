@@ -37,7 +37,7 @@ import {
 	type ChangeConfigParams,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type {
 	CompositionConfig,
 	StreamingSetConfigInput,

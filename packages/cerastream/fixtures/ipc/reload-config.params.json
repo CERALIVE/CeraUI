@@ -1,0 +1,12 @@
+{
+  "bitrate": {
+    "max_bitrate": 8000,
+    "balancer": "aimd"
+  },
+  "audio": {
+    "backend": "pipewire",
+    "delay_ms": 120
+  },
+  "preview_encode": "hardware",
+  "failover_rate_policy": "adapt"
+}

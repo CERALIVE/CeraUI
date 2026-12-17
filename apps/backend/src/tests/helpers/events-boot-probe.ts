@@ -2,7 +2,7 @@ import { spyOn } from "bun:test";
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import fs from "node:fs";
 import { setImmediate } from "node:timers/promises";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import * as processCleanup from "../../helpers/killall.ts";
 import * as preview from "../../mocks/providers/preview.ts";
 import { getCellularStack } from "../../modules/cellular/cellular-stack.ts";

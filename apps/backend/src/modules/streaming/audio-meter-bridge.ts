@@ -32,7 +32,7 @@
 // handoff gap, a missing device, or `audio.mode=none` — forwarded verbatim so the
 // meter can render its `unavailable` state per the ADR contract.
 //
-// Resilience: the `@ceralive/cerastream` client's `autoReconnect` re-subscribes on
+// Resilience: the `@ceraui/cerastream` client's `autoReconnect` re-subscribes on
 // a dropped socket, so once connected the bridge self-heals. Two gaps it must cover
 // itself: the INITIAL connect when the engine is not up yet (a systemd ordering
 // race) — a bounded backoff retry, mirroring `engine-reconnect.ts` — and a socket
@@ -45,8 +45,8 @@ import type {
 	ConnectOptions,
 	EventParams,
 	Subscription,
-} from "@ceralive/cerastream";
-import { connect as defaultConnect } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { connect as defaultConnect } from "@ceraui/cerastream";
 import type { AudioLevelMessage, LifecycleState } from "@ceraui/rpc/schemas";
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
@@ -545,7 +545,7 @@ function noteMeterSelection(deps: AudioMeterBridgeDeps): string | null {
  * "Audio source" picker instead of picking for itself. `null` restores the
  * engine's own delivery-based auto-pick ("Auto").
  *
- * Sent over the RAW `reload-config` primitive: the published `@ceralive/cerastream`
+ * Sent over the RAW `reload-config` primitive: the in-repo `@ceraui/cerastream`
  * client Zod-STRIPS the additive `audio.meter_device` key, so the typed call would
  * silently drop it. Gated on the engine advertising schema ≥ 0.9.0 — an older
  * engine keeps auto-picking, which is exactly what it did before this existed.

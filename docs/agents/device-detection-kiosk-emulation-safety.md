@@ -50,8 +50,8 @@ highest-authority first, each tier failing through: (1) **engine** —
 cerastream's `get-capabilities` `platform.hardware_kind` (cerastream Todo 14),
 read via a NARROW RAW IPC PROBE (`probeEngineHardwareKind`) that dials the control
 socket directly and reads the optional `platform` field tolerantly, because the
-published `@ceralive/cerastream` client Zod-STRIPS the nested `platform.hardware_kind`
-field (the binding is not republished); (2) **device-tree** —
+in-repo `@ceraui/cerastream` client Zod-STRIPS the nested `platform.hardware_kind`
+field (the client schema omitted it); (2) **device-tree** —
 `detectHardwareKindFromDeviceTree()` (`"unknown"` falls through); (3) **setup.hw** —
 the static value (KEPT as fallback + test seam; NOT removed); (4) **generic** floor.
 The resolved value is cached WITH its source tier (`getHardwareKindTier()`) and

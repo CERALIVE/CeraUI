@@ -1,4 +1,4 @@
-import type { CaptureStatus } from "@ceralive/cerastream";
+import type { CaptureStatus } from "@ceraui/cerastream";
 import {
 	isNetworkSourceSelected,
 	type StreamHealthOutput,

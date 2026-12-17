@@ -8,7 +8,7 @@ import {
 	type GetCapabilitiesResult,
 	readCerastreamConfig,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { fromEngineResolution, toEngineResolution } from "@ceraui/rpc/schemas";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";

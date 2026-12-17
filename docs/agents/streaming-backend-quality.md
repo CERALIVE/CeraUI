@@ -59,7 +59,7 @@ heartbeat misses the 5-second phase deadline, start returns typed
 acquisition promise before its deadline race, so a resource delivered after
 rollback is closed immediately and cannot become backend-owned.
 
-Connect and hello share the published binding's combined operation and are
+Connect and hello share the in-repo `@ceraui/cerastream` binding's combined operation and are
 classified by machine-readable error shape; CeraUI does not simulate a separate
 hello I/O wait. Subscribe, start-RPC, PLAYING validation, and stop have explicit
 bounds. Stop confirms engine/process cleanup or returns typed `stop_failed` after

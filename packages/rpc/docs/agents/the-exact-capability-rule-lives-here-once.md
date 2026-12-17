@@ -4,10 +4,10 @@
 
 ### Producer-owned platform, source, and encoder capability shapes [EXISTS]
 
-`intersect-caps.ts` imports `PlatformCaps` and `VideoSourceCap` from the published
-`@ceralive/cerastream` package. `streaming.schema.ts` imports
+`intersect-caps.ts` imports `PlatformCaps` and `VideoSourceCap` from the in-repo
+`@ceraui/cerastream/messages` subpath. `streaming.schema.ts` imports
 `platformCapsSchema`, `videoSourceCapSchema`, `encoderCapsSchema`, and
-`encoderCapabilitySchema` from its browser-safe `dist/messages.js` module and
+`encoderCapabilitySchema` from its browser-safe `@ceraui/cerastream/messages` module and
 re-exports the resulting `EncoderCapability` type. `capabilitiesMessageSchema`
 adds only CeraUI-owned freshness/compatibility fields around those producer
 schemas. Never replace these imports with a local interface or `z.object()`;

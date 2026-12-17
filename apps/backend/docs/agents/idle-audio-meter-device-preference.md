@@ -71,8 +71,8 @@ leaves the engine's preference unchanged (so `reloadAudioDelay`'s delay-only rel
 never clear it), explicit `null` restores the engine's own delivery-based auto-pick, and
 a string prefers that card. Never send `undefined` expecting "Auto".
 
-**Sent over `rawRequest`, gated on schema ≥ 0.9.0.** The published
-`@ceralive/cerastream` client Zod-STRIPS the additive `meter_device` key, so the typed
+**Sent over `rawRequest`, gated on schema ≥ 0.9.0.** The in-repo
+`@ceraui/cerastream` client Zod-STRIPS the additive `meter_device` key, so the typed
 `reloadConfig()` would silently drop it — same constraint as `audio.mode` and
 `video_passthrough`. `supportsMeterDevicePreference(schemaVersion)`
 (`cerastream-backend.ts`) is the fail-safe gate: an older engine is sent nothing and

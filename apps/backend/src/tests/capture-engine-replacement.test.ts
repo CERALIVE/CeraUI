@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CAPTURE_SELECTION_CLEAR_FEATURE } from "@ceralive/cerastream";
+import { CAPTURE_SELECTION_CLEAR_FEATURE } from "@ceraui/cerastream";
 import {
 	getCapabilities,
 	getLastCapabilities,

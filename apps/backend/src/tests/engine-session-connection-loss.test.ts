@@ -4,11 +4,11 @@ import type {
 	CerastreamClient,
 	EventParams,
 	SwitchInputResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	CerastreamBackend,
@@ -23,7 +23,7 @@ import type { StreamRunOptions } from "../modules/streaming/streaming-backend.ts
 import { manualReconciliationDeadline } from "./helpers/reconciliation-deadline.ts";
 
 // Wave H, live device: `cerastream.service` restarted WHILE CeraUI believed a
-// session was active. The published client is dialled with autoReconnect off and
+// session was active. The in-repo @ceraui/cerastream client is dialled with autoReconnect off and
 // exposes no close event, so `this.client` stayed in place, permanently dead —
 // three consecutive `switchInput` calls rejected with "control connection is not
 // open", `reconcileRuntimeState()` kept re-affirming "streaming" off stale

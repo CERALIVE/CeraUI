@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { CerastreamConnectionError } from "@ceralive/cerastream";
+import { CerastreamConnectionError } from "@ceraui/cerastream";
 import {
 	clearCapabilitiesCache,
 	getLastCapabilities,
@@ -267,8 +267,7 @@ describe("initEngineConnection — (c) permanently unavailable (real ladder)", (
 								},
 							],
 						},
-						schemaVersion: (await import("@ceralive/cerastream"))
-							.SCHEMA_VERSION,
+						schemaVersion: (await import("@ceraui/cerastream")).SCHEMA_VERSION,
 					};
 				},
 				fetchEngineDevices: async () => ({ devices: [] }),

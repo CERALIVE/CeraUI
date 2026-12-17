@@ -61,7 +61,7 @@ import {
 	compositionConfigSchema,
 	failoverRatePolicyInputSchema,
 	startAttemptIdSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 import {
 	type RecoveryFailureReason,

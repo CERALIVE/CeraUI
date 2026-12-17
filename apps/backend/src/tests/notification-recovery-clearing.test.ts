@@ -22,8 +22,8 @@ import type {
 	GetCapabilitiesResult,
 	ListDevicesResult,
 	RuntimeErrorEvent,
-} from "@ceralive/cerastream";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";

@@ -1,0 +1,10 @@
+{
+  "inputs": [
+    {
+      "input_id": "embedded",
+      "gain_db": -12.5,
+      "mute": false,
+      "delay_ms": 250
+    }
+  ]
+}

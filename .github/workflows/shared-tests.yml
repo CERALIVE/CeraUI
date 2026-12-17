@@ -230,7 +230,7 @@ jobs:
         working-directory: CeraUI
         run: bun run --filter backend check
 
-      - name: RC-pin merge gate (no -rc. pin of @ceralive/{control-protocol,cerastream})
+      - name: RC-pin merge gate (no -rc. pin of @ceralive/control-protocol)
         working-directory: CeraUI
         run: bun run check:rc-pins
 

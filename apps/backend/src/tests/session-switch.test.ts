@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { SessionSwitchTarget } from "@ceralive/cerastream";
+import type { SessionSwitchTarget } from "@ceraui/cerastream";
 import {
 	type SessionSwitchDeps,
 	switchSessionInput,

@@ -6,7 +6,7 @@
  * This module is the backend-side mapping table + helpers that turn a concrete
  * failure at a known start-path site into a typed `StartFailure`, plus the
  * attempt-id generator (b), the retry policy (d), and the suppression-window
- * predicate (c). It consumes the external `@ceralive/cerastream` error classes
+ * predicate (c). It consumes the in-repo `@ceraui/cerastream` error classes
  * (which own the ENOENT/refused wrapping, hello/subscribe/request timeouts, and
  * the JSON-RPC codes) — so those live behind the client, and CeraUI classifies
  * their surfaced shapes here.
@@ -45,7 +45,7 @@ import {
 	CerastreamTimeoutError,
 	RPC_ERROR_NUMERIC,
 	rpcErrorCodeSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	isRetriableStartFailure,
 	START_FAILURE_CAPTURE_CAUSES,

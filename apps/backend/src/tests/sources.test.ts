@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import type {
 	GetCapabilitiesResult,
 	ListDevicesResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	DeviceKind,

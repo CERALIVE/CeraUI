@@ -10,7 +10,7 @@ import {
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	SCHEMA_VERSION,
 	type StreamEnd,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	configChangePhaseSchema,
 	type LifecycleState,

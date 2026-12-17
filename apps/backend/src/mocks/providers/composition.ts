@@ -6,7 +6,7 @@ import {
 	type ListDevicesResult,
 	RPC_ERROR_NUMERIC,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 export function mockParamsInvalid(message: string): CerastreamRpcError {
 	return new CerastreamRpcError(

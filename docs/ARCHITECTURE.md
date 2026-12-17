@@ -4,7 +4,7 @@
 
 - **Frontend (Svelte 5 PWA)**: Browser UI with 3 primary destinations. Talks to backend via WebSocket/RPC. Served as static files by the backend.
 - **Backend (Bun/TypeScript)**: Drives cerastream over JSON-RPC/UDS, supervises srtla, manages network/modem, relays RPC events. Serves frontend static bundle.
-- **cerastream**: Rust streaming engine — the sole engine (ceracoder retired 2026-06-11). Runs the GStreamer pipeline internally (capture, encode, mux) and sends SRT. Consumed via the `@ceralive/cerastream` npm tarball; controlled over JSON-RPC on a Unix domain socket.
+- **cerastream**: Rust streaming engine — the sole engine (ceracoder retired 2026-06-11). Runs the GStreamer pipeline internally (capture, encode, mux) and sends SRT. Consumed via the `@ceraui/cerastream` workspace client; controlled over JSON-RPC on a Unix domain socket.
 - **srtla**: Splits SRT packets across multiple interfaces (bonding).
 - **srtla_rec**: Reassembles bonded streams on the server.
 - **srt-live-transmit**: Relays to the final consumer (OBS/Player/CDN).

@@ -27,7 +27,7 @@ Typed modules:
 The wire schema is browser-safe (pure Zod, no Node/Bun deps) so the backend
 producer (Todos 26-28) and the frontend renderer (Todo 29) consume the identical
 types. The mapping table is backend-only because it consumes the external
-`@ceralive/cerastream` error classes.
+`@ceraui/cerastream` error classes.
 
 ---
 
@@ -323,8 +323,8 @@ evidence. A superseding Stop invalidates the probe before it can adopt or settle
 
 Ambiguous outcomes, including a late refusal, timeout or lost reply, retain the
 existing global rollback Stop. That Stop cannot target the Start's own session
-and may end a different one. Replacing it requires a published producer contract
-for attempt-scoped cancellation.
+and may end a different one. Attempt-scoped cancellation requires support
+from the running engine, not just the workspace client.
 Temporary probe and adopted-session event authority are separate. Temporary
 status frames are evidence only. The first frame wakes the probe, but settlement
 uses the newest accepted frame, including later frames from the same socket read.
@@ -357,10 +357,11 @@ The existing update reason/catalog keys now offer
 the honest Stop-confirmation hint; downstream disruptive consumers are migrated in
 the separately assigned consumer lane.
 
-**Follow-up — engine status snapshot [GREENFIELD; not done].** Passive idle proof
-needs an additive current-status subscribe reply/hydration or read-only `get_status`
-method, producer-owned exported types and a published/tagged binding before any
-consumer reference. The engine release is owner-gated, cross-repo and out of scope.
+**Engine status snapshot.** The ordinary status probe checks the running
+engine's `STATUS_SNAPSHOT_FEATURE`. For new wire fields, land the
+producer contract on cerastream main first, then update the fixture pin and
+`@ceraui/cerastream` types and schemas with the consumer. Engine releases
+remain separate and owner-gated.
 Host fake-engine regressions and the independent delivered-evidence matrix do not
 qualify real engine scheduling, media, power loss, activation or either board.
 
@@ -400,7 +401,7 @@ explanation only as an inference, not a retrospective hardware/process receipt.
 
 ---
 
-## The failure-site mapping table (cross-check)
+## The failure-site mapping table (historical cross-check)
 
 Every failure site found by searching the codebase (and the pinned external
 `@ceralive/cerastream@2026.7.2` client, which owns the ENOENT/refused wrapping,

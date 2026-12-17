@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import type {
 	CerastreamClient,
 	GetCapabilitiesResult,
-} from "@ceralive/cerastream";
-import { SCHEMA_VERSION, statusEventSchema } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { SCHEMA_VERSION, statusEventSchema } from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	clearCapabilitiesCache,

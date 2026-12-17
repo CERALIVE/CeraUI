@@ -1,0 +1,22 @@
+{
+  "profile": "robust-4k60",
+  "previous": "full",
+  "applied": true,
+  "settle": "relocked",
+  "devices": [
+    {
+      "input_id": "video0",
+      "device_path": "/dev/video0",
+      "display_name": "Cam Link 4K",
+      "media_class": "video",
+      "caps": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "framerate": "30/1",
+          "media_type": "video/x-h265"
+        }
+      ]
+    }
+  ]
+}

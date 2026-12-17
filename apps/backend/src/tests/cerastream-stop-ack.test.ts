@@ -6,8 +6,8 @@ import type {
 	EventParams,
 	ListDevicesResult,
 	StartResult,
-} from "@ceralive/cerastream";
-import { CerastreamConnectionError } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { CerastreamConnectionError } from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	CerastreamBackend,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { ListDevicesResult } from "@ceralive/cerastream";
+import type { ListDevicesResult } from "@ceraui/cerastream";
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
 import { getConfig } from "../modules/config.ts";
 import * as audio from "../modules/streaming/audio.ts";

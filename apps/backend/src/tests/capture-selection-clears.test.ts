@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type {
 	ChangeConfigParams,
 	ChangeConfigResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { CONFIG_CHANGE_REASON_REJECTED } from "@ceraui/rpc/schemas";
 import { getConfig } from "../modules/config.ts";
 import { getCapabilities } from "../modules/streaming/capabilities.ts";

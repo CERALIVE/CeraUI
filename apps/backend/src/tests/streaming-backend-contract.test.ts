@@ -5,14 +5,14 @@ import type {
 	CerastreamClient,
 	EventParams,
 	StartResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
 	LIFECYCLE_AUTHORITY_FEATURE,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	CerastreamBackend,

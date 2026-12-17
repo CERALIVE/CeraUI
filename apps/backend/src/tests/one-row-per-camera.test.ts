@@ -23,11 +23,8 @@ import {
 	expect,
 	test,
 } from "bun:test";
-import type { RuntimeErrorEvent } from "@ceralive/cerastream";
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import type { RuntimeErrorEvent } from "@ceraui/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	CaptureMode,

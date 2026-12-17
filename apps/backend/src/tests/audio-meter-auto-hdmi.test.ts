@@ -17,8 +17,8 @@ import type {
 	EventParams,
 	GetCapabilitiesResult,
 	Subscription,
-} from "@ceralive/cerastream";
-import { SCHEMA_VERSION } from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { AudioLevelMessage } from "@ceraui/rpc/schemas";
 import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";

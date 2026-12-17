@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { CerastreamClient } from "@ceralive/cerastream";
+import type { CerastreamClient } from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import { ENGINE_CLOSE_DEADLINE_MS } from "../modules/streaming/start-lifecycle-timing.ts";

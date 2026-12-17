@@ -70,3 +70,5 @@ modem-mutations/
 
 # local pre-push hook, written by an external tool if you use one — never committed
 /.githooks/pre-push
+
+/.cerastream-src/

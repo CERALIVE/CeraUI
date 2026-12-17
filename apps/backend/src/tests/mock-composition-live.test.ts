@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import {
-	CerastreamRpcError,
-	type CompositionConfig,
-} from "@ceralive/cerastream";
+import { CerastreamRpcError, type CompositionConfig } from "@ceraui/cerastream";
 import {
 	getMockState,
 	initMockService,

@@ -16,7 +16,7 @@
 */
 
 import { describe, expect, it } from "bun:test";
-import type { GetCapabilitiesResult } from "@ceralive/cerastream";
+import type { GetCapabilitiesResult } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	DeviceKind,

@@ -1,0 +1,5 @@
+{
+  "status": "settled",
+  "phase": "rollback_failed",
+  "reason": "stopped"
+}

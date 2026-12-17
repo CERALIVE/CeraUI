@@ -2,14 +2,12 @@
 
 ## A REGISTRY PIN IS A VERSION BOUNDARY, AND THE GATE IS THE DELIVERABLE [EXISTS]
 
-CeraUI consumes THREE npm producers whose wire data is Zod-validated:
-`@ceralive/cerastream`, `@ceralive/control-protocol`, `@ceralive/modem-control`.
-A pin is a version boundary as well as a path boundary, and the failure mode on
-the wrong side of it is SILENT.
-
-Both cerastream consumers pin published `2026.12.3` (schema `0.32.0`,
-protocol `cerastream-ipc/1`, npm registry `gitHead`
-`57272beb7572f94f85877901d0fc73696429f2d9`). Attempt-scoped Start requires
+CeraUI pins two npm producers, `@ceralive/control-protocol` and
+`@ceralive/modem-control`. The backend and RPC import the private workspace
+client `@ceraui/cerastream` as `workspace:*`. Land wire changes on cerastream
+main first. Run `bun packages/cerastream/scripts/sync-fixtures.ts <commit>`
+and update `packages/cerastream/fixtures/SOURCE.json`, Zod schemas and consumers in one CeraUI PR.
+Attempt-scoped Start requires
 `ATTEMPT_SCOPED_START_FEATURE` from the launch socket itself. No package, schema
 version, or cached capability can grant that authority.
 The runtime observer opts into status hydration only when the live engine
@@ -72,7 +70,7 @@ Six properties are load-bearing:
   for everything would leave the whole gate silently green, which is the exact
   defect class it exists to catch, so a non-vacuity test pins both directions.
 - **It additionally asserts lockfile purity** — `bun.lock` carries no `link:`
-  specifier and every producer dep is a bare registry version. The gate only means
+  specifier and each npm producer dep is a bare registry version. The gate only means
   something while the installed producer really IS the pinned release.
 
 **PUBLISH BEFORE CONSUME.** A producer PR that adds or changes a field in an
@@ -90,7 +88,7 @@ registry-resolved, `grep -c 'link:' bun.lock` must be `0`, and a `link:` in a
 producer dep is a Rule-D path reference wearing a registry dep's clothes.
 
 **NEVER redeclare a local type for producer-owned wire data.** Import the shape
-from the published package's own exported types. A shadow type is what turns a
+from the owning package's own exported types. A shadow type is what turns a
 stale pin plus new-field usage into a silent runtime strip instead of a
 compile-time error — it is what made the PR #303 case invisible to `tsc`, and it
 is what this gate exists because the type system alone could not catch.

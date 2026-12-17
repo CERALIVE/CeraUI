@@ -55,7 +55,7 @@ bunx biome check packages/rpc
 ## HARD RULES
 
 - This package owns the shared RPC contract and Zod schemas; both consumers import it, never duplicate contracts under apps/.
-- Producer wire types and schemas come from published producer exports; never replace them with a local interface or z.object().
+- Producer wire types and schemas come from `@ceraui/cerastream` or published producer exports; never replace them with a local interface or z.object().
 - Device-mode ladders are producer truth; never invent modes or union media-type ladders, and never fork per-consumer capability logic.
 - Modem correlation uses stable_key; link identity is not conn_id; displayName never keys or joins an uplink row.
 - Transient uplink-flows-reset events are never persisted or replayed; replace persistent snapshots wholesale.

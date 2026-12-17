@@ -8,7 +8,7 @@ import {
 	type StopCause,
 	type StreamEnd,
 	type Subscription,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { StopResult } from "@ceraui/rpc/schemas";
 import type { StreamStopCause } from "./armed-stream-marker.ts";
 import { STOP_DEADLINE_MS } from "./start-lifecycle-timing.ts";

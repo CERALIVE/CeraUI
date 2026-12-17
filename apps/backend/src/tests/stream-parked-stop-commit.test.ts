@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { statusEventSchema } from "@ceralive/cerastream";
+import { statusEventSchema } from "@ceraui/cerastream";
 import {
 	defaultArmedStreamMarkerDeps,
 	noteStreamStopped,
