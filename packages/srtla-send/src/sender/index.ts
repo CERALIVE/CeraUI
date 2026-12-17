@@ -9,6 +9,7 @@
 // This layer is Bun-native (Bun.spawn / Bun.which), not node:child_process.
 
 import { existsSync, statSync } from "node:fs";
+import { isIPv4, isIPv6 } from "node:net";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -45,70 +46,87 @@ export const CONN_TIMEOUT_MS = 15_000;
  */
 export const CAPABILITIES_JSON_FLAG = "--capabilities-json";
 
-export const srtlaSendOptionsSchema = z.object({
-	listenPort: z
-		.number()
-		.int()
-		.min(1)
-		.max(65535)
-		.default(5000)
-		.describe(
-			"Local UDP port the sender listens on for SRT packets (positional arg 1).",
-		),
-	srtlaHost: z
-		.string()
-		.min(1)
-		.describe(
-			"Hostname or IP of the SRTLA receiver / srtla_rec (positional arg 2).",
-		),
-	srtlaPort: z
-		.number()
-		.int()
-		.min(1)
-		.max(65535)
-		.default(5001)
-		.describe("UDP port of the SRTLA receiver (positional arg 3)."),
-	ipsFile: z
-		.string()
-		.min(1)
-		.default("/tmp/srtla_ips")
-		.describe(
-			"Path to the newline-separated local source-IP (uplink) list (positional arg 4).",
-		),
-	verbose: z.boolean().optional(),
-	statsFile: z.string().min(1).optional(),
-	statsFileInterval: z.number().int().min(1).optional(),
-	controlSocket: z
-		.string()
-		.optional()
-		.describe(
-			"Unix socket path for the JSON-RPC control channel. " +
-				"Defaults to /tmp/srtla-send-control-<listenPort>.sock when omitted.",
-		),
-	bindMap: z
-		.string()
-		.min(1)
-		.optional()
-		.describe(
-			"Path to the ADR-003 bind-map sidecar. Additive and never required: " +
-				"omitting it leaves the sender on the legacy source-IP bind path.",
-		),
-	noRehome: z
-		.boolean()
-		.optional()
-		.describe(
-			"Disable upstream whole-bond receiver re-homing, which is ON by default " +
-				"in the hard-forked sender. Emits --no-rehome.",
-		),
-	noStallDeselect: z
-		.boolean()
-		.optional()
-		.describe(
-			"Disable upstream stall-deselect, which is ON by default in the " +
-				"hard-forked sender. Emits --no-stall-deselect.",
-		),
-	execPath: z.string().optional(),
-});
+export function nativeReceiverIpv6(value: string): boolean {
+	return (
+		isIPv6(value) &&
+		!value.includes("%") &&
+		!new URL(`http://[${value}]/`).hostname.startsWith("[::ffff:")
+	);
+}
+
+export const srtlaSendOptionsSchema = z
+	.object({
+		srtlaHostIpv6: z.string().refine(nativeReceiverIpv6).optional(),
+		listenPort: z
+			.number()
+			.int()
+			.min(1)
+			.max(65535)
+			.default(5000)
+			.describe(
+				"Local UDP port the sender listens on for SRT packets (positional arg 1).",
+			),
+		srtlaHost: z
+			.string()
+			.min(1)
+			.describe(
+				"Hostname or IP of the SRTLA receiver / srtla_rec (positional arg 2).",
+			),
+		srtlaPort: z
+			.number()
+			.int()
+			.min(1)
+			.max(65535)
+			.default(5001)
+			.describe("UDP port of the SRTLA receiver (positional arg 3)."),
+		ipsFile: z
+			.string()
+			.min(1)
+			.default("/tmp/srtla_ips")
+			.describe(
+				"Path to the newline-separated local source-IP (uplink) list (positional arg 4).",
+			),
+		verbose: z.boolean().optional(),
+		statsFile: z.string().min(1).optional(),
+		statsFileInterval: z.number().int().min(1).optional(),
+		controlSocket: z
+			.string()
+			.optional()
+			.describe(
+				"Unix socket path for the JSON-RPC control channel. " +
+					"Defaults to /tmp/srtla-send-control-<listenPort>.sock when omitted.",
+			),
+		bindMap: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(
+				"Path to the ADR-003 bind-map sidecar. Additive and never required: " +
+					"omitting it leaves the sender on the legacy source-IP bind path.",
+			),
+		noRehome: z
+			.boolean()
+			.optional()
+			.describe(
+				"Disable upstream whole-bond receiver re-homing, which is ON by default " +
+					"in the hard-forked sender. Emits --no-rehome.",
+			),
+		noStallDeselect: z
+			.boolean()
+			.optional()
+			.describe(
+				"Disable upstream stall-deselect, which is ON by default in the " +
+					"hard-forked sender. Emits --no-stall-deselect.",
+			),
+		execPath: z.string().optional(),
+	})
+	.refine(
+		(options) =>
+			options.srtlaHostIpv6 === undefined || isIPv4(options.srtlaHost),
+		{
+			message: "A receiver pair requires an IPv4 literal",
+		},
+	);
 
 export type SrtlaSendOptionsInput = z.input<typeof srtlaSendOptionsSchema>;
 export type SrtlaSendOptions = z.output<typeof srtlaSendOptionsSchema>;
@@ -150,6 +168,8 @@ export function buildSrtlaSendArgs(
 	if (options.noStallDeselect) {
 		args.push("--no-stall-deselect");
 	}
+	if (options.srtlaHostIpv6)
+		args.push("--receiver-ipv6", options.srtlaHostIpv6);
 	return args;
 }
 

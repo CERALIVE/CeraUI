@@ -21,12 +21,21 @@
 import { isLocalIp } from "../../../helpers/ip-addresses.ts";
 import type { BondEntry } from "../bind-map.ts";
 import type { BindMapPublication } from "../bind-map-writer.ts";
+import { sourceOptions } from "../paired-bond.ts";
 import {
 	captureBond,
 	genSrtlaBondEntries,
 	genSrtlaBondEntriesForLocalIpAddress,
 	publishSrtlaBond,
 } from "../srtla.ts";
+import {
+	StreamStartFailure,
+	typedStartFailure,
+} from "../start-failure-taxonomy.ts";
+import {
+	currentManagedLaunch,
+	currentStreamLaunchOwner,
+} from "../stream-launch-ownership.ts";
 
 export type SrtlaIpPreparationDeps = {
 	readonly isLocal: (address: string) => boolean;
@@ -55,13 +64,35 @@ const defaultSrtlaIpPreparationDeps: SrtlaIpPreparationDeps = {
 export async function prepareSrtlaIpAddresses(
 	srtlaAddr: string,
 	deps: SrtlaIpPreparationDeps = defaultSrtlaIpPreparationDeps,
+	managed = currentManagedLaunch(),
+	owns = currentStreamLaunchOwner(),
 ): Promise<BindMapPublication> {
-	const eligible = deps.isLocal(srtlaAddr)
-		? () => deps.localList(srtlaAddr)
-		: deps.bondedList;
-	const entries = eligible();
+	const bond = managed?.bond;
+	const eligible = bond
+		? sourceOptions
+		: !managed && deps.isLocal(srtlaAddr)
+			? () => deps.localList(srtlaAddr)
+			: deps.bondedList;
+	const options = eligible();
+	const rosterCurrent = bond && captureBond(options, eligible);
+	const entries = bond ? await bond.choose(managed.endpoint, options) : options;
 	if (entries.length === 0) {
+		if (managed)
+			throw new StreamStartFailure(
+				typedStartFailure(
+					managed.attemptId,
+					"params",
+					"start_invalid",
+					"relay_family_unavailable",
+				),
+			);
 		throw new Error("no_available_network_connections");
 	}
-	return deps.writeList(entries, captureBond(entries, eligible));
+	const current = rosterCurrent ?? captureBond(entries, eligible);
+	const publication = await deps.writeList(
+		entries,
+		() => owns() && managed?.bond === bond && current(),
+	);
+	if (bond && publication.ok) bond.published(entries, publication.generation);
+	return publication;
 }

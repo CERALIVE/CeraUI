@@ -28,7 +28,9 @@ import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
+import { closeAdapterLeases } from "../adapter-leases.ts";
 import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
+import { sourceOptions } from "../paired-bond.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
@@ -37,6 +39,7 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
+import { assertStreamLaunchOwnership } from "../stream-launch-ownership.ts";
 import { startStreamSession } from "../stream-session-orchestrator.ts";
 import { getIsStreaming, validateConfig } from "../streaming.ts";
 import { startStream } from "./start-stream.ts";
@@ -77,7 +80,10 @@ export async function autoStartStream(
 
 	/* Populate the connections list file for srtla_send
        If no interfaces are available, retry later as we won't be able to stream yet */
-	if (genSrtlaIpList().length < 1) {
+	if (
+		genSrtlaIpList().length < 1 &&
+		!(getConfig().selected_ingest_endpoint && sourceOptions().length)
+	) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
 				() => void autoStartStream(linkAttempt + 1, current),
@@ -139,34 +145,61 @@ export async function autoStartStream(
 			}
 			return undefined;
 		},
-		launch: async ({ attemptId }) => {
+		launch: async ({ attemptId, generation, managed }) => {
 			if (prepared === undefined)
 				throw new Error("Autostart launched without validated config");
 			const { config, endpoint: c } = prepared;
-			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
-			const launched = await startStream(
-				c.pipeline,
-				srtlaAddr,
-				c.srtlaPort,
-				c.streamid,
-				{},
-				attemptId,
-				undefined,
-				startAudio,
-				config,
-				c.relaySelectionCurrent,
-			);
-			if (!launched.success) {
-				throw new StreamStartFailure(
-					launched.failureClass !== undefined
-						? typedStartFailure(
+			const srtlaAddr =
+				managed?.endpoint.host ?? (await resolveSrtla(c.srtlaAddr));
+			const session = managed && (await import("./session.ts"));
+			try {
+				if (session && managed) {
+					if (
+						config.selected_ingest_endpoint !== managed.id ||
+						!managed.current()
+					)
+						throw new StreamStartFailure(
+							typedStartFailure(
 								attemptId,
-								launched.phase,
-								launched.failureClass,
-								launched.error,
-							)
-						: classifyStartFailure(launched.phase, launched.error, attemptId),
+								"params",
+								"start_invalid",
+								"relay_prepare_failed",
+							),
+						);
+					await session.prepareSrtlaIpAddresses(srtlaAddr);
+					assertStreamLaunchOwnership();
+					session.followNetworkChanges(srtlaAddr, generation);
+				}
+				const launched = await startStream(
+					c.pipeline,
+					srtlaAddr,
+					managed?.endpoint.srtlaPort ?? c.srtlaPort,
+					managed?.streamid ?? c.streamid,
+					{},
+					attemptId,
+					undefined,
+					startAudio,
+					config,
+					managed?.current ?? c.relaySelectionCurrent,
 				);
+				if (!launched.success) {
+					throw new StreamStartFailure(
+						launched.failureClass !== undefined
+							? typedStartFailure(
+									attemptId,
+									launched.phase,
+									launched.failureClass,
+									launched.error,
+								)
+							: classifyStartFailure(launched.phase, launched.error, attemptId),
+					);
+				}
+			} catch (error) {
+				if (session) {
+					session.stopFollowingNetworkChanges(generation);
+					await closeAdapterLeases();
+				}
+				throw error;
 			}
 		},
 	});

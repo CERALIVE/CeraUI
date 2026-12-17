@@ -109,6 +109,9 @@ export const CONTROL_TIMEOUT_CODE = -32000;
  */
 export const senderCapabilitiesSchema = z.object({
 	bind_map: z.boolean(),
+	bind_map_schema_version: z.number().optional().catch(undefined),
+	receiver_endpoint_pair: z.boolean().optional().catch(undefined),
+	receiver_endpoint_pair_version: z.number().optional().catch(undefined),
 	stats_file: z.boolean(),
 	dry_run: z.boolean(),
 	control_socket_jsonrpc: z.boolean(),
@@ -335,6 +338,7 @@ type StatsObserver = (
 	snapshot: Telemetry | null,
 	activeLinks?: number,
 	timedOutLinks?: number,
+	stats?: SenderStats,
 ) => void;
 
 export interface TelemetryControlClient {
@@ -660,6 +664,7 @@ export async function createControlClient(
 						snapshot,
 						parsed.data.links.filter(isActiveLink).length,
 						parsed.data.links.filter((link) => link.timed_out).length,
+						parsed.data,
 					);
 				else onEvent(null);
 			});

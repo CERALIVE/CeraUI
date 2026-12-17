@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { isIPv6 } from "node:net";
 import { logger } from "../../helpers/logger.ts";
 import { run } from "../../helpers/run.ts";
 import {
@@ -143,7 +144,35 @@ export function publishNetifPresence(
 	netifSnapshotReady = true;
 }
 
-export type IfconfigEntry = { readonly name: string; readonly block: string };
+export type IfconfigEntry = {
+	readonly name: string;
+	readonly block: string;
+	readonly ipv6?: string;
+};
+
+export function globalIpv6Sources(output: string) {
+	const sources = new Map<string, string>();
+	for (const line of output.split("\n")) {
+		const match =
+			/^\d+:\s+([^@\s]+)(?:@\S+)?\s+inet6\s+([23][\da-f]{3}:[\da-f:]+)\/\d+\s+scope global\b/i.exec(
+				line,
+			);
+		const name = match?.[1];
+		const ip = match?.[2];
+		if (
+			!name ||
+			!ip ||
+			!isIPv6(ip) ||
+			/\b(tentative|dadfailed|deprecated|(?:preferred|valid)_lft 0sec)\b/.test(
+				line,
+			)
+		)
+			continue;
+		if (!sources.has(name) || !line.includes(" temporary "))
+			sources.set(name, ip);
+	}
+	return sources;
+}
 
 // Read the current rows at the point of use; the publisher can replace them
 // while the poll is waiting. None of these callbacks owns any async work.
@@ -353,7 +382,16 @@ async function readNetifSample(ports: NetifAdmissionPorts) {
 	for (const name of ifindices.keys()) {
 		if (!before.has(name)) before.set(name, readNetdevWitness(name));
 	}
-	const entries = ports.parseIfconfigEntries(await run("ifconfig", []));
+	const output = await run("ifconfig", []);
+	const sources = /\binet6\s+[23][\da-f]{3}:/i.test(output)
+		? await run("ip", ["-6", "-o", "addr", "show", "scope", "global"], {
+				timeout: 1000,
+			}).then(globalIpv6Sources, () => new Map<string, string>())
+		: new Map<string, string>();
+	const entries = ports.parseIfconfigEntries(output).map((entry) => {
+		const ipv6 = sources.get(entry.name);
+		return ipv6 ? { ...entry, ipv6 } : entry;
+	});
 	const ifnames: string[] = [];
 	const witnesses = new Map<string, NetdevWitness>();
 	const indexedNames = new Map(

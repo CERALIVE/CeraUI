@@ -34,6 +34,10 @@ Three things are load-bearing and were each verified live against
   hands the observer two counts the projection drops: links that are connected
   and not timed out, and links the sender has timed out. A link that is
   neither is still registering.
+  The optional fourth observer argument is the parsed control snapshot, not
+  another stats-file field. A paired launch checks the sender PID, link ID,
+  interface and socket birth map before trying the other routed family once
+  on a reported timeout. Losing control telemetry does not imply timeout.
 
 The connection is a demultiplexer, not a single-slot line handler: a live
 subscription holds the socket for the rest of its life, so responses are routed

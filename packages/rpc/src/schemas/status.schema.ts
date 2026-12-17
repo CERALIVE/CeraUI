@@ -182,6 +182,7 @@ export const linkTelemetryEntrySchema = z.object({
 	 * never carries it.
 	 */
 	verified_kind: uplinkKindSchema.nullable().optional(),
+	source_family: z.enum(['IPv4', 'IPv6']).optional(),
 	/** Local-only: equals the Wi-Fi roster incarnation of this socket's radio. */
 	wifi_incarnation: wifiIncarnationSchema.optional(),
 	/** Local-only non-Wi-Fi evidence, not the display fallback in verified_kind. */

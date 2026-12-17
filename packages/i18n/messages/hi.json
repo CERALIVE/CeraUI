@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "कोई भी सक्रिय लिंक IPv4 या IPv6 से इस रिले तक नहीं पहुँच सकता। अपने नेटवर्क कनेक्शन जाँचें।",
+	"live.startFailure.relayPrepare": "रिले के पते की पुष्टि नहीं हो सकी। अपना गंतव्य जाँचें।",
 	"live.inputPicker.groups.raw_video": "अनकंप्रेस्ड वीडियो",
 	"live.inputPicker.groups.unknown": "अवर्गीकृत इनपुट",
 	"live.education.reason.rawCaptureNotStreamable": "यह अनकंप्रेस्ड वीडियो इनपुट पहचाना गया है, लेकिन इससे स्ट्रीमिंग समर्थित नहीं है।",

@@ -64,6 +64,18 @@ function panelOf(container: HTMLElement): HTMLElement {
 }
 
 describe("IngestStats — render contract (Task 21)", () => {
+	it("shows only fresh sender-confirmed families", () => {
+		const links = TWO_LINKS.links.map((link, index) => ({
+			...link,
+			source_family: index ? ("IPv4" as const) : ("IPv6" as const),
+			stale: index === 1,
+		}));
+		const { container } = render(IngestStats, {
+			props: { telemetry: { links } },
+		});
+		expect(panelOf(container).textContent).toContain("IPv6");
+		expect(panelOf(container).textContent).not.toContain("IPv4");
+	});
 	it("renders one row per link with iface, RTT, NAK, and weight", () => {
 		const { container } = render(IngestStats, {
 			props: { telemetry: TWO_LINKS },

@@ -1,0 +1,123 @@
+import type { SrtlaEndpoint } from "@ceralive/control-protocol/schemas";
+import type { SenderStats } from "@ceraui/srtla-send/control";
+import { run } from "../../helpers/run.ts";
+import {
+	getNetworkInterfaces,
+	isBondCandidate,
+} from "../network/network-interfaces.ts";
+import { type BondEntry, isMappableEntry } from "./bind-map.ts";
+import { describeBondEntry } from "./bond-entry.ts";
+
+export function sourceOptions() {
+	const rows: BondEntry[] = [];
+	for (const [iface, link] of Object.entries(getNetworkInterfaces())) {
+		for (const ip of [link.ip, link.ipv6]) {
+			if (!ip || !isBondCandidate(iface, { ...link, ip })) continue;
+			const entry = describeBondEntry(iface, ip);
+			if (isMappableEntry(entry)) rows.push(entry);
+		}
+	}
+	return rows;
+}
+
+async function routed(entry: BondEntry, destination: string) {
+	try {
+		const route = await run(
+			"ip",
+			[
+				entry.ip.includes(":") ? "-6" : "-4",
+				"route",
+				"get",
+				destination,
+				"from",
+				entry.ip,
+				"oif",
+				entry.iface,
+			],
+			{ timeout: 1000 },
+		);
+		return route.match(/\bdev\s+(\S+)/)?.[1] === entry.iface;
+	} catch {
+		return false;
+	}
+}
+
+// One owner per launch. A failed registration may switch a physical link once;
+// later roster refreshes retain the incumbent while its route still exists.
+export class PairedBond {
+	refresh?: (() => void) | undefined;
+	private selected = new Map<string, BondEntry>();
+	private readonly retried = new Set<string>();
+	private readonly failed = new Set<string>();
+	private readonly births = new Map<string, number>();
+
+	async choose(endpoint: SrtlaEndpoint, options: BondEntry[], route = routed) {
+		const available = await Promise.all(
+			options.map(async (entry) => {
+				const destination = entry.ip.includes(":")
+					? endpoint.hostIpv6
+					: endpoint.host;
+				return destination && (await route(entry, destination))
+					? entry
+					: undefined;
+			}),
+		);
+		const chosen = new Map<string, BondEntry>();
+		for (const entry of available) {
+			if (!entry?.linkId) continue;
+			const id = entry.linkId;
+			const previous = this.selected.get(id);
+			const incumbent =
+				previous?.ip === entry.ip && previous.iface === entry.iface;
+			if (!chosen.has(id) || (this.failed.has(id) ? !incumbent : incumbent))
+				chosen.set(id, entry);
+		}
+		return [...chosen.values()];
+	}
+
+	published(entries: readonly BondEntry[], generation: number) {
+		const next = new Map<string, BondEntry>();
+		for (const entry of entries) {
+			const id = entry.linkId;
+			if (!id) continue;
+			const before = this.selected.get(id);
+			if (before?.ip !== entry.ip || before.iface !== entry.iface)
+				this.births.set(id, generation);
+			next.set(id, entry);
+		}
+		this.selected = next;
+		this.failed.clear();
+	}
+
+	family(id: string, iface: string, birth: string | undefined) {
+		const entry = this.selected.get(id);
+		if (
+			!entry ||
+			entry.iface !== iface ||
+			!birth ||
+			birth !== String(this.births.get(id))
+		)
+			return;
+		return entry.ip.includes(":") ? ("IPv6" as const) : ("IPv4" as const);
+	}
+
+	observe(stats: SenderStats) {
+		let retry = false;
+		for (const row of stats.links) {
+			const id = row.link_id;
+			if (
+				!id ||
+				!row.iface ||
+				this.retried.has(id) ||
+				!row.timed_out ||
+				!this.family(id, row.iface, row.bind_observation?.birth_map)
+			)
+				continue;
+			this.retried.add(id);
+			this.failed.add(id);
+			retry = true;
+		}
+		if (retry) this.refresh?.();
+		return retry;
+	}
+}

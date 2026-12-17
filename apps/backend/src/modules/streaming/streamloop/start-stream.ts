@@ -71,6 +71,7 @@ import {
 } from "../start-failure-taxonomy.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentProfileRestart,
 	noteConfirmedLaunchSource,
 	recordAcceptedStreamProfile,
@@ -81,6 +82,7 @@ import { srtlaSendExec } from "./exec-paths.ts";
 import { resolveLaunchConfig } from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
+import { prepareSrtlaIpAddresses } from "./srtla-ip-preparation.ts";
 
 interface StartStreamBackend {
 	start: ReturnType<typeof getStreamingBackend>["start"];
@@ -285,7 +287,41 @@ export async function startStream(
 	// ADR-001 control socket: telemetry rides the JSON-RPC subscription when the
 	// sender advertises it, with --stats-file as the airtight fallback poll.
 	const controlSocket = controlSocketPath(SRTLA_LISTEN_PORT);
-	const admittedBond = getLastPublishedBond();
+	const managed = currentManagedLaunch();
+	let admittedBond = getLastPublishedBond();
+	const bindDeps = defaultBindMapSpawnDeps(() => admittedBond);
+	const probe = await bindDeps.probe(srtlaSendExec);
+	assertStreamLaunchOwnership();
+	if (
+		managed?.bond &&
+		(!probe.bindMap || !probe.receiverPair || !admittedBond?.publication.ok)
+	) {
+		logger.info("Managed SRTLA: rebuilding IPv4 sources", {
+			reason: !probe.bindMap
+				? probe.reason
+				: !probe.receiverPair
+					? "sender_pair_unavailable"
+					: "bind_map_unavailable",
+		});
+		// Keep the confirmed IPv4 destination. The mixed IP file must never reach a legacy sender.
+		delete managed.bond;
+		const publication = await prepareSrtlaIpAddresses(srtlaAddr);
+		assertStreamLaunchOwnership();
+		admittedBond = getLastPublishedBond();
+		if (
+			!admittedBond ||
+			admittedBond.publication !== publication ||
+			(!publication.ok && publication.reason === "ips_write_failed")
+		)
+			throw new StreamStartFailure(
+				typedStartFailure(
+					attemptId,
+					"params",
+					"start_invalid",
+					"relay_family_unavailable",
+				),
+			);
+	}
 	let ipsContent: string;
 	try {
 		ipsContent = await Bun.file(setup.ips_file ?? "").text();
@@ -301,13 +337,36 @@ export async function startStream(
 	}
 	// ADR-003 §7: the capability probe runs BEFORE the argument vector is built,
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
-	const bindMapArgs = await resolveBindMapArgs(
-		srtlaSendExec,
-		defaultBindMapSpawnDeps(() => admittedBond),
-	);
+	const pair = managed?.bond;
+	const bindMapArgs = await resolveBindMapArgs(srtlaSendExec, {
+		...bindDeps,
+		probe: async () => probe,
+	});
 	assertStreamLaunchOwnership();
+	if (
+		pair &&
+		(!managed.endpoint.hostIpv6 ||
+			!probe.bindMap ||
+			!probe.receiverPair ||
+			!bindMapArgs.length)
+	)
+		throw new StreamStartFailure(
+			typedStartFailure(
+				attemptId,
+				"params",
+				"start_invalid",
+				"relay_family_unavailable",
+			),
+		);
 	const assertRelaySelection = () => {
-		if (relaySelectionCurrent?.() === false)
+		if (
+			relaySelectionCurrent?.() === false ||
+			(managed &&
+				(!managed.current() ||
+					managed.endpoint.host !== srtlaAddr ||
+					managed.endpoint.srtlaPort !== srtlaPort ||
+					managed.streamid !== streamid))
+		)
 			throw new StreamStartFailure(
 				typedStartFailure(attemptId, "params", "start_invalid"),
 			);
@@ -324,6 +383,10 @@ export async function startStream(
 					...buildSrtlaSendArgs({
 						listenPort: SRTLA_LISTEN_PORT,
 						srtlaHost: srtlaAddr,
+						...(pair &&
+							managed.endpoint.hostIpv6 && {
+								srtlaHostIpv6: managed.endpoint.hostIpv6,
+							}),
 						srtlaPort,
 						ipsFile: setup.ips_file,
 						statsFile,
@@ -356,6 +419,7 @@ export async function startStream(
 			controlSocket,
 			senderPid: sender.proc.pid,
 			senderExecutable: srtlaSendExec,
+			...(pair && { receiverBond: pair }),
 		});
 		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 

@@ -53,6 +53,7 @@ function startFailureNextStep(
 			if (!admitted || failure.code === -32002) return "blockedEngine";
 			return repeated ? "restartBox" : "tryAgain";
 		case "start_invalid":
+			if (failure.code === "relay_family_unavailable") return "openNetwork";
 			return "openSetup";
 		case "mutation_blocked":
 			return "openNetwork";
@@ -69,6 +70,12 @@ function startFailureNextStep(
 }
 
 function classReason(failure: StartFailureCopyInput): string {
+	if (failure.class === "start_invalid") {
+		if (failure.code === "relay_family_unavailable")
+			return m["live.startFailure.relayFamily"]();
+		if (failure.code === "relay_prepare_failed")
+			return m["live.startFailure.relayPrepare"]();
+	}
 	if (
 		failure.class === "capture_source_unavailable" &&
 		failure.captureCause === undefined

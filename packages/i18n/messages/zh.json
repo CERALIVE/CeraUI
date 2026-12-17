@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "已启用的链路均无法通过 IPv4 或 IPv6 连接此中继。请检查网络连接。",
+	"live.startFailure.relayPrepare": "无法确认中继地址。请检查推流目标。",
 	"live.inputPicker.groups.raw_video": "原始视频",
 	"live.inputPicker.groups.unknown": "未分类输入",
 	"live.education.reason.rawCaptureNotStreamable": "已检测到此原始视频输入，但不支持用它推流。",
