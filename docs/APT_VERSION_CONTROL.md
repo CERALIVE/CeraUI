@@ -68,7 +68,9 @@ This means a rebuild of the same tagged version still wins over an older build, 
 ## Upgrade Requirement
 
 `ceralive-device` requires cerastream 2026.12.0 or newer **and** the IPC major
-derived from the installed bindings. APT can upgrade both packages together.
+from `PROTOCOL_VERSION` in `packages/cerastream/src/constants.ts`. The build
+requires exactly one declaration and checks the finished package's `Depends`
+for the exact `cerastream-ipc-<major>` entry. APT can upgrade both packages together.
 To roll back below that engine version, restore a compatible `ceralive-device`
 first or in the same transaction. Package updates have no automatic slot rollback.
 
@@ -199,7 +201,6 @@ the same source commit.
 ### Cross-References
 
 - `cerastream/Cargo.toml` — `[workspace.package]` comment cites this file as the convention anchor.
-- `cerastream`'s binding publish workflow — implements the `-rc.N` → `next` dist-tag rule.
 - `versions.yaml` — pins component versions; header links here for the format spec.
 
 ---

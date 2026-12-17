@@ -308,8 +308,8 @@ Coverage: `applied-source-selection.test.ts` and
 production admission, marker, config writer and persisted-selection router.
 
 **CAPTURE CLEARS REQUIRE THE RUNNING ENGINE'S CAPABILITY [EXISTS].**
-The published schema 0.24.0 `ChangeConfigParams` owns nullable `input_mode` and
-`input_id`: omission retains, a concrete value replaces, and null clears.
+`ChangeConfigParams` from `@ceraui/cerastream` owns nullable `input_mode` and
+`input_id` (since schema 0.24.0): omission retains, a concrete value replaces, and null clears.
 `StreamConfigChangeDelta` indexes those producer fields directly. The procedure
 forwards a staged mode clear and a non-capture selection's input clear through
 the existing orchestrator and bridge to the binding's validated `changeConfig`.

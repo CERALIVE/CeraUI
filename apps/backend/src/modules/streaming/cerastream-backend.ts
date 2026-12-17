@@ -34,13 +34,9 @@
 //
 // THE SESSION-SCOPED CONTROL CONNECTION *IS* THE SESSION.
 //
-// `this.client` is opened once, in `start()`, and held for the session's whole
-// lifetime. The in-repo `@ceraui/cerastream` client is dialled with
-// `autoReconnect` at its default (false) and exposes NO close/error event, no
-// `isConnected()`, and no `reconnect()` — so once its Unix socket drops, that
-// instance is permanently unusable and every later call rejects with
-// `CerastreamConnectionError("control connection is not open")`. Only a fresh
-// `connect()` produces a usable client.
+// The session uses `@ceraui/cerastream` with `autoReconnect: false`.
+// A subscription's `onDisconnect` reports socket loss, but does not restore
+// the session handle. Recovery requires a fresh `connect()` and subscription.
 //
 // That is the OPPOSITE of the rule the raw `active_encode` bridge follows
 // (`active-passthrough.ts`): there the socket is a READER, so losing it says

@@ -1,12 +1,9 @@
 /**
  * Streaming configuration and status Zod schemas
  */
-// The composition object is producer-owned wire data, so it is IMPORTED rather
-// than redeclared (`docs/agents/a-registry-pin-is-a-version-boundary-and-the-gate-is-the.md`). The DEEP path is
-// deliberate and must not be "cleaned up" to the root barrel: that barrel
-// re-exports the UDS client (`node:fs`, `node:child_process`), which this
-// browser-safe package cannot pull into the frontend graph. `types.js` imports
-// nothing but zod, and the package ships no `exports` map to forbid the path.
+// Import producer-owned schemas through the workspace client's browser-safe
+// subpath exports. The root also exports the Unix socket transport, which
+// must stay out of the frontend bundle.
 import { failoverRatePolicyInputSchema } from '@ceraui/cerastream/capture-status';
 import {
 	COMPOSITION_FEATURE,
@@ -753,7 +750,7 @@ export type DeviceModeGroup = z.infer<typeof deviceModeGroupSchema>;
 
 export const capabilitiesMessageSchema = z.object({
 	platform: platformCapsSchema,
-	// The published encoder schema retains optional default_codec (schema 0.22.0).
+	// The workspace encoder schema retains optional default_codec (since schema 0.22.0).
 	encoder: encoderCapsSchema,
 	encoders: z.array(encoderCapabilitySchema).optional(),
 	sources: z.array(videoSourceCapSchema),

@@ -6,10 +6,12 @@ The exact inverse of the rule above, for a different connection. Read both
 together: the same event (a socket closing) carries opposite authority depending
 on what the socket is FOR.
 
-`cerastream-backend.ts`'s `this.client` is opened once in `start()` and held for
-the session's whole lifetime. It is dialled with the in-repo `@ceraui/cerastream` client's
-`autoReconnect` at its default (**false**), and that client — inspected in the
-shipped `dist/client.js`, v2026.7.3 — exposes **no** close/error event, **no**
+`cerastream-backend.ts` uses the workspace client `@ceraui/cerastream` with
+`autoReconnect: false`. Its event subscription can report `onDisconnect`,
+but restoring the connection requires a fresh `connect()` and subscription.
+
+**Historical client (v2026.7.3).** The shipped `dist/client.js` exposed
+**no** close/error event, **no**
 `isConnected()`, and **no** `reconnect()`. Once its Unix socket drops, the
 instance is permanently unusable: `rawRequest` short-circuits on `if (!socket)`
 and every later call rejects `CerastreamConnectionError("control connection is
@@ -36,8 +38,8 @@ loss re-arms it through the shared engine-control loss seam.
 
 **The rule.** A dropped control connection retires the local session handle.
 It does not prove process exit: cerastream can keep streaming after a client
-disconnects. Actual process exit ends its in-process session. The binding's
-hello reports build and protocol versions, not a process-instance identity;
+disconnects. Actual process exit ends its in-process session. The workspace
+client exposes the optional engine process identity `hello.instance_id`;
 neither a successful dial nor a matching `cs-N` proves ownership.
 
 `noteConnectionLoss(client, error, site)` is the single seam. It acts only on

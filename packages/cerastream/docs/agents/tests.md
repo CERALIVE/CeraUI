@@ -5,7 +5,7 @@
 | File                                     | Guards                                                                                                                                                   |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/schema-roundtrip.test.ts`         | every envelope/message/event sample parses + re-parses stably                                                                                            |
-| `tests/contract-count.test.ts`           | 8 methods + 7 events + 8/7 error codes all represented (count assertion)                                                                                 |
+| `tests/contract-count.test.ts`           | 8 v1 methods plus hello, 9 event topics, 14 RPC errors and 8 process errors (including one pending adoption) |
 | `tests/cerastream-bindings-skew.test.ts` | client import contract — guards the exact import surface                                                                                 |
 | `tests/ipc-conformance.test.ts`          | parses every Rust-emitted fixture against the matching Zod schema, **both directions** (decode + re-encode == engine bytes)                              |
 | `tests/client-helpers.test.ts`           | path/config helper behavior + `connect` fails loud with `CerastreamConnectionError`                                                                      |
