@@ -44,6 +44,9 @@ installed_identity() {
 	for arch in arm64 amd64; do
 		BUILD_ARCH="$arch" ./scripts/build/build-debian-package.sh >"$work/deb-$arch.log" 2>&1 \
 			|| { tail -40 "$work/deb-$arch.log" >&2; fail "the $arch package build failed"; }
+		guide="dist/debian/INSTALL-$arch.md"
+		grep -Fq 'cerastream (>= 2026.12.0)' "$guide" || fail "$arch guide omits the engine requirement"
+		if grep -Fq 'cerastream-ipc-' "$guide"; then fail "$arch guide lists the internal IPC dependency"; fi
 		mkdir -p "$work/root-$arch"
 		dpkg-deb -x dist/debian/*.deb "$work/root-$arch"
 	done
