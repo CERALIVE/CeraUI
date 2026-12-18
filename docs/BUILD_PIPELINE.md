@@ -208,8 +208,8 @@ The build pipeline runs manually via workflow dispatch.
      nearest CeraUI CalVer tag on the dispatch commit's first-parent history.
      If there is no such tag, GitHub chooses its initial range. If there are
      no merged PRs in the range, the body says so.
-   - Ends with a collapsed **Dependencies** section containing the unchanged
-     download tables and dependency tree
+   - Ends with a collapsed **Dependencies** section containing the archive names,
+     stamped Debian filename patterns and direct package requirements
    - Keeps supplied notes unchanged. Notes may not contain literal `<details`
      or `</details`, even in code, because the footer uses a `<details>` block
      to collapse **Dependencies**. Preflight reports the offending notes line.
@@ -420,8 +420,8 @@ After a successful workflow run, the following assets are attached to the GitHub
 |------|-------------|
 | `ceraui-{version}-arm64.tar.gz` | System archive for ARM64 |
 | `ceraui-{version}-amd64.tar.gz` | System archive for AMD64 |
-| `ceralive-device_{version}_arm64.deb` | Debian package for ARM64 |
-| `ceralive-device_{version}_amd64.deb` | Debian package for AMD64 |
+| `ceralive-device_{version}-{timestamp}.{commit}_arm64.deb` | Debian package for ARM64 |
+| `ceralive-device_{version}-{timestamp}.{commit}_amd64.deb` | Debian package for AMD64 |
 
 ### System Archive Contents
 

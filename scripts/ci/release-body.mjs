@@ -112,11 +112,14 @@ ${beta}**Release Date:** ${date}
 | ARM64 | \`ceraui-${VERSION}-arm64.tar.gz\` | Orange Pi 5+, Rock 5B+ |
 | AMD64 | \`ceraui-${VERSION}-amd64.tar.gz\` | Intel N100/N200, AMD Ryzen |
 
-### Debian Packages (apt/dpkg install)
-| Architecture | File |
+### Debian Packages
+
+Each filename includes the UTC build timestamp and short commit ID.
+
+| Architecture | Filename pattern |
 |--------------|------|
-| ARM64 | \`ceralive-device_${VERSION}_arm64.deb\` |
-| AMD64 | \`ceralive-device_${VERSION}_amd64.deb\` |
+| ARM64 | \`ceralive-device_${VERSION}-<timestamp>.<commit>_arm64.deb\` |
+| AMD64 | \`ceralive-device_${VERSION}-<timestamp>.<commit>_amd64.deb\` |
 
 ${dependencies}
 </details>

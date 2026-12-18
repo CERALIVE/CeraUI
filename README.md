@@ -688,8 +688,10 @@ Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
 **Release preparation [PARTIAL; not published].** The root `package.json` prepares
-`2026.12.0` for a dispatch in December 2026; re-predict immediately before dispatch.
+`2026.12.1` for a dispatch in December 2026; re-predict immediately before dispatch.
 If the calculated version changes, update the manifest before dispatch.
+The release page shows Debian filename patterns because each build adds its
+UTC timestamp and short commit ID. The dependency list covers the device package.
 The release workflow requires exact equality with its calculated version. Debian
 builds append `-<UTC stamp>.<checkout SHA>`; `deb-version-stamp.test.sh` executes
 that configuration host-side without qualifying a full package or device upgrade.
