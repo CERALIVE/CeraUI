@@ -496,7 +496,7 @@ cat > "dist/debian/INSTALL-${ARCHITECTURE}.md" << EOF
 
 ## Installation
 
-This package requires systemd 257 or newer, $CERASTREAM_DEPENDS and $IPC_VPKG.
+This package requires systemd 257 or newer and $CERASTREAM_DEPENDS.
 APT can upgrade the engine and CeraLive together.
 
 ### 1. Install the package

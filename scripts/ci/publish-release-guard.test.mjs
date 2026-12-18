@@ -183,9 +183,10 @@ test('release requirements distinguish APT from dpkg and include the device floo
 	const text = await file(new URL('./release-dependencies.md', import.meta.url)).text();
 	expect(text).toContain('APT');
 	expect(text).toContain('`dpkg` alone does not fetch dependencies');
-	for (const requirement of ['systemd (>= 257)', 'cerastream (>= 2026.12.0)', 'cerastream-ipc-1']) {
+	for (const requirement of ['systemd (>= 257)', 'cerastream (>= 2026.12.0)']) {
 		expect(text).toContain(requirement);
 	}
+	expect(text).not.toContain('cerastream-ipc-');
 });
 
 test.each([
