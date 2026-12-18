@@ -24,6 +24,10 @@ record parsing and logger-ring mock scan/follow adapters. These are internal
 building blocks for the planned viewer. See the
 [reader contract](apps/backend/docs/agents/device-journal-reader.md).
 
+**Events [EXISTS].** If a gap appears while you browse older events and
+Retry is shown, the new-event count is a lower bound or unknown until
+the missing events are accounted for.
+
 **Full log files [EXISTS].** If the browser cannot start a full log download,
 System Logs offers Retry for that log. Retry fetches it again.
 See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).

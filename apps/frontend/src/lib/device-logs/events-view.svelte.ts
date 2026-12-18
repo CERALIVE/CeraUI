@@ -88,10 +88,12 @@ export class EventsView {
 	#generation = 0;
 	#accountedHead = $state(0);
 	#pagedHead = $state(0);
+	#gapHead = $state(0);
 	#countIncomplete = $state(false);
 	readonly newCountIncomplete = $derived(
 		this.#countIncomplete ||
-			(this.browsingHistory && this.#pagedHead > this.#accountedHead),
+			(this.browsingHistory &&
+				Math.max(this.#pagedHead, this.#gapHead) > this.#accountedHead),
 	);
 	#retainedFrom = 0;
 	#epoch: string | undefined;
@@ -133,6 +135,7 @@ export class EventsView {
 		this.nextBeforeSeq = nextBeforeSeq;
 		this.#windowMode = mode;
 		this.newWhileBrowsing = 0;
+		this.#gapHead = 0;
 		this.#countIncomplete = false;
 		this.failed = null;
 	}
@@ -343,6 +346,7 @@ export class EventsView {
 			if (!current()) return;
 			console.error("System Logs could not read the event history:", error);
 			if (mode === "live-edge") {
+				this.#rememberGap(held);
 				// Offline, the next reconnect checks again, so Retry waits for the link.
 				this.liveEdgeFailed = this.#connected === true;
 			} else {
@@ -363,6 +367,11 @@ export class EventsView {
 		}
 	}
 
+	// A push proves a gap, not a new paging boundary or ring identity.
+	#rememberGap(batch: readonly DeviceEvent[]): void {
+		for (const row of batch) this.#gapHead = Math.max(this.#gapHead, row.seq);
+	}
+
 	// A push while the first page is being read waits for that page: the device
 	// may have sent it after taking the page, so it joins unless its seq is at or
 	// below the page's headSeq, which the page already covers.
@@ -380,7 +389,10 @@ export class EventsView {
 		for (const event of batch) {
 			if (event.seq > this.#accountedHead + 1) {
 				// While browsing, only the count needs what was missed, not the rows.
-				if (this.browsingHistory) this.newWhileBrowsing += fresh;
+				if (this.browsingHistory) {
+					this.newWhileBrowsing += fresh;
+					this.#rememberGap(batch);
+				}
 				void this.#read("first", this.browsingHistory ? "live-edge" : "gap");
 				return;
 			}
