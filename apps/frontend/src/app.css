@@ -1057,8 +1057,8 @@ html[dir='rtl'] [data-slot='switch-thumb'][data-state='checked'] {
 /* The tooltip is inverted (bg-foreground, text-background), so the page ink
    reads 2.7:1 there (dark) and disappears in e-ink. Red status inside it mixes
    toward the tooltip's own text colour instead, keeping the most red that
-   clears 4.5:1 on --foreground in every palette (e-ink binds). The HUD
-   health legend's Dead glyph is the one user. */
+   clears 4.5:1 on --foreground in every palette (e-ink binds). No tooltip
+   shows red status today; this keeps one readable if it does. */
 [data-slot='tooltip-content'] .text-status-error {
 	color: color-mix(in oklab, var(--status-error) 44%, var(--background));
 }

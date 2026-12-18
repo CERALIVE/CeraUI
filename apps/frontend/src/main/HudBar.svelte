@@ -1,6 +1,6 @@
 <script lang="ts">
 import { formatBitrate, formatCurrent, formatRelativeTime, formatTemp, formatVoltage } from '@ceraui/i18n/formatters';
-import { getLocale, m } from '@ceraui/i18n/svelte';
+import { directionFor, getLocale, m } from '@ceraui/i18n/svelte';
 import ActivityIcon from '@lucide/svelte/icons/activity';
 import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
@@ -20,8 +20,8 @@ import BondConstellation from '$lib/components/custom/BondConstellation.svelte';
 import BufferingIndicator from '$lib/components/custom/BufferingIndicator.svelte';
 import LinkBadge from '$lib/components/custom/LinkBadge.svelte';
 import LinkIndicator from '$lib/components/custom/LinkIndicator.svelte';
+import * as Popover from '$lib/components/ui/popover';
 import * as Sheet from '$lib/components/ui/sheet';
-import * as Tooltip from '$lib/components/ui/tooltip';
 import { getStalenessState, type StalenessState } from '$lib/helpers/staleness';
 import { getBufferingState } from '$lib/stores/buffering.svelte';
 import { getDisplayProfile, getDisplayRefreshNonce, prefersEinkTheme } from '$lib/stores/display-profile.svelte';
@@ -624,43 +624,48 @@ $effect(() => {
 					<div class="flex items-center justify-between gap-3">
 						<span class="text-muted-foreground flex items-center gap-1.5">
 							{m["hud.streamHealth"]()}
-							<Tooltip.Provider>
-								<Tooltip.Root>
-									<Tooltip.Trigger>
-										{#snippet child({ props })}
-											<button
-												{...props}
-												type="button"
-												data-testid="stream-health-info"
-												aria-label={m["hud.streamHealth"]()}
-												class="text-muted-foreground/70 hover:text-foreground focus-visible:ring-ring/50 inline-flex rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
-											>
-												<InfoIcon class="size-3.5" aria-hidden="true" />
-											</button>
-										{/snippet}
-									</Tooltip.Trigger>
-									<Tooltip.Content class="max-w-72">
-										<ul class="flex flex-col gap-1.5 text-xs">
-											<li class="flex items-start gap-1.5">
-												<CircleCheckIcon class="text-status-success mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-												<span><span class="font-semibold">{m["hud.healthHealthy"]()}:</span> {m["hud.healthExplainHealthy"]()}</span>
-											</li>
-											<li class="flex items-start gap-1.5">
-												<TriangleAlertIcon class="text-status-warning mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-												<span><span class="font-semibold">{m["hud.healthDegraded"]()}:</span> {m["hud.healthExplainDegraded"]()}</span>
-											</li>
-											<li class="flex items-start gap-1.5">
-												<CircleXIcon class="text-status-error mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-												<span><span class="font-semibold">{m["hud.healthDead"]()}:</span> {m["hud.healthExplainDead"]()}</span>
-											</li>
-											<li class="flex items-start gap-1.5">
-												<CircleDotIcon class="text-status-neutral mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-												<span><span class="font-semibold">{m["hud.healthIdle"]()}:</span> {m["hud.healthExplainIdle"]()}</span>
-											</li>
-										</ul>
-									</Tooltip.Content>
-								</Tooltip.Root>
-							</Tooltip.Provider>
+							<!-- A popover, not a tooltip: the sheet focuses this button when it opens,
+							     and a tooltip opens on focus but never on a tap. The `::after` overlay
+							     gives the 14px icon a 44px hit area without growing the row, and the panel
+							     opens past it (sideOffset) so a second tap still reaches the button. -->
+							<Popover.Root>
+								<Popover.Trigger
+									aria-label={m["hud.streamHealth"]()}
+									class="text-muted-foreground/70 hover:text-foreground focus-visible:ring-ring/50 relative inline-flex rounded-full transition-colors after:absolute after:-inset-[15px] focus-visible:ring-2 focus-visible:outline-none"
+									data-testid="stream-health-info"
+									data-touch-target="hit-area"
+									type="button"
+								>
+									<InfoIcon class="size-3.5" aria-hidden="true" />
+								</Popover.Trigger>
+								<Popover.Content
+									align="start"
+									aria-label={m["hud.streamHealth"]()}
+									class="max-h-[var(--bits-popover-content-available-height)] max-w-72 overflow-y-auto"
+									dir={directionFor(loc)}
+									role="dialog"
+									sideOffset={16}
+								>
+									<ul class="flex flex-col gap-1.5 text-xs">
+										<li class="flex items-start gap-1.5">
+											<CircleCheckIcon class="text-status-success mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+											<span><span class="font-semibold">{m["hud.healthHealthy"]()}:</span> {m["hud.healthExplainHealthy"]()}</span>
+										</li>
+										<li class="flex items-start gap-1.5">
+											<TriangleAlertIcon class="text-status-warning mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+											<span><span class="font-semibold">{m["hud.healthDegraded"]()}:</span> {m["hud.healthExplainDegraded"]()}</span>
+										</li>
+										<li class="flex items-start gap-1.5">
+											<CircleXIcon class="text-status-error mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+											<span><span class="font-semibold">{m["hud.healthDead"]()}:</span> {m["hud.healthExplainDead"]()}</span>
+										</li>
+										<li class="flex items-start gap-1.5">
+											<CircleDotIcon class="text-status-neutral mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+											<span><span class="font-semibold">{m["hud.healthIdle"]()}:</span> {m["hud.healthExplainIdle"]()}</span>
+										</li>
+									</ul>
+								</Popover.Content>
+							</Popover.Root>
 						</span>
 						<span class="inline-flex items-center gap-1.5 font-medium" data-testid="stream-health-state">
 							{#if lifecycle === 'offline'}

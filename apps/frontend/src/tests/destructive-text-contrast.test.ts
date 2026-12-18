@@ -73,7 +73,7 @@ const ERROR_TOAST_ICON = {
 	selector: `${ERROR_TOAST} [data-icon]`,
 	utility: "",
 };
-// Red status inside the inverted tooltip (bg-foreground): the HUD health legend.
+// Red status inside the inverted tooltip (bg-foreground).
 const RED_STATUS_ON_TOOLTIP = {
 	selector: "[data-slot='tooltip-content'] .text-status-error",
 	utility: "",
@@ -341,8 +341,8 @@ describe("red text and red badge colours", () => {
 	it.each(PALETTES)(
 		"keeps %s red status text at 4.5:1 inside the inverted tooltip",
 		(_, __, tokens) => {
-			// HudBar.svelte: the health legend's Dead glyph, on the tooltip's
-			// --foreground fill; without a rule of its own it takes the page ink.
+			// Red status on the tooltip's --foreground fill; without a rule of its
+			// own it takes the page ink.
 			const rule = ink(RED_STATUS_ON_TOOLTIP) || ink(RED_STATUS);
 			const ratio = contrastRatio(
 				resolveColor(rule, tokens),
