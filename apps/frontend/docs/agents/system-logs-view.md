@@ -1115,6 +1115,8 @@ with the restart notice; an idle, paused or stopped view stays idle and says
 only that the device restarted. Historical scopes stay in place.
 If the boot check cannot answer, a Follow reply with a checkpoint from a
 different boot takes the same stop and reload path before applying any batch.
+The open boot picker refreshes its list after authenticated session
+restoration. It does not change the operator's selection or restart Follow.
 While Raw is open, the boot picker checks Running now for This boot and
 checks All boots only for All stored. Choosing Running now keeps Follow
 available under the normal filters. Choosing All boots can change the Raw

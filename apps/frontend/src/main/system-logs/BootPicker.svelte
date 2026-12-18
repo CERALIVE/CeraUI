@@ -5,7 +5,7 @@
   those differ from the boot before it, and "Logs removed" when its raw logs are
   gone; such boots stay listed. Choosing one sets the boot of both tabs through
   bootSelection. The list is one tab stop: arrows, Home and End move focus,
-  Enter or Space chooses. It re-reads the boots when stored history is deleted.
+  Enter or Space chooses. Refresh after reconnect or stored history deletion.
   Its copy breaks Korean only between words and Japanese only between phrases,
   a start time never inside a token (16日, 오전), and only the recorded
   version values (in their <bdi>) may break anywhere.
@@ -23,6 +23,7 @@ import { bootRows, formatBootTime, pickerKeyTarget } from '$lib/device-logs/boot
 import { bootSelection } from '$lib/device-logs/boot-selection.svelte';
 import { onHistoryChanged } from '$lib/device-logs/history-bus';
 import { rpc } from '$lib/rpc/client';
+import { getRestoredSessions } from '$lib/rpc/session-epoch.svelte';
 
 import ParamText from './ParamText.svelte';
 import ShutdownMark from './ShutdownMark.svelte';
@@ -35,7 +36,11 @@ const TAG = 'bg-secondary text-secondary-foreground rounded-sm px-1.5 py-0.5 fon
 
 const uid = $props.id();
 const list = new BootList(() => rpc.logs.boots());
-void list.load();
+$effect(() => {
+	// Raw can move to a new boot while this picker stays mounted.
+	getRestoredSessions();
+	void list.load();
+});
 onDestroy(onHistoryChanged(() => void list.load()));
 
 let listbox = $state<HTMLElement>();
