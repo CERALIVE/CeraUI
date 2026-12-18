@@ -31,10 +31,11 @@ import {
 	setConnectionState,
 	setSocketAuthenticated,
 } from "$lib/components/custom/__fixtures__/connection-state.svelte";
-import { fourBoots } from "$lib/device-logs/__fixtures__/boots";
+import { boot, fourBoots } from "$lib/device-logs/__fixtures__/boots";
 import { bootSelection } from "$lib/device-logs/boot-selection.svelte";
 import { notifyHistoryChanged } from "$lib/device-logs/history-bus";
 import { RawView } from "$lib/device-logs/raw-view.svelte";
+import { noteSessionRestored } from "$lib/rpc/session-epoch.svelte";
 
 import { en } from "../../tests/helpers/catalog";
 import BootPicker from "./BootPicker.svelte";
@@ -1377,6 +1378,11 @@ describe("RawLogsTab: follow", () => {
 		const oldCursor = `s=3;b=${BOOT};m=123`;
 		const newCursor = `s=2;b=${running.bootId};m=124`;
 		await mounted(page([oldCursor]));
+		logs.boots.mockResolvedValue([boot(BOOT, "current")]);
+		render(BootPicker);
+		const previous = await screen.findByRole("option", { name: /Running now/ });
+		expect(previous.dataset.bootId).toBe(BOOT);
+		expect(previous.getAttribute("aria-selected")).toBe("true");
 		logs.followStart.mockResolvedValueOnce({
 			ok: true,
 			subscriptionId: "sub-1",
@@ -1387,7 +1393,7 @@ describe("RawLogsTab: follow", () => {
 		setConnectionState("disconnected");
 		await screen.findByTestId("raw-disconnected");
 
-		logs.boots.mockResolvedValueOnce([running]);
+		logs.boots.mockResolvedValue([running, boot(BOOT, "clean", { index: -1 })]);
 		logs.query.mockResolvedValueOnce(
 			page([], {
 				bootId: running.bootId,
@@ -1401,6 +1407,7 @@ describe("RawLogsTab: follow", () => {
 		expect(logs.boots).toHaveBeenCalledTimes(bootReads);
 		expect(screen.getByTestId("raw-disconnected")).toBeTruthy();
 		setSocketAuthenticated(true);
+		noteSessionRestored();
 
 		expect(
 			(await screen.findByTestId("raw-follow-ended")).textContent?.trim(),
@@ -1409,6 +1416,12 @@ describe("RawLogsTab: follow", () => {
 			"stopped",
 		);
 		await waitFor(() => expect(cursors()).toEqual([newCursor]));
+		await waitFor(() =>
+			expect(
+				screen.getByRole("option", { selected: true }).dataset.bootId,
+			).toBe(running.bootId),
+		);
+		expect(previous.getAttribute("aria-selected")).toBe("false");
 		expect(logs.query).toHaveBeenLastCalledWith(DEFAULT_INPUT);
 		expect(logs.followStart).toHaveBeenCalledTimes(1);
 	});

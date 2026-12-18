@@ -30,7 +30,8 @@ the missing events are accounted for.
 
 **Full log files [EXISTS].** If the browser cannot start a full log download,
 System Logs offers Retry for that log. Retry fetches it again.
-See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
+After a reconnect, the System Logs boot list refreshes so **Running now**
+matches the device's current boot. See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
 
 **Support bundle backend [EXISTS].** Authenticated local clients can preview a
 manifest and download a bounded, redacted support bundle. Privacy validation
