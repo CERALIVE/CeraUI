@@ -670,6 +670,18 @@ it("names the new events on Start from newest while browsing, in place, until it
 	).toBeNull();
 });
 
+it("shows a lower bound beside Retry when a skipped event cannot be read", async () => {
+	await browseToOldest();
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	list.mockRejectedValueOnce(new Error("down"));
+	feed.listener?.([stopped(402), stopped(404)]);
+
+	await screen.findByRole("button", { name: action.retry });
+	expect(errors).toHaveBeenCalledOnce();
+	expect(screen.getByRole("button", { name: lowerBound(1) })).toBeTruthy();
+	expect(screen.queryByRole("button", { name: newCount(1) })).toBeNull();
+});
+
 it("keeps the disconnected notice and a Retry until a reconnect check succeeds, then hands focus to the filter bar", async () => {
 	const retained = await browseToOldest();
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
