@@ -2,7 +2,7 @@
 
 ## CONVENTIONS
 
-- Linting/formatting: Biome 2.6.6 via published `@ceralive/biome-config` 2026.11.0. The root and frontend explicitly extend the registry canon. Frontend configuration is `apps/frontend/biome.jsonc`; its JavaScript keeps double quotes and 80 columns. Root fixture exclusions remain unchanged.
+- Linting/formatting: Biome 2.6.6. CeraUI owns its rules: `biome.shared.json` at the root holds the base that `biome.json` and the frontend config both extend. The published `@ceralive/biome-config` is not used here. Frontend configuration is `apps/frontend/biome.jsonc`; its JavaScript keeps double quotes and 80 columns. Root fixture exclusions remain unchanged.
 - Svelte: all 14 canonical Svelte rules and both unused-symbol checks run. `root: false` alone did not inherit the canon; direct canon inheritance fixes the 2,440 template-usage false positives. No unused-symbol exception remains.
 - Svelte formatting held: biomejs/biome#12994. Keep `formatter.enabled: false` for `**/*.svelte`.
 - Zero-warning compiler/build gates remain: frontend `check` runs `svelte-check --fail-on-warnings`, and frontend `build` runs `scripts/ci/build-warnings-gate.mjs`.

@@ -47,7 +47,6 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.6",
-		"@ceralive/biome-config": "^2026.11.0",
 		"@types/node": "^26.6.12",
 		"dotenv-cli": "^11.1.0",
 		"glob": "^15.0.8",

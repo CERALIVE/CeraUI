@@ -6,7 +6,6 @@
       "name": "ceralive-workspace",
       "devDependencies": {
         "@biomejs/biome": "2.6.6",
-        "@ceralive/biome-config": "^2026.11.0",
         "@types/node": "^26.6.12",
         "dotenv-cli": "^11.1.0",
         "glob": "^15.0.8",
@@ -374,8 +373,6 @@
     "@bytecodealliance/preview2-shim": ["@bytecodealliance/preview2-shim@0.24.1", "", { "dependencies": { "@bytecodealliance/jco-node-fs": "0.3.2" } }, "sha512-QGZsKD5M76xBhwu3BzLWqYDEpaMX90QWrrfhkQPn2pN9t378koumtdAVH4lr25mqGCZt10YNXkWvyWkw/vJbLQ=="],
 
     "@bytecodealliance/preview3-shim": ["@bytecodealliance/preview3-shim@0.6.1", "", { "dependencies": { "@bytecodealliance/jco-node-fs": "0.3.2", "@bytecodealliance/preview2-shim": "^0.25.0" } }, "sha512-61mEfjfgGmZhEMA0H3waawPKvYd3za9y0vJ7pmQz/9yvm4FR6Ef+cmqhnxDE7ezsM07MY1btP92ymmgsgFwxmg=="],
-
-    "@ceralive/biome-config": ["@ceralive/biome-config@2026.11.0", "", { "peerDependencies": { "@biomejs/biome": ">=2.6.6 <2.7.0" } }, "sha512-PtZ9vx/SEDv9cLpvTGOB8rkpD2wWqJB/DutWwgVf+6bhZbzPlniIMfNGuRRvaz8qbXJTJjREK2w+LUKY6HZ2IQ=="],
 
     "@ceralive/control-protocol": ["@ceralive/control-protocol@2026.11.0", "", { "dependencies": { "zod": "^4.4.3" } }, "sha512-aOIlrlziOYRjYXCxJdpmGkJwPApVAdomP3XZCJH9Ur3Lx2TdxyjMkXQzwvSC2YHA7776VvnmZTWsogLjmBTBSA=="],
 

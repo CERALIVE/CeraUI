@@ -27,7 +27,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 | `jsdom` | ^31.3.0, lock 31.3.0; `vitest.components.setup.ts` always replaces its native `matchMedia`, whose fixed 1024px viewport would switch phone-layout suites to desktop, and a suite with fake timers leaves them through `restoreRealTimers` (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
 | Node | **26 wherever Node runs at all** — REQUIRED baseline, not a canary. `build-check.yml`, `publish-deb.yml`, and `publish-release.yml` all pin `NODE_VERSION: "26"`; `mise.toml` and both `volta.node` fields (root + `apps/frontend`) match. No cache key is keyed on the version, so the flip needs no cache bust. The `test-fe` shards, `merge-fe-reports`, and `guardrails` are the jobs with NO `setup-node` step — every command in them is Bun (see the Vitest note below). |
 | `tailwindcss` (+ `@tailwindcss/vite`) | ^4.3.5, lock 4.3.5 |
-| `@biomejs/biome` | 2.6.6; EXACT, via `@ceralive/biome-config` `^2026.11.0` (lock 2026.11.0, published) |
+| `@biomejs/biome` | 2.6.6; EXACT, with CeraUI's own base config in `biome.shared.json` |
 | `bits-ui` | ^2.24.2, lock 2.24.2; its popovers are `role="dialog"`, so every `Popover.Content` needs an accessible name; reviewed control-name and dialog adaptations below |
 | `@playwright/test` | ^1.66.1, lock 1.66.1 |
 | `@lucide/svelte` | ^1.94.0, lock 1.94.0 |
