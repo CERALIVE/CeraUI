@@ -142,8 +142,9 @@ export function runtimeFixture(
 		onlyMeteredCandidateExists: async () => false,
 		runPackageCheck: async () => null,
 		getPackageInstallWireState: () => ({ kind: "idle" }),
-		// OS-only fixtures must not discover package provenance through host RAUC.
+		// OS-only fixtures must not discover provenance or the booted image through host RAUC.
 		readPackageAttempt: async () => undefined,
+		readBootedImage: async () => null,
 		recoverSoftwareUpdateIfRunning: async () => false,
 		checkOsManifest: async () => ({
 			available: true,

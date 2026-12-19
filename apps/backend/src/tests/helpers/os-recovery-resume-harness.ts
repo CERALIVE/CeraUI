@@ -35,6 +35,7 @@ export function deps(
 ): OrchestratorRuntimeDeps {
 	return {
 		...defaultOrchestratorRuntimeDeps,
+		readPackageAttempt: async () => undefined,
 		acquireOsStageControl: acquireTestOsStageControl,
 		startupRetryClock: { wait: () => Promise.resolve() },
 		now: () => NOW,

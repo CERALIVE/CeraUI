@@ -55,6 +55,7 @@ async function threadState(pid: number) {
 export async function captureFocusStall(page: Page) {
 	const started = performance.now();
 	const deadline = started + 2_500;
+	const debuggerMs = 800;
 	const read = <T>(operation: () => Promise<T>, limit = 300) =>
 		bounded(operation, Math.max(1, Math.min(limit, deadline - performance.now())));
 	const sessions: { kind: 'page' | 'browser'; session: CDPSession }[] = [];
@@ -150,17 +151,19 @@ export async function captureFocusStall(page: Page) {
 					}] : [];
 				}) : null,
 		};
-		// Capture before our own pause can block screenshot delivery.
+		// Capture before our own pause can block screenshot delivery. A slow machine can need over
+		// 600 ms to encode the page, so the capture gets all but what the debugger step is owed.
+		const captureMs = Math.max(650, deadline - performance.now() - debuggerMs);
 		const screenshot = await read(async () => {
 			if (session === undefined) throw new Error('Page session unavailable');
-			const { data } = await session.send('Page.captureScreenshot', { format: 'png' }, { timeout: 600 });
+			const { data } = await session.send('Page.captureScreenshot', { format: 'png' }, { timeout: captureMs - 50 });
 			const limitBytes = 262_144;
 			const bytes = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
 			// Reject oversized captures before allocating or attaching their decoded bytes.
 			return bytes > limitBytes
 				? { truncated: true as const, bytes, limitBytes }
 				: { truncated: false as const, bytes, limitBytes, body: Buffer.from(data, 'base64') };
-		}, 650);
+		}, captureMs);
 		const debuggerReading = await read(async () => {
 				if (session === undefined) throw new Error('Page session unavailable');
 				let pauseRequested = false;
@@ -188,7 +191,7 @@ export async function captureFocusStall(page: Page) {
 				}
 				await pause;
 				return paused;
-			}, 800);
+			}, debuggerMs);
 		return {
 			status: 'ok' as const,
 			budgetMs: 2_500,

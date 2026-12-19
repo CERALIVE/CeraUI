@@ -36,6 +36,7 @@ export function fixture(
 	let observed = evidence;
 	const deps = {
 		...defaultOrchestratorRuntimeDeps,
+		readPackageAttempt: async () => undefined,
 		acquireOsStageControl: acquireTestOsStageControl,
 		acquireUpdateRecoveryLock: acquireTestOsStageControl,
 		startupRetryClock: { wait: () => Promise.resolve() },

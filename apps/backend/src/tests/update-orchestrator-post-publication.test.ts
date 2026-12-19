@@ -59,6 +59,7 @@ test("H2-R1 never arms a published attempt whose producer was lost on restart", 
 		});
 		await startUpdateOrchestrator({
 			...defaultOrchestratorRuntimeDeps,
+			readPackageAttempt: async () => undefined,
 			acquireOsStageControl: acquireTestOsStageControl,
 			startupRetryClock: { wait: () => Promise.resolve() },
 			persist: saveOrchestratorState,

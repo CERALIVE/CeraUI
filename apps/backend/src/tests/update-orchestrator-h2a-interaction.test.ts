@@ -192,6 +192,7 @@ test("invalid legacy recovery cannot migrate after admission expiry and a fresh 
 	let proofs = 0;
 	await startUpdateOrchestrator({
 		...defaultOrchestratorRuntimeDeps,
+		readPackageAttempt: async () => undefined,
 		acquireOsStageControl: acquireTestOsStageControl,
 		startupRetryClock: { wait: () => Promise.resolve() },
 		persist: saveOrchestratorState,
