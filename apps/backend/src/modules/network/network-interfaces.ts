@@ -593,18 +593,25 @@ export function duplicateIpGroups(
 	return groups;
 }
 
-/** Raise/lower `NETIF_ERR_DUPIPV4` to match `groups`. Semantics unchanged. */
+/**
+ * Raise/lower `NETIF_ERR_DUPIPV4` to match `groups`. Raising the flag is what
+ * lowered `enabled`, so lowering it restores `enabled`: a link bonds beside its
+ * twin, and must not leave a live stream because the twin was unplugged.
+ */
 function applyDuplicateIpFlags(
 	interfaces: Record<string, NetworkInterface>,
 	groups: readonly DuplicateIpGroup[],
 ): void {
+	const sharing = new Set(groups.flatMap((group) => group.ifaces));
 	for (const name in interfaces) {
 		const int = interfaces[name];
 		if (!int?.ip) continue;
-		clearNetifDup(int);
-	}
-	for (const group of groups) {
-		for (const name of group.ifaces) setNetifDup(interfaces[name]);
+		if (sharing.has(name)) {
+			setNetifDup(int);
+		} else if (int.error & NETIF_ERR_DUPIPV4) {
+			clearNetifDup(int);
+			if (int.error === 0 && !isBondOptedOut(name)) int.enabled = true;
+		}
 	}
 }
 
