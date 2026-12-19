@@ -40,7 +40,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 | `winston` | ^3.19.0, lock 3.19.0 |
 | `vite-plugin-pwa` | ^2.0.0, lock 2.0.0 |
 | `tailwind-variants` | ^4.1.0, lock 4.1.0 |
-| `svelte-persistent-runes` | ^2.1.0, lock 2.1.0; held back (see below) |
+| `svelte-persistent-runes` | ^2.2.0, lock 2.2.0; used as published, with no CeraUI runtime in between |
 | `typescript` | ^6.0.3 (workspace catalog), lock 6.0.3; held back by owner decision (see "TypeScript") |
 | `vaul-svelte` | 1.0.0-next.7 — pinned EXACT; the "stable" 0.3.2 is a DOWNGRADE, never bump to it |
 
@@ -53,7 +53,6 @@ Release each one only when its condition holds and the full gate is green.
 | Package | Retained version | Reason |
 | --- | --- | --- |
 | `svelte` (frontend and i18n) | exact `5.57.0` | Rechecked November 9, 2026: `sveltejs/svelte#18919` is OPEN, with no closure or fix comment; registry latest remains `5.57.3`. Retain the exact pin until the issue closes or a released fix is evidenced. |
-| `svelte-persistent-runes` (frontend) | `^2.1.0`, lock resolves `2.1.0` | Rechecked November 9, 2026 against published `2.2.0`: the same `$persist` input emits `createPersistence`/`track` instead of `load`/`save`; the exact runtime substitute exports only the old pair, and the preprocessor offers no legacy mode. JSON bytes still match, but stored `null` now restores as `null` instead of the initial value, and assigning `undefined` removes an existing key instead of preserving it. The isolated retry fails 26 of the unchanged 38 federation assertions with an undefined function call. Keep the hold until an explicit runtime migration preserves the required storage semantics and all 38 unchanged federation assertions pass. |
 | `typescript` (catalog) | `^6.0.3`, lock resolves `6.0.3` | TypeScript 7 is outside the approved refresh scope. |
 | `vaul-svelte` (frontend) | exact `1.0.0-next.7` | Registry `latest` is `0.3.2`, a downgrade. |
 

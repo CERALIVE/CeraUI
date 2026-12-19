@@ -17,7 +17,6 @@ import {
 	PARAGLIDE_PROJECT,
 	PARAGLIDE_STRATEGY,
 } from "./vite.i18n.ts";
-import { PERSIST_RUNTIME_ALIAS } from "./vite.persist.ts";
 import {
 	SPA_SOURCEMAP_OUT_DIR,
 	spaSourcemapRelocationPlugin,
@@ -231,9 +230,8 @@ export default defineConfig(({ mode }) => {
 		},
 		resolve: {
 			// Array form, not the object map: object aliases are PREFIX matches, and
-			// the persist entry has to be exact (see `vite.persist.ts`).
+			// the variants entry has to be exact (see `vite.variants.ts`).
 			alias: [
-				PERSIST_RUNTIME_ALIAS,
 				VARIANTS_ALIAS,
 				{ find: "$lib", replacement: path.resolve("./src/lib") },
 				{ find: "$main", replacement: path.resolve("./src/main") },
