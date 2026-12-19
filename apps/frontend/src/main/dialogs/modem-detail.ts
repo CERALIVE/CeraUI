@@ -46,13 +46,7 @@ const DETAIL = "network.modem.detail";
  * never produced (the schema states this; this is the render side of it).
  */
 export type CellMetricKey =
-	| "tech"
-	| "band"
-	| "cell_id"
-	| "rsrp"
-	| "rsrq"
-	| "snr"
-	| "sinr";
+	"tech" | "band" | "cell_id" | "rsrp" | "rsrq" | "snr" | "sinr";
 
 export interface CellMetricRow {
 	readonly key: CellMetricKey;

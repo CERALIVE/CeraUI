@@ -109,9 +109,7 @@ export interface BluetoothRefusal {
 }
 
 export type BluetoothResult<T> =
-	| { readonly ok: true; readonly value: T }
-	| BluetoothRefusal
-	| BtUnavailable;
+	{ readonly ok: true; readonly value: T } | BluetoothRefusal | BtUnavailable;
 
 /**
  * NAMED parser for a BlueZ D-Bus rejection (S2).

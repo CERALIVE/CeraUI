@@ -101,12 +101,7 @@ export type ModemRowState =
  * nothing wrong and nothing to do. See {@link STATE_TONES}.
  */
 export type ModemRowTone =
-	| "live"
-	| "ready"
-	| "pending"
-	| "attention"
-	| "error"
-	| "idle";
+	"live" | "ready" | "pending" | "attention" | "error" | "idle";
 
 /**
  * Qualitative radio strength. Deliberately NOT a percentage and deliberately

@@ -48,13 +48,7 @@ import type { WifiSaeSupport } from '../schemas/wifi.schema';
  * adapter in the fleet can join.
  */
 export type WifiStationSecurityKind =
-	| 'open'
-	| 'psk'
-	| 'sae-only'
-	| 'sae-transition'
-	| 'wep'
-	| 'enterprise'
-	| 'other';
+	'open' | 'psk' | 'sae-only' | 'sae-transition' | 'wep' | 'enterprise' | 'other';
 
 /** Why a scanned network cannot be offered to THIS adapter. */
 export type WifiJoinRefusal = 'sae-unsupported';

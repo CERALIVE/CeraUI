@@ -50,9 +50,7 @@ function decoded(text: string, formSpaces: boolean): string {
 }
 
 type ExportRefusal =
-	| "CREDENTIALS_LOADING"
-	| "CREDENTIAL_TOO_SHORT"
-	| "READ_FAILED";
+	"CREDENTIALS_LOADING" | "CREDENTIAL_TOO_SHORT" | "READ_FAILED";
 type CredentialPolicy =
 	| {
 			readonly ok: false;

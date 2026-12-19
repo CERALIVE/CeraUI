@@ -150,10 +150,7 @@ import { xmlValue } from "./vendor-xml.ts";
 
 export type RouterAdminSim = "absent" | "present" | "unknown";
 export type RouterAdminConnection =
-	| "connected"
-	| "connecting"
-	| "disconnected"
-	| "unknown";
+	"connected" | "connecting" | "disconnected" | "unknown";
 
 /**
  * The settings this build has PROVEN it can write on the device in front of it.

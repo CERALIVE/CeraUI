@@ -84,10 +84,7 @@ export const RECONNECT_BANNER_TICK_MS = 500;
 // ============================================
 
 export type ConnectionUxMode =
-	| "connected"
-	| "reconnecting"
-	| "rebooting"
-	| "failed";
+	"connected" | "reconnecting" | "rebooting" | "failed";
 
 export interface ConnectionUx {
 	/** Which treatment to render. */

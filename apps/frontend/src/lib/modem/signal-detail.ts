@@ -239,10 +239,7 @@ function recencyOf(metric: ModemFlagMetric): ModemQualityRecency {
 // ── Which NETWORK and which CELL ────────────────────────────────────────────
 
 export type ModemRegistrationMetricId =
-	| "operator_name"
-	| "operator_code"
-	| "cell_id"
-	| "tac";
+	"operator_name" | "operator_code" | "cell_id" | "tac";
 
 /** Coarsest first: the network, its code, then the cell inside it. */
 const REGISTRATION_METRICS: readonly ModemRegistrationMetricId[] = [

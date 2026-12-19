@@ -3,8 +3,7 @@ import { queryEngineRuntimeStreaming } from "../engine-runtime-state.ts";
 import type { StreamingBackend } from "../streaming-backend.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 export type StopEvidenceOutcome =
-	| { readonly ok: true }
-	| { readonly ok: false; readonly error: unknown };
+	{ readonly ok: true } | { readonly ok: false; readonly error: unknown };
 
 export function confirmUnownedEngineStop(
 	finish: (outcome: StopEvidenceOutcome) => Promise<void>,

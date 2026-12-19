@@ -17,9 +17,7 @@ import {
 } from "./wifi-radio-identity.ts";
 
 type HotspotAddressUniqueness =
-	| "proven-unique"
-	| "proven-non-unique"
-	| "unknown";
+	"proven-unique" | "proven-non-unique" | "unknown";
 
 function observedHotspotAddressCounts(
 	macAddress: string,

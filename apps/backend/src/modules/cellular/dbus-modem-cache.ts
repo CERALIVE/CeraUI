@@ -49,17 +49,11 @@ export const REASON_MM_RESTARTING = "mm-restarting";
 export const REASON_MM_UNAVAILABLE = "mm-unavailable";
 
 export type DbusCacheAuthority =
-	| "initializing"
-	| "authoritative"
-	| "settling"
-	| "retained-stale"
-	| "demoted";
+	"initializing" | "authoritative" | "settling" | "retained-stale" | "demoted";
 
 /** Why an observation could not produce an authoritative list (observer vocabulary). */
 export type DbusFailureReason =
-	| "not-started"
-	| "source-unavailable"
-	| "bus-error";
+	"not-started" | "source-unavailable" | "bus-error";
 
 export type DbusCacheListener = () => void;
 

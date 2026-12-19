@@ -39,9 +39,7 @@ import type { DbusValue } from "@ceralive/modem-control/transport";
 
 /** Why a named parser refused to answer. */
 export type ParseFailureKind =
-	| "empty-output"
-	| "unrecognized-state"
-	| "unrecognized-help";
+	"empty-output" | "unrecognized-state" | "unrecognized-help";
 
 export interface ParseFailure {
 	readonly ok: false;
@@ -51,8 +49,7 @@ export interface ParseFailure {
 }
 
 export type ParseResult<T> =
-	| { readonly ok: true; readonly value: T }
-	| ParseFailure;
+	{ readonly ok: true; readonly value: T } | ParseFailure;
 
 const DETAIL_CAP = 120;
 

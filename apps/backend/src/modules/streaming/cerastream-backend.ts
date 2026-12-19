@@ -737,10 +737,7 @@ function defaultCerastreamBackendDeps(
  * within a major are additive-only and informational (ADR-0002 §4).
  */
 export type EngineProbeStatus =
-	| "compatible"
-	| "protocol_incompatible"
-	| "unreachable"
-	| "error";
+	"compatible" | "protocol_incompatible" | "unreachable" | "error";
 
 export interface EngineProbe {
 	status: EngineProbeStatus;

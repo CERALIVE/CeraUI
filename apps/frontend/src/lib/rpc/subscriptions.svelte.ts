@@ -351,11 +351,7 @@ let relaysState = $state.raw<RelayMessage | undefined>(undefined);
 let managedIngestState = $state.raw<ManagedIngestAccount[]>([]);
 
 type StartEvidenceKind =
-	| "config"
-	| "netif"
-	| "sources"
-	| "capabilities"
-	| "ingest.slots";
+	"config" | "netif" | "sources" | "capabilities" | "ingest.slots";
 let startEvidenceLink = $state<Partial<Record<StartEvidenceKind, number>>>({});
 
 function currentStartEvidence(kind: StartEvidenceKind): boolean {

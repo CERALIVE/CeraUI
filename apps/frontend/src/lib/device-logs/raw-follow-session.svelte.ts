@@ -10,12 +10,7 @@ import type { RawRowWindow } from "./raw-row-window.svelte";
 import { type RawViewDeps, READ_FAILED, settleRawRpc } from "./raw-view-rpc";
 
 export type FollowState =
-	| "idle"
-	| "starting"
-	| "following"
-	| "paused"
-	| "stopped"
-	| "disconnected";
+	"idle" | "starting" | "following" | "paused" | "stopped" | "disconnected";
 
 type StartAnnouncement = "following" | "resumed" | null;
 

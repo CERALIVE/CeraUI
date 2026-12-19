@@ -55,8 +55,7 @@ export type LocationStatus = {
 };
 
 export type LocationStatusResult =
-	| { ok: true; status: LocationStatus }
-	| { ok: false; reason: ModemGpsRefusal };
+	{ ok: true; status: LocationStatus } | { ok: false; reason: ModemGpsRefusal };
 
 export type LocationFixResult =
 	| { ok: true; fix: GnssFix }

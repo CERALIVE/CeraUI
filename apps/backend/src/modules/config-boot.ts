@@ -38,9 +38,7 @@ import {
 import { notificationBroadcast } from "./ui/notifications.ts";
 
 export type RuntimeConfigBootOutcome =
-	| "loaded"
-	| "first-run-after-damage"
-	| "unavailable";
+	"loaded" | "first-run-after-damage" | "unavailable";
 
 export interface RuntimeConfigBootDeps {
 	/** Resolves after `ms`, or early once `signal` aborts. */

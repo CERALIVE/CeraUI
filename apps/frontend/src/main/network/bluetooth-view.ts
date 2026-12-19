@@ -33,12 +33,7 @@ export type BluetoothSurface =
 
 /** The per-device controls a row offers, in render order. */
 export type BluetoothAction =
-	| "pair"
-	| "connect"
-	| "disconnect"
-	| "trust"
-	| "untrust"
-	| "forget";
+	"pair" | "connect" | "disconnect" | "trust" | "untrust" | "forget";
 
 const UNAVAILABLE_KEYS: Record<BluetoothUnavailableCause, string> = {
 	emulated: "network.bluetooth.unavailable.emulated",

@@ -61,9 +61,7 @@ import {
 
 /** Why a publication could not put a usable mapping on disk. */
 export type BindMapPublishFailure =
-	| "unmappable"
-	| "ips_write_failed"
-	| "sidecar_write_failed";
+	"unmappable" | "ips_write_failed" | "sidecar_write_failed";
 
 export type BindMapPublication =
 	| {

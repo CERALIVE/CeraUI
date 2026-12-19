@@ -222,10 +222,7 @@ export interface HotspotZoneInput {
 // ─────────────────────────── streaming priority ───────────────────────────
 
 export type PriorityKind =
-	| "adaptive-cap"
-	| "fair-queue"
-	| "degraded"
-	| "unreported";
+	"adaptive-cap" | "fair-queue" | "degraded" | "unreported";
 
 export interface PriorityView {
 	readonly kind: PriorityKind;

@@ -46,7 +46,7 @@
 		"clean:all": "bun run clean"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.6",
+		"@biomejs/biome": "2.6.11",
 		"@types/node": "^26.6.12",
 		"dotenv-cli": "^11.1.0",
 		"glob": "^15.0.8",

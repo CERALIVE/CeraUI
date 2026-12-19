@@ -143,9 +143,7 @@ export type ProducerMirrorsCaptureFormatCap = AssertAssignable<
 // ---------------------------------------------------------------------------
 
 type BufferingCounterKeys =
-	| "spooled_bytes"
-	| "data_headroom_bytes"
-	| "disk_warning";
+	"spooled_bytes" | "data_headroom_bytes" | "disk_warning";
 
 type BufferingCountersMirror = Pick<BufferingStatus, BufferingCounterKeys>;
 type BufferingCountersProducer = ProducerView<
@@ -194,12 +192,7 @@ export type ProducerMirrorsActiveEncode = AssertAssignable<
 // ---------------------------------------------------------------------------
 
 type AudioLevelPayloadKeys =
-	| "source"
-	| "channels"
-	| "rms_db"
-	| "peak_db"
-	| "floor_db"
-	| "unavailable";
+	"source" | "channels" | "rms_db" | "peak_db" | "floor_db" | "unavailable";
 
 type AudioLevelMirror = Pick<AudioLevelMessage, AudioLevelPayloadKeys>;
 type AudioLevelProducer = ProducerView<

@@ -19,9 +19,7 @@ export type PinnedAptPackage = {
 	readonly version: string;
 };
 export type AptAllRefusal =
-	| "removals_required"
-	| "first_party_held_back"
-	| "discovery_failed";
+	"removals_required" | "first_party_held_back" | "discovery_failed";
 
 export class AptAllRefusalError extends Error {
 	readonly exit: number | undefined;

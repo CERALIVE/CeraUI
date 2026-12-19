@@ -20,10 +20,7 @@ export const OS_STAGE_FAILURE_REASONS = [
 export type OsStageFailureReason = (typeof OS_STAGE_FAILURE_REASONS)[number];
 
 export type OsStageRecoveryMode =
-	| "automatic"
-	| "operator"
-	| "unsafe"
-	| "cancelled";
+	"automatic" | "operator" | "unsafe" | "cancelled";
 
 export const OS_STAGE_FAILURE_MODE: Readonly<
 	Record<OsStageFailureReason, OsStageRecoveryMode>

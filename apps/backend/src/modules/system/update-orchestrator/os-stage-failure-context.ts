@@ -5,10 +5,7 @@ import {
 import { OsStageError, type OsStageFailureReason } from "./os-stage-error.ts";
 
 export type OsStageFailureStep =
-	| "admission"
-	| "runner"
-	| "settlement-proof"
-	| "startup-recovery";
+	"admission" | "runner" | "settlement-proof" | "startup-recovery";
 type FirstFailure = {
 	readonly firstFailureStep: OsStageFailureStep;
 	readonly firstFailureReason: OsStageFailureReason | "untyped";

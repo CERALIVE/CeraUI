@@ -316,14 +316,10 @@ function failCurrentCheck(reason: UpdateCheckFailureReason): void {
 // Synchronous start refusals. Post-acceptance limits are in root AGENTS.md's
 // "D8 stream/update admission: what it does NOT cover", item (c).
 export type UpdateStartRefusal =
-	| "updates_disabled"
-	| "streaming"
-	| "already_updating"
-	| "check_unavailable";
+	"updates_disabled" | "streaming" | "already_updating" | "check_unavailable";
 
 export type UpdateStartOutcome =
-	| { started: true }
-	| { started: false; reason: UpdateStartRefusal };
+	{ started: true } | { started: false; reason: UpdateStartRefusal };
 
 function refuseUpdateStart(reason: UpdateStartRefusal): UpdateStartOutcome {
 	logger.warn(`Software update refused: ${reason}`);
