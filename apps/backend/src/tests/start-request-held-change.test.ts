@@ -10,10 +10,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { StreamingConfigInput } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {

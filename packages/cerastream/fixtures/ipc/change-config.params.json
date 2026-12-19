@@ -1,0 +1,8 @@
+{
+  "resolution": "1280x720",
+  "framerate": 30.0,
+  "input_id": null,
+  "input_mode": null,
+  "composition": null,
+  "failover_rate_policy": "adapt"
+}

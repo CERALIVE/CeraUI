@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { captureStatusSchema } from "@ceralive/cerastream";
+import { captureStatusSchema } from "@ceraui/cerastream";
 import { captureSourceSchema } from "@ceraui/rpc/schemas";
 import {
 	CAPTURE_STANDBY_LONG_NOTICE_MS,

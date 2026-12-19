@@ -24,7 +24,9 @@ event the filter admits, once. An older page can advertise a newer ring head
 without including those events. The view remembers that head for clear
 detection, but keeps the tally incomplete until pushes or a live-edge read
 cover the advance. A skipped `seq` or a reconnect reads the live edge again
-for the events it missed. If the head advanced, a full page, a continuation
+for the events it missed. After a failed gap read the tally stays uncertain
+until pushes or a successful read cover the highest sequence in the batch.
+If the head advanced, a full page, a continuation
 cursor or `retainedFromSeq` above the last seen sequence plus one makes the
 tally incomplete, even if the read adds no matches. An unchanged head adds
 no uncertainty. Start from newest shows

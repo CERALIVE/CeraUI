@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs, { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { activeEncodeSchema } from "@ceralive/cerastream";
+import { activeEncodeSchema } from "@ceraui/cerastream";
 
 import {
 	getConfig,

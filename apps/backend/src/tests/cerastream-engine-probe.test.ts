@@ -6,7 +6,7 @@ import {
 	CerastreamTimeoutError,
 	type ConnectOptions,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CerastreamBackend,
 	checkEngineCompatibilityOnStartup,

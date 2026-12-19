@@ -9,21 +9,22 @@
 		"bun": ">=1.3.0"
 	},
 	"dependencies": {
-		"@ceralive/cerastream": "2026.12.3",
+		"@ceraui/cerastream": "workspace:*",
 		"@ceralive/control-protocol": "2026.11.0",
 		"@ceralive/modem-control": "1.4.0",
 		"@ceraui/rpc": "workspace:*",
 		"@ceraui/srtla-send": "workspace:*",
 		"@httptoolkit/dbus-native": "0.1.5",
-		"@orpc/server": "2.0.0-beta.49",
+		"@orpc/server": "2.0.0-beta.55",
 		"zod": "catalog:",
 		"winston": "^3.19.0",
 		"xml2js": "^0.6.2"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.4.5",
+		"@types/bun": "^1.5.0",
 		"@types/ws": "^8.18.2",
 		"@types/xml2js": "^0.4.14",
+		"rolldown": "^1.5.1",
 		"typescript": "catalog:"
 	},
 	"scripts": {
@@ -33,8 +34,8 @@
 		"dev:streaming": "NODE_ENV=development MOCK_SCENARIO=streaming-active bun --watch run src/main.ts",
 		"dev:modem-pin-locked": "NODE_ENV=development MOCK_SCENARIO=modem-pin-locked bun --watch run src/main.ts",
 		"dev:bt-mic-paired": "NODE_ENV=development MOCK_SCENARIO=bt-mic-paired bun --watch run src/main.ts",
-		"build": "rm -rf ../../dist/ && bash -c 'BUN_TARGET=${BUILD_ARCH:-arm64}; case $BUN_TARGET in amd64) BUN_TARGET=\"bun-linux-x64\" ;; arm64) BUN_TARGET=\"bun-linux-arm64\" ;; *) echo \"Unsupported architecture: $BUN_TARGET\"; exit 1 ;; esac; NODE_ENV=production bun build --compile --minify --sourcemap --target=$BUN_TARGET src/main.ts --outfile ../../dist/ceralive' && cd ../.. && bun run build:frontend",
-		"build:backend-only": "rm -rf ../../dist/ceralive ../../dist/deployment && bash -c 'BUN_TARGET=${BUILD_ARCH:-arm64}; case $BUN_TARGET in amd64) BUN_TARGET=\"bun-linux-x64\" ;; arm64) BUN_TARGET=\"bun-linux-arm64\" ;; *) echo \"Unsupported architecture: $BUN_TARGET\"; exit 1 ;; esac; NODE_ENV=production bun build --compile --minify --sourcemap --target=$BUN_TARGET src/main.ts --outfile ../../dist/ceralive'",
+		"build": "rm -rf ../../dist/ && bash -c 'BUN_TARGET=${BUILD_ARCH:-arm64}; case $BUN_TARGET in amd64) BUN_TARGET=\"bun-linux-x64\" ;; arm64) BUN_TARGET=\"bun-linux-arm64\" ;; *) echo \"Unsupported architecture: $BUN_TARGET\"; exit 1 ;; esac; NODE_ENV=production bun build --compile --trim --minify --sourcemap --target=$BUN_TARGET src/main.ts --outfile ../../dist/ceralive' && cd ../.. && bun run build:frontend",
+		"build:backend-only": "rm -rf ../../dist/ceralive ../../dist/deployment && bash -c 'BUN_TARGET=${BUILD_ARCH:-arm64}; case $BUN_TARGET in amd64) BUN_TARGET=\"bun-linux-x64\" ;; arm64) BUN_TARGET=\"bun-linux-arm64\" ;; *) echo \"Unsupported architecture: $BUN_TARGET\"; exit 1 ;; esac; NODE_ENV=production bun build --compile --trim --minify --sourcemap --target=$BUN_TARGET src/main.ts --outfile ../../dist/ceralive'",
 		"test": "bun test --parallel",
 		"modem-latency-harness": "bun scripts/modem-latency-harness.ts",
 		"check": "bun ../../scripts/tsc.mjs --noEmit && bash scripts/check-exec-guard.sh",

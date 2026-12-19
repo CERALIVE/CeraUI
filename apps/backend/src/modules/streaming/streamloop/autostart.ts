@@ -27,8 +27,8 @@ import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
+import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
-import { closeAdapterLeases } from "../adapter-leases.ts";
 import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
 import { sourceOptions } from "../paired-bond.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
@@ -39,9 +39,12 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
-import { assertStreamLaunchOwnership } from "../stream-launch-ownership.ts";
-import { startStreamSession } from "../stream-session-orchestrator.ts";
+import {
+	getStreamSessionSnapshot,
+	startStreamSession,
+} from "../stream-session-orchestrator.ts";
 import { getIsStreaming, validateConfig } from "../streaming.ts";
+import { launchOnBond } from "./session.ts";
 import { startStream } from "./start-stream.ts";
 
 export const AUTOSTART_CHECK_FILE = "/tmp/ceralive_restarted";
@@ -57,11 +60,30 @@ export function setAutostart(value: boolean): boolean {
 }
 
 export async function checkAutoStartStream(current: () => boolean) {
+	const afterUpdate = takeUpdateReboot();
 	// Don't autostart when restarting CeraLive after a software update or after a crash
 	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		void autoStartStream(1, current);
+		if (afterUpdate) {
+			logger.info("autostart skipped: the box restarted to finish an update");
+			notificationBroadcast(
+				"stream_autostart_skipped",
+				"warning",
+				"The device restarted to finish an update, so your stream did not start on its own. Press Start Stream when you're ready.",
+				0,
+				true,
+				true,
+				true,
+				"notifications.streamAutostartAfterUpdate",
+			);
+		} else void autoStartStream(1, current);
 	}
 	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
+}
+
+/** IPv6 alone is enough only once the sender and the hub both confirmed pairs. */
+async function ipv6AloneIsEnough(slot: string): Promise<boolean> {
+	const { pairedRelayReady } = await import("../../remote-control/channel.ts");
+	return pairedRelayReady(slot);
 }
 
 export async function autoStartStream(
@@ -78,11 +100,11 @@ export async function autoStartStream(
 		return;
 	}
 
-	/* Populate the connections list file for srtla_send
-       If no interfaces are available, retry later as we won't be able to stream yet */
+	// If no interfaces are available, retry later as we won't be able to stream yet
+	const slot = getConfig().selected_ingest_endpoint;
 	if (
 		genSrtlaIpList().length < 1 &&
-		!(getConfig().selected_ingest_endpoint && sourceOptions().length)
+		!(slot && sourceOptions().length > 0 && (await ipv6AloneIsEnough(slot)))
 	) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
@@ -149,57 +171,49 @@ export async function autoStartStream(
 			if (prepared === undefined)
 				throw new Error("Autostart launched without validated config");
 			const { config, endpoint: c } = prepared;
+			if (
+				managed &&
+				(config.selected_ingest_endpoint !== managed.id || !managed.current())
+			)
+				throw new StreamStartFailure(
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"relay_prepare_failed",
+					),
+				);
 			const srtlaAddr =
 				managed?.endpoint.host ?? (await resolveSrtla(c.srtlaAddr));
-			const session = managed && (await import("./session.ts"));
-			try {
-				if (session && managed) {
-					if (
-						config.selected_ingest_endpoint !== managed.id ||
-						!managed.current()
-					)
-						throw new StreamStartFailure(
-							typedStartFailure(
+			const launched = await launchOnBond(
+				srtlaAddr,
+				generation,
+				attemptId,
+				() =>
+					startStream(
+						c.pipeline,
+						srtlaAddr,
+						managed?.endpoint.srtlaPort ?? c.srtlaPort,
+						managed?.streamid ?? c.streamid,
+						{},
+						attemptId,
+						undefined,
+						startAudio,
+						config,
+						managed?.current ?? c.relaySelectionCurrent,
+					),
+			);
+			if (!launched.success) {
+				throw new StreamStartFailure(
+					launched.failureClass !== undefined
+						? typedStartFailure(
 								attemptId,
-								"params",
-								"start_invalid",
-								"relay_prepare_failed",
-							),
-						);
-					await session.prepareSrtlaIpAddresses(srtlaAddr);
-					assertStreamLaunchOwnership();
-					session.followNetworkChanges(srtlaAddr, generation);
-				}
-				const launched = await startStream(
-					c.pipeline,
-					srtlaAddr,
-					managed?.endpoint.srtlaPort ?? c.srtlaPort,
-					managed?.streamid ?? c.streamid,
-					{},
-					attemptId,
-					undefined,
-					startAudio,
-					config,
-					managed?.current ?? c.relaySelectionCurrent,
+								launched.phase,
+								launched.failureClass,
+								launched.error,
+							)
+						: classifyStartFailure(launched.phase, launched.error, attemptId),
 				);
-				if (!launched.success) {
-					throw new StreamStartFailure(
-						launched.failureClass !== undefined
-							? typedStartFailure(
-									attemptId,
-									launched.phase,
-									launched.failureClass,
-									launched.error,
-								)
-							: classifyStartFailure(launched.phase, launched.error, attemptId),
-					);
-				}
-			} catch (error) {
-				if (session) {
-					session.stopFollowingNetworkChanges(generation);
-					await closeAdapterLeases();
-				}
-				throw error;
 			}
 		},
 	});
@@ -244,6 +258,14 @@ export async function autoStartStream(
 	}
 	if (result.result === "busy") {
 		logger.info("autostart aborted", { result });
+		// Busy with a stream is the right answer; busy without one left the box idle.
+		if (getStreamSessionSnapshot().state === "idle") {
+			try {
+				emitEvent("stream_autostart_failed", { reason: "busy" });
+			} catch {
+				// Event history must not alter stream control.
+			}
+		}
 		return;
 	}
 	if (result.result === "cancelled") {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	type ChangeConfigParams,
 	changeConfigParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 test("the installed producer preserves an explicitly typed composition clear", () => {
 	// Given the producer-owned type, not a consumer shadow or widened cast.

@@ -56,11 +56,7 @@ import type {
 
 /** Why a quantity is not a number. See the header — these are not synonyms. */
 export type RouterSignalUnknownReason =
-	| "unsupported"
-	| "not-reported"
-	| "malformed"
-	| "auth-expired"
-	| "unreachable";
+	"unsupported" | "not-reported" | "malformed" | "auth-expired" | "unreachable";
 
 export type RouterSignalMetric =
 	| { readonly state: "known"; readonly value: number }
@@ -79,18 +75,10 @@ export type RouterSignalFreshness = "live" | "stale" | "unknown";
  * they are different instruments and must never be rendered as one.
  */
 export type RouterSignalProvenance =
-	| "hilink-admin-api"
-	| "zte-goform"
-	| "ufi-himiapi";
+	"hilink-admin-api" | "zte-goform" | "ufi-himiapi";
 
 export type RouterSignalMetricId =
-	| "bars"
-	| "max_bars"
-	| "dbm"
-	| "rsrp"
-	| "rsrq"
-	| "snr"
-	| "sinr";
+	"bars" | "max_bars" | "dbm" | "rsrp" | "rsrq" | "snr" | "sinr";
 
 export type RouterSignalModel = {
 	readonly provenance: RouterSignalProvenance;

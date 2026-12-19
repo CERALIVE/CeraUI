@@ -85,6 +85,7 @@ jobs:
               - 'apps/frontend/tests/e2e/**/*.{ts,js,css,png}'
               - 'apps/frontend/*.{ts,js,json,jsonc,html}'
               - 'packages/{i18n,rpc}/**/*.{ts,js,json,css}'
+              - 'packages/cerastream/**'
               - 'package.json'
               - 'bun.lock'
               - '.bun-version'
@@ -101,7 +102,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'true' }}
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       # Only ordering is optional. An oversized environment falls back to broad.
       - name: Bound changed paths for E2E ordering
@@ -121,6 +122,73 @@ jobs:
     if: ${{ needs.changes.outputs.code == 'true' }}
     uses: ./.github/workflows/shared-tests.yml
 
+  cerastream-client-live:
+    name: cerastream client live-engine E2E
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read fixture source
+        id: source
+        run: |
+          set -euo pipefail
+          source=packages/cerastream/fixtures/SOURCE.json
+          commit=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' "$source")
+          path=$(jq -er '.path | select(. == "crates/cerastream-ipc/tests/fixtures/ipc" or . == "bindings/typescript/fixtures/ipc")' "$source")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: CERALIVE/cerastream
+          path: .cerastream-src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify main ancestry and generated fixtures
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+          FIXTURES: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          git -C .cerastream-src merge-base --is-ancestor "$COMMIT" origin/main
+          git -C .cerastream-src checkout "$COMMIT"
+          diff -r --exclude=README.md ".cerastream-src/$FIXTURES" packages/cerastream/fixtures/ipc
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          toolchain: stable
+          cache: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cerastream-src/target
+          key: ${{ runner.os }}-cerastream-ipc-${{ steps.source.outputs.commit }}
+      - name: Build the pinned IPC server
+        run: cargo build --manifest-path .cerastream-src/Cargo.toml -p cerastream-ipc --example ipc-echo-server
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: '[[ $(node --version) == v26.* ]]'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.5.0
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-store-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-store-
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @ceraui/cerastream check
+      - run: CERASTREAM_REQUIRE_ENGINE=1 CERASTREAM_TEST_ENGINE=$GITHUB_WORKSPACE/.cerastream-src/target/debug/examples/ipc-echo-server bun run --filter @ceraui/cerastream test
+
   journal-conformance:
     name: Journal conformance (systemd 257)
     needs: changes
@@ -136,7 +204,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Prepare Debian trixie image
         working-directory: CeraUI
@@ -181,7 +249,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -350,7 +418,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -528,9 +596,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      # v1.65.0-noble's linux/amd64 manifest, resolved from MCR.
+      # v1.66.1-noble's linux/amd64 manifest, resolved from MCR.
       # Recording and comparison must move together; see docs/VISUAL-CI.md.
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
       options: --platform=linux/amd64 --ipc=host --init
     defaults:
       run:
@@ -583,7 +651,7 @@ jobs:
       - name: Visual Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Visual Bun cache
         uses: actions/cache@v6
@@ -613,7 +681,7 @@ jobs:
           node --version
           bun --version
           test "$(command -v bun)" = "$HOME/.bun/bin/bun"
-          test "$(bun --version)" = 1.4.5
+          test "$(bun --version)" = 1.5.0
           test "$(bun pm cache)" = "$HOME/.bun/install/cache"
           fc-list | sort | sha256sum
           ldd --version
@@ -654,7 +722,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -717,6 +785,7 @@ jobs:
     needs:
       - changes
       - shared-tests
+      - cerastream-client-live
       - journal-conformance
       - setup-e2e
       - test-e2e
@@ -734,6 +803,7 @@ jobs:
           RESULTS: >-
             changes=${{ needs.changes.result }}
             shared-tests=${{ needs['shared-tests'].result }}
+            cerastream-client-live=${{ needs['cerastream-client-live'].result }}
             journal-conformance=${{ needs['journal-conformance'].result }}
             setup-e2e=${{ needs['setup-e2e'].result }}
             test-e2e=${{ needs['test-e2e'].result }}
@@ -800,7 +870,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6

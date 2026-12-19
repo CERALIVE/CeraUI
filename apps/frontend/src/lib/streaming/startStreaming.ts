@@ -30,13 +30,10 @@ export type AudioOverride = {
 
 /** Reason a start was refused — maps to an i18n error key in the view. */
 export type StartConfigError =
-	| "missingPipeline"
-	| "missingServer"
-	| "unknownPipeline";
+	"missingPipeline" | "missingServer" | "unknownPipeline";
 
 export type StartConfigResult =
-	| { ok: true; config: ConfigMessage }
-	| { ok: false; error: StartConfigError };
+	{ ok: true; config: ConfigMessage } | { ok: false; error: StartConfigError };
 
 /**
  * True when the saved config has a usable server target — either a direct

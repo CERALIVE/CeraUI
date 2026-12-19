@@ -27,7 +27,7 @@ import type {
 	ReloadConfigParams,
 	SetAudioMixParams,
 	StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
 	type CerastreamClient,
@@ -38,7 +38,7 @@ import {
 	type ListDevicesResult,
 	SCHEMA_VERSION,
 	STATUS_SNAPSHOT_FEATURE,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	type CaptureStreamSource,
 	COMPOSITION_FEATURE,

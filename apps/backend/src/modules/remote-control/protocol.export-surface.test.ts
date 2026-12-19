@@ -24,12 +24,7 @@ import {
 import * as protocol from "./protocol.ts";
 
 type SurfaceKind =
-	| "array"
-	| "zodschema"
-	| "string"
-	| "number"
-	| "boolean"
-	| "function";
+	"array" | "zodschema" | "string" | "number" | "boolean" | "function";
 
 function kindOf(value: unknown): SurfaceKind | "unknown" {
 	if (Array.isArray(value)) return "array";

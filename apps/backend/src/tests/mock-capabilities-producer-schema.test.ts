@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { getCapabilitiesResultSchema } from "@ceralive/cerastream";
+import { getCapabilitiesResultSchema } from "@ceraui/cerastream";
 import { capabilitiesMessageSchema } from "@ceraui/rpc/schemas";
 import { scenarios } from "../mocks/mock-config.ts";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";

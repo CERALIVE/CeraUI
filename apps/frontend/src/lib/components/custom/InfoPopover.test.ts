@@ -46,8 +46,9 @@ describe("InfoPopover", () => {
 		screen.getByTestId("info-x").click();
 		await tick();
 
-		expect(await screen.findByText(BASE.body)).toBeTruthy();
-		expect(screen.getByText(BASE.title)).toBeTruthy();
+		const panel = await screen.findByRole("dialog", { name: BASE.title });
+		expect(within(panel).getByText(BASE.body)).toBeTruthy();
+		expect(within(panel).getByText(BASE.title)).toBeTruthy();
 	});
 
 	it("shows the distinct reason band only when a reason is supplied", async () => {

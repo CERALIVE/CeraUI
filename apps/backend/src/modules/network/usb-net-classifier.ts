@@ -117,10 +117,7 @@ export type UsbNetDevice = {
  * the cellular-evidence gate; `wired-ethernet` is the rest of `router-mode`.
  */
 export type UsbNetClass =
-	| "mm-managed"
-	| "router-cellular"
-	| "wired-ethernet"
-	| "unknown";
+	"mm-managed" | "router-cellular" | "wired-ethernet" | "unknown";
 
 export type UsbNetClassification = {
 	readonly deviceClass: UsbNetClass;

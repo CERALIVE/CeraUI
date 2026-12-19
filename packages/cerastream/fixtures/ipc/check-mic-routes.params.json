@@ -1,0 +1,14 @@
+{
+  "audio": {
+    "backend": "alsa",
+    "mode": "device",
+    "device": "hw:CARD=USB,DEV=0"
+  },
+  "network": false,
+  "operation": {
+    "kind": "verify",
+    "expected": [
+      "mic-report-v1:abababababababababababababababababababababababababababababababab"
+    ]
+  }
+}

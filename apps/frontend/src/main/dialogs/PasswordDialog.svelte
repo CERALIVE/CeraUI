@@ -94,7 +94,8 @@ async function save() {
 				/>
 				<Button
 					aria-label={show ? m["advanced.hidePassword"]() : m["advanced.showPassword"]()}
-					class="absolute end-1 top-1/2 size-8 -translate-y-1/2 rounded-md"
+					class="password-reveal size-8 rounded-md"
+					data-touch-target="hit-area"
 					onclick={() => (show = !show)}
 					size="icon"
 					type="button"

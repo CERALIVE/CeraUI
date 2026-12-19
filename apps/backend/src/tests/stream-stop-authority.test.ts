@@ -10,7 +10,7 @@ import {
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	SCHEMA_VERSION,
 	type StreamEnd,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	configChangePhaseSchema,
 	type LifecycleState,
@@ -802,6 +802,109 @@ test("the settings-change row is stored once per stream, even after the emitter 
 		["stream_config_change_ended", {}],
 	]);
 });
+
+test("a failed Apply survives a lost Stop reply without blaming the operator for an engine end", async () => {
+	const ring = await eventRing();
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	answer("rollback_failed", "internal_error");
+	expect(await change).toMatchObject({ result: "rollback_failed" });
+	s.engine.handleStop((_params, _reply, drop) => {
+		s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") }, false);
+		drop();
+	});
+	const stop = s.session.stop("operator");
+	await s.clock.whenArmed(1_000);
+	expect(ring.rows()).toEqual([]);
+	s.clock.fire(1_000);
+	expect(await stop).toEqual({ result: "stopped" });
+	expect(ring.rows()).toEqual([["stream_config_change_ended", {}]]);
+	ring.restart();
+	expect(productionEvents.onFailedApplyStreamEnd(STREAM_X)).toBe(true);
+	expect(ring.rows()).toEqual([["stream_config_change_ended", {}]]);
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+});
+
+test("a lost Stop reply cannot transfer the request or its Events row to a successor", async () => {
+	const ring = await eventRing();
+	const s = await stage(productionEvents);
+	expect((await s.start()).result).toBe("started");
+	s.engine.handleStop((_params, _reply, drop) => {
+		s.engine.setFacts(liveY, false);
+		drop();
+	});
+	const adopted = s.until("streaming");
+	const stop = s.session.stop("operator");
+	await s.clock.whenArmed(1_000);
+	expect(await s.start()).toMatchObject({ result: "busy" });
+	s.clock.fire(1_000);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "another_stream_live",
+	});
+	await adopted;
+	expect(s.marked()).toBe(true);
+	expect(s.atIdle).toEqual([]);
+	expect(ring.rows()).toEqual([]);
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+});
+
+test.each(["authority", "legacy"] as const)(
+	"%s Stop records one operator event after reconnect and none while local cleanup is held",
+	async (firmware) => {
+		const legacy = firmware === "legacy";
+		const ring = await eventRing();
+		const s = await stage({
+			...productionEvents,
+			...(legacy && {
+				authority: false,
+				legacyRetiring: true,
+				instance: undefined,
+			}),
+		});
+		expect((await s.start()).result).toBe("started");
+		const release = s.holdSweep();
+		s.engine.setFacts(stoppingX, false);
+		s.engine.handleStop((_params, _reply, drop) => drop());
+		const watching = legacy
+			? s.engine.nextOrdinarySnapshot()
+			: s.clock.whenArmed(1_000);
+		const stop = s.session.stop("operator");
+		await watching;
+		if (legacy) {
+			s.engine.restart(undefined, false);
+			await s.clock.whenArmed(1_000);
+		}
+		s.engine.setFacts(
+			legacy
+				? {
+						...vacantFacts,
+						stop_settlement: { attempt_id: STREAM_X, outcome: "released" },
+					}
+				: releasedX,
+			false,
+		);
+		s.clock.fire(1_000);
+		await s.sweepStarted;
+		expect(ring.rows()).toEqual([]);
+		expect(s.marked()).toBe(true);
+		release();
+		expect(await stop).toEqual({ result: "stopped" });
+		const expected = [
+			["stream_stopped", { cause: "operator", durationSec: 0 }],
+		];
+		expect(ring.rows()).toEqual(expected);
+		expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+		expect(ring.rows()).toEqual(expected);
+		expect(s.engine.stops()).toEqual(
+			legacy ? [{}] : [{ attempt_id: STREAM_X, cause: "operator" }],
+		);
+	},
+);
 
 test("a released reply while the engine still holds the slot waits for vacancy", async () => {
 	const s = await stage();

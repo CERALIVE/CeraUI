@@ -1,4 +1,4 @@
-import type { AudioInputConfig } from "@ceralive/cerastream";
+import type { AudioInputConfig } from "@ceraui/cerastream";
 import {
 	AUDIO_SOURCE_AUTO,
 	type AudioInputSetting,

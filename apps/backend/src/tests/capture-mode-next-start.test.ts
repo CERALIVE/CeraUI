@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChangeConfigResult } from "@ceralive/cerastream";
+import type { ChangeConfigResult } from "@ceraui/cerastream";
 import { CONFIG_CHANGE_REASON_REJECTED } from "@ceraui/rpc/schemas";
 import { getCapabilities } from "../modules/streaming/capabilities.ts";
 import { getSourceSelectionTokens } from "../modules/streaming/sources.ts";

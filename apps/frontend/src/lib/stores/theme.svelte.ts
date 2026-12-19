@@ -1,13 +1,15 @@
 // Theme store using Svelte 5 runes with persistence
 import "svelte-persistent-runes";
 
+import { savedSetting } from "./saved-setting";
+
 // "system" | "dark" | "light" are the user-selectable color modes (the
 // mode-toggle surfaces these three). "mono" is the e-ink/mono display-profile
 // counterpart: selected by the display profile, not the toggle, and rendered via
 // the grayscale data-theme="eink" token set rather than a light/dark color mode.
 export type ThemeMode = "system" | "dark" | "light" | "mono";
 
-let theme = $persist<ThemeMode>("dark", "theme");
+let theme = $persist<ThemeMode>("dark", "theme", savedSetting);
 
 export function getTheme(): ThemeMode {
 	return theme;

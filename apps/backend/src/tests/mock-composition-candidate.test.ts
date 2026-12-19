@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { changeConfigResultSchema } from "@ceralive/cerastream";
+import { changeConfigResultSchema } from "@ceraui/cerastream";
 import {
 	getMockState,
 	initMockService,

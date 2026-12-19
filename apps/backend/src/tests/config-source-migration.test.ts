@@ -10,7 +10,7 @@ import {
 } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { CerastreamClient, StartParams } from "@ceralive/cerastream";
+import type { CerastreamClient, StartParams } from "@ceraui/cerastream";
 import type { StreamSource } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 

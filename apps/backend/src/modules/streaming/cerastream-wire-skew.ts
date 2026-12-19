@@ -22,7 +22,7 @@
  * The remaining schemas covered here are re-broadcast to the frontend with
  * CeraUI-owned projections, so they cannot consume the producer shape wholesale.
  * Platform/source/encoder capability schemas are deliberately absent: those now
- * import the published binding directly.
+ * import the in-repo @ceraui/cerastream binding directly.
  *
  * This module is that missing gate. It lives in `apps/backend`, the one package
  * that depends on BOTH sides, and it is type-only: it adds no runtime code, no
@@ -48,7 +48,7 @@ import type {
 	CaptureDevice as CerastreamCaptureDevice,
 	CaptureCap as CerastreamCaptureFormatCap,
 	StatusEvent as CerastreamStatusEvent,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { CaptureFormatCap } from "@ceraui/rpc";
 import type {
 	ActiveEncode,
@@ -143,9 +143,7 @@ export type ProducerMirrorsCaptureFormatCap = AssertAssignable<
 // ---------------------------------------------------------------------------
 
 type BufferingCounterKeys =
-	| "spooled_bytes"
-	| "data_headroom_bytes"
-	| "disk_warning";
+	"spooled_bytes" | "data_headroom_bytes" | "disk_warning";
 
 type BufferingCountersMirror = Pick<BufferingStatus, BufferingCounterKeys>;
 type BufferingCountersProducer = ProducerView<
@@ -194,12 +192,7 @@ export type ProducerMirrorsActiveEncode = AssertAssignable<
 // ---------------------------------------------------------------------------
 
 type AudioLevelPayloadKeys =
-	| "source"
-	| "channels"
-	| "rms_db"
-	| "peak_db"
-	| "floor_db"
-	| "unavailable";
+	"source" | "channels" | "rms_db" | "peak_db" | "floor_db" | "unavailable";
 
 type AudioLevelMirror = Pick<AudioLevelMessage, AudioLevelPayloadKeys>;
 type AudioLevelProducer = ProducerView<

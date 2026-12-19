@@ -18,7 +18,7 @@
 	framerate) are imported from `@ceraui/rpc` rather than redefined.
 */
 
-import type { RuntimeErrorEvent } from "@ceralive/cerastream";
+import type { RuntimeErrorEvent } from "@ceraui/cerastream";
 import {
 	AddonDescriptorSchema,
 	AddonStateSchema,
@@ -272,7 +272,7 @@ export type MockSimState = z.infer<typeof mockSimStateSchema>;
 
 /**
  * Simulated cerastream Tier-2 structured error event (Task 16). Re-exported from
- * the `@ceralive/cerastream` binding's `RuntimeErrorEvent` so the mock injection
+ * the `@ceraui/cerastream` binding's `RuntimeErrorEvent` so the mock injection
  * can never drift from the real wire shape; `null` when nothing is injected.
  */
 export type MockStreamErrorState = RuntimeErrorEvent | null;

@@ -1,0 +1,11 @@
+{
+  "bitrate": {
+    "min_bitrate": 500,
+    "max_bitrate": 4000
+  },
+  "audio": {
+    "backend": "alsa"
+  },
+  "live_only": true,
+  "stream_id": "987fa037-ff9a-4dfa-b1e3-1c23ef05a6ca"
+}

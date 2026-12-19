@@ -1,0 +1,47 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 1,
+    "state": "streaming",
+    "streaming": true,
+    "active_input": "video0",
+    "active_profile": "balanced",
+    "active_encode": {
+      "codec": "h265",
+      "resolution": "1920x1080",
+      "framerate": 29.97,
+      "active_input": "video0",
+      "switch_targets": [
+        {
+          "input_id": "video0",
+          "kind": "capture"
+        },
+        {
+          "input_id": "b",
+          "kind": "synthetic"
+        }
+      ],
+      "decoder": "mppvideodec",
+      "input_codec": "h264",
+      "passthrough": false,
+      "route_reason": "cross-codec",
+      "gop_probe_outcome": "skipped",
+      "frames_emitted": 1234,
+      "pipeline_playing": true,
+      "encoder_restarts": 1,
+      "kernel_faults": 4,
+      "skip_to_live": 3
+    },
+    "preview_encoder_realized": {
+      "selected_element": "mpph264enc",
+      "realized_element": "x264enc",
+      "mode": "software",
+      "fallback_reason": {
+        "code": "property-failure",
+        "property": "rc-mode"
+      }
+    }
+  }
+}

@@ -35,7 +35,7 @@ import {
 	type CerastreamClient,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { call } from "@orpc/server";
 
 import {

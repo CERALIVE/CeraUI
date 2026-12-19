@@ -25,10 +25,7 @@ import {
 	test,
 } from "bun:test";
 
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	CaptureCap,
 	CaptureDevice,

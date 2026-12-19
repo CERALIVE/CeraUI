@@ -20,7 +20,7 @@ import {
 	PROTOCOL_VERSION,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { AUDIO_SOURCE_AUTO, type StreamSource } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import * as config from "../modules/config.ts";
@@ -60,7 +60,7 @@ type PeerReply =
 				| "malformed-error";
 	  };
 
-describe("session-switch admission through the real adapter and published UDS client", () => {
+describe("session-switch admission through the real adapter and in-repo `@ceraui/cerastream` UDS client", () => {
 	let directory: string;
 	let server: ReturnType<typeof Bun.listen>;
 	let reply: PeerReply;
@@ -271,7 +271,7 @@ describe("session-switch admission through the real adapter and published UDS cl
 	});
 
 	test("refuses an already closed client without consulting discovery", async () => {
-		// Given: the published client has no usable transport.
+		// Given: the in-repo @ceraui/cerastream client has no usable transport.
 		await cerastreamBackend["client"]?.close();
 		await expectRefusal("candidate", ["hello"]);
 	});

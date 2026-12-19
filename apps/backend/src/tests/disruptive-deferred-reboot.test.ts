@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { updateStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
 import {
@@ -11,6 +12,10 @@ import {
 	setRebootRunner,
 } from "../modules/system/software-updates.ts";
 import { resetOrchestratorRuntimeForTest } from "../modules/system/update-orchestrator/runtime.ts";
+import {
+	dropUpdateReboot,
+	UPDATE_REBOOT_FILE,
+} from "../modules/system/update-reboot-note.ts";
 import * as notifications from "../modules/ui/notifications.ts";
 
 const env = process.env.NODE_ENV;
@@ -55,6 +60,28 @@ test("legacy completion reboot defers under unknown then executes after positive
 		expect(broadcast).not.toHaveBeenCalled();
 	} finally {
 		broadcast.mockRestore();
+	}
+});
+
+test("the updater's own reboot is noted only when it is really asked for", async () => {
+	dropUpdateReboot();
+	setRebootRunner(() => {});
+	const callbacks: (() => Promise<void>)[] = [];
+	setDisruptiveRetryClockForTest({
+		schedule: (fn) => {
+			callbacks.push(fn);
+			return () => {};
+		},
+	});
+	try {
+		rebootAfterUpdate();
+		// Deferred, not asked for yet.
+		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(false);
+		updateStreamLifecycleState("idle");
+		await callbacks[0]?.();
+		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(true);
+	} finally {
+		dropUpdateReboot();
 	}
 });
 

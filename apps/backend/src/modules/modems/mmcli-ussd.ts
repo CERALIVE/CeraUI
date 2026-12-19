@@ -72,16 +72,14 @@ export type UssdStatus = {
 };
 
 export type UssdStatusResult =
-	| { ok: true; status: UssdStatus }
-	| { ok: false; reason: UssdRefusal };
+	{ ok: true; status: UssdStatus } | { ok: false; reason: UssdRefusal };
 
 export type UssdTurnResult =
 	| { ok: true; ussdReply?: string; sessionState: UssdRepliedState }
 	| { ok: false; reason: UssdRefusal };
 
 export type UssdCancelResult =
-	| { ok: true }
-	| { ok: false; reason: UssdRefusal };
+	{ ok: true } | { ok: false; reason: UssdRefusal };
 
 /** The registration evidence the LTE-only refusal is allowed to be claimed from. */
 export type UssdRegistration = {

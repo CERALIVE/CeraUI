@@ -7,7 +7,7 @@ import {
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { Socket } from "bun";
 import { MINIMAL_SAFE_CAPABILITIES } from "../modules/streaming/capabilities.ts";
 import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";

@@ -7,7 +7,7 @@ import {
 	test,
 } from "bun:test";
 
-import type { RuntimeErrorEvent } from "@ceralive/cerastream";
+import type { RuntimeErrorEvent } from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	getMockState,

@@ -8,6 +8,7 @@
  * status-wording node (the consolidated verdict line), never the deleted
  * standalone Status row or the old lifecycle wording in the sheet description.
  */
+import { setLocale } from "@ceraui/i18n/svelte";
 import {
 	fireEvent,
 	render,
@@ -1018,5 +1019,65 @@ describe("HUD strip trims", () => {
 			"No data",
 		);
 		expect(screen.queryByTestId("strip-links-more")).toBeNull();
+	});
+});
+
+describe("stream-health info button in the status sheet", () => {
+	beforeEach(() => {
+		// The floating layer measures itself; jsdom has no ResizeObserver.
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		return () => vi.unstubAllGlobals();
+	});
+
+	it("stays closed when the sheet's opening focus lands on it", async () => {
+		render(HudBar);
+		const info = within(await openSheet()).getByTestId("stream-health-info");
+		info.focus();
+		await fireEvent.focus(info);
+		expect(document.activeElement).toBe(info);
+		expect(screen.queryByText(/Encoder process not running/)).toBeNull();
+		expect(info.getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("opens on a tap or click", async () => {
+		render(HudBar);
+		const info = within(await openSheet()).getByTestId("stream-health-info");
+		await fireEvent.click(info);
+		expect(await screen.findByText(/Encoder process not running/)).toBeTruthy();
+	});
+
+	it("opens on Enter, names the panel and closes on Escape", async () => {
+		render(HudBar);
+		const info = within(await openSheet()).getByTestId("stream-health-info");
+		info.focus();
+		await fireEvent.keyDown(info, { key: "Enter" });
+		const panel = await screen.findByRole("dialog", { name: "Stream health" });
+		expect(panel.textContent).toContain("Encoder process not running");
+		await fireEvent.keyDown(panel, { key: "Escape" });
+		await waitFor(() =>
+			expect(screen.queryByText(/Encoder process not running/)).toBeNull(),
+		);
+	});
+
+	it("lays the panel out right to left in Arabic", async () => {
+		setLocale("ar");
+		try {
+			render(HudBar);
+			const info = within(await openSheet()).getByTestId("stream-health-info");
+			await fireEvent.click(info);
+			const panel = await screen.findByRole("dialog", {
+				name: info.getAttribute("aria-label") ?? "",
+			});
+			expect(panel.closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+		} finally {
+			setLocale("en");
+		}
 	});
 });

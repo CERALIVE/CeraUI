@@ -49,8 +49,7 @@ const PROBE_PAYLOAD = new Uint8Array([0x00, 0x00, 0x00, 0x00]);
 
 /** Outcome of a reachability probe. */
 export type ProbeResult =
-	| { reachable: true }
-	| { reachable: false; reason: "timeout" | "refused" };
+	{ reachable: true } | { reachable: false; reason: "timeout" | "refused" };
 
 /**
  * Probe `ip:port` for UDP reachability, bounded by `timeoutMs`.

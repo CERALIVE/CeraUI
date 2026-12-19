@@ -11,7 +11,7 @@ import {
 	type RpcErrorCode,
 	rpcErrorCodeSchema,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 const codes = rpcErrorCodeSchema.enum;
 

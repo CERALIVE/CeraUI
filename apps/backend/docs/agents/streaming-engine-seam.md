@@ -190,9 +190,7 @@ lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
 never resends by itself for its whole life, even after a rollback clears it. An
 older open tab keeps its one automatic resend: an accepted limit (owner,
 2026-12-07). Peers without the feature keep the
-untargeted Stop and the browser watchdog unchanged. CeraUI pins the public npm
-SDK `@ceralive/cerastream@2026.12.3` (schema `0.32.0`, registry `gitHead`
-`57272beb`). Coverage is
+untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.32.0`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]
@@ -213,7 +211,7 @@ retired):
 
 - `CerastreamBackend` (`cerastream-backend.ts`, Task 32) — the Rust `cerastream`:
   every op is a structured JSON-RPC call over the control socket via the
-  `@ceralive/cerastream` npm package (NOT a sibling `link:` — see below). Config
+  `@ceraui/cerastream` workspace client. Config
   is the unified config serialized by the binding + pushed over IPC (no INI);
   errors arrive as **structured** Tier-2 events mapped onto Task-7's code table by
   `cerastream-error-mapping.ts` (zero stderr regex on this path); telemetry /
@@ -231,11 +229,7 @@ schema in `helpers/config-schemas.ts`; a persisted legacy value is coerced to
 streaming call site still routes through `getStreamingBackend()`
 (`streaming-engine.ts`) so a future engine can slot in behind the same seam.
 
-**`@ceralive/cerastream` is a public-npm registry dependency** (`@ceralive` scope on
-npmjs.org, pinned to a CalVer version — `2026.6.1` at time of writing) — NOT a
-sibling `link:` like srtla and no longer a vendored `file:` tarball (cerastream
-ARCHITECTURE §7 / ADR-0002 Decision 13: it ships to CeraUI as a published npm
-package, so the backend builds standalone with no sibling checkout).
+The client lives in `packages/cerastream` and builds without a sibling checkout.
 `tests/cerastream-bindings-skew.test.ts` guards the exact imported surface against
 drift on a version bump.
 

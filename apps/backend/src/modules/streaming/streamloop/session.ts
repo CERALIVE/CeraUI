@@ -130,6 +130,43 @@ export function stopFollowingNetworkChanges(generation: number): void {
 	sessionResources = undefined;
 }
 
+/**
+ * Publish the links, follow network changes and launch the sender on them. A
+ * launch that fails releases everything it took, unless a newer one owns it.
+ */
+export async function launchOnBond(
+	srtlaAddr: string,
+	generation: number,
+	attemptId: string,
+	launch: () => Promise<StartStreamResult>,
+): Promise<StartStreamResult> {
+	try {
+		await prepareSrtlaIpAddresses(srtlaAddr);
+		assertStreamLaunchOwnership();
+	} catch (error) {
+		// Publication opened adapter holders that no sender will ever use.
+		await closeAdapterLeases();
+		if (error instanceof StreamStartFailure) throw error;
+		throw new StreamStartFailure(
+			classifyStartFailure("params", error, attemptId, {
+				warn: (message, meta) => logger.warn(message, meta),
+			}),
+		);
+	}
+	followNetworkChanges(srtlaAddr, generation);
+	let launched = false;
+	try {
+		const result = await launch();
+		launched = result.success;
+		return result;
+	} finally {
+		if (!launched && sessionResources?.generation === generation) {
+			stopFollowingNetworkChanges(generation);
+			await closeAdapterLeases();
+		}
+	}
+}
+
 export async function start(
 	conn: WebSocket,
 	params: ConfigParameters,
@@ -191,39 +228,21 @@ export async function start(
 	}
 
 	try {
-		await prepareSrtlaIpAddresses(c.srtlaAddr);
-		assertStreamLaunchOwnership();
-	} catch (error) {
-		// Publication opened adapter holders that no sender will ever use.
-		await closeAdapterLeases();
-		if (error instanceof StreamStartFailure) throw error;
-		throw new StreamStartFailure(
-			classifyStartFailure("params", error, attemptId, {
-				warn: (message, meta) => logger.warn(message, meta),
-			}),
-		);
-	}
-	followNetworkChanges(c.srtlaAddr, generation);
-
-	let result: StartStreamResult;
-	try {
-		result = await startStream(
-			c.pipeline,
-			c.srtlaAddr,
-			c.srtlaPort,
-			c.streamid,
-			{},
-			attemptId,
-			undefined,
-			startAudio,
-			c.snapshot,
-			c.relaySelectionCurrent,
+		return await launchOnBond(c.srtlaAddr, generation, attemptId, () =>
+			startStream(
+				c.pipeline,
+				c.srtlaAddr,
+				c.srtlaPort,
+				c.streamid,
+				{},
+				attemptId,
+				undefined,
+				startAudio,
+				c.snapshot,
+				c.relaySelectionCurrent,
+			),
 		);
 	} catch (err) {
-		if (sessionResources?.generation === generation) {
-			stopFollowingNetworkChanges(generation);
-			await closeAdapterLeases();
-		}
 		if (err instanceof StreamStartFailure) throw err;
 		if (typeof err === "string") {
 			startError(conn, err, senderId);
@@ -238,12 +257,6 @@ export async function start(
 			phase: "spawn-sender",
 		};
 	}
-
-	if (!result.success && sessionResources?.generation === generation) {
-		stopFollowingNetworkChanges(generation);
-		await closeAdapterLeases();
-	}
-	return result;
 }
 
 export async function retireGenerationResources(

@@ -1,0 +1,8 @@
+{
+  "session_id": "sess-1",
+  "tier": "webcodecs",
+  "transport": {
+    "kind": "uds-binary",
+    "socket": "/run/cerastream/preview.sock"
+  }
+}

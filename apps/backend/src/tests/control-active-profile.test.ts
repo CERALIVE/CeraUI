@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CerastreamRpcError } from "@ceralive/cerastream";
+import { CerastreamRpcError } from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { z } from "zod";
 

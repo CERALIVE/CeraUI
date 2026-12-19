@@ -1,13 +1,14 @@
 # Live session switching
 
-Status: [PARTIAL] — consumer implementation against published bindings;
+Status: [PARTIAL] Consumer implementation uses the private `@ceraui/cerastream` workspace;
 U6 hardware acceptance remains **0/10**. No board commands are part of this work.
 
 ## Session truth, not discovery
 
 `active_encode.switch_targets` is the engine-owned live roster. Each target carries
-only an opaque `input_id` and `kind` (`capture`, `synthetic`, `network`). The shared
-RPC package imports the producer's browser-safe schema and re-exports its type.
+an opaque `input_id`, `kind` (`capture`, `synthetic`, `network`) and optional
+source dimensions and frame rate. The shared RPC package imports the schema
+and re-exports its type from `@ceraui/cerastream/session-switch`.
 There is no local wire declaration, fake capture origin, or synthetic discovery row.
 
 Membership means the engine has a built leg, a linked switch-owned pad and an
@@ -51,7 +52,7 @@ follow. Synthetic/network switches are session-only: they do not overwrite the
 next-start capture configuration or retarget program audio. No new start phase,
 boot-readiness behavior, or `change-config` transaction is introduced.
 
-## Published dependency boundary
+## Historical npm dependency boundary (September 2026)
 
 Both `apps/backend` and `packages/rpc` pin **`@ceralive/cerastream@2026.9.10`**
 exactly, from npm, with schema **0.20.0** and registry `gitHead`
@@ -67,14 +68,21 @@ are not registry evidence. The real 2026.9.6 contract also differs from that
 candidate: the query field is `switch_targets`, not `targets`, and targets have
 no `label` or `available`. Consumer tests now exercise the actual published shape.
 
+## Current workspace coverage
+
+`apps/backend` and `packages/rpc` both use `@ceraui/cerastream` as `workspace:*`.
+`session-switch-wire.test.ts` verifies that both resolve to the exact
+`packages/cerastream/src/index.ts` entry and `packages/cerastream/package.json`
+manifest, checks the package name and pins the wire schema version.
+
 Coverage includes JSON plus producer-Zod plus backend extraction plus consumer-Zod
 round-trips for absent, empty and populated rosters; a real local NDJSON/UDS exchange
-through the registry client; installed-path/version checks for both consumers;
+through the workspace client;
 procedure-level empty-roster and query/switch-failure negatives; and rendered
 synthetic switching, legacy behavior and distinct absent/empty notices.
 
 `session-switch-adapter.test.ts` additionally drives the real backend adapter and
-authenticated procedure through the published client over a local Unix socket.
+authenticated procedure through the workspace client over a local Unix socket.
 Numeric `-32601` alone takes the legacy path. Other standard, server and unknown
 RPC codes refuse even with “method not found” in their message; socket loss, a
 closed/missing client, timeout, malformed JSON, malformed target data and malformed

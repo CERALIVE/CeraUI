@@ -81,6 +81,7 @@ import { noteSessionRestored } from "$lib/rpc/session-epoch.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
 import { requestMutationBlockReveal } from "$lib/stores/mutation-block-reveal";
 import { MutationBlockDevice } from "../tests/helpers/mutation-block-device";
+import { restoreRealTimers } from "../tests/helpers/real-timers";
 
 import NetworkView from "./NetworkView.svelte";
 
@@ -182,21 +183,29 @@ function confirmAction(): HTMLButtonElement {
 }
 
 async function confirm(): Promise<void> {
+	// The dialog takes focus a frame after it opens. Confirming sooner, which no
+	// operator can, lets that late focus land on the dialog as it closes.
+	await vi.waitFor(() =>
+		expect(dialog()?.contains(document.activeElement)).toBe(true),
+	);
 	await fireEvent.click(confirmAction());
 	await settle();
 }
 
-/** Runs one press and lets exactly its declared bound pass. */
+/** Runs one press, lets exactly its declared bound pass, and checks the result there. */
 async function withinBound(
 	surface: ModemAsyncSurfaceId,
 	run: () => Promise<void>,
+	atBound: () => void,
 ): Promise<void> {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	try {
 		await run();
 		await vi.advanceTimersByTimeAsync(MODEM_ASYNC_SURFACES[surface].boundMs);
+		await tick();
+		atBound();
 	} finally {
-		vi.useRealTimers();
+		await restoreRealTimers();
 	}
 	await settle();
 }
@@ -1015,10 +1024,13 @@ describe("an answer and what the device did after it", () => {
 					}),
 			);
 			await press(DONGLE_KEY, "keep");
-			await withinBound("acknowledgeMutation", async () => {
-				await fireEvent.click(confirmAction());
-			});
-			expect(outcome(DONGLE_KEY)?.dataset.outcome).toBe("unknown");
+			await withinBound(
+				"acknowledgeMutation",
+				async () => {
+					await fireEvent.click(confirmAction());
+				},
+				() => expect(outcome(DONGLE_KEY)?.dataset.outcome).toBe("unknown"),
+			);
 			device.clear(DONGLE_KEY);
 			late({ success: true, state: "acknowledged" });
 			await vi.waitFor(() =>
@@ -1524,11 +1536,14 @@ describe("the link to the device", () => {
 			await open();
 			rpcFake[call].mockImplementationOnce(() => new Promise(() => {}));
 			if (name !== "check") await press(DONGLE_KEY, name);
-			await withinBound(call, async () => {
-				if (name === "check") await press(DONGLE_KEY, name);
-				else await fireEvent.click(confirmAction());
-			});
-			expect(outcome(DONGLE_KEY)?.dataset.outcome).toBe("unknown");
+			await withinBound(
+				call,
+				async () => {
+					if (name === "check") await press(DONGLE_KEY, name);
+					else await fireEvent.click(confirmAction());
+				},
+				() => expect(outcome(DONGLE_KEY)?.dataset.outcome).toBe("unknown"),
+			);
 			expect(action(DONGLE_KEY, name)?.getAttribute("aria-disabled")).not.toBe(
 				"true",
 			);
@@ -1542,11 +1557,15 @@ describe("the link to the device", () => {
 		rpcFake.listMutationBlocks.mockImplementationOnce(
 			() => new Promise(() => {}),
 		);
-		await withinBound("listMutationBlocks", async () => {
-			await fireEvent.click(confirmAction());
-		});
-		expect(outcome(DONGLE_KEY)?.textContent).toContain(
-			m["network.block.stillThere"](),
+		await withinBound(
+			"listMutationBlocks",
+			async () => {
+				await fireEvent.click(confirmAction());
+			},
+			() =>
+				expect(outcome(DONGLE_KEY)?.textContent).toContain(
+					m["network.block.stillThere"](),
+				),
 		);
 	});
 

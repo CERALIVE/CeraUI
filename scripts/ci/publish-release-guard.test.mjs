@@ -170,6 +170,25 @@ fi
 	}
 }
 
+test('release downloads identify the Debian build stamp for both architectures', async () => {
+	const { body, code, error } = await runBody(maintainerNotes);
+	expect(code, error).toBe(0);
+	for (const arch of ['arm64', 'amd64']) {
+		expect(body).toContain(`ceralive-device_2026.11.4-<timestamp>.<commit>_${arch}.deb`);
+		expect(body).not.toContain(`ceralive-device_2026.11.4_${arch}.deb`);
+	}
+});
+
+test('release requirements distinguish APT from dpkg and include the device floors', async () => {
+	const text = await file(new URL('./release-dependencies.md', import.meta.url)).text();
+	expect(text).toContain('APT');
+	expect(text).toContain('`dpkg` alone does not fetch dependencies');
+	for (const requirement of ['systemd (>= 257)', 'cerastream (>= 2026.12.0)']) {
+		expect(text).toContain(requirement);
+	}
+	expect(text).not.toContain('cerastream-ipc-');
+});
+
 test.each([
 	['maintainer notes', maintainerNotes, {}, maintainerNotes],
 	['special characters', specialNotes, {}, specialNotes],

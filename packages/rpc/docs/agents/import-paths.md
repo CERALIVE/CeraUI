@@ -8,9 +8,12 @@ This lets the SPA drop unused procedure contracts and validators without
 changing the wire schema or the package's import paths.
 
 `status.schema.ts` imports `sessionSwitchTargetSchema` and re-exports
-`SessionSwitchTarget` from the producer's browser-safe `dist/session-switch.js`.
-The additive optional `active_encode.switch_targets` is session state, not discovery.
-Both consumers pin published 2026.11.1/schema 0.23.0. The roster keeps the producer's
+`SessionSwitchTarget` from `@ceraui/cerastream/session-switch`. Use this
+browser-safe export, not the root client with its socket transport. Both
+`packages/rpc` and `apps/backend` declare `@ceraui/cerastream` as `workspace:*`.
+
+The optional `active_encode.switch_targets` is session state, not discovery.
+The roster keeps the producer's
 `input_id`/`kind` and optional source-mode fields; no local availability or label wire field is invented.
 See [contract](../../../../docs/LIVE-SESSION-SWITCHING.md).
 

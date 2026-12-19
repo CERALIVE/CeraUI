@@ -131,11 +131,7 @@ export function descend(
 
 /** WebRTC establishment phases, in order. */
 export type WebrtcPhase =
-	| "offer-wait"
-	| "answered"
-	| "connected"
-	| "playing"
-	| "failed";
+	"offer-wait" | "answered" | "connected" | "playing" | "failed";
 
 /** Inputs to {@link evaluateWebrtcDeadline}. */
 export interface WebrtcDeadlineInput {

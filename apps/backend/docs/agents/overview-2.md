@@ -15,5 +15,5 @@ non-numeric values retain the previous 9997 fallback. E2E uses this to isolate p
 upstreams; its private child readiness protocol lives in frontend test fixtures,
 not in a production endpoint. See [`../../docs/E2E-BACKEND-OWNERSHIP.md`](../../../../docs/E2E-BACKEND-OWNERSHIP.md).
 
-Bun/TypeScript HTTP + WebSocket server. Serves the frontend static bundle, exposes all device control via oRPC over WebSocket, drives the `cerastream` engine over structured IPC (`@ceralive/cerastream` public-npm registry dep) and the `srtla` sender (`srtla_send`) via the private workspace package `@ceraui/srtla-send` (`packages/srtla-send/`).
+Bun/TypeScript HTTP + WebSocket server. Serves the frontend static bundle, exposes all device control via oRPC over WebSocket, drives the `cerastream` engine over structured IPC (`@ceraui/cerastream` workspace) and the `srtla` sender (`srtla_send`) via the private workspace package `@ceraui/srtla-send` (`packages/srtla-send/`).
 

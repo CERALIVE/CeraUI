@@ -53,7 +53,17 @@ plugin({
 					`^(?:${[...sources.keys()].map(literal).join("|")})$`,
 				),
 			},
-			({ path }) => ({ contents: sources.get(path) ?? "", loader: "ts" }),
+			({ path }) => ({
+				// Both snapshots used the installed client. Translate only their
+				// two import paths so they still exercise the same client as HEAD.
+				contents: (sources.get(path) ?? "")
+					.replace(/"@ceralive\/cerastream"/g, '"@ceraui/cerastream"')
+					.replace(
+						/"@ceralive\/cerastream\/dist\/envelope\.js"/g,
+						'"@ceraui/cerastream/envelope"',
+					),
+				loader: "ts",
+			}),
 		);
 	},
 });

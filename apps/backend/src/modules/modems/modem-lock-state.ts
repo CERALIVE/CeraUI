@@ -78,10 +78,7 @@ if (MODEM_LOCK_STATES.join("|") !== WIRE_LOCK_STATES.join("|")) {
 
 /** Todo 6's ZTE session vocabulary, which every dialect's login maps onto. */
 export type AuthAttemptDetail =
-	| "auth-accepted"
-	| "auth-rejection"
-	| "protocol-mismatch"
-	| "lockout";
+	"auth-accepted" | "auth-rejection" | "protocol-mismatch" | "lockout";
 
 export interface LockClassification {
 	readonly state: ModemLockState;

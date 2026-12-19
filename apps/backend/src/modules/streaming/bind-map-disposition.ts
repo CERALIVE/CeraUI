@@ -84,9 +84,7 @@ export interface NormalizedBindMapReport {
 
 /** Why the writer is speaking for the sender on this launch. */
 export type WriterDispositionCause =
-	| "bind-map-passed"
-	| "capability-unsupported"
-	| "mapping-write-failed";
+	"bind-map-passed" | "capability-unsupported" | "mapping-write-failed";
 
 /**
  * The verdict the writer synthesizes for a launch path the sender cannot report.

@@ -2,7 +2,7 @@ import { onTestFinished } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CAPTURE_SELECTION_CLEAR_FEATURE } from "@ceralive/cerastream";
+import { CAPTURE_SELECTION_CLEAR_FEATURE } from "@ceraui/cerastream";
 import type {
 	NetworkIngest,
 	StreamingSetConfigInput,

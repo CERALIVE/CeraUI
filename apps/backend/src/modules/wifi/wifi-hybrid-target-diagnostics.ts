@@ -108,9 +108,7 @@ export function hybridFrequencyBand(
 }
 
 export type HybridQualificationFailure =
-	| "unqualified-band"
-	| "radio-unqualified"
-	| "unclassified";
+	"unqualified-band" | "radio-unqualified" | "unclassified";
 
 export type HybridChannelSubReason =
 	| "parent-sample-unavailable"
@@ -168,9 +166,7 @@ export type SelectorSubReason =
 	| "allocator-unreported";
 
 type LimitedRevalidationSubReason =
-	| "admission-lost"
-	| "target-no-longer-valid"
-	| "station-channel-changed";
+	"admission-lost" | "target-no-longer-valid" | "station-channel-changed";
 
 type HybridDiagnosticPath = "activation" | "limited-restore" | "operator-start";
 

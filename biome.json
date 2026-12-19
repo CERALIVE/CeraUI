@@ -1,6 +1,6 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
-	"extends": ["@ceralive/biome-config"],
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"extends": ["./biome.shared.json"],
 	"files": {
 		"ignoreUnknown": true,
 		"includes": [
@@ -20,6 +20,7 @@
 			"!**/node_modules",
 			"!**/.build-cache",
 			"!**/test-results",
+			"!packages/cerastream/fixtures",
 			"!packages/srtla-send/tests/fixtures"
 		]
 	},

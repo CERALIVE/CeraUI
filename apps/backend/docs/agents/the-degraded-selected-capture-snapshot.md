@@ -3,7 +3,7 @@
 ## THE DEGRADED-SELECTED CAPTURE SNAPSHOT [EXISTS]
 
 `capture_degraded` is NOT a wire event — `grep capture_degraded` across the
-published `@ceralive/cerastream` bindings returns nothing. cerastream reports it as
+in-repo `@ceraui/cerastream` bindings returns nothing. cerastream reports it as
 the EXISTING `capture_video_error` runtime error additionally carrying
 `selected: true`. That pair IS the signal, and no other code may raise it.
 

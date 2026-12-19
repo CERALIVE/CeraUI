@@ -75,11 +75,7 @@ export type GateState =
 
 /** The setup gates, in operator-fix priority order. */
 export type GoLiveGateKey =
-	| "source"
-	| "audio"
-	| "network"
-	| "destination"
-	| "engine";
+	"source" | "audio" | "network" | "destination" | "engine";
 
 export interface GoLiveGates {
 	readonly source: GateState;

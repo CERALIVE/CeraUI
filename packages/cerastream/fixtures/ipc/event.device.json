@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "device",
+    "seq": 3,
+    "change": "added",
+    "device": {
+      "input_id": "video0",
+      "device_path": "/dev/video0",
+      "display_name": "Cam Link 4K",
+      "media_class": "video",
+      "caps": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "framerate": "30/1",
+          "media_type": "video/x-h265"
+        }
+      ]
+    }
+  }
+}

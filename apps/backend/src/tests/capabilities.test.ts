@@ -3,7 +3,7 @@ import {
 	CerastreamConnectionError,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	type CapabilitiesLogger,
 	type CapabilitiesResult,
@@ -193,6 +193,25 @@ describe("getCapabilities — minimal safe set", () => {
 });
 
 describe("getCapabilities — schema_version skew", () => {
+	test.each([
+		["0.32.0", undefined],
+		["0.30.0", true],
+	] as const)(
+		"released engine schema %s uses the client default",
+		async (schemaVersion, expected) => {
+			const result = await getCapabilities({
+				fetchEngineCapabilities: async () => ({
+					caps: makeCaps(),
+					schemaVersion,
+				}),
+				fetchEngineDevices: async () => ({ devices: [] }),
+				logger: logSpy().logger,
+			});
+			expect(result.engineUnavailable).toBe(false);
+			expect(result.schemaVersionMismatch).toBe(expected);
+		},
+	);
+
 	test("an older engine schema_version warns and still returns a safe response", async () => {
 		const caps = makeCaps();
 		const spy = logSpy();

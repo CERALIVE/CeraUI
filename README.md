@@ -24,9 +24,14 @@ record parsing and logger-ring mock scan/follow adapters. These are internal
 building blocks for the planned viewer. See the
 [reader contract](apps/backend/docs/agents/device-journal-reader.md).
 
+**Events [EXISTS].** If a gap appears while you browse older events and
+Retry is shown, the new-event count is a lower bound or unknown until
+the missing events are accounted for.
+
 **Full log files [EXISTS].** If the browser cannot start a full log download,
 System Logs offers Retry for that log. Retry fetches it again.
-See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
+After a reconnect, the System Logs boot list refreshes so **Running now**
+matches the device's current boot. See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
 
 **Support bundle backend [EXISTS].** Authenticated local clients can preview a
 manifest and download a bounded, redacted support bundle. Privacy validation
@@ -423,8 +428,7 @@ host refusal and helper-only packaging tests do not qualify the hardened bytes o
 a board. See the same recovery contract for scope and remaining drills.
 
 Generic raw capture inputs now have an honest, non-streamable **Raw video** row
-rather than a false Cam Link identity. Both consumers now pin published bindings
-2026.9.11; see [publication and rollout](docs/RAW-CAPTURE-CLASSIFICATION.md).
+rather than a false Cam Link identity. Both consumers use `@ceraui/cerastream`; see [publication and rollout](docs/RAW-CAPTURE-CLASSIFICATION.md).
 
 [![CI](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml)
 [![Release](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml)
@@ -441,7 +445,7 @@ Web-based control interface for live video streaming with cellular bonding. Buil
 
 ## Quick Start
 
-Use Bun **1.4.5**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
+Use Bun **1.5.0**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
 
 ```bash
 bun install
@@ -458,6 +462,7 @@ CeraUI/
 │   ├── frontend/     # Svelte 5 PWA
 │   └── backend/      # Bun/TypeScript server
 ├── packages/
+│   ├── cerastream/   # @ceraui/cerastream private workspace IPC client
 │   ├── rpc/          # Shared RPC schemas + validation constants
 │   └── i18n/         # Internationalization (10 languages)
 └── docs/             # Documentation
@@ -684,8 +689,10 @@ Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
 **Release preparation [PARTIAL; not published].** The root `package.json` prepares
-`2026.12.0` for a dispatch in December 2026; re-predict immediately before dispatch.
+`2026.12.1` for a dispatch in December 2026; re-predict immediately before dispatch.
 If the calculated version changes, update the manifest before dispatch.
+The release page shows Debian filename patterns because each build adds its
+UTC timestamp and short commit ID. The dependency list covers the device package.
 The release workflow requires exact equality with its calculated version. Debian
 builds append `-<UTC stamp>.<checkout SHA>`; `deb-version-stamp.test.sh` executes
 that configuration host-side without qualifying a full package or device upgrade.
@@ -704,9 +711,9 @@ original entry; any repair/restore error warns without failing configure. See
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
 The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
-The engine version is independent of the npm bindings.
+The engine version is independent of the workspace client.
 
-CeraUI pins the published `@ceralive/cerastream@2026.12.3` (IPC schema `0.32.0`)
+CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.32.0`)
 in both the backend and shared RPC package. The bindings include the opt-in
 `video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
 dedicated capacity refusal, `lifecycle-authority` Stop

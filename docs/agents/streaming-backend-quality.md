@@ -59,7 +59,7 @@ heartbeat misses the 5-second phase deadline, start returns typed
 acquisition promise before its deadline race, so a resource delivered after
 rollback is closed immediately and cannot become backend-owned.
 
-Connect and hello share the published binding's combined operation and are
+Connect and hello share the in-repo `@ceraui/cerastream` binding's combined operation and are
 classified by machine-readable error shape; CeraUI does not simulate a separate
 hello I/O wait. Subscribe, start-RPC, PLAYING validation, and stop have explicit
 bounds. Stop confirms engine/process cleanup or returns typed `stop_failed` after
@@ -95,6 +95,9 @@ name, or any other shell command, and never at the engine's raw diagnostic strin
 that detail rides the structured record into the log the dialog downloads.
 Autostart's no-link loop is capped at five checks; permanent
 configuration/engine failures stop immediately with a visible reason.
+The Start button and autostart launch through one `launchOnBond` (`session.ts`):
+publish the link list, follow network changes, launch, and release both when the
+launch fails.
 
 **A bounded pre-engine gate DEFERS the per-attempt deadline — it never loses to it.**
 The 10 s launch cap bounds engine work, but the audio-source probe

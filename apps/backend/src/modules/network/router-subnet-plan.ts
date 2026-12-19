@@ -67,10 +67,7 @@ export type HilinkDhcpRecord = {
 };
 
 export type SubnetPlanRefusal =
-	| "unsupported_netmask"
-	| "invalid_target"
-	| "no_change"
-	| "subnet_conflict";
+	"unsupported_netmask" | "invalid_target" | "no_change" | "subnet_conflict";
 
 export type SubnetPlan =
 	| { readonly ok: true; readonly target: HilinkDhcpRecord }

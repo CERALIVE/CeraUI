@@ -15,7 +15,7 @@ import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 import {
 	classifyStartFailure,

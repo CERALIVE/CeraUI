@@ -27,7 +27,7 @@
 import fs from "node:fs";
 import { readdir } from "node:fs/promises";
 
-import type { CaptureDevice as CerastreamCaptureDevice } from "@ceralive/cerastream";
+import type { CaptureDevice as CerastreamCaptureDevice } from "@ceraui/cerastream";
 import {
 	type CaptureDevice,
 	type CaptureMode,
@@ -171,7 +171,7 @@ export function mapEngineDeviceKind(
 }
 
 /**
- * The engine-video join record derives from the published cerastream device
+ * The engine-video join record derives from the in-repo @ceraui/cerastream device
  * shape — the VIDEO twin of `audio-naming.ts`'s `EngineAudioDevice` (#312), so
  * the producer's schema version IS the compile-time boundary.
  *

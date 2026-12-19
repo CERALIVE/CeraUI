@@ -144,9 +144,7 @@ export type WifiInterfaceId = number;
 export type WifiActiveMode = "ap" | "infrastructure" | "unknown";
 
 export type WifiAdapterDegradedReason =
-	| "unavailable"
-	| "operational-mac-missing"
-	| "permanent-mac-unresolved";
+	"unavailable" | "operational-mac-missing" | "permanent-mac-unresolved";
 
 export type BaseWifiInterface = {
 	id: WifiInterfaceId; // numeric id for the adapter - temporary for each CeraLive execution

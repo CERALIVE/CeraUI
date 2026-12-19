@@ -22,7 +22,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { type ListDevicesResult, SCHEMA_VERSION } from "@ceralive/cerastream";
+import { type ListDevicesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import { AUDIO_SOURCE_AUTO, type StreamSource } from "@ceraui/rpc/schemas";
 
 import { getConfig } from "../modules/config.ts";

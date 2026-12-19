@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { captureDeviceSchema as engineDeviceSchema } from "@ceralive/cerastream";
+import { captureDeviceSchema as engineDeviceSchema } from "@ceraui/cerastream";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
 import { logger } from "../helpers/logger.ts";
 import {

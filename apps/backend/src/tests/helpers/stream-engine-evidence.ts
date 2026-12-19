@@ -3,11 +3,8 @@ import type {
 	CerastreamConnectionError,
 	EventParams,
 	StartParams,
-} from "@ceralive/cerastream";
-import {
-	CerastreamRpcError,
-	CerastreamTimeoutError,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
+import { CerastreamRpcError, CerastreamTimeoutError } from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";

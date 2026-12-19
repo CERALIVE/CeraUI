@@ -554,22 +554,29 @@ export async function initControlChannel(
 }
 
 export async function prepareManagedRelay(id: string) {
+	const relay = state?.connected ? state.relay : undefined;
 	const reason = !state?.connected
 		? "hub_disconnected"
-		: !state.relay
+		: !relay
 			? "hub_unverified"
-			: state.relay.legacyReason(id);
-	if (reason) logger.info("Managed SRTLA: using saved destination", { reason });
-	if (
-		!state?.relay ||
-		!state.connected ||
-		reason === "slots_pending" ||
-		reason === "legacy_slot"
-	)
+			: relay.legacyReason(id);
+	if (!relay || reason) {
+		logger.info("Managed SRTLA: using saved destination", { reason });
 		return undefined;
-	const relay = await state.relay.prepare(id, async (name) => {
+	}
+	return relay.prepare(id, async (name) => {
 		const { dnsCacheResolve } = await import("../network/dns.ts");
 		return (await dnsCacheResolve(name, "a")).addrs ?? [];
 	});
-	return { ...relay, legacyReason: reason };
+}
+
+/** Whether a Start could reach this slot over IPv6 right now. */
+export function pairedRelayReady(id: string): boolean {
+	if (!state?.connected || !state.relay) return false;
+	try {
+		return state.relay.legacyReason(id) === undefined;
+	} catch {
+		// The slot is gone or malformed: nothing to reach.
+		return false;
+	}
 }

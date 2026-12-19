@@ -69,7 +69,7 @@ async function event(
 		}
 		case "Stop":
 			if (!before.stopOutstanding) oracle.timedOut = false;
-			h.stop();
+			void h.stop();
 			if (before.stopOutstanding)
 				expect(h.view().stopCalls).toBe(before.stopCalls); // I6
 			break;

@@ -19,7 +19,12 @@ unchanged. `pipeline-sources.ts` describes selectable IDs, not discovery kinds.
 The existing audio-reason enum is unchanged; a non-streamable raw input must not
 gain Cam Link's fixed audio-card policy.
 
-## Published dependency boundary
+## Dependency boundary
+
+The backend and shared RPC now use `@ceraui/cerastream` as `workspace:*`.
+The registry and link instructions below describe the September 2026 builds only.
+
+### Historical registry validation
 
 Both backend and shared RPC pin companion cerastream bindings
 **2026.9.10 / schema 0.20.0**. The regenerated `bun.lock` carries the registry

@@ -46,7 +46,7 @@
 import type {
 	GetCapabilitiesResult,
 	ListDevicesResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { deviceKindToPipelineId } from "@ceraui/rpc";
 import type {
 	CaptureDevice,

@@ -2,13 +2,13 @@
  * Status Zod schemas (full application status)
  */
 
-import { captureStatusSchema } from '@ceralive/cerastream/dist/capture-status.js';
-import { sessionSwitchTargetSchema } from '@ceralive/cerastream/dist/session-switch.js';
+import { captureStatusSchema } from '@ceraui/cerastream/capture-status';
+import { sessionSwitchTargetSchema } from '@ceraui/cerastream/session-switch';
 import { z } from 'zod';
 
 // The engine's known `active_encode.route_reason` tokens; the wire accepts future ones too.
-export { ROUTE_REASONS } from '@ceralive/cerastream/dist/constants.js';
-export type { SessionSwitchTarget } from '@ceralive/cerastream/dist/session-switch.js';
+export { ROUTE_REASONS } from '@ceraui/cerastream/constants';
+export type { SessionSwitchTarget } from '@ceraui/cerastream/session-switch';
 
 import { modemListSchema } from './modems.schema';
 import { uplinkKindSchema } from './network.schema';

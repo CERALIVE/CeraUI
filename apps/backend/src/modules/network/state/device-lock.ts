@@ -35,8 +35,7 @@
 import { logger } from "../../../helpers/logger.ts";
 
 export type DeviceLockResult<T> =
-	| { success: true; result: T }
-	| { success: false; error: "DEVICE_BUSY" };
+	{ success: true; result: T } | { success: false; error: "DEVICE_BUSY" };
 
 /** In-flight registry: deviceId -> true while an operation holds the lock. */
 const inFlight = new Map<string, boolean>();

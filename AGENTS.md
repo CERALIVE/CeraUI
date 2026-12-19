@@ -33,7 +33,7 @@ docs/ — engineering contracts
 
 Run from the CeraUI checkout root:
 
-Use exact Bun 1.4.5 from `.bun-version`, `packageManager`, `mise.toml` and CI.
+Use exact Bun 1.5.0 from `.bun-version`, `packageManager`, `mise.toml` and CI.
 
 ```bash
 bun install --frozen-lockfile
@@ -87,8 +87,8 @@ bun run test:release-package-contracts
 - R1: check:tech-debt is CeraUI-only; platform PRs also run bun run build. Tier-3 is release/manual, not a PR gate; never weaken tests.
 - R2: One integration branch and one PR per repo; merge root policy -> ceralive-platform -> CeraUI. Rebase between waves; stop on conflicts.
 - Federation: bun run build:federation, GPG-sign via bun run sign:federation, then publish-federation; serve signed bundles for 6 months.
-- No shadow producer wire types: import published producer types and schemas; publish binding changes before consumers may merge.
-- Use registry dependencies, never sibling link: or file: paths; a registry version is a schema boundary, not just a path boundary.
+- Never shadow wire types. The private `@ceraui/cerastream` client lives in `packages/cerastream`. Land producer changes on cerastream main first and update its fixture pin with the client.
+- Other npm producers stay pinned to published registry versions. Publish before consumption. Never use sibling link: or file: paths.
 - cerastream is the sole engine; preserve typed capture/start/preview failures and never invent hardware capabilities or fallback support.
 - Update behavior/structure docs in the same change; user-visible labels and claims require coordinated user-doc updates (Rule G).
 - Never expose device credentials, bypass authentication, force a reboot during streaming, or replace an explicit unknown with success.

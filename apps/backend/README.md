@@ -4,11 +4,11 @@ Bun/TypeScript HTTP + WebSocket server for CeraLive streaming hardware. Serves t
 
 ## Overview
 
-The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the `@ceralive/cerastream` npm package, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`). Only `@ceralive/cerastream` is a public-npm registry dep (`@ceralive` scope).
+The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the private workspace client `@ceraui/cerastream`, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`).
 
 **Stack**: Bun, TypeScript, oRPC (`@orpc/server`), Zod, WebSocket RPC  
 **Shared contract**: `@ceraui/rpc` (workspace package at `packages/rpc/`)  
-**Engine/bindings**: `@ceralive/cerastream` (public-npm registry dep — JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
+**Engine/bindings**: `@ceraui/cerastream` (private workspace JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
 
 Remote configuration [EXISTS]: config responses and results withhold only the
 internal `pairing_secret`. SSH passwords, APN credentials, media stream IDs and
@@ -152,7 +152,7 @@ bun run check
 bun run test
 ```
 
-The package's `test` script runs `bun test --parallel` on the pinned Bun 1.4.5.
+The package's `test` script runs `bun test --parallel` on the pinned Bun 1.5.0.
 Parallel execution was adopted on 1.4.2 after five smoke runs and twenty consecutive
 clean full-suite runs. Files run
 in isolated worker globals across worker processes, but filesystem paths are still shared. Tests that
@@ -898,7 +898,7 @@ only actual child exit plus ESRCH from the negative owned PGID settles that boun
 Fixed root-only spawning retains child-only timeout signaling and partial output.
 Only the runner's own pre-spawn checks/preparation/abort or Bun Error tags
 `socketpair`/`fcntl`/`posix_spawn` prove no dispatch and release without probes/retries,
-preserving the original error. Audited at bun-v1.4.2..v1.4.5; classification unchanged.
+preserving the original error. Audited at bun-v1.4.2..v1.5.0; classification unchanged.
 1.4.3 added kill-then-reap on `pidfd_open` failure (oven-sh/bun#40080, f86be9d).
 Exec can still precede that throw without a handle. This, absent/unknown tags and non-Error throws
 recover through the launcher's pre-exec `$$` file, never a census. The checked launcher

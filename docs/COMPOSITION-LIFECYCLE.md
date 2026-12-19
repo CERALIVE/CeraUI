@@ -1,6 +1,6 @@
 # Composition lifecycle repair [PARTIAL — candidate verified, unreleased]
 
-## Release preparation
+## Historical release preparation (September 2026)
 
 CeraUI 2026.9.2 includes merged PRs #362 (composition/lifecycle) and #363
 (child-owned E2E backend readiness). The companion binary is released as
@@ -18,10 +18,12 @@ the delta and clears persisted composition only after an `applied` result;
 refusal/rollback leaves the previous value. Without `apply_now`, save-only
 semantics are unchanged.
 
-The producer correction merged in cerastream #170 before publication of
+Today both consumers use the private `@ceraui/cerastream` workspace.
+
+**September 2026 registry history.** The producer correction merged in cerastream #170 before publication of
 **`@ceralive/cerastream@2026.9.8`**, registry `gitHead`
 `fcb9737d95160fcc96a7fbc638ea5bfd5a23c053`. Both backend and shared RPC consumers
-now pin published 2026.9.10/schema 0.20.0, retaining that correction; its publication
+then pinned 2026.9.10/schema 0.20.0, retaining that correction; its publication
 receipt is in [raw capture classification](RAW-CAPTURE-CLASSIFICATION.md).
 A clean 2026.9.8 registry install compiled an imported
 `ChangeConfigParams` with `composition: null` and preserved null/object/omitted

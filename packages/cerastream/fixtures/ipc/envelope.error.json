@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "error": {
+    "code": -32602,
+    "message": "invalid params: capture-source-unavailable",
+    "data": {
+      "capture_causes": [
+        {
+          "cause": "negotiation_failed",
+          "device": "/dev/video0"
+        }
+      ],
+      "code": "cerastream.params.invalid"
+    }
+  }
+}

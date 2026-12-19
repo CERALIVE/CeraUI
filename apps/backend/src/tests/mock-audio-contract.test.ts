@@ -3,7 +3,7 @@ import {
 	CerastreamRpcError,
 	RPC_ERROR_NUMERIC,
 	type StartParams,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";
 import {
 	setMockAudioMix,

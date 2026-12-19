@@ -191,7 +191,7 @@ test.each(["JOURNAL_UNAVAILABLE", "RECORD_TOO_LARGE", "READ_FAILED"] as const)(
 );
 test("unexpected programming errors propagate rather than becoming end", async () => {
 	fixture.scan.mockRejectedValue(new TypeError("broken callback"));
-	expect(queryLogs(socket(), query)).rejects.toThrow("broken callback");
+	await expect(queryLogs(socket(), query)).rejects.toThrow("broken callback");
 });
 test("unknown explicit boot and missing current boot cannot broaden to all", async () => {
 	fixture.list.mockResolvedValue([]);

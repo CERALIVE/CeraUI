@@ -4,7 +4,7 @@ import type {
 	CerastreamClient,
 	StartParams,
 	Subscription,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type {
 	createControlClient,
 	SenderCapabilityDocument,

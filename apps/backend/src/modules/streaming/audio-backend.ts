@@ -39,7 +39,7 @@
  * verbatim, and is never silently reverted to the other arm.
  */
 
-import type { AudioBackend } from "@ceralive/cerastream";
+import type { AudioBackend } from "@ceraui/cerastream";
 
 /** Typed `setConfig` refusal for a backend the engine has not advertised. */
 export const AUDIO_BACKEND_UNSUPPORTED_ERROR = "audio_backend_unsupported";

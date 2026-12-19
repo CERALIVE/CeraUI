@@ -9,10 +9,7 @@ import {
 
 import { rm } from "node:fs/promises";
 
-import {
-	type GetCapabilitiesResult,
-	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { RelaysCache } from "../helpers/config-schemas.ts";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";
 import { getConfig } from "../modules/config.ts";

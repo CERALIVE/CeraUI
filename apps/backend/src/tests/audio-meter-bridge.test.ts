@@ -4,7 +4,7 @@ import type {
 	EventHandler,
 	EventParams,
 	Subscription,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { type AudioLevelMessage, LIFECYCLE_STATES } from "@ceraui/rpc/schemas";
 import type { CardAliases } from "../modules/streaming/audio-card-vocabulary.ts";
 import {

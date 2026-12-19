@@ -4,7 +4,7 @@ import type {
 	CerastreamClient,
 	EventParams,
 	StartResult,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import {
 	CerastreamBackend,

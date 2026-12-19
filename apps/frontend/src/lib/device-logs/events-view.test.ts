@@ -1218,6 +1218,48 @@ describe("EventsView: new events while browsing", () => {
 		expect(ids(view)).toEqual([503, 501]);
 	});
 
+	it("keeps the count uncertain after a failed gap read until Retry fills the gap", async () => {
+		const { view, list, push } = await browsing();
+		view.connectionChanged("connected");
+		const shown = view.events;
+		quietErrors();
+		list.mockRejectedValueOnce(new Error("down"));
+		push(e(501), e(503));
+		await vi.waitFor(() => expect(view.liveEdgeFailed).toBe(true));
+		expect(view.newWhileBrowsing).toBe(1);
+		expect(view.newCountIncomplete).toBe(true);
+
+		list.mockResolvedValueOnce(
+			eventPage([e(503), e(502), e(501)], { retainedFromSeq: 1 }),
+		);
+		await view.checkLiveEdge();
+		expect(view.newWhileBrowsing).toBe(3);
+		expect(view.newCountIncomplete).toBe(false);
+		expect(view.events).toBe(shown);
+		expect(view.nextBeforeSeq).toBe(101);
+	});
+
+	it("tracks the entire skipped batch until delayed pushes cover it", async () => {
+		const { view, list, push } = await browsing(BOOT_IDS.current);
+		view.connectionChanged("connected");
+		quietErrors();
+		list.mockRejectedValueOnce(new Error("down"));
+		push(e(502), e(503));
+		push(e(504));
+		await vi.waitFor(() => expect(view.liveEdgeFailed).toBe(true));
+		expect(view.newWhileBrowsing).toBe(0);
+		expect(view.newCountIncomplete).toBe(true);
+		push(e(501, { bootId: BOOT_IDS.clean }), e(502));
+		expect(view.newWhileBrowsing).toBe(1);
+		expect(view.newCountIncomplete).toBe(true);
+		push(e(503));
+		expect(view.newWhileBrowsing).toBe(2);
+		expect(view.newCountIncomplete).toBe(true);
+		push(e(504));
+		expect(view.newWhileBrowsing).toBe(3);
+		expect(view.newCountIncomplete).toBe(false);
+	});
+
 	it("reads the live edge to count what a skipped seq or a reconnect left out", async () => {
 		const { view, list, push } = await browsing();
 		const shown = view.events;

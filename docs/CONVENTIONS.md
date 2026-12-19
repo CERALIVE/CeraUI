@@ -62,10 +62,12 @@ gate then confirms there are no orphan markers left pointing at it.
 
 ## Producer schema drift — publish before consume
 
-CeraUI consumes three npm producers whose wire data is Zod-validated —
-`@ceralive/cerastream`, `@ceralive/control-protocol`, `@ceralive/modem-control`.
-Each is a **registry** dependency pinned to an exact version, and that pin is a
-version boundary as well as a path boundary.
+CeraUI pins two npm producers, `@ceralive/control-protocol` and
+`@ceralive/modem-control`. The backend and RPC import the private workspace
+client `@ceraui/cerastream` as `workspace:*`. Land wire changes on cerastream
+main first. Run `bun packages/cerastream/scripts/sync-fixtures.ts <commit>`
+and update `packages/cerastream/fixtures/SOURCE.json`, Zod schemas and consumers in one CeraUI PR.
+
 
 The sender's telemetry schema (`@ceraui/srtla-send`) is validated by the same
 gate but has no pin: it is a workspace package, so schema and consumer move in
@@ -97,8 +99,7 @@ It names no producer version, deliberately — it must pass against any pin that
 carries the manifest's fields. That is what keeps an additive bump a no-op and a
 field-retiring bump a loud failure.
 
-The separate `cerastream-bindings-skew.test.ts` gate pins schema `0.23.0` for
-the published `2026.11.1` binding. It also passes
+The separate `cerastream-bindings-skew.test.ts` gate pins schema `0.32.0` for the workspace client. It also passes
 `unsupported-format`, `interlaced-unsupported`, and `source-changed` through
 the real `CerastreamRpcError.captureCauses()` accessor. Field-path existence
 alone cannot detect an older enum silently dropping these error causes.
@@ -108,7 +109,7 @@ alone cannot detect an older enum silently dropping these error causes.
 1. **Publish before consume.** A producer PR that adds or changes a field in a
    published Zod schema must have its bindings **published** (tag pushed) before
    any CeraUI PR reading that field may merge.
-2. **No shadow wire-types.** Import producer-owned wire shapes from the published
+2. **No shadow wire-types.** Import producer-owned wire shapes from the owning
    package's own exported types. Never redeclare a local interface for the same
    data — a shadow type is precisely what hides a stale pin from `tsc`.
 3. **When you add a read, add the field to the manifest.** The manifest is an
@@ -122,18 +123,18 @@ alone cannot detect an older enum silently dropping these error causes.
 published. It is **dev-time only**, and the link must never reach a commit.
 
 ```bash
-# 1. In the producer's own checkout (e.g. ../../cerastream/bindings):
+# 1. In the producer's own checkout (registry producers only):
 bun link
 
 # 2. In CeraUI's backend workspace:
-cd apps/backend && bun link @ceralive/cerastream
+cd apps/backend && bun link @ceralive/control-protocol
 
 # 3. Verify — the drift gate now probes YOUR working tree, which is the point:
 bun test src/tests/producer-schema-drift.test.ts
 bun test                      # the rest of the backend suite
 
 # 4. UNDO IT before you commit. This is not optional.
-bun unlink @ceralive/cerastream
+bun unlink @ceralive/control-protocol
 cd ../.. && bun install       # restores the registry-resolved lockfile
 ```
 
@@ -157,10 +158,10 @@ repo's `pre-commit` hook is best-effort lint only, and CI is the blocking gate.
 
 ## Biome reliability rules (S4)
 
-CeraUI layers three reliability rules on top of the shared `@ceralive/biome-config`
+CeraUI layers three reliability rules on top of its base config, `biome.shared.json`
 (`extends`). They are enforced by `bunx biome check .`, wired into the `test` job of
-`build-check.yml`. The shared config is **never** edited for these — they live only
-in CeraUI's local configs.
+`build-check.yml`. The base holds formatting and the Svelte rules that the root and
+the frontend share; these three live in the local configs.
 
 | Rule | Level | Notes |
 |------|-------|-------|

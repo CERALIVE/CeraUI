@@ -6,19 +6,19 @@
 `list-switch-targets` result while live. Synthetic session legs bypass discovery,
 not admission, and never persist capture config or trigger audio follow. Only an
 unsupported query uses the legacy registry path. See
-[LIVE-SESSION-SWITCHING](../../../../docs/LIVE-SESSION-SWITCHING.md) for the published
-2026.11.1/schema 0.23.0 contract. Targets carry `input_id`, `kind`, and optional
-source-mode fields;
+[LIVE-SESSION-SWITCHING](../../../../docs/LIVE-SESSION-SWITCHING.md) for the
+`@ceraui/cerastream/session-switch` contract. Targets carry `input_id`, `kind`,
+and optional source-mode fields;
 membership is authoritative, including explicit `[]` for passthrough/composition.
 Non-membership is `SWITCH_FAILED`, not evidence of a physical unplug. The
-`session-switch-adapter.test.ts` gate drives the real published UDS client through
+`session-switch-adapter.test.ts` gate drives the real in-repo `@ceraui/cerastream` UDS client through
 the adapter and authenticated procedure: only numeric RPC `-32601` permits
 legacy discovery. Other RPC errors, transport failures and malformed replies
 leave discovery, capture persistence and pending audio follow untouched.
 
 ### Engine-owned encoder ladder [EXISTS]
 
-`@ceralive/cerastream@2026.11.1` parses the additive `encoders[]` block before
+`@ceraui/cerastream` parses the additive `encoders[]` block before
 `capabilities.ts` caches or broadcasts it. The backend performs no codec-table
 reconstruction: live and cached snapshots retain the producer-owned
 `EncoderCapability[]`, while the minimal cold-start floor omits it so the frontend
@@ -133,8 +133,8 @@ composed composition is the staged change;
 
 ### Format settings [EXISTS]
 
-`setConfig` accepts optional `balancer` through the published producer's
-`balancerAlgorithmSchema` (`adaptive`, `fixed`, `aimd`). It persists the value,
+`setConfig` validates optional `balancer` with `balancerAlgorithmSchema` from
+`@ceraui/cerastream/types` (`adaptive`, `fixed`, `aimd`). It persists the value,
 echoes it in `applied`, and includes it in config broadcasts and `getConfig`.
 Unknown algorithms fail input validation before persistence. Remote
 `streaming.setConfig` dispatches to this same procedure.
@@ -232,8 +232,8 @@ save repeats the saved value: `setConfig` and `setAudioMix` call
 `noteAudioSaved`, the Start's own write does not. Until a Start is done the
 Bluetooth microphones stay listed for its backend, and `startStream` lists them again
 when another backend was saved before the launch. The compatibility
-start-schema export aliases the published producer schema, preserving its
-additive audio fields.
+export `startParamsWithAudioModeSchema` aliases `startParamsSchema` from
+`@ceraui/cerastream`, preserving its additive audio fields.
 
 `audio_mix_active` describes the admitted running session, independently of
 next-start saves. Status snapshots, updates and initial hydration carry it;
@@ -272,7 +272,7 @@ message and data, including capture causes, under `engine_error`.
 Per-input meter entries keep their measured values and map engine `input_id`
 back to picker ids. Live mix meters follow the admitted stream even if a
 deferred audio pick changes; idle meter selection is unchanged. Coverage:
-`audio-inputs.test.ts` drives the published UDS client, persistence and RPC;
+`audio-inputs.test.ts` drives the in-repo `@ceraui/cerastream` UDS client, persistence and RPC;
 `mock-audio-contract.test.ts` pins native error serialization. The mixer UI is
 the Audio card's strips ([live screen contract](../../../../docs/agents/live-screen.md#the-audio-cards-mixer-exists));
 the layout designer is [composition placement](#composition-placement-exists). No hardware qualification or

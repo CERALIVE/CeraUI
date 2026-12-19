@@ -1,0 +1,51 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 10,
+    "state": "streaming",
+    "streaming": true,
+    "active_input": "video1",
+    "active_encode": {
+      "codec": "h264",
+      "resolution": "1920x1080",
+      "framerate": 60.0,
+      "capture": {
+        "state": "degraded",
+        "live_inputs": [
+          "video1"
+        ],
+        "degraded_inputs": [
+          {
+            "input_id": "video0"
+          }
+        ],
+        "suspension": {
+          "kind": "composition_primary_absent",
+          "since_ms": 1300,
+          "resume_attempts": 1
+        },
+        "transition": {
+          "kind": "resume",
+          "since_ms": 1500
+        },
+        "active_source": {
+          "input_id": "video1",
+          "width": 1920,
+          "height": 1080,
+          "framerate": 30.0,
+          "retimed": true,
+          "rescaled": true
+        },
+        "retime": {
+          "in": 60,
+          "out": 120,
+          "drop": 0,
+          "duplicate": 60
+        },
+        "failover_rate_policy": "adapt"
+      }
+    }
+  }
+}

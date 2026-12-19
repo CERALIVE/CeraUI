@@ -4,7 +4,7 @@
 
 `modules/streaming/active-passthrough.ts` holds its OWN persistent control-socket
 connection, separate from the streaming session's, purely to read the raw
-`active_encode` fields the published `@ceralive/cerastream` client Zod-strips
+`active_encode` fields the in-repo `@ceraui/cerastream` client Zod-strips
 (`passthrough`, `frames_emitted`, `pipeline_playing`). Both caches it keeps
 describe the SESSION — what the engine is encoding — not that socket.
 

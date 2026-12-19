@@ -4,6 +4,7 @@
 
 | Task | Location |
 |------|----------|
+| Engine IPC | `@ceraui/cerastream` in `packages/cerastream`, pin `fixtures/SOURCE.json` |
 | Live destination (stream control) | `apps/frontend/src/main/LiveView.svelte` |
 | **Device updates (orchestrator, D8 admission, OS agent, slot mirror, update transport)** | backend `apps/backend/src/modules/system/update-orchestrator/` + `update-transport/`; frontend `apps/frontend/src/lib/updates/` + `main/dialogs/UpdatesDialog.svelte`; reference [`docs/DEVICE-UPDATES.md`](../DEVICE-UPDATES.md) |
 | Network destination (links/WiFi/modems) | `apps/frontend/src/main/NetworkView.svelte` |

@@ -27,7 +27,7 @@ Typed modules:
 The wire schema is browser-safe (pure Zod, no Node/Bun deps) so the backend
 producer (Todos 26-28) and the frontend renderer (Todo 29) consume the identical
 types. The mapping table is backend-only because it consumes the external
-`@ceralive/cerastream` error classes.
+`@ceraui/cerastream` error classes.
 
 ---
 
@@ -323,8 +323,8 @@ evidence. A superseding Stop invalidates the probe before it can adopt or settle
 
 Ambiguous outcomes, including a late refusal, timeout or lost reply, retain the
 existing global rollback Stop. That Stop cannot target the Start's own session
-and may end a different one. Replacing it requires a published producer contract
-for attempt-scoped cancellation.
+and may end a different one. Attempt-scoped cancellation requires support
+from the running engine, not just the workspace client.
 Temporary probe and adopted-session event authority are separate. Temporary
 status frames are evidence only. The first frame wakes the probe, but settlement
 uses the newest accepted frame, including later frames from the same socket read.
@@ -357,10 +357,11 @@ The existing update reason/catalog keys now offer
 the honest Stop-confirmation hint; downstream disruptive consumers are migrated in
 the separately assigned consumer lane.
 
-**Follow-up — engine status snapshot [GREENFIELD; not done].** Passive idle proof
-needs an additive current-status subscribe reply/hydration or read-only `get_status`
-method, producer-owned exported types and a published/tagged binding before any
-consumer reference. The engine release is owner-gated, cross-repo and out of scope.
+**Engine status snapshot.** The ordinary status probe checks the running
+engine's `STATUS_SNAPSHOT_FEATURE`. For new wire fields, land the
+producer contract on cerastream main first, then update the fixture pin and
+`@ceraui/cerastream` types and schemas with the consumer. Engine releases
+remain separate and owner-gated.
 Host fake-engine regressions and the independent delivered-evidence matrix do not
 qualify real engine scheduling, media, power loss, activation or either board.
 
@@ -400,7 +401,7 @@ explanation only as an inference, not a retrospective hardware/process receipt.
 
 ---
 
-## The failure-site mapping table (cross-check)
+## The failure-site mapping table (historical cross-check)
 
 Every failure site found by searching the codebase (and the pinned external
 `@ceralive/cerastream@2026.7.2` client, which owns the ENOENT/refused wrapping,
@@ -1051,7 +1052,7 @@ pre-effect exception: the runner's own pre-spawn checks/preparation/abort, or a 
 tagged `socketpair`, `fcntl` or `posix_spawn`, proves no dispatch and releases immediately
 with the original error, no group/unit probes
 and no wakeup. Once a handle exists, even abort racing assignment is started; unknown
-dispatch retains evidence. Audited at bun-v1.4.2..v1.4.5; classification unchanged.
+dispatch retains evidence. Audited at bun-v1.4.2..v1.5.0; classification unchanged.
 1.4.3 added kill-then-reap on `pidfd_open` failure (oven-sh/bun#40080, f86be9d).
 Exec can still precede that throw without a handle. The launcher writes `$$` with builtin printf BEFORE
 exec and exits125 on write failure, so the helper cannot run without recorded identity.
@@ -1061,8 +1062,8 @@ its bounded bytes; whole integer2..2147483647 feeds the same negative-group pred
 and latch before descriptor units. Early unlink cannot erase the retained inode.
 Invalid/unreadable identity stays UNKNOWN; invalid nonempty bytes never become absence
 clearance. Empty pidfd identity proves no helper exec under the audited fixed-options
-reaping proof (spawn_process.rs:504-555,1018-1047 at bun-v1.4.5;
-posix_spawn.rs:665-699 retries EINTR; ordinary ECHILD means already gone). Untagged/future/non-Error
+reaping proof (spawn_process.rs:471-522,921-947 at bun-v1.5.0;
+posix_spawn.rs:635-666 retries EINTR; ordinary ECHILD means already gone). Untagged/future/non-Error
 absence gets cancellable100/200/400ms re-reads (700ms total), still relying on that
 assumption, never on elapsed-time death. Reaudit before changing options/runtime.
 Cleanup is best-effort, inode-checked, and never completion authority. First-use sweep

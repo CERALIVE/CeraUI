@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 0,
+    "state": "streaming",
+    "streaming": true,
+    "snapshot": true,
+    "stream_id": "987fa037-ff9a-4dfa-b1e3-1c23ef05a6ca",
+    "vacant": false,
+    "capture_transition_active": true
+  }
+}

@@ -35,12 +35,12 @@
 		"lint:fix": "echo 'RPC fixing handled by root Biome'"
 	},
 	"dependencies": {
-		"@ceralive/cerastream": "2026.12.3",
-		"@orpc/contract": "2.0.0-beta.49",
+		"@ceraui/cerastream": "workspace:*",
+		"@orpc/contract": "2.0.0-beta.55",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
-		"@types/bun": "1.4.5",
+		"@types/bun": "1.5.0",
 		"typescript": "catalog:"
 	},
 	"keywords": [

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import {
 	type ListDevicesResult,
 	listDevicesResultSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { CONFIG_CHANGE_REASON_REJECTED } from "@ceraui/rpc/schemas";
 import { reconcileInflightConfigChange } from "../modules/streaming/config-change-persistence.ts";
 import {

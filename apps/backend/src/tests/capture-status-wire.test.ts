@@ -9,7 +9,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { statusEventSchema } from "@ceralive/cerastream";
+import { statusEventSchema } from "@ceraui/cerastream";
 import { statusResponseSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { RUNTIME_CONFIG_DEFAULTS } from "../helpers/config-schemas.ts";

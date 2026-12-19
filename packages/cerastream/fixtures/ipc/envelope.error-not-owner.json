@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "error": {
+    "code": -32007,
+    "message": "no matching Start attempt",
+    "data": {
+      "code": "cerastream.state.not_owner"
+    }
+  }
+}

@@ -93,7 +93,7 @@ const triggerLabel = $derived(ariaLabel ?? m["live.education.info"]({ field: tit
 	>
 		<CircleHelp aria-hidden={true} class="size-4 shrink-0" />
 	</Popover.Trigger>
-	<Popover.Content align="start" class="max-w-xs">
+	<Popover.Content align="start" aria-label={title} class="max-w-xs">
 		<Popover.Header>
 			<Popover.Title>{title}</Popover.Title>
 		</Popover.Header>

@@ -8,11 +8,11 @@
  * override toggles are live.
  *
  * Pure function — no I/O, no side effects, browser-safe. Its producer-owned
- * capability inputs are imported from the published `@ceralive/cerastream`
+ * capability inputs are imported from the in-repo `@ceraui/cerastream`
  * package, so a producer field change is a compile-time event rather than a
  * silently drifting local mirror.
  */
-import type { PlatformCaps, VideoSourceCap } from '@ceralive/cerastream';
+import type { PlatformCaps, VideoSourceCap } from '@ceraui/cerastream/messages';
 import {
 	AVAILABLE_FRAMERATES,
 	AVAILABLE_RESOLUTIONS,

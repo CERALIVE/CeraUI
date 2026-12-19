@@ -296,7 +296,7 @@ async function onSubmit(event: SubmitEvent) {
 					/>
 
 					<Button
-						class="absolute end-1 top-1/2 size-9 -translate-y-1/2 text-muted-foreground"
+						class="password-reveal size-9 text-muted-foreground"
 						aria-label={showPassword ? m["auth.hidePassword"]() : m["auth.showPassword"]()}
 						aria-pressed={showPassword}
 						data-testid="auth-password-visibility"

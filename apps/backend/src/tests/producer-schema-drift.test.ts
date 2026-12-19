@@ -52,9 +52,9 @@ import { describe, expect, test } from "bun:test";
 // "`caps` is an (optional) array of objects carrying `width`". A union resolves
 // when ANY arm resolves the remaining path.
 
-import * as cerastream from "@ceralive/cerastream";
 import * as controlProtocol from "@ceralive/control-protocol";
 import * as modemControl from "@ceralive/modem-control";
+import * as cerastream from "@ceraui/cerastream";
 import * as srtlaSend from "@ceraui/srtla-send";
 
 // ---------------------------------------------------------------------------
@@ -68,7 +68,7 @@ import * as srtlaSend from "@ceraui/srtla-send";
 
 type SchemaManifest = Readonly<Record<string, readonly string[]>>;
 
-/** `@ceralive/cerastream` — the streaming engine's IPC wire. */
+/** `@ceraui/cerastream` — the streaming engine's IPC wire. */
 const CERASTREAM_FIELDS: SchemaManifest = {
 	prepareStartResultSchema: ["attempt_id"],
 	listSwitchTargetsResultSchema: [
@@ -303,7 +303,7 @@ const PRODUCERS: readonly {
 	readonly fields: SchemaManifest;
 }[] = [
 	{
-		name: "@ceralive/cerastream",
+		name: "@ceraui/cerastream",
 		module: cerastream as unknown as Record<string, unknown>,
 		fields: CERASTREAM_FIELDS,
 	},
@@ -460,9 +460,9 @@ describe("producer schema drift — every consumed field exists in the installed
 
 	test("the manifest covers every producer and is non-empty", () => {
 		expect(PRODUCERS.map((p) => p.name).sort()).toEqual([
-			"@ceralive/cerastream",
 			"@ceralive/control-protocol",
 			"@ceralive/modem-control",
+			"@ceraui/cerastream",
 			"@ceraui/srtla-send",
 		]);
 		for (const producer of PRODUCERS) {
@@ -521,8 +521,28 @@ const REPO_ROOT = `${import.meta.dir}/../../../..`;
 // is `workspace:*` — which the registry-purity assertion below rejects by
 // design. Its schema-drift coverage is unaffected; it stays in the manifest
 // above, where the gate probes the schema rather than the pin.
+// Likewise, @ceraui/cerastream stays in the drift manifest but is a private
+// workspace client. Both consumers must resolve it without a registry fallback.
+test("both consumers use only the cerastream workspace", async () => {
+	for (const consumer of ["apps/backend", "packages/rpc"]) {
+		const manifest = await Bun.file(
+			`${REPO_ROOT}/${consumer}/package.json`,
+		).json();
+		expect(manifest.dependencies["@ceraui/cerastream"]).toBe("workspace:*");
+		for (const section of [
+			"dependencies",
+			"devDependencies",
+			"optionalDependencies",
+			"peerDependencies",
+		]) {
+			expect(
+				Object.hasOwn(manifest[section] ?? {}, "@ceralive/cerastream"),
+			).toBe(false);
+		}
+	}
+});
+
 const PRODUCER_PACKAGE_NAMES = [
-	"@ceralive/cerastream",
 	"@ceralive/control-protocol",
 	"@ceralive/modem-control",
 ] as const;

@@ -68,7 +68,7 @@ describe("producer-owned capability types have no local shadows", () => {
 		expect(shadows).toEqual([]);
 	});
 
-	test("the RPC boundary imports the published binding schemas", async () => {
+	test("the RPC boundary imports the in-repo binding schemas", async () => {
 		const intersection = await Bun.file(
 			`${REPO_ROOT}/packages/rpc/src/capabilities/intersect-caps.ts`,
 		).text();
@@ -77,10 +77,8 @@ describe("producer-owned capability types have no local shadows", () => {
 		).text();
 
 		expect(intersection).toContain(
-			"import type { PlatformCaps, VideoSourceCap } from '@ceralive/cerastream';",
+			"import type { PlatformCaps, VideoSourceCap } from '@ceraui/cerastream/messages';",
 		);
-		expect(streamingSchema).toContain(
-			"from '@ceralive/cerastream/dist/messages.js';",
-		);
+		expect(streamingSchema).toContain("from '@ceraui/cerastream/messages';");
 	});
 });

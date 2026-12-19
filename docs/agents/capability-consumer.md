@@ -14,8 +14,8 @@ platform caps ∩ capture-source caps ∩ current-mode → offered set
 Options outside the offered set are shown **disabled with a reason tooltip** — never
 hidden, so operators can see what the hardware doesn't support and why.
 
-**The encoder universe is engine-owned [EXISTS].** The published
-`@ceralive/cerastream@2026.11.2` binding carries `get-capabilities.encoders[]` with
+**The encoder universe is engine-owned [EXISTS].** The in-repo
+`@ceraui/cerastream` binding carries `get-capabilities.encoders[]` with
 one entry per codec (`codec`, maximum resolution/framerate, accepted pixel formats,
 and `gates."4k60"`). `@ceraui/rpc` imports the producer schemas and types directly;
 it does not redeclare `PlatformCaps`, `VideoSourceCap`, or `EncoderCapability`.

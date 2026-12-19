@@ -3,7 +3,7 @@ import {
 	type ChangeReceiptKey,
 	changeReceiptKeySchema,
 	compositionConfigSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 import {
 	inputModeSchema,

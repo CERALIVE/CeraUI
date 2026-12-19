@@ -2,7 +2,7 @@
 import {
 	type EventParams,
 	INTERNAL_TRANSITION_WORST_CASE_BOUND_MS,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
@@ -145,18 +145,18 @@ export type StreamSessionSnapshot = {
  */
 export type StreamConfigChangeDelta = {
 	readonly composition?:
-		| import("@ceralive/cerastream").ChangeConfigParams["composition"]
+		| import("@ceraui/cerastream").ChangeConfigParams["composition"]
 		| null;
 	readonly resolution?: string;
 	readonly framerate?: number;
-	readonly video_codec?: import("@ceralive/cerastream").ChangeConfigParams["codec"];
-	readonly input_id?: import("@ceralive/cerastream").ChangeConfigParams["input_id"];
+	readonly video_codec?: import("@ceraui/cerastream").ChangeConfigParams["codec"];
+	readonly input_id?: import("@ceraui/cerastream").ChangeConfigParams["input_id"];
 	readonly pipeline?: string;
 	// The ENGINE owns the libuvc-release → re-enumeration-barrier → open
 	// transaction a live mode switch needs, and rolls it back honestly. This
 	// field is only how the operator's choice reaches it — never a second
 	// transaction of CeraUI's own.
-	readonly input_mode?: import("@ceralive/cerastream").ChangeConfigParams["input_mode"];
+	readonly input_mode?: import("@ceraui/cerastream").ChangeConfigParams["input_mode"];
 };
 
 export type EngineConfigChangeOutcome =
@@ -405,6 +405,8 @@ export function createStreamSessionOrchestrator(
 	let active: ActiveAttempt | undefined;
 	let reconciliationEpoch = 0;
 	let runtimeObservations = 0;
+	/** Resolves when the last read in flight has ended; replaced by the next one. */
+	let observationsSettled = Promise.withResolvers<void>();
 	let currentObservation: (() => boolean) | undefined;
 	let activeChange: ActiveConfigChange | undefined;
 	type LiveStream = {
@@ -718,6 +720,10 @@ export function createStreamSessionOrchestrator(
 		// than the one it raced.
 		if (INTERNAL_LAUNCH_ORIGINS.has(request.origin)) {
 			await deps.awaitRecovery?.();
+			// Restoration reads the engine as the barrier lowers, just ahead of
+			// autostart, which asks only once: judge it on what that read finds.
+			while (runtimeObservations > 0 && ownership.state === "reconciling")
+				await observationsSettled.promise;
 		} else if (deps.recoveryPending?.() === true) {
 			return refuseStart(attemptId, "recovery_pending", "recovery_pending");
 		}
@@ -1617,7 +1623,8 @@ export function createStreamSessionOrchestrator(
 		const ownsObservation = () =>
 			current() && currentIntent() && ownership.owns(owner);
 		currentObservation = ownsObservation;
-		runtimeObservations++;
+		if (runtimeObservations++ === 0)
+			observationsSettled = Promise.withResolvers<void>();
 		let runtimeState: EngineRuntimeState;
 		try {
 			runtimeState = await withRuntimeObservationOwner(
@@ -1644,7 +1651,7 @@ export function createStreamSessionOrchestrator(
 				deps.queryRuntime,
 			).catch(() => "unknown" as const);
 		} finally {
-			runtimeObservations--;
+			if (--runtimeObservations === 0) observationsSettled.resolve();
 			if (currentObservation === ownsObservation)
 				currentObservation = undefined;
 		}
@@ -2233,7 +2240,7 @@ export function startStreamSession(
 				"../remote-control/channel.ts"
 			);
 			const relay = await prepareManagedRelay(id);
-			if (!relay || relay.legacyReason) return;
+			if (!relay) return;
 			if (!relay.endpoint.hostIpv6) return { ...relay, attemptId };
 			const { PairedBond } = await import("./paired-bond.ts");
 			return { ...relay, attemptId, bond: new PairedBond() };

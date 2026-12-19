@@ -4,14 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
 import { logger } from "../../../helpers/logger.ts";
+import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
 import { getConfig } from "../../config.ts";
 import {
 	initControlChannel,
 	isConnected,
 } from "../../remote-control/channel.ts";
+import * as pairedBond from "../paired-bond.ts";
 import { initPipelines } from "../pipelines.ts";
 import * as srtla from "../srtla.ts";
 import { runStreamRestoration } from "../stream-restoration.ts";
+import * as orchestrator from "../stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../stream-session-production.ts";
 import { autoStartStream } from "./autostart.ts";
 import * as preparation from "./srtla-ip-preparation.ts";
@@ -22,6 +25,7 @@ test.each([
 	"crash restoration",
 	"socket dialing",
 	"connected legacy sender",
+	"connected legacy sender, slot gone",
 ])(
 	"%s reaches the saved IPv4 destination without pair negotiation",
 	async (origin) => {
@@ -57,7 +61,7 @@ test.each([
 			failureClass: "start_invalid",
 		});
 		try {
-			const connected = origin === "connected legacy sender";
+			const connected = origin.startsWith("connected legacy sender");
 			if (origin === "socket dialing" || connected) {
 				let open: (() => void) | undefined;
 				let deliver: ((data: string) => void) | undefined;
@@ -97,7 +101,9 @@ test.each([
 							...vectors.prepareRequest,
 							type: "ingest.slots",
 							payload: {
-								slots: [{ ...vectors.dualSlot, streamId: "live-slot-stream" }],
+								slots: origin.endsWith("slot gone")
+									? []
+									: [{ ...vectors.dualSlot, streamId: "live-slot-stream" }],
 							},
 						}),
 					);
@@ -173,3 +179,33 @@ test.each([
 		}
 	},
 );
+
+test("a legacy sender keeps waiting for IPv4 when only IPv6 is up at boot", async () => {
+	await initControlChannel({ canDial: () => false });
+	const config = getConfig();
+	const saved = config.selected_ingest_endpoint;
+	config.selected_ingest_endpoint = "slot-example";
+	const start = spyOn(orchestrator, "startStreamSession");
+	const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+		(() => 0) as never,
+	);
+	const spies = [
+		start,
+		timer,
+		spyOn(srtla, "genSrtlaIpList").mockReturnValue([]),
+		spyOn(pairedBond, "sourceOptions").mockReturnValue([
+			{ iface: "usb0", ip: "2001:db8::2" } as never,
+		]),
+	];
+	try {
+		await autoStartStream();
+		expect(start).not.toHaveBeenCalled();
+		expect(timer).toHaveBeenCalledWith(
+			expect.any(Function),
+			AUTOSTART_RETRY_DELAY,
+		);
+	} finally {
+		for (const spy of spies) spy.mockRestore();
+		config.selected_ingest_endpoint = saved;
+	}
+});

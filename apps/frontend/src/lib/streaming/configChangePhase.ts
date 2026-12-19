@@ -5,8 +5,7 @@ import {
 } from "@ceraui/rpc/schemas";
 
 export type ConfigChangeView =
-	| { attemptId: string; phase: ConfigChangePhase; reason?: string }
-	| undefined;
+	{ attemptId: string; phase: ConfigChangePhase; reason?: string } | undefined;
 
 /**
  * Fold one `config-change` push onto the rendered view, fencing stale attempts.

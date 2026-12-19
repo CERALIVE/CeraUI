@@ -1,0 +1,13 @@
+{
+  "targets": [
+    {
+      "input_id": "source",
+      "device": "hw:CARD=HDMI",
+      "backend": "alsa"
+    },
+    {
+      "input_id": "hw:CARD=USB",
+      "device": "hw:CARD=USB"
+    }
+  ]
+}

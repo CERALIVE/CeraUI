@@ -98,11 +98,7 @@ export function isStatusField(field: string): boolean {
 
 /** The lifecycle phase of a single field's optimistic write. */
 export type FieldSyncState =
-	| "idle"
-	| "pending"
-	| "applying"
-	| "applied"
-	| "failed";
+	"idle" | "pending" | "applying" | "applied" | "failed";
 
 /** A non-idle phase that is physically recorded; `idle` is the absence of an entry. */
 type ActiveSyncState = Exclude<FieldSyncState, "idle">;

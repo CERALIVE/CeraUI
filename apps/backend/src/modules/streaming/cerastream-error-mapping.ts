@@ -21,10 +21,7 @@
 // shared Task-7 catalog (process-error-patterns.ts, the single source of truth)
 // — this module contains NO stderr regex (the structured code is the key).
 
-import type {
-	ProcessErrorCode,
-	ProcessErrorSource,
-} from "@ceralive/cerastream";
+import type { ProcessErrorCode, ProcessErrorSource } from "@ceraui/cerastream";
 import {
 	PROCESS_ERROR_CODES,
 	PROCESS_ERROR_MESSAGES,

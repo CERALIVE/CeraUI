@@ -66,10 +66,7 @@ src/
 │   │   ├── notifications.svelte.ts # Active notifications; getActive() feeds the toast host
 │   │   │                          #   (TRANSIENT entries only), getPersistent() feeds both
 │   │   │                          #   PersistentNotices and NotificationsPanel
-│   │   ├── layout-mode.svelte.ts  # Touch/kiosk layout flag ($persist "layout-mode")
-│   │   └── persist-runtime.ts     # THE $persist runtime — aliased over the package's
-│   │                              #   (vite.persist.ts) so its 11 unused serializer
-│   │                              #   presets never enter the graph; see ANTI-PATTERNS
+│   │   └── layout-mode.svelte.ts  # Touch/kiosk layout flag ($persist "layout-mode")
 │   ├── components/
 │   │   ├── dialogs/           # AppDialog.svelte (shared chrome) + lazyDialog()/LazyDialog registry — config dialogs load as separate chunks on first open (see CONVENTIONS below)
 │   │   │                      #   lazy-dialog.svelte.ts + LazyDialog.svelte + LazyDialogFallback.svelte

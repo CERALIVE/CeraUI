@@ -53,7 +53,7 @@
  * module-level dedup Set) and never at warn/error (a nameless card is normal).
  */
 
-import type { CaptureDevice as CerastreamCaptureDevice } from "@ceralive/cerastream";
+import type { CaptureDevice as CerastreamCaptureDevice } from "@ceraui/cerastream";
 import { logger } from "../../helpers/logger.ts";
 import {
 	type CardAliases,
@@ -63,7 +63,7 @@ import {
 import { normalizeOnboardKey } from "./onboard-display-names.ts";
 
 /**
- * The engine-audio join record derives from the published cerastream device shape.
+ * The engine-audio join record derives from the in-repo @ceraui/cerastream device shape.
  * This preserves the producer's schema version as the compile-time boundary: a
  * stale binding cannot silently accept fields it strips at runtime.
  */

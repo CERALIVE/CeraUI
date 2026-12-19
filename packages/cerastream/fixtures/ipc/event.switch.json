@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "switch",
+    "seq": 2,
+    "active_input": "video1",
+    "mode": "auto",
+    "reason": "failover",
+    "media_class": "video"
+  }
+}

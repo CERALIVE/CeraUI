@@ -1,5 +1,5 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
-import { connect } from "@ceralive/cerastream";
+import { connect } from "@ceraui/cerastream";
 import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import * as engineRuntime from "../modules/streaming/engine-runtime-state.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";

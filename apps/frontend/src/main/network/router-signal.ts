@@ -100,12 +100,7 @@ export type RouterSignalReadout =
 	  };
 
 export type RouterSignalMetricId =
-	| "bars"
-	| "dbm"
-	| "rsrp"
-	| "rsrq"
-	| "snr"
-	| "sinr";
+	"bars" | "dbm" | "rsrp" | "rsrq" | "snr" | "sinr";
 
 /**
  * One line of the detail strip. An `unsupported` metric produces NO row at all

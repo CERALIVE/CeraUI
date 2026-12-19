@@ -4,18 +4,17 @@
 
 Device control plane. Svelte 5 PWA (frontend) + Bun/TypeScript WebSocket-RPC backend. Drives `cerastream` (active engine) and the `srtla` sender (`srtla_send`) at runtime. Produces the `ceraui` .deb for ARM64 and AMD64 device images.
 
-**Single engine.** `@ceralive/cerastream` is the ONLY streaming engine, consumed
-as a public-npm registry dep. The legacy ceracoder engine and its sibling `link:`
-dependency are fully retired (legacy `engine` values persisted in device
-setup.json are coerced to `"cerastream"` at parse time with a warning).
+**Single engine.** cerastream runs separately. Legacy `engine` values in setup.json
+are coerced to `cerastream` with a warning.
 
-The backend resolves both streaming deps as public-npm registry packages — no sibling checkout, no vendored tarball:
+The backend and RPC use the private workspace client in `packages/cerastream`.
+Control and modem schemas still come from the registry.
 
 ```
-"@ceralive/cerastream":  "2026.12.3"   (public npm, @ceralive scope)
+"@ceraui/cerastream": "workspace:*"
+"@ceralive/control-protocol": "2026.11.0"
+"@ceralive/modem-control": "1.4.0"
 ```
-
-It is a published npm package (`@ceralive` scope on npmjs.org) consumed as a normal registry dep, not a `link:` path and not a vendored `.tgz`. No sibling checkout of the `srtla` receiver or sender repositories is needed for `CeraUI` to install or build.
 
 The **sender binding is no longer a registry dep at all**: it was absorbed into
 this monorepo as the private workspace package `packages/srtla-send`

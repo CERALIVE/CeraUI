@@ -189,13 +189,7 @@ export function deriveReceiverKind({
 }
 
 export type ReceiverField =
-	| 'provider'
-	| 'server'
-	| 'account'
-	| 'streamid'
-	| 'addr'
-	| 'port'
-	| 'secret';
+	'provider' | 'server' | 'account' | 'streamid' | 'addr' | 'port' | 'secret';
 
 export interface ReceiverKindManifest {
 	destination: 'managed' | 'custom';

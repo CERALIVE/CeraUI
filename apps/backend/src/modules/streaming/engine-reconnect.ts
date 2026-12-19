@@ -28,7 +28,7 @@
 // recheck, so the "Streaming engine offline" banner never cleared even though
 // cerastream came up healthy moments later.
 //
-// The `@ceralive/cerastream` client DOES expose an `autoReconnect` ConnectOptions
+// The `@ceraui/cerastream` client DOES expose an `autoReconnect` ConnectOptions
 // flag, but it only rescues an ALREADY-established connection that later drops and
 // throws immediately on the FIRST connect failure — so it cannot help a fresh
 // per-fetch probe, and it emits no "became available" event. The offline→available

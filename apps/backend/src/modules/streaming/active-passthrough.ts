@@ -19,9 +19,9 @@
  * Raw active_encode event bridge (Todo 18/19).
  *
  * cerastream reports several `active_encode` fields on the `status` event that the
- * published `@ceralive/cerastream` client's `activeEncodeSchema` predates, so its
+ * in-repo `@ceraui/cerastream` client's `activeEncodeSchema` predates, so its
  * typed `subscribeEvents` Zod-STRIPS them before the backend's `handleEvent` ever
- * sees them (the same not-republished-binding constraint the hardware-kind provider
+ * sees them (the same schema constraint the hardware-kind provider
  * works around for `platform.hardware_kind`). The typed telemetry path therefore
  * can never surface these fields.
  *

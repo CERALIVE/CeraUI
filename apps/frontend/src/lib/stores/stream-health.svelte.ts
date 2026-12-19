@@ -40,11 +40,7 @@ import { push as pushNotification } from "$lib/stores/notifications.svelte";
  * `unknown` means no verdict has arrived or bond observation has been lost.
  */
 export type HealthIndicator =
-	| "healthy"
-	| "degraded"
-	| "dead"
-	| "idle"
-	| "unknown";
+	"healthy" | "degraded" | "dead" | "idle" | "unknown";
 
 /** Current health plus the state it transitioned from (for edge detection). */
 export interface HealthSnapshot {

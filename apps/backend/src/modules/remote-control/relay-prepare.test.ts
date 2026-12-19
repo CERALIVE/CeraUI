@@ -79,8 +79,12 @@ test.each([true, false])(
 				expect(supportedTypes).not.toContain("relaySessionPrepare");
 				deliver(JSON.stringify(vectors.hubHello));
 				deliver(JSON.stringify(push(vectors.dualSlot)));
-				const result = await prepareManagedRelay("slot-example");
-				expect(result?.endpoint).toEqual(vectors.endpointIpv4Legacy);
+				// The saved destination stands, whatever the hub's list says.
+				expect(await prepareManagedRelay("slot-example")).toBeUndefined();
+				deliver(
+					JSON.stringify({ ...push(vectors.dualSlot), payload: { slots: [] } }),
+				);
+				expect(await prepareManagedRelay("slot-example")).toBeUndefined();
 				expect(
 					frames.some((frame) => frame.type === "relaySessionPrepare"),
 				).toBe(false);

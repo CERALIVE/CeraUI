@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Edge-case hardening for the boot-time autostart path (streamloop/autostart.ts).
 //
@@ -18,23 +21,55 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { logger } from "../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../helpers/timing-constants.ts";
 import { getConfig } from "../../modules/config.ts";
-import { getNetworkInterfaces } from "../../modules/network/network-interfaces.ts";
+import {
+	getNetworkInterfaces,
+	triggerNetworkInterfacesChange,
+} from "../../modules/network/network-interfaces.ts";
+import { setup } from "../../modules/setup.ts";
+import * as leases from "../../modules/streaming/adapter-leases.ts";
 import { initPipelines } from "../../modules/streaming/pipelines.ts";
 import * as srtla from "../../modules/streaming/srtla.ts";
 import * as orchestrator from "../../modules/streaming/stream-session-orchestrator.ts";
+import { streamSessionProductionDeps } from "../../modules/streaming/stream-session-production.ts";
 import * as streaming from "../../modules/streaming/streaming.ts";
 import {
+	AUTOSTART_CHECK_FILE,
 	AUTOSTART_MAX_LINK_ATTEMPTS,
 	autoStartStream,
+	checkAutoStartStream,
 } from "../../modules/streaming/streamloop/autostart.ts";
+import * as streamSession from "../../modules/streaming/streamloop/session.ts";
+import * as preparation from "../../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import * as launcher from "../../modules/streaming/streamloop/start-stream.ts";
 import {
 	resetOrchestratorRuntimeForTest,
 	setOrchestratorStateForTest,
 } from "../../modules/system/update-orchestrator/runtime.ts";
 import { initialOrchestratorState } from "../../modules/system/update-orchestrator/types.ts";
+import {
+	dropUpdateReboot,
+	UPDATE_REBOOT_FILE,
+} from "../../modules/system/update-reboot-note.ts";
+import { notificationExists } from "../../modules/ui/notifications.ts";
+import { idleProductionHarness } from "../helpers/stream-idle-production.ts";
 
 type Scheduled = { fn: () => unknown; delay: number | undefined };
+
+const VALIDATED = {
+	pipeline: {
+		source: "hdmi",
+		name: "HDMI",
+		description: "HDMI",
+		hardware: "generic",
+		supportsAudio: false,
+		supportsResolutionOverride: false,
+		supportsFramerateOverride: false,
+		audio_kind: "none",
+	},
+	srtlaAddr: "192.0.2.2",
+	srtlaPort: 5000,
+	streamid: "test",
+} as const;
 const { genSrtlaIpList } = srtla;
 const { getIsStreaming, updateStatus } = streaming;
 
@@ -183,21 +218,7 @@ test.each(["link retry", "config validation"] as const)(
 			async () => {
 				validating.resolve();
 				await validated.promise;
-				return {
-					pipeline: {
-						source: "hdmi",
-						name: "HDMI",
-						description: "HDMI",
-						hardware: "generic",
-						supportsAudio: false,
-						supportsResolutionOverride: false,
-						supportsFramerateOverride: false,
-						audio_kind: "none",
-					},
-					srtlaAddr: "192.0.2.2",
-					srtlaPort: 5000,
-					streamid: "test",
-				};
+				return VALIDATED;
 			},
 		);
 		const start = spyOn(orchestrator, "startStreamSession").mockImplementation(
@@ -236,6 +257,147 @@ test.each(["link retry", "config validation"] as const)(
 		}
 	},
 );
+
+describe("autostart: the link list on a box that has just booted (#912)", () => {
+	test("writes the list before the sender reads it", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "ceraui-autostart-"));
+		const harness = idleProductionHarness(directory);
+		const list = setup.ips_file ?? "";
+		rmSync(list);
+		const restoreLinks = withOneLink();
+		const spies = [
+			spyOn(streaming, "validateConfig").mockResolvedValue(VALIDATED),
+			spyOn(srtla, "resolveSrtla").mockResolvedValue("192.0.2.2"),
+			spyOn(orchestrator, "startStreamSession").mockImplementation(
+				harness.session.start,
+			),
+		];
+		try {
+			expect(existsSync(list)).toBe(false);
+			await autoStartStream();
+			expect(readFileSync(list, "utf8").trim()).toBe("10.255.255.254");
+			expect(harness.view().launches).toBe(1);
+		} finally {
+			await streamSession.retireGenerationResources(
+				harness.session.snapshot().generation,
+			);
+			srtla.resetPublishedBond();
+			for (const spy of spies) spy.mockRestore();
+			restoreLinks();
+			await harness.dispose();
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test.each(["live", "refused"] as const)(
+		"a network change after a %s launch",
+		async (outcome) => {
+			const restoreLinks = withOneLink();
+			const prepare = spyOn(
+				preparation,
+				"prepareSrtlaIpAddresses",
+			).mockResolvedValue({ ok: true, changed: false } as never);
+			const release = spyOn(leases, "closeAdapterLeases");
+			const session = orchestrator.createStreamSessionOrchestrator({
+				createAttemptId: () => "boot",
+				setStreamingStatus: () => {},
+				queryRuntime: async () => "idle",
+				stopRuntime: async () => {},
+			});
+			const spies = [
+				prepare,
+				release,
+				spyOn(streaming, "validateConfig").mockResolvedValue(VALIDATED),
+				spyOn(srtla, "resolveSrtla").mockResolvedValue("192.0.2.2"),
+				spyOn(launcher, "startStream").mockResolvedValue(
+					outcome === "live"
+						? { success: true }
+						: {
+								success: false,
+								error: "refused",
+								reason: "refused",
+								phase: "spawn-sender",
+							},
+				),
+				spyOn(orchestrator, "startStreamSession").mockImplementation(
+					session.start,
+				),
+			];
+			try {
+				await autoStartStream();
+				expect(session.snapshot().state).toBe(
+					outcome === "live" ? "streaming" : "idle",
+				);
+				expect(prepare).toHaveBeenCalledWith("192.0.2.2");
+				expect(release).toHaveBeenCalledTimes(outcome === "live" ? 0 : 1);
+
+				prepare.mockClear();
+				triggerNetworkInterfacesChange();
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				expect(prepare).toHaveBeenCalledTimes(outcome === "live" ? 1 : 0);
+			} finally {
+				await streamSession.retireGenerationResources(
+					session.snapshot().generation,
+				);
+				for (const spy of spies) spy.mockRestore();
+				restoreLinks();
+			}
+		},
+	);
+});
+
+describe("autostart: the first start of a boot (#912)", () => {
+	const NOTICE = "stream_autostart_skipped";
+
+	async function boot(): Promise<number> {
+		const config = getConfig();
+		const saved = config.autostart;
+		config.autostart = true;
+		const restoreLinks = withOneLink();
+		const { existsSync: exists, writeFileSync: write } = fs;
+		const start = spyOn(orchestrator, "startStreamSession").mockResolvedValue({
+			result: "started",
+			attemptId: "boot",
+		});
+		const spies = [
+			start,
+			spyOn(fs, "existsSync").mockImplementation((path) =>
+				path === AUTOSTART_CHECK_FILE ? false : exists(path),
+			),
+			spyOn(fs, "writeFileSync").mockImplementation((path, ...rest) => {
+				if (path !== AUTOSTART_CHECK_FILE) write(path, ...rest);
+			}),
+		];
+		try {
+			await checkAutoStartStream(() => true);
+			// The detached start has only promise continuations in this fixture.
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			return start.mock.calls.length;
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+			restoreLinks();
+			config.autostart = saved;
+		}
+	}
+
+	test("a normal boot starts and says nothing", async () => {
+		dropUpdateReboot();
+		expect(await boot()).toBe(1);
+		expect(notificationExists(NOTICE)).toBeUndefined();
+	});
+
+	test("the boot after an update stays idle and says why until a stream starts", async () => {
+		fs.writeFileSync(UPDATE_REBOOT_FILE, "the-boot-before");
+		expect(await boot()).toBe(0);
+		expect(notificationExists(NOTICE)).toMatchObject({
+			key: "notifications.streamAutostartAfterUpdate",
+		});
+
+		streamSessionProductionDeps.onStreamCommitted?.(() => true, undefined);
+		expect(notificationExists(NOTICE)).toBeUndefined();
+		expect(await boot()).toBe(1);
+	});
+});
 
 describe("autostart: refused by the update orchestrator during a package commit (Todo 37)", () => {
 	test("returns update_in_progress and does NOT retry until the orchestrator reaches settled", async () => {

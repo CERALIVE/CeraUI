@@ -37,9 +37,7 @@ import { getConfig } from "$lib/rpc/subscriptions.svelte";
  *   - `connected`           — `remote_key` present, control channel up.
  */
 export type RemoteControlStatus =
-	| "not-paired"
-	| "paired-disconnected"
-	| "connected";
+	"not-paired" | "paired-disconnected" | "connected";
 
 /**
  * Managed-cloud providers — a hosted cloud account that pushes a relay catalog /

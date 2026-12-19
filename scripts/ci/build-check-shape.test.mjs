@@ -2,9 +2,9 @@ import { describe, expect, onTestFinished, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { file, YAML } from 'bun';
+import { file, Glob, YAML } from 'bun';
 import { globSync } from 'glob';
-import ts from 'typescript';
+import { parseAst } from 'rolldown/parseAst';
 
 import { assertBuildCheckContract, assertBuildCheckGraph } from './build-check-contract.mjs';
 
@@ -13,6 +13,20 @@ const caller = await file(workflowUrl).text();
 const shared = await file(new URL('shared-tests.yml', workflowUrl)).text();
 // Keep comments and whitespace for the source-level mutation tests.
 const workflowSource = `${caller}\n${shared.split('\njobs:\n')[1]}`;
+test('client runtime changes require visual coverage but client docs alone do not', () => {
+	const { steps, outputs } = YAML.parse(caller).jobs.changes;
+	const rules = (id) =>
+		YAML.parse(steps.find((step) => step.id === (id === 'code' ? 'filter' : id)).with.filters)[id];
+	expect(outputs.visual).toBe(
+		expression("steps.filter.outputs.code == 'true' && steps.visual.outputs.visual == 'true'"),
+	);
+	const visual = (path) =>
+		rules('code').every((pattern) => new Glob(pattern).match(path)) &&
+		rules('visual').some((pattern) => new Glob(pattern).match(path));
+	expect(visual('packages/cerastream/src/constants.ts')).toBe(true);
+	expect(visual('packages/cerastream/README.md')).toBe(false);
+});
+
 const repoRoot = new URL('../../', import.meta.url).pathname;
 
 test('federation publication enforces gzip budgets after building and before signing or upload', async () => {
@@ -67,12 +81,16 @@ for (const [filename, suite, command] of [
 	});
 }
 
-test('every Build Check Bun runner matches the workspace runtime pin', async () => {
-	// Given the workspace runtime and every job in the merged workflow
+test('every Bun runner in every workflow matches the workspace runtime pin', async () => {
+	// Given the workspace runtime and every job in every workflow
 	const { packageManager } = await file(new URL('../../package.json', import.meta.url)).json();
-	const workflow = YAML.parse(workflowSource);
-	// When provisioning steps are selected across all shard and report jobs
-	const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
+	const workflows = globSync('.github/workflows/*.yml', { cwd: repoRoot, absolute: true }).map(
+		(path) => YAML.parse(readFileSync(path, 'utf8')),
+	);
+	// When provisioning steps are selected across all shard, report and release jobs
+	const steps = workflows.flatMap(({ jobs }) =>
+		Object.values(jobs).flatMap((job) => job.steps ?? []),
+	);
 	const bunSteps = steps.filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
 	// Then no newly introduced job can silently retain an older runtime
 	expect(bunSteps.length).toBeGreaterThan(0);
@@ -80,20 +98,34 @@ test('every Build Check Bun runner matches the workspace runtime pin', async () 
 		expect(String(step.with['bun-version'])).toBe(packageManager.slice(4));
 });
 
+test('every job that lints also pins Node, which checks the Svelte files', async () => {
+	const workflows = globSync('.github/workflows/*.yml', { cwd: repoRoot, absolute: true }).map(
+		(path) => YAML.parse(readFileSync(path, 'utf8')),
+	);
+	const linting = workflows
+		.flatMap(({ jobs }) => Object.values(jobs))
+		.filter((job) => job.steps?.some((step) => step.run?.includes('bun run lint')));
+	expect(linting.length).toBeGreaterThan(0);
+	for (const { steps } of linting)
+		expect(steps.find((step) => step.uses?.startsWith('actions/setup-node@'))?.with).toEqual({
+			'node-version': expression('env.NODE_VERSION'),
+		});
+});
+
 function staticStringValue(node) {
-	if (ts.isStringLiteralLike(node)) return node.text;
-	if (ts.isParenthesizedExpression(node)) return staticStringValue(node.expression);
-	if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+	if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : undefined;
+	if (node.type === 'ParenthesizedExpression') return staticStringValue(node.expression);
+	if (node.type === 'BinaryExpression' && node.operator === '+') {
 		const left = staticStringValue(node.left);
 		const right = staticStringValue(node.right);
 		return left === undefined || right === undefined ? undefined : left + right;
 	}
-	if (ts.isTemplateExpression(node)) {
-		let value = node.head.text;
-		for (const span of node.templateSpans) {
-			const expression = staticStringValue(span.expression);
+	if (node.type === 'TemplateLiteral') {
+		let value = node.quasis[0].value.cooked;
+		for (const [index, part] of node.expressions.entries()) {
+			const expression = staticStringValue(part);
 			if (expression === undefined) return undefined;
-			value += expression + span.literal.text;
+			value += expression + node.quasis[index + 1].value.cooked;
 		}
 		return value;
 	}
@@ -101,24 +133,21 @@ function staticStringValue(node) {
 }
 
 function runtimeSourceReferenceLines(path, source) {
-	const sourceFile = ts.createSourceFile(
-		path,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-	);
 	const lines = new Set();
 	function visit(node) {
 		const value = staticStringValue(node);
+		// A tagged template may hold an escape with no cooked form; its raw text still names the path.
 		const dynamicTemplatePrefix =
-			ts.isTemplateExpression(node) && node.head.text.startsWith('/src/');
+			node.type === 'TemplateLiteral' &&
+			(node.quasis[0].value.cooked ?? node.quasis[0].value.raw).startsWith('/src/');
 		if (value?.startsWith('/src/') || dynamicTemplatePrefix) {
-			lines.add(sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1);
+			lines.add(source.slice(0, node.start).split('\n').length);
 		}
-		ts.forEachChild(node, visit);
+		for (const child of Object.values(node).flat()) {
+			if (typeof child?.type === 'string') visit(child);
+		}
 	}
-	visit(sourceFile);
+	visit(parseAst(source, { lang: path.endsWith('.tsx') ? 'tsx' : 'ts' }, path));
 	return [...lines].sort((left, right) => left - right);
 }
 
@@ -172,10 +201,14 @@ const sharedResult = `shared-tests=${expression("needs['shared-tests'].result")}
 test('functional CI keeps four workers in the actual Playwright configuration', () => {
 	// Importing the config would write backend state in the developer's checkout.
 	const path = `${repoRoot}apps/frontend/playwright.config.ts`;
-	const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
-	const config = source.statements.find(ts.isExportAssignment).expression.arguments[0];
-	const workers = config.properties.filter((p) => p.name?.getText(source) === 'workers');
-	expect(workers.map((p) => p.initializer.getText(source))).toEqual(['process.env.CI ? 4 : 1']);
+	const source = readFileSync(path, 'utf8');
+	const { body } = parseAst(source, { lang: 'ts' }, path);
+	const exported = body.find((node) => node.type === 'ExportDefaultDeclaration');
+	const config = exported.declaration.arguments[0];
+	const workers = config.properties.filter((p) => p.key?.name === 'workers');
+	expect(workers.map(({ value }) => source.slice(value.start, value.end))).toEqual([
+		'process.env.CI ? 4 : 1',
+	]);
 });
 
 for (const [label, paths, count, expected] of [
@@ -464,6 +497,18 @@ for (const [name, edit, error] of [
 		'missing shared dependency',
 		(jobs) => (jobs.test.needs = jobs.test.needs.filter((id) => id !== 'shared-tests')),
 		'test.needs must equal',
+	],
+	[
+		'missing live client result',
+		(jobs) => {
+			const env = jobs.test.steps[0].env;
+			env.RESULTS = replaceExactly(
+				env.RESULTS,
+				`cerastream-client-live=${expression("needs['cerastream-client-live'].result")} `,
+				'',
+			);
+		},
+		'test summary results',
 	],
 	[
 		'missing shared result',
@@ -951,8 +996,9 @@ describe('Build Check semantic workflow contract', () => {
 			`fetch(\`/src/${String.fromCharCode(36)}{name}.ts\`);`,
 			'new Request("/src/request.ts");',
 			'const route = "/src" + "/concatenated.ts";',
+			'const raw = String.raw`/src/\\u$' + '{name}`;',
 		].join('\n');
-		expect(runtimeSourceReferenceLines('probe.ts', probe)).toEqual([1, 2, 3, 4]);
+		expect(runtimeSourceReferenceLines('probe.ts', probe)).toEqual([1, 2, 3, 4, 5]);
 	});
 
 	test('production-preview E2E sources do not import Vite-served /src modules', () => {

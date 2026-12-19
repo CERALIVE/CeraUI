@@ -8,7 +8,7 @@ import {
 	CerastreamTimeoutError,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 import { setup } from "../modules/setup.ts";
 import {
 	beginCapabilitiesEpoch,

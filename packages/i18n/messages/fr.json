@@ -2116,6 +2116,7 @@
 	"notifications.requestFailed": "Une erreur s'est produite. Veuillez réessayer.",
 	"notifications.saveFailed": "Échec de l'enregistrement",
 	"notifications.saved": "Enregistré",
+	"notifications.streamAutostartAfterUpdate": "L'appareil a redémarré pour terminer une mise à jour : votre diffusion n'a donc pas démarré automatiquement. Appuyez sur Démarrer la diffusion quand vous le souhaitez.",
 	"notifications.streamAutostartNoLinksFailed": "Échec du démarrage automatique : aucun lien réseau après {attempt}/{maxAttempts} vérifications. Ouvrez Paramètres → Journaux système pour plus de détails.",
 	"notifications.streamHealthDead": "Le flux est interrompu",
 	"notifications.streamHealthDegraded": "État du flux dégradé",

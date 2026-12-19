@@ -2116,6 +2116,7 @@
 	"notifications.requestFailed": "Algo salió mal. Inténtalo de nuevo.",
 	"notifications.saveFailed": "Error al guardar",
 	"notifications.saved": "Guardado",
+	"notifications.streamAutostartAfterUpdate": "El dispositivo se reinició para completar una actualización, así que tu transmisión no se inició sola. Selecciona Iniciar transmisión cuando quieras transmitir.",
 	"notifications.streamAutostartNoLinksFailed": "El inicio automático falló: no hubo enlaces de red tras {attempt}/{maxAttempts} comprobaciones. Abre Configuración → Registros del sistema para ver los detalles.",
 	"notifications.streamHealthDead": "El stream está caído",
 	"notifications.streamHealthDegraded": "Estado del stream degradado",

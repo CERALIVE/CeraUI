@@ -1,14 +1,13 @@
 ## 📦 Dependency Chain
 
-Installing `ceralive-device` will automatically pull in all dependencies:
+APT can install missing dependencies from configured repositories. `dpkg` alone does not fetch dependencies.
 
 ```
-srt (SRT library with bonding)
-gstlibuvcsrc ─────┤
-                  │
-                  └── ceralive-device (this package)
-                        ├── Depends: cerastream (>= 2026.12.0)
-                        ├── Depends: cerastream-ipc-1
-                        ├── Depends: network-manager (nmcli)
-                        └── Depends: modemmanager (mmcli)
+ceralive-device
+├── cerastream (>= 2026.12.0)
+├── systemd (>= 257)
+├── udev, adduser, sudo, util-linux
+├── gpgv, debian-archive-keyring
+├── network-manager (nmcli)
+└── modemmanager (mmcli)
 ```

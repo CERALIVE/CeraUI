@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "srt-stats",
+    "seq": 5,
+    "rtt_ms": 38.5,
+    "send_buffer": 1200,
+    "pkt_loss": 0.01
+  }
+}

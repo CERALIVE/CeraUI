@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { captureStatusSchema } from "@ceralive/cerastream";
+import { captureStatusSchema } from "@ceraui/cerastream";
 import type { EventCode } from "@ceraui/rpc/events";
 import { captureSourceSchema } from "@ceraui/rpc/schemas";
 import {

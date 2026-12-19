@@ -13,7 +13,7 @@ import {
 	SCHEMA_VERSION,
 	type StartParams,
 	startParamsSchema,
-} from "@ceralive/cerastream";
+} from "@ceraui/cerastream";
 
 export const attempt = "40cc1000-7013-42ca-8994-6808596684eb";
 export const capacity = "cerastream.state.attempt_capacity";

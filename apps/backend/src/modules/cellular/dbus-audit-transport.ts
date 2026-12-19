@@ -123,8 +123,7 @@ export const REFUSAL_NAMED_MUTATION = "named-mutation";
 export const REFUSAL_NOT_ALLOWLISTED = "not-allowlisted";
 
 export type CellularAuditRefusalReason =
-	| typeof REFUSAL_NAMED_MUTATION
-	| typeof REFUSAL_NOT_ALLOWLISTED;
+	typeof REFUSAL_NAMED_MUTATION | typeof REFUSAL_NOT_ALLOWLISTED;
 
 export class CellularAuditRefusalError extends Error {
 	readonly member: string;

@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveSync } from 'bun';
-import ts from 'typescript';
+import { parseAst } from 'rolldown/parseAst';
+import { Visitor } from 'rolldown/utils';
 
 const frontend = join(import.meta.dir, '../apps/frontend');
 const { tv: reference } = await import(resolveSync('tailwind-variants', frontend));
@@ -21,22 +22,17 @@ const recipes = [
 
 for (const [file, name] of recipes) {
 	test(`${name} preserves raw and cn class bytes for every variant and caller override`, () => {
-		const source = readFileSync(join(frontend, 'src/lib/components/ui', file), 'utf8');
-		const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+		const component = readFileSync(join(frontend, 'src/lib/components/ui', file), 'utf8');
 		let recipe;
-		function visit(node) {
-			if (
-				ts.isVariableDeclaration(node) &&
-				node.name.getText(ast) === name &&
-				node.initializer &&
-				ts.isCallExpression(node.initializer)
-			) {
-				const argument = node.initializer.arguments[0];
-				recipe = new Function(`return (${argument.getText(ast)})`)();
-			}
-			ts.forEachChild(node, visit);
+		for (const [, source] of component.matchAll(/<script[^>]*>(.*?)<\/script>/gs)) {
+			new Visitor({
+				VariableDeclarator({ id, init }) {
+					if (id.name !== name || init?.type !== 'CallExpression') return;
+					const [argument] = init.arguments;
+					recipe = new Function(`return (${source.slice(argument.start, argument.end)})`)();
+				},
+			}).visit(parseAst(source, { lang: 'ts' }, file));
 		}
-		visit(ast);
 		expect(recipe, `missing ${name}`).toBeDefined();
 		const old = reference(recipe);
 		const current = tv(recipe);

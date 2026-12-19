@@ -127,12 +127,12 @@ export class RelayPrepare {
 	}
 
 	legacyReason(id: string) {
-		if (!this.slots) return "slots_pending";
-		const slot = this.selected(id);
-		if (!slot.automaticLocationSlug) return "legacy_slot";
+		// Without both halves a Start is exactly what it was before pairs existed,
+		// so the slot list gets no say in it.
 		if (!this.advertised) return "sender_unsupported";
+		if (!this.slots) return "slots_pending";
 		if (!this.paired) return "hub_unsupported";
-		return undefined;
+		return this.selected(id).automaticLocationSlug ? undefined : "legacy_slot";
 	}
 
 	async prepare(id: string, resolveA: (name: string) => Promise<string[]>) {

@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "bitrate",
+    "seq": 4,
+    "current_bitrate": 4200,
+    "max_bitrate": 6000
+  }
+}

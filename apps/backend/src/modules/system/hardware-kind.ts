@@ -28,11 +28,11 @@
  * Resolution order (highest-authority first, each tier fails through to the next):
  *
  *   1. engine      — cerastream's `get-capabilities` `platform.hardware_kind`,
- *                    read via a NARROW RAW IPC PROBE. The published npm client
+ *                    read via a NARROW RAW IPC PROBE. The in-repo @ceraui/cerastream client
  *                    (`CerastreamClient.getCapabilities()`) Zod-parses the result
  *                    and STRIPS the nested `platform.hardware_kind`/`platform.source`
  *                    fields (they were added in cerastream's Todo-14 wire bump but
- *                    the binding is not republished), so this module dials the
+ *                    the client schema omitted them), so this module dials the
  *                    control socket DIRECTLY (hello → get-capabilities as raw
  *                    JSON-RPC/NDJSON) and reads ONLY the optional `platform` field
  *                    tolerantly. All failures (socket down, timeout, malformed,
@@ -79,10 +79,7 @@ export type HardwareKind = "rk3588" | "jetson" | "n100" | "generic";
 
 /** Which resolution tier produced the cached {@link HardwareKind}. */
 export type HardwareKindTier =
-	| "engine"
-	| "device-tree"
-	| "setup.hw"
-	| "generic";
+	"engine" | "device-tree" | "setup.hw" | "generic";
 
 /** A resolved kind paired with the tier that produced it. */
 export interface ResolvedHardwareKind {
@@ -104,7 +101,7 @@ const VALID_KINDS: ReadonlySet<string> = new Set<HardwareKind>([
  */
 export const HARDWARE_KIND_PROBE_TIMEOUT_MS = 2_000;
 
-/** cerastream control-IPC protocol literal (mirrors `@ceralive/cerastream`). */
+/** cerastream control-IPC protocol literal (mirrors `@ceraui/cerastream`). */
 const CERASTREAM_PROTOCOL = "cerastream-ipc/1";
 /** Default control-socket dir + basename (mirrors the package's path resolver). */
 const DEFAULT_IPC_DIR = "/run/cerastream";
@@ -112,10 +109,10 @@ const CONTROL_SOCKET_NAME = "control.sock";
 const IPC_DIR_ENV = "CERASTREAM_IPC_DIR";
 
 /**
- * Resolve the cerastream control-socket path exactly as the npm client would:
+ * Resolve the cerastream control-socket path exactly as the in-repo @ceraui/cerastream client would:
  * an explicit `setup.json` override wins, else the `CERASTREAM_IPC_DIR` env dir,
  * else `/run/cerastream`, joined with `control.sock`. Self-contained so this
- * module adds no new import from `@ceralive/cerastream` (the bindings-skew guard
+ * module adds no new import from `@ceraui/cerastream` (the bindings-skew guard
  * stays untouched).
  */
 function resolveControlSocketPath(): string {
@@ -145,7 +142,7 @@ function readHardwareKind(result: unknown): HardwareKind | undefined {
  * (connect refused, timeout, non-JSON, RPC error, field absent/invalid) resolves
  * `undefined` so the caller falls through to the next tier — this never throws.
  *
- * Mirrors the `@ceralive/cerastream` transport (`Bun.connect({unix})` + newline
+ * Mirrors the `@ceraui/cerastream` transport (`Bun.connect({unix})` + newline
  * framing) rather than routing through the typed client, because the typed client
  * strips the nested `platform.hardware_kind` field before returning.
  */
