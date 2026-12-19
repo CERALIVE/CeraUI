@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ts from "typescript";
 import { guardNonCritical } from "../helpers/boot-guard.ts";
 import * as logging from "../helpers/logger.ts";
 import {
 	initLogSettings,
 	setLogSettingsDirForTest,
 } from "../modules/device-logs/settings.ts";
+import { executeMain } from "./helpers/main-entrypoint.ts";
 
 const savedSettings = { maxAgeDays: 7, maxSizeMb: 32, detail: "info" } as const;
 let dir: string;
@@ -134,22 +134,6 @@ function executeMainBoot(
 	mode: string,
 	calls: string[],
 ): Promise<void> {
-	const source = readFileSync(new URL("../main.ts", import.meta.url), "utf8");
-	const parsed = ts.createSourceFile(
-		"main.ts",
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		ts.ScriptKind.TS,
-	);
-	// Unrelated imports are inert; every executable statement is retained.
-	const inert: unknown = new Proxy(() => inert, {
-		get: (_target, key) => {
-			if (key === "then") return undefined;
-			if (key === Symbol.toPrimitive) return () => 0;
-			return inert;
-		},
-	});
 	let betweenCpuAndEncoder = false;
 	const collaborators: Record<string, unknown> = {
 		guardNonCritical: guard,
@@ -170,57 +154,21 @@ function executeMainBoot(
 		formatReadyLine: () => calls.push("ready"),
 		setJournalDetail: logging.setJournalDetail,
 	};
-	const bindings: Record<string, unknown> = {
-		process: { env: { NODE_ENV: mode }, cwd: () => dir, on: () => {} },
-		setInterval: () => ({ unref: () => {} }),
-		recordStatement: () => {
+	return executeMain({
+		globals: {
+			process: { env: { NODE_ENV: mode }, cwd: () => dir, on: () => {} },
+			setInterval: () => ({ unref: () => {} }),
+		},
+		resolve: (name, module) =>
+			name === "initLogSettings" &&
+			module === "./modules/device-logs/settings.ts"
+				? () => {
+						calls.push("init");
+						initLogSettings();
+					}
+				: collaborators[name],
+		beforeStatement: () => {
 			if (betweenCpuAndEncoder) calls.push("statement");
 		},
-	};
-	const body: ts.Statement[] = [];
-	for (const statement of parsed.statements) {
-		if (ts.isImportDeclaration(statement)) {
-			const clause = statement.importClause;
-			if (clause?.name) bindings[clause.name.text] = inert;
-			const named = clause?.namedBindings;
-			if (named && ts.isNamedImports(named)) {
-				for (const specifier of named.elements) {
-					const name = (specifier.propertyName ?? specifier.name).text;
-					const isSettings =
-						ts.isStringLiteral(statement.moduleSpecifier) &&
-						statement.moduleSpecifier.text ===
-							"./modules/device-logs/settings.ts";
-					bindings[specifier.name.text] =
-						isSettings && name === "initLogSettings"
-							? () => {
-									calls.push("init");
-									initLogSettings();
-								}
-							: (collaborators[name] ?? inert);
-				}
-			}
-		} else {
-			body.push(
-				ts.factory.createExpressionStatement(
-					ts.factory.createCallExpression(
-						ts.factory.createIdentifier("recordStatement"),
-						undefined,
-						[],
-					),
-				),
-				statement,
-			);
-		}
-	}
-	const executable = ts
-		.createPrinter()
-		.printFile(ts.factory.updateSourceFile(parsed, body));
-	const { outputText } = ts.transpileModule(executable, {
-		compilerOptions: { target: ts.ScriptTarget.ESNext },
 	});
-	const execute = new Function(
-		...Object.keys(bindings),
-		`return (async () => { ${outputText} })();`,
-	);
-	return execute(...Object.values(bindings));
 }

@@ -1,12 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DeviceEvent, EVENT_PUSH } from "@ceraui/rpc/schemas";
-import ts from "typescript";
 import * as emitter from "../modules/events/emit.ts";
 import * as store from "../modules/events/store.ts";
 import * as bridge from "../rpc/compat.ts";
+import { executeMain } from "./helpers/main-entrypoint.ts";
 
 const BOOT = "66d8d1808694489b8c3a3fb4795cab24";
 const cases = ["production", "development", "test"].flatMap((mode) =>
@@ -140,21 +140,6 @@ function executeStartup(
 	platform: string,
 	collaborators: Record<string, unknown>,
 ): Promise<void> {
-	const source = readFileSync(new URL("../main.ts", import.meta.url), "utf8");
-	const parsed = ts.createSourceFile(
-		"main.ts",
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		ts.ScriptKind.TS,
-	);
-	const inert: unknown = new Proxy(() => inert, {
-		get: (_target, key) => {
-			if (key === "then") return undefined;
-			if (key === Symbol.toPrimitive) return () => 0;
-			return inert;
-		},
-	});
 	const dependencies: Record<string, unknown> = {
 		runCritical: async (_name: string, run: () => unknown) => run(),
 		guardNonCritical: async (_name: string, run: () => unknown) => run(),
@@ -171,42 +156,11 @@ function executeStartup(
 		"@ceraui/rpc/schemas": { EVENT_PUSH },
 		"node:os": { platform: () => platform },
 	};
-	const bindings: Record<string, unknown> = {
-		process: dependencies.process,
-		setInterval: () => ({ unref: () => {} }),
-	};
-	const body: ts.Statement[] = [];
-	for (const statement of parsed.statements) {
-		if (!ts.isImportDeclaration(statement)) {
-			body.push(statement);
-			continue;
-		}
-		const clause = statement.importClause;
-		if (clause?.name) bindings[clause.name.text] = inert;
-		const named = clause?.namedBindings;
-		if (
-			named &&
-			ts.isNamedImports(named) &&
-			ts.isStringLiteral(statement.moduleSpecifier)
-		) {
-			for (const specifier of named.elements) {
-				const name = (specifier.propertyName ?? specifier.name).text;
-				const module = modules[statement.moduleSpecifier.text];
-				bindings[specifier.name.text] = module
-					? (module[name] ?? inert)
-					: (dependencies[name] ?? inert);
-			}
-		}
-	}
-	const executable = ts
-		.createPrinter()
-		.printFile(ts.factory.updateSourceFile(parsed, body));
-	const { outputText } = ts.transpileModule(executable, {
-		compilerOptions: { target: ts.ScriptTarget.ESNext },
+	return executeMain({
+		globals: {
+			process: dependencies.process,
+			setInterval: () => ({ unref: () => {} }),
+		},
+		resolve: (name, module) => (modules[module] ?? dependencies)[name],
 	});
-	const execute = new Function(
-		...Object.keys(bindings),
-		`return (async () => { ${outputText} })();`,
-	);
-	return execute(...Object.values(bindings));
 }

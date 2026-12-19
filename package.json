@@ -52,6 +52,7 @@
 		"dotenv-cli": "^11.1.0",
 		"glob": "^15.0.8",
 		"mprocs": "^0.9.6",
+		"rolldown": "^1.5.1",
 		"typescript": "catalog:"
 	},
 	"volta": {
@@ -64,7 +65,7 @@
 			"packages/*"
 		],
 		"catalog": {
-			"typescript": "^6.0.3",
+			"typescript": "^7.1.2",
 			"zod": "^4.6.7"
 		}
 	},

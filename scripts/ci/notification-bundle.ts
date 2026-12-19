@@ -1,7 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { parseAst } from 'rolldown/parseAst';
+import { Visitor } from 'rolldown/utils';
 
 const ROOT = resolve(import.meta.dir, '../..');
 
@@ -12,30 +13,35 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 /** Tables and constants count too: notification keys need not occur in a call. */
 export function notificationKeys(source: string): readonly string[] {
 	const keys = new Set<string>();
-	const tree = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest);
-	function visit(node: ts.Node): void {
+	function add(text: unknown) {
 		if (
-			ts.isBinaryExpression(node) &&
-			node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
-			ts.isStringLiteralLike(node.left) &&
-			node.left.text.startsWith('notifications.')
-		) {
-			throw new Error('Notification keys must be complete literals, not concatenations');
-		}
-		if (ts.isStringLiteralLike(node)) {
-			if (
-				/^notifications\.[A-Za-z][A-Za-z0-9]*$/.test(node.text) ||
-				node.text === 'network.os.deviceBusy'
-			) {
-				keys.add(node.text);
-			}
-		}
-		if (ts.isTemplateExpression(node) && node.head.text.startsWith('notifications.')) {
-			throw new Error('Notification keys must be complete literals, not templates');
-		}
-		ts.forEachChild(node, visit);
+			typeof text === 'string' &&
+			(/^notifications\.[A-Za-z][A-Za-z0-9]*$/.test(text) || text === 'network.os.deviceBusy')
+		)
+			keys.add(text);
 	}
-	visit(tree);
+	new Visitor({
+		Literal(node) {
+			add(node.value);
+		},
+		TemplateLiteral(node) {
+			const text = node.quasis[0]?.value.cooked;
+			if (!node.expressions.length) add(text);
+			else if (text?.startsWith('notifications.'))
+				throw new Error('Notification keys must be complete literals, not templates');
+		},
+		BinaryExpression({ left, operator }) {
+			if (operator !== '+') return;
+			const text =
+				left.type === 'Literal'
+					? left.value
+					: left.type === 'TemplateLiteral' && !left.expressions.length
+						? left.quasis[0]?.value.cooked
+						: null;
+			if (typeof text === 'string' && text.startsWith('notifications.'))
+				throw new Error('Notification keys must be complete literals, not concatenations');
+		},
+	}).visit(parseAst(source, { lang: 'ts' }));
 	return [...keys].sort();
 }
 

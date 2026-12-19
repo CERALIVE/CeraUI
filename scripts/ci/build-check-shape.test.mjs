@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { file, Glob, YAML } from 'bun';
 import { globSync } from 'glob';
-import ts from 'typescript';
+import { parseAst } from 'rolldown/parseAst';
 
 import { assertBuildCheckContract, assertBuildCheckGraph } from './build-check-contract.mjs';
 
@@ -95,19 +95,19 @@ test('every Build Check Bun runner matches the workspace runtime pin', async () 
 });
 
 function staticStringValue(node) {
-	if (ts.isStringLiteralLike(node)) return node.text;
-	if (ts.isParenthesizedExpression(node)) return staticStringValue(node.expression);
-	if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+	if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : undefined;
+	if (node.type === 'ParenthesizedExpression') return staticStringValue(node.expression);
+	if (node.type === 'BinaryExpression' && node.operator === '+') {
 		const left = staticStringValue(node.left);
 		const right = staticStringValue(node.right);
 		return left === undefined || right === undefined ? undefined : left + right;
 	}
-	if (ts.isTemplateExpression(node)) {
-		let value = node.head.text;
-		for (const span of node.templateSpans) {
-			const expression = staticStringValue(span.expression);
+	if (node.type === 'TemplateLiteral') {
+		let value = node.quasis[0].value.cooked;
+		for (const [index, part] of node.expressions.entries()) {
+			const expression = staticStringValue(part);
 			if (expression === undefined) return undefined;
-			value += expression + span.literal.text;
+			value += expression + node.quasis[index + 1].value.cooked;
 		}
 		return value;
 	}
@@ -115,24 +115,19 @@ function staticStringValue(node) {
 }
 
 function runtimeSourceReferenceLines(path, source) {
-	const sourceFile = ts.createSourceFile(
-		path,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-	);
 	const lines = new Set();
 	function visit(node) {
 		const value = staticStringValue(node);
 		const dynamicTemplatePrefix =
-			ts.isTemplateExpression(node) && node.head.text.startsWith('/src/');
+			node.type === 'TemplateLiteral' && node.quasis[0].value.cooked?.startsWith('/src/');
 		if (value?.startsWith('/src/') || dynamicTemplatePrefix) {
-			lines.add(sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1);
+			lines.add(source.slice(0, node.start).split('\n').length);
 		}
-		ts.forEachChild(node, visit);
+		for (const child of Object.values(node).flat()) {
+			if (typeof child?.type === 'string') visit(child);
+		}
 	}
-	visit(sourceFile);
+	visit(parseAst(source, { lang: path.endsWith('.tsx') ? 'tsx' : 'ts' }, path));
 	return [...lines].sort((left, right) => left - right);
 }
 
@@ -186,10 +181,14 @@ const sharedResult = `shared-tests=${expression("needs['shared-tests'].result")}
 test('functional CI keeps four workers in the actual Playwright configuration', () => {
 	// Importing the config would write backend state in the developer's checkout.
 	const path = `${repoRoot}apps/frontend/playwright.config.ts`;
-	const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
-	const config = source.statements.find(ts.isExportAssignment).expression.arguments[0];
-	const workers = config.properties.filter((p) => p.name?.getText(source) === 'workers');
-	expect(workers.map((p) => p.initializer.getText(source))).toEqual(['process.env.CI ? 4 : 1']);
+	const source = readFileSync(path, 'utf8');
+	const { body } = parseAst(source, { lang: 'ts' }, path);
+	const exported = body.find((node) => node.type === 'ExportDefaultDeclaration');
+	const config = exported.declaration.arguments[0];
+	const workers = config.properties.filter((p) => p.key?.name === 'workers');
+	expect(workers.map(({ value }) => source.slice(value.start, value.end))).toEqual([
+		'process.env.CI ? 4 : 1',
+	]);
 });
 
 for (const [label, paths, count, expected] of [

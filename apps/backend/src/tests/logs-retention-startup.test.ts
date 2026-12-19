@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import ts from "typescript";
 import { guardNonCritical } from "../helpers/boot-guard.ts";
 import {
 	getBootReadiness,
 	resetBootReadiness,
 } from "../modules/system/readiness.ts";
+import { executeMain } from "./helpers/main-entrypoint.ts";
 
 test.each(["production", "development", "test"])(
 	"retention is awaited immediately after settings and fails soft in %s",
@@ -15,7 +14,7 @@ test.each(["production", "development", "test"])(
 			const order: string[] = [];
 			const entered = Promise.withResolvers<void>();
 			const release = Promise.withResolvers<void>();
-			const startup = executeMain(mode, {
+			const startup = executeStartup(mode, {
 				initServer: () => order.push("server"),
 				initLogSettings: () => order.push("settings"),
 				initLogRetention: async () => {
@@ -61,20 +60,10 @@ test.each(["production", "development", "test"])(
 	},
 );
 
-function executeMain(
+function executeStartup(
 	mode: string,
 	collaborators: Record<string, unknown>,
 ): Promise<void> {
-	const source = ts.createSourceFile(
-		"main.ts",
-		readFileSync(new URL("../main.ts", import.meta.url), "utf8"),
-		ts.ScriptTarget.Latest,
-		true,
-	);
-	const inert: unknown = new Proxy(() => inert, {
-		get: (_target, key) =>
-			key === "then" ? undefined : key === Symbol.toPrimitive ? () => 0 : inert,
-	});
 	const dependencies: Record<string, unknown> = {
 		runCritical: async (_name: string, run: () => unknown) => run(),
 		isDevelopment: () => mode === "development",
@@ -83,33 +72,11 @@ function executeMain(
 		backendSingletonApplies: () => false,
 		...collaborators,
 	};
-	const bindings: Record<string, unknown> = {
-		process: { env: { NODE_ENV: mode }, cwd: () => "/tmp", on() {} },
-		setInterval: () => ({ unref() {} }),
-	};
-	const body: ts.Statement[] = [];
-	for (const statement of source.statements) {
-		if (!ts.isImportDeclaration(statement)) {
-			body.push(statement);
-			continue;
-		}
-		const clause = statement.importClause;
-		if (clause?.name) bindings[clause.name.text] = inert;
-		const named = clause?.namedBindings;
-		if (named && ts.isNamedImports(named))
-			for (const specifier of named.elements) {
-				const name = (specifier.propertyName ?? specifier.name).text;
-				bindings[specifier.name.text] = dependencies[name] ?? inert;
-			}
-	}
-	const code = ts
-		.createPrinter()
-		.printFile(ts.factory.updateSourceFile(source, body));
-	const { outputText } = ts.transpileModule(code, {
-		compilerOptions: { target: ts.ScriptTarget.ESNext },
+	return executeMain({
+		globals: {
+			process: { env: { NODE_ENV: mode }, cwd: () => "/tmp", on() {} },
+			setInterval: () => ({ unref() {} }),
+		},
+		resolve: (name) => dependencies[name],
 	});
-	return new Function(
-		...Object.keys(bindings),
-		`return (async () => { ${outputText} })();`,
-	)(...Object.values(bindings));
 }

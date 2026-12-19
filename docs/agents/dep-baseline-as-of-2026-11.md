@@ -32,7 +32,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 | `@playwright/test` | ^1.66.1, lock 1.66.1 |
 | `@lucide/svelte` | ^1.94.0, lock 1.94.0 |
 | `@inlang/paraglide-js` | 3.5.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
-| `svelte-check` | ^4.7.8, lock 4.7.8 |
+| `svelte-check` | ^4.8.1, lock 4.8.1; its TypeScript 7 support is labelled experimental and needs `@sveltejs/ts-content-mapper` ^0.2.1 |
 | `@sveltejs/vite-plugin-svelte` | ^7.3.3, lock 7.3.3 |
 | `@axe-core/playwright` | ^4.14.1, lock 4.14.1; HUD label-in-name defect corrected |
 | `@types/node` | ^26.6.12, lock 26.6.12 (matches the Node 26 runtime baseline) |
@@ -41,7 +41,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 | `vite-plugin-pwa` | ^2.0.0, lock 2.0.0 |
 | `tailwind-variants` | ^4.1.0, lock 4.1.0 |
 | `svelte-persistent-runes` | ^2.2.0, lock 2.2.0; used as published, with no CeraUI runtime in between |
-| `typescript` | ^6.0.3 (workspace catalog), lock 6.0.3; held back by owner decision (see "TypeScript") |
+| `typescript` | ^7.1.2 (workspace catalog), lock 7.1.2; no TypeScript 6 remains (see "TypeScript") |
 | `vaul-svelte` | 1.0.0-next.7 — pinned EXACT; the "stable" 0.3.2 is a DOWNGRADE, never bump to it |
 
 ### Held back
@@ -53,7 +53,6 @@ Release each one only when its condition holds and the full gate is green.
 | Package | Retained version | Reason |
 | --- | --- | --- |
 | `svelte` (frontend and i18n) | exact `5.57.0` | Rechecked November 9, 2026: `sveltejs/svelte#18919` is OPEN, with no closure or fix comment; registry latest remains `5.57.3`. Retain the exact pin until the issue closes or a released fix is evidenced. |
-| `typescript` (catalog) | `^6.0.3`, lock resolves `6.0.3` | TypeScript 7 is outside the approved refresh scope. |
 | `vaul-svelte` (frontend) | exact `1.0.0-next.7` | Registry `latest` is `0.3.2`, a downgrade. |
 
 
@@ -381,16 +380,23 @@ schema's own issues from the error's cause, so logs keep each issue's code.
 
 ### TypeScript: one catalog
 
-The workspace catalog is the single source of truth for **TypeScript 6.0.3**.
+The workspace catalog is the single source of truth for **TypeScript 7.1.2**.
 Every workspace package declares `"typescript": "catalog:"`, including the
 backend, RPC, and i18n packages. This makes each package's declared compiler
 equal the version Bun resolves rather than leaving an unsatisfied direct range.
 
-TypeScript 7 remains a separate major-version migration. Do not change the
-catalog until `svelte-check` supports its peer/API surface and the migration has
-an explicit owner decision and full gate run.
+TypeScript 7 reads `.svelte` files through the content mapper registered in
+`apps/frontend/tsconfig.app.json`. `svelte-check` loads it by itself; a `tsc` run
+over that config needs `--runExternalCode`, as in the frontend `check:tests`
+script. Keep the mapper scoped to `src`: bits-ui, Lucide and Vaul publish `.svelte`
+sources that do not typecheck on their own.
 
-Owner decision 2026-11-08: stay on 6.0.3; TS 7.0 has no compiler API.
+TypeScript 7 no longer has the old compiler API (`ts.createSourceFile`), and its
+replacement fails to start under Bun 1.5.0 (sveltejs/language-tools#3095). Scripts
+and tests that inspect source use `rolldown/parseAst`, with `Visitor` and
+`transformSync` from `rolldown/utils`; that is why `rolldown` is a direct
+dependency of the root and the backend. The three tests that run the real
+`main.ts` share `apps/backend/src/tests/helpers/main-entrypoint.ts`.
 
 Never invoke a bare `tsc`; every typecheck goes through
 [`scripts/tsc.mjs`](../../scripts/tsc.mjs), which resolves the compiler from the

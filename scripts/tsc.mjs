@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run the TypeScript compiler that the INVOKING package actually depends on.
 //
-// The workspace catalog provides TypeScript 6.0.3 to every package. A bare `tsc`
+// The workspace catalog provides TypeScript 7 to every package. A bare `tsc`
 // resolves through PATH, so a hoisted compiler could silently differ between a
 // developer machine and CI. Resolving from the invoking package's dependency graph
 // keeps the selected compiler explicit. `bun tsc` remains banned: only this wrapper

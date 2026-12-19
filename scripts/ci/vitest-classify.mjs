@@ -2,7 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { globSync } from 'glob';
-import ts from 'typescript';
+import { parseAst } from 'rolldown/parseAst';
+import { Visitor } from 'rolldown/utils';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const defaultFrontendRoot = path.join(repoRoot, 'apps/frontend');
@@ -17,45 +18,27 @@ const explicitNodeAssertionPattern =
 	/expect\s*\(\s*typeof\s+window\s*\)\s*\.toBe\s*\(\s*["']undefined["']\s*\)/;
 
 function analyzeSource(modulePath, source) {
-	const sourceFile = ts.createSourceFile(
-		modulePath,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-		ts.ScriptKind.TS,
-	);
+	const sourceFile = parseAst(source, { lang: 'ts' }, modulePath);
 	const specifiers = [];
 	let usesComponentGlobal = false;
 
-	function visit(node) {
-		if (ts.isIdentifier(node) && componentGlobals.has(node.text)) {
-			usesComponentGlobal = true;
-		}
-		if (
-			ts.isImportDeclaration(node) &&
-			!node.importClause?.isTypeOnly &&
-			ts.isStringLiteral(node.moduleSpecifier)
-		) {
-			specifiers.push(node.moduleSpecifier.text);
-		} else if (
-			ts.isExportDeclaration(node) &&
-			!node.isTypeOnly &&
-			node.moduleSpecifier !== undefined &&
-			ts.isStringLiteral(node.moduleSpecifier)
-		) {
-			specifiers.push(node.moduleSpecifier.text);
-		} else if (
-			ts.isCallExpression(node) &&
-			node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-			node.arguments.length === 1 &&
-			ts.isStringLiteral(node.arguments[0])
-		) {
-			specifiers.push(node.arguments[0].text);
-		}
-		ts.forEachChild(node, visit);
+	function reexport(node) {
+		if (node.exportKind !== 'type' && node.source) specifiers.push(node.source.value);
 	}
-
-	visit(sourceFile);
+	new Visitor({
+		Identifier(node) {
+			if (componentGlobals.has(node.name)) usesComponentGlobal = true;
+		},
+		ImportDeclaration(node) {
+			if (node.importKind !== 'type') specifiers.push(node.source.value);
+		},
+		ExportNamedDeclaration: reexport,
+		ExportAllDeclaration: reexport,
+		ImportExpression(node) {
+			if (!node.options && node.source.type === 'Literal' && typeof node.source.value === 'string')
+				specifiers.push(node.source.value);
+		},
+	}).visit(sourceFile);
 	return { specifiers, usesComponentGlobal };
 }
 
@@ -140,6 +123,8 @@ function reachesComponent(testPath, frontendRoot, analysisCache) {
 		const modulePath = pending.pop();
 		if (modulePath === undefined || visited.has(modulePath)) continue;
 		visited.add(modulePath);
+		if (modulePath.endsWith('.svelte')) return true;
+		if (modulePath.endsWith('.json')) continue;
 
 		const source = readFileSync(modulePath, 'utf8');
 		const analysis = analysisCache.get(modulePath) ?? analyzeSource(modulePath, source);
