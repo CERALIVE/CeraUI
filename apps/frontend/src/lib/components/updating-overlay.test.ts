@@ -115,6 +115,17 @@ describe("updating-overlay dismissal", () => {
 		await fireEvent.keyDown(overlay, { key: "Escape" });
 		expect(overlay.dataset.state).toBe("open");
 	});
+
+	it("keeps a pull on the sheet or the dimmed page from reloading", async () => {
+		render(UpdatingOverlay, { props: { details: progress(installing) } });
+		await screen.findByTestId("updating-overlay");
+		for (const slot of ["drawer-content", "drawer-overlay"])
+			expect(
+				document
+					.querySelector(`[data-slot="${slot}"]`)
+					?.hasAttribute("data-no-pull-to-refresh"),
+			).toBe(true);
+	});
 });
 
 describe("updating-overlay terminal state", () => {

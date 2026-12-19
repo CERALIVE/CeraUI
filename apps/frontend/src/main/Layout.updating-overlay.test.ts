@@ -44,7 +44,10 @@ const noop = vi.hoisted(
 		},
 );
 vi.mock("./Auth.svelte", noop);
-vi.mock("./DisconnectedBanner.svelte", noop);
+vi.mock("./DisconnectedBanner.svelte", async () => ({
+	default: (await import("../tests/fixtures/DisconnectedBannerStub.svelte"))
+		.default,
+}));
 vi.mock("./MainView.svelte", noop);
 vi.mock("./layout/LayoutToastHost.svelte", noop);
 vi.mock("./layout/UpdateBanner.svelte", noop);
@@ -239,6 +242,26 @@ describe("Layout — the update overlay is mounted globally, not per trigger", (
 				"Updating Device Software",
 			);
 		});
+	});
+});
+
+describe("Layout — the connection notice stays reachable during an update", () => {
+	const retries = () =>
+		Array.from(document.querySelectorAll('[data-testid="banner-retry"]'));
+
+	it("moves onto the update screen while it is up, and back when it ends", () => {
+		render(Layout);
+		const overlay = () =>
+			document.querySelector('[data-testid="updating-overlay"]');
+		expect(retries()).toHaveLength(1);
+
+		updating({ ...installing, percent: 40 });
+		expect(retries()).toHaveLength(1);
+		expect(overlay()?.contains(retries()[0] ?? null)).toBe(true);
+
+		updating({ ...installing, result: 0 });
+		expect(retries()).toHaveLength(1);
+		expect(overlay()?.contains(retries()[0] ?? null) ?? false).toBe(false);
 	});
 });
 

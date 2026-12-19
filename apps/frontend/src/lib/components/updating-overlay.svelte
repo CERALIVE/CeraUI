@@ -2,13 +2,16 @@
 import { m } from '@ceraui/i18n/svelte';
 import type { StatusMessage } from '@ceraui/rpc/schemas';
 import { CheckCircle2, Cog, Download, RotateCw, XCircle } from '@lucide/svelte';
-import { onMount } from 'svelte';
+import { onMount, type Snippet } from 'svelte';
 
 import * as Drawer from '$lib/components/ui/drawer/index.js';
 import { Progress } from '$lib/components/ui/progress';
 import { announceLegacyInstallOutcome } from '$lib/updates/legacy-install-notice';
 
-const { details }: { details: Exclude<StatusMessage['updating'], boolean | null> } = $props();
+const {
+	details,
+	children,
+}: { details: Exclude<StatusMessage['updating'], boolean | null>; children?: Snippet } = $props();
 
 // Enhanced state management
 let isVisible = $state(false);
@@ -59,6 +62,8 @@ onMount(() => {
 			data-no-pull-to-refresh
 			data-vaul-no-drag
 		>
+			<!-- This screen cannot be dismissed, so a lost connection says so, with its Retry, here. -->
+			{@render children?.()}
 			<!-- Main Content Container -->
 			<div class="relative flex h-full w-full flex-col items-center justify-center p-4 sm:p-8">
 				<!-- Header Section with Enhanced Typography -->
