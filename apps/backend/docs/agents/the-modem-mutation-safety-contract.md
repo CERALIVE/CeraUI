@@ -415,6 +415,12 @@ typed `recovery_pending` refusal, which costs only a retry. Both internal sites
 ALSO await at their own trigger — restoration before it READS its marker (not
 merely before it launches), autostart as its first statement.
 
+Both then wait for an engine read already in flight and are judged on what it
+finds. Restoration starts one the moment the barrier lowers, so in the compiled
+backend autostart met a `reconciling` session and its only request was refused as
+`busy` (#912). The read is bounded by the engine probe's own timeout. The other
+origins are still answered at once.
+
 A modem whose failed rollback holds streaming is refused at the same chokepoint
 with the `mutation_blocked` class. Both classes are non-retriable on every phase
 and carry keyed operator copy in all 10 locales.

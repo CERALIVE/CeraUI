@@ -6,7 +6,10 @@ import {
 	noteStreamRuntimeObserved,
 } from "../system/stream-reconciliation-latch.ts";
 import { admitAndPrepareStreamStart } from "../system/update-orchestrator/runtime.ts";
-import { notificationBroadcast } from "../ui/notifications.ts";
+import {
+	notificationBroadcast,
+	notificationRemove,
+} from "../ui/notifications.ts";
 import { noteStreamStopped } from "./armed-stream-marker.ts";
 import { asrcProbeRemainingMs } from "./audio.ts";
 import {
@@ -123,6 +126,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	publishConfigChangePhase: broadcastConfigChangePhase,
 	// Lazy graph edges retain initialization order; ownership is checked after import.
 	onStreamCommitted: (current, source) => {
+		notificationRemove("stream_autostart_skipped");
 		if (source === undefined) return;
 		void import("./sources.ts")
 			.then(({ noteStreamedSourceCommitted }) => {

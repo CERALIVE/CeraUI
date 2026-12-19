@@ -1895,6 +1895,7 @@
 	"notifications.requestFailed": "出了点问题，请重试。",
 	"notifications.saveFailed": "保存失败",
 	"notifications.saved": "已保存",
+	"notifications.streamAutostartAfterUpdate": "设备为完成更新而重启，因此直播没有自动开始。准备好后，请点击“开始直播”。",
 	"notifications.streamAutostartNoLinksFailed": "自动流启动失败：检查 {attempt}/{maxAttempts} 次后仍无可用网络链路。打开 设置 → 系统日志 查看详情。",
 	"notifications.streamHealthDead": "推流已中断",
 	"notifications.streamHealthDegraded": "推流状态已降级",

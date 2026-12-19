@@ -197,7 +197,7 @@ function defaultSelfFencingOps(): SelfFencingOps {
 		"network.reconfig": configPatchOp("network.reconfig"),
 		"modem.reconfig": configPatchOp("modem.reconfig"),
 		"device.remoteKeyChange": configPatchOp("device.remoteKeyChange"),
-		"system.reboot": spawnOp(["reboot"]),
+		"system.reboot": rebootOp(),
 		"device.factoryReset": spawnOp(["ceralive-factory-reset"]),
 	};
 }
@@ -213,6 +213,19 @@ function spawnOp(argv: string[]): NonRevertibleOp {
 			const { exitCode } = Bun.spawnSync(argv);
 			if (exitCode !== 0)
 				throw new PowerSubmissionError(argv[0] ?? "power", exitCode);
+		},
+	};
+}
+
+/** A remote Reboot is a person's reboot: it tells Start at boot what it was for. */
+function rebootOp(): NonRevertibleOp {
+	const reboot = spawnOp(["reboot"]);
+	return {
+		revertible: false,
+		execute: async (...args) => {
+			const gate = await import("../system/disruptive-action-runtime.ts");
+			gate.noteRequestedReboot();
+			await reboot.execute(...args);
 		},
 	};
 }

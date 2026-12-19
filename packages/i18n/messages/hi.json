@@ -2100,6 +2100,7 @@
 	"notifications.requestFailed": "कुछ गलत हो गया। कृपया पुनः प्रयास करें।",
 	"notifications.saveFailed": "सहेजने में विफल",
 	"notifications.saved": "सहेजा गया",
+	"notifications.streamAutostartAfterUpdate": "अपडेट पूरा करने के लिए डिवाइस रीस्टार्ट हुआ, इसलिए आपकी स्ट्रीम अपने आप शुरू नहीं हुई। तैयार होने पर “स्ट्रीम शुरू करें” दबाएँ।",
 	"notifications.streamAutostartNoLinksFailed": "स्वचालित स्ट्रीम शुरू नहीं हुई: {attempt}/{maxAttempts} जाँचों के बाद कोई नेटवर्क लिंक उपलब्ध नहीं था। विवरण के लिए सेटिंग्स → सिस्टम लॉग खोलें।",
 	"notifications.streamHealthDead": "स्ट्रीम बंद है",
 	"notifications.streamHealthDegraded": "स्ट्रीम स्थिति घट गई",

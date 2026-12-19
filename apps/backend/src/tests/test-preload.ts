@@ -54,6 +54,7 @@ beforeEach(isolateModemEnumeration);
 afterAll(async () => {
 	await Bun.sleep(0);
 	await rm("stream.armed.json", { force: true });
+	await rm("update-reboot.pending", { force: true });
 	if (previousStreamingMarker === undefined)
 		delete process.env.CERALIVE_STREAMING_MARKER;
 	else process.env.CERALIVE_STREAMING_MARKER = previousStreamingMarker;

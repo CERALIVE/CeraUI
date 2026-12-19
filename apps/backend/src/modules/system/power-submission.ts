@@ -6,7 +6,11 @@ import {
 	isPositiveDisruptiveFailure,
 	reservePowerAction,
 } from "./disruptive-action-reservation.ts";
-import { getDisruptiveActionDecision } from "./disruptive-action-runtime.ts";
+import {
+	getDisruptiveActionDecision,
+	noteRequestedReboot,
+} from "./disruptive-action-runtime.ts";
+import { dropUpdateReboot } from "./update-reboot-note.ts";
 
 export function submitPowerCommand(
 	command: "reboot" | "poweroff",
@@ -24,6 +28,8 @@ export function submitPowerCommand(
 	let effectInvoked = false;
 	try {
 		notePlannedShutdown(command);
+		if (command === "reboot") noteRequestedReboot();
+		else dropUpdateReboot();
 		emitDeviceEvent("shutdown_requested", { action: command, origin: "local" });
 		effectInvoked = true;
 		runner(command);

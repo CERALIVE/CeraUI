@@ -27,6 +27,7 @@ import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
+import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
 import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
@@ -37,8 +38,12 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
-import { startStreamSession } from "../stream-session-orchestrator.ts";
+import {
+	getStreamSessionSnapshot,
+	startStreamSession,
+} from "../stream-session-orchestrator.ts";
 import { getIsStreaming, validateConfig } from "../streaming.ts";
+import { launchOnBond } from "./session.ts";
 import { startStream } from "./start-stream.ts";
 
 export const AUTOSTART_CHECK_FILE = "/tmp/ceralive_restarted";
@@ -54,9 +59,22 @@ export function setAutostart(value: boolean): boolean {
 }
 
 export async function checkAutoStartStream(current: () => boolean) {
+	const afterUpdate = takeUpdateReboot();
 	// Don't autostart when restarting CeraLive after a software update or after a crash
 	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		void autoStartStream(1, current);
+		if (afterUpdate) {
+			logger.info("autostart skipped: the box restarted to finish an update");
+			notificationBroadcast(
+				"stream_autostart_skipped",
+				"warning",
+				"The device restarted to finish an update, so your stream did not start on its own. Press Start Stream when you're ready.",
+				0,
+				true,
+				true,
+				true,
+				"notifications.streamAutostartAfterUpdate",
+			);
+		} else void autoStartStream(1, current);
 	}
 	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
 }
@@ -75,8 +93,7 @@ export async function autoStartStream(
 		return;
 	}
 
-	/* Populate the connections list file for srtla_send
-       If no interfaces are available, retry later as we won't be able to stream yet */
+	// If no interfaces are available, retry later as we won't be able to stream yet
 	if (genSrtlaIpList().length < 1) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
@@ -139,22 +156,28 @@ export async function autoStartStream(
 			}
 			return undefined;
 		},
-		launch: async ({ attemptId }) => {
+		launch: async ({ attemptId, generation }) => {
 			if (prepared === undefined)
 				throw new Error("Autostart launched without validated config");
 			const { config, endpoint: c } = prepared;
 			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
-			const launched = await startStream(
-				c.pipeline,
+			const launched = await launchOnBond(
 				srtlaAddr,
-				c.srtlaPort,
-				c.streamid,
-				{},
+				generation,
 				attemptId,
-				undefined,
-				startAudio,
-				config,
-				c.relaySelectionCurrent,
+				() =>
+					startStream(
+						c.pipeline,
+						srtlaAddr,
+						c.srtlaPort,
+						c.streamid,
+						{},
+						attemptId,
+						undefined,
+						startAudio,
+						config,
+						c.relaySelectionCurrent,
+					),
 			);
 			if (!launched.success) {
 				throw new StreamStartFailure(
@@ -211,6 +234,14 @@ export async function autoStartStream(
 	}
 	if (result.result === "busy") {
 		logger.info("autostart aborted", { result });
+		// Busy with a stream is the right answer; busy without one left the box idle.
+		if (getStreamSessionSnapshot().state === "idle") {
+			try {
+				emitEvent("stream_autostart_failed", { reason: "busy" });
+			} catch {
+				// Event history must not alter stream control.
+			}
+		}
 		return;
 	}
 	if (result.result === "cancelled") {

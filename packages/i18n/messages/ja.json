@@ -1895,6 +1895,7 @@
 	"notifications.requestFailed": "問題が発生しました。もう一度お試しください。",
 	"notifications.saveFailed": "保存に失敗しました",
 	"notifications.saved": "保存しました",
+	"notifications.streamAutostartAfterUpdate": "アップデートを完了するためにデバイスが再起動したので、配信は自動では開始されていません。準備ができたら「ストリーム開始」を押してください。",
 	"notifications.streamAutostartNoLinksFailed": "自動配信を開始できませんでした：{attempt}/{maxAttempts} 回確認してもネットワークリンクを利用できません。詳細は 設定 → システムログ を開いてください。",
 	"notifications.streamHealthDead": "ストリームが停止しました",
 	"notifications.streamHealthDegraded": "ストリーム状態が劣化しました",
