@@ -4,14 +4,14 @@ import { expect, type Page } from "@playwright/test";
 
 import { test, type PageRpc } from "./fixtures/index.js";
 import { settleBackendHealthBroadcast } from "./helpers/backend-health.js";
-import { ensureAuthenticated, evidencePath, navigateTo } from "./helpers/index.js";
+import { ensureAuthenticated, evidencePath, navigateTo, setLocale } from "./helpers/index.js";
 
 /**
  * Task 15 — Stream-health ROLLUP surfacing in the HUD, end-to-end.
  *
  * Builds on Task 14 (the tri-state dot). Proves the per-subsystem breakdown
  * (process / frames / SRT / bond) the backend already rolls up is surfaced in
- * the expandable HUD sheet with a tooltip explaining each state, that the dead
+ * the expandable HUD sheet with an info popover explaining each state, that the dead
  * state carries a non-color cue (icon SHAPE + text, legible in mono), and that
  * under the e-ink profile the rollup is FROZEN until a manual display refresh.
  *
@@ -80,7 +80,7 @@ function record(line: string): void {
 }
 
 
-test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
+test.describe("stream-health rollup + info popover (dev.emit driven)", () => {
 	test.skip(({ browserName }) => browserName !== "chromium", "single-browser integration proof");
 
 	test.beforeEach(async ({}, testInfo) => {
@@ -91,7 +91,7 @@ test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
 		fs.writeFileSync(
 			evidencePath("task-15-health.txt"),
 			[
-				"Task 15 — Stream-health rollup + tooltip + e-ink freeze in the HUD",
+				"Task 15: Stream-health rollup + info popover + e-ink freeze in the HUD",
 				"Driver: real frontend (stream-health store + HudBar rollup) vs. real dev backend;",
 				"        `health` broadcasts injected via dev.emit (Task 5).",
 				`Generated: ${new Date().toISOString()}`,
@@ -103,7 +103,7 @@ test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
 		);
 	});
 
-	test("degraded health → rollup shows process/frames/SRT/bond + tooltip explains each state", async ({
+	test("degraded health → rollup shows process/frames/SRT/bond + info popover explains each state", async ({
 		page,
 		pageRpc,
 	}) => {
@@ -130,12 +130,66 @@ test.describe("stream-health rollup + tooltip (dev.emit driven)", () => {
 		await expect(page.getByTestId("health-bond")).toContainText("1/2");
 		record("breakdown: Process=Running · Frames=Stalled · SRT=Reconnecting · Bond=1/2 ✓");
 
-		// Tooltip explains each state — focus the info trigger, assert the copy.
-		await page.getByTestId("stream-health-info").focus();
+		// The info popover explains each state: open it, assert the copy.
+		await page.getByTestId("stream-health-info").click();
 		await expect(page.getByText("frames stalled or some bonded links")).toBeVisible();
 		await expect(page.getByText("Process running, frames advancing")).toBeVisible();
 		await expect(page.getByText("Encoder process not running")).toBeVisible();
-		record("tooltip explains healthy / degraded / dead on focus of the info control ✓");
+		record("info popover explains healthy / degraded / dead on click of the info control ✓");
+	});
+
+	test("opening the sheet leaves the info popover closed; Enter opens it", async ({ page }) => {
+		await page.goto("/");
+		await ensureAuthenticated(page);
+		await navigateTo(page, "live");
+		await openHud(page);
+
+		// The sheet moves focus to its first control, which is the info button.
+		const info = page.getByTestId("stream-health-info");
+		const explainer = page.getByText("Encoder process not running");
+		await expect(info).toBeFocused();
+		await expect(explainer).toHaveCount(0);
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Shift+Tab");
+		await expect(info).toBeFocused();
+		await expect(info).toHaveAttribute("aria-expanded", "false");
+		await expect(explainer).toHaveCount(0);
+
+		// Enter opens it; Escape closes only the popover, not the sheet.
+		await page.keyboard.press("Enter");
+		await expect(explainer).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(explainer).toHaveCount(0);
+		await expect(page.getByRole("dialog", { name: "Status" })).toBeVisible();
+
+		// A tap low in the 44px hit area opens it, and the same tap closes it: the
+		// open panel must not cover its own button. Raw mouse clicks, because
+		// locator.click() scrolls and retries around whatever covers its target.
+		const icon = await info.boundingBox();
+		if (!icon) throw new Error("the info button has no box");
+		const tapBelowIcon = () => page.mouse.click(icon.x + 10, icon.y + 25);
+		await tapBelowIcon();
+		await expect(explainer).toBeVisible();
+		await tapBelowIcon();
+		await expect(explainer).toHaveCount(0);
+		record("sheet opens with the info popover closed; Enter opens it, Escape closes it ✓");
+	});
+
+	test("the info popover stays on a short landscape screen and scrolls", async ({ page }) => {
+		await page.setViewportSize({ width: 568, height: 320 });
+		await page.goto("/");
+		await ensureAuthenticated(page);
+		// Spanish copy is long enough to outgrow the space around the icon.
+		await setLocale(page, "es");
+		await page.goto("/");
+		await ensureAuthenticated(page);
+		await page.locator("[data-hud-region]").first().click();
+
+		await page.getByTestId("stream-health-info").click();
+		const lastRow = page.getByText("El dispositivo está inactivo y listo");
+		await lastRow.scrollIntoViewIfNeeded();
+		await expect(lastRow).toBeInViewport({ ratio: 1 });
+		record("at 568x320 the last row of the Spanish explainer can be scrolled into view ✓");
 	});
 
 	test("e-ink profile freezes the rollup until a manual refresh", async ({ page, pageRpc }) => {
