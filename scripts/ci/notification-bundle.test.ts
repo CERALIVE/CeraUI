@@ -34,6 +34,11 @@ describe('backend notification key extraction', () => {
 			expect(() => notificationKeys(source)).toThrow('complete literals');
 		},
 	);
+
+	it('refuses a tagged template whose text has no cooked form', () => {
+		const source = 'const key = String.raw`notifications.\\x$' + '{kind}`;';
+		expect(() => notificationKeys(source)).toThrow('complete literals');
+	});
 });
 
 describe('notification catalog interpolation', () => {

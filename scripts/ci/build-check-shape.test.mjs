@@ -81,17 +81,35 @@ for (const [filename, suite, command] of [
 	});
 }
 
-test('every Build Check Bun runner matches the workspace runtime pin', async () => {
-	// Given the workspace runtime and every job in the merged workflow
+test('every Bun runner in every workflow matches the workspace runtime pin', async () => {
+	// Given the workspace runtime and every job in every workflow
 	const { packageManager } = await file(new URL('../../package.json', import.meta.url)).json();
-	const workflow = YAML.parse(workflowSource);
-	// When provisioning steps are selected across all shard and report jobs
-	const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
+	const workflows = globSync('.github/workflows/*.yml', { cwd: repoRoot, absolute: true }).map(
+		(path) => YAML.parse(readFileSync(path, 'utf8')),
+	);
+	// When provisioning steps are selected across all shard, report and release jobs
+	const steps = workflows.flatMap(({ jobs }) =>
+		Object.values(jobs).flatMap((job) => job.steps ?? []),
+	);
 	const bunSteps = steps.filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
 	// Then no newly introduced job can silently retain an older runtime
 	expect(bunSteps.length).toBeGreaterThan(0);
 	for (const step of bunSteps)
 		expect(String(step.with['bun-version'])).toBe(packageManager.slice(4));
+});
+
+test('every job that lints also pins Node, which checks the Svelte files', async () => {
+	const workflows = globSync('.github/workflows/*.yml', { cwd: repoRoot, absolute: true }).map(
+		(path) => YAML.parse(readFileSync(path, 'utf8')),
+	);
+	const linting = workflows
+		.flatMap(({ jobs }) => Object.values(jobs))
+		.filter((job) => job.steps?.some((step) => step.run?.includes('bun run lint')));
+	expect(linting.length).toBeGreaterThan(0);
+	for (const { steps } of linting)
+		expect(steps.find((step) => step.uses?.startsWith('actions/setup-node@'))?.with).toEqual({
+			'node-version': expression('env.NODE_VERSION'),
+		});
 });
 
 function staticStringValue(node) {
@@ -118,8 +136,10 @@ function runtimeSourceReferenceLines(path, source) {
 	const lines = new Set();
 	function visit(node) {
 		const value = staticStringValue(node);
+		// A tagged template may hold an escape with no cooked form; its raw text still names the path.
 		const dynamicTemplatePrefix =
-			node.type === 'TemplateLiteral' && node.quasis[0].value.cooked?.startsWith('/src/');
+			node.type === 'TemplateLiteral' &&
+			(node.quasis[0].value.cooked ?? node.quasis[0].value.raw).startsWith('/src/');
 		if (value?.startsWith('/src/') || dynamicTemplatePrefix) {
 			lines.add(source.slice(0, node.start).split('\n').length);
 		}
@@ -976,8 +996,9 @@ describe('Build Check semantic workflow contract', () => {
 			`fetch(\`/src/${String.fromCharCode(36)}{name}.ts\`);`,
 			'new Request("/src/request.ts");',
 			'const route = "/src" + "/concatenated.ts";',
+			'const raw = String.raw`/src/\\u$' + '{name}`;',
 		].join('\n');
-		expect(runtimeSourceReferenceLines('probe.ts', probe)).toEqual([1, 2, 3, 4]);
+		expect(runtimeSourceReferenceLines('probe.ts', probe)).toEqual([1, 2, 3, 4, 5]);
 	});
 
 	test('production-preview E2E sources do not import Vite-served /src modules', () => {

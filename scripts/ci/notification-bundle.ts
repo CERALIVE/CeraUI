@@ -26,7 +26,8 @@ export function notificationKeys(source: string): readonly string[] {
 			add(node.value);
 		},
 		TemplateLiteral(node) {
-			const text = node.quasis[0]?.value.cooked;
+			// A tagged template may hold an escape with no cooked form; its raw text still names the key.
+			const text = node.quasis[0]?.value.cooked ?? node.quasis[0]?.value.raw;
 			if (!node.expressions.length) add(text);
 			else if (text?.startsWith('notifications.'))
 				throw new Error('Notification keys must be complete literals, not templates');
