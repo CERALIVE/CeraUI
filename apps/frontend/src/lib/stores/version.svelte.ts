@@ -1,7 +1,8 @@
 // Version tracking store using persistent runes
+import { savedSetting } from "./saved-setting";
 
 // Persisted version state
-let storedVersion = $persist<string>("", "ceraui_version");
+let storedVersion = $persist<string>("", "ceraui_version", savedSetting);
 
 /**
  * Get the stored version

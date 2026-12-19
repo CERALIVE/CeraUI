@@ -64,6 +64,32 @@ describe("settings saved by earlier versions", () => {
 });
 
 describe("a saved setting that cannot be read", () => {
+	it("treats a saved null as no setting, for every setting", async () => {
+		for (const key of [
+			"theme",
+			"locale",
+			"layout-mode",
+			"display-profile",
+			"live-onboarding-dismissed",
+			"ceraui_version",
+		])
+			localStorage.setItem(key, "null");
+		const { getTheme } = await loadTheme();
+		const [locale, layout, display, onboarding, version] = await Promise.all([
+			import("$lib/stores/locale.svelte"),
+			import("$lib/stores/layout-mode.svelte"),
+			import("$lib/stores/display-profile.svelte"),
+			import("$lib/stores/onboarding.svelte"),
+			import("$lib/stores/version.svelte"),
+		]);
+		expect(getTheme()).toBe("dark");
+		expect(locale.getLocale().code).toBe("en");
+		expect(layout.getLayoutMode()).toBe("default");
+		expect(display.getDisplayProfile()).toBe("lcd");
+		expect(onboarding.isOnboardingDismissed()).toBe(false);
+		expect(version.getStoredVersion()).toBe("");
+	});
+
 	it("falls back to the default and leaves the saved text alone until the next change", async () => {
 		const { getTheme, setTheme, flushSync } = await loadTheme("{broken");
 		expect(getTheme()).toBe("dark");
