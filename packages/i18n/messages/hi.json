@@ -2365,6 +2365,8 @@
 	"settings.addons.retry": "फिर से कोशिश करें",
 	"settings.index.addonsDesc": "डिवाइस की वैकल्पिक सुविधाएँ इंस्टॉल और प्रबंधित करें",
 	"settings.index.autostart": "ऑटोस्टार्ट स्ट्रीमिंग",
+	"settings.index.autostartAfterUpdate": "अपडेट के बाद भी शुरू करें",
+	"settings.index.autostartAfterUpdateDesc": "अपडेट पूरा करने वाले रीस्टार्ट के बाद भी स्ट्रीमिंग शुरू करें",
 	"settings.index.autostartDesc": "डिवाइस बूट होने पर स्वचालित रूप से स्ट्रीमिंग शुरू करें",
 	"settings.index.autostartError": "ऑटोस्टार्ट बदला नहीं जा सका। कृपया पुनः प्रयास करें।",
 	"settings.index.cloudRemote": "क्लाउड रिमोट सर्वर",

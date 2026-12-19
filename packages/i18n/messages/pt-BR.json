@@ -2380,6 +2380,8 @@
 	"settings.addons.retry": "Tentar novamente",
 	"settings.index.addonsDesc": "Instale e gerencie recursos opcionais do dispositivo",
 	"settings.index.autostart": "Iniciar transmissão automaticamente",
+	"settings.index.autostartAfterUpdate": "Iniciar também após atualizações",
+	"settings.index.autostartAfterUpdateDesc": "Iniciar a transmissão mesmo quando a reinicialização concluir uma atualização",
 	"settings.index.autostartDesc": "Iniciar a transmissão automaticamente quando o dispositivo inicializar",
 	"settings.index.autostartError": "Não foi possível alterar o início automático. Tente novamente.",
 	"settings.index.cloudRemote": "Servidor remoto na nuvem",

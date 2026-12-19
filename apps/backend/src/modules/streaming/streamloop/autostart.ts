@@ -58,11 +58,21 @@ export function setAutostart(value: boolean): boolean {
 	return config.autostart;
 }
 
+export function setAutostartAfterUpdate(value: boolean): boolean {
+	const config = getConfig();
+	config.autostart_after_update = value;
+	saveConfig();
+
+	broadcastConfig(config);
+	return config.autostart_after_update;
+}
+
 export async function checkAutoStartStream(current: () => boolean) {
 	const afterUpdate = takeUpdateReboot();
+	const { autostart, autostart_after_update } = getConfig();
 	// Don't autostart when restarting CeraLive after a software update or after a crash
-	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		if (afterUpdate) {
+	if (autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
+		if (afterUpdate && !autostart_after_update) {
 			logger.info("autostart skipped: the box restarted to finish an update");
 			notificationBroadcast(
 				"stream_autostart_skipped",

@@ -376,6 +376,18 @@ export const autostartOutputSchema = z.object({
 });
 export type AutostartOutput = z.infer<typeof autostartOutputSchema>;
 
+// Its own procedure: sent with `autostart`, a stale tab could turn that back on.
+export const autostartAfterUpdateInputSchema = z.object({
+	autostart_after_update: z.boolean(),
+});
+export type AutostartAfterUpdateInput = z.infer<typeof autostartAfterUpdateInputSchema>;
+
+export const autostartAfterUpdateOutputSchema = z.object({
+	success: z.boolean(),
+	applied: autostartAfterUpdateInputSchema,
+});
+export type AutostartAfterUpdateOutput = z.infer<typeof autostartAfterUpdateOutputSchema>;
+
 // =============================================================================
 // Kiosk toggle state machine (DC-2 — docs/KIOSK_STATE_MACHINE.md)
 // =============================================================================

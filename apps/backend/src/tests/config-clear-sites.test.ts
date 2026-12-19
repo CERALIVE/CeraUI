@@ -70,7 +70,10 @@ import {
 } from "../modules/streaming/sources.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
 import { updateConfig, updateStatus } from "../modules/streaming/streaming.ts";
-import { setAutostart } from "../modules/streaming/streamloop/autostart.ts";
+import {
+	setAutostart,
+	setAutostartAfterUpdate,
+} from "../modules/streaming/streamloop/autostart.ts";
 import {
 	kioskStart,
 	kioskStop,
@@ -737,6 +740,13 @@ describe("through the device's other writers", () => {
 	test("autostart: set and reset are values, heard at the write", async () => {
 		expect(await heardFrom(() => setAutostart(true))).toEqual(["config"]);
 		expect(await heardFrom(() => setAutostart(false))).toEqual(["config"]);
+		expect(await heardFrom(() => setAutostartAfterUpdate(true))).toEqual([
+			"config",
+		]);
+		expect(getConfig()).toMatchObject({
+			autostart: false,
+			autostart_after_update: true,
+		});
 		expect(frames().at(-1)?.config).toMatchObject({ autostart: false });
 	});
 
