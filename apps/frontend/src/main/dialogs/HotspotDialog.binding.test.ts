@@ -2937,15 +2937,13 @@ describe("deferred Configure admission feedback", () => {
 				} else {
 					await vi.advanceTimersByTimeAsync(3000);
 				}
-				await restoreRealTimers();
-				await waitFor(() =>
-					expect(
-						screen.getByTestId("hotspot-editor-unavailable").textContent,
-					).toContain("update the device software"),
-				);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(
+					screen.getByTestId("hotspot-editor-unavailable").textContent,
+				).toContain("update the device software");
 				expect(configure).toHaveBeenCalledTimes(1);
 			} finally {
-				vi.useRealTimers();
+				await restoreRealTimers();
 			}
 		});
 	}
