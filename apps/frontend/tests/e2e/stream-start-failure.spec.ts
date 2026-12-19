@@ -29,6 +29,8 @@ interface WsHandle {
 	push: (frame: Frame) => void;
 	/** Takes every network link away, and keeps them away. */
 	holdLinksOff: () => void;
+	/** How many of the device's own link lists arrived since, each held off. */
+	heldTicks: () => number;
 }
 
 const LINKS_OFF: Frame = { eth0: { enabled: false } };
@@ -38,7 +40,7 @@ async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 	// Each netif frame lists every link, and the mock republishes its enabled ones every
 	// five seconds: one pushed frame alone is undone by the next tick.
 	let linksOff = false;
-	let replayLinks: (() => void) | undefined;
+	let heldTicks = 0;
 	await page.routeWebSocket((url) => url.pathname === '/ws', (ws) => {
 		route = ws;
 		const server = ws.connectToServer();
@@ -57,14 +59,14 @@ async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 			}
 			server.send(message);
 		});
-		const receive = (message: string | Buffer) => {
+		server.onMessage((message) => {
 			if (hooks.mutateInbound) {
 				const text = typeof message === 'string' ? message : message.toString();
 				try {
 					const frame = JSON.parse(text) as Frame;
-					if (frame.netif) {
-						replayLinks = () => receive(message);
-						if (linksOff) frame.netif = LINKS_OFF;
+					if (linksOff && frame.netif) {
+						frame.netif = LINKS_OFF;
+						heldTicks++;
 					}
 					const keep = hooks.mutateInbound(frame);
 					if (!keep) return;
@@ -75,17 +77,16 @@ async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 				}
 			}
 			ws.send(message);
-		};
-		server.onMessage(receive);
+		});
 	});
+	const push = (frame: Frame) => route?.send(JSON.stringify(frame));
 	return {
-		push: (frame: Frame) => route?.send(JSON.stringify(frame)),
+		push,
 		holdLinksOff: () => {
-			if (!replayLinks) throw new Error('the device has not listed its links yet');
 			linksOff = true;
-			// Replay the device's own tick, so every run proves the hold.
-			replayLinks();
+			push({ netif: LINKS_OFF });
 		},
+		heldTicks: () => heldTicks,
 	};
 }
 
@@ -552,6 +553,8 @@ test('Spanish retry feedback names the Live tab verbatim', async ({ page }) => {
 	await expect(page.getByTestId('live-bar').getByRole('button', {
 		name: 'Iniciar transmisión', exact: true,
 	})).toBeDisabled();
+	// Retry only after one such tick has arrived, so the hold is what keeps Start blocked.
+	await expect.poll(ws.heldTicks, { timeout: 12_000 }).toBeGreaterThan(0);
 	await page.getByRole('button', { name: 'Intentar de nuevo', exact: true }).press('Enter');
 	await expect(page.getByText('Esta acción ya no está disponible. Revisa el estado de la transmisión en Live.', { exact: true })).toBeVisible();
 });
