@@ -178,6 +178,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 		if (!again.ok) throw new Error("The bond was not published");
 		const retried = new PairedBond();
 		retried.published(rows, again.generation - 1);
+		retried.published(rows, again.generation);
 		let family: string | undefined;
 		setStartStreamDepsForTest({
 			spawnStreamingLoop: () => ({ proc: { pid: 1 } }) as never,

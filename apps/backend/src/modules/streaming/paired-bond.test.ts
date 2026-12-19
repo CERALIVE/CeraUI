@@ -175,10 +175,46 @@ test("the one retry waits for another address, and a new sender starts over", as
 		),
 	).toEqual([ipv4]);
 
-	bond.spawned(4);
+	bond.published([ipv6], 4);
+	bond.spawned();
 	expect(bond.family(ipv6.linkId, "eth0", "4")).toBe("IPv6");
 	expect(report(bond, ipv6, "4")).toBe(true);
 	// Back before any switch: the link keeps its address.
 	expect(report(bond, ipv6, "4", false)).toBe(false);
 	expect(await choose(ipv4, ipv6)).toEqual([ipv6]);
+});
+
+test("a socket proves its link from any map that held the same row", () => {
+	const wired = {
+		iface: "eth0",
+		linkId: mintLinkId("ifname:eth0"),
+		ip: "10.0.0.1",
+	};
+	const modem = {
+		iface: "usb0",
+		linkId: mintLinkId("ifname:usb0"),
+		ip: "2001:db8::1",
+	};
+	const bond = new PairedBond();
+	const family = (link: typeof wired, birth: string) =>
+		bond.family(link.linkId, link.iface, birth);
+	bond.published([wired], 1);
+	// Two refreshes before the sender reads either: it may open the modem from both.
+	bond.published([wired, modem], 2);
+	bond.published([wired, modem], 3);
+	expect(["1", "2", "3"].map((birth) => family(wired, birth))).toEqual([
+		"IPv4",
+		"IPv4",
+		"IPv4",
+	]);
+	expect(["1", "2", "3", "4", ""].map((birth) => family(modem, birth))).toEqual(
+		[undefined, "IPv6", "IPv6", undefined, undefined],
+	);
+
+	// The address changed: a socket from an older map is the old one.
+	bond.published([wired, { ...modem, ip: "2001:db8::2" }], 4);
+	expect(["3", "4"].map((birth) => family(modem, birth))).toEqual([
+		undefined,
+		"IPv6",
+	]);
 });

@@ -51,7 +51,9 @@ export class PairedBond {
 	private selected = new Map<string, BondEntry>();
 	private readonly retried = new Set<string>();
 	private readonly failed = new Set<string>();
+	/** The first map that held each link's current row, and the newest map. */
 	private readonly births = new Map<string, number>();
+	private newest = 0;
 
 	async choose(endpoint: SrtlaEndpoint, options: BondEntry[], route = routed) {
 		const available = await Promise.all(
@@ -94,22 +96,25 @@ export class PairedBond {
 			next.set(id, entry);
 		}
 		this.selected = next;
+		this.newest = generation;
 	}
 
-	/** A new sender process opens every socket against the map it starts with. */
-	spawned(generation: number) {
-		for (const id of this.selected.keys()) this.births.set(id, generation);
+	/** A new sender process has not timed out, or switched, anything yet. */
+	spawned() {
 		this.retried.clear();
 		this.failed.clear();
 	}
 
 	family(id: string, iface: string, birth: string | undefined) {
 		const entry = this.selected.get(id);
+		const first = this.births.get(id);
+		const map = Number(birth);
+		// Any map with this row proves the socket. Only an older one means the
+		// socket still uses what the row said before.
 		if (
-			!entry ||
-			entry.iface !== iface ||
-			!birth ||
-			birth !== String(this.births.get(id))
+			entry?.iface !== iface ||
+			first === undefined ||
+			!(map >= first && map <= this.newest)
 		)
 			return;
 		return isIpv6(entry) ? ("IPv6" as const) : ("IPv4" as const);

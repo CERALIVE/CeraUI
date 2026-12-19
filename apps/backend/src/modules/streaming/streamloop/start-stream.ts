@@ -416,8 +416,7 @@ export async function startStream(
 		// Begin ingesting srtla_send's per-uplink telemetry. Seed the conn_id->iface
 		// registry from the exact file srtla_send reads at spawn so tlm_id (file
 		// order) maps back to interface names.
-		if (admittedBond?.publication.ok)
-			pair?.spawned(admittedBond.publication.generation);
+		pair?.spawned();
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
 			senderPid: sender.proc.pid,
