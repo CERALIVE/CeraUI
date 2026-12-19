@@ -468,6 +468,8 @@ describe("ADR-003 publication protocol", () => {
 			});
 			await reloaded.promise;
 			expect(reload).toHaveBeenCalledTimes(1);
+			// Sent as published: a rewrite would give the new link another birth.
+			expect(prepare).toHaveBeenCalledTimes(2);
 		} finally {
 			stopFollowingNetworkChanges(2);
 			prepare.mockRestore();

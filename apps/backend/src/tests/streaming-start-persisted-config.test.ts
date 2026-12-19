@@ -22,6 +22,7 @@ import {
 	setMockHardware,
 } from "../modules/streaming/pipelines.ts";
 import { mergePersistedStartConfig } from "../modules/streaming/start-config-merge.ts";
+import { withStreamLaunchOwnership } from "../modules/streaming/stream-launch-ownership.ts";
 import { updateConfig } from "../modules/streaming/streaming.ts";
 
 const CAPS: GetCapabilitiesResult = {
@@ -322,5 +323,39 @@ test("a saved slot does not stop the destination from following its relay", asyn
 		selected_ingest_endpoint: "slot",
 		relay_server: "managed",
 		relay_account: "account",
+	});
+});
+
+test("recovery goes back to the slot a Start named, not to the saved address", async () => {
+	getConfig().selected_ingest_endpoint = "slot";
+	let launched: Awaited<ReturnType<typeof updateConfig>> | undefined;
+	await withStreamLaunchOwnership(
+		{
+			origin: "ui",
+			attemptId: "other",
+			generation: 1,
+			cancelled: () => false,
+			managed: {
+				id: "other-slot",
+				attemptId: "other",
+				streamid: "other-slot-stream",
+				endpoint: { host: "192.0.2.10", srtlaPort: 5010 },
+				current: () => true,
+			},
+		},
+		async () => {
+			launched = await updateConfig({ selected_ingest_endpoint: "other-slot" });
+		},
+	);
+	expect(launched?.snapshot).toMatchObject({
+		selected_ingest_endpoint: "other-slot",
+		srtla_addr: "192.0.2.10",
+		srtla_port: 5010,
+		srt_streamid: "other-slot-stream",
+	});
+	expect(getConfig()).toMatchObject({
+		selected_ingest_endpoint: "slot",
+		srtla_addr: "127.0.0.1",
+		srt_streamid: "persisted-stream",
 	});
 });

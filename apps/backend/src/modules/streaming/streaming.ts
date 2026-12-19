@@ -419,8 +419,21 @@ export async function updateConfig(
 	saveConfig();
 	broadcastConfig(config);
 
+	const managed = currentManagedLaunch();
 	const snapshot: RuntimeConfig = {
 		...params,
+		// A slot named without its address still carries the saved one, and a
+		// recovery without the hub would go there.
+		...(managed &&
+			managed.id !== saved.selected_ingest_endpoint &&
+			sameDestination(params, saved) && {
+				srtla_addr: managed.endpoint.host,
+				srtla_port: managed.endpoint.srtlaPort,
+				srt_streamid: managed.streamid,
+				relay_server: undefined,
+				relay_account: undefined,
+				relay_streamid_override: undefined,
+			}),
 		composition: params.composition ?? undefined,
 		video_codec: params.video_codec ?? undefined,
 	};

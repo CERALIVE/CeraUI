@@ -65,7 +65,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 				throw new Error("captured spawn");
 			},
 		});
-		const launch = (bond = new PairedBond()) =>
+		const launch = (bond: PairedBond | null = new PairedBond()) =>
 			withStreamLaunchOwnership(
 				{
 					origin: "ui",
@@ -78,7 +78,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 						current: () => true,
 						endpoint,
 						attemptId: "pair",
-						bond,
+						...(bond && { bond }),
 					},
 				},
 				async () => {
@@ -160,6 +160,12 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 		expect(args[2]).not.toContain("--receiver-ipv6");
 		expect(args[2]).not.toContain("--bind-map");
 		expect(await Bun.file(setup.ips_file).text()).toBe("192.0.2.88");
+
+		// The hub confirmed IPv4 only: a lost capability is withdrawn all the same.
+		withdrawn.mockClear();
+		probe.mockResolvedValue({ bindMap: true, bindMapSchemaVersion: 1 });
+		await expect(launch(null)).rejects.toThrow("captured spawn");
+		expect(withdrawn).toHaveBeenCalledTimes(1);
 
 		// A retried launch: the links were first published for an earlier sender.
 		probe.mockResolvedValue({
@@ -274,6 +280,8 @@ test("after a sender downgrade a new IPv6 address leaves the IPv4 bond alone", a
 		addressChanged?.();
 		await bond.refresh?.();
 		expect(prepare).toHaveBeenCalledTimes(2);
+		// Already queued when the downgrade lands.
+		addressChanged?.();
 		delete launch.bond;
 		addressChanged?.();
 		// Refreshes run in order, so one more means the address added none.

@@ -292,6 +292,11 @@ export async function startStream(
 	const bindDeps = defaultBindMapSpawnDeps(() => admittedBond);
 	const probe = await bindDeps.probe(srtlaSendExec);
 	assertStreamLaunchOwnership();
+	// Only a sender that had pairs gets a managed launch, so this one lost them.
+	if (managed && probe.bindMap && !probe.receiverPair) {
+		const { withdrawPair } = await import("../../remote-control/channel.ts");
+		withdrawPair();
+	}
 	if (
 		managed?.bond &&
 		(!probe.bindMap || !probe.receiverPair || !admittedBond?.publication.ok)
@@ -303,10 +308,6 @@ export async function startStream(
 					? "sender_pair_unavailable"
 					: "bind_map_unavailable",
 		});
-		if (probe.bindMap && !probe.receiverPair) {
-			const { withdrawPair } = await import("../../remote-control/channel.ts");
-			withdrawPair();
-		}
 		// Keep the confirmed IPv4 destination. The mixed IP file must never reach a legacy sender.
 		delete managed.bond;
 		const publication = await prepareSrtlaIpAddresses(srtlaAddr);

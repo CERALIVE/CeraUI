@@ -91,53 +91,61 @@ export function followNetworkChanges(
 	let refreshing = Promise.resolve();
 	let started = false;
 	let reloadOwed = false;
-	const refreshSrtlaIpAddresses = () => {
-		refreshing = refreshing.then(refreshBond);
+	let usable = true;
+	const enqueue = (work: () => void | Promise<void>) => {
+		refreshing = refreshing.then(async () => {
+			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			try {
+				await work();
+			} catch (error) {
+				logger.warn("Failed to refresh SRTLA IP addresses", { error });
+			}
+		});
 		return refreshing;
 	};
-	const refreshBond = async () => {
-		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-		try {
-			// `changed` is true for a MAPPING-ONLY republication too — moving a link
-			// from one interface to another leaves the IP bytes byte-identical, so a
-			// SIGHUP keyed on the list alone would skip the very reload that carries
-			// the new mapping.
-			const publication = await prepareSrtlaIpAddresses(
-				srtlaAddr,
-				undefined,
-				managed,
-				() => sessionResources?.generation === generation && ownsLaunch(),
-			);
-			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			// The next publication reports no change, so a reload that cannot go
-			// out yet has to be remembered: the sender may still be starting, and
-			// a pair never runs without its map.
-			reloadOwed ||= publication.changed;
-			const usable = publication.ok || managed?.bond === undefined;
-			if (reloadOwed && usable && (started || getIsStreaming())) {
-				restartSrtla();
-				reloadOwed = false;
-			}
-		} catch (error) {
-			logger.warn("Failed to refresh SRTLA IP addresses", { error });
-		}
+	const reloadIfOwed = () => {
+		if (!reloadOwed || !usable || !(started || getIsStreaming())) return;
+		restartSrtla();
+		reloadOwed = false;
 	};
+	const refreshBond = async () => {
+		// `changed` is true for a MAPPING-ONLY republication too — moving a link
+		// from one interface to another leaves the IP bytes byte-identical, so a
+		// SIGHUP keyed on the list alone would skip the very reload that carries
+		// the new mapping.
+		const publication = await prepareSrtlaIpAddresses(
+			srtlaAddr,
+			undefined,
+			managed,
+			() => sessionResources?.generation === generation && ownsLaunch(),
+		);
+		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+		// The next publication reports no change, so a reload that cannot go out
+		// yet has to be remembered: the sender may still be starting, and a pair
+		// never runs without its map.
+		reloadOwed ||= publication.changed;
+		usable = publication.ok || managed?.bond === undefined;
+		reloadIfOwed();
+	};
+	const refreshSrtlaIpAddresses = () => enqueue(refreshBond);
 	const removeNetifListener = onNetworkInterfacesChange(
 		refreshSrtlaIpAddresses,
 	);
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
 	const removeIpv6Listener =
 		bond &&
-		onIpv6AddressChange(() => {
-			// A sender downgrade leaves an IPv4 bond behind.
-			if (managed.bond) void refreshSrtlaIpAddresses();
-		});
+		onIpv6AddressChange(() =>
+			enqueue(async () => {
+				// A sender downgrade leaves an IPv4 bond behind.
+				if (managed.bond) await refreshBond();
+			}),
+		);
 	if (bond) bond.refresh = refreshSrtlaIpAddresses;
 	sessionResources = {
 		generation,
 		senderStarted: () => {
 			started = true;
-			if (reloadOwed) void refreshSrtlaIpAddresses();
+			void enqueue(reloadIfOwed);
 		},
 		removeNetworkInterfacesChangeListener: () => {
 			if (bond) bond.refresh = undefined;
