@@ -642,7 +642,8 @@ async function save() {
 					/>
 					<Button
 						aria-label={showKey ? m["advanced.hideRemoteKey"]() : m["advanced.showRemoteKey"]()}
-						class="absolute end-1 top-1/2 size-8 -translate-y-1/2 rounded-md"
+						class="password-reveal size-8 rounded-md"
+						data-touch-target="hit-area"
 						onclick={() => (showKey = !showKey)}
 						size="icon"
 						type="button"

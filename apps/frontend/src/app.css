@@ -361,6 +361,13 @@
 	inset-inline: min(0px, calc((100% - var(--touch-target-min)) / 2));
 }
 
+/* Keep centering outside the utility layer so Button's active translate-y-px
+   cannot move the hit area out from under a held pointer. */
+.password-reveal {
+	@apply absolute end-1 top-1/2 transition-none;
+	translate: 0 -50%;
+}
+
 /* ── Global Base ──────────────────────────────── */
 
 @layer base {
