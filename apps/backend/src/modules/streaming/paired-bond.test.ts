@@ -62,6 +62,40 @@ test("only preferred global unicast addresses are eligible", () => {
 	]);
 });
 
+function report(
+	bond: PairedBond,
+	link: { iface: string; linkId: string },
+	birth_map: string,
+	timed_out = true,
+) {
+	return bond.observe({
+		mode: "enhanced",
+		links: [
+			{
+				conn_id: 0,
+				iface: link.iface,
+				link_id: link.linkId,
+				connected: !timed_out,
+				timed_out,
+				bind_observation: {
+					generation: "1",
+					dev: "1",
+					inode: "2",
+					ifindex: "3",
+					birth_map,
+				},
+				window: 0,
+				in_flight: 0,
+				rtt_ms: 0,
+				nak_count: 0,
+				bitrate_bytes_per_sec: 0,
+				base_score: 0,
+				quality_multiplier: 1,
+			},
+		],
+	});
+}
+
 test("one row per modem; prefer IPv4, keep a working IPv6 incumbent, retry only a timed-out current socket", async () => {
 	const first = {
 		iface: "eth0",
@@ -91,33 +125,7 @@ test("one row per modem; prefer IPv4, keep a working IPv6 incumbent, retry only 
 	expect(await choose()).toEqual([first, second]);
 	expect(await choose(first.ip)).toEqual([alternate, second]);
 	bond.published([first, second], 1);
-	const observe = (birth_map: string) =>
-		bond.observe({
-			mode: "enhanced",
-			links: [
-				{
-					conn_id: 0,
-					iface: first.iface,
-					link_id: first.linkId,
-					connected: false,
-					timed_out: true,
-					bind_observation: {
-						generation: "1",
-						dev: "1",
-						inode: "2",
-						ifindex: "3",
-						birth_map,
-					},
-					window: 0,
-					in_flight: 0,
-					rtt_ms: 0,
-					nak_count: 0,
-					bitrate_bytes_per_sec: 0,
-					base_score: 0,
-					quality_multiplier: 1,
-				},
-			],
-		});
+	const observe = (birth_map: string) => report(bond, first, birth_map);
 	expect(observe("2")).toBe(false);
 	expect(observe("1")).toBe(true);
 	expect(await choose()).toEqual([alternate, second]);
@@ -127,4 +135,30 @@ test("one row per modem; prefer IPv4, keep a working IPv6 incumbent, retry only 
 	expect(bond.family(second.linkId, "eth1", "1")).toBe("IPv6");
 	expect(observe("2")).toBe(false);
 	expect(await choose()).toEqual([alternate, second]);
+});
+
+test("the one retry waits for another address, and a new sender starts over", async () => {
+	const ipv4 = {
+		iface: "eth0",
+		linkId: mintLinkId("ifname:eth0"),
+		ip: "10.0.0.1",
+	};
+	const ipv6 = { ...ipv4, ip: "2001:db8::1" };
+	const bond = new PairedBond();
+	const choose = (...rows: (typeof ipv4)[]) =>
+		bond.choose(vectors.endpointPair, rows, async () => true);
+	bond.published([ipv4], 1);
+	expect(report(bond, ipv4, "1")).toBe(true);
+	bond.published(await choose(ipv4), 2);
+	expect(report(bond, ipv4, "1")).toBe(false);
+	expect(await choose(ipv4, ipv6)).toEqual([ipv6]);
+	bond.published([ipv6], 3);
+	expect(report(bond, ipv6, "3")).toBe(false);
+
+	bond.spawned(4);
+	expect(bond.family(ipv6.linkId, "eth0", "4")).toBe("IPv6");
+	expect(report(bond, ipv6, "4")).toBe(true);
+	// Back before any switch: the link keeps its address.
+	expect(report(bond, ipv6, "4", false)).toBe(false);
+	expect(await choose(ipv4, ipv6)).toEqual([ipv6]);
 });

@@ -77,15 +77,7 @@ export async function prepareSrtlaIpAddresses(
 	const rosterCurrent = bond && captureBond(options, eligible);
 	const entries = bond ? await bond.choose(managed.endpoint, options) : options;
 	if (entries.length === 0) {
-		if (managed)
-			throw new StreamStartFailure(
-				typedStartFailure(
-					managed.attemptId,
-					"params",
-					"start_invalid",
-					"relay_family_unavailable",
-				),
-			);
+		if (managed) throw familyUnavailable(managed.attemptId);
 		throw new Error("no_available_network_connections");
 	}
 	const current = rosterCurrent ?? captureBond(entries, eligible);
@@ -93,6 +85,20 @@ export async function prepareSrtlaIpAddresses(
 		entries,
 		() => owns() && managed?.bond === bond && current(),
 	);
+	// The old list is still on disk, and it may name the other address family.
+	if (managed && !publication.ok && publication.reason === "ips_write_failed")
+		throw familyUnavailable(managed.attemptId);
 	if (bond && publication.ok) bond.published(entries, publication.generation);
 	return publication;
+}
+
+function familyUnavailable(attemptId: string): StreamStartFailure {
+	return new StreamStartFailure(
+		typedStartFailure(
+			attemptId,
+			"params",
+			"start_invalid",
+			"relay_family_unavailable",
+		),
+	);
 }

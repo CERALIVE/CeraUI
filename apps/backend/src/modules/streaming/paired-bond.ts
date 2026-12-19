@@ -81,11 +81,20 @@ export class PairedBond {
 			const id = entry.linkId;
 			if (!id) continue;
 			const before = this.selected.get(id);
-			if (before?.ip !== entry.ip || before.iface !== entry.iface)
+			if (before?.ip !== entry.ip || before.iface !== entry.iface) {
 				this.births.set(id, generation);
+				// Only a switch that happened spends the one retry.
+				if (this.failed.delete(id) && before) this.retried.add(id);
+			}
 			next.set(id, entry);
 		}
 		this.selected = next;
+	}
+
+	/** A new sender process opens every socket against the map it starts with. */
+	spawned(generation: number) {
+		for (const id of this.selected.keys()) this.births.set(id, generation);
+		this.retried.clear();
 		this.failed.clear();
 	}
 
@@ -109,13 +118,14 @@ export class PairedBond {
 				!id ||
 				!row.iface ||
 				this.retried.has(id) ||
-				!row.timed_out ||
 				!this.family(id, row.iface, row.bind_observation?.birth_map)
 			)
 				continue;
-			this.retried.add(id);
-			this.failed.add(id);
-			retry = true;
+			if (!row.timed_out) this.failed.delete(id);
+			else if (!this.failed.has(id)) {
+				this.failed.add(id);
+				retry = true;
+			}
 		}
 		if (retry) this.refresh?.();
 		return retry;

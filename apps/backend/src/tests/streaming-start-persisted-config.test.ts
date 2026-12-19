@@ -116,6 +116,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	delete getConfig().selected_ingest_endpoint;
 	Object.assign(getConfig(), previousConfig);
 	setRelaysCacheMock(previousRelays);
 	if (configFile === undefined) await rm("config.json", { force: true });
@@ -283,4 +284,33 @@ test("an invalid effective persisted config still fails validation", async () =>
 	if (!(failure instanceof Error))
 		throw new Error("expected updateConfig to fail");
 	expect(failure.message).toContain("Invalid audio delay");
+});
+
+test("the saved slot stays with its destination and goes with another one", async () => {
+	getConfig().selected_ingest_endpoint = "slot";
+	await updateConfig({ srtla_addr: "127.0.0.1", srtla_port: 5000 });
+	expect(getConfig().selected_ingest_endpoint).toBe("slot");
+
+	const other = await updateConfig({
+		srtla_addr: "127.0.0.2",
+		srtla_port: 5000,
+		srt_streamid: "other-stream",
+	});
+	expect(other.snapshot.selected_ingest_endpoint).toBeUndefined();
+	expect(getConfig().selected_ingest_endpoint).toBeUndefined();
+});
+
+test("a saved slot does not stop the destination from following its relay", async () => {
+	Object.assign(getConfig(), {
+		selected_ingest_endpoint: "slot",
+		srtla_addr: "127.0.0.3",
+		srtla_port: 7000,
+		srt_streamid: "managed-stream",
+	});
+	await updateConfig({});
+	expect(getConfig()).toMatchObject({
+		selected_ingest_endpoint: "slot",
+		relay_server: "managed",
+		relay_account: "account",
+	});
 });

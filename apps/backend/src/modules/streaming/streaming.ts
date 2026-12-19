@@ -398,8 +398,15 @@ export async function updateConfig(
 		config.relay_account = undefined;
 	}
 
+	const slot = params.selected_ingest_endpoint || undefined;
 	if (
-		!params.selected_ingest_endpoint &&
+		slot !== saved.selected_ingest_endpoint &&
+		config.selected_ingest_endpoint === saved.selected_ingest_endpoint
+	)
+		config.selected_ingest_endpoint = slot;
+
+	if (
+		!currentManagedLaunch() &&
 		(!params.relay_server || !params.relay_account)
 	) {
 		convertManualToRemoteRelay();

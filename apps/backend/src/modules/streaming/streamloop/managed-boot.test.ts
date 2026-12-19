@@ -6,6 +6,7 @@ import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtu
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
 import { getConfig } from "../../config.ts";
+import * as channel from "../../remote-control/channel.ts";
 import {
 	initControlChannel,
 	isConnected,
@@ -13,6 +14,10 @@ import {
 import * as pairedBond from "../paired-bond.ts";
 import { initPipelines } from "../pipelines.ts";
 import * as srtla from "../srtla.ts";
+import {
+	StreamStartFailure,
+	typedStartFailure,
+} from "../start-failure-taxonomy.ts";
 import { runStreamRestoration } from "../stream-restoration.ts";
 import * as orchestrator from "../stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../stream-session-production.ts";
@@ -207,5 +212,47 @@ test("a legacy sender keeps waiting for IPv4 when only IPv6 is up at boot", asyn
 	} finally {
 		for (const spy of spies) spy.mockRestore();
 		config.selected_ingest_endpoint = saved;
+	}
+});
+
+test("a Start that names another destination never asks for the saved slot's relay", async () => {
+	const config = getConfig();
+	const saved = { ...config };
+	const ask = spyOn(channel, "prepareManagedRelay").mockResolvedValue(
+		undefined,
+	);
+	const runtime = spyOn(
+		streamSessionProductionDeps,
+		"queryRuntime",
+	).mockResolvedValue("idle");
+	const start = (requested: { srtla_addr?: string; max_br?: number }) =>
+		orchestrator.startStreamSession({
+			origin: "ui",
+			requested,
+			launch: async ({ attemptId }) => {
+				throw new StreamStartFailure(
+					typedStartFailure(attemptId, "params", "start_invalid"),
+				);
+			},
+		});
+	try {
+		Object.assign(config, {
+			relay_protocol: "srtla",
+			selected_ingest_endpoint: "slot-example",
+			relay_server: undefined,
+			relay_account: undefined,
+			srtla_addr: "192.0.2.55",
+			srtla_port: 5001,
+			srt_streamid: "fixture-stream",
+		});
+		await start({ srtla_addr: "192.0.2.99" });
+		expect(ask).not.toHaveBeenCalled();
+		await start({ max_br: 4000 });
+		expect(ask).toHaveBeenCalledWith("slot-example");
+	} finally {
+		ask.mockRestore();
+		runtime.mockRestore();
+		for (const key of Object.keys(config)) Reflect.deleteProperty(config, key);
+		Object.assign(config, saved);
 	}
 });

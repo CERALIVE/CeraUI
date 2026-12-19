@@ -32,11 +32,13 @@ The backend negotiates v1 only after a positive `--capabilities-json` probe
 for both the pair and the v1 bind map. Only the authenticated control channel's
 correlated prepare response supplies a pair. A candidate alone never supplies
 IPv6. Before negotiation (including boot before the first slot push), Start
-keeps the existing saved destination. A current withdrawal, invalid advertised
+keeps the existing saved destination. Without support on both sides the slot
+list is never consulted, and an IPv6-only address change reaches no one. A current withdrawal, invalid advertised
 set or explicit denial never authorizes that fallback. A six-second timeout
 or unknown command uses the current automatic IPv4. If the sender or map loses
 pair support before spawn, rebuild an IPv4-only source list for the confirmed
 receiver. Refuse if no such link exists. Source changes reload the same process,
-not a new destination.
+not a new destination. A link whose socket times out changes family once per
+sender process, and only when its other address has a route.
 The selected endpoint pair is not saved in stream preferences.
 

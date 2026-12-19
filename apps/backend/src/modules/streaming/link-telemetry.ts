@@ -58,6 +58,7 @@ import {
 	watchTelemetry,
 } from "@ceraui/srtla-send/telemetry";
 import { logger } from "../../helpers/logger.ts";
+import { setIpv6LinkUser } from "../network/network-interfaces.ts";
 import { projectRemoteStatus } from "../remote/remote-status.ts";
 import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 import {
@@ -200,8 +201,13 @@ let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
+function setReceiverBond(bond: PairedBond | undefined): void {
+	receiverBond = bond;
+	setIpv6LinkUser("stream", bond !== undefined);
+}
+
 function retireControlSession(): void {
-	receiverBond = undefined;
+	setReceiverBond(undefined);
 	controlSession++;
 	clearTimeout(controlRetry);
 	controlRetry = undefined;
@@ -343,7 +349,7 @@ export function startLinkTelemetry(
 	lastTickFresh = false;
 	lastReadMs = 0;
 	bindAdapterLeasesToSender(opts.senderPid);
-	receiverBond = opts.receiverBond;
+	setReceiverBond(opts.receiverBond);
 	wifiProofRequired =
 		opts.senderPid !== undefined || opts.senderExecutable !== undefined;
 	if (opts.senderExecutable !== undefined) {

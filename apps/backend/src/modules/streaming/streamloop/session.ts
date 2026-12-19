@@ -22,7 +22,10 @@
 
 import type WebSocket from "ws";
 import { logger } from "../../../helpers/logger.ts";
-import { onNetworkInterfacesChange } from "../../network/network-interfaces.ts";
+import {
+	onIpv6AddressChange,
+	onNetworkInterfacesChange,
+} from "../../network/network-interfaces.ts";
 import { onUsbNetScanCommitted } from "../../network/router-cellular-scan.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { sendStatus } from "../../ui/status.ts";
@@ -85,6 +88,7 @@ export function followNetworkChanges(
 	const bond = managed?.bond;
 	sessionResources?.removeNetworkInterfacesChangeListener();
 	let refreshing = Promise.resolve();
+	let reloadOwed = false;
 	const refreshSrtlaIpAddresses = () => {
 		refreshing = refreshing.then(refreshBond);
 		return refreshing;
@@ -103,8 +107,11 @@ export function followNetworkChanges(
 				() => sessionResources?.generation === generation && ownsLaunch(),
 			);
 			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			if (managed?.bond && !publication.ok) return;
-			if (publication.changed && getIsStreaming()) restartSrtla();
+			const changed = publication.changed || reloadOwed;
+			// A pair never runs without its map. The next good one reports no
+			// change, so the reload this one skipped has to be remembered.
+			reloadOwed = changed && managed?.bond !== undefined && !publication.ok;
+			if (changed && !reloadOwed && getIsStreaming()) restartSrtla();
 		} catch (error) {
 			logger.warn("Failed to refresh SRTLA IP addresses", { error });
 		}
@@ -113,6 +120,8 @@ export function followNetworkChanges(
 		refreshSrtlaIpAddresses,
 	);
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
+	const removeIpv6Listener =
+		bond && onIpv6AddressChange(refreshSrtlaIpAddresses);
 	if (bond) bond.refresh = refreshSrtlaIpAddresses;
 	sessionResources = {
 		generation,
@@ -120,6 +129,7 @@ export function followNetworkChanges(
 			if (bond) bond.refresh = undefined;
 			removeNetifListener();
 			removeScanListener();
+			removeIpv6Listener?.();
 		},
 	};
 }

@@ -14,6 +14,7 @@ import {
 	type StartFailureClass,
 	type StartResult,
 	type StopResult,
+	type StreamingConfigInput,
 } from "@ceraui/rpc/schemas";
 
 import { logger } from "../../helpers/logger.ts";
@@ -52,6 +53,10 @@ import {
 	noteOperatorStopIntent,
 } from "./operator-stop-intent.ts";
 import type { PairedBond } from "./paired-bond.ts";
+import {
+	managedSlot,
+	mergePersistedStartConfig,
+} from "./start-config-merge.ts";
 import {
 	classifyStartFailure,
 	type RetryPolicy,
@@ -122,6 +127,8 @@ type SessionStartResult = StartResult & {
 
 export type StreamStartRequest = {
 	readonly restoreSlot?: string | undefined;
+	/** What an operator's Start asks for over the saved config. */
+	readonly requested?: StreamingConfigInput;
 	readonly prepareManaged?: (
 		attemptId: string,
 	) => Promise<ManagedLaunch | undefined>;
@@ -331,6 +338,7 @@ type ActiveAttempt = {
 	cancelFacts?: StopFacts;
 	cancelStop?: Promise<boolean>;
 	cancelRetryWait?: () => void;
+	cancelPrepare?: () => void;
 	/** The cancelling Stop's restart claim, granted at this Start's Idle. */
 	claimRestart?: ClaimRestart | undefined;
 	/** Settles once this Start returned and released its lifecycle lease. */
@@ -894,7 +902,13 @@ export function createStreamSessionOrchestrator(
 			}
 			if (request.prepareManaged) {
 				try {
-					managed = await request.prepareManaged(attemptId);
+					// The hub has seconds to answer; a Stop must not hold the lease for it.
+					const cut = Promise.withResolvers<undefined>();
+					attempt.cancelPrepare = () => cut.resolve(undefined);
+					managed = await Promise.race([
+						request.prepareManaged(attemptId),
+						cut.promise,
+					]);
 				} catch (error) {
 					if (attempt.cancelled || active !== attempt)
 						return cancelledStart(attempt);
@@ -1514,6 +1528,7 @@ export function createStreamSessionOrchestrator(
 			active.cancelFacts = facts;
 			active.claimRestart = claimRestart;
 			active.cancelRetryWait?.();
+			active.cancelPrepare?.();
 			if (!active.launchAdmitted) {
 				const idle = ownership.invalidate();
 				if (transition("idle")) {
@@ -2232,8 +2247,11 @@ export function startStreamSession(
 			let id = request.restoreSlot;
 			if (request.origin !== "restoration") {
 				const config = (await import("../config.ts")).getConfig();
-				if (config.relay_protocol && config.relay_protocol !== "srtla") return;
-				id = config.selected_ingest_endpoint;
+				id = managedSlot(
+					request.requested
+						? mergePersistedStartConfig(config, request.requested)
+						: config,
+				);
 			}
 			if (!id) return;
 			const { prepareManagedRelay } = await import(

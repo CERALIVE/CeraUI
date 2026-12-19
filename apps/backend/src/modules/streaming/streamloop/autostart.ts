@@ -34,6 +34,7 @@ import { sourceOptions } from "../paired-bond.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
+import { managedSlot } from "../start-config-merge.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
@@ -101,7 +102,7 @@ export async function autoStartStream(
 	}
 
 	// If no interfaces are available, retry later as we won't be able to stream yet
-	const slot = getConfig().selected_ingest_endpoint;
+	const slot = managedSlot(getConfig());
 	if (
 		genSrtlaIpList().length < 1 &&
 		!(slot && sourceOptions().length > 0 && (await ipv6AloneIsEnough(slot)))

@@ -308,11 +308,7 @@ export async function startStream(
 		const publication = await prepareSrtlaIpAddresses(srtlaAddr);
 		assertStreamLaunchOwnership();
 		admittedBond = getLastPublishedBond();
-		if (
-			!admittedBond ||
-			admittedBond.publication !== publication ||
-			(!publication.ok && publication.reason === "ips_write_failed")
-		)
+		if (!admittedBond || admittedBond.publication !== publication)
 			throw new StreamStartFailure(
 				typedStartFailure(
 					attemptId,
@@ -415,6 +411,8 @@ export async function startStream(
 		// Begin ingesting srtla_send's per-uplink telemetry. Seed the conn_id->iface
 		// registry from the exact file srtla_send reads at spawn so tlm_id (file
 		// order) maps back to interface names.
+		if (admittedBond?.publication.ok)
+			pair?.spawned(admittedBond.publication.generation);
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
 			senderPid: sender.proc.pid,

@@ -856,6 +856,28 @@ export function onNetworkInterfacesChange(callback: () => void) {
 	};
 }
 
+/**
+ * IPv6-only changes, kept apart from {@link onNetworkInterfacesChange}: an IPv4
+ * bond must not republish, or lose a launch, because an address rotated.
+ */
+export function onIpv6AddressChange(callback: () => void) {
+	networkInterfacesEventEmitter.on("ipv6", callback);
+
+	return () => {
+		networkInterfacesEventEmitter.off("ipv6", callback);
+	};
+}
+
+const ipv6LinkUsers = new Set<"relay" | "stream">();
+
+/** Who can put an IPv6 link to work: a negotiated relay, or a live paired sender. */
+export function setIpv6LinkUser(user: "relay" | "stream", uses: boolean): void {
+	if (ipv6LinkUsers.has(user) === uses) return;
+	if (uses) ipv6LinkUsers.add(user);
+	else ipv6LinkUsers.delete(user);
+	broadcastNetif();
+}
+
 export function getNetworkInterfaces() {
 	return netif;
 }
@@ -1054,6 +1076,7 @@ function publishIfconfigEntries(
 	const previousIfnames = new Set(Object.keys(netif));
 	const firstSnapshot = !hasNetifSnapshot();
 	let intsChanged = false;
+	let ipv6Changed = false;
 	let wifiIncarnationChanged = false;
 	const newInterfaces: Record<string, NetworkInterface> = {};
 	const nonRunningMacs = new Map<string, string>();
@@ -1174,12 +1197,10 @@ function publishIfconfigEntries(
 			}
 
 			// Detect interfaces that are new or with a different address
-			if (
-				!netif[name] ||
-				netif[name].ip !== inetAddr ||
-				netif[name].ipv6 !== ipv6
-			) {
+			if (!netif[name] || netif[name].ip !== inetAddr) {
 				intsChanged = true;
+			} else if (netif[name].ipv6 !== ipv6) {
+				ipv6Changed = true;
 			}
 		} catch (err) {
 			logger.error(`Error parsing ifconfig: ${err}`);
@@ -1238,7 +1259,10 @@ function publishIfconfigEntries(
 			!int.identitySettled &&
 			!isBondIdentityPending(name, int)
 		) {
-			if (int.usb || previousNetif[name]?.busUnreadable) released = true;
+			if (int.usb || previousNetif[name]?.busUnreadable) {
+				if (int.ip) released = true;
+				else ipv6Changed = true;
+			}
 			int.identitySettled = true;
 		}
 	}
@@ -1246,6 +1270,9 @@ function publishIfconfigEntries(
 		triggerNetworkInterfacesChange();
 		if (intsChanged || firstSnapshot) notifyTopologyChange();
 		if (released) broadcastNetif();
+	} else if (ipv6Changed) {
+		networkInterfacesEventEmitter.emit("ipv6");
+		broadcastNetif();
 	}
 
 	// Reconcile + broadcast (covers throughput-only deltas too); no-op when the
@@ -1522,12 +1549,13 @@ export function netIfBuildMsg() {
 		if (!networkInterface) continue;
 
 		const entry: NetworkInterfaceResponseMessage[string] = {
-			...(networkInterface.ipv6 && {
-				ipv6Eligible: isBondCandidate(i, {
-					...networkInterface,
-					ip: networkInterface.ipv6,
+			...(networkInterface.ipv6 &&
+				ipv6LinkUsers.size > 0 && {
+					ipv6Eligible: isBondCandidate(i, {
+						...networkInterface,
+						ip: networkInterface.ipv6,
+					}),
 				}),
-			}),
 			...(networkInterface.ip !== undefined ? { ip: networkInterface.ip } : {}),
 			tp: networkInterface.tp,
 			enabled: isBondCandidate(i, networkInterface),

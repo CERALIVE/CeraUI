@@ -9,11 +9,26 @@ import { setup } from "../../setup.ts";
 import { resetBindMapWriter } from "../bind-map-writer.ts";
 import { PairedBond } from "../paired-bond.ts";
 import { setPreviewEncodeReplayTransport } from "../preview-encode-replay.ts";
+import * as srtla from "../srtla.ts";
 import { publishSrtlaBond, resetPublishedBond } from "../srtla.ts";
 import * as capabilities from "../srtla-capabilities.ts";
 import { acceptStartAudio } from "../start-audio.ts";
 import { withStreamLaunchOwnership } from "../stream-launch-ownership.ts";
+import * as streaming from "../streaming.ts";
+import {
+	followNetworkChanges,
+	stopFollowingNetworkChanges,
+} from "./session.ts";
+import * as preparation from "./srtla-ip-preparation.ts";
 import { setStartStreamDepsForTest, startStream } from "./start-stream.ts";
+
+const managed = {
+	id: "slot",
+	streamid: "fixture",
+	current: () => true,
+	endpoint: DUAL_STACK_FIXTURES.endpointPair,
+	attemptId: "pair",
+};
 
 test("the app spawns with a pinned pair and current map, never a mixed list after a sender downgrade", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "paired-start-"));
@@ -47,7 +62,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 				throw new Error("captured spawn");
 			},
 		});
-		const launch = () =>
+		const launch = (bond = new PairedBond()) =>
 			withStreamLaunchOwnership(
 				{
 					origin: "ui",
@@ -60,7 +75,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 						current: () => true,
 						endpoint,
 						attemptId: "pair",
-						bond: new PairedBond(),
+						bond,
 					},
 				},
 				async () => {
@@ -140,6 +155,33 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 		expect(args[2]).not.toContain("--receiver-ipv6");
 		expect(args[2]).not.toContain("--bind-map");
 		expect(await Bun.file(setup.ips_file).text()).toBe("192.0.2.88");
+
+		// A retried launch: the links were first published for an earlier sender.
+		probe.mockResolvedValue({
+			bindMap: true,
+			bindMapSchemaVersion: 1,
+			receiverPair: true,
+		});
+		const rows = [{ linkId: "wired", iface: "eth0", ip: "192.0.2.77" }];
+		const again = await publishSrtlaBond(rows, () => true);
+		if (!again.ok) throw new Error("The bond was not published");
+		const retried = new PairedBond();
+		retried.published(rows, again.generation - 1);
+		let family: string | undefined;
+		setStartStreamDepsForTest({
+			spawnStreamingLoop: () => ({ proc: { pid: 1 } }) as never,
+			stopProcessAndWait: (async () => {}) as never,
+			startLinkTelemetry: (_file, _ips, options) => {
+				family = options?.receiverBond?.family(
+					"wired",
+					"eth0",
+					String(again.generation),
+				);
+				throw new Error("captured telemetry");
+			},
+		});
+		await expect(launch(retried)).rejects.toThrow("captured telemetry");
+		expect(family).toBe("IPv4");
 	} finally {
 		for (const key of Object.keys(interfaces))
 			Reflect.deleteProperty(interfaces, key);
@@ -154,4 +196,68 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 		resetBindMapWriter();
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("a reload skipped for a failed map is made up once a map is saved", async () => {
+	const bond = new PairedBond();
+	const prepare = spyOn(preparation, "prepareSrtlaIpAddresses");
+	const reload = spyOn(srtla, "restartSrtla").mockImplementation(() => {});
+	const live = spyOn(streaming, "getIsStreaming").mockReturnValue(true);
+	const saved = {
+		ok: true,
+		changed: false,
+		generation: 2,
+		sidecarPath: "map",
+	} as const;
+	try {
+		await withStreamLaunchOwnership(
+			{
+				origin: "ui",
+				attemptId: "pair",
+				generation: 7,
+				cancelled: () => false,
+				managed: { ...managed, bond },
+			},
+			async () => followNetworkChanges(managed.endpoint.host, 7),
+		);
+		prepare.mockResolvedValueOnce({
+			ok: false,
+			changed: true,
+			reason: "sidecar_write_failed",
+		});
+		await bond.refresh?.();
+		expect(reload).toHaveBeenCalledTimes(0);
+		prepare.mockResolvedValue(saved);
+		await bond.refresh?.();
+		expect(reload).toHaveBeenCalledTimes(1);
+		await bond.refresh?.();
+		expect(reload).toHaveBeenCalledTimes(1);
+	} finally {
+		stopFollowingNetworkChanges(7);
+		prepare.mockRestore();
+		reload.mockRestore();
+		live.mockRestore();
+	}
+});
+
+test("a managed launch refuses to run on a link list it could not replace", async () => {
+	await expect(
+		preparation.prepareSrtlaIpAddresses(
+			managed.endpoint.host,
+			{
+				isLocal: () => false,
+				localList: () => [],
+				bondedList: () => [
+					{ linkId: "wired", iface: "eth0", ip: "192.0.2.77" },
+				],
+				writeList: async () => ({
+					ok: false,
+					reason: "ips_write_failed",
+					changed: false,
+				}),
+			},
+			managed,
+			() => true,
+		),
+	).rejects.toMatchObject({ failure: { code: "relay_family_unavailable" } });
 });

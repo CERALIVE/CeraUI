@@ -74,6 +74,7 @@ import {
 } from "./armed-stream-marker.ts";
 import { captureOperatorStopIntent } from "./operator-stop-intent.ts";
 import { awaitRecoveryBarrier } from "./recovery-barrier.ts";
+import { managedSlot } from "./start-config-merge.ts";
 import {
 	getStreamSessionSnapshot,
 	reconcileStreamSession,
@@ -267,10 +268,7 @@ async function defaultLaunch(
 	let preparedAddress: string | undefined;
 	const starting = startStreamSession({
 		origin: "restoration",
-		restoreSlot:
-			!config.relay_protocol || config.relay_protocol === "srtla"
-				? config.selected_ingest_endpoint
-				: undefined,
+		restoreSlot: managedSlot(config),
 		admissionCurrent: () => current() && readEligibleConfig() !== undefined,
 		launch: async ({ attemptId, generation }) => {
 			const admittedConfig = current() ? readEligibleConfig() : undefined;

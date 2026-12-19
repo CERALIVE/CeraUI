@@ -108,3 +108,30 @@ test("throwing D8 admission unwinds pending state and the real lifecycle lease",
 	expect(session.snapshot().state).toBe("idle");
 	expect(isLifecycleHeld()).toBe(false);
 });
+
+test("Stop does not keep the lease waiting for a relay that has not answered", async () => {
+	const asked = Promise.withResolvers<void>();
+	let launches = 0;
+	const session = createStreamSessionOrchestrator({
+		createAttemptId: () => "unanswered-relay",
+		setStreamingStatus: () => {},
+		stopRuntime: async () => {},
+		queryRuntime: async () => "idle",
+		admitLifecycle: () => tryAcquireLifecycle("streaming"),
+	});
+	const start = session.start({
+		origin: "ui",
+		prepareManaged: () => {
+			asked.resolve();
+			return new Promise(() => {});
+		},
+		launch: async () => {
+			launches += 1;
+		},
+	});
+	await asked.promise;
+	expect(await session.stop("operator")).toEqual({ result: "stopped" });
+	expect((await start).result).toBe("cancelled");
+	expect(isLifecycleHeld()).toBe(false);
+	expect(launches).toBe(0);
+});

@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
 import { buildSrtlaSendArgs } from "@ceraui/srtla-send/sender";
+import * as network from "../network/network-interfaces.ts";
 import { initControlChannel, prepareManagedRelay } from "./channel.ts";
 import {
 	DOWNSTREAM_COMMAND_TYPES,
@@ -36,13 +37,19 @@ test.each([true, false])(
 		let open: () => void = () => {};
 		let close: () => void = () => {};
 		let deliver: (data: string) => void = () => {};
+		const links = spyOn(network, "setIpv6LinkUser");
+		// The channel loads the module on demand; this import settles after its.
+		const told = async () => {
+			await import("../network/network-interfaces.ts");
+			return links.mock.calls;
+		};
 		try {
 			await initControlChannel({
 				canDial: () => true,
 				probePair: async () => supported,
 				getControlToken: () => "fixture",
 				verifyToken: () => ({}),
-				getConfig: () => ({}),
+				getConfig: () => ({ selected_ingest_endpoint: "slot-example" }),
 				resolveEndpoint: () => ({
 					url: "wss://example.test",
 					host: "example.test",
@@ -88,6 +95,7 @@ test.each([true, false])(
 				expect(
 					frames.some((frame) => frame.type === "relaySessionPrepare"),
 				).toBe(false);
+				expect(await told()).toEqual([]);
 				return;
 			}
 			expect(frames[0]?.payload).toMatchObject({
@@ -109,13 +117,19 @@ test.each([true, false])(
 				"managed_slot_unavailable",
 			);
 			deliver(JSON.stringify(push(vectors.dualSlot)));
+			expect(await told()).toEqual([["relay", true]]);
 			const launching = prepareManagedRelay("slot-example");
 			const request = frames.at(-1);
 			expect(request?.type).toBe("relaySessionPrepare");
 			close();
 			deliver(JSON.stringify({ ...vectors.prepareSuccess, cid: request?.cid }));
 			await expect(launching).rejects.toThrow("relay_prepare_failed");
+			expect(await told()).toEqual([
+				["relay", true],
+				["relay", false],
+			]);
 		} finally {
+			links.mockRestore();
 			await initControlChannel({ canDial: () => false });
 		}
 	},

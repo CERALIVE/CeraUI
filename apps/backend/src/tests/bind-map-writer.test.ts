@@ -6,7 +6,7 @@
  * pair was flagged and dropped from the bond entirely; the operator saw one link
  * where two were plugged in, with no explanation anywhere.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ import {
 	setBondOptOut,
 	setNetifDupIpSuppression,
 	setQueueUpdateGwHook,
+	triggerNetworkInterfacesChange,
 } from "../modules/network/network-interfaces.ts";
 import { setNetifState } from "../modules/network/state/netif-state.ts";
 import {
@@ -38,7 +39,14 @@ import {
 	publishBondMapping,
 	resetBindMapWriter,
 } from "../modules/streaming/bind-map-writer.ts";
+import * as srtla from "../modules/streaming/srtla.ts";
 import { genSrtlaBondEntries } from "../modules/streaming/srtla.ts";
+import * as streaming from "../modules/streaming/streaming.ts";
+import {
+	followNetworkChanges,
+	stopFollowingNetworkChanges,
+} from "../modules/streaming/streamloop/session.ts";
+import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
 
 const TWIN_IP = "192.168.8.100";
 
@@ -433,18 +441,33 @@ describe("ADR-003 publication protocol", () => {
 		expect(third.changed).toBe(false);
 	});
 
-	test("the session fires SIGHUP off `changed`, not off the IP list", () => {
-		// `refreshSrtlaIpAddresses` is private to start(), so the wiring is pinned
-		// statically — the same technique cellular-boot-order.test.ts uses for a
-		// module it cannot import and run. Keying the reload on an IP-list diff
-		// instead would silently skip every mapping-only reload.
-		const session = readFileSync(
-			new URL("../modules/streaming/streamloop/session.ts", import.meta.url)
-				.pathname,
-			"utf8",
+	test("the session fires SIGHUP off `changed`, not off the IP list", async () => {
+		// Both publications carry the same list; only the second moved a link.
+		const publication = {
+			ok: true,
+			generation: 1,
+			sidecarPath: "map",
+		} as const;
+		const prepare = spyOn(preparation, "prepareSrtlaIpAddresses")
+			.mockResolvedValueOnce({ ...publication, changed: false })
+			.mockResolvedValueOnce({ ...publication, changed: true });
+		const reloaded = Promise.withResolvers<void>();
+		const reload = spyOn(srtla, "restartSrtla").mockImplementation(() =>
+			reloaded.resolve(),
 		);
-		expect(session).toContain(
-			"if (publication.changed && getIsStreaming()) restartSrtla();",
-		);
+		const live = spyOn(streaming, "getIsStreaming").mockReturnValue(true);
+		try {
+			followNetworkChanges("192.0.2.1", 1);
+			triggerNetworkInterfacesChange();
+			triggerNetworkInterfacesChange();
+			await reloaded.promise;
+			expect(prepare).toHaveBeenCalledTimes(2);
+			expect(reload).toHaveBeenCalledTimes(1);
+		} finally {
+			stopFollowingNetworkChanges(1);
+			prepare.mockRestore();
+			reload.mockRestore();
+			live.mockRestore();
+		}
 	});
 });

@@ -48,6 +48,7 @@ import WebSocket, { type RawData } from "ws";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
+import { onConfigSave } from "../config-save-listeners.ts";
 import { canDialControlChannel } from "../identity/index.ts";
 import { verifyDeviceControlToken } from "../pairing/device-token.ts";
 import {
@@ -55,6 +56,7 @@ import {
 	resolveControlChannelEndpoint,
 } from "../remote/control-endpoint.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
+import { managedSlot } from "../streaming/start-config-merge.ts";
 import { isRealDevice } from "../system/device-detection.ts";
 import { reportActiveProfile } from "./active-profile-reporter.ts";
 import {
@@ -351,6 +353,7 @@ function handleClose(): void {
 	const wasConnected = state.connected;
 	state.relay?.close();
 	state.relay = undefined;
+	notePairReadiness();
 	state.connected = false;
 	state.socket = undefined;
 	stopKeepalive();
@@ -377,6 +380,7 @@ function handleMessage(data: string): void {
 
 	if (!state?.connected) return;
 	state.relay?.receive(parsed);
+	notePairReadiness();
 	const command = CommandSchema.safeParse(parsed);
 	if (!command.success) {
 		return;
@@ -467,6 +471,7 @@ function teardown(): void {
 	const socket = state.socket;
 	state.relay?.close();
 	state = undefined;
+	notePairReadiness();
 	if (socket !== undefined) {
 		try {
 			socket.close();
@@ -569,6 +574,20 @@ export async function prepareManagedRelay(id: string) {
 		return (await dnsCacheResolve(name, "a")).addrs ?? [];
 	});
 }
+
+let pairReady = false;
+
+/** Tell the network list when the saved slot starts or stops taking IPv6 links. */
+function notePairReadiness(): void {
+	const slot = state && managedSlot(state.deps.getConfig());
+	const ready = slot !== undefined && pairedRelayReady(slot);
+	if (ready === pairReady) return;
+	pairReady = ready;
+	void import("../network/network-interfaces.ts").then((m) =>
+		m.setIpv6LinkUser("relay", pairReady),
+	);
+}
+onConfigSave(notePairReadiness);
 
 /** Whether a Start could reach this slot over IPv6 right now. */
 export function pairedRelayReady(id: string): boolean {
