@@ -142,6 +142,20 @@ async function handleAutostartChange(next: boolean) {
 	autostart = result.applied.autostart;
 }
 
+let autostartAfterUpdate = $derived(getConfig()?.autostart_after_update ?? false);
+
+async function handleAutostartAfterUpdateChange(next: boolean) {
+	const result = await osCommand({
+		key: 'autostart-after-update',
+		target: next,
+		rpc: () => rpc.system.setAutostartAfterUpdate({ autostart_after_update: next }),
+		confirmOnResolve: true,
+		failMessage: () => m["settings.index.autostartError"](),
+	});
+	if (!result?.success) throw new Error('autostart_after_update_failed');
+	autostartAfterUpdate = result.applied.autostart_after_update;
+}
+
 // Language + theme live in the header toolbar on desktop (lg+). On mobile the
 // header is kept uncluttered, so they surface here in an Appearance group.
 // Mobile-only (mirrors AppDialog's `(min-width: 1024px)` query / Tailwind `lg`).
@@ -306,6 +320,28 @@ $effect(() => {
 });
 </script>
 
+{#snippet switchRow(
+	id: string,
+	Icon: Component<{ class?: string }>,
+	title: string,
+	desc: string,
+	checked: boolean,
+	onCheckedChange: (next: boolean) => Promise<void>,
+)}
+	<div class="flex w-full items-center gap-4 px-4 py-3.5" data-testid={id}>
+		<span class="bg-secondary text-foreground grid size-9 shrink-0 place-items-center rounded-lg">
+			<Icon class="size-[18px]" />
+		</span>
+		<span class="text-slot">
+			<span class="block text-sm font-semibold">{title}</span>
+			<span class="text-muted-foreground block text-xs">{desc}</span>
+		</span>
+		<span class="shrink-0">
+			<AsyncSwitch aria-label={title} {checked} data-testid={`${id}-switch`} {onCheckedChange} />
+		</span>
+	</div>
+{/snippet}
+
 <div class="flex-col md:flex">
 	<div class="container mx-auto max-w-3xl flex-1 space-y-8 p-4 pt-6 sm:p-8">
 		<!-- Header -->
@@ -369,23 +405,24 @@ $effect(() => {
 					<div class="divide-border bg-card divide-y overflow-hidden rounded-xl border">
 						{#if group.id === 'streaming'}
 							<RemoteControlStatus />
-							<div class="flex w-full items-center gap-4 px-4 py-3.5" data-testid="settings-autostart">
-								<span class="bg-secondary text-foreground grid size-9 shrink-0 place-items-center rounded-lg">
-									<Rocket class="size-[18px]" />
-								</span>
-								<span class="text-slot">
-									<span class="block text-sm font-semibold">{m["settings.index.autostart"]()}</span>
-									<span class="text-muted-foreground block text-xs">{m["settings.index.autostartDesc"]()}</span>
-								</span>
-								<span class="shrink-0">
-									<AsyncSwitch
-										aria-label={m["settings.index.autostart"]()}
-										checked={autostart}
-										data-testid="settings-autostart-switch"
-										onCheckedChange={handleAutostartChange}
-									/>
-								</span>
-							</div>
+							{@render switchRow(
+								'settings-autostart',
+								Rocket,
+								m["settings.index.autostart"](),
+								m["settings.index.autostartDesc"](),
+								autostart,
+								handleAutostartChange,
+							)}
+							{#if autostart}
+								{@render switchRow(
+									'settings-autostart-after-update',
+									RefreshCw,
+									m["settings.index.autostartAfterUpdate"](),
+									m["settings.index.autostartAfterUpdateDesc"](),
+									autostartAfterUpdate,
+									handleAutostartAfterUpdateChange,
+								)}
+							{/if}
 							<PreviewEncodeSetting />
 						{/if}
 						<!-- Row titles and descriptions wrap instead of truncating: at 390 px a

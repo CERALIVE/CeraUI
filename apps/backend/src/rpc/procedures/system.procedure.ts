@@ -5,6 +5,8 @@
 
 import {
 	allowCellularOnceInputSchema,
+	autostartAfterUpdateInputSchema,
+	autostartAfterUpdateOutputSchema,
 	autostartInputSchema,
 	autostartOutputSchema,
 	cloudProviderEndpointSchema,
@@ -41,6 +43,7 @@ import {
 	getCloudProviders,
 	setRemoteConfig,
 } from "../../modules/remote/remote.ts";
+import { setAutostartAfterUpdate } from "../../modules/streaming/streamloop/autostart.ts";
 import { setAutostart } from "../../modules/streaming/streamloop.ts";
 import { DisruptiveActionRefusedError } from "../../modules/system/disruptive-action-error.ts";
 import {
@@ -413,6 +416,18 @@ export const setAutostartProcedure = authedProcedure
 		const autostart = setAutostart(input.autostart);
 		return { success: true, applied: { autostart } };
 	});
+
+export const setAutostartAfterUpdateProcedure = authedProcedure
+	.input(autostartAfterUpdateInputSchema)
+	.output(autostartAfterUpdateOutputSchema)
+	.handler(({ input }) => ({
+		success: true,
+		applied: {
+			autostart_after_update: setAutostartAfterUpdate(
+				input.autostart_after_update,
+			),
+		},
+	}));
 
 /**
  * Get the live kiosk status (DC-2): persisted toggle + live polled state.

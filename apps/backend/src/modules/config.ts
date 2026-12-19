@@ -112,10 +112,10 @@ export function saveConfig() {
 	writeConfigSnapshot(config);
 }
 
-export function saveSshPersistenceChoice(enabled: boolean): void {
-	// An unrelated whole-config save must not pick up a rejected SSH choice.
-	writeConfigSnapshot({ ...config, ssh_persistent: enabled });
-	config.ssh_persistent = enabled;
+export function saveConfigChoice(choice: Partial<RuntimeConfig>): void {
+	// An unrelated whole-config save must not pick up a rejected choice.
+	writeConfigSnapshot({ ...config, ...choice });
+	Object.assign(config, choice);
 }
 
 function writeConfigSnapshot(snapshot: RuntimeConfig): void {

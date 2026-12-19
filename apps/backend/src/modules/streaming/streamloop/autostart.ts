@@ -24,7 +24,7 @@ import fs from "node:fs";
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
 import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
-import { getConfig, saveConfig } from "../../config.ts";
+import { getConfig, saveConfigChoice } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
@@ -50,19 +50,25 @@ export const AUTOSTART_CHECK_FILE = "/tmp/ceralive_restarted";
 export const AUTOSTART_MAX_LINK_ATTEMPTS = 5;
 
 export function setAutostart(value: boolean): boolean {
-	const config = getConfig();
-	config.autostart = value;
-	saveConfig();
+	saveConfigChoice({ autostart: value });
 
-	broadcastConfig(config);
-	return config.autostart;
+	broadcastConfig(getConfig());
+	return value;
+}
+
+export function setAutostartAfterUpdate(value: boolean): boolean {
+	saveConfigChoice({ autostart_after_update: value });
+
+	broadcastConfig(getConfig());
+	return value;
 }
 
 export async function checkAutoStartStream(current: () => boolean) {
 	const afterUpdate = takeUpdateReboot();
+	const { autostart, autostart_after_update } = getConfig();
 	// Don't autostart when restarting CeraLive after a software update or after a crash
-	if (getConfig().autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		if (afterUpdate) {
+	if (autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
+		if (afterUpdate && !autostart_after_update) {
 			logger.info("autostart skipped: the box restarted to finish an update");
 			notificationBroadcast(
 				"stream_autostart_skipped",

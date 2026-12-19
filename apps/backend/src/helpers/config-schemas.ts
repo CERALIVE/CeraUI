@@ -329,6 +329,7 @@ export const runtimeConfigSchema = z.object({
 	// this list. Additive-optional; defaults `[]` so old configs parse.
 	last_seen_devices: z.array(lastSeenDeviceSchema).optional(),
 	autostart: z.boolean().optional(),
+	autostart_after_update: z.boolean().optional(),
 
 	// Remote/cloud settings
 	remote_key: z.string().optional(),
@@ -460,6 +461,7 @@ export const RUNTIME_CONFIG_DEFAULTS: Partial<RuntimeConfig> = {
 	failover_rate_policy: "retime",
 	bitrate_overlay: false,
 	autostart: false,
+	autostart_after_update: false,
 	kiosk_enabled: false,
 	kiosk_last_state: "disabled",
 	kiosk_display: "lcd",

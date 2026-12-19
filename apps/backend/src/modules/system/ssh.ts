@@ -24,7 +24,7 @@ import { logger } from "../../helpers/logger.ts";
 import { runWithStdin } from "../../helpers/run.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
-import { getConfig, saveConfig, saveSshPersistenceChoice } from "../config.ts";
+import { getConfig, saveConfig, saveConfigChoice } from "../config.ts";
 import { setup } from "../setup.ts";
 import type { MessageSocket } from "../ui/message-socket.ts";
 import {
@@ -481,7 +481,7 @@ export function setSshPersistent(
 					commandsSettled = true;
 					confirmed = await readEnabledState();
 					if (confirmed === requested) {
-						saveSshPersistenceChoice(enabled);
+						saveConfigChoice({ ssh_persistent: enabled });
 						clearSshBootAdoptionFence(ownedFence);
 						return { saved: true, observedEnabled: enabled };
 					}
@@ -559,7 +559,7 @@ export function reconcileSshPersistence(
 			const enabled = state === "enabled";
 			if (config.ssh_persistent === undefined) {
 				if (canAdoptSshBootState()) {
-					saveSshPersistenceChoice(enabled);
+					saveConfigChoice({ ssh_persistent: enabled });
 				} else {
 					logger.warn("SSH boot preference not learned from this slot");
 				}

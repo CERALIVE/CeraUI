@@ -1048,6 +1048,7 @@ export const configMessageSchema = z.object({
 	srt_latency: z.number().optional(),
 	bitrate_overlay: z.boolean().optional(),
 	autostart: z.boolean().optional(),
+	autostart_after_update: z.boolean().optional(),
 	srtla_addr: z.string().optional(),
 	srtla_port: z.number().optional(),
 	srt_streamid: z.string().optional(),

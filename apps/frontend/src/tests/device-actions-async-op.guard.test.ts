@@ -100,6 +100,12 @@ const DEVICE_ACTIONS: readonly DeviceAction[] = [
 		mustContain: ["osCommand(", "key: 'autostart'"],
 	},
 	{
+		name: "Autostart after updates toggle",
+		key: "autostart-after-update",
+		file: SETTINGS_VIEW,
+		mustContain: ["osCommand(", "key: 'autostart-after-update'"],
+	},
+	{
 		name: "Preview encoder toggle",
 		key: "preview-encode",
 		file: PREVIEW_ENCODE_SETTING,
@@ -155,6 +161,7 @@ const EXPECTED_KEYS: readonly string[] = [
 	"kiosk-configure",
 	"kiosk-osk",
 	"autostart",
+	"autostart-after-update",
 	"switch-input",
 	"addon:<id>",
 	"wifi-mode:<device>",
