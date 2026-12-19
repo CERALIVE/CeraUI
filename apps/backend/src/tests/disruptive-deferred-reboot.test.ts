@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { updateStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
-import { PowerSubmissionError } from "../modules/system/disruptive-action-reservation.ts";
 import {
 	cancelDisruptiveRetries,
 	setDisruptiveRetryClockForTest,
@@ -64,14 +63,9 @@ test("legacy completion reboot defers under unknown then executes after positive
 	}
 });
 
-test.each([
-	["succeeds", true],
-	["certainly fails", false],
-] as const)("the updater's own reboot that %s", async (outcome, noted) => {
+test("the updater's own reboot is noted only when it is really asked for", async () => {
 	dropUpdateReboot();
-	setRebootRunner(() => {
-		if (outcome !== "succeeds") throw new PowerSubmissionError("reboot", 1);
-	});
+	setRebootRunner(() => {});
 	const callbacks: (() => Promise<void>)[] = [];
 	setDisruptiveRetryClockForTest({
 		schedule: (fn) => {
@@ -85,8 +79,7 @@ test.each([
 		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(false);
 		updateStreamLifecycleState("idle");
 		await callbacks[0]?.();
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(noted);
+		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(true);
 	} finally {
 		dropUpdateReboot();
 	}

@@ -210,15 +210,26 @@ test.each(["local reboot", "local poweroff", "remote reboot"] as const)(
 	},
 );
 
-test("a reboot that certainly failed leaves no note for a later power-on", async () => {
+test("a failed second press keeps the note of the reboot already under way", async () => {
 	setPhase("kernel-staged");
+	expect(await actions["local reboot"]()).toBe(true);
 	setPowerCommandRunner(() => {
 		throw new PowerSubmissionError("reboot", 1);
 	});
-	await actions["local reboot"]();
-	expect(noted()).toBe(false);
-
+	expect(await actions["local reboot"]()).toBe(false);
+	expect(noted()).toBe(true);
 	expect(await runRemote("system.reboot", "false")).toBe(true);
+	expect(noted()).toBe(true);
+});
+
+test("a failed reboot followed by Power Off leaves an ordinary power-on", async () => {
+	setPhase("kernel-staged");
+	setPowerCommandRunner((command) => {
+		if (command === "reboot") throw new PowerSubmissionError(command, 1);
+		local.push(command);
+	});
+	expect(await actions["local reboot"]()).toBe(false);
+	expect(await actions["local poweroff"]()).toBe(true);
 	expect(noted()).toBe(false);
 });
 

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
 import { logger } from "../../helpers/logger.ts";
 import { readSystemBootId } from "../streaming/armed-stream-marker.ts";
-import { isPositiveDisruptiveFailure } from "./disruptive-action-reservation.ts";
 
 /**
  * Holds the id of the boot that asked for the restart. It lives beside
@@ -46,15 +45,21 @@ export function dropUpdateReboot(): void {
 	}
 }
 
-/** Take the note back only when the restart certainly never began. */
-export function noteRebootFailed(error: unknown): void {
-	if (isPositiveDisruptiveFailure(error)) dropUpdateReboot();
-}
-
 /** Whether an update's restart led to this boot; answers true only once. */
 export function takeUpdateReboot(): boolean {
-	if (!fs.existsSync(UPDATE_REBOOT_FILE)) return false;
-	const askedIn = fs.readFileSync(UPDATE_REBOOT_FILE, "utf8");
+	let askedIn: string;
+	try {
+		askedIn = fs.readFileSync(UPDATE_REBOOT_FILE, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+			logger.warn(
+				"update reboot note unreadable; treated as an ordinary boot",
+				{
+					error,
+				},
+			);
+		return false;
+	}
 	if (askedIn === (readSystemBootId() ?? "")) {
 		// Only this service restarted; the box may still be on its way down.
 		armLapse();

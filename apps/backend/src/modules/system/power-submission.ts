@@ -36,10 +36,8 @@ export function submitPowerCommand(
 		admission.reservation.releaseAfterCompletion();
 		return { success: true };
 	} catch (error) {
-		if (!effectInvoked || isPositiveDisruptiveFailure(error)) {
+		if (!effectInvoked || isPositiveDisruptiveFailure(error))
 			admission.reservation.releaseAfterFailure();
-			dropUpdateReboot();
-		}
 		logger.error("System power submission failed", { command, error });
 		return {
 			success: false,

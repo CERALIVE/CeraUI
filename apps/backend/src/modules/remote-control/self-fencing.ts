@@ -223,19 +223,9 @@ function rebootOp(): NonRevertibleOp {
 	return {
 		revertible: false,
 		execute: async (...args) => {
-			const [{ noteRequestedReboot }, { noteRebootFailed }] = await Promise.all(
-				[
-					import("../system/disruptive-action-runtime.ts"),
-					import("../system/update-reboot-note.ts"),
-				],
-			);
-			noteRequestedReboot();
-			try {
-				await reboot.execute(...args);
-			} catch (error) {
-				noteRebootFailed(error);
-				throw error;
-			}
+			const gate = await import("../system/disruptive-action-runtime.ts");
+			gate.noteRequestedReboot();
+			await reboot.execute(...args);
 		},
 	};
 }

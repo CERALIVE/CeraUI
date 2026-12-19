@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 
 import * as configLoader from "../helpers/config-loader.ts";
 import { logger } from "../helpers/logger.ts";
@@ -53,6 +53,18 @@ test("a second request is not cut short by the first one's timer", () => {
 	expect(noted()).toBe(true);
 	jest.advanceTimersByTime(1);
 	expect(noted()).toBe(false);
+});
+
+test("a note that cannot be read is reported and counts as an ordinary boot", () => {
+	mkdirSync(UPDATE_REBOOT_FILE);
+	const warn = spyOn(logger, "warn");
+	try {
+		expect(takeUpdateReboot()).toBe(false);
+		expect(warn).toHaveBeenCalledTimes(1);
+	} finally {
+		warn.mockRestore();
+		rmdirSync(UPDATE_REBOOT_FILE);
+	}
 });
 
 test("a note that cannot be saved is reported and never throws", () => {
