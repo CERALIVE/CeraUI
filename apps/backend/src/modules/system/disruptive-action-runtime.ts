@@ -14,8 +14,10 @@ import { isUpdating } from "./software-updates.ts";
 import { getStreamLiveness } from "./stream-liveness-source.ts";
 import {
 	getOrchestratorDisruptionBusyReasons,
+	getOrchestratorState,
 	isDisruptiveUpdateAuthoritySettled,
 } from "./update-orchestrator/runtime.ts";
+import { noteUpdateReboot } from "./update-reboot-note.ts";
 
 export function getDisruptiveActionDecision(options?: {
 	readonly heldBy?: symbol;
@@ -51,6 +53,13 @@ export function getDisruptiveActionDecision(options?: {
 				: []),
 		],
 	});
+}
+
+/** A person's reboot starts the system or kernel update that waits for one. */
+export function noteRequestedReboot(): void {
+	const { phase } = getOrchestratorState();
+	if (phase === "os-activation-armed" || phase === "kernel-staged")
+		noteUpdateReboot();
 }
 
 const REMOTE_DISRUPTIVE_TYPES: ReadonlySet<string> = new Set([

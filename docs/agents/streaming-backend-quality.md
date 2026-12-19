@@ -95,6 +95,9 @@ name, or any other shell command, and never at the engine's raw diagnostic strin
 that detail rides the structured record into the log the dialog downloads.
 Autostart's no-link loop is capped at five checks; permanent
 configuration/engine failures stop immediately with a visible reason.
+The Start button and autostart launch through one `launchOnBond` (`session.ts`):
+publish the link list, follow network changes, launch, and release both when the
+launch fails.
 
 **A bounded pre-engine gate DEFERS the per-attempt deadline — it never loses to it.**
 The 10 s launch cap bounds engine work, but the audio-source probe

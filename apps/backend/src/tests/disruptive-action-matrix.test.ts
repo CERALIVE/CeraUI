@@ -20,6 +20,7 @@ import {
 	initialOrchestratorState,
 	type OrchestratorPhase,
 } from "../modules/system/update-orchestrator/types.ts";
+import { takeUpdateReboot } from "../modules/system/update-reboot-note.ts";
 import {
 	poweroffProcedure,
 	rebootProcedure,
@@ -174,6 +175,23 @@ const actions = {
 	"remote reboot": () => runRemote("system.reboot"),
 	"remote factory reset": () => runRemote("device.factoryReset"),
 } as const;
+
+for (const [action, run] of Object.entries(actions)) {
+	test.each([
+		["idle", false],
+		["settled", false],
+		["os-activation-armed", true],
+		["kernel-staged", true],
+	] as const)(
+		`${action} with update phase %s tells Start at boot what it was for`,
+		async (phase, waits) => {
+			takeUpdateReboot();
+			setPhase(phase);
+			expect(await run()).toBe(true);
+			expect(takeUpdateReboot()).toBe(waits && action.endsWith(" reboot"));
+		},
+	);
+}
 
 for (const [stream, applyStream] of Object.entries(streams)) {
 	for (const [update, { interruptible, apply }] of Object.entries(updates)) {

@@ -2156,6 +2156,7 @@
 	"notifications.requestFailed": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
 	"notifications.saveFailed": "فشل الحفظ",
 	"notifications.saved": "تم الحفظ",
+	"notifications.streamAutostartAfterUpdate": "أُعيد تشغيل الجهاز لإكمال تحديث، لذلك لم يبدأ البث تلقائيًا. اضغط على «بدء البث» عندما تكون جاهزًا.",
 	"notifications.streamAutostartNoLinksFailed": "فشل بدء البث التلقائي: لم تتوفر روابط شبكة بعد {attempt}/{maxAttempts} فحوصات. افتح الإعدادات ← سجلات النظام لمعرفة التفاصيل.",
 	"notifications.streamHealthDead": "البث متوقف",
 	"notifications.streamHealthDegraded": "تدهورت حالة البث",

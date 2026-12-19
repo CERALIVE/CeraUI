@@ -392,6 +392,8 @@ export function createStreamSessionOrchestrator(
 	let active: ActiveAttempt | undefined;
 	let reconciliationEpoch = 0;
 	let runtimeObservations = 0;
+	/** Resolves when the last read in flight has ended; replaced by the next one. */
+	let observationsSettled = Promise.withResolvers<void>();
 	let currentObservation: (() => boolean) | undefined;
 	let activeChange: ActiveConfigChange | undefined;
 	type LiveStream = {
@@ -705,6 +707,10 @@ export function createStreamSessionOrchestrator(
 		// than the one it raced.
 		if (INTERNAL_LAUNCH_ORIGINS.has(request.origin)) {
 			await deps.awaitRecovery?.();
+			// Restoration reads the engine as the barrier lowers, just ahead of
+			// autostart, which asks only once: judge it on what that read finds.
+			while (runtimeObservations > 0 && ownership.state === "reconciling")
+				await observationsSettled.promise;
 		} else if (deps.recoveryPending?.() === true) {
 			return refuseStart(attemptId, "recovery_pending", "recovery_pending");
 		}
@@ -1575,7 +1581,8 @@ export function createStreamSessionOrchestrator(
 		const ownsObservation = () =>
 			current() && currentIntent() && ownership.owns(owner);
 		currentObservation = ownsObservation;
-		runtimeObservations++;
+		if (runtimeObservations++ === 0)
+			observationsSettled = Promise.withResolvers<void>();
 		let runtimeState: EngineRuntimeState;
 		try {
 			runtimeState = await withRuntimeObservationOwner(
@@ -1602,7 +1609,7 @@ export function createStreamSessionOrchestrator(
 				deps.queryRuntime,
 			).catch(() => "unknown" as const);
 		} finally {
-			runtimeObservations--;
+			if (--runtimeObservations === 0) observationsSettled.resolve();
 			if (currentObservation === ownsObservation)
 				currentObservation = undefined;
 		}

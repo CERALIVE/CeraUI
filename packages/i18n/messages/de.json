@@ -2100,6 +2100,7 @@
 	"notifications.requestFailed": "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
 	"notifications.saveFailed": "Speichern fehlgeschlagen",
 	"notifications.saved": "Gespeichert",
+	"notifications.streamAutostartAfterUpdate": "Das Gerät wurde neu gestartet, um ein Update abzuschließen. Dein Stream hat deshalb nicht automatisch begonnen. Wähle „Stream starten“, wenn du bereit bist.",
 	"notifications.streamAutostartNoLinksFailed": "Automatischer Streamstart fehlgeschlagen: nach {attempt}/{maxAttempts} Prüfungen waren keine Netzwerkverbindungen verfügbar. Öffnen Sie Einstellungen → Systemprotokolle für Details.",
 	"notifications.streamHealthDead": "Stream ist ausgefallen",
 	"notifications.streamHealthDegraded": "Stream-Zustand beeinträchtigt",

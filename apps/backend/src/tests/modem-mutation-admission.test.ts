@@ -14,7 +14,7 @@
  * than the mechanism: with replay delayed, each of them launches EXACTLY ONCE
  * afterwards and records NO terminal attempt while it was pending.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 import type { LifecycleState, StartResult } from "@ceraui/rpc/schemas";
 
@@ -137,6 +137,60 @@ describe("INTERNAL origins AWAIT instead of failing", () => {
 			expect(settled?.result).toBe("started");
 		});
 	}
+});
+
+// Boot restoration reads the engine the moment the barrier lowers, so in the
+// compiled backend that read is under way when autostart asks, once (#912).
+describe("an engine read is under way when a start arrives", () => {
+	function midRead(origin: "autostart" | "restoration" | "ui") {
+		const read = Promise.withResolvers<"idle" | "streaming">();
+		const session = orchestrator({ queryRuntime: () => read.promise });
+		const launch = mock(async () => {});
+		const reading = session.reconcile();
+		return {
+			read,
+			reading,
+			session,
+			launch,
+			starting: session.start({ origin, launch }),
+		};
+	}
+
+	for (const origin of ["autostart", "restoration"] as const) {
+		test.each([
+			["idle", "started", 1],
+			["streaming", "busy", 0],
+		] as const)(
+			`${origin} is judged on what the read finds: %s`,
+			async (found, result, launches) => {
+				const { read, reading, launch, starting } = midRead(origin);
+				await settleMicrotasks();
+				expect(launch).not.toHaveBeenCalled();
+
+				read.resolve(found);
+				expect((await starting).result).toBe(result);
+				expect(launch).toHaveBeenCalledTimes(launches);
+				await reading;
+			},
+		);
+	}
+
+	test("an operator Stop during the wait still wins", async () => {
+		const { read, reading, session, launch, starting } = midRead("autostart");
+		const stopping = session.stop("operator");
+		read.resolve("idle");
+		expect((await starting).result).toBe("cancelled");
+		expect(launch).not.toHaveBeenCalled();
+		await Promise.all([reading, stopping]);
+	});
+
+	test("a person pressing Start is answered at once", async () => {
+		const { read, reading, launch, starting } = midRead("ui");
+		expect((await starting).result).toBe("busy");
+		expect(launch).not.toHaveBeenCalled();
+		read.resolve("idle");
+		await reading;
+	});
 });
 
 describe("a fail-closed modem blocks GLOBAL stream autostart", () => {

@@ -11,6 +11,10 @@ import {
 	setRebootRunner,
 } from "../modules/system/software-updates.ts";
 import { resetOrchestratorRuntimeForTest } from "../modules/system/update-orchestrator/runtime.ts";
+import {
+	noteUpdateReboot,
+	takeUpdateReboot,
+} from "../modules/system/update-reboot-note.ts";
 import * as notifications from "../modules/ui/notifications.ts";
 
 const env = process.env.NODE_ENV;
@@ -56,6 +60,41 @@ test("legacy completion reboot defers under unknown then executes after positive
 	} finally {
 		broadcast.mockRestore();
 	}
+});
+
+test("the updater's own reboot is noted only when it is really asked for", async () => {
+	takeUpdateReboot();
+	setRebootRunner(() => {});
+	const callbacks: (() => Promise<void>)[] = [];
+	setDisruptiveRetryClockForTest({
+		schedule: (fn) => {
+			callbacks.push(fn);
+			return () => {};
+		},
+	});
+	rebootAfterUpdate();
+	expect(takeUpdateReboot()).toBe(false);
+	updateStreamLifecycleState("idle");
+	await callbacks[0]?.();
+	expect(takeUpdateReboot()).toBe(true);
+	expect(takeUpdateReboot()).toBe(false);
+});
+
+test("a box still running minutes later did not restart, so the note lapses", () => {
+	let lapse: (() => void) | undefined;
+	const timer = spyOn(globalThis, "setTimeout").mockImplementation(((
+		fn: () => void,
+	) => {
+		lapse = fn;
+		return { unref: () => {} };
+	}) as never);
+	try {
+		noteUpdateReboot();
+	} finally {
+		timer.mockRestore();
+	}
+	lapse?.();
+	expect(takeUpdateReboot()).toBe(false);
 });
 
 test("legacy deferred completion never reboots during repeated live wakeups", async () => {
