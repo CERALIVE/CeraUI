@@ -16,7 +16,7 @@
  * not regressed.
  */
 import type { UpdateProgress } from "@ceraui/rpc/schemas";
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import UpdatingOverlay from "./updating-overlay.svelte";
@@ -105,6 +105,15 @@ describe("updating-overlay package progress", () => {
 		await view.rerender({ details: { ...details, result: 0 } });
 		expect(bar.getAttribute("aria-valuenow")).toBe("100");
 		expect(screen.getByText("100%")).toBeDefined();
+	});
+});
+
+describe("updating-overlay dismissal", () => {
+	it("stays up when Escape is pressed", async () => {
+		render(UpdatingOverlay, { props: { details: progress(installing) } });
+		const overlay = await screen.findByTestId("updating-overlay");
+		await fireEvent.keyDown(overlay, { key: "Escape" });
+		expect(overlay.dataset.state).toBe("open");
 	});
 });
 

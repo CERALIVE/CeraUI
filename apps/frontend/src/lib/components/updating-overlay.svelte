@@ -52,12 +52,12 @@ onMount(() => {
 
 <!-- Enhanced Modern Glassmorphism Overlay -->
 {#if details}
-	<Drawer.Root closeOnEscape={false} closeOnOutsideClick={false} open={true}>
+	<Drawer.Root dismissible={false} open={true}>
 		<Drawer.Content
 			class="from-background/95 via-background/90 to-background/95 h-full w-full border-0 bg-gradient-to-br backdrop-blur-xl"
 			data-testid="updating-overlay"
+			data-no-pull-to-refresh
 			data-vaul-no-drag
-			disableDrag={true}
 		>
 			<!-- Main Content Container -->
 			<div class="relative flex h-full w-full flex-col items-center justify-center p-4 sm:p-8">
