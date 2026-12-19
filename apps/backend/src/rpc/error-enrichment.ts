@@ -48,10 +48,15 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-/** Locate the issue list, whether on the error itself, its cause, or its data. */
+/**
+ * Locate the issue list, whether on the error itself, its cause, or its data.
+ * oRPC keeps only `message` and `path` in `data.issues`; the schema's own issues,
+ * with their codes, stay on the cause, so `data` is the fallback.
+ */
 function findIssues(error: unknown): RawIssue[] | undefined {
 	const seen = new Set<unknown>();
 	let current: unknown = error;
+	let publicIssues: RawIssue[] | undefined;
 	for (let depth = 0; depth < 5 && current !== undefined; depth += 1) {
 		const record = asRecord(current);
 		if (!record || seen.has(current)) {
@@ -63,11 +68,11 @@ function findIssues(error: unknown): RawIssue[] | undefined {
 		}
 		const data = asRecord(record.data);
 		if (data && Array.isArray(data.issues)) {
-			return data.issues as RawIssue[];
+			publicIssues ??= data.issues as RawIssue[];
 		}
 		current = record.cause;
 	}
-	return undefined;
+	return publicIssues;
 }
 
 /** Concatenate the error + its cause messages so phase can be classified. */

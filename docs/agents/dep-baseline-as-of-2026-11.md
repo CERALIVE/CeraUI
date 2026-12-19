@@ -19,27 +19,27 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 
 | Package | Version |
 |---------|---------|
-| `@orpc/server` (backend), `@orpc/contract` (packages/rpc) | 2.0.0-beta.49, EXACT pin; see "oRPC" below |
+| `@orpc/server` (backend), `@orpc/contract` (packages/rpc) | 2.0.0-beta.55, EXACT pin; see "oRPC" below |
 | Bun pin (`.bun-version`) | 1.5.0; exact in `package.json` `packageManager`, `mise.toml` and every workflow's `bun-version`; `@types/bun` resolves 1.5.0 with each package's existing range style. The compiled backend uses `--trim`, which drops Bun's command-line tools and keeps the runtime APIs. Historical measurements below retain their original runtime versions. |
 | `svelte` (frontend, i18n) | 5.57.0; EXACT, held back (see below) |
-| `vitest` | 5.1.0; EXACT. Current suite: **443 files / 7,435 tests, 0 failures** locally (measured on the reviewed held-dependency retry, November 9, 2026, Bun 1.4.4) |
-| `vite` | ^8.3.6, lock 8.3.6 |
-| `jsdom` | ^31.0.0, lock 31.0.0 (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
+| `vitest` | 5.1.2; EXACT. Suite at 5.1.0: **443 files / 7,435 tests, 0 failures** locally (measured on the reviewed held-dependency retry, November 9, 2026, Bun 1.4.4) |
+| `vite` | ^8.4.4, lock 8.4.4 |
+| `jsdom` | ^31.3.0, lock 31.3.0; `vitest.components.setup.ts` always replaces its native `matchMedia`, whose fixed 1024px viewport would switch phone-layout suites to desktop, and a suite with fake timers leaves them through `restoreRealTimers` (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
 | Node | **26 wherever Node runs at all** — REQUIRED baseline, not a canary. `build-check.yml`, `publish-deb.yml`, and `publish-release.yml` all pin `NODE_VERSION: "26"`; `mise.toml` and both `volta.node` fields (root + `apps/frontend`) match. No cache key is keyed on the version, so the flip needs no cache bust. The `test-fe` shards, `merge-fe-reports`, and `guardrails` are the jobs with NO `setup-node` step — every command in them is Bun (see the Vitest note below). |
-| `tailwindcss` (+ `@tailwindcss/vite`/`@tailwindcss/postcss`) | ^4.3.5, lock 4.3.5 |
+| `tailwindcss` (+ `@tailwindcss/vite`) | ^4.3.5, lock 4.3.5 |
 | `@biomejs/biome` | 2.6.6; EXACT, via `@ceralive/biome-config` `^2026.11.0` (lock 2026.11.0, published) |
 | `bits-ui` | ^2.20.6, lock 2.20.6; reviewed control-name and dialog adaptations below |
-| `@playwright/test` | ^1.65.0, lock 1.65.0 |
-| `@lucide/svelte` | ^1.70.0, lock 1.70.0 |
-| `@inlang/paraglide-js` | 3.2.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
+| `@playwright/test` | ^1.66.1, lock 1.66.1 |
+| `@lucide/svelte` | ^1.94.0, lock 1.94.0 |
+| `@inlang/paraglide-js` | 3.5.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
 | `svelte-check` | ^4.7.8, lock 4.7.8 |
-| `@sveltejs/vite-plugin-svelte` | ^7.3.1, lock 7.3.1 |
-| `@axe-core/playwright` | ^4.14.0, lock 4.14.0; HUD label-in-name defect corrected |
-| `@types/node` | ^26.6.6, lock 26.6.6 (matches the Node 26 runtime baseline) |
+| `@sveltejs/vite-plugin-svelte` | ^7.3.3, lock 7.3.3 |
+| `@axe-core/playwright` | ^4.14.1, lock 4.14.1; HUD label-in-name defect corrected |
+| `@types/node` | ^26.6.12, lock 26.6.12 (matches the Node 26 runtime baseline) |
 | `zod` | ^4.6.7 (workspace catalog), lock 4.6.7 |
 | `winston` | ^3.19.0, lock 3.19.0 |
 | `vite-plugin-pwa` | ^2.0.0, lock 2.0.0 |
-| `tailwind-variants` | ^4.0.1, lock 4.0.1 |
+| `tailwind-variants` | ^4.1.0, lock 4.1.0 |
 | `svelte-persistent-runes` | ^2.1.0, lock 2.1.0; held back (see below) |
 | `typescript` | ^6.0.3 (workspace catalog), lock 6.0.3; held back by owner decision (see "TypeScript") |
 | `vaul-svelte` | 1.0.0-next.7 — pinned EXACT; the "stable" 0.3.2 is a DOWNGRADE, never bump to it |
@@ -329,7 +329,7 @@ before the flip it was running Vitest on whatever Node the runner shipped. It is
 Bun 1.5.0 like every other command in it. That job's own step ORDER is a separate, documented
 contract (vitest must stay immediately after `bun install`) and is untouched.
 
-**oRPC is pinned EXACT on a 2.0 beta.** `^2.0.0-beta.49` would range forward across betas and into stable
+**oRPC is pinned EXACT on a 2.0 beta.** `^2.0.0-beta.55` would range forward across betas and into stable
 2.0.0, which is not acceptable for a device runtime. CeraUI is insulated from v2's biggest break — the RPC
 serializer / error-body wire-format change — because `apps/backend/src/rpc/adapter.ts` speaks its own Bun
 WebSocket `{id, path, input}` protocol and calls oRPC's `call()` directly; there is no `RPCHandler` or
@@ -357,9 +357,9 @@ handler or CORS plugin; the Bun WebSocket adapter navigates the router and invok
 The `call()`, `oc.router()`, `oc.input()`/`oc.output()`, and error-code lookup exports used here are
 unchanged; no `adapter.ts` compatibility edit is required.
 
-**Why registry `latest` isn't taken.** On 2026-11-08 the registry's `beta` tag
-was `2.0.0-beta.49` and `latest` was `1.16.2`; no stable 2.x exists. Taking
-`latest` would be a major downgrade, so both packages stay exact on beta.49, and
+**Why registry `latest` isn't taken.** On 2026-12-18 the registry's `beta` tag
+was `2.0.0-beta.55` and `latest` was `1.17.4`; no stable 2.x exists. Taking
+`latest` would be a major downgrade, so both packages stay exact on beta.55, and
 `bun.lock` carries exactly one entry each for `@orpc/client`, `@orpc/contract`,
 `@orpc/server` and `@orpc/shared`.
 
@@ -372,6 +372,13 @@ installed beta.49 still exports `call`, still raises `ORPCError` `BAD_REQUEST`
 for input validation and `INTERNAL_SERVER_ERROR` for output validation, keeps
 `.code`, and keeps `['~orpc'].inputSchemas` on contract procedures. No production
 code or test assertion changed.
+
+**The beta.50 to beta.55 audit.** beta.52 changes tracing exceptions and iterator
+identity; beta.53 renames retry options and makes `ORPCError.code`/`.data`
+readonly; beta.54 renames the error-status map and strips `data.issues` down to
+`message` and `path`; beta.55 changes the Effect and OpenTelemetry integrations.
+Only the beta.54 issue change reaches CeraUI: `error-enrichment.ts` now reads the
+schema's own issues from the error's cause, so logs keep each issue's code.
 
 ### TypeScript: one catalog
 

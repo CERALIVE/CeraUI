@@ -255,10 +255,7 @@ export default defineConfig(({ mode }) => {
 		preview: {
 			...devicePreview,
 		},
-		// Enhanced CSS development source maps (experimental feature)
-		css: {
-			devSourcemap: true,
-		},
+		dev: { sourcemap: { css: true } },
 		// Development-specific optimizations
 		...(mode !== "production" && {
 			// Enhanced dependency optimization for debugging

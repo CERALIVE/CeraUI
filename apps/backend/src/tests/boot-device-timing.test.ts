@@ -145,7 +145,9 @@ for (const mode of ["production", "scenario", "hwsim", "test"] as const) {
 				id: "get",
 				path: ["network", "getInterfaces"],
 			});
-			for (let tick = 0; tick < 11; ++tick) await Promise.resolve();
+			// The reply takes 12 microtasks on oRPC 2.0.0-beta.55. Starting the probe at 8
+			// lets the sweep win by one, so two extra ticks at boot flip the order.
+			for (let tick = 0; tick < 8; ++tick) await Promise.resolve();
 			probe.resolve(marker);
 			await Promise.all([startup, reply]);
 			if (process.env.BOND_STARTUP_TRACE)

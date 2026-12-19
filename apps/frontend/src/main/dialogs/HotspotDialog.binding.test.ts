@@ -47,6 +47,7 @@ import {
 	wifiHotspotOpKey,
 	wifiModeOpKey,
 } from "$main/network/wifi-station-lock";
+import { restoreRealTimers } from "../../tests/helpers/real-timers";
 import HotspotDialog from "./HotspotDialog.svelte";
 
 const wire = vi.hoisted(() => ({
@@ -2474,7 +2475,7 @@ it("keeps the connected Hotspot Setup mode gate unsupported without a new radio 
 		expect(prepare).toHaveBeenCalledTimes(prepared);
 		expect(mode).toHaveBeenCalledTimes(1);
 	} finally {
-		vi.useRealTimers();
+		await restoreRealTimers();
 	}
 });
 
@@ -2936,7 +2937,7 @@ describe("deferred Configure admission feedback", () => {
 				} else {
 					await vi.advanceTimersByTimeAsync(3000);
 				}
-				vi.useRealTimers();
+				await restoreRealTimers();
 				await waitFor(() =>
 					expect(
 						screen.getByTestId("hotspot-editor-unavailable").textContent,

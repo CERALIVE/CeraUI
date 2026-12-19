@@ -165,6 +165,7 @@ describe("adapter diagnostics", () => {
 		expect(validation).toBeDefined();
 		expect(validation.phase).toBe("input");
 		expect(validation.issues.map((i) => i.path)).toContain("count");
+		expect(validation.issues.map((i) => i.code)).toEqual(["invalid_type"]);
 		// No secret survives into the validation record (input values not logged).
 		expect(JSON.stringify(errLog)).not.toContain(KNOWN_SECRET);
 	});

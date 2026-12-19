@@ -107,12 +107,12 @@ the host exclusion list still derives only from the six-file owner.
 ## Rendering environment
 
 The image is
-`mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366`.
+`mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e`.
 This is the immutable Linux amd64 manifest, rather than a moving tag. MCR's
-`v1.65.0-noble` index resolved on November 16, 2026 to
-`sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe`;
+`v1.66.1-noble` index resolved on December 18, 2026 to
+`sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199`;
 its amd64 child is the pinned digest above. Playwright's package comes from
-`bun.lock` (1.65.0); its browsers and font/system libraries come from the image.
+`bun.lock` (1.66.1); its browsers and font/system libraries come from the image.
 Node 26 runs Playwright; Bun 1.5.0 runs installation and repository tooling.
 CI and recording use headless Chromium, Linux amd64, `--ipc=host --init`,
 `CI=true`, `TZ=UTC`, `LANG=C.UTF-8` and `LC_ALL=C.UTF-8`.

@@ -596,9 +596,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      # v1.65.0-noble's linux/amd64 manifest, resolved from MCR.
+      # v1.66.1-noble's linux/amd64 manifest, resolved from MCR.
       # Recording and comparison must move together; see docs/VISUAL-CI.md.
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
       options: --platform=linux/amd64 --ipc=host --init
     defaults:
       run:

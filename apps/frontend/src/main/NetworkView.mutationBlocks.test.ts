@@ -81,6 +81,7 @@ import { noteSessionRestored } from "$lib/rpc/session-epoch.svelte";
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
 import { requestMutationBlockReveal } from "$lib/stores/mutation-block-reveal";
 import { MutationBlockDevice } from "../tests/helpers/mutation-block-device";
+import { restoreRealTimers } from "../tests/helpers/real-timers";
 
 import NetworkView from "./NetworkView.svelte";
 
@@ -196,7 +197,7 @@ async function withinBound(
 		await run();
 		await vi.advanceTimersByTimeAsync(MODEM_ASYNC_SURFACES[surface].boundMs);
 	} finally {
-		vi.useRealTimers();
+		await restoreRealTimers();
 	}
 	await settle();
 }
