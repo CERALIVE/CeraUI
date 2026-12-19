@@ -217,4 +217,36 @@ test("a socket proves its link from any map that held the same row", () => {
 		undefined,
 		"IPv6",
 	]);
+
+	// It changed back, then left and returned, all before the sender read a map:
+	// its first sockets still stand, and only maps that said the same count.
+	bond.published([wired, modem], 5);
+	bond.published([wired], 6);
+	expect(family(modem, "5")).toBeUndefined();
+	bond.published([wired, modem], 7);
+	expect(
+		["1", "2", "3", "4", "5", "6", "7"].map((birth) => family(modem, birth)),
+	).toEqual([undefined, "IPv6", "IPv6", undefined, "IPv6", undefined, "IPv6"]);
+});
+
+test("a socket counts exactly when its own map said what the newest one says", () => {
+	const linkId = mintLinkId("ifname:usb0");
+	const rows = [undefined, "10.0.0.1", "10.0.0.2", "2001:db8::1"].map(
+		(ip) => ip && { iface: "usb0", linkId, ip },
+	);
+	// Every order of four publications, each saying one of those or nothing.
+	for (let order = 0; order < rows.length ** 4; order += 1) {
+		const maps = [0, 1, 2, 3].map(
+			(step) => rows[Math.floor(order / rows.length ** step) % rows.length],
+		);
+		const bond = new PairedBond();
+		maps.forEach((row, index) => {
+			bond.published(row ? [row] : [], index + 1);
+		});
+		const now = maps.at(-1);
+		maps.forEach((row, index) => {
+			const proven = bond.family(linkId, "usb0", String(index + 1));
+			expect(proven !== undefined).toBe(now !== undefined && row === now);
+		});
+	}
 });

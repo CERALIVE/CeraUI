@@ -51,8 +51,11 @@ export class PairedBond {
 	private selected = new Map<string, BondEntry>();
 	private readonly retried = new Set<string>();
 	private readonly failed = new Set<string>();
-	/** The first map that held each link's current row, and the newest map. */
-	private readonly births = new Map<string, number>();
+	/** What the maps said about each link, from which map on. */
+	private readonly history = new Map<
+		string,
+		{ readonly from: number; readonly entry: BondEntry | undefined }[]
+	>();
 	private newest = 0;
 
 	async choose(endpoint: SrtlaEndpoint, options: BondEntry[], route = routed) {
@@ -84,7 +87,7 @@ export class PairedBond {
 			if (!id) continue;
 			const before = this.selected.get(id);
 			if (before?.ip !== entry.ip || before.iface !== entry.iface) {
-				this.births.set(id, generation);
+				this.note(id, generation, entry);
 				// Only a change of family spends the one retry.
 				if (
 					this.failed.delete(id) &&
@@ -95,8 +98,16 @@ export class PairedBond {
 			}
 			next.set(id, entry);
 		}
+		for (const id of this.selected.keys())
+			if (!next.has(id)) this.note(id, generation, undefined);
 		this.selected = next;
 		this.newest = generation;
+	}
+
+	private note(id: string, from: number, entry: BondEntry | undefined) {
+		const said = this.history.get(id) ?? [];
+		said.push({ from, entry });
+		this.history.set(id, said);
 	}
 
 	/** A new sender process has not timed out, or switched, anything yet. */
@@ -107,14 +118,18 @@ export class PairedBond {
 
 	family(id: string, iface: string, birth: string | undefined) {
 		const entry = this.selected.get(id);
-		const first = this.births.get(id);
 		const map = Number(birth);
-		// Any map with this row proves the socket. Only an older one means the
-		// socket still uses what the row said before.
+		// A socket keeps what its own map said, and a map can be replaced before
+		// the sender reads it. So the two are compared, not counted.
+		const opened = this.history
+			.get(id)
+			?.filter(({ from }) => from <= map)
+			.at(-1)?.entry;
 		if (
 			entry?.iface !== iface ||
-			first === undefined ||
-			!(map >= first && map <= this.newest)
+			map > this.newest ||
+			opened?.iface !== iface ||
+			opened.ip !== entry.ip
 		)
 			return;
 		return isIpv6(entry) ? ("IPv6" as const) : ("IPv4" as const);
