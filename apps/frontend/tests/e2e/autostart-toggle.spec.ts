@@ -139,8 +139,10 @@ function appliedValue(page: Page): Promise<unknown> {
 }
 
 /** Normalise to a known OFF baseline via the real backend before asserting. */
-async function ensureOff(page: Page): Promise<void> {
-	const toggle = autostartSwitch(page);
+async function ensureOff(
+	page: Page,
+	toggle = autostartSwitch(page),
+): Promise<void> {
 	await expect(toggle).toBeVisible({ timeout: 10000 });
 	if ((await toggle.getAttribute("aria-checked")) === "true") {
 		await toggle.click();
@@ -233,7 +235,8 @@ test.describe("autostart toggle (applied-state)", () => {
 		await expect(row).toHaveCount(0);
 
 		await autostartSwitch(page).click();
-		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		// A developer's own saved config may already have it on.
+		await ensureOff(page, toggle);
 		await toggle.click();
 		await expect(toggle).toHaveAttribute("aria-checked", "true");
 
@@ -241,9 +244,6 @@ test.describe("autostart toggle (applied-state)", () => {
 		await navigateTo(page, "settings");
 		await expect(toggle).toHaveAttribute("aria-checked", "true");
 
-		// The worker's device is shared with later tests.
-		await toggle.click();
-		await expect(toggle).toHaveAttribute("aria-checked", "false");
 		await ensureOff(page);
 		await expect(row).toHaveCount(0);
 	});

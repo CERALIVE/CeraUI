@@ -24,7 +24,7 @@ import fs from "node:fs";
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
 import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
-import { getConfig, saveConfig } from "../../config.ts";
+import { getConfig, saveConfigChoice } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
@@ -50,21 +50,17 @@ export const AUTOSTART_CHECK_FILE = "/tmp/ceralive_restarted";
 export const AUTOSTART_MAX_LINK_ATTEMPTS = 5;
 
 export function setAutostart(value: boolean): boolean {
-	const config = getConfig();
-	config.autostart = value;
-	saveConfig();
+	saveConfigChoice({ autostart: value });
 
-	broadcastConfig(config);
-	return config.autostart;
+	broadcastConfig(getConfig());
+	return value;
 }
 
 export function setAutostartAfterUpdate(value: boolean): boolean {
-	const config = getConfig();
-	config.autostart_after_update = value;
-	saveConfig();
+	saveConfigChoice({ autostart_after_update: value });
 
-	broadcastConfig(config);
-	return config.autostart_after_update;
+	broadcastConfig(getConfig());
+	return value;
 }
 
 export async function checkAutoStartStream(current: () => boolean) {
