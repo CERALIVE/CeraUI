@@ -85,6 +85,7 @@ export type EthernetRole = z.infer<typeof ethernetRoleSchema>;
 
 // Network interface entry schema
 export const netifEntrySchema = z.object({
+	ipv6Eligible: z.boolean().optional(),
 	ip: z.string().optional(),
 	tp: z.number(),
 	enabled: z.boolean(),

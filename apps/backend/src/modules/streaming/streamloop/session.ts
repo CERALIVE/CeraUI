@@ -22,7 +22,10 @@
 
 import type WebSocket from "ws";
 import { logger } from "../../../helpers/logger.ts";
-import { onNetworkInterfacesChange } from "../../network/network-interfaces.ts";
+import {
+	onIpv6AddressChange,
+	onNetworkInterfacesChange,
+} from "../../network/network-interfaces.ts";
 import { onUsbNetScanCommitted } from "../../network/router-cellular-scan.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { sendStatus } from "../../ui/status.ts";
@@ -42,6 +45,7 @@ import {
 } from "../start-failure-taxonomy.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentStreamLaunchOwner,
 } from "../stream-launch-ownership.ts";
 import {
@@ -66,6 +70,7 @@ export {
 
 type SessionResources = {
 	readonly generation: number;
+	readonly senderStarted: () => void;
 	readonly removeNetworkInterfacesChangeListener: () => void;
 };
 
@@ -80,37 +85,81 @@ export function followNetworkChanges(
 	generation: number,
 ): void {
 	const ownsLaunch = currentStreamLaunchOwner();
+	const managed = currentManagedLaunch();
+	const bond = managed?.bond;
 	sessionResources?.removeNetworkInterfacesChangeListener();
 	let refreshing = Promise.resolve();
-	const refreshSrtlaIpAddresses = () => {
-		refreshing = refreshing.then(refreshBond);
+	let started = false;
+	let reloadOwed = false;
+	let usable = true;
+	const enqueue = (work: () => void | Promise<void>) => {
+		refreshing = refreshing.then(async () => {
+			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			try {
+				await work();
+			} catch (error) {
+				logger.warn("Failed to refresh SRTLA IP addresses", { error });
+			}
+		});
 		return refreshing;
 	};
-	const refreshBond = async () => {
-		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-		try {
-			// `changed` is true for a MAPPING-ONLY republication too — moving a link
-			// from one interface to another leaves the IP bytes byte-identical, so a
-			// SIGHUP keyed on the list alone would skip the very reload that carries
-			// the new mapping.
-			const publication = await prepareSrtlaIpAddresses(srtlaAddr);
-			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			if (publication.changed && getIsStreaming()) restartSrtla();
-		} catch (error) {
-			logger.warn("Failed to refresh SRTLA IP addresses", { error });
-		}
+	const reloadIfOwed = () => {
+		if (!reloadOwed || !usable || !(started || getIsStreaming())) return;
+		restartSrtla();
+		reloadOwed = false;
 	};
+	const refreshBond = async () => {
+		// `changed` is true for a MAPPING-ONLY republication too — moving a link
+		// from one interface to another leaves the IP bytes byte-identical, so a
+		// SIGHUP keyed on the list alone would skip the very reload that carries
+		// the new mapping.
+		const publication = await prepareSrtlaIpAddresses(
+			srtlaAddr,
+			undefined,
+			managed,
+			() => sessionResources?.generation === generation && ownsLaunch(),
+		);
+		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+		// The next publication reports no change, so a reload that cannot go out
+		// yet has to be remembered: the sender may still be starting, and a pair
+		// never runs without its map.
+		reloadOwed ||= publication.changed;
+		usable = publication.ok || managed?.bond === undefined;
+		reloadIfOwed();
+	};
+	const refreshSrtlaIpAddresses = () => enqueue(refreshBond);
 	const removeNetifListener = onNetworkInterfacesChange(
 		refreshSrtlaIpAddresses,
 	);
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
+	const removeIpv6Listener =
+		bond &&
+		onIpv6AddressChange(() =>
+			enqueue(async () => {
+				// A sender downgrade leaves an IPv4 bond behind.
+				if (managed.bond) await refreshBond();
+			}),
+		);
+	if (bond) bond.refresh = refreshSrtlaIpAddresses;
 	sessionResources = {
 		generation,
+		senderStarted: () => {
+			started = true;
+			void enqueue(reloadIfOwed);
+		},
 		removeNetworkInterfacesChangeListener: () => {
+			if (bond) bond.refresh = undefined;
 			removeNetifListener();
 			removeScanListener();
+			removeIpv6Listener?.();
 		},
 	};
+}
+
+/** Hand the sender, now running, whatever changed while it was starting. */
+export function noteSenderStarted(generation: number): void {
+	if (sessionResources?.generation === generation)
+		sessionResources.senderStarted();
 }
 
 export function stopFollowingNetworkChanges(generation: number): void {
@@ -135,6 +184,7 @@ export async function launchOnBond(
 	} catch (error) {
 		// Publication opened adapter holders that no sender will ever use.
 		await closeAdapterLeases();
+		if (error instanceof StreamStartFailure) throw error;
 		throw new StreamStartFailure(
 			classifyStartFailure("params", error, attemptId, {
 				warn: (message, meta) => logger.warn(message, meta),
@@ -146,6 +196,7 @@ export async function launchOnBond(
 	try {
 		const result = await launch();
 		launched = result.success;
+		if (launched) noteSenderStarted(generation);
 		return result;
 	} finally {
 		if (!launched && sessionResources?.generation === generation) {

@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "활성화된 링크 중 IPv4 또는 IPv6로 이 릴레이에 연결할 수 있는 링크가 없습니다. 네트워크 연결을 확인하세요.",
+	"live.startFailure.relayPrepare": "릴레이 주소를 확인할 수 없습니다. 전송 대상을 확인하세요.",
 	"live.inputPicker.groups.raw_video": "비압축 영상",
 	"live.inputPicker.groups.unknown": "분류되지 않은 입력",
 	"live.education.reason.rawCaptureNotStreamable": "비압축 영상 입력이 감지되었지만 이 입력으로는 스트리밍할 수 없습니다.",

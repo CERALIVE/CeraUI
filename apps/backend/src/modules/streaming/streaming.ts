@@ -61,9 +61,13 @@ import { AUDIO_CODECS } from "./pipeline-sources.ts";
 import { searchPipelines } from "./pipelines.ts";
 import { resolveSrtla } from "./srtla.ts";
 import { acceptStartAudio, type StartAudio } from "./start-audio.ts";
-import { mergePersistedStartConfig } from "./start-config-merge.ts";
+import {
+	mergePersistedStartConfig,
+	sameDestination,
+} from "./start-config-merge.ts";
 import {
 	assertStreamLaunchOwnership,
+	currentManagedLaunch,
 	currentProfileRestart,
 } from "./stream-launch-ownership.ts";
 import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
@@ -71,6 +75,7 @@ import { resolveStreamEndpoint } from "./transport/resolve-endpoint.ts";
 export type StartMessage = { start: ConfigParameters };
 
 export type ConfigParameters = {
+	selected_ingest_endpoint?: string | undefined;
 	delay?: number | undefined;
 	srt_latency?: number | undefined;
 	pipeline?: string | undefined;
@@ -248,6 +253,19 @@ export async function validateConfig(
 	if (validated.srt_latency === undefined)
 		throw new Error("Invalid SRT latency");
 	params.srt_latency = Math.max(validated.srt_latency, SRTLA_MIN_LATENCY_MS);
+	const managed = currentManagedLaunch();
+	if (managed) {
+		if (params.selected_ingest_endpoint !== managed.id || !managed.current())
+			throw new Error("Managed relay selection changed");
+		return {
+			pipeline,
+			managed,
+			srtlaAddr: managed.endpoint.host,
+			srtlaPort: managed.endpoint.srtlaPort,
+			streamid: managed.streamid,
+			relaySelectionCurrent: managed.current,
+		};
+	}
 
 	const relays = getRelays();
 	const ownerGeneration = getRelayOwnerGeneration();
@@ -333,7 +351,9 @@ export async function updateConfig(
 		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 
-	const srtlaAddr = await resolveSrtla(initialAddr);
+	const srtlaAddr = currentManagedLaunch()
+		? initialAddr
+		: await resolveSrtla(initialAddr);
 	assertStreamLaunchOwnership();
 	if (relaySelectionCurrent?.() === false)
 		throw new Error("Relay selection changed during Start");
@@ -381,15 +401,39 @@ export async function updateConfig(
 		config.relay_account = undefined;
 	}
 
-	if (!params.relay_server || !params.relay_account) {
+	// The slot is saved with its destination, so it changes with it.
+	if (
+		!sameDestination(params, saved) &&
+		config.selected_ingest_endpoint === saved.selected_ingest_endpoint
+	)
+		config.selected_ingest_endpoint =
+			params.selected_ingest_endpoint || undefined;
+
+	if (
+		!currentManagedLaunch() &&
+		(!params.relay_server || !params.relay_account)
+	) {
 		convertManualToRemoteRelay();
 	}
 
 	saveConfig();
 	broadcastConfig(config);
 
+	const managed = currentManagedLaunch();
 	const snapshot: RuntimeConfig = {
 		...params,
+		// A slot named without its address still carries the saved one, and a
+		// recovery without the hub would go there.
+		...(managed &&
+			managed.id !== saved.selected_ingest_endpoint &&
+			sameDestination(params, saved) && {
+				srtla_addr: managed.endpoint.host,
+				srtla_port: managed.endpoint.srtlaPort,
+				srt_streamid: managed.streamid,
+				relay_server: undefined,
+				relay_account: undefined,
+				relay_streamid_override: undefined,
+			}),
 		composition: params.composition ?? undefined,
 		video_codec: params.video_codec ?? undefined,
 	};

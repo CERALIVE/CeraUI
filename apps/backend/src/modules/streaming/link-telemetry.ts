@@ -47,6 +47,7 @@ import {
 	type ControlClient,
 	type ControlClientOptions,
 	createControlClient,
+	type SenderStats,
 	supportsStatsSubscription,
 	type TelemetryControlClient,
 } from "@ceraui/srtla-send/control";
@@ -58,6 +59,7 @@ import {
 	watchTelemetry,
 } from "@ceraui/srtla-send/telemetry";
 import { logger } from "../../helpers/logger.ts";
+import { setIpv6LinkUser } from "../network/network-interfaces.ts";
 import { projectRemoteStatus } from "../remote/remote-status.ts";
 import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 import {
@@ -92,6 +94,7 @@ import {
 	registerSrtlaIpList,
 	resetConnIdRegistry,
 } from "./link-telemetry-rows.ts";
+import type { PairedBond } from "./paired-bond.ts";
 import { probeLegacyWifiSender } from "./srtla-capabilities.ts";
 
 export type {
@@ -172,6 +175,7 @@ export function setTelemetryClockForTest(fn: (() => number) | null): void {
 }
 
 export interface StartLinkTelemetryOptions {
+	receiverBond?: PairedBond;
 	intervalMs?: number;
 	/** Test seam: inject a fake watch implementation. */
 	watch?: typeof watchTelemetry;
@@ -193,11 +197,18 @@ let subscriptionCleanup: (() => void) | null = null;
 const CONTROL_RETRY_MS = 1_000;
 let controlRetry: ReturnType<typeof setTimeout> | undefined;
 let controlSession = 0;
+let receiverBond: PairedBond | undefined;
 let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
+function setReceiverBond(bond: PairedBond | undefined): void {
+	receiverBond = bond;
+	setIpv6LinkUser("stream", bond !== undefined);
+}
+
 function retireControlSession(): void {
+	setReceiverBond(undefined);
 	controlSession++;
 	clearTimeout(controlRetry);
 	controlRetry = undefined;
@@ -339,6 +350,7 @@ export function startLinkTelemetry(
 	lastTickFresh = false;
 	lastReadMs = 0;
 	bindAdapterLeasesToSender(opts.senderPid);
+	setReceiverBond(opts.receiverBond);
 	wifiProofRequired =
 		opts.senderPid !== undefined || opts.senderExecutable !== undefined;
 	if (opts.senderExecutable !== undefined) {
@@ -386,6 +398,7 @@ export function startLinkTelemetry(
 		const connect = () => {
 			void attemptSubscriptionCutover(socketPath, {
 				current,
+				opts,
 				scheduleRetry,
 				resumePoll: () => {
 					if (!handle) startFilePollWatcher(watch, statsFile, watchOpts);
@@ -430,6 +443,7 @@ function startFilePollWatcher(
 async function attemptSubscriptionCutover(
 	socketPath: string,
 	session: {
+		opts: StartLinkTelemetryOptions;
 		current: () => boolean;
 		scheduleRetry: () => void;
 		resumePoll: () => void;
@@ -465,6 +479,27 @@ async function attemptSubscriptionCutover(
 			return;
 		}
 
+		// Updates never name their process, and the socket path is reused across
+		// launches. `get_stats` does, and one answer covers this connection.
+		let sender: "unknown" | "asked" | "ours" | "other" = "unknown";
+		const observeBond = (stats: SenderStats) => {
+			const { receiverBond: bond, senderPid } = session.opts;
+			if (!bond || !client?.getStats) return;
+			if (sender === "ours") bond.observe(stats);
+			if (sender !== "unknown") return;
+			sender = "asked";
+			void client.getStats().then(
+				(answer) => {
+					if (!answer) sender = "unknown";
+					else if (answer.sender_pid === undefined) sender = "other";
+					else sender = answer.sender_pid === senderPid ? "ours" : "other";
+				},
+				() => {
+					sender = "unknown";
+				},
+			);
+		};
+
 		let disconnected = false;
 		let cleanup: (() => void) | undefined;
 		const disconnect = () => {
@@ -480,15 +515,18 @@ async function attemptSubscriptionCutover(
 			session.resumePoll();
 			session.scheduleRetry();
 		};
-		cleanup = client.subscribeStats((snapshot, activeLinks, timedOutLinks) => {
-			if (!session.current() || disconnected) return;
-			if (snapshot === null) {
-				disconnected = true;
-				if (cleanup) disconnect();
-				return;
-			}
-			ingestTelemetry(snapshot, activeLinks, timedOutLinks);
-		});
+		cleanup = client.subscribeStats(
+			(snapshot, activeLinks, timedOutLinks, stats) => {
+				if (!session.current() || disconnected) return;
+				if (snapshot === null) {
+					disconnected = true;
+					if (cleanup) disconnect();
+					return;
+				}
+				if (stats) observeBond(stats);
+				ingestTelemetry(snapshot, activeLinks, timedOutLinks);
+			},
+		);
 		retained = true;
 		if (disconnected) {
 			disconnect();
@@ -571,6 +609,7 @@ export function buildLinkTelemetry(): LinkTelemetryMessage | null {
 		stale,
 		isBondMappingActive(),
 		(conn) => wireLinkPresentation(conn, stale),
+		receiverBond,
 	);
 	// Forwarded verbatim, never summed from `links`: the sender's accumulator is
 	// what stays monotonic across a reconnect or an IP-list reload.

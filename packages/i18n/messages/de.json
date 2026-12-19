@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "Keine aktive Verbindung erreicht dieses Relay über IPv4 oder IPv6. Prüfe deine Netzwerkverbindungen.",
+	"live.startFailure.relayPrepare": "Die Relay-Adresse konnte nicht bestätigt werden. Prüfe dein Ziel.",
 	"live.inputPicker.groups.raw_video": "Rohvideo",
 	"live.inputPicker.groups.unknown": "Nicht klassifizierter Eingang",
 	"live.education.reason.rawCaptureNotStreamable": "Dieser Rohvideo-Eingang wurde erkannt, kann aber nicht gestreamt werden.",

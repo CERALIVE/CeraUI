@@ -74,6 +74,7 @@ import {
 } from "./armed-stream-marker.ts";
 import { captureOperatorStopIntent } from "./operator-stop-intent.ts";
 import { awaitRecoveryBarrier } from "./recovery-barrier.ts";
+import { managedSlot } from "./start-config-merge.ts";
 import {
 	getStreamSessionSnapshot,
 	reconcileStreamSession,
@@ -236,7 +237,7 @@ async function releaseUnownedHolders(): Promise<void> {
  * upstream of the orchestrator that imports this module.
  */
 async function defaultLaunch(
-	_config: ArmedStreamConfig,
+	config: ArmedStreamConfig,
 	current: () => boolean,
 	readEligibleConfig: () => ArmedStreamConfig | undefined,
 ): Promise<RestorationLaunchOutcome> {
@@ -245,6 +246,7 @@ async function defaultLaunch(
 		{ resolveSrtla },
 		{
 			followNetworkChanges,
+			noteSenderStarted,
 			prepareSrtlaIpAddresses,
 			stopFollowingNetworkChanges,
 		},
@@ -267,6 +269,7 @@ async function defaultLaunch(
 	let preparedAddress: string | undefined;
 	const starting = startStreamSession({
 		origin: "restoration",
+		restoreSlot: managedSlot(config),
 		admissionCurrent: () => current() && readEligibleConfig() !== undefined,
 		launch: async ({ attemptId, generation }) => {
 			const admittedConfig = current() ? readEligibleConfig() : undefined;
@@ -325,7 +328,9 @@ async function defaultLaunch(
 					// A refused attempt rolls link telemetry back, releasing the holders.
 					// Reopened without rewriting the map: labels must not risk the bond.
 					await recaptureAdapterLeases();
-					const srtlaAddr = await resolveSrtla(resolved.srtlaAddr);
+					const srtlaAddr = resolved.managed
+						? resolved.srtlaAddr
+						: await resolveSrtla(resolved.srtlaAddr);
 					// Without this a restored stream never adds a network plugged in later.
 					followNetworkChanges(resolved.srtlaAddr, generation);
 					const send = (config: typeof launchConfig) =>
@@ -378,6 +383,7 @@ async function defaultLaunch(
 									),
 						);
 					}
+					noteSenderStarted(generation);
 				})(),
 			);
 		},

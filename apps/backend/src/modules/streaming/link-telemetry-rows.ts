@@ -45,7 +45,6 @@
 
 import type { BondLinkIdentityState, UplinkKind } from "@ceraui/rpc/schemas";
 import type { Telemetry } from "@ceraui/srtla-send/telemetry";
-
 import { logger } from "../../helpers/logger.ts";
 import {
 	IFACE_RESOLVER_MAX_RETRIES,
@@ -57,9 +56,11 @@ import {
 	identityForLinkId,
 	type LinkIdentity,
 } from "./link-registry.ts";
+import type { PairedBond } from "./paired-bond.ts";
 
 /** One per-link row surfaced to the UI via the WS status message. */
 export interface LinkTelemetryEntry {
+	source_family?: "IPv4" | "IPv6";
 	/** srtla's own `tlm_id`. A FILE POSITION — never the row's identity. */
 	conn_id: string;
 	/**
@@ -365,6 +366,7 @@ export function buildLinkRows(
 		LinkTelemetryEntry,
 		"verified_kind" | "wifi_incarnation" | "summary_kind"
 	>,
+	bond?: PairedBond,
 ): LinkTelemetryEntry[] {
 	return snapshot.connections.map((conn) => {
 		const identity = resolveIdentity(conn.conn_id, conn, mappingActive);
@@ -381,7 +383,12 @@ export function buildLinkRows(
 			iface === conn.iface &&
 			identity?.linkId !== undefined &&
 			identity.linkId === conn.link_id;
+		const family =
+			!stale && exact && mappingActive && conn.link_id
+				? bond?.family(conn.link_id, iface, conn.bind_observation?.birth_map)
+				: undefined;
 		return {
+			...(family && { source_family: family }),
 			conn_id: conn.conn_id,
 			...(identity?.linkId !== undefined ? { link_id: identity.linkId } : {}),
 			...(identityState === "unmappable"

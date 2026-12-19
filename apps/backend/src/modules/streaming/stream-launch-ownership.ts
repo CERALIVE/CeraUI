@@ -6,6 +6,10 @@ import type { StreamLaunchContext } from "./stream-session-orchestrator.ts";
 
 const launches = new AsyncLocalStorage<StreamLaunchContext>();
 
+export function currentManagedLaunch() {
+	return launches.getStore()?.managed;
+}
+
 export function withStreamLaunchOwnership(
 	context: StreamLaunchContext,
 	launch: () => Promise<void>,

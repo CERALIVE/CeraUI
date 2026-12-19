@@ -344,6 +344,7 @@ export const streamingStartProcedure = authedProcedure
 				context.ws.remoteAddress === "control-channel"
 					? "remote-control"
 					: "ui",
+			requested: input,
 			launch: async ({ attemptId, generation }) => {
 				const applied: StreamingConfigInput = {
 					...input,

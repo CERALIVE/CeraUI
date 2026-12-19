@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "No enabled link can reach this relay over IPv4 or IPv6. Check your network connections.",
+	"live.startFailure.relayPrepare": "The relay address could not be confirmed. Check your destination.",
 	"live.inputPicker.groups.raw_video": "Raw video",
 	"live.inputPicker.groups.unknown": "Unclassified input",
 	"live.education.reason.rawCaptureNotStreamable": "This raw video input is detected, but streaming from it is not supported.",

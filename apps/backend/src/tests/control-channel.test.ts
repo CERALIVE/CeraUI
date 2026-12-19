@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 
 import { getConfig } from "../modules/config.ts";
 import {
@@ -376,4 +377,15 @@ describe("backoff", () => {
 		expect(backoffDelay(100, upper)).toBe(RECONNECT_MAX_MS);
 		expect(backoffDelay(0, () => 0)).toBe(RECONNECT_BASE_MS / 2);
 	});
+});
+
+test("boot starts the channel without making the engine wait for it", () => {
+	// main.ts cannot be imported and run here, so the order is pinned in its text.
+	const boot = readFileSync(new URL("../main.ts", import.meta.url), "utf8");
+	expect(boot).toContain(
+		'\nvoid guardNonCritical("control-channel", initControlChannel);',
+	);
+	expect(boot.indexOf('guardNonCritical("control-channel"')).toBeLessThan(
+		boot.indexOf('guardNonCritical("pipelines"'),
+	);
 });

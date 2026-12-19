@@ -30,9 +30,11 @@ import { isUpdating } from "../../system/software-updates.ts";
 import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
 import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
+import { sourceOptions } from "../paired-bond.ts";
 import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
+import { managedSlot } from "../start-config-merge.ts";
 import {
 	classifyStartFailure,
 	StreamStartFailure,
@@ -85,6 +87,12 @@ export async function checkAutoStartStream(current: () => boolean) {
 	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
 }
 
+/** IPv6 alone is enough only once the sender and the hub both confirmed pairs. */
+async function ipv6AloneIsEnough(slot: string): Promise<boolean> {
+	const { pairedRelayReady } = await import("../../remote-control/channel.ts");
+	return pairedRelayReady(slot);
+}
+
 export async function autoStartStream(
 	linkAttempt = 1,
 	current = captureOperatorStopIntent(),
@@ -100,7 +108,11 @@ export async function autoStartStream(
 	}
 
 	// If no interfaces are available, retry later as we won't be able to stream yet
-	if (genSrtlaIpList().length < 1) {
+	const slot = managedSlot(getConfig());
+	if (
+		genSrtlaIpList().length < 1 &&
+		!(slot && sourceOptions().length > 0 && (await ipv6AloneIsEnough(slot)))
+	) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(
 				() => void autoStartStream(linkAttempt + 1, current),
@@ -162,11 +174,24 @@ export async function autoStartStream(
 			}
 			return undefined;
 		},
-		launch: async ({ attemptId, generation }) => {
+		launch: async ({ attemptId, generation, managed }) => {
 			if (prepared === undefined)
 				throw new Error("Autostart launched without validated config");
 			const { config, endpoint: c } = prepared;
-			const srtlaAddr: string = await resolveSrtla(c.srtlaAddr);
+			if (
+				managed &&
+				(config.selected_ingest_endpoint !== managed.id || !managed.current())
+			)
+				throw new StreamStartFailure(
+					typedStartFailure(
+						attemptId,
+						"params",
+						"start_invalid",
+						"relay_prepare_failed",
+					),
+				);
+			const srtlaAddr =
+				managed?.endpoint.host ?? (await resolveSrtla(c.srtlaAddr));
 			const launched = await launchOnBond(
 				srtlaAddr,
 				generation,
@@ -175,14 +200,14 @@ export async function autoStartStream(
 					startStream(
 						c.pipeline,
 						srtlaAddr,
-						c.srtlaPort,
-						c.streamid,
+						managed?.endpoint.srtlaPort ?? c.srtlaPort,
+						managed?.streamid ?? c.streamid,
 						{},
 						attemptId,
 						undefined,
 						startAudio,
 						config,
-						c.relaySelectionCurrent,
+						managed?.current ?? c.relaySelectionCurrent,
 					),
 			);
 			if (!launched.success) {

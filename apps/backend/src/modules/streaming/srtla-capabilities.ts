@@ -37,6 +37,7 @@
   the fallback correct for binaries that do not exist yet.
 */
 
+import { senderCapabilityDocumentSchema } from "@ceraui/srtla-send/control";
 import { logger } from "../../helpers/logger.ts";
 import {
 	SpawnTimeoutError,
@@ -55,18 +56,15 @@ export type CapabilityProbeFailure =
 	| "schema-unsupported";
 
 export type CapabilityProbeResult =
-	| { readonly bindMap: true; readonly bindMapSchemaVersion: number }
+	| {
+			readonly bindMap: true;
+			readonly bindMapSchemaVersion: number;
+			readonly receiverPair?: true;
+	  }
 	| { readonly bindMap: false; readonly reason: CapabilityProbeFailure };
 
 /** The sidecar schema version this writer produces. */
 export const WRITER_BIND_MAP_SCHEMA_VERSION = 1;
-
-interface CapabilityDocument {
-	readonly capabilities?: {
-		readonly bind_map?: unknown;
-		readonly bind_map_schema_version?: unknown;
-	};
-}
 
 /**
  * Decide support from a probe's raw outcome. Pure, so every failure mode is
@@ -78,25 +76,36 @@ export function classifyCapabilityDocument(
 ): CapabilityProbeResult {
 	if (exitCode !== 0) return { bindMap: false, reason: "nonzero-exit" };
 
-	let parsed: CapabilityDocument;
+	let parsed: unknown;
 	try {
-		parsed = JSON.parse(stdout.trim()) as CapabilityDocument;
+		parsed = JSON.parse(stdout.trim());
 	} catch {
 		return { bindMap: false, reason: "invalid-json" };
 	}
-	if (typeof parsed !== "object" || parsed === null) {
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!("capabilities" in parsed)
+	) {
 		return { bindMap: false, reason: "invalid-json" };
 	}
 
 	const capabilities = parsed.capabilities;
-	if (typeof capabilities !== "object" || capabilities === null) {
+	if (
+		typeof capabilities !== "object" ||
+		capabilities === null ||
+		!("bind_map" in capabilities)
+	) {
 		return { bindMap: false, reason: "invalid-json" };
 	}
 	if (capabilities.bind_map !== true) {
 		return { bindMap: false, reason: "invalid-json" };
 	}
 
-	const schema = capabilities.bind_map_schema_version;
+	const schema =
+		"bind_map_schema_version" in capabilities
+			? capabilities.bind_map_schema_version
+			: undefined;
 	// An absent schema version predates the field; the document positively claims
 	// `bind_map: true`, and version 1 is the only shape that has ever existed, so
 	// absence is read as 1 rather than as a refusal.
@@ -105,7 +114,18 @@ export function classifyCapabilityDocument(
 		return { bindMap: false, reason: "schema-unsupported" };
 	}
 
-	return { bindMap: true, bindMapSchemaVersion: version };
+	const doc = senderCapabilityDocumentSchema.safeParse(parsed).data;
+	const pair =
+		doc?.schema_version === 1 &&
+		doc.binary === "srtla_send" &&
+		schema === 1 &&
+		doc.capabilities.receiver_endpoint_pair === true &&
+		doc.capabilities.receiver_endpoint_pair_version === 1;
+	return {
+		bindMap: true,
+		bindMapSchemaVersion: version,
+		...(pair && { receiverPair: true }),
+	};
 }
 
 export interface CapabilityProbeDeps {

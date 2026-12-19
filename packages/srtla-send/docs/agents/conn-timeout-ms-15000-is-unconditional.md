@@ -22,3 +22,24 @@ The four positionals still lead the vector in their frozen order —
 `<listen_port> <srtla_host> <srtla_port> <ips_file>` — and the flag block starts
 after them.
 
+### Managed SRTLA receiver pairs [PARTIAL: unreleased sender]
+
+`srtlaHostIpv6` adds `--receiver-ipv6` without changing the positional IPv4
+literal, shared port or timeout. The private helper rejects names in pair mode,
+scoped or bracketed IPv6 and IPv4-mapped IPv6. No new package pin is required.
+
+The backend negotiates v1 only after a positive `--capabilities-json` probe
+for both the pair and the v1 bind map. Only the authenticated control channel's
+correlated prepare response supplies a pair. A candidate alone never supplies
+IPv6. Before negotiation (including boot before the first slot push), Start
+keeps the existing saved destination. Without support on both sides the slot
+list is never consulted, and an IPv6-only address change reaches no one. A current withdrawal, invalid advertised
+set or explicit denial never authorizes that fallback. A six-second timeout
+or unknown command uses the current automatic IPv4. If the sender or map loses
+pair support before spawn, rebuild an IPv4-only source list for the confirmed
+receiver. Refuse if no such link exists. Source changes reload the same process,
+not a new destination; one that lands while the sender is starting is sent once
+it runs. A link whose socket times out changes family once per
+sender process, and only when its other address has a route.
+The selected endpoint pair is not saved in stream preferences.
+

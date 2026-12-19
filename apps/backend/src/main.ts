@@ -369,7 +369,9 @@ await guardNonCritical("identity", async () => {
 wireSetProfile();
 // Bind before dial so the first hello can also seed the observed profile.
 wireActiveProfileReporter();
-await guardNonCritical("control-channel", initControlChannel);
+// Not awaited: it first asks the sender what it supports, and neither the engine
+// nor autostart may wait for that answer.
+void guardNonCritical("control-channel", initControlChannel);
 // Built from the engine's get-capabilities IPC — the engine may be starting or
 // unreachable, so this is the likeliest awaited init to throw/hang. On failure
 // the pipeline registry stays empty (stream-start gated) but the UI is reachable.

@@ -254,6 +254,19 @@ describe("source gate", () => {
 
 // ── Network gate ────────────────────────────────────────────────────────────
 describe("network gate", () => {
+	it("only a managed relay can use an eligible IPv6-only link", () => {
+		const input = {
+			...greenInput(),
+			netif: { eth0: { tp: 0, enabled: false, ipv6Eligible: true } },
+		};
+		expect(deriveGoLiveReadiness(input).gates.network.state).toBe("blocked");
+		expect(
+			deriveGoLiveReadiness({
+				...input,
+				config: cfg({ selected_ingest_endpoint: "slot" }),
+			}).gates.network.state,
+		).toBe("ok");
+	});
 	it("ok — at least one enabled interface with an IP", () => {
 		const { gates } = deriveGoLiveReadiness(greenInput());
 		expect(gates.network.state).toBe("ok");

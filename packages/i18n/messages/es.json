@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "Ningún enlace habilitado puede conectarse a este relay por IPv4 o IPv6. Revisa tus conexiones de red.",
+	"live.startFailure.relayPrepare": "No se pudo confirmar la dirección del relay. Revisa el destino.",
 	"live.inputPicker.groups.raw_video": "Video sin comprimir",
 	"live.inputPicker.groups.unknown": "Entrada sin clasificar",
 	"live.education.reason.rawCaptureNotStreamable": "Se detectó esta entrada de video sin comprimir, pero no se puede transmitir desde ella.",

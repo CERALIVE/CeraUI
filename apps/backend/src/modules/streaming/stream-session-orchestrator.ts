@@ -14,9 +14,11 @@ import {
 	type StartFailureClass,
 	type StartResult,
 	type StopResult,
+	type StreamingConfigInput,
 } from "@ceraui/rpc/schemas";
 
 import { logger } from "../../helpers/logger.ts";
+import type { PreparedRelay } from "../remote-control/relay-prepare.ts";
 import type { StreamStartUpdateAdmission } from "../system/update-orchestrator/runtime.ts";
 import type { StreamStopCause } from "./armed-stream-marker.ts";
 import {
@@ -50,6 +52,11 @@ import {
 	captureOperatorStopIntent,
 	noteOperatorStopIntent,
 } from "./operator-stop-intent.ts";
+import type { PairedBond } from "./paired-bond.ts";
+import {
+	managedSlot,
+	mergePersistedStartConfig,
+} from "./start-config-merge.ts";
 import {
 	classifyStartFailure,
 	type RetryPolicy,
@@ -95,7 +102,14 @@ import {
 	type StreamLaunchOrigin,
 } from "./stream-session-contract.ts";
 
+type ManagedLaunch = PreparedRelay & {
+	readonly attemptId: string;
+	/** A launch-time sender downgrade permanently disables paired reloads. */
+	bond?: PairedBond;
+};
+
 export type StreamLaunchContext = {
+	readonly managed?: ManagedLaunch;
 	readonly attemptId: string;
 	readonly generation: number;
 	readonly origin: StreamLaunchOrigin;
@@ -112,6 +126,12 @@ type SessionStartResult = StartResult & {
 };
 
 export type StreamStartRequest = {
+	readonly restoreSlot?: string | undefined;
+	/** What an operator's Start asks for over the saved config. */
+	readonly requested?: StreamingConfigInput;
+	readonly prepareManaged?: (
+		attemptId: string,
+	) => Promise<ManagedLaunch | undefined>;
 	readonly origin: StreamLaunchOrigin;
 	readonly launch: (context: StreamLaunchContext) => Promise<void>;
 	/** Validate an admitted automatic start before arming any launch deadline. */
@@ -318,6 +338,7 @@ type ActiveAttempt = {
 	cancelFacts?: StopFacts;
 	cancelStop?: Promise<boolean>;
 	cancelRetryWait?: () => void;
+	cancelPrepare?: () => void;
 	/** The cancelling Stop's restart claim, granted at this Start's Idle. */
 	claimRestart?: ClaimRestart | undefined;
 	/** Settles once this Start returned and released its lifecycle lease. */
@@ -859,6 +880,7 @@ export function createStreamSessionOrchestrator(
 		transition("starting");
 		// D8 may yield even on an idle device. Stop must own this generation
 		// before that await, and a cancelled admission must never mark or launch.
+		let managed: ManagedLaunch | undefined;
 		try {
 			const updateAdmission =
 				deps.admitUpdate === undefined ? undefined : await deps.admitUpdate();
@@ -877,6 +899,39 @@ export function createStreamSessionOrchestrator(
 					return cancelledStart(attempt);
 				if (failure !== undefined)
 					return { result: "failed", attemptId, failure };
+			}
+			if (request.prepareManaged) {
+				try {
+					// The hub has seconds to answer; a Stop must not hold the lease for it.
+					const cut = Promise.withResolvers<undefined>();
+					attempt.cancelPrepare = () => cut.resolve(undefined);
+					managed = await Promise.race([
+						request.prepareManaged(attemptId),
+						cut.promise,
+					]);
+				} catch (error) {
+					if (attempt.cancelled || active !== attempt)
+						return cancelledStart(attempt);
+					const reason =
+						error instanceof Error &&
+						[
+							"managed_slot_unavailable",
+							"invalid_automatic_endpoint",
+							"ambiguous_managed_address",
+							"invalid_managed_endpoint",
+							"relay_prepare_failed",
+						].includes(error.message)
+							? error.message
+							: "invalid_relay_response";
+					logger.warn("Managed SRTLA: launch refused", { reason });
+					return refuseStart(
+						attemptId,
+						"start_invalid",
+						"relay_prepare_failed",
+					);
+				}
+				if (attempt.cancelled || active !== attempt || !ownership.owns(owner))
+					return cancelledStart(attempt);
 			}
 			attempt.launchAdmitted = true;
 		} finally {
@@ -903,6 +958,7 @@ export function createStreamSessionOrchestrator(
 				confirmedSource = undefined;
 				acceptedProfile = undefined;
 				const context: StreamLaunchContext = {
+					...(managed && { managed }),
 					attemptId,
 					generation: attempt.generation,
 					origin: request.origin,
@@ -1472,6 +1528,7 @@ export function createStreamSessionOrchestrator(
 			active.cancelFacts = facts;
 			active.claimRestart = claimRestart;
 			active.cancelRetryWait?.();
+			active.cancelPrepare?.();
 			if (!active.launchAdmitted) {
 				const idle = ownership.invalidate();
 				if (transition("idle")) {
@@ -2184,7 +2241,29 @@ bindStreamLiveness(productionOrchestrator.streamLiveness);
 export function startStreamSession(
 	request: StreamStartRequest,
 ): Promise<SessionStartResult> {
-	return productionOrchestrator.start(request);
+	return productionOrchestrator.start({
+		...request,
+		prepareManaged: async (attemptId) => {
+			let id = request.restoreSlot;
+			if (request.origin !== "restoration") {
+				const config = (await import("../config.ts")).getConfig();
+				id = managedSlot(
+					request.requested
+						? mergePersistedStartConfig(config, request.requested)
+						: config,
+				);
+			}
+			if (!id) return;
+			const { prepareManagedRelay } = await import(
+				"../remote-control/channel.ts"
+			);
+			const relay = await prepareManagedRelay(id);
+			if (!relay) return;
+			if (!relay.endpoint.hostIpv6) return { ...relay, attemptId };
+			const { PairedBond } = await import("./paired-bond.ts");
+			return { ...relay, attemptId, bond: new PairedBond() };
+		},
+	});
 }
 
 export function stopStreamSession(cause: StreamStopCause): Promise<StopResult> {

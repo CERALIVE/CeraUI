@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "لا يمكن لأي اتصال مفعّل الوصول إلى خادم الترحيل عبر IPv4 أو IPv6. تحقّق من اتصالات الشبكة.",
+	"live.startFailure.relayPrepare": "تعذّر تأكيد عنوان خادم الترحيل. تحقّق من الوجهة.",
 	"live.inputPicker.groups.raw_video": "فيديو غير مضغوط",
 	"live.inputPicker.groups.unknown": "مدخل غير مصنّف",
 	"live.education.reason.rawCaptureNotStreamable": "تم اكتشاف مدخل الفيديو غير المضغوط هذا، لكن البث منه غير مدعوم.",

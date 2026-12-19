@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "有効な回線から IPv4 または IPv6 でこのリレーに接続できません。ネットワーク接続を確認してください。",
+	"live.startFailure.relayPrepare": "リレーのアドレスを確認できませんでした。配信先を確認してください。",
 	"live.inputPicker.groups.raw_video": "RAW 映像",
 	"live.inputPicker.groups.unknown": "未分類の入力",
 	"live.education.reason.rawCaptureNotStreamable": "この RAW 映像入力は検出されていますが、ここからの配信には対応していません。",

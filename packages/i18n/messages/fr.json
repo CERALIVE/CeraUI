@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "Aucune liaison activée ne peut joindre ce relais en IPv4 ou IPv6. Vérifiez vos connexions réseau.",
+	"live.startFailure.relayPrepare": "Impossible de confirmer l’adresse du relais. Vérifiez votre destination.",
 	"live.inputPicker.groups.raw_video": "Vidéo brute",
 	"live.inputPicker.groups.unknown": "Entrée non classée",
 	"live.education.reason.rawCaptureNotStreamable": "Cette entrée vidéo brute est détectée, mais la diffusion depuis celle-ci n'est pas prise en charge.",

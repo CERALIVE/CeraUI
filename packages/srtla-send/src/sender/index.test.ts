@@ -12,6 +12,25 @@ import {
 } from "./index";
 
 describe("buildSrtlaSendArgs", () => {
+	test("pair mode refuses hostnames, scoped, bracketed and mapped addresses", () => {
+		for (const srtlaHostIpv6 of [
+			"::ffff:192.0.2.10",
+			"0:0:0:0:0:ffff:c000:20a",
+			"fe80::1%eth0",
+			"[2001:db8::1]",
+			"192.0.2.1",
+		]) {
+			expect(() =>
+				buildSrtlaSendArgs({ srtlaHost: "192.0.2.10", srtlaHostIpv6 }),
+			).toThrow(ZodError);
+		}
+		expect(() =>
+			buildSrtlaSendArgs({
+				srtlaHost: "relay.example",
+				srtlaHostIpv6: "2001:db8::10",
+			}),
+		).toThrow(ZodError);
+	});
 	// QA SNAPSHOT (plan upstream-rebase-hard-fork, todo 40): the EXACT emitted
 	// vector. The four positionals lead, in order, and `--conn-timeout-ms 15000`
 	// is present on every spawn — the sender keeps upstream's 5 s constant

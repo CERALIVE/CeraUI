@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	jest,
+	spyOn,
+	test,
+} from "bun:test";
 import { statSync } from "node:fs";
 
 import type {
@@ -35,6 +43,7 @@ import {
 	stopLinkTelemetry,
 } from "../modules/streaming/link-telemetry.ts";
 import { buildLinkRows } from "../modules/streaming/link-telemetry-rows.ts";
+import { PairedBond } from "../modules/streaming/paired-bond.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
 
@@ -1077,5 +1086,55 @@ describe("verified link class", () => {
 		ingestTelemetryForTest(reading(true));
 		await flushCutover();
 		expect(kind()).toBeUndefined();
+	});
+});
+
+describe("a paired sender's updates, which never name their process", () => {
+	test.each([
+		["its own sender", 4242, 2],
+		["a sender left over from another launch", 9, 0],
+	] as const)("%s", async (_name, pid, observed) => {
+		const bond = new PairedBond();
+		const observe = spyOn(bond, "observe").mockReturnValue(false);
+		const asked = jest.fn(async () => ({
+			mode: "enhanced",
+			sender_pid: pid,
+			links: [],
+		}));
+		const subscribed =
+			Promise.withResolvers<
+				Parameters<TelemetryControlClient["subscribeStats"]>[0]
+			>();
+		setControlClientFactoryForTest(async () => ({
+			getCapabilities: async () =>
+				({ methods: ["subscribe", "unsubscribe"] }) as never,
+			subscribeStats: (onEvent) => {
+				subscribed.resolve(onEvent);
+				return () => {};
+			},
+			getStats: asked as never,
+			close: () => {},
+		}));
+		try {
+			startLinkTelemetry("/nonexistent/stats", [], {
+				controlSocket: "/nonexistent/control",
+				senderPid: 4242,
+				receiverBond: bond,
+				watch: () => ({ stop: () => {} }) as never,
+			});
+			const update = await subscribed.promise;
+			const push = () =>
+				update(snapshot([]), 0, 0, { mode: "enhanced", links: [] });
+			// The first only raises the question; one answer covers the connection.
+			push();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			push();
+			push();
+			expect(observe).toHaveBeenCalledTimes(observed);
+			expect(asked).toHaveBeenCalledTimes(1);
+		} finally {
+			stopLinkTelemetry();
+			setControlClientFactoryForTest(null);
+		}
 	});
 });

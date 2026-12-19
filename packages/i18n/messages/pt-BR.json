@@ -1,4 +1,6 @@
 {
+	"live.startFailure.relayFamily": "Nenhum link habilitado consegue acessar este relay por IPv4 ou IPv6. Confira suas conexões de rede.",
+	"live.startFailure.relayPrepare": "Não foi possível confirmar o endereço do relay. Confira o destino.",
 	"live.inputPicker.groups.raw_video": "Vídeo bruto",
 	"live.inputPicker.groups.unknown": "Entrada não classificada",
 	"live.education.reason.rawCaptureNotStreamable": "Esta entrada de vídeo bruto foi detectada, mas não há suporte para transmitir a partir dela.",
