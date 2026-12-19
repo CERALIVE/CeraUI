@@ -503,7 +503,7 @@ const headingId = `${uid}-heading`;
 				{const unavailable = $derived('reason' in strip ? strip.reason : undefined)}
 				{const isPrimary = $derived(strip.id === primaryId)}
 				{const enabled = $derived(isEnabled(strip.id))}
-				{const reasonId = `${uid}-reason-${index}`}
+				{const reasonId = $derived(`${uid}-reason-${index}`)}
 				{const reason = $derived.by(() => {
 					if (unavailable === 'unplugged') return m['live.audioMixer.unplugged']();
 					if (unavailable) return m['live.audioMixer.otherSource']({ source: strip.label });

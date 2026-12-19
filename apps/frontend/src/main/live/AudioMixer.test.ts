@@ -260,6 +260,23 @@ describe("AudioMixer — idle", () => {
 		expect(setAudioMix).not.toHaveBeenCalled();
 	});
 
+	it("each strip keeps its own explanation after a device is plugged in ahead of it", async () => {
+		mixer({ capabilities: caps({ max_inputs: 1 }) });
+		feed.status = {
+			...feed.status,
+			audio_sources: [
+				{ id: "usb-new", kind: "device", label: "New mic" },
+				...AUDIO_SOURCES,
+			],
+		};
+		await tick();
+		expect(stripIds()).toEqual(["usb-new", "usb-a", "usb-b", "hdmi"]);
+		for (const id of stripIds()) {
+			const described = enable(id).getAttribute("aria-describedby") ?? "";
+			expect(document.getElementById(described)).toBe(reasonOf(id));
+		}
+	});
+
 	it("enabling a second input sends only that input in; the device composes the mix", async () => {
 		setAudioMix.mockResolvedValue(EDIT_OK);
 		mixer();
