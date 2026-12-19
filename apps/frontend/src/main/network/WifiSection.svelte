@@ -374,6 +374,7 @@ $effect(() => {
 							</Popover.Trigger>
 							<Popover.Content
 								align="end"
+								aria-label={m["network.wifiMode.label"]()}
 								class="max-h-[var(--bits-popover-content-available-height)] w-80 overflow-y-auto"
 								data-testid="wifi-mode-popover-{id}"
 							>

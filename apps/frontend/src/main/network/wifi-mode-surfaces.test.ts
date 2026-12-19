@@ -13,8 +13,9 @@
  * badges are compared BY VALUE. A surface that re-derives locally fails here
  * even when its own suite passes.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type { NetifMessage, WifiInterface } from "@ceraui/rpc/schemas";
-import { fireEvent, render } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -167,6 +168,9 @@ async function openWifiMode(device: string): Promise<void> {
 	if (!trigger) throw new Error("the Mode affordance is not rendered");
 	await fireEvent.click(trigger);
 	await tick();
+	expect(
+		screen.getByRole("dialog", { name: m["network.wifiMode.label"]() }),
+	).toBeTruthy();
 }
 
 beforeEach(() => {

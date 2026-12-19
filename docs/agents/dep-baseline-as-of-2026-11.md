@@ -28,7 +28,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 | Node | **26 wherever Node runs at all** — REQUIRED baseline, not a canary. `build-check.yml`, `publish-deb.yml`, and `publish-release.yml` all pin `NODE_VERSION: "26"`; `mise.toml` and both `volta.node` fields (root + `apps/frontend`) match. No cache key is keyed on the version, so the flip needs no cache bust. The `test-fe` shards, `merge-fe-reports`, and `guardrails` are the jobs with NO `setup-node` step — every command in them is Bun (see the Vitest note below). |
 | `tailwindcss` (+ `@tailwindcss/vite`) | ^4.3.5, lock 4.3.5 |
 | `@biomejs/biome` | 2.6.6; EXACT, via `@ceralive/biome-config` `^2026.11.0` (lock 2026.11.0, published) |
-| `bits-ui` | ^2.20.6, lock 2.20.6; reviewed control-name and dialog adaptations below |
+| `bits-ui` | ^2.24.2, lock 2.24.2; its popovers are `role="dialog"`, so every `Popover.Content` needs an accessible name; reviewed control-name and dialog adaptations below |
 | `@playwright/test` | ^1.66.1, lock 1.66.1 |
 | `@lucide/svelte` | ^1.94.0, lock 1.94.0 |
 | `@inlang/paraglide-js` | 3.5.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
