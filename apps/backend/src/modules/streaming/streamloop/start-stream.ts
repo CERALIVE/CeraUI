@@ -290,20 +290,22 @@ export async function startStream(
 	const managed = currentManagedLaunch();
 	let admittedBond = getLastPublishedBond();
 	const bindDeps = defaultBindMapSpawnDeps(() => admittedBond);
-	const probe = await bindDeps.probe(srtlaSendExec);
-	assertStreamLaunchOwnership();
+	// Only a managed launch needs the answer this early. For any other one the
+	// wait would leave time for a network change to refuse the bond it holds.
+	const probe = managed && (await bindDeps.probe(srtlaSendExec));
+	if (managed) assertStreamLaunchOwnership();
 	// Only a sender that had pairs gets a managed launch, so this one lost them.
-	if (managed && probe.bindMap && !probe.receiverPair) {
+	if (probe?.bindMap && !probe.receiverPair) {
 		const { withdrawPair } = await import("../../remote-control/channel.ts");
 		withdrawPair();
 	}
 	if (
 		managed?.bond &&
-		(!probe.bindMap || !probe.receiverPair || !admittedBond?.publication.ok)
+		(!probe?.bindMap || !probe.receiverPair || !admittedBond?.publication.ok)
 	) {
 		logger.info("Managed SRTLA: rebuilding IPv4 sources", {
-			reason: !probe.bindMap
-				? probe.reason
+			reason: !probe?.bindMap
+				? probe?.reason
 				: !probe.receiverPair
 					? "sender_pair_unavailable"
 					: "bind_map_unavailable",
@@ -339,15 +341,15 @@ export async function startStream(
 	// ADR-003 §7: the capability probe runs BEFORE the argument vector is built,
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
 	const pair = managed?.bond;
-	const bindMapArgs = await resolveBindMapArgs(srtlaSendExec, {
-		...bindDeps,
-		probe: async () => probe,
-	});
+	const bindMapArgs = await resolveBindMapArgs(
+		srtlaSendExec,
+		probe ? { ...bindDeps, probe: async () => probe } : bindDeps,
+	);
 	assertStreamLaunchOwnership();
 	if (
 		pair &&
 		(!managed.endpoint.hostIpv6 ||
-			!probe.bindMap ||
+			!probe?.bindMap ||
 			!probe.receiverPair ||
 			!bindMapArgs.length)
 	)

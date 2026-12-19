@@ -65,21 +65,26 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 				throw new Error("captured spawn");
 			},
 		});
-		const launch = (bond: PairedBond | null = new PairedBond()) =>
+		const launch = (
+			bond: PairedBond | null = new PairedBond(),
+			prepared = true,
+		) =>
 			withStreamLaunchOwnership(
 				{
 					origin: "ui",
 					attemptId: "pair",
 					generation: 1,
 					cancelled: () => false,
-					managed: {
-						id: "slot",
-						streamid: "fixture",
-						current: () => true,
-						endpoint,
-						attemptId: "pair",
-						...(bond && { bond }),
-					},
+					...(prepared && {
+						managed: {
+							id: "slot",
+							streamid: "fixture",
+							current: () => true,
+							endpoint,
+							attemptId: "pair",
+							...(bond && { bond }),
+						},
+					}),
 				},
 				async () => {
 					await startStream(
@@ -194,6 +199,21 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 		});
 		await expect(launch(retried)).rejects.toThrow("captured telemetry");
 		expect(family).toBe("IPv4");
+
+		// An ordinary start whose map could not be saved has nothing to ask the
+		// sender. Asking would leave time for a network change to refuse it.
+		setup.bind_map_file = join(dir, "missing", "map");
+		expect((await publishSrtlaBond(rows, () => true)).ok).toBe(false);
+		probe.mockClear();
+		setStartStreamDepsForTest({
+			spawnStreamingLoop: (_command, argv) => {
+				args.push(argv);
+				throw new Error("captured spawn");
+			},
+		});
+		await expect(launch(null, false)).rejects.toThrow("captured spawn");
+		expect(probe).not.toHaveBeenCalled();
+		expect(args.at(-1)).not.toContain("--bind-map");
 	} finally {
 		for (const key of Object.keys(interfaces))
 			Reflect.deleteProperty(interfaces, key);
