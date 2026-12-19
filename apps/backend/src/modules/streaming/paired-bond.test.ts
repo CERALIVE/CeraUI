@@ -229,6 +229,21 @@ test("a socket proves its link from any map that held the same row", () => {
 	).toEqual([undefined, "IPv6", "IPv6", undefined, "IPv6", undefined, "IPv6"]);
 });
 
+test("a map that was never confirmed proves nothing", () => {
+	const wired = {
+		iface: "eth0",
+		linkId: mintLinkId("ifname:eth0"),
+		ip: "10.0.0.1",
+	};
+	const bond = new PairedBond();
+	bond.published([wired], 1);
+	// Map 2 failed on its way to disk; what it said is unknown.
+	bond.published([wired], 3);
+	expect(
+		["1", "2", "3"].map((birth) => bond.family(wired.linkId, "eth0", birth)),
+	).toEqual(["IPv4", undefined, "IPv4"]);
+});
+
 test("a socket counts exactly when its own map said what the newest one says", () => {
 	const linkId = mintLinkId("ifname:usb0");
 	const rows = [undefined, "10.0.0.1", "10.0.0.2", "2001:db8::1"].map(

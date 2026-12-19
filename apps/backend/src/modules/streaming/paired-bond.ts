@@ -51,12 +51,12 @@ export class PairedBond {
 	private selected = new Map<string, BondEntry>();
 	private readonly retried = new Set<string>();
 	private readonly failed = new Set<string>();
-	/** What the maps said about each link, from which map on. */
+	private readonly maps = new Set<number>();
+	/** What those maps said about each link, from which one on. */
 	private readonly history = new Map<
 		string,
 		{ readonly from: number; readonly entry: BondEntry | undefined }[]
 	>();
-	private newest = 0;
 
 	async choose(endpoint: SrtlaEndpoint, options: BondEntry[], route = routed) {
 		const available = await Promise.all(
@@ -101,7 +101,7 @@ export class PairedBond {
 		for (const id of this.selected.keys())
 			if (!next.has(id)) this.note(id, generation, undefined);
 		this.selected = next;
-		this.newest = generation;
+		this.maps.add(generation);
 	}
 
 	private note(id: string, from: number, entry: BondEntry | undefined) {
@@ -127,7 +127,7 @@ export class PairedBond {
 			.at(-1)?.entry;
 		if (
 			entry?.iface !== iface ||
-			map > this.newest ||
+			!this.maps.has(map) ||
 			opened?.iface !== iface ||
 			opened.ip !== entry.ip
 		)
