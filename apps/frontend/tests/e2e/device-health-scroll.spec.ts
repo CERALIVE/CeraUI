@@ -109,6 +109,11 @@ test("Device Health advances smoothly across clock ticks and incoming readings",
 
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await expect(trace).toHaveAttribute("data-animated", "false");
+	// Reduced motion shortens CSS transitions to 0.01ms, it does not remove them: the chart
+	// keeps its old offset until the browser draws a frame, which the paused clock never waits for.
+	await trace.evaluate((field) => Promise.allSettled(
+		field.getAnimations({ subtree: true }).map((animation) => animation.finished),
+	));
 	const staticFrames = await sampleTrace(page, trace, 2200);
 	await testInfo.attach("reduced-motion-trace-frames", {
 		body: JSON.stringify(staticFrames),
