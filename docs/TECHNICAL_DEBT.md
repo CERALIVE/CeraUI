@@ -227,6 +227,19 @@ the SPA splits the catalog into lazy namespace chunks where the federation bundl
 so the SPA pays the ten-locale tax per namespace rather than all at once. It is recorded
 separately because the remedies and the exit measurements differ.
 
+**2026-12-18: Devices page, proposed cap increase.** With Bun 1.4.5,
+`CERAUI_BUILD_ID=ci-e2e bun run build:frontend` and the unchanged report
+command, main `cd8e0202` measures **1,275,664 B total SPA gzip / 1,474,991 B
+precache** and the Devices branch measures **1,298,559 B / 1,497,883 B**,
+adding **22,895 B / 22,892 B**. That exceeds the current caps by **6,010 B /
+5,541 B**. The `network` chunk grows by 12.5 KiB with the Devices copy in ten
+locales, the lazy `DevicesSubpage` chunk adds 7.4 KiB, and the shared catalog
+chunk grows by 3.1 KiB for the summary strings on the Settings row and the
+Network card. Both absolute allowances would increase by **7 KiB** without
+changing the baselines or ratios: **1,292,549 → 1,299,717 B** total SPA and
+**1,492,342 → 1,499,510 B** precache. That leaves **1,158 B / 1,627 B**.
+All other limits stay fixed; the debt remains open.
+
 **2026-12-05: Verified Live Wi-Fi names and hotspot start refusal (#806),
 approved cap increase.** With Bun 1.4.5, `CERAUI_BUILD_ID=ci-e2e bun run
 build:frontend` and the unchanged report command, the exact PR base
