@@ -286,8 +286,9 @@ while a partial call changes only its defined fields; an explicit `undefined` is
 not a clear. A stated manual endpoint clears both saved managed-relay fields
 (`relay_server` and `relay_account`), while a stated managed server clears the
 saved manual address and port. Naming another destination also drops the saved
-slot (`selected_ingest_endpoint`); repeating the saved one keeps it. The schema
-projection is the
+slot (`selected_ingest_endpoint`); repeating the saved one keeps it. A
+`relay_streamid_override` is never saved by a Start, so it bypasses the slot for
+that Start only. The schema projection is the
 credential boundary: never replace it with `{...getConfig()}`, which would put
 non-stream fields such as device credentials on the applied-start object. `acodec`
 remains optional: when neither the request nor persisted config states one,

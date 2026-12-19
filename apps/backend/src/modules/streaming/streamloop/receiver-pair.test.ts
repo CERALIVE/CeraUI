@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DUAL_STACK_FIXTURES } from "@ceralive/control-protocol/fixtures";
 import { getConfig } from "../../config.ts";
+import * as network from "../../network/network-interfaces.ts";
 import { getNetworkInterfaces } from "../../network/network-interfaces.ts";
+import * as channel from "../../remote-control/channel.ts";
 import { setup } from "../../setup.ts";
 import { resetBindMapWriter } from "../bind-map-writer.ts";
 import { PairedBond } from "../paired-bond.ts";
@@ -36,6 +38,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 	const sidecar = setup.bind_map_file;
 	const preview = getConfig().previewEncode;
 	const probe = spyOn(capabilities, "probeSrtlaSenderCapabilities");
+	const withdrawn = spyOn(channel, "withdrawPair");
 	const endpoint = DUAL_STACK_FIXTURES.endpointPair;
 	const args: string[][] = [];
 	const interfaces = getNetworkInterfaces();
@@ -124,10 +127,12 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 			"--bind-map",
 			setup.bind_map_file,
 		]);
+		expect(withdrawn).not.toHaveBeenCalled();
 		probe.mockResolvedValue({ bindMap: true, bindMapSchemaVersion: 1 });
 		await expect(launch()).rejects.toMatchObject({
 			failure: { code: "relay_family_unavailable" },
 		});
+		expect(withdrawn).toHaveBeenCalled();
 		expect(args).toHaveLength(1);
 		interfaces.eth0 = {
 			ip: "192.0.2.88",
@@ -187,6 +192,7 @@ test("the app spawns with a pinned pair and current map, never a mixed list afte
 			Reflect.deleteProperty(interfaces, key);
 		Object.assign(interfaces, saved);
 		probe.mockRestore();
+		withdrawn.mockRestore();
 		setStartStreamDepsForTest(null);
 		setPreviewEncodeReplayTransport(null);
 		getConfig().previewEncode = preview;
@@ -237,6 +243,46 @@ test("a reload skipped for a failed map is made up once a map is saved", async (
 		prepare.mockRestore();
 		reload.mockRestore();
 		live.mockRestore();
+	}
+});
+
+test("after a sender downgrade a new IPv6 address leaves the IPv4 bond alone", async () => {
+	const bond = new PairedBond();
+	const launch: typeof managed & { bond?: PairedBond } = { ...managed, bond };
+	const prepare = spyOn(
+		preparation,
+		"prepareSrtlaIpAddresses",
+	).mockResolvedValue({
+		ok: true,
+		changed: false,
+		generation: 2,
+		sidecarPath: "map",
+	});
+	const listen = spyOn(network, "onIpv6AddressChange");
+	try {
+		await withStreamLaunchOwnership(
+			{
+				origin: "ui",
+				attemptId: "pair",
+				generation: 8,
+				cancelled: () => false,
+				managed: launch,
+			},
+			async () => followNetworkChanges(managed.endpoint.host, 8),
+		);
+		const addressChanged = listen.mock.calls[0]?.[0];
+		addressChanged?.();
+		await bond.refresh?.();
+		expect(prepare).toHaveBeenCalledTimes(2);
+		delete launch.bond;
+		addressChanged?.();
+		// Refreshes run in order, so one more means the address added none.
+		await bond.refresh?.();
+		expect(prepare).toHaveBeenCalledTimes(3);
+	} finally {
+		stopFollowingNetworkChanges(8);
+		prepare.mockRestore();
+		listen.mockRestore();
 	}
 });
 

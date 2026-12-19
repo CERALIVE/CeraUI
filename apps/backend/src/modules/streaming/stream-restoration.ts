@@ -246,6 +246,7 @@ async function defaultLaunch(
 		{ resolveSrtla },
 		{
 			followNetworkChanges,
+			noteSenderStarted,
 			prepareSrtlaIpAddresses,
 			stopFollowingNetworkChanges,
 		},
@@ -382,6 +383,7 @@ async function defaultLaunch(
 									),
 						);
 					}
+					noteSenderStarted(generation);
 				})(),
 			);
 		},

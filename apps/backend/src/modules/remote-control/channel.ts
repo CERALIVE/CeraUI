@@ -575,6 +575,14 @@ export async function prepareManagedRelay(id: string) {
 	});
 }
 
+/** A launch found a sender without pairs: promise none until the next probe. */
+export function withdrawPair(): void {
+	if (!state) return;
+	state.advertisePair = false;
+	state.relay?.withdraw();
+	notePairReadiness();
+}
+
 let pairReady = false;
 
 /** Tell the network list when the saved slot starts or stops taking IPv6 links. */

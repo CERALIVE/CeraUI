@@ -61,7 +61,10 @@ import { AUDIO_CODECS } from "./pipeline-sources.ts";
 import { searchPipelines } from "./pipelines.ts";
 import { resolveSrtla } from "./srtla.ts";
 import { acceptStartAudio, type StartAudio } from "./start-audio.ts";
-import { mergePersistedStartConfig } from "./start-config-merge.ts";
+import {
+	mergePersistedStartConfig,
+	sameDestination,
+} from "./start-config-merge.ts";
 import {
 	assertStreamLaunchOwnership,
 	currentManagedLaunch,
@@ -398,12 +401,13 @@ export async function updateConfig(
 		config.relay_account = undefined;
 	}
 
-	const slot = params.selected_ingest_endpoint || undefined;
+	// The slot is saved with its destination, so it changes with it.
 	if (
-		slot !== saved.selected_ingest_endpoint &&
+		!sameDestination(params, saved) &&
 		config.selected_ingest_endpoint === saved.selected_ingest_endpoint
 	)
-		config.selected_ingest_endpoint = slot;
+		config.selected_ingest_endpoint =
+			params.selected_ingest_endpoint || undefined;
 
 	if (
 		!currentManagedLaunch() &&

@@ -354,7 +354,7 @@ describe("a refused restoration releases the adapter holders", () => {
 });
 
 describe("a restored stream keeps following network changes", () => {
-	test.each(["live", "refused", "retired"] as const)(
+	test.each(["live", "refused", "retired", "starting"] as const)(
 		"a network change after a %s restoration",
 		async (outcome) => {
 			plant();
@@ -367,23 +367,31 @@ describe("a restored stream keeps following network changes", () => {
 			const spies = [
 				prepare,
 				reload,
-				spyOn(streaming, "getIsStreaming").mockReturnValue(true),
+				spyOn(streaming, "getIsStreaming").mockReturnValue(
+					outcome !== "starting",
+				),
 				spyOn(streaming, "validateConfig").mockResolvedValue({
 					pipeline: {} as never,
 					srtlaAddr: "203.0.113.1",
 					srtlaPort: 5000,
 					streamid: "constructed",
 				}),
-				spyOn(launch, "startStream").mockResolvedValue(
-					outcome === "refused"
+				spyOn(launch, "startStream").mockImplementation(async () => {
+					if (outcome === "starting") {
+						changed = true;
+						triggerNetworkInterfacesChange();
+						await new Promise<void>((resolve) => setImmediate(resolve));
+						expect(reload).toHaveBeenCalledTimes(0);
+					}
+					return outcome === "refused"
 						? {
 								success: false,
 								error: "refused",
 								reason: "refused",
 								phase: "spawn-sender",
 							}
-						: { success: true },
-				),
+						: { success: true };
+				}),
 				spyOn(orchestrator, "startStreamSession").mockImplementation(
 					async (request) => {
 						await request
@@ -404,6 +412,11 @@ describe("a restored stream keeps following network changes", () => {
 					publish: () => {},
 					now: () => 1_000,
 				});
+				if (outcome === "starting") {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+					expect(reload).toHaveBeenCalledTimes(1);
+					return;
+				}
 				if (outcome === "retired") {
 					await session.retireGenerationResources(91);
 				}

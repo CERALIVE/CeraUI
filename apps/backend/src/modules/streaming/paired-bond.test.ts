@@ -155,6 +155,26 @@ test("the one retry waits for another address, and a new sender starts over", as
 	bond.published([ipv6], 3);
 	expect(report(bond, ipv6, "3")).toBe(false);
 
+	// A renewed IPv4 lease is a new socket, not the switch.
+	const renewed = { ...ipv4, ip: "10.0.0.2" };
+	const leased = new PairedBond();
+	leased.published([ipv4], 1);
+	expect(report(leased, ipv4, "1")).toBe(true);
+	leased.published([renewed], 2);
+	expect(report(leased, renewed, "2")).toBe(true);
+
+	// A renewed address of the family that failed does not beat the other one.
+	const roaming = new PairedBond();
+	roaming.published([ipv6], 1);
+	expect(report(roaming, ipv6, "1")).toBe(true);
+	expect(
+		await roaming.choose(
+			vectors.endpointPair,
+			[ipv4, { ...ipv6, ip: "2001:db8::9" }],
+			async () => true,
+		),
+	).toEqual([ipv4]);
+
 	bond.spawned(4);
 	expect(bond.family(ipv6.linkId, "eth0", "4")).toBe("IPv6");
 	expect(report(bond, ipv6, "4")).toBe(true);

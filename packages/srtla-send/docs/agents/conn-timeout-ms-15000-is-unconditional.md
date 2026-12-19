@@ -38,7 +38,8 @@ set or explicit denial never authorizes that fallback. A six-second timeout
 or unknown command uses the current automatic IPv4. If the sender or map loses
 pair support before spawn, rebuild an IPv4-only source list for the confirmed
 receiver. Refuse if no such link exists. Source changes reload the same process,
-not a new destination. A link whose socket times out changes family once per
+not a new destination; one that lands while the sender is starting is sent once
+it runs. A link whose socket times out changes family once per
 sender process, and only when its other address has a route.
 The selected endpoint pair is not saved in stream preferences.
 

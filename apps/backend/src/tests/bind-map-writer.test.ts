@@ -44,6 +44,7 @@ import { genSrtlaBondEntries } from "../modules/streaming/srtla.ts";
 import * as streaming from "../modules/streaming/streaming.ts";
 import {
 	followNetworkChanges,
+	launchOnBond,
 	stopFollowingNetworkChanges,
 } from "../modules/streaming/streamloop/session.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
@@ -439,6 +440,40 @@ describe("ADR-003 publication protocol", () => {
 		});
 		expect(second.changed).toBe(true);
 		expect(third.changed).toBe(false);
+	});
+
+	test("a link that changes while the stream starts reaches the sender once it is up", async () => {
+		const publication = {
+			ok: true,
+			generation: 1,
+			sidecarPath: "map",
+		} as const;
+		const prepare = spyOn(
+			preparation,
+			"prepareSrtlaIpAddresses",
+		).mockResolvedValue({ ...publication, changed: false });
+		const reloaded = Promise.withResolvers<void>();
+		const reload = spyOn(srtla, "restartSrtla").mockImplementation(() =>
+			reloaded.resolve(),
+		);
+		const live = spyOn(streaming, "getIsStreaming").mockReturnValue(false);
+		try {
+			await launchOnBond("192.0.2.1", 2, "starting", async () => {
+				prepare.mockResolvedValueOnce({ ...publication, changed: true });
+				triggerNetworkInterfacesChange();
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				expect(prepare).toHaveBeenCalledTimes(2);
+				expect(reload).toHaveBeenCalledTimes(0);
+				return { success: true };
+			});
+			await reloaded.promise;
+			expect(reload).toHaveBeenCalledTimes(1);
+		} finally {
+			stopFollowingNetworkChanges(2);
+			prepare.mockRestore();
+			reload.mockRestore();
+			live.mockRestore();
+		}
 	});
 
 	test("the session fires SIGHUP off `changed`, not off the IP list", async () => {

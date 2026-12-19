@@ -70,6 +70,7 @@ export {
 
 type SessionResources = {
 	readonly generation: number;
+	readonly senderStarted: () => void;
 	readonly removeNetworkInterfacesChangeListener: () => void;
 };
 
@@ -88,6 +89,7 @@ export function followNetworkChanges(
 	const bond = managed?.bond;
 	sessionResources?.removeNetworkInterfacesChangeListener();
 	let refreshing = Promise.resolve();
+	let started = false;
 	let reloadOwed = false;
 	const refreshSrtlaIpAddresses = () => {
 		refreshing = refreshing.then(refreshBond);
@@ -107,11 +109,15 @@ export function followNetworkChanges(
 				() => sessionResources?.generation === generation && ownsLaunch(),
 			);
 			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
-			const changed = publication.changed || reloadOwed;
-			// A pair never runs without its map. The next good one reports no
-			// change, so the reload this one skipped has to be remembered.
-			reloadOwed = changed && managed?.bond !== undefined && !publication.ok;
-			if (changed && !reloadOwed && getIsStreaming()) restartSrtla();
+			// The next publication reports no change, so a reload that cannot go
+			// out yet has to be remembered: the sender may still be starting, and
+			// a pair never runs without its map.
+			reloadOwed ||= publication.changed;
+			const usable = publication.ok || managed?.bond === undefined;
+			if (reloadOwed && usable && (started || getIsStreaming())) {
+				restartSrtla();
+				reloadOwed = false;
+			}
 		} catch (error) {
 			logger.warn("Failed to refresh SRTLA IP addresses", { error });
 		}
@@ -121,10 +127,18 @@ export function followNetworkChanges(
 	);
 	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
 	const removeIpv6Listener =
-		bond && onIpv6AddressChange(refreshSrtlaIpAddresses);
+		bond &&
+		onIpv6AddressChange(() => {
+			// A sender downgrade leaves an IPv4 bond behind.
+			if (managed.bond) void refreshSrtlaIpAddresses();
+		});
 	if (bond) bond.refresh = refreshSrtlaIpAddresses;
 	sessionResources = {
 		generation,
+		senderStarted: () => {
+			started = true;
+			if (reloadOwed) void refreshSrtlaIpAddresses();
+		},
 		removeNetworkInterfacesChangeListener: () => {
 			if (bond) bond.refresh = undefined;
 			removeNetifListener();
@@ -132,6 +146,12 @@ export function followNetworkChanges(
 			removeIpv6Listener?.();
 		},
 	};
+}
+
+/** Hand the sender, now running, whatever changed while it was starting. */
+export function noteSenderStarted(generation: number): void {
+	if (sessionResources?.generation === generation)
+		sessionResources.senderStarted();
 }
 
 export function stopFollowingNetworkChanges(generation: number): void {
@@ -168,6 +188,7 @@ export async function launchOnBond(
 	try {
 		const result = await launch();
 		launched = result.success;
+		if (launched) noteSenderStarted(generation);
 		return result;
 	} finally {
 		if (!launched && sessionResources?.generation === generation) {

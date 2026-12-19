@@ -29,8 +29,14 @@ export class RelayPrepare {
 
 	constructor(
 		private readonly send: (frame: Frame) => Promise<boolean>,
-		private readonly advertised: boolean,
+		private advertised: boolean,
 	) {}
+
+	/** The sender lost pair support, so nothing here may promise it any more. */
+	withdraw() {
+		this.advertised = false;
+		this.paired = false;
+	}
 
 	close() {
 		this.slots = undefined;

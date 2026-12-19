@@ -303,6 +303,10 @@ export async function startStream(
 					? "sender_pair_unavailable"
 					: "bind_map_unavailable",
 		});
+		if (probe.bindMap && !probe.receiverPair) {
+			const { withdrawPair } = await import("../../remote-control/channel.ts");
+			withdrawPair();
+		}
 		// Keep the confirmed IPv4 destination. The mixed IP file must never reach a legacy sender.
 		delete managed.bond;
 		const publication = await prepareSrtlaIpAddresses(srtlaAddr);

@@ -291,6 +291,16 @@ test("the saved slot stays with its destination and goes with another one", asyn
 	await updateConfig({ srtla_addr: "127.0.0.1", srtla_port: 5000 });
 	expect(getConfig().selected_ingest_endpoint).toBe("slot");
 
+	// Another slot on the saved address is for this Start alone.
+	await updateConfig({ selected_ingest_endpoint: "other-slot" });
+	expect(getConfig().selected_ingest_endpoint).toBe("slot");
+
+	// A stream ID for this Start alone is never saved, so neither is the change.
+	const once = await updateConfig({ relay_streamid_override: "one-off" });
+	expect(once.streamid).toBe("one-off");
+	expect(once.snapshot.selected_ingest_endpoint).toBeUndefined();
+	expect(getConfig().selected_ingest_endpoint).toBe("slot");
+
 	const other = await updateConfig({
 		srtla_addr: "127.0.0.2",
 		srtla_port: 5000,

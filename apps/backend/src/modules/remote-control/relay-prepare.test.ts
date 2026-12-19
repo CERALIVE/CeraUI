@@ -2,7 +2,11 @@ import { expect, spyOn, test } from "bun:test";
 import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
 import { buildSrtlaSendArgs } from "@ceraui/srtla-send/sender";
 import * as network from "../network/network-interfaces.ts";
-import { initControlChannel, prepareManagedRelay } from "./channel.ts";
+import {
+	initControlChannel,
+	prepareManagedRelay,
+	withdrawPair,
+} from "./channel.ts";
 import {
 	DOWNSTREAM_COMMAND_TYPES,
 	type Frame,
@@ -37,6 +41,7 @@ test.each([true, false])(
 		let open: () => void = () => {};
 		let close: () => void = () => {};
 		let deliver: (data: string) => void = () => {};
+		let reconnect: () => void = () => {};
 		const links = spyOn(network, "setIpv6LinkUser");
 		// The channel loads the module on demand; this import settles after its.
 		const told = async () => {
@@ -50,6 +55,10 @@ test.each([true, false])(
 				getControlToken: () => "fixture",
 				verifyToken: () => ({}),
 				getConfig: () => ({ selected_ingest_endpoint: "slot-example" }),
+				setTimer: (fn) => {
+					reconnect = fn;
+					return setTimeout(() => {}, 0);
+				},
 				resolveEndpoint: () => ({
 					url: "wss://example.test",
 					host: "example.test",
@@ -128,6 +137,16 @@ test.each([true, false])(
 				["relay", true],
 				["relay", false],
 			]);
+
+			// The sender was replaced by one without pairs.
+			reconnect();
+			open();
+			deliver(JSON.stringify(vectors.hubHello));
+			deliver(JSON.stringify(push(vectors.dualSlot)));
+			expect((await told()).at(-1)).toEqual(["relay", true]);
+			withdrawPair();
+			expect((await told()).at(-1)).toEqual(["relay", false]);
+			expect(await prepareManagedRelay("slot-example")).toBeUndefined();
 		} finally {
 			links.mockRestore();
 			await initControlChannel({ canDial: () => false });

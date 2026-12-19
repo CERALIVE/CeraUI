@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DUAL_STACK_FIXTURES as vectors } from "@ceralive/control-protocol/fixtures";
+import type { StreamingConfigInput } from "@ceraui/rpc/schemas";
 import { logger } from "../../../helpers/logger.ts";
 import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
 import { getConfig } from "../../config.ts";
@@ -225,7 +226,7 @@ test("a Start that names another destination never asks for the saved slot's rel
 		streamSessionProductionDeps,
 		"queryRuntime",
 	).mockResolvedValue("idle");
-	const start = (requested: { srtla_addr?: string; max_br?: number }) =>
+	const start = (requested: StreamingConfigInput) =>
 		orchestrator.startStreamSession({
 			origin: "ui",
 			requested,
@@ -246,6 +247,7 @@ test("a Start that names another destination never asks for the saved slot's rel
 			srt_streamid: "fixture-stream",
 		});
 		await start({ srtla_addr: "192.0.2.99" });
+		await start({ relay_streamid_override: "one-off-stream" });
 		expect(ask).not.toHaveBeenCalled();
 		await start({ max_br: 4000 });
 		expect(ask).toHaveBeenCalledWith("slot-example");

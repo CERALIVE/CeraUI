@@ -20,12 +20,14 @@ export function sourceOptions() {
 	return rows;
 }
 
+const isIpv6 = (entry: BondEntry) => entry.ip.includes(":");
+
 async function routed(entry: BondEntry, destination: string) {
 	try {
 		const route = await run(
 			"ip",
 			[
-				entry.ip.includes(":") ? "-6" : "-4",
+				isIpv6(entry) ? "-6" : "-4",
 				"route",
 				"get",
 				destination,
@@ -54,9 +56,7 @@ export class PairedBond {
 	async choose(endpoint: SrtlaEndpoint, options: BondEntry[], route = routed) {
 		const available = await Promise.all(
 			options.map(async (entry) => {
-				const destination = entry.ip.includes(":")
-					? endpoint.hostIpv6
-					: endpoint.host;
+				const destination = isIpv6(entry) ? endpoint.hostIpv6 : endpoint.host;
 				return destination && (await route(entry, destination))
 					? entry
 					: undefined;
@@ -67,10 +67,10 @@ export class PairedBond {
 			if (!entry?.linkId) continue;
 			const id = entry.linkId;
 			const previous = this.selected.get(id);
-			const incumbent =
-				previous?.ip === entry.ip && previous.iface === entry.iface;
-			if (!chosen.has(id) || (this.failed.has(id) ? !incumbent : incumbent))
-				chosen.set(id, entry);
+			const wanted = this.failed.has(id)
+				? previous && isIpv6(previous) !== isIpv6(entry)
+				: previous?.ip === entry.ip && previous.iface === entry.iface;
+			if (!chosen.has(id) || wanted) chosen.set(id, entry);
 		}
 		return [...chosen.values()];
 	}
@@ -83,8 +83,13 @@ export class PairedBond {
 			const before = this.selected.get(id);
 			if (before?.ip !== entry.ip || before.iface !== entry.iface) {
 				this.births.set(id, generation);
-				// Only a switch that happened spends the one retry.
-				if (this.failed.delete(id) && before) this.retried.add(id);
+				// Only a change of family spends the one retry.
+				if (
+					this.failed.delete(id) &&
+					before &&
+					isIpv6(before) !== isIpv6(entry)
+				)
+					this.retried.add(id);
 			}
 			next.set(id, entry);
 		}
@@ -107,7 +112,7 @@ export class PairedBond {
 			birth !== String(this.births.get(id))
 		)
 			return;
-		return entry.ip.includes(":") ? ("IPv6" as const) : ("IPv4" as const);
+		return isIpv6(entry) ? ("IPv6" as const) : ("IPv4" as const);
 	}
 
 	observe(stats: SenderStats) {

@@ -17,6 +17,17 @@ const DESTINATION = [
 	"relay_account",
 ] as const;
 
+type Destination = Partial<
+	Readonly<Record<(typeof DESTINATION)[number], unknown>>
+>;
+
+/** Whether two configs save the same place to stream to. */
+export function sameDestination(a: Destination, b: Destination): boolean {
+	return DESTINATION.every(
+		(field) => (a[field] || undefined) === (b[field] || undefined),
+	);
+}
+
 /** The platform slot a Start on this config would use. Slots are SRTLA only. */
 export function managedSlot(config: {
 	readonly selected_ingest_endpoint?: string | undefined;
@@ -55,10 +66,13 @@ export function mergePersistedStartConfig(
 		effective.relay_account = undefined;
 	}
 
-	// The saved slot belongs to the saved destination, not to another one named here.
+	// The saved slot brings its own address and stream ID, so it cannot serve a
+	// Start that names another one.
 	if (
 		requested.selected_ingest_endpoint === undefined &&
-		DESTINATION.some((field) => effective[field] !== persisted[field])
+		(!sameDestination(effective, persisted) ||
+			(effective.relay_streamid_override || undefined) !==
+				(persisted.relay_streamid_override || undefined))
 	)
 		effective.selected_ingest_endpoint = undefined;
 
