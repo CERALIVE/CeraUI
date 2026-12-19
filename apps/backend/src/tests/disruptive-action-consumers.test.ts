@@ -87,7 +87,7 @@ test("idle detection and OS staging proceed on confirmed idle", async () => {
 	expect(blocked).toBe(false);
 });
 
-test("a passive UI heartbeat cannot defer post-update cerastream, but still defers other restarts", async () => {
+test("a passive UI heartbeat defers a package install, but no post-update restart", async () => {
 	noteUiHeartbeat(longAfterBoot - 1_000);
 	const restarted: string[] = [];
 	const done = await reconcileStaleUnits({
@@ -107,8 +107,8 @@ test("a passive UI heartbeat cannot defer post-update cerastream, but still defe
 		recommend: () => {},
 	});
 
-	expect(restarted).toEqual(["cerastream.service"]);
-	expect(done).toBe(false);
+	expect(restarted).toEqual(["cerastream.service", "ssh.service"]);
+	expect(done).toBe(true);
 	expect(
 		(await getIdleStatus({ now: longAfterBoot, schedule: anyIdle })).blockers,
 	).toEqual(["ui"]);

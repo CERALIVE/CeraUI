@@ -363,9 +363,6 @@ function reduceCommitting(
 		case "COMMIT_SUCCEEDED":
 			return enter(state, event.now, {
 				phase: "restarting-services",
-				...(event.restartStreamEndedAt
-					? { restartStreamEndedAt: event.restartStreamEndedAt }
-					: {}),
 				progress: null,
 			});
 		// A failed commit quarantines the pending candidate; the legacy-unit

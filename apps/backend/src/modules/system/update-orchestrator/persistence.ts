@@ -58,9 +58,6 @@ export function toPersisted(
 		schema: 1,
 		phase: state.phase,
 		enteredAt: state.enteredAt,
-		...(state.phase === "restarting-services" && state.restartStreamEndedAt
-			? { restartStreamEndedAt: state.restartStreamEndedAt }
-			: {}),
 		progress: state.progress,
 		failureReason: state.failureReason,
 		packageCheck: state.packageCheck,
@@ -87,10 +84,6 @@ export function fromPersisted(
 	return {
 		phase: persisted.phase,
 		enteredAt: persisted.enteredAt,
-		...(persisted.phase === "restarting-services" &&
-		persisted.restartStreamEndedAt
-			? { restartStreamEndedAt: persisted.restartStreamEndedAt }
-			: {}),
 		progress: persisted.progress,
 		failureReason: persisted.failureReason,
 		packageCheck: persisted.packageCheck,

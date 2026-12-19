@@ -115,6 +115,8 @@ export const updateOrchestratorPersistedStateSchema = z
 		schema: z.literal(1),
 		phase: updateOrchestratorPhaseSchema,
 		enteredAt: z.number(),
+		// Written by 2026.12.0 to 2026.12.2 and no longer used. Strict parsing
+		// must still accept a file they left behind.
 		restartStreamEndedAt: z.number().int().positive().optional(),
 		progress: updateOrchestratorProgressSchema.nullable(),
 		failureReason: z.string().nullable(),

@@ -20,7 +20,6 @@ export function samePackageCompletion(
 	return isDeepStrictEqual(
 		{
 			...toPersisted(baseline),
-			restartStreamEndedAt: null,
 			phase: null,
 			enteredAt: null,
 			progress: null,
@@ -28,7 +27,6 @@ export function samePackageCompletion(
 		},
 		{
 			...toPersisted(current),
-			restartStreamEndedAt: null,
 			phase: null,
 			enteredAt: null,
 			progress: null,
