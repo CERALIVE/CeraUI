@@ -2147,6 +2147,8 @@
 	"settings.addons.retry": "다시 시도",
 	"settings.index.addonsDesc": "기기의 선택적 기능을 설치하고 관리합니다",
 	"settings.index.autostart": "자동 스트리밍 시작",
+	"settings.index.autostartAfterUpdate": "업데이트 후에도 시작",
+	"settings.index.autostartAfterUpdateDesc": "업데이트를 완료하기 위한 재시작 후에도 자동으로 스트리밍을 시작합니다",
 	"settings.index.autostartDesc": "기기가 부팅될 때 자동으로 스트리밍을 시작합니다",
 	"settings.index.autostartError": "자동 시작을 변경할 수 없습니다. 다시 시도하세요.",
 	"settings.index.cloudRemote": "클라우드 원격 서버",

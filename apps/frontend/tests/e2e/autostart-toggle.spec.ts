@@ -139,8 +139,10 @@ function appliedValue(page: Page): Promise<unknown> {
 }
 
 /** Normalise to a known OFF baseline via the real backend before asserting. */
-async function ensureOff(page: Page): Promise<void> {
-	const toggle = autostartSwitch(page);
+async function ensureOff(
+	page: Page,
+	toggle = autostartSwitch(page),
+): Promise<void> {
 	await expect(toggle).toBeVisible({ timeout: 10000 });
 	if ((await toggle.getAttribute("aria-checked")) === "true") {
 		await toggle.click();
@@ -222,6 +224,28 @@ test.describe("autostart toggle (applied-state)", () => {
 			"Switch is locked to result.applied (post-persist value), not the intended click.",
 			"Result: PASS",
 		]);
+	});
+
+	test("starting after updates too is offered with autostart on and is saved", async ({
+		page,
+	}) => {
+		await ensureOff(page);
+		const row = page.getByTestId("settings-autostart-after-update");
+		const toggle = row.getByRole("switch");
+		await expect(row).toHaveCount(0);
+
+		await autostartSwitch(page).click();
+		// A developer's own saved config may already have it on.
+		await ensureOff(page, toggle);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+		await page.reload();
+		await navigateTo(page, "settings");
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+		await ensureOff(page);
+		await expect(row).toHaveCount(0);
 	});
 
 	test("backend failure → error toast + switch reverts", async ({ page }) => {

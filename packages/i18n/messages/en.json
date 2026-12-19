@@ -2367,6 +2367,8 @@
 	"settings.addons.retry": "Try again",
 	"settings.index.addonsDesc": "Install and manage optional device features",
 	"settings.index.autostart": "Autostart streaming",
+	"settings.index.autostartAfterUpdate": "Also start after updates",
+	"settings.index.autostartAfterUpdateDesc": "Start streaming even after a restart that finishes an update",
 	"settings.index.autostartDesc": "Start streaming automatically when the device boots",
 	"settings.index.autostartError": "Couldn't change autostart. Please try again.",
 	"settings.index.cloudRemote": "Cloud Remote Server",

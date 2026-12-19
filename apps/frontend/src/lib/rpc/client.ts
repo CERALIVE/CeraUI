@@ -9,6 +9,8 @@ import type {
 	AddonDescriptor,
 	AddonState,
 	AllowCellularOnceInput,
+	AutostartAfterUpdateInput,
+	AutostartAfterUpdateOutput,
 	AutostartOutput,
 	BitrateInput,
 	BitrateOutput,
@@ -1009,6 +1011,9 @@ export interface TypedRPC {
 		getCloudProviders: () => Promise<unknown>;
 		setRemoteConfig: (input: RemoteConfigInput) => Promise<SuccessResponse>;
 		setAutostart: (input: { autostart: boolean }) => Promise<AutostartOutput>;
+		setAutostartAfterUpdate: (
+			input: AutostartAfterUpdateInput,
+		) => Promise<AutostartAfterUpdateOutput>;
 		kioskStatus: () => Promise<KioskStatus>;
 		kioskStart: () => Promise<KioskToggleOutput>;
 		kioskStop: () => Promise<KioskToggleOutput>;

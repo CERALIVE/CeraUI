@@ -6,6 +6,8 @@ import { z } from 'zod';
 
 import {
 	allowCellularOnceInputSchema,
+	autostartAfterUpdateInputSchema,
+	autostartAfterUpdateOutputSchema,
 	autostartInputSchema,
 	autostartOutputSchema,
 	cloudProviderEndpointSchema,
@@ -136,6 +138,13 @@ export const systemContract = oc.router({
 	 * Set autostart configuration
 	 */
 	setAutostart: oc.input(autostartInputSchema).output(autostartOutputSchema),
+
+	/**
+	 * Set whether autostart also runs after a restart that finishes an update
+	 */
+	setAutostartAfterUpdate: oc
+		.input(autostartAfterUpdateInputSchema)
+		.output(autostartAfterUpdateOutputSchema),
 
 	/**
 	 * Get the live kiosk status (persisted toggle + live polled state — DC-2)

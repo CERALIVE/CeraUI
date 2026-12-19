@@ -2147,6 +2147,8 @@
 	"settings.addons.retry": "重试",
 	"settings.index.addonsDesc": "安装和管理设备的可选功能",
 	"settings.index.autostart": "自动开始推流",
+	"settings.index.autostartAfterUpdate": "更新后也自动开始",
+	"settings.index.autostartAfterUpdateDesc": "为完成更新而重启后，也会自动开始推流",
 	"settings.index.autostartDesc": "设备启动时自动开始推流",
 	"settings.index.autostartError": "无法更改自动启动。请重试。",
 	"settings.index.cloudRemote": "云端远程服务器",

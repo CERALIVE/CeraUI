@@ -2427,6 +2427,8 @@
 	"settings.addons.retry": "إعادة المحاولة",
 	"settings.index.addonsDesc": "ثبّت ميزات الجهاز الاختيارية وأدرها",
 	"settings.index.autostart": "البث التلقائي",
+	"settings.index.autostartAfterUpdate": "البدء أيضًا بعد التحديثات",
+	"settings.index.autostartAfterUpdateDesc": "ابدأ البث حتى عندما تكون إعادة التشغيل لإكمال تحديث",
 	"settings.index.autostartDesc": "ابدأ البث تلقائيًا عند إقلاع الجهاز",
 	"settings.index.autostartError": "تعذر تغيير البدء التلقائي. حاول مرة أخرى.",
 	"settings.index.cloudRemote": "خادم التحكم السحابي عن بُعد",

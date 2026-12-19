@@ -2367,6 +2367,8 @@
 	"settings.addons.retry": "Erneut versuchen",
 	"settings.index.addonsDesc": "Optionale Gerätefunktionen installieren und verwalten",
 	"settings.index.autostart": "Streaming automatisch starten",
+	"settings.index.autostartAfterUpdate": "Auch nach Updates starten",
+	"settings.index.autostartAfterUpdateDesc": "Streaming auch dann beginnen, wenn der Neustart ein Update abschließt",
 	"settings.index.autostartDesc": "Streaming beim Start des Geräts automatisch beginnen",
 	"settings.index.autostartError": "Autostart konnte nicht geändert werden. Bitte erneut versuchen.",
 	"settings.index.cloudRemote": "Cloud-Fernzugriffsserver",

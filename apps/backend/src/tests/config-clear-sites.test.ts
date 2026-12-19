@@ -10,6 +10,7 @@ import {
 	beforeEach,
 	describe,
 	expect,
+	spyOn,
 	test,
 } from "bun:test";
 import { mkdir } from "node:fs/promises";
@@ -20,6 +21,7 @@ import type {
 	StreamingSetConfigInput,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
+import * as configLoader from "../helpers/config-loader.ts";
 import { namespacedRelayId } from "../helpers/config-schemas.ts";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";
 import { setMockNetworkIngestActive } from "../mocks/providers/network-ingest.ts";
@@ -70,7 +72,10 @@ import {
 } from "../modules/streaming/sources.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
 import { updateConfig, updateStatus } from "../modules/streaming/streaming.ts";
-import { setAutostart } from "../modules/streaming/streamloop/autostart.ts";
+import {
+	setAutostart,
+	setAutostartAfterUpdate,
+} from "../modules/streaming/streamloop/autostart.ts";
 import {
 	kioskStart,
 	kioskStop,
@@ -737,7 +742,32 @@ describe("through the device's other writers", () => {
 	test("autostart: set and reset are values, heard at the write", async () => {
 		expect(await heardFrom(() => setAutostart(true))).toEqual(["config"]);
 		expect(await heardFrom(() => setAutostart(false))).toEqual(["config"]);
+		expect(await heardFrom(() => setAutostartAfterUpdate(true))).toEqual([
+			"config",
+		]);
+		expect(getConfig()).toMatchObject({
+			autostart: false,
+			autostart_after_update: true,
+		});
 		expect(frames().at(-1)?.config).toMatchObject({ autostart: false });
+	});
+
+	test.each([
+		["autostart", setAutostart],
+		["autostart_after_update", setAutostartAfterUpdate],
+	] as const)("%s: a save that fails changes nothing", (key, set) => {
+		const config = getConfig();
+		config[key] = false;
+		using _write = spyOn(
+			configLoader,
+			"writeFileAtomicSync",
+		).mockImplementation(() => {
+			throw new Error("disk full");
+		});
+
+		expect(() => set(true)).toThrow("disk full");
+		// Else the next unrelated save would write the rejected choice.
+		expect(getConfig()[key]).toBe(false);
 	});
 
 	test("set, stream_profile and its srt_latency, fec_enabled, recovery_mode: a profile from the cloud", async () => {

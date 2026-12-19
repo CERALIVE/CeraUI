@@ -349,10 +349,11 @@ describe("autostart: the link list on a box that has just booted (#912)", () => 
 describe("autostart: the first start of a boot (#912)", () => {
 	const NOTICE = "stream_autostart_skipped";
 
-	async function boot(): Promise<number> {
+	async function boot(alsoAfterUpdates?: boolean): Promise<number> {
 		const config = getConfig();
-		const saved = config.autostart;
+		const { autostart: saved, autostart_after_update: savedAfter } = config;
 		config.autostart = true;
+		config.autostart_after_update = alsoAfterUpdates;
 		const restoreLinks = withOneLink();
 		const { existsSync: exists, writeFileSync: write } = fs;
 		const start = spyOn(orchestrator, "startStreamSession").mockResolvedValue({
@@ -377,6 +378,7 @@ describe("autostart: the first start of a boot (#912)", () => {
 			for (const spy of spies) spy.mockRestore();
 			restoreLinks();
 			config.autostart = saved;
+			config.autostart_after_update = savedAfter;
 		}
 	}
 
@@ -384,6 +386,14 @@ describe("autostart: the first start of a boot (#912)", () => {
 		dropUpdateReboot();
 		expect(await boot()).toBe(1);
 		expect(notificationExists(NOTICE)).toBeUndefined();
+	});
+
+	test("the boot after an update starts too when that is turned on", async () => {
+		fs.writeFileSync(UPDATE_REBOOT_FILE, "the-boot-before");
+		expect(await boot(true)).toBe(1);
+		expect(notificationExists(NOTICE)).toBeUndefined();
+		// The note is used up either way, so it cannot reach a later boot.
+		expect(await boot(false)).toBe(1);
 	});
 
 	test("the boot after an update stays idle and says why until a stream starts", async () => {

@@ -2147,6 +2147,8 @@
 	"settings.addons.retry": "再試行",
 	"settings.index.addonsDesc": "デバイスのオプション機能をインストールして管理します",
 	"settings.index.autostart": "自動ストリーミング開始",
+	"settings.index.autostartAfterUpdate": "アップデート後も開始",
+	"settings.index.autostartAfterUpdateDesc": "アップデートを完了するための再起動後も、自動的にストリーミングを開始します",
 	"settings.index.autostartDesc": "デバイス起動時に自動的にストリーミングを開始します",
 	"settings.index.autostartError": "自動開始を変更できませんでした。もう一度お試しください。",
 	"settings.index.cloudRemote": "クラウドリモートサーバー",

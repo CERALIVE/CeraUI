@@ -48,8 +48,12 @@ vi.mock("$lib/components/custom/LocaleSelector.svelte", noop);
 vi.mock("$lib/components/custom/LowDiskBanner.svelte", noop);
 vi.mock("$lib/components/custom/mode-toggle.svelte", noop);
 
-const state = vi.hoisted(() => ({ autostart: false }));
+const state = vi.hoisted(() => ({
+	autostart: false,
+	autostart_after_update: false,
+}));
 const setAutostart = vi.hoisted(() => vi.fn());
+const setAutostartAfterUpdate = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 
 // `osCommand`'s catch arm narrows on `ConnectionResetError`, so a mock without
@@ -58,11 +62,11 @@ const toastError = vi.hoisted(() => vi.fn());
 // regression. Import the real class rather than restating its shape.
 vi.mock("$lib/rpc/client", async (importOriginal) => ({
 	...(await importOriginal<typeof import("$lib/rpc/client")>()),
-	rpc: { system: { setAutostart } },
+	rpc: { system: { setAutostart, setAutostartAfterUpdate } },
 }));
 
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
-	getConfig: () => ({ autostart: state.autostart }),
+	getConfig: () => ({ ...state }),
 	getKiosk: () => undefined,
 }));
 
@@ -98,7 +102,9 @@ beforeAll(() => {
 
 beforeEach(() => {
 	state.autostart = false;
+	state.autostart_after_update = false;
 	setAutostart.mockReset();
+	setAutostartAfterUpdate.mockReset();
 	toastError.mockClear();
 });
 
@@ -143,5 +149,54 @@ describe("SettingsView — autostart async state", () => {
 		// Re-entry released by the failure → a retry dispatches again.
 		await fireEvent.click(sw);
 		await waitFor(() => expect(setAutostart).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe("SettingsView — autostart after updates", () => {
+	const afterUpdateSwitch = () =>
+		screen.getByTestId(
+			"settings-autostart-after-update-switch",
+		) as HTMLButtonElement;
+
+	it("is offered only while autostart is on", async () => {
+		setAutostart.mockResolvedValue({
+			success: true,
+			applied: { autostart: true },
+		});
+		render(SettingsView);
+		expect(screen.queryByTestId("settings-autostart-after-update")).toBeNull();
+
+		await fireEvent.click(autostartSwitch());
+		await waitFor(() =>
+			expect(afterUpdateSwitch().getAttribute("aria-checked")).toBe("false"),
+		);
+	});
+
+	it("saves only its own setting and adopts the applied value", async () => {
+		state.autostart = true;
+		setAutostartAfterUpdate.mockResolvedValue({
+			success: true,
+			applied: { autostart_after_update: true },
+		});
+		render(SettingsView);
+
+		await fireEvent.click(afterUpdateSwitch());
+		await waitFor(() =>
+			expect(afterUpdateSwitch().getAttribute("aria-checked")).toBe("true"),
+		);
+		expect(setAutostartAfterUpdate).toHaveBeenCalledExactlyOnceWith({
+			autostart_after_update: true,
+		});
+		expect(setAutostart).not.toHaveBeenCalled();
+	});
+
+	it("keeps its position and says so when the save fails", async () => {
+		state.autostart = true;
+		setAutostartAfterUpdate.mockRejectedValue(new Error("boom"));
+		render(SettingsView);
+
+		await fireEvent.click(afterUpdateSwitch());
+		await waitFor(() => expect(toastError).toHaveBeenCalled());
+		expect(afterUpdateSwitch().getAttribute("aria-checked")).toBe("false");
 	});
 });

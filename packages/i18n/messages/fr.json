@@ -2382,6 +2382,8 @@
 	"settings.addons.retry": "Réessayer",
 	"settings.index.addonsDesc": "Installez et gérez les fonctionnalités optionnelles de l'appareil",
 	"settings.index.autostart": "Démarrage auto du streaming",
+	"settings.index.autostartAfterUpdate": "Démarrer aussi après les mises à jour",
+	"settings.index.autostartAfterUpdateDesc": "Démarrer le streaming même si le redémarrage termine une mise à jour",
 	"settings.index.autostartDesc": "Démarrer le streaming automatiquement au démarrage de l'appareil",
 	"settings.index.autostartError": "Impossible de modifier le démarrage auto. Veuillez réessayer.",
 	"settings.index.cloudRemote": "Serveur cloud distant",
