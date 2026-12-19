@@ -21,7 +21,7 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 |---------|---------|
 | `@orpc/server` (backend), `@orpc/contract` (packages/rpc) | 2.0.0-beta.55, EXACT pin; see "oRPC" below |
 | Bun pin (`.bun-version`) | 1.5.0; exact in `package.json` `packageManager`, `mise.toml` and every workflow's `bun-version`; `@types/bun` resolves 1.5.0 with each package's existing range style. The compiled backend uses `--trim`, which drops Bun's command-line tools and keeps the runtime APIs. Historical measurements below retain their original runtime versions. |
-| `svelte` (frontend, i18n) | 5.57.0; EXACT, held back (see below) |
+| `svelte` (frontend, i18n) | 5.61.1; EXACT (see below) |
 | `vitest` | 5.1.2; EXACT. Suite at 5.1.0: **443 files / 7,435 tests, 0 failures** locally (measured on the reviewed held-dependency retry, November 9, 2026, Bun 1.4.4) |
 | `vite` | ^8.4.4, lock 8.4.4 |
 | `jsdom` | ^31.3.0, lock 31.3.0; `vitest.components.setup.ts` always replaces its native `matchMedia`, whose fixed 1024px viewport would switch phone-layout suites to desktop, and a suite with fake timers leaves them through `restoreRealTimers` (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
@@ -52,15 +52,26 @@ Release each one only when its condition holds and the full gate is green.
 
 | Package | Retained version | Reason |
 | --- | --- | --- |
-| `svelte` (frontend and i18n) | exact `5.57.0` | Rechecked November 9, 2026: `sveltejs/svelte#18919` is OPEN, with no closure or fix comment; registry latest remains `5.57.3`. Retain the exact pin until the issue closes or a released fix is evidenced. |
 | `vaul-svelte` (frontend) | exact `1.0.0-next.7` | Registry `latest` is `0.3.2`, a downgrade. |
 
 
-Svelte's status was re-read on 2026-11-09: `sveltejs/svelte#18919` ("Major
-performance regression when computing reactivity") is still OPEN, and registry
-`latest` is `5.57.3`. Lift the exact `5.57.0` pin once that issue closes and a
-release carries the fix, or a released fix is independently evidenced while the
-issue remains open.
+**Svelte moved from 5.57.0 to 5.61.1 with `sveltejs/svelte#18919` still open.** The
+issue is real: 10,000 writes to one value with 1,000 readers before a single flush
+take about 31 ms on 5.57.0 and 466 ms on 5.61.1. CeraUI does not write that way; it
+replaces most state once per message. On 2026-12-18 the production build was
+measured on a streaming Live page at phone width, with Chromium's CPU slowed four
+times, over seven alternating rounds of 300 distinct link, sensor, network and
+event messages:
+
+| Median | 5.57.0 | 5.61.1 |
+| --- | ---: | ---: |
+| longest pause for one message | 15.4 ms | 18.3 ms |
+| 300 messages, one task each | 850 ms | 1,150 ms |
+| 300 messages in one task | 49 ms | 67 ms |
+
+That is about 1 ms more per message on a slowed phone, against a few messages a
+second in use. Measure again before adding a store that takes many writes per flush
+and feeds many rows. The pin stays exact so each Svelte move is deliberate.
 
 The November 9 held-package retry corrects product accessibility gaps:
 

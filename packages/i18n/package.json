@@ -33,7 +33,7 @@
 	"devDependencies": {
 		"@inlang/paraglide-js": "3.5.1",
 		"@types/bun": "^1.5.0",
-		"svelte": "5.57.0",
+		"svelte": "5.61.1",
 		"typescript": "catalog:"
 	},
 	"keywords": [

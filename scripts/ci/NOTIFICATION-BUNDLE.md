@@ -4,7 +4,7 @@ Run `bun scripts/ci/notification-bundle.ts` after a production SPA build. An
 optional argument selects another **trusted** built assets directory. The guard
 executes emitted JavaScript; do not point it at an untrusted bundle.
 
-The TypeScript parser collects complete `notifications.*` literals from backend
+Rolldown's parser collects complete `notifications.*` literals from backend
 production source, including constants and event/reason tables. It also covers
 the existing out-of-namespace notification `network.os.deviceBusy`. Tests and
 mocks do not define the production requirement. Computed notification template
@@ -16,7 +16,9 @@ namespace chunk and calls each required message with distinct placeholder values
 and an explicit locale. It compares the result with the corresponding JSON
 catalog pattern. Missing functions, wrong copy, wrong locale dispatch and wrong
 interpolation fail. It never imports the generated source registry, eager test
-registration or sourcemaps. An empty scan or missing/ambiguous namespace chunk
+registration or sourcemaps. Those chunks share code with the app, so the guard
+first installs a jsdom page: Svelte's browser runtime reads `window` as it loads.
+An empty scan or missing/ambiguous namespace chunk
 also fails rather than passing vacuously.
 
 The chunk naming/export contract is intentional: a bundler-layout change must

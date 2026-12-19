@@ -1,4 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseAst } from 'rolldown/parseAst';
@@ -72,6 +73,18 @@ export function renderCatalogMessage(pattern: string): {
 	return { inputs, expected };
 }
 
+/**
+ * The message chunks import the app's shared chunk, whose Svelte runtime and
+ * libraries expect a browser page as soon as they load.
+ */
+function installPage(): void {
+	const { JSDOM } = createRequire(join(ROOT, 'apps/frontend/package.json'))('jsdom');
+	const { window } = new JSDOM('', { url: 'http://localhost/' });
+	for (const name of Object.getOwnPropertyNames(window)) {
+		if (!(name in globalThis)) Reflect.set(globalThis, name, window[name]);
+	}
+}
+
 /** Import only emitted JS, never source registries, sourcemaps or test setup. */
 export async function checkNotificationBundle(assets: string): Promise<number> {
 	const keys = await sourceKeys(join(ROOT, 'apps/backend/src'));
@@ -81,6 +94,7 @@ export async function checkNotificationBundle(assets: string): Promise<number> {
 	);
 	if (!isRecord(settings) || !Array.isArray(settings.locales))
 		throw new Error('Missing shipped locale list');
+	installPage();
 	const files = await readdir(assets);
 	const registries = new Map<string, Readonly<Record<string, unknown>>>();
 	for (const namespace of new Set(keys.map((key) => key.slice(0, key.indexOf('.'))))) {
