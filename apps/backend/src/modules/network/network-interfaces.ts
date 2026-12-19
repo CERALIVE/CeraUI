@@ -594,9 +594,10 @@ export function duplicateIpGroups(
 }
 
 /**
- * Raise/lower `NETIF_ERR_DUPIPV4` to match `groups`. Raising the flag is what
- * lowered `enabled`, so lowering it restores `enabled`: a link bonds beside its
- * twin, and must not leave a live stream because the twin was unplugged.
+ * Raise/lower `NETIF_ERR_DUPIPV4` to match `groups`. Raising it lowers
+ * `enabled`, yet the link still bonds beside its twin, so it must not leave a
+ * live stream because the twin was unplugged. A link that another error kept
+ * out beside the twin stays out.
  */
 function applyDuplicateIpFlags(
 	interfaces: Record<string, NetworkInterface>,
@@ -609,8 +610,11 @@ function applyDuplicateIpFlags(
 		if (sharing.has(name)) {
 			setNetifDup(int);
 		} else if (int.error & NETIF_ERR_DUPIPV4) {
+			const previous = netif[name];
+			const bondedBesideTwin = previous !== undefined && isDupIpOnly(previous);
 			clearNetifDup(int);
-			if (int.error === 0 && !isBondOptedOut(name)) int.enabled = true;
+			if (bondedBesideTwin && int.error === 0 && !isBondOptedOut(name))
+				int.enabled = true;
 		}
 	}
 }
