@@ -102,7 +102,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'true' }}
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       # Only ordering is optional. An oversized environment falls back to broad.
       - name: Bound changed paths for E2E ordering
@@ -177,7 +177,7 @@ jobs:
       - run: '[[ $(node --version) == v26.* ]]'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Cache Bun install
         uses: actions/cache@v6
         with:
@@ -204,7 +204,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Prepare Debian trixie image
         working-directory: CeraUI
@@ -249,7 +249,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -418,7 +418,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -596,9 +596,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      # v1.65.0-noble's linux/amd64 manifest, resolved from MCR.
+      # v1.66.1-noble's linux/amd64 manifest, resolved from MCR.
       # Recording and comparison must move together; see docs/VISUAL-CI.md.
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:f6fe3cf9a493670b9a20f33597a807262abb25c40c31839ba4ac1dbc51fe7366
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
       options: --platform=linux/amd64 --ipc=host --init
     defaults:
       run:
@@ -651,7 +651,7 @@ jobs:
       - name: Visual Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Visual Bun cache
         uses: actions/cache@v6
@@ -681,7 +681,7 @@ jobs:
           node --version
           bun --version
           test "$(command -v bun)" = "$HOME/.bun/bin/bun"
-          test "$(bun --version)" = 1.4.5
+          test "$(bun --version)" = 1.5.0
           test "$(bun pm cache)" = "$HOME/.bun/install/cache"
           fc-list | sort | sha256sum
           ldd --version
@@ -722,7 +722,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -870,7 +870,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6

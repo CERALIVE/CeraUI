@@ -71,11 +71,7 @@ export type RouterNetMode = {
  * `not-reported` about this cycle's reading, and `unreachable` about the device.
  */
 export type RouterCapabilityUnavailable =
-	| "refused"
-	| "auth-expired"
-	| "not-reported"
-	| "malformed"
-	| "unreachable";
+	"refused" | "auth-expired" | "not-reported" | "malformed" | "unreachable";
 
 export type RouterNetModeCapability =
 	| {

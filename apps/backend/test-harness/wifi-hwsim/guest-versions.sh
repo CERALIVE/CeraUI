@@ -23,7 +23,7 @@ version() {
 	fi
 }
 # Recorded runs pass their own exact pin instead of using the live guest pin.
-version bun "${1:-1.4.5}" bun --version
+version bun "${1:-1.5.0}" bun --version
 version NetworkManager 1.52.1 NetworkManager --version
 version nmcli '' /usr/bin/nmcli --version
 version iw '' iw --version

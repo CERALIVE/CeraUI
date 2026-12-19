@@ -22,10 +22,7 @@
 import type { CapabilitiesMessage } from "@ceraui/rpc/schemas";
 
 export type CapabilityTier =
-	| "normal"
-	| "engineStarting"
-	| "engineUnavailable"
-	| "schemaVersionMismatch";
+	"normal" | "engineStarting" | "engineUnavailable" | "schemaVersionMismatch";
 
 /** The non-normal tiers, in render-priority order (most constraining first). */
 export const CAPABILITY_TIER_PRIORITY: readonly Exclude<

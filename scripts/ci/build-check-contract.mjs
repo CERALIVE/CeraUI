@@ -272,7 +272,7 @@ function assertBrowserGraph(root) {
 			[
 				{ name: 'Checkout CeraUI', uses: 'actions/checkout@v7', with: { path: 'CeraUI' } },
 				nodeStep,
-				{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@v2', with: { 'bun-version': '1.4.5' } },
+				{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@v2', with: { 'bun-version': '1.5.0' } },
 				{ ...jobs['package-contracts'].steps[3], uses: 'actions/cache@v6' },
 				runStep('Install dependencies', 'bun install --frozen-lockfile'),
 			],
@@ -644,7 +644,7 @@ function assertChangesGate(jobs) {
 				name: 'Setup Bun for impact data',
 				if: condition,
 				uses: 'oven-sh/setup-bun@v2',
-				with: { 'bun-version': '1.4.5' },
+				with: { 'bun-version': '1.5.0' },
 			},
 			{
 				name: 'Bound changed paths for E2E ordering',
@@ -705,7 +705,7 @@ function assertPackageSplit(root, backendSteps) {
 		{
 			name: 'Setup Bun',
 			uses: sharedBun,
-			with: { 'bun-version': '1.4.5', 'no-cache': true },
+			with: { 'bun-version': '1.5.0', 'no-cache': true },
 		},
 		{
 			name: 'Cache Bun install',
@@ -890,7 +890,7 @@ function assertVisualLane(jobs) {
 	);
 	assertExact(
 		findStep(steps, 'Visual Bun', 'test-visual').with['bun-version'],
-		'1.4.5',
+		'1.5.0',
 		'test-visual Bun',
 	);
 	const cache = findStep(steps, 'Visual Bun cache', 'test-visual');

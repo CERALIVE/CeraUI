@@ -158,10 +158,10 @@ repo's `pre-commit` hook is best-effort lint only, and CI is the blocking gate.
 
 ## Biome reliability rules (S4)
 
-CeraUI layers three reliability rules on top of the shared `@ceralive/biome-config`
+CeraUI layers three reliability rules on top of its base config, `biome.shared.json`
 (`extends`). They are enforced by `bunx biome check .`, wired into the `test` job of
-`build-check.yml`. The shared config is **never** edited for these — they live only
-in CeraUI's local configs.
+`build-check.yml`. The base holds formatting and the Svelte rules that the root and
+the frontend share; these three live in the local configs.
 
 | Rule | Level | Notes |
 |------|-------|-------|

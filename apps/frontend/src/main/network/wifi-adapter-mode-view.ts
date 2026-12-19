@@ -123,9 +123,7 @@ export function wifiModeErrorKey(reason: string | undefined): string {
 
 /** What changing to a mode costs the operator, when it costs anything. */
 export type WifiModeConsequence =
-	| "drops-uplink"
-	| "drops-hotspot"
-	| "clears-hotspot";
+	"drops-uplink" | "drops-hotspot" | "clears-hotspot";
 
 export interface WifiModeConfirmation {
 	readonly kind: "inline" | "credentials";

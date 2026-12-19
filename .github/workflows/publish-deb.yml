@@ -111,10 +111,15 @@ jobs:
           ref: ${{ needs.resolve-version.outputs.commit }}
           fetch-depth: 0
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6
@@ -191,7 +196,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Cache Bun install
         uses: actions/cache@v6

@@ -64,12 +64,7 @@ import {
 } from "./sms-port.ts";
 
 export type SmsState =
-	| "unknown"
-	| "stored"
-	| "receiving"
-	| "received"
-	| "sending"
-	| "sent";
+	"unknown" | "stored" | "receiving" | "received" | "sending" | "sent";
 
 export type SmsMessage = {
 	id: string;
@@ -82,14 +77,10 @@ export type SmsMessage = {
 /** Mirrors `modemSmsRefusalSchema` in `@ceraui/rpc`; kept local so this
  *  low-level module carries no dependency on the RPC schema layer. */
 export type SmsReadRefusal =
-	| "unsupported"
-	| "not_enabled"
-	| "unknown_modem"
-	| "read_failed";
+	"unsupported" | "not_enabled" | "unknown_modem" | "read_failed";
 
 export type SmsInboxResult =
-	| { ok: true; messages: SmsMessage[] }
-	| { ok: false; reason: SmsReadRefusal };
+	{ ok: true; messages: SmsMessage[] } | { ok: false; reason: SmsReadRefusal };
 
 /** Wire cap. Mirrors `SMS_INBOX_CAP` in `@ceraui/rpc` for the same reason as
  *  {@link SmsReadRefusal}. */

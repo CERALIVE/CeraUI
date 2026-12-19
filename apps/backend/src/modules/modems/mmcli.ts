@@ -804,12 +804,7 @@ export const MODEM_PATH_RE: RegExp =
 
 /** Lock states ModemManager reports under `modem.generic.unlock-required`. */
 export type SimLockRequired =
-	| "none"
-	| "sim-pin"
-	| "sim-pin2"
-	| "sim-puk"
-	| "sim-puk2"
-	| "unknown";
+	"none" | "sim-pin" | "sim-pin2" | "sim-puk" | "sim-puk2" | "unknown";
 
 export type ModemUnlockInfo = {
 	/** What ModemManager currently requires to unlock the SIM. */

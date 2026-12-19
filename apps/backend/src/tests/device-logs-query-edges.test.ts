@@ -55,7 +55,7 @@ test("the page primitive refuses cancellation even when a scan returns a normal 
 		exitCode: 0,
 		skippedRecords: 0,
 	});
-	expect(
+	await expect(
 		scanPage(logQueryInputSchema.parse({}), {
 			bootId,
 			epoch: 7,

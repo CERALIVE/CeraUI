@@ -124,11 +124,7 @@ export function ussdCapabilityView(
  *   closed         — terminal. The outcome band says HOW it ended.
  */
 export type UssdSurfacePhase =
-	| "idle"
-	| "working"
-	| "awaiting-reply"
-	| "open"
-	| "closed";
+	"idle" | "working" | "awaiting-reply" | "open" | "closed";
 
 const PHASE_BY_STATE: Readonly<Record<UssdSessionState, UssdSurfacePhase>> = {
 	idle: "idle",

@@ -8,14 +8,7 @@ type Equal<A, B> =
 	(<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Assert<T extends true> = T;
 type Source =
-	| 'app'
-	| 'engine'
-	| 'bonding'
-	| 'network'
-	| 'cellular'
-	| 'updates'
-	| 'device'
-	| 'kernel';
+	'app' | 'engine' | 'bonding' | 'network' | 'cellular' | 'updates' | 'device' | 'kernel';
 type Level = 'error' | 'warning' | 'info' | 'debug';
 type Failure = {
 	ok: false;

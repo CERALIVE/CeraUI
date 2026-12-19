@@ -49,11 +49,7 @@ import { observeWifiModes } from "./wifi-adapter-modes.svelte";
 
 /** The lifecycle phase of a single keyed async operation. */
 export type AsyncOpPhase =
-	| "idle"
-	| "pending"
-	| "confirmed"
-	| "failed"
-	| "timed_out";
+	"idle" | "pending" | "confirmed" | "failed" | "timed_out";
 
 /** A non-idle phase that is physically recorded; `idle` is the absence of an entry. */
 interface AsyncOpEntry {

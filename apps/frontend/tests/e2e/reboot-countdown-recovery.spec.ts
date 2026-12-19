@@ -74,6 +74,7 @@ function installWsHarness(token: string): void {
 	w.__cera = {
 		socket: null,
 		_fake: {} as Record<string, unknown>,
+		holdStreaming: false,
 		dropSocket() {
 			const s = w.__cera.socket;
 			if (s) s.close();
@@ -85,6 +86,14 @@ function installWsHarness(token: string): void {
 		constructor(url: string, protocols?: any) {
 			super(url, protocols);
 			w.__cera.socket = this;
+			// The server's own status frames can land after a faked one and undo it.
+			this.addEventListener("message", (event: MessageEvent) => {
+				const idle = '"is_streaming":false';
+				if (!w.__cera.holdStreaming || !String(event.data).includes(idle)) return;
+				event.stopImmediatePropagation();
+				const data = String(event.data).replace(idle, '"is_streaming":true');
+				this.dispatchEvent(new MessageEvent("message", { data }));
+			});
 			this.__realSend = Real.prototype.send.bind(this);
 		}
 
@@ -283,14 +292,13 @@ test.describe(
 			// Force the device into a streaming state at the WS level so the backend
 			// guard reflects in the dialog (mirrors the PowerDialog blocked-reason).
 			await page.evaluate(() => {
-				const w = window as any;
-				const s = w.__cera?.socket;
-				if (s)
-					s.dispatchEvent(
-						new MessageEvent("message", {
-							data: JSON.stringify({ status: { is_streaming: true } }),
-						}),
-					);
+				const { __cera: cera } = window as any;
+				cera.holdStreaming = true;
+				cera.socket.dispatchEvent(
+					new MessageEvent("message", {
+						data: JSON.stringify({ status: { is_streaming: true } }),
+					}),
+				);
 			});
 
 			await openPowerDialog(page);

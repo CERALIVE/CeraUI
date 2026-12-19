@@ -335,11 +335,11 @@ $effect(() => {
 		<OfflinePage />
 	{:else if authStatus}
 		{#if updatingStatus}
-			<UpdatingOverlay details={updatingStatus}></UpdatingOverlay>
+			<UpdatingOverlay details={updatingStatus}><DisconnectedBanner /></UpdatingOverlay>
 		{/if}
 		<div bind:this={topBands} class="bg-background sticky top-(--offline-bar-height) z-40" data-testid="top-bands">
 			<UpdateBanner />
-			<DisconnectedBanner />
+			{#if !updatingStatus}<DisconnectedBanner />{/if}
 		</div>
 		<UpdateOrchestratorBadge />
 		<Main></Main>

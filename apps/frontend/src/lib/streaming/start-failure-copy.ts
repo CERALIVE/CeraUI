@@ -30,10 +30,7 @@ type StartFailureCopyInput = Pick<
  * Every other class keeps its existing copy and View logs.
  */
 type StartFailureNextStep =
-	| "tryAgain"
-	| "restartBox"
-	| "openSetup"
-	| "openNetwork";
+	"tryAgain" | "restartBox" | "openSetup" | "openNetwork";
 
 function startFailureNextStep(
 	failure: StartFailureCopyInput,

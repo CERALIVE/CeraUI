@@ -68,8 +68,7 @@ export type ModemsResponseModemFull = ModemsResponseModemBase & {
 };
 
 export type ModemsResponseMessageEntry =
-	| ModemsResponseModemBase
-	| ModemsResponseModemFull;
+	ModemsResponseModemBase | ModemsResponseModemFull;
 
 type ModemsResponseMessage = Record<string, ModemsResponseMessageEntry>;
 

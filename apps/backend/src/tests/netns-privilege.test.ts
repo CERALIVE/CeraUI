@@ -42,7 +42,9 @@ describe("network-namespace privilege resolution", () => {
 			{ ok: false, error: "sudo: a password is required" },
 		]);
 
-		expect(netnsPrivilegePrefix(FIXTURE_PATH, harness.probe)).rejects.toThrow(
+		await expect(
+			netnsPrivilegePrefix(FIXTURE_PATH, harness.probe),
+		).rejects.toThrow(
 			/direct permission denied.*sudo: a password is required.*configure passwordless sudo/s,
 		);
 	});

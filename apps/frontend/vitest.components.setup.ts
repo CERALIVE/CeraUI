@@ -2,27 +2,26 @@ import { registerAllNamespaces } from "@ceraui/i18n/eager";
 import { afterAll } from "vitest";
 
 /**
- * jsdom does not implement matchMedia. Most component suites install a tailored
- * mock, but source-only imports such as NavigationHelper still evaluate PWA code
- * before their own hooks run. Supply the inert browser default at project setup;
- * a test remains free to replace it with a query-aware mock.
+ * Every media query answers "no" by default, so a component suite renders the
+ * phone layout unless it installs its own mock. jsdom 31.1 added a native
+ * matchMedia over a fixed 1024px viewport, which would silently move suites that
+ * assert the phone layout to the desktop one. Source-only imports such as
+ * NavigationHelper also evaluate PWA code before a suite's own hooks run.
  */
-if (typeof window.matchMedia !== "function") {
-	Object.defineProperty(window, "matchMedia", {
-		configurable: true,
-		writable: true,
-		value: (query: string): MediaQueryList => ({
-			matches: false,
-			media: query,
-			onchange: null,
-			addListener: () => undefined,
-			removeListener: () => undefined,
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-			dispatchEvent: () => false,
-		}),
-	});
-}
+Object.defineProperty(window, "matchMedia", {
+	configurable: true,
+	writable: true,
+	value: (query: string): MediaQueryList => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addListener: () => undefined,
+		removeListener: () => undefined,
+		addEventListener: () => undefined,
+		removeEventListener: () => undefined,
+		dispatchEvent: () => false,
+	}),
+});
 
 /**
  * bits-ui body-scroll-lock teardown guard.

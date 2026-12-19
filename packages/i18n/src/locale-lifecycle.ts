@@ -7,16 +7,7 @@
  */
 
 export type LocaleCode =
-	| "en"
-	| "es"
-	| "pt-BR"
-	| "fr"
-	| "de"
-	| "zh"
-	| "ar"
-	| "ja"
-	| "ko"
-	| "hi";
+	"en" | "es" | "pt-BR" | "fr" | "de" | "zh" | "ar" | "ja" | "ko" | "hi";
 
 export interface LocaleDescriptor {
 	readonly name: string;

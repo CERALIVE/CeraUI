@@ -65,8 +65,7 @@ export type DeviceModeRefusal =
 	| 'mode_not_enumerated';
 
 export type DeviceModeVerdict =
-	| { supported: true }
-	| { supported: false; reason: DeviceModeRefusal };
+	{ supported: true } | { supported: false; reason: DeviceModeRefusal };
 
 const SUPPORTED: DeviceModeVerdict = { supported: true };
 

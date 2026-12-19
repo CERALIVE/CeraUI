@@ -79,10 +79,7 @@ export type HardwareKind = "rk3588" | "jetson" | "n100" | "generic";
 
 /** Which resolution tier produced the cached {@link HardwareKind}. */
 export type HardwareKindTier =
-	| "engine"
-	| "device-tree"
-	| "setup.hw"
-	| "generic";
+	"engine" | "device-tree" | "setup.hw" | "generic";
 
 /** A resolved kind paired with the tier that produced it. */
 export interface ResolvedHardwareKind {

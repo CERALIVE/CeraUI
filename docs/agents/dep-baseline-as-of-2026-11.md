@@ -19,29 +19,29 @@ documentation hat. Reference the root row here; let todo 49 write it there.
 
 | Package | Version |
 |---------|---------|
-| `@orpc/server` (backend), `@orpc/contract` (packages/rpc) | 2.0.0-beta.49, EXACT pin; see "oRPC" below |
-| Bun pin (`.bun-version`) | 1.4.5; exact in `package.json` `packageManager`, `mise.toml` and every workflow's `bun-version`; `@types/bun` resolves 1.4.5 with each package's existing range style. Historical measurements below retain their original runtime versions. |
-| `svelte` (frontend, i18n) | 5.57.0; EXACT, held back (see below) |
-| `vitest` | 5.1.0; EXACT. Current suite: **443 files / 7,435 tests, 0 failures** locally (measured on the reviewed held-dependency retry, November 9, 2026, Bun 1.4.4) |
-| `vite` | ^8.3.6, lock 8.3.6 |
-| `jsdom` | ^31.0.0, lock 31.0.0 (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
+| `@orpc/server` (backend), `@orpc/contract` (packages/rpc) | 2.0.0-beta.55, EXACT pin; see "oRPC" below |
+| Bun pin (`.bun-version`) | 1.5.0; exact in `package.json` `packageManager`, `mise.toml` and every workflow's `bun-version`; `@types/bun` resolves 1.5.0 with each package's existing range style. The compiled backend uses `--trim`, which drops Bun's command-line tools and keeps the runtime APIs. Historical measurements below retain their original runtime versions. |
+| `svelte` (frontend, i18n) | 5.61.1; EXACT (see below) |
+| `vitest` | 5.1.2; EXACT. Suite at 5.1.0: **443 files / 7,435 tests, 0 failures** locally (measured on the reviewed held-dependency retry, November 9, 2026, Bun 1.4.4) |
+| `vite` | ^8.4.4, lock 8.4.4 |
+| `jsdom` | ^31.3.0, lock 31.3.0; `vitest.components.setup.ts` always replaces its native `matchMedia`, whose fixed 1024px viewport would switch phone-layout suites to desktop, and a suite with fake timers leaves them through `restoreRealTimers` (engines `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`; satisfied by the Node 26 pin) |
 | Node | **26 wherever Node runs at all** — REQUIRED baseline, not a canary. `build-check.yml`, `publish-deb.yml`, and `publish-release.yml` all pin `NODE_VERSION: "26"`; `mise.toml` and both `volta.node` fields (root + `apps/frontend`) match. No cache key is keyed on the version, so the flip needs no cache bust. The `test-fe` shards, `merge-fe-reports`, and `guardrails` are the jobs with NO `setup-node` step — every command in them is Bun (see the Vitest note below). |
-| `tailwindcss` (+ `@tailwindcss/vite`/`@tailwindcss/postcss`) | ^4.3.5, lock 4.3.5 |
-| `@biomejs/biome` | 2.6.6; EXACT, via `@ceralive/biome-config` `^2026.11.0` (lock 2026.11.0, published) |
-| `bits-ui` | ^2.20.6, lock 2.20.6; reviewed control-name and dialog adaptations below |
-| `@playwright/test` | ^1.65.0, lock 1.65.0 |
-| `@lucide/svelte` | ^1.70.0, lock 1.70.0 |
-| `@inlang/paraglide-js` | 3.2.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
-| `svelte-check` | ^4.7.8, lock 4.7.8 |
-| `@sveltejs/vite-plugin-svelte` | ^7.3.1, lock 7.3.1 |
-| `@axe-core/playwright` | ^4.14.0, lock 4.14.0; HUD label-in-name defect corrected |
-| `@types/node` | ^26.6.6, lock 26.6.6 (matches the Node 26 runtime baseline) |
+| `tailwindcss` (+ `@tailwindcss/vite`) | ^4.3.5, lock 4.3.5 |
+| `@biomejs/biome` | 2.6.11; EXACT, with CeraUI's own base config in `biome.shared.json` |
+| `bits-ui` | ^2.24.2, lock 2.24.2; its popovers are `role="dialog"`, so every `Popover.Content` needs an accessible name; reviewed control-name and dialog adaptations below |
+| `@playwright/test` | ^1.66.1, lock 1.66.1 |
+| `@lucide/svelte` | ^1.94.0, lock 1.94.0 |
+| `@inlang/paraglide-js` | 3.5.1; EXACT (`packages/i18n` + `apps/frontend`, kept in lockstep) |
+| `svelte-check` | ^4.8.1, lock 4.8.1; its TypeScript 7 support is labelled experimental and needs `@sveltejs/ts-content-mapper` ^0.2.1 |
+| `@sveltejs/vite-plugin-svelte` | ^7.3.3, lock 7.3.3 |
+| `@axe-core/playwright` | ^4.14.1, lock 4.14.1; HUD label-in-name defect corrected |
+| `@types/node` | ^26.6.12, lock 26.6.12 (matches the Node 26 runtime baseline) |
 | `zod` | ^4.6.7 (workspace catalog), lock 4.6.7 |
 | `winston` | ^3.19.0, lock 3.19.0 |
 | `vite-plugin-pwa` | ^2.0.0, lock 2.0.0 |
-| `tailwind-variants` | ^4.0.1, lock 4.0.1 |
-| `svelte-persistent-runes` | ^2.1.0, lock 2.1.0; held back (see below) |
-| `typescript` | ^6.0.3 (workspace catalog), lock 6.0.3; held back by owner decision (see "TypeScript") |
+| `tailwind-variants` | ^4.1.0, lock 4.1.0 |
+| `svelte-persistent-runes` | ^2.2.0, lock 2.2.0; used as published, with no CeraUI runtime in between |
+| `typescript` | ^7.1.2 (workspace catalog), lock 7.1.2; no TypeScript 6 remains (see "TypeScript") |
 | `vaul-svelte` | 1.0.0-next.7 — pinned EXACT; the "stable" 0.3.2 is a DOWNGRADE, never bump to it |
 
 ### Held back
@@ -52,17 +52,26 @@ Release each one only when its condition holds and the full gate is green.
 
 | Package | Retained version | Reason |
 | --- | --- | --- |
-| `svelte` (frontend and i18n) | exact `5.57.0` | Rechecked November 9, 2026: `sveltejs/svelte#18919` is OPEN, with no closure or fix comment; registry latest remains `5.57.3`. Retain the exact pin until the issue closes or a released fix is evidenced. |
-| `svelte-persistent-runes` (frontend) | `^2.1.0`, lock resolves `2.1.0` | Rechecked November 9, 2026 against published `2.2.0`: the same `$persist` input emits `createPersistence`/`track` instead of `load`/`save`; the exact runtime substitute exports only the old pair, and the preprocessor offers no legacy mode. JSON bytes still match, but stored `null` now restores as `null` instead of the initial value, and assigning `undefined` removes an existing key instead of preserving it. The isolated retry fails 26 of the unchanged 38 federation assertions with an undefined function call. Keep the hold until an explicit runtime migration preserves the required storage semantics and all 38 unchanged federation assertions pass. |
-| `typescript` (catalog) | `^6.0.3`, lock resolves `6.0.3` | TypeScript 7 is outside the approved refresh scope. |
 | `vaul-svelte` (frontend) | exact `1.0.0-next.7` | Registry `latest` is `0.3.2`, a downgrade. |
 
 
-Svelte's status was re-read on 2026-11-09: `sveltejs/svelte#18919` ("Major
-performance regression when computing reactivity") is still OPEN, and registry
-`latest` is `5.57.3`. Lift the exact `5.57.0` pin once that issue closes and a
-release carries the fix, or a released fix is independently evidenced while the
-issue remains open.
+**Svelte moved from 5.57.0 to 5.61.1 with `sveltejs/svelte#18919` still open.** The
+issue is real: 10,000 writes to one value with 1,000 readers before a single flush
+take about 31 ms on 5.57.0 and 466 ms on 5.61.1. CeraUI does not write that way; it
+replaces most state once per message. On 2026-12-18 the production build was
+measured on a streaming Live page at phone width, with Chromium's CPU slowed four
+times, over seven alternating rounds of 300 distinct link, sensor, network and
+event messages:
+
+| Median | 5.57.0 | 5.61.1 |
+| --- | ---: | ---: |
+| longest pause for one message | 15.4 ms | 18.3 ms |
+| 300 messages, one task each | 850 ms | 1,150 ms |
+| 300 messages in one task | 49 ms | 67 ms |
+
+That is about 1 ms more per message on a slowed phone, against a few messages a
+second in use. Measure again before adding a store that takes many writes per flush
+and feeds many rows. The pin stays exact so each Svelte move is deliberate.
 
 The November 9 held-package retry corrects product accessibility gaps:
 
@@ -326,10 +335,10 @@ documented operation genuinely exceeds the suite-wide budget.
 The same flip reaches `publish-release.yml`'s `frontend-tests` job for free, because it calls the
 same `bun run --filter frontend test` script — and that job never had a `setup-node` step, so
 before the flip it was running Vitest on whatever Node the runner shipped. It is now pinned to
-Bun 1.4.5 like every other command in it. That job's own step ORDER is a separate, documented
+Bun 1.5.0 like every other command in it. That job's own step ORDER is a separate, documented
 contract (vitest must stay immediately after `bun install`) and is untouched.
 
-**oRPC is pinned EXACT on a 2.0 beta.** `^2.0.0-beta.49` would range forward across betas and into stable
+**oRPC is pinned EXACT on a 2.0 beta.** `^2.0.0-beta.55` would range forward across betas and into stable
 2.0.0, which is not acceptable for a device runtime. CeraUI is insulated from v2's biggest break — the RPC
 serializer / error-body wire-format change — because `apps/backend/src/rpc/adapter.ts` speaks its own Bun
 WebSocket `{id, path, input}` protocol and calls oRPC's `call()` directly; there is no `RPCHandler` or
@@ -357,9 +366,9 @@ handler or CORS plugin; the Bun WebSocket adapter navigates the router and invok
 The `call()`, `oc.router()`, `oc.input()`/`oc.output()`, and error-code lookup exports used here are
 unchanged; no `adapter.ts` compatibility edit is required.
 
-**Why registry `latest` isn't taken.** On 2026-11-08 the registry's `beta` tag
-was `2.0.0-beta.49` and `latest` was `1.16.2`; no stable 2.x exists. Taking
-`latest` would be a major downgrade, so both packages stay exact on beta.49, and
+**Why registry `latest` isn't taken.** On 2026-12-18 the registry's `beta` tag
+was `2.0.0-beta.55` and `latest` was `1.17.4`; no stable 2.x exists. Taking
+`latest` would be a major downgrade, so both packages stay exact on beta.55, and
 `bun.lock` carries exactly one entry each for `@orpc/client`, `@orpc/contract`,
 `@orpc/server` and `@orpc/shared`.
 
@@ -373,18 +382,32 @@ for input validation and `INTERNAL_SERVER_ERROR` for output validation, keeps
 `.code`, and keeps `['~orpc'].inputSchemas` on contract procedures. No production
 code or test assertion changed.
 
+**The beta.50 to beta.55 audit.** beta.52 changes tracing exceptions and iterator
+identity; beta.53 renames retry options and makes `ORPCError.code`/`.data`
+readonly; beta.54 renames the error-status map and strips `data.issues` down to
+`message` and `path`; beta.55 changes the Effect and OpenTelemetry integrations.
+Only the beta.54 issue change reaches CeraUI: `error-enrichment.ts` now reads the
+schema's own issues from the error's cause, so logs keep each issue's code.
+
 ### TypeScript: one catalog
 
-The workspace catalog is the single source of truth for **TypeScript 6.0.3**.
+The workspace catalog is the single source of truth for **TypeScript 7.1.2**.
 Every workspace package declares `"typescript": "catalog:"`, including the
 backend, RPC, and i18n packages. This makes each package's declared compiler
 equal the version Bun resolves rather than leaving an unsatisfied direct range.
 
-TypeScript 7 remains a separate major-version migration. Do not change the
-catalog until `svelte-check` supports its peer/API surface and the migration has
-an explicit owner decision and full gate run.
+TypeScript 7 reads `.svelte` files through the content mapper registered in
+`apps/frontend/tsconfig.app.json`. `svelte-check` loads it by itself; a `tsc` run
+over that config needs `--runExternalCode`, as in the frontend `check:tests`
+script. Keep the mapper scoped to `src`: bits-ui, Lucide and Vaul publish `.svelte`
+sources that do not typecheck on their own.
 
-Owner decision 2026-11-08: stay on 6.0.3; TS 7.0 has no compiler API.
+TypeScript 7 no longer has the old compiler API (`ts.createSourceFile`), and its
+replacement fails to start under Bun 1.5.0 (sveltejs/language-tools#3095). Scripts
+and tests that inspect source use `rolldown/parseAst`, with `Visitor` and
+`transformSync` from `rolldown/utils`; that is why `rolldown` is a direct
+dependency of the root and the backend. The three tests that run the real
+`main.ts` share `apps/backend/src/tests/helpers/main-entrypoint.ts`.
 
 Never invoke a bare `tsc`; every typecheck goes through
 [`scripts/tsc.mjs`](../../scripts/tsc.mjs), which resolves the compiler from the

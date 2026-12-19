@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import ts from "typescript";
+import { parseAst } from "rolldown/parseAst";
 import { pendingPackageSuccess } from "../modules/system/update-orchestrator/pending-success-fence.ts";
 import { saveOrchestratorState } from "../modules/system/update-orchestrator/persistence.ts";
 import {
@@ -17,47 +17,43 @@ test("combined D8 has a package refusal between publishing recovery and phase in
 			import.meta.url,
 		),
 	).text();
-	const source = ts.createSourceFile(
-		"runtime.ts",
-		text,
-		ts.ScriptTarget.Latest,
-		true,
-	);
-	const entry = source.statements.find(
-		(node): node is ts.FunctionDeclaration =>
-			ts.isFunctionDeclaration(node) &&
-			node.name?.text === "admitAndPrepareStreamStart",
-	);
-	if (!entry?.body) throw new Error("D8 entrypoint absent");
+	const entry = parseAst(text, { lang: "ts" }, "runtime.ts")
+		.body.map((node) =>
+			node.type === "ExportNamedDeclaration" ? node.declaration : node,
+		)
+		.find(
+			(node) =>
+				node?.type === "FunctionDeclaration" &&
+				node.id?.name === "admitAndPrepareStreamStart",
+		);
+	if (entry?.type !== "FunctionDeclaration" || !entry.body)
+		throw new Error("D8 entrypoint absent");
+	const textOf = (node: { start: number; end: number }) =>
+		text.slice(node.start, node.end);
 	// When structural statement order is inspected, not a comment or duplicate text.
-	const statements = entry.body.statements;
+	const statements = entry.body.body;
 	const osRecovery = statements.findIndex(
 		(node) =>
-			ts.isIfStatement(node) &&
-			node.expression.getText(source).startsWith("publishingIntentPending("),
+			node.type === "IfStatement" &&
+			textOf(node.test).startsWith("publishingIntentPending("),
 	);
 	const packageGuard = statements.findIndex(
 		(node) =>
-			ts.isIfStatement(node) &&
-			node.expression.getText(source) === "pendingPackageSuccess.pending",
+			node.type === "IfStatement" &&
+			textOf(node.test) === "pendingPackageSuccess.pending",
 	);
 	const inspection = statements.findIndex(
 		(node) =>
-			ts.isVariableStatement(node) &&
-			node.declarationList.declarations.some(
-				(declaration) => declaration.name.getText(source) === "cached",
-			),
+			node.type === "VariableDeclaration" &&
+			node.declarations.some(({ id }) => textOf(id) === "cached"),
 	);
 	// Then an observation during recovery cannot inherit the earlier admission verdict.
 	expect(osRecovery).toBeGreaterThanOrEqual(0);
 	expect(packageGuard).toBeGreaterThan(osRecovery);
 	expect(inspection).toBeGreaterThan(packageGuard);
 	const guard = statements[packageGuard];
-	if (!guard || !ts.isIfStatement(guard))
-		throw new Error("package guard absent");
-	expect(guard.thenStatement.getText(source)).toBe(
-		"return COMMIT_STAGE_REFUSAL;",
-	);
+	if (guard?.type !== "IfStatement") throw new Error("package guard absent");
+	expect(textOf(guard.consequent)).toBe("return COMMIT_STAGE_REFUSAL;");
 });
 
 test("combined D8 withholds phase dispatch when completion arrives after stop submission", async () => {

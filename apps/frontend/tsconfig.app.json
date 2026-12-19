@@ -1,5 +1,10 @@
 {
   "extends": "@tsconfig/svelte/tsconfig.json",
+  // TypeScript 7 reads .svelte files through this mapper. The scope keeps it off
+  // the .svelte sources that bits-ui, Lucide and Vaul ship, which do not typecheck.
+  "contentMappers": [
+    { "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }
+  ],
   "compilerOptions": {
     "composite": true,
     "target": "ESNext",

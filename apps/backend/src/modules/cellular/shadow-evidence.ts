@@ -151,8 +151,7 @@ export interface ShadowDivergenceRecord extends ShadowEvidenceBase {
 }
 
 export type ShadowEvidenceRecord =
-	| ShadowHeartbeatRecord
-	| ShadowDivergenceRecord;
+	ShadowHeartbeatRecord | ShadowDivergenceRecord;
 
 /** What an append site supplies; `v`/`at`/`day` are stamped by the writer. */
 export type ShadowEvidenceInput =

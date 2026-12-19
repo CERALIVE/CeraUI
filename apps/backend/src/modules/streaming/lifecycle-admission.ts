@@ -64,8 +64,7 @@ export const MODEM_TRANSITION_ACTIVE = "MODEM_TRANSITION_ACTIVE";
 export const STREAMING_ACTIVE = "streaming_active";
 
 export type LifecycleRefusal =
-	| typeof MODEM_TRANSITION_ACTIVE
-	| typeof STREAMING_ACTIVE;
+	typeof MODEM_TRANSITION_ACTIVE | typeof STREAMING_ACTIVE;
 
 /**
  * The refusal a requester reports, keyed on WHO holds the interlock. One table

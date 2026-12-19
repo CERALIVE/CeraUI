@@ -54,9 +54,7 @@ export interface ShaperUpdate {
 }
 
 export type ShaperUnavailableReason =
-	| "foreign_qdisc"
-	| "qdisc_inventory_failed"
-	| "tc_apply_failed";
+	"foreign_qdisc" | "qdisc_inventory_failed" | "tc_apply_failed";
 
 export class ShaperUnavailableError extends Error {
 	readonly reason: ShaperUnavailableReason;

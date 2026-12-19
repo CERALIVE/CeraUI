@@ -4,7 +4,13 @@
 // once both config steps are satisfied; this only records an explicit dismissal.
 import "svelte-persistent-runes";
 
-let onboardingDismissed = $persist<boolean>(false, "live-onboarding-dismissed");
+import { savedSetting } from "./saved-setting";
+
+let onboardingDismissed = $persist<boolean>(
+	false,
+	"live-onboarding-dismissed",
+	savedSetting,
+);
 
 export function isOnboardingDismissed(): boolean {
 	return onboardingDismissed;

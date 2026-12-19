@@ -36,11 +36,11 @@
 	},
 	"dependencies": {
 		"@ceraui/cerastream": "workspace:*",
-		"@orpc/contract": "2.0.0-beta.49",
+		"@orpc/contract": "2.0.0-beta.55",
 		"zod": "catalog:"
 	},
 	"devDependencies": {
-		"@types/bun": "1.4.5",
+		"@types/bun": "1.5.0",
 		"typescript": "catalog:"
 	},
 	"keywords": [

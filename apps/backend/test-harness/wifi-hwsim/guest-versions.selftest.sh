@@ -12,7 +12,7 @@ bun)
 	case "$HWSIM_VERSION_CASE" in
 	bun-mismatch) echo 1.4.3 ;;
 	captured-bun) echo 1.4.4 ;;
-	*) echo 1.4.5 ;;
+	*) echo 1.5.0 ;;
 	esac ;;
 NetworkManager) [[ "$HWSIM_VERSION_CASE" != daemon-mismatch ]] || { echo 1.52.2; exit; }; echo 1.52.1 ;;
 iw) echo "iw version 6.9" ;;
@@ -43,7 +43,7 @@ for scenario in good hostapd-zero hostapd-no-banner hostapd-error bun-mismatch c
 	grep -q '^HWSIM-VERSION: dnsmasq exit=' "$root/$scenario.log"
 	if [[ "$scenario" == captured-bun ]]; then
 		grep -Fxq 'HWSIM-VERSION: bun exit=0 passed=0' "$root/$scenario.log"
-		grep -Fxq 'HWSIM-VERSION: bun expected=1.4.5' "$root/$scenario.log"
+		grep -Fxq 'HWSIM-VERSION: bun expected=1.5.0' "$root/$scenario.log"
 	fi
 	printf 'VERSION-SELFTEST PASS %s\n' "$scenario"
 done

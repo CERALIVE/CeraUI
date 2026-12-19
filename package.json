@@ -46,25 +46,25 @@
 		"clean:all": "bun run clean"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.6",
-		"@ceralive/biome-config": "^2026.11.0",
-		"@types/node": "^26.6.6",
+		"@biomejs/biome": "2.6.11",
+		"@types/node": "^26.6.12",
 		"dotenv-cli": "^11.1.0",
-		"glob": "^14.0.4",
+		"glob": "^15.0.8",
 		"mprocs": "^0.9.6",
+		"rolldown": "^1.5.1",
 		"typescript": "catalog:"
 	},
 	"volta": {
 		"node": "26.0.0"
 	},
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"workspaces": {
 		"packages": [
 			"apps/*",
 			"packages/*"
 		],
 		"catalog": {
-			"typescript": "^6.0.3",
+			"typescript": "^7.1.2",
 			"zod": "^4.6.7"
 		}
 	},

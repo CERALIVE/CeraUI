@@ -63,11 +63,7 @@ export type ShadowGeneration = "2G" | "3G" | "4G" | "5G";
 
 /** Coarse signal buckets — a magnitude nobody can mistake for a raw measurement. */
 export type ShadowSignalBucket =
-	| "none"
-	| "poor"
-	| "fair"
-	| "good"
-	| "excellent";
+	"none" | "poor" | "fair" | "good" | "excellent";
 
 /**
  * Normalized, NON-SECRET modem state used for shadow comparison.
@@ -107,9 +103,7 @@ export interface ShadowFieldDivergence {
 }
 
 export type ShadowDivergenceKind =
-	| "only-in-mmcli"
-	| "only-in-dbus"
-	| "field-mismatch";
+	"only-in-mmcli" | "only-in-dbus" | "field-mismatch";
 
 export interface ShadowModemDivergence {
 	readonly deviceKey: string;

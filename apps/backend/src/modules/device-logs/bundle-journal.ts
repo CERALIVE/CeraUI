@@ -12,9 +12,7 @@ import { scanPage } from "./scan-page.ts";
 type TimeLimit = "time_limit";
 type AppendCut = "size_limit" | "compressed_size_limit";
 type Cut =
-	| TimeLimit
-	| AppendCut
-	| Extract<LogQueryOutput, { ok: false }>["error"];
+	TimeLimit | AppendCut | Extract<LogQueryOutput, { ok: false }>["error"];
 type BootWindow = {
 	readonly signal: AbortSignal;
 	readonly stopped: () => TimeLimit | null;

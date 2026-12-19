@@ -1,6 +1,6 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
-	"extends": ["@ceralive/biome-config"],
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"extends": ["./biome.shared.json"],
 	"files": {
 		"ignoreUnknown": true,
 		"includes": [

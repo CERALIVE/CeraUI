@@ -21,12 +21,7 @@ import {
 import { reducePairingResult } from "./pairing-result";
 
 export type PairingStatus =
-	| "idle"
-	| "generating"
-	| "active"
-	| "pairing"
-	| "paired"
-	| "error";
+	"idle" | "generating" | "active" | "pairing" | "paired" | "error";
 
 const COUNTDOWN_INTERVAL_MS = 1000;
 

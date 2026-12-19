@@ -5,6 +5,8 @@
 // the e-ink/mono profiles. CSS tokens for those themes are authored in Task 10.
 import "svelte-persistent-runes";
 
+import { savedSetting } from "./saved-setting";
+
 export type DisplayProfile = "lcd" | "eink" | "mono";
 
 // Known profiles, in canonical order. Source of truth for both the URL-param
@@ -20,6 +22,7 @@ export const DEFAULT_DISPLAY_PROFILE: DisplayProfile = "lcd";
 let displayProfile = $persist<DisplayProfile>(
 	DEFAULT_DISPLAY_PROFILE,
 	"display-profile",
+	savedSetting,
 );
 
 export function getDisplayProfile(): DisplayProfile {

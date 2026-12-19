@@ -2,9 +2,11 @@
 // "touch" enables the touchscreen/kiosk foundation (larger hit targets, scaled spacing).
 import "svelte-persistent-runes";
 
+import { savedSetting } from "./saved-setting";
+
 export type LayoutMode = "default" | "touch";
 
-let layoutMode = $persist<LayoutMode>("default", "layout-mode");
+let layoutMode = $persist<LayoutMode>("default", "layout-mode", savedSetting);
 
 export function getLayoutMode(): LayoutMode {
 	return layoutMode;

@@ -99,7 +99,7 @@ test.each([
 	async (stdout) => {
 		spyOn(mocks, "shouldUseMocks").mockReturnValue(false);
 		spyOn(run, "run").mockResolvedValue(stdout);
-		expect(listBoots()).rejects.toMatchObject({ code: "READ_FAILED" });
+		await expect(listBoots()).rejects.toMatchObject({ code: "READ_FAILED" });
 	},
 );
 test.each([
@@ -140,7 +140,7 @@ test.each([
 test("missing mock identity and native command faults remain explicit failures", async () => {
 	spyOn(mocks, "shouldUseMocks").mockReturnValue(true);
 	spyOn(identity, "currentBootId").mockReturnValue(undefined);
-	expect(listBoots()).rejects.toMatchObject({ code: "READ_FAILED" });
+	await expect(listBoots()).rejects.toMatchObject({ code: "READ_FAILED" });
 	spyOn(mocks, "shouldUseMocks").mockReturnValue(false);
 	for (const [error, code] of [
 		[
@@ -154,7 +154,7 @@ test("missing mock identity and native command faults remain explicit failures",
 		[new TypeError("command fault"), "READ_FAILED"],
 	] as const) {
 		spyOn(run, "run").mockRejectedValue(error);
-		expect(listBoots()).rejects.toMatchObject({ code });
+		await expect(listBoots()).rejects.toMatchObject({ code });
 	}
 });
 test("the largest reader-admitted microsecond timestamp round-trips as the mock boot's last entry", async () => {

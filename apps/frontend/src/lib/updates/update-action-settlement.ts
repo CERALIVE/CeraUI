@@ -16,11 +16,7 @@ import type {
 import { KERNEL_UPDATE_PHASES, kernelUpdatePhase } from "./kernel-update-view";
 
 export type UpdateActionKind =
-	| "check"
-	| "install"
-	| "kernel"
-	| "cellular"
-	| "packages";
+	"check" | "install" | "kernel" | "cellular" | "packages";
 export type LegacyKind = UpdateState["kind"];
 
 type CheckClocks = UpdateDetails["checks"];

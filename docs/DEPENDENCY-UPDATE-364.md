@@ -1,5 +1,8 @@
 # Dependency update #364
 
+> Superseded for TypeScript on December 18, 2026: the workspace now uses TypeScript 7.1
+> only. See [the dependency baseline](agents/dep-baseline-as-of-2026-11.md).
+
 ## TypeScript 7 is held back
 
 The root now uses `typescript: "catalog:"`, like the four workspaces. The

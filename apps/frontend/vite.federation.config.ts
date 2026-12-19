@@ -17,7 +17,6 @@ import {
 	PARAGLIDE_PROJECT,
 	PARAGLIDE_STRATEGY,
 } from "./vite.i18n.ts";
-import { PERSIST_RUNTIME_ALIAS } from "./vite.persist.ts";
 import { VARIANTS_ALIAS } from "./vite.variants.ts";
 
 // Federation lib-mode build (Task 39) — emits standalone ES-module bundles for the
@@ -130,9 +129,8 @@ export default defineConfig({
 	},
 	resolve: {
 		// Array form, not the object map: object aliases are PREFIX matches, and
-		// the persist entry has to be exact (see `vite.persist.ts`).
+		// the variants entry has to be exact (see `vite.variants.ts`).
 		alias: [
-			PERSIST_RUNTIME_ALIAS,
 			VARIANTS_ALIAS,
 			{ find: "$lib", replacement: path.resolve(__dirname, "./src/lib") },
 			{ find: "$main", replacement: path.resolve(__dirname, "./src/main") },

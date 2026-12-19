@@ -436,10 +436,9 @@ function exportCsv(): void {
 				<!-- biome-ignore lint/a11y/noRedundantRoles: The session-rollup contribution list needs its explicit list role for Safari when Tailwind removes list markers. -->
 				<ul role="list">
 					{#each rollup.links as link, i (sessionLinkKey(link))}
-						{const key = sessionLinkKey(link)}
-						{const observation = summaryNames.get(key)}
-						{const labels = observation?.labels ?? []}
-						{const renamed = labels.length > 1}
+						{const observation = $derived(summaryNames.get(sessionLinkKey(link)))}
+						{const labels = $derived(observation?.labels ?? [])}
+						{const renamed = $derived(labels.length > 1)}
 						<li
 							data-testid="ingest-contribution-row"
 							data-iface={link.iface}

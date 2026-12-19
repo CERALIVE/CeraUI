@@ -18,10 +18,7 @@ import {
 } from "./update-orchestrator/os-stage-systemd.ts";
 
 export type ServiceCompletion =
-	| "in-flight"
-	| "unknown"
-	| "completed"
-	| "failed";
+	"in-flight" | "unknown" | "completed" | "failed";
 export type ServiceReservationScope = {
 	readonly unit: string;
 	readonly decision: () => DisruptiveActionDecision;
