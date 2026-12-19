@@ -47,6 +47,7 @@ import {
 	type ControlClient,
 	type ControlClientOptions,
 	createControlClient,
+	type SenderStats,
 	supportsStatsSubscription,
 	type TelemetryControlClient,
 } from "@ceraui/srtla-send/control";
@@ -478,6 +479,27 @@ async function attemptSubscriptionCutover(
 			return;
 		}
 
+		// Updates never name their process, and the socket path is reused across
+		// launches. `get_stats` does, and one answer covers this connection.
+		let sender: "unknown" | "asked" | "ours" | "other" = "unknown";
+		const observeBond = (stats: SenderStats) => {
+			const { receiverBond: bond, senderPid } = session.opts;
+			if (!bond || !client?.getStats) return;
+			if (sender === "ours") bond.observe(stats);
+			if (sender !== "unknown") return;
+			sender = "asked";
+			void client.getStats().then(
+				(answer) => {
+					if (!answer) sender = "unknown";
+					else if (answer.sender_pid === undefined) sender = "other";
+					else sender = answer.sender_pid === senderPid ? "ours" : "other";
+				},
+				() => {
+					sender = "unknown";
+				},
+			);
+		};
+
 		let disconnected = false;
 		let cleanup: (() => void) | undefined;
 		const disconnect = () => {
@@ -501,12 +523,7 @@ async function attemptSubscriptionCutover(
 					if (cleanup) disconnect();
 					return;
 				}
-				if (
-					stats &&
-					stats.sender_pid !== undefined &&
-					stats.sender_pid === session.opts.senderPid
-				)
-					session.opts.receiverBond?.observe(stats);
+				if (stats) observeBond(stats);
 				ingestTelemetry(snapshot, activeLinks, timedOutLinks);
 			},
 		);
