@@ -128,7 +128,7 @@ The replay result is a model, not a CI timing.
 
 ## Environment pins and upgrades
 
-The lanes run on Linux with Bun 1.4.5 (`.bun-version`, `packageManager` and
+The lanes run on Linux with Bun 1.5.0 (`.bun-version`, `packageManager` and
 the `setup-bun` steps), Node 26 (`NODE_VERSION`) for Playwright, Playwright
 1.65.0 from `bun.lock`, and `unzip`. The lane runner cleans up browser
 processes through `libc.so.6` and `/proc/self/task/<pid>/children` and

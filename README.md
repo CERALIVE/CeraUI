@@ -445,7 +445,7 @@ Web-based control interface for live video streaming with cellular bonding. Buil
 
 ## Quick Start
 
-Use Bun **1.4.5**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
+Use Bun **1.5.0**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
 
 ```bash
 bun install

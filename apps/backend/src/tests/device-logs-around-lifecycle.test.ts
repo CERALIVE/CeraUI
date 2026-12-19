@@ -25,7 +25,7 @@ test.each([
 );
 test("unexpected location faults propagate instead of being reported as cursor or journal errors", async () => {
 	fixture.scan.mockRejectedValue(new TypeError("location fault"));
-	expect(
+	await expect(
 		locateAround(socket(), { bootId, at: 1, eventId: "event-id" }),
 	).rejects.toThrow("location fault");
 });

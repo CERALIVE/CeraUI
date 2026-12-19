@@ -49,7 +49,7 @@
 		"zod": "catalog:"
 	},
 	"devDependencies": {
-		"@types/bun": "1.4.5",
+		"@types/bun": "1.5.0",
 		"typescript": "catalog:"
 	},
 	"license": "GPL-3.0-or-later"

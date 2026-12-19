@@ -109,11 +109,14 @@ if ($mode eq 'hold') {
 
 export function compete(path: string): number {
 	// Publication is synchronous; the bounded real child must finish inside it.
-	return Bun.spawnSync(packageWriterArgv(path), {
+	const { exitCode, signalCode } = Bun.spawnSync(packageWriterArgv(path), {
 		timeout: 2_000,
 		stdout: "pipe",
 		stderr: "pipe",
-	}).exitCode;
+	});
+	if (exitCode === null)
+		throw new Error(`package lock contender died from ${signalCode}`);
+	return exitCode;
 }
 
 export async function recoverWith(port: FailedRecoveryPort) {
