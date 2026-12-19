@@ -62,6 +62,7 @@ test.each([
 		// When the real loader is consumed by startup and later manual/scheduled checks.
 		await startUpdateOrchestrator({
 			...defaultOrchestratorRuntimeDeps,
+			readPackageAttempt: async () => undefined,
 			acquireOsStageControl: acquireTestOsStageControl,
 			startupRetryClock: { wait: () => Promise.resolve() },
 			now: () => 100,
@@ -141,6 +142,7 @@ test.each([...invalidStates])(
 		saveOrchestratorState(state);
 		await startUpdateOrchestrator({
 			...defaultOrchestratorRuntimeDeps,
+			readPackageAttempt: async () => undefined,
 			acquireOsStageControl: acquireTestOsStageControl,
 			startupRetryClock: { wait: () => Promise.resolve() },
 			persist: saveOrchestratorState,
@@ -167,6 +169,7 @@ test("H2-R2 leaves legacy package recovery unchanged when OS metadata is absent"
 	expect(await loadOrchestratorState()).toEqual(legacy);
 	await startUpdateOrchestrator({
 		...defaultOrchestratorRuntimeDeps,
+		readPackageAttempt: async () => undefined,
 		acquireOsStageControl: acquireTestOsStageControl,
 		startupRetryClock: { wait: () => Promise.resolve() },
 		persist: saveOrchestratorState,

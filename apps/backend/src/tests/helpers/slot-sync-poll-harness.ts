@@ -75,6 +75,7 @@ export function deps(
 	const cleanup: string[] = [];
 	const value = {
 		...defaultOrchestratorRuntimeDeps,
+		readPackageAttempt: async () => undefined,
 		acquireOsStageControl: acquireTestOsStageControl,
 		startupRetryClock: { wait: () => Promise.resolve() },
 		now: () => 9_000,

@@ -82,8 +82,16 @@ export function board(staged: string, start: Partial<Board> = {}) {
 		startupRetryClock: { wait: () => Promise.resolve() },
 		now: () => 1_790_803_448_030,
 		isStreamLive: () => false,
-		// The default runs the host's own apt-get update.
+		// The defaults run the host's own apt-get update, rauc and nmcli.
 		runPackageCheck: async () => null,
+		readPackageAttempt: async () => undefined,
+		onlyMeteredCandidateExists: async () => false,
+		checkOsManifest: async () => ({
+			available: false,
+			rateLimited: false,
+			failed: false,
+			reason: "",
+		}),
 		loadCapabilities: async () => ({
 			mode: "capable",
 			features: ["apt-all-packages", "rauc-verity-streaming", "slot-sync"],

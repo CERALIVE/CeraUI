@@ -77,6 +77,7 @@ test.each([
 			// When the actual startup consumes the production loader.
 			await startUpdateOrchestrator({
 				...defaultOrchestratorRuntimeDeps,
+				readPackageAttempt: async () => undefined,
 				acquireOsStageControl: acquireTestOsStageControl,
 				startupRetryClock: { wait: () => Promise.resolve() },
 				quarantine: new UpdateQuarantine(

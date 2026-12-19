@@ -73,6 +73,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as invariantModule from "../helpers/invariant.ts";
+import { defaultAptSpaceDeps } from "../modules/system/apt-space-admission.ts";
 import {
 	getUpdateState,
 	recoverSoftwareUpdateIfRunning,
@@ -142,9 +143,16 @@ describe("boot double-recovery race — resume must not misread evidence a start
 				throw new Error(message);
 			},
 		);
+		// A finished update cleans the APT cache; the default runs the host's own apt-get clean.
+		const clean = spyOn(defaultAptSpaceDeps, "run").mockResolvedValue({
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+		});
 		try {
 			await startUpdateOrchestrator({
 				...defaultOrchestratorRuntimeDeps,
+				readPackageAttempt: async () => undefined,
 				acquireOsStageControl: acquireTestOsStageControl,
 				startupRetryClock: { wait: () => Promise.resolve() },
 				recoverSoftwareUpdateIfRunning: () =>
@@ -172,6 +180,7 @@ describe("boot double-recovery race — resume must not misread evidence a start
 			expect(getOrchestratorState().phase).toBe("restarting-services");
 		} finally {
 			restart.mockRestore();
+			clean.mockRestore();
 		}
 	});
 

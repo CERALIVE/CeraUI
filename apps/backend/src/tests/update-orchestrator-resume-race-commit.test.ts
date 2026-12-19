@@ -174,6 +174,7 @@ describe("boot double-recovery race — resume must not misread evidence a start
 		resetOrchestratorRuntimeForTest();
 		await startUpdateOrchestrator({
 			...defaultOrchestratorRuntimeDeps,
+			readPackageAttempt: async () => undefined,
 			recoverSoftwareUpdateIfRunning: async () => false,
 			acquireOsStageControl: acquireTestOsStageControl,
 			startupRetryClock: { wait: () => Promise.resolve() },
@@ -197,6 +198,7 @@ describe("boot double-recovery race — resume must not misread evidence a start
 		let recoveryCalls = 0;
 		await startUpdateOrchestrator({
 			...defaultOrchestratorRuntimeDeps,
+			readPackageAttempt: async () => undefined,
 			quarantine,
 			acquireOsStageControl: acquireTestOsStageControl,
 			startupRetryClock: { wait: () => Promise.resolve() },
