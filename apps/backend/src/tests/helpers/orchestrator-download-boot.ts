@@ -95,6 +95,8 @@ export async function boot(
 		isIdle: async () => true,
 		isStreamLive: () => false,
 		onlyMeteredCandidateExists: async () => false,
+		// The default runs the host's own apt-get update.
+		runPackageCheck: async () => null,
 		isCommitStageRunning: async () => false,
 		startPackageInstall: () => {
 			installs.count++;

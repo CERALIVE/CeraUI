@@ -28,15 +28,21 @@ for (const change of ['status patch', 'incarnation rotation'] as const) {
 		await expect(gate.getByRole('checkbox')).toBeChecked();
 
 		if (change === 'status patch') {
-			await pageRpc.call(['dev', 'emit'], {
-				type: 'status',
-				payload: {
-					wifi: { ...wifi, [device]: { ...radio, ifname: 'same-lifetime-patch' } },
-				},
-			});
-			// Receipt barrier on the real owner, before asserting the retained draft.
 			await dialog.getByTestId('wifi-interface-details').locator('summary').click();
-			await expect(dialog.getByText('same-lifetime-patch', { exact: true })).toBeVisible();
+			// Receipt barrier on the real owner, before asserting the retained draft. The mock
+			// announces its own Wi-Fi state once, about five seconds after it starts, and that
+			// can undo the patch before it is seen, so send the patch again if it does.
+			await expect(async () => {
+				await pageRpc.call(['dev', 'emit'], {
+					type: 'status',
+					payload: {
+						wifi: { ...wifi, [device]: { ...radio, ifname: 'same-lifetime-patch' } },
+					},
+				});
+				await expect(dialog.getByText('same-lifetime-patch', { exact: true })).toBeVisible({
+					timeout: 1_000,
+				});
+			}).toPass({ timeout: 15_000 });
 			await expect(name).toHaveValue('CeraLive-DraftBinding');
 			await expect(password).toHaveValue('draft-binding-419');
 			await expect(gate.getByRole('checkbox')).toBeChecked();

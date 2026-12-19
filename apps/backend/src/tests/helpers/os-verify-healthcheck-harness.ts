@@ -82,6 +82,8 @@ export function board(staged: string, start: Partial<Board> = {}) {
 		startupRetryClock: { wait: () => Promise.resolve() },
 		now: () => 1_790_803_448_030,
 		isStreamLive: () => false,
+		// The default runs the host's own apt-get update.
+		runPackageCheck: async () => null,
 		loadCapabilities: async () => ({
 			mode: "capable",
 			features: ["apt-all-packages", "rauc-verity-streaming", "slot-sync"],
