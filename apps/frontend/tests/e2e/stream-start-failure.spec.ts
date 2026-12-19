@@ -27,10 +27,20 @@ interface WsHooks {
 
 interface WsHandle {
 	push: (frame: Frame) => void;
+	/** Takes every network link away, and keeps them away. */
+	holdLinksOff: () => void;
+	/** How many of the device's own link lists arrived since, each held off. */
+	heldTicks: () => number;
 }
+
+const LINKS_OFF: Frame = { eth0: { enabled: false } };
 
 async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 	let route: WebSocketRoute | null = null;
+	// Each netif frame lists every link, and the mock republishes its enabled ones every
+	// five seconds: one pushed frame alone is undone by the next tick.
+	let linksOff = false;
+	let heldTicks = 0;
 	await page.routeWebSocket((url) => url.pathname === '/ws', (ws) => {
 		route = ws;
 		const server = ws.connectToServer();
@@ -54,6 +64,10 @@ async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 				const text = typeof message === 'string' ? message : message.toString();
 				try {
 					const frame = JSON.parse(text) as Frame;
+					if (linksOff && frame.netif) {
+						frame.netif = LINKS_OFF;
+						heldTicks++;
+					}
 					const keep = hooks.mutateInbound(frame);
 					if (!keep) return;
 					ws.send(JSON.stringify(frame));
@@ -65,7 +79,15 @@ async function attachWs(page: Page, hooks: WsHooks): Promise<WsHandle> {
 			ws.send(message);
 		});
 	});
-	return { push: (frame: Frame) => route?.send(JSON.stringify(frame)) };
+	const push = (frame: Frame) => route?.send(JSON.stringify(frame));
+	return {
+		push,
+		holdLinksOff: () => {
+			linksOff = true;
+			push({ netif: LINKS_OFF });
+		},
+		heldTicks: () => heldTicks,
+	};
 }
 
 /** RPC path of a parsed outbound frame, or '' when it is not an RPC frame. */
@@ -343,7 +365,7 @@ for (const [locale, theme] of [['en', 'light'], ['ar', 'dark']] as const) {
 		await primary.focus();
 		await page.keyboard.press('Tab');
 		await expect(logs).toBeFocused();
-		ws.push({ netif: { eth0: { enabled: false } } });
+		ws.holdLinksOff();
 		await expect(page.getByTestId('live-bar').getByRole('button', {
 			name: locale === 'ar' ? 'بدء البث' : 'Start Stream', exact: true,
 		})).toBeDisabled();
@@ -401,7 +423,7 @@ test.describe('short-phone refusal recovery', () => {
 				const retry = page.getByRole('button', { name: locale === 'ar' ? 'حاول مرة أخرى' : 'Try again', exact: true });
 				const logs = page.getByRole('button', { name: locale === 'ar' ? 'عرض السجلات' : 'View logs', exact: true });
 				await expectAboveChrome(page, [retry, logs]);
-				ws.push({ netif: { eth0: { enabled: false } } });
+				ws.holdLinksOff();
 				await expect(page.getByTestId('live-bar').getByRole('button', {
 					name: locale === 'ar' ? 'بدء البث' : 'Start Stream', exact: true,
 				})).toBeDisabled();
@@ -523,27 +545,16 @@ test('delayed keyboard entry still reaches recovery and can dismiss it', async (
 test('Spanish retry feedback names the Live tab verbatim', async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('locale', JSON.stringify({ code: 'es' })));
 	const attemptId = 'es-retry-feedback';
-	// Each netif frame lists every link, and the mock republishes its enabled ones every few
-	// seconds, so each of its ticks is held to the one disabled link this test pushes.
-	const noLink = { eth0: { enabled: false } };
-	let held = false;
-	let heldTicks = 0;
 	const ws = await startWithReply(page, {
 		result: 'failed', success: false, attemptId,
 		failure: { attemptId, phase: 'connect', class: 'engine_unavailable', retriable: true },
-	}, undefined, undefined, (frame) => {
-		if (held && frame.netif) {
-			frame.netif = noLink;
-			heldTicks++;
-		}
 	});
-	held = true;
-	ws.push({ netif: noLink });
+	ws.holdLinksOff();
 	await expect(page.getByTestId('live-bar').getByRole('button', {
 		name: 'Iniciar transmisión', exact: true,
 	})).toBeDisabled();
 	// Retry only after one such tick has arrived, so the hold is what keeps Start blocked.
-	await expect.poll(() => heldTicks, { timeout: 12_000 }).toBeGreaterThan(0);
+	await expect.poll(ws.heldTicks, { timeout: 12_000 }).toBeGreaterThan(0);
 	await page.getByRole('button', { name: 'Intentar de nuevo', exact: true }).press('Enter');
 	await expect(page.getByText('Esta acción ya no está disponible. Revisa el estado de la transmisión en Live.', { exact: true })).toBeVisible();
 });
