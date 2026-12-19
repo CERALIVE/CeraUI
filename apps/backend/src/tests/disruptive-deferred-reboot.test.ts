@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { updateStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { PowerSubmissionError } from "../modules/system/disruptive-action-reservation.ts";
 import {
 	cancelDisruptiveRetries,
 	setDisruptiveRetryClockForTest,
@@ -12,8 +14,8 @@ import {
 } from "../modules/system/software-updates.ts";
 import { resetOrchestratorRuntimeForTest } from "../modules/system/update-orchestrator/runtime.ts";
 import {
-	noteUpdateReboot,
-	takeUpdateReboot,
+	dropUpdateReboot,
+	UPDATE_REBOOT_FILE,
 } from "../modules/system/update-reboot-note.ts";
 import * as notifications from "../modules/ui/notifications.ts";
 
@@ -62,9 +64,14 @@ test("legacy completion reboot defers under unknown then executes after positive
 	}
 });
 
-test("the updater's own reboot is noted only when it is really asked for", async () => {
-	takeUpdateReboot();
-	setRebootRunner(() => {});
+test.each([
+	["succeeds", true],
+	["certainly fails", false],
+] as const)("the updater's own reboot that %s", async (outcome, noted) => {
+	dropUpdateReboot();
+	setRebootRunner(() => {
+		if (outcome !== "succeeds") throw new PowerSubmissionError("reboot", 1);
+	});
 	const callbacks: (() => Promise<void>)[] = [];
 	setDisruptiveRetryClockForTest({
 		schedule: (fn) => {
@@ -72,29 +79,17 @@ test("the updater's own reboot is noted only when it is really asked for", async
 			return () => {};
 		},
 	});
-	rebootAfterUpdate();
-	expect(takeUpdateReboot()).toBe(false);
-	updateStreamLifecycleState("idle");
-	await callbacks[0]?.();
-	expect(takeUpdateReboot()).toBe(true);
-	expect(takeUpdateReboot()).toBe(false);
-});
-
-test("a box still running minutes later did not restart, so the note lapses", () => {
-	let lapse: (() => void) | undefined;
-	const timer = spyOn(globalThis, "setTimeout").mockImplementation(((
-		fn: () => void,
-	) => {
-		lapse = fn;
-		return { unref: () => {} };
-	}) as never);
 	try {
-		noteUpdateReboot();
+		rebootAfterUpdate();
+		// Deferred, not asked for yet.
+		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(false);
+		updateStreamLifecycleState("idle");
+		await callbacks[0]?.();
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(existsSync(UPDATE_REBOOT_FILE)).toBe(noted);
 	} finally {
-		timer.mockRestore();
+		dropUpdateReboot();
 	}
-	lapse?.();
-	expect(takeUpdateReboot()).toBe(false);
 });
 
 test("legacy deferred completion never reboots during repeated live wakeups", async () => {

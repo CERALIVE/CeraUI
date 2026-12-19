@@ -47,8 +47,8 @@ import {
 } from "../../modules/system/update-orchestrator/runtime.ts";
 import { initialOrchestratorState } from "../../modules/system/update-orchestrator/types.ts";
 import {
-	noteUpdateReboot,
-	takeUpdateReboot,
+	dropUpdateReboot,
+	UPDATE_REBOOT_FILE,
 } from "../../modules/system/update-reboot-note.ts";
 import { notificationExists } from "../../modules/ui/notifications.ts";
 import { idleProductionHarness } from "../helpers/stream-idle-production.ts";
@@ -298,6 +298,12 @@ describe("autostart: the link list on a box that has just booted (#912)", () => 
 				"prepareSrtlaIpAddresses",
 			).mockResolvedValue({ ok: true, changed: false } as never);
 			const release = spyOn(leases, "closeAdapterLeases");
+			const session = orchestrator.createStreamSessionOrchestrator({
+				createAttemptId: () => "boot",
+				setStreamingStatus: () => {},
+				queryRuntime: async () => "idle",
+				stopRuntime: async () => {},
+			});
 			const spies = [
 				prepare,
 				release,
@@ -314,17 +320,14 @@ describe("autostart: the link list on a box that has just booted (#912)", () => 
 							},
 				),
 				spyOn(orchestrator, "startStreamSession").mockImplementation(
-					async (request) => {
-						await request.prepare?.("boot");
-						await request
-							.launch({ attemptId: "boot", generation: 912 } as never)
-							.catch(() => {});
-						return { result: "started" } as never;
-					},
+					session.start,
 				),
 			];
 			try {
 				await autoStartStream();
+				expect(session.snapshot().state).toBe(
+					outcome === "live" ? "streaming" : "idle",
+				);
 				expect(prepare).toHaveBeenCalledWith("192.0.2.2");
 				expect(release).toHaveBeenCalledTimes(outcome === "live" ? 0 : 1);
 
@@ -333,7 +336,9 @@ describe("autostart: the link list on a box that has just booted (#912)", () => 
 				await new Promise<void>((resolve) => setImmediate(resolve));
 				expect(prepare).toHaveBeenCalledTimes(outcome === "live" ? 1 : 0);
 			} finally {
-				await streamSession.retireGenerationResources(912);
+				await streamSession.retireGenerationResources(
+					session.snapshot().generation,
+				);
 				for (const spy of spies) spy.mockRestore();
 				restoreLinks();
 			}
@@ -376,13 +381,13 @@ describe("autostart: the first start of a boot (#912)", () => {
 	}
 
 	test("a normal boot starts and says nothing", async () => {
-		takeUpdateReboot();
+		dropUpdateReboot();
 		expect(await boot()).toBe(1);
 		expect(notificationExists(NOTICE)).toBeUndefined();
 	});
 
 	test("the boot after an update stays idle and says why until a stream starts", async () => {
-		noteUpdateReboot();
+		fs.writeFileSync(UPDATE_REBOOT_FILE, "the-boot-before");
 		expect(await boot()).toBe(0);
 		expect(notificationExists(NOTICE)).toMatchObject({
 			key: "notifications.streamAutostartAfterUpdate",

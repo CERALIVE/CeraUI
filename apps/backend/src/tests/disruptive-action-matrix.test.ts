@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call } from "@orpc/server";
+import * as configLoader from "../helpers/config-loader.ts";
 import { createSeenCidStore } from "../modules/remote-control/command-idempotency.ts";
 import { routeCommand } from "../modules/remote-control/command-router.ts";
 import { buildControlContext } from "../modules/remote-control/control-context.ts";
@@ -10,6 +11,7 @@ import type { Command, Result } from "../modules/remote-control/protocol.ts";
 import { resetSelfFencingState } from "../modules/remote-control/self-fencing.ts";
 import { updateStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { PowerSubmissionError } from "../modules/system/disruptive-action-reservation.ts";
 import { setStreamReconciliationCompletedForTest } from "../modules/system/stream-reconciliation-latch.ts";
 import { pendingPackageSuccess } from "../modules/system/update-orchestrator/pending-success-fence.ts";
 import {
@@ -20,7 +22,11 @@ import {
 	initialOrchestratorState,
 	type OrchestratorPhase,
 } from "../modules/system/update-orchestrator/types.ts";
-import { takeUpdateReboot } from "../modules/system/update-reboot-note.ts";
+import {
+	dropUpdateReboot,
+	noteUpdateReboot,
+	UPDATE_REBOOT_FILE,
+} from "../modules/system/update-reboot-note.ts";
 import {
 	poweroffProcedure,
 	rebootProcedure,
@@ -97,6 +103,7 @@ function setPhase(phase: OrchestratorPhase): void {
 	setOrchestratorStateForTest({ ...initialOrchestratorState(1), phase });
 }
 
+const noted = () => existsSync(UPDATE_REBOOT_FILE);
 const context = buildControlContext();
 const saved = {
 	NODE_ENV: process.env.NODE_ENV,
@@ -128,6 +135,7 @@ afterEach(() => {
 	else process.env.CERALIVE_STREAMING_MARKER = saved.MARKER;
 	resetPowerCommandRunner();
 	resetSelfFencingState();
+	dropUpdateReboot();
 	resetOrchestratorRuntimeForTest();
 	setStreamReconciliationCompletedForTest(true);
 	updateStatus(false);
@@ -136,9 +144,10 @@ afterEach(() => {
 
 async function runRemote(
 	type: "system.reboot" | "device.factoryReset",
+	standIn: "true" | "false" = "true",
 ): Promise<boolean> {
 	const submitted: unknown[] = [];
-	const safe = Bun.spawnSync(["true"]);
+	const safe = Bun.spawnSync([standIn]);
 	const spawn = spyOn(Bun, "spawnSync").mockImplementation((argv) => {
 		submitted.push(argv);
 		return safe;
@@ -185,13 +194,47 @@ for (const [action, run] of Object.entries(actions)) {
 	] as const)(
 		`${action} with update phase %s tells Start at boot what it was for`,
 		async (phase, waits) => {
-			takeUpdateReboot();
 			setPhase(phase);
 			expect(await run()).toBe(true);
-			expect(takeUpdateReboot()).toBe(waits && action.endsWith(" reboot"));
+			expect(noted()).toBe(waits && action.endsWith(" reboot"));
 		},
 	);
 }
+
+test.each(["local reboot", "local poweroff", "remote reboot"] as const)(
+	"a later %s for no update replaces an earlier note",
+	async (action) => {
+		noteUpdateReboot();
+		expect(await actions[action]()).toBe(true);
+		expect(noted()).toBe(false);
+	},
+);
+
+test("a reboot that certainly failed leaves no note for a later power-on", async () => {
+	setPhase("kernel-staged");
+	setPowerCommandRunner(() => {
+		throw new PowerSubmissionError("reboot", 1);
+	});
+	await actions["local reboot"]();
+	expect(noted()).toBe(false);
+
+	expect(await runRemote("system.reboot", "false")).toBe(true);
+	expect(noted()).toBe(false);
+});
+
+test("a note that cannot be saved does not hold the reboot back", async () => {
+	setPhase("kernel-staged");
+	const write = spyOn(configLoader, "writeFileAtomicSync").mockImplementation(
+		() => {
+			throw new Error("no space left on device");
+		},
+	);
+	try {
+		expect(await actions["local reboot"]()).toBe(true);
+	} finally {
+		write.mockRestore();
+	}
+});
 
 for (const [stream, applyStream] of Object.entries(streams)) {
 	for (const [update, { interruptible, apply }] of Object.entries(updates)) {

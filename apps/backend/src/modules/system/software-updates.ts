@@ -155,7 +155,7 @@ import {
 	pendingPackageSuccess,
 } from "./update-orchestrator/pending-success-fence.ts";
 import { getRecoveredUpdateExitHook } from "./update-orchestrator/recovery-exit-gate.ts";
-import { noteUpdateReboot } from "./update-reboot-note.ts";
+import { noteRebootFailed, noteUpdateReboot } from "./update-reboot-note.ts";
 import {
 	deriveUpdateIdentity,
 	deriveUpdateState,
@@ -469,9 +469,14 @@ export function resetRebootRunner(): void {
 // Gate on isDevelopment() so a dev host is never rebooted after an update.
 export function rebootAfterUpdate(): void {
 	if (!isDevelopment())
-		requestCompletionReboot(() => {
+		requestCompletionReboot(async () => {
 			noteUpdateReboot();
-			return rebootRunner("reboot", []);
+			try {
+				await rebootRunner("reboot", []);
+			} catch (error) {
+				noteRebootFailed(error);
+				throw error;
+			}
 		});
 }
 

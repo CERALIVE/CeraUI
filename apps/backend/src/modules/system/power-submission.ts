@@ -10,6 +10,7 @@ import {
 	getDisruptiveActionDecision,
 	noteRequestedReboot,
 } from "./disruptive-action-runtime.ts";
+import { dropUpdateReboot } from "./update-reboot-note.ts";
 
 export function submitPowerCommand(
 	command: "reboot" | "poweroff",
@@ -28,14 +29,17 @@ export function submitPowerCommand(
 	try {
 		notePlannedShutdown(command);
 		if (command === "reboot") noteRequestedReboot();
+		else dropUpdateReboot();
 		emitDeviceEvent("shutdown_requested", { action: command, origin: "local" });
 		effectInvoked = true;
 		runner(command);
 		admission.reservation.releaseAfterCompletion();
 		return { success: true };
 	} catch (error) {
-		if (!effectInvoked || isPositiveDisruptiveFailure(error))
+		if (!effectInvoked || isPositiveDisruptiveFailure(error)) {
 			admission.reservation.releaseAfterFailure();
+			dropUpdateReboot();
+		}
 		logger.error("System power submission failed", { command, error });
 		return {
 			success: false,

@@ -197,10 +197,7 @@ function defaultSelfFencingOps(): SelfFencingOps {
 		"network.reconfig": configPatchOp("network.reconfig"),
 		"modem.reconfig": configPatchOp("modem.reconfig"),
 		"device.remoteKeyChange": configPatchOp("device.remoteKeyChange"),
-		"system.reboot": spawnOp(["reboot"], async () => {
-			const gate = await import("../system/disruptive-action-runtime.ts");
-			gate.noteRequestedReboot();
-		}),
+		"system.reboot": rebootOp(),
 		"device.factoryReset": spawnOp(["ceralive-factory-reset"]),
 	};
 }
@@ -209,17 +206,36 @@ function defaultSelfFencingOps(): SelfFencingOps {
  * A non-revertible op whose execution is a single privileged spawn (e.g. reboot).
  * A nonzero exit means nothing was done, so it throws into the negative result.
  */
-function spawnOp(
-	argv: string[],
-	before?: () => Promise<void>,
-): NonRevertibleOp {
+function spawnOp(argv: string[]): NonRevertibleOp {
 	return {
 		revertible: false,
 		execute: async () => {
-			await before?.();
 			const { exitCode } = Bun.spawnSync(argv);
 			if (exitCode !== 0)
 				throw new PowerSubmissionError(argv[0] ?? "power", exitCode);
+		},
+	};
+}
+
+/** A remote Reboot is a person's reboot: it tells Start at boot what it was for. */
+function rebootOp(): NonRevertibleOp {
+	const reboot = spawnOp(["reboot"]);
+	return {
+		revertible: false,
+		execute: async (...args) => {
+			const [{ noteRequestedReboot }, { noteRebootFailed }] = await Promise.all(
+				[
+					import("../system/disruptive-action-runtime.ts"),
+					import("../system/update-reboot-note.ts"),
+				],
+			);
+			noteRequestedReboot();
+			try {
+				await reboot.execute(...args);
+			} catch (error) {
+				noteRebootFailed(error);
+				throw error;
+			}
 		},
 	};
 }

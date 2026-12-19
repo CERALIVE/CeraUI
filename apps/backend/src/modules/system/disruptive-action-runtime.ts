@@ -17,7 +17,7 @@ import {
 	getOrchestratorState,
 	isDisruptiveUpdateAuthoritySettled,
 } from "./update-orchestrator/runtime.ts";
-import { noteUpdateReboot } from "./update-reboot-note.ts";
+import { dropUpdateReboot, noteUpdateReboot } from "./update-reboot-note.ts";
 
 export function getDisruptiveActionDecision(options?: {
 	readonly heldBy?: symbol;
@@ -60,6 +60,7 @@ export function noteRequestedReboot(): void {
 	const { phase } = getOrchestratorState();
 	if (phase === "os-activation-armed" || phase === "kernel-staged")
 		noteUpdateReboot();
+	else dropUpdateReboot();
 }
 
 const REMOTE_DISRUPTIVE_TYPES: ReadonlySet<string> = new Set([
