@@ -17,8 +17,10 @@ import {
 	UPDATE_REBOOT_FILE,
 } from "../modules/system/update-reboot-note.ts";
 import * as notifications from "../modules/ui/notifications.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 const env = process.env.NODE_ENV;
+useScratchWorkingDirectory();
 beforeEach(() => {
 	process.env.NODE_ENV = "production";
 	resetOrchestratorRuntimeForTest();

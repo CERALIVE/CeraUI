@@ -10,8 +10,10 @@ import {
 	UPDATE_REBOOT_FILE,
 	UPDATE_REBOOT_WINDOW_MS,
 } from "../modules/system/update-reboot-note.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 const noted = () => existsSync(UPDATE_REBOOT_FILE);
+useScratchWorkingDirectory();
 
 beforeEach(() => {
 	jest.useFakeTimers();

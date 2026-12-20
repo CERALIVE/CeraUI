@@ -5,10 +5,10 @@ import { createWebSocketHandler } from "../rpc/adapter.ts";
 import { createContext } from "../rpc/context.ts";
 import * as events from "../rpc/events.ts";
 import { appRouter } from "../rpc/router.ts";
-import { authTokenDirectory } from "./helpers/auth-token-directory.ts";
 import { followFixture, record } from "./helpers/device-follow.ts";
 import { bounded } from "./helpers/history-clear.ts";
 import { logsSockets } from "./helpers/logs-rpc.ts";
+import { scratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 let f: ReturnType<typeof followFixture>;
 let sockets: Awaited<ReturnType<typeof logsSockets>>;
@@ -159,7 +159,7 @@ test("logout retires a follow and blocks records while its child is reaping", as
 });
 
 test("revoking a credential retires a follow on another socket using it", async () => {
-	using _tokens = authTokenDirectory();
+	using _tokens = scratchWorkingDirectory();
 	const { ws: peer, peer: client } = await sockets.connectPeer();
 	const peerContext = createContext(peer);
 	const credential = crypto.randomUUID();
