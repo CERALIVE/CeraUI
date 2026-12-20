@@ -64,8 +64,7 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
 - **It follows network changes like a Start.** The launch registers the same
   `followNetworkChanges` listener as `session.start`, so an adapter that appears
   later is published and the sender reloaded. A refused launch or a retired
-  session removes it. A backend restart that only adopts a running stream does
-  not register it.
+  session removes it.
 - **Only fields the engine proves it applied follow it** (per cerastream source):
   `set-bitrate`, the ceiling unless `source-fixed`; `reload-config` with no live
   target, the ceiling only when `bitrate_control` is `encoder`, the failover policy
@@ -123,13 +122,26 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   engine re-issues `cs-1` for a DIFFERENT session — comparing them would be worse
   than not comparing them.
 
-**ADOPTION WINS, UNCONDITIONALLY AND FIRST.** The runtime-state check runs ahead
-of every marker gate and short-circuits: if the engine reports ANY streaming
-session it is adopted via the existing `reconcile()` path and restoration does
-not happen. This is what makes a backend-only restart safe — a marker survives a
-backend restart exactly as it survives an engine death, and only the engine can
-say which occurred. Asking about the marker first is how a device ends up with
-two sessions.
+**ADOPTION WINS FIRST, FOR A STREAM THIS PROCESS SENDS.** The runtime-state check
+runs ahead of every marker gate: if the engine reports ANY streaming session, no
+second one is ever launched beside it. With a live sender the session is adopted via
+the existing `reconcile()` path and restoration does not happen. A marker survives a
+backend restart exactly as it survives an engine death, and only the engine can say
+which occurred. Asking about the marker first is how a device ends up with two
+sessions.
+
+**A STREAM NOBODY SENDS IS ENDED, THEN JUDGED.** `srtla_send` is a child of the
+backend and dies with it, on a restart as on a crash, while the engine keeps encoding
+into a port nobody listens on. Adopting that session showed "streaming" with no video
+until the operator pressed Stop and Start. The runner therefore asks
+`getStreamingProcesses()` and, with no sender, first lets a config change cut short be
+judged against the running encode, then ends the session with the `sender_loss` stop
+cause and judges the marker like after an engine death. A stream that was live starts
+again with the snapshot it ran with, through the ordinary launch, so link changes,
+telemetry and a managed receiver pair work as after any Start. No marker, which is
+what an operator Stop leaves, means it stays stopped. A session the engine will not
+end is reported as a failed recovery, never joined. Until a sender runs, health reads
+`dead`: `processExited` is true from boot.
 
 **Restoration fires only when ALL of these hold**, and each is independently
 blocking (one test per condition, each proven load-bearing by neutering it):
@@ -142,7 +154,7 @@ marker present ∧ engine authoritatively IDLE ∧ `marker.bootId === current bo
 outcome (an operator who pressed Stop meant it whether or not the engine
 answered, and a stop parked behind a config-change transaction must not leave the
 marker armed for the minute it waits). `operator` CLEARS the marker;
-`engine_loss` and `reconfigure` PRESERVE it. A parked stop replays its own
+`engine_loss`, `reconfigure` and `sender_loss` PRESERVE it. A parked stop replays its own
 recorded cause on release.
 
 **`boot_id` fails CLOSED.** An unreadable `/proc/sys/kernel/random/boot_id` is

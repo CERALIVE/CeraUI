@@ -141,7 +141,12 @@ export type StartFailure = z.infer<typeof startFailureSchema>;
 
 // ─── (a) StartResult wire union — every variant echoes attemptId ─────────────
 
-export const STREAM_STOP_CAUSES = ['operator', 'engine_loss', 'reconfigure'] as const;
+export const STREAM_STOP_CAUSES = [
+	'operator',
+	'engine_loss',
+	'reconfigure',
+	'sender_loss',
+] as const;
 export const streamStopCauseSchema = z.enum(STREAM_STOP_CAUSES);
 export type StreamStopCause = z.infer<typeof streamStopCauseSchema>;
 

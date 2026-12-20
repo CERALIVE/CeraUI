@@ -371,6 +371,7 @@ test.each([
 						? "unknown"
 						: "idle",
 			lifecycleState: () => "idle",
+			senderRunning: () => scenario.result === "adopted",
 			launch: async () =>
 				scenario.result === "failed"
 					? { ok: false, reason: "start_failed" }

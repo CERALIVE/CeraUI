@@ -671,6 +671,7 @@ describe("the stop-cause table", () => {
 		["operator", "cleared"],
 		["engine_loss", "preserved"],
 		["reconfigure", "preserved"],
+		["sender_loss", "preserved"],
 	];
 
 	for (const [cause, expected] of causes) {
@@ -732,6 +733,7 @@ type RunHarness = {
 	readonly launches: ArmedStreamConfig[];
 	readonly published: RestorationRunOutcome[];
 	readonly waits: number[];
+	readonly ended: () => number;
 };
 
 function harness(options: {
@@ -739,6 +741,8 @@ function harness(options: {
 	lifecycleStates?: LifecycleState[];
 	launchOutcome?: RestorationLaunchOutcome;
 	stepMs?: number;
+	senderRunning?: boolean;
+	whileEnding?: () => void;
 }): RunHarness {
 	const launches: ArmedStreamConfig[] = [];
 	const published: RestorationRunOutcome[] = [];
@@ -747,11 +751,13 @@ function harness(options: {
 	const lifecycleStates = [...(options.lifecycleStates ?? ["idle"])];
 	const step = options.stepMs ?? 1_000;
 	let clock = 0;
+	let ended = 0;
 
 	return {
 		launches,
 		published,
 		waits,
+		ended: () => ended,
 		deps: {
 			marker: markerDeps(),
 			runtimeState: async () =>
@@ -765,6 +771,13 @@ function harness(options: {
 			launch: async (config) => {
 				launches.push(config);
 				return options.launchOutcome ?? { ok: true };
+			},
+			senderRunning: () => options.senderRunning ?? true,
+			endUnsentStream: async () => {
+				ended += 1;
+				// Slower than the whole unknown window, as a dead connection makes it.
+				clock += 12_000;
+				options.whileEnding?.();
 			},
 			publish: (outcome) => published.push(outcome),
 			wait: async (ms) => {
@@ -984,6 +997,111 @@ describe("the runner — adopt vs restore vs neither", () => {
 		expect(attempt?.elapsedMs).toBe(45_000);
 		expect(attempt?.withinBound).toBe(false);
 		expect(RESTORATION_BOUND_MS).toBe(30_000);
+	});
+});
+
+describe("a stream that outlived the CeraUI sending it", () => {
+	test("is ended and started again with the settings it ran with", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["streaming", "streaming", "unknown", "idle"],
+			senderRunning: false,
+		});
+		const outcome = await runStreamRestoration(h.deps);
+
+		expect(outcome.result).toBe("recovered");
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(1);
+		expect(h.launches[0]).toMatchObject(SAMPLE_CONFIG);
+	});
+
+	test("stays stopped when Stop was pressed before CeraUI went away", async () => {
+		plant();
+		noteStreamStopped("operator", markerDeps());
+		const h = harness({
+			runtimeStates: ["streaming", "streaming", "idle"],
+			senderRunning: false,
+		});
+
+		expect(await runStreamRestoration(h.deps)).toEqual({
+			result: "blocked",
+			reason: "no_marker",
+		});
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("stays stopped when Stop is pressed while it is being ended", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["streaming", "streaming", "idle"],
+			senderRunning: false,
+			whileEnding: () => {
+				noteOperatorStopIntent();
+				noteStreamStopped("operator", markerDeps());
+			},
+		});
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("blocked");
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("never gets a second stream beside it when the engine will not end it", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["streaming"],
+			senderRunning: false,
+		});
+		const outcome = await runStreamRestoration(h.deps);
+
+		expect(outcome).toMatchObject({ result: "failed", reason: "start_failed" });
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(0);
+		expect(h.published).toEqual([outcome]);
+	});
+
+	test("reads as dead, not healthy, until something sends it again", async () => {
+		// Only a new process shows what a restarted CeraUI knows about its sender.
+		const script = `
+			const { updateStatus } = await import(${JSON.stringify(join(import.meta.dir, "../modules/streaming/streaming.ts"))});
+			const { getStreamHealth } = await import(${JSON.stringify(join(import.meta.dir, "../modules/streaming/health.ts"))});
+			updateStatus(true);
+			console.log("health=" + getStreamHealth().state);
+			process.exit(0);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			cwd: join(import.meta.dir, "../.."),
+			env: { ...process.env, NODE_ENV: "test" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [output, errors] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		expect(output, errors).toContain("health=dead");
+	});
+
+	test("is found by asking for the sender, and ended through the stream's own Stop", async () => {
+		plant();
+		const h = harness({});
+		const { runtimeState, senderRunning, endUnsentStream, ...deps } = h.deps;
+		const answers: LifecycleState[] = ["streaming", "streaming", "idle"];
+		const spies = [
+			spyOn(orchestrator, "reconcileStreamSession").mockImplementation(
+				async () => answers.shift() ?? "idle",
+			),
+			spyOn(orchestrator, "stopStreamSession").mockResolvedValue({
+				result: "stopped",
+			}),
+		] as const;
+		try {
+			expect((await runStreamRestoration(deps)).result).toBe("recovered");
+			expect(spies[1].mock.calls).toEqual([["sender_loss"]]);
+			expect(h.launches).toHaveLength(1);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
 	});
 });
 

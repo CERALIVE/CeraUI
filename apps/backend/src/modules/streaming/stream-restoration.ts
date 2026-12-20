@@ -30,12 +30,17 @@
  * cannot restore its stream lands in an honest `idle` with a published reason
  * rather than in a loop nobody asked for.
  *
- * ADOPTION ALWAYS BEATS RESTORATION. The runtime-state check runs first and
- * short-circuits, so a backend-only restart against a still-streaming engine
- * adopts that session and never launches a second one. That is the whole reason
- * the check is not "did we leave a marker behind" — a marker survives a backend
- * restart exactly as it survives an engine death, and only the engine can say
- * which of the two happened.
+ * ADOPTION ALWAYS BEATS RESTORATION, FOR A STREAM THAT IS BEING SENT. The
+ * runtime-state check runs first, so a session the engine still holds is never
+ * joined by a second one. That is the whole reason the check is not "did we leave
+ * a marker behind" — a marker survives a backend restart exactly as it survives an
+ * engine death, and only the engine can say which of the two happened.
+ *
+ * A BACKEND RESTART LEAVES A STREAM NOBODY SENDS. `srtla_send` is this process's
+ * child and dies with it, while the engine, its own systemd service, keeps encoding
+ * into a port nobody listens on. Such a session is ended, then the marker is judged
+ * like after an engine death: the stream that was live starts again, and one whose
+ * operator pressed Stop, which cleared the marker, stays stopped.
  *
  * THE RUN IS SELF-SERIALISING. Three seams trigger it — the engine-loss
  * retirement, backend boot, and the engine-reconnect heal — and they overlap in
@@ -69,6 +74,7 @@ import {
 	RESTORATION_POLL_MS,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
 	type RecoveryFailureReason,
+	type RestorationDecision,
 	readArmedStreamMarker,
 	writeArmedStreamMarker,
 } from "./armed-stream-marker.ts";
@@ -78,8 +84,10 @@ import { managedSlot } from "./start-config-merge.ts";
 import {
 	getStreamSessionSnapshot,
 	reconcileStreamSession,
+	stopStreamSession,
 } from "./stream-session-orchestrator.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
+import { getStreamingProcesses } from "./streamloop/process-runner.ts";
 
 /**
  * The stream-defining slice of the launched config, captured verbatim.
@@ -203,6 +211,8 @@ export interface StreamRestorationDeps {
 	readonly marker: ArmedStreamMarkerDeps;
 	readonly runtimeState: () => Promise<EngineRuntimeState>;
 	readonly lifecycleState: () => LifecycleState;
+	readonly senderRunning: () => boolean;
+	readonly endUnsentStream: () => Promise<unknown>;
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
@@ -411,7 +421,7 @@ function defaultPublish(outcome: RestorationRunOutcome): void {
 		notificationBroadcast(
 			"stream_recovered",
 			"success",
-			"The stream was restored after the streaming engine restarted.",
+			"The stream was restored automatically.",
 			10,
 			false,
 			true,
@@ -430,7 +440,7 @@ function defaultPublish(outcome: RestorationRunOutcome): void {
 	notificationBroadcast(
 		"stream_recovery_failed",
 		"error",
-		"The stream could not be restored after the streaming engine restarted. Open Settings → System Logs for details.",
+		"The stream could not be restored. Open Settings → System Logs for details.",
 		0,
 		true,
 		true,
@@ -448,6 +458,8 @@ function defaultDeps(): StreamRestorationDeps {
 			return state === "idle" || state === "streaming" ? state : "unknown";
 		},
 		lifecycleState: () => getStreamSessionSnapshot().state,
+		senderRunning: () => getStreamingProcesses().length > 0,
+		endUnsentStream: () => stopStreamSession("sender_loss"),
 		launch: defaultLaunch,
 		publish: defaultPublish,
 		wait: (ms) =>
@@ -500,6 +512,13 @@ function recordAttempt(
 
 let inflight: Promise<RestorationRunOutcome> | undefined;
 
+async function judgePendingChange(): Promise<void> {
+	const { runInflightConfigChangeReconciliation } = await import(
+		"./config-change-reconcile-wiring.ts"
+	);
+	await runInflightConfigChangeReconciliation();
+}
+
 async function runOnce(
 	deps: StreamRestorationDeps,
 ): Promise<RestorationRunOutcome> {
@@ -509,25 +528,51 @@ async function runOnce(
 		"./config-change-staging.ts"
 	);
 	const startedAt = deps.now();
+	let undecidedSince = startedAt;
+	let changeJudged = false;
+	let ended = false;
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
 		const marker = readArmedStreamMarker(deps.marker);
 		if (marker !== undefined && !current())
 			return { result: "blocked", reason: "start_cancelled" };
-		const decision = decideStreamRestoration({
+		const undecidedMs = deps.now() - undecidedSince;
+		let decision: RestorationDecision = decideStreamRestoration({
 			marker,
 			runtimeState,
 			lifecycleState: deps.lifecycleState(),
 			currentBootId: deps.marker.readBootId(),
-			elapsedMs: deps.now() - startedAt,
+			elapsedMs: undecidedMs,
 			unknownDeadlineMs: deps.unknownDeadlineMs,
 		});
 
 		if (decision.action === "adopt") {
-			deps.logger.info(
-				"stream restoration: the engine is already streaming — adopted, not restored",
-			);
-			return { result: "adopted" };
+			if (deps.senderRunning()) {
+				deps.logger.info(
+					"stream restoration: the engine is already streaming — adopted, not restored",
+				);
+				return { result: "adopted" };
+			}
+			if (!changeJudged) {
+				// Only the running encode can tell whether an Apply cut short took effect.
+				changeJudged = true;
+				await judgePendingChange();
+				continue;
+			}
+			if (!ended) {
+				ended = true;
+				deps.logger.warn(
+					"stream restoration: the engine is streaming but nothing sends it — ending it",
+					{ module: "streaming" },
+				);
+				await deps.endUnsentStream();
+				undecidedSince = deps.now();
+				continue;
+			}
+			decision = {
+				action: undecidedMs < deps.unknownDeadlineMs ? "wait" : "give_up",
+				reason: "start_failed",
+			};
 		}
 
 		if (decision.action === "blocked") {
@@ -549,14 +594,11 @@ async function runOnce(
 		// engine cannot settle an Apply, and reconnect may retire it independently.
 		if (captureRecoveryPending() || inputSwitchPending()) {
 			if (decision.action === "restore" && captureRecoveryPending()) {
-				const { runInflightConfigChangeReconciliation } = await import(
-					"./config-change-reconcile-wiring.ts"
-				);
-				await runInflightConfigChangeReconciliation();
+				await judgePendingChange();
 				// Settlement can update the armed config or race an operator Stop.
 				if (!captureRecoveryPending()) continue;
 			}
-			if (deps.now() - startedAt >= deps.unknownDeadlineMs)
+			if (deps.now() - undecidedSince >= deps.unknownDeadlineMs)
 				return { result: "blocked", reason: "change_settling" };
 			await deps.wait(deps.pollIntervalMs);
 			continue;
@@ -604,7 +646,7 @@ async function runOnce(
 		const attemptElapsedMs = deps.now() - startedAt;
 		if (launched.ok) {
 			recordAttempt(deps, marker, "recovered", attemptElapsedMs);
-			deps.logger.warn("stream restored after an engine restart", {
+			deps.logger.warn("stream restored", {
 				module: "streaming",
 				elapsedMs: attemptElapsedMs,
 				boundMs: RESTORATION_BOUND_MS,

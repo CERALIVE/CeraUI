@@ -533,7 +533,8 @@ export const RESTORATION_BOUND_MS = 30_000;
  * ADOPTION WINS, UNCONDITIONALLY AND FIRST. A backend-only restart leaves the
  * engine streaming; asking about the marker before asking about the engine is
  * how a device ends up with two sessions. The runtime-state check therefore
- * runs ahead of every marker gate and short-circuits.
+ * runs ahead of every marker gate and short-circuits. Whether anything still
+ * SENDS that session is the runner's question, in `stream-restoration.ts`.
  *
  * A DECIDABLE REFUSAL OUTRANKS AN UNDECIDED STATE. `already_attempted`,
  * `planned_shutdown` and `boot_id_mismatch` are permanent facts, so they are

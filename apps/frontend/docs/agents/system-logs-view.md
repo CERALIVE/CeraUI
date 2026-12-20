@@ -713,6 +713,7 @@ Rules for this copy:
 | `timeline.stream_stopped.detail.operator` | Stopped from the controls. |
 | `timeline.stream_stopped.detail.engine_loss` | Stopped because the streaming engine was lost. |
 | `timeline.stream_stopped.detail.reconfigure` | Stopped to apply new settings. |
+| `timeline.stream_stopped.detail.sender_loss` | Stopped because the video was no longer being sent. |
 | `timeline.stream_stop_failed.title` | Stream stop not confirmed |
 | `timeline.stream_stop_failed.detail` | The device couldn't finish stopping the stream. |
 | `timeline.stream_start_retrying.title` | Stream start retried |
