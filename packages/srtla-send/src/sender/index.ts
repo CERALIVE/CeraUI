@@ -234,13 +234,13 @@ export function spawnSrtlaSend(options: SrtlaSendOptionsInput): Bun.Subprocess {
  * Signal every running `srtla_send` to reload its IP list (Unix `SIGHUP`).
  *
  * Mirrors the sender's live IP-list reload contract: surviving uplinks keep their
- * sockets, the pool is rebuilt in ips-file order. `killall` exits non-zero when no
+ * sockets, the pool is rebuilt in ips-file order. `pkill` exits non-zero when no
  * process matches; that is treated as an acceptable no-op, so this never throws on
  * "nothing running".
  */
 export function sendSrtlaSendHup(): void {
-	// killall exits non-zero when no process matches; that is an acceptable no-op.
-	Bun.spawnSync(["killall", "-HUP", DEFAULT_BINARY]);
+	// pkill exits non-zero when no process matches; that is an acceptable no-op.
+	Bun.spawnSync(["pkill", "-HUP", "-x", DEFAULT_BINARY]);
 }
 
 export function isSrtlaSendRunning(): boolean {

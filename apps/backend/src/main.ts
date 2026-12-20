@@ -659,8 +659,9 @@ armBootSignalHandler("SIGUSR2", function udevDeviceUpdate() {
 });
 
 // make sure we didn't inherit orphan processes (cerastream is systemd-owned and
-// never spawned by CeraUI, so only srtla_send needs the orphan sweep)
-void killall(["srtla_send"]);
+// never spawned by CeraUI, so only srtla_send needs the orphan sweep). Awaited:
+// a sweep still running when autostart launches would stop the new sender.
+await killall(["srtla_send"]);
 
 // Server→client heartbeat: periodic app-level ping for half-open detection
 startHeartbeat();

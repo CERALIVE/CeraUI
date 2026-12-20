@@ -456,6 +456,8 @@ cat > "dist/debian/package-info-${ARCHITECTURE}.json" << EOF
     "udev",
     "adduser",
     "sudo",
+    "util-linux",
+    "procps",
     "gpgv",
     "debian-archive-keyring",
     "network-manager",
