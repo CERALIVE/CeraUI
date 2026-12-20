@@ -72,6 +72,9 @@ export type NotificationDismissInput = z.infer<typeof notificationDismissInputSc
 export const notificationsMessageSchema = z.object({
 	// Set by the producer for snapshots, independent of when the socket opened.
 	replay: z.boolean().optional(),
+	// Set on a replay that lists every standing notice: the backend process whose
+	// earlier notices have ended when they are not in `show`.
+	publisher: z.string().min(1).optional(),
 	show: z.array(notificationSchema).optional(),
 	remove: z.array(notificationRemoveSchema).optional(),
 });

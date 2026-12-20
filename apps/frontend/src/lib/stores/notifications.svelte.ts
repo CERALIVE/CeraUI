@@ -282,6 +282,33 @@ export function replayNotification(
 }
 
 /**
+ * Fold the whole replay a connection opens with. A full list names its
+ * `publisher`: an earlier notice of that same device process which it leaves out
+ * ended while this page was away. One of an earlier process stays, because a
+ * restarted device has not raised its notices again yet.
+ */
+export function replayNotifications(
+	active: ReadonlyMap<string, ActiveNotification>,
+	standing: readonly Notification[],
+	publisher: string | undefined,
+	translations: unknown,
+	now: number,
+): Map<string, ActiveNotification> {
+	const names = new Set(standing.map((notification) => notification.name));
+	let next = new Map(
+		[...active].filter(
+			([, entry]) =>
+				entry.publisher === undefined ||
+				entry.publisher !== publisher ||
+				names.has(entry.name),
+		),
+	);
+	for (const notification of standing)
+		next = replayNotification(next, notification, translations, now);
+	return next;
+}
+
+/**
  * Remove the entry named `name`. Returns a new map; the input is never mutated.
  * A no-op for an unknown name (still returns a fresh equivalent map).
  */
@@ -300,7 +327,7 @@ export function dismissNotification(
 
 interface NotificationStore {
 	push(notification: Notification): void;
-	replay(notification: Notification): void;
+	replay(standing: readonly Notification[], publisher?: string): void;
 	dismiss(name: string): void;
 	getActive(): ActiveNotification[];
 	getPersistent(): ActiveNotification[];
@@ -335,8 +362,8 @@ function createNotificationStore(): NotificationStore {
 		push: (notification) => {
 			active = pushNotification(active, notification, m, Date.now());
 		},
-		replay: (notification) => {
-			active = replayNotification(active, notification, m, Date.now());
+		replay: (standing, publisher) => {
+			active = replayNotifications(active, standing, publisher, m, Date.now());
 		},
 		dismiss: (name) => {
 			active = dismissNotification(active, name);
@@ -388,9 +415,12 @@ export function push(notification: Notification): void {
 	store().push(notification);
 }
 
-/** Push a notification from the replay of standing notices a connection opens with. */
-export function pushReplayed(notification: Notification): void {
-	store().replay(notification);
+/** Take over the replay of standing notices a connection opens with. */
+export function replay(
+	standing: readonly Notification[],
+	publisher?: string,
+): void {
+	store().replay(standing, publisher);
 }
 
 /** Dismiss the active notification with the given `name`. */

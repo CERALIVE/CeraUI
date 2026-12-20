@@ -79,12 +79,15 @@ a revision number. View logs uses the arrival time only for a live arrival
 ([system-logs-view.md](system-logs-view.md), Deep links). Coverage:
 `src/tests/view-logs-notice-moment.test.ts`.
 
-A replay is additive. After it the device sends separate `remove` frames for a
-withdrawal an offline tab must still hear (the "CeraLive update is available"
-notice after an update): a typed one this frontend applies, and a bare-string one
-for frontends before #183, which this frontend's schema rejects and ignores. Never
-treat a notice missing from a replay as withdrawn: a restarted backend has not
-re-raised anything yet. The tab open during an update still runs the previous
+A replay that names its `publisher` lists every notice that backend process shows
+now, so the store ends an earlier notice of the same `publisher` that is missing
+from it: it was withdrawn while the tab was offline. A missing notice of another
+`publisher` is never treated as withdrawn: a restarted backend has not re-raised
+anything yet. Neither is one from a replay without a `publisher` (an older
+backend), nor the page's own notices, which have none. A live withdrawal sends
+a typed `remove` frame this frontend applies, and for the CeraLive update notice
+also a bare-string one for frontends before #183, which this frontend's schema
+rejects and ignores. The tab open during an update still runs the previous
 bundle, which is why the withdrawal relies on long-shipped `remove` handling.
 Dismissal sends the shown `revision` and `publisher` with the name, so the device
 dismisses a release-scoped notice only for the release this tab showed. Coverage:

@@ -305,7 +305,7 @@ export function notificationRemove(name: string) {
 
 /**
  * Removes `name` live, as a typed and a separate pre-#183 frame. A client that
- * was offline is not told: a login is sent only what is shown now.
+ * was offline learns it from its next login, which lists only what is shown now.
  */
 export function notificationWithdraw(name: string) {
 	return removeNotification(name, true);
@@ -403,14 +403,19 @@ export function getPersistentNotifications(
 	return { show: notifications };
 }
 
+/** What a login is sent: the notices shown now, marked as a replay. */
+export function buildNotificationReplay(isAuthed: boolean) {
+	return {
+		...getPersistentNotifications(isAuthed),
+		replay: true as const,
+		// Only the full list tells a page which of this process's notices ended.
+		...(isAuthed ? { publisher } : {}),
+	};
+}
+
 export function notificationSendPersistent(
 	conn: MessageSocket,
 	isAuthed = false,
 ) {
-	conn.send(
-		buildMsg("notification", {
-			...getPersistentNotifications(isAuthed),
-			replay: true,
-		}),
-	);
+	conn.send(buildMsg("notification", buildNotificationReplay(isAuthed)));
 }

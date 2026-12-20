@@ -123,9 +123,11 @@ describe('replay mark and publisher identity (additive)', () => {
 	test('a snapshot frame keeps its replay mark and each entry the publisher of its revision', () => {
 		const parsed = notificationsMessageSchema.parse({
 			replay: true,
+			publisher: 'process-a',
 			show: [{ ...standing, publisher: 'process-a' }],
 		});
 		expect(parsed.replay).toBe(true);
+		expect(parsed.publisher).toBe('process-a');
 		expect(parsed.show?.[0]?.publisher).toBe('process-a');
 	});
 

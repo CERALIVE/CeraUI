@@ -29,7 +29,9 @@ vi.mock("$lib/rpc/client", () => ({
 import { initSubscriptions, resetState } from "$lib/rpc/subscriptions.svelte";
 import {
 	clearNotifications,
+	getActive,
 	getPersistent,
+	push,
 } from "$lib/stores/notifications.svelte";
 
 function notice(name: string, msg: string, revision: number) {
@@ -123,6 +125,66 @@ describe("persistent notifications are retractable", () => {
 
 		// Then only the withdrawn offer leaves.
 		expect(persistentNames()).toEqual([os.name]);
+	});
+
+	describe("a login's full list ends what that device process no longer shows", () => {
+		const sent = (name: string, revision: number, publisher = "device-a") => ({
+			...notice(name, name, revision),
+			publisher,
+		});
+		const frame = (data: object) => handlers.message?.("notification", data);
+		const login = (publisher: string | undefined, ...show: object[]) =>
+			frame({ replay: true, show, publisher });
+
+		it("drops a notice withdrawn while this tab was offline and keeps the rest", () => {
+			const standing = sent("hdmi_error", 2);
+			frame({ show: [sent("srt_input_lost", 1), standing] });
+
+			login("device-a", standing);
+			expect(persistentNames()).toEqual(["hdmi_error"]);
+
+			login("device-a");
+			expect(persistentNames()).toEqual([]);
+		});
+
+		it("keeps the notices of an earlier process: a restarted device has not raised them again yet", () => {
+			frame({ show: [sent("srt_input_lost", 9), sent("hdmi_error", 8)] });
+
+			login("device-b", sent("hdmi_error", 1, "device-b"));
+
+			expect(persistentNames().sort()).toEqual([
+				"hdmi_error",
+				"srt_input_lost",
+			]);
+		});
+
+		it("drops nothing for a device that does not say its list is complete", () => {
+			frame({ show: [sent("srt_input_lost", 1)] });
+
+			login(undefined);
+
+			expect(persistentNames()).toEqual(["srt_input_lost"]);
+		});
+
+		it("keeps the page's own notices and one-off toasts", () => {
+			const { revision: _, ...own } = notice("page-own", "Reload", 0);
+			push(own as Parameters<typeof push>[0]);
+			frame({ show: [{ ...own, name: "toast", is_persistent: false }] });
+
+			login("device-a");
+
+			expect(getActive().map((n) => n.name)).toEqual(["page-own", "toast"]);
+		});
+
+		it("drops nothing on a notice that arrives as it happens", () => {
+			frame({ show: [sent("srt_input_lost", 1)] });
+			frame({ show: [sent("hdmi_error", 2)] });
+
+			expect(persistentNames().sort()).toEqual([
+				"hdmi_error",
+				"srt_input_lost",
+			]);
+		});
 	});
 
 	it("ignores the pre-#183 string removal that accompanies a typed one", () => {
