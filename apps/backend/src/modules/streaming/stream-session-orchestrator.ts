@@ -568,8 +568,11 @@ export function createStreamSessionOrchestrator(
 				ownership.state === "reconfiguring",
 		};
 	};
+	/** A release this app only watched for: nobody asked for a Stop that could fail. */
+	const unasked = (facts: StopFacts): boolean =>
+		facts.cause === undefined && !facts.quarantined;
 	const reportStopFailure = (facts: StopFacts): void => {
-		if (facts.failureReported) return;
+		if (unasked(facts) || facts.failureReported) return;
 		facts.failureReported = true;
 		deps.onStopFailed?.();
 	};
@@ -597,9 +600,10 @@ export function createStreamSessionOrchestrator(
 			!ownership.owns(owner)
 		)
 			return false;
+		const asked = !unasked(record.facts);
 		reportStopFailure(record.facts);
 		// Historical verdict first; Idle only reopens admission.
-		deps.noteStopHandback?.();
+		if (asked) deps.noteStopHandback?.();
 		if (
 			!ownership.commit(owner, "idle", "idle") ||
 			ownership.streamLiveness() !== "idle"
@@ -607,7 +611,9 @@ export function createStreamSessionOrchestrator(
 			return false;
 		stopRecord = undefined;
 		active = undefined;
-		newStream();
+		// Unasked, the stream ended with the engine that was replaced.
+		if (asked) newStream();
+		else reportStopRelease(record);
 		deps.onRuntimeObserved?.();
 		deps.setStopRestartRequired?.(false);
 		return true;

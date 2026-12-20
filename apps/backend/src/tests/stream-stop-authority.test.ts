@@ -83,6 +83,7 @@ import {
 	STREAM_Y,
 	vacantFacts,
 } from "./helpers/authority-engine-peer.ts";
+import { flushEvidence } from "./helpers/stream-engine-evidence.ts";
 
 type Timer = { readonly fire: () => void; readonly ms: number; done: boolean };
 type TimerHandle = ReturnType<typeof setTimeout>;
@@ -2017,6 +2018,49 @@ test.each(["streaming", "stopping"] as const)(
 		expect((await s.start()).result).toBe("started");
 		expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
 		expect(s.engine.stops()).toHaveLength(2);
+	},
+);
+
+test.each([
+	["nobody pressed Stop", false],
+	["Stop was pressed meanwhile", true],
+] as const)(
+	"an engine that crashed and was replaced while it was down / %s",
+	async (_name, pressed) => {
+		let down = false;
+		const s = await stage({
+			readsStreamingStatus: true,
+			beforeConnect: () => {
+				if (down) throw new Error("engine is down");
+			},
+		});
+		expect((await s.start()).result).toBe("started");
+		const retry = s.clock.whenArmed(1_000);
+		down = true;
+		s.engine.setFacts(vacantFacts, false);
+		s.engine.restart(INSTANCE_B, true);
+		await s.session.retireLostSession();
+		expect(await s.session.reconcile()).toBe("reconciling");
+		await retry;
+		const press = pressed ? s.session.stop("operator") : undefined;
+		down = false;
+		s.clock.fire(1_000);
+		await s.sweepStarted;
+		await s.sweeps[0];
+		if (press !== undefined)
+			expect(await press).toMatchObject({ result: "stop_failed" });
+		else await flushEvidence();
+		await s.session.reconcileLostSession(() => true);
+
+		expect(s.session.snapshot().state).toBe("idle");
+		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(
+			pressed ? 1 : 0,
+		);
+		expect(s.log.includes("handback-unconfirmed")).toBe(pressed);
+		expect(s.confirmedStops.map(({ cause }) => cause)).toEqual(
+			pressed ? [] : ["engine_loss"],
+		);
+		expect((await s.start()).result).toBe("started");
 	},
 );
 

@@ -13,8 +13,10 @@ it. Only `starting -> streaming` records `stream_started`; reconciliation that
 adopts a running engine does not. The start timestamp measures seconds until
 the existing stop-cause callback. An adopted session has no observed start and
 reports zero seconds. `stream_stopped` records stop intent, including its cause,
-before the runtime stop completes; `stream_stop_failed` separately records entry
-into that failed lifecycle. Leaving `reconfiguring` records its settled state
+before the runtime stop completes; `stream_stop_failed` separately records a Stop
+that could not be confirmed. A release this app only watched for, after it lost the
+engine, has no Stop to fail: once a replaced engine reports idle, that stream is
+recorded as stopped by `engine_loss`, and the page shows no unconfirmed Stop. Leaving `reconfiguring` records its settled state
 (`streaming`, `idle` or `reconciling`), without inventing an engine outcome.
 
 `stream_config_change_ended` records a live settings change that failed and
