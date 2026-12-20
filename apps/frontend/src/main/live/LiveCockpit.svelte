@@ -83,6 +83,8 @@ interface Props {
 	audioCurrent?: string | undefined;
 	audioPending?: string | undefined;
 	audioEmbedded?: boolean;
+	/** The session is open but its sender is dead, so nothing is being sent. */
+	streamDead?: boolean;
 	onOpenAudioSettings?: () => void;
 	// ── LiveSourceSwitch (live capture-source switch card) ─────────────────────
 	sources?: SourcesMessage | undefined;
@@ -166,6 +168,7 @@ const {
 	audioCurrent = undefined,
 	audioPending = undefined,
 	audioEmbedded = false,
+	streamDead = false,
 	onOpenAudioSettings,
 	sources = undefined,
 	config = undefined,
@@ -481,6 +484,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				{audioCurrent}
 				{audioPending}
 				{audioEmbedded}
+				dead={streamDead}
 				{onOpenAudioSettings}
 			/>
 
