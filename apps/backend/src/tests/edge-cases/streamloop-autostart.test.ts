@@ -51,6 +51,7 @@ import {
 	UPDATE_REBOOT_FILE,
 } from "../../modules/system/update-reboot-note.ts";
 import { notificationExists } from "../../modules/ui/notifications.ts";
+import { useScratchWorkingDirectory } from "../helpers/scratch-working-directory.ts";
 import { idleProductionHarness } from "../helpers/stream-idle-production.ts";
 
 type Scheduled = { fn: () => unknown; delay: number | undefined };
@@ -347,6 +348,7 @@ describe("autostart: the link list on a box that has just booted (#912)", () => 
 });
 
 describe("autostart: the first start of a boot (#912)", () => {
+	useScratchWorkingDirectory();
 	const NOTICE = "stream_autostart_skipped";
 
 	async function boot(alsoAfterUpdates?: boolean): Promise<number> {

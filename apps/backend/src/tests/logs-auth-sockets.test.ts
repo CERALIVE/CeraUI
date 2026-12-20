@@ -5,14 +5,14 @@ import { createContext, socketSessionSignal } from "../rpc/context.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { appRouter } from "../rpc/router.ts";
 import { getPasswordHash, setPasswordHash } from "../rpc/state/password.ts";
-import { authTokenDirectory } from "./helpers/auth-token-directory.ts";
 import { bounded } from "./helpers/history-clear.ts";
 import { logsSockets } from "./helpers/logs-rpc.ts";
+import { scratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 test.each(["logout", "revoke own", "revoke all", "change password"] as const)(
 	"%s closes revoked peer sockets and leaves the caller transport open",
 	async (operation) => {
-		using _tokens = authTokenDirectory();
+		using _tokens = scratchWorkingDirectory();
 		const priorPassword = getPasswordHash();
 		const sockets = await logsSockets();
 		const { context } = sockets;

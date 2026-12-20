@@ -33,6 +33,7 @@ import {
 	resetPowerCommandRunner,
 	setPowerCommandRunner,
 } from "../rpc/procedures/system.procedure.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 // The contract, written independently of the gate: power is permitted only on
 // confirmed idle stream evidence with no interruptible update work.
@@ -104,6 +105,7 @@ function setPhase(phase: OrchestratorPhase): void {
 }
 
 const noted = () => existsSync(UPDATE_REBOOT_FILE);
+useScratchWorkingDirectory();
 const context = buildControlContext();
 const saved = {
 	NODE_ENV: process.env.NODE_ENV,
