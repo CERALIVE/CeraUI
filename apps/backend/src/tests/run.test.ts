@@ -197,7 +197,7 @@ describe("ALLOWED — Wave 2 binary coverage", () => {
 			"ip",
 			"apt-get",
 			"grep",
-			"killall",
+			"pkill",
 			"sensors",
 			"ifconfig",
 			"passwd",

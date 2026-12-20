@@ -625,6 +625,12 @@ void initModemUpdateLoop({ monitor: networkMonitor });
 // fact have been undone.
 initFccUnlockModule();
 
+// make sure we didn't inherit orphan processes (cerastream is systemd-owned and
+// never spawned by CeraUI, so only srtla_send needs the orphan sweep). Awaited
+// before the barrier below opens: stream restoration and autostart launch a
+// sender after it, and a sweep still running then would stop that one.
+await killall(["srtla_send"]);
+
 await guardNonCritical("modem-mutation-recovery", async () => {
 	await initMutationRecovery();
 });
@@ -657,10 +663,6 @@ armBootSignalHandler("SIGUSR2", function udevDeviceUpdate() {
 	void checkCamlinkUsb2();
 	void updateAudioDevices();
 });
-
-// make sure we didn't inherit orphan processes (cerastream is systemd-owned and
-// never spawned by CeraUI, so only srtla_send needs the orphan sweep)
-void killall(["srtla_send"]);
 
 // Server→client heartbeat: periodic app-level ping for half-open detection
 startHeartbeat();

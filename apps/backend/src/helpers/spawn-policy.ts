@@ -493,8 +493,8 @@ export const SPAWN_POLICY: readonly SpawnSite[] = [
 	{
 		id: "killall.spawnSync",
 		file: "helpers/killall.ts",
-		symbol: "killall (non-allowlisted fallback)",
-		command: "[killallBinary, ...args] (spawnSync)",
+		symbol: "killall (custom setup.killall_binary)",
+		command: "[customBinary, ...args] (spawnSync)",
 		class: "bounded-probe",
 		contract: {
 			timed: true,
