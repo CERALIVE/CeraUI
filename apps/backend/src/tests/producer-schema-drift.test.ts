@@ -183,6 +183,7 @@ const CERASTREAM_FIELDS: SchemaManifest = {
 		"capture.live_inputs",
 		"capture.degraded_inputs",
 		"capture.standby_since_ms",
+		"capture.network_auto_resume",
 		"capture.suspension.kind",
 		"capture.transition.kind",
 		"capture.active_source.input_id",

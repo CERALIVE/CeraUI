@@ -237,6 +237,51 @@ test("a stopped network input asks for a restart, never a camera return, even wi
 	expect(h.removed).toEqual(["capture-standby"]);
 });
 
+test("a network input that returns by itself never asks for a restart and gets the reminder", () => {
+	const h = harness(true);
+	const lost = fixture({
+		state: "standby",
+		live_inputs: [],
+		standby_since_ms: 10_000,
+		network_auto_resume: true,
+	});
+	noteCaptureStatus(lost, true);
+	expect(h.pending()).toBe(1);
+	h.advance(CAPTURE_STANDBY_LONG_NOTICE_MS);
+	h.fire();
+	noteCaptureStatus(lost, true);
+	expect(h.shown.map(({ name, key }) => [name, key])).toEqual([
+		["capture-standby", "notifications.networkInputReturns"],
+		["capture-standby-long", "notifications.networkInputReturnsLong"],
+	]);
+	noteCaptureStatus(fixture(), true);
+	expect(h.removed).toEqual(["capture-standby", "capture-standby-long"]);
+	expect(h.pending()).toBe(0);
+});
+
+test("the standing notice and its reminder follow the engine's word when it changes", () => {
+	const h = harness(true);
+	const lost = (network_auto_resume: boolean) =>
+		fixture({
+			state: "standby",
+			live_inputs: [],
+			standby_since_ms: 10_000,
+			network_auto_resume,
+		});
+	noteCaptureStatus(lost(false), true);
+	expect(h.pending()).toBe(0);
+	noteCaptureStatus(lost(true), true);
+	noteCaptureStatus(lost(true), true);
+	expect(h.pending()).toBe(1);
+	noteCaptureStatus(lost(false), true);
+	expect(h.pending()).toBe(0);
+	expect(h.shown.map((n) => n.key)).toEqual([
+		"notifications.networkInputStandby",
+		"notifications.networkInputReturns",
+		"notifications.networkInputStandby",
+	]);
+});
+
 test("a backend restart during network standby raises the restart notice and Stop clears it", () => {
 	const h = harness(true);
 	h.advance(CAPTURE_STANDBY_LONG_NOTICE_MS);

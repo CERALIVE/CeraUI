@@ -209,23 +209,30 @@ test.each([
 	},
 );
 
-test("a 0.32.0 engine's refused composition geometry leaves the other session live", async () => {
-	// Audited with cerastream#335: every Start route still validates geometry first.
-	const h = harness("0.32.0");
-	refuseAgainstForeignStream(h, numeric[invalid], invalid);
+// Audited with cerastream#335 and #361: every Start route still validates geometry first.
+test.each(["0.32.0", "0.33.0"])(
+	"a %s engine's refused composition geometry leaves the other session live",
+	async (schema) => {
+		const h = harness(schema);
+		refuseAgainstForeignStream(h, numeric[invalid], invalid);
 
-	expect(
-		await h.start({
-			max_br: 9_000,
-			composition: { layout: "custom", secondary_input_id: "second-camera" },
-		}),
-	).toMatchObject({
-		result: "failed",
-		failure: { phase: "start-rpc", code: numeric[invalid], message: "refused" },
-	});
-	expect(h.externalMaxBitrate()).toBe(foreignBitrate);
-	expect(engineCalls(h, "stop")).toHaveLength(0);
-});
+		expect(
+			await h.start({
+				max_br: 9_000,
+				composition: { layout: "custom", secondary_input_id: "second-camera" },
+			}),
+		).toMatchObject({
+			result: "failed",
+			failure: {
+				phase: "start-rpc",
+				code: numeric[invalid],
+				message: "refused",
+			},
+		});
+		expect(h.externalMaxBitrate()).toBe(foreignBitrate);
+		expect(engineCalls(h, "stop")).toHaveLength(0);
+	},
+);
 
 test("closed launch socket: only fresh idle evidence settles the refusal", async () => {
 	const h = harness();

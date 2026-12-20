@@ -26,15 +26,23 @@ Partial capture frames do not imply recovery. Stream-stop cleanup emits no
 input-return or standby-exit event. No probe, timer, capture identity, black
 standby action or rejoin behavior is added or changed.
 
-The engine retires an ended RTMP or SRT input from selection and never reopens
-it, so standby is camera loss only when the configured source is not a network
-source (`isNetworkSourceSelected` in `@ceraui/rpc/schemas`; config persists
-only applied selections). For a network source the standing notice is
-`notifications.networkInputStandby` (press Stop Stream, then Start Stream), no
-10-minute reminder is armed, standby entry records `input: "network"`, and the
-health reason names no lost camera. A standby frame always comes from an engine
-report, so an SRT drop that reconnects in place raises nothing, and any
-non-standby frame retracts the notice as before.
+On standby for a network input the engine sends `network_auto_resume` (schema
+0.33.0), and that decides the wording here and in the Live banner:
+
+- `true` (SRT): the engine rebuilds the input until its publisher returns. The
+  notice is `notifications.networkInputReturns`, and the 10-minute reminder is
+  `notifications.networkInputReturnsLong`.
+- `false` (an ended RTMP ingest): the notice is
+  `notifications.networkInputStandby` (press Stop Stream, then Start Stream), with
+  no reminder.
+- Absent: the standby is about cameras, or the engine is older. An older engine
+  never reopens a network input, so a configured network source
+  (`isNetworkSourceSelected` in `@ceraui/rpc/schemas`; config persists only applied
+  selections) keeps the restart notice.
+
+Standby entry records `input: "network"` for both, and the health reason names no
+lost camera. A notice whose wording no longer applies is replaced in place, and any
+non-standby frame retracts it as before.
 
 Both producers resolve `emitEvent` through their existing dependency seams;
 omitting that dependency uses the real emitter. Its subject coalescing still

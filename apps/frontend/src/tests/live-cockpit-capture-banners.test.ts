@@ -163,6 +163,45 @@ describe("LiveCockpit — capture standby band", () => {
 		}
 	});
 
+	it("says the picture returns by itself when the engine does, and asks for a restart when it does not", async () => {
+		for (const [network_auto_resume, shown, hidden] of [
+			[
+				true,
+				en.notifications.networkInputReturns,
+				en.notifications.networkInputStandby,
+			],
+			[
+				false,
+				en.notifications.networkInputStandby,
+				en.notifications.networkInputReturns,
+			],
+		] as const) {
+			const { getByTestId, unmount } = render(
+				LiveCockpit,
+				baseProps({
+					...twoCameras,
+					activeEncode: activeEncode(
+						"standby",
+						captureBlock({
+							state: "standby",
+							live_inputs: [],
+							network_auto_resume,
+						}),
+						[],
+					),
+				}),
+			);
+			await tick();
+			const band = getByTestId("capture-standby-banner");
+			expect(band.textContent).toContain(
+				en.live.source.signalLostStreamingTitle,
+			);
+			expect(band.textContent).toContain(shown);
+			expect(band.textContent).not.toContain(hidden);
+			unmount();
+		}
+	});
+
 	it("HIDES the source-lost and video-signal-lost bands while on standby — one outage, one sentence", async () => {
 		const { queryByTestId } = render(
 			LiveCockpit,

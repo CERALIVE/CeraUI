@@ -53,6 +53,7 @@ const captureStandbyStatusFrame = statusEventSchema.parse({
 			live_inputs: [],
 			degraded_inputs: [{ input_id: "camera-a", cause: "no_signal" }],
 			standby_since_ms: 1_725_000_000_000,
+			network_auto_resume: true,
 			suspension: {
 				kind: "composition_primary_absent",
 				since_ms: 1_725_000_000_000,

@@ -194,7 +194,8 @@ describe("getCapabilities — minimal safe set", () => {
 
 describe("getCapabilities — schema_version skew", () => {
 	test.each([
-		["0.32.0", undefined],
+		["0.33.0", undefined],
+		["0.32.0", true],
 		["0.30.0", true],
 	] as const)(
 		"released engine schema %s uses the client default",

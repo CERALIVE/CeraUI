@@ -43,6 +43,8 @@ export const captureStatusSchema = z.object({
 	live_inputs: z.array(z.string()),
 	degraded_inputs: z.array(z.object({ input_id: z.string(), cause: z.string().optional() })),
 	standby_since_ms: z.number().int().nonnegative().optional(),
+	// Only on standby for a network input (0.33.0): whether it comes back by itself.
+	network_auto_resume: z.boolean().optional(),
 	suspension: z
 		.object({
 			kind: z.string(),
