@@ -188,9 +188,10 @@ and `tests/logger-listeners.test.ts`.
 `notifications.getPersistent` returns the live persistent set via
 `getPersistentNotifications(true)` (not an empty stub). The post-auth replay
 frame adds `replay: true` and the process's `publisher`, which tells a page that
-the list is complete, and is the only notification frame a login gets: nothing
-adds a removal at login, and a login runs no command (the CeraLive update notice
-removes only live, from connected tabs). The frontend
+the list is complete. The one other notification frame a login gets shows or
+removes the "reload this page" notice (`rpc/middleware/ui-build.middleware.ts`).
+A login runs no command, and the CeraLive update notice is removed only live, from
+connected tabs. The frontend
 NotificationsPanel reads the live `notification` push cache; this RPC is the
 pull-equivalent (same data) for any consumer asking for the snapshot directly —
 keep it even though the panel does not call it.
