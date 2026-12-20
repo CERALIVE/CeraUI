@@ -41,8 +41,9 @@ On standby for a network input the engine sends `network_auto_resume` (schema
   selections) keeps the restart notice.
 
 Standby entry records `input: "network"` for both, and the health reason names no
-lost camera. A notice whose wording no longer applies is replaced in place, and any
-non-standby frame retracts it as before.
+lost camera. A notice whose wording no longer applies is taken down and raised again,
+because the sender may drop a second text for a name already shown. Any non-standby
+frame retracts it as before.
 
 Both producers resolve `emitEvent` through their existing dependency seams;
 omitting that dependency uses the real emitter. Its subject coalescing still

@@ -65,6 +65,8 @@ function raise(
 	params?: { name: string; activeCamera: string },
 ): void {
 	if (standing.get(name) === key) return;
+	// Taken down first: the sender may drop a second text for a name already shown.
+	retract(name);
 	standing.set(name, key);
 	deps.notify(name, "warning", message, 0, true, true, true, key, params);
 }
@@ -203,10 +205,7 @@ export function noteCaptureStatus(
 		if (network && !networkReturns) {
 			clearStandbyTimer();
 			retract("capture-standby-long");
-		} else if (
-			standbyTimer === undefined &&
-			!standing.has("capture-standby-long")
-		) {
+		} else if (standbyTimer === undefined) {
 			longStandby();
 		}
 	} else {

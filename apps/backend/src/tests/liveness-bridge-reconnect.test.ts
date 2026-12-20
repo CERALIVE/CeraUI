@@ -33,9 +33,11 @@ import "../modules/streaming/stream-session-orchestrator.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { activeEncodeSchema } from "@ceraui/rpc/schemas";
 import type { SenderStats } from "@ceraui/srtla-send/control";
 import { z } from "zod";
 import { getConfig } from "../modules/config.ts";
+import { setMockActiveEncodeProvider } from "../modules/streaming/active-encode-status.ts";
 import {
 	getActiveEncodeLiveness,
 	getActivePassthrough,
@@ -715,6 +717,34 @@ describe("a new session before its encoder produces", () => {
 			state: "healthy",
 			frames: { advancing: true, count: 58 },
 		});
+	});
+
+	test("a standby the engine names as a network input reports no lost camera", () => {
+		const encode = (network_auto_resume?: boolean) =>
+			activeEncodeSchema.parse({
+				codec: "h265",
+				resolution: "1920x1080",
+				framerate: 30,
+				capture: {
+					state: "standby",
+					live_inputs: [],
+					degraded_inputs: [],
+					failover_rate_policy: "retime",
+					...(network_auto_resume === undefined ? {} : { network_auto_resume }),
+				},
+			});
+		const reason = () =>
+			deriveStreamHealth(collectLivenessSources()).reason?.detail;
+		try {
+			setMockActiveEncodeProvider(() => encode());
+			expect(reason()).toMatch(/camera/i);
+			for (const resumes of [true, false]) {
+				setMockActiveEncodeProvider(() => encode(resumes));
+				expect(reason()).toBe("Network video stopped, stream on standby");
+			}
+		} finally {
+			setMockActiveEncodeProvider(null);
+		}
 	});
 
 	test("does not warn on the duplicate first buffer, but does warn after frame flow stalls", () => {

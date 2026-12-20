@@ -266,11 +266,14 @@ function collectRealLiveness(): LivenessSources {
 		frameCount = live.framesEmitted ?? null;
 	}
 
-	const captureState = getActiveEncodeStatus()?.capture?.state;
+	const capture = getActiveEncodeStatus()?.capture;
+	const networkInput =
+		capture?.network_auto_resume !== undefined ||
+		isNetworkSourceSelected(getConfig());
 	return {
 		isStreaming: true,
-		...(captureState !== undefined ? { captureState } : {}),
-		...(isNetworkSourceSelected(getConfig()) ? { networkInput: true } : {}),
+		...(capture !== undefined ? { captureState: capture.state } : {}),
+		...(networkInput ? { networkInput } : {}),
 		processAlive,
 		framesAdvancing,
 		frameCount,

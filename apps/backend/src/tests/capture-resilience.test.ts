@@ -1,11 +1,19 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { captureStatusSchema } from "@ceraui/cerastream";
-import { captureSourceSchema } from "@ceraui/rpc/schemas";
+import {
+	captureSourceSchema,
+	notificationsMessageSchema,
+} from "@ceraui/rpc/schemas";
 import {
 	CAPTURE_STANDBY_LONG_NOTICE_MS,
 	noteCaptureStatus,
 	setCaptureResilienceDepsForTest,
 } from "../modules/streaming/capture-resilience.ts";
+import {
+	notificationBroadcast,
+	notificationRemove,
+} from "../modules/ui/notifications.ts";
+import * as websocket from "../modules/ui/websocket-server.ts";
 
 const sources = [
 	["camera-a", "Osmo Pocket"],
@@ -279,6 +287,73 @@ test("the standing notice and its reminder follow the engine's word when it chan
 		"notifications.networkInputStandby",
 		"notifications.networkInputReturns",
 		"notifications.networkInputStandby",
+	]);
+});
+
+test("a wording that changes back at once still reaches an open tab", () => {
+	// The real sender drops a repeated name within a second, so a stand-in proves nothing.
+	const shown = new Map<string, string | undefined>();
+	const sink = spyOn(websocket, "broadcastMsg").mockImplementation(
+		(type, data) => {
+			if (type !== "notification") return;
+			const frame = notificationsMessageSchema.parse(data);
+			for (const entry of frame.remove ?? []) shown.delete(entry.id);
+			for (const entry of frame.show ?? []) shown.set(entry.name, entry.key);
+		},
+	);
+	try {
+		setCaptureResilienceDepsForTest({
+			sources: () => sources,
+			networkInput: () => true,
+			now: () => 10_000,
+			setTimer: () => 1,
+			clearTimer: () => undefined,
+			notify: notificationBroadcast,
+			removeNotification: notificationRemove,
+		});
+		for (const network_auto_resume of [true, false, true]) {
+			noteCaptureStatus(
+				fixture({
+					state: "standby",
+					live_inputs: [],
+					standby_since_ms: 10_000,
+					network_auto_resume,
+				}),
+				true,
+			);
+		}
+		expect(shown.get("capture-standby")).toBe(
+			"notifications.networkInputReturns",
+		);
+		noteCaptureStatus(fixture(), true);
+		expect([...shown.keys()]).toEqual([]);
+	} finally {
+		setCaptureResilienceDepsForTest(null);
+		sink.mockRestore();
+	}
+});
+
+test("a reminder that is already up follows the kind of standby", () => {
+	const h = harness();
+	const standby = (more: Record<string, unknown> = {}) =>
+		fixture({
+			state: "standby",
+			live_inputs: [],
+			standby_since_ms: 10_000,
+			...more,
+		});
+	noteCaptureStatus(standby(), true);
+	h.advance(CAPTURE_STANDBY_LONG_NOTICE_MS);
+	h.fire();
+	noteCaptureStatus(standby({ network_auto_resume: true }), true);
+	noteCaptureStatus(standby({ network_auto_resume: true }), true);
+	expect(
+		h.shown
+			.filter(({ name }) => name === "capture-standby-long")
+			.map(({ key }) => key),
+	).toEqual([
+		"notifications.captureStandbyLong",
+		"notifications.networkInputReturnsLong",
 	]);
 });
 
