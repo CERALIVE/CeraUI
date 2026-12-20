@@ -341,6 +341,15 @@ describe("LiveCockpit — video-signal-lost banner", () => {
 		expect(queryByTestId("all-links-down-banner")).toBeNull();
 	});
 
+	it("does NOT blame the camera while the sender is dead", async () => {
+		const { queryByTestId } = render(
+			LiveCockpit,
+			baseProps({ ...stillPresent, videoSignalLost: true, streamDead: true }),
+		);
+		await tick();
+		expect(queryByTestId("video-signal-lost-banner")).toBeNull();
+	});
+
 	it("does NOT show when frames are flowing", async () => {
 		const { queryByTestId } = render(
 			LiveCockpit,

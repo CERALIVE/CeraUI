@@ -156,9 +156,8 @@ const audioSourceLost = $derived(isSelectedAudioLost(config?.asrc, getStatus()?.
 // reason text is `hidden` below the `sm` breakpoint — and a 5 s transition toast,
 // so an operator on the Live cockpit saw nothing at all. Distinct from
 // `audioSourceLost`/`activeSourceLost`: the device never left, it went quiet.
+const videoSignalLost = $derived(isVideoSignalLost(getStreamHealthRollup()));
 const streamDead = $derived(getStreamHealthRollup()?.state === 'dead');
-// With the sender dead, checking the camera or its cable would not bring it back.
-const videoSignalLost = $derived(!streamDead && isVideoSignalLost(getStreamHealthRollup()));
 
 // Streaming optimism state (Task 6): reflects user intent immediately on click.
 const streamingOptimismState = $derived(getStreamingOptimismState());

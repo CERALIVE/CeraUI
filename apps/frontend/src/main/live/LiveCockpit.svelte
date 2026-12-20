@@ -312,8 +312,9 @@ const showAudioLost = $derived(isStreaming && !summaryMode && audioSourceLost);
 // `activeSourceLost` is up: that banner names the same dead picture with a more
 // specific cause and a different action (reconnect / switch source), so showing
 // both would stack two alerts for one outage and split the operator's attention.
+// Suppressed with a dead sender too: checking the camera would not bring it back.
 const showVideoSignalLost = $derived(
-	isStreaming && !summaryMode && videoSignalLost && !activeSourceLost && !onStandby,
+	isStreaming && !summaryMode && videoSignalLost && !streamDead && !activeSourceLost && !onStandby,
 );
 
 const canCompose = $derived(compositionSupported(capabilities));
