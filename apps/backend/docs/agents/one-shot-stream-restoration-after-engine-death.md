@@ -144,7 +144,8 @@ adoption is judged, whichever observer made it.
 
 - The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
   then the page shows a stream nobody sends. Health reads `dead` meanwhile
-  (`processExited` is true from boot and after a retirement), and the page shows
+  (`processExited` is true from boot and after a retirement), it is sent with every
+  change of `is_streaming`, and the page shows
   **Not streaming** and the red health word instead of **Live**; Stop stays available.
 - A stream that was live starts again with the snapshot it ran with, through the
   ordinary launch, so link changes and telemetry work as after any Start. A managed
@@ -205,10 +206,10 @@ transaction settling, a stop finishing) waits the same way rather than racing it
 terminal attempted-state onto it. There is no retry and no backoff; a device that
 cannot restore publishes the reason. A restored stream
 is a new commitment that arms a fresh marker, so the next restart or engine death
-gets its own attempt. Typed events:
-`stream_recovered` / `stream_recovery_failed` (keyed operator copy in all 10
-locales; the machine-readable `reason` rides `params` and is never interpolated
-into operator text).
+gets its own attempt. Typed events `stream_restored` / `stream_restore_failed`;
+notifications `stream_recovered` / `stream_recovery_failed` (keyed operator copy in
+all 10 locales; the machine-readable `reason` rides `params` and is never
+interpolated into operator text).
 
 **DECLARED RESTORATION BOUND: 30 s** (`RESTORATION_BOUND_MS`) from the reconnect
 event, RECORDED per attempt (`elapsedMs` + `withinBound`) rather than enforced as
@@ -216,7 +217,7 @@ a second deadline — the launch already owns its own bounded retry machinery, a
 racing a competing timer against it would report a healthy-but-slow start as a
 failure.
 
-**THREE TRIGGERS, ONE SELF-SERIALISING RUN**: the engine-loss retirement
+**FOUR TRIGGERS, ONE SELF-SERIALISING RUN**: every adoption (`onStreamAdopted`), the engine-loss retirement
 (`cerastream-backend.ts`, after revoking and retiring the local session; the
 post-loss availability loop can observe unresolved lifecycle but does not run
 restoration), backend boot (`main.ts`, immediately AFTER `reconcileStreamSession()`

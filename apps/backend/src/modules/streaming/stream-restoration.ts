@@ -41,9 +41,9 @@
  * like after an engine death: the stream that was live starts again, and one whose
  * operator pressed Stop, which cleared the marker, stays stopped.
  *
- * THE RUN IS SELF-SERIALISING. Three seams trigger it — the engine-loss
- * retirement, backend boot, and the engine-reconnect heal — and they overlap in
- * practice. A second caller JOINS the in-flight run instead of racing it, which
+ * THE RUN IS SELF-SERIALISING. Four seams trigger it — the engine-loss
+ * retirement, backend boot, the engine-reconnect heal, and every adoption — and
+ * they overlap in practice. A second caller JOINS the in-flight run instead of racing it, which
  * is what makes a repeatedly-firing reconnect hook harmless.
  */
 
@@ -743,9 +743,11 @@ export function runStreamRestoration(
 }
 
 /** A session adopted after the last run settled: end it if nothing sends it. */
-export function judgeAdoptedStream(): void {
+export function judgeAdoptedStream(
+	overrides: Partial<StreamRestorationDeps> = {},
+): void {
 	if (inflight === undefined && getStreamingProcesses().length === 0)
-		void runStreamRestoration();
+		void runStreamRestoration(overrides);
 }
 
 /** Test/teardown seam: resolve once the in-flight run has settled. */

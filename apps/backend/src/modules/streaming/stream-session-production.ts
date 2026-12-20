@@ -21,6 +21,7 @@ import {
 } from "./config-change-bridge.ts";
 import { requestEngineReachabilityCheck } from "./engine-control-loss.ts";
 import { queryEngineRuntimeStreaming } from "./engine-runtime-state.ts";
+import { broadcastHealthIfChanged } from "./health.ts";
 import {
 	streamingBlockingMutation,
 	tryAcquireLifecycle,
@@ -76,13 +77,19 @@ function reportStreamEnded(
 export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	initialLiveness: initialOtaStreamLiveness,
 	createAttemptId: newAttemptId,
-	setStreamingStatus: updateStatus,
+	// The page reads both: a status alone would show a stream as it was before.
+	setStreamingStatus: (streaming) => {
+		if (updateStatus(streaming)) broadcastHealthIfChanged();
+	},
 	noteStopHandback: noteStreamStopHandback,
 	clearStopOutcome: clearStreamStopOutcome,
 	setStopRestartRequired: setStreamStopRestartRequired,
 	getStreamingStatus: getIsStreaming,
 	stopRuntime: stopGeneration,
-	retireRuntime: retireGenerationResources,
+	retireRuntime: async (generation) => {
+		await retireGenerationResources(generation);
+		broadcastHealthIfChanged();
+	},
 	queryRuntime: queryEngineRuntimeStreaming,
 	onRuntimeObserved: noteStreamRuntimeObserved,
 	hasRuntimeObservation: hasStreamRuntimeObservation,

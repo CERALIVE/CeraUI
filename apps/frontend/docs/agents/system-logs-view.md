@@ -83,7 +83,7 @@ density. It is not a redesign.
   "System Logs". No description line: the description belongs to the Settings
   entry (`settings.index.logsViewerDesc`).
 - **Stream-state pill.** Reads the HUD state (`getHudState()`,
-  `main/system-logs/StreamStatePill.svelte:22-23`): Live reuses the HUD live indicator styling (other lime uses:
+  `main/system-logs/StreamStatePill.svelte`): it reads Dead while nothing sends the open stream, and Live reuses the HUD live indicator styling (other lime uses:
   critique SL-13), Idle and Offline are
   neutral pills; copy is the existing `hud.live`, `hud.idle`, `hud.offline`.
   Offline wins over Live, so a dropped connection never looks live.

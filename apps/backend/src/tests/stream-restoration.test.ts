@@ -1194,32 +1194,23 @@ describe("a stream that outlived the CeraUI sending it", () => {
 		expect(output, errors).toContain("health=dead");
 	});
 
-	test("is ended when the engine answers only after the recovery gave up", async () => {
-		// The one attempt is spent, so it is ended and not started again.
-		let state: LifecycleState = "streaming";
-		const stop = spyOn(orchestrator, "stopStreamSession").mockImplementation(
-			async () => {
-				state = "idle";
-				return { result: "stopped" };
+	test("is ended, not started again, when the engine answers after the attempt was spent", async () => {
+		plant({
+			attempt: {
+				outcome: "failed",
+				reason: "runtime_state_unknown",
+				at: 5,
+				elapsedMs: 10_000,
+				withinBound: true,
 			},
-		);
-		const spies = [
-			stop,
-			spyOn(orchestrator, "reconcileStreamSession").mockImplementation(
-				async () => state,
-			),
-			spyOn(orchestrator, "getStreamSessionSnapshot").mockImplementation(
-				() => ({ state, generation: 0 }),
-			),
-		];
-		try {
-			judgeAdoptedStream();
-			await settleStreamRestoration();
-			expect(stop.mock.calls).toEqual([["sender_loss"]]);
-			expect(String(state)).toBe("idle");
-		} finally {
-			for (const spy of spies) spy.mockRestore();
-		}
+		});
+		const h = harness({ unsent: true });
+
+		judgeAdoptedStream(h.deps);
+		await settleStreamRestoration();
+
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(0);
 	});
 
 	test("is found by asking for the sender, and ended through the stream's own Stop", async () => {
