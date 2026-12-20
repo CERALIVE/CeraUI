@@ -568,8 +568,11 @@ export function createStreamSessionOrchestrator(
 				ownership.state === "reconfiguring",
 		};
 	};
+	/** A release this app only watched for: nobody asked for a Stop that could fail. */
+	const unasked = (facts: StopFacts): boolean =>
+		facts.cause === undefined && !facts.quarantined;
 	const reportStopFailure = (facts: StopFacts): void => {
-		if (facts.failureReported) return;
+		if (unasked(facts) || facts.failureReported) return;
 		facts.failureReported = true;
 		deps.onStopFailed?.();
 	};
@@ -597,9 +600,10 @@ export function createStreamSessionOrchestrator(
 			!ownership.owns(owner)
 		)
 			return false;
+		const asked = !unasked(record.facts);
 		reportStopFailure(record.facts);
 		// Historical verdict first; Idle only reopens admission.
-		deps.noteStopHandback?.();
+		if (asked) deps.noteStopHandback?.();
 		if (
 			!ownership.commit(owner, "idle", "idle") ||
 			ownership.streamLiveness() !== "idle"
@@ -607,7 +611,9 @@ export function createStreamSessionOrchestrator(
 			return false;
 		stopRecord = undefined;
 		active = undefined;
-		newStream();
+		// Unasked, the stream ended with the engine that was replaced.
+		if (asked) newStream();
+		else reportStopRelease(record);
 		deps.onRuntimeObserved?.();
 		deps.setStopRestartRequired?.(false);
 		return true;
@@ -1299,6 +1305,9 @@ export function createStreamSessionOrchestrator(
 				active?.cancelFacts,
 			])
 				if (facts !== undefined) facts.cause = "operator";
+		} else if (stopRecord !== undefined) {
+			// A release this app only watched for has a Stop behind it from now on.
+			stopRecord.facts.cause ??= cause;
 		}
 		deps.onStreamStopped?.(cause);
 	};
@@ -1411,7 +1420,10 @@ export function createStreamSessionOrchestrator(
 			confirmation: "unconfirmed",
 		} as const satisfies StopResult;
 		if (hold()?.quarantined) return quarantineResult;
-		if (stopRecord?.probing) return unconfirmed;
+		if (stopRecord?.probing) {
+			reportStopFailure(facts);
+			return unconfirmed;
+		}
 		if (hold() === undefined) deps.clearStopOutcome?.();
 		const retiring = lossRetirement();
 		if (retiring !== undefined) {

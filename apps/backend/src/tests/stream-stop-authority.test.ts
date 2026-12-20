@@ -83,6 +83,7 @@ import {
 	STREAM_Y,
 	vacantFacts,
 } from "./helpers/authority-engine-peer.ts";
+import { flushEvidence } from "./helpers/stream-engine-evidence.ts";
 
 type Timer = { readonly fire: () => void; readonly ms: number; done: boolean };
 type TimerHandle = ReturnType<typeof setTimeout>;
@@ -2017,6 +2018,70 @@ test.each(["streaming", "stopping"] as const)(
 		expect((await s.start()).result).toBe("started");
 		expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
 		expect(s.engine.stops()).toHaveLength(2);
+	},
+);
+
+test.each([
+	["nobody asked for a Stop", undefined],
+	["a person pressed Stop meanwhile", "operator"],
+	["a profile switch stopped it meanwhile", "reconfigure"],
+	["a person pressed Stop during a later probe", "probe"],
+] as const)(
+	"an engine that crashed and was replaced while it was down / %s",
+	async (_name, asked) => {
+		let down = false;
+		const s = await stage({
+			readsStreamingStatus: true,
+			beforeConnect: () => {
+				if (down) throw new Error("engine is down");
+			},
+		});
+		expect((await s.start()).result).toBe("started");
+		const retry = s.clock.whenArmed(1_000);
+		down = true;
+		s.engine.setFacts(vacantFacts, false);
+		s.engine.restart(INSTANCE_B, true);
+		await s.session.retireLostSession();
+		expect(await s.session.reconcile()).toBe("reconciling");
+		await retry;
+		const profile =
+			asked === "reconfigure" ? s.session.stopForProfileRestart() : undefined;
+		let press =
+			asked === "operator"
+				? s.session.stop("operator")
+				: typeof profile === "object"
+					? profile.stopped
+					: undefined;
+		down = false;
+		s.clock.fire(1_000);
+		await s.sweepStarted;
+		await s.sweeps[0];
+		if (press === undefined) await flushEvidence();
+		if (asked === "probe") {
+			expect(s.log).not.toContain("stop-failed");
+			down = true;
+			const probe = s.session.reconcileLostSession(() => true);
+			press = s.session.stop("operator");
+			await probe;
+			down = false;
+		}
+		expect(press === undefined).toBe(asked === undefined);
+		if (press !== undefined)
+			expect(await press).toMatchObject({ result: "stop_failed" });
+		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(
+			asked === undefined ? 0 : 1,
+		);
+		await s.session.reconcileLostSession(() => true);
+
+		expect(s.session.snapshot().state).toBe("idle");
+		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(
+			asked === undefined ? 0 : 1,
+		);
+		expect(s.log.includes("handback-unconfirmed")).toBe(asked !== undefined);
+		expect(s.confirmedStops.map(({ cause }) => cause)).toEqual(
+			asked === undefined ? ["engine_loss"] : [],
+		);
+		expect((await s.start()).result).toBe("started");
 	},
 );
 
