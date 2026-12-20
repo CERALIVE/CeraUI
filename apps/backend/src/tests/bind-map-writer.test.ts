@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { probeExclusionReason } from "../modules/network/connectivity-candidates.ts";
 import {
 	getNetworkInterfaces,
+	handleNetif,
 	isBondCandidate,
 	NETIF_ERR_DUPIPV4,
 	NETIF_ERR_HOTSPOT,
@@ -176,6 +177,37 @@ describe("duplicate-IP policy split", () => {
 		unplugFirstTwin();
 
 		expect(netIfBuildMsg().eth1?.enabled).toBe(false);
+		expect(genSrtlaBondEntries().map((e) => e.iface)).toEqual(["eth0"]);
+	});
+
+	test("Ethernet can leave the bond while the twins stay in it", () => {
+		attachTwins();
+		const socket = { send: () => {} } as unknown as Parameters<
+			typeof handleNetif
+		>[0];
+		const takeOut = (name: string, ip: string) =>
+			handleNetif(socket, { name, ip, enabled: false }).ok;
+
+		expect(takeOut("eth0", "192.168.78.132")).toBe(true);
+		expect(
+			genSrtlaBondEntries()
+				.map((e) => e.iface)
+				.sort(),
+		).toEqual(["enx0c5b8f279a64", "eth1"]);
+	});
+
+	test("a lone link still cannot be taken out of the bond", () => {
+		processIfconfigOutput(ifconfigStanza("eth0", "192.168.78.132"));
+		const socket = { send: () => {} } as unknown as Parameters<
+			typeof handleNetif
+		>[0];
+		expect(
+			handleNetif(socket, {
+				name: "eth0",
+				ip: "192.168.78.132",
+				enabled: false,
+			}).ok,
+		).toBe(false);
 		expect(genSrtlaBondEntries().map((e) => e.iface)).toEqual(["eth0"]);
 	});
 

@@ -1743,8 +1743,12 @@ function applyDongleProjection(m: NetworkInterfaceResponseMessage): void {
 
 function countActiveNetif() {
 	let count = 0;
-	for (const int in netif) {
-		if (netif[int]?.enabled) count++;
+	for (const name in netif) {
+		const int = netif[name];
+		if (!int) continue;
+		// A duplicate address lowers `enabled`, yet the link bonds beside its twin.
+		if (int.enabled || (isDupIpOnly(int) && isBondCandidate(name, int)))
+			count++;
 	}
 	return count;
 }
