@@ -2022,11 +2022,13 @@ test.each(["streaming", "stopping"] as const)(
 );
 
 test.each([
-	["nobody pressed Stop", false],
-	["Stop was pressed meanwhile", true],
+	["nobody asked for a Stop", undefined],
+	["a person pressed Stop meanwhile", "operator"],
+	["a profile switch stopped it meanwhile", "reconfigure"],
+	["a person pressed Stop during a later probe", "probe"],
 ] as const)(
 	"an engine that crashed and was replaced while it was down / %s",
-	async (_name, pressed) => {
+	async (_name, asked) => {
 		let down = false;
 		const s = await stage({
 			readsStreamingStatus: true,
@@ -2042,23 +2044,42 @@ test.each([
 		await s.session.retireLostSession();
 		expect(await s.session.reconcile()).toBe("reconciling");
 		await retry;
-		const press = pressed ? s.session.stop("operator") : undefined;
+		const profile =
+			asked === "reconfigure" ? s.session.stopForProfileRestart() : undefined;
+		let press =
+			asked === "operator"
+				? s.session.stop("operator")
+				: typeof profile === "object"
+					? profile.stopped
+					: undefined;
 		down = false;
 		s.clock.fire(1_000);
 		await s.sweepStarted;
 		await s.sweeps[0];
+		if (press === undefined) await flushEvidence();
+		if (asked === "probe") {
+			expect(s.log).not.toContain("stop-failed");
+			down = true;
+			const probe = s.session.reconcileLostSession(() => true);
+			press = s.session.stop("operator");
+			await probe;
+			down = false;
+		}
+		expect(press === undefined).toBe(asked === undefined);
 		if (press !== undefined)
 			expect(await press).toMatchObject({ result: "stop_failed" });
-		else await flushEvidence();
+		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(
+			asked === undefined ? 0 : 1,
+		);
 		await s.session.reconcileLostSession(() => true);
 
 		expect(s.session.snapshot().state).toBe("idle");
 		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(
-			pressed ? 1 : 0,
+			asked === undefined ? 0 : 1,
 		);
-		expect(s.log.includes("handback-unconfirmed")).toBe(pressed);
+		expect(s.log.includes("handback-unconfirmed")).toBe(asked !== undefined);
 		expect(s.confirmedStops.map(({ cause }) => cause)).toEqual(
-			pressed ? [] : ["engine_loss"],
+			asked === undefined ? ["engine_loss"] : [],
 		);
 		expect((await s.start()).result).toBe("started");
 	},

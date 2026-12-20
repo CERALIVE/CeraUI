@@ -1305,6 +1305,9 @@ export function createStreamSessionOrchestrator(
 				active?.cancelFacts,
 			])
 				if (facts !== undefined) facts.cause = "operator";
+		} else if (stopRecord !== undefined) {
+			// A release this app only watched for has a Stop behind it from now on.
+			stopRecord.facts.cause ??= cause;
 		}
 		deps.onStreamStopped?.(cause);
 	};
@@ -1417,7 +1420,10 @@ export function createStreamSessionOrchestrator(
 			confirmation: "unconfirmed",
 		} as const satisfies StopResult;
 		if (hold()?.quarantined) return quarantineResult;
-		if (stopRecord?.probing) return unconfirmed;
+		if (stopRecord?.probing) {
+			reportStopFailure(facts);
+			return unconfirmed;
+		}
 		if (hold() === undefined) deps.clearStopOutcome?.();
 		const retiring = lossRetirement();
 		if (retiring !== undefined) {
