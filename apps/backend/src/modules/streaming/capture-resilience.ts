@@ -15,7 +15,7 @@ export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
 export interface CaptureResilienceDeps {
 	readonly sources: () => readonly StreamSource[];
-	/** The running stream reads a network input, which the engine never reopens. */
+	/** The running stream reads a network input, for engines that do not say so. */
 	readonly networkInput: () => boolean;
 	readonly notify: typeof notificationBroadcast;
 	readonly removeNotification: (name: string) => void;
@@ -46,9 +46,11 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 }
 
 let deps = defaultDeps();
-const standing = new Set<string>();
+/** Each standing notice and the text it shows now. */
+const standing = new Map<string, string>();
 const lostInputs = new Map<string, string>();
 let standbySince: number | undefined;
+let networkReturns = false;
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
 
 function retract(name: string): void {
@@ -62,8 +64,10 @@ function raise(
 	key: string,
 	params?: { name: string; activeCamera: string },
 ): void {
-	if (standing.has(name)) return;
-	standing.add(name);
+	if (standing.get(name) === key) return;
+	// Taken down first: the sender may drop a second text for a name already shown.
+	retract(name);
+	standing.set(name, key);
 	deps.notify(name, "warning", message, 0, true, true, true, key, params);
 }
 
@@ -76,7 +80,7 @@ function retractAll(): void {
 	clearStandbyTimer();
 	standbySince = undefined;
 	lostInputs.clear();
-	for (const name of [...standing]) retract(name);
+	for (const name of [...standing.keys()]) retract(name);
 }
 
 export function setCaptureResilienceDepsForTest(
@@ -112,8 +116,12 @@ function longStandby(): void {
 	}
 	raise(
 		"capture-standby-long",
-		"The stream has been on standby for over 10 minutes. It will resume when a camera returns.",
-		"notifications.captureStandbyLong",
+		networkReturns
+			? "No incoming video for over 10 minutes. Your stream stays live on a black picture and switches back by itself when the video returns."
+			: "The stream has been on standby for over 10 minutes. It will resume when a camera returns.",
+		networkReturns
+			? "notifications.networkInputReturnsLong"
+			: "notifications.captureStandbyLong",
 	);
 }
 
@@ -158,30 +166,47 @@ export function noteCaptureStatus(
 			}
 		}
 	}
-	for (const id of [...standing]) {
+	for (const id of [...standing.keys()]) {
 		if (id.startsWith("capture-input-lost:") && !lost.has(id)) retract(id);
 	}
 
 	if (capture.state === "standby") {
-		// A camera rejoins on its own; an ended network input returns only through
-		// Stop and Start, which its standing notice already asks for, so it gets no reminder.
-		const network = deps.networkInput();
-		raise(
-			"capture-standby",
-			network
-				? "The incoming video stopped and won't resume by itself. Press Stop Stream, then Start Stream."
-				: "All cameras lost — the stream is on standby and resumes automatically when a camera returns",
-			network
-				? "notifications.networkInputStandby"
-				: "notifications.captureStandby",
-		);
+		networkReturns = capture.network_auto_resume === true;
+		const network =
+			capture.network_auto_resume !== undefined || deps.networkInput();
+		if (networkReturns) {
+			raise(
+				"capture-standby",
+				"The incoming video stopped. Your stream stays live on a black picture and switches back by itself when the video returns.",
+				"notifications.networkInputReturns",
+			);
+		} else if (network) {
+			raise(
+				"capture-standby",
+				"The incoming video stopped and won't resume by itself. Press Stop Stream, then Start Stream.",
+				"notifications.networkInputStandby",
+			);
+		} else {
+			raise(
+				"capture-standby",
+				"All cameras lost — the stream is on standby and resumes automatically when a camera returns",
+				"notifications.captureStandby",
+			);
+		}
 		if (standbySince === undefined) {
 			standbySince = capture.standby_since_ms ?? deps.now();
 			deps.emitEvent("capture_standby_entered", {
 				durationSec: Math.max(0, (deps.now() - standbySince) / 1000),
 				...(network ? { input: "network" as const } : {}),
 			});
-			if (!network) longStandby();
+		}
+		// An input that needs Stop and Start already has a notice asking for it, so the
+		// reminder is only for what returns by itself.
+		if (network && !networkReturns) {
+			clearStandbyTimer();
+			retract("capture-standby-long");
+		} else if (standbyTimer === undefined) {
+			longStandby();
 		}
 	} else {
 		if (standbySince !== undefined)

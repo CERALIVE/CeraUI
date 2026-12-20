@@ -190,7 +190,7 @@ lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
 never resends by itself for its whole life, even after a rollback clears it. An
 older open tab keeps its one automatic resend: an accepted limit (owner,
 2026-12-07). Peers without the feature keep the
-untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.32.0`). Coverage is
+untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.33.0`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]

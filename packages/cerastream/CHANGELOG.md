@@ -31,6 +31,18 @@ disabled while the source repository is private. Manual `workflow_dispatch`
 defaults to `dry_run=true`; explicitly setting it to `false` publishes through
 the same gates without the tag-push-only CeraUI refresh notification.
 
+## [Unreleased] - schema 0.33.0
+
+- `active_encode.capture.network_auto_resume` is present only while the program
+  is on standby for a network input. `true` (SRT): the engine rebuilds the input
+  and returns by itself, so never ask for Stop and Start. `false` (RTMP): the
+  input has ended until the next Start. Absent: no network standby, or an older
+  engine.
+- SRT sessions report `active_encode.capture` while they run, with `state`
+  `normal` or `standby`.
+- A `change-config` while the SRT input has no video is refused with
+  `cerastream.params.invalid` and `data.reason: "srt-input-unavailable"`.
+
 ## [2026.12.3] - schema 0.32.0 (unreleased)
 
 - `video_passthrough` accepts `"on"`, and `get-capabilities.features` lists

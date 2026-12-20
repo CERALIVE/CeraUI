@@ -72,7 +72,7 @@ const disk = z.strictObject({ freeBytes: duration });
 const source = z.strictObject({ name: text.optional() });
 const input = z.strictObject({ name: text, activeCamera: z.boolean() });
 const standby = z.strictObject({ durationSec: duration });
-// An ended network input is never reopened, so its standby waits for no camera.
+// A network input's standby waits for its publisher or a restart, never for a camera.
 const standbyEntered = standby.extend({ input: z.literal('network').optional() });
 const updateIdentity = z.strictObject({ id: text });
 const updateVersion = updateIdentity.extend({ version: text });

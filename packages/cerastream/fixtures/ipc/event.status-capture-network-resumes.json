@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "type": "status",
+    "seq": 10,
+    "state": "streaming",
+    "streaming": true,
+    "active_input": "video1",
+    "active_encode": {
+      "codec": "h264",
+      "resolution": "1920x1080",
+      "framerate": 60.0,
+      "capture": {
+        "state": "standby",
+        "live_inputs": [],
+        "degraded_inputs": [],
+        "standby_since_ms": 1200,
+        "network_auto_resume": true,
+        "failover_rate_policy": "retime"
+      }
+    }
+  }
+}

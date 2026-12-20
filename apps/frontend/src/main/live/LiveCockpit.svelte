@@ -293,8 +293,12 @@ const captureBands = $derived(
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
 );
-// The engine never reopens an ended network input, so its standby asks for a restart.
-const networkInput = $derived(config !== undefined && isNetworkSourceSelected(config));
+// The engine says whether a lost network input returns by itself. An older one never
+// reopened it, so without that word the standby asks for a restart.
+const networkReturns = $derived(activeEncode?.capture?.network_auto_resume);
+const networkInput = $derived(
+	networkReturns !== undefined || (config !== undefined && isNetworkSourceSelected(config)),
+);
 const showSourceLost = $derived(activeSourceLost && !onStandby);
 
 // Fresh sender connection state can establish an outage; stale rates cannot.
@@ -357,7 +361,11 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 								{networkInput ? m["live.source.signalLostStreamingTitle"]() : m["live.capture.standbyTitle"]()}
 							</p>
 							<p class="text-muted-foreground text-xs">
-								{networkInput ? m["notifications.networkInputStandby"]() : m["live.capture.standbyBody"]()}
+								{networkReturns
+									? m["notifications.networkInputReturns"]()
+									: networkInput
+										? m["notifications.networkInputStandby"]()
+										: m["live.capture.standbyBody"]()}
 							</p>
 						</div>
 					</div>

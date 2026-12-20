@@ -121,6 +121,22 @@ const STANDBY = encodeState(
 	[],
 );
 
+/** The engine's word on a lost network input: it returns by itself, or it has ended. */
+function networkStandby(autoResume: boolean): Record<string, unknown> {
+	return encodeState(
+		"standby",
+		{
+			state: "standby",
+			live_inputs: [],
+			degraded_inputs: [],
+			failover_rate_policy: "retime",
+			standby_since_ms: 1,
+			network_auto_resume: autoResume,
+		},
+		[],
+	);
+}
+
 function publishStatus(): void {
 	send({ status: { is_streaming: true, active_encode: activeEncode } });
 }
@@ -272,6 +288,28 @@ test.describe("Capture failover (functional)", () => {
 		await expect(page.getByTestId("rate-adapted-banner")).toHaveCount(0);
 		await expect(page.getByTestId("source-selected-video0")).toBeVisible();
 		await expect(page.getByTestId("source-retimed-indicator")).toHaveCount(0);
+	});
+
+	test("a lost network input asks for a restart only when the engine will not bring it back", async ({
+		page,
+	}: {
+		page: Page;
+	}) => {
+		const standby = page.getByTestId("capture-standby-banner");
+		activeEncode = networkStandby(true);
+		publishStatus();
+		await expect(standby).toContainText("No video reaching your stream");
+		await expect(standby).toContainText("switches back by itself when the video returns");
+		await expect(standby).not.toContainText("Press Stop Stream");
+
+		activeEncode = networkStandby(false);
+		publishStatus();
+		await expect(standby).toContainText("Press Stop Stream, then Start Stream");
+		await expect(standby).not.toContainText("by itself when");
+
+		activeEncode = NORMAL;
+		publishStatus();
+		await expect(standby).toHaveCount(0);
 	});
 
 	test("'Match this camera' confirms first, then saves the backup's mode as an apply-now setConfig", async ({

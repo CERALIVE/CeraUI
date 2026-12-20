@@ -58,7 +58,7 @@ test("both consumer packages resolve the exact workspace source and manifest", a
 		const manifest = await Bun.file(manifestPath).json();
 		expect(manifest.name).toBe("@ceraui/cerastream");
 	}
-	expect(SCHEMA_VERSION).toBe("0.32.0");
+	expect(SCHEMA_VERSION).toBe("0.33.0");
 });
 
 test("the workspace client sends list-switch-targets and switch-input over real NDJSON/UDS", async () => {

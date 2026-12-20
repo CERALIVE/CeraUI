@@ -913,7 +913,7 @@ Raw tokens that these sentences do not show (refusal reasons, transport
 reasons, hardware kinds, service signals, shutdown evidence) appear only in
 the row's collapsed Diagnostics disclosure, never as a title or detail.
 A standby entry recorded with `input: "network"` shows no detail, because the
-device never reopens an ended network input; `input` appears in Diagnostics.
+detail promises a camera; `input` appears in Diagnostics.
 
 ## 5. Severity encoding
 
