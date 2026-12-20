@@ -82,6 +82,9 @@ export async function reconcileStaleUnits(
 	deps: StaleServiceDeps,
 ): Promise<boolean> {
 	if (pendingPackageSuccess.pending) return false;
+	const { getDisruptiveActionDecision } = await import(
+		"../disruptive-action-runtime.ts"
+	);
 	const units = deps.units ?? (await scanStaleUnits(deps.procRoot));
 	let pending = false;
 	for (const unit of units) {
@@ -95,9 +98,6 @@ export async function reconcileStaleUnits(
 			continue;
 		}
 		if (pendingPackageSuccess.pending) return false;
-		const { getDisruptiveActionDecision } = await import(
-			"../disruptive-action-runtime.ts"
-		);
 		if (!getDisruptiveActionDecision({ scope: "stale-services" }).allowed) {
 			pending = true;
 			continue;

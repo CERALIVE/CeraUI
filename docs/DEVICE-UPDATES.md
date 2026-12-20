@@ -817,8 +817,9 @@ Post-update service restarts (`restarting-services`) use a shorter rule, because
 Start and Reboot are refused until they finish: one minute of quiet instead of
 30, no UI heartbeat, and no schedule window. Stream liveness, preview, remote and
 Start activity, a running installer, and the final disruptive-action gate still
-apply. The minute also counts from the backend's own startup. Package
-installation keeps the full rule.
+apply. The minute counts from the last activity or from the backend's own startup,
+not from the installation, so a CeraUI that restarts itself starts a new minute
+for the services still waiting. Package installation keeps the full rule.
 
 Present unreadable or ambiguous stored idle evidence is not quiet activity:
 `getIdleStatus()` returns the existing `activity-unknown` blocker, and a package

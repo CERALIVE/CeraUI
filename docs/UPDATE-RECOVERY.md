@@ -1780,9 +1780,9 @@ instead. `polkit` is listed because `ModemManager.service` has
 Orange Pi 5+ drill (2026-09-30, X4). `user@*` is listed because a user-unit
 process reports its session manager as the owning service. The policy is a
 name list, not a dependency graph: any other unit that `Requires=` an
-auto-restarted unit can still restart with it. `ceralive.service`
-is deferred while the update transaction is actually running and can restart
-once the detached APT unit has settled; a stale mapping is never a reason to
+auto-restarted unit can still restart with it. Every eligible unit, `ceralive.service`
+included, is deferred while the update transaction is actually running and can
+restart once the detached APT unit has settled; a stale mapping is never a reason to
 terminate a process by PID. This is fixture-proven, not board-proven.
 
 ## Resuming an interrupted download [EXISTS — fixture-proven]

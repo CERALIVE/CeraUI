@@ -46,6 +46,7 @@ let quarantine: UpdateQuarantine;
 let installing = false;
 let windowClosed = false;
 const restarted: string[] = [];
+let onRestart: (unit: string) => void = () => {};
 
 async function stale(pid: string, name: string) {
 	const dir = join(root, pid);
@@ -115,6 +116,7 @@ async function boot() {
 				transactionRunning,
 				restart: async (unit) => {
 					restarted.push(unit);
+					onRestart(unit);
 				},
 				recommend: () => {},
 			}),
@@ -135,6 +137,7 @@ afterEach(async () => {
 	installing = false;
 	windowClosed = false;
 	restarted.length = 0;
+	onRestart = () => {};
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -210,6 +213,39 @@ test("another stale service restarts with the engine despite an open page", asyn
 	await stale("43", "ssh");
 	noteUiHeartbeat(bootAt + 60_000);
 	await expectRestarted("cerastream.service", "ssh.service");
+});
+
+test("an installer that starts during the idle check holds back every service", async () => {
+	const held: string[] = [];
+	let running = false;
+	const done = await reconcileStaleUnits({
+		units: ["cerastream.service", "ssh.service"],
+		isIdle: async () => {
+			running = true;
+			return true;
+		},
+		transactionRunning: () => running,
+		restart: async (unit) => {
+			held.push(unit);
+		},
+		recommend: () => {},
+	});
+	expect(held).toEqual([]);
+	expect(done).toBe(false);
+});
+
+test("a CeraUI that restarts itself finishes the remaining services afterwards", async () => {
+	await resume();
+	await stale("7", "ceralive");
+	onRestart = (unit) => {
+		if (unit === "ceralive.service") throw new Error("process ended");
+	};
+	await expect(runOrchestratorTick()).rejects.toThrow("process ended");
+	expect(await quarantine.readPending()).toHaveLength(1);
+
+	await rm(join(root, "7"), { recursive: true });
+	await boot();
+	await expectRestarted("ceralive.service", "cerastream.service");
 });
 
 test("the restart waits one minute after CeraUI starts", async () => {
