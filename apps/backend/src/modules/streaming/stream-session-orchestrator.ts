@@ -1310,6 +1310,8 @@ export function createStreamSessionOrchestrator(
 		cause: StreamStopCause,
 		claimRestart?: ClaimRestart,
 	): { readonly flight: Promise<StopResult>; readonly authority: boolean } => {
+		// Even a Stop the quarantine refuses is the person's answer to a restoration.
+		noteStop(cause);
 		const held = hold();
 		if (held?.quarantined)
 			return {
@@ -1319,7 +1321,6 @@ export function createStreamSessionOrchestrator(
 		// A retry is another reader of the unresolved Stop, not another Stop
 		// dispatch. Never reinterpret the original legacy reply as current Idle.
 		if (held?.legacy !== undefined) {
-			noteStop(cause);
 			const flight = reconcileStopHold(() => true).then(
 				(kind): StopResult =>
 					kind === "matched"
@@ -1332,7 +1333,6 @@ export function createStreamSessionOrchestrator(
 			);
 			return { flight, authority: false };
 		}
-		noteStop(cause);
 		const pending = flight();
 		if (pending !== undefined)
 			return {

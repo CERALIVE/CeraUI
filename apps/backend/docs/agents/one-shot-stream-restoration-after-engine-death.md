@@ -136,12 +136,23 @@ into a port nobody listens on. Adopting that session showed "streaming" with no 
 until the operator pressed Stop and Start. The runner therefore asks
 `getStreamingProcesses()` and, with no sender, first lets a config change cut short be
 judged against the running encode, then ends the session with the `sender_loss` stop
-cause and judges the marker like after an engine death. A stream that was live starts
-again with the snapshot it ran with, through the ordinary launch, so link changes,
-telemetry and a managed receiver pair work as after any Start. No marker, which is
-what an operator Stop leaves, means it stays stopped. A session the engine will not
-end is reported as a failed recovery, never joined. Until a sender runs, health reads
-`dead`: `processExited` is true from boot.
+cause and judges the marker like after an engine death. A change still undecided after
+its own 15 s bound keeps the previous settings. Losing only the engine's control
+connection retires the sender too, so it takes the same path.
+
+- The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
+  then the page shows a stream nobody sends. Health reads `dead` meanwhile
+  (`processExited` is true from boot).
+- A stream that was live starts again with the snapshot it ran with, through the
+  ordinary launch, so link changes and telemetry work as after any Start. A managed
+  stream gets its receiver pair only if the control channel is already back; otherwise
+  it returns over IPv4 at once, like autostart, and takes IPv6 links at its next Start.
+- The relaunch waits up to `RESTORATION_LINK_DEADLINE_MS` (60 s) for a network link,
+  since a backend that just started may not have seen its links yet. A restoration
+  after an engine death does not wait: its process already knows them.
+- No marker, which is what an operator Stop leaves, means it stays stopped. That
+  includes a press the engine's quarantine refuses.
+- A session the engine will not end is reported as a failed recovery, never joined.
 
 **Restoration fires only when ALL of these hold**, and each is independently
 blocking (one test per condition, each proven load-bearing by neutering it):
@@ -184,10 +195,11 @@ adopts, and expiry writes a terminal `stream_recovery_failed{runtime_state_unkno
 that does NOT re-arm on a later restart. A busy LIFECYCLE (a config-change
 transaction settling, a stop finishing) waits the same way rather than racing it.
 
-**ONE-SHOT IS THE FEATURE.** Both outcomes write a terminal attempted-state onto
-the marker, so the answer to "what happens on the next backend restart" is always
-"nothing". There is no retry and no backoff; a device that cannot restore lands in
-an honest `idle` with a published reason. Typed events:
+**ONE-SHOT IS THE FEATURE.** Each marker gets ONE attempt, and both outcomes write a
+terminal attempted-state onto it. There is no retry and no backoff; a device that
+cannot restore lands in an honest `idle` with a published reason. A restored stream
+is a new commitment that arms a fresh marker, so the next restart or engine death
+gets its own attempt. Typed events:
 `stream_recovered` / `stream_recovery_failed` (keyed operator copy in all 10
 locales; the machine-readable `reason` rides `params` and is never interpolated
 into operator text).

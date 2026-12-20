@@ -24,11 +24,10 @@
  * is launched, and WHAT the operator is told about it.
  *
  * ONE-SHOT IS THE FEATURE, NOT A LIMITATION. Both outcomes — recovered and
- * failed — write a terminal attempted-state onto the marker before anything
- * else, so the answer to "what happens if the backend restarts again" is always
- * "nothing". There is no retry, no backoff, and no second chance; a device that
- * cannot restore its stream lands in an honest `idle` with a published reason
- * rather than in a loop nobody asked for.
+ * failed — write a terminal attempted-state onto the marker they judged. There is
+ * no retry, no backoff, and no second chance; a device that cannot restore its
+ * stream lands in an honest `idle` with a published reason rather than in a loop
+ * nobody asked for. Only a stream that really came back arms a new marker.
  *
  * ADOPTION ALWAYS BEATS RESTORATION, FOR A STREAM THAT IS BEING SENT. The
  * runtime-state check runs first, so a session the engine still holds is never
@@ -71,6 +70,7 @@ import {
 	defaultArmedStreamMarkerDeps,
 	pinnedLaunchedAudio,
 	RESTORATION_BOUND_MS,
+	RESTORATION_LINK_DEADLINE_MS,
 	RESTORATION_POLL_MS,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
 	type RecoveryFailureReason,
@@ -212,7 +212,9 @@ export interface StreamRestorationDeps {
 	readonly runtimeState: () => Promise<EngineRuntimeState>;
 	readonly lifecycleState: () => LifecycleState;
 	readonly senderRunning: () => boolean;
-	readonly endUnsentStream: () => Promise<unknown>;
+	readonly endSession: () => Promise<unknown>;
+	/** Whether a launch of this stream has a link to use right now. */
+	readonly linksReady: (config: ArmedStreamConfig) => Promise<boolean>;
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
@@ -224,6 +226,7 @@ export interface StreamRestorationDeps {
 	readonly logger: RestorationLogger;
 	readonly pollIntervalMs: number;
 	readonly unknownDeadlineMs: number;
+	readonly linkDeadlineMs: number;
 	/**
 	 * Resolves once modem-mutation replay has finished. It is awaited BEFORE the
 	 * marker is read, not merely before the launch: this path terminalizes its
@@ -459,7 +462,16 @@ function defaultDeps(): StreamRestorationDeps {
 		},
 		lifecycleState: () => getStreamSessionSnapshot().state,
 		senderRunning: () => getStreamingProcesses().length > 0,
-		endUnsentStream: () => stopStreamSession("sender_loss"),
+		endSession: () => stopStreamSession("sender_loss"),
+		linksReady: async (config) => {
+			const [{ genSrtlaIpList }, { ipv6AloneIsEnough }] = await Promise.all([
+				import("./srtla.ts"),
+				import("./streamloop/autostart.ts"),
+			]);
+			if (genSrtlaIpList().length > 0) return true;
+			const slot = managedSlot(config);
+			return slot !== undefined && ipv6AloneIsEnough(slot);
+		},
 		launch: defaultLaunch,
 		publish: defaultPublish,
 		wait: (ms) =>
@@ -470,6 +482,7 @@ function defaultDeps(): StreamRestorationDeps {
 		logger: defaultLogger,
 		pollIntervalMs: RESTORATION_POLL_MS,
 		unknownDeadlineMs: RESTORATION_UNKNOWN_DEADLINE_MS,
+		linkDeadlineMs: RESTORATION_LINK_DEADLINE_MS,
 		awaitRecovery: awaitRecoveryBarrier,
 	};
 }
@@ -519,17 +532,36 @@ async function judgePendingChange(): Promise<void> {
 	await runInflightConfigChangeReconciliation();
 }
 
+/** End a session the engine holds but nothing sends; whether there was one. */
+async function endUnsentStream(deps: StreamRestorationDeps): Promise<boolean> {
+	const unsent = () =>
+		!deps.senderRunning() && deps.lifecycleState() === "streaming";
+	if (!unsent()) return false;
+	// Only the running encode can tell whether an Apply cut short took effect. One
+	// still undecided after its own bound keeps the previous settings.
+	await judgePendingChange();
+	if (!unsent()) return false;
+	deps.logger.warn(
+		"stream restoration: the engine is streaming but nothing sends it — ending it",
+		{ module: "streaming" },
+	);
+	await deps.endSession();
+	return true;
+}
+
 async function runOnce(
 	deps: StreamRestorationDeps,
 ): Promise<RestorationRunOutcome> {
 	const current = captureOperatorStopIntent();
+	const startedAt = deps.now();
+	// Ending needs no modem, and until it is done the page shows a stream nobody sends.
+	let unsent = await endUnsentStream(deps);
 	await deps.awaitRecovery();
 	const { captureRecoveryPending, inputSwitchPending } = await import(
 		"./config-change-staging.ts"
 	);
-	const startedAt = deps.now();
-	let undecidedSince = startedAt;
-	let changeJudged = false;
+	let undecidedSince = deps.now();
+	let linklessSince: number | undefined;
 	let ended = false;
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
@@ -553,19 +585,10 @@ async function runOnce(
 				);
 				return { result: "adopted" };
 			}
-			if (!changeJudged) {
-				// Only the running encode can tell whether an Apply cut short took effect.
-				changeJudged = true;
-				await judgePendingChange();
-				continue;
-			}
 			if (!ended) {
+				// The engine answered only now, or did not end it the first time.
 				ended = true;
-				deps.logger.warn(
-					"stream restoration: the engine is streaming but nothing sends it — ending it",
-					{ module: "streaming" },
-				);
-				await deps.endUnsentStream();
+				unsent = (await endUnsentStream(deps)) || unsent;
 				undecidedSince = deps.now();
 				continue;
 			}
@@ -627,6 +650,17 @@ async function runOnce(
 		}
 
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
+
+		// A backend that just started may not have seen its links yet, and the stream
+		// it ended would have outlived a short outage: do not spend the attempt on one.
+		if (unsent && !(await deps.linksReady(marker.config))) {
+			linklessSince ??= deps.now();
+			if (deps.now() - linklessSince < deps.linkDeadlineMs) {
+				await deps.wait(deps.pollIntervalMs);
+				undecidedSince = deps.now();
+				continue;
+			}
+		}
 
 		const launched = await deps.launch(marker.config, current, () => {
 			const latest = readArmedStreamMarker(deps.marker);

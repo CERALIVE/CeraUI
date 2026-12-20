@@ -741,7 +741,9 @@ function harness(options: {
 	lifecycleStates?: LifecycleState[];
 	launchOutcome?: RestorationLaunchOutcome;
 	stepMs?: number;
-	senderRunning?: boolean;
+	/** The engine still streams what this process does not send. */
+	unsent?: boolean;
+	linksReady?: boolean[];
 	whileEnding?: () => void;
 }): RunHarness {
 	const launches: ArmedStreamConfig[] = [];
@@ -752,6 +754,9 @@ function harness(options: {
 	const step = options.stepMs ?? 1_000;
 	let clock = 0;
 	let ended = 0;
+	let lifecycle: LifecycleState | undefined = options.unsent
+		? "streaming"
+		: undefined;
 
 	return {
 		launches,
@@ -760,20 +765,27 @@ function harness(options: {
 		ended: () => ended,
 		deps: {
 			marker: markerDeps(),
-			runtimeState: async () =>
-				(runtimeStates.length > 1
-					? runtimeStates.shift()
-					: runtimeStates[0]) as EngineRuntimeState,
+			runtimeState: async () => {
+				const state = (
+					runtimeStates.length > 1 ? runtimeStates.shift() : runtimeStates[0]
+				) as EngineRuntimeState;
+				// A reconcile commits what the engine answered.
+				if (options.unsent)
+					lifecycle = state === "unknown" ? "reconciling" : state;
+				return state;
+			},
 			lifecycleState: () =>
-				(lifecycleStates.length > 1
+				lifecycle ??
+				((lifecycleStates.length > 1
 					? lifecycleStates.shift()
-					: lifecycleStates[0]) as LifecycleState,
+					: lifecycleStates[0]) as LifecycleState),
 			launch: async (config) => {
 				launches.push(config);
 				return options.launchOutcome ?? { ok: true };
 			},
-			senderRunning: () => options.senderRunning ?? true,
-			endUnsentStream: async () => {
+			senderRunning: () => !options.unsent,
+			linksReady: async () => options.linksReady?.shift() ?? true,
+			endSession: async () => {
 				ended += 1;
 				// Slower than the whole unknown window, as a dead connection makes it.
 				clock += 12_000;
@@ -1004,8 +1016,8 @@ describe("a stream that outlived the CeraUI sending it", () => {
 	test("is ended and started again with the settings it ran with", async () => {
 		plant();
 		const h = harness({
-			runtimeStates: ["streaming", "streaming", "unknown", "idle"],
-			senderRunning: false,
+			runtimeStates: ["unknown", "idle"],
+			unsent: true,
 		});
 		const outcome = await runStreamRestoration(h.deps);
 
@@ -1015,12 +1027,74 @@ describe("a stream that outlived the CeraUI sending it", () => {
 		expect(h.launches[0]).toMatchObject(SAMPLE_CONFIG);
 	});
 
+	test("is ended before the modem recovery it would otherwise be shown through", async () => {
+		plant();
+		const recovery = Promise.withResolvers<void>();
+		const h = harness({
+			unsent: true,
+		});
+		const run = runStreamRestoration({
+			...h.deps,
+			awaitRecovery: () => {
+				expect(h.ended()).toBe(1);
+				expect(h.launches).toHaveLength(0);
+				return recovery.promise;
+			},
+		});
+		recovery.resolve();
+
+		expect((await run).result).toBe("recovered");
+	});
+
+	test("is ended too when the engine answers only after the recovery", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["unknown", "streaming", "idle"],
+			unsent: true,
+		});
+		// The boot reconcile got no answer, so there was nothing to end yet.
+		await h.deps.runtimeState?.();
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("recovered");
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("waits for a network link before it spends its one attempt", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+			linksReady: [false, false, true],
+		});
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("recovered");
+		expect(h.waits).toHaveLength(2);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("stays stopped when Stop is pressed while it waits for a link", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+		});
+		const outcome = await runStreamRestoration({
+			...h.deps,
+			linksReady: async () => {
+				noteOperatorStopIntent();
+				noteStreamStopped("operator", markerDeps());
+				return false;
+			},
+		});
+
+		expect(outcome).toEqual({ result: "blocked", reason: "no_marker" });
+		expect(h.launches).toHaveLength(0);
+	});
+
 	test("stays stopped when Stop was pressed before CeraUI went away", async () => {
 		plant();
 		noteStreamStopped("operator", markerDeps());
 		const h = harness({
-			runtimeStates: ["streaming", "streaming", "idle"],
-			senderRunning: false,
+			unsent: true,
 		});
 
 		expect(await runStreamRestoration(h.deps)).toEqual({
@@ -1034,8 +1108,7 @@ describe("a stream that outlived the CeraUI sending it", () => {
 	test("stays stopped when Stop is pressed while it is being ended", async () => {
 		plant();
 		const h = harness({
-			runtimeStates: ["streaming", "streaming", "idle"],
-			senderRunning: false,
+			unsent: true,
 			whileEnding: () => {
 				noteOperatorStopIntent();
 				noteStreamStopped("operator", markerDeps());
@@ -1050,12 +1123,12 @@ describe("a stream that outlived the CeraUI sending it", () => {
 		plant();
 		const h = harness({
 			runtimeStates: ["streaming"],
-			senderRunning: false,
+			unsent: true,
 		});
 		const outcome = await runStreamRestoration(h.deps);
 
 		expect(outcome).toMatchObject({ result: "failed", reason: "start_failed" });
-		expect(h.ended()).toBe(1);
+		expect(h.ended()).toBe(2);
 		expect(h.launches).toHaveLength(0);
 		expect(h.published).toEqual([outcome]);
 	});
@@ -1085,19 +1158,27 @@ describe("a stream that outlived the CeraUI sending it", () => {
 	test("is found by asking for the sender, and ended through the stream's own Stop", async () => {
 		plant();
 		const h = harness({});
-		const { runtimeState, senderRunning, endUnsentStream, ...deps } = h.deps;
-		const answers: LifecycleState[] = ["streaming", "streaming", "idle"];
+		const { runtimeState, lifecycleState, senderRunning, endSession, ...deps } =
+			h.deps;
+		let state: LifecycleState = "streaming";
+		const stop = spyOn(orchestrator, "stopStreamSession").mockImplementation(
+			async () => {
+				state = "idle";
+				return { result: "stopped" };
+			},
+		);
 		const spies = [
+			stop,
 			spyOn(orchestrator, "reconcileStreamSession").mockImplementation(
-				async () => answers.shift() ?? "idle",
+				async () => state,
 			),
-			spyOn(orchestrator, "stopStreamSession").mockResolvedValue({
-				result: "stopped",
-			}),
-		] as const;
+			spyOn(orchestrator, "getStreamSessionSnapshot").mockImplementation(
+				() => ({ state, generation: 0 }),
+			),
+		];
 		try {
 			expect((await runStreamRestoration(deps)).result).toBe("recovered");
-			expect(spies[1].mock.calls).toEqual([["sender_loss"]]);
+			expect(stop.mock.calls).toEqual([["sender_loss"]]);
 			expect(h.launches).toHaveLength(1);
 		} finally {
 			for (const spy of spies) spy.mockRestore();
