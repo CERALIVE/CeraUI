@@ -23,6 +23,7 @@ import {
 } from "@ceraui/rpc/schemas";
 
 import {
+	buildNotificationReplay,
 	notificationBroadcast,
 	notificationRemove,
 } from "../modules/ui/notifications.ts";
@@ -91,6 +92,21 @@ describe("the replay and its publisher are on the wire", () => {
 		notificationBroadcast(NAME, "warning", "x", 0, true, true, true);
 
 		expect(buildInitialNotifications().replay).toBe(true);
+	});
+
+	test("a full list names the process it comes from, also when nothing stands", () => {
+		notificationBroadcast(NAME, "warning", "x", 0, true, true, true);
+		const raised = buildInitialNotifications();
+		const publisher = raised.show.find((e) => e.name === NAME)?.publisher;
+		expect(publisher).toBeString();
+		expect(notificationsMessageSchema.parse(raised).publisher).toBe(publisher);
+
+		notificationRemove(NAME);
+		expect(buildInitialNotifications().publisher).toBe(publisher);
+	});
+
+	test("a list without the notices for signed-in clients names none", () => {
+		expect(buildNotificationReplay(false).publisher).toBeUndefined();
 	});
 
 	test("a live broadcast is unmarked and names the publisher the replay names", () => {

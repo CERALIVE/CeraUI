@@ -70,7 +70,7 @@ import { markSessionExpired } from "$lib/stores/connection-ux.svelte";
 import {
 	dismiss as dismissNotification,
 	push as pushNotification,
-	pushReplayed as pushReplayedNotification,
+	replay as replayNotifications,
 } from "$lib/stores/notifications.svelte";
 import {
 	resetPairingState,
@@ -1329,16 +1329,18 @@ function handleMessage(
 
 		// SINGULAR: the backend broadcasts `buildMsg("notification", …)`; the plural never hits the wire.
 		case "notification": {
-			// `show` adds/updates; typed `remove` drops by id. A malformed frame is
-			// skipped rather than cast blindly into the store.
+			// `show` adds/updates, and a replay naming its publisher is the whole list
+			// of that process; typed `remove` drops by id. A malformed frame is skipped
+			// rather than cast blindly into the store.
 			const parsed = notificationsMessageSchema.safeParse(data);
 			if (!parsed.success) break;
 			const message = parsed.data;
 			notificationsState = message;
-			for (const notification of message.show ?? []) {
-				if (message.replay) pushReplayedNotification(notification);
-				else pushNotification(notification);
-			}
+			if (message.replay)
+				replayNotifications(message.show ?? [], message.publisher);
+			else
+				for (const notification of message.show ?? [])
+					pushNotification(notification);
 			for (const entry of message.remove ?? []) {
 				dismissNotification(entry.id);
 			}
