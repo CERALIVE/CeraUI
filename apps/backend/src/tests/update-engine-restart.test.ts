@@ -9,11 +9,9 @@ import {
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as config from "../helpers/config-loader.ts";
 import * as remote from "../modules/remote-control/command-router.ts";
 import {
 	getIdleMemory,
-	loadIdleState,
 	noteStartLeaseEnded,
 	noteStreamEnded,
 	noteUiHeartbeat,
@@ -48,6 +46,7 @@ let quarantine: UpdateQuarantine;
 let installing = false;
 let windowClosed = false;
 const restarted: string[] = [];
+let onRestart: (unit: string) => void = () => {};
 
 async function stale(pid: string, name: string) {
 	const dir = join(root, pid);
@@ -117,6 +116,7 @@ async function boot() {
 				transactionRunning,
 				restart: async (unit) => {
 					restarted.push(unit);
+					onRestart(unit);
 				},
 				recommend: () => {},
 			}),
@@ -137,6 +137,7 @@ afterEach(async () => {
 	installing = false;
 	windowClosed = false;
 	restarted.length = 0;
+	onRestart = () => {};
 	await rm(root, { recursive: true, force: true });
 });
 
@@ -178,14 +179,14 @@ test("an active preview defers the engine restart", async () => {
 test("recent remote control defers the engine restart", async () => {
 	await resume();
 	using _remote = spyOn(remote, "getLastRemoteCommandAt").mockReturnValue(
-		bootAt,
+		bootAt + 30_000,
 	);
 	await expectDeferred();
 });
 
 test("a recent Start lease defers the engine restart", async () => {
 	await resume();
-	noteStartLeaseEnded(bootAt);
+	noteStartLeaseEnded(bootAt + 30_000);
 	await expectDeferred();
 });
 
@@ -195,64 +196,83 @@ test("a running installer defers the engine restart", async () => {
 	await expectDeferred();
 });
 
-test("the engine restart respects the maintenance window", async () => {
+async function expectRestarted(...units: string[]) {
+	await runOrchestratorTick();
+	expect(restarted).toEqual(units);
+	expect((await loadOrchestratorState())?.phase).toBe("settled");
+}
+
+test("a closed maintenance window does not keep Start blocked", async () => {
 	await resume();
 	windowClosed = true;
-	await expectDeferred();
+	await expectRestarted("cerastream.service");
 });
 
-test("another stale service keeps the startup floor for both units", async () => {
+test("another stale service restarts with the engine despite an open page", async () => {
 	await resume();
-	await stale("43", "ceralive");
-	await expectDeferred();
+	await stale("43", "ssh");
+	noteUiHeartbeat(bootAt + 60_000);
+	await expectRestarted("cerastream.service", "ssh.service");
 });
 
-test("an unrelated package update keeps the startup floor", async () => {
-	await resume();
-	await quarantine.savePending([{ name: "rsync" }]);
-	await expectDeferred();
+test("an installer that starts during the idle check holds back every service", async () => {
+	const held: string[] = [];
+	let running = false;
+	const done = await reconcileStaleUnits({
+		units: ["cerastream.service", "ssh.service"],
+		isIdle: async () => {
+			running = true;
+			return true;
+		},
+		transactionRunning: () => running,
+		restart: async (unit) => {
+			held.push(unit);
+		},
+		recommend: () => {},
+	});
+	expect(held).toEqual([]);
+	expect(done).toBe(false);
 });
 
-test("the idle window still starts at a real stream end before backend startup", async () => {
-	const endedAt = bootAt - 5 * 60_000;
-	noteStreamEnded(endedAt);
+test("a CeraUI that restarts itself finishes the remaining services afterwards", async () => {
 	await resume();
-	setSystemTime(endedAt + 30 * 60_000 - 1_000);
-	await expectDeferred();
-	setSystemTime(endedAt + 30 * 60_000);
-	await runOrchestratorTick();
-	expect(restarted).toEqual(["cerastream.service"]);
+	await stale("7", "ceralive");
+	onRestart = (unit) => {
+		if (unit === "ceralive.service") throw new Error("process ended");
+	};
+	await expect(runOrchestratorTick()).rejects.toThrow("process ended");
+	expect(await quarantine.readPending()).toHaveLength(1);
+
+	await rm(join(root, "7"), { recursive: true });
+	await boot();
+	await expectRestarted("ceralive.service", "cerastream.service");
 });
 
-test("a missing idle record keeps the startup floor", async () => {
+test("the restart waits one minute after CeraUI starts", async () => {
 	await resume();
-	expect(await loadIdleState()).toBe(endedBeforeUpdate);
+	setSystemTime(bootAt + 59_000);
+	await expectDeferred();
+	setSystemTime(bootAt + 60_000);
+	await expectRestarted("cerastream.service");
+});
+
+test("the restart waits one minute after a stream ends", async () => {
+	await resume();
+	noteStreamEnded(bootAt + 30_000);
+	await expectDeferred();
+	setSystemTime(bootAt + 90_000);
+	await expectRestarted("cerastream.service");
+});
+
+test("a device that has not streamed yet does not wait longer", async () => {
+	await resume();
 	await rm(join(root, "idle.json"));
-	await expectDeferred();
-	setSystemTime(bootAt + 30 * 60_000);
-	await runOrchestratorTick();
-	expect(restarted).toEqual(["cerastream.service"]);
+	await expectRestarted("cerastream.service");
 });
 
-test("reading an old stream end before commit cannot create fresh evidence", async () => {
-	setIdleStateFilePathForTest(join(root, "idle.json"));
-	expect(await loadIdleState()).toBe(endedBeforeUpdate);
-	await resume();
-	await expectDeferred();
-});
-
-test("an unreadable idle record cannot grant an early restart", async () => {
+test("an unreadable idle record cannot grant a restart", async () => {
 	await resume();
 	await writeFile(join(root, "idle.json"), "{");
-	await expectDeferred();
-});
-
-test("a stale record replacing the committed stream end keeps the startup floor", async () => {
-	await resume();
-	await writeFile(
-		join(root, "idle.json"),
-		JSON.stringify({ lastStreamEndedAt: endedBeforeUpdate - 1 }),
-	);
 	await expectDeferred();
 });
 
@@ -263,54 +283,22 @@ test("a future stream end cannot prove idle", async () => {
 		JSON.stringify({ lastStreamEndedAt: bootAt + 60 * 60_000 }),
 	);
 	await expectDeferred();
-	setSystemTime(bootAt + 30 * 60_000);
-	await expectDeferred();
 });
 
-test("a commit dated after startup cannot grant early restart", async () => {
-	commit(bootAt + 10_000);
-	await boot();
-	await expectDeferred();
-});
-
-test("clock rollback before backend startup withholds early restart", async () => {
+test("clock rollback before backend startup withholds the restart", async () => {
 	await resume();
 	setSystemTime(bootAt - 1_000);
 	await expectDeferred();
 });
 
-test("a stale committed restart cannot grant a new backend an early restart", async () => {
-	commit(bootAt - 30 * 60_000);
-	await boot();
-	await expectDeferred();
-});
-
-test("a sole non-engine unit keeps the floor even with cerastream pending", async () => {
-	await resume();
+test("a restart left waiting by 2026.12.2 resumes from its saved state", async () => {
+	commit();
+	const path = join(root, "agent.json");
+	const saved = await Bun.file(path).json();
 	await writeFile(
-		join(root, "42", "cgroup"),
-		"0::/system.slice/ceralive.service\n",
+		path,
+		JSON.stringify({ ...saved, restartStreamEndedAt: endedBeforeUpdate }),
 	);
-	await expectDeferred();
-});
-
-test("another backend startup cannot forget a Start lease during deferral", async () => {
-	await resume();
-	noteStartLeaseEnded(bootAt);
-	await expectDeferred();
 	await boot();
-	await expectDeferred();
-});
-
-test("a failed stream-end write cannot reuse an older persisted end", async () => {
-	{
-		using _write = spyOn(config, "writeFileAtomicSync").mockImplementationOnce(
-			() => {
-				throw new Error("disk full");
-			},
-		);
-		expect(() => noteStreamEnded(bootAt - 1_000)).toThrow("disk full");
-	}
-	await resume();
-	await expectDeferred();
+	await expectRestarted("cerastream.service");
 });

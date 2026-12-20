@@ -342,12 +342,8 @@ assembly tests remap the root descriptor only and run the real production reads.
 No claim is made about either board's current entry type or populated rootfs.
 
 `idle.json` is bounded to 16 KiB and duplicate-strict before its unchanged schema.
-Only genuine absence obtains the boot-time default. The
-[engine-only restart exception](DEVICE-UPDATES.md#scheduling) requires a matching
-positive stream-end record and a fresh, one-use commit handoff. Absent evidence,
-a failed stream-end write, a backwards clock step or another backend restart
-cannot grant the exception. Invalid present
-evidence throws `IdleStateReadError`; `getIdleStatus()` returns `idle=false`, `since=null`
+Only genuine absence obtains the boot-time default. Invalid present evidence
+throws `IdleStateReadError`; `getIdleStatus()` returns `idle=false`, `since=null`
 and the existing typed `activity-unknown` blocker. `awaiting-idle` remains visible
 and no automatic install is submitted; idle-dependent OS staging and stale-service
 restart also receive false. Reads preserve evidence and do not cache defaults,
@@ -1784,9 +1780,9 @@ instead. `polkit` is listed because `ModemManager.service` has
 Orange Pi 5+ drill (2026-09-30, X4). `user@*` is listed because a user-unit
 process reports its session manager as the owning service. The policy is a
 name list, not a dependency graph: any other unit that `Requires=` an
-auto-restarted unit can still restart with it. `ceralive.service`
-is deferred while the update transaction is actually running and can restart
-once the detached APT unit has settled; a stale mapping is never a reason to
+auto-restarted unit can still restart with it. Every eligible unit, `ceralive.service`
+included, is deferred while the update transaction is actually running and can
+restart once the detached APT unit has settled; a stale mapping is never a reason to
 terminate a process by PID. This is fixture-proven, not board-proven.
 
 ## Resuming an interrupted download [EXISTS — fixture-proven]

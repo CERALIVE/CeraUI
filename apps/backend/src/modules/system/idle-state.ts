@@ -25,9 +25,6 @@ let filePath: string | null =
 	process.env.NODE_ENV === "production" ? IDLE_STATE_FILE : null;
 let loaded = false;
 let lastStreamEndedAt: number | null = null;
-// A disk read cannot prove that this process saved its most recent stream end.
-let streamEndObserved = false;
-let savedStreamEnd: number | undefined;
 let lastPreviewEndedAt: number | null = null;
 let lastStartLeaseEndedAt: number | null = null;
 let lastUiHeartbeatAt: number | null = null;
@@ -36,16 +33,14 @@ export function setIdleStateFilePathForTest(path: string | null): void {
 	filePath = path;
 	loaded = false;
 	lastStreamEndedAt = null;
-	streamEndObserved = false;
-	savedStreamEnd = undefined;
 	lastPreviewEndedAt = null;
 	lastStartLeaseEndedAt = null;
 	lastUiHeartbeatAt = null;
 }
 
-export async function loadIdleState(refresh = false): Promise<number | null> {
-	if (filePath === null || streamEndObserved) return lastStreamEndedAt;
-	if (!loaded || refresh) {
+export async function loadIdleState(): Promise<number | null> {
+	if (filePath === null) return lastStreamEndedAt;
+	if (!loaded) {
 		let endedAt: number | null;
 		try {
 			const value = await readStoredStateJson(
@@ -59,7 +54,7 @@ export async function loadIdleState(refresh = false): Promise<number | null> {
 		} catch (cause) {
 			throw new IdleStateReadError(cause);
 		}
-		if (!streamEndObserved && (!loaded || refresh)) {
+		if (!loaded) {
 			lastStreamEndedAt = endedAt;
 			// A future end time cannot grant idle and may be a clock or file fault:
 			// it is not cached, so a repaired file or corrected clock is read again.
@@ -70,14 +65,11 @@ export async function loadIdleState(refresh = false): Promise<number | null> {
 }
 
 export function noteStreamEnded(now = Date.now()): void {
-	streamEndObserved = true;
-	savedStreamEnd = undefined;
 	lastStreamEndedAt = now;
 	loaded = true;
 	if (filePath === null) return;
 	mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
 	writeFileAtomicSync(filePath, JSON.stringify({ lastStreamEndedAt: now }));
-	savedStreamEnd = now;
 }
 
 export function notePreviewEnded(now = Date.now()): void {
@@ -91,14 +83,12 @@ export function noteUiHeartbeat(now = Date.now()): void {
 }
 export function getIdleMemory(): Readonly<{
 	bootAt: number;
-	savedStreamEnd: number | undefined;
 	preview: number | null;
 	startLease: number | null;
 	ui: number | null;
 }> {
 	return {
 		bootAt,
-		savedStreamEnd,
 		preview: lastPreviewEndedAt,
 		startLease: lastStartLeaseEndedAt,
 		ui: lastUiHeartbeatAt,
