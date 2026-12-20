@@ -21,7 +21,7 @@ import {
 } from "./config-change-bridge.ts";
 import { requestEngineReachabilityCheck } from "./engine-control-loss.ts";
 import { queryEngineRuntimeStreaming } from "./engine-runtime-state.ts";
-import { broadcastHealthIfChanged } from "./health.ts";
+import { broadcastHealthIfChanged, reportStreamProcessExit } from "./health.ts";
 import {
 	streamingBlockingMutation,
 	tryAcquireLifecycle,
@@ -49,6 +49,7 @@ import {
 } from "./stream-start-retry-reporting.ts";
 import { getIsStreaming, updateStatus } from "./streaming.ts";
 import { getStreamingBackend } from "./streaming-engine.ts";
+import { getStreamingProcesses } from "./streamloop/process-runner.ts";
 import {
 	retireGenerationResources,
 	stopGeneration,
@@ -77,18 +78,19 @@ function reportStreamEnded(
 export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	initialLiveness: initialOtaStreamLiveness,
 	createAttemptId: newAttemptId,
-	// The page reads both: a status alone would show a stream as it was before.
 	setStreamingStatus: (streaming) => {
-		if (updateStatus(streaming)) broadcastHealthIfChanged();
+		if (updateStatus(streaming) && !streaming) broadcastHealthIfChanged();
 	},
 	noteStopHandback: noteStreamStopHandback,
 	clearStopOutcome: clearStreamStopOutcome,
 	setStopRestartRequired: setStreamStopRestartRequired,
 	getStreamingStatus: getIsStreaming,
 	stopRuntime: stopGeneration,
-	retireRuntime: async (generation) => {
-		await retireGenerationResources(generation);
+	retireRuntime: (generation) => {
+		// Before the await: a Start admitted meanwhile clears it for its own sender.
+		reportStreamProcessExit();
 		broadcastHealthIfChanged();
+		return retireGenerationResources(generation);
 	},
 	queryRuntime: queryEngineRuntimeStreaming,
 	onRuntimeObserved: noteStreamRuntimeObserved,
@@ -168,8 +170,11 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	// An older stream must not come back once the person chose to start another,
 	// even if that Start fails.
 	onOperatorStart: () => clearArmedStreamMarker(),
-	// Wherever it was adopted, a session without a sender has to be ended.
+	// Wherever it was adopted, a session without a sender has to be ended. The page
+	// hears dead with the status, or it would call that stream Live meanwhile.
 	onStreamAdopted: () => {
+		if (getStreamingProcesses().length > 0) return;
+		broadcastHealthIfChanged();
 		void import("./stream-restoration.ts")
 			.then(({ judgeAdoptedStream }) => judgeAdoptedStream())
 			.catch((error) =>

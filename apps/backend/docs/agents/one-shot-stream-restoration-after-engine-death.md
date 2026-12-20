@@ -144,8 +144,8 @@ adoption is judged, whichever observer made it.
 
 - The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
   then the page shows a stream nobody sends. Health reads `dead` meanwhile
-  (`processExited` is true from boot and after a retirement), it is sent with every
-  change of `is_streaming`, and the page shows
+  (`processExited` is true from boot and once the engine connection is lost, never for
+  an operator Stop's own sweep), it is sent with the adopted status, and the page shows
   **Not streaming** and the red health word instead of **Live**; Stop stays available.
 - A stream that was live starts again with the snapshot it ran with, through the
   ordinary launch, so link changes and telemetry work as after any Start. A managed

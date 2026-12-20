@@ -746,8 +746,7 @@ export function runStreamRestoration(
 export function judgeAdoptedStream(
 	overrides: Partial<StreamRestorationDeps> = {},
 ): void {
-	if (inflight === undefined && getStreamingProcesses().length === 0)
-		void runStreamRestoration(overrides);
+	if (inflight === undefined) void runStreamRestoration(overrides);
 }
 
 /** Test/teardown seam: resolve once the in-flight run has settled. */
