@@ -120,7 +120,7 @@ export const ALLOWED: Set<string> = new Set<string>([
 	"ip",
 	"apt-get",
 	"grep",
-	"killall",
+	"pkill",
 	"sensors",
 	"ifconfig",
 	"passwd",

@@ -400,6 +400,7 @@ fpm -s dir -t deb \
     --depends "adduser" \
     --depends "sudo" \
     --depends "util-linux" \
+    --depends "procps" \
     --depends "gpgv" \
     --depends "debian-archive-keyring" \
     --depends "network-manager" \
