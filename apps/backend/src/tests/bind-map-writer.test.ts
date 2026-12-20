@@ -71,6 +71,15 @@ function attachTwins(): void {
 	);
 }
 
+function unplugFirstTwin(): void {
+	processIfconfigOutput(
+		[
+			ifconfigStanza("eth1", TWIN_IP),
+			ifconfigStanza("eth0", "192.168.78.132"),
+		].join("\n\n"),
+	);
+}
+
 function iface(over: Partial<NetworkInterface> = {}): NetworkInterface {
 	return {
 		ip: TWIN_IP,
@@ -146,6 +155,28 @@ describe("duplicate-IP policy split", () => {
 		const entries = genSrtlaBondEntries();
 		expect(entries.filter((e) => e.ip === TWIN_IP)).toHaveLength(1);
 		expect(entries.some((e) => e.iface === "eth1")).toBe(false);
+	});
+
+	test("unplugging one twin keeps the other in the bond", () => {
+		attachTwins();
+		unplugFirstTwin();
+
+		expect(getNetworkInterfaces().eth1?.error).toBe(0);
+		expect(netIfBuildMsg().eth1?.enabled).toBe(true);
+		expect(
+			genSrtlaBondEntries()
+				.map((e) => e.iface)
+				.sort(),
+		).toEqual(["eth0", "eth1"]);
+	});
+
+	test("a twin the operator took out stays out when the other is unplugged", () => {
+		attachTwins();
+		setBondOptOut("eth1", true);
+		unplugFirstTwin();
+
+		expect(netIfBuildMsg().eth1?.enabled).toBe(false);
+		expect(genSrtlaBondEntries().map((e) => e.iface)).toEqual(["eth0"]);
 	});
 
 	test("a NON-dup error still disqualifies outright", () => {

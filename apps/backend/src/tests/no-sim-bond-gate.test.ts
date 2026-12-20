@@ -107,6 +107,21 @@ beforeEach(() => {
 });
 
 describe("the SIM-less dongle never reaches the real bond list", () => {
+	test("a card that returns as the dongle's twin leaves does not re-bond it", async () => {
+		const dongle = ifconfigStanza("enx344b50000000", "192.168.0.169");
+		const ethernet = ifconfigStanza("eth0", "192.168.78.132");
+		await seedAdmin(ZTE_NO_SIM);
+		processIfconfigOutput(
+			ifconfig(dongle, ifconfigStanza("eth1", "192.168.0.169"), ethernet),
+		);
+
+		await seedAdmin(ZTE_WITH_SIM);
+		processIfconfigOutput(ifconfig(dongle, ethernet));
+
+		expect(getNetworkInterfaces().enx344b50000000?.error).toBe(0);
+		expect(genSrtlaIpList()).toEqual(["192.168.78.132"]);
+	});
+
 	test("a dongle whose own admin API reports an empty slot is excluded", async () => {
 		await seedAdmin(ZTE_NO_SIM);
 		processIfconfigOutput(
