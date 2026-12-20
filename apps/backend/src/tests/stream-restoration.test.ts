@@ -40,6 +40,7 @@ import { noteOperatorStopIntent } from "../modules/streaming/operator-stop-inten
 import * as srtla from "../modules/streaming/srtla.ts";
 import {
 	armStreamRestoration,
+	judgeAdoptedStream,
 	type RestorationLaunchOutcome,
 	type RestorationRunOutcome,
 	runStreamRestoration,
@@ -1072,6 +1073,44 @@ describe("a stream that outlived the CeraUI sending it", () => {
 		expect(h.launches).toHaveLength(1);
 	});
 
+	test("spends the attempt anyway when no link shows up in time", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+			linksReady: Array.from({ length: 60 }, () => false),
+			launchOutcome: { ok: false, reason: "start_failed" },
+		});
+
+		expect(await runStreamRestoration(h.deps)).toMatchObject({
+			result: "failed",
+			reason: "start_failed",
+		});
+		expect(h.waits).toHaveLength(10);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("waits for the receiver's own network when that is a local one", async () => {
+		plant({ config: { ...SAMPLE_CONFIG, srtla_addr: "192.168.50.10" } });
+		const h = harness({ unsent: true });
+		const { linksReady, ...deps } = h.deps;
+		const entry = { ip: "192.168.50.2", iface: "eth0" } as ReturnType<
+			typeof srtla.genSrtlaBondEntriesForLocalIpAddress
+		>[number];
+		const answers = [[], [], [entry]];
+		const spies = [
+			spyOn(srtla, "genSrtlaIpList").mockReturnValue(["10.64.0.2"]),
+			spyOn(srtla, "genSrtlaBondEntriesForLocalIpAddress").mockImplementation(
+				() => answers.shift() ?? [entry],
+			),
+		];
+		try {
+			expect((await runStreamRestoration(deps)).result).toBe("recovered");
+			expect(h.waits).toHaveLength(2);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
 	test("stays stopped when Stop is pressed while it waits for a link", async () => {
 		plant();
 		const h = harness({
@@ -1155,6 +1194,34 @@ describe("a stream that outlived the CeraUI sending it", () => {
 		expect(output, errors).toContain("health=dead");
 	});
 
+	test("is ended when the engine answers only after the recovery gave up", async () => {
+		// The one attempt is spent, so it is ended and not started again.
+		let state: LifecycleState = "streaming";
+		const stop = spyOn(orchestrator, "stopStreamSession").mockImplementation(
+			async () => {
+				state = "idle";
+				return { result: "stopped" };
+			},
+		);
+		const spies = [
+			stop,
+			spyOn(orchestrator, "reconcileStreamSession").mockImplementation(
+				async () => state,
+			),
+			spyOn(orchestrator, "getStreamSessionSnapshot").mockImplementation(
+				() => ({ state, generation: 0 }),
+			),
+		];
+		try {
+			judgeAdoptedStream();
+			await settleStreamRestoration();
+			expect(stop.mock.calls).toEqual([["sender_loss"]]);
+			expect(String(state)).toBe("idle");
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
 	test("is found by asking for the sender, and ended through the stream's own Stop", async () => {
 		plant();
 		const h = harness({});
@@ -1221,6 +1288,7 @@ describe("the orchestrator commit + stop seams", () => {
 		const armed: number[] = [];
 		const stops: StreamStopCause[] = [];
 		let streaming = false;
+		const seen = { started: 0, adopted: 0 };
 		const orchestrator = createStreamSessionOrchestrator({
 			createAttemptId: () => "att_test",
 			setStreamingStatus: (value) => {
@@ -1229,12 +1297,68 @@ describe("the orchestrator commit + stop seams", () => {
 			getStreamingStatus: () => streaming,
 			stopRuntime: async () => {},
 			queryRuntime: async () => "idle",
+			onOperatorStart: () => {
+				seen.started += 1;
+			},
+			onStreamAdopted: () => {
+				seen.adopted += 1;
+			},
 			onStreamArmed: () => armed.push(1),
 			onStreamStopped: (cause) => stops.push(cause),
 			...overrides,
 		});
-		return { orchestrator, armed, stops };
+		return { orchestrator, armed, stops, seen };
 	}
+
+	test.each([
+		["ui", 1],
+		["remote-control", 1],
+		["restoration", 0],
+		["autostart", 0],
+		["set-profile", 0],
+	] as const)(
+		"a Start from %s that fails replaces the stream before it %i times",
+		async (origin, replaced) => {
+			const h = build();
+			const result = await h.orchestrator.start({
+				origin,
+				launch: async () => {
+					throw new Error("nope");
+				},
+			});
+			expect(result.result).toBe("failed");
+			expect(h.seen.started).toBe(replaced);
+		},
+	);
+
+	test("a Start refused beside a live stream leaves that stream restorable", async () => {
+		const h = build();
+		await h.orchestrator.start({ origin: "autostart", launch: async () => {} });
+		const refused = await h.orchestrator.start({
+			origin: "ui",
+			launch: async () => {},
+		});
+		expect(refused.result).toBe("busy");
+		expect(h.seen.started).toBe(0);
+	});
+
+	test("every adoption is judged once, however late the engine answered", async () => {
+		let answer: EngineRuntimeState = "unknown";
+		const h = build({ queryRuntime: async () => answer });
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(0);
+		answer = "streaming";
+		await h.orchestrator.reconcile();
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(1);
+	});
+
+	test("the person's own Start is not taken for an adoption", async () => {
+		const h = build({ queryRuntime: async () => "streaming" });
+		await h.orchestrator.start({ origin: "ui", launch: async () => {} });
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(0);
+	});
 
 	test("the marker is armed at the outcome gate, once per committed start", async () => {
 		const h = build();

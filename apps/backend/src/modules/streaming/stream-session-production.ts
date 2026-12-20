@@ -10,7 +10,10 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
-import { noteStreamStopped } from "./armed-stream-marker.ts";
+import {
+	clearArmedStreamMarker,
+	noteStreamStopped,
+} from "./armed-stream-marker.ts";
 import { asrcProbeRemainingMs } from "./audio.ts";
 import {
 	broadcastConfigChangePhase,
@@ -154,6 +157,17 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	unmarkStreamingForOta: clearOtaStreamingMarker,
 	onStreamStopped: (cause) => {
 		noteStreamStopped(cause);
+	},
+	// An older stream must not come back once the person chose to start another,
+	// even if that Start fails.
+	onOperatorStart: () => clearArmedStreamMarker(),
+	// Wherever it was adopted, a session without a sender has to be ended.
+	onStreamAdopted: () => {
+		void import("./stream-restoration.ts")
+			.then(({ judgeAdoptedStream }) => judgeAdoptedStream())
+			.catch((error) =>
+				logger.warn("adopted stream was not judged", { error }),
+			);
 	},
 	onStopConfirmed: reportStreamEnded,
 	onStopFailed: () => recordEvent(() => emitEvent("stream_stop_failed", {})),

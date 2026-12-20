@@ -514,8 +514,6 @@ export type RestorationDecision =
  * has to come back and say something authoritative.
  */
 export const RESTORATION_UNKNOWN_DEADLINE_MS = 10_000;
-/** How long a restoration waits for a network link before it spends its attempt. */
-export const RESTORATION_LINK_DEADLINE_MS = 60_000;
 /** Poll cadence inside that window — the orchestrator's own reconcile cadence. */
 export const RESTORATION_POLL_MS = 1_000;
 /**

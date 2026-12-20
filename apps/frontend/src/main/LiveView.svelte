@@ -1400,7 +1400,12 @@ const configRows = $derived<ConfigRow[]>([
 	class="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-6xl"
 	class:short-live={isStreaming}
 >
-	<LiveHeader {isStreaming} stopping={deviceStopping} unconfirmed={streamOutcomeUnknown} />
+	<LiveHeader
+		{isStreaming}
+		stopping={deviceStopping}
+		unconfirmed={streamOutcomeUnknown}
+		dead={getStreamHealthRollup()?.state === 'dead'}
+	/>
 	<span role="status" aria-live="polite" class="sr-only" data-testid="live-stop-status"
 	>{stopRestartRequired
 		? m['live.stopRestartRequired']()

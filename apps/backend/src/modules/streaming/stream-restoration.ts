@@ -26,8 +26,8 @@
  * ONE-SHOT IS THE FEATURE, NOT A LIMITATION. Both outcomes — recovered and
  * failed — write a terminal attempted-state onto the marker they judged. There is
  * no retry, no backoff, and no second chance; a device that cannot restore its
- * stream lands in an honest `idle` with a published reason rather than in a loop
- * nobody asked for. Only a stream that really came back arms a new marker.
+ * stream publishes the reason rather than looping unasked. Only a stream that
+ * really came back arms a new marker.
  *
  * ADOPTION ALWAYS BEATS RESTORATION, FOR A STREAM THAT IS BEING SENT. The
  * runtime-state check runs first, so a session the engine still holds is never
@@ -48,6 +48,7 @@
  */
 
 import type { LifecycleState } from "@ceraui/rpc/schemas";
+import { isLocalIp } from "../../helpers/ip-addresses.ts";
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
 import { emitEvent } from "../events/emit.ts";
@@ -70,7 +71,6 @@ import {
 	defaultArmedStreamMarkerDeps,
 	pinnedLaunchedAudio,
 	RESTORATION_BOUND_MS,
-	RESTORATION_LINK_DEADLINE_MS,
 	RESTORATION_POLL_MS,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
 	type RecoveryFailureReason,
@@ -226,7 +226,6 @@ export interface StreamRestorationDeps {
 	readonly logger: RestorationLogger;
 	readonly pollIntervalMs: number;
 	readonly unknownDeadlineMs: number;
-	readonly linkDeadlineMs: number;
 	/**
 	 * Resolves once modem-mutation replay has finished. It is awaited BEFORE the
 	 * marker is read, not merely before the launch: this path terminalizes its
@@ -464,12 +463,16 @@ function defaultDeps(): StreamRestorationDeps {
 		senderRunning: () => getStreamingProcesses().length > 0,
 		endSession: () => stopStreamSession("sender_loss"),
 		linksReady: async (config) => {
-			const [{ genSrtlaIpList }, { ipv6AloneIsEnough }] = await Promise.all([
+			const [srtla, { ipv6AloneIsEnough }] = await Promise.all([
 				import("./srtla.ts"),
 				import("./streamloop/autostart.ts"),
 			]);
-			if (genSrtlaIpList().length > 0) return true;
 			const slot = managedSlot(config);
+			const address = config.srtla_addr;
+			// A receiver on a local network is reached only from that network.
+			if (slot === undefined && address && isLocalIp(address))
+				return srtla.genSrtlaBondEntriesForLocalIpAddress(address).length > 0;
+			if (srtla.genSrtlaIpList().length > 0) return true;
 			return slot !== undefined && ipv6AloneIsEnough(slot);
 		},
 		launch: defaultLaunch,
@@ -482,7 +485,6 @@ function defaultDeps(): StreamRestorationDeps {
 		logger: defaultLogger,
 		pollIntervalMs: RESTORATION_POLL_MS,
 		unknownDeadlineMs: RESTORATION_UNKNOWN_DEADLINE_MS,
-		linkDeadlineMs: RESTORATION_LINK_DEADLINE_MS,
 		awaitRecovery: awaitRecoveryBarrier,
 	};
 }
@@ -561,7 +563,6 @@ async function runOnce(
 		"./config-change-staging.ts"
 	);
 	let undecidedSince = deps.now();
-	let linklessSince: number | undefined;
 	let ended = false;
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
@@ -651,15 +652,14 @@ async function runOnce(
 
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
 
-		// A backend that just started may not have seen its links yet, and the stream
-		// it ended would have outlived a short outage: do not spend the attempt on one.
-		if (unsent && !(await deps.linksReady(marker.config))) {
-			linklessSince ??= deps.now();
-			if (deps.now() - linklessSince < deps.linkDeadlineMs) {
-				await deps.wait(deps.pollIntervalMs);
-				undecidedSince = deps.now();
-				continue;
-			}
+		// A backend that just started may not have seen its links yet.
+		if (
+			unsent &&
+			undecidedMs < deps.unknownDeadlineMs &&
+			!(await deps.linksReady(marker.config))
+		) {
+			await deps.wait(deps.pollIntervalMs);
+			continue;
 		}
 
 		const launched = await deps.launch(marker.config, current, () => {
@@ -740,6 +740,12 @@ export function runStreamRestoration(
 
 	inflight = run;
 	return run;
+}
+
+/** A session adopted after the last run settled: end it if nothing sends it. */
+export function judgeAdoptedStream(): void {
+	if (inflight === undefined && getStreamingProcesses().length === 0)
+		void runStreamRestoration();
 }
 
 /** Test/teardown seam: resolve once the in-flight run has settled. */

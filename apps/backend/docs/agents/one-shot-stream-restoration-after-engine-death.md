@@ -138,20 +138,26 @@ until the operator pressed Stop and Start. The runner therefore asks
 judged against the running encode, then ends the session with the `sender_loss` stop
 cause and judges the marker like after an engine death. A change still undecided after
 its own 15 s bound keeps the previous settings. Losing only the engine's control
-connection retires the sender too, so it takes the same path.
+connection retires the sender too, so it takes the same path, and
+`judgeAdoptedStream()` covers an engine that answers only after a run settled: every
+adoption is judged, whichever observer made it.
 
 - The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
   then the page shows a stream nobody sends. Health reads `dead` meanwhile
-  (`processExited` is true from boot).
+  (`processExited` is true from boot and after a retirement), and the page shows
+  **Not streaming** and the red health word instead of **Live**; Stop stays available.
 - A stream that was live starts again with the snapshot it ran with, through the
   ordinary launch, so link changes and telemetry work as after any Start. A managed
   stream gets its receiver pair only if the control channel is already back; otherwise
   it returns over IPv4 at once, like autostart, and takes IPv6 links at its next Start.
-- The relaunch waits up to `RESTORATION_LINK_DEADLINE_MS` (60 s) for a network link,
-  since a backend that just started may not have seen its links yet. A restoration
-  after an engine death does not wait: its process already knows them.
+- The relaunch waits inside the 10 s undecided window for a network link, or for the
+  receiver's own network when its address is local, since a backend that just started
+  may not have seen its links yet. A restoration after an engine death does not wait:
+  its process already knows them.
 - No marker, which is what an operator Stop leaves, means it stays stopped. That
-  includes a press the engine's quarantine refuses.
+  includes a press the engine's quarantine refuses. An admitted Start from the page or
+  from remote control clears it too, even when that Start fails: the stream before must
+  not go live in place of the one the person chose.
 - A session the engine will not end is reported as a failed recovery, never joined.
 
 **Restoration fires only when ALL of these hold**, and each is independently
@@ -197,7 +203,7 @@ transaction settling, a stop finishing) waits the same way rather than racing it
 
 **ONE-SHOT IS THE FEATURE.** Each marker gets ONE attempt, and both outcomes write a
 terminal attempted-state onto it. There is no retry and no backoff; a device that
-cannot restore lands in an honest `idle` with a published reason. A restored stream
+cannot restore publishes the reason. A restored stream
 is a new commitment that arms a fresh marker, so the next restart or engine death
 gets its own attempt. Typed events:
 `stream_recovered` / `stream_recovery_failed` (keyed operator copy in all 10

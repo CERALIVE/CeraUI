@@ -68,6 +68,7 @@ import {
 import type { Pipeline } from "../modules/streaming/pipelines.ts";
 import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { retireGenerationResources } from "../modules/streaming/streamloop/session.ts";
 import {
 	AUDIO_SOURCE_PROBE_FAILED,
 	startStream,
@@ -806,5 +807,11 @@ describe("a genuine cold start still falls back to process liveness", () => {
 		expect(sources.processAlive).toBe(false);
 		expect(sources.framesAdvancing).toBe(false);
 		expect(deriveStreamHealth(sources).state).toBe("dead");
+	});
+
+	test("a session whose sender was retired with the engine connection reports dead", async () => {
+		await retireGenerationResources(0);
+
+		expect(collectLivenessSources().processAlive).toBe(false);
 	});
 });

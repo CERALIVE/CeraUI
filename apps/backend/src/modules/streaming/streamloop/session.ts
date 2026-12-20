@@ -36,6 +36,7 @@ import { LocalStopCleanupFailed, type StopRequest } from "../authority-stop.ts";
 import { setPendingAudioFollowAsrc } from "../auto-audio.ts";
 import { clearBindMapReport } from "../bind-map-disposition.ts";
 import { announceBindMapReport } from "../bind-map-notification.ts";
+import { reportStreamProcessExit } from "../health.ts";
 import { stopLinkTelemetry } from "../link-telemetry.ts";
 import { restartSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
@@ -308,6 +309,8 @@ export async function retireGenerationResources(
 	await Promise.all(getStreamingProcesses().map(stopProcessAndWait));
 	// An overlapping retirement can outlive the stopped sender, not its successor.
 	if (sessionResources !== undefined) return;
+	// The engine may still hold the session: nothing sends it any more.
+	reportStreamProcessExit();
 	stopLinkTelemetry();
 	clearBindMapReport();
 	announceBindMapReport();

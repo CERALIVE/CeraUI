@@ -57,6 +57,7 @@ afterEach(() => {
 function session(overrides: Partial<StreamSessionOrchestratorDeps> = {}) {
 	return createStreamSessionOrchestrator({
 		...streamSessionProductionDeps,
+		onStreamAdopted: () => undefined,
 		initialLiveness: "idle",
 		createAttemptId: () => "event-attempt",
 		setStreamingStatus: () => {},

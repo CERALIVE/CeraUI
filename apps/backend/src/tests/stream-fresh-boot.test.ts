@@ -77,6 +77,7 @@ function bootHarness(realProbe = false) {
 	const observation = Promise.withResolvers<"unknown">();
 	const session = createStreamSessionOrchestrator({
 		...streamSessionProductionDeps,
+		onStreamAdopted: () => undefined,
 		createAttemptId: () => "fresh-boot",
 		setStreamingStatus: () => undefined,
 		getStreamingStatus: () => false,

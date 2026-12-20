@@ -276,6 +276,10 @@ export type StreamSessionOrchestratorDeps = {
 	 * restart a stream the operator deliberately ended.
 	 */
 	readonly onStreamStopped?: (cause: StreamStopCause) => void;
+	/** The person's own Start was admitted: it replaces whatever streamed before. */
+	readonly onOperatorStart?: () => void;
+	/** A reconcile took over a session the engine already ran. */
+	readonly onStreamAdopted?: () => void;
 	readonly onStopConfirmed?: (
 		cause: StreamStopCause,
 		durationSec?: number,
@@ -877,6 +881,8 @@ export function createStreamSessionOrchestrator(
 		};
 		active = attempt;
 		request.onAdmitted?.();
+		if (request.origin === "ui" || request.origin === "remote-control")
+			deps.onOperatorStart?.();
 		transition("starting");
 		// D8 may yield even on an idle device. Stop must own this generation
 		// before that await, and a cancelled admission must never mark or launch.
@@ -1708,7 +1714,10 @@ export function createStreamSessionOrchestrator(
 				stream.live = {};
 				adopted = true;
 			}
-			if (adopted) deps.clearStopOutcome?.();
+			if (adopted) {
+				deps.clearStopOutcome?.();
+				deps.onStreamAdopted?.();
+			}
 		}
 		if (runtimeState === "unknown") {
 			if (hold() !== undefined) return ownership.state;

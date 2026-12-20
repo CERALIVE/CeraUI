@@ -68,6 +68,7 @@ export function idleProductionHarness(
 	});
 	const session = createStreamSessionOrchestrator({
 		...streamSessionProductionDeps,
+		onStreamAdopted: () => undefined,
 		createAttemptId: () => `idle-${++id}`,
 		setStreamingStatus: (value) => {
 			live = value;
