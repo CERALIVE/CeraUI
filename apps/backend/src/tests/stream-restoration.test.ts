@@ -40,6 +40,7 @@ import { noteOperatorStopIntent } from "../modules/streaming/operator-stop-inten
 import * as srtla from "../modules/streaming/srtla.ts";
 import {
 	armStreamRestoration,
+	judgeAdoptedStream,
 	type RestorationLaunchOutcome,
 	type RestorationRunOutcome,
 	runStreamRestoration,
@@ -671,6 +672,7 @@ describe("the stop-cause table", () => {
 		["operator", "cleared"],
 		["engine_loss", "preserved"],
 		["reconfigure", "preserved"],
+		["sender_loss", "preserved"],
 	];
 
 	for (const [cause, expected] of causes) {
@@ -732,6 +734,7 @@ type RunHarness = {
 	readonly launches: ArmedStreamConfig[];
 	readonly published: RestorationRunOutcome[];
 	readonly waits: number[];
+	readonly ended: () => number;
 };
 
 function harness(options: {
@@ -739,6 +742,10 @@ function harness(options: {
 	lifecycleStates?: LifecycleState[];
 	launchOutcome?: RestorationLaunchOutcome;
 	stepMs?: number;
+	/** The engine still streams what this process does not send. */
+	unsent?: boolean;
+	linksReady?: boolean[];
+	whileEnding?: () => void;
 }): RunHarness {
 	const launches: ArmedStreamConfig[] = [];
 	const published: RestorationRunOutcome[] = [];
@@ -747,24 +754,43 @@ function harness(options: {
 	const lifecycleStates = [...(options.lifecycleStates ?? ["idle"])];
 	const step = options.stepMs ?? 1_000;
 	let clock = 0;
+	let ended = 0;
+	let lifecycle: LifecycleState | undefined = options.unsent
+		? "streaming"
+		: undefined;
 
 	return {
 		launches,
 		published,
 		waits,
+		ended: () => ended,
 		deps: {
 			marker: markerDeps(),
-			runtimeState: async () =>
-				(runtimeStates.length > 1
-					? runtimeStates.shift()
-					: runtimeStates[0]) as EngineRuntimeState,
+			runtimeState: async () => {
+				const state = (
+					runtimeStates.length > 1 ? runtimeStates.shift() : runtimeStates[0]
+				) as EngineRuntimeState;
+				// A reconcile commits what the engine answered.
+				if (options.unsent)
+					lifecycle = state === "unknown" ? "reconciling" : state;
+				return state;
+			},
 			lifecycleState: () =>
-				(lifecycleStates.length > 1
+				lifecycle ??
+				((lifecycleStates.length > 1
 					? lifecycleStates.shift()
-					: lifecycleStates[0]) as LifecycleState,
+					: lifecycleStates[0]) as LifecycleState),
 			launch: async (config) => {
 				launches.push(config);
 				return options.launchOutcome ?? { ok: true };
+			},
+			senderRunning: () => !options.unsent,
+			linksReady: async () => options.linksReady?.shift() ?? true,
+			endSession: async () => {
+				ended += 1;
+				// Slower than the whole unknown window, as a dead connection makes it.
+				clock += 12_000;
+				options.whileEnding?.();
 			},
 			publish: (outcome) => published.push(outcome),
 			wait: async (ms) => {
@@ -987,6 +1013,237 @@ describe("the runner — adopt vs restore vs neither", () => {
 	});
 });
 
+describe("a stream that outlived the CeraUI sending it", () => {
+	test("is ended and started again with the settings it ran with", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["unknown", "idle"],
+			unsent: true,
+		});
+		const outcome = await runStreamRestoration(h.deps);
+
+		expect(outcome.result).toBe("recovered");
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(1);
+		expect(h.launches[0]).toMatchObject(SAMPLE_CONFIG);
+	});
+
+	test("is ended before the modem recovery it would otherwise be shown through", async () => {
+		plant();
+		const recovery = Promise.withResolvers<void>();
+		const h = harness({
+			unsent: true,
+		});
+		const run = runStreamRestoration({
+			...h.deps,
+			awaitRecovery: () => {
+				expect(h.ended()).toBe(1);
+				expect(h.launches).toHaveLength(0);
+				return recovery.promise;
+			},
+		});
+		recovery.resolve();
+
+		expect((await run).result).toBe("recovered");
+	});
+
+	test("is ended too when the engine answers only after the recovery", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["unknown", "streaming", "idle"],
+			unsent: true,
+		});
+		// The boot reconcile got no answer, so there was nothing to end yet.
+		await h.deps.runtimeState?.();
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("recovered");
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("waits for a network link before it spends its one attempt", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+			linksReady: [false, false, true],
+		});
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("recovered");
+		expect(h.waits).toHaveLength(2);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("spends the attempt anyway when no link shows up in time", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+			linksReady: Array.from({ length: 60 }, () => false),
+			launchOutcome: { ok: false, reason: "start_failed" },
+		});
+
+		expect(await runStreamRestoration(h.deps)).toMatchObject({
+			result: "failed",
+			reason: "start_failed",
+		});
+		expect(h.waits).toHaveLength(10);
+		expect(h.launches).toHaveLength(1);
+	});
+
+	test("waits for the receiver's own network when that is a local one", async () => {
+		plant({ config: { ...SAMPLE_CONFIG, srtla_addr: "192.168.50.10" } });
+		const h = harness({ unsent: true });
+		const { linksReady, ...deps } = h.deps;
+		const entry = { ip: "192.168.50.2", iface: "eth0" } as ReturnType<
+			typeof srtla.genSrtlaBondEntriesForLocalIpAddress
+		>[number];
+		const answers = [[], [], [entry]];
+		const spies = [
+			spyOn(srtla, "genSrtlaIpList").mockReturnValue(["10.64.0.2"]),
+			spyOn(srtla, "genSrtlaBondEntriesForLocalIpAddress").mockImplementation(
+				() => answers.shift() ?? [entry],
+			),
+		];
+		try {
+			expect((await runStreamRestoration(deps)).result).toBe("recovered");
+			expect(h.waits).toHaveLength(2);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
+	test("stays stopped when Stop is pressed while it waits for a link", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+		});
+		const outcome = await runStreamRestoration({
+			...h.deps,
+			linksReady: async () => {
+				noteOperatorStopIntent();
+				noteStreamStopped("operator", markerDeps());
+				return false;
+			},
+		});
+
+		expect(outcome).toEqual({ result: "blocked", reason: "no_marker" });
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("stays stopped when Stop was pressed before CeraUI went away", async () => {
+		plant();
+		noteStreamStopped("operator", markerDeps());
+		const h = harness({
+			unsent: true,
+		});
+
+		expect(await runStreamRestoration(h.deps)).toEqual({
+			result: "blocked",
+			reason: "no_marker",
+		});
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("stays stopped when Stop is pressed while it is being ended", async () => {
+		plant();
+		const h = harness({
+			unsent: true,
+			whileEnding: () => {
+				noteOperatorStopIntent();
+				noteStreamStopped("operator", markerDeps());
+			},
+		});
+
+		expect((await runStreamRestoration(h.deps)).result).toBe("blocked");
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("never gets a second stream beside it when the engine will not end it", async () => {
+		plant();
+		const h = harness({
+			runtimeStates: ["streaming"],
+			unsent: true,
+		});
+		const outcome = await runStreamRestoration(h.deps);
+
+		expect(outcome).toMatchObject({ result: "failed", reason: "start_failed" });
+		expect(h.ended()).toBe(2);
+		expect(h.launches).toHaveLength(0);
+		expect(h.published).toEqual([outcome]);
+	});
+
+	test("reads as dead, not healthy, until something sends it again", async () => {
+		// Only a new process shows what a restarted CeraUI knows about its sender.
+		const script = `
+			const { updateStatus } = await import(${JSON.stringify(join(import.meta.dir, "../modules/streaming/streaming.ts"))});
+			const { getStreamHealth } = await import(${JSON.stringify(join(import.meta.dir, "../modules/streaming/health.ts"))});
+			updateStatus(true);
+			console.log("health=" + getStreamHealth().state);
+			process.exit(0);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			cwd: join(import.meta.dir, "../.."),
+			env: { ...process.env, NODE_ENV: "test" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [output, errors] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		expect(output, errors).toContain("health=dead");
+	});
+
+	test("is ended, not started again, when the engine answers after the attempt was spent", async () => {
+		plant({
+			attempt: {
+				outcome: "failed",
+				reason: "runtime_state_unknown",
+				at: 5,
+				elapsedMs: 10_000,
+				withinBound: true,
+			},
+		});
+		const h = harness({ unsent: true });
+
+		judgeAdoptedStream(h.deps);
+		await settleStreamRestoration();
+
+		expect(h.ended()).toBe(1);
+		expect(h.launches).toHaveLength(0);
+	});
+
+	test("is found by asking for the sender, and ended through the stream's own Stop", async () => {
+		plant();
+		const h = harness({});
+		const { runtimeState, lifecycleState, senderRunning, endSession, ...deps } =
+			h.deps;
+		let state: LifecycleState = "streaming";
+		const stop = spyOn(orchestrator, "stopStreamSession").mockImplementation(
+			async () => {
+				state = "idle";
+				return { result: "stopped" };
+			},
+		);
+		const spies = [
+			stop,
+			spyOn(orchestrator, "reconcileStreamSession").mockImplementation(
+				async () => state,
+			),
+			spyOn(orchestrator, "getStreamSessionSnapshot").mockImplementation(
+				() => ({ state, generation: 0 }),
+			),
+		];
+		try {
+			expect((await runStreamRestoration(deps)).result).toBe("recovered");
+			expect(stop.mock.calls).toEqual([["sender_loss"]]);
+			expect(h.launches).toHaveLength(1);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+});
+
 describe("coexistence with the apply-now config-change marker (todo 14)", () => {
 	test("neither marker reads or writes the other", async () => {
 		const inflightPath = join(markerDir, "config.inflight.json");
@@ -1022,6 +1279,7 @@ describe("the orchestrator commit + stop seams", () => {
 		const armed: number[] = [];
 		const stops: StreamStopCause[] = [];
 		let streaming = false;
+		const seen = { started: 0, adopted: 0 };
 		const orchestrator = createStreamSessionOrchestrator({
 			createAttemptId: () => "att_test",
 			setStreamingStatus: (value) => {
@@ -1030,12 +1288,68 @@ describe("the orchestrator commit + stop seams", () => {
 			getStreamingStatus: () => streaming,
 			stopRuntime: async () => {},
 			queryRuntime: async () => "idle",
+			onOperatorStart: () => {
+				seen.started += 1;
+			},
+			onStreamAdopted: () => {
+				seen.adopted += 1;
+			},
 			onStreamArmed: () => armed.push(1),
 			onStreamStopped: (cause) => stops.push(cause),
 			...overrides,
 		});
-		return { orchestrator, armed, stops };
+		return { orchestrator, armed, stops, seen };
 	}
+
+	test.each([
+		["ui", 1],
+		["remote-control", 1],
+		["restoration", 0],
+		["autostart", 0],
+		["set-profile", 0],
+	] as const)(
+		"a Start from %s that fails replaces the stream before it %i times",
+		async (origin, replaced) => {
+			const h = build();
+			const result = await h.orchestrator.start({
+				origin,
+				launch: async () => {
+					throw new Error("nope");
+				},
+			});
+			expect(result.result).toBe("failed");
+			expect(h.seen.started).toBe(replaced);
+		},
+	);
+
+	test("a Start refused beside a live stream leaves that stream restorable", async () => {
+		const h = build();
+		await h.orchestrator.start({ origin: "autostart", launch: async () => {} });
+		const refused = await h.orchestrator.start({
+			origin: "ui",
+			launch: async () => {},
+		});
+		expect(refused.result).toBe("busy");
+		expect(h.seen.started).toBe(0);
+	});
+
+	test("every adoption is judged once, however late the engine answered", async () => {
+		let answer: EngineRuntimeState = "unknown";
+		const h = build({ queryRuntime: async () => answer });
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(0);
+		answer = "streaming";
+		await h.orchestrator.reconcile();
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(1);
+	});
+
+	test("the person's own Start is not taken for an adoption", async () => {
+		const h = build({ queryRuntime: async () => "streaming" });
+		await h.orchestrator.start({ origin: "ui", launch: async () => {} });
+		await h.orchestrator.reconcile();
+		expect(h.seen.adopted).toBe(0);
+	});
 
 	test("the marker is armed at the outcome gate, once per committed start", async () => {
 		const h = build();

@@ -57,6 +57,7 @@ afterEach(() => {
 function session(overrides: Partial<StreamSessionOrchestratorDeps> = {}) {
 	return createStreamSessionOrchestrator({
 		...streamSessionProductionDeps,
+		onStreamAdopted: () => undefined,
 		initialLiveness: "idle",
 		createAttemptId: () => "event-attempt",
 		setStreamingStatus: () => {},
@@ -371,6 +372,7 @@ test.each([
 						? "unknown"
 						: "idle",
 			lifecycleState: () => "idle",
+			senderRunning: () => scenario.result === "adopted",
 			launch: async () =>
 				scenario.result === "failed"
 					? { ok: false, reason: "start_failed" }

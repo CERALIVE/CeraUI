@@ -276,6 +276,10 @@ export type StreamSessionOrchestratorDeps = {
 	 * restart a stream the operator deliberately ended.
 	 */
 	readonly onStreamStopped?: (cause: StreamStopCause) => void;
+	/** The person's own Start was admitted: it replaces whatever streamed before. */
+	readonly onOperatorStart?: () => void;
+	/** A reconcile took over a session the engine already ran. */
+	readonly onStreamAdopted?: () => void;
 	readonly onStopConfirmed?: (
 		cause: StreamStopCause,
 		durationSec?: number,
@@ -877,6 +881,8 @@ export function createStreamSessionOrchestrator(
 		};
 		active = attempt;
 		request.onAdmitted?.();
+		if (request.origin === "ui" || request.origin === "remote-control")
+			deps.onOperatorStart?.();
 		transition("starting");
 		// D8 may yield even on an idle device. Stop must own this generation
 		// before that await, and a cancelled admission must never mark or launch.
@@ -1310,6 +1316,8 @@ export function createStreamSessionOrchestrator(
 		cause: StreamStopCause,
 		claimRestart?: ClaimRestart,
 	): { readonly flight: Promise<StopResult>; readonly authority: boolean } => {
+		// Even a Stop the quarantine refuses is the person's answer to a restoration.
+		noteStop(cause);
 		const held = hold();
 		if (held?.quarantined)
 			return {
@@ -1319,7 +1327,6 @@ export function createStreamSessionOrchestrator(
 		// A retry is another reader of the unresolved Stop, not another Stop
 		// dispatch. Never reinterpret the original legacy reply as current Idle.
 		if (held?.legacy !== undefined) {
-			noteStop(cause);
 			const flight = reconcileStopHold(() => true).then(
 				(kind): StopResult =>
 					kind === "matched"
@@ -1332,7 +1339,6 @@ export function createStreamSessionOrchestrator(
 			);
 			return { flight, authority: false };
 		}
-		noteStop(cause);
 		const pending = flight();
 		if (pending !== undefined)
 			return {
@@ -1708,7 +1714,10 @@ export function createStreamSessionOrchestrator(
 				stream.live = {};
 				adopted = true;
 			}
-			if (adopted) deps.clearStopOutcome?.();
+			if (adopted) {
+				deps.clearStopOutcome?.();
+				deps.onStreamAdopted?.();
+			}
 		}
 		if (runtimeState === "unknown") {
 			if (hold() !== undefined) return ownership.state;

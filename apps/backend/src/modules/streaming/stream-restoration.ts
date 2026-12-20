@@ -24,26 +24,31 @@
  * is launched, and WHAT the operator is told about it.
  *
  * ONE-SHOT IS THE FEATURE, NOT A LIMITATION. Both outcomes — recovered and
- * failed — write a terminal attempted-state onto the marker before anything
- * else, so the answer to "what happens if the backend restarts again" is always
- * "nothing". There is no retry, no backoff, and no second chance; a device that
- * cannot restore its stream lands in an honest `idle` with a published reason
- * rather than in a loop nobody asked for.
+ * failed — write a terminal attempted-state onto the marker they judged. There is
+ * no retry, no backoff, and no second chance; a device that cannot restore its
+ * stream publishes the reason rather than looping unasked. Only a stream that
+ * really came back arms a new marker.
  *
- * ADOPTION ALWAYS BEATS RESTORATION. The runtime-state check runs first and
- * short-circuits, so a backend-only restart against a still-streaming engine
- * adopts that session and never launches a second one. That is the whole reason
- * the check is not "did we leave a marker behind" — a marker survives a backend
- * restart exactly as it survives an engine death, and only the engine can say
- * which of the two happened.
+ * ADOPTION ALWAYS BEATS RESTORATION, FOR A STREAM THAT IS BEING SENT. The
+ * runtime-state check runs first, so a session the engine still holds is never
+ * joined by a second one. That is the whole reason the check is not "did we leave
+ * a marker behind" — a marker survives a backend restart exactly as it survives an
+ * engine death, and only the engine can say which of the two happened.
  *
- * THE RUN IS SELF-SERIALISING. Three seams trigger it — the engine-loss
- * retirement, backend boot, and the engine-reconnect heal — and they overlap in
- * practice. A second caller JOINS the in-flight run instead of racing it, which
+ * A BACKEND RESTART LEAVES A STREAM NOBODY SENDS. `srtla_send` is this process's
+ * child and dies with it, while the engine, its own systemd service, keeps encoding
+ * into a port nobody listens on. Such a session is ended, then the marker is judged
+ * like after an engine death: the stream that was live starts again, and one whose
+ * operator pressed Stop, which cleared the marker, stays stopped.
+ *
+ * THE RUN IS SELF-SERIALISING. Four seams trigger it — the engine-loss
+ * retirement, backend boot, the engine-reconnect heal, and every adoption — and
+ * they overlap in practice. A second caller JOINS the in-flight run instead of racing it, which
  * is what makes a repeatedly-firing reconnect hook harmless.
  */
 
 import type { LifecycleState } from "@ceraui/rpc/schemas";
+import { isLocalIp } from "../../helpers/ip-addresses.ts";
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
 import { emitEvent } from "../events/emit.ts";
@@ -69,6 +74,7 @@ import {
 	RESTORATION_POLL_MS,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
 	type RecoveryFailureReason,
+	type RestorationDecision,
 	readArmedStreamMarker,
 	writeArmedStreamMarker,
 } from "./armed-stream-marker.ts";
@@ -78,8 +84,10 @@ import { managedSlot } from "./start-config-merge.ts";
 import {
 	getStreamSessionSnapshot,
 	reconcileStreamSession,
+	stopStreamSession,
 } from "./stream-session-orchestrator.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
+import { getStreamingProcesses } from "./streamloop/process-runner.ts";
 
 /**
  * The stream-defining slice of the launched config, captured verbatim.
@@ -203,6 +211,10 @@ export interface StreamRestorationDeps {
 	readonly marker: ArmedStreamMarkerDeps;
 	readonly runtimeState: () => Promise<EngineRuntimeState>;
 	readonly lifecycleState: () => LifecycleState;
+	readonly senderRunning: () => boolean;
+	readonly endSession: () => Promise<unknown>;
+	/** Whether a launch of this stream has a link to use right now. */
+	readonly linksReady: (config: ArmedStreamConfig) => Promise<boolean>;
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
@@ -411,7 +423,7 @@ function defaultPublish(outcome: RestorationRunOutcome): void {
 		notificationBroadcast(
 			"stream_recovered",
 			"success",
-			"The stream was restored after the streaming engine restarted.",
+			"The stream was restored automatically.",
 			10,
 			false,
 			true,
@@ -430,7 +442,7 @@ function defaultPublish(outcome: RestorationRunOutcome): void {
 	notificationBroadcast(
 		"stream_recovery_failed",
 		"error",
-		"The stream could not be restored after the streaming engine restarted. Open Settings → System Logs for details.",
+		"The stream could not be restored. Open Settings → System Logs for details.",
 		0,
 		true,
 		true,
@@ -448,6 +460,21 @@ function defaultDeps(): StreamRestorationDeps {
 			return state === "idle" || state === "streaming" ? state : "unknown";
 		},
 		lifecycleState: () => getStreamSessionSnapshot().state,
+		senderRunning: () => getStreamingProcesses().length > 0,
+		endSession: () => stopStreamSession("sender_loss"),
+		linksReady: async (config) => {
+			const [srtla, { ipv6AloneIsEnough }] = await Promise.all([
+				import("./srtla.ts"),
+				import("./streamloop/autostart.ts"),
+			]);
+			const slot = managedSlot(config);
+			const address = config.srtla_addr;
+			// A receiver on a local network is reached only from that network.
+			if (slot === undefined && address && isLocalIp(address))
+				return srtla.genSrtlaBondEntriesForLocalIpAddress(address).length > 0;
+			if (srtla.genSrtlaIpList().length > 0) return true;
+			return slot !== undefined && ipv6AloneIsEnough(slot);
+		},
 		launch: defaultLaunch,
 		publish: defaultPublish,
 		wait: (ms) =>
@@ -500,34 +527,76 @@ function recordAttempt(
 
 let inflight: Promise<RestorationRunOutcome> | undefined;
 
+async function judgePendingChange(): Promise<void> {
+	const { runInflightConfigChangeReconciliation } = await import(
+		"./config-change-reconcile-wiring.ts"
+	);
+	await runInflightConfigChangeReconciliation();
+}
+
+/** End a session the engine holds but nothing sends; whether there was one. */
+async function endUnsentStream(deps: StreamRestorationDeps): Promise<boolean> {
+	const unsent = () =>
+		!deps.senderRunning() && deps.lifecycleState() === "streaming";
+	if (!unsent()) return false;
+	// Only the running encode can tell whether an Apply cut short took effect. One
+	// still undecided after its own bound keeps the previous settings.
+	await judgePendingChange();
+	if (!unsent()) return false;
+	deps.logger.warn(
+		"stream restoration: the engine is streaming but nothing sends it — ending it",
+		{ module: "streaming" },
+	);
+	await deps.endSession();
+	return true;
+}
+
 async function runOnce(
 	deps: StreamRestorationDeps,
 ): Promise<RestorationRunOutcome> {
 	const current = captureOperatorStopIntent();
+	const startedAt = deps.now();
+	// Ending needs no modem, and until it is done the page shows a stream nobody sends.
+	let unsent = await endUnsentStream(deps);
 	await deps.awaitRecovery();
 	const { captureRecoveryPending, inputSwitchPending } = await import(
 		"./config-change-staging.ts"
 	);
-	const startedAt = deps.now();
+	let undecidedSince = deps.now();
+	let ended = false;
 	for (;;) {
 		const runtimeState = await deps.runtimeState();
 		const marker = readArmedStreamMarker(deps.marker);
 		if (marker !== undefined && !current())
 			return { result: "blocked", reason: "start_cancelled" };
-		const decision = decideStreamRestoration({
+		const undecidedMs = deps.now() - undecidedSince;
+		let decision: RestorationDecision = decideStreamRestoration({
 			marker,
 			runtimeState,
 			lifecycleState: deps.lifecycleState(),
 			currentBootId: deps.marker.readBootId(),
-			elapsedMs: deps.now() - startedAt,
+			elapsedMs: undecidedMs,
 			unknownDeadlineMs: deps.unknownDeadlineMs,
 		});
 
 		if (decision.action === "adopt") {
-			deps.logger.info(
-				"stream restoration: the engine is already streaming — adopted, not restored",
-			);
-			return { result: "adopted" };
+			if (deps.senderRunning()) {
+				deps.logger.info(
+					"stream restoration: the engine is already streaming — adopted, not restored",
+				);
+				return { result: "adopted" };
+			}
+			if (!ended) {
+				// The engine answered only now, or did not end it the first time.
+				ended = true;
+				unsent = (await endUnsentStream(deps)) || unsent;
+				undecidedSince = deps.now();
+				continue;
+			}
+			decision = {
+				action: undecidedMs < deps.unknownDeadlineMs ? "wait" : "give_up",
+				reason: "start_failed",
+			};
 		}
 
 		if (decision.action === "blocked") {
@@ -549,14 +618,11 @@ async function runOnce(
 		// engine cannot settle an Apply, and reconnect may retire it independently.
 		if (captureRecoveryPending() || inputSwitchPending()) {
 			if (decision.action === "restore" && captureRecoveryPending()) {
-				const { runInflightConfigChangeReconciliation } = await import(
-					"./config-change-reconcile-wiring.ts"
-				);
-				await runInflightConfigChangeReconciliation();
+				await judgePendingChange();
 				// Settlement can update the armed config or race an operator Stop.
 				if (!captureRecoveryPending()) continue;
 			}
-			if (deps.now() - startedAt >= deps.unknownDeadlineMs)
+			if (deps.now() - undecidedSince >= deps.unknownDeadlineMs)
 				return { result: "blocked", reason: "change_settling" };
 			await deps.wait(deps.pollIntervalMs);
 			continue;
@@ -586,6 +652,16 @@ async function runOnce(
 
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
 
+		// A backend that just started may not have seen its links yet.
+		if (
+			unsent &&
+			undecidedMs < deps.unknownDeadlineMs &&
+			!(await deps.linksReady(marker.config))
+		) {
+			await deps.wait(deps.pollIntervalMs);
+			continue;
+		}
+
 		const launched = await deps.launch(marker.config, current, () => {
 			const latest = readArmedStreamMarker(deps.marker);
 			if (latest?.armedAt !== marker.armedAt) return undefined;
@@ -604,7 +680,7 @@ async function runOnce(
 		const attemptElapsedMs = deps.now() - startedAt;
 		if (launched.ok) {
 			recordAttempt(deps, marker, "recovered", attemptElapsedMs);
-			deps.logger.warn("stream restored after an engine restart", {
+			deps.logger.warn("stream restored", {
 				module: "streaming",
 				elapsedMs: attemptElapsedMs,
 				boundMs: RESTORATION_BOUND_MS,
@@ -664,6 +740,13 @@ export function runStreamRestoration(
 
 	inflight = run;
 	return run;
+}
+
+/** A session adopted after the last run settled: end it if nothing sends it. */
+export function judgeAdoptedStream(
+	overrides: Partial<StreamRestorationDeps> = {},
+): void {
+	if (inflight === undefined) void runStreamRestoration(overrides);
 }
 
 /** Test/teardown seam: resolve once the in-flight run has settled. */

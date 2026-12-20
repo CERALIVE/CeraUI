@@ -222,6 +222,7 @@ async function runScenario(spec: (typeof cases)[number], throwing: boolean) {
 									? "streaming"
 									: "idle",
 						lifecycleState: () => h.session.snapshot().state,
+						senderRunning: () => true,
 						awaitRecovery: async () => {},
 						now: () => 10000,
 						unknownDeadlineMs: 0,

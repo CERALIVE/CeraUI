@@ -84,6 +84,7 @@ export function eventRecording(
 	);
 	const session = createStreamSessionOrchestrator({
 		...production,
+		onStreamAdopted: () => undefined,
 		initialLiveness: "idle",
 		createAttemptId: () => "containment-attempt",
 		getStreamingStatus: streaming.getIsStreaming,

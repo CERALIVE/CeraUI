@@ -246,7 +246,7 @@ describe('event producer registry', () => {
 
 	test('typed enums reject invented values and retain all existing alternatives', () => {
 		for (const [schema, values] of [
-			[streamStopCauseSchema, ['operator', 'engine_loss', 'reconfigure']],
+			[streamStopCauseSchema, ['operator', 'engine_loss', 'reconfigure', 'sender_loss']],
 			[
 				recoveryFailureReasonSchema,
 				[

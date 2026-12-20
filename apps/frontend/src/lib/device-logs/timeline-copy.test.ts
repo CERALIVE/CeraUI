@@ -69,6 +69,11 @@ describe("eventCopy: a detail sentence for every code", () => {
 			t.stream_stopped.detail.reconfigure,
 		],
 		[
+			"stream_stopped",
+			{ cause: "sender_loss" },
+			t.stream_stopped.detail.sender_loss,
+		],
+		[
 			"stream_stop_failed",
 			{},
 			"The device couldn't finish stopping the stream.",

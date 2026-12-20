@@ -405,9 +405,8 @@ if (!shouldUseMocks()) {
 	// second or two from now), and that must not delay the rest of boot.
 	void runInflightConfigChangeReconciliation();
 	// The backend-restart half of restoration. `reconcileStreamSession()` above
-	// has already adopted an engine session that outlived this process, so the
-	// run sees `streaming` and correctly declines — a backend-only restart can
-	// never produce a second session.
+	// has already adopted an engine session that outlived this process. Its sender
+	// did not, so the run ends that session and starts the stream again.
 	void runStreamRestoration();
 } else {
 	noteStreamReconciliationCompleted(); // mock mode has no engine to adopt

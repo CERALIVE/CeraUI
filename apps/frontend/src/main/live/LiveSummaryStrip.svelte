@@ -37,6 +37,8 @@ interface Props {
 	audioPending?: string | undefined;
 	/** Show the read-only "Embedded audio" copy instead of a device label. */
 	audioEmbedded?: boolean;
+	/** Nothing is being sent: keep the settings, drop the "Now streaming" claim. */
+	dead?: boolean;
 	onOpenAudioSettings?: () => void;
 }
 
@@ -46,6 +48,7 @@ const {
 	audioCurrent = undefined,
 	audioPending = undefined,
 	audioEmbedded = false,
+	dead = false,
 	onOpenAudioSettings,
 }: Props = $props();
 
@@ -84,16 +87,18 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 </script>
 
 <div
-	class="border-primary/25 bg-primary/5 space-y-2 rounded-xl border px-4 py-3"
+	class={['space-y-2 rounded-xl border px-4 py-3', dead ? 'bg-card' : 'border-primary/25 bg-primary/5']}
 	data-testid="live-summary-strip"
 >
 	<div class="flex flex-wrap items-center gap-2">
-		<span class="inline-flex items-center gap-1.5">
-			<span aria-hidden={true} class="bg-primary size-1.5 animate-pulse rounded-full"></span>
-			<span class="text-primary text-[0.65rem] font-semibold tracking-wide uppercase">
-				{m["live.summary.nowStreaming"]()}
+		{#if !dead}
+			<span class="inline-flex items-center gap-1.5">
+				<span aria-hidden={true} class="bg-primary size-1.5 animate-pulse rounded-full"></span>
+				<span class="text-primary text-[0.65rem] font-semibold tracking-wide uppercase">
+					{m["live.summary.nowStreaming"]()}
+				</span>
 			</span>
-		</span>
+		{/if}
 		{#if onOpenAudioSettings}
 			<Button class="ms-auto min-h-11" onclick={onOpenAudioSettings} size="sm" variant="ghost">
 				{m["general.audioSettings"]()}

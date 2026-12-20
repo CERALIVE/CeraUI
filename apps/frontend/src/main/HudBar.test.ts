@@ -8,7 +8,7 @@
  * status-wording node (the consolidated verdict line), never the deleted
  * standalone Status row or the old lifecycle wording in the sheet description.
  */
-import { setLocale } from "@ceraui/i18n/svelte";
+import { m, setLocale } from "@ceraui/i18n/svelte";
 import {
 	fireEvent,
 	render,
@@ -299,6 +299,21 @@ describe("HudBar bitrate — measured takes the headline, setpoint is 'Target'",
 		const target = screen.getByTestId("hud-bitrate-target");
 		expect(target.textContent).toContain("Target");
 		expect(target.textContent).toContain("4.1");
+	});
+
+	it("never says Live while the sender is dead: the red health word stands alone", () => {
+		state.hud = makeHud({ isStreaming: true, bitrateKbps: 4200 });
+		state.health = "dead";
+		render(HudBar);
+
+		const trigger = document.querySelector("[data-hud-region]");
+		expect(trigger?.textContent).not.toContain(m["hud.live"]());
+		expect(trigger?.textContent).not.toContain(m["hud.idle"]());
+		const badge = trigger?.querySelector("[aria-labelledby]") ?? trigger;
+		const names = badge?.getAttribute("aria-labelledby")?.split(" ") ?? [];
+		expect(
+			names.map((id) => document.getElementById(id)?.textContent?.trim()),
+		).toEqual([m["hud.healthDead"]()]);
 	});
 
 	it("relabels the heading 'Target' when no measurement is available", async () => {

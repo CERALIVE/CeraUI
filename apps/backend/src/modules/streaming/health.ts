@@ -191,7 +191,8 @@ function collectMockLiveness(): LivenessSources {
 // Set when a supervised streaming process exits unexpectedly. Per ADR-0005,
 // streamloop observes the exit and marks the stream dead — it never respawns
 // (systemd is the sole restart authority). Cleared when a new stream starts.
-let processExited = false;
+// True from boot: a stream found running then lost its sender with the last process.
+let processExited = true;
 
 export function reportStreamProcessExit(): void {
 	processExited = true;

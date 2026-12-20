@@ -40,6 +40,21 @@ describe("LiveHeader — demoted to title + live-state chip (T12)", () => {
 		const { getByText } = render(LiveHeader, { props: { isStreaming: true } });
 		expect(getByText(m["live.streamingActive"]())).toBeTruthy();
 	});
+
+	it("does not say Streaming while the sender is dead", () => {
+		const { getByText, queryByText } = render(LiveHeader, {
+			props: { isStreaming: true, dead: true },
+		});
+		expect(getByText(m["live.notStreaming"]())).toBeTruthy();
+		expect(queryByText(m["live.streamingActive"]())).toBeNull();
+	});
+
+	it("says Stopping while a dead stream is being stopped", () => {
+		const { getByText } = render(LiveHeader, {
+			props: { isStreaming: true, dead: true, stopping: true },
+		});
+		expect(getByText(m["live.stopping"]())).toBeTruthy();
+	});
 });
 
 describe("LiveView empty state — destination-first copy contract (T12)", () => {

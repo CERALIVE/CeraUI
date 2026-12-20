@@ -157,6 +157,7 @@ const audioSourceLost = $derived(isSelectedAudioLost(config?.asrc, getStatus()?.
 // so an operator on the Live cockpit saw nothing at all. Distinct from
 // `audioSourceLost`/`activeSourceLost`: the device never left, it went quiet.
 const videoSignalLost = $derived(isVideoSignalLost(getStreamHealthRollup()));
+const streamDead = $derived(getStreamHealthRollup()?.state === 'dead');
 
 // Streaming optimism state (Task 6): reflects user intent immediately on click.
 const streamingOptimismState = $derived(getStreamingOptimismState());
@@ -1400,7 +1401,12 @@ const configRows = $derived<ConfigRow[]>([
 	class="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-6xl"
 	class:short-live={isStreaming}
 >
-	<LiveHeader {isStreaming} stopping={deviceStopping} unconfirmed={streamOutcomeUnknown} />
+	<LiveHeader
+		{isStreaming}
+		stopping={deviceStopping}
+		unconfirmed={streamOutcomeUnknown}
+		dead={streamDead}
+	/>
 	<span role="status" aria-live="polite" class="sr-only" data-testid="live-stop-status"
 	>{stopRestartRequired
 		? m['live.stopRestartRequired']()
@@ -1542,6 +1548,7 @@ const configRows = $derived<ConfigRow[]>([
 			measuredBitrateKbps={liveBitrate.measuredKbps ?? undefined}
 			{audioSourceLost}
 			{videoSignalLost}
+			{streamDead}
 			{isStreaming}
 			optimismState={deviceStopping ? 'stopping' : streamingOptimismState}
 			{summaryMode}

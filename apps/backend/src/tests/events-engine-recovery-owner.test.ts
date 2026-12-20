@@ -45,6 +45,7 @@ function harness(
 	let now = 0;
 	const session = owner.createStreamSessionOrchestrator({
 		...streamSessionProductionDeps,
+		onStreamAdopted: () => undefined,
 		initialLiveness: initial ? "unknown" : "idle",
 		queryRuntime: async () => runtime,
 		markStreamingForOta: () => true,

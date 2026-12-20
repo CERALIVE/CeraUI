@@ -25,14 +25,16 @@ import {
 	describe,
 	expect,
 	onTestFinished,
+	spyOn,
 	test,
 } from "bun:test";
+// The orchestrator and its production wiring import each other: it goes first.
+import "../modules/streaming/stream-session-orchestrator.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SenderStats } from "@ceraui/srtla-send/control";
 import { z } from "zod";
-
 import { getConfig } from "../modules/config.ts";
 import {
 	getActiveEncodeLiveness,
@@ -51,6 +53,7 @@ import {
 	collectLivenessSources,
 	deriveStreamHealth,
 	FRAMES_FRESHNESS_MS,
+	HEALTH_EVENT_TYPE,
 	reportStreamProcessExit,
 	resetHealthBroadcastState,
 	setHealthClockForTest,
@@ -67,11 +70,14 @@ import {
 } from "../modules/streaming/link-telemetry.ts";
 import type { Pipeline } from "../modules/streaming/pipelines.ts";
 import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
+import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { retireGenerationResources } from "../modules/streaming/streamloop/session.ts";
 import {
 	AUDIO_SOURCE_PROBE_FAILED,
 	startStream,
 } from "../modules/streaming/streamloop/start-stream.ts";
+import * as events from "../rpc/events.ts";
 import { networkEventsFixture } from "./events-network-fixture.ts";
 
 type SocketHandlers = {
@@ -806,5 +812,49 @@ describe("a genuine cold start still falls back to process liveness", () => {
 		expect(sources.processAlive).toBe(false);
 		expect(sources.framesAdvancing).toBe(false);
 		expect(deriveStreamHealth(sources).state).toBe("dead");
+	});
+
+	const healthSent = (sent: ReturnType<typeof spyOn>) =>
+		sent.mock.calls
+			.filter(([type]) => type === HEALTH_EVENT_TYPE)
+			.map(([, health]) => (health as { state: string }).state);
+
+	test("the page hears dead together with an adopted stream nobody sends", () => {
+		reportStreamProcessExit();
+		resetHealthBroadcastState();
+		const sent = spyOn(events, "broadcast");
+		try {
+			streamSessionProductionDeps.onStreamAdopted?.();
+			expect(healthSent(sent)).toEqual(["dead"]);
+		} finally {
+			sent.mockRestore();
+		}
+	});
+
+	test("losing the engine connection reports the retired sender dead at once", async () => {
+		resetHealthBroadcastState();
+		const sent = spyOn(events, "broadcast");
+		try {
+			const retired = streamSessionProductionDeps.retireRuntime?.(0);
+			expect(healthSent(sent)).toEqual(["dead"]);
+			await retired;
+		} finally {
+			sent.mockRestore();
+		}
+	});
+
+	test("an operator Stop never reports its own retired sender as a failure", async () => {
+		resetHealthBroadcastState();
+		const sent = spyOn(events, "broadcast");
+		try {
+			await retireGenerationResources(0);
+			// The heartbeat lands before the engine confirms the Stop.
+			broadcastHealthIfChanged();
+			streamSessionProductionDeps.setStreamingStatus(false);
+			expect(healthSent(sent)).not.toContain("dead");
+			expect(healthSent(sent).at(-1)).toBe("idle");
+		} finally {
+			sent.mockRestore();
+		}
 	});
 });

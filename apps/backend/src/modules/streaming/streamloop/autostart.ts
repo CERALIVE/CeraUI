@@ -88,7 +88,8 @@ export async function checkAutoStartStream(current: () => boolean) {
 }
 
 /** IPv6 alone is enough only once the sender and the hub both confirmed pairs. */
-async function ipv6AloneIsEnough(slot: string): Promise<boolean> {
+export async function ipv6AloneIsEnough(slot: string): Promise<boolean> {
+	if (sourceOptions().length === 0) return false;
 	const { pairedRelayReady } = await import("../../remote-control/channel.ts");
 	return pairedRelayReady(slot);
 }
@@ -111,7 +112,7 @@ export async function autoStartStream(
 	const slot = managedSlot(getConfig());
 	if (
 		genSrtlaIpList().length < 1 &&
-		!(slot && sourceOptions().length > 0 && (await ipv6AloneIsEnough(slot)))
+		!(slot && (await ipv6AloneIsEnough(slot)))
 	) {
 		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
 			setTimeout(

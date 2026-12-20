@@ -18,6 +18,8 @@
  * (deriveActiveSummary + resolvedAudioLabel), so this is a real end-to-end proof of
  * the current-vs-pending distinction, not just markup.
  */
+
+import { m } from "@ceraui/i18n/svelte";
 import type {
 	ActiveEncode,
 	AudioSource,
@@ -68,6 +70,7 @@ function strip(
 		audioCurrent: string | undefined;
 		audioPending: string | undefined;
 		audioEmbedded: boolean;
+		dead: boolean;
 	}> = {},
 ) {
 	const summary: ActiveSummary = over.summary ?? {
@@ -87,6 +90,7 @@ function strip(
 			audioCurrent: over.audioCurrent,
 			audioPending: over.audioPending,
 			audioEmbedded: over.audioEmbedded ?? false,
+			dead: over.dead,
 		},
 	});
 }
@@ -121,6 +125,25 @@ describe("LiveSummaryStrip — full activeEncode summary", () => {
 		expect(liveValue(container, "transport")).toBe("SRTLA");
 		expect(liveValue(container, "destination")).toBe("CeraLive Cloud");
 		expect(container.textContent).not.toContain("undefined");
+	});
+});
+
+describe("LiveSummaryStrip — nothing is being sent", () => {
+	it("keeps the settings but drops the Now streaming claim", () => {
+		const summary = deriveActiveSummary(
+			{ source: "cam-1", video_codec: "h264" } as ConfigMessage,
+			null,
+			undefined,
+			[captureSource("cam-1", "USB Cam")],
+		);
+		const claim = m["live.summary.nowStreaming"]();
+		const live = strip({ summary });
+		expect(live.container.textContent).toContain(claim);
+		live.unmount();
+
+		const { container } = strip({ summary, dead: true });
+		expect(container.textContent).not.toContain(claim);
+		expect(liveValue(container, "source")).toBe("USB Cam");
 	});
 });
 

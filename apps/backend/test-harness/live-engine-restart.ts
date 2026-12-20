@@ -7,6 +7,7 @@ import {
 	stopEngineReconnect,
 } from "../src/modules/streaming/engine-reconnect.ts";
 import { reconcileStreamSession } from "../src/modules/streaming/stream-session-orchestrator.ts";
+import { spawnStreamingLoop } from "../src/modules/streaming/streamloop/process-runner.ts";
 import { createWebSocketHandler } from "../src/rpc/adapter.ts";
 import { initSocketData } from "../src/rpc/context.ts";
 import { setPasswordHash } from "../src/rpc/state/password.ts";
@@ -99,6 +100,8 @@ function listen(streaming: boolean, snapshots: boolean) {
 
 const received: unknown[] = [];
 const pending = new Map<string, (value: unknown) => void>();
+// A healthy stream has a sender; without one it is ended, not adopted.
+const sender = spawnStreamingLoop({ command: "sleep", role: "srtla_send" }, ["60"], () => undefined);
 const server = Bun.serve<SocketData>({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -187,6 +190,7 @@ try {
 	})}`);
 } finally {
 	stopEngineReconnect();
+	sender.proc.kill();
 	for (const handle of timers.keys()) clearTimeout(handle);
 	ws.close();
 	engine.stop(true);

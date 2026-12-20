@@ -1,5 +1,6 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
+import CircleXIcon from '@lucide/svelte/icons/circle-x';
 
 interface Props {
 	isStreaming: boolean;
@@ -11,9 +12,11 @@ interface Props {
 	 * role=status statement of what the device knows.
 	 */
 	unconfirmed?: boolean;
+	/** The session is open but its sender is dead, so nothing is being sent. */
+	dead?: boolean;
 }
 
-const { isStreaming, stopping = false, unconfirmed = false }: Props = $props();
+const { isStreaming, stopping = false, unconfirmed = false, dead = false }: Props = $props();
 </script>
 
 <!-- Header: stream status + title only (T12 demotion). The server destination now
@@ -24,7 +27,14 @@ const { isStreaming, stopping = false, unconfirmed = false }: Props = $props();
      a shown chip makes the subtitle screen-reader only and the title yields, so
      the chip keeps its whole label in every locale. -->
 <header class="flex items-center gap-3" class:short-live={isStreaming && !unconfirmed}>
-	{#if isStreaming}
+	{#if isStreaming && dead && !stopping}
+		<span
+			class="border-status-error/30 bg-status-error/10 text-status-error flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold tracking-wide uppercase"
+		>
+			<CircleXIcon class="size-3.5 shrink-0" aria-hidden="true" />
+			{m["live.notStreaming"]()}
+		</span>
+	{:else if isStreaming}
 		<span
 			class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold tracking-wide uppercase"
 			style="color: var(--status-live); border-color: color-mix(in oklab, var(--status-live) 40%, transparent); background-color: color-mix(in oklab, var(--status-live) 12%, transparent);"

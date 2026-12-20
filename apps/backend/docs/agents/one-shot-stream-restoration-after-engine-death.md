@@ -64,8 +64,7 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
 - **It follows network changes like a Start.** The launch registers the same
   `followNetworkChanges` listener as `session.start`, so an adapter that appears
   later is published and the sender reloaded. A refused launch or a retired
-  session removes it. A backend restart that only adopts a running stream does
-  not register it.
+  session removes it.
 - **Only fields the engine proves it applied follow it** (per cerastream source):
   `set-bitrate`, the ceiling unless `source-fixed`; `reload-config` with no live
   target, the ceiling only when `bitrate_control` is `encoder`, the failover policy
@@ -123,13 +122,44 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   engine re-issues `cs-1` for a DIFFERENT session — comparing them would be worse
   than not comparing them.
 
-**ADOPTION WINS, UNCONDITIONALLY AND FIRST.** The runtime-state check runs ahead
-of every marker gate and short-circuits: if the engine reports ANY streaming
-session it is adopted via the existing `reconcile()` path and restoration does
-not happen. This is what makes a backend-only restart safe — a marker survives a
-backend restart exactly as it survives an engine death, and only the engine can
-say which occurred. Asking about the marker first is how a device ends up with
-two sessions.
+**ADOPTION WINS FIRST, FOR A STREAM THIS PROCESS SENDS.** The runtime-state check
+runs ahead of every marker gate: if the engine reports ANY streaming session, no
+second one is ever launched beside it. With a live sender the session is adopted via
+the existing `reconcile()` path and restoration does not happen. A marker survives a
+backend restart exactly as it survives an engine death, and only the engine can say
+which occurred. Asking about the marker first is how a device ends up with two
+sessions.
+
+**A STREAM NOBODY SENDS IS ENDED, THEN JUDGED.** `srtla_send` is a child of the
+backend and dies with it, on a restart as on a crash, while the engine keeps encoding
+into a port nobody listens on. Adopting that session showed "streaming" with no video
+until the operator pressed Stop and Start. The runner therefore asks
+`getStreamingProcesses()` and, with no sender, first lets a config change cut short be
+judged against the running encode, then ends the session with the `sender_loss` stop
+cause and judges the marker like after an engine death. A change still undecided after
+its own 15 s bound keeps the previous settings. Losing only the engine's control
+connection retires the sender too, so it takes the same path, and
+`judgeAdoptedStream()` covers an engine that answers only after a run settled: every
+adoption is judged, whichever observer made it.
+
+- The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
+  then the page shows a stream nobody sends. Health reads `dead` meanwhile
+  (`processExited` is true from boot and once the engine connection is lost, never for
+  an operator Stop's own sweep), it is sent with the adopted status, and the page shows
+  **Not streaming** and the red health word instead of **Live**; Stop stays available.
+- A stream that was live starts again with the snapshot it ran with, through the
+  ordinary launch, so link changes and telemetry work as after any Start. A managed
+  stream gets its receiver pair only if the control channel is already back; otherwise
+  it returns over IPv4 at once, like autostart, and takes IPv6 links at its next Start.
+- The relaunch waits inside the 10 s undecided window for a network link, or for the
+  receiver's own network when its address is local, since a backend that just started
+  may not have seen its links yet. A restoration after an engine death does not wait:
+  its process already knows them.
+- No marker, which is what an operator Stop leaves, means it stays stopped. That
+  includes a press the engine's quarantine refuses. An admitted Start from the page or
+  from remote control clears it too, even when that Start fails: the stream before must
+  not go live in place of the one the person chose.
+- A session the engine will not end is reported as a failed recovery, never joined.
 
 **Restoration fires only when ALL of these hold**, and each is independently
 blocking (one test per condition, each proven load-bearing by neutering it):
@@ -142,7 +172,7 @@ marker present ∧ engine authoritatively IDLE ∧ `marker.bootId === current bo
 outcome (an operator who pressed Stop meant it whether or not the engine
 answered, and a stop parked behind a config-change transaction must not leave the
 marker armed for the minute it waits). `operator` CLEARS the marker;
-`engine_loss` and `reconfigure` PRESERVE it. A parked stop replays its own
+`engine_loss`, `reconfigure` and `sender_loss` PRESERVE it. A parked stop replays its own
 recorded cause on release.
 
 **`boot_id` fails CLOSED.** An unreadable `/proc/sys/kernel/random/boot_id` is
@@ -172,13 +202,14 @@ adopts, and expiry writes a terminal `stream_recovery_failed{runtime_state_unkno
 that does NOT re-arm on a later restart. A busy LIFECYCLE (a config-change
 transaction settling, a stop finishing) waits the same way rather than racing it.
 
-**ONE-SHOT IS THE FEATURE.** Both outcomes write a terminal attempted-state onto
-the marker, so the answer to "what happens on the next backend restart" is always
-"nothing". There is no retry and no backoff; a device that cannot restore lands in
-an honest `idle` with a published reason. Typed events:
-`stream_recovered` / `stream_recovery_failed` (keyed operator copy in all 10
-locales; the machine-readable `reason` rides `params` and is never interpolated
-into operator text).
+**ONE-SHOT IS THE FEATURE.** Each marker gets ONE attempt, and both outcomes write a
+terminal attempted-state onto it. There is no retry and no backoff; a device that
+cannot restore publishes the reason. A restored stream
+is a new commitment that arms a fresh marker, so the next restart or engine death
+gets its own attempt. Typed events `stream_restored` / `stream_restore_failed`;
+notifications `stream_recovered` / `stream_recovery_failed` (keyed operator copy in
+all 10 locales; the machine-readable `reason` rides `params` and is never
+interpolated into operator text).
 
 **DECLARED RESTORATION BOUND: 30 s** (`RESTORATION_BOUND_MS`) from the reconnect
 event, RECORDED per attempt (`elapsedMs` + `withinBound`) rather than enforced as
@@ -186,7 +217,7 @@ a second deadline — the launch already owns its own bounded retry machinery, a
 racing a competing timer against it would report a healthy-but-slow start as a
 failure.
 
-**THREE TRIGGERS, ONE SELF-SERIALISING RUN**: the engine-loss retirement
+**FOUR TRIGGERS, ONE SELF-SERIALISING RUN**: every adoption (`onStreamAdopted`), the engine-loss retirement
 (`cerastream-backend.ts`, after revoking and retiring the local session; the
 post-loss availability loop can observe unresolved lifecycle but does not run
 restoration), backend boot (`main.ts`, immediately AFTER `reconcileStreamSession()`

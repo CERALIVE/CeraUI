@@ -54,6 +54,7 @@ import {
 	defaultStagingDeps,
 	getStagedConfigChange,
 } from "../modules/streaming/config-change-staging.ts";
+import { captureOperatorStopIntent } from "../modules/streaming/operator-stop-intent.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
 import {
 	ENGINE_TRANSITION_STOP_DEADLINE_MS,
@@ -1337,6 +1338,22 @@ test.each([
 		expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(1);
 	},
 );
+
+test("Stop decision table / quarantine / an operator Stop it refuses still cancels a restoration", async () => {
+	const s = await stage();
+	expect((await s.start()).result).toBe("started");
+	s.engine.setFacts(quarantinedX, false);
+	s.engine.handleStop((_params, reply) => reply("quarantined"));
+	const refused = { result: "stop_failed", reason: "quarantined" };
+	// The restoration's own Stop, which keeps the stream's marker.
+	expect(await s.session.stop("sender_loss")).toMatchObject(refused);
+	const restorationCurrent = captureOperatorStopIntent();
+
+	expect(await s.session.stop("operator")).toMatchObject(refused);
+
+	expect(restorationCurrent()).toBe(false);
+	expect(s.engine.stops()).toHaveLength(1);
+});
 
 test.each([
 	"matching vacant",

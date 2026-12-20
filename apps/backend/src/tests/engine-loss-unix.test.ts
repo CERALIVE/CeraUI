@@ -180,17 +180,16 @@ test.each(["replacement", "same engine", "armed and idle"] as const)(
 				marker: {
 					...defaultArmedStreamMarkerDeps,
 					readMarker: () =>
-						kind === "armed and idle"
-							? JSON.stringify({
-									bootId: "test",
-									armedAt: 1,
-									config: { pipeline: "hdmi" },
-								})
-							: undefined,
+						JSON.stringify({
+							bootId: "test",
+							armedAt: 1,
+							config: { pipeline: "hdmi" },
+						}),
 					readBootId: () => "test",
 					writeMarker: () => {},
 				},
 				awaitRecovery: async () => {},
+				linksReady: async () => true,
 				launch: async () => {
 					expect(getStreamSessionSnapshot().state).toBe("idle");
 					const launch = await startStreamSession({
@@ -272,7 +271,12 @@ test.each(["replacement", "same engine", "armed and idle"] as const)(
 		expect(await backend.listDevicesIfActive()).toBeNull();
 		const outcome = await observed.promise;
 
-		const starts = kind === "armed and idle" ? ["start", "start"] : ["start"];
+		// Losing the control connection retired the sender, so a session the engine
+		// still runs is sent by nobody: it is ended, never adopted as it stands.
+		const starts =
+			kind === "armed and idle"
+				? ["start", "start"]
+				: ["start", "stop", "start"];
 		expect(mutations).toEqual(starts);
 		expect(localResourcesBeforeObservation).toEqual([
 			{ bindMap: undefined, pendingAudio: null },
@@ -280,9 +284,7 @@ test.each(["replacement", "same engine", "armed and idle"] as const)(
 		if (kind === "replacement")
 			expect(senderRetiredBeforeObservation).toBe(true);
 		expect(seenBeforeObservation).toEqual(["unknown"]);
-		expect(outcome.result).toBe(
-			kind === "armed and idle" ? "recovered" : "adopted",
-		);
+		expect(outcome.result).toBe("recovered");
 		expect(engine.streaming).toBe(true);
 		expect(getStreamSessionSnapshot().state).toBe("streaming");
 		expect(streamLiveness()).toBe("streaming");

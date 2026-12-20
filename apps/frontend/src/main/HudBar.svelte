@@ -119,6 +119,9 @@ const buffering = $derived(getBufferingState());
 
 // Stream-health rollup (Task 13/14): tri-state liveness surfaced as a dot.
 const health = $derived(getStreamHealthState());
+// A dead sender leaves the session open with nothing going out: the red health
+// word says so, and nothing here may call that Live.
+const isSending = $derived(isLive && health !== 'dead');
 const HealthIcon = $derived(HEALTH_ICON[health]);
 const healthIconColor = $derived(HEALTH_ICON_COLOR[health]);
 // On phones, keep warning words and hide the secondary idle/unknown verdict
@@ -265,7 +268,7 @@ const streamingLastSeen = $derived(lastSeen(hud.lastUpdatedAt.streaming));
 const TELEMETRY_ANNOUNCE_DEBOUNCE_MS = 1500;
 const telemetrySummary = $derived(
 	[
-		isOffline ? m["hud.offline"]() : isLive ? m["hud.live"]() : m["hud.idle"](),
+		isOffline ? m["hud.offline"]() : isSending ? m["hud.live"]() : isLive ? healthLabel : m["hud.idle"](),
 		`${m["hud.bitrate"]()}: ${bitrateText}${targetQualifierSuffix}`,
 		`${m["hud.network"]()}: ${hud.links.length}`,
 	].join(' · '),
@@ -315,7 +318,7 @@ let prevLive = false;
 let prevActiveLinks = 0;
 let primed = false;
 $effect(() => {
-	const live = isLive;
+	const live = isSending;
 	const links = activeLinkCount;
 	let message: string | undefined;
 	if (!primed) {
@@ -409,7 +412,9 @@ $effect(() => {
 						type="button"
 						aria-labelledby={lifecycle === 'idle' && health === 'idle'
 							? `${detailsDescriptionId}-lifecycle`
-							: `${detailsDescriptionId}-lifecycle ${detailsDescriptionId}-health`}
+							: isLive && !isSending
+								? `${detailsDescriptionId}-health`
+								: `${detailsDescriptionId}-lifecycle ${detailsDescriptionId}-health`}
 						aria-describedby={detailsDescriptionId}
 						class="pointer-events-none absolute inset-0 border-0 bg-transparent p-0 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none"
 					></button>
@@ -424,7 +429,7 @@ $effect(() => {
 								<ClockIcon class="size-3" aria-hidden="true" />
 								{m["hud.offline"]()}
 							</span>
-						{:else if isLive}
+						{:else if isSending}
 							<span
 								id={`${detailsDescriptionId}-lifecycle`}
 								class="bg-status-live text-primary-foreground inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.7rem] font-semibold uppercase tracking-wider"
@@ -432,7 +437,7 @@ $effect(() => {
 								<span class="size-2 rounded-full bg-current motion-safe:animate-pulse"></span>
 								{m["hud.live"]()}
 							</span>
-						{:else}
+						{:else if !isLive}
 							<span
 								id={`${detailsDescriptionId}-lifecycle`}
 								class="text-muted-foreground inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.7rem] font-semibold uppercase tracking-wider"
@@ -693,7 +698,7 @@ $effect(() => {
 				<!-- 2. Bond constellation: mounted ONLY while live (never implies an idle bond) -->
 				{#if isLive}
 					<div class="mx-auto w-full max-w-[16rem]" data-testid="hud-constellation">
-						<BondConstellation links={hud.links} live={isLive} frozen={isEink} />
+						<BondConstellation links={hud.links} live={isSending} frozen={isEink} />
 					</div>
 				{/if}
 

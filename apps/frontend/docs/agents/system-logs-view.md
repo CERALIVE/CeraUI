@@ -83,7 +83,7 @@ density. It is not a redesign.
   "System Logs". No description line: the description belongs to the Settings
   entry (`settings.index.logsViewerDesc`).
 - **Stream-state pill.** Reads the HUD state (`getHudState()`,
-  `main/system-logs/StreamStatePill.svelte:22-23`): Live reuses the HUD live indicator styling (other lime uses:
+  `main/system-logs/StreamStatePill.svelte`): it reads Dead while nothing sends the open stream, and Live reuses the HUD live indicator styling (other lime uses:
   critique SL-13), Idle and Offline are
   neutral pills; copy is the existing `hud.live`, `hud.idle`, `hud.offline`.
   Offline wins over Live, so a dropped connection never looks live.
@@ -713,6 +713,7 @@ Rules for this copy:
 | `timeline.stream_stopped.detail.operator` | Stopped from the controls. |
 | `timeline.stream_stopped.detail.engine_loss` | Stopped because the streaming engine was lost. |
 | `timeline.stream_stopped.detail.reconfigure` | Stopped to apply new settings. |
+| `timeline.stream_stopped.detail.sender_loss` | Stopped because the video was no longer being sent. |
 | `timeline.stream_stop_failed.title` | Stream stop not confirmed |
 | `timeline.stream_stop_failed.detail` | The device couldn't finish stopping the stream. |
 | `timeline.stream_start_retrying.title` | Stream start retried |
