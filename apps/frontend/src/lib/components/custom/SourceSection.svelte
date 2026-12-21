@@ -421,6 +421,8 @@ const degradedBody = $derived(
 // mode, so the pick re-routes the pipeline as well as the ladder. The write is
 // the standard per-field-sync lock, releasing to the SERVER-applied value.
 const INPUT_MODE_FIELD = 'input_mode';
+// The roster can retire a pick before its RPC settles the shared field lock.
+let latestModeSave = 0;
 let pendingInputMode = $state.raw<{ source: CaptureStreamSource; mode: InputMode; applied: boolean }>();
 // The save can finish before the camera roster reflects it. Hand control back
 // when the roster confirms the pick or the camera no longer offers it.
@@ -454,6 +456,7 @@ async function handleSelectMode(source: StreamSource, mode: InputMode): Promise<
 	// is not selected has to select it too — otherwise the backend would apply the
 	// mode to whichever device `config.source` still names.
 	if (source.id !== config?.source) await handleSelectSource(source);
+	const request = ++latestModeSave;
 	const pick = { source, mode, applied: false };
 	pendingInputMode = pick;
 	beginFieldSync(INPUT_MODE_FIELD, mode);
@@ -461,17 +464,18 @@ async function handleSelectMode(source: StreamSource, mode: InputMode): Promise<
 	try {
 		const result = await rpc.streaming.setConfig({ input_mode: mode });
 		if (result.success && result.applied?.input_mode !== undefined) {
+			if (request !== latestModeSave) return;
 			markFieldApplied(INPUT_MODE_FIELD, result.applied.input_mode);
 			if (result.applied.input_mode === mode && pendingInputMode === pick) {
 				pendingInputMode = { ...pick, applied: true };
 				return;
 			}
 		} else {
-			markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
+			if (request === latestModeSave) markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
 			toast.error(m["live.source.modeSwitchFailed"]());
 		}
 	} catch {
-		markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
+		if (request === latestModeSave) markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
 		toast.error(m["live.source.modeSwitchFailed"]());
 	}
 	if (pendingInputMode === pick) pendingInputMode = undefined;

@@ -2195,6 +2195,95 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		);
 	});
 
+	it("drops a pending pick when switching camera IDs without stable IDs", async () => {
+		const other = {
+			...DUAL_FORMAT,
+			id: "usb-b",
+			displayName: "Camera B",
+			devicePath: "/dev/video4",
+		};
+		const save = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(save.promise);
+		const { getByTestId, rerender } = mount({
+			sources: sourcesMsg([DUAL_FORMAT, other]),
+			config: { source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
+		});
+		await fireEvent.click(getByTestId(MJPEG));
+		expect(getByTestId(MJPEG).getAttribute("aria-checked")).toBe("true");
+		await rerender({ config: { source: other.id } });
+		expect(getByTestId(MJPEG).getAttribute("aria-checked")).toBe("false");
+		expect(getByTestId("source-mode-usb-b-uvc_h264").dataset.active).toBe(
+			"true",
+		);
+
+		await rerender({
+			config: { source: DUAL_FORMAT.id, input_mode: "mjpeg" },
+		});
+		save.resolve({ success: true, applied: { input_mode: "mjpeg" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+		expect(getByTestId("source-mode-usb-b-mjpeg").dataset.active).toBe("false");
+	});
+
+	it.each([
+		["lost", { lost: true }],
+		["unavailable", { available: false }],
+	] as const)(
+		"does not restore a pick when the %s camera returns",
+		async (_, state) => {
+			const { getByTestId, rerender } = await saveMjpeg();
+			await rerender({ sources: sourcesMsg([{ ...DUAL_FORMAT, ...state }]) });
+			await rerender({ sources: sourcesMsg([{ ...DUAL_FORMAT }]) });
+			expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+		},
+	);
+
+	it("does not restore a withdrawn format when it is offered again", async () => {
+		const { getByTestId, queryByTestId, rerender } = await saveMjpeg();
+		const inputModes = DUAL_FORMAT.inputModes?.slice(0, 1);
+		await rerender({ sources: sourcesMsg([{ ...DUAL_FORMAT, inputModes }]) });
+		expect(queryByTestId(MJPEG)).toBeNull();
+		await rerender({ sources: sourcesMsg([{ ...DUAL_FORMAT }]) });
+		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+	});
+
+	it("an older failed save cannot clear a newer H.265 pick", async () => {
+		const camera: CaptureStreamSource = {
+			...DUAL_FORMAT,
+			inputModes: [
+				...(DUAL_FORMAT.inputModes ?? []),
+				{
+					inputMode: "uvc_h265",
+					mediaType: "video/x-h265",
+					pipelineId: "libuvch265",
+					modes: DUAL_CODEC.modes.slice(0, 1),
+				},
+			],
+		};
+		const older = Promise.withResolvers<unknown>();
+		const newer = Promise.withResolvers<unknown>();
+		setConfig
+			.mockReturnValueOnce(older.promise)
+			.mockReturnValueOnce(newer.promise);
+		const { getByTestId, rerender } = mount({
+			sources: sourcesMsg([camera]),
+			config: { source: camera.id, input_mode: "uvc_h264" },
+		});
+		const h265 = getByTestId("source-mode-usb-modes-uvc_h265");
+		await fireEvent.click(getByTestId(MJPEG));
+		await fireEvent.click(h265);
+		expect(h265.getAttribute("aria-checked")).toBe("true");
+		older.resolve({ success: false, error: "input_mode_unsupported" });
+		await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+		expect(h265.getAttribute("aria-checked")).toBe("true");
+		expect(getFieldState("input_mode")).toBe("applying");
+
+		await rerender({ config: { source: camera.id, input_mode: "uvc_h265" } });
+		newer.resolve({ success: true, applied: { input_mode: "uvc_h265" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		expect(h265.getAttribute("aria-checked")).toBe("true");
+	});
+
 	it("a rejected format change surfaces a calm error and reverts the lock", async () => {
 		setConfig.mockImplementationOnce(
 			async () =>
