@@ -224,6 +224,28 @@ describe("resolveRoute before start (first match wins)", () => {
 		).toBe("willTryUntouched");
 	});
 
+	it("vertical never promises the camera's stream untouched: it is re-encoded", () => {
+		const route = resolveRoute(
+			preStart({
+				balancer: "fixed",
+				passthrough: "on",
+				cameraStreamOffered: true,
+				pictureShape: "vertical",
+			}),
+		);
+		expect(route.outcome).toBe("sameFormatFixed");
+		expect(
+			resolveRoute(
+				preStart({
+					balancer: "fixed",
+					passthrough: "on",
+					cameraStreamOffered: true,
+					pictureShape: "widescreen",
+				}),
+			).outcome,
+		).toBe("willTryUntouched");
+	});
+
 	it("sameFormatFixed: only the operator's on lets the camera set the bitrate", () => {
 		for (const passthrough of [undefined, "auto", "force", "off"] as const) {
 			expect(

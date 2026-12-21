@@ -66,6 +66,9 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 		...(staged.composition === undefined
 			? {}
 			: { composition: staged.composition }),
+		...(staged.picture_shape === undefined
+			? {}
+			: { picture_shape: staged.picture_shape }),
 	} satisfies StreamConfigChangeDelta;
 }
 

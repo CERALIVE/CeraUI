@@ -736,7 +736,7 @@ To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive
 The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
 The engine version is independent of the workspace client.
 
-CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.34.0`)
+CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.35.0`)
 in both the backend and shared RPC package. The bindings include the opt-in
 `video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
 dedicated capacity refusal, `lifecycle-authority` Stop

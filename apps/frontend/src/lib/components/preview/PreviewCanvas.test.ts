@@ -430,6 +430,56 @@ describe("PreviewCanvas", () => {
 		);
 	});
 
+	it("a second codec-config on the same socket turns the open preview tall: old decoder closed, canvas resized", async () => {
+		const decoders: Array<{ config?: unknown; closed: boolean }> = [];
+		vi.stubGlobal(
+			"VideoDecoder",
+			class {
+				state = "unconfigured";
+				record: { config?: unknown; closed: boolean } = { closed: false };
+				constructor() {
+					decoders.push(this.record);
+				}
+				configure(config: unknown): void {
+					this.state = "configured";
+					this.record.config = config;
+				}
+				decode(): void {}
+				close(): void {
+					this.state = "closed";
+					this.record.closed = true;
+				}
+			},
+		);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		const { container, getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		const ws = FakeWebSocket.instances.at(-1);
+		ws?.onopen?.({});
+		const config = (width: number, height: number) => ({
+			data: JSON.stringify({
+				type: "codec-config",
+				tier: "webcodecs",
+				codec: "avc1.42001f",
+				coded_width: width,
+				coded_height: height,
+			}),
+		});
+
+		ws?.onmessage?.(config(640, 360));
+		ws?.onmessage?.(config(360, 640));
+		await tick();
+
+		expect(FakeWebSocket.instances).toHaveLength(1);
+		expect(decoders.map((decoder) => decoder.closed)).toEqual([true, false]);
+		expect(decoders[1]?.config).toMatchObject({
+			codedWidth: 360,
+			codedHeight: 640,
+		});
+		const canvas = container.querySelector("canvas");
+		expect([canvas?.width, canvas?.height]).toEqual([360, 640]);
+	});
+
 	it("falls back to the unsupported message when no codec path exists", async () => {
 		for (const target of [window, globalThis] as Record<string, unknown>[]) {
 			delete target.VideoDecoder;

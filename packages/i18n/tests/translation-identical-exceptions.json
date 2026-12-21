@@ -239,6 +239,11 @@
 		"locales": ["de", "es", "fr", "pt-BR"],
 		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.route.reason.passthrough-off reads \"O passthrough está desativado nas configurações salvas.\", keeping the term untranslated."
 	},
+	"live.encoder.pictureShape.vertical": {
+		"value": "Vertical",
+		"locales": ["es", "fr", "pt-BR"],
+		"reason": "\"Vertical\" is the Spanish, French and Portuguese word for this orientation; es live.encoder.pictureShape.hint reads \"Vertical es 9:16\", fr reads \"Vertical correspond au 9:16\" and pt-BR reads \"Vertical é 9:16\"."
+	},
 	"live.encoder.probedCapAudio": {
 		"value": "Audio",
 		"locales": ["de", "es", "fr"],
@@ -408,6 +413,11 @@
 		"value": "Streaming",
 		"locales": ["de"],
 		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
+	},
+	"live.summary.verticalResolution": {
+		"value": "{resolution} vertical",
+		"locales": ["es", "fr", "pt-BR"],
+		"reason": "Resolution placeholder followed by the Spanish, French and Portuguese adjective vertical, the same word as live.encoder.pictureShape.vertical in each listed catalog."
 	},
 	"live.title": {
 		"value": "Live",

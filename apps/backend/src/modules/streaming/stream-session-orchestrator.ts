@@ -195,6 +195,7 @@ export type StreamConfigChangeDelta = {
 	// field is only how the operator's choice reaches it — never a second
 	// transaction of CeraUI's own.
 	readonly input_mode?: import("@ceraui/cerastream").ChangeConfigParams["input_mode"];
+	readonly picture_shape?: import("@ceraui/cerastream").ChangeConfigParams["picture_shape"];
 };
 
 export type EngineConfigChangeOutcome =

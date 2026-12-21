@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+/**
+ * EncoderDialog — Picture shape (widescreen or vertical).
+ *
+ * Offered only when the engine advertises `picture-shape`: anywhere else the
+ * control renders zero nodes, because nothing would apply the choice. With a
+ * two-camera layout vertical is visible but unavailable, with the reason on
+ * screen and tied to the option for a screen reader.
+ */
+import type { CapabilitiesMessage } from "@ceraui/rpc/schemas";
+import { fireEvent, render } from "@testing-library/svelte";
+import { flushSync } from "svelte";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+
+import { reactiveConfig } from "../../tests/fixtures/reactive-subscriptions.svelte";
+import { en } from "../../tests/helpers/catalog";
+import type { EncoderConfig } from "./EncoderDialog.svelte";
+import EncoderDialog from "./EncoderDialog.svelte";
+
+const state = vi.hoisted(() => ({
+	capabilities: undefined as CapabilitiesMessage | undefined,
+	streaming: false,
+}));
+
+vi.mock("$lib/rpc/subscriptions.svelte", async () => {
+	const { reactiveConfig, reactiveSources } = await import(
+		"../../tests/fixtures/reactive-subscriptions.svelte"
+	);
+	return {
+		getPipelines: () => ({ hardware: "rk3588", pipelines: {} }),
+		getCapabilities: () => state.capabilities,
+		getDevices: () => undefined,
+		getIsStreaming: () => state.streaming,
+		getConfig: () => reactiveConfig.value,
+		getSources: () => reactiveSources.value,
+	};
+});
+
+vi.mock("$lib/components/streaming/StreamingUtils", () => ({
+	normalizeValue: (value: number) => value,
+	updateMaxBitrate: vi.fn(),
+}));
+
+vi.mock("$lib/rpc", () => ({
+	rpc: {
+		system: {
+			mintPreviewToken: vi.fn(async () => ({ token: "tok-1", ttlMs: 30000 })),
+		},
+	},
+}));
+
+function caps(features?: string[]): CapabilitiesMessage {
+	return {
+		platform: {
+			supports_h265: true,
+			hardware_accelerated: true,
+			max_resolution: "2160p",
+		},
+		encoder: {
+			codecs: ["H264", "H265"],
+			bitrate_range: { min: 500, max: 50000, unit: "kbps" },
+		},
+		sources: [],
+		...(features ? { features } : {}),
+	} as CapabilitiesMessage;
+}
+
+const draft: EncoderConfig = {
+	resolution: "1080p",
+	framerate: 30,
+	bitrate: 6000,
+	bitrateOverlay: false,
+};
+
+const q = (testid: string): HTMLElement | null =>
+	document.body.querySelector(`[data-testid="${testid}"]`);
+
+function option(shape: "widescreen" | "vertical"): HTMLElement {
+	const element = q(`picture-shape-${shape}`);
+	if (!element) throw new Error(`${shape} option not rendered`);
+	return element;
+}
+
+async function save(): Promise<void> {
+	const button = Array.from(document.body.querySelectorAll("button")).find(
+		(b) => b.textContent?.trim() === "Save",
+	);
+	if (!button) throw new Error("save button not rendered");
+	await fireEvent.click(button);
+}
+
+function open(onSave = vi.fn()) {
+	render(EncoderDialog, { props: { open: true, config: draft, onSave } });
+	flushSync();
+	return onSave;
+}
+
+beforeAll(() => {
+	if (!("ResizeObserver" in window)) {
+		(window as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		};
+	}
+	if (!window.matchMedia) {
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: true,
+			media: query,
+			onchange: null,
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+	}
+});
+
+beforeEach(() => {
+	reactiveConfig.reset();
+	state.capabilities = caps(["picture-shape"]);
+	state.streaming = false;
+	vi.stubGlobal(
+		"VideoDecoder",
+		class {
+			state = "configured";
+			configure(): void {}
+			decode(): void {}
+			close(): void {}
+		},
+	);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	document.body.innerHTML = "";
+});
+
+vi.setConfig({ testTimeout: 15000 });
+
+describe("EncoderDialog — Picture shape", () => {
+	it("renders zero nodes when the engine does not advertise picture-shape", () => {
+		for (const value of [caps(["composition"]), caps(), undefined]) {
+			state.capabilities = value;
+			const { unmount } = render(EncoderDialog, {
+				props: { open: true, config: draft },
+			});
+			flushSync();
+			expect(q("encoder-picture-shape")).toBeNull();
+			unmount();
+			document.body.innerHTML = "";
+		}
+	});
+
+	it("is a named radio group whose options carry their names and selected state", () => {
+		reactiveConfig.value = { picture_shape: "vertical" } as never;
+		open();
+
+		const group = q("encoder-picture-shape")?.querySelector(
+			'[role="radiogroup"]',
+		);
+		expect(group?.getAttribute("aria-label")).toBe(
+			en.live.encoder.pictureShape.title,
+		);
+		expect(option("widescreen").getAttribute("role")).toBe("radio");
+		expect(option("widescreen").textContent?.trim()).toBe(
+			en.live.encoder.pictureShape.widescreen,
+		);
+		expect(option("vertical").textContent?.trim()).toBe(
+			en.live.encoder.pictureShape.vertical,
+		);
+		expect(option("vertical").getAttribute("aria-checked")).toBe("true");
+		expect(option("widescreen").getAttribute("aria-checked")).toBe("false");
+	});
+
+	it("seeds widescreen when nothing was saved, and an untouched Save writes no shape", async () => {
+		const onSave = open();
+		expect(option("widescreen").getAttribute("aria-checked")).toBe("true");
+
+		await save();
+		expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
+	});
+
+	it("puts a picked vertical on the draft", async () => {
+		const onSave = open();
+		await fireEvent.click(option("vertical"));
+		flushSync();
+		expect(option("vertical").getAttribute("aria-checked")).toBe("true");
+
+		await save();
+		expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+			pictureShape: "vertical",
+			applyNow: false,
+		});
+	});
+
+	it("with a two-camera layout, vertical is unavailable and says why", async () => {
+		reactiveConfig.value = {
+			composition: { layout: "pip-top-right", secondary_input_id: "cam-2" },
+		} as never;
+		const onSave = open();
+
+		const vertical = option("vertical");
+		expect(vertical.getAttribute("aria-disabled")).toBe("true");
+		const reason = q("picture-shape-vertical-reason");
+		expect(reason?.textContent?.trim()).toBe(
+			en.live.encoder.pictureShape.verticalNeedsOneCamera,
+		);
+		expect(vertical.getAttribute("aria-describedby")).toBe(reason?.id);
+
+		await fireEvent.click(vertical);
+		flushSync();
+		expect(vertical.getAttribute("aria-checked")).toBe("false");
+		await save();
+		expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
+	});
+
+	it("a shape changed while live asks when to apply it", async () => {
+		state.streaming = true;
+		const onSave = open();
+		expect(q("encoder-apply-choice")).toBeNull();
+
+		await fireEvent.click(option("vertical"));
+		flushSync();
+		expect(q("encoder-apply-choice")).not.toBeNull();
+		const now = q("encoder-apply-now");
+		if (!now) throw new Error("apply-now choice not rendered");
+		await fireEvent.click(now);
+		flushSync();
+
+		await save();
+		expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+			pictureShape: "vertical",
+			applyNow: true,
+		});
+	});
+});

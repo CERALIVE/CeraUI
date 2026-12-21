@@ -26,6 +26,7 @@ export const RESTART_REQUIRED_FIELDS = [
 	"pipeline", // video source element (camlink, hdmi, libuvch264, ...)
 	"resolution", // pipeline resolution override
 	"framerate", // pipeline framerate override
+	"picture_shape", // the output's shape locks its size for the whole stream
 	// Audio
 	"asrc", // audio source
 	"acodec", // audio codec
@@ -56,7 +57,7 @@ export type LockableField = RestartRequiredField | HotChangeableField;
 export type StreamSection = "encoder" | "audio" | "server";
 
 const SECTION_FIELDS: Record<StreamSection, readonly string[]> = {
-	encoder: ["pipeline", "resolution", "framerate", "max_br"],
+	encoder: ["pipeline", "resolution", "framerate", "picture_shape", "max_br"],
 	audio: ["asrc", "acodec", "delay"],
 	server: [
 		"relay_server",

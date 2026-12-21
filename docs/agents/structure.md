@@ -3,7 +3,7 @@
 ## STRUCTURE
 
 The live cockpit consumes an authoritative session-switch namespace, distinct from
-device discovery. Both consumers use `@ceraui/cerastream`, schema 0.34.0.
+device discovery. Both consumers use `@ceraui/cerastream`, schema 0.35.0.
 Admission, the legacy two-capture fallback, explicit absent/empty notices,
 and the outstanding U6 colour drill are in [LIVE-SESSION-SWITCHING](../LIVE-SESSION-SWITCHING.md).
 

@@ -24,6 +24,7 @@ const APPLY_NOW_FIELDS = [
 	"video_codec",
 	"input_mode",
 	"composition",
+	"picture_shape",
 ] as const;
 
 /** Every field a held change commits when the engine answers. */
@@ -119,6 +120,9 @@ export function stageApplyNowFields({
 						composition: runningComposition,
 						saved_composition: input.composition,
 					}),
+		...(input.picture_shape === undefined
+			? {}
+			: { picture_shape: input.picture_shape }),
 		// Routed from the source or the mode: it moves only with them.
 		...(input.pipeline === undefined ? {} : { pipeline: input.pipeline }),
 		...(sourceRouting === undefined
@@ -143,6 +147,9 @@ export function stageApplyNowFields({
 		...(config.input_mode === undefined
 			? {}
 			: { input_mode: config.input_mode }),
+		...(config.picture_shape === undefined
+			? {}
+			: { picture_shape: config.picture_shape }),
 		...(config.pipeline === undefined ? {} : { pipeline: config.pipeline }),
 		...(config.selected_video_input === undefined
 			? {}

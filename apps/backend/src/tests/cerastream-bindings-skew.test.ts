@@ -130,9 +130,15 @@ describe("cerastream bindings version-skew guard", () => {
 		},
 	);
 
-	test("SCHEMA_VERSION matches the Prepare fence 0.34.0 contract", () => {
-		expect(SCHEMA_VERSION).toBe("0.34.0");
+	test("SCHEMA_VERSION matches the picture shape 0.35.0 contract", () => {
+		expect(SCHEMA_VERSION).toBe("0.35.0");
 		expect(bindings.PREPARE_START_FENCE_FEATURE).toBe("prepare-start-fence");
+		expect(bindings.PICTURE_SHAPE_FEATURE).toBe("picture-shape");
+		expect(bindings.pictureShapeSchema.options).toEqual([
+			"widescreen",
+			"vertical",
+			"match-feed",
+		]);
 		expect(bindings.VIDEO_PASSTHROUGH_ON_FEATURE).toBe("video-passthrough-on");
 		expect(bindings.videoPassthroughSchema.parse("on")).toBe("on");
 		expect(

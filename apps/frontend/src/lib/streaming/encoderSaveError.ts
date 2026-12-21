@@ -24,6 +24,11 @@ import type { MessageFn, MessageKey } from "@ceraui/i18n/svelte";
 type Messages = Readonly<Record<MessageKey, MessageFn>>;
 
 export const DEVICE_MODE_UNSUPPORTED_ERROR = "device_mode_unsupported";
+/** Vertical beside a two-camera layout; the dialog blocks it, a race still reaches it. */
+export const PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR =
+	"picture_shape_needs_one_camera";
+/** A live shape change the running stream's engine cannot take; nothing changed. */
+export const PICTURE_SHAPE_UNSUPPORTED_ERROR = "picture_shape_unsupported";
 
 export function encoderSaveErrorMessage(
 	error: string | undefined,
@@ -31,6 +36,12 @@ export function encoderSaveErrorMessage(
 ): string {
 	if (error === DEVICE_MODE_UNSUPPORTED_ERROR) {
 		return msg["live.encoder.deviceModeUnsupported"]();
+	}
+	if (error === PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR) {
+		return msg["live.encoder.pictureShape.verticalNeedsOneCamera"]();
+	}
+	if (error === PICTURE_SHAPE_UNSUPPORTED_ERROR) {
+		return msg["live.encoder.pictureShape.unsupported"]();
 	}
 	return msg["notifications.saveFailed"]();
 }

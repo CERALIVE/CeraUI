@@ -22,6 +22,7 @@ import {
 	compositionConfigSchema,
 	type GetCapabilitiesResult,
 	type ListDevicesResult,
+	PICTURE_SHAPE_FEATURE,
 	type ProcessErrorCode,
 	type ProcessErrorSource,
 	RPC_ERROR_NUMERIC,
@@ -41,7 +42,7 @@ import type {
 	PreviewEncoderRealized,
 	RequiresGateway,
 } from "@ceraui/rpc/schemas";
-import { inputModeSchema } from "@ceraui/rpc/schemas";
+import { fromEngineResolution, inputModeSchema } from "@ceraui/rpc/schemas";
 import { getConfig } from "../../modules/config.ts";
 import { readIngestDesired } from "../../modules/network/network-ingest-control.ts";
 import {
@@ -269,6 +270,7 @@ export function getMockEngineCapabilities(): EngineCapabilitiesSnapshot {
 			AUDIO_MIX_FEATURE,
 			COMPOSITION_FEATURE,
 			COMPOSITION_GEOMETRY_FEATURE,
+			PICTURE_SHAPE_FEATURE,
 		];
 	}
 	const transports = [...(profile.transports ?? DEFAULT_MOCK_TRANSPORTS)];
@@ -1213,7 +1215,25 @@ export function getMockActiveEncode(): ActiveEncode | null {
 			route_reason: "adaptive-active",
 		};
 	}
-	return { ...FULL_PROFILE_ACTIVE_ENCODE };
+	return withMockPictureShape({ ...FULL_PROFILE_ACTIVE_ENCODE });
+}
+
+/**
+ * A mock engine that advertises `picture-shape` was named the saved shape at
+ * Start, as CeraUI names it on every Start, so it reports the shape, its tier
+ * and, for vertical, the upright size, as the engine does.
+ */
+function withMockPictureShape(encode: ActiveEncode): ActiveEncode {
+	if (getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) !== true)
+		return encode;
+	const shape = getConfig().picture_shape ?? "widescreen";
+	const [width, height] = encode.resolution.split("x");
+	return {
+		...encode,
+		picture_shape: shape,
+		tier: fromEngineResolution(encode.resolution) ?? encode.resolution,
+		resolution: shape === "vertical" ? `${height}x${width}` : encode.resolution,
+	};
 }
 
 /**

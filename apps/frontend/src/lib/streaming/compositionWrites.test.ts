@@ -181,6 +181,7 @@ describe("compositionWrites", () => {
 			"composition_geometry_unsupported",
 			"composition_rect_invalid",
 			"composition_running_unknown",
+			"picture_shape_needs_one_camera",
 		]) {
 			const copy = compositionRefusal({
 				success: false,

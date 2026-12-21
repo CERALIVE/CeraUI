@@ -735,6 +735,7 @@ export const getConfigProcedure = authedProcedure
 			video_codec: config.video_codec,
 			video_passthrough: config.video_passthrough,
 			failover_rate_policy: config.failover_rate_policy,
+			picture_shape: config.picture_shape,
 			selected_video_input: config.selected_video_input,
 			source: config.source,
 			// Travels with the `source` it is scoped to: `setConfig` and the
@@ -776,6 +777,12 @@ export const getConfigProcedure = authedProcedure
  * A stable wire value — the picker keys its honest rejection copy on it.
  */
 export const INPUT_MODE_UNSUPPORTED_ERROR = "input_mode_unsupported";
+
+/** A vertical or matched picture beside a two-camera layout: the engine refuses the pair. */
+export const PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR =
+	"picture_shape_needs_one_camera";
+/** A live shape change the running stream's engine cannot take. Nothing was saved or stopped. */
+export const PICTURE_SHAPE_UNSUPPORTED_ERROR = "picture_shape_unsupported";
 
 type InputModeChoice =
 	| { ok: true; inputMode: InputMode | undefined }
@@ -1091,6 +1098,34 @@ export const setConfigProcedure = liveWriteProcedure
 		delete input.composition_rect;
 		delete input.composition_patch;
 
+		// Both refusals precede the first config mutation. Only a save that states
+		// a shape or a layout is judged, so an unrelated save never trips on a pair
+		// written before this rule existed.
+		const shapeAfter = input.picture_shape ?? config.picture_shape;
+		const compositionAfter =
+			input.composition === undefined ? config.composition : input.composition;
+		if (
+			(input.picture_shape !== undefined || input.composition != null) &&
+			shapeAfter !== undefined &&
+			shapeAfter !== "widescreen" &&
+			compositionAfter != null
+		)
+			return {
+				success: false,
+				error: PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR,
+				applied: {},
+			};
+		if (
+			input.picture_shape !== undefined &&
+			changesRunningStream(input) &&
+			getApplyNowGate().takesPictureShape?.() !== true
+		)
+			return {
+				success: false,
+				error: PICTURE_SHAPE_UNSUPPORTED_ERROR,
+				applied: {},
+			};
+
 		// Read and written in this synchronous stretch, so picks serialize.
 		const audioInputs =
 			input.audio_inputs !== undefined
@@ -1225,6 +1260,9 @@ export const setConfigProcedure = liveWriteProcedure
 		// failover apply-now work, so this update changes the next session alone.
 		if (input.failover_rate_policy !== undefined)
 			config.failover_rate_policy = input.failover_rate_policy;
+		// A live change was staged above and leaves `input`; this is a next-start save.
+		if (input.picture_shape !== undefined)
+			config.picture_shape = input.picture_shape;
 		// Never staged behind `apply_now`: the engine fixes the preview encoder when
 		// it builds the main graph, so this can only ever take effect at the next
 		// start. Persisting immediately is what lets the replay fence read it.
@@ -1325,6 +1363,8 @@ export const setConfigProcedure = liveWriteProcedure
 			applied.video_codec = config.video_codec;
 		if (input.failover_rate_policy !== undefined)
 			applied.failover_rate_policy = config.failover_rate_policy;
+		if (input.picture_shape !== undefined)
+			applied.picture_shape = config.picture_shape;
 		if (input.previewEncode !== undefined)
 			applied.previewEncode = config.previewEncode;
 		if (input.composition !== undefined)
@@ -1451,6 +1491,8 @@ export const setConfigProcedure = liveWriteProcedure
 		if (staged.resolution !== undefined)
 			applied.resolution = persisted.resolution;
 		if (staged.framerate !== undefined) applied.framerate = persisted.framerate;
+		if (staged.picture_shape !== undefined)
+			applied.picture_shape = persisted.picture_shape;
 		if (staged.video_codec !== undefined)
 			applied.video_codec = persisted.video_codec;
 		if (staged.input_mode !== undefined) {

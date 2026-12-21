@@ -13,6 +13,7 @@
  *   draft.balancer       → balancer     (only when the operator flipped the adaptive switch)
  *   draft.passthrough    → video_passthrough (only when the operator flipped the camera-stream switch)
  *   draft.failoverRatePolicy → failover_rate_policy (only when the dialog offered it)
+ *   draft.pictureShape   → picture_shape (only when offered and changed; never pipeline-gated)
  *   draft.resolution     → resolution  (CAPABILITY-GATED)
  *   draft.framerate      → framerate   (CAPABILITY-GATED)
  *
@@ -86,6 +87,11 @@ export function buildEncoderSetConfig(
 	// advertised the feature, so forwarding it verbatim is already gated.
 	if (draft.failoverRatePolicy !== undefined) {
 		input.failover_rate_policy = draft.failoverRatePolicy;
+	}
+	// The output's shape, not a camera mode: every source takes it, network
+	// inputs included, so it is not gated on the pipeline's override support.
+	if (draft.pictureShape !== undefined) {
+		input.picture_shape = draft.pictureShape;
 	}
 
 	// Capability-gated overrides: only forward when the pipeline supports them.

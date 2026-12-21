@@ -31,7 +31,22 @@ disabled while the source repository is private. Manual `workflow_dispatch`
 defaults to `dry_run=true`; explicitly setting it to `false` publishes through
 the same gates without the tag-push-only CeraUI refresh notification.
 
-## [Unreleased] - schema 0.34.0
+## [Unreleased] - schema 0.35.0
+
+- `start` and `change-config` accept `picture_shape` (`widescreen`, `vertical`,
+  `match-feed`, `pictureShapeSchema`), sent only when the running engine lists
+  `PICTURE_SHAPE_FEATURE` (`picture-shape`). Naming it locks the encoded size for
+  the whole stream; `resolution` still picks the camera mode.
+- `start` accepts `locked_size` (`"WxH"`) for a restore; `change-config` does not.
+  The Start reply, a `change-config` result and a settled change receipt carry
+  `locked_size` only for a stream that named a shape.
+- `active_encode.picture_shape` and `active_encode.tier` report the running shape
+  and the smallest tier that holds `resolution` (`1080p` for `1080x1920`). Both
+  are open strings.
+- New `cerastream.params.invalid` reasons: `SHAPE_UNSUPPORTED_WITH_COMPOSITION`
+  (vertical or match the feed with a two-camera layout) and `NO_PICTURE_TO_MATCH`.
+
+## schema 0.34.0
 
 - Optional Prepare fence (`PREPARE_START_FENCE_FEATURE`, `prepare-start-fence`): an
   engine that lists it with `attempt-scoped-start` returns a `prepare_handle` from
@@ -51,7 +66,7 @@ the same gates without the tag-push-only CeraUI refresh notification.
 - New exports: `prepareHandleSchema`, `prepareStartParamsSchema`,
   `fencePrepareParamsSchema`, `fencePrepareResultSchema` and their types.
 
-## [Unreleased] - schema 0.33.0
+## schema 0.33.0
 
 - `active_encode.capture.network_auto_resume` is present only while the program
   is on standby for a network input. `true` (SRT): the engine rebuilds the input

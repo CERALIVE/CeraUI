@@ -257,7 +257,9 @@ function configureWebCodecs(msg: {
 	coded_height?: number;
 }): void {
 	if (!supportsWebCodecs) return;
-	sawKeyframe = false;
+	// A second config on the same socket (the program changed size) replaces the
+	// decoder: the old one must not paint a late frame at the old size.
+	releaseDecoders();
 	decoder = new VideoDecoder({
 		output: (frame) => paintFrame(frame),
 		error: () => {
@@ -278,6 +280,7 @@ function configureWebCodecs(msg: {
 
 function configureMse(msg: { mime?: string; init_segment?: string }): void {
 	if (!supportsMse || !msg.mime || !videoEl) return;
+	releaseDecoders();
 	mediaSource = new MediaSource();
 	mediaObjectUrl = URL.createObjectURL(mediaSource);
 	videoEl.src = mediaObjectUrl;
@@ -817,9 +820,15 @@ function scheduleReconnect(): void {
 
 function resetMedia(): void {
 	teardownWebrtc();
-	sawKeyframe = false;
 	rmsDb = [];
 	peakDb = [];
+	releaseDecoders();
+}
+
+// The WebCodecs decoder and MSE source of the current configuration, and the
+// media queued for them. A new configuration waits for its own keyframe.
+function releaseDecoders(): void {
+	sawKeyframe = false;
 	pendingSegments.length = 0;
 	try {
 		if (decoder && decoder.state !== 'closed') decoder.close();

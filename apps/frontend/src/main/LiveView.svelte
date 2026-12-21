@@ -7,6 +7,7 @@ import {
 	BITRATE_DEFAULT_MIN,
 	BITRATE_MAX,
 	BITRATE_MIN,
+	PICTURE_SHAPE_FEATURE,
 	type RelayProtocol,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
@@ -1238,6 +1239,9 @@ const encoderRoute = $derived.by(() => {
 		passthrough: config?.video_passthrough,
 		cameraStreamOffered: cameraStreamOffered(caps),
 		source,
+		...(caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true
+			? { pictureShape: config?.picture_shape }
+			: {}),
 	});
 	const copy = routeCopy(route);
 	return { outcome: route.outcome, text: t(copy.key, copy.params) };

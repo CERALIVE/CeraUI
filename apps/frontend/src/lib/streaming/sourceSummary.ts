@@ -16,7 +16,11 @@ import type {
 	ResolvedAsrcReason,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
-import { AUDIO_SOURCE_AUTO, fromEngineResolution } from "@ceraui/rpc/schemas";
+import {
+	AUDIO_SOURCE_AUTO,
+	fromEngineResolution,
+	normalizeResolutionToRung,
+} from "@ceraui/rpc/schemas";
 
 import {
 	axisCeiling,
@@ -600,6 +604,8 @@ export interface ActiveSummary {
 	sourceLabelKey?: string;
 	/** Display resolution — a token (`1080p`) when resolvable, else the raw `WxH`. */
 	resolution: string | undefined;
+	/** The live stream is vertical: its tier reads with the shape, never as a taller tier. */
+	vertical?: true;
 	framerate: number | undefined;
 	/** Human codec label (`H.265`); undefined when neither engine nor config set one. */
 	codec: string | undefined;
@@ -694,10 +700,15 @@ export function deriveActiveSummary(
 				config?.pipeline)
 			: (config?.source ?? config?.selected_video_input ?? config?.pipeline);
 
+	// A shaped stream names its tier: 1080x1920 is 1080p vertical, never 1440p.
+	const tier = activeEncode?.tier;
 	const resolution = live
-		? (fromEngineResolution(activeEncode?.resolution ?? "") ??
-			activeEncode?.resolution)
+		? tier !== undefined
+			? (normalizeResolutionToRung(tier) ?? tier)
+			: (fromEngineResolution(activeEncode?.resolution ?? "") ??
+				activeEncode?.resolution)
 		: config?.resolution;
+	const vertical = live && activeEncode?.picture_shape === "vertical";
 
 	const framerate = live ? activeEncode?.framerate : config?.framerate;
 
@@ -717,6 +728,7 @@ export function deriveActiveSummary(
 			? { sourceLabelKey: "settings.sources.test" }
 			: {}),
 		resolution: resolution || undefined,
+		...(vertical ? { vertical: true as const } : {}),
 		framerate: typeof framerate === "number" ? framerate : undefined,
 		codec: codecToken ? formatCodec(codecToken) : undefined,
 		inputCodec:

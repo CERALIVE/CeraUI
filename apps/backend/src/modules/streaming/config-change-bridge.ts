@@ -84,6 +84,9 @@ export async function changeEngineRuntimeConfig(
 		...(delta.pipeline === undefined ? {} : { pipeline: delta.pipeline }),
 		...(delta.input_mode === undefined ? {} : { input_mode: delta.input_mode }),
 		...(delta.composition == null ? {} : { composition: delta.composition }),
+		...(delta.picture_shape === undefined
+			? {}
+			: { picture_shape: delta.picture_shape }),
 	};
 
 	// The mock engine answers a layout-only change, as it answers set-audio-mix;
@@ -180,6 +183,8 @@ export function classifyConfigChangeDispatchError(
 
 export type ApplyNowGate = {
 	readonly isStreamLive: () => boolean;
+	/** The running stream's engine takes a live `picture_shape`; absent means it does not. */
+	readonly takesPictureShape?: () => boolean;
 	readonly prepareCaptureSelectionClear?: () => Promise<void>;
 	readonly dispatch: (
 		delta: StreamConfigChangeDelta,
@@ -221,9 +226,11 @@ function applyNowMeetsLiveSession(state: LifecycleState): boolean {
 export function createApplyNowGate(
 	session: Pick<StreamSessionOrchestrator, "snapshot" | "changeConfig">,
 	prepareCaptureSelectionClear?: () => Promise<void>,
+	takesPictureShape?: () => boolean,
 ): ApplyNowGate {
 	return {
 		isStreamLive: () => applyNowMeetsLiveSession(session.snapshot().state),
+		...(takesPictureShape === undefined ? {} : { takesPictureShape }),
 		...(prepareCaptureSelectionClear === undefined
 			? {}
 			: { prepareCaptureSelectionClear }),
@@ -244,6 +251,7 @@ const productionGate = createApplyNowGate(
 		changeConfig: changeStreamSessionConfig,
 	},
 	() => getStreamingBackend().refreshCapabilities(),
+	() => getStreamingBackend().takesPictureShape(),
 );
 
 let activeGate: ApplyNowGate = productionGate;

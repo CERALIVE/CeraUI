@@ -463,6 +463,26 @@ must keep that ABI.
   its own. The federated Encoder bundle reads the host's `balancer` and
   `video_passthrough` and resets through `host.setConfig`; the ABI stays 1.
 
+#### The Encoder dialog's picture shape [EXISTS]
+
+- `encoder-picture-shape` sits beside Resolution and renders only on an engine
+  that lists `picture-shape`; anywhere else it has zero nodes. Its radio group
+  offers Widescreen and Vertical (`picture-shape-<shape>`) for every source,
+  network inputs included. A saved `match-feed` is kept and offered later.
+- With a two-camera composition saved, Vertical stays visible with
+  `aria-disabled` and the reason `picture-shape-vertical-reason`, tied to it by
+  `aria-describedby`. The backend refuses either save order with
+  `picture_shape_needs_one_camera`; the layout card and the encoder save show
+  its keyed copy.
+- A changed shape while live is restart-requiring: it shows "Applies on next
+  start" and the apply-now choice. Save writes `picture_shape` only when it
+  changed. The route line never predicts `willTryUntouched` for a shape other
+  than widescreen, because that stream is re-encoded.
+- While live, `LiveSummaryStrip` names a shaped stream by its engine `tier`, so
+  1080x1920 reads "1080p vertical", never 1440p. An open preview that gets a new
+  `codec-config` on the same socket closes its decoder or media source and
+  resizes, without reconnecting.
+
 #### The Audio card's mixer [EXISTS]
 
 - A saved input that is unplugged or belongs to another network source stays in

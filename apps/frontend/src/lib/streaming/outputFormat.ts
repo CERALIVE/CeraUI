@@ -15,6 +15,7 @@ import {
 	type ActiveEncode,
 	type CapabilitiesMessage,
 	type InputMode,
+	type PictureShape,
 	ROUTE_REASONS,
 	type StreamingSetConfigInput,
 	type StreamSource,
@@ -55,6 +56,8 @@ export interface RouteInput {
 	/** The engine honors a saved `on` ({@link cameraStreamOffered}). */
 	cameraStreamOffered?: boolean;
 	source: StreamSource | undefined;
+	/** The shape the stream will be started with; absent on an engine without the choice. */
+	pictureShape?: PictureShape;
 	/** The engine's realized encode; present only while live. */
 	activeEncode?: ActiveEncode | null;
 }
@@ -194,12 +197,14 @@ export function resolveRoute(input: RouteInput): ResolvedRoute {
 	const route = (outcome: RouteOutcome) =>
 		withOptional({ outcome, outputCodec }, inputCodec);
 	if (inputCodec === undefined) return route("encoded");
-	// Only the operator's `on`, on an engine that honors it, sends the camera's stream.
+	// Only the operator's `on`, on an engine that honors it, sends the camera's
+	// stream, and only in widescreen: any other shape is re-encoded.
 	if (
 		fixed &&
 		input.passthrough === "on" &&
 		input.cameraStreamOffered === true &&
-		offers
+		offers &&
+		(input.pictureShape ?? "widescreen") === "widescreen"
 	)
 		return route("willTryUntouched");
 	if (offers) return route(fixed ? "sameFormatFixed" : "sameFormatAdapted");

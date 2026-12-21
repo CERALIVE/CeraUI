@@ -51,6 +51,10 @@ export type StreamEnd = z.infer<typeof streamEndSchema>;
  * legacy emitter or a bare state-only heartbeat.
  */
 export const activeEncodeSchema = z.object({
+	// 0.35.0, only on a stream that named a shape. Open strings, like route_reason,
+	// so a future shape never makes a whole status frame unreadable.
+	picture_shape: z.string().optional(),
+	tier: z.string().optional(), // smallest tier whose box holds `resolution`, e.g. "1080p" for 1080x1920
 	codec: z.string(), // egress codec actually encoding, e.g. "h264"/"h265"
 	resolution: z.string(), // "WxH" pixels in effect, e.g. "1920x1080"
 	framerate: z.number(), // fps in effect, e.g. 29.97

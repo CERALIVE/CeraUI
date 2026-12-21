@@ -61,6 +61,7 @@ import {
 	modemCapabilityGatesSchema,
 	namespacedRelayId,
 	parseNamespacedRelayId,
+	pictureShapeSchema,
 	previewEncodeModeSchema,
 	type RelayProtocol,
 	regulatoryCountrySchema,
@@ -268,6 +269,10 @@ export const runtimeConfigSchema = z.object({
 	// Capture failover's next-session rate policy. The engine is the only authority
 	// for live application; CeraUI persists the operator's closed input choice.
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	// The program's shape. Deliberately ABSENT from `RUNTIME_CONFIG_DEFAULTS`:
+	// absent reads as widescreen, and a previous release drops the key on load
+	// while keeping every other setting.
+	picture_shape: pictureShapeSchema.optional(),
 	// Device-first operator source selection (StreamSource id). Additive-optional;
 	// `pipeline`/`selected_video_input` stay the engine-wire fields DERIVED from it
 	// at the procedure layer (T3). A legacy config without it back-derives `source`

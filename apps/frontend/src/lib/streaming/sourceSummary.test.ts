@@ -408,6 +408,35 @@ describe("deriveActiveSummary — capability vs active-config split (Todo 23)", 
 		});
 	});
 
+	it("streaming vertical: 1080x1920 reads as its tier, 1080p, and vertical, never 1440p", () => {
+		const summary = deriveActiveSummary(
+			{ resolution: "1080p", relay_protocol: "srtla" },
+			{
+				codec: "h264",
+				resolution: "1080x1920",
+				framerate: 30,
+				picture_shape: "vertical",
+				tier: "1080p",
+			},
+			CAPS,
+		);
+		expect(summary).toMatchObject({ resolution: "1080p", vertical: true });
+
+		const widescreen = deriveActiveSummary(
+			{ resolution: "1080p", relay_protocol: "srtla" },
+			{
+				codec: "h264",
+				resolution: "1920x1080",
+				framerate: 30,
+				picture_shape: "widescreen",
+				tier: "1080p",
+			},
+			CAPS,
+		);
+		expect(widescreen.resolution).toBe("1080p");
+		expect(widescreen.vertical).toBeUndefined();
+	});
+
 	it("streaming: engine active_encode WINS over the requested config", () => {
 		const config: ConfigMessage = {
 			selected_video_input: "hdmi",

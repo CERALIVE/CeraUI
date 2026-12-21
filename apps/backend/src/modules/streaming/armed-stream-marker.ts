@@ -74,6 +74,7 @@ import {
 	audioInputSettingSchema,
 	inputModeSchema,
 	type LifecycleState,
+	pictureShapeSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
 
@@ -141,6 +142,7 @@ const armedStreamConfigSchema = z.object({
 	composition: compositionConfigSchema.optional(),
 	balancer: balancerSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	picture_shape: pictureShapeSchema.optional(),
 });
 export type ArmedStreamConfig = z.infer<typeof armedStreamConfigSchema>;
 

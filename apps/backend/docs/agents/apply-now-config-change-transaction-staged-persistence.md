@@ -413,6 +413,11 @@ Missing runtime measurements and omitted previous values remain unknown; a
 decisive live verdict requires one side to match and the other to contradict the
 same observations. Identical compared facts defer in either direction.
 
+`picture_shape` is a transaction axis. The engine reports a shaped stream's
+`tier` beside its pixels, and the judge compares that tier, because a height
+alone reads 1080x1920 as 1440p and the marker would never settle. A side
+without a shape, and an engine that reports none, both read as widescreen.
+
 The in-repo `@ceraui/cerastream` status has no exact capture-mode or
 routed-pipeline measurement. Its output codec, incoming `input_codec`, geometry
 and active input cannot establish those request fields. If the candidate changes

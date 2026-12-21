@@ -69,7 +69,12 @@ const segments = $derived.by<Segment[]>(() => {
 		segs.push({ key: 'source', values: [{ key: 'source', text }] });
 	}
 	const modeValues: { key: string; text: string }[] = [];
-	if (summary.resolution) modeValues.push({ key: 'resolution', text: summary.resolution });
+	if (summary.resolution) {
+		const text = summary.vertical
+			? m["live.summary.verticalResolution"]({ resolution: summary.resolution })
+			: summary.resolution;
+		modeValues.push({ key: 'resolution', text });
+	}
 	if (typeof summary.framerate === 'number') {
 		modeValues.push({ key: 'framerate', text: `${summary.framerate}fps` });
 	}

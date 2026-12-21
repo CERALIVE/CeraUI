@@ -156,6 +156,21 @@ default. Loading saved settings does not rewrite values, and runtime defaults ar
 unchanged. Coverage: `streaming-format-settings.test.ts`,
 `on-air-baseline.test.ts` and `cerastream-start-assembly.test.ts`.
 
+`picture_shape` (`widescreen`, `vertical`, `match-feed`) is saved for every
+engine and has no runtime default; absent reads as widescreen. A Start decides
+from the `get-capabilities` of the connection that starts it, never the cache:
+an engine listing `picture-shape` gets the shape on every Start, widescreen
+included, because only then does the engine lock the size. Any other engine
+starts as before; a saved shape other than widescreen stays saved and one
+keyed notice (`notifications.pictureShapeUnsupported`) says so. Restoration,
+autostart and a profile restart take the same path, and the armed snapshot
+carries the shape. A live change is an apply-now field: it is refused with
+`picture_shape_unsupported` before anything is saved or stopped unless the
+running stream's own connection listed the token. A save that would leave a
+shape other than widescreen beside a two-camera composition, in either order,
+is refused with `picture_shape_needs_one_camera`. Coverage:
+`picture-shape.test.ts`.
+
 ### Audio inputs [EXISTS]
 
 `setConfig({ audio_inputs })` stores picker ids, tracks, gain in dB, mute and

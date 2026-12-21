@@ -66,7 +66,7 @@
 import type { ActiveEncode, LifecycleState } from "@ceraui/rpc/schemas";
 import {
 	normalizeFramerateToRung,
-	normalizeResolutionToRung,
+	outputResolutionRung,
 } from "@ceraui/rpc/schemas";
 
 import { logger as defaultLogger } from "../../helpers/logger.ts";
@@ -135,7 +135,7 @@ export function buildEngineEncodeSnapshot(
 	const encode = sources.activeEncode();
 	if (encode === null) return undefined;
 
-	const resolution = normalizeResolutionToRung(encode.resolution);
+	const resolution = outputResolutionRung(encode.resolution, encode.tier);
 	const framerate = normalizeFramerateToRung(encode.framerate);
 	const live = sources.liveness();
 
@@ -145,6 +145,9 @@ export function buildEngineEncodeSnapshot(
 		...(resolution === undefined ? {} : { resolution }),
 		...(framerate === undefined ? {} : { framerate }),
 		codec: encode.codec,
+		...(encode.picture_shape === undefined
+			? {}
+			: { pictureShape: encode.picture_shape }),
 		...(encode.active_input === undefined
 			? {}
 			: { activeInput: encode.active_input }),
