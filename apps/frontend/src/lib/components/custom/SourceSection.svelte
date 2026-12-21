@@ -421,29 +421,46 @@ const degradedBody = $derived(
 // mode, so the pick re-routes the pipeline as well as the ladder. The write is
 // the standard per-field-sync lock, releasing to the SERVER-applied value.
 const INPUT_MODE_FIELD = 'input_mode';
-let pendingInputMode = $state<InputMode | undefined>(undefined);
+let pendingInputMode = $state.raw<{ source: CaptureStreamSource; mode: InputMode }>();
+// The save can finish before the camera roster reflects it. Hand control back
+// when the roster confirms the pick or the camera no longer offers it.
+$effect(() => {
+	const pick = pendingInputMode;
+	if (!pick) return;
+	if (
+		activeSource?.origin !== 'capture' ||
+		activeSource.id !== pick.source.id ||
+		activeSource.stableId !== pick.source.stableId ||
+		rowDisabled(activeSource) ||
+		activeSource.selectedInputMode === pick.mode ||
+		!captureModeOptions(activeSource).some((option) => option.inputMode === pick.mode)
+	) pendingInputMode = undefined;
+});
 function modeOptionsFor(source: StreamSource): readonly { inputMode: InputMode }[] {
 	return captureModeOptions(source);
 }
 function selectedModeFor(source: StreamSource): InputMode | undefined {
 	// An in-flight pick renders immediately, but ONLY for the row the operator is
 	// on: an optimistic value must never decorate a different device's row.
-	const draft = source.id === config?.source ? pendingInputMode : undefined;
+	const draft = source.id === config?.source && source.id === pendingInputMode?.source.id
+		? pendingInputMode.mode : undefined;
 	return governingInputMode(source, draft);
 }
 async function handleSelectMode(source: StreamSource, mode: InputMode): Promise<void> {
-	if (isStreaming || selectedModeFor(source) === mode) return;
+	if (source.origin !== 'capture' || isStreaming || selectedModeFor(source) === mode) return;
 	// The mode is SCOPED to the selected source, so picking a format on a row that
 	// is not selected has to select it too — otherwise the backend would apply the
 	// mode to whichever device `config.source` still names.
 	if (source.id !== config?.source) await handleSelectSource(source);
-	pendingInputMode = mode;
+	const pick = { source, mode };
+	pendingInputMode = pick;
 	beginFieldSync(INPUT_MODE_FIELD, mode);
 	markFieldApplying(INPUT_MODE_FIELD);
 	try {
 		const result = await rpc.streaming.setConfig({ input_mode: mode });
 		if (result.success && result.applied?.input_mode !== undefined) {
 			markFieldApplied(INPUT_MODE_FIELD, result.applied.input_mode);
+			if (result.applied.input_mode === mode) return;
 		} else {
 			markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
 			toast.error(m["live.source.modeSwitchFailed"]());
@@ -451,11 +468,8 @@ async function handleSelectMode(source: StreamSource, mode: InputMode): Promise<
 	} catch {
 		markFieldFailed(INPUT_MODE_FIELD, config?.input_mode);
 		toast.error(m["live.source.modeSwitchFailed"]());
-	} finally {
-		// Release the optimistic latch either way: the authoritative answer is the
-		// next `sources` broadcast's own `selectedInputMode`.
-		pendingInputMode = undefined;
 	}
+	if (pendingInputMode === pick) pendingInputMode = undefined;
 }
 
 // The THIRD negative state: the device is PRESENT and bound, but the backend

@@ -1471,8 +1471,7 @@ describe("SourceSection — audio source single vs multiple (kept)", () => {
 		const picker = getByRole("combobox", { name: "alsa:usbaudio" });
 		await fireEvent.keyDown(picker, { key: "ArrowDown" });
 		const hdmi = await findByRole("option", {
-			name: "alsa:hdmi",
-			exact: true,
+			name: (name) => name === "alsa:hdmi",
 		});
 		await fireEvent.pointerUp(hdmi);
 		await fireEvent.click(hdmi);
@@ -2100,6 +2099,56 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
 	});
 
+	it("keeps MJPEG selected after save until the camera roster confirms it", async () => {
+		const save = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(save.promise);
+		const { getByTestId, rerender } = mount({
+			sources: sourcesMsg([DUAL_FORMAT]),
+			config: { source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
+		});
+		const mjpeg = () => getByTestId("source-mode-usb-modes-mjpeg");
+		await fireEvent.click(mjpeg());
+		await rerender({
+			sources: sourcesMsg([{ ...DUAL_FORMAT }]),
+			config: { source: DUAL_FORMAT.id, input_mode: "mjpeg" },
+		});
+		expect(mjpeg().getAttribute("aria-checked")).toBe("true");
+
+		save.resolve({ success: true, applied: { input_mode: "mjpeg" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		await tick();
+		expect(mjpeg().getAttribute("aria-checked")).toBe("true");
+
+		await rerender({
+			sources: sourcesMsg([{ ...DUAL_FORMAT, selectedInputMode: "mjpeg" }]),
+		});
+		expect(mjpeg().dataset.active).toBe("true");
+		await rerender({ sources: sourcesMsg([DUAL_FORMAT]) });
+		expect(mjpeg().getAttribute("aria-checked")).toBe("false");
+	});
+
+	it("does not carry a saved pick to another camera reusing the row", async () => {
+		setConfig.mockResolvedValueOnce({
+			success: true,
+			applied: { input_mode: "mjpeg" },
+		});
+		const { getByTestId, rerender } = mount({
+			sources: sourcesMsg([{ ...DUAL_FORMAT, stableId: "original" }]),
+			config: { source: DUAL_FORMAT.id },
+		});
+		await fireEvent.click(getByTestId("source-mode-usb-modes-mjpeg"));
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		expect(getByTestId("source-mode-usb-modes-mjpeg").dataset.active).toBe(
+			"true",
+		);
+		await rerender({
+			sources: sourcesMsg([{ ...DUAL_FORMAT, stableId: "replacement" }]),
+		});
+		expect(getByTestId("source-mode-usb-modes-uvc_h264").dataset.active).toBe(
+			"true",
+		);
+	});
+
 	it("a rejected format change surfaces a calm error and reverts the lock", async () => {
 		setConfig.mockImplementationOnce(
 			async () =>
@@ -2116,6 +2165,11 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		);
 		await waitFor(() => expect(toastError).toHaveBeenCalled());
 		await waitFor(() => expect(getFieldState("input_mode")).toBe("failed"));
+		expect(
+			container
+				.querySelector('[data-input-mode="uvc_h264"]')
+				?.getAttribute("aria-checked"),
+		).toBe("true");
 	});
 
 	it("locks the selector while streaming — the format is baked into the graph", () => {
