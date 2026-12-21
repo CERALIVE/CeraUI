@@ -2040,6 +2040,28 @@ const DUAL_FORMAT: CaptureStreamSource = {
 };
 
 describe("SourceSection — capture-format selector (todo 23)", () => {
+	const H264 = "source-mode-usb-modes-uvc_h264";
+	const MJPEG = "source-mode-usb-modes-mjpeg";
+
+	async function saveMjpeg(camera = DUAL_FORMAT) {
+		const save = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(save.promise);
+		const view = mount({
+			sources: sourcesMsg([camera]),
+			config: { source: camera.id, input_mode: "uvc_h264" },
+		});
+		await fireEvent.click(view.getByTestId(MJPEG));
+		expect(view.getByTestId(MJPEG).getAttribute("aria-checked")).toBe("true");
+		await view.rerender({
+			config: { source: camera.id, input_mode: "mjpeg" },
+		});
+		save.resolve({ success: true, applied: { input_mode: "mjpeg" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		await tick();
+		expect(view.getByTestId(MJPEG).getAttribute("aria-checked")).toBe("true");
+		return view;
+	}
+
 	afterEach(() => {
 		setConfig.mockClear();
 		destroyFieldSyncState();
@@ -2127,17 +2149,23 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		expect(mjpeg().getAttribute("aria-checked")).toBe("false");
 	});
 
+	it.each([
+		[
+			"another client saves H.264",
+			{ source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
+		],
+		["the saved mode is cleared", { source: DUAL_FORMAT.id }],
+	] as const)("releases unconfirmed MJPEG when %s", async (_, config) => {
+		const { getByTestId, rerender } = await saveMjpeg();
+		await rerender({ config });
+		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+	});
+
 	it("does not carry a saved pick to another camera reusing the row", async () => {
-		setConfig.mockResolvedValueOnce({
-			success: true,
-			applied: { input_mode: "mjpeg" },
+		const { getByTestId, rerender } = await saveMjpeg({
+			...DUAL_FORMAT,
+			stableId: "original",
 		});
-		const { getByTestId, rerender } = mount({
-			sources: sourcesMsg([{ ...DUAL_FORMAT, stableId: "original" }]),
-			config: { source: DUAL_FORMAT.id },
-		});
-		await fireEvent.click(getByTestId("source-mode-usb-modes-mjpeg"));
-		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
 		expect(getByTestId("source-mode-usb-modes-mjpeg").dataset.active).toBe(
 			"true",
 		);

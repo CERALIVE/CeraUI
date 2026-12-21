@@ -752,7 +752,8 @@ set these rules:
   screen the heading and the "?" are above the Live bar. The note under the
   choices shows only while a format can be picked: live, or with the camera
   gone, the choices are locked and the note steps back. A successful format
-  save keeps the choice selected until the camera list confirms it. A failed
+  save keeps the choice selected until the camera list confirms it or the
+  saved format changes or is cleared. A failed
   save restores the roster selection. The choice does not follow a different
   camera or survive removal of the format.
   Against main, on the first screen at 320, 375 and
