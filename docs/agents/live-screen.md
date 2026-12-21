@@ -751,7 +751,12 @@ set these rules:
   the formats add nothing to the summary's 12 px. On a 390x844 phone's first
   screen the heading and the "?" are above the Live bar. The note under the
   choices shows only while a format can be picked: live, or with the camera
-  gone, the choices are locked and the note steps back. Against main, on the first screen at 320, 375 and
+  gone, the choices are locked and the note steps back. A successful format
+  save keeps the choice selected until a camera list received after the latest
+  click confirms it or the saved format changes or is cleared. Only the latest
+  save settles the field. If it fails, the roster selection returns. Switching
+  cameras, losing the camera or withdrawing the format also ends the hold.
+  Against main, on the first screen at 320, 375 and
   390 px, nothing selected and with HDMI selected, in en, de and ar, the "?"'s
   whole 44 px target sits nearer the top here in every case; main shows it
   whole only at 390 px in ar with nothing selected, and so does this layout
