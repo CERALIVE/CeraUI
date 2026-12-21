@@ -36,6 +36,15 @@ divergence between dev and prod dial targets.
   identical URL/token flow. `PREVIEW_CLOSE_UPSTREAM_DOWN = 4502` (loopback
   unreachable), `PREVIEW_CLOSE_UPSTREAM_UNAVAILABLE = 4503` (preview
   unbound/disabled). Close-code constants live once in `@ceraui/rpc/schemas`.
+- **A saved camera orientation reaches the idle preview (cerastream 0.36.0):** for
+  the selected camera, `previewStartCapture` adds `source_orientation`, the
+  governing `input_mode` and the saved `resolution` (engine `WxH`) and
+  `framerate` to its `start` frame, by the same `effectiveSourceOrientation`
+  rule a Start follows and after a live `get-capabilities` read. Without the
+  token the frame is forwarded as it came and one keyed notice says the choice
+  stays saved; a Start or preview withdraws it once the engine lists the token or
+  the choice no longer applies, never on an engine that did not answer. With nothing to add no engine read happens and the frame stays
+  byte-identical; frames sent while one waits queue behind it in order.
 - **`start` frames resolve their `input_id` by STABLE IDENTITY (Todo 19a):** the
   ONE frame that is not a byte-for-byte passthrough. `streaming.start` resolves
   the persisted `config.source` through `resolveSourceRouting` →

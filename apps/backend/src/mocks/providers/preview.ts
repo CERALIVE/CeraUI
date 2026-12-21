@@ -33,7 +33,7 @@
 
 import type { ServerWebSocket } from "bun";
 import { logger } from "../../helpers/logger.ts";
-import { shouldUseMocks } from "../mock-service.ts";
+import { shouldUseMocks, updateMockState } from "../mock-service.ts";
 import { PREVIEW_FIXTURE } from "./preview-fixture.ts";
 import { getMockAudioInputLevels } from "./streaming.ts";
 
@@ -202,6 +202,9 @@ function handleClientMessage(
 		msg !== null &&
 		(msg as { action?: unknown }).action === "start"
 	) {
+		// Kept so a test can read what the device asked the camera for; the mock
+		// serves its one recorded picture whatever the frame asks.
+		updateMockState({ lastPreviewStart: msg as Record<string, unknown> });
 		startStreaming(ws);
 		return;
 	}

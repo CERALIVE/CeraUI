@@ -85,7 +85,8 @@
     "attempt-scoped-start",
     "status-snapshot",
     "prepare-start-fence",
-    "picture-shape"
+    "picture-shape",
+    "source-orientation"
   ],
   "prepare_handle": null,
   "pixel_paths": "silicon-only"

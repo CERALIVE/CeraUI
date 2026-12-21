@@ -61,8 +61,8 @@ describe('cerastream bindings version-skew guard', () => {
 		expect(PREVIEW_SOCKET_PATH).toBe('/run/cerastream/preview.sock');
 	});
 
-	test('schema version is at the additive 0.35.0 contract line', () => {
-		expect(SCHEMA_VERSION).toBe('0.35.0');
+	test('schema version is at the additive 0.36.0 contract line', () => {
+		expect(SCHEMA_VERSION).toBe('0.36.0');
 		expect(bindings.PREPARE_START_FENCE_FEATURE).toBe('prepare-start-fence');
 		expect([...bindings.ENGINE_FEATURES]).toContain('prepare-start-fence');
 	});

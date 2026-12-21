@@ -228,6 +228,12 @@ const FEDERATION_BASELINE = {
 	'encoder.js': 22_713,
 	'audio.js': 7_753,
 	'InfoPopover.js': 6_104,
+	// ComingSoon, shared by Audio and Server, rode inside the InfoPopover chunk
+	// above until the encoder dialog's picture shape help also used InfoPopover;
+	// Rollup then folded InfoPopover into toast-host.js, under that file's own
+	// ceiling, and left ComingSoon as its own chunk. Measured 2026-12-21 at 924 B;
+	// InfoPopover keeps its 6,104 B ceiling should it split out again.
+	'ComingSoon.js': 924,
 	'input.js': 3_845,
 	// Shared by Audio and Encoder since before main 0e16840e; not a catalog split.
 	// Measured with the compact federation output (all other ceilings unchanged).

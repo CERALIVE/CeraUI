@@ -44,6 +44,13 @@ function isPositive(value: number | undefined): value is number {
 	return value !== undefined && Number.isFinite(value) && value > 0;
 }
 
+/** The engine's exact rate as the setting it is (60000/1001 is 59.94); any other keeps two decimals. */
+export function captureRate(framerate: number): number {
+	return (
+		normalizeFramerateToRung(framerate) ?? Math.round(framerate * 100) / 100
+	);
+}
+
 export function formatCaptureMode(
 	width: number | undefined,
 	height: number | undefined,
@@ -52,9 +59,7 @@ export function formatCaptureMode(
 	if (!isPositive(width) || !isPositive(height) || !isPositive(framerate)) {
 		return undefined;
 	}
-	const rate =
-		normalizeFramerateToRung(framerate) ?? Math.round(framerate * 100) / 100;
-	return `${height}p${rate}`;
+	return `${height}p${captureRate(framerate)}`;
 }
 
 export function isCaptureStandby(

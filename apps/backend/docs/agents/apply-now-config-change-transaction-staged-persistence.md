@@ -413,6 +413,11 @@ Missing runtime measurements and omitted previous values remain unknown; a
 decisive live verdict requires one side to match and the other to contradict the
 same observations. Identical compared facts defer in either direction.
 
+A source change that leaves a saved camera orientation behind stages
+`source_orientation: null` in its candidate. It is never part of the
+`change-config` delta and is written, with the restore snapshot following it,
+only when the change is `applied`; a refused or reverted change keeps it.
+
 `picture_shape` is a transaction axis. The engine reports a shaped stream's
 `tier` beside its pixels, and the judge compares that tier, because a height
 alone reads 1080x1920 as 1440p and the marker would never settle. A side

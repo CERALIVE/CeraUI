@@ -41,6 +41,9 @@ const stagedFieldsSchema = z.object({
 	input_mode: inputModeSchema.nullable().optional(),
 	// A new shape locks a new output size, so it is a transaction too.
 	picture_shape: pictureShapeSchema.optional(),
+	// Never sent: the clear a change to another camera makes to the saved
+	// orientation, written only on `applied`.
+	source_orientation: z.null().optional(),
 });
 export type StagedConfigFields = z.infer<typeof stagedFieldsSchema>;
 

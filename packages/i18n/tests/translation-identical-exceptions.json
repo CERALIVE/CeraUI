@@ -409,6 +409,16 @@
 		"locales": ["de", "fr"],
 		"reason": "\"Format\" is the German and French word; de live.source.modeApplyNote reads \"Ein Formatwechsel startet die Aufnahme beim nächsten Livegang neu.\" and fr live.source.modeApplyNote reads \"Changer de format relance la capture au moment de passer en direct.\""
 	},
+	"live.source.orientation.label": {
+		"value": "Orientation",
+		"locales": ["fr"],
+		"reason": "French \"Orientation\" is the French word for this setting; fr live.source.orientation.unavailable reads \"Ce format de la caméra n'a aucun mode dans cette orientation.\""
+	},
+	"live.source.orientation.portrait": {
+		"value": "Portrait",
+		"locales": ["fr"],
+		"reason": "French \"Portrait\" is the French term for the tall orientation, paired with \"Paysage\"; fr live.source.orientation.formatNoPortrait reads \"Ce format n'a pas de mode portrait.\""
+	},
 	"live.streamingActive": {
 		"value": "Streaming",
 		"locales": ["de"],

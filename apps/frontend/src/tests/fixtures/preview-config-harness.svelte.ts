@@ -8,9 +8,15 @@
  * delegate here and a `setHarnessSource(...)` call re-runs the effect exactly like
  * a real `config` broadcast would.
  */
-import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
+import type { CaptureStreamSource, ConfigMessage } from "@ceraui/rpc/schemas";
+
+type CaptureRequest = Pick<
+	ConfigMessage,
+	"source_orientation" | "input_mode" | "resolution" | "framerate"
+>;
 
 let source = $state<string | undefined>(undefined);
+let capture = $state.raw<CaptureRequest>({});
 let roster = $state.raw<readonly Camera[]>();
 
 type Camera = Pick<CaptureStreamSource, "id"> & Partial<CaptureStreamSource>;
@@ -35,11 +41,17 @@ export function setHarnessSource(next: string | undefined): void {
 	source = next;
 }
 
-export function getHarnessConfig(): { source?: string } {
-	return { source };
+/** The saved camera settings beside the source, replaced as a whole. */
+export function setHarnessCapture(next: CaptureRequest): void {
+	capture = next;
+}
+
+export function getHarnessConfig(): { source?: string } & CaptureRequest {
+	return { source, ...capture };
 }
 
 export function resetHarnessConfig(): void {
 	source = undefined;
+	capture = {};
 	roster = undefined;
 }

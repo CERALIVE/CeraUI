@@ -16,6 +16,7 @@ import {
 } from "./capabilities.ts";
 import {
 	DEFAULT_START_RETRY_POLICY,
+	START_SOURCE_ORIENTATION_UNAVAILABLE,
 	type SuppressionContext,
 } from "./start-failure-taxonomy.ts";
 import type { StartRetryDiagnostic } from "./stream-start-retry.ts";
@@ -97,7 +98,15 @@ const CAPTURE_TERMINAL_FALLBACK_MESSAGES: Readonly<
 		"Stream failed to start: the second video input for the picture-in-picture layout is not available. Reconnect it or pick another one, then start again.",
 };
 
+// A refused camera orientation is a stream-setup problem with its own fix.
+const SOURCE_ORIENTATION_TERMINAL_KEY =
+	"notifications.streamStartSourceOrientationUnavailableFailed";
+const SOURCE_ORIENTATION_TERMINAL_MESSAGE =
+	"Stream failed to start: the camera can't capture in the orientation you chose with this resolution and frame rate. Choose the other orientation or another format, then start again.";
+
 function terminalNotificationKey(diagnostic: StartRetryDiagnostic): string {
+	if (diagnostic.code === START_SOURCE_ORIENTATION_UNAVAILABLE)
+		return SOURCE_ORIENTATION_TERMINAL_KEY;
 	if (
 		diagnostic.class === "capture_source_unavailable" &&
 		diagnostic.captureCause !== undefined
@@ -110,6 +119,8 @@ function terminalNotificationKey(diagnostic: StartRetryDiagnostic): string {
 function terminalFallbackMessage(
 	diagnostic: StartRetryDiagnostic,
 ): string | undefined {
+	if (diagnostic.code === START_SOURCE_ORIENTATION_UNAVAILABLE)
+		return SOURCE_ORIENTATION_TERMINAL_MESSAGE;
 	if (
 		diagnostic.class === "capture_source_unavailable" &&
 		diagnostic.captureCause !== undefined

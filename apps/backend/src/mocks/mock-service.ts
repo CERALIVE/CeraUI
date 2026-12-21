@@ -162,6 +162,9 @@ export interface MockState {
 	// The params of the last `start` request the mock engine received, admitted
 	// or refused; null before the first. Resets with the scenario.
 	lastStartParams: StartParams | null;
+	// The last idle-preview `start` frame the mock preview server received, as
+	// the backend proxy forwarded it; null before the first. Resets with the scenario.
+	lastPreviewStart: Record<string, unknown> | null;
 	// Test controls for `set-audio-mix`: hold every reply until released, and
 	// refuse it with this engine token. Reset with the scenario.
 	audioMixHold: boolean;
@@ -209,6 +212,7 @@ const mockState: MockState = {
 	networkIngestMediamtxSrt: false,
 	detachedSources: {},
 	lastStartParams: null,
+	lastPreviewStart: null,
 	audioMixHold: false,
 	audioMixRefusal: null,
 };
@@ -287,6 +291,7 @@ export function initMockService(scenarioName?: string): void {
 	mockState.networkIngestMediamtxSrt = false;
 	mockState.detachedSources = {};
 	mockState.lastStartParams = null;
+	mockState.lastPreviewStart = null;
 	mockState.audioMixHold = false;
 	mockState.audioMixRefusal = null;
 	releaseHeldMockAudioMixReplies();

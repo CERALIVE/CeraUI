@@ -6,10 +6,14 @@
 import {
 	CerastreamRpcError,
 	PICTURE_SHAPE_FEATURE,
+	SOURCE_ORIENTATION_FEATURE,
+	type SourceOrientation,
 	type StartParams,
 } from "@ceraui/cerastream";
 import {
 	effectivePictureShape,
+	effectiveSourceOrientation,
+	orientationDeliverable,
 	unsupportedPipelineOverrides,
 } from "@ceraui/rpc";
 import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
@@ -35,6 +39,7 @@ import {
 	type StartResult,
 	type StreamingConfigInput,
 	type StreamingSetConfigInput,
+	type StreamingSetConfigOutput,
 	type StreamSource,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
@@ -55,6 +60,7 @@ import {
 	switchAudioOutputSchema,
 	switchInputInputSchema,
 	switchInputOutputSchema,
+	toEngineResolution,
 } from "@ceraui/rpc/schemas";
 import { os } from "@orpc/server";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
@@ -540,6 +546,23 @@ export const streamingStartProcedure = authedProcedure
 						isCompositionSupported(getLastCapabilities())
 							? config.composition
 							: undefined;
+					// What the engine adapter would send for the camera, through the same
+					// rule, so the mock opens the mode the device would.
+					const orientation = effectiveSourceOrientation(
+						config.source_orientation,
+						{
+							takesOrientation:
+								getLastCapabilities()?.features?.includes(
+									SOURCE_ORIENTATION_FEATURE,
+								) === true,
+							source: streamingProcedureDeps
+								.getSourcesMessage()
+								.sources.find(
+									(entry) => entry.id === config.selected_video_input,
+								),
+							inputMode: config.input_mode,
+						},
+					);
 					const params: StartParams = {
 						pipeline: config.pipeline ?? "test",
 						srt: {
@@ -554,6 +577,21 @@ export const streamingStartProcedure = authedProcedure
 						},
 						...(audio === undefined ? {} : { audio }),
 						...(composition === undefined ? {} : { composition }),
+						...(orientation === undefined
+							? {}
+							: {
+									input_id: config.selected_video_input,
+									...(config.input_mode === undefined
+										? {}
+										: { input_mode: config.input_mode }),
+									...(config.resolution === undefined
+										? {}
+										: { resolution: toEngineResolution(config.resolution) }),
+									...(config.framerate === undefined
+										? {}
+										: { framerate: config.framerate }),
+									source_orientation: orientation,
+								}),
 					};
 					try {
 						assertStreamDispatch();
@@ -743,6 +781,7 @@ export const getConfigProcedure = authedProcedure
 			video_passthrough: config.video_passthrough,
 			failover_rate_policy: config.failover_rate_policy,
 			picture_shape: config.picture_shape,
+			source_orientation: config.source_orientation,
 			selected_video_input: config.selected_video_input,
 			source: config.source,
 			// Travels with the `source` it is scoped to: `setConfig` and the
@@ -790,6 +829,81 @@ export const PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR =
 	"picture_shape_needs_one_camera";
 /** A live shape change the running stream's engine cannot take. Nothing was saved or stopped. */
 export const PICTURE_SHAPE_UNSUPPORTED_ERROR = "picture_shape_unsupported";
+
+/** An operator's orientation write while a stream runs: it applies at the next Start. Nothing was saved. */
+export const SOURCE_ORIENTATION_STREAMING_ERROR =
+	"source_orientation_streaming";
+/** The selected camera's format has no mode in that orientation. Nothing was saved. */
+export const SOURCE_ORIENTATION_UNAVAILABLE_ERROR =
+	"source_orientation_unavailable";
+
+type OrientationChoice =
+	| { ok: true; orientation: SourceOrientation | undefined }
+	| {
+			ok: false;
+			error:
+				| typeof SOURCE_ORIENTATION_STREAMING_ERROR
+				| typeof SOURCE_ORIENTATION_UNAVAILABLE_ERROR;
+	  };
+
+/**
+ * The camera orientation this save leaves saved, scoped like the format: to the
+ * selected camera's identity and its governing format. It is the operator's to
+ * edit only between streams; another camera drops it, a replug of the same one
+ * keeps it. A Portrait the format cannot open is refused when asked for, and a
+ * format pick that would strand it is refused where the picker offers the choice
+ * (the engine takes it); otherwise the stale choice is dropped, never blocking
+ * the save that made it stale.
+ */
+function resolveSourceOrientationChoice(
+	input: StreamingSetConfigInput,
+	config: RuntimeConfig,
+	sources: readonly StreamSource[],
+	inputMode: InputMode | undefined,
+): OrientationChoice {
+	const explicit = input.source_orientation;
+	if (
+		explicit === undefined &&
+		input.source === undefined &&
+		input.input_mode === undefined
+	)
+		return { ok: true, orientation: config.source_orientation };
+	if (explicit !== undefined && getIsStreaming())
+		return { ok: false, error: SOURCE_ORIENTATION_STREAMING_ERROR };
+	const requested =
+		explicit !== undefined
+			? (explicit ?? undefined)
+			: staysOnTheSameDevice(input, config, sources)
+				? config.source_orientation
+				: undefined;
+	if (requested === undefined) return { ok: true, orientation: undefined };
+	const sourceId = input.source ?? config.source;
+	const source =
+		sourceId === undefined
+			? undefined
+			: sources.find(
+					(entry) =>
+						entry.id ===
+						resolveSourceIdentity(
+							sourceId,
+							sources,
+							config.last_seen_devices,
+							input.source === undefined
+								? configuredSelectionAnchor(sourceId)
+								: undefined,
+						),
+				);
+	if (orientationDeliverable(source, requested, inputMode) !== false)
+		return { ok: true, orientation: requested };
+	if (
+		explicit !== undefined ||
+		(input.input_mode !== undefined &&
+			getLastCapabilities()?.features?.includes(SOURCE_ORIENTATION_FEATURE) ===
+				true)
+	)
+		return { ok: false, error: SOURCE_ORIENTATION_UNAVAILABLE_ERROR };
+	return { ok: true, orientation: undefined };
+}
 
 type InputModeChoice =
 	| { ok: true; inputMode: InputMode | undefined }
@@ -903,6 +1017,24 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 		const effectiveInputMode = modeChoice.inputMode;
 		const modeChanged = effectiveInputMode !== config.input_mode;
+		const orientationChoice = resolveSourceOrientationChoice(
+			input,
+			config,
+			sourcesSnapshot,
+			effectiveInputMode,
+		);
+		if (!orientationChoice.ok) {
+			logger.warn("setConfig: the camera orientation cannot be saved", {
+				module: "streaming",
+				source: input.source ?? config.source,
+				source_orientation: input.source_orientation,
+				error: orientationChoice.error,
+			});
+			return { success: false, error: orientationChoice.error, applied: {} };
+		}
+		const effectiveOrientation = orientationChoice.orientation;
+		const orientationAsked = input.source_orientation !== undefined;
+		delete input.source_orientation;
 
 		let sourceRouting:
 			| Extract<ResolveSourceRoutingResult, { ok: true }>
@@ -1165,6 +1297,7 @@ export const setConfigProcedure = liveWriteProcedure
 			audio_inputs: config.audio_inputs,
 			composition: config.composition,
 			video_codec: config.video_codec,
+			source_orientation: config.source_orientation,
 		};
 		if (
 			input.audio_pick === true &&
@@ -1192,6 +1325,7 @@ export const setConfigProcedure = liveWriteProcedure
 			config,
 			sourceRouting,
 			inputMode: effectiveInputMode,
+			sourceOrientation: effectiveOrientation,
 			sources: sourcesSnapshot,
 			derivedClears: staleOverrides,
 			runningComposition: runningWrite?.composition ?? undefined,
@@ -1325,6 +1459,10 @@ export const setConfigProcedure = liveWriteProcedure
 		// what stops a mode chosen for one camera governing the next one. A staged
 		// change carries any new mode in its candidate instead.
 		if (marker === undefined) config.input_mode = effectiveInputMode;
+		// Saved at once like the format: a clear the running stream's own change
+		// carries waits in its candidate instead, so only `applied` writes it.
+		if (marker?.candidate.source_orientation === undefined)
+			config.source_orientation = effectiveOrientation;
 		if (input.bitrate_overlay !== undefined)
 			config.bitrate_overlay = input.bitrate_overlay;
 
@@ -1366,7 +1504,7 @@ export const setConfigProcedure = liveWriteProcedure
 
 		// Reflect the post-clamp config values back for every field the input
 		// touched, so the FE field-lock releases on what the server actually wrote.
-		const applied: StreamingConfigInput = {};
+		const applied: NonNullable<StreamingSetConfigOutput["applied"]> = {};
 		if (input.srt_latency !== undefined)
 			applied.srt_latency = config.srt_latency;
 		if (input.fec_enabled !== undefined)
@@ -1424,6 +1562,8 @@ export const setConfigProcedure = liveWriteProcedure
 			applied.input_mode = config.input_mode;
 			applied.pipeline = config.pipeline;
 		}
+		if (orientationAsked)
+			applied.source_orientation = config.source_orientation ?? null;
 
 		if (shouldUseMocks()) {
 			setMockEncoderConfig({
@@ -1676,10 +1816,8 @@ export function applySwitchInputFollow(
 	const { sources } = streamingProcedureDeps.getSourcesMessage();
 	const config = getConfig();
 	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
-	const inputMode =
-		stableId !== null && stableId === config.source_stable_id
-			? config.input_mode
-			: undefined;
+	const sameCamera = stableId !== null && stableId === config.source_stable_id;
+	const inputMode = sameCamera ? config.input_mode : undefined;
 	const routed = resolveSourceRouting(
 		inputId,
 		sources,
@@ -1698,13 +1836,20 @@ export function applySwitchInputFollow(
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
 	config.input_mode = inputMode;
+	// The orientation belongs to the camera it was chosen for. The running camera
+	// keeps its own in the engine; only the saved choice and the restore snapshot
+	// of the stream, which now names the new camera, drop it.
+	if (!sameCamera) config.source_orientation = undefined;
 	config.selected_video_input = routed.selected_video_input;
 	noteSourceSelectionWrite(inputId, { stableId });
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
-			{ selected_video_input: inputId },
+			{
+				selected_video_input: inputId,
+				...(sameCamera ? {} : { source_orientation: undefined }),
+			},
 			{ source: inputId, stableId },
 		);
 	saveConfig();

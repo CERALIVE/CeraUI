@@ -657,6 +657,7 @@ MOCK_SCENARIO=streaming-active bun run dev  # Override inline
 | `modem-pin-locked` | 2 | No | Idle — modem 0 SIM PIN-locked (fixture PIN `0000`); exercises the SIM unlock/PUK flow |
 | `bt-mic-paired` | 1 | Yes | Idle — Bluetooth on with an HFP mic already paired, trusted and connected (battery 80%) |
 | `caps-full` | 2 | Yes | Idle — full engine caps: H265 + hw accel, audio-capable source, live audio switch, SRT transport |
+| `pocket3` | 2 | Yes | Idle — `caps-full` plus a DJI Osmo Pocket 3 whose H.264 format offers Landscape and Portrait |
 | `engine-starting` | 1 | No | Idle — engine still booting, minimal safe floor + `engineStarting` flag |
 | `engine-unavailable` | 1 | No | Idle — engine unreachable, cached/minimal snapshot + `engineUnavailable` flag |
 
@@ -736,7 +737,7 @@ To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive
 The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
 The engine version is independent of the workspace client.
 
-CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.35.0`)
+CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.36.0`)
 in both the backend and shared RPC package. The bindings include the opt-in
 `video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
 dedicated capacity refusal, `lifecycle-authority` Stop

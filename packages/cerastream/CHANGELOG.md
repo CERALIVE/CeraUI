@@ -31,7 +31,18 @@ disabled while the source repository is private. Manual `workflow_dispatch`
 defaults to `dry_run=true`; explicitly setting it to `false` publishes through
 the same gates without the tag-push-only CeraUI refresh notification.
 
-## [Unreleased] - schema 0.35.0
+## [Unreleased] - schema 0.36.0
+
+- `start` accepts `source_orientation` (`landscape`, `portrait`,
+  `sourceOrientationSchema`), positional Start element 15, sent only when the
+  running engine lists `SOURCE_ORIENTATION_FEATURE` (`source-orientation`). It
+  picks how the selected USB camera captures and never sets the output shape or
+  size. `change-config` never carries it.
+- New `cerastream.params.invalid` reason `SOURCE_ORIENTATION_UNAVAILABLE` (also a
+  `preview-error` reason of the idle preview), read through the new
+  `CerastreamRpcError.reason()` accessor.
+
+## schema 0.35.0
 
 - `start` and `change-config` accept `picture_shape` (`widescreen`, `vertical`,
   `match-feed`, `pictureShapeSchema`), sent only when the running engine lists

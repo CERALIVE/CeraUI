@@ -31,7 +31,11 @@
 -->
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { DEVICE_KIND_TO_PIPELINE_ID } from '@ceraui/rpc';
+import {
+	DEVICE_KIND_TO_PIPELINE_ID,
+	offersBothOrientations,
+	orientationDeliverable,
+} from '@ceraui/rpc';
 import type {
 	ActiveEncode,
 	AudioSource,
@@ -42,10 +46,11 @@ import type {
 	InputMode,
 	NetworkStreamSource,
 	SourceDegraded,
+	SourceOrientation,
 	SourcesMessage,
 	StreamSource,
 } from '@ceraui/rpc/schemas';
-import { AUDIO_SOURCE_AUTO } from '@ceraui/rpc/schemas';
+import { AUDIO_SOURCE_AUTO, SOURCE_ORIENTATION_FEATURE } from '@ceraui/rpc/schemas';
 import {
 	Activity,
 	Cable,
@@ -55,6 +60,8 @@ import {
 	Copy,
 	QrCode,
 	Radio,
+	RectangleHorizontal,
+	RectangleVertical,
 	TriangleAlert,
 	Unplug,
 	Usb,
@@ -479,6 +486,72 @@ async function handleSelectMode(source: StreamSource, mode: InputMode): Promise<
 		toast.error(m["live.source.modeSwitchFailed"]());
 	}
 	if (pendingInputMode === pick) pendingInputMode = undefined;
+}
+
+// ── Camera orientation (Landscape or Portrait) ──────────────────────────────
+// How the SELECTED camera captures, beside its format and scoped like it: offered
+// only where the engine takes `source_orientation` and the governing format holds
+// both orientations, saved at once, locked while streaming. A saved choice the
+// engine cannot take stays saved and shows nothing here.
+const ORIENTATION_FIELD = 'source_orientation';
+const ORIENTATIONS = [
+	{ orientation: 'landscape', icon: RectangleHorizontal },
+	{ orientation: 'portrait', icon: RectangleVertical },
+] as const;
+const orientationTaken = $derived(
+	capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+);
+let pendingOrientation = $state<SourceOrientation | undefined>(undefined);
+const shownOrientation = $derived(pendingOrientation ?? config?.source_orientation);
+function orientationOffered(source: StreamSource): boolean {
+	return (
+		orientationTaken &&
+		source.id === config?.source &&
+		offersBothOrientations(source, selectedModeFor(source))
+	);
+}
+// A saved orientation the other format cannot open keeps that format out of
+// reach, with the reason on screen; the active format is never blocked here.
+function formatBlockedReason(source: StreamSource, mode: InputMode): string | undefined {
+	const saved = config?.source_orientation;
+	if (
+		!orientationTaken ||
+		saved === undefined ||
+		source.id !== config?.source ||
+		mode === selectedModeFor(source) ||
+		orientationDeliverable(source, saved, mode) !== false
+	)
+		return undefined;
+	return saved === 'portrait'
+		? m["live.source.orientation.formatNoPortrait"]()
+		: m["live.source.orientation.formatNoLandscape"]();
+}
+const ORIENTATION_REFUSAL_COPY: Record<string, () => string> = {
+	source_orientation_streaming: () => m["live.source.orientation.lockedWhileStreaming"](),
+	source_orientation_unavailable: () => m["live.source.orientation.unavailable"](),
+};
+async function handleSelectOrientation(orientation: SourceOrientation): Promise<void> {
+	if (isStreaming || shownOrientation === orientation) return;
+	pendingOrientation = orientation;
+	beginFieldSync(ORIENTATION_FIELD, orientation);
+	markFieldApplying(ORIENTATION_FIELD);
+	try {
+		const result = await rpc.streaming.setConfig({ source_orientation: orientation });
+		if (result.success && result.applied?.source_orientation !== undefined) {
+			markFieldApplied(ORIENTATION_FIELD, result.applied.source_orientation);
+		} else {
+			markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
+			toast.error(
+				ORIENTATION_REFUSAL_COPY[result.error ?? '']?.() ??
+					m["live.source.orientation.saveFailed"](),
+			);
+		}
+	} catch {
+		markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
+		toast.error(m["live.source.orientation.saveFailed"]());
+	} finally {
+		pendingOrientation = undefined;
+	}
 }
 
 // The THIRD negative state: the device is PRESENT and bound, but the backend
@@ -1163,16 +1236,20 @@ const showEmbedded = $derived(
 													>
 														{#each modeOptionsFor(source) as option (option.inputMode)}
 															{const active = $derived(option.inputMode === activeMode)}
+															{const blockedBy = $derived(formatBlockedReason(source, option.inputMode))}
 															<!-- biome-ignore lint/a11y/useSemanticElements: Input-mode buttons select option.inputMode and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
 															<button
 																aria-checked={active}
 																class="min-h-11 min-w-11 rounded-md border px-1 py-1 text-xs font-medium transition-colors {active
 																	? 'border-primary bg-primary/10 text-primary'
 																	: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+																aria-describedby={blockedBy === undefined
+																	? undefined
+																	: `source-mode-reason-${source.id}-${option.inputMode}`}
 																data-active={active}
 																data-input-mode={option.inputMode}
 																data-testid={`source-mode-${source.id}-${option.inputMode}`}
-																disabled={isStreaming || rowDisabled(source)}
+																disabled={isStreaming || rowDisabled(source) || blockedBy !== undefined}
 																onclick={() => handleSelectMode(source, option.inputMode)}
 																role="radio"
 																type="button"
@@ -1189,12 +1266,77 @@ const showEmbedded = $derived(
 													/>
 												</div>
 											</div>
+											{#each modeOptionsFor(source) as option (option.inputMode)}
+												{const blockedBy = $derived(formatBlockedReason(source, option.inputMode))}
+												{#if blockedBy !== undefined}
+													<p
+														class="text-muted-foreground text-xs"
+														id={`source-mode-reason-${source.id}-${option.inputMode}`}
+													>
+														{blockedBy}
+													</p>
+												{/if}
+											{/each}
 											{#if !(isStreaming || rowDisabled(source))}
 												<p
 													class="text-muted-foreground text-xs"
 													data-testid={`source-mode-note-${source.id}`}
 												>
 													{m["live.source.modeApplyNote"]()}
+												</p>
+											{/if}
+										</div>
+									{/if}
+
+									<!-- How the selected camera captures, under its format and in the same
+									     pattern: a short label, the two choices, the "?" at the inline end,
+									     and the note while it can still be changed. -->
+									{#if orientationOffered(source)}
+										<div class="space-y-1.5" data-testid={`source-orientation-${source.id}`}>
+											<div class="flex flex-wrap items-center gap-x-1 gap-y-1.5">
+												<span class="text-muted-foreground text-xs font-medium">
+													{m["live.source.orientation.label"]()}
+												</span>
+												<div class="flex flex-auto items-end gap-2">
+													<div
+														aria-label={m["live.source.orientation.label"]()}
+														class="flex flex-wrap gap-1.5"
+														role="radiogroup"
+													>
+														{#each ORIENTATIONS as { orientation, icon: OrientationIcon } (orientation)}
+															{const active = $derived(shownOrientation === orientation)}
+															<!-- biome-ignore lint/a11y/useSemanticElements: Orientation buttons follow the format picker's radio pattern beside them and lock for streaming or rowDisabled; native radios need separate labels and change their focus model. -->
+															<button
+																aria-checked={active}
+																class="inline-flex min-h-11 min-w-11 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors {active
+																	? 'border-primary bg-primary/10 text-primary'
+																	: 'border-border text-muted-foreground hover:bg-accent/50'} disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+																data-active={active}
+																data-testid={`source-orientation-${source.id}-${orientation}`}
+																disabled={isStreaming || rowDisabled(source)}
+																onclick={() => handleSelectOrientation(orientation)}
+																role="radio"
+																type="button"
+															>
+																<OrientationIcon aria-hidden={true} class="size-3.5 shrink-0" />
+																{m[`live.source.orientation.${orientation}`]()}
+															</button>
+														{/each}
+													</div>
+													<InfoPopover
+														body={m["live.source.orientation.hint"]()}
+														class="-me-2 ms-auto shrink-0 {HELP_TARGET}"
+														testId={`source-orientation-info-${source.id}`}
+														title={m["live.source.orientation.label"]()}
+													/>
+												</div>
+											</div>
+											{#if !(isStreaming || rowDisabled(source))}
+												<p
+													class="text-muted-foreground text-xs"
+													data-testid={`source-orientation-note-${source.id}`}
+												>
+													{m["live.source.orientation.applyNote"]()}
 												</p>
 											{/if}
 										</div>

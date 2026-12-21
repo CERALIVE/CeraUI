@@ -213,6 +213,17 @@ describe("EncoderDialog — Picture shape", () => {
 		expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
 	});
 
+	it("its one-line tooltip says it sets what viewers get", async () => {
+		open();
+		const info = q("picture-shape-info");
+		if (!info) throw new Error("picture shape tooltip not rendered");
+		await fireEvent.click(info);
+		flushSync();
+		expect(document.body.textContent).toContain(
+			en.live.encoder.pictureShape.tooltip,
+		);
+	});
+
 	it("puts a picked vertical on the draft", async () => {
 		const onSave = open();
 		await fireEvent.click(option("vertical"));

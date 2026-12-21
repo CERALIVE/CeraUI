@@ -102,6 +102,9 @@ function writeFields(
 			...(composition === undefined
 				? {}
 				: { composition: composition ?? undefined }),
+			...(fields.source_orientation === null
+				? { source_orientation: undefined }
+				: {}),
 		},
 		fields.source === undefined
 			? undefined

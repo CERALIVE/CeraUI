@@ -14,6 +14,7 @@ import {
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
+	orientationNeedsEncode,
 	type RouteInput,
 	resolveRoute,
 	routeCopy,
@@ -433,5 +434,98 @@ describe("routeReasonKey", () => {
 	it("renders nothing for an absent or unknown reason, never the raw token", () => {
 		expect(routeReasonKey(undefined)).toBeUndefined();
 		expect(routeReasonKey("some-future-reason")).toBeUndefined();
+	});
+});
+
+// A Pocket 3 style camera whose H.264 format offers both orientations.
+const POCKET3_H264: CaptureStreamSource = {
+	origin: "capture",
+	id: "pocket3",
+	pipelineId: "libuvch264",
+	kind: "uvc_h264",
+	displayName: "DJI Osmo Pocket 3",
+	devicePath: "/dev/video2",
+	modes: [],
+	inputModes: [
+		{
+			inputMode: "uvc_h264",
+			mediaType: "video/x-h264",
+			pipelineId: "libuvch264",
+			modes: [
+				{
+					width: 1920,
+					height: 1080,
+					framerates: [30, 60],
+					media_type: "video/x-h264",
+				},
+				{
+					width: 1080,
+					height: 1920,
+					framerates: [30],
+					media_type: "video/x-h264",
+				},
+			],
+		},
+	],
+	selectedInputMode: "uvc_h264",
+	supportsAudio: true,
+	supportsResolutionOverride: true,
+	supportsFramerateOverride: true,
+	audioKind: "selectable",
+	available: true,
+};
+
+describe("a camera orientation never promises an untouched stream it would re-encode", () => {
+	const camera = {
+		source: POCKET3_H264,
+		takesOrientation: true,
+		resolution: "1080p",
+		framerate: 30,
+		pictureShape: "widescreen",
+	} as const;
+	const sameCodecOn = (captureEncodes: boolean) =>
+		resolveRoute(
+			preStart({
+				source: POCKET3_H264,
+				outputCodec: "h264",
+				balancer: "fixed",
+				passthrough: "on",
+				cameraStreamOffered: true,
+				captureEncodes,
+			}),
+		).outcome;
+
+	it("Portrait under widescreen is re-encoded", () => {
+		const encodes = orientationNeedsEncode({ ...camera, saved: "portrait" });
+		expect(encodes).toBe(true);
+		expect(sameCodecOn(encodes)).toBe("sameFormatFixed");
+	});
+
+	it("Landscape whose mode is exactly the output can still go untouched", () => {
+		const encodes = orientationNeedsEncode({ ...camera, saved: "landscape" });
+		expect(encodes).toBe(false);
+		expect(sameCodecOn(encodes)).toBe("willTryUntouched");
+	});
+
+	it("Portrait under vertical at a rate the mode lacks is re-encoded", () => {
+		expect(
+			orientationNeedsEncode({
+				...camera,
+				saved: "portrait",
+				pictureShape: "vertical",
+				framerate: 60,
+			}),
+		).toBe(true);
+	});
+
+	it("an engine without the token, or nothing saved, keeps today's answer", () => {
+		expect(
+			orientationNeedsEncode({
+				...camera,
+				saved: "portrait",
+				takesOrientation: false,
+			}),
+		).toBe(false);
+		expect(orientationNeedsEncode({ ...camera, saved: undefined })).toBe(false);
 	});
 });

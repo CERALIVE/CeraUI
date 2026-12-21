@@ -69,6 +69,7 @@ import {
 	relayProviderMetaSchema,
 	resolverDecidedBySchema,
 	SRTLA_MIN_LATENCY_MS,
+	sourceOrientationSchema,
 	sourcesVisibilitySchema,
 	streamProfileIdSchema,
 	streamRecoveryPreferenceSchema,
@@ -273,6 +274,10 @@ export const runtimeConfigSchema = z.object({
 	// absent reads as widescreen, and a previous release drops the key on load
 	// while keeping every other setting.
 	picture_shape: pictureShapeSchema.optional(),
+	// How the selected USB camera captures, for its next Start and idle preview.
+	// Absent from the defaults like `picture_shape`: absent keeps the engine's own
+	// choice, and a previous release drops the key while keeping everything else.
+	source_orientation: sourceOrientationSchema.optional(),
 	// Device-first operator source selection (StreamSource id). Additive-optional;
 	// `pipeline`/`selected_video_input` stay the engine-wire fields DERIVED from it
 	// at the procedure layer (T3). A legacy config without it back-derives `source`

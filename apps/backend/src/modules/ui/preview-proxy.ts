@@ -46,30 +46,53 @@
  * are forwarded ahead of any queued media, in arrival order.
  *
  * The ONE frame that is not a byte-for-byte passthrough is the client→engine
- * `{action:"start"}` frame's `input_id`, which is resolved through the SAME
- * stable-identity machinery `streaming.start` uses. See
- * `resolvePreviewStartFrame` below.
+ * `{action:"start"}` frame: its `input_id` is resolved through the SAME
+ * stable-identity machinery `streaming.start` uses (see
+ * `resolvePreviewStartFrame`), and for the selected camera a saved orientation
+ * is added with the format and requested axes a Start would send (see
+ * `previewStartCapture`).
  */
 
+import { effectiveSourceOrientation, governingInputMode } from "@ceraui/rpc";
 import {
+	type InputMode,
 	PREVIEW_CLOSE_UNAUTHORIZED,
 	PREVIEW_CLOSE_UPSTREAM_DOWN,
 	PREVIEW_CLOSE_UPSTREAM_UNAVAILABLE,
+	SOURCE_ORIENTATION_FEATURE,
+	type SourceOrientation,
+	type StreamSource,
+	toEngineResolution,
 } from "@ceraui/rpc/schemas";
 import type { ServerWebSocket } from "bun";
+import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 
 import { logger } from "../../helpers/logger.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { getMockPreviewPort } from "../../mocks/providers/preview.ts";
+import {
+	getMockEngineCapabilities,
+	getMockEngineDevices,
+} from "../../mocks/providers/streaming.ts";
 import type { PreviewSocketData, ServerSocketData } from "../../rpc/types.ts";
 import { getConfig } from "../config.ts";
-import { getLastCapabilities } from "../streaming/capabilities.ts";
+import {
+	getCapabilities,
+	getLastCapabilities,
+} from "../streaming/capabilities.ts";
+import { settleSourceOrientationNotice } from "../streaming/source-orientation.ts";
 import {
 	configuredSelectionAnchor,
 	getSourcesMessage,
+	resolveSourceIdentity,
 	resolveSourceIdentityDetailed,
 } from "../streaming/sources.ts";
 import { notePreviewEnded } from "../system/idle-state.ts";
+import {
+	notificationBroadcast,
+	notificationExists,
+	notificationRemove,
+} from "./notifications.ts";
 import { BoundedDropOldestQueue } from "./preview-frame-queue.ts";
 import { consumePreviewToken } from "./preview-token.ts";
 
@@ -123,6 +146,8 @@ interface PreviewProxyState {
 	downClosed: boolean;
 	queue: BoundedDropOldestQueue<Frame>;
 	outbox: Frame[];
+	/** A start frame waiting on the engine's live answer; later frames queue behind it. */
+	pending?: Promise<void> | undefined;
 }
 
 const states = new Map<PreviewSocket, PreviewProxyState>();
@@ -272,6 +297,136 @@ function defaultResolvePreviewInputId(inputId: string): string | null {
 	}
 }
 
+/** The camera fields a capable engine reads from the idle preview's start frame (cerastream 0.36.0). */
+export interface PreviewCapture {
+	readonly source_orientation: SourceOrientation;
+	readonly input_mode?: InputMode;
+	readonly resolution?: string;
+	readonly framerate?: number;
+}
+
+/** What {@link previewStartCapture} reads; injected so tests answer for the engine. */
+export interface PreviewCaptureDeps {
+	readonly config: () => RuntimeConfig;
+	readonly sources: () => readonly StreamSource[];
+	/** The engine's own features, read live; `undefined` when it did not answer. */
+	readonly liveFeatures: () => Promise<readonly string[] | undefined>;
+	/** Raise the "stays saved" notice, or withdraw it. */
+	readonly settleNotice: (unsupported: boolean) => void;
+}
+
+export function defaultPreviewCaptureDeps(): PreviewCaptureDeps {
+	return {
+		config: getConfig,
+		sources: () => getSourcesMessage().sources,
+		liveFeatures: async () => {
+			const capabilities = await getCapabilities(
+				shouldUseMocks()
+					? {
+							fetchEngineCapabilities: async () => getMockEngineCapabilities(),
+							fetchEngineDevices: async () => getMockEngineDevices(),
+						}
+					: {},
+			);
+			return capabilities.engineUnavailable ? undefined : capabilities.features;
+		},
+		settleNotice: (unsupported) =>
+			settleSourceOrientationNotice(unsupported, {
+				notify: notificationBroadcast,
+				notificationExists: (name) => Boolean(notificationExists(name)),
+				removeNotification: notificationRemove,
+			}),
+	};
+}
+
+/**
+ * The camera fields an idle preview of `inputId` adds to its start frame, by the
+ * same rule a Start follows: only for the selected camera, only when its format
+ * offers both orientations, and only to an engine whose own answer, read now
+ * rather than from the cache, lists `source-orientation`. Where the choice would
+ * apply but this engine cannot take it, the preview opens as before and one
+ * notice says the choice stays saved, until an engine takes it or nothing is
+ * left to send. `undefined` without asking the engine when
+ * nothing would be added, so the frame stays byte-identical.
+ */
+export function previewStartCapture(
+	inputId: string,
+	deps: PreviewCaptureDeps = defaultPreviewCaptureDeps(),
+): Promise<PreviewCapture | undefined> | undefined {
+	const config = deps.config();
+	const saved = config.source_orientation;
+	if (saved === undefined) {
+		deps.settleNotice(false);
+		return undefined;
+	}
+	if (config.source === undefined) return undefined;
+	const sources = deps.sources();
+	const selected = resolveSourceIdentity(
+		config.source,
+		sources,
+		config.last_seen_devices,
+		configuredSelectionAnchor(config.source),
+	);
+	if (selected !== inputId) return undefined;
+	const source = sources.find((entry) => entry.id === inputId);
+	const camera = { source, inputMode: config.input_mode };
+	if (
+		effectiveSourceOrientation(saved, { ...camera, takesOrientation: true }) ===
+		undefined
+	) {
+		deps.settleNotice(false);
+		return undefined;
+	}
+	return deps.liveFeatures().then((features) => {
+		if (features?.includes(SOURCE_ORIENTATION_FEATURE) !== true) {
+			if (features !== undefined) deps.settleNotice(true);
+			return undefined;
+		}
+		deps.settleNotice(false);
+		const inputMode = governingInputMode(source, config.input_mode);
+		return {
+			source_orientation: saved,
+			...(inputMode === undefined ? {} : { input_mode: inputMode }),
+			...(config.resolution === undefined
+				? {}
+				: { resolution: toEngineResolution(config.resolution) }),
+			...(config.framerate === undefined
+				? {}
+				: { framerate: config.framerate }),
+		};
+	});
+}
+
+/** The `input_id` a client→engine start frame names, if it is one. */
+function startFrameInputId(frame: Frame): string | undefined {
+	if (typeof frame !== "string") return undefined;
+	try {
+		const msg = JSON.parse(frame) as Record<string, unknown> | null;
+		return msg?.action === "start" && typeof msg.input_id === "string"
+			? msg.input_id
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function withPreviewCapture(frame: string, capture: PreviewCapture): string {
+	return JSON.stringify({ ...JSON.parse(frame), ...capture });
+}
+
+function sendUpstream(state: PreviewProxyState, frame: Frame): void {
+	if (state.downClosed) return;
+	if (!state.upstreamOpen) {
+		state.outbox.push(frame);
+		return;
+	}
+	try {
+		state.upstream.send(frame);
+	} catch {
+		// upstream dropped; its close handler tears the pair down
+	}
+}
+
 /** Injected collaborators so tests drive the pipe against a fake upstream. */
 export interface PreviewProxyDeps {
 	/** Validate + consume the presented token (single-use). */
@@ -283,6 +438,13 @@ export interface PreviewProxyDeps {
 	 * `null` to refuse the start because that path is now a different device.
 	 */
 	resolvePreviewInputId: (inputId: string) => string | null;
+	/**
+	 * The camera fields a start frame for `inputId` adds, or `undefined` for
+	 * none. Absent → frames pass as they are.
+	 */
+	resolvePreviewCapture?: (
+		inputId: string,
+	) => Promise<PreviewCapture | undefined> | undefined;
 }
 
 function defaultResolveUpstreamUrl(): string | null {
@@ -306,6 +468,7 @@ export function defaultPreviewProxyDeps(): PreviewProxyDeps {
 		consumeToken: consumePreviewToken,
 		resolveUpstreamUrl: defaultResolveUpstreamUrl,
 		resolvePreviewInputId: defaultResolvePreviewInputId,
+		resolvePreviewCapture: (inputId) => previewStartCapture(inputId),
 	};
 }
 
@@ -487,15 +650,41 @@ export function createPreviewWebSocketHandler(
 				}
 				return;
 			}
-			if (state.upstreamOpen) {
-				try {
-					state.upstream.send(frame);
-				} catch {
-					// upstream dropped; its close handler tears the pair down
-				}
-			} else {
-				state.outbox.push(frame);
+			const inputId = startFrameInputId(frame);
+			const lookup =
+				inputId === undefined
+					? undefined
+					: deps.resolvePreviewCapture?.(inputId);
+			if (lookup === undefined && state.pending === undefined) {
+				sendUpstream(state, frame);
+				return;
 			}
+			// The frame waits for the engine's answer, and every later frame waits
+			// behind it, so the engine still reads them in the order they were sent.
+			const next = (state.pending ?? Promise.resolve())
+				.then(() => lookup)
+				.catch((error: unknown) => {
+					logger.warn(
+						"preview proxy: the camera orientation could not be added; the preview opens without it",
+						{
+							input_id: inputId,
+							error: error instanceof Error ? error.message : String(error),
+						},
+					);
+					return undefined;
+				})
+				.then((capture) =>
+					sendUpstream(
+						state,
+						capture === undefined || typeof frame !== "string"
+							? frame
+							: withPreviewCapture(frame, capture),
+					),
+				);
+			state.pending = next;
+			void next.finally(() => {
+				if (state.pending === next) state.pending = undefined;
+			});
 		},
 
 		drain(ws: PreviewSocket): void {

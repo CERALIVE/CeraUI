@@ -224,6 +224,10 @@ import {
 import { reloadAfterPlaybackProof } from "./live-delay-playback.ts";
 import { asRawRequestClient, isRawRequestClient } from "./raw-request.ts";
 import {
+	settleSourceOrientationNotice,
+	startSourceOrientation,
+} from "./source-orientation.ts";
+import {
 	classifyStartFailure,
 	StreamStartCancelled,
 	StreamStartFailure,
@@ -1042,6 +1046,11 @@ export class CerastreamBackend implements StreamingBackend {
 					params,
 					config.picture_shape,
 					negotiated.pictureShape,
+				);
+				params = this.withSourceOrientation(
+					params,
+					config.source_orientation,
+					negotiated.sourceOrientation,
 				);
 				negotiatingCapabilities = false;
 				assertStreamDispatch();
@@ -3313,6 +3322,29 @@ export class CerastreamBackend implements StreamingBackend {
 			);
 		}
 		return supported ? { ...params, picture_shape: runs } : params;
+	}
+
+	/**
+	 * Send the saved orientation only to an engine whose own connection takes it,
+	 * and only for the camera being opened when its format offers both. Where it
+	 * would apply but this engine cannot take it, the stream starts as before and
+	 * one notice says the choice stays saved.
+	 */
+	private withSourceOrientation(
+		params: StartParamsWithAudioMode,
+		saved: RuntimeConfig["source_orientation"],
+		supported: boolean,
+	): StartParamsWithAudioMode {
+		const { input_id: inputId, input_mode: inputMode } = params;
+		const applies = startSourceOrientation(saved, inputId, inputMode, true);
+		const runs = startSourceOrientation(saved, inputId, inputMode, supported);
+		settleSourceOrientationNotice(
+			applies !== undefined && runs === undefined,
+			this.deps.bridge,
+		);
+		return runs === undefined
+			? params
+			: { ...params, source_orientation: runs };
 	}
 
 	private buildStartParams(

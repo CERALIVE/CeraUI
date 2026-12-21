@@ -51,6 +51,9 @@ import type { BalancerAlgorithm } from '$lib/streaming/outputFormat';
 
 export type FailoverRatePolicy = NonNullable<StreamingSetConfigInput['failover_rate_policy']>;
 
+// The engine opens the saved camera orientation (cerastream 0.36.0). Local for the
+// same reason as the tokens below.
+const SOURCE_ORIENTATION_FEATURE = 'source-orientation';
 // The `get-capabilities.features` token (cerastream `ENGINE_FEATURES`) gating
 // the backup-camera policy selector. Kept local so the federated bundle stays
 // self-contained: importing the live-cockpit helper here would fold it into the
@@ -120,6 +123,7 @@ import {
 } from '@lucide/svelte';
 
 import AppliesNextStart from '$lib/components/custom/AppliesNextStart.svelte';
+import InfoPopover from '$lib/components/custom/InfoPopover.svelte';
 import LabeledSlider from '$lib/components/custom/LabeledSlider.svelte';
 import LabeledSwitch from '$lib/components/custom/LabeledSwitch.svelte';
 import AppDialog from '$lib/components/dialogs/AppDialog.svelte';
@@ -168,6 +172,7 @@ import {
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
+	orientationNeedsEncode,
 	type RouteOutcome,
 	resolveRoute,
 	routeCopy,
@@ -437,6 +442,15 @@ const route = $derived(
 		source: activeSource,
 		pictureShape: runningPictureShape(localPictureShape),
 		twoCameras,
+		captureEncodes: orientationNeedsEncode({
+			source: activeSource,
+			saved: savedConfig?.source_orientation,
+			takesOrientation: capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+			inputMode: savedConfig?.input_mode,
+			resolution: localResolution,
+			framerate: localFramerate,
+			pictureShape: runningPictureShape(localPictureShape),
+		}),
 		activeEncode: isStreaming ? activeEncode : null,
 	}),
 );
@@ -1077,7 +1091,14 @@ function handleSave() {
 			{#if pictureShapeOffered}
 				<div class="space-y-2" data-testid="encoder-picture-shape">
 					<div class="flex items-center justify-between gap-2">
-						<span class="text-sm font-medium">{m["live.encoder.pictureShape.title"]()}</span>
+						<span class="inline-flex items-center gap-1 text-sm font-medium">
+							{m["live.encoder.pictureShape.title"]()}
+							<InfoPopover
+								body={m["live.encoder.pictureShape.tooltip"]()}
+								testId="picture-shape-info"
+								title={m["live.encoder.pictureShape.title"]()}
+							/>
+						</span>
 						<AppliesNextStart
 							show={pictureShapeAppliesNextStart}
 							label={m["live.encoder.appliesNextStart"]()}

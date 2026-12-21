@@ -1,5 +1,5 @@
 {
 	"repository": "CERALIVE/cerastream",
-	"commit": "a66923e9d7e3b1d92340827ec845ecdeaa3b9681",
+	"commit": "62840b9d9c2e04212380c784a0c9523b2a126cb6",
 	"path": "crates/cerastream-ipc/tests/fixtures/ipc"
 }

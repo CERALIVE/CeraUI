@@ -23,6 +23,7 @@ export type MockScenario =
 	| "modem-pin-locked"
 	| "bt-mic-paired"
 	| "caps-full"
+	| "pocket3"
 	| "engine-starting"
 	| "engine-unavailable";
 
@@ -165,6 +166,18 @@ export const scenarios: Record<MockScenario, ScenarioConfig> = {
 		streaming: false,
 		description:
 			"Full engine caps: H265 + hardware accel, audio-capable source, live audio switch, SRT transport (idle)",
+		capabilities: {
+			fullProfile: true,
+			audioLiveSwitch: true,
+			transports: ["srtla", "srt"],
+		},
+	},
+	pocket3: {
+		modems: 2,
+		wifi: true,
+		streaming: false,
+		description:
+			"Full engine caps (as caps-full) plus a DJI Osmo Pocket 3 whose H.264 format captures landscape or portrait (idle)",
 		capabilities: {
 			fullProfile: true,
 			audioLiveSwitch: true,

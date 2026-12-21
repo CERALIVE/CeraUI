@@ -85,7 +85,10 @@ import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
 import { releasesV4l2Node } from "./held-devices.ts";
 import { applyOnboardVideoDisplayRule } from "./onboard-display-names.ts";
-import { reconcilePersistedDeviceMode } from "./persisted-mode-clamp.ts";
+import {
+	reconcilePersistedDeviceMode,
+	reconcilePersistedSourceOrientation,
+} from "./persisted-mode-clamp.ts";
 import { getEffectiveHardware } from "./pipelines.ts";
 import {
 	buildInputModes,
@@ -1837,7 +1840,8 @@ export function broadcastSources(): void {
  * `config` echo has to follow the write.
  */
 function clampPersistedModeAndEcho(sources: readonly StreamSource[]): void {
-	if (reconcilePersistedDeviceMode(sources)) {
+	const clamped = reconcilePersistedDeviceMode(sources);
+	if (reconcilePersistedSourceOrientation(sources) || clamped) {
 		broadcastConfig(getConfig());
 	}
 }

@@ -494,6 +494,30 @@ must keep that ABI.
   `codec-config` on the same socket closes its decoder or media source and
   resizes, without reconnecting.
 
+#### The Source card's camera orientation [EXISTS]
+
+- On the selected USB camera, beside the format picker and in its pattern,
+  `source-orientation-<id>` offers Landscape and Portrait
+  (`source-orientation-<id>-<orientation>`) only when the engine lists
+  `source-orientation` and the camera's governing format holds both
+  orientations (a square mode counts as landscape); never the union of formats,
+  never HDMI or network inputs. Nothing is checked until a choice is saved. It
+  saves at once with `setConfig({ source_orientation })` through the field-sync
+  lock and is disabled while streaming. Its "?" says how the camera captures;
+  the Picture shape "?" in the Encoder dialog says what viewers get.
+- A saved orientation disables a format that has no mode in it, with the reason
+  tied to the button by `aria-describedby`. It never disables a resolution or
+  frame rate. Without the token nothing is disabled and nothing shows.
+- The route line, in the dialog and on the Output card, never promises the
+  camera's own stream when the orientation opens a mode other than the output
+  (`orientationNeedsEncode`).
+- While live, `LiveSummaryStrip` adds the camera mode the engine opened
+  (`active_encode.capture.active_source`) on its own line when it differs from
+  the output, e.g. "Camera 1080x1920 at 30 fps" under a 2160p stream. The
+  engine's exact rate reads as its setting (60000/1001 is 59.94), and network
+  inputs and standby add nothing. The idle preview shows `orientationUnavailable` for the engine's
+  `source-orientation-unavailable`; saving another choice redials it.
+
 #### The Audio card's mixer [EXISTS]
 
 - A saved input that is unplugged or belongs to another network source stays in

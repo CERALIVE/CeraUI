@@ -216,7 +216,7 @@ permission. If permission is missing or revoked, do not submit Stop. Keep
 the sender protected and return `profile_restart_unconfirmed` without a restart.
 This does not change targeted Stop, Start rollback or owned sender loss.
 
-CeraUI uses `@ceraui/cerastream` (schema `0.35.0`). Coverage is
+CeraUI uses `@ceraui/cerastream` (schema `0.36.0`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]

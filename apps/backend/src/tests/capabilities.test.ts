@@ -219,7 +219,8 @@ describe("getCapabilities — minimal safe set", () => {
 
 describe("getCapabilities — schema_version skew", () => {
 	test.each([
-		["0.35.0", undefined],
+		["0.36.0", undefined],
+		["0.35.0", true],
 		["0.34.0", true],
 		["0.33.0", true],
 		["0.32.0", true],

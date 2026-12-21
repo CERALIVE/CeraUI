@@ -9,6 +9,7 @@ import {
 	BITRATE_MIN,
 	PICTURE_SHAPE_FEATURE,
 	type RelayProtocol,
+	SOURCE_ORIENTATION_FEATURE,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
 } from '@ceraui/rpc/schemas';
@@ -89,6 +90,7 @@ import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwit
 import {
 	cameraStreamOffered,
 	expectedOutputCodec,
+	orientationNeedsEncode,
 	resolveRoute,
 	routeCopy,
 } from '$lib/streaming/outputFormat';
@@ -1247,6 +1249,10 @@ const encoderRoute = $derived.by(() => {
 	const source = config?.source ? sources?.sources.find((s) => s.id === config.source) : undefined;
 	if (!source) return undefined;
 	const caps = getCapabilities();
+	const pictureShape = effectivePictureShape(config?.picture_shape, {
+		takesShape: caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
+		twoCameras: config?.composition != null,
+	});
 	const route = resolveRoute({
 		outputCodec: expectedOutputCodec(
 			config?.video_codec,
@@ -1257,11 +1263,17 @@ const encoderRoute = $derived.by(() => {
 		passthrough: config?.video_passthrough,
 		cameraStreamOffered: cameraStreamOffered(caps),
 		source,
-		pictureShape: effectivePictureShape(config?.picture_shape, {
-			takesShape: caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
-			twoCameras: config?.composition != null,
-		}),
+		pictureShape,
 		twoCameras: config?.composition != null,
+		captureEncodes: orientationNeedsEncode({
+			source,
+			saved: config?.source_orientation,
+			takesOrientation: caps?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+			inputMode: config?.input_mode,
+			resolution: config?.resolution,
+			framerate: config?.framerate,
+			pictureShape,
+		}),
 	});
 	const copy = routeCopy(route);
 	return { outcome: route.outcome, text: t(copy.key, copy.params) };

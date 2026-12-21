@@ -72,6 +72,8 @@ function classReason(failure: StartFailureCopyInput): string {
 			return m["live.startFailure.relayFamily"]();
 		if (failure.code === "relay_prepare_failed")
 			return m["live.startFailure.relayPrepare"]();
+		if (failure.code === "source_orientation_unavailable")
+			return m["live.startFailure.sourceOrientation"]();
 	}
 	if (
 		failure.class === "capture_source_unavailable" &&

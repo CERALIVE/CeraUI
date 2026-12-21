@@ -1245,3 +1245,96 @@ describe("audioSelectionValue / audioSelectionWireId — UI value ↔ wire id (T
 		expect(audioSelectionWireId("No audio", SOURCES)).toBe("No audio");
 	});
 });
+
+describe("deriveActiveSummary — the camera mode a stream actually opened", () => {
+	const encode = (source: {
+		width: number;
+		height: number;
+		framerate: number;
+	}) =>
+		({
+			codec: "h264",
+			resolution: "3840x2160",
+			framerate: 30,
+			picture_shape: "widescreen",
+			tier: "2160p",
+			capture: {
+				state: "normal",
+				live_inputs: ["pocket3"],
+				degraded_inputs: [],
+				active_source: {
+					input_id: "pocket3",
+					...source,
+					retimed: false,
+					rescaled: true,
+				},
+				failover_rate_policy: "retime",
+			},
+		}) as ActiveEncode;
+
+	it("names the capture size apart from the output when they differ", () => {
+		const summary = deriveActiveSummary(
+			{ resolution: "2160p", relay_protocol: "srtla" },
+			encode({ width: 1080, height: 1920, framerate: 30 }),
+			CAPS,
+		);
+		expect(summary.resolution).toBe("2160p");
+		expect(summary.capture).toEqual({ resolution: "1080x1920", framerate: 30 });
+	});
+
+	it("reads the engine's exact rate as the setting it is, 59.94 apart from 60", () => {
+		const at = (output: number, camera: number) =>
+			deriveActiveSummary(
+				{ resolution: "2160p", relay_protocol: "srtla" },
+				{
+					...encode({ width: 3840, height: 2160, framerate: camera }),
+					framerate: output,
+				},
+				CAPS,
+			).capture;
+		expect(at(59.94, 60_000 / 1001)).toBeUndefined();
+		expect(at(29.97, 30_000 / 1001)).toBeUndefined();
+		expect(at(60, 60_000 / 1001)).toEqual({
+			resolution: "3840x2160",
+			framerate: 59.94,
+		});
+	});
+
+	it("names no camera mode for a network input or while standby holds the picture", () => {
+		const network = {
+			id: "rtmp",
+			origin: "network",
+			kind: "rtmp",
+			displayName: "RTMP",
+		} as unknown as StreamSource;
+		const live = encode({ width: 1280, height: 720, framerate: 30 });
+		expect(
+			deriveActiveSummary(
+				{ resolution: "2160p", relay_protocol: "srtla" },
+				{ ...live, active_input: "rtmp" },
+				CAPS,
+				[network],
+			).capture,
+		).toBeUndefined();
+		expect(
+			deriveActiveSummary(
+				{ resolution: "2160p", relay_protocol: "srtla" },
+				{
+					...live,
+					capture: { ...live.capture, state: "standby" },
+				} as ActiveEncode,
+				CAPS,
+			).capture,
+		).toBeUndefined();
+	});
+
+	it("says nothing more when the camera opened exactly the output", () => {
+		expect(
+			deriveActiveSummary(
+				{ resolution: "2160p", relay_protocol: "srtla" },
+				encode({ width: 3840, height: 2160, framerate: 30 }),
+				CAPS,
+			).capture,
+		).toBeUndefined();
+	});
+});

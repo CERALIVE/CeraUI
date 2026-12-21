@@ -15,6 +15,7 @@
  * never invent or union"). An offering the save path would refuse is a lie told
  * to the operator; a save the offering would have disabled is a bypass.
  */
+import { governingInputMode } from "@ceraui/rpc";
 import type {
 	CaptureInputMode,
 	DeviceMode,
@@ -47,27 +48,12 @@ export function captureModeOptions(
 }
 
 /**
- * The format governing this source right now, honouring an unsaved draft pick.
- *
- * The pick is trusted only while the device still ADVERTISES it: a mode carried
- * over from other hardware must not narrow a ladder it has nothing to do with.
- * Falls through to the engine's own `selectedInputMode` (which IS its
- * highest-precedence mode), then to nothing — and nothing narrows.
+ * The format governing this source right now, honouring an unsaved draft pick:
+ * trusted only while the device still ADVERTISES it, else the engine's own
+ * `selectedInputMode`, else nothing. One rule in `@ceraui/rpc`, shared with the
+ * camera-orientation choice and the backend.
  */
-export function governingInputMode(
-	source: StreamSource | undefined,
-	draft?: InputMode | undefined,
-): InputMode | undefined {
-	if (source?.origin !== "capture") return undefined;
-	const selected = draft ?? source.selectedInputMode;
-	if (
-		selected !== undefined &&
-		source.inputModes?.some((mode) => mode.inputMode === selected) === true
-	) {
-		return selected;
-	}
-	return source.selectedInputMode;
-}
+export { governingInputMode } from "@ceraui/rpc";
 
 /** The advertised family the governing format names, if the device split them. */
 function governingFamily(

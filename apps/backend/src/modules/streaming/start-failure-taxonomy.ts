@@ -45,6 +45,7 @@ import {
 	CerastreamTimeoutError,
 	RPC_ERROR_NUMERIC,
 	rpcErrorCodeSchema,
+	SOURCE_ORIENTATION_UNAVAILABLE,
 } from "@ceraui/cerastream";
 import {
 	isRetriableStartFailure,
@@ -93,6 +94,10 @@ export function newAttemptId(): string {
 }
 
 // ─── (a) The mapping table ────────────────────────────────────────────────────
+
+/** The `start_invalid` code a refused camera orientation carries, for its own copy. */
+export const START_SOURCE_ORIENTATION_UNAVAILABLE =
+	"source_orientation_unavailable";
 
 // The known JSON-RPC numeric codes → taxonomy class. Anything not in this table
 // (including a novel engine code) falls through to `engine_internal`.
@@ -285,6 +290,15 @@ function classifyClass(
 			return {
 				cls: "audio_source_unavailable",
 				code: error.code,
+				message: error.message,
+			};
+		}
+		// Its own reason: the camera's format has no mode in the saved orientation.
+		// Never retried, and never as another picture shape.
+		if (error.reason() === SOURCE_ORIENTATION_UNAVAILABLE) {
+			return {
+				cls: "start_invalid",
+				code: START_SOURCE_ORIENTATION_UNAVAILABLE,
 				message: error.message,
 			};
 		}

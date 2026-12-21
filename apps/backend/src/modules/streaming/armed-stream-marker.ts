@@ -75,6 +75,7 @@ import {
 	inputModeSchema,
 	type LifecycleState,
 	pictureShapeSchema,
+	sourceOrientationSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
 
@@ -143,6 +144,7 @@ const armedStreamConfigSchema = z.object({
 	balancer: balancerSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
 	picture_shape: pictureShapeSchema.optional(),
+	source_orientation: sourceOrientationSchema.optional(),
 });
 export type ArmedStreamConfig = z.infer<typeof armedStreamConfigSchema>;
 
@@ -380,6 +382,7 @@ export function followLiveVideo(
 			| "framerate"
 			| "video_codec"
 			| "composition"
+			| "source_orientation"
 		>
 	>,
 	selection?: { readonly source: string; readonly stableId: string | null },

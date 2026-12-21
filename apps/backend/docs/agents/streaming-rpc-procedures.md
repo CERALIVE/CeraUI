@@ -183,6 +183,30 @@ The mock engine reports the same running shape. A refused live shape change
 saves nothing, the bitrate included. Coverage: `picture-shape.test.ts`,
 `dev-capability-profile.test.ts`.
 
+`source_orientation` (`landscape`, `portrait`) is how the selected USB camera
+captures, separate from the picture shape. `setConfig` saves it at once (`null`
+clears it, absent keeps it) and refuses an operator's write while a stream runs
+with `source_orientation_streaming`; other saves go through. It is scoped like
+`input_mode`: selecting another camera, a live switch to another camera and a
+source-changing Apply clear it (the Apply only on `applied`, through its staged
+candidate; it is never sent in `change-config`), while a replug of the same
+camera keeps it. A Portrait the governing format cannot open is refused with
+`source_orientation_unavailable`, and so is a format pick that would strand it
+where the engine lists `source-orientation`; elsewhere the stale choice is
+dropped. The sources build clears a saved orientation the present camera's
+format can no longer open, never one for a camera that is away. One rule decides
+what runs, `effectiveSourceOrientation` in `@ceraui/rpc`: the saved choice, only
+to an engine whose own connection lists the token and only for a camera whose
+governing format offers both orientations. Start, autostart and restoration (the
+armed snapshot carries it) send it; the idle preview proxy adds it, with the
+format and the requested resolution and frame rate, to the start frame of that
+camera after a live capability read. Without the token both keep the choice
+saved, omit it and raise one keyed notice
+(`notifications.sourceOrientationUnsupported`). A refused Start
+(`source-orientation-unavailable`) is `start_invalid` with code
+`source_orientation_unavailable`: not retried, never as another shape. Coverage:
+`source-orientation.test.ts`.
+
 ### Audio inputs [EXISTS]
 
 `setConfig({ audio_inputs })` stores picker ids, tracks, gain in dB, mute and

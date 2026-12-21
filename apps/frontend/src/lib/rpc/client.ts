@@ -137,6 +137,7 @@ import type {
 	SimUnlockOutput,
 	SshPersistentInput,
 	StreamingConfigInput,
+	StreamingSetConfigInput,
 	StreamingSetConfigOutput,
 	StreamingStartOutputExtended,
 	StreamingStopOutput,
@@ -761,7 +762,7 @@ export interface TypedRPC {
 		getAudioCodecs: () => Promise<unknown>;
 		getConfig: () => Promise<unknown>;
 		setConfig: (
-			input: StreamingConfigInput,
+			input: StreamingSetConfigInput,
 		) => Promise<StreamingSetConfigOutput>;
 		setSourceVisibility: (
 			input: SetSourceVisibilityInput,

@@ -27,3 +27,22 @@ describe("managed SRTLA start failures", () => {
 		expect(copy.message).toContain("The relay address could not be confirmed.");
 	});
 });
+
+describe("a refused camera orientation", () => {
+	it("names the orientation and opens stream setup; never retried", () => {
+		const copy = startFailureMessage(
+			{
+				class: "start_invalid",
+				phase: "start-rpc",
+				retriable: false,
+				code: "source_orientation_unavailable",
+			},
+			false,
+			true,
+		);
+		expect(copy.step).toBe("openSetup");
+		expect(copy.message).toContain(
+			"The camera has no mode in the orientation you chose at this resolution and frame rate.",
+		);
+	});
+});

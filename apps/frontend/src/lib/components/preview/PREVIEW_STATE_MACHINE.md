@@ -64,6 +64,7 @@ distinct `data-reason` band (or `live`) is rendered.
 | `deviceBusy` | engine failure frame `device-busy` | `handleText` | re-toggle | yes |
 | `pipelineFailed` | engine failure frame `pipeline-failed` | `handleText` | camera return (below) or re-toggle | yes, until either action |
 | `passthroughActive` | engine failure frame `passthrough-active` | `handleText` | re-toggle | yes |
+| `orientationUnavailable` | engine failure frame `source-orientation-unavailable` | `handleText` | a new confirmed orientation, format, resolution, frame rate or source while enabled, or re-toggle | yes, until either action |
 | `pausedHidden` | 30s unwatched (see below) | viewer-liveness effect | **resume / re-view** | until-resume |
 
 `4401` is the one code that does NOT immediately band: it re-mints exactly ONCE
@@ -71,7 +72,7 @@ distinct `data-reason` band (or `live`) is rendered.
 
 ### Engine typed-failure frames — accepted shapes
 
-The five engine failure reasons above arrive on the WS text channel in any of
+The six engine failure reasons above arrive on the WS text channel in any of
 three shapes, all accepted by `handleText`:
 
 | Shape | Emitted by |
@@ -151,6 +152,11 @@ or replies with `no-source-applied`. A confirmed `config.source` change redials 
 the new `input_id` while preview is active. If the preview is still enabled and
 shows `noSourceApplied`, confirming a source clears that band so the usual
 availability gate can start a fresh session without a manual toggle.
+
+A newly confirmed `config.source_orientation` redials an active preview the same way,
+because the backend adds it to the start frame. A cleared one does not: it leaves with
+its camera, in the `config_clear` frame after the `config` frame that already redialed
+for the new source.
 
 `config.source` may legitimately hold a COARSE pipeline id rather than a device id
 — e.g. `"hdmi"` when the operator picks a source row that no enumerated device is

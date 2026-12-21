@@ -240,6 +240,14 @@ export const pictureShapeSchema = z.enum(['widescreen', 'vertical', 'match-feed'
 export type PictureShape = z.infer<typeof pictureShapeSchema>;
 
 /**
+ * How the selected USB camera captures (0.36.0): `landscape` (width at least the
+ * height, square included) or `portrait`. Start only, and only to an engine whose
+ * own `features` name `source-orientation`. It never sets the output shape or size.
+ */
+export const sourceOrientationSchema = z.enum(['landscape', 'portrait']);
+export type SourceOrientation = z.infer<typeof sourceOrientationSchema>;
+
+/**
  * Unified cerastream engine config — the complete shape needed to `start` a
  * stream and the canonical persisted profile. `start` params ARE this config
  * (messages.ts re-exports it), so the wire contract and the stored config can
@@ -260,6 +268,7 @@ export const cerastreamConfigSchema = z.object({
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
 	picture_shape: pictureShapeSchema.optional(), // 0.35.0: naming it locks the encoded size for the whole stream
 	locked_size: z.string().optional(), // 0.35.0: "WxH" a restore re-sends with its picture_shape; Start only
+	source_orientation: sourceOrientationSchema.optional(), // 0.36.0: positional element 15; Start only
 });
 export type CerastreamConfig = z.infer<typeof cerastreamConfigSchema>;
 export type PartialCerastreamConfig = z.input<typeof cerastreamConfigSchema>;

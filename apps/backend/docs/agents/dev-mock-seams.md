@@ -216,6 +216,15 @@ production route, contract or procedure changes:
   arrival order, so no call hangs.
 - `getMockLastStartParams()` returns the params of the last `start` request the
   engine received, admitted or refused. A composition rebuild is not a start.
+- The `pocket3` scenario is `caps-full` plus a DJI Osmo Pocket 3 (`pocket3`)
+  whose H.264 format offers Landscape and Portrait and whose MJPEG format is
+  landscape only. A Start with `source_orientation` opens the mode the engine
+  would pick (`resolveOrientedCapture`), refuses with
+  `source-orientation-unavailable` when none qualifies, and reports the opened
+  mode as `active_encode.capture.active_source` beside the requested output.
+  The mock preview server keeps the last `start` frame it received
+  (`lastPreviewStart`, read like `lastStartParams`); it still serves its one
+  recorded picture.
 - `setMockDeviceAttached("audio_<card>", attached)` unplugs or replugs an audio
   card: it leaves `getMockAudioDevices()`, so the audio sources and the engine
   registry drop it together, and clients hear it on `status` (`asrcs`,
@@ -234,9 +243,9 @@ path without holding it, and `refuseAudioMixWithEngineToken(token)` answers as t
 does when the engine refuses with one of `ENGINE_AUDIO_TOKENS`
 (`mocks/engine-audio-tokens.ts`). `pageHasReply(id)` and `pageReply(id)` read,
 by RPC id, the answers the page's own socket received, so a test proves a held
-answer had not arrived and then did. It reads the last start request over the
-worker backend's private child channel (`workerBackend.mockEngine()`
-`.lastStartParams`, `tests/e2e/fixtures/backend-entry.ts`) and unplugs through
+answer had not arrived and then did. It reads the last start request and the last
+idle-preview start frame over the worker backend's private child channel
+(`workerBackend.mockEngine()` `.lastStartParams` and `.lastPreviewStart`, `tests/e2e/fixtures/backend-entry.ts`) and unplugs through
 the existing `streaming.setMockDeviceAttached`.
 `tests/mock-engine-fidelity.test.ts` parses every mock `set-audio-mix` result and
 `audio-level` frame with the installed producer schemas and asserts the exact

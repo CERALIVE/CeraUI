@@ -44,6 +44,12 @@ export class CerastreamRpcError extends Error {
 		if (data !== undefined) this.data = data;
 	}
 
+	/** The typed `error.data.reason` of a refusal (e.g. `source-orientation-unavailable`), if any. */
+	reason(): string | undefined {
+		const parsed = rpcReasonDataSchema.safeParse(this.data);
+		return parsed.success ? parsed.data.reason : undefined;
+	}
+
 	/** Typed capture-probe failures carried by a rejected stream start. */
 	captureCauses(): readonly CaptureCauseEntry[] {
 		const parsed = rpcCaptureDataSchema.safeParse(this.data);
@@ -241,6 +247,8 @@ const rpcCaptureDataSchema = z
 		capture_causes: z.array(captureCauseEntrySchema),
 	})
 	.passthrough();
+
+const rpcReasonDataSchema = z.object({ reason: z.string() }).passthrough();
 
 /**
  * Why a capture device became `capture_unrecoverable` — the `reason` field of the

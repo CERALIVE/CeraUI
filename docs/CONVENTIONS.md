@@ -99,7 +99,7 @@ It names no producer version, deliberately — it must pass against any pin that
 carries the manifest's fields. That is what keeps an additive bump a no-op and a
 field-retiring bump a loud failure.
 
-The separate `cerastream-bindings-skew.test.ts` gate pins schema `0.35.0` for the workspace client. It also passes
+The separate `cerastream-bindings-skew.test.ts` gate pins schema `0.36.0` for the workspace client. It also passes
 `unsupported-format`, `interlaced-unsupported`, and `source-changed` through
 the real `CerastreamRpcError.captureCauses()` accessor. Field-path existence
 alone cannot detect an older enum silently dropping these error causes.

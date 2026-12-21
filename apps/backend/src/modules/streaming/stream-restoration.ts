@@ -148,6 +148,7 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("balancer");
 	copy("failover_rate_policy");
 	copy("picture_shape");
+	copy("source_orientation");
 	return snapshot as ArmedStreamConfig;
 }
 

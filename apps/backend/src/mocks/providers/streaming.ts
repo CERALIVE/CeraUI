@@ -30,11 +30,18 @@ import {
 	SCHEMA_VERSION,
 	type SetAudioMixParams,
 	type SetAudioMixResult,
+	SOURCE_ORIENTATION_FEATURE,
+	SOURCE_ORIENTATION_UNAVAILABLE,
 	type StartParams,
 	setAudioMixParamsSchema,
 	startParamsSchema,
 } from "@ceraui/cerastream";
-import { effectivePictureShape, mediaTypeToSourceKind } from "@ceraui/rpc";
+import {
+	effectivePictureShape,
+	mediaTypeToSourceKind,
+	type OrientedCapture,
+	resolveOrientedCapture,
+} from "@ceraui/rpc";
 import type {
 	ActiveEncode,
 	CaptureMode,
@@ -54,6 +61,7 @@ import {
 	type EngineCapabilitiesSnapshot,
 	getCapabilities,
 	getLastCapabilities,
+	groupDeviceCaps,
 	MINIMAL_SAFE_CAPABILITIES,
 } from "../../modules/streaming/capabilities.ts";
 import { fromEngineDevice } from "../../modules/streaming/devices.ts";
@@ -73,8 +81,10 @@ import {
 	buildMockCapsFullDeviceModes,
 	buildMockDeviceModes,
 	buildMockDualUsbAudioDevices,
+	buildMockPocket3DeviceModes,
 	CAPS_FULL_DEVICE_DISPLAY_NAMES,
 	DEFAULT_DEVICE_DISPLAY_NAMES,
+	POCKET3_DEVICE_DISPLAY_NAMES,
 } from "../fixture-factory.ts";
 import { mockWifiRadios, type ScenarioCapabilities } from "../mock-config.ts";
 import type { MockAudioDevices, MockDeviceModes } from "../mock-schemas.ts";
@@ -216,6 +226,13 @@ const FULL_PROFILE_ACTIVE_ENCODE: ActiveEncode = {
 	active_input: "hdmi",
 };
 
+// The scenarios that run today's full engine: every feature, the engine's native
+// bitrate units and the audio mix. pocket3 is caps-full with one more camera.
+const FULL_ENGINE_SCENARIOS: ReadonlySet<string> = new Set([
+	"caps-full",
+	"pocket3",
+]);
+
 // Active scenario's capabilities sub-config with any TEST-ONLY override
 // (setMockEngineCapabilities) layered on top. Pure read of seeded state.
 function resolveScenarioCapabilities(): ScenarioCapabilities {
@@ -254,7 +271,7 @@ export function getMockEngineCapabilities(): EngineCapabilitiesSnapshot {
 	if (profile.features !== undefined) {
 		caps.features = [...profile.features];
 	}
-	if (getActiveScenario() === "caps-full") {
+	if (FULL_ENGINE_SCENARIOS.has(getActiveScenario())) {
 		// The engine's native bps units — routed through normalizeBitrateRangeToKbps
 		// in getCapabilities() so caps-full exercises the bps→kbps conversion seam.
 		caps.encoder = { ...caps.encoder, bitrate_range: FULL_PROFILE_BITRATE_BPS };
@@ -271,6 +288,7 @@ export function getMockEngineCapabilities(): EngineCapabilitiesSnapshot {
 			COMPOSITION_FEATURE,
 			COMPOSITION_GEOMETRY_FEATURE,
 			PICTURE_SHAPE_FEATURE,
+			SOURCE_ORIENTATION_FEATURE,
 		];
 	}
 	const transports = [...(profile.transports ?? DEFAULT_MOCK_TRANSPORTS)];
@@ -418,6 +436,12 @@ function resolveScenarioDeviceFixtures(): ScenarioDeviceFixtures {
 			displayNames: CAPS_FULL_DEVICE_DISPLAY_NAMES,
 		};
 	}
+	if (getActiveScenario() === "pocket3") {
+		return {
+			modes: buildMockPocket3DeviceModes(),
+			displayNames: POCKET3_DEVICE_DISPLAY_NAMES,
+		};
+	}
 	return {
 		modes: buildMockDeviceModes(),
 		displayNames: DEFAULT_DEVICE_DISPLAY_NAMES,
@@ -487,6 +511,7 @@ export function getMockAudioDevices(): MockAudioDevices {
 function scenarioAudioDevices(): MockAudioDevices {
 	switch (getActiveScenario()) {
 		case "caps-full":
+		case "pocket3":
 			return buildMockDualUsbAudioDevices({ "HDMI Input": "rockchiphdmiin" });
 		case "streaming-active":
 			return buildMockDualUsbAudioDevices();
@@ -814,6 +839,20 @@ function admitMockStart(params?: StartParams): void {
 		}
 		const parsed = startParamsSchema.safeParse(params);
 		if (!parsed.success) throw mockParamsInvalid(parsed.error.message);
+		if (
+			parsed.data.source_orientation !== undefined &&
+			mockOrientedCapture(parsed.data) === undefined
+		)
+			throw new CerastreamRpcError(
+				RPC_ERROR_NUMERIC["cerastream.params.invalid"],
+				`invalid params: ${SOURCE_ORIENTATION_UNAVAILABLE}`,
+				"cerastream.params.invalid",
+				null,
+				{
+					code: "cerastream.params.invalid",
+					reason: SOURCE_ORIENTATION_UNAVAILABLE,
+				},
+			);
 		const healthOverride = getMockState().mockHealthOverride;
 		updateMockState({
 			engineStart: structuredClone(parsed.data),
@@ -1194,7 +1233,72 @@ export function getMockActiveEncode(): ActiveEncode | null {
 					route_reason: "adaptive-active",
 				}
 			: { ...FULL_PROFILE_ACTIVE_ENCODE };
-	return withMockPictureShape(encode);
+	return withMockPictureShape(withMockOrientedCapture(encode));
+}
+
+/**
+ * The camera mode a Start's orientation opens, as the engine picks it: in the
+ * device's own family for the requested format, under the requested resolution
+ * and frame rate. `undefined` when no mode qualifies (the engine's refusal).
+ */
+function mockOrientedCapture(params: StartParams): OrientedCapture | undefined {
+	const orientation = params.source_orientation;
+	if (orientation === undefined) return undefined;
+	const device = getMockEngineDevices().devices.find(
+		(entry) => entry.input_id === params.input_id,
+	);
+	const family = device?.modes?.find(
+		(mode) => mode.pipeline_kind === (params.input_mode ?? device.kind),
+	);
+	const resolution =
+		params.resolution === undefined
+			? undefined
+			: fromEngineResolution(params.resolution);
+	return resolveOrientedCapture(
+		groupDeviceCaps(family?.caps ?? device?.caps ?? []),
+		orientation,
+		{ resolution, framerate: params.framerate },
+	);
+}
+
+/**
+ * A camera started with an orientation reports the mode it actually opened
+ * (`capture.active_source`) beside the output the operator asked for, which the
+ * orientation never changes, as the engine does. Every other start is as before.
+ */
+function withMockOrientedCapture(encode: ActiveEncode): ActiveEncode {
+	const start = getMockState().engineStart;
+	const inputId = start?.input_id;
+	const capture = start === null ? undefined : mockOrientedCapture(start);
+	if (
+		start === null ||
+		inputId === undefined ||
+		inputId !== getConfig().source ||
+		capture === undefined
+	)
+		return encode;
+	const resolution = start.resolution ?? encode.resolution;
+	const framerate = start.framerate ?? encode.framerate;
+	return {
+		...encode,
+		active_input: inputId,
+		resolution,
+		framerate,
+		capture: {
+			state: "normal",
+			live_inputs: [inputId],
+			degraded_inputs: [],
+			active_source: {
+				input_id: inputId,
+				width: capture.width,
+				height: capture.height,
+				framerate: capture.framerate,
+				retimed: capture.framerate !== framerate,
+				rescaled: `${capture.width}x${capture.height}` !== resolution,
+			},
+			failover_rate_policy: start.failover_rate_policy ?? "retime",
+		},
+	};
 }
 
 /**
