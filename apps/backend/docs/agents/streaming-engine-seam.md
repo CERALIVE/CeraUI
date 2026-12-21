@@ -79,7 +79,11 @@ reply without the token, uses legacy Start. A failed or malformed reply
 refuses Start rather than guessing. Before Start dispatch, the deadline can
 only roll back launch-local resources; it cannot send device-wide Stop.
 After a legacy Start has actually been dispatched, an ambiguous reply or
-deadline retains the legacy global Stop fallback. Scoped Start instead
+deadline can trigger a global Stop on the original non-reconnecting socket.
+On a fresh legacy socket, automatic rollback requires a known engine instance
+ID matching the launch socket's ID. If either ID is missing or they differ,
+keep protection and reconcile without sending Stop. Matching IDs identify
+the engine, not the stream. Scoped Start instead
 cancels only its attempt, including on the outer deadline; `not_owner` does
 not authorize another cleanup. Neither fallback is used to retire a lost
 session control connection.
@@ -165,9 +169,10 @@ caller's wait read that record, never the latest capability or binding, and a
 parked Stop is released on it, never re-admitted. A Stop admitted with no target
 only observes: another live stream is adopted through reconcile, and only a
 fresh press may stop it. No untargeted Stop goes out without the carrying
-socket's own negotiation: an engine whose hello has no instance id (0.26) gets
-exactly today's hello and Stop; any other answers capabilities first, and one
-that speaks the feature gets no write (`authority_negotiated`), keeps protection
+socket's own negotiation: for manual Stop, an engine whose hello has no
+instance ID (0.26) gets the same hello and Stop. Other engines answer
+capabilities first. An engine that advertises the feature gets no untargeted
+write (`authority_negotiated`), keeps protection
 and is learned through reconcile. A runtime probe never adopts over
 a Stop that is settling. The target's own Idle is not release proof. Vacancy needs the
 engine's admission read with a real launch fence; the local sweep runs after it,
@@ -201,8 +206,17 @@ most `LOSS_HANDOFF_BOUND_MS`. Status carries `stop_authority: true` beside the
 lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
 never resends by itself for its whole life, even after a rollback clears it. An
 older open tab keeps its one automatic resend: an accepted limit (owner,
-2026-12-07). Peers without the feature keep the
-untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.34.0`). Coverage is
+2026-12-07). Peers without the feature keep the manual untargeted Stop
+and the browser watchdog unchanged.
+
+For an automatic profile Stop on a live legacy stream, capture the original
+run before parking. Before sending Stop, require two known, matching engine
+instance IDs and no contrary evidence about that run. A probe cannot grant
+permission. If permission is missing or revoked, do not submit Stop. Keep
+the sender protected and return `profile_restart_unconfirmed` without a restart.
+This does not change targeted Stop, Start rollback or owned sender loss.
+
+CeraUI uses `@ceraui/cerastream` (schema `0.34.0`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]

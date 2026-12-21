@@ -164,7 +164,6 @@ function runLaunchWithinDeadline(
 			deadlineExpired = true;
 			deps.setCancelWait(undefined);
 			const rollback = deps.launchRollback?.();
-			const observeRuntime = rollback?.kind !== "legacy-dispatched";
 			const cleanup = deps.onLaunchTimeout(attempt, rollback).then(
 				async () => {
 					await launch;
@@ -177,12 +176,13 @@ function runLaunchWithinDeadline(
 				(cleaned) =>
 					finish({
 						result: cleaned ? "timed_out" : "cleanup_failed",
-						observeRuntime,
+						// Only a settled legacy Stop already checked post-sweep vacancy.
+						observeRuntime: !cleaned || rollback?.kind !== "legacy-dispatched",
 					}),
 				() =>
 					finish({
 						result: "cleanup_failed",
-						observeRuntime,
+						observeRuntime: true,
 					}),
 			);
 		};

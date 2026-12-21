@@ -41,6 +41,13 @@ export type LegacyStopProof = {
 /** A Stop's facts, fixed when it is admitted; only a person's press upgrades `cause`. */
 export type StopFacts = {
 	cause: StreamStopCause | undefined;
+	/** A queued cut of Start cannot become a cut of the committed stream. */
+	readonly currentLaunch?: () => boolean;
+	/** A live legacy profile owns one run, not the next listener. */
+	readonly legacyProfile?: {
+		readonly current: () => boolean;
+		submitted: boolean;
+	};
 	/** An automatic end is permission for one observed stream, not its successor. */
 	readonly senderLoss?: {
 		readonly session: SenderSession;

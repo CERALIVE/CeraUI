@@ -81,6 +81,60 @@ async function launched(generation = 1): Promise<void> {
 	bindAdapterLeasesToSender(PID);
 }
 
+async function withAdapterFiles(
+	count: number,
+	check: (
+		owner: PublicationLeases,
+		files: readonly fileHandles.FileHandle[],
+		replug: () => ReturnType<typeof row>,
+	) => Promise<void>,
+) {
+	const dir = mkdtempSync(join(tmpdir(), "adapter-capacity-"));
+	const path = join(dir, "lo");
+	const files: fileHandles.FileHandle[] = [];
+	const owner = new PublicationLeases();
+	const open = fileHandles.open;
+	try {
+		writeFileSync(path, "");
+		setAdapterProcDirForTest(dir);
+		using opened = spyOn(fileHandles, "open").mockImplementation(
+			async (...args) => {
+				const file = await open(...args);
+				if (args[0] === path) files.push(file);
+				return file;
+			},
+		);
+		await owner.prepare(
+			1n,
+			Array.from({ length: count }, (_, i) => ({
+				iface: "lo",
+				linkId: i === 0 ? "lnk_a" : `lnk_${i}`,
+			})),
+		);
+		expect(files).toHaveLength(count);
+		let generation = 1;
+		await check(owner, files, () => {
+			writeFileSync(`${path}.new`, "");
+			renameSync(`${path}.new`, path);
+			const node = statSync(path, { bigint: true });
+			return row("1", {
+				dev: String(node.dev),
+				inode: String(node.ino),
+				generation: String(++generation),
+			});
+		});
+		await owner.close();
+		const attempts = opened.mock.calls.filter(([target]) => target === path);
+		expect(attempts).toHaveLength(17);
+		for (const file of files) expect(file.fd).toBe(-1);
+	} finally {
+		setAdapterProcDirForTest(null);
+		rmSync(dir, { recursive: true, force: true });
+		const remaining = files.filter((file) => file.fd >= 0);
+		await Promise.all(remaining.map((file) => file.close()));
+	}
+}
+
 afterEach(async () => {
 	await closeAdapterLeases();
 	setAdapterKindResolverForTest(null);
@@ -492,6 +546,73 @@ describe("adapter leases", () => {
 			resetBindMapWriter();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("rejected mismatch closes exhaust replacement capacity without trusting a later proof", async () => {
+		await withAdapterFiles(15, async (owner, files, replug) => {
+			const live = replug();
+			const stale = owner.lookup(live);
+			const mismatch = row("1", { ...live.bind_observation, ifindex: "2" });
+			const fault = new Error("mismatched file still held");
+			using close = spyOn(HeldAdapter.prototype, "close")
+				.mockRejectedValueOnce(fault)
+				.mockRejectedValueOnce(fault);
+			await expect(owner.recover(mismatch)).rejects.toBe(fault);
+			await expect(owner.recover(mismatch)).rejects.toBe(fault);
+			expect(files).toHaveLength(17);
+			await owner.recover(live);
+			expect(files).toHaveLength(17);
+			expect(close).toHaveBeenCalledTimes(2);
+			expect(owner.lookup(live)).toBe(stale);
+			expect(stale?.matches(live.bind_observation)).toBe(false);
+		});
+	});
+
+	test("at sixteen holders a live swap succeeds but a missing span cannot use the extra slot", async () => {
+		await withAdapterFiles(16, async (owner, files, replug) => {
+			await owner.prepare(2n, [{ iface: "lo", linkId: "lnk_extra" }]);
+			const live = replug();
+			await owner.recover({
+				...live,
+				bind_observation: { ...live.bind_observation, birth_map: "2" },
+				link_id: "lnk_extra",
+			});
+			expect(files).toHaveLength(16);
+			await owner.recover(live);
+			expect(files).toHaveLength(17);
+			expect(owner.lookup(live)?.matches(live.bind_observation)).toBe(true);
+			expect(files[0]?.fd).toBe(-1);
+			for (const file of files.slice(1)) {
+				expect(file.fd).toBeGreaterThanOrEqual(0);
+			}
+		});
+	});
+
+	test("a failed predecessor close occupies the swap slot until exact retirement succeeds", async () => {
+		await withAdapterFiles(16, async (owner, files, replug) => {
+			const predecessor = files[0];
+			if (!predecessor) throw new Error("missing original file");
+			const fault = new Error("predecessor still held");
+			using close = spyOn(predecessor, "close")
+				.mockRejectedValueOnce(fault)
+				.mockRejectedValueOnce(fault);
+			const live = replug();
+			await expect(owner.recover(live)).rejects.toBe(fault);
+			const installed = owner.lookup(live);
+			expect(installed?.matches(live.bind_observation)).toBe(true);
+			const next = replug();
+			await owner.recover(next);
+			expect(files).toHaveLength(17);
+			expect(owner.lookup(next)).toBe(installed);
+			expect(installed?.matches(next.bind_observation)).toBe(false);
+
+			await expect(owner.close()).rejects.toBe(fault);
+			expect(predecessor.fd).toBeGreaterThanOrEqual(0);
+			for (const file of files.slice(1)) expect(file.fd).toBe(-1);
+			await owner.close();
+			expect(predecessor.fd).toBe(-1);
+			expect(close).toHaveBeenCalledTimes(3);
+		});
 	});
 
 	test("failed close keeps the original open file, not a same-key replacement, until a verified retry", async () => {

@@ -540,7 +540,7 @@ export async function authorityEnginePeer(
 					event(socket, frame(socket, true));
 		},
 		/** Only new hello exchanges change identity; the original session stays open. */
-		setHelloInstance: (id: string) => {
+		setHelloInstance: (id: string | undefined) => {
 			instance = id;
 		},
 		useNextStream: (id: string) => {

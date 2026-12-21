@@ -142,8 +142,7 @@ stream, the first press on such an engine writes nothing and a second press stop
 it; an old engine still stops on the first press. A Stop answered while its local
 sweep still runs keeps protection, and nothing learns the engine or admits Start
 until the old sender has exited. A legacy untargeted Stop goes out only after its own socket shows the
-engine does not settle its own Stop; an old engine still receives exactly
-today's request.
+engine does not settle its own Stop. A manual Stop keeps the same request.
 A person's Stop is never parked behind a camera recovery on such an engine: it is
 sent at once and the engine cuts it in; a parked machine Stop shares its answer,
 never a restart. A person's or a profile switch's Stop that names the stream is
@@ -169,6 +168,20 @@ pending, a check before its launch throws, or its launch fails), the refusal is
 reported like any background Start failure if the switch still owns it. Its
 raw result spends the release before Bluetooth refresh: a later switch on
 the now-idle device only saves. An unconfirmed release does not count as idle.
+
+For a live legacy stream, bind permission to the original run before waiting
+for camera recovery or Apply. Just before sending an automatic profile Stop,
+require matching engine instance IDs on the original and fresh connections.
+Evidence that the run ended or changed revokes permission for this switch.
+A later live status or adoption cannot restore it. Matching IDs alone cannot
+detect a different stream on the same engine.
+
+If either ID is missing, the IDs differ or permission is otherwise unproven,
+save the profile for the next Start and return `profile_restart_unconfirmed`.
+Do not send Stop, restart automatically or tear down a possibly live sender.
+Keep protection in place. An operator can still stop the stream deliberately
+and start again after confirmed idle.
+
 At boot, a missing local marker is not evidence of idle: profile claims wait
 for a positive engine reconciliation result. After silent boot probes, the
 existing engine monitor keeps checking for that evidence without blocking Go
@@ -290,6 +303,14 @@ it cannot publish idle. A cancelled launch remains fenced until its continuation
 settles and final cleanup establishes idle; an outstanding old launch also blocks
 new admission even if an idle observation arrives.
 
+A profile Stop parked behind camera recovery keeps its original 77-second
+deadline through passive EOS. Joining does not reset it. If retirement is
+still pending at expiry, callers get an unconfirmed result. A legacy Stop
+reply reporting retirement also keeps its caller deadline through local
+cleanup. Protection continues until cleanup finishes and a fresh read proves
+vacancy. An unresolved or stale handoff cannot trigger another machine Stop
+or a profile restart.
+
 `stream-launch-retirement.ts` gives a cut physical launch one cleanup
 deadline shared by Stop, timeout and their joiners. The caller's deadline
 releases the lifecycle lease, not the launch record. Rollback initiates
@@ -315,6 +336,12 @@ map, but it gets its own holders and listeners only after the previous
 owner has retired and a fresh observation confirms vacancy. The launch
 owns cleanup even if preparation, name resolution or audio fails before
 there is a sender transaction. It does not wait for Idle to start cleanup.
+
+Adapter capture allows 16 ordinary holders plus one replacement-only slot.
+A failed close can occupy that slot until the exact holder retires. When
+no eligible slot remains, decline capture and retain ownership for cleanup.
+Never trust stale labels. Recovery remains eligible only for the exact
+missed generations, not the gaps between them.
 
 Withdrawal of labels does not close files. A retired publisher cannot
 reopen them, even if its first capture starts after Stop. Listener removal,
@@ -367,8 +394,13 @@ evidence. A superseding Stop invalidates the probe before it can adopt or settle
 Only a dispatched unscoped Start can trigger a global rollback Stop. A late
 refusal, timeout or lost reply can leave that Start ambiguous. Rollback skips
 the Stop if the engine cancelled the Start or a Stop was already submitted for
-that client. A global Stop can end a different session. Scoped launches use
-reservation cleanup instead.
+that client. Rollback can use the original non-reconnecting launch socket.
+On a fresh legacy connection, automatic Stop requires both engine instance
+IDs to be present and equal. Otherwise, keep protection and reconcile
+without writing Stop. Never repeat a write that may have reached the engine.
+Joining cleanup does not authorize another Stop. A later explicit press is
+separate. A global Stop can end a different session on the same engine.
+Scoped launches use reservation cleanup instead.
 
 Temporary probe and adopted-session event authority are separate. Temporary
 status frames are evidence only. The first frame wakes the probe, but settlement
@@ -499,7 +531,7 @@ stays the same from judgement to dispatch. The launch evidence must also fit:
 
 An abandoned launch, a replacement stream or an ambiguous handoff never gets this Stop.
 An operator's Stop is still available. This rule doesn't cover launch rollback: an
-unscoped Start that was sent and left unclear keeps its
+unscoped Start that was sent and left unclear may still trigger a
 [device-wide rollback Stop](#session-ownership-state-machine-exists-host-proof-board-qualification-owed).
 See
 [stream restoration](../apps/backend/docs/agents/one-shot-stream-restoration-after-engine-death.md).

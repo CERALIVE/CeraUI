@@ -2,7 +2,14 @@ import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { statusEventSchema } from "@ceraui/cerastream";
 import { getConfig } from "../modules/config.ts";
+import {
+	configureSetProfile,
+	handleSetProfile,
+	resetSetProfile,
+} from "../modules/remote-control/set-profile.ts";
+import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
 import {
 	captureAdapterLeases,
 	closeAdapterLeases,
@@ -34,10 +41,7 @@ import {
 	beginSenderLaunch,
 } from "../modules/streaming/stream-launch-ownership.ts";
 import { LaunchProof } from "../modules/streaming/stream-launch-proof.ts";
-import {
-	createStreamSessionOrchestrator,
-	type StreamSessionOrchestratorDeps,
-} from "../modules/streaming/stream-session-orchestrator.ts";
+import * as owner from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import { spawnStreamingLoop } from "../modules/streaming/streamloop/process-runner.ts";
 import { launchOnBond } from "../modules/streaming/streamloop/session.ts";
@@ -48,7 +52,7 @@ import {
 } from "../modules/streaming/streamloop/start-stream.ts";
 import { flushEvidence } from "./helpers/stream-engine-evidence.ts";
 
-function harness(overrides: Partial<StreamSessionOrchestratorDeps> = {}) {
+function harness(overrides: Partial<owner.StreamSessionOrchestratorDeps> = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "retire-"));
 	const marker = join(dir, "streaming");
 	const prior = process.env.CERALIVE_STREAMING_MARKER;
@@ -78,7 +82,7 @@ function harness(overrides: Partial<StreamSessionOrchestratorDeps> = {}) {
 		if (typeof id === "number") alarms.delete(id);
 	};
 	const events: string[] = [];
-	const session = createStreamSessionOrchestrator({
+	const session = owner.createStreamSessionOrchestrator({
 		createAttemptId: () => "cut",
 		launchProof: () => proof,
 		initialLiveness: initialOtaStreamLiveness,
@@ -1143,6 +1147,252 @@ test("an unsolicited legacy end retires the local sender before a fresh read, wi
 	]);
 	expect(h.session.streamLiveness()).toBe("idle");
 });
+
+async function legacyCapture() {
+	let now = 0;
+	let sequence = 0;
+	const deadlines = new Map<number, { due: number; fire: () => void }>();
+	const advanceTo = async (end: number) => {
+		for (;;) {
+			const next = [...deadlines].sort((a, b) => a[1].due - b[1].due)[0];
+			if (!next || next[1].due > end) break;
+			deadlines.delete(next[0]);
+			now = next[1].due;
+			next[1].fire();
+			await flushEvidence();
+		}
+		now = end;
+		await flushEvidence();
+	};
+	const cleanup = Promise.withResolvers<void>();
+	const read = Promise.withResolvers<"idle" | "streaming">();
+	const h = harness({
+		now: () => now,
+		stopDeadlineMs: 12_000,
+		scheduleTimeout: (fire, ms) => {
+			deadlines.set(++sequence, { due: now + ms, fire });
+			return sequence;
+		},
+		cancelTimeout: (id) => {
+			if (typeof id === "number") deadlines.delete(id);
+		},
+		retireRuntime: async () => {
+			h.events.push("local");
+			await h.exit.promise;
+			await cleanup.promise;
+		},
+		queryRuntime: () => {
+			h.events.push("read");
+			return read.promise;
+		},
+	});
+	expect(
+		await h.session.start({
+			origin: "ui",
+			launch: async () => {
+				h.spawn();
+			},
+		}),
+	).toMatchObject({ result: "started" });
+	h.session.noteEngineStatus(
+		statusEventSchema.parse({
+			type: "status",
+			seq: 1,
+			state: "streaming",
+			streaming: true,
+			active_encode: {
+				codec: "h264",
+				resolution: "1920x1080",
+				framerate: 30,
+				capture: {
+					state: "normal",
+					live_inputs: ["hdmi"],
+					degraded_inputs: [],
+					failover_rate_policy: "retime",
+					transition: { kind: "adapt", since_ms: 1 },
+				},
+			},
+		}),
+	);
+	const eos = (seq: number) =>
+		h.session.noteEngineStatus({
+			type: "status",
+			seq,
+			state: "idle",
+			streaming: false,
+		});
+	return { ...h, advanceTo, eos, cleanup, read };
+}
+
+test("a first profile after legacy EOS cannot stop a successor during or after retirement", async () => {
+	const h = await legacyCapture();
+	// Finish capture without a ticket. Only sender retirement is pending at EOS.
+	await h.advanceTo(65_000);
+	h.eos(2);
+	const during = h.session.stopForProfileRestart();
+	await h.advanceTo(76_000);
+	expect(h.events).toEqual(["live:true", "local"]);
+	expect(during).toBe("unconfirmed");
+	await h.held();
+
+	h.exit.resolve(0);
+	h.cleanup.resolve();
+	await flushEvidence();
+	expect(h.events).toEqual(["live:true", "local", "read"]);
+	h.read.resolve("streaming");
+	await flushEvidence();
+	expect(h.session.streamLiveness()).toBe("streaming");
+	expect(h.session.stopForProfileRestart()).toBe("unconfirmed");
+	expect(h.events).toEqual(["live:true", "local", "read", "live:true"]);
+	expect(h.proof.held).toBe(true);
+	await h.session.stop("operator");
+	expect(h.events.filter((event) => event === "global-stop")).toHaveLength(1);
+});
+
+test("joined profiles keep the original 77s capture deadline across legacy EOS", async () => {
+	const h = await legacyCapture();
+	using stop = spyOn(owner, "stopForProfileRestart").mockImplementation(
+		h.session.stopForProfileRestart,
+	);
+	using start = spyOn(owner, "startStreamSession").mockResolvedValue({
+		result: "busy",
+		attemptId: "unexpected-restart",
+	});
+	const saved: number[] = [];
+	onTestFinished(resetSetProfile);
+	wireSetProfile();
+	configureSetProfile({
+		getCaps: () => ({
+			supportedProfiles: undefined,
+			supportsFec: false,
+			latencyRange: undefined,
+		}),
+		persist: ({ latencyMs }) => saved.push(latencyMs),
+	});
+	const change = (commandId: string, latencyMs: number) =>
+		handleSetProfile({
+			commandId,
+			config: {
+				presetId: "custom",
+				latencyMs,
+				fecEnabled: false,
+				recoveryMode: "standard",
+			},
+		});
+	const first = "parked";
+	const second = "joined";
+	const third = "after-expiry";
+	await h.advanceTo(5_000);
+	const older = change(first, 2000);
+	await h.advanceTo(35_000);
+	h.eos(2);
+	await h.advanceTo(60_000);
+	const newest = change(second, 3000);
+	const replay = change(second, 3000);
+	await h.advanceTo(81_999);
+	expect(await Promise.race([older, newest, replay, "pending"])).toBe(
+		"pending",
+	);
+	expect(h.events).toEqual(["live:true", "local"]);
+	await h.held();
+
+	await h.advanceTo(82_000);
+	const unconfirmed = {
+		commandId: second,
+		status: "unapplied",
+		reason: "profile_restart_unconfirmed",
+	} as const;
+	expect(await Promise.race([older, "pending"])).toEqual({
+		commandId: first,
+		status: "unapplied",
+		reason: "profile_superseded",
+	});
+	expect(await Promise.race([newest, "pending"])).toEqual(unconfirmed);
+	expect(await Promise.race([replay, "pending"])).toEqual(unconfirmed);
+	const later = change(third, 4000);
+	h.eos(3);
+	await h.advanceTo(105_000);
+	expect(await Promise.race([later, "pending"])).toEqual({
+		...unconfirmed,
+		commandId: third,
+	});
+	expect(saved).toEqual([2000, 3000, 4000]);
+	expect(stop).toHaveBeenCalledTimes(3);
+	await h.held();
+	h.exit.resolve(0);
+	await flushEvidence();
+	expect(h.events).toEqual(["live:true", "local"]);
+	await h.held();
+	h.cleanup.resolve();
+	await flushEvidence();
+	expect(h.events).toEqual(["live:true", "local", "read"]);
+	await h.held();
+	h.read.resolve("idle");
+	await flushEvidence();
+	expect(h.events).toEqual([
+		"live:true",
+		"local",
+		"read",
+		"clear",
+		"live:false",
+	]);
+	expect(h.session.streamLiveness()).toBe("idle");
+	expect(h.proof.held).toBe(false);
+	expect(start).not.toHaveBeenCalled();
+});
+
+test.each(["fast vacancy", "cleanup rejected", "late successor"] as const)(
+	"legacy capture EOS never grants a parked profile restart / %s",
+	async (outcome) => {
+		const h = await legacyCapture();
+		const restart = h.session.stopForProfileRestart();
+		if (!restart || restart === "unconfirmed")
+			throw new Error("missing parked profile cut");
+		await h.advanceTo(30_000);
+		h.eos(2);
+		h.exit.resolve(0);
+		await flushEvidence();
+		expect(h.events).toEqual(["live:true", "local"]);
+		if (outcome === "cleanup rejected") {
+			h.cleanup.reject(new Error("publication still held"));
+			await flushEvidence();
+			expect(await Promise.race([restart.stopped, "pending"])).toMatchObject({
+				result: "stop_failed",
+				reason: "local_cleanup_failed",
+			});
+			h.eos(3);
+			await h.held();
+			expect(h.events).toEqual(["live:true", "local"]);
+		} else {
+			h.cleanup.resolve();
+			await flushEvidence();
+			expect(h.events).toEqual(["live:true", "local", "read"]);
+			if (outcome === "late successor") {
+				await h.advanceTo(77_000);
+				expect(await Promise.race([restart.stopped, "pending"])).toEqual({
+					result: "stop_failed",
+					reason: "release_unproven",
+					confirmation: "unconfirmed",
+				});
+				await h.held();
+				h.read.resolve("streaming");
+				await flushEvidence();
+				expect(h.session.streamLiveness()).toBe("streaming");
+				expect(h.proof.held).toBe(true);
+				expect(h.events).toEqual(["live:true", "local", "read", "live:true"]);
+			} else {
+				h.read.resolve("idle");
+				await flushEvidence();
+				expect(await Promise.race([restart.stopped, "pending"])).toEqual({
+					result: "stopped",
+				});
+				expect(h.session.streamLiveness()).toBe("idle");
+				expect(h.proof.held).toBe(false);
+			}
+		}
+		expect(restart.current()).toBe(false);
+	},
+);
 
 test("a failed profile cut cannot claim a later observer's Idle", async () => {
 	const h = harness({

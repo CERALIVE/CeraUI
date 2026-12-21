@@ -102,8 +102,10 @@ return before the sender or its reservation is gone. Until cleanup and a
 fresh engine read prove vacancy, the device keeps Start, modem mutation
 and update admission closed. On an engine that negotiated scoped Start, late
 cleanup targets only its own attempt, so it cannot stop a replacement. An
-unscoped Start keeps the older fallback: once it was sent and its outcome is
-unclear, rollback sends a device-wide Stop that can end a different stream.
+unscoped Start with an unclear outcome can trigger a device-wide Stop that
+can end a different stream on the same engine. On a fresh connection,
+automatic rollback requires matching engine instance IDs. If either ID is
+missing or they differ, CeraUI keeps protection and checks the engine's state instead.
 No such Stop is sent if the Start was never dispatched.
 This also covers adapters opened before sender startup, including during
 automatic restoration and its primary-only fallback. The evidence survives a

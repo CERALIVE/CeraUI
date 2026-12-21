@@ -56,7 +56,8 @@ type Peer = { pending: string; prepared: boolean; index: number };
 export async function scopedStartPeer(
 	scenario: Scenario,
 	negotiation?: {
-		instance: string;
+		instance: string | undefined;
+		statusAttempt?: string | undefined;
 		offer: object;
 		prepare: "drop" | "reply";
 		fence?: object;
@@ -79,6 +80,7 @@ export async function scopedStartPeer(
 	const freshHello = Promise.withResolvers<() => void>();
 	const firstStop = Promise.withResolvers<(lost: boolean) => void>();
 	const rejectStart = Promise.withResolvers<(code: RpcErrorCode) => void>();
+	const rejectChange = Promise.withResolvers<() => void>();
 	const disconnectLaunch = Promise.withResolvers<() => void>();
 	let holdHello = false;
 	let holdStop = false;
@@ -181,7 +183,10 @@ export async function scopedStartPeer(
 							break;
 						case "subscribe-events":
 							reply({ subscribed: ["status"] });
-							if (socket.data.index > 1) {
+							if (
+								socket.data.index > 1 ||
+								(scenario === "legacy-race" && physical === "foreign")
+							) {
 								// The binding installs the event handler in the reply continuation.
 								sendStatus = () =>
 									send({
@@ -192,10 +197,17 @@ export async function scopedStartPeer(
 											seq: 1,
 											state: physical === "idle" ? "idle" : "streaming",
 											streaming: physical !== "idle",
+											...(physical !== "idle" &&
+												negotiation?.statusAttempt && {
+													attempt_id: negotiation.statusAttempt,
+												}),
 										},
 									});
 								if (scenario === "legacy-race") sendStatus();
 							}
+							break;
+						case "change-config":
+							rejectChange.resolve(() => refuse("cerastream.params.invalid"));
 							break;
 						case "prepare-start":
 							if (negotiation?.prepare === "drop") socket.end();
@@ -217,8 +229,15 @@ export async function scopedStartPeer(
 							if (scenario === "legacy-race") {
 								if (socket.data.index === 1) {
 									physical = "ours";
+									sendLaunchStatus.resolve((event) =>
+										send({ method: "event", params: event }),
+									);
 									replyStart.resolve(() =>
-										reply({ session_id: "A", state: "streaming" }),
+										reply({
+											session_id: "A",
+											state: "streaming",
+											attempt_id: params.attempt_id,
+										}),
 									);
 									disconnectLaunch.resolve(() => socket.end());
 									rejectStart.resolve((code) => {
@@ -329,7 +348,11 @@ export async function scopedStartPeer(
 		negotiating: negotiating.promise,
 		launchClosed: launchClosed.promise,
 		disconnectLaunch: disconnectLaunch.promise,
+		takeOver() {
+			physical = "foreign";
+		},
 		rejectStart: rejectStart.promise,
+		rejectChange: rejectChange.promise,
 		holdLegacyCleanup(holdReply = true) {
 			holdHello = true;
 			holdStop = holdReply;

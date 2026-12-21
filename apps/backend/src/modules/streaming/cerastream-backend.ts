@@ -816,6 +816,19 @@ export function classifyEngineProbeError(err: unknown): EngineProbe {
 
 type LegacyStopReceipt = "unwritten" | "idle" | "unknown";
 
+function endsProfileRun(
+	status: Extract<EventParams, { type: "status" }>,
+	expected: string | undefined,
+): boolean {
+	const id = status.stream_id ?? status.attempt_id;
+	return (
+		status.state === "idle" ||
+		status.state === "stopping" ||
+		status.vacant === true ||
+		(id !== undefined && id !== expected)
+	);
+}
+
 export class CerastreamBackend implements StreamingBackend {
 	private readonly deps: CerastreamBackendDeps;
 	private readonly errorListeners: Array<BackendErrorListener> = [];
@@ -828,6 +841,11 @@ export class CerastreamBackend implements StreamingBackend {
 		"opening" | "fresh" | "refused" | Promise<LegacyStopReceipt>
 	>();
 	private subscription: Subscription | undefined;
+	private profileOwner?: {
+		epoch: number;
+		readonly id: string | undefined;
+	};
+	private profileRequestEpoch: number | undefined;
 	private veto:
 		| { client: CerastreamClient; loss: NonNullable<StopFacts["senderLoss"]> }
 		| undefined;
@@ -942,6 +960,7 @@ export class CerastreamBackend implements StreamingBackend {
 		this.delaySession = undefined;
 		this.active = true;
 		this.boundStream = undefined;
+		delete this.profileOwner;
 		this.clearRecoveredEngineError();
 		const ownsLaunch = currentStreamLaunchOwner();
 		let dispatched = false;
@@ -1034,6 +1053,7 @@ export class CerastreamBackend implements StreamingBackend {
 					() =>
 						client.subscribeEvents({}, onEvent, {
 							onDisconnect: (error) => {
+								if (ownsClient()) delete this.profileOwner;
 								if (ownsClient() && this.active)
 									noteEngineSchemaLoss(client, error);
 							},
@@ -1168,6 +1188,11 @@ export class CerastreamBackend implements StreamingBackend {
 								: undefined;
 						const submit: StartWriteGate = () => {
 							write.start(attempt?.attempt_id);
+							if (!authority)
+								this.profileOwner = {
+									epoch: clientEpoch,
+									id: attempt?.attempt_id,
+								};
 							dispatched = true;
 							noteStartSubmitted();
 							if (bound) bound.dispatched = true;
@@ -1366,7 +1391,9 @@ export class CerastreamBackend implements StreamingBackend {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let stopClient: CerastreamClient | undefined;
 		let sessionClose: Promise<void> | undefined;
-		if (sessionClient && !this.legacyStops.has(sessionClient))
+		const profile = facts?.legacyProfile;
+		const original = this.profileOwner;
+		if (!profile && sessionClient && !this.legacyStops.has(sessionClient))
 			this.legacyStops.set(sessionClient, "opening");
 		const request = (async () => {
 			const candidate = await this.authorityIo().connect();
@@ -1378,6 +1405,13 @@ export class CerastreamBackend implements StreamingBackend {
 			}
 			// Own it before negotiation: the request deadline must close even a silent peer.
 			stopClient = candidate;
+			if (
+				profile &&
+				original === this.profileOwner &&
+				(!candidate.hello.instance_id ||
+					candidate.hello.instance_id !== sessionClient?.hello.instance_id)
+			)
+				delete this.profileOwner;
 			if (facts?.senderLoss && facts.cause === "sender_loss") {
 				const check = await watchSenderLoss(candidate, facts);
 				const refusal = check();
@@ -1389,7 +1423,11 @@ export class CerastreamBackend implements StreamingBackend {
 					() => undefined,
 				);
 				if (authority !== false) {
-					if (!deadlineExpired && authority === true) this.peerAuthority = true;
+					if (!deadlineExpired && authority === true) {
+						this.peerAuthority = true;
+						if (profile && original === this.profileOwner)
+							delete this.profileOwner;
+					}
 					throw new StreamStopUnconfirmed(
 						authority === true
 							? "authority_negotiated"
@@ -1407,25 +1445,61 @@ export class CerastreamBackend implements StreamingBackend {
 				(sessionClient && this.legacyStops.get(sessionClient) !== prior) ||
 				outcome === "fresh" ||
 				outcome === "refused" ||
-				outcome === "unknown" ||
-				(outcome === "unwritten" &&
-					sessionClient?.hello.instance_id !== candidate.hello.instance_id)
+				outcome === "unknown"
+			)
+				throw new StreamStopUnconfirmed("release_unproven");
+			// A press can join a launch cut, not retarget it. Two missing IDs
+			// cannot prove the new socket belongs to the engine that took Start.
+			const instance = sessionClient?.hello.instance_id;
+			if (
+				outcome !== "idle" &&
+				(facts?.retireLaunch !== undefined || outcome === "unwritten") &&
+				(instance === undefined || instance !== candidate.hello.instance_id)
 			)
 				throw new StreamStopUnconfirmed("release_unproven");
 			const legacy: NonNullable<StopFacts["legacy"]> = {
-				instance:
-					outcome === "idle"
-						? sessionClient?.hello.instance_id
-						: candidate.hello.instance_id,
+				instance: outcome === "idle" ? instance : candidate.hello.instance_id,
 				settleAdmission: (request, sweep) =>
 					this.settleBoundStop(request, sweep, facts),
 			};
-			if (facts !== undefined) facts.legacy = legacy;
-			if (outcome === "idle") return;
-			if (sessionClient) this.legacyStops.set(sessionClient, "fresh");
-			if (facts?.senderLoss) facts.senderLoss.submitted = true;
-			const confirmation = candidate.stop();
-			sessionClose = this.closeWithinDeadline(sessionClient);
+			if (outcome === "idle") {
+				if (facts) facts.legacy = legacy;
+				return;
+			}
+			const submit: StartWriteGate = () => {
+				if (deadlineExpired) throw new StreamStopUnconfirmed("stop_timeout");
+				if (profile) {
+					if (
+						facts?.cause !== "operator" &&
+						(!original ||
+							original !== this.profileOwner ||
+							original.epoch !== this.clientEpoch ||
+							sessionClient !== this.client ||
+							!this.active ||
+							!instance ||
+							instance !== candidate.hello.instance_id ||
+							!profile.current())
+					)
+						throw new StreamStopUnconfirmed("release_unproven");
+					profile.submitted = true;
+				}
+				if (facts) facts.legacy = legacy;
+				if (sessionClient) this.legacyStops.set(sessionClient, "fresh");
+				if (facts?.senderLoss) facts.senderLoss.submitted = true;
+			};
+			let confirmation: Promise<StopResult>;
+			if (profile) {
+				confirmation = asRawRequestClient(candidate, "stop")
+					.rawRequest("stop", undefined, submit)
+					.then((reply) => stopResultSchema.parse(reply));
+			} else {
+				submit();
+				confirmation = candidate.stop();
+			}
+			if (!profile || profile.submitted) {
+				if (profile) this.retireSessionObservers();
+				sessionClose = this.closeWithinDeadline(sessionClient);
+			}
 			try {
 				const reply = await confirmation;
 				if (deadlineExpired) throw new StreamStopUnconfirmed("stop_timeout");
@@ -1463,7 +1537,10 @@ export class CerastreamBackend implements StreamingBackend {
 		} finally {
 			if (timer !== undefined) this.deps.cancelTimeout(timer);
 			const closeSession =
-				sessionClose ?? this.closeWithinDeadline(sessionClient);
+				sessionClose ??
+				(profile && !profile.submitted
+					? undefined
+					: this.closeWithinDeadline(sessionClient));
 			await Promise.all([
 				closeSession,
 				stopClient === sessionClient
@@ -1481,18 +1558,21 @@ export class CerastreamBackend implements StreamingBackend {
 	): boolean {
 		if (!this.active) return false;
 		const client = this.client;
-		const release = this.retireSessionObservers(facts);
+		// Keep the session and its veto subscription until transport submission.
+		const profile = facts?.legacyProfile;
+		const release = profile ? undefined : this.retireSessionObservers(facts);
 		const operation = (async () => {
 			try {
 				await this.stopOnFreshConnection(client, noteRetiring, facts);
 			} finally {
 				release?.();
-				if (this.client === client) this.client = undefined;
+				if (this.client === client && (!profile || profile.submitted))
+					this.client = undefined;
 			}
 			onStopped();
 		})();
 		this.interrupt = operation.catch((error: unknown) => {
-			this.handleOpFailure("stop", error);
+			if (!profile || profile.submitted) this.handleOpFailure("stop", error);
 			onFailed?.(error);
 		});
 		return true;
@@ -1501,6 +1581,17 @@ export class CerastreamBackend implements StreamingBackend {
 	/** The peer speaks lifecycle authority, or a stream bound under it is still settling. */
 	authorityPeer(): boolean {
 		return this.boundStream !== undefined || this.peerAuthority === true;
+	}
+
+	captureProfileOwner(request = true): () => boolean {
+		const owner = this.profileOwner;
+		if (request) this.profileRequestEpoch = this.clientEpoch;
+		return () =>
+			owner !== undefined &&
+			owner === this.profileOwner &&
+			owner.epoch === this.clientEpoch &&
+			this.client !== undefined &&
+			this.active;
 	}
 
 	/** Read only current subscription evidence. A binding survives connection
@@ -1867,7 +1958,13 @@ export class CerastreamBackend implements StreamingBackend {
 		};
 		const target = this.boundStream;
 		const refusal = this.refusalEvidenceFence;
-		const afterRefusal = refusal?.() === true;
+		// A withheld profile needs a new vacancy read, never the pre-refusal
+		// cache. Ordinary refusal and targeted recovery keep their own fences.
+		const afterRefusal =
+			refusal?.() === true &&
+			(target !== undefined ||
+				this.profileRequestEpoch !== clientEpoch ||
+				!requiresFreshRuntimeObservation());
 		const existing = this.runtimeEvidence;
 		// After refusal only qualified current-socket legacy Idle can use the cache.
 		if (
@@ -1925,6 +2022,13 @@ export class CerastreamBackend implements StreamingBackend {
 				await client.close();
 				return "unknown";
 			}
+			// A later failed capability read or subscription cannot undo a
+			// contradiction already witnessed by the current probe.
+			if (
+				!this.boundFlight &&
+				client.hello.instance_id !== session?.hello.instance_id
+			)
+				delete this.profileOwner;
 			recordEngineSchemaSocket(client, schemaAttempt, this.deps.logger);
 			const capabilities = await client.getCapabilities();
 			if (!ownsProbe()) {
@@ -1933,6 +2037,7 @@ export class CerastreamBackend implements StreamingBackend {
 			}
 			const authority =
 				capabilities.features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true;
+			if (!this.boundFlight && authority) delete this.profileOwner;
 			if (
 				afterRefusal &&
 				(!authority || client.hello.instance_id !== target?.instance)
@@ -1965,6 +2070,8 @@ export class CerastreamBackend implements StreamingBackend {
 				// Only the final status can publish, but every occupied frame can
 				// disprove continuity, including on a peer without targeted Stop.
 				const id = event.stream_id ?? event.attempt_id;
+				if (!this.boundFlight && endsProfileRun(event, this.profileOwner?.id))
+					delete this.profileOwner;
 				if (id !== undefined && (event.streaming || event.vacant === false))
 					occupied?.({ instance: probeClient.hello.instance_id, id });
 				// A later frame in the same read can withdraw the first proof.
@@ -1998,6 +2105,7 @@ export class CerastreamBackend implements StreamingBackend {
 						observe,
 						{
 							onDisconnect: (error) => {
+								if (adopted && ownsSession()) delete this.profileOwner;
 								if (
 									(adopted && ownsSession() && this.active) ||
 									(!adopted && acceptingEvents && ownsProbe())
@@ -2103,6 +2211,16 @@ export class CerastreamBackend implements StreamingBackend {
 				this.client = client;
 				adoptedEpoch = ++this.clientEpoch;
 				const attemptId = status.stream_id ?? status.attempt_id;
+				if (authority) delete this.profileOwner;
+				else if (
+					this.profileOwner?.epoch === clientEpoch &&
+					client.hello.instance_id &&
+					client.hello.instance_id === session?.hello.instance_id &&
+					this.profileOwner.id === attemptId
+				) {
+					// Rotate the socket, not the owner, for an uninterrupted identified run.
+					this.profileOwner.epoch = adoptedEpoch;
+				} else this.profileOwner = { epoch: adoptedEpoch, id: attemptId };
 				const marker = readArmedStreamMarker();
 				const launched = pinnedLaunchedAudio();
 				const matched =
@@ -2392,6 +2510,7 @@ export class CerastreamBackend implements StreamingBackend {
 						this.runtimeEvidence = undefined;
 					}
 					this.refusalEvidenceFence = ownsSession;
+					if (!bound) delete this.profileOwner;
 				}
 				throw error;
 			}
@@ -2651,6 +2770,14 @@ export class CerastreamBackend implements StreamingBackend {
 				this.deps.bridge.broadcastStatus();
 				break;
 			case "status": {
+				// Revoke synchronously, before the async lifecycle bridge. A later
+				// heartbeat cannot revive an ended or superseded profile owner.
+				if (
+					this.profileOwner &&
+					current() &&
+					endsProfileRun(event, this.profileOwner.id)
+				)
+					delete this.profileOwner;
 				const classified = classifyRuntimeState(event.state, event.streaming);
 				const authority = this.authorityPeer();
 				if (authority && current())

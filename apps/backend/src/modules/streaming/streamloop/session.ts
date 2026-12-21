@@ -386,6 +386,9 @@ export function stopGeneration(
 		) => {
 			if (finishPromise !== undefined) return finishPromise;
 			finishPromise = (async () => {
+				// A veto is not an engine failure: the original sender can still be live.
+				if (!outcome.ok && request.facts?.legacyProfile?.submitted === false)
+					throw outcome.error;
 				// A still unproved live retirement does not surrender its local sender.
 				if (
 					!outcome.ok &&
@@ -417,7 +420,7 @@ export function stopGeneration(
 			return finishPromise;
 		};
 
-		if (isAsrcProbeRejectResolved()) {
+		if (!request.facts?.legacyProfile && isAsrcProbeRejectResolved()) {
 			clearAsrcProbeReject();
 
 			if (getStreamingProcesses().length === 0) {
@@ -452,8 +455,9 @@ export function stopGeneration(
 				return;
 			}
 			if (
-				sessionResources?.generation === generation ||
-				getStreamingProcesses().length > 0
+				!request.facts?.legacyProfile &&
+				(sessionResources?.generation === generation ||
+					getStreamingProcesses().length > 0)
 			) {
 				reportSessionInvariant(
 					generation,

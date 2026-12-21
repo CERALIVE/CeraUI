@@ -106,6 +106,8 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	hasRuntimeObservation: hasStreamRuntimeObservation,
 	streamAuthority: () => getStreamingBackend().authorityPeer(),
 	stopTarget: () => getStreamingBackend().stopTarget(),
+	captureProfileOwner: (request) =>
+		getStreamingBackend().captureProfileOwner(request),
 	senderSession: () => getStreamingBackend().senderSession(),
 	upgradeStop: () => getStreamingBackend().upgradeBoundStop(),
 	onEngineUnavailable: () => requestEngineReachabilityCheck("start"),

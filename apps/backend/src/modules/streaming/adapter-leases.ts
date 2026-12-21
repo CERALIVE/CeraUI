@@ -250,9 +250,10 @@ export class PublicationLeases {
 		const span = this.span(row);
 		if (span?.holder.currentKey()) return;
 		const miss = missKey(birth, row.link_id, row.iface);
-		if (!span && (!this.missed.has(miss) || this.owned.size >= MAX_SPANS)) {
-			return;
-		}
+		if (!span && !this.missed.has(miss)) return;
+		// Only a swap needs both holders at once. A failed close keeps its slot.
+		const limit = span ? MAX_SPANS + 1 : MAX_SPANS;
+		if (this.owned.size >= limit) return;
 		const holder = await HeldAdapter.capture(row.iface);
 		if (!holder) return;
 		this.owned.add(holder);
