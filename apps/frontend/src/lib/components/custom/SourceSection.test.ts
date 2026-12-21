@@ -2161,6 +2161,24 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
 	});
 
+	it("keeps the H.264 re-pick through a late MJPEG roster", async () => {
+		const { getByTestId, rerender } = await saveMjpeg();
+		const save = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(save.promise);
+		await fireEvent.click(getByTestId(H264));
+		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+		await rerender({
+			config: { source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
+		});
+		save.resolve({ success: true, applied: { input_mode: "uvc_h264" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+
+		await rerender({
+			sources: sourcesMsg([{ ...DUAL_FORMAT, selectedInputMode: "mjpeg" }]),
+		});
+		expect(getByTestId(H264).getAttribute("aria-checked")).toBe("true");
+	});
+
 	it("does not carry a saved pick to another camera reusing the row", async () => {
 		const { getByTestId, rerender } = await saveMjpeg({
 			...DUAL_FORMAT,
