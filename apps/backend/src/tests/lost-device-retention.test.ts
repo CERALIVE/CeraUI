@@ -54,6 +54,7 @@ import {
 	getSourcesMessage,
 	mergeObservedWithProbe,
 	noteStreamedSourceCommitted,
+	recheckSourceSignals,
 	refreshAndBroadcastSources,
 	refreshEngineDeviceCache,
 	refreshSourcesForHotplug,
@@ -1445,12 +1446,29 @@ describe("refreshSourcesForHotplug — a replug the probe has not caught up with
 			expect(rode.displayName).toBe(RODE_NAME);
 			expect(rode.kind).toBe("mjpeg");
 			expect(rode.stableId).toBe(RODE_STABLE_ID);
+			expect(rode.signal).toBe("unknown");
+			expect(rode.modes).toEqual([]);
 		}
 		// the coarse slot it bridges to is REPLACED, not left rendering
 		// "USB MJPEG · not connected" beside a vanished device.
 		expect(
 			sources.some((s) => s.origin === "coarse" && s.id === "usb_mjpeg"),
 		).toBe(false);
+
+		await recheckSourceSignals([scannedHdmiRx(), scannedRode()], {
+			fetchEngineDevices: async () => ({
+				devices: [engineHdmiRx(), engineRode()],
+			}),
+		});
+		expect(
+			getSourcesMessage().sources.find((s) => s.id === "/dev/video1"),
+		).toMatchObject({
+			origin: "capture",
+			kind: "mjpeg",
+			stableId: RODE_STABLE_ID,
+			available: true,
+			signal: "present",
+		});
 	});
 
 	it("the same restoration applies when the probe FAILS outright (the observed-fallback branch)", async () => {

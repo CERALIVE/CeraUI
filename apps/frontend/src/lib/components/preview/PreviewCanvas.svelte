@@ -52,7 +52,7 @@ import {
 import { Button } from '$lib/components/ui/button';
 import { getPreviewSocketUrl } from '$lib/env';
 import { rpc } from '$lib/rpc';
-import { getCapabilities, getConfig } from '$lib/rpc/subscriptions.svelte';
+import { getCapabilities, getConfig, getSources } from '$lib/rpc/subscriptions.svelte';
 import { cn } from '$lib/utils';
 
 interface Props {
@@ -70,6 +70,8 @@ interface Props {
 	 * for hosts with no collapse (e.g. the EncoderDialog modal).
 	 */
 	hostActive?: boolean;
+	/** Only the idle cockpit follows camera removal and return. */
+	recoverOnReturn?: boolean;
 	/**
 	 * Drawn over the picture, given the picture's own size (0 while unknown).
 	 * While the preview is off or unavailable it gets an empty 16:9 stage of
@@ -90,6 +92,7 @@ const {
 	class: className = undefined,
 	compact = false,
 	hostActive = true,
+	recoverOnReturn = false,
 	overlay = undefined,
 	titled = true,
 	notice = undefined,
@@ -169,6 +172,8 @@ let reconnectAttempt = $state(0);
 // 4503→previewUnavailable, second 4401→engineOffline). Overrides the pre-dial
 // snapshot gate and stops the reconnect loop until the operator re-toggles.
 let closeReason = $state<PreviewAvailability | null>(null);
+// Retain the original band until the automatic start produces a picture.
+let recovering: 'sourceUnavailable' | 'pipelineFailed' | null = null;
 // The unauthorized (4401) close triggers exactly ONE silent token re-mint before
 // the tokenRejected band is surfaced; reset on a successful open.
 let remintAttempted = false;
@@ -789,6 +794,10 @@ function handleSocketClose(code: number | undefined, reason?: string): void {
 }
 
 function scheduleReconnect(): void {
+	if (recovering) {
+		closeReason = recovering;
+		return;
+	}
 	resetMedia();
 	// Reconnect budget exhausted: stop spinning the backoff loop forever. A session
 	// that had gone live/waiting surfaces the terminal `interrupted` band; one that
@@ -876,17 +885,16 @@ function stop(): void {
 	if (status !== 'unsupported') status = 'idle';
 }
 
+function freshPreview(): void {
+	closeReason = null;
+	remintAttempted = false;
+	paused = false;
+	resetLadder();
+}
+
 function toggle(): void {
 	enabled = !enabled;
-	// A fresh enable clears a prior close-code band (and the paused latch) so the
-	// dial is re-attempted.
-	if (enabled) {
-		closeReason = null;
-		remintAttempted = false;
-		paused = false;
-		// A fresh enable retries from the top of the ladder (WebRTC first).
-		resetLadder();
-	}
+	if (enabled) freshPreview();
 }
 
 // Resume from the pausedHidden auto-stop: clear the latch so the availability
@@ -994,6 +1002,11 @@ $effect(() => {
 		if (source === appliedSource) return;
 		appliedSource = source;
 		if (!enabled) return;
+		if (recovering) {
+			closeReason = recovering;
+			recovering = null;
+			return;
+		}
 		if (source !== undefined && closeReason === 'noSourceApplied') {
 			resetLadder();
 			// The availability effect owns the dial once this band clears.
@@ -1008,6 +1021,70 @@ $effect(() => {
 		stop();
 		start();
 	});
+});
+
+// Keep the identity from before unplug: a lost row can omit stableId. The
+// roster and preview socket are independent, so either can report loss first.
+let watched: {
+	source: string;
+	stableId: string | undefined;
+	removed: boolean;
+	moving: boolean;
+} | undefined;
+$effect(() => {
+	const source = getConfig()?.source;
+	if (!recoverOnReturn || !enabled || !hostActive || !source || paused) {
+		watched = undefined;
+		if (recovering && enabled) closeReason = recovering;
+		recovering = null;
+		return;
+	}
+	if (recovering) {
+		// A failed attempt stays manual. Only a working picture earns another.
+		if (!closeReason && status !== 'live') return;
+		recovering = null;
+	}
+	const rows = getSources()?.sources;
+	if (!rows) return;
+	// Wait for the applied ID that Start preview will actually send.
+	const row = rows.find((entry) => entry.id === source);
+	const capture = row?.origin === 'capture' ? row : undefined;
+	const present = capture && !capture.lost && capture.available;
+	if (watched && source !== watched.source) {
+		// The backend can migrate config before publishing the successor row.
+		if (watched.removed && watched.stableId && !watched.moving && !row) {
+			watched.source = source;
+			watched.moving = true;
+			return;
+		}
+		if (!watched.removed || !watched.stableId || watched.stableId !== capture?.stableId) {
+			watched = undefined;
+		} else {
+			watched.source = source;
+		}
+	}
+	if (!watched) {
+		if (present && isSessionActive(status) && !closeReason) {
+			watched = { source, stableId: capture.stableId, removed: false, moving: false };
+		}
+		return;
+	}
+	if (watched.moving && row && watched.stableId !== capture?.stableId) {
+		watched = undefined;
+		return;
+	}
+	if (!row || capture?.lost) watched.removed = true;
+	if (!present || (watched.stableId && watched.stableId !== capture.stableId)) return;
+	// A local scan can restore identity before list-devices sees the camera.
+	// Both explicit signal verdicts prove the engine listed it, even without caps.
+	if (capture.signal !== 'present' && capture.signal !== 'absent') return;
+	watched.stableId ||= capture.stableId;
+	if (!watched.removed || status !== 'idle') return;
+	if (closeReason !== 'pipelineFailed' && closeReason !== 'sourceUnavailable') return;
+	if (derivePreviewAvailability(getCapabilities()) !== 'available') return;
+	watched = undefined;
+	recovering = closeReason;
+	freshPreview();
 });
 
 // Final unmount guard: latch `destroyed` so any in-flight reconnect timer is
