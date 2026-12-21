@@ -56,8 +56,10 @@ export interface RouteInput {
 	/** The engine honors a saved `on` ({@link cameraStreamOffered}). */
 	cameraStreamOffered?: boolean;
 	source: StreamSource | undefined;
-	/** The shape the stream will be started with; absent on an engine without the choice. */
+	/** The shape the stream will run (`effectivePictureShape`); absent reads as widescreen. */
 	pictureShape?: PictureShape;
+	/** A two-camera composition is on: the composited picture is always re-encoded. */
+	twoCameras?: boolean;
 	/** The engine's realized encode; present only while live. */
 	activeEncode?: ActiveEncode | null;
 }
@@ -198,12 +200,14 @@ export function resolveRoute(input: RouteInput): ResolvedRoute {
 		withOptional({ outcome, outputCodec }, inputCodec);
 	if (inputCodec === undefined) return route("encoded");
 	// Only the operator's `on`, on an engine that honors it, sends the camera's
-	// stream, and only in widescreen: any other shape is re-encoded.
+	// stream, and only from a single camera in widescreen: any other shape, and
+	// two composited cameras, are re-encoded.
 	if (
 		fixed &&
 		input.passthrough === "on" &&
 		input.cameraStreamOffered === true &&
 		offers &&
+		input.twoCameras !== true &&
 		(input.pictureShape ?? "widescreen") === "widescreen"
 	)
 		return route("willTryUntouched");

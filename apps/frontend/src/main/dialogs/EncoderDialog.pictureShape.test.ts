@@ -7,7 +7,11 @@
  * two-camera layout vertical is visible but unavailable, with the reason on
  * screen and tied to the option for a screen reader.
  */
-import type { CapabilitiesMessage } from "@ceraui/rpc/schemas";
+import type {
+	CapabilitiesMessage,
+	CaptureStreamSource,
+	SourcesMessage,
+} from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import {
@@ -20,7 +24,10 @@ import {
 	vi,
 } from "vitest";
 
-import { reactiveConfig } from "../../tests/fixtures/reactive-subscriptions.svelte";
+import {
+	reactiveConfig,
+	reactiveSources,
+} from "../../tests/fixtures/reactive-subscriptions.svelte";
 import { en } from "../../tests/helpers/catalog";
 import type { EncoderConfig } from "./EncoderDialog.svelte";
 import EncoderDialog from "./EncoderDialog.svelte";
@@ -141,6 +148,7 @@ beforeAll(() => {
 
 beforeEach(() => {
 	reactiveConfig.reset();
+	reactiveSources.reset();
 	state.capabilities = caps(["picture-shape"]);
 	state.streaming = false;
 	updateBitrate.mockClear();
@@ -276,6 +284,20 @@ describe("EncoderDialog — Picture shape", () => {
 		expect(updateBitrate).not.toHaveBeenCalled();
 	});
 
+	it("beside two cameras a saved vertical runs widescreen: Widescreen is selected and an untouched Save keeps the choice", async () => {
+		reactiveConfig.value = {
+			picture_shape: "vertical",
+			composition: { layout: "pip-top-right", secondary_input_id: "cam-2" },
+		} as never;
+		const onSave = open();
+
+		expect(option("widescreen").getAttribute("aria-checked")).toBe("true");
+		expect(option("vertical").getAttribute("aria-checked")).toBe("false");
+		expect(option("vertical").getAttribute("aria-disabled")).toBe("true");
+		await save();
+		expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
+	});
+
 	it("a live bitrate change without a shape still goes live at once", async () => {
 		state.streaming = true;
 		const onSave = open();
@@ -285,4 +307,86 @@ describe("EncoderDialog — Picture shape", () => {
 		expect(onSave.mock.calls[0]?.[0]).toMatchObject({ bitrate: 5500 });
 		expect(updateBitrate).toHaveBeenCalledWith(5500);
 	});
+});
+
+const UVC_H264: CaptureStreamSource = {
+	id: "uvc-0",
+	origin: "capture",
+	pipelineId: "libuvch264",
+	kind: "uvc_h264",
+	displayName: "UVC H.264 Cam",
+	devicePath: "/dev/video1",
+	modes: [{ width: 1920, height: 1080, framerates: [30] }],
+	supportsAudio: false,
+	supportsResolutionOverride: true,
+	supportsFramerateOverride: true,
+	audioKind: "none",
+	available: true,
+};
+const CAMERA_STREAM = ["video-passthrough", "video-passthrough-on"];
+const PIP = { layout: "pip-top-right", secondary_input_id: "cam-2" };
+
+// The route line answers whether the camera's own stream can go out untouched:
+// only a single camera running widescreen can, whatever shape is saved.
+describe("EncoderDialog — the route line reads the shape that runs", () => {
+	for (const [name, features, shape, composition, outcome] of [
+		[
+			"a saved vertical alone is re-encoded",
+			["picture-shape", ...CAMERA_STREAM],
+			"vertical",
+			undefined,
+			"sameFormatFixed",
+		],
+		[
+			"beside two cameras a saved vertical is re-encoded",
+			["picture-shape", ...CAMERA_STREAM],
+			"vertical",
+			PIP,
+			"sameFormatFixed",
+		],
+		[
+			"two cameras are re-encoded in widescreen too",
+			["picture-shape", ...CAMERA_STREAM],
+			"widescreen",
+			PIP,
+			"sameFormatFixed",
+		],
+		[
+			"without the shape token a saved vertical runs widescreen and can go untouched",
+			CAMERA_STREAM,
+			"vertical",
+			undefined,
+			"willTryUntouched",
+		],
+		[
+			"without the shape token two cameras are still re-encoded",
+			CAMERA_STREAM,
+			"vertical",
+			PIP,
+			"sameFormatFixed",
+		],
+	] as const) {
+		it(name, () => {
+			state.capabilities = caps([...features]);
+			reactiveSources.value = {
+				hardware: "rk3588",
+				sources: [UVC_H264],
+			} as SourcesMessage;
+			reactiveConfig.value = {
+				source: "uvc-0",
+				pipeline: "libuvch264",
+				video_codec: "h264",
+				balancer: "fixed",
+				video_passthrough: "on",
+				picture_shape: shape,
+				...(composition === undefined ? {} : { composition }),
+			} as never;
+			render(EncoderDialog, {
+				props: { open: true, config: { ...draft, codec: "h264" } },
+			});
+			flushSync();
+
+			expect(q("encoder-route")?.getAttribute("data-route")).toBe(outcome);
+		});
+	}
 });

@@ -348,6 +348,42 @@ describe("federation encoder bundle — the host's saved format settings", () =>
 
 		await handle.destroy();
 	});
+
+	it("shows the host's saved vertical beside two cameras as the widescreen it runs, and keeps it", async () => {
+		const module = await loadEntry("encoder");
+		const writes: unknown[] = [];
+		const { handle } = await mountInto(module, {
+			locale: "en",
+			config: {
+				composition: { layout: "pip-top-right", secondary_input_id: "hdmi" },
+				picture_shape: "vertical",
+				resolution: "1080p",
+				framerate: 30,
+				max_br: 5000,
+			} as NonNullable<FederationMountOptions["config"]>,
+			capabilities: { ...BASE_CAPABILITIES, features: ["composition", "picture-shape"] },
+			host: hostAdapter({
+				setConfig: async (input) => {
+					writes.push(input);
+					return { success: true };
+				},
+			}),
+		});
+		const byId = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+
+		expect(byId("picture-shape-widescreen")?.getAttribute("aria-checked")).toBe("true");
+		expect(byId("picture-shape-vertical")?.getAttribute("aria-checked")).toBe("false");
+		expect(byId("picture-shape-vertical")?.getAttribute("aria-disabled")).toBe("true");
+		const save = [...document.querySelectorAll("button")].find((button) =>
+			/save|حفظ/i.test(button.textContent ?? ""),
+		);
+		expect(save, "the encoder dialog renders no save control").toBeDefined();
+		// The save handler calls the host synchronously, so nothing can arrive later.
+		save?.click();
+		expect(writes).toEqual([]);
+
+		await handle.destroy();
+	});
 });
 
 describe("federation save-failure surface", () => {

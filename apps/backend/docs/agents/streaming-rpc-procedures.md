@@ -166,16 +166,22 @@ keyed notice (`notifications.pictureShapeUnsupported`) says so. Restoration,
 autostart and a profile restart take the same path, and the armed snapshot
 carries the shape. A live change is an apply-now field: it is refused with
 `picture_shape_unsupported` before anything is saved or stopped unless the
-running stream's own connection listed the token. While the engine's
-capabilities list `picture-shape`, a save that would leave a shape other than
-widescreen beside a two-camera composition, in either order, is refused with
-`picture_shape_needs_one_camera`. An engine without the token does not honour a
-saved shape and its control is hidden, so a saved vertical never blocks a layout
-there. Start never sends a shape other than widescreen beside a composition: an
-engine that takes the shape gets widescreen, the saved choice stays, and one
-keyed notice (`notifications.pictureShapeNeedsOneCamera`) says why. A refused
-live shape change saves nothing, the bitrate included. Coverage:
-`picture-shape.test.ts`.
+running stream's own connection listed the token. Every reader decides from the
+shape the stream runs, `effectivePictureShape` in `@ceraui/rpc`: widescreen on
+an engine without the token or beside a two-camera composition, the saved
+choice otherwise. Start sends that shape to an engine that takes one; when it
+is not the saved choice, the choice stays saved and one keyed notice says why
+(`notifications.pictureShapeUnsupported`, or
+`notifications.pictureShapeNeedsOneCamera` beside two cameras). The save guard
+judges a live change by the running stream's own connection and any other save
+by the engine's last capabilities. Where the engine takes the shape it refuses,
+with `picture_shape_needs_one_camera`, an explicit shape the layout cannot run
+and a layout that would turn a running shape other than widescreen into
+widescreen. Editing a layout that already runs widescreen (position, opacity,
+size, a camera swap) and any save on an engine without the token go through.
+The mock engine reports the same running shape. A refused live shape change
+saves nothing, the bitrate included. Coverage: `picture-shape.test.ts`,
+`dev-capability-profile.test.ts`.
 
 ### Audio inputs [EXISTS]
 

@@ -8,7 +8,10 @@ import {
 	PICTURE_SHAPE_FEATURE,
 	type StartParams,
 } from "@ceraui/cerastream";
-import { unsupportedPipelineOverrides } from "@ceraui/rpc";
+import {
+	effectivePictureShape,
+	unsupportedPipelineOverrides,
+} from "@ceraui/rpc";
 import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
 import {
 	AUDIO_CODEC_UNSUPPORTED_TRANSPORT,
@@ -1102,22 +1105,36 @@ export const setConfigProcedure = liveWriteProcedure
 		delete input.composition_rect;
 		delete input.composition_patch;
 
-		// Both refusals precede the first config mutation. Only a save that states
-		// a shape or a layout is judged, so an unrelated save never trips on a pair
-		// written before this rule existed. A saved shape the engine cannot take is
-		// not honoured and its control is hidden, so it never blocks a layout; Start
-		// still never sends vertical beside two cameras.
-		const shapeHonoured =
-			getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) === true;
-		const shapeAfter = input.picture_shape ?? config.picture_shape;
+		// Both refusals precede the first config mutation. A save is judged by the
+		// shape the stream runs, never the saved one alone: a live change by the
+		// running stream's own connection, any other save by the engine's last
+		// capabilities (the ones that show the shape control). Where the engine takes
+		// the shape, an explicit shape the layout cannot run is refused, and so is a
+		// layout that would turn a running shape other than widescreen into
+		// widescreen. Editing a layout that already runs widescreen, and any save on
+		// an engine that cannot take the shape, goes through; Start never sends a
+		// shape other than widescreen beside two cameras.
+		const takesShape = changesRunningStream(input)
+			? getApplyNowGate().takesPictureShape?.() === true
+			: getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) ===
+				true;
+		const savedShape = config.picture_shape ?? "widescreen";
+		const shapeAfter = input.picture_shape ?? savedShape;
+		const compositionNow = launched?.composition ?? config.composition;
 		const compositionAfter =
 			input.composition === undefined ? config.composition : input.composition;
+		const runsNow = effectivePictureShape(savedShape, {
+			takesShape,
+			twoCameras: compositionNow != null,
+		});
+		const runsAfter = effectivePictureShape(shapeAfter, {
+			takesShape,
+			twoCameras: compositionAfter != null,
+		});
 		if (
-			shapeHonoured &&
-			(input.picture_shape !== undefined || input.composition != null) &&
-			shapeAfter !== undefined &&
-			shapeAfter !== "widescreen" &&
-			compositionAfter != null
+			takesShape &&
+			runsAfter !== shapeAfter &&
+			(input.picture_shape !== undefined || runsNow === savedShape)
 		)
 			return {
 				success: false,

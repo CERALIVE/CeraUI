@@ -1,6 +1,6 @@
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { isAudioLiveSwitchEnabled } from '@ceraui/rpc';
+import { effectivePictureShape, isAudioLiveSwitchEnabled } from '@ceraui/rpc';
 import {
 	type AudioCodec,
 	BITRATE_DEFAULT_MAX,
@@ -1257,9 +1257,11 @@ const encoderRoute = $derived.by(() => {
 		passthrough: config?.video_passthrough,
 		cameraStreamOffered: cameraStreamOffered(caps),
 		source,
-		...(caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true
-			? { pictureShape: config?.picture_shape }
-			: {}),
+		pictureShape: effectivePictureShape(config?.picture_shape, {
+			takesShape: caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
+			twoCameras: config?.composition != null,
+		}),
+		twoCameras: config?.composition != null,
 	});
 	const copy = routeCopy(route);
 	return { outcome: route.outcome, text: t(copy.key, copy.params) };

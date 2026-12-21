@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	COMPOSITION_FEATURE,
+	COMPOSITION_GEOMETRY_FEATURE,
 	connect,
 	type GetCapabilitiesResult,
 	PROTOCOL_VERSION,
@@ -10,6 +12,7 @@ import {
 	SCHEMA_VERSION,
 	startParamsSchema,
 } from "@ceraui/cerastream";
+import { presetRect } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {
 	type RuntimeConfig,
@@ -21,6 +24,7 @@ import {
 	saveConfig,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,
@@ -111,6 +115,7 @@ afterEach(async () => {
 	server = undefined;
 	backend = undefined;
 	setApplyNowGateForTest(null);
+	pinLaunchedAudio(undefined);
 	clearCapabilitiesCache();
 	for (const key of Object.keys(getConfig()))
 		Reflect.deleteProperty(getConfig(), key);
@@ -378,26 +383,117 @@ test("a saved vertical the engine cannot take never holds back a two-camera layo
 });
 
 // A saved vertical beside two cameras (kept from an engine that could not take
-// the shape) never reaches an engine together with them.
-for (const [engineName, sent, notice] of [
-	["old", undefined, "notifications.pictureShapeUnsupported"],
-	["capable", "widescreen", "notifications.pictureShapeNeedsOneCamera"],
+// the shape) never reaches an engine together with them: every launch runs the
+// shape the engine can, says why once, and keeps the choice.
+const BESIDE_TWO_CAMERAS: Record<
+	EngineName,
+	readonly [sent: string | undefined, notice: string]
+> = {
+	old: [undefined, "notifications.pictureShapeUnsupported"],
+	capable: ["widescreen", "notifications.pictureShapeNeedsOneCamera"],
+	unavailable: [undefined, "notifications.pictureShapeUnsupported"],
+};
+
+for (const [launchName, launchConfig] of Object.entries(LAUNCHES)) {
+	for (const engineName of Object.keys(ENGINES) as EngineName[]) {
+		const [sent, notice] = BESIDE_TWO_CAMERAS[engineName];
+		test(`${launchName} on the ${engineName} engine with a saved vertical beside two cameras never sends vertical`, async () => {
+			Object.assign(getConfig(), {
+				picture_shape: "vertical",
+				composition: TWO_CAMERAS,
+			});
+			saveConfig();
+			const launch = await engine(engineName, [COMPOSITION_FEATURE]);
+
+			const params = await startWith(launch, launchConfig());
+
+			expect(params.composition).toMatchObject(TWO_CAMERAS);
+			expect(params.picture_shape).toBe(sent);
+			expect(shapeNotices()).toHaveLength(1);
+			expect(shapeNotices()[0]?.[7]).toBe(notice);
+			expect((await savedFile()).picture_shape).toBe("vertical");
+		});
+	}
+}
+
+// Beside two cameras every stream runs widescreen, whatever shape is saved, so
+// editing a layout that already runs is never held back by a saved vertical.
+const LAYOUT_EDITS = {
+	position: { composition_patch: { layout: "pip-bottom-right" } },
+	opacity: { composition_patch: { alpha: 0.5 } },
+	size: { composition_rect: presetRect("pip-bottom-left") },
+	swap: { composition_patch: { secondary_input_id: "third-camera" } },
+} as const;
+
+for (const engineName of Object.keys(ENGINES) as EngineName[]) {
+	for (const [editName, edit] of Object.entries(LAYOUT_EDITS)) {
+		test(`a live ${editName} edit beside a saved vertical goes through on the ${engineName} engine`, async () => {
+			Object.assign(getConfig(), {
+				picture_shape: "vertical",
+				composition: TWO_CAMERAS,
+			});
+			saveConfig();
+			const launch = await engine(engineName, [
+				COMPOSITION_FEATURE,
+				COMPOSITION_GEOMETRY_FEATURE,
+			]);
+			await startWith(launch, structuredClone(getConfig()));
+			pinLaunchedAudio(captureArmedStreamConfig() as never);
+			updateStatus(true);
+			const dispatch = mock(async () => ({
+				result: "applied" as const,
+				attemptId: "apply-1",
+			}));
+			setApplyNowGateForTest({
+				isStreamLive: () => true,
+				takesPictureShape: () => launch.takesPictureShape(),
+				dispatch,
+			});
+
+			const result = await call(
+				setConfigProcedure,
+				{ ...edit, apply_now: true },
+				{ context: makeRpcContext() },
+			);
+
+			expect(result).toMatchObject({ success: true });
+			expect(dispatch).toHaveBeenCalledTimes(1);
+			expect(dispatch.mock.calls[0]?.[0]).toHaveProperty("composition");
+			expect(dispatch.mock.calls[0]?.[0]).not.toHaveProperty("picture_shape");
+			expect((await savedFile()).picture_shape).toBe("vertical");
+		});
+	}
+}
+
+for (const [engineName, features] of [
+	["old", [COMPOSITION_FEATURE]],
+	["capable", ["picture-shape", COMPOSITION_FEATURE]],
 ] as const) {
-	test(`start on the ${engineName} engine with a saved vertical beside two cameras never sends vertical`, async () => {
+	test(`an idle layout edit beside a saved vertical is saved on the ${engineName} engine`, async () => {
+		await getCapabilities({
+			fetchEngineCapabilities: async () => ({
+				caps: caps(features),
+				schemaVersion: SCHEMA_VERSION,
+			}),
+			fetchEngineDevices: async () => ({ devices: [] }),
+		});
 		Object.assign(getConfig(), {
 			picture_shape: "vertical",
 			composition: TWO_CAMERAS,
 		});
 		saveConfig();
-		const launch = await engine(engineName, ["composition"]);
 
-		const params = await startWith(launch, structuredClone(getConfig()));
+		const result = await call(setConfigProcedure, LAYOUT_EDITS.position, {
+			context: makeRpcContext(),
+		});
 
-		expect(params.composition).toMatchObject(TWO_CAMERAS);
-		expect(params.picture_shape).toBe(sent);
-		expect(shapeNotices()).toHaveLength(1);
-		expect(shapeNotices()[0]?.[7]).toBe(notice);
-		expect((await savedFile()).picture_shape).toBe("vertical");
+		expect(result).toMatchObject({
+			success: true,
+			applied: { composition: { layout: "pip-bottom-right" } },
+		});
+		const saved = await savedFile();
+		expect(saved.composition?.layout).toBe("pip-bottom-right");
+		expect(saved.picture_shape).toBe("vertical");
 	});
 }
 

@@ -34,7 +34,7 @@ import {
 	setAudioMixParamsSchema,
 	startParamsSchema,
 } from "@ceraui/cerastream";
-import { mediaTypeToSourceKind } from "@ceraui/rpc";
+import { effectivePictureShape, mediaTypeToSourceKind } from "@ceraui/rpc";
 import type {
 	ActiveEncode,
 	CaptureMode,
@@ -1219,14 +1219,18 @@ export function getMockActiveEncode(): ActiveEncode | null {
 }
 
 /**
- * A mock engine that advertises `picture-shape` was named the saved shape at
- * Start, as CeraUI names it on every Start, so it reports the shape, its tier
- * and, for vertical, the upright size, as the engine does.
+ * A mock engine that advertises `picture-shape` was named at Start the shape
+ * that runs, as CeraUI names it on every Start, so it reports that shape, its
+ * tier and, for vertical, the upright size, as the engine does.
  */
 function withMockPictureShape(encode: ActiveEncode): ActiveEncode {
 	if (getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) !== true)
 		return encode;
-	const shape = getConfig().picture_shape ?? "widescreen";
+	const config = getConfig();
+	const shape = effectivePictureShape(config.picture_shape, {
+		takesShape: true,
+		twoCameras: config.composition != null,
+	});
 	const [width, height] = encode.resolution.split("x");
 	return {
 		...encode,

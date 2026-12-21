@@ -97,7 +97,7 @@ export interface EncoderConfig {
 
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { intersectCaps } from '@ceraui/rpc';
+import { effectivePictureShape, intersectCaps } from '@ceraui/rpc';
 import {
 	type ActiveEncode,
 	BITRATE_DEFAULT_MIN,
@@ -312,6 +312,11 @@ let resettingPassthrough = $state(false);
 let localFailoverPolicy = $state<FailoverRatePolicy>('retime');
 
 // Nothing saved reads as widescreen, the shape every stream had before this choice.
+// The dialog shows the shape the stream runs: a saved choice the engine or the
+// layout cannot run stays saved, and an untouched Save does not rewrite it.
+function runningPictureShape(saved: PictureShape | undefined): PictureShape {
+	return effectivePictureShape(saved, { takesShape: pictureShapeOffered, twoCameras });
+}
 let localPictureShape = $state<PictureShape>('widescreen');
 let seededPictureShape = $state<PictureShape>('widescreen');
 
@@ -357,7 +362,7 @@ function seedDraft(fromSaved: boolean): void {
 		localOverlay = savedConfig?.bitrate_overlay ?? false;
 		seedFormat();
 		localFailoverPolicy = savedConfig?.failover_rate_policy ?? 'retime';
-		localPictureShape = savedConfig?.picture_shape ?? 'widescreen';
+		localPictureShape = runningPictureShape(savedConfig?.picture_shape);
 	} else {
 		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
 			resolution: config?.resolution ?? savedConfig?.resolution,
@@ -369,7 +374,7 @@ function seedDraft(fromSaved: boolean): void {
 		seedFormat();
 		localFailoverPolicy =
 			config?.failoverRatePolicy ?? savedConfig?.failover_rate_policy ?? 'retime';
-		localPictureShape = config?.pictureShape ?? savedConfig?.picture_shape ?? 'widescreen';
+		localPictureShape = runningPictureShape(config?.pictureShape ?? savedConfig?.picture_shape);
 	}
 	seededPictureShape = localPictureShape;
 	seededResolution = localResolution;
@@ -430,7 +435,8 @@ const route = $derived(
 		passthrough: localPassthrough,
 		cameraStreamOffered: cameraOffered,
 		source: activeSource,
-		pictureShape: pictureShapeOffered ? localPictureShape : undefined,
+		pictureShape: runningPictureShape(localPictureShape),
+		twoCameras,
 		activeEncode: isStreaming ? activeEncode : null,
 	}),
 );

@@ -107,6 +107,7 @@ import {
 	switchAudioResultSchema,
 	writeCerastreamConfig,
 } from "@ceraui/cerastream";
+import { effectivePictureShape } from "@ceraui/rpc";
 import type {
 	ActiveEncode,
 	BufferingStatus,
@@ -3271,9 +3272,9 @@ export class CerastreamBackend implements StreamingBackend {
 	/**
 	 * Name the shape on every Start to an engine that takes one, widescreen
 	 * included: only then does the engine lock the size for the whole stream. An
-	 * engine that does not take it starts as today; a saved shape it would change
-	 * stays saved and one notice says so. Vertical needs a single camera, so a
-	 * stream that combines two inputs is widescreen, also with one notice.
+	 * engine that does not take it starts as today. Vertical needs a single camera,
+	 * so a stream that combines two inputs runs widescreen. Whenever the shape that
+	 * runs is not the saved one, the choice stays saved and one notice says why.
 	 */
 	private withPictureShape(
 		params: StartParamsWithAudioMode,
@@ -3281,8 +3282,14 @@ export class CerastreamBackend implements StreamingBackend {
 		supported: boolean,
 	): StartParamsWithAudioMode {
 		const { bridge } = this.deps;
-		const changesShape = saved !== undefined && saved !== "widescreen";
-		if (supported && changesShape && params.composition != null) {
+		const runs = effectivePictureShape(saved, {
+			takesShape: supported,
+			twoCameras: params.composition != null,
+		});
+		if (runs === (saved ?? "widescreen")) {
+			if (bridge.notificationExists(PICTURE_SHAPE_NOTICE))
+				bridge.removeNotification(PICTURE_SHAPE_NOTICE);
+		} else if (supported) {
 			bridge.notify(
 				PICTURE_SHAPE_NOTICE,
 				"warning",
@@ -3293,9 +3300,7 @@ export class CerastreamBackend implements StreamingBackend {
 				true,
 				"notifications.pictureShapeNeedsOneCamera",
 			);
-			return { ...params, picture_shape: "widescreen" };
-		}
-		if (!supported && changesShape) {
+		} else {
 			bridge.notify(
 				PICTURE_SHAPE_NOTICE,
 				"warning",
@@ -3306,13 +3311,8 @@ export class CerastreamBackend implements StreamingBackend {
 				true,
 				"notifications.pictureShapeUnsupported",
 			);
-			return params;
 		}
-		if (bridge.notificationExists(PICTURE_SHAPE_NOTICE))
-			bridge.removeNotification(PICTURE_SHAPE_NOTICE);
-		return supported
-			? { ...params, picture_shape: saved ?? "widescreen" }
-			: params;
+		return supported ? { ...params, picture_shape: runs } : params;
 	}
 
 	private buildStartParams(
