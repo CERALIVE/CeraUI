@@ -67,5 +67,5 @@ export function useConfigClient() {
 		);
 	}
 
-	return { tab, frames, heardFrom };
+	return { tab, frames, heardFrom, socket: () => client };
 }

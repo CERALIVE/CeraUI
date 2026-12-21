@@ -25,11 +25,12 @@ import {
 } from "bun:test";
 import type { RuntimeErrorEvent } from "@ceraui/cerastream";
 import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
-import type {
-	CaptureDevice,
-	CaptureMode,
-	NetworkIngest,
-	StreamSource,
+import {
+	type CaptureDevice,
+	type CaptureMode,
+	type NetworkIngest,
+	type StreamSource,
+	sourcesMessageSchema,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
@@ -64,8 +65,10 @@ import {
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { handleORPCMessage } from "../rpc/adapter.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
+import { useConfigClient } from "./helpers/config-client.ts";
 import {
 	cap,
 	engineDevice,
@@ -353,6 +356,69 @@ describe("input_mode persistence + mode-aware validation (real setConfig)", () =
 		return call(setConfigProcedure, input, { context: makeContext() });
 	}
 
+	describe("capture format broadcasts", () => {
+		const { tab, socket } = useConfigClient();
+
+		beforeEach(async () => {
+			applyObservedEngineDevices([osmo(), rode()]);
+			const selected = await save({
+				source: "video1",
+				resolution: "1080p",
+				framerate: 30,
+			});
+			expect(selected.success).toBe(true);
+			tab.sent.length = 0;
+		});
+
+		async function request(input: Record<string, unknown>) {
+			await handleORPCMessage(socket(), {
+				id: "save",
+				path: ["streaming", "setConfig"],
+				input,
+			});
+			return tab.sent.map((raw): Record<string, unknown> => JSON.parse(raw));
+		}
+
+		test("sends the selected format and its ladder after config and before the reply", async () => {
+			const frames = await request({ input_mode: "mjpeg" });
+			expect(frames.at(-1)).toMatchObject({
+				id: "save",
+				result: { success: true, applied: { input_mode: "mjpeg" } },
+			});
+			expect(frames[0]).toMatchObject({ config: { input_mode: "mjpeg" } });
+			const rosters = frames.filter((frame) => "sources" in frame);
+			expect(rosters).toHaveLength(1);
+			const { sources } = sourcesMessageSchema.parse(rosters[0]?.sources);
+			const row = sources.find((source) => source.id === "video1");
+			if (row?.origin !== "capture") throw new Error("expected a capture row");
+			expect(row.selectedInputMode).toBe("mjpeg");
+			const selected = row.inputModes?.find(
+				(mode) => mode.inputMode === "mjpeg",
+			);
+			expect(selected?.modes.some((mode) => mode.width === 3840)).toBe(true);
+		});
+
+		test("a refused format sends only the failure reply", async () => {
+			const frames = await request({ input_mode: "uvc_h265" });
+			expect(frames).toHaveLength(1);
+			expect(frames[0]).toMatchObject({
+				id: "save",
+				result: { success: false, error: "input_mode_unsupported" },
+			});
+		});
+
+		test("switching cameras publishes the old camera's default again", async () => {
+			expect((await save({ input_mode: "mjpeg" })).success).toBe(true);
+			tab.sent.length = 0;
+			const frames = await request({ source: "video2" });
+			const roster = frames.find((frame) => "sources" in frame);
+			const { sources } = sourcesMessageSchema.parse(roster?.sources);
+			expect(sources.find((source) => source.id === "video1")).toMatchObject({
+				selectedInputMode: "uvc_h264",
+			});
+		});
+	});
+
 	test("an unset mode persists nothing — the engine keeps its own precedence", async () => {
 		applyObservedEngineDevices([osmo()]);
 		const result = await save({ source: "video1" });
@@ -367,7 +433,7 @@ describe("input_mode persistence + mode-aware validation (real setConfig)", () =
 
 		const result = await save({ input_mode: "mjpeg" });
 		expect(result.success).toBe(true);
-		expect(result.applied.input_mode).toBe("mjpeg");
+		expect(result.applied?.input_mode).toBe("mjpeg");
 		expect(getConfig().input_mode).toBe("mjpeg");
 		expect(getConfig().pipeline).toBe("usb_mjpeg");
 
@@ -480,13 +546,12 @@ describe("(d) the degraded-selected snapshot rides the sources payload", () => {
 	});
 
 	function degradedBuild(devices: CaptureDevice[]): StreamSource[] {
+		const degraded = getSelectedCaptureDegraded();
 		return buildSources({
 			sources: CAP_SOURCES,
 			devices,
 			networkIngest: NO_INGEST,
-			...(getSelectedCaptureDegraded() !== undefined
-				? { degraded: getSelectedCaptureDegraded() }
-				: {}),
+			...(degraded !== undefined ? { degraded } : {}),
 		});
 	}
 

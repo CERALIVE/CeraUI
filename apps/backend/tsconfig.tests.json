@@ -2,6 +2,7 @@
 	"extends": "./tsconfig.json",
 	"include": [
 		"src/tests/helpers/**/*.ts",
+		"src/tests/one-row-per-camera.test.ts",
 		"src/tests/automatic-start-status.test.ts",
 		"src/tests/automatic-start-waits.test.ts",
 		"src/tests/stream-dispatch-admission.test.ts",

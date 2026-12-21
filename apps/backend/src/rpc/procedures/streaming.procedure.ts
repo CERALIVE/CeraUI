@@ -164,6 +164,7 @@ import {
 	getSourceSelectionTokens,
 	getSourcesMessage,
 	noteSourceSelectionWrite,
+	publishSourcesIfChanged,
 	type ResolveSourceRoutingResult,
 	resolveSelectionAnchor,
 	resolveSourceIdentity,
@@ -887,6 +888,7 @@ export const setConfigProcedure = liveWriteProcedure
 			return { success: false, error: modeChoice.error, applied: {} };
 		}
 		const effectiveInputMode = modeChoice.inputMode;
+		const modeChanged = effectiveInputMode !== config.input_mode;
 
 		let sourceRouting:
 			| Extract<ResolveSourceRoutingResult, { ok: true }>
@@ -904,10 +906,7 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 			sourceRouting = routed;
 			input.pipeline = routed.pipeline;
-		} else if (
-			effectiveInputMode !== config.input_mode &&
-			config.source !== undefined
-		) {
+		} else if (modeChanged && config.source !== undefined) {
 			// A mode-only save still moves the pipeline — a dual-format camera is
 			// `libuvch264` in H.264 mode and `usb_mjpeg` in MJPEG mode — so the
 			// PERSISTED selection is re-routed under the new mode. It resolves
@@ -982,7 +981,7 @@ export const setConfigProcedure = liveWriteProcedure
 		if (
 			input.resolution !== undefined ||
 			input.framerate !== undefined ||
-			effectiveInputMode !== config.input_mode
+			modeChanged
 		) {
 			const verdict = verifySaveDeviceMode(
 				{
@@ -1165,8 +1164,7 @@ export const setConfigProcedure = liveWriteProcedure
 		if (
 			(writesStagedFields(input) ||
 				(marker === undefined &&
-					(effectiveInputMode !== config.input_mode ||
-						staleOverrides.length !== 0))) &&
+					(modeChanged || staleOverrides.length !== 0))) &&
 			captureWritePending()
 		)
 			return { success: false, applied: {}, configChange: { result: "busy" } };
@@ -1375,6 +1373,7 @@ export const setConfigProcedure = liveWriteProcedure
 		if (input.composition !== undefined)
 			noteCompositionWrite(config, compositionGrant);
 		broadcastConfig(config);
+		if (marker === undefined && modeChanged) publishSourcesIfChanged();
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
 			await refreshBluetoothAudioDevices();
