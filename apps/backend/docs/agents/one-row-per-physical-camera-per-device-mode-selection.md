@@ -60,6 +60,11 @@ selected family (`pipelineIdForInputMode`, the mode-aware sibling of
 `deviceKindToPipelineId`). A mode-only `setConfig` therefore re-routes the
 PERSISTED selection without rewriting `config.source`.
 
+When an immediate `setConfig` save changes or clears `input_mode`, the backend
+echoes `config` and publishes the changed `sources` snapshot before replying.
+It rebuilds from cached devices and the saved selection, with the same identity
+checks as a signal refresh. It does not wait for a probe or restart capture.
+
 **A mode switch mid-stream rides the EXISTING apply-now transaction.**
 `input_mode` is an `APPLY_NOW_FIELDS` member and a `StreamConfigChangeDelta` field;
 the engine owns the libuvc-release → re-enumeration-barrier → open transaction and
