@@ -471,12 +471,17 @@ must keep that ABI.
   network inputs included. A saved `match-feed` is kept and offered later.
 - With a two-camera composition saved, Vertical stays visible with
   `aria-disabled` and the reason `picture-shape-vertical-reason`, tied to it by
-  `aria-describedby`. The backend refuses either save order with
-  `picture_shape_needs_one_camera`; the layout card and the encoder save show
-  its keyed copy.
+  `aria-describedby`. While the engine lists `picture-shape`, the backend
+  refuses either save order with `picture_shape_needs_one_camera`; the layout
+  card and the encoder save show its keyed copy. A federated mount passes the
+  host's saved `config.composition` as the dialog's `composition` prop, so the
+  hosted dialog keeps the same rule.
 - A changed shape while live is restart-requiring: it shows "Applies on next
   start" and the apply-now choice. Save writes `picture_shape` only when it
-  changed. The route line never predicts `willTryUntouched` for a shape other
+  changed. A live Apply of a shape holds the bitrate edited in the same save:
+  LiveView sends it only once the device accepts the change, live through
+  `setBitrate` when it applied and saved with `setConfig` when it went in for
+  the next start. A refused or reverted Apply sends no bitrate. The route line never predicts `willTryUntouched` for a shape other
   than widescreen, because that stream is re-encoded.
 - While live, `LiveSummaryStrip` names a shaped stream by its engine `tier`, so
   1080x1920 reads "1080p vertical", never 1440p. An open preview that gets a new

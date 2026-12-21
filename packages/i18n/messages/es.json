@@ -2078,6 +2078,7 @@
 	"notifications.networkInputReturns": "El video entrante se detuvo. Tu transmisión sigue en el aire con una imagen negra y volverá a mostrar el video automáticamente cuando este regrese.",
 	"notifications.networkInputReturnsLong": "Llevas más de 10 minutos sin video entrante. Tu transmisión sigue en el aire con una imagen negra y volverá a mostrar el video automáticamente cuando este regrese.",
 	"notifications.pictureShapeUnsupported": "Este dispositivo todavía no puede enviar la forma de imagen que elegiste, así que la transmisión es panorámica. Tu elección sigue guardada.",
+	"notifications.pictureShapeNeedsOneCamera": "Vertical necesita una sola cámara, así que esta transmisión con dos entradas es panorámica. Tu elección sigue guardada.",
 	"notifications.bootconfigUpdating": "No reinicies ni desconectes el sistema. El gestor de arranque se está actualizando en segundo plano y una interrupción podría dejar tu placa inutilizable...",
 	"notifications.ceraliveUpdateAvailable": "Hay una actualización de CeraLive disponible. Abre Configuración → Actualizaciones de software para instalarla.",
 	"notifications.ceraliveUpdateFailed": "La actualización de software falló. Abre Configuración → Actualizaciones de software para ver el motivo y reintentar.",

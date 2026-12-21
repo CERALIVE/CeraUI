@@ -83,7 +83,7 @@ import {
 	resolveValidationEndpoint,
 } from '$lib/streaming/destination-validation.svelte';
 import { dispatchStart } from '$lib/streaming/dispatch-start';
-import { buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
+import { bitrateAwaitsShapeApply, buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
 import {
@@ -922,6 +922,10 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	const input = buildEncoderSetConfig(saved, effectivePipelineData);
 	// An untouched Save carries nothing: send no request, so no saved key is rewritten.
 	if (Object.keys(input).length === 0) return;
+	// A live shape change is judged before anything moves: its bitrate stays out
+	// of the Apply and is sent only once the device accepts the change.
+	const heldBitrate = bitrateAwaitsShapeApply(saved) ? input.max_br : undefined;
+	if (heldBitrate !== undefined) delete input.max_br;
 	// `apply_now` is a directive, not a config field — locking it would leave a
 	// pending field the server never echoes back.
 	const fields = Object.entries(input).filter(([field]) => field !== 'apply_now');
@@ -933,6 +937,20 @@ async function handleEncoderSave(saved: EncoderConfig) {
 		// toast "Saved" over a config the device never accepted.
 		const result = await rpc.streaming.setConfig(input);
 		if (!current()) return;
+		// Live when the change reached the stream, saved with it when it went in for
+		// the next start; a refused or reverted change keeps the bitrate it had.
+		if (heldBitrate !== undefined && result.success) {
+			if (result.configChange === undefined) {
+				const bitrateSave = await rpc.streaming.setConfig({ max_br: heldBitrate });
+				if (!current()) return;
+				if (!bitrateSave.success) {
+					toast.error(encoderSaveErrorMessage(bitrateSave.error, m));
+					return;
+				}
+			} else if (result.configChange.result === 'applied') {
+				await commitBitrate(heldBitrate);
+			}
+		}
 		// An apply-now save reports the TRANSACTION outcome, not just the save:
 		// a `reverted` change is an accepted save whose stream never changed, so
 		// "Saved" alone would be a lie.

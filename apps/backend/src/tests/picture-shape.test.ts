@@ -120,11 +120,11 @@ afterEach(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
 
-async function engine(name: EngineName) {
+async function engine(name: EngineName, extra: readonly string[] = []) {
 	const { schema, features, cached } = ENGINES[name];
 	await getCapabilities({
 		fetchEngineCapabilities: async () => ({
-			caps: caps(cached),
+			caps: caps([...cached, ...extra]),
 			schemaVersion: schema,
 		}),
 		fetchEngineDevices: async () => ({ devices: [] }),
@@ -153,7 +153,7 @@ async function engine(name: EngineName) {
 							};
 							break;
 						case "get-capabilities":
-							result = caps(features);
+							result = caps([...features, ...extra]);
 							break;
 						case "subscribe-events":
 							result = { subscribed: [] };
@@ -350,6 +350,94 @@ test("vertical cannot be saved over a two-camera layout, nor a layout over verti
 		expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
 	}
 });
+
+test("a saved vertical the engine cannot take never holds back a two-camera layout", async () => {
+	await getCapabilities({
+		fetchEngineCapabilities: async () => ({
+			caps: caps(["composition"]),
+			schemaVersion: "0.33.0",
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	getConfig().picture_shape = "vertical";
+	saveConfig();
+
+	const result = await call(
+		setConfigProcedure,
+		{ composition: TWO_CAMERAS },
+		{ context: makeRpcContext() },
+	);
+
+	expect(result).toMatchObject({
+		success: true,
+		applied: { composition: TWO_CAMERAS },
+	});
+	const saved = await savedFile();
+	expect(saved.composition).toMatchObject(TWO_CAMERAS);
+	expect(saved.picture_shape).toBe("vertical");
+});
+
+// A saved vertical beside two cameras (kept from an engine that could not take
+// the shape) never reaches an engine together with them.
+for (const [engineName, sent, notice] of [
+	["old", undefined, "notifications.pictureShapeUnsupported"],
+	["capable", "widescreen", "notifications.pictureShapeNeedsOneCamera"],
+] as const) {
+	test(`start on the ${engineName} engine with a saved vertical beside two cameras never sends vertical`, async () => {
+		Object.assign(getConfig(), {
+			picture_shape: "vertical",
+			composition: TWO_CAMERAS,
+		});
+		saveConfig();
+		const launch = await engine(engineName, ["composition"]);
+
+		const params = await startWith(launch, structuredClone(getConfig()));
+
+		expect(params.composition).toMatchObject(TWO_CAMERAS);
+		expect(params.picture_shape).toBe(sent);
+		expect(shapeNotices()).toHaveLength(1);
+		expect(shapeNotices()[0]?.[7]).toBe(notice);
+		expect((await savedFile()).picture_shape).toBe("vertical");
+	});
+}
+
+// The bitrate rides the refused save: nothing is saved and nothing reaches the
+// running engine, so the stream keeps the bitrate it had.
+for (const engineName of ["old", "unavailable"] as const) {
+	test(`a refused live Vertical Apply beside a bitrate change leaves the bitrate alone on the ${engineName} engine`, async () => {
+		saveConfig();
+		const launch = await engine(engineName);
+		await startWith(launch, structuredClone(getConfig()));
+		updateStatus(true);
+		const dispatch = mock(async () => ({
+			result: "applied" as const,
+			attemptId: "apply-1",
+		}));
+		setApplyNowGateForTest({
+			isStreamLive: () => true,
+			takesPictureShape: () => launch.takesPictureShape(),
+			dispatch,
+		});
+		const before = await Bun.file(getConfigFilePath()).text();
+		requests.length = 0;
+
+		const result = await call(
+			setConfigProcedure,
+			{ picture_shape: "vertical", max_br: 5500, apply_now: true },
+			{ context: makeRpcContext() },
+		);
+
+		expect(result).toMatchObject({
+			success: false,
+			error: "picture_shape_unsupported",
+		});
+		expect(result.applied).not.toHaveProperty("max_br");
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
+		expect(getConfig().max_br).toBe(6000);
+		expect(requests).toEqual([]);
+	});
+}
 
 test("a pending vertical change settles on the engine's tier, never read as 1440p", () => {
 	const vertical = buildEngineEncodeSnapshot({

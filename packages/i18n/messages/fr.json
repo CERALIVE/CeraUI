@@ -2078,6 +2078,7 @@
 	"notifications.networkInputReturns": "La vidéo entrante s'est arrêtée. Votre direct reste en ligne sur une image noire et reprend tout seul dès que la vidéo revient.",
 	"notifications.networkInputReturnsLong": "Aucune vidéo entrante depuis plus de 10 minutes. Votre direct reste en ligne sur une image noire et reprend tout seul dès que la vidéo revient.",
 	"notifications.pictureShapeUnsupported": "Cet appareil ne peut pas encore envoyer le format d'image choisi ; la diffusion est donc en écran large. Votre choix reste enregistré.",
+	"notifications.pictureShapeNeedsOneCamera": "Le format vertical nécessite une seule caméra ; cette diffusion à deux entrées est donc en écran large. Votre choix reste enregistré.",
 	"notifications.bootconfigUpdating": "Ne réinitialisez pas et ne débranchez pas le système. Le chargeur d'amorçage est en cours de mise à jour en arrière-plan, et toute interruption pourrait rendre votre carte inutilisable…",
 	"notifications.ceraliveUpdateAvailable": "Une mise à jour CeraLive est disponible. Ouvrez Paramètres → Mises à jour logicielles pour l'installer.",
 	"notifications.ceraliveUpdateFailed": "La mise à jour logicielle a échoué. Ouvrez Paramètres → Mises à jour logicielles pour voir la raison et réessayer.",

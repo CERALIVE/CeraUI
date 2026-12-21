@@ -30,6 +30,8 @@
   • `normalizeValue` (StreamingUtils) clamps/steps the bitrate before commit.
   • On save the live bitrate is applied via `updateMaxBitrate` (no-op unless
     streaming); `onSave` sends the changed settings to the caller to persist.
+    A live picture-shape Apply leaves its bitrate to the caller, which sends it
+    only once the device accepts the change.
   • The compact `PreviewCanvas` stays mounted (#72) — it owns its own socket and
     tears down on dialog close.
   • RTL-safe (logical spacing), reduced-motion inherits AppDialog suppression, and
@@ -159,6 +161,7 @@ import {
 	governingInputMode,
 	inputModeLabelKey,
 } from '$lib/streaming/capture-modes';
+import { bitrateAwaitsShapeApply } from '$lib/streaming/encoderConfig';
 import {
 	automaticCodec,
 	cameraStreamOffered,
@@ -191,6 +194,11 @@ interface Props {
 	 * undefined. Additive-optional: a device mount leaves it unset.
 	 */
 	capabilities?: CapabilitiesMessage;
+	/**
+	 * Host-supplied saved layout for a federated mount, which has no device config
+	 * subscription. Additive-optional: a device mount leaves it unset.
+	 */
+	composition?: StreamingSetConfigInput['composition'];
 	/** The engine's realized encode while live; the route line reads it. */
 	activeEncode?: ActiveEncode | null;
 	/**
@@ -205,6 +213,7 @@ let {
 	config,
 	onSave,
 	capabilities: capabilitiesOverride,
+	composition: compositionOverride,
 	activeEncode = null,
 	onResetPassthrough,
 }: Props = $props();
@@ -230,7 +239,9 @@ const pictureShapeOffered = $derived(
 	capabilities?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
 );
 // Two cameras need widescreen: the engine refuses any other shape beside them.
-const twoCameras = $derived(savedConfig?.composition != null);
+const twoCameras = $derived(
+	(compositionOverride === undefined ? savedConfig?.composition : compositionOverride) != null,
+);
 const PICTURE_SHAPES = [
 	{ shape: 'widescreen', icon: RectangleHorizontal },
 	{ shape: 'vertical', icon: RectangleVertical },
@@ -656,7 +667,7 @@ function handleSave() {
 		applyNow: choiceRequired && applyMode === 'now',
 	};
 	// Apply a changed bitrate live; no-op unless currently streaming.
-	if (bitrateChanged) updateMaxBitrate(normalized, isStreaming);
+	if (bitrateChanged && !bitrateAwaitsShapeApply(next)) updateMaxBitrate(normalized, isStreaming);
 
 	// Notify LiveView so it can persist the selection via rpc.streaming.setConfig.
 	onSave?.(next);

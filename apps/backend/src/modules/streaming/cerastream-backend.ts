@@ -3272,7 +3272,8 @@ export class CerastreamBackend implements StreamingBackend {
 	 * Name the shape on every Start to an engine that takes one, widescreen
 	 * included: only then does the engine lock the size for the whole stream. An
 	 * engine that does not take it starts as today; a saved shape it would change
-	 * stays saved and one notice says so.
+	 * stays saved and one notice says so. Vertical needs a single camera, so a
+	 * stream that combines two inputs is widescreen, also with one notice.
 	 */
 	private withPictureShape(
 		params: StartParamsWithAudioMode,
@@ -3280,7 +3281,21 @@ export class CerastreamBackend implements StreamingBackend {
 		supported: boolean,
 	): StartParamsWithAudioMode {
 		const { bridge } = this.deps;
-		if (!supported && saved !== undefined && saved !== "widescreen") {
+		const changesShape = saved !== undefined && saved !== "widescreen";
+		if (supported && changesShape && params.composition != null) {
+			bridge.notify(
+				PICTURE_SHAPE_NOTICE,
+				"warning",
+				"Vertical needs a single camera, so this stream with two inputs is widescreen. Your choice stays saved.",
+				0,
+				true,
+				true,
+				true,
+				"notifications.pictureShapeNeedsOneCamera",
+			);
+			return { ...params, picture_shape: "widescreen" };
+		}
+		if (!supported && changesShape) {
 			bridge.notify(
 				PICTURE_SHAPE_NOTICE,
 				"warning",

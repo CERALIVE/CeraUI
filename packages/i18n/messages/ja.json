@@ -1859,6 +1859,7 @@
 	"notifications.networkInputReturns": "受信中の映像が止まりました。配信は黒い画面のまま続き、映像が戻ると自動で切り替わります。",
 	"notifications.networkInputReturnsLong": "10分以上、映像を受信していません。配信は黒い画面のまま続き、映像が戻ると自動で切り替わります。",
 	"notifications.pictureShapeUnsupported": "このデバイスは選んだ画面の形をまだ送信できないため、ワイドで配信しています。選択は保存されたままです。",
+	"notifications.pictureShapeNeedsOneCamera": "縦長はカメラ 1 台でのみ使えるため、2 つの入力を合成したこの配信はワイドです。選択は保存されたままです。",
 	"notifications.bootconfigUpdating": "システムをリセットしたり、電源を抜いたりしないでください。バックグラウンドでブートローダーを更新中のため、中断するとボードが起動しなくなるおそれがあります。",
 	"notifications.ceraliveUpdateAvailable": "CeraLive のアップデートがあります。設定 → ソフトウェア更新 を開いてインストールしてください。",
 	"notifications.ceraliveUpdateFailed": "ソフトウェア更新に失敗しました。設定 → ソフトウェア更新 を開いて理由を確認し、再試行してください。",

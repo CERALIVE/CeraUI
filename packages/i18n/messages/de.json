@@ -2064,6 +2064,7 @@
 	"notifications.networkInputReturns": "Das eingehende Video ist ausgefallen. Dein Stream läuft mit einem schwarzen Bild weiter und schaltet von selbst zurück, sobald das Video wieder da ist.",
 	"notifications.networkInputReturnsLong": "Seit über 10 Minuten kommt kein Video an. Dein Stream läuft mit einem schwarzen Bild weiter und schaltet von selbst zurück, sobald das Video wieder da ist.",
 	"notifications.pictureShapeUnsupported": "Dieses Gerät kann das gewählte Bildformat noch nicht senden, daher läuft der Stream im Breitbild. Deine Auswahl bleibt gespeichert.",
+	"notifications.pictureShapeNeedsOneCamera": "Hochformat braucht eine einzelne Kamera, daher läuft dieser Stream mit zwei Eingängen im Breitbild. Deine Auswahl bleibt gespeichert.",
 	"notifications.bootconfigUpdating": "Starten Sie das System nicht neu und trennen Sie es nicht vom Strom. Der Bootloader wird im Hintergrund aktualisiert, und eine Unterbrechung kann Ihre Platine unbrauchbar machen...",
 	"notifications.ceraliveUpdateAvailable": "Ein CeraLive-Update ist verfügbar. Öffnen Sie Einstellungen → Softwareupdates, um es zu installieren.",
 	"notifications.ceraliveUpdateFailed": "Das Softwareupdate ist fehlgeschlagen. Öffnen Sie Einstellungen → Softwareupdates, um den Grund zu sehen und es erneut zu versuchen.",

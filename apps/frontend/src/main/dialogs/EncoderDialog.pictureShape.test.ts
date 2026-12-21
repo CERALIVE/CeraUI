@@ -44,10 +44,10 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 	};
 });
 
-vi.mock("$lib/components/streaming/StreamingUtils", () => ({
-	normalizeValue: (value: number) => value,
-	updateMaxBitrate: vi.fn(),
-}));
+// The dialog's own bitrate helper decides whether a save goes live; only the
+// write it would send is caught.
+const updateBitrate = vi.hoisted(() => vi.fn(async (_bitrate: number) => {}));
+vi.mock("$lib/helpers/SystemHelper", () => ({ updateBitrate }));
 
 vi.mock("$lib/rpc", () => ({
 	rpc: {
@@ -87,6 +87,20 @@ function option(shape: "widescreen" | "vertical"): HTMLElement {
 	const element = q(`picture-shape-${shape}`);
 	if (!element) throw new Error(`${shape} option not rendered`);
 	return element;
+}
+
+async function setBitrate(value: number): Promise<void> {
+	const input = document.body.querySelector("#encoder-bitrate");
+	if (!(input instanceof HTMLInputElement))
+		throw new Error("bitrate input not rendered");
+	await fireEvent.input(input, { target: { value: String(value) } });
+}
+
+async function chooseApplyNow(): Promise<void> {
+	const now = q("encoder-apply-now");
+	if (!now) throw new Error("apply-now choice not rendered");
+	await fireEvent.click(now);
+	flushSync();
 }
 
 async function save(): Promise<void> {
@@ -129,6 +143,7 @@ beforeEach(() => {
 	reactiveConfig.reset();
 	state.capabilities = caps(["picture-shape"]);
 	state.streaming = false;
+	updateBitrate.mockClear();
 	vi.stubGlobal(
 		"VideoDecoder",
 		class {
@@ -242,5 +257,32 @@ describe("EncoderDialog — Picture shape", () => {
 			pictureShape: "vertical",
 			applyNow: true,
 		});
+	});
+
+	it("a live Vertical Apply sends no bitrate ahead of the device's verdict", async () => {
+		state.streaming = true;
+		const onSave = open();
+		await setBitrate(5500);
+		await fireEvent.click(option("vertical"));
+		flushSync();
+		await chooseApplyNow();
+
+		await save();
+		expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+			bitrate: 5500,
+			pictureShape: "vertical",
+			applyNow: true,
+		});
+		expect(updateBitrate).not.toHaveBeenCalled();
+	});
+
+	it("a live bitrate change without a shape still goes live at once", async () => {
+		state.streaming = true;
+		const onSave = open();
+		await setBitrate(5500);
+
+		await save();
+		expect(onSave.mock.calls[0]?.[0]).toMatchObject({ bitrate: 5500 });
+		expect(updateBitrate).toHaveBeenCalledWith(5500);
 	});
 });

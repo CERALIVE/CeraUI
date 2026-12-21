@@ -108,6 +108,8 @@ export function mountDialog(
 			open: true,
 			config: encoderConfig(options.config),
 			capabilities: options.capabilities,
+			// Two cameras keep Vertical unavailable here exactly as on the device.
+			composition: options.config?.composition,
 			onResetPassthrough: () => resetPassthrough(options),
 			onSave: (draft: HostedEncoderConfig) => {
 				void saveEncoderConfig(options, draft);

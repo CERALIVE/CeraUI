@@ -3,7 +3,11 @@
  * Wraps existing streaming logic from modules/streaming/
  */
 
-import { CerastreamRpcError, type StartParams } from "@ceraui/cerastream";
+import {
+	CerastreamRpcError,
+	PICTURE_SHAPE_FEATURE,
+	type StartParams,
+} from "@ceraui/cerastream";
 import { unsupportedPipelineOverrides } from "@ceraui/rpc";
 import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
 import {
@@ -1100,11 +1104,16 @@ export const setConfigProcedure = liveWriteProcedure
 
 		// Both refusals precede the first config mutation. Only a save that states
 		// a shape or a layout is judged, so an unrelated save never trips on a pair
-		// written before this rule existed.
+		// written before this rule existed. A saved shape the engine cannot take is
+		// not honoured and its control is hidden, so it never blocks a layout; Start
+		// still never sends vertical beside two cameras.
+		const shapeHonoured =
+			getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) === true;
 		const shapeAfter = input.picture_shape ?? config.picture_shape;
 		const compositionAfter =
 			input.composition === undefined ? config.composition : input.composition;
 		if (
+			shapeHonoured &&
 			(input.picture_shape !== undefined || input.composition != null) &&
 			shapeAfter !== undefined &&
 			shapeAfter !== "widescreen" &&

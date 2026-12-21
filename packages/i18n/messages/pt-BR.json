@@ -2078,6 +2078,7 @@
 	"notifications.networkInputReturns": "O vídeo de entrada parou. Sua transmissão continua no ar com uma imagem preta e volta sozinha quando o vídeo retornar.",
 	"notifications.networkInputReturnsLong": "Sem vídeo de entrada há mais de 10 minutos. Sua transmissão continua no ar com uma imagem preta e volta sozinha quando o vídeo retornar.",
 	"notifications.pictureShapeUnsupported": "Este dispositivo ainda não consegue enviar o formato de imagem escolhido, então a transmissão está em panorâmico. Sua escolha continua salva.",
+	"notifications.pictureShapeNeedsOneCamera": "O vertical precisa de uma única câmera, então esta transmissão com duas entradas está em panorâmico. Sua escolha continua salva.",
 	"notifications.bootconfigUpdating": "Não reinicie nem desconecte o sistema. O bootloader está sendo atualizado em segundo plano e isso pode inutilizar sua placa...",
 	"notifications.ceraliveUpdateAvailable": "Há uma atualização do CeraLive disponível. Abra Configurações → Atualizações de software para instalá-la.",
 	"notifications.ceraliveUpdateFailed": "A atualização de software falhou. Abra Configurações → Atualizações de software para ver o motivo e tentar novamente.",

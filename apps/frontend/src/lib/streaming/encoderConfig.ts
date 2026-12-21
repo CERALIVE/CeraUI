@@ -110,3 +110,17 @@ export function buildEncoderSetConfig(
 
 	return input;
 }
+
+/**
+ * A live picture-shape change is judged by the device before anything moves, so
+ * a bitrate edited in the same save waits for that verdict instead of going
+ * live ahead of it: a refused or reverted change then leaves the bitrate as it
+ * was. Every other save keeps applying its bitrate at once.
+ */
+export function bitrateAwaitsShapeApply(draft: EncoderConfig): boolean {
+	return (
+		draft.applyNow === true &&
+		draft.pictureShape !== undefined &&
+		draft.bitrate !== undefined
+	);
+}

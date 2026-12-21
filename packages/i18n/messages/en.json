@@ -2064,6 +2064,7 @@
 	"notifications.networkInputReturns": "The incoming video stopped. Your stream stays live on a black picture and switches back by itself when the video returns.",
 	"notifications.networkInputReturnsLong": "No incoming video for over 10 minutes. Your stream stays live on a black picture and switches back by itself when the video returns.",
 	"notifications.pictureShapeUnsupported": "This device can't send the picture shape you chose yet, so the stream is widescreen. Your choice stays saved.",
+	"notifications.pictureShapeNeedsOneCamera": "Vertical needs a single camera, so this stream with two inputs is widescreen. Your choice stays saved.",
 	"notifications.bootconfigUpdating": "Don't reset or unplug the system. The bootloader is being updated in the background and doing so may brick your board...",
 	"notifications.ceraliveUpdateAvailable": "A CeraLive update is available. Open Settings → Software Updates to install it.",
 	"notifications.ceraliveUpdateFailed": "The software update failed. Open Settings → Software Updates to see the reason and retry.",

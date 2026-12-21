@@ -166,9 +166,15 @@ keyed notice (`notifications.pictureShapeUnsupported`) says so. Restoration,
 autostart and a profile restart take the same path, and the armed snapshot
 carries the shape. A live change is an apply-now field: it is refused with
 `picture_shape_unsupported` before anything is saved or stopped unless the
-running stream's own connection listed the token. A save that would leave a
-shape other than widescreen beside a two-camera composition, in either order,
-is refused with `picture_shape_needs_one_camera`. Coverage:
+running stream's own connection listed the token. While the engine's
+capabilities list `picture-shape`, a save that would leave a shape other than
+widescreen beside a two-camera composition, in either order, is refused with
+`picture_shape_needs_one_camera`. An engine without the token does not honour a
+saved shape and its control is hidden, so a saved vertical never blocks a layout
+there. Start never sends a shape other than widescreen beside a composition: an
+engine that takes the shape gets widescreen, the saved choice stays, and one
+keyed notice (`notifications.pictureShapeNeedsOneCamera`) says why. A refused
+live shape change saves nothing, the bitrate included. Coverage:
 `picture-shape.test.ts`.
 
 ### Audio inputs [EXISTS]
