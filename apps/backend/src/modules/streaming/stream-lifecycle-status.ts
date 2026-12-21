@@ -1,5 +1,7 @@
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { broadcastMsg } from "../ui/websocket-server.ts";
+import * as intent from "./operator-stop-intent.ts";
+import { currentLaunchProof } from "./stream-launch-guard.ts";
 import type { StreamProfile } from "./stream-profile.ts";
 
 let lifecycleState: LifecycleState = "idle";
@@ -10,8 +12,53 @@ let stopOutcome:
 	| undefined;
 let liveProfile: StreamProfile | undefined;
 
+/** A test session publishes through the real singleton. Restore its previous
+ * backing values, not a projection taken through a temporary launch guard. */
+export function preserveStreamLifecycleForTest() {
+	const previous = { lifecycleState, stopAuthority, stopOutcome, liveProfile };
+	return {
+		[Symbol.dispose]() {
+			({ lifecycleState, stopAuthority, stopOutcome, liveProfile } = previous);
+		},
+	};
+}
+
+/** Hydration reads the owner directly. Only subsequent changes need a patch. */
+export function subscribeAutomaticStartStatus(): () => void {
+	let previous = intent.automaticStartPending();
+	let active = true;
+	const unsubscribe = intent.onAutomaticStartPendingChange((pending) => {
+		if (
+			!active ||
+			pending === previous ||
+			pending !== intent.automaticStartPending()
+		)
+			return;
+		previous = pending;
+		broadcastMsg("status", { automatic_start_pending: pending });
+	});
+	return () => {
+		if (!active) return;
+		active = false;
+		unsubscribe();
+	};
+}
+
 export function getStreamLifecycleState(): LifecycleState {
-	return lifecycleState;
+	// The singleton is constructed before the real launch guard is bound.
+	// A seeded idle is not a boot observation while that guard is closed.
+	return lifecycleState === "idle" && currentLaunchProof()?.held
+		? "reconciling"
+		: lifecycleState;
+}
+
+/** Clients can hydrate before startup inspection. Publish only a change in
+ * the projection; the engine owner has not observed a transition yet. */
+export function inspectBootLaunch(inspect: () => boolean): void {
+	const before = getStreamLifecycleState();
+	currentLaunchProof()?.restore(inspect);
+	const after = getStreamLifecycleState();
+	if (after !== before) broadcastMsg("status", { stream_lifecycle: after });
 }
 
 export function getLiveStreamProfile(): StreamProfile | undefined {
@@ -88,7 +135,7 @@ export function updateStreamLifecycleState(
 	stopAuthority = authority;
 	// A device that never speaks lifecycle authority never sends the field.
 	broadcastMsg("status", {
-		stream_lifecycle: state,
+		stream_lifecycle: getStreamLifecycleState(),
 		...(authority || changed ? { stop_authority: authority } : {}),
 	});
 }

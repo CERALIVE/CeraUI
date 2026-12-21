@@ -77,6 +77,7 @@ import {
 	setControlChannelConnected,
 } from "$lib/stores/pairing.svelte";
 import { ingestStreamHealth } from "$lib/stores/stream-health.svelte";
+import { endAutomaticWait } from "$lib/streaming/automatic-start-stop.svelte";
 import {
 	type ConfigChangeView,
 	reduceConfigChange,
@@ -847,6 +848,11 @@ function handleMessage(
 				wifi: wifiState ?? {},
 				modems: modemsState ?? {},
 			} as Exclude<typeof statusState, undefined>;
+			if (
+				statusState?.automatic_start_pending === true &&
+				nextStatus.automatic_start_pending !== true
+			)
+				endAutomaticWait();
 			statusState = preserveWireIdentity(statusState, nextStatus);
 			noteStopHandbackEvidence(statusData, received);
 			if ("stream_lifecycle" in statusData) {
@@ -1570,8 +1576,9 @@ export function ingestPulledConfig(config: unknown): void {
  * must never be gated by push seq bookkeeping. Recovery seam for the stopping
  * watchdog and the reconnect hydrate.
  *
- * A pull is a FULL snapshot, so omitted lifecycle and active audio evidence
- * are unknown now, not unchanged. Partial pushes keep their omitted fields.
+ * A pull is a FULL snapshot, so omitted lifecycle, active audio evidence and
+ * automatic wait are unknown now, not unchanged. Partial pushes keep their
+ * omitted fields.
  *
  * Real RPC producers carry dispatch and receipt through `pullStatusEvidence`.
  * Omitting provenance is only the synchronous snapshot/test ingestion seam;
@@ -1583,6 +1590,7 @@ export function ingestPulledStatus(status: unknown, receipt?: Receipt): void {
 			? {
 					stream_lifecycle: undefined,
 					audio_off_active: undefined,
+					automatic_start_pending: undefined,
 					stop_restart_required: undefined,
 					stop_restart_recovered: undefined,
 					stop_outcome_id: undefined,
@@ -1682,9 +1690,18 @@ function handleConnectionChange(state: ConnectionState): void {
 	noteLinkState(state);
 	if (getLinkEpoch() !== link) {
 		invalidateConfirmedStop();
-		// An unseen replacement must not inherit the previous link's audio fact.
-		if (statusState?.audio_off_active !== undefined)
-			statusState = { ...statusState, audio_off_active: undefined };
+		if (statusState?.automatic_start_pending === true) endAutomaticWait();
+		// An unseen replacement must not inherit the previous link's audio fact or
+		// automatic wait; its first frame omits a wait that is over.
+		if (
+			statusState?.audio_off_active !== undefined ||
+			statusState?.automatic_start_pending !== undefined
+		)
+			statusState = {
+				...statusState,
+				audio_off_active: undefined,
+				automatic_start_pending: undefined,
+			};
 	}
 	reconcileOperationsOnReconnect(previous, state);
 
@@ -1743,6 +1760,7 @@ export function initSubscriptions(): void {
  */
 export function resetState(): void {
 	invalidateConfirmedStop();
+	if (statusState?.automatic_start_pending === true) endAutomaticWait();
 	eventFeedListener = undefined;
 	logFollowListener = undefined;
 	authState = undefined;

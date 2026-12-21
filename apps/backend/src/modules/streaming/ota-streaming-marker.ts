@@ -25,8 +25,9 @@
  */
 
 import fs from "node:fs";
-
+import { basename, dirname } from "node:path";
 import { logger } from "../../helpers/logger.ts";
+import { openStoredStateDirectory } from "../system/update-orchestrator/stored-state-file.ts";
 
 export function otaStreamingMarkerPath(): string {
 	return process.env.CERALIVE_STREAMING_MARKER ?? "/run/ceralive/streaming";
@@ -47,8 +48,30 @@ export function initialOtaStreamLiveness(): "idle" | "unknown" {
 /** A failed write keeps protection unconfirmed and must be retried by the owner. */
 export function setOtaStreamingMarker(): boolean {
 	try {
-		fs.writeFileSync(otaStreamingMarkerPath(), "");
-		return true;
+		const path = otaStreamingMarkerPath();
+		const parent = openStoredStateDirectory(dirname(path), true);
+		try {
+			const info = fs.fstatSync(parent);
+			if (info.uid !== process.getuid?.() || (info.mode & 0o022) !== 0)
+				return false;
+			const target = `/proc/self/fd/${parent}/${basename(path)}`;
+			try {
+				fs.closeSync(fs.openSync(target, "wx", 0o600));
+			} catch (error) {
+				if (
+					!(
+						error instanceof Error &&
+						"code" in error &&
+						error.code === "EEXIST"
+					)
+				)
+					throw error;
+			}
+			const marker = fs.lstatSync(target);
+			return marker.isFile() && marker.nlink === 1 && marker.uid === info.uid;
+		} finally {
+			fs.closeSync(parent);
+		}
 	} catch (error) {
 		logger.warn("ota-streaming-marker: failed to set", { error });
 		return false;

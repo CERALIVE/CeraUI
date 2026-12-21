@@ -181,7 +181,7 @@ import {
 } from "../../modules/streaming/start-failure-taxonomy.ts";
 import { unconfirmedRetirement } from "../../modules/streaming/stop-retirement-state.ts";
 import {
-	assertStreamLaunchOwnership,
+	assertStreamDispatch,
 	currentStreamLaunchOwner,
 	noteConfirmedLaunchSource,
 } from "../../modules/streaming/stream-launch-ownership.ts";
@@ -320,7 +320,12 @@ function startResponse(
 				success: false,
 				is_streaming: getIsStreaming(),
 				error:
-					legacyError ??
+					// Admission can veto a retry before its launch callback runs.
+					// Never return the previous launch's error for that refusal.
+					(result.failure.class === "recovery_pending" ||
+					result.failure.class === "mutation_blocked"
+						? undefined
+						: legacyError) ??
 					(typeof result.failure.code === "string"
 						? result.failure.code
 						: result.failure.class),
@@ -396,7 +401,7 @@ export const streamingStartProcedure = authedProcedure
 											undefined,
 											currentStreamLaunchOwner(),
 										);
-								assertStreamLaunchOwnership();
+								assertStreamDispatch();
 								const camera =
 									mock || authoritative?.() ? soleCapture() : undefined;
 								const current = getConfig();
@@ -543,6 +548,7 @@ export const streamingStartProcedure = authedProcedure
 						...(composition === undefined ? {} : { composition }),
 					};
 					try {
+						assertStreamDispatch();
 						startMockStreaming(params);
 					} catch (error) {
 						if (!hasStartRpcCode(error, "cerastream.audio.device_not_found"))

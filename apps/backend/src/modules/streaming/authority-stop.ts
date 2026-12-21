@@ -11,11 +11,13 @@ import {
 } from "@ceraui/cerastream";
 import type { StopResult } from "@ceraui/rpc/schemas";
 import type { StreamStopCause } from "./armed-stream-marker.ts";
+import type { SenderSession } from "./sender-loss.ts";
 import { STOP_DEADLINE_MS } from "./start-lifecycle-timing.ts";
 import {
 	RETIREMENT_OBSERVER_LIMIT_MS,
 	retirementStep,
 } from "./stop-retirement-state.ts";
+import type { SenderDeparture } from "./stream-launch-proof.ts";
 
 /** Release and local sweep, once the engine no longer reports the stream live. */
 export const STOP_RELEASE_DEADLINE_MS = 25_000;
@@ -39,10 +41,23 @@ export type LegacyStopProof = {
 /** A Stop's facts, fixed when it is admitted; only a person's press upgrades `cause`. */
 export type StopFacts = {
 	cause: StreamStopCause | undefined;
+	/** An automatic end is permission for one observed stream, not its successor. */
+	readonly senderLoss?: {
+		readonly session: SenderSession;
+		readonly continuous: () => boolean;
+		readonly permission: () => SenderDeparture;
+		submitted: boolean;
+		revoked?: true;
+	};
 	/** The peer settled its own Stop at admission: sticky for this Stop's lifetime. */
 	readonly authority: boolean;
 	/** The stream this Stop may write to; without one it only observes and adopts. */
 	readonly target: BoundStream | undefined;
+	readonly releaseReservation?: () => void;
+	/** Only the subscription opened after local cleanup can carry this cut. */
+	readonly beforeObservation?: () => symbol | undefined;
+	readonly retireLaunch?: () => Promise<void>;
+	vacancy?: symbol | undefined;
 	/** This ticket admitted a confirmed live session, not an idle resend. */
 	retiringLive?: boolean;
 	failureReported?: boolean;
@@ -88,6 +103,14 @@ export class StreamStopUnconfirmed extends Error {
 	constructor(reason: string, retiring?: Promise<void>) {
 		super(reason);
 		this.retiring = retiring;
+	}
+}
+
+/** Internal only: the verified socket withheld its automatic write solely
+ * because the prior sender could not be inspected. */
+export class SenderInspectionUnavailable extends StreamStopUnconfirmed {
+	constructor() {
+		super("release_unproven");
 	}
 }
 
@@ -171,6 +194,75 @@ export async function speaksAuthority(
 	return features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true;
 }
 
+/** A contradictory frame permanently revokes the ticket, even if the old
+ * stream ID returns before the fresh connection is ready. */
+export function matchesSenderFrame(
+	frame: Status,
+	session: SenderSession,
+): boolean {
+	return (
+		frame.state === "streaming" &&
+		frame.streaming &&
+		frame.vacant !== true &&
+		(frame.stream_id ?? frame.attempt_id) === session.id &&
+		frame.capture_transition_active !== true &&
+		frame.active_encode?.capture?.transition === undefined
+	);
+}
+
+/** Re-observe on the socket that will carry the automatic write. Keep the
+ * subscription until the caller checks it in the same turn as stop(). */
+export async function watchSenderLoss(
+	client: CerastreamClient,
+	facts: StopFacts,
+): Promise<() => StreamStopUnconfirmed | undefined> {
+	const loss = facts.senderLoss;
+	if (!loss || client.hello.instance_id !== loss.session.instance)
+		throw new StreamStopUnconfirmed("authority_lost");
+	const { features } = await client.getCapabilities();
+	const authority = features?.includes(LIFECYCLE_AUTHORITY_FEATURE) === true;
+	if (authority !== facts.authority)
+		throw new StreamStopUnconfirmed("authority_lost");
+	const snapshot =
+		authority || features?.includes(STATUS_SNAPSHOT_FEATURE) === true;
+	const first = Promise.withResolvers<void>();
+	let valid = true;
+	let observed = false;
+	const sub = await client.subscribeEvents(
+		{
+			topics: ["status"],
+			...(snapshot && { snapshot: true }),
+			...(authority && { authority: true }),
+		},
+		(frame) => {
+			if (frame.type !== "status") return;
+			valid &&=
+				matchesSenderFrame(frame, loss.session) &&
+				(!authority || frame.vacant === false);
+			if (!observed && snapshot && frame.snapshot !== true && valid) return;
+			observed = true;
+			first.resolve();
+		},
+		{
+			onDisconnect: () => {
+				valid = false;
+				first.resolve();
+			},
+		},
+	);
+	await first.promise;
+	return () => {
+		sub.close();
+		if (valid && observed && !loss.revoked) {
+			const permission = loss.permission();
+			if (permission === "departed") return;
+			if (permission === "inspection_unavailable")
+				return new SenderInspectionUnavailable();
+		}
+		return new StreamStopUnconfirmed("release_unproven");
+	};
+}
+
 export type BoundStream = {
 	readonly instance: string;
 	readonly id: string;
@@ -219,6 +311,7 @@ type Decision =
 	| "other_live"
 	| "pending";
 type Outcome =
+	| { readonly kind: "withheld"; readonly error: StreamStopUnconfirmed }
 	| { readonly kind: "released" }
 	| { readonly kind: "replaced" }
 	| { readonly kind: "unconfirmed"; readonly reason: string };
@@ -380,6 +473,7 @@ export function settleBound(
 		// The peer's answer is final here; local retirement may not be.
 		const retiring = swept === "running" ? sweeping : undefined;
 		if (outcome.kind === "released") settled.resolve();
+		else if (outcome.kind === "withheld") settled.reject(outcome.error);
 		else if (outcome.kind === "replaced")
 			settled.reject(new StreamReplacedDuringStop(retiring));
 		else
@@ -497,6 +591,14 @@ export function settleBound(
 			(!checkingHandback || sameAuthority)
 		)
 			facts.end = frame.last_end;
+		if (
+			authority &&
+			target &&
+			instance === target.instance &&
+			frame.last_end?.stream_id === target.id &&
+			frame.last_end.outcome === "released"
+		)
+			facts.releaseReservation?.();
 		if (checkingHandback) {
 			if (
 				(authority && frame.vacant !== true) ||
@@ -600,11 +702,17 @@ export function settleBound(
 			facts.stopAnswered = true;
 			if (cause === "operator") operatorWrite = "answered";
 		};
+		if (facts.senderLoss) facts.senderLoss.submitted = true;
 		stream.stopWritten = true;
 		try {
 			const reply = await next.stop({ attempt_id: stream.id, cause });
 			if (!ownsSocket()) return "lost";
 			noteAnswer();
+			if (
+				reply.attempt_id === stream.id &&
+				(reply.outcome === "not_started" || reply.outcome === "released")
+			)
+				facts.releaseReservation?.();
 			if (reply.outcome === "retiring" && reply.attempt_id === stream.id) {
 				noteRetirement();
 			}
@@ -694,6 +802,15 @@ export function settleBound(
 			}
 			if (done || client !== next) return;
 			if (!initialWritePassed) {
+				if (facts.senderLoss && facts.cause === "sender_loss" && !observeOnly) {
+					const check = await watchSenderLoss(next, facts);
+					const refusal = check();
+					if (done || client !== next) return;
+					if (refusal && facts.cause === "sender_loss") {
+						finish({ kind: "withheld", error: refusal });
+						return;
+					}
+				}
 				initialWritePassed = true;
 				const cause = facts.cause;
 				if (
@@ -706,6 +823,7 @@ export function settleBound(
 			}
 			if (done || client !== next) return;
 			const afterSweep = swept === "done";
+			if (afterSweep) facts.vacancy = facts.beforeObservation?.();
 			const observed = await next.subscribeEvents(
 				{
 					topics: ["status"],
@@ -726,6 +844,10 @@ export function settleBound(
 			if (done || client !== next) observed.close();
 			else subscription = observed;
 		} catch {
+			if (client === next && facts.senderLoss && !facts.senderLoss.submitted) {
+				finish({ kind: "unconfirmed", reason: "authority_unreadable" });
+				return;
+			}
 			if (client === next) retry();
 		}
 	};

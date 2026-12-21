@@ -1,6 +1,6 @@
 {
   "protocol": "cerastream-ipc/1",
-  "schema_version": "0.33.0",
+  "schema_version": "0.34.0",
   "engine_version": "2026.6.0",
   "instance_id": "f40cf49d-8284-4fab-b1b5-91e11b77432b",
   "previous_stream": {

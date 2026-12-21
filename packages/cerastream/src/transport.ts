@@ -1,6 +1,9 @@
 import type { Socket } from 'bun';
 import { MAX_LINE_BYTES } from './constants.js';
 
+/** Preserve a synchronous refusal separately from a possibly submitted write. */
+export class WriteVeto extends Error {}
+
 // Bun-native NDJSON transport over a Unix domain socket (ADR-0002 §1–2).
 //
 // This is the only place that touches the wire. It owns ONE connection's
@@ -57,9 +60,25 @@ export class LineSocket {
 	 * @param line One compact JSON value, without a trailing newline.
 	 * @throws {Error} when the socket is already closed or not open.
 	 */
-	send(line: string): void {
+	send(line: string, beforeWrite?: () => undefined): void {
 		if (this.closed || !this.socket) {
 			throw new Error('LineSocket.send: socket is not open');
+		}
+		if (beforeWrite) {
+			try {
+				const result: unknown = beforeWrite();
+				if (result !== undefined) {
+					const error = new TypeError('Write gate must be synchronous and return undefined');
+					// Untyped callers can return a rejecting promise. Refuse immediately,
+					// retaining a late rejection as the cause rather than leaking it.
+					void Promise.resolve(result).catch((cause: unknown) => {
+						error.cause = cause;
+					});
+					throw error;
+				}
+			} catch (cause) {
+				throw new WriteVeto('Write refused', { cause });
+			}
 		}
 		this.socket.write(`${line}\n`);
 		this.socket.flush();

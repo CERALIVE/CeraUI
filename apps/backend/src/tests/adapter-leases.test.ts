@@ -8,6 +8,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import * as fileHandles from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SenderStats } from "@ceraui/srtla-send/control";
@@ -21,6 +22,8 @@ import {
 	captureAdapterLeases,
 	closeAdapterLeases,
 	confirmAdapterLeases,
+	HeldAdapter,
+	PublicationLeases,
 	setAdapterKindResolverForTest,
 	setAdapterProcDirForTest,
 	wireLinkPresentation,
@@ -489,6 +492,82 @@ describe("adapter leases", () => {
 			resetBindMapWriter();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("failed close keeps the original open file, not a same-key replacement, until a verified retry", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		const path = join(dir, "lo");
+		writeFileSync(path, "");
+		setAdapterProcDirForTest(dir);
+		const holder = await fileHandles.open(path);
+		const first = new PublicationLeases();
+		const next = new PublicationLeases();
+		const rows = [{ iface: "lo", linkId: "lnk_a" }];
+		const fault = new Error("still held");
+		try {
+			using opened = spyOn(fileHandles, "open").mockResolvedValueOnce(holder);
+			await first.prepare(1n, rows);
+			opened.mockRestore();
+			using close = spyOn(holder, "close").mockRejectedValueOnce(fault);
+			await expect(first.close()).rejects.toBe(fault);
+			expect(holder.fd).toBeGreaterThanOrEqual(0);
+			await next.prepare(1n, rows);
+			await first.close();
+			expect(holder.fd).toBe(-1);
+			expect(close).toHaveBeenCalledTimes(2);
+			await first.close();
+			expect(close).toHaveBeenCalledTimes(2);
+			expect(
+				readdirSync("/proc/self/fd").filter((fd) => {
+					try {
+						return readlinkSync(`/proc/self/fd/${fd}`) === path;
+					} catch {
+						return false;
+					}
+				}),
+			).toHaveLength(1);
+		} finally {
+			await next.close();
+			await holder.close();
+			setAdapterProcDirForTest(null);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a late publication close failure survives the serialized capture tail", async () => {
+		const owner = new PublicationLeases();
+		const pending = Promise.withResolvers<HeldAdapter | undefined>();
+		const holder = await HeldAdapter.capture("lo");
+		if (!holder) throw new Error("loopback holder unavailable");
+		const fault = new Error("late close refused");
+		try {
+			using capture = spyOn(HeldAdapter, "capture").mockReturnValueOnce(
+				pending.promise,
+			);
+			using close = spyOn(holder, "close").mockRejectedValueOnce(fault);
+			const publication = owner.prepare(1n, [{ iface: "lo", linkId: "lnk_a" }]);
+			await Promise.resolve();
+			expect(capture).toHaveBeenCalledTimes(1);
+			const retirement = owner.close();
+			pending.resolve(holder);
+			await expect(publication).rejects.toBe(fault);
+			await expect(retirement).rejects.toBe(fault);
+			await owner.close();
+			expect(close).toHaveBeenCalledTimes(2);
+		} finally {
+			await holder.close();
+		}
+	});
+
+	test("a retired publication cannot re-open an earlier missed key", async () => {
+		const owner = new PublicationLeases();
+		using capture = spyOn(HeldAdapter, "capture").mockResolvedValueOnce(
+			undefined,
+		);
+		await owner.prepare(1n, [{ iface: "lo", linkId: "lnk_a" }]);
+		await owner.close();
+		await owner.recover(row("1"));
+		expect(capture).toHaveBeenCalledTimes(1);
 	});
 
 	test("stopping the session releases the holder and its class", async () => {

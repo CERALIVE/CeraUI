@@ -31,6 +31,7 @@
   The raw bind evidence stays in the backend.
 */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { constants, fstatSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import type { UplinkKind } from "@ceraui/rpc/schemas";
@@ -84,6 +85,7 @@ export function setAdapterProcDirForTest(dir: string | null): void {
 /** One proc entry held open from before a socket could bind against it. */
 export class HeldAdapter {
 	private retired = false;
+	private closing: Promise<void> | undefined;
 
 	private constructor(
 		private readonly file: FileHandle,
@@ -125,10 +127,16 @@ export class HeldAdapter {
 		return netdevPresence.ifindex(this.iface) === Number(proof.ifindex);
 	}
 
-	async close(): Promise<void> {
-		if (this.retired) return;
+	close(): Promise<void> {
+		if (this.closing) return this.closing;
 		this.retired = true;
-		await this.file.close();
+		this.closing = this.file.close().catch((error: unknown) => {
+			// A consumed descriptor cannot be retried by number or by path.
+			// Neither a reused number nor a no-op close proves our release.
+			if (this.file.fd >= 0) this.closing = undefined;
+			throw error;
+		});
+		return this.closing;
 	}
 }
 
@@ -156,10 +164,22 @@ export class PublicationLeases {
 	private latest = 0n;
 	private closed = false;
 	private readonly spans: Span[] = [];
+	// A span may be pruned or replaced while its exact file is still open.
+	private readonly owned = new Set<HeldAdapter>();
+	private readonly failed = new Set<HeldAdapter>();
+	private readonly withdrawals = new Set<() => void | Promise<void>>();
+	private closing: Promise<void> | undefined;
+	private closeFault: { error: unknown } | undefined;
 	// Publications whose capture failed; only these may gain a holder later.
 	private readonly missed = new Map<string, Miss>();
 	private tail: Promise<void> = Promise.resolve();
 	senderPid: number | undefined;
+
+	/** The publication's producers must stop as well as its files. */
+	retain(withdraw: () => void | Promise<void>): void {
+		if (this.closed) throw new Error("publication already withdrawn");
+		this.withdrawals.add(withdraw);
+	}
 
 	prepare(
 		generation: bigint,
@@ -192,12 +212,13 @@ export class PublicationLeases {
 			for (const span of [...this.spans]) {
 				if (!passed(span.linkId, span.end)) continue;
 				this.spans.splice(this.spans.indexOf(span), 1);
-				await span.holder.close();
+				await this.dispose(span.holder);
 			}
 		});
 	}
 
 	private serialize(step: () => Promise<void>): Promise<void> {
+		if (this.closed) return Promise.resolve();
 		const next = this.tail.then(step);
 		this.tail = next.then(
 			() => undefined,
@@ -206,20 +227,37 @@ export class PublicationLeases {
 		return next;
 	}
 
+	private async dispose(holder: HeldAdapter): Promise<void> {
+		try {
+			await holder.close();
+			this.owned.delete(holder);
+		} catch (error) {
+			// serialize() deliberately recovers its queue tail. The sweep
+			// which was waiting on that tail still needs the first failure.
+			if (this.closed) {
+				this.failed.add(holder);
+				this.closeFault ??= { error };
+			}
+			throw error;
+		}
+	}
+
 	private async recoverNext(row: ObservedRow): Promise<void> {
+		if (this.closed) return;
 		const proof = row.bind_observation;
 		if (!proof?.birth_map || !row.link_id || !row.iface) return;
 		const birth = BigInt(proof.birth_map);
 		const span = this.span(row);
 		if (span?.holder.currentKey()) return;
 		const miss = missKey(birth, row.link_id, row.iface);
-		if (!span && (!this.missed.has(miss) || this.spans.length >= MAX_SPANS)) {
+		if (!span && (!this.missed.has(miss) || this.owned.size >= MAX_SPANS)) {
 			return;
 		}
 		const holder = await HeldAdapter.capture(row.iface);
 		if (!holder) return;
+		this.owned.add(holder);
 		if (this.closed || !holder.matches(proof)) {
-			await holder.close();
+			await this.dispose(holder);
 			return;
 		}
 		if (!span) {
@@ -234,7 +272,7 @@ export class PublicationLeases {
 		}
 		const replaced = span.holder;
 		span.holder = holder;
-		await replaced.close();
+		await this.dispose(replaced);
 	}
 
 	private async prepareNext(
@@ -259,7 +297,7 @@ export class PublicationLeases {
 				continue;
 			}
 			const holder =
-				this.spans.length < MAX_SPANS
+				this.owned.size < MAX_SPANS
 					? await HeldAdapter.capture(iface)
 					: undefined;
 			if (!holder) {
@@ -267,8 +305,9 @@ export class PublicationLeases {
 				this.missed.set(missKey(generation, linkId, iface), miss);
 				continue;
 			}
+			this.owned.add(holder);
 			if (this.closed) {
-				await holder.close();
+				await this.dispose(holder);
 				return;
 			}
 			this.spans.push({ linkId, start: generation, end: generation, holder });
@@ -292,11 +331,40 @@ export class PublicationLeases {
 		);
 	}
 
-	async close(): Promise<void> {
+	private checkDisposal(): void {
+		if (this.closeFault) throw this.closeFault.error;
+	}
+
+	close(): Promise<void> {
+		if (this.closing) return this.closing;
 		this.closed = true;
-		const held = this.spans.splice(0);
-		await Promise.all(held.map(({ holder }) => holder.close()));
-		await this.tail;
+		this.spans.length = 0;
+		this.closeFault = undefined;
+		this.failed.clear();
+		const sweep = this.tail.then(async () => {
+			// In-flight acquisition may itself have just failed to retire.
+			// Do not retry it in this sweep, or skip the other holders.
+			await Promise.allSettled(
+				[...this.owned]
+					.filter((holder) => !this.failed.has(holder))
+					.map((holder) => this.dispose(holder)),
+			);
+		});
+		const withdraw = async (release: () => void | Promise<void>) => {
+			try {
+				await release();
+				this.withdrawals.delete(release);
+			} catch (error) {
+				this.closeFault ??= { error };
+			}
+		};
+		this.closing = Promise.all([sweep, ...[...this.withdrawals].map(withdraw)])
+			.then(() => this.checkDisposal())
+			.catch((error: unknown) => {
+				this.closing = undefined;
+				throw error;
+			});
+		return this.closing;
 	}
 }
 
@@ -333,8 +401,17 @@ function classOf(iface: string): UplinkKind | undefined {
 }
 
 let leases: PublicationLeases | null = null;
+let retiring: PublicationLeases | undefined;
+let disposal: Promise<void> | undefined;
+let adapterFault: Error | undefined;
 // Counts closes, so a publication requested before one cannot reopen holders.
 let closes = 0;
+// Capture the epoch before preparation, not only when the writer is reached.
+// A delayed resolver can first reach capture after its launch was cut.
+const publishers = new AsyncLocalStorage<() => boolean>();
+export function withPublication<T>(current: () => boolean, work: () => T): T {
+	return publishers.run(current, work);
+}
 let confirmed = new Map<string, { key: string; holder: HeldAdapter }>();
 // Object identity distinguishes a returning proof from one never withdrawn.
 let observed = new Map<string, { readonly key: string }>();
@@ -350,6 +427,8 @@ export async function captureAdapterLeases(
 	generation: number,
 	entries: readonly BondEntry[],
 ): Promise<void> {
+	if (publishers.getStore()?.() === false) return;
+	if (retiring) throw new Error("previous adapter release unconfirmed");
 	published = [generation, entries];
 	leases ??= new PublicationLeases();
 	await leases.prepare(
@@ -362,6 +441,7 @@ export async function captureAdapterLeases(
 
 /** Hold the published map's adapters again after a rollback released them. */
 export async function recaptureAdapterLeases(): Promise<void> {
+	if (retiring) throw new Error("previous adapter release unconfirmed");
 	try {
 		if (published) await captureAdapterLeases(...published);
 	} catch (error) {
@@ -382,18 +462,84 @@ export function bindAdapterLeasesToSender(pid: number | undefined): void {
 	if (leases) leases.senderPid = pid;
 }
 
-/** End of the sender session: release every holder and forget every class. */
-export async function closeAdapterLeases(): Promise<void> {
-	const retired = leases;
-	closes++;
-	leases = null;
-	confirmed = new Map();
-	observed.clear();
-	shown.clear();
-	inFlight.clear();
+export function adapterReleasePending(): boolean {
+	return retiring !== undefined;
+}
+
+export function retainPublicationResource(release: () => void | Promise<void>) {
+	if (retiring) throw new Error("previous adapter release unconfirmed");
+	leases ??= new PublicationLeases();
+	leases.retain(release);
+}
+
+export function currentPublication(): () => boolean {
+	const epoch = closes;
+	return () => epoch === closes;
+}
+
+/** Only this exact rejection has a second witness outside the transaction. */
+export function ownsAdapterFailure(error: unknown): boolean {
+	return adapterFault !== undefined && adapterFault === error;
+}
+
+/** Retry only the detached owner. Never touch a subsequent publication. */
+export function retryAdapterRelease(): Promise<void> | undefined {
+	if (disposal) return disposal;
+	const owner = retiring;
+	if (!owner) return;
+	const result = Promise.withResolvers<void>();
+	disposal = result.promise.then(
+		() => {
+			// Publish vacancy and retire this flight in the same turn. No
+			// new owner may join a promise for a previous publication.
+			disposal = undefined;
+			retiring = undefined;
+			adapterFault = undefined;
+		},
+		(error: unknown) => {
+			disposal = undefined;
+			adapterFault =
+				error instanceof Error
+					? error
+					: new Error("adapter retirement failed", { cause: error });
+			throw adapterFault;
+		},
+	);
+	// A listener can re-enter Stop synchronously. Publish the join first.
 	try {
-		await retired?.close();
+		result.resolve(owner.close());
 	} catch (error) {
+		result.reject(error);
+	}
+	return disposal;
+}
+
+/** A late publication failure must not detach a successor's listeners or files. */
+export function adapterReleaseHook(): (held?: () => void) => Promise<void> {
+	const requested = closes;
+	return async (held) => {
+		if (leases || requested !== closes) held?.();
+		if (requested === closes) await closeAdapterLeases(true);
+	};
+}
+
+/** End of the sender session: withdraw classes now, retain files until closed. */
+export async function closeAdapterLeases(
+	requireRelease = false,
+): Promise<void> {
+	if (!retiring) {
+		retiring = leases ?? undefined;
+		closes++;
+		leases = null;
+		confirmed = new Map();
+		observed.clear();
+		shown.clear();
+		inFlight.clear();
+	}
+	try {
+		await retryAdapterRelease();
+	} catch (error) {
+		if (requireRelease) throw error;
 		logger.debug("adapter-leases: holder close failed", { error });
 	}
 }

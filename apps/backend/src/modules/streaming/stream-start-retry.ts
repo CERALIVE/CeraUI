@@ -75,6 +75,8 @@ export type StartRetryRunDeps = {
 	) => RetryTimer;
 	readonly cancelDeadline: (timer: RetryTimer) => void;
 	readonly cleanupDeadlineMs: number;
+	readonly cleanupBound?: () => Promise<void>;
+	readonly releaseBeforeRetry?: () => Promise<boolean> | undefined;
 	/**
 	 * Remaining grace of a bounded pre-engine gate the launch is legitimately
 	 * sitting in, else 0. While positive the attempt deadline is deferred rather
@@ -144,8 +146,13 @@ function runLaunchWithinDeadline(
 		void launch.then((outcome) => {
 			if (!deadlineExpired) finish(outcome);
 		});
+		const bound = () =>
+			deps.cleanupBound?.() ??
+			new Promise<void>((expire) => {
+				cleanupTimer = deps.scheduleDeadline(expire, deps.cleanupDeadlineMs);
+			});
 		const onDeadline = () => {
-			if (settled) return;
+			if (settled || deadlineExpired || deps.cancelled()) return;
 			const gateRemainingMs = deps.pendingGateRemainingMs?.() ?? 0;
 			if (gateRemainingMs > 0) {
 				timer = deps.scheduleDeadline(
@@ -165,12 +172,7 @@ function runLaunchWithinDeadline(
 				},
 				() => false,
 			);
-			const cleanupDeadline = new Promise<false>((resolveDeadline) => {
-				cleanupTimer = deps.scheduleDeadline(
-					() => resolveDeadline(false),
-					deps.cleanupDeadlineMs,
-				);
-			});
+			const cleanupDeadline = bound().then(() => false);
 			void Promise.race([cleanup, cleanupDeadline]).then(
 				(cleaned) =>
 					finish({
@@ -185,11 +187,16 @@ function runLaunchWithinDeadline(
 			);
 		};
 		timer = deps.scheduleDeadline(onDeadline, deadlineMs);
-		deps.setCancelWait(() => {
-			if (settled) return;
+		const cancel = () => {
+			if (settled || deadlineExpired) return;
 			if (timer !== undefined) deps.cancelDeadline(timer);
 			deps.setCancelWait(undefined);
-		});
+			void bound().then(() =>
+				finish({ result: "cleanup_failed", observeRuntime: true }),
+			);
+		};
+		if (deps.cancelled()) cancel();
+		else deps.setCancelWait(cancel);
 	});
 }
 
@@ -297,7 +304,7 @@ export async function runStartWithRetry(
 					// Reconnect bookkeeping must not change the start's outcome.
 				}
 			}
-			const liveness =
+			let liveness =
 				launch.result === "timed_out" && !launch.observeRuntime
 					? "idle"
 					: deadline !== undefined
@@ -315,10 +322,17 @@ export async function runStartWithRetry(
 			const delayMs = nextBackoffDelayMs(attempts - 1, policy);
 			const remainingMs = policy.totalBudgetMs - elapsedMs;
 
-			if (
+			const retry =
 				liveness === "idle" &&
 				shouldRetryStart(failure, { attempts, elapsedMs }, policy) &&
-				delayMs < remainingMs
+				delayMs < remainingMs;
+			const release = retry ? deps.releaseBeforeRetry?.() : undefined;
+			if (release && !(await release)) liveness = "unknown";
+			if (deps.cancelled()) return { result: "cancelled", liveness };
+			if (
+				retry &&
+				liveness === "idle" &&
+				now() - startedAt + delayMs < policy.totalBudgetMs
 			) {
 				deps.reportRetry?.(
 					diagnostic(failure, {
@@ -330,7 +344,11 @@ export async function runStartWithRetry(
 						suppressed: shouldSuppressTransientFailure(suppression),
 					}),
 				);
-				if (!(await waitForRetry(deps, delayMs))) {
+				if (
+					deps.cancelled() ||
+					!(await waitForRetry(deps, delayMs)) ||
+					deps.cancelled()
+				) {
 					return { result: "cancelled", liveness };
 				}
 				continue;

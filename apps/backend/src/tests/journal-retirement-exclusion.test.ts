@@ -1,11 +1,22 @@
 import { expect, spyOn, test } from "bun:test";
 import * as udev from "../modules/modems/modem-id-path-source.ts";
-import { currentMutationBlocks } from "../modules/modems/mutation-blocks.ts";
-import { readMutationEntry } from "../modules/modems/mutation-journal.ts";
+import {
+	currentMutationBlocks,
+	setMutationBlockDeps,
+} from "../modules/modems/mutation-blocks.ts";
+import {
+	defaultMutationJournalFs,
+	readMutationEntry,
+	setMutationJournalDeps,
+} from "../modules/modems/mutation-journal.ts";
 import { withJournaledModemMutation } from "../modules/modems/mutation-lease.ts";
 import { initMutationRecovery } from "../modules/modems/mutation-replay.ts";
 import { routerUsbSysfs } from "../modules/modems/router-subnet-recovery-device.ts";
-import { isModemMutationHeld } from "../modules/streaming/lifecycle-admission.ts";
+import {
+	awaitModemMutationRelease,
+	isModemMutationHeld,
+	tryAcquireModemMutation,
+} from "../modules/streaming/lifecycle-admission.ts";
 import { isRecoveryPending } from "../modules/streaming/recovery-barrier.ts";
 import {
 	deferred,
@@ -25,6 +36,57 @@ import {
 type AbortListener = Parameters<AbortSignal["addEventListener"]>[1];
 
 const harness = useReplayHarness();
+for (const path of ["arming", "throw", "unconfirmed"] as const) {
+	test(`${path}: publication failure raises recovery before release without replacing the outcome`, async () => {
+		const original = new Error("operation failed");
+		let writes = 0;
+		let effects = 0;
+		setMutationJournalDeps({
+			dir: harness.root(),
+			fs: {
+				...defaultMutationJournalFs,
+				writeTemp: async (file, data) => {
+					if (++writes === 1 && path === "arming")
+						throw new Error("arming EIO");
+					await defaultMutationJournalFs.writeTemp(file, data);
+				},
+			},
+		});
+		setMutationBlockDeps({
+			presentStableKeys: async () => {
+				throw new Error("presence failed");
+			},
+		});
+		const operation = withJournaledModemMutation(
+			"usb:a",
+			"usb-mode",
+			{},
+			async () => {
+				effects++;
+				if (path === "throw") throw original;
+				return { confirmed: false, value: "blocked" };
+			},
+		);
+		const recoveryAtRelease =
+			awaitModemMutationRelease("usb:a").then(isRecoveryPending);
+		if (path === "throw") await expect(operation).rejects.toBe(original);
+		else
+			expect(await operation).toEqual(
+				path === "arming"
+					? { ok: false, refusal: "mutation_blocked" }
+					: { ok: true, value: "blocked" },
+			);
+		expect(effects).toBe(path === "arming" ? 0 : 1);
+		expect((await readMutationEntry("usb:a"))?.state).toBe("failed");
+		expect(isModemMutationHeld("usb:a")).toBe(false);
+		expect(await recoveryAtRelease).toBe(true);
+		expect(tryAcquireModemMutation("usb:a")).toEqual({
+			admitted: false,
+			refusal: "recovery_pending",
+		});
+	});
+}
+
 for (const action of retirementActions) {
 	test(`${action.name} keeps same-key exclusion through its awaited effect while another key proceeds`, async () => {
 		const gone = action.name === "decommission";

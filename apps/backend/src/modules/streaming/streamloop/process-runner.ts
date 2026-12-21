@@ -32,6 +32,7 @@ import {
 	reportStreamProcessExit,
 } from "../health.ts";
 import { stopLinkTelemetry } from "../link-telemetry.ts";
+import { currentSenderLaunch } from "../stream-launch-ownership.ts";
 import { updateStatus } from "../streaming.ts";
 import { captureSenderOutput } from "./sender-output.ts";
 
@@ -60,12 +61,28 @@ export function spawnStreamingLoop(
 ): StreamingProcess {
 	const command = typeof launch === "string" ? launch : launch.command;
 	const sender = typeof launch !== "string" && launch.role === "srtla_send";
-	const proc = Bun.spawn([command, ...args], {
-		stdin: "inherit",
-		stdout: sender ? "pipe" : "inherit",
-		stderr: "pipe",
-		...(sender ? { env: { ...process.env, NO_COLOR: "1" } } : {}),
-	});
+	let proc: StreamingProcess["proc"];
+	try {
+		proc = Bun.spawn([command, ...args], {
+			stdin: "inherit",
+			stdout: sender ? "pipe" : "inherit",
+			stderr: "pipe",
+			...(sender ? { env: { ...process.env, NO_COLOR: "1" } } : {}),
+		});
+	} catch (error) {
+		// Same audited Bun pre-exec tags as addon-helper-step. ENOENT alone
+		// or losing the handle after exec does not prove that nothing ran.
+		if (
+			sender &&
+			error instanceof Error &&
+			"syscall" in error &&
+			(error.syscall === "socketpair" ||
+				error.syscall === "fcntl" ||
+				error.syscall === "posix_spawn")
+		)
+			currentSenderLaunch()?.notCreated();
+		throw error;
+	}
 
 	const streamingProcess: StreamingProcess = {
 		proc,
@@ -99,11 +116,15 @@ export function spawnStreamingLoop(
 
 	// proc.exited resolves once; run whatever exit listeners are registered at
 	// that moment (mirrors a one-shot EventEmitter "exit").
-	proc.exited.then(() => {
-		for (const listener of [...streamingProcess.exitListeners]) {
-			listener();
-		}
-	});
+	void proc.exited
+		.then(() => {
+			for (const listener of [...streamingProcess.exitListeners]) {
+				listener();
+			}
+		})
+		.catch((error) =>
+			logger.warn("stream process exit observation failed", { error }),
+		);
 
 	// ADR-0005: systemd is the SOLE process-restart authority. The app must
 	// observe-and-notify only — it logs the exit and updates the health state,
@@ -135,6 +156,15 @@ function removeProc(streamingProcess: StreamingProcess) {
 	streamingProcesses = streamingProcesses.filter((p) => p !== streamingProcess);
 }
 
+function signal(sp: StreamingProcess, name: "SIGTERM" | "SIGKILL"): void {
+	try {
+		sp.proc.kill(name);
+	} catch (error) {
+		// Keep observing the exact handle; even successful submission is not exit.
+		logger.warn("sender signal failed", { name, error });
+	}
+}
+
 export function stopProcess(streamingProcess: StreamingProcess) {
 	streamingProcess.exitListeners = [];
 	streamingProcess.exitListeners.push(() => {
@@ -145,7 +175,7 @@ export function stopProcess(streamingProcess: StreamingProcess) {
 		streamingProcess.proc.exitCode === null &&
 		streamingProcess.proc.signalCode === null
 	) {
-		streamingProcess.proc.kill("SIGTERM");
+		signal(streamingProcess, "SIGTERM");
 		return false;
 	}
 
@@ -167,7 +197,7 @@ export async function stopProcessAndWait(
 						streamingProcess.proc.exitCode === null &&
 						streamingProcess.proc.signalCode === null
 					) {
-						streamingProcess.proc.kill("SIGKILL");
+						signal(streamingProcess, "SIGKILL");
 					}
 					resolve();
 				}, SHUTDOWN_SIGKILL_TIMEOUT_MS);
@@ -207,7 +237,7 @@ function waitForAllProcessesToTerminate() {
 			logger.warn(
 				`stop: SIGKILL timeout (${SHUTDOWN_SIGKILL_TIMEOUT_MS}ms) exceeded for ${p.spawnfile}; sending SIGKILL`,
 			);
-			p.proc.kill("SIGKILL");
+			signal(p, "SIGKILL");
 		}
 		// Reset timer and continue polling for actual termination
 		shutdownStartTime = Date.now();
@@ -279,7 +309,7 @@ export function gracefulShutdown(
 				remaining.delete(sp);
 				if (remaining.size === 0) finish();
 			});
-			sp.proc.kill("SIGTERM");
+			signal(sp, "SIGTERM");
 		}
 
 		killTimer = timers.setTimeout(() => {
@@ -288,7 +318,7 @@ export function gracefulShutdown(
 				logger.warn(
 					`gracefulShutdown: ${sp.spawnfile} ignored SIGTERM for ${timeoutMs}ms; sending SIGKILL`,
 				);
-				sp.proc.kill("SIGKILL");
+				signal(sp, "SIGKILL");
 			}
 			finish();
 		}, timeoutMs);

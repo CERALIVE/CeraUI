@@ -87,6 +87,8 @@ density. It is not a redesign.
   critique SL-13), Idle and Offline are
   neutral pills; copy is the existing `hud.live`, `hud.idle`, `hud.offline`.
   Offline wins over Live, so a dropped connection never looks live.
+  The pill has no Unknown state, so it can still read Idle while the status
+  strip reads Unknown for an unconfirmed stream.
 - **Tabs.** `F/lib/components/ui/tabs`: Events (default) | Raw logs, plus
   Storage below 1024 px. Each tab panel owns its scroll.
 - **Logs toolbar.** Once the tabs are ready, Support bundle (`outline`,

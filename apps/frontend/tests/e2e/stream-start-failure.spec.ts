@@ -15,8 +15,136 @@
  */
 import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 
+import en from '../../../../packages/i18n/messages/en.json' with { type: 'json' };
 import { expect, test } from './fixtures/index.js';
 import { ensureAuthenticated, navigateTo } from './helpers/index.js';
+import { holdAutomatic, openLive, status } from './helpers/start-boundaries.js';
+
+test.describe('Start boundaries', () => {
+	test.use({ launchBoundary: true });
+
+	test('a blocking modem change refuses Start and a second attempt without launching', async ({
+		page, backendRpc, workerBackend,
+	}) => {
+		const live = await openLive(page);
+		await workerBackend.boundary('block');
+		await live.start.click();
+		const refusal = page.locator('.start-refusal-toast');
+		await expect(refusal.getByRole('region')).toHaveText(en['live.startFailure.class.mutation_blocked']);
+		await expect(refusal.getByRole('button', { name: 'Open Network', exact: true })).toBeVisible();
+		const blocked = {
+			result: 'failed', success: false, is_streaming: false,
+			failure: { class: 'mutation_blocked', phase: 'params', retriable: false },
+		};
+		expect(live.replies).toMatchObject([blocked]);
+		expect(await backendRpc.call(['streaming', 'start'], {})).toMatchObject(blocked);
+		expect(await status(backendRpc)).toMatchObject({
+			stream_lifecycle: 'idle', is_streaming: false, automatic_start_pending: false,
+		});
+		await expect(live.stop).toHaveCount(0);
+		expect(live.calls).toEqual(['streaming.start']);
+		expect((await workerBackend.mockEngine()).lastStartParams).toBeNull();
+		expect(await workerBackend.boundary('read')).toMatchObject({
+			generation: 0, marker: false, events: [], effects: [],
+		});
+	});
+
+	test('lost Prepare keeps Stop reachable and never reports a stopped or second stream', async ({
+		page, backendRpc, workerBackend,
+	}) => {
+		const live = await openLive(page);
+		await holdAutomatic(workerBackend, backendRpc, 'lose-prepare');
+		await expect(page.getByTestId('automatic-start-stop')).toBeVisible();
+		await workerBackend.boundary('clear');
+		const held = {
+			recovery: false, settled: true, automatic: false, generation: 1,
+			state: 'reconciling', liveness: 'unknown', marker: true, held: true,
+			stage: 'prepare', disposition: 'abandoned',
+			effects: ['sender', 'prepare-start', 'retire'],
+			events: ['stream_start_failed'],
+		};
+		await expect.poll(() => workerBackend.boundary('read')).toMatchObject(held);
+		const band = page.getByTestId('unconfirmed-stream-band');
+		await expect(band.getByText(en['live.unconfirmedStream.body'], { exact: true })).toBeVisible();
+		await expect(page.getByTestId('automatic-start-band')).toHaveCount(0);
+		await expect(live.stop).toHaveCount(1);
+		await expect(live.stop.and(band.getByRole('button'))).toBeEnabled();
+		const message = en['notifications.streamStartEngineUnavailableFailed']
+			.replace('{attempt}', '1').replace('{maxAttempts}', '5');
+		const mobile = test.info().project.name === 'mobile';
+		const floating = page.locator('[data-sonner-toast]:not([data-testid="inline-start-failure"] *)')
+			.filter({ hasText: message });
+		const inline = page.locator('[data-testid="unconfirmed-stream-band"] + [data-testid="inline-start-failure"]');
+		const warning = mobile ? inline.locator('[data-sonner-toast]').filter({ hasText: message }) : floating;
+		await expect(warning.getByText(message, { exact: true })).toBeVisible();
+		await expect(mobile ? floating : inline).toHaveCount(0);
+		const logs = warning.getByRole('button', { name: en['notifications.viewLogs'], exact: true });
+		await expect(logs).toBeEnabled();
+		const checkStop = async () => {
+			await expect(live.stop).toBeInViewport({ ratio: 1 });
+			expect((await live.stop.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+			expect(await centerHits(live.stop)).toBe(true);
+		};
+		// Check the first offered Stop before scrolling to the notice can move it.
+		await checkStop();
+		await expect.poll(() => warning.evaluate((node) => getComputedStyle(node).opacity)).toBe('1');
+		if (mobile) await warning.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+		await expect.poll(() => centerHits(logs)).toBe(true);
+		await expect(logs).toBeInViewport({ ratio: 1 });
+		if (mobile) await live.stop.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+		await checkStop();
+		await expect(warning).toBeVisible();
+		if (mobile) await expect(floating).toHaveCount(0);
+		const beforePress = performance.now();
+		await live.stop.click();
+		await expect.poll(() => live.replies).toEqual([{ success: true, result: 'stopping' }]);
+		await expect(band).toBeVisible();
+		await expect(band).toHaveAttribute('data-phase', 'pending');
+		const stopping = band.getByRole('button', { name: en['live.stopping'], exact: true });
+		await expect(stopping).toBeVisible();
+		await expect(stopping).toHaveAttribute('aria-busy', 'true');
+		await expect(stopping).toBeDisabled();
+		await expect(live.stop).toHaveCount(0);
+		expect(live.calls).toEqual(['streaming.stop']);
+
+		// Keep the socket heartbeat on real time. The 1s sweep expires only ages > 15s.
+		await expect(band).toHaveAttribute('data-phase', 'timed_out', { timeout: 20_000 });
+		expect(performance.now() - beforePress).toBeGreaterThan(15_000);
+		const timeout = band.getByTestId('unconfirmed-stream-timed-out');
+		await expect(timeout).toBeVisible();
+		await expect(timeout).toHaveText(en['live.unconfirmedStream.stopNotConfirmed']);
+		await expect(live.stop.and(band.getByRole('button'))).toBeVisible();
+		await expect(live.stop).toBeEnabled();
+		expect(await backendRpc.call(['streaming', 'start'], {})).toMatchObject({
+			success: false, result: 'busy', error: 'START_IN_PROGRESS',
+		});
+		expect(await status(backendRpc)).toMatchObject({
+			is_streaming: false, stream_lifecycle: 'reconciling', automatic_start_pending: false,
+		});
+		expect((await workerBackend.mockEngine()).lastStartParams).toBeNull();
+		expect(await workerBackend.boundary('read')).toMatchObject(held);
+		expect(live.calls).toEqual(['streaming.stop']);
+
+		await timeout.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+		await expect(timeout).toBeInViewport({ ratio: 1 });
+		expect(await centerHits(timeout)).toBe(true);
+		await checkStop();
+		await live.stop.click();
+		await expect.poll(() => live.replies).toEqual([
+			{ success: true, result: 'stopping' },
+			{ success: true, result: 'stopping' },
+		]);
+		await expect(band).toHaveAttribute('data-phase', 'pending');
+		await expect(stopping).toBeDisabled();
+		await expect(stopping).toHaveAttribute('aria-busy', 'true');
+		expect(await status(backendRpc)).toMatchObject({
+			is_streaming: false, stream_lifecycle: 'reconciling', automatic_start_pending: false,
+		});
+		expect((await workerBackend.mockEngine()).lastStartParams).toBeNull();
+		expect(await workerBackend.boundary('read')).toMatchObject(held);
+		expect(live.calls).toEqual(['streaming.stop', 'streaming.stop']);
+	});
+});
 
 type Frame = Record<string, unknown>;
 

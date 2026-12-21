@@ -11,6 +11,7 @@ import LiveBar from './LiveBar.svelte';
 
 interface Props {
 	decision: StartAssessment['decision'];
+	automaticStartWaiting?: boolean;
 	onStart: () => void;
 	onOpenSource: () => void;
 	onGoNetwork: () => void;
@@ -19,7 +20,16 @@ interface Props {
 	onOpenServer: (() => void) | undefined;
 }
 
-const { decision, onStart, onOpenSource, onGoNetwork, onOpenAudio, onOpenAudioSource, onOpenServer }: Props = $props();
+const {
+	decision,
+	automaticStartWaiting = false,
+	onStart,
+	onOpenSource,
+	onGoNetwork,
+	onOpenAudio,
+	onOpenAudioSource,
+	onOpenServer,
+}: Props = $props();
 const id = $props.id();
 const statusId = `${id}-status`;
 const panelId = `${id}-panel`;
@@ -44,11 +54,13 @@ const blockers = $derived(decision.state === 'blocked' ? decision.blockers.map((
 const firstFix = $derived(blockers.find((blocker) => blocker.action));
 const multiple = $derived(blockers.length > 1);
 const ready = $derived(decision.state === 'ready');
+// The band announces the wait. It changes the ready message, not manual admission.
+const waiting = $derived(ready && automaticStartWaiting);
 const summary = $derived.by(() => {
 	switch (decision.state) {
 		case 'blocked': return multiple ? m['live.bar.blockerCount']({ count: blockers.length }) : blockers[0]?.reason;
 		case 'checking': return m['live.bar.checking']();
-		case 'ready': return m['live.goLive.readyTitle']();
+		case 'ready': return waiting ? m['live.automaticStart.title']() : m['live.goLive.readyTitle']();
 		case 'starting': return m['live.starting']();
 		case 'stopping': return m['live.stopping']();
 		case 'unconfirmed': return m['live.unconfirmedStream.title']();
@@ -136,7 +148,7 @@ function handleKeydown(event: KeyboardEvent) {
 {/snippet}
 
 <div bind:this={region} data-multiple-preflight={multiple ? '' : undefined}>
-	<LiveBar blocked={decision.state === 'blocked'} pending={decision.state !== 'ready' && decision.state !== 'blocked'}>
+	<LiveBar blocked={decision.state === 'blocked'} pending={waiting || (!ready && decision.state !== 'blocked')}>
 		{#snippet disclosure()}
 			{#if multiple && open}
 				<section bind:this={panel} class="preflight-panel bg-background absolute inset-x-0 bottom-full mx-auto flex w-full max-w-3xl flex-col border-t px-4 sm:px-6 lg:max-w-6xl" id={panelId} aria-labelledby={titleId}>
@@ -164,12 +176,12 @@ function handleKeydown(event: KeyboardEvent) {
 			{/if}
 		{/snippet}
 		<div class="flex min-h-11 min-w-0 items-center gap-2 sm:min-h-0 sm:flex-1">
-			<span aria-hidden="true" class="size-2 shrink-0 rounded-full {decision.state === 'blocked' ? 'bg-destructive' : decision.state === 'ready' ? 'bg-status-success' : 'bg-muted-foreground'}"></span>
+			<span aria-hidden="true" class="size-2 shrink-0 rounded-full {decision.state === 'blocked' ? 'bg-destructive' : waiting ? 'bg-status-info' : ready ? 'bg-status-success' : 'bg-muted-foreground'}"></span>
 			<p id={statusId} tabindex="-1" bind:this={status} class="min-w-0 flex-1 break-words text-sm leading-4 focus-visible:underline">
 				{summary}
 			</p>
 			<span role="status" class="sr-only">
-				{summary}{#if multiple}: {blockers.map(({ reason }) => reason).join('; ')}{/if}
+				{waiting ? '' : summary}{#if multiple}: {blockers.map(({ reason }) => reason).join('; ')}{/if}
 			</span>
 			{#if firstFix?.action}
 				<span class="sr-only" id={primaryReasonId}>{firstFix.reason}</span>
@@ -198,7 +210,8 @@ function handleKeydown(event: KeyboardEvent) {
 			<Button
 				bind:ref={start}
 				class="group min-h-11 w-full gap-3 py-6 text-base font-semibold disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 [@media(max-height:640px)]:py-3"
-				aria-describedby={ready ? undefined : multiple && firstFix ? primaryReasonId : statusId}
+				aria-describedby={ready && !waiting ? undefined : multiple && firstFix ? primaryReasonId : statusId}
+				variant={waiting ? 'secondary' : 'default'}
 				disabled={!ready}
 				onclick={() => { if (ready) onStart(); }}
 				size="lg"

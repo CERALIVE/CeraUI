@@ -35,7 +35,7 @@
  * contract: Encoder + Destination form the titled Output group (`output-card`),
  * Network the Connections group (`connections-card`), and Start sits in the
  * {@link LiveBar} fixed to the viewport bottom, beside the same disabled reason
- * the button carries as its title (or the ready text when nothing blocks).
+ * the button carries as its title (or the automatic wait or ready text).
  * While blocked the bar also lists every blocked gate with a button to its
  * existing setting ("Fix these before you go live"), and a tap on the blocked
  * Start moves focus to that list instead of doing nothing.
@@ -63,6 +63,7 @@ import type { ConfigRow } from './StreamSettingsCard.svelte';
 
 interface Props {
 	assessment: StartAssessment;
+	automaticStartWaiting?: boolean;
 	netif: NetifMessage | undefined;
 	// ── Config rows (migrated from StreamSettingsCard — same testids + locks) ───
 	configRows: ConfigRow[];
@@ -81,6 +82,7 @@ interface Props {
 
 const {
 	assessment,
+	automaticStartWaiting = false,
 	netif,
 	configRows,
 	isStreaming,
@@ -408,6 +410,7 @@ const networkView = $derived<SetupRowView>({
 		<StartPreflight
 			bind:this={preflight}
 			decision={assessment.decision}
+			{automaticStartWaiting}
 			{onStart}
 			{onOpenSource}
 			{onGoNetwork}

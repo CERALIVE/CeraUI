@@ -113,13 +113,20 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 	const started = new Promise<void>((resolve) => {
 		resolveStarted = resolve;
 	});
+	const unexpected = (method: keyof CerastreamClient) => async () => {
+		throw new Error(`Unexpected fixture call: ${method}`);
+	};
 	const client: CerastreamClient = {
 		hello: {
 			protocol: "cerastream-ipc/1",
 			schema_version: "test",
 			engine_version: "test",
 		},
-		start: async (params) => {
+		prepareStart: unexpected("prepareStart"),
+		fencePrepare: unexpected("fencePrepare"),
+		cancelStart: unexpected("cancelStart"),
+		start: async (params, beforeWrite) => {
+			beforeWrite?.();
 			calls.push({ op: "start", params });
 			resolveStarted?.();
 			if (options.startGate !== undefined && startClosed !== undefined) {
@@ -142,6 +149,10 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 			calls.push({ op: "set-bitrate", params });
 			return { applied: { max_bitrate: params.max_bitrate } };
 		},
+		setAudioMix: unexpected("setAudioMix"),
+		getAudioMix: unexpected("getAudioMix"),
+		setMeterTargets: unexpected("setMeterTargets"),
+		switchAudio: unexpected("switchAudio"),
 		switchInput: async (params) => {
 			calls.push({ op: "switch-input", params });
 			return { active_input: params.input_id, mode: params.mode };
@@ -219,9 +230,7 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 			rejectStopOnClose?.(closed);
 		},
 	};
-	// `switch-audio` is dispatched by the backend through the client's raw
-	// JSON-RPC primitive (it is absent from the binding's typed surface); expose
-	// it on the fake so the audio passthrough is exercisable.
+	// The backend still dispatches `switch-audio` through raw JSON-RPC.
 	(client as unknown as Record<string, unknown>).rawRequest = async (
 		method: string,
 		params?: unknown,
@@ -1164,6 +1173,8 @@ describe("CerastreamBackend RPC passthroughs", () => {
 			{ input_mode: null, input_id: null },
 			true,
 		);
+		if (changed === undefined)
+			throw new Error("Expected a terminal change reply");
 		expect(changed.phase).toBe("applied");
 		expect(fake.calls.filter((call) => call.op === "change-config")).toEqual([
 			{
@@ -1203,11 +1214,16 @@ describe("CerastreamBackend RPC passthroughs", () => {
 				...capabilities,
 				features: [ATTEMPT_SCOPED_START_FEATURE, LIFECYCLE_AUTHORITY_FEATURE],
 			}),
-			prepareStart: async () => ({
-				attempt_id: STREAM_X,
-				expires_in_ms: 10_000,
-			}),
-			start: async (params: Parameters<CerastreamClient["start"]>[0]) => {
+			prepareStart: async (
+				submit?: Parameters<CerastreamClient["prepareStart"]>[0],
+			) => {
+				submit?.(undefined);
+				return { attempt_id: STREAM_X, expires_in_ms: 10_000 };
+			},
+			start: async (
+				...[params, submit]: Parameters<CerastreamClient["start"]>
+			) => {
+				submit?.();
 				fake.calls.push({ op: "start", params });
 				return { session_id: "s1", state: "streaming", attempt_id: STREAM_X };
 			},

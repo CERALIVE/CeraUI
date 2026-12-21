@@ -3,6 +3,7 @@ import type {
 	CerastreamConnectionError,
 	EventParams,
 	StartParams,
+	StartWriteGate,
 } from "@ceraui/cerastream";
 import { CerastreamRpcError, CerastreamTimeoutError } from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
@@ -123,11 +124,12 @@ export function evidenceHarness(
 		>["onDisconnect"];
 		const calls: string[] = [];
 		const closed = Promise.withResolvers<void>();
-		const start = async (params: StartParams) => {
+		const start = async (params: StartParams, beforeWrite?: StartWriteGate) => {
 			try {
 				const rejected = rejectStartWrite;
 				rejectStartWrite = undefined;
 				if (rejected !== undefined) throw rejected();
+				beforeWrite?.();
 				calls.push("start");
 				startRequests.push(params);
 				startDispatched.resolve();
@@ -155,6 +157,7 @@ export function evidenceHarness(
 			},
 			start,
 			prepareStart: unused,
+			fencePrepare: unused,
 			cancelStart: unused,
 			getAudioMix: unused,
 			setMeterTargets: unused,
@@ -163,10 +166,14 @@ export function evidenceHarness(
 			...(schemaVersion === "0.1.0"
 				? {}
 				: {
-						rawRequest: async (method: string, params: StartParams) => {
+						rawRequest: async (
+							method: string,
+							params: StartParams,
+							beforeWrite?: StartWriteGate,
+						) => {
 							calls.push(`raw:${method}`);
 							if (method !== "start") return unused();
-							return start(params);
+							return start(params, beforeWrite);
 						},
 					}),
 			stop: async () => {

@@ -97,7 +97,7 @@ legacy `getIsStreaming()` boolean, for disruptive/update admission. It returns
 `streaming | idle | unknown`; failed sentinel writes are unconfirmed, never latched
 as protection, and retry on the next current streaming status as well as protection calls. Production initializes UNKNOWN
 when the `/run` sentinel is present or unreadable. A fresh boot with positively absent
-sentinel and no surviving/adopted session admits Start and does not block package/OTA
+sentinel, an open launch guard and no surviving/adopted session admits Start and does not block package/OTA
 admission. This empty baseline is not a claim that a silent engine reported idle.
 An in-flight probe temporarily gates admission; its silent completion cannot create
 standing protection on that empty baseline. Confirmed cleanup restores the same
@@ -133,6 +133,18 @@ wire changes forbidden, unknown still returns `busy`/`START_IN_PROGRESS`; a trut
 typed refusal and rendered Stop availability are owner/integration decisions, not
 closed by this core correction. Production-path host tests cover these transitions;
 cross-connection Stop versus in-flight Start and real media remain unqualified.
+
+### Prepare fence and launch evidence [EXISTS; host tested]
+
+An engine that advertises `prepare-start-fence` also returns a one-use
+`prepare_handle` with its capabilities. CeraUI records that handle and the engine
+instance before sending Prepare, so a lost reply can still be settled with
+`fence-prepare`. A handle belongs to the socket that issued it. A fence offer
+without scoped Start or without a usable handle refuses Start; it never falls back to
+the unscoped request. A fence receipt proves that the reservation is retired, not that the
+device is idle. Peers without the feature keep their existing scoped or unscoped
+traffic. Release rules for each kind of peer are in
+[START-LIFECYCLE](../../../../docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested).
 
 ### Lifecycle-authority Stop [PARTIAL]
 
@@ -190,7 +202,7 @@ lifecycle (a lifecycle frame without it means none); a browser Stop that saw it
 never resends by itself for its whole life, even after a rollback clears it. An
 older open tab keeps its one automatic resend: an accepted limit (owner,
 2026-12-07). Peers without the feature keep the
-untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.33.0`). Coverage is
+untargeted Stop and the browser watchdog unchanged. CeraUI uses `@ceraui/cerastream` (schema `0.34.0`). Coverage is
 limited to host tests against a fake engine; hardware remains unqualified.
 
 ### Engine status snapshot [EXISTS]

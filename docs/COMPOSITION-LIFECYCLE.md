@@ -130,14 +130,22 @@ composition through `setConfig`, the apply-now transaction and Start, unchanged.
   saved preset's rectangle (`presetRect`, shared with the frontend from
   `@ceraui/rpc/schemas`); a patch to a preset drops the rectangle.
 - In the browser, composition writes, Start and Stop share a tab-local lane
-  (`compositionWrites`). Stop waits for the in-flight write's reply, then for
-  queued edits to save without applying live. If the write reaches the
-  30-second RPC timeout, Stop goes first. Queued edits then get one save-only
+  (`compositionWrites`). An ordinary live Stop waits for the in-flight write's
+  reply, then for queued edits to save without applying live. If the write
+  reaches the 30-second RPC timeout, Stop goes first. Queued edits get one save-only
   attempt on the same link. A refusal says the layout was not saved; a lost
   reply says it may not have been saved. There is no automatic retry. Start
   waits for the save attempt, not for it to succeed. Later queued transitions
   cannot send ahead of Stop. Other writes ask for `apply_now` based on the
   session at send time.
+- **Required exception for an [automatic Start wait](START-LIFECYCLE.md#dispatch-checks-and-automatic-waits-exists-host-tested).**
+  Only the Stop for a current automatic wait must send `streaming.stop` on
+  the press, even with a layout save in flight. The save's reply, failure or
+  timeout must not send it again. The browser must reject a stale press once
+  it sees the wait end or a live stream take over.
+  Keep the idle edit safeguards: cancel older queued transitions, invalidate
+  stale edit callbacks and hold queued edits until both the save and Stop
+  settle. Those edits remain save-only, with the same link and revision checks.
 - A layout intent keeps the saved composition revision it was made against,
   even if a newer snapshot arrives before dispatch. The device accepts that
   revision or the exact preceding write from the same editing lane. An

@@ -46,7 +46,10 @@ import {
 
 import { logger } from "../../helpers/logger.ts";
 import { getModemIds } from "./modems-state.ts";
-import { registerMutationRollback } from "./mutation-rollback.ts";
+import {
+	registerMutationRollback,
+	requireReplayIdle,
+} from "./mutation-rollback.ts";
 import { createTransitionEngine } from "./transition-engine.ts";
 import {
 	defaultResolveConnectionId,
@@ -106,6 +109,7 @@ export async function restoreUsbMode(
 	const nmConnection = await defaultResolveConnectionId(identity.ifname);
 	if (nmConnection === undefined) return "failed";
 
+	requireReplayIdle();
 	const outcome = await engine.execute({
 		stableKey,
 		sku: skuOf(entry),

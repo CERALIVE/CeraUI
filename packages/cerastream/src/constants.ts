@@ -13,7 +13,7 @@ export const PROTOCOL_VERSION = 'cerastream-ipc/1' as const;
  * additive-only within protocol major `cerastream-ipc/1` (ADR-0002 §4); this value
  * only moves when the wire schema itself does, in lockstep across both languages.
  */
-export const SCHEMA_VERSION = '0.33.0' as const;
+export const SCHEMA_VERSION = '0.34.0' as const;
 
 /** Known session route reasons; the wire schema accepts future strings too. */
 export const ROUTE_REASONS = [
@@ -71,6 +71,7 @@ export const COMPOSITION_GEOMETRY_FEATURE = 'composition-geometry' as const;
 /** Require the running engine's token before sending null capture selectors. */
 export const CAPTURE_SELECTION_CLEAR_FEATURE = 'capture-selection-clear' as const;
 export const ATTEMPT_SCOPED_START_FEATURE = 'attempt-scoped-start' as const;
+export const PREPARE_START_FENCE_FEATURE = 'prepare-start-fence' as const;
 /** The running engine can hydrate a status subscription with its current lifecycle. */
 export const STATUS_SNAPSHOT_FEATURE = 'status-snapshot' as const;
 /**
@@ -197,6 +198,7 @@ export const ENGINE_FEATURES = [
 	LIFECYCLE_AUTHORITY_FEATURE,
 	CHANGE_RECEIPT_FEATURE,
 	VIDEO_PASSTHROUGH_ON_FEATURE,
+	PREPARE_START_FENCE_FEATURE,
 ] as const;
 
 /** Engine binary name (systemd-owned; CeraUI never spawns it — ADR-0005). */

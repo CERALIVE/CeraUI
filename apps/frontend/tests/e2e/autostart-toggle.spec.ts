@@ -1,9 +1,118 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { listDevicesOutputSchema } from "@ceraui/rpc/schemas";
 import { expect, type Page, test } from "./fixtures/index.js";
 
 import { evidencePath, navigateTo } from "./helpers";
+import { holdAutomatic, openLive, status } from "./helpers/start-boundaries.js";
+
+test.describe("Start boundaries", () => {
+	test.use({ launchBoundary: true });
+
+	test("without Stop, recovery releases exactly one automatic launch", async ({
+		page, backendRpc, workerBackend,
+	}) => {
+		await holdAutomatic(workerBackend, backendRpc);
+		const live = await openLive(page);
+		await expect(page.getByTestId("automatic-start-stop")).toBeVisible();
+		expect(live.pending.at(-1)).toBe(true);
+		expect(await workerBackend.boundary("read")).toMatchObject({
+			recovery: true, settled: false, effects: [], events: [],
+		});
+		expect(await workerBackend.boundary("clear")).toMatchObject({ recovery: false });
+		await expect.poll(() => workerBackend.boundary("read")).toMatchObject({
+			settled: true, automatic: false, generation: 1, state: "streaming", marker: true,
+			stage: "answered", disposition: "committed",
+		});
+		await expect(page.getByTestId("automatic-start-band")).toHaveCount(0);
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled();
+		expect(live.pending.at(-1)).toBe(false);
+		// Exercise the same rescan as the 2s discovery timer. A fallback scan
+		// cannot return the mock engine IDs, nor can it keep the launch socket.
+		const before = await workerBackend.boundary("read");
+		expect(before.effects).toEqual(["sender", "prepare-start", "start"]);
+		for (let poll = 0; poll < 2; poll++) {
+			const roster = listDevicesOutputSchema.parse(
+				await backendRpc.call(["streaming", "listDevices"]),
+			);
+			expect(roster.devices.filter((d) => d.media_class === "video").map((d) => d.input_id))
+				.toEqual(["hdmi", "usb"]);
+		}
+		const after = await workerBackend.boundary("read");
+		// The background timer may have run too; only launch effects must be exact.
+		expect(after.livePolls - before.livePolls).toBeGreaterThanOrEqual(2);
+		expect(after).toMatchObject({
+			generation: 1, state: "streaming", liveness: "streaming", marker: true,
+			stage: "answered", disposition: "committed",
+		});
+		await expect(page.getByTestId("live-bar-stop")).toBeEnabled();
+		expect(await status(backendRpc)).toMatchObject({
+			automatic_start_pending: false, is_streaming: true, stream_lifecycle: "streaming",
+		});
+		expect((await workerBackend.mockEngine()).streaming).toBe(true);
+		expect(await workerBackend.boundary("read")).toMatchObject({
+			effects: ["sender", "prepare-start", "start"], events: ["stream_started"],
+		});
+		expect(live.calls).toEqual([]);
+	});
+
+	for (const legacy of [true, false]) {
+		test(`${legacy ? "legacy status" : "disabled autostart"} offers no extra Stop`, async ({
+			page, backendRpc, workerBackend,
+		}) => {
+			if (legacy) await holdAutomatic(workerBackend, backendRpc);
+			const live = await openLive(page, legacy);
+			await expect(live.start).toBeEnabled();
+			expect(await status(backendRpc)).toMatchObject({
+				is_streaming: false, stream_lifecycle: "idle", automatic_start_pending: legacy,
+			});
+			if (legacy) {
+				expect(live.omissions()).toBeGreaterThan(0);
+				expect(live.pending).toEqual([]);
+			} else {
+				expect(live.pending.at(-1)).toBe(false);
+			}
+			await expect(page.getByTestId("automatic-start-band")).toHaveCount(0);
+			await expect(live.stop).toHaveCount(0);
+			expect(live.calls).toEqual([]);
+		});
+	}
+
+	test("visible Stop settles the automatic wait before recovery clears", async ({
+		page, backendRpc, workerBackend,
+	}) => {
+		const live = await openLive(page);
+		await holdAutomatic(workerBackend, backendRpc);
+		const band = page.getByTestId("automatic-start-band");
+		await expect(band.getByText("Automatic start is waiting", { exact: true })).toBeVisible();
+		await expect(live.stop).toHaveCount(1);
+		await expect(live.stop.and(band.getByRole("button"))).toBeVisible();
+		await expect(page.getByTestId("unconfirmed-stream-band")).toHaveCount(0);
+		await expect(page.getByTestId("live-cockpit")).toHaveCount(0);
+		expect(live.pending.at(-1)).toBe(true);
+		await live.stop.click();
+		await expect.poll(() => live.replies).toEqual([{ success: true, result: "stopped" }]);
+		await expect(band).toHaveCount(0);
+		expect(live.pending.at(-1)).toBe(false);
+		const cancelled = {
+			settled: true, automatic: false, generation: 0, state: "idle", marker: false,
+			effects: [], events: [],
+		};
+		await expect.poll(() => workerBackend.boundary("read")).toMatchObject({
+			...cancelled, recovery: true,
+		});
+		expect(live.calls).toEqual(["streaming.stop"]);
+		expect(await status(backendRpc)).toMatchObject({
+			automatic_start_pending: false, is_streaming: false, stream_lifecycle: "idle",
+		});
+		expect(await workerBackend.boundary("clear")).toMatchObject({ recovery: false });
+		await expect(live.stop).toHaveCount(0);
+		expect((await workerBackend.mockEngine()).lastStartParams).toBeNull();
+		expect(await workerBackend.boundary("read")).toMatchObject({ ...cancelled, recovery: false });
+		expect(live.calls).toEqual(["streaming.stop"]);
+	});
+});
 
 /**
  * Task 17 — Autostart streaming toggle (applied-state contract), end-to-end.
@@ -74,9 +183,9 @@ function installWsHarness(token: string): void {
 			this.addEventListener("message", (ev: MessageEvent) => {
 				try {
 					const o = JSON.parse(ev.data);
-					if (o && o.id && w.__cera._pendingAutostartIds[o.id]) {
+					if (o?.id && w.__cera._pendingAutostartIds[o.id]) {
 						delete w.__cera._pendingAutostartIds[o.id];
-						if (o.result && o.result.applied) {
+						if (o.result?.applied) {
 							w.__cera.lastAutostartApplied = o.result.applied.autostart;
 						}
 					}

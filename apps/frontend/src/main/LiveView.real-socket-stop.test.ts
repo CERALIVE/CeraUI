@@ -2340,6 +2340,68 @@ it.each(["false", "true", 1, null])(
 	},
 );
 
+it("#775 announces retry only when the reconciling Stop becomes usable", async () => {
+	const { container } = render(LiveView);
+	const status = { is_streaming: false, stream_lifecycle: "reconciling" };
+	deliverStatus(status);
+	const announcement = getByTestId(container, "live-stop-status");
+	expect(announcement.getAttribute("aria-live")).toBe("polite");
+	expect(announcement.textContent).toBe("Stream state not confirmed");
+	const stop = getByTestId(container, "unconfirmed-stream-stop");
+	expect(controls(container)).toEqual(STOP_AND_START);
+	const updates: string[] = [];
+	const observer = new MutationObserver(() => {
+		updates.push(announcement.textContent ?? "");
+	});
+	observer.observe(announcement, {
+		characterData: true,
+		childList: true,
+		subtree: true,
+	});
+	try {
+		await stopUnconfirmedStream(container);
+		await settle();
+		expect(controls(container)).toEqual(STOPPING_AND_START);
+		expect(stop.getAttribute("aria-busy")).toBe("true");
+		const beforeReply = announcement.textContent;
+		answer("streaming.stop", { success: true, result: "stopping" });
+		await settle();
+		expect(outstanding("streaming.stop")).toEqual([]);
+		expect(sentCount("streaming.stop")).toBe(1);
+		expect(controls(container)).toEqual(STOPPING_AND_START);
+		expect([beforeReply, announcement.textContent]).toEqual([
+			"Stopping...",
+			"Stopping...",
+		]);
+
+		deliverStatus(status);
+		await elapse(15_000);
+		await settle();
+		expect(getOperationPhase(KEY)).toBe("pending");
+		expect(controls(container)).toEqual(STOPPING_AND_START);
+		expect(updates).toEqual(["Stopping..."]);
+
+		// The first sweep strictly after the pending lifetime releases Retry.
+		await elapse(1_000);
+		await settle();
+		expect(getOperationPhase(KEY)).toBe("timed_out");
+		expect(controls(container)).toEqual(STOP_AND_START);
+		expect(stop.getAttribute("aria-busy")).toBe("false");
+		expect(getByTestId(container, "live-stop-status")).toBe(announcement);
+		expect(updates).toEqual(["Stopping...", NOT_CONFIRMED]);
+		expect(sentCount("streaming.stop")).toBe(1);
+
+		deliverStatus({ is_streaming: false, stream_lifecycle: "idle" });
+		await settle();
+		expect(band(container)).toBeNull();
+		expect(announcement.textContent).toBe("");
+		expect(controls(container)).toEqual(START_ONLY);
+		expect(sentCount("streaming.start")).toBe(0);
+	} finally {
+		observer.disconnect();
+	}
+});
+
 it("announces pending Stop once in an existing polite region", async () => {
 	const { container } = render(LiveView);
 	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
@@ -4918,6 +4980,9 @@ describe("F8 bounded Start recovery escape", () => {
 		expect(getStreamingOptimismState()).toBe("starting");
 		expect(band(container)).not.toBeNull();
 		expect(getOperationPhase(KEY)).toBe("pending");
+		expect(getByTestId(container, "live-stop-status").textContent).toBe(
+			"Stopping...",
+		);
 		answer("streaming.stop", { success: true, result: "stopped" }, "newest");
 		await settle();
 		expect(startRecoveryUnknown(getStreamingAttemptGeneration())).toBe(false);
@@ -4948,6 +5013,9 @@ describe("F8 bounded Start recovery escape", () => {
 		expect(getStreamingOptimismState()).toBe("starting");
 		expect(band(container)?.textContent).toContain(FAILED);
 		expect(controls(container)).toEqual(F8_RECOVERY_CONTROLS);
+		expect(getByTestId(container, "live-stop-status").textContent).toBe(
+			NOT_CONFIRMED,
+		);
 		expect(sentCount("streaming.stop")).toBe(1);
 		expect(sentCount("status.getStatus")).toBe(2);
 	});
@@ -5795,6 +5863,9 @@ describe("F5 F4-R1: a status answer is evidence at its own receipt", () => {
 		expect(getOperationPhase(KEY)).toBe("pending");
 		deliverStatus({ stop_restart_required: true });
 		await settle();
+		expect(getByTestId(container, "live-stop-status").textContent).toBe(
+			en.live.stopRestartRequired,
+		);
 		deliverStatus({
 			stop_restart_required: true,
 			stop_restart_recovered: true,

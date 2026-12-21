@@ -1056,7 +1056,10 @@ const scopedEngine = (held: "getCapabilities" | "prepareStart") => {
 			if (held === "getCapabilities") await hold();
 			return { ...CAPS, features: [ATTEMPT_SCOPED_START_FEATURE] };
 		},
-		prepareStart: async () => {
+		prepareStart: async (
+			submit?: Parameters<CerastreamClient["prepareStart"]>[0],
+		) => {
+			submit?.(undefined);
 			if (held === "prepareStart") await hold();
 			return { attempt_id: "attempt-1", expires_in_ms: 10_000 };
 		},
@@ -1829,10 +1832,12 @@ function unsignedDelayEngine(scoped = false) {
 				...CAPS,
 				features: [ATTEMPT_SCOPED_START_FEATURE],
 			}),
-			prepareStart: async () => ({
-				attempt_id: STREAM_X,
-				expires_in_ms: 10_000,
-			}),
+			prepareStart: async (
+				submit?: Parameters<CerastreamClient["prepareStart"]>[0],
+			) => {
+				submit?.(undefined);
+				return { attempt_id: STREAM_X, expires_in_ms: 10_000 };
+			},
 		});
 }
 /** An engine that speaks lifecycle authority: each Start binds the stream it prepared. */
@@ -1945,13 +1950,15 @@ function authorityEngine(
 					],
 				};
 			},
-			prepareStart: async () => ({
-				attempt_id: STREAM_X,
-				expires_in_ms: 10_000,
-			}),
-			start: (params: Parameters<typeof start>[0]) => {
+			prepareStart: async (
+				submit?: Parameters<CerastreamClient["prepareStart"]>[0],
+			) => {
+				submit?.(undefined);
+				return { attempt_id: STREAM_X, expires_in_ms: 10_000 };
+			},
+			start: (...args: Parameters<typeof start>) => {
 				released = false;
-				return start(params);
+				return start(...args);
 			},
 			rawRequest: (method: string, params: unknown) => {
 				if (method === "start") released = false;
@@ -4568,7 +4575,10 @@ test.each([
 						...CAPS,
 						features: [ATTEMPT_SCOPED_START_FEATURE],
 					}),
-					prepareStart: async () => {
+					prepareStart: async (
+						submit?: Parameters<CerastreamClient["prepareStart"]>[0],
+					) => {
+						submit?.(undefined);
 						await hold();
 						return { attempt_id: "rekey-attempt", expires_in_ms: 10_000 };
 					},

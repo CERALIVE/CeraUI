@@ -27,7 +27,9 @@ import {
  * earlier entry's answer. A placement still waiting when a newer composition
  * write arrives is dropped unsent (its promise resolves `undefined`): sending it
  * later would undo the operator's newer choice. A Start waits for earlier writes.
- * Stop waits for the in-flight write and saves the edits already waiting
+ * Only canceling an automatic wait must go out immediately: deferring that
+ * unscoped Stop could end a successor. It still applies the idle barrier.
+ * Ordinary Stop waits for the in-flight write and saves the edits already waiting
  * without applying them live. At the RPC timeout Stop goes first, and
  * each queued save gets one attempt without holding up Stop.
  * Older queued transitions are canceled and newer ones queue behind Stop.
@@ -48,7 +50,7 @@ type EditBasis = {
 	readonly expected: string | undefined;
 	readonly after: string | undefined;
 };
-type SessionTransition = "live" | "idle" | "stop-resend";
+type SessionTransition = "live" | "idle" | "stop-resend" | "cancel-wait";
 type Write = {
 	kind: "write";
 	input: CompositionInput;
@@ -71,6 +73,9 @@ type Entry = Write | Transition;
 let waiting = $state.raw<Entry[]>([]);
 let writing = $state.raw<Write | undefined>(undefined);
 let transitions = 0;
+// Cancel-wait can overtake a save, but a later Start must not inherit that
+// priority. Keep its place until all transitions holding the edits settle.
+let waitStopBarrier = false;
 let transitionEpoch = 0;
 let operatorStopEpoch = 0;
 let lastDispatched: { readonly link: number; readonly id: string } | undefined;
@@ -162,8 +167,10 @@ export function sendSessionTransition<T>(
 	run: () => Promise<T> | undefined,
 ): Promise<T | undefined> {
 	const held =
-		writing !== undefined && writing.afterStopTimeoutLink === undefined;
-	if (to === "idle") {
+		to !== "cancel-wait" &&
+		writing !== undefined &&
+		writing.afterStopTimeoutLink === undefined;
+	if (to === "idle" || to === "cancel-wait") {
 		const answer = held ? undefined : run();
 		if (!held && answer === undefined) return Promise.resolve(undefined);
 		operatorStopEpoch += 1;
@@ -175,8 +182,9 @@ export function sendSessionTransition<T>(
 		});
 		if (answer !== undefined) return observeTransition(to, answer);
 	}
-	// Nothing ahead of it: the device's own answer, untouched.
-	if (writing === undefined || (!held && to !== "live"))
+	// A save can still be queued after the in-flight placement has answered.
+	const behindSave = to === "live" && waitStopBarrier && waiting.length > 0;
+	if ((writing === undefined && !behindSave) || (!held && to !== "live"))
 		return launchTransition(to, run);
 	return new Promise<T | undefined>((resolve, reject) => {
 		waiting = [
@@ -208,6 +216,7 @@ function observeTransition<T>(
 ): Promise<T> {
 	const epoch = ++transitionEpoch;
 	transitions += 1;
+	if (to === "cancel-wait") waitStopBarrier = true;
 	answer.then(
 		(result) => {
 			if (epoch === transitionEpoch)
@@ -227,6 +236,7 @@ function observeTransition<T>(
 
 function transitionDone(): void {
 	transitions -= 1;
+	if (transitions === 0) waitStopBarrier = false;
 	pump();
 }
 
@@ -240,7 +250,11 @@ function pump(): void {
 			head.kind === "write" &&
 			head.afterStopTimeoutLink === undefined &&
 			transitions > 0
-				? waiting.find((entry) => entry.kind === "transition")
+				? waiting.find(
+						(entry) =>
+							entry.kind === "transition" &&
+							(entry.to !== "live" || !waitStopBarrier),
+					)
 				: head;
 		if (next === undefined) return;
 		waiting = waiting.filter((entry) => entry !== next);

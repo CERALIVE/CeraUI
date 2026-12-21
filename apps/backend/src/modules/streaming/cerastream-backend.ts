@@ -92,6 +92,8 @@ import {
 	type SetAudioMixResult,
 	STATUS_SNAPSHOT_FEATURE,
 	type StartParams,
+	type StartWriteGate,
+	type StopResult,
 	type Subscription,
 	type SwitchAudioParams,
 	type SwitchAudioResult,
@@ -99,6 +101,7 @@ import {
 	type SwitchInputResult,
 	startParamsSchema,
 	startResultSchema,
+	stopResultSchema,
 	switchAudioParamsSchema,
 	switchAudioResultSchema,
 	writeCerastreamConfig,
@@ -144,6 +147,7 @@ import {
 	authorityLost,
 	type BoundFlight,
 	type BoundStream,
+	matchesSenderFrame,
 	newBoundStream,
 	noteBoundStreamOwner,
 	quarantineTarget,
@@ -154,6 +158,7 @@ import {
 	StreamStopUnconfirmed,
 	settleBound,
 	speaksAuthority,
+	watchSenderLoss,
 } from "./authority-stop.ts";
 import {
 	beginCapabilitiesEpoch,
@@ -169,8 +174,9 @@ import {
 import type { ResolvedCerastreamError } from "./cerastream-error-mapping.ts";
 import { resolveCerastreamError } from "./cerastream-error-mapping.ts";
 import {
-	cancelScopedStart,
+	hasStartRpcCode,
 	negotiateStart,
+	recoverLaunchReservation,
 	scopedStartRefused,
 	startCancelledByEngine,
 	startRefusedBeforeAdmission,
@@ -188,12 +194,15 @@ import {
 	isEngineControlLoss,
 	reportEngineControlLoss,
 } from "./engine-control-loss.ts";
+import { EngineLaunchWrite } from "./engine-launch-write.ts";
 import {
 	classifyRuntimeState,
 	currentRuntimeObservationOwner,
 	currentRuntimeObservationUncertainty,
+	currentRuntimeOccupancy,
 	reportRuntimeAdoption,
 	reportRuntimeQuarantine,
+	requiresFreshRuntimeObservation,
 } from "./engine-runtime-observation.ts";
 import {
 	beginEngineSchemaObservation,
@@ -211,7 +220,7 @@ import {
 	retiringAttempt,
 } from "./legacy-stop-retirement.ts";
 import { reloadAfterPlaybackProof } from "./live-delay-playback.ts";
-import { asRawRequestClient } from "./raw-request.ts";
+import { asRawRequestClient, isRawRequestClient } from "./raw-request.ts";
 import {
 	classifyStartFailure,
 	StreamStartCancelled,
@@ -223,10 +232,14 @@ import {
 	RECONFIGURE_DEADLINE_MS,
 } from "./start-lifecycle-timing.ts";
 import {
+	assertStreamDispatch,
 	assertStreamLaunchOwnership,
 	currentStreamLaunchOwner,
+	noteStartSubmitted,
 	registerLaunchRollback,
+	rejectStreamPreparation,
 } from "./stream-launch-ownership.ts";
+import type { LaunchProof } from "./stream-launch-proof.ts";
 import type {
 	BackendErrorListener,
 	BitrateParams,
@@ -801,25 +814,23 @@ export function classifyEngineProbeError(err: unknown): EngineProbe {
 	return { status: "error", detail: probeErrorMessage(err) };
 }
 
-/** Only the in-repo @ceraui/cerastream client's guards before socket.write prove zero Start bytes. */
-function startNotWritten(error: unknown): boolean {
-	return (
-		error instanceof CerastreamConnectionError &&
-		((error.code === "closed" &&
-			error.message === "control connection is not open") ||
-			(error.code === "lost" &&
-				error.message === "failed to write request" &&
-				error.cause instanceof Error &&
-				error.cause.message === "LineSocket.send: socket is not open"))
-	);
-}
+type LegacyStopReceipt = "unwritten" | "idle" | "unknown";
 
 export class CerastreamBackend implements StreamingBackend {
 	private readonly deps: CerastreamBackendDeps;
 	private readonly errorListeners: Array<BackendErrorListener> = [];
 
 	private client: CerastreamClient | undefined;
+	// The non-reconnecting launch socket identifies one physical Start. Both
+	// writers claim it synchronously before Stop, even if the reply is lost.
+	private readonly legacyStops = new WeakMap<
+		CerastreamClient,
+		"opening" | "fresh" | "refused" | Promise<LegacyStopReceipt>
+	>();
 	private subscription: Subscription | undefined;
+	private veto:
+		| { client: CerastreamClient; loss: NonNullable<StopFacts["senderLoss"]> }
+		| undefined;
 	private active = false;
 	private audioMixInputs: Array<AudioInputConfig & { id: string }> | undefined;
 	/** The delay the session runs with: one saved since is the next Start's. */
@@ -935,6 +946,7 @@ export class CerastreamBackend implements StreamingBackend {
 		const ownsLaunch = currentStreamLaunchOwner();
 		let dispatched = false;
 		let refusedBeforeAdmission = false;
+		let invalidRequest = false;
 		let engineCancelled = false;
 		let scoped = false;
 		let authority = false;
@@ -950,7 +962,7 @@ export class CerastreamBackend implements StreamingBackend {
 			let params = this.buildStartParams(config, opts);
 			let audioMixInputs: CerastreamBackend["audioMixInputs"];
 			await this.enqueue(async () => {
-				assertStreamLaunchOwnership();
+				assertStreamDispatch();
 				let confirmStreaming: (() => void) | undefined;
 				const streamingStatus = new Promise<void>((resolve) => {
 					confirmStreaming = resolve;
@@ -972,7 +984,7 @@ export class CerastreamBackend implements StreamingBackend {
 					},
 				);
 				acquiredClient = client;
-				assertStreamLaunchOwnership();
+				assertStreamDispatch();
 				beginCapabilitiesEpoch();
 				recordEngineSchemaSocket(client, schemaAttempt, this.deps.logger);
 				this.client = client;
@@ -995,7 +1007,7 @@ export class CerastreamBackend implements StreamingBackend {
 				authority = negotiated.authority;
 				this.peerAuthority = authority;
 				negotiatingCapabilities = false;
-				assertStreamLaunchOwnership();
+				assertStreamDispatch();
 				const onEvent = (event: EventParams) => {
 					if (
 						!ownsClient() ||
@@ -1033,49 +1045,79 @@ export class CerastreamBackend implements StreamingBackend {
 					},
 				);
 				acquiredSubscription = subscription;
-				assertStreamLaunchOwnership();
+				assertStreamDispatch();
 				this.subscription = subscription;
-				launchTransaction.register(async () => {
-					// An engine-cancelled Start owns no stream; a device-wide Stop could end a successor.
-					if (refusedBeforeAdmission || engineCancelled) return;
-					if (scoped) {
-						// A targeted Stop already written for this attempt owns its cancellation.
+				const write = new EngineLaunchWrite(
+					client.hello.instance_id,
+					negotiated.fence,
+					() => ownsClient() && this.active && ownsLaunch(),
+				);
+				launchTransaction.register(
+					async () => {
+						if (scoped) {
+							// Decode may reject Start without consuming its reservation.
+							const cancel =
+								!engineCancelled &&
+								(!refusedBeforeAdmission || invalidRequest) &&
+								(attempt === undefined ||
+									!this.stopOwnsAttempt(attempt.attempt_id));
+							await write.rollback(() => this.reservationPeer(), cancel);
+							return;
+						}
+						const prior = this.legacyStops.get(client);
 						if (
-							attempt !== undefined &&
-							!this.stopOwnsAttempt(attempt.attempt_id)
+							!dispatched ||
+							refusedBeforeAdmission ||
+							engineCancelled ||
+							(prior !== undefined && prior !== "opening")
 						)
-							await cancelScopedStart(
-								() =>
-									this.deps.connect({
-										...this.deps.connectOptions,
-										autoReconnect: false,
-										requestTimeoutMs: ENGINE_STATE_RECONCILE_TIMEOUT,
+							return;
+						const receipt = Promise.withResolvers<LegacyStopReceipt>();
+						this.legacyStops.set(client, receipt.promise);
+						// Only a competing fresh Stop can use proof of non-submission.
+						// Closing a client can also reject an already written request.
+						let submitted = true;
+						let outcome: LegacyStopReceipt = "unknown";
+						try {
+							let reply: StopResult;
+							if (prior === "opening" && isRawRequestClient(client)) {
+								submitted = false;
+								reply = stopResultSchema.parse(
+									await client.rawRequest("stop", undefined, () => {
+										submitted = true;
 									}),
-								attempt,
+								);
+							} else reply = await client.stop();
+							confirmedIdle = reply.state === "idle";
+							if (confirmedIdle) outcome = "idle";
+						} catch (error) {
+							if (
+								!submitted &&
+								error instanceof CerastreamConnectionError &&
+								error.code === "closed"
+							)
+								outcome = "unwritten";
+							this.deps.logger.debug(
+								"cerastream: rollback stop best-effort failed",
+								{
+									error,
+								},
 							);
-						return;
-					}
-					if (!dispatched) return;
-					try {
-						const reply = await client.stop();
-						confirmedIdle = reply.state === "idle";
-					} catch (error) {
-						this.deps.logger.debug(
-							"cerastream: rollback stop best-effort failed",
-							{
-								error,
-							},
-						);
-					}
-				});
+						} finally {
+							receipt.resolve(outcome);
+						}
+					},
+					scoped ? "reservation" : "legacy-stop",
+				);
 				const startEvidenceAttempt = beginEngineSchemaObservation();
 				const result = await launchTransaction.runPhase(
 					"start-rpc",
 					async () => {
-						assertStreamLaunchOwnership();
+						assertStreamDispatch();
 						if (scoped) {
-							attempt = await client.prepareStart();
-							assertStreamLaunchOwnership();
+							attempt = await client.prepareStart(write.prepare);
+							write.prepared(attempt.attempt_id);
+							assertStreamDispatch();
 							if (authority) {
 								this.bindStream(client, attempt.attempt_id, false);
 								this.receiptStream = negotiated.changeReceipts
@@ -1119,51 +1161,64 @@ export class CerastreamBackend implements StreamingBackend {
 										input.input_id,
 								)?.id ?? input.input_id,
 						}));
-						const recorded = (reply: unknown) => {
-							opts.onStartWritten?.();
-							return reply;
-						};
-						const failed = (error: unknown) => {
-							if (startNotWritten(error)) dispatched = false;
-							else if (error instanceof CerastreamRpcError)
-								opts.onStartWritten?.();
-							throw error;
-						};
 						opts.assertRelaySelection?.();
-						if (attempt !== undefined) {
+						const bound =
+							attempt && this.boundStream?.id === attempt.attempt_id
+								? this.boundStream
+								: undefined;
+						const submit: StartWriteGate = () => {
+							write.start(attempt?.attempt_id);
 							dispatched = true;
-							const bound =
-								this.boundStream?.id === attempt.attempt_id
-									? this.boundStream
-									: undefined;
-							if (bound !== undefined) bound.dispatched = true;
-							// Only the engine's own answer fences the launch, never a local close.
-							return client
-								.start({ ...params, attempt_id: attempt.attempt_id })
-								.then(
-									(reply) => {
-										if (bound !== undefined) bound.launchAnswered = true;
-										return recorded(reply);
-									},
-									(error: unknown) => {
-										if (
-											bound !== undefined &&
-											error instanceof CerastreamRpcError
-										)
-											bound.launchAnswered = true;
-										if (bound !== undefined && startNotWritten(error))
-											bound.dispatched = false;
-										return failed(error);
-									},
+							noteStartSubmitted();
+							if (bound) bound.dispatched = true;
+							if (!scoped)
+								registerLaunchRollback({ kind: "legacy-dispatched" });
+						};
+						try {
+							const reply = attempt
+								? await client.start(
+										{ ...params, attempt_id: attempt.attempt_id },
+										submit,
+									)
+								: await this.dispatchStart(client, params, submit);
+							const parsed = startResultSchema.parse(reply);
+							if (bound) bound.launchAnswered = true;
+							opts.onStartWritten?.();
+							// A storage fault cannot revoke an engine acknowledgement.
+							try {
+								write.reply("answered");
+							} catch (error) {
+								this.deps.logger.warn(
+									"cerastream: Start answer could not be persisted",
+									{ error },
 								);
+							}
+							return parsed;
+						} catch (error) {
+							if (dispatched && error instanceof CerastreamRpcError) {
+								if (bound) bound.launchAnswered = true;
+								opts.onStartWritten?.();
+								// Keep the original RPC verdict for phase classification and
+								// rollback. A failed write leaves the prior intent protected.
+								try {
+									write.reply("refused");
+								} catch (error) {
+									this.deps.logger.warn(
+										"cerastream: Start refusal could not be persisted",
+										{ error },
+									);
+								}
+							}
+							throw error;
 						}
-						dispatched = true;
-						registerLaunchRollback({ kind: "legacy-dispatched" });
-						return this.dispatchStart(client, params).then(recorded, failed);
 					},
 					(error) => {
 						// runPhase only classifies the error that wins the phase deadline.
 						engineCancelled = startCancelledByEngine(error);
+						invalidRequest = hasStartRpcCode(
+							error,
+							"cerastream.params.invalid",
+						);
 						refusedBeforeAdmission =
 							startRefusedBeforeAdmission(
 								error,
@@ -1171,20 +1226,28 @@ export class CerastreamBackend implements StreamingBackend {
 								client.hello.schema_version,
 							) ||
 							(scoped && scopedStartRefused(error));
-						return opts.onStartWritten !== undefined && startNotWritten(error)
+						if (
+							!scoped &&
+							dispatched &&
+							(refusedBeforeAdmission || engineCancelled)
+						)
+							this.legacyStops.set(client, "refused");
+						return opts.onStartWritten !== undefined &&
+							!dispatched &&
+							!scoped &&
+							error instanceof CerastreamConnectionError
 							? "connect"
 							: "start-rpc";
 					},
 				);
 				await launchTransaction.runPhase("playing-wait", async () => {
-					const parsed = startResultSchema.parse(result);
 					if (ownsClient() && this.active && ownsLaunch())
 						confirmEngineSchemaSession(
 							client,
 							startEvidenceAttempt,
 							this.deps.logger,
 						);
-					if (parsed.state !== "streaming") await streamingStatus;
+					if (result.state !== "streaming") await streamingStatus;
 				});
 				if (scoped) {
 					assertStreamLaunchOwnership();
@@ -1202,7 +1265,7 @@ export class CerastreamBackend implements StreamingBackend {
 					this.audioMixInputs = audioMixInputs;
 					this.runtimeEvidence = undefined;
 				}
-			}, "start");
+			}, "start").catch(rejectStreamPreparation);
 		} catch (error) {
 			await launchTransaction.rollback();
 			if (this.client === acquiredClient) {
@@ -1231,19 +1294,33 @@ export class CerastreamBackend implements StreamingBackend {
 		}
 	}
 
-	// Send `start` so `audio.mode` / `video_passthrough` survive: an engine that
-	// understands either is driven through the raw JSON-RPC primitive (the typed
-	// client Zod-strips both unknown fields); an older engine gets the typed call
-	// and its legacy inference.
+	private reservationPeer(): Promise<CerastreamClient> {
+		return this.deps.connect({
+			...this.deps.connectOptions,
+			autoReconnect: false,
+			requestTimeoutMs: ENGINE_STATE_RECONCILE_TIMEOUT,
+		});
+	}
+
+	recoverReservation(proof: LaunchProof): Promise<void> {
+		return recoverLaunchReservation(proof, () => this.reservationPeer());
+	}
+
+	// Preserve the raw audio.mode / video_passthrough route and legacy inference.
 	private async dispatchStart(
 		client: CerastreamClient,
 		params: StartParamsWithAudioMode,
+		beforeWrite: StartWriteGate,
 	): Promise<unknown> {
 		const version = client.hello.schema_version;
 		if (supportsAudioMode(version) || supportsVideoPassthrough(version)) {
-			return asRawRequestClient(client, "start").rawRequest("start", params);
+			return asRawRequestClient(client, "start").rawRequest(
+				"start",
+				params,
+				beforeWrite,
+			);
 		}
-		return client.start(params as StartParams);
+		return client.start(params, beforeWrite);
 	}
 
 	// A close that never answers is no more informative than one that rejects —
@@ -1289,30 +1366,64 @@ export class CerastreamBackend implements StreamingBackend {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let stopClient: CerastreamClient | undefined;
 		let sessionClose: Promise<void> | undefined;
+		if (sessionClient && !this.legacyStops.has(sessionClient))
+			this.legacyStops.set(sessionClient, "opening");
 		const request = (async () => {
 			const candidate = await this.authorityIo().connect();
 			// This socket decides, never a cached decision: an engine that settles its
 			// own Stop gets no device-wide one. An old engine's hello settles it locally.
-			const authority = deadlineExpired
-				? undefined
-				: await speaksAuthority(candidate).catch(() => undefined);
 			if (deadlineExpired) {
 				await this.closeWithinDeadline(candidate);
 				throw new Error("stop_timeout");
 			}
+			// Own it before negotiation: the request deadline must close even a silent peer.
 			stopClient = candidate;
-			if (authority !== false) {
-				if (authority === true) this.peerAuthority = true;
-				throw new StreamStopUnconfirmed(
-					authority === true ? "authority_negotiated" : "authority_unreadable",
+			if (facts?.senderLoss && facts.cause === "sender_loss") {
+				const check = await watchSenderLoss(candidate, facts);
+				const refusal = check();
+				if (!sessionClient || this.client !== sessionClient)
+					throw new StreamStopUnconfirmed("release_unproven");
+				if (refusal && facts.cause === "sender_loss") throw refusal;
+			} else {
+				const authority = await speaksAuthority(candidate).catch(
+					() => undefined,
 				);
+				if (authority !== false) {
+					if (!deadlineExpired && authority === true) this.peerAuthority = true;
+					throw new StreamStopUnconfirmed(
+						authority === true
+							? "authority_negotiated"
+							: "authority_unreadable",
+					);
+				}
 			}
+			if (deadlineExpired) throw new Error("stop_timeout");
+			// Rollback may have won while this socket was negotiating. Only its
+			// actual Idle reply can proceed to the usual post-sweep vacancy read.
+			const prior = sessionClient && this.legacyStops.get(sessionClient);
+			const outcome = typeof prior === "object" ? await prior : prior;
+			if (
+				deadlineExpired ||
+				(sessionClient && this.legacyStops.get(sessionClient) !== prior) ||
+				outcome === "fresh" ||
+				outcome === "refused" ||
+				outcome === "unknown" ||
+				(outcome === "unwritten" &&
+					sessionClient?.hello.instance_id !== candidate.hello.instance_id)
+			)
+				throw new StreamStopUnconfirmed("release_unproven");
 			const legacy: NonNullable<StopFacts["legacy"]> = {
-				instance: candidate.hello.instance_id,
+				instance:
+					outcome === "idle"
+						? sessionClient?.hello.instance_id
+						: candidate.hello.instance_id,
 				settleAdmission: (request, sweep) =>
 					this.settleBoundStop(request, sweep, facts),
 			};
 			if (facts !== undefined) facts.legacy = legacy;
+			if (outcome === "idle") return;
+			if (sessionClient) this.legacyStops.set(sessionClient, "fresh");
+			if (facts?.senderLoss) facts.senderLoss.submitted = true;
 			const confirmation = candidate.stop();
 			sessionClose = this.closeWithinDeadline(sessionClient);
 			try {
@@ -1369,24 +1480,14 @@ export class CerastreamBackend implements StreamingBackend {
 		facts?: StopFacts,
 	): boolean {
 		if (!this.active) return false;
-		this.active = false;
-		// A crashed or already-gone engine sends no final idle status, so the
-		// stop itself has to be the clearing signal.
-		this.clearSessionScopedTelemetry();
-		// Same rule, same reason: a `capture_video_error` is a claim about ONE
-		// session, and this ends it. Routed through the one clearing seam so the
-		// snapshot and the notification can never disagree about whether the
-		// session's failure is still current.
-		this.clearRecoveredEngineError();
 		const client = this.client;
-		const subscription = this.subscription;
+		const release = this.retireSessionObservers(facts);
 		const operation = (async () => {
-			subscription?.close();
 			try {
 				await this.stopOnFreshConnection(client, noteRetiring, facts);
 			} finally {
+				release?.();
 				if (this.client === client) this.client = undefined;
-				if (this.subscription === subscription) this.subscription = undefined;
 			}
 			onStopped();
 		})();
@@ -1400,6 +1501,20 @@ export class CerastreamBackend implements StreamingBackend {
 	/** The peer speaks lifecycle authority, or a stream bound under it is still settling. */
 	authorityPeer(): boolean {
 		return this.boundStream !== undefined || this.peerAuthority === true;
+	}
+
+	/** Read only current subscription evidence. A binding survives connection
+	 * loss for operator Stop, but cannot authorize automatic cleanup by itself. */
+	senderSession() {
+		const evidence = this.runtimeEvidence;
+		if (
+			!this.active ||
+			!this.client ||
+			evidence?.state !== "streaming" ||
+			!evidence.current()
+		)
+			return;
+		return { instance: this.client.hello.instance_id, id: evidence.attemptId };
 	}
 
 	/** The stream a Stop admitted now may write to: the one this backend bound. */
@@ -1461,7 +1576,9 @@ export class CerastreamBackend implements StreamingBackend {
 		if (this.boundFlight !== undefined) return this.boundFlight.settled;
 		const session = this.client;
 		const observeOnly = request.observeOnly === true;
-		if (!observeOnly) this.retireSessionObservers();
+		const release = observeOnly
+			? undefined
+			: this.retireSessionObservers(facts);
 		const target = facts.target;
 		const flight = settleBound(
 			this.authorityIo(),
@@ -1479,6 +1596,7 @@ export class CerastreamBackend implements StreamingBackend {
 				},
 			)
 			.finally(() => {
+				release?.();
 				if (this.boundFlight?.settled === settled) this.boundFlight = undefined;
 			});
 		this.boundFlight = { settled, upgrade: flight.upgrade };
@@ -1553,13 +1671,29 @@ export class CerastreamBackend implements StreamingBackend {
 				: newBoundStream(instance, id, adopted);
 	}
 
-	private retireSessionObservers(): void {
+	private retireSessionObservers(facts?: StopFacts): (() => void) | undefined {
 		this.active = false;
 		this.clearSessionScopedTelemetry();
 		this.clearRecoveredEngineError();
 		const subscription = this.subscription;
+		this.subscription = undefined;
+		// During automatic negotiation this reader may only veto the pending
+		// write. It must not publish status or drive another lifecycle transition.
+		if (
+			this.client &&
+			subscription &&
+			facts?.senderLoss &&
+			facts.cause === "sender_loss"
+		) {
+			const veto = { client: this.client, loss: facts.senderLoss };
+			this.veto = veto;
+			return () => {
+				if (this.veto === veto) this.veto = undefined;
+				subscription.close();
+			};
+		}
 		subscription?.close();
-		if (this.subscription === subscription) this.subscription = undefined;
+		return undefined;
 	}
 
 	private closeSessionClient(client: CerastreamClient | undefined): void {
@@ -1718,6 +1852,19 @@ export class CerastreamBackend implements StreamingBackend {
 	async reconcileRuntimeState(): Promise<EngineRuntimeState> {
 		const clientEpoch = this.clientEpoch;
 		const session = this.client;
+		const priorSubscription = this.subscription;
+		const retirePrevious = () => {
+			if (!session || session === this.client) return;
+			try {
+				priorSubscription?.close();
+			} catch (error) {
+				this.deps.logger.warn(
+					"cerastream: old status subscription did not detach",
+					{ error },
+				);
+			}
+			void this.closeWithinDeadline(session);
+		};
 		const target = this.boundStream;
 		const refusal = this.refusalEvidenceFence;
 		const afterRefusal = refusal?.() === true;
@@ -1725,6 +1872,7 @@ export class CerastreamBackend implements StreamingBackend {
 		// After refusal only qualified current-socket legacy Idle can use the cache.
 		if (
 			existing !== undefined &&
+			!requiresFreshRuntimeObservation() &&
 			this.client !== undefined &&
 			existing.current() &&
 			(existing.state !== "streaming" ||
@@ -1751,6 +1899,7 @@ export class CerastreamBackend implements StreamingBackend {
 			this.clientEpoch === adoptedEpoch;
 		const observationOwner = currentRuntimeObservationOwner();
 		const uncertainStatus = currentRuntimeObservationUncertainty();
+		const occupied = currentRuntimeOccupancy();
 		const ownsProbe = () =>
 			observationOwner() &&
 			this.probeEpoch === probeEpoch &&
@@ -1791,7 +1940,7 @@ export class CerastreamBackend implements StreamingBackend {
 				await client.close();
 				return "unknown";
 			}
-			this.peerAuthority = authority && client.hello.instance_id !== undefined;
+			const peerAuthority = authority && client.hello.instance_id !== undefined;
 			// The first status subscription fixes this socket's mode.
 			const snapshot = capabilities.features?.includes(STATUS_SNAPSHOT_FEATURE);
 			let latestStatus: Extract<EventParams, { type: "status" }> | undefined;
@@ -1807,8 +1956,17 @@ export class CerastreamBackend implements StreamingBackend {
 					return;
 				}
 				if (!acceptingEvents || !ownsProbe() || event.type !== "status") return;
-				if (authority && this.boundStream === target)
+				if (
+					authority &&
+					this.boundStream === target &&
+					probeClient.hello.instance_id === target?.instance
+				)
 					noteBoundStreamOwner(target, event);
+				// Only the final status can publish, but every occupied frame can
+				// disprove continuity, including on a peer without targeted Stop.
+				const id = event.stream_id ?? event.attempt_id;
+				if (id !== undefined && (event.streaming || event.vacant === false))
+					occupied?.({ instance: probeClient.hello.instance_id, id });
 				// A later frame in the same read can withdraw the first proof.
 				latestStatus = event;
 				if (afterRefusal && event.vacant !== true && !targetLive(event)) return;
@@ -1941,6 +2099,7 @@ export class CerastreamBackend implements StreamingBackend {
 					statusEvidenceAttempt,
 					this.deps.logger,
 				);
+				this.peerAuthority = peerAuthority;
 				this.client = client;
 				adoptedEpoch = ++this.clientEpoch;
 				const attemptId = status.stream_id ?? status.attempt_id;
@@ -1973,6 +2132,8 @@ export class CerastreamBackend implements StreamingBackend {
 					this.deps.getConfig()
 				).delay;
 				adopted = true;
+				retirePrevious();
+				this.receiptStream = undefined;
 				this.boundStream = undefined;
 				if (authority && status.stream_id !== undefined) {
 					this.bindStream(client, status.stream_id, true);
@@ -1982,25 +2143,40 @@ export class CerastreamBackend implements StreamingBackend {
 						? this.boundStream
 						: undefined;
 				}
-				reportRuntimeAdoption(this.boundStream);
+				reportRuntimeAdoption(this.boundStream, {
+					instance: client.hello.instance_id,
+					id: attemptId,
+				});
 				// A later bare heartbeat in the same read must not erase an open transition edge.
 				if (openTransition !== undefined && openTransition !== status)
 					this.handleEvent(openTransition, ownsSession);
 				this.handleEvent(status, ownsSession);
 				return runtimeState;
 			}
-			if (ownsProbe() && !settling && authority && status !== undefined) {
-				if (runtimeState === "idle") this.boundStream = undefined;
-				else if (
-					status.stream_id !== undefined &&
-					this.boundStream?.id !== status.stream_id
-				)
-					this.bindStream(client, status.stream_id, true);
-			}
 			subscription?.close();
 			await client.close();
 			if (!ownsProbe()) return "unknown";
-			if (runtimeState === "idle") this.clearSessionScopedTelemetry();
+			if (!settling && !this.boundFlight && status !== undefined) {
+				if (runtimeState === "idle") {
+					this.peerAuthority = peerAuthority;
+					this.clientEpoch++;
+					this.active = false;
+					this.subscription = undefined;
+					this.client = undefined;
+					this.boundStream = undefined;
+					this.receiptStream = undefined;
+					this.delaySession = undefined;
+					retirePrevious();
+					this.clearSessionScopedTelemetry();
+				} else if (
+					authority &&
+					status.stream_id !== undefined &&
+					(this.boundStream?.id !== status.stream_id ||
+						this.boundStream.instance !== client.hello.instance_id)
+				) {
+					this.bindStream(client, status.stream_id, true);
+				}
+			}
 			return runtimeState;
 		} catch (error) {
 			acceptingEvents = false;
@@ -2441,6 +2617,17 @@ export class CerastreamBackend implements StreamingBackend {
 
 	/** Bridge one engine event onto notifications / telemetry / status. */
 	handleEvent(event: EventParams, current: () => boolean = () => true): void {
+		if (this.veto && this.veto.client === this.client) {
+			const { loss } = this.veto;
+			if (
+				current() &&
+				!loss.submitted &&
+				event.type === "status" &&
+				!matchesSenderFrame(event, loss.session)
+			)
+				loss.revoked = true;
+			return;
+		}
 		switch (event.type) {
 			case "error":
 				this.handleErrorEvent(event);

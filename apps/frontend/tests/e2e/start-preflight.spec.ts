@@ -1,6 +1,34 @@
 import type { Locator, Page, WebSocketRoute } from "@playwright/test";
 import { expect, test } from "./fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
+import { openLive, status } from "./helpers/start-boundaries.js";
+
+test.describe("Start boundaries", () => {
+	test.use({ launchBoundary: true });
+
+	test("normal Start and confirmed Stop produce one live interval", async ({
+		page, backendRpc, workerBackend,
+	}) => {
+		const live = await openLive(page);
+		await live.start.click();
+		await expect(live.stop).toBeEnabled();
+		await expect.poll(() => live.replies).toEqual([
+			expect.objectContaining({ success: true, is_streaming: true }),
+		]);
+		expect(await status(backendRpc)).toMatchObject({
+			is_streaming: true, stream_lifecycle: "streaming", automatic_start_pending: false,
+		});
+		expect((await workerBackend.mockEngine()).streaming).toBe(true);
+		await live.stop.click();
+		await page.getByRole("alertdialog").getByRole("button", { name: "End stream", exact: true }).click();
+		await expect.poll(() => live.replies[1]).toEqual({ success: true, result: "stopped" });
+		await expect(live.stop).toHaveCount(0);
+		expect(await status(backendRpc)).toMatchObject({ is_streaming: false, stream_lifecycle: "idle" });
+		expect((await workerBackend.mockEngine()).streaming).toBe(false);
+		expect((await workerBackend.boundary("read")).events).toEqual(["stream_started", "stream_stopped"]);
+		expect(live.calls).toEqual(["streaming.start", "streaming.stop"]);
+	});
+});
 
 type Frame = Record<string, unknown>;
 type Scenario = {
@@ -29,7 +57,8 @@ export async function seedStart(page: Page, initial: Scenario = {}) {
 	let holdStart = false;
 	const slots = [{ endpointId: "test-slot", host: "127.0.0.1", port: 5000, protocol: "srtla", key: "test" }];
 
-	function project(kind: string, data: Frame) {
+	function project(kind: string, input: Frame) {
+		let data = input;
 		if (kind === scenario.omit) return;
 		if (kind === "config") {
 			const destination = scenario.destination === "manual" ? "127.0.0.1" : "";

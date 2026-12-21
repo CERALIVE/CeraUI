@@ -44,6 +44,7 @@ import { getDevicesMessage } from "../../modules/streaming/devices.ts";
 import { getEngineBitrateStatus } from "../../modules/streaming/engine-bitrate-status.ts";
 import { buildBondMapping } from "../../modules/streaming/link-mapping-report.ts";
 import { linkTelemetryStatus } from "../../modules/streaming/link-telemetry.ts";
+import { automaticStartPending } from "../../modules/streaming/operator-stop-intent.ts";
 import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
 import { getPipelinesMessage } from "../../modules/streaming/pipelines.ts";
 import { getPreviewEncoderRealizedStatus } from "../../modules/streaming/preview-encoder-status.ts";
@@ -96,6 +97,7 @@ export const getStatusProcedure = authedProcedure
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),
@@ -151,6 +153,7 @@ export function buildInitialStatus() {
 			audio_mix_excluded: excludedAudioInputs(config),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),

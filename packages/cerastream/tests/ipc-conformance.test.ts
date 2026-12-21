@@ -47,12 +47,19 @@ import {
 	listSwitchTargetsParamsSchema,
 	listSwitchTargetsResultSchema,
 } from '../src/session-switch.js';
-import { cancelStartSchema, prepareStartResultSchema } from '../src/start-attempt.js';
+import {
+	cancelStartSchema,
+	fencePrepareParamsSchema,
+	fencePrepareResultSchema,
+	prepareStartParamsSchema,
+	prepareStartResultSchema,
+} from '../src/start-attempt.js';
 
 // Additive methods (post-V1, deliberately outside the frozen requestSchemas
 // count — mirrors get-capabilities). Their conformance fixtures resolve here.
 const additiveMethodSchemas: Record<string, { params: z.ZodTypeAny; result: z.ZodTypeAny }> = {
-	'prepare-start': { params: z.undefined(), result: prepareStartResultSchema },
+	'prepare-start': { params: prepareStartParamsSchema, result: prepareStartResultSchema },
+	'fence-prepare': { params: fencePrepareParamsSchema, result: fencePrepareResultSchema },
 	'cancel-start': { params: cancelStartSchema, result: cancelStartSchema },
 	'set-audio-mix': {
 		params: setAudioMixParamsSchema,
@@ -181,7 +188,7 @@ describe('Rust IPC fixtures conform to the TS Zod contract', () => {
 	test('manifest is well-formed and protocol-pinned', () => {
 		expect(manifest.protocol).toBe('cerastream-ipc/1');
 		expect(Array.isArray(manifest.fixtures)).toBe(true);
-		expect(manifest.fixtures.length).toBe(102);
+		expect(manifest.fixtures.length).toBe(106);
 	});
 
 	test('pending Stop error decodes a required scoped attempt ID without becoming a success', () => {
@@ -189,7 +196,7 @@ describe('Rust IPC fixtures conform to the TS Zod contract', () => {
 		const { error } = rpcErrorSchema.parse(raw);
 		const data = stopRetiringDataSchema.parse(error.data);
 		expect(error.code).toBe(RPC_ERROR_NUMERIC[data.code]);
-		expect(data).toEqual(error.data);
+		expect(error.data).toEqual(data);
 		expect(stopRetiringDataSchema.safeParse({ code: data.code }).success).toBe(false);
 		expect(rpcResponseSchema.safeParse(raw).success).toBe(false);
 	});
@@ -225,7 +232,12 @@ describe('Rust IPC fixtures conform to the TS Zod contract', () => {
 		}
 	});
 
-	test('every v1 method has both a params and a result fixture', () => {
+	test('Prepare retains omitted and explicit null params for older scoped clients', () => {
+		expect(prepareStartParamsSchema.parse(undefined)).toBeUndefined();
+		expect(prepareStartParamsSchema.parse(null)).toBeNull();
+	});
+
+	test('every v1 method and the keyed reservation pair have params and result fixtures', () => {
 		const byMethod = new Map<string, Set<string>>();
 		for (const f of manifest.fixtures) {
 			if (f.group === 'method-params' || f.group === 'method-result') {
@@ -236,7 +248,7 @@ describe('Rust IPC fixtures conform to the TS Zod contract', () => {
 				byMethod.set(f.method, set);
 			}
 		}
-		for (const method of ['hello', ...V1_METHODS]) {
+		for (const method of ['hello', ...V1_METHODS, 'prepare-start', 'fence-prepare']) {
 			const kinds = byMethod.get(method);
 			expect(kinds, `missing fixtures for ${method}`).toBeDefined();
 			expect(kinds?.has('params')).toBe(true);

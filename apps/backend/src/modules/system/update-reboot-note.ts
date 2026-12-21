@@ -45,8 +45,8 @@ export function dropUpdateReboot(): void {
 	}
 }
 
-/** Whether an update's restart led to this boot; answers true only once. */
-export function takeUpdateReboot(): boolean {
+/** Retain the evidence if the boot owner cannot first protect its decision. */
+export function takeUpdateReboot(beforeDrop?: () => boolean): boolean {
 	let askedIn: string;
 	try {
 		askedIn = fs.readFileSync(UPDATE_REBOOT_FILE, "utf8");
@@ -65,6 +65,6 @@ export function takeUpdateReboot(): boolean {
 		armLapse();
 		return false;
 	}
-	dropUpdateReboot();
+	if (!beforeDrop || beforeDrop()) dropUpdateReboot();
 	return true;
 }

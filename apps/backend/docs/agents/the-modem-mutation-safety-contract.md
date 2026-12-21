@@ -335,6 +335,19 @@ durable `acknowledged` transition resumes archival without querying the router.
 
 ### SAME-KEY JOURNAL EXCLUSION
 
+**Publication before physical lease release [EXISTS].** Start reads published
+blocks, not journal files. `withJournaledModemMutation` keeps the physical lease
+through the final revision-checked census, including after an arming failure.
+Before a failed entry is published, the lease refuses Start (`modem_transition_active`)
+and another mutation of that key (`mutation_in_progress`). The published failure
+then refuses both with `mutation_blocked`. A rejected or unreadable census raises
+recovery before release without replacing the original return value or exception.
+The existing presence read can extend the lease; its ten-second udev timeout is
+not a deadline for the whole census. Other keys remain independent unless recovery
+is raised. Decommissioned and recommission-pending rows still block only their
+own key. Host coverage: `tests/stream-session-admission-cancellation.test.ts` and
+`tests/journal-retirement-exclusion.test.ts`.
+
 Every cooperating operation that writes or removes a stable key's journal slot holds
 that key's existing mutation lease (`activeMutations` in `lifecycle-admission.ts`)
 for the write it authorizes, so a retirement can never outlive the authority it
@@ -412,8 +425,20 @@ is the WRONG answer for the two INTERNAL boot origins:
 So `startStreamSession` gates EVERY origin with TWO semantics: `autostart` and
 `restoration` AWAIT the promise; `ui`, `remote-control` and `set-profile` get the
 typed `recovery_pending` refusal, which costs only a retry. Both internal sites
-ALSO await at their own trigger — restoration before it READS its marker (not
-merely before it launches), autostart as its first statement.
+ALSO await at their own trigger: restoration before it judges its marker for a
+relaunch, autostart before it checks for links. These waits use
+`awaitStartRecovery`, which an operator Stop or a disabled autostart can end
+without lowering the barrier. If recovery rises again before Start is sent, the
+automatic attempt frees its lease and returns to the wait with the same attempt ID.
+See [dispatch checks](../../../../docs/START-LIFECYCLE.md#dispatch-checks-and-automatic-waits-exists-host-tested).
+
+**Replay waits for the stream, too.** A rollback that can disturb a link runs only
+while `isStreamConfirmedIdle()` is true. `requireReplayIdle()` checks before the
+rollback and again before band, USB mode and router writes. Otherwise it throws
+`ReplayDeferred`: the pass is incomplete, the journal entry stays owed and the
+recovery owner retries. It is never recorded as a failed restore. The local FCC
+policy file is exempt because writing it can't drop a link. Host coverage:
+`tests/journal-replay-stream.test.ts` and `tests/router-subnet-replay-stream.test.ts`.
 
 Both then wait for an engine read already in flight and are judged on what it
 finds. Restoration starts one the moment the barrier lowers, so in the compiled

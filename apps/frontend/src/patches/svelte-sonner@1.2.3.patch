@@ -1,0 +1,55 @@
+diff --git a/dist/Toast.svelte b/dist/Toast.svelte
+--- a/dist/Toast.svelte
++++ b/dist/Toast.svelte
+@@ -149,1 +149,1 @@
+-		toast.duration ?? durationFromToaster ?? TOAST_LIFETIME
++		toast.duration || durationFromToaster || TOAST_LIFETIME
+@@ -239,1 +239,3 @@
+-		clearTimeout(timeoutId);
++		clearTimeout(timeoutId);
++		// Updating or reviving a paused toast resets its budget, not its pause.
++		if (untrack(() => expanded || interacting || (pauseWhenPageIsHidden && isDocumentHidden.current))) return;
+diff --git a/dist/Toaster.svelte b/dist/Toaster.svelte
+--- a/dist/Toaster.svelte
++++ b/dist/Toaster.svelte
+@@ -194,1 +194,2 @@
+-	let expanded = $state(false);
++	let expanded = $state(false);
++	let keyboardList = $state<HTMLOListElement>();
+@@ -207,1 +208,6 @@
+-		if (filteredToasts.length <= 1) {
++		const list = untrack(() => keyboardList);
++		if (list && (!list.isConnected || !list.contains(document.activeElement))) {
++			keyboardList = undefined;
++		}
++		if (!filteredToasts.length) interacting = false;
++		if (filteredToasts.length <= 1) {
+@@ -251,12 +257,5 @@
+-			if (isHotkeyPressed) {
+-				expanded = true;
+-				listRef?.focus();
+-			}
+-
+-			if (
+-				event.code === 'Escape' &&
+-				(document.activeElement === listRef ||
+-					listRef?.contains(document.activeElement))
+-			) {
+-				expanded = false;
+-			}
++			if (isHotkeyPressed && listRef?.isConnected) {
++				listRef.focus();
++				if (document.activeElement === listRef) keyboardList = listRef;
++			}
++			if (event.code === 'Escape') keyboardList = undefined;
+@@ -433,1 +432,6 @@
+-				onblur={handleBlur}
++				onblur={handleBlur}
++				onfocusout={(event) => {
++					if (keyboardList === event.currentTarget && !keyboardList.contains(event.relatedTarget as Node | null)) {
++						keyboardList = undefined;
++					}
++				}}
+@@ -467,1 +471,1 @@
+-						{expanded}
++						expanded={expanded || keyboardList !== undefined}

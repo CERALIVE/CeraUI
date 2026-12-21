@@ -94,6 +94,7 @@ function makeFakeClient(): FakeClient {
 		},
 		start: async () => guard("start", { session_id: "s1", state: "streaming" }),
 		prepareStart: unused,
+		fencePrepare: unused,
 		cancelStart: unused,
 		getAudioMix: unused,
 		setMeterTargets: unused,

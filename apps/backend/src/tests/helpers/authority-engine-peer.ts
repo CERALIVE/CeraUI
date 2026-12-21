@@ -119,12 +119,16 @@ export async function authorityEnginePeer(
 	const path = join(dir, "engine.sock");
 	const requests: Request[] = [];
 	const sockets = new Set<Bun.Socket<Peer>>();
+	const closing = new Map<number, () => void>();
 	let instance: string | undefined =
 		"instance" in options ? options.instance : INSTANCE_A;
 	let authority = options.authority !== false;
 	let previousStream: PreviousStream | undefined;
 	let facts: Facts = vacantFacts;
 	let peers = 0;
+	let denied = false;
+	let pendingCaps: (() => void) | undefined;
+	let capsSeen: (() => void) | undefined;
 	let nextStream = STREAM_X;
 	let holdStart: (() => void) | undefined;
 	let startMode: "reply" | "hold" | "unread" = "reply";
@@ -133,6 +137,7 @@ export async function authorityEnginePeer(
 	let onChange: ChangeHandler | undefined;
 	let receiptLookupDrops = false;
 	const keptReceipts = new Map<string, ChangeReceipt>();
+	let snapshotLead: string | undefined;
 	let heldSnapshots: Array<() => void> | undefined;
 	/** The next connection's hello, unanswered until the test releases it. */
 	let heldHello:
@@ -168,12 +173,23 @@ export async function authorityEnginePeer(
 			...(facts.stop_settlement === undefined
 				? {}
 				: { stop_settlement: facts.stop_settlement }),
-			...(authorityFrame && facts.capture_transition_active === true
+			...(facts.capture_transition_active === true
 				? { capture_transition_active: true }
 				: {}),
 			...(facts.settled === true && (snapshot || !authorityFrame)
 				? {
 						active_encode: {
+							...(facts.capture_transition_active === true && !authorityFrame
+								? {
+										capture: {
+											state: "normal",
+											live_inputs: [],
+											degraded_inputs: [],
+											failover_rate_policy: "retime",
+											transition: { kind: "resume", since_ms: 0 },
+										},
+									}
+								: {}),
 							...settledEncode,
 							pipeline_playing: facts.playing ?? true,
 						},
@@ -181,10 +197,10 @@ export async function authorityEnginePeer(
 				: {}),
 		};
 	};
+	const eventLine = (params: object) =>
+		`${JSON.stringify({ jsonrpc: "2.0", method: "event", params })}\n`;
 	const event = (socket: Bun.Socket<Peer>, params: object) =>
-		socket.write(
-			`${JSON.stringify({ jsonrpc: "2.0", method: "event", params })}\n`,
-		);
+		socket.write(eventLine(params));
 
 	const server = Bun.listen<Peer>({
 		unix: path,
@@ -195,6 +211,8 @@ export async function authorityEnginePeer(
 			},
 			close(socket) {
 				sockets.delete(socket);
+				closing.get(socket.data.index)?.();
+				closing.delete(socket.data.index);
 				if (
 					requests.some(
 						({ method, peer }) =>
@@ -272,20 +290,32 @@ export async function authorityEnginePeer(
 							} else answer();
 							break;
 						}
-						case "get-capabilities":
-							reply({
-								...capabilities,
-								features: [
-									ATTEMPT_SCOPED_START_FEATURE,
-									STATUS_SNAPSHOT_FEATURE,
-									...(authority ? [LIFECYCLE_AUTHORITY_FEATURE] : []),
-									...(options.receipts && instance !== undefined
-										? [CHANGE_RECEIPT_FEATURE]
-										: []),
-									...(options.features ?? []),
-								],
-							});
+						case "get-capabilities": {
+							if (denied) {
+								denied = false;
+								refuse("cerastream.internal");
+								break;
+							}
+							const answerCaps = () =>
+								reply({
+									...capabilities,
+									features: [
+										ATTEMPT_SCOPED_START_FEATURE,
+										STATUS_SNAPSHOT_FEATURE,
+										...(authority ? [LIFECYCLE_AUTHORITY_FEATURE] : []),
+										...(options.receipts && instance !== undefined
+											? [CHANGE_RECEIPT_FEATURE]
+											: []),
+										...(options.features ?? []),
+									],
+								});
+							if (capsSeen) {
+								pendingCaps = answerCaps;
+								capsSeen();
+								capsSeen = undefined;
+							} else answerCaps();
 							break;
+						}
 						case "subscribe-events": {
 							// No topics subscribes to every topic, as the engine does.
 							const topics = (params?.topics as string[] | undefined) ?? [
@@ -296,7 +326,18 @@ export async function authorityEnginePeer(
 							socket.data.status =
 								params?.authority === true ? "authority" : "ordinary";
 							if (params?.snapshot === true) {
-								const send = () => event(socket, frame(socket, true));
+								const send = () => {
+									if (params.authority === true || snapshotLead === undefined)
+										return event(socket, frame(socket, true));
+									const first = {
+										...frame(socket, true),
+										stream_id: snapshotLead,
+									};
+									snapshotLead = undefined;
+									return socket.write(
+										`${eventLine(first)}${eventLine(frame(socket))}`,
+									);
+								};
 								if (params.authority !== true && heldSnapshots !== undefined)
 									heldSnapshots.push(send);
 								else send();
@@ -507,6 +548,45 @@ export async function authorityEnginePeer(
 		},
 		facts: () => facts,
 		connections: () => peers,
+		changeAuthority: (next: boolean) => {
+			authority = next;
+		},
+		open: () => [...sockets].map((s) => s.data.index),
+		closed: (index: number) =>
+			new Promise<void>((resolve) => {
+				if ([...sockets].some((s) => s.data.index === index))
+					closing.set(index, resolve);
+				else resolve();
+			}),
+		rejectCaps: () => {
+			denied = true;
+		},
+		holdCaps: () => {
+			const seen = Promise.withResolvers<void>();
+			capsSeen = seen.resolve;
+			return { seen: seen.promise, release: () => pendingCaps?.() };
+		},
+		pulse: (recovering = false, index = peers) => {
+			for (const socket of sockets)
+				if (socket.data.index === index && socket.data.status === "ordinary")
+					event(socket, {
+						...frame(socket),
+						active_encode: {
+							...settledEncode,
+							...(recovering
+								? {
+										capture: {
+											state: "normal",
+											live_inputs: [],
+											degraded_inputs: [],
+											transition: { kind: "resume", since_ms: 0 },
+											failover_rate_policy: "retime",
+										},
+									}
+								: {}),
+						},
+					});
+		},
 		/** One `config-change` phase to every subscriber, as the engine's bus sends it. */
 		changeEvent: (attemptId: string, phase: string, reason?: string) => {
 			for (const socket of sockets)
@@ -556,6 +636,10 @@ export async function authorityEnginePeer(
 				setFacts(vacantFacts, false);
 				await rename(offline, path);
 			};
+		},
+		/** Deliver two ordinary status frames in one socket write. */
+		pairNextSnapshot: (first: string) => {
+			snapshotLead = first;
 		},
 		/** Hold ordinary status snapshots (a runtime probe's first frame) until released. */
 		holdOrdinarySnapshots: () => {

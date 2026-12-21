@@ -57,6 +57,7 @@ import {
 	startRecoveryUnknown,
 	stopHandbackForClaim,
 } from '$lib/streaming/unresolved-stream-actions.svelte';
+import InlineStartFailures from './InlineStartFailures.svelte';
 
 interface Props {
 	lifecycle: LifecycleState | undefined;
@@ -188,4 +189,5 @@ function handleStop() {
 			{/if}
 		</Button>
 	</div>
+	<InlineStartFailures />
 {/if}

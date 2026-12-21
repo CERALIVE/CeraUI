@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { leaseBackendPort } from "./backend-port.js";
+import type { BoundaryCommand, BoundaryState } from "./launch-boundary.js";
 
 /**
  * Per-worker mock-backend lifecycle for the Playwright e2e suite.
@@ -94,31 +95,34 @@ export interface WorkerBackend {
 	readonly proxySecret: string;
 	readonly streamingMarkerPath: string;
 	mockEngine(): Promise<MockEngineState>;
+	boundary(command: BoundaryCommand): Promise<BoundaryState>;
 	stop(): Promise<void>;
 }
 
-let mockEngineReads = 0;
+let workerRequests = 0;
 
-function readMockEngine(child: ChildProcess): Promise<MockEngineState> {
-	const id = ++mockEngineReads;
+function requestWorker(child: ChildProcess, command?: BoundaryCommand): Promise<unknown> {
+	const id = ++workerRequests;
+	const type = command ? "launch-boundary" : "mock-engine";
 	return new Promise((resolve, reject) => {
 		const timeout = setTimeout(() => {
 			child.off("message", onMessage);
-			reject(new Error("mock engine read timed out"));
-		}, READY_TIMEOUT_MS);
+			reject(new Error(`${type} request timed out`));
+		}, command ? 10_000 : READY_TIMEOUT_MS);
 		const onMessage = (message: unknown) => {
 			if (
 				typeof message !== "object" || message === null ||
-				!("type" in message) || message.type !== "mock-engine" ||
+				!("type" in message) || message.type !== type ||
 				!("id" in message) || message.id !== id
 			)
 				return;
 			clearTimeout(timeout);
 			child.off("message", onMessage);
-			resolve(message as unknown as MockEngineState);
+			if ("error" in message) reject(new Error(String(message.error)));
+			else resolve(message);
 		};
 		child.on("message", onMessage);
-		child.send({ type: "mock-engine", id });
+		child.send({ type, id, command });
 	});
 }
 
@@ -182,7 +186,7 @@ function waitUntilReady(
  * `ips_file` per worker. config.json/auth_tokens.json stay CWD-relative so each
  * worker reads/writes its OWN copy in the state dir.
  */
-function seedSetupJson(stateDir: string): void {
+function seedSetupJson(stateDir: string, launchBoundary: boolean): void {
 	const src = path.join(BACKEND_DIR, "setup.json");
 	if (!fs.existsSync(src)) {
 		throw new Error(`worker backend seed missing: ${src}`);
@@ -197,11 +201,22 @@ function seedSetupJson(stateDir: string): void {
 		}
 	}
 	setup.ips_file = path.join(stateDir, "srtla_ips");
+	if (launchBoundary) {
+		// main checks readability; even a capability probe must never run a host sender.
+		const sender = path.join(stateDir, "inert-sender");
+		fs.writeFileSync(sender, "", { flag: "wx", mode: 0o600 });
+		setup.srtla_path = sender;
+		setup.bind_map_file = path.join(stateDir, "bond.json");
+		setup.cerastream_socket = "/proc/self/cwd/engine.sock";
+		setup.apt_update_enabled = false;
+	}
 	fs.writeFileSync(path.join(stateDir, "setup.json"), JSON.stringify(setup));
 }
 
-function seedStateDir(stateDir: string): void {
-	for (const file of STATE_FILES) {
+function seedStateDir(stateDir: string, launchBoundary: boolean): void {
+	// These workers use only the test password. Never import a pairing, token
+	// store or relay selection from the development checkout.
+	for (const file of launchBoundary ? [] : STATE_FILES) {
 		const src = path.join(BACKEND_DIR, file);
 		if (!fs.existsSync(src)) {
 			throw new Error(
@@ -211,10 +226,9 @@ function seedStateDir(stateDir: string): void {
 		fs.copyFileSync(src, path.join(stateDir, file));
 	}
 	const cfgPath = path.join(stateDir, "config.json");
-	const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<
-		string,
-		unknown
-	>;
+	const cfg: Record<string, unknown> = launchBoundary
+		? {}
+		: JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 	// Scenario mutations (PIN retries/unlock included) are owned by the legacy
 	// mock modem state machine, so worker fixtures must opt out of the production
 	// D-Bus default rather than inheriting an unrelated read-only view.
@@ -226,8 +240,22 @@ function seedStateDir(stateDir: string): void {
 	cfg.kiosk_touch = true;
 	cfg.kiosk_motion = true;
 	cfg.kiosk_performance = "balanced";
+	if (launchBoundary) {
+		Object.assign(cfg, {
+			autostart: false,
+			pipeline: "test",
+			source: "test",
+			asrc: "No audio",
+			srtla_addr: "192.0.2.1",
+			srtla_port: 5000,
+			srt_streamid: "e2e",
+			srt_latency: 2000,
+			delay: 0,
+			max_br: 5000,
+		});
+	}
 	fs.writeFileSync(cfgPath, JSON.stringify(cfg));
-	seedSetupJson(stateDir);
+	seedSetupJson(stateDir, launchBoundary);
 }
 
 function stopChild(child: ChildProcess): Promise<void> {
@@ -246,6 +274,7 @@ function stopChild(child: ChildProcess): Promise<void> {
 }
 
 export interface StartWorkerBackendOptions {
+	launchBoundary?: boolean;
 	/** MOCK_SCENARIO to boot this worker's backend with (default multi-modem-wifi). */
 	scenario?: string;
 	port?: number;
@@ -284,13 +313,25 @@ async function spawnWorkerBackend(
 	const proxySecret = randomBytes(32).toString("hex");
 	fs.mkdirSync(STATE_ROOT, { recursive: true });
 	const stateDir = fs.mkdtempSync(path.join(STATE_ROOT, `${port}-`));
-	seedStateDir(stateDir);
+	seedStateDir(stateDir, options.launchBoundary === true);
 	const streamingMarkerPath = path.join(stateDir, "streaming");
 
 	const logPath = path.join(stateDir, "backend.log");
 	const logFd = fs.openSync(logPath, "w");
 	const childEnv: NodeJS.ProcessEnv = {
-		...process.env,
+		...(options.launchBoundary
+			? {
+					PATH: process.env.PATH,
+					CI: process.env.CI,
+					CERAUI_BUILD_ID: process.env.CERAUI_BUILD_ID,
+					GIT_MASTER: "1",
+					HOME: stateDir,
+					TMPDIR: stateDir,
+					CERALIVE_DEVICE_TYPE: "emulated",
+					CERALIVE_RUN_DIR: stateDir,
+					CERALIVE_FCC_POLICY_PATH: path.join(stateDir, "fcc-policy.json"),
+				}
+			: process.env),
 		NODE_ENV: "development",
 		MOCK_SCENARIO: scenario,
 		PORT: String(port),
@@ -303,9 +344,12 @@ async function spawnWorkerBackend(
 	if (process.env.CI === "true") {
 		childEnv.E2E_WORKER_PROXY_SECRET = proxySecret;
 	} else {
-		delete childEnv.E2E_WORKER_PROXY_SECRET;
+		Reflect.deleteProperty(childEnv, "E2E_WORKER_PROXY_SECRET");
 	}
-	const child = spawn("bun", [BACKEND_ENTRY], {
+	const args = options.launchBoundary
+		? ["--no-env-file", BACKEND_ENTRY, "--launch-boundary"]
+		: [BACKEND_ENTRY];
+	const child = spawn("bun", args, {
 		cwd: stateDir,
 		env: childEnv,
 		stdio: ["ignore", logFd, logFd, "ipc"],
@@ -318,7 +362,11 @@ async function spawnWorkerBackend(
 			...ready,
 			proxySecret,
 			streamingMarkerPath,
-			mockEngine: () => readMockEngine(child),
+			mockEngine: () => requestWorker(child) as Promise<MockEngineState>,
+			boundary: (command) => {
+				if (!options.launchBoundary) throw new Error("launch boundary not enabled");
+				return requestWorker(child, command) as Promise<BoundaryState>;
+			},
 			stop: () => stopChild(child),
 		};
 	} catch (error) {

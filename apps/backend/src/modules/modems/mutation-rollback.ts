@@ -45,6 +45,7 @@ import {
 	deriveModemStableKey,
 	type ModemMutationKind,
 } from "@ceraui/rpc/schemas";
+import { isStreamConfirmedIdle } from "../system/stream-liveness-source.ts";
 import { readMutationUdevExportDb } from "./modem-id-path-source.ts";
 import {
 	assertMutationJournalRevision,
@@ -54,6 +55,16 @@ import {
 export type CapturedState = Readonly<Record<string, unknown>>;
 
 export type RollbackResult = "restored" | "failed" | "unavailable" | "absent";
+
+/** A withheld submission still owes replay. It is not a failed restore. */
+export class ReplayDeferred extends Error {}
+
+export function requireReplayIdle(): true {
+	if (!isStreamConfirmedIdle()) {
+		throw new ReplayDeferred("stream clearance pending");
+	}
+	return true;
+}
 
 export interface MutationRollbackHandler {
 	/** A kind-specific durable witness can supersede generic USB capture. */
@@ -77,6 +88,27 @@ export function registerMutationRollback(
 
 export function clearMutationRollbacks(): void {
 	handlers.clear();
+}
+
+export function hasMutationRollbackForTest(kind: ModemMutationKind): boolean {
+	return handlers.has(kind);
+}
+
+/** Give each fixture its own registration, even when reusing a real handler. */
+export function overrideMutationRollbackForTest(
+	kind: ModemMutationKind,
+	handler: MutationRollbackHandler,
+): Disposable {
+	const previous = handlers.get(kind);
+	const installed = { ...handler };
+	handlers.set(kind, installed);
+	return {
+		[Symbol.dispose]() {
+			if (handlers.get(kind) !== installed) return;
+			if (previous === undefined) handlers.delete(kind);
+			else handlers.set(kind, previous);
+		},
+	};
 }
 
 export interface MutationCaptureDeps {
@@ -164,10 +196,12 @@ export async function rollbackMutation(
 	const revision = mutationJournalRevision();
 	const authoritativeRollback = handlers.get(kind)?.rollbackIfAuthoritative;
 	if (authoritativeRollback) {
+		requireReplayIdle();
 		try {
 			const authoritative = authoritativeRollback(preState);
 			if (authoritative !== undefined) return await authoritative;
-		} catch {
+		} catch (error) {
+			if (error instanceof ReplayDeferred) throw error;
 			return "failed";
 		}
 	}
@@ -180,9 +214,13 @@ export async function rollbackMutation(
 
 	const handler = handlers.get(kind);
 	if (handler === undefined) return "unavailable";
+	// Boot owns the recovery barrier, so ordinary mutation admission would
+	// refuse itself. FCC restores a file only; the other handlers can disrupt links.
+	if (kind !== "fcc-unlock") requireReplayIdle();
 	try {
 		return await handler.rollback(stableKey, preState);
-	} catch {
+	} catch (error) {
+		if (error instanceof ReplayDeferred) throw error;
 		return "failed";
 	}
 }

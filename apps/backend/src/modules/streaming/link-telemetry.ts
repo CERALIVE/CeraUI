@@ -66,6 +66,7 @@ import {
 	bindAdapterLeasesToSender,
 	closeAdapterLeases,
 	confirmAdapterLeases,
+	retainPublicationResource,
 	wireLinkPresentation,
 } from "./adapter-leases.ts";
 import type { BondEntry } from "./bind-map.ts";
@@ -202,19 +203,83 @@ let wifiProofRequired = false;
 // The live subscription's own connection, for a fresh adapter confirmation.
 let liveGetStats: ControlClient["getStats"] | undefined;
 
+/** A dial can return a client after Stop, and a disposer can throw. Keep
+ * both with the publication that issued them, never the next watcher. */
+type TelemetryRelease = () => void | Promise<void>;
+
+class TelemetryResources {
+	private readonly pending = new Set<Promise<void>>();
+	private readonly failed = new Map<TelemetryRelease, unknown>();
+	private readonly clients = new Set<() => void>();
+
+	track(work: Promise<void>) {
+		this.pending.add(work);
+		void work.then(
+			() => this.pending.delete(work),
+			(error: unknown) => {
+				// No release witness for an unexpected failure in cutover.
+				logger.warn("telemetry cutover unconfirmed", { error });
+			},
+		);
+	}
+
+	acquire(close: () => void) {
+		this.clients.add(close);
+		return (subscribed: boolean) => {
+			if (this.clients.delete(close) && !subscribed) this.release(close);
+		};
+	}
+
+	release(close: TelemetryRelease) {
+		const failed = (error: unknown) => {
+			this.failed.set(close, error);
+			logger.warn("telemetry cleanup failed", { error });
+		};
+		try {
+			const result = close();
+			this.failed.delete(close);
+			if (result instanceof Promise) this.track(result.catch(failed));
+		} catch (error) {
+			failed(error);
+		}
+	}
+
+	retire() {
+		for (const close of this.clients) this.release(close);
+		this.clients.clear();
+		if (!this.pending.size && !this.failed.size) return;
+		let retry = false;
+		retainPublicationResource(async () => {
+			if (retry) {
+				for (const close of this.failed.keys()) this.release(close);
+			}
+			retry = true;
+			// A late client can itself submit an asynchronous close.
+			while (this.pending.size) await Promise.all(this.pending);
+			if (this.failed.size) throw this.failed.values().next().value;
+		});
+	}
+}
+
+let telemetryResources = new TelemetryResources();
+
 function setReceiverBond(bond: PairedBond | undefined): void {
 	receiverBond = bond;
 	setIpv6LinkUser("stream", bond !== undefined);
 }
 
-function retireControlSession(): void {
-	setReceiverBond(undefined);
+function retireControlSession(): TelemetryResources {
 	controlSession++;
+	const prior = telemetryResources;
+	telemetryResources = new TelemetryResources();
 	clearTimeout(controlRetry);
 	controlRetry = undefined;
 	liveGetStats = undefined;
-	subscriptionCleanup?.();
+	const cleanup = subscriptionCleanup;
 	subscriptionCleanup = null;
+	if (cleanup) prior.release(cleanup);
+	prior.release(() => setReceiverBond(undefined));
+	return prior;
 }
 // Cleanup for the disposition subscription: the operator band follows the ONE
 // normalized stream for the whole session rather than being re-announced per tick.
@@ -297,7 +362,9 @@ function ingestTelemetry(
 		// The sender's own verdict REPLACES the writer's synthesized one, and it
 		// is the only half that can observe a degraded reload.
 		ingestSenderBindMapReport(telemetry);
-		void confirmAdapterLeases(telemetry.connections, liveGetStats);
+		void confirmAdapterLeases(telemetry.connections, liveGetStats).catch(
+			(error: unknown) => logger.warn("adapter confirmation failed", { error }),
+		);
 		for (const listener of snapshotListeners) {
 			try {
 				listener();
@@ -329,11 +396,13 @@ export function startLinkTelemetry(
 	initialIps: Array<string>,
 	opts: StartLinkTelemetryOptions = {},
 ): void {
-	retireControlSession();
+	const prior = retireControlSession();
 	if (handle) {
-		handle.stop();
+		const old = handle;
 		handle = null;
+		prior.release(() => old.stop());
 	}
+	prior.retire();
 
 	// Fresh process == fresh tlm_id sequence; seed from the spawn-time IP list.
 	// The identity registry is NOT reset here: `publishSrtlaBond` filled it with
@@ -386,6 +455,7 @@ export function startLinkTelemetry(
 
 	if (opts.controlSocket) {
 		const session = controlSession;
+		const resources = telemetryResources;
 		const socketPath = opts.controlSocket;
 		const current = () => session === controlSession;
 		const scheduleRetry = () => {
@@ -396,14 +466,18 @@ export function startLinkTelemetry(
 			}, CONTROL_RETRY_MS).unref();
 		};
 		const connect = () => {
-			void attemptSubscriptionCutover(socketPath, {
-				current,
-				opts,
-				scheduleRetry,
-				resumePoll: () => {
-					if (!handle) startFilePollWatcher(watch, statsFile, watchOpts);
-				},
-			});
+			resources.track(
+				attemptSubscriptionCutover(socketPath, {
+					current,
+					resources,
+					opts,
+					scheduleRetry,
+					resumePoll: () => {
+						if (current() && !handle)
+							startFilePollWatcher(watch, statsFile, watchOpts);
+					},
+				}),
+			);
 		};
 		connect();
 	}
@@ -418,11 +492,16 @@ function startFilePollWatcher(
 ): void {
 	// watchTelemetry's callback gets a TelemetryUpdate ({ data, stale }), not a raw
 	// snapshot — collapse stale ticks to null so ingestTelemetry caches correctly.
-	handle = watch(
+	const session = controlSession;
+	const watcher = watch(
 		statsFile,
-		(update) => ingestTelemetry(update.stale ? null : update.data),
+		(update) => {
+			if (session === controlSession && handle === watcher)
+				ingestTelemetry(update.stale ? null : update.data);
+		},
 		watchOpts,
 	);
+	handle = watcher;
 }
 
 /**
@@ -444,12 +523,14 @@ async function attemptSubscriptionCutover(
 	socketPath: string,
 	session: {
 		opts: StartLinkTelemetryOptions;
+		resources: TelemetryResources;
 		current: () => boolean;
 		scheduleRetry: () => void;
 		resumePoll: () => void;
 	},
 ): Promise<void> {
 	let client: Awaited<ReturnType<ControlClientFactory>> = null;
+	let surrender: ((subscribed: boolean) => void) | undefined;
 	let retained = false;
 	try {
 		const factory = controlClientFactoryOverride ?? createControlClient;
@@ -457,12 +538,16 @@ async function attemptSubscriptionCutover(
 			socketPath,
 			timeoutMs: SRTLA_CONTROL_CONNECT_TIMEOUT_MS,
 		});
-		if (!session.current()) return;
+		if (!session.current()) {
+			if (client) session.resources.release(client.close.bind(client));
+			return;
+		}
 		if (!client) {
 			session.scheduleRetry();
 			return;
 		}
 
+		surrender = session.resources.acquire(client.close.bind(client));
 		const capabilities = await client.getCapabilities();
 		if (!session.current()) return;
 		if (!capabilities) {
@@ -510,7 +595,8 @@ async function attemptSubscriptionCutover(
 				subscriptionCleanup = null;
 				liveGetStats = undefined;
 			}
-			cleanup?.();
+			if (cleanup) session.resources.release(cleanup);
+			if (!session.current()) return;
 			ingestTelemetry(null);
 			session.resumePoll();
 			session.scheduleRetry();
@@ -528,6 +614,10 @@ async function attemptSubscriptionCutover(
 			},
 		);
 		retained = true;
+		if (!session.current()) {
+			session.resources.release(cleanup);
+			return;
+		}
 		if (disconnected) {
 			disconnect();
 			return;
@@ -537,8 +627,9 @@ async function attemptSubscriptionCutover(
 
 		// Subscription confirmed live — retire the redundant file-poll.
 		if (handle) {
-			handle.stop();
+			const old = handle;
 			handle = null;
+			session.resources.release(() => old.stop());
 		}
 		logger.debug("link-telemetry: switched to JSON-RPC subscription path");
 	} catch (err) {
@@ -549,21 +640,29 @@ async function attemptSubscriptionCutover(
 		);
 		session.scheduleRetry();
 	} finally {
-		if (!retained) client?.close();
+		surrender?.(retained);
 	}
 }
 
 /** Stop consuming telemetry (poll + subscription) and clear both registries. */
 export function stopLinkTelemetry(): void {
-	retireControlSession();
-	void closeAdapterLeases();
+	void retireLinkTelemetry().catch((error: unknown) =>
+		logger.warn("link telemetry retirement unconfirmed", { error }),
+	);
+}
+
+/** Launch rollback and Stop must include the old adapter handles in their wait. */
+export async function retireLinkTelemetry(): Promise<void> {
+	const prior = retireControlSession();
 	if (bindMapReportCleanup) {
-		bindMapReportCleanup();
+		const unsubscribe = bindMapReportCleanup;
 		bindMapReportCleanup = null;
+		prior.release(unsubscribe);
 	}
 	if (handle) {
-		handle.stop();
+		const old = handle;
 		handle = null;
+		prior.release(() => old.stop());
 	}
 	lastSnapshot = null;
 	observedActiveLinks = undefined;
@@ -571,9 +670,11 @@ export function stopLinkTelemetry(): void {
 	healthyBond = undefined;
 	lastTickFresh = false;
 	lastReadMs = 0;
-	resetConnIdRegistry();
-	resetBondIdentities();
-	resetSenderBindMapReport();
+	prior.release(resetConnIdRegistry);
+	prior.release(resetBondIdentities);
+	prior.release(resetSenderBindMapReport);
+	prior.retire();
+	await closeAdapterLeases(true);
 }
 
 // Telemetry is live while EITHER source feeds it: the file-poll watcher or the
