@@ -112,4 +112,56 @@ test.describe("picture shape", () => {
 		await page.keyboard.press("Enter");
 		await expect(vertical).not.toBeChecked();
 	});
+
+	// A network input is re-encoded to the shape like any camera, so Live names it
+	// the same way.
+	for (const source of ["rtmp", "srt"] as const) {
+		test(`a ${source} source started vertical reads 1080p vertical on Live`, async ({
+			page,
+			backendRpc,
+		}) => {
+			await backendRpc.call(["network", "setIngestEnabled"], {
+				protocol: source,
+				enabled: true,
+			});
+			await backendRpc.call(["streaming", "setConfig"], {
+				source,
+				picture_shape: "widescreen",
+			});
+			await openLive(page);
+
+			const dialog = await openEncoder(page);
+			await dialog
+				.getByRole("radiogroup", { name: TITLE })
+				.getByRole("radio", { name: VERTICAL })
+				.focus();
+			await page.keyboard.press("Enter");
+			await dialog.getByRole("button", { name: en["dialogs.save"] }).focus();
+			await page.keyboard.press("Enter");
+			await expect(dialog).toHaveCount(0);
+			await expect
+				.poll(async () =>
+					backendRpc.call<{ source?: string; picture_shape?: string }>([
+						"streaming",
+						"getConfig",
+					]),
+				)
+				.toMatchObject({ source, picture_shape: "vertical" });
+
+			const start = page
+				.getByTestId("live-bar")
+				.getByRole("button", { name: en["live.startStream"] });
+			await start.focus();
+			await page.keyboard.press("Enter");
+			await expect(page.getByTestId("live-summary-strip")).toBeVisible({ timeout: 15_000 });
+			// The Start nudge carries only `is_streaming`; a page load reads the full
+			// status snapshot with the engine's active encode.
+			await openLive(page);
+			await expect(
+				page.getByTestId("live-summary-strip").locator('[data-live-value="resolution"]'),
+			).toHaveText(en["live.summary.verticalResolution"].replace("{resolution}", "1080p"));
+
+			await endStream(page);
+		});
+	}
 });

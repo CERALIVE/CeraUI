@@ -84,7 +84,6 @@ export {
 	getMockAudioDevices,
 	getMockBcrpStatus,
 	getMockBitrateData,
-	getMockEncoderInfo,
 	getMockSrtlaStats,
 	getMockSrtStats,
 	injectMockStreamError,

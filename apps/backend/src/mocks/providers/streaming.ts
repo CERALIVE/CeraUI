@@ -1166,33 +1166,11 @@ export function shouldMockStreaming(): boolean {
 }
 
 /**
- * Get mock encoder output info
- */
-export function getMockEncoderInfo() {
-	if (!shouldUseMocks()) {
-		return null;
-	}
-
-	const stats = getStreamingStats();
-	if (!stats.isActive) {
-		return null;
-	}
-
-	return {
-		resolution: "1920x1080",
-		framerate: 30,
-		codec: "h264",
-		profile: "high",
-		bitrate: stats.bitrate,
-		keyframeInterval: 2,
-	};
-}
-
-/**
  * Mock RESOLVED runtime encode (cerastream `active_encode` status field), null
  * when idle. A NETWORK-ingest source (rtmp/srt) reports `input_codec` (RTMP=h264,
  * SRT=h265) since the engine always transcodes it — driving the Live transcode
  * chip in dev; a capture source omits it (older-engine degradation, no chip).
+ * Every source then reports the picture shape that runs ({@link withMockPictureShape}).
  */
 export function getMockActiveEncode(): ActiveEncode | null {
 	if (!shouldUseMocks()) {
@@ -1205,17 +1183,18 @@ export function getMockActiveEncode(): ActiveEncode | null {
 	const origin = sourceId
 		? getSourcesMessage().sources.find((s) => s.id === sourceId)?.origin
 		: undefined;
-	if (origin === "network") {
-		return {
-			codec: "h265",
-			resolution: "1920x1080",
-			framerate: 30,
-			active_input: sourceId,
-			input_codec: sourceId === "srt" ? "h265" : "h264",
-			route_reason: "adaptive-active",
-		};
-	}
-	return withMockPictureShape({ ...FULL_PROFILE_ACTIVE_ENCODE });
+	const encode: ActiveEncode =
+		origin === "network"
+			? {
+					codec: "h265",
+					resolution: "1920x1080",
+					framerate: 30,
+					active_input: sourceId,
+					input_codec: sourceId === "srt" ? "h265" : "h264",
+					route_reason: "adaptive-active",
+				}
+			: { ...FULL_PROFILE_ACTIVE_ENCODE };
+	return withMockPictureShape(encode);
 }
 
 /**
