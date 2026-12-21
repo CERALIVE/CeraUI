@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	resetHarnessConfig,
+	setCameras,
 	setHarnessSource,
 } from "../../../tests/fixtures/preview-config-harness.svelte";
 import PreviewCanvas from "./PreviewCanvas.svelte";
@@ -28,6 +29,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 	return {
 		getCapabilities: () => capsMock.value,
 		getConfig: () => harness.getHarnessConfig(),
+		getSources: harness.getHarnessSources,
 	};
 });
 
@@ -121,6 +123,163 @@ afterEach(() => {
 	resetHarnessConfig();
 	setDocumentHidden(false);
 	vi.unstubAllGlobals();
+});
+
+describe("idle camera return", () => {
+	const camera = { id: "video1", stableId: "usb:A" };
+	const lost = { id: camera.id, lost: true, available: false };
+
+	async function watch(selected: { id: string; stableId?: string } = camera) {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		setHarnessSource(selected.id);
+		setCameras(selected);
+		const view = render(PreviewCanvas, {
+			props: { recoverOnReturn: true, hostActive: true },
+		});
+		await turnOn(view.getByTestId);
+		goLive(FakeWebSocket.instances[0]);
+		await flush();
+		return view;
+	}
+
+	async function fail(reason = "pipeline-failed") {
+		FakeWebSocket.instances.at(-1)?.onmessage?.({
+			data: JSON.stringify({ type: "preview-error", reason }),
+		});
+		await flush();
+	}
+
+	it("requires removal, rejects a node takeover and consumes the retry before dialing", async () => {
+		const view = await watch();
+		await fail();
+		setCameras(camera);
+		await flush();
+		setCameras(lost);
+		await flush();
+		setCameras({ id: camera.id, stableId: "usb:B" });
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(1);
+		expect(view.getByTestId("preview-unavailable").dataset.reason).toBe(
+			"pipelineFailed",
+		);
+		setHarnessSource("video2");
+		await flush();
+		setCameras({ ...camera, id: "video2" });
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+		const retry = FakeWebSocket.instances[1];
+		assert(retry);
+		retry.onopen?.({});
+		expect(retry.sent).toEqual([
+			JSON.stringify({
+				action: "start",
+				tier: "webcodecs",
+				input_id: "video2",
+			}),
+		]);
+		await fail();
+		setCameras();
+		await flush();
+		setCameras({ ...camera, id: "video2" });
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([true, false])("return before error: %s", async (quick) => {
+		const legacy = { id: camera.id };
+		await watch(legacy);
+		setCameras();
+		await flush();
+		if (quick) {
+			setCameras(legacy);
+			await flush();
+		}
+		await fail("source-unavailable");
+		setCameras(legacy);
+		await flush();
+		setCameras(legacy);
+		await flush();
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		expect(FakeWebSocket.instances[0]?.readyState).toBe(3);
+	});
+
+	it.each(["stop", "close", "leave", "reload", "switch", "stream", "busy"])(
+		"does not recover after %s",
+		async (action) => {
+			const view = await watch();
+			await fail(action === "busy" ? "device-busy" : "pipeline-failed");
+			setCameras(lost);
+			await flush();
+			switch (action) {
+				case "stop":
+					await fireEvent.click(view.getByTestId("preview-toggle"));
+					break;
+				case "close":
+					await view.rerender({ hostActive: false });
+					await view.rerender({ hostActive: true });
+					break;
+				case "leave":
+				case "reload":
+					view.unmount();
+					if (action === "reload")
+						render(PreviewCanvas, { props: { recoverOnReturn: true } });
+					break;
+				case "switch":
+					setHarnessSource("video3");
+					await flush();
+					setHarnessSource(camera.id);
+					await flush();
+					break;
+				case "stream":
+					await view.rerender({ recoverOnReturn: false });
+					break;
+			}
+			setCameras(camera);
+			await flush();
+			expect(mintMock).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("cancels a pending recovery mint when the panel closes", async () => {
+		const view = await watch();
+		await fail();
+		setCameras(lost);
+		await flush();
+		const mint = Promise.withResolvers<{ token: string; ttlMs: number }>();
+		mintMock.mockReturnValueOnce(mint.promise);
+		setCameras(camera);
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+		await view.rerender({ hostActive: false });
+		mint.resolve({ token: "late", ttlMs: 30000 });
+		await flush();
+		await view.rerender({ hostActive: true });
+		expect(FakeWebSocket.instances).toHaveLength(1);
+	});
+
+	it("leaves a dropped recovery socket manual instead of scheduling backoff", async () => {
+		vi.useFakeTimers();
+		try {
+			const view = await watch();
+			await fail();
+			setCameras(lost);
+			await flush();
+			setCameras(camera);
+			await flush();
+			const retry = FakeWebSocket.instances[1];
+			assert(retry);
+			retry.onclose?.({ code: 1006 });
+			await vi.advanceTimersByTimeAsync(30_000);
+			await flush();
+			expect(mintMock).toHaveBeenCalledTimes(2);
+			expect(view.getByTestId("preview-unavailable").dataset.reason).toBe(
+				"pipelineFailed",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("PreviewCanvas", () => {

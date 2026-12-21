@@ -9,6 +9,29 @@
  * a real `config` broadcast would.
  */
 let source = $state<string | undefined>(undefined);
+let roster = $state.raw<readonly Camera[]>();
+
+interface Camera {
+	id: string;
+	stableId?: string;
+	lost?: boolean;
+	available?: boolean;
+}
+
+export function setCameras(...rows: Camera[]): void {
+	roster = rows;
+}
+
+export function getHarnessSources() {
+	if (!roster) return undefined;
+	return {
+		sources: roster.map((row) => ({
+			origin: "capture",
+			available: true,
+			...row,
+		})),
+	};
+}
 
 export function setHarnessSource(next: string | undefined): void {
 	source = next;
@@ -20,4 +43,5 @@ export function getHarnessConfig(): { source?: string } {
 
 export function resetHarnessConfig(): void {
 	source = undefined;
+	roster = undefined;
 }

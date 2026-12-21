@@ -100,6 +100,7 @@ function handleToggle(event: Event & { currentTarget: HTMLDetailsElement }) {
 			compact
 			{notice}
 			hostActive={open}
+			recoverOnReturn={!streaming}
 			overlay={open && placement !== undefined ? designer : undefined}
 			titled={false}
 		/>

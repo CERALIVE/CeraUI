@@ -60,9 +60,9 @@ distinct `data-reason` band (or `live`) is rendered.
 | `noVideo` | socket open + `start` sent, no media before the 8s watchdog | media watchdog | re-toggle | yes |
 | `backpressure` | close `4502` with reason `backpressure_overflow` | `handleSocketClose` | re-toggle | yes |
 | `noSourceApplied` | engine failure frame `no-source-applied` | `handleText` | a new confirmed source while enabled, or re-toggle | yes, until either action |
-| `sourceUnavailable` | engine failure frame `source-unavailable` | `handleText` | re-toggle | yes |
+| `sourceUnavailable` | engine failure frame `source-unavailable` | `handleText` | camera return (below) or re-toggle | yes, until either action |
 | `deviceBusy` | engine failure frame `device-busy` | `handleText` | re-toggle | yes |
-| `pipelineFailed` | engine failure frame `pipeline-failed` | `handleText` | re-toggle | yes |
+| `pipelineFailed` | engine failure frame `pipeline-failed` | `handleText` | camera return (below) or re-toggle | yes, until either action |
 | `passthroughActive` | engine failure frame `passthrough-active` | `handleText` | re-toggle | yes |
 | `pausedHidden` | 30s unwatched (see below) | viewer-liveness effect | **resume / re-view** | until-resume |
 
@@ -87,6 +87,27 @@ never reached its band — the operator sat on "Connecting…" and then the misl
 ladder event rather than a band (it degrades WebRTC to the next rung, §ADR-0006 §4);
 every other reason is terminal and additionally tears the WebRTC session down so the
 armed signaling deadline cannot overwrite the band with a bogus fallback.
+
+### One fresh start when an idle camera returns
+
+Only the idle `PreviewDisclosure` opts in. While the toggle is on and the
+panel stays open, remember the selected capture row's `stableId` before it
+disappears. A `lost` row or a missing row in a received `sources` snapshot
+confirms removal. A missing snapshot, signal change or error alone does not.
+The selected row must return available with the same stable ID, even if
+`config.source` migrated first. Without a stable ID, require the same source.
+This is a UI match, not verification of hardware at open time.
+
+The error and removal can arrive in either order, even if the camera is
+already back by the time the error arrives. A replug missed entirely by
+the roster stays manual. Consume the return before starting from the top
+tier with a fresh token, just like Start preview. No timer or repeated
+snapshot earns another start. A failed attempt stays manual until the
+operator starts again. A working picture can recover from a new removal.
+
+Stop, closing the panel (even within the 30s grace period), leaving the
+view, reload, selecting another camera or entering the streaming cockpit
+discards recovery. Reopening the panel does not restore it.
 
 ## Reconnect budget
 

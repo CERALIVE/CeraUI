@@ -193,8 +193,9 @@ export function engineFailureBand(
 
 /**
  * Bands that represent a TERMINAL preview state: the socket is (or should be)
- * closed and there is nothing left to dial until the operator re-toggles or
- * resumes. `PreviewCanvas` never schedules a reconnect out of these. `pausedHidden`
+ * closed). `PreviewCanvas` never schedules a timed reconnect out of these.
+ * A confirmed selection can clear `noSourceApplied`; a confirmed camera return
+ * can clear `sourceUnavailable` or `pipelineFailed` once in the idle panel. `pausedHidden`
  * is terminal-until-resume; `noVideo` is terminal-until-retoggle. The connecting
  * bound-exit invariant (every non-live path leaves `connecting` within ≤10s) is
  * proven against this set.

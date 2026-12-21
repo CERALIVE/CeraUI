@@ -27,6 +27,7 @@ let pageWs: WebSocketRoute | null = null;
 // Each new `/preview` WebSocket connection increments this — a redial is proven by
 // the count going from 1 (initial) to 2 (after the source change).
 let previewDials = 0;
+let previewSocket: WebSocketRoute | undefined;
 let holdSetConfig = false;
 let heldSetConfigId: string | number | null = null;
 let heldSetConfigInput: Record<string, unknown> | null = null;
@@ -144,6 +145,7 @@ test.describe('C4 preview follows the applied source', () => {
 
 		pageWs = null;
 		previewDials = 0;
+		previewSocket = undefined;
 		holdSetConfig = false;
 		heldSetConfigId = null;
 		heldSetConfigInput = null;
@@ -159,6 +161,7 @@ test.describe('C4 preview follows the applied source', () => {
 		await page.routeWebSocket(/:(3002|31\d\d|6173)/, (ws) => {
 			if (ws.url().includes('/preview')) {
 				previewDials += 1;
+				previewSocket = ws;
 				mockPreviewSocket(ws);
 				return;
 			}
@@ -208,6 +211,22 @@ test.describe('C4 preview follows the applied source', () => {
 		await page.goto('/');
 		await ensureAuthenticated(page);
 		await navigateTo(page, 'live');
+	});
+
+	test('an open idle preview starts once when the selected USB camera returns', async ({ page }) => {
+		const camera = { ...CAP_USB, stableId: 'usb:A' };
+		serverConfig({ source: 'video1' });
+		sendSources([camera]);
+		const preview = page.getByTestId('preview');
+		await page.getByTestId('preview-toggle').click();
+		await expect(preview).toHaveAttribute('data-status', 'waiting');
+		previewSocket?.send(JSON.stringify({ type: 'preview-error', reason: 'pipeline-failed' }));
+		await expect(page.getByTestId('preview-unavailable')).toHaveAttribute('data-reason', 'pipelineFailed');
+		sendSources([]);
+		sendSources([camera]);
+		sendSources([camera]);
+		await expect(preview).toHaveAttribute('data-status', 'waiting');
+		expect(previewDials).toBe(2);
 	});
 
 	test('selecting a different source closes the preview socket and redials', async ({
