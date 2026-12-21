@@ -2284,6 +2284,44 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 		expect(h265.getAttribute("aria-checked")).toBe("true");
 	});
 
+	it("an older successful MJPEG save cannot settle a newer H.265 pick", async () => {
+		const camera: CaptureStreamSource = {
+			...DUAL_FORMAT,
+			inputModes: [
+				...(DUAL_FORMAT.inputModes ?? []),
+				{
+					inputMode: "uvc_h265",
+					mediaType: "video/x-h265",
+					pipelineId: "libuvch265",
+					modes: DUAL_CODEC.modes.slice(0, 1),
+				},
+			],
+		};
+		const older = Promise.withResolvers<unknown>();
+		const newer = Promise.withResolvers<unknown>();
+		setConfig
+			.mockReturnValueOnce(older.promise)
+			.mockReturnValueOnce(newer.promise);
+		const { getByTestId, rerender } = mount({
+			sources: sourcesMsg([camera]),
+			config: { source: camera.id, input_mode: "uvc_h264" },
+		});
+		const h265 = getByTestId("source-mode-usb-modes-uvc_h265");
+		await fireEvent.click(getByTestId(MJPEG));
+		await fireEvent.click(h265);
+
+		older.resolve({ success: true, applied: { input_mode: "mjpeg" } });
+		await older.promise;
+		await tick();
+		expect(getFieldState("input_mode")).toBe("applying");
+		expect(h265.getAttribute("aria-checked")).toBe("true");
+
+		await rerender({ config: { source: camera.id, input_mode: "uvc_h265" } });
+		newer.resolve({ success: true, applied: { input_mode: "uvc_h265" } });
+		await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+		expect(h265.getAttribute("aria-checked")).toBe("true");
+	});
+
 	it("a rejected format change surfaces a calm error and reverts the lock", async () => {
 		setConfig.mockImplementationOnce(
 			async () =>
