@@ -1075,6 +1075,9 @@ $effect(() => {
 	}
 	if (!row || capture?.lost) watched.removed = true;
 	if (!present || (watched.stableId && watched.stableId !== capture.stableId)) return;
+	// A local scan can restore identity before list-devices sees the camera.
+	// Both explicit signal verdicts prove the engine listed it, even without caps.
+	if (capture.signal !== 'present' && capture.signal !== 'absent') return;
 	watched.stableId ||= capture.stableId;
 	if (!watched.removed || status !== 'idle') return;
 	if (closeReason !== 'pipelineFailed' && closeReason !== 'sourceUnavailable') return;

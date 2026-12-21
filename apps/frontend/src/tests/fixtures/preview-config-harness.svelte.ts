@@ -8,15 +8,12 @@
  * delegate here and a `setHarnessSource(...)` call re-runs the effect exactly like
  * a real `config` broadcast would.
  */
+import type { CaptureStreamSource } from "@ceraui/rpc/schemas";
+
 let source = $state<string | undefined>(undefined);
 let roster = $state.raw<readonly Camera[]>();
 
-interface Camera {
-	id: string;
-	stableId?: string;
-	lost?: boolean;
-	available?: boolean;
-}
+type Camera = Pick<CaptureStreamSource, "id"> & Partial<CaptureStreamSource>;
 
 export function setCameras(...rows: Camera[]): void {
 	roster = rows;
@@ -28,6 +25,7 @@ export function getHarnessSources() {
 		sources: roster.map((row) => ({
 			origin: "capture",
 			available: true,
+			...(row.lost ? {} : { signal: "present" }),
 			...row,
 		})),
 	};

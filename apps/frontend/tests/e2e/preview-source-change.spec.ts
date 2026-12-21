@@ -214,7 +214,7 @@ test.describe('C4 preview follows the applied source', () => {
 	});
 
 	test('an open idle preview starts once when the selected USB camera returns', async ({ page }) => {
-		const camera = { ...CAP_USB, stableId: 'usb:A' };
+		const camera = { ...CAP_USB, stableId: 'usb:A', signal: 'present' };
 		serverConfig({ source: 'video1' });
 		sendSources([camera]);
 		const preview = page.getByTestId('preview');
@@ -223,6 +223,7 @@ test.describe('C4 preview follows the applied source', () => {
 		previewSocket?.send(JSON.stringify({ type: 'preview-error', reason: 'pipeline-failed' }));
 		await expect(page.getByTestId('preview-unavailable')).toHaveAttribute('data-reason', 'pipelineFailed');
 		sendSources([]);
+		sendSources([{ ...camera, signal: 'unknown', modes: [] }]);
 		sendSources([camera]);
 		sendSources([camera]);
 		await expect(preview).toHaveAttribute('data-status', 'waiting');

@@ -129,7 +129,9 @@ describe("idle camera return", () => {
 	const camera = { id: "video1", stableId: "usb:A" };
 	const lost = { id: camera.id, lost: true, available: false };
 
-	async function watch(selected: { id: string; stableId?: string } = camera) {
+	async function watch(
+		selected: Parameters<typeof setCameras>[number] = camera,
+	) {
 		vi.stubGlobal("VideoDecoder", DecoderStub);
 		vi.stubGlobal("WebSocket", FakeWebSocket);
 		setHarnessSource(selected.id);
@@ -149,6 +151,44 @@ describe("idle camera return", () => {
 		});
 		await flush();
 	}
+
+	it.each(["present", "absent"] as const)(
+		"waits through the remembered MJPEG row for the engine verdict: %s",
+		async (signal) => {
+			const capture = {
+				id: "/dev/video4",
+				devicePath: "/dev/video4",
+				displayName: "RØDE HDMI to USB-C: RØDE HDMI",
+				kind: "mjpeg" as const,
+				pipelineId: "usb_mjpeg",
+				modes: [],
+			};
+			const selected = { ...capture, stableId: camera.stableId };
+			const mode = {
+				width: 1920,
+				height: 1080,
+				framerates: [30],
+				media_type: "video/x-raw",
+			};
+			const view = await watch({ ...selected, modes: [mode] });
+			await fail();
+			setCameras({ ...capture, lost: true, available: false });
+			await flush();
+			setCameras({ ...selected, available: true, signal: "unknown" });
+			await flush();
+			expect(mintMock).toHaveBeenCalledTimes(1);
+			expect(view.getByTestId("preview-unavailable").dataset.reason).toBe(
+				"pipelineFailed",
+			);
+			const modes = signal === "present" ? [mode] : [];
+			setCameras({ ...selected, signal, modes });
+			await flush();
+			setCameras({ ...selected, signal, modes });
+			await flush();
+			expect(mintMock).toHaveBeenCalledTimes(2);
+			expect(FakeWebSocket.instances).toHaveLength(2);
+		},
+	);
 
 	it("requires removal, rejects a node takeover and consumes the retry before dialing", async () => {
 		const view = await watch();

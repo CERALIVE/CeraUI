@@ -96,7 +96,11 @@ disappears. A `lost` row or a missing row in a received `sources` snapshot
 confirms removal. A missing snapshot, signal change or error alone does not.
 The selected row must return available with the same stable ID, even if
 `config.source` migrated first. Without a stable ID, require the same source.
-This is a UI match, not verification of hardware at open time.
+The local scan can restore `available` and a remembered ID before the engine
+lists the camera. Keep waiting while `signal` is `unknown` or omitted.
+`fromEngineDevice` stamps every engine-listed device, including raw/MJPEG,
+with `present` for nonempty caps or `absent` for empty or missing caps.
+Either confirms enumeration, not a working picture or identity at open time.
 
 The error and removal can arrive in either order, even if the camera is
 already back by the time the error arrives. A replug missed entirely by
