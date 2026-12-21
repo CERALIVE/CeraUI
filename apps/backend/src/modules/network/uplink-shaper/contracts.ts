@@ -1,4 +1,5 @@
 import { UPLINK_MARK_MASK } from "../uplink-steering/contracts.ts";
+import type { CollisionShapingInputs } from "../uplink-steering/state-builder.ts";
 
 export const SHAPER_CONFIG = {
 	tickMs: 5_000,
@@ -20,24 +21,29 @@ export const SHAPER_CONFIG = {
 export const SHAPER_OWNERSHIP_PATH =
 	"/run/ceralive/uplink-shaper-roots.json" as const;
 
+export const COLLISION_ROOT = "ca01:" as const;
+
 export type ShaperMode = "idle" | "streaming";
 export type ShaperAlgorithm = "cake" | "htb-fq_codel";
 
 export interface SharedShaperUplink {
 	readonly identity: string;
 	readonly ifname: string;
-	readonly mark: number;
+	readonly mark?: number;
 }
 
 export interface ShapedUplink {
 	readonly ifname: string;
-	readonly mark: number;
+	readonly mark?: number;
 	readonly capBps: number;
 }
 
 export interface ShaperApplyRequest {
 	readonly mode: ShaperMode;
 	readonly uplinks: readonly ShapedUplink[];
+	readonly collision?: CollisionShapingInputs;
+	readonly streamKey?: string | undefined;
+	readonly currentStream?: (() => boolean) | undefined;
 }
 
 export interface ShaperTelemetry {
@@ -51,6 +57,9 @@ export interface ShaperUpdate {
 	readonly streaming: boolean;
 	readonly sharedUplinks: readonly SharedShaperUplink[];
 	readonly telemetry: readonly ShaperTelemetry[];
+	readonly collision?: CollisionShapingInputs;
+	readonly streamKey?: string | undefined;
+	readonly currentStream?: (() => boolean) | undefined;
 }
 
 export type ShaperUnavailableReason =
@@ -59,8 +68,12 @@ export type ShaperUnavailableReason =
 export class ShaperUnavailableError extends Error {
 	readonly reason: ShaperUnavailableReason;
 
-	constructor(reason: ShaperUnavailableReason, detail?: string) {
-		super(detail ?? reason);
+	constructor(
+		reason: ShaperUnavailableReason,
+		detail?: string,
+		options?: ErrorOptions,
+	) {
+		super(detail ?? reason, options);
 		this.name = "ShaperUnavailableError";
 		this.reason = reason;
 	}

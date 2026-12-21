@@ -376,6 +376,10 @@ export type ProfileRestart = {
 
 export type StreamSessionOrchestrator = {
 	readonly streamLiveness: () => "streaming" | "idle" | "unknown";
+	readonly streamRun: () => {
+		readonly serial: number;
+		readonly binding?: Pick<BoundStream, "instance" | "id"> | undefined;
+	};
 	readonly start: (request: StreamStartRequest) => Promise<SessionStartResult>;
 	readonly stop: (cause: StreamStopCause) => Promise<StopResult>;
 	/** A press, and whether the Stop it joined was admitted on an authority peer. */
@@ -441,6 +445,7 @@ export function createStreamSessionOrchestrator(
 		};
 	};
 	let stream: StreamRun = {};
+	let streamSerial = 0;
 	const finishLegacyApply = (
 		run: StreamRun,
 		outcome: Omit<ConfigChangeState, "attemptId"> = { phase: "retired" },
@@ -454,6 +459,7 @@ export function createStreamSessionOrchestrator(
 	const newStream = () => {
 		const retired = stream;
 		stream = {};
+		streamSerial++;
 		if (retired.capture !== undefined) cancelTimeout(retired.capture.timer);
 		for (const parked of [retired.capture?.parked, retired.queuedStop]) {
 			parked?.cancelDeadline();
@@ -2227,6 +2233,7 @@ export function createStreamSessionOrchestrator(
 
 	return {
 		streamLiveness: ownership.streamLiveness,
+		streamRun: () => ({ serial: streamSerial, binding: stream.live?.binding }),
 		start,
 		stop,
 		stopForCaller: (cause) => press(cause),
@@ -2258,6 +2265,7 @@ const productionOrchestrator = createStreamSessionOrchestrator(
 	streamSessionProductionDeps,
 );
 bindStreamLiveness(productionOrchestrator.streamLiveness);
+export const getStreamRun = productionOrchestrator.streamRun;
 
 export function startStreamSession(
 	request: StreamStartRequest,

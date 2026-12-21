@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AddonDescriptorSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
+import * as runner from "../helpers/run.ts";
 import { UplinkShaperApplier } from "../modules/network/uplink-shaper/applier.ts";
 import * as sharing from "../modules/network/uplink-sharing.ts";
 import * as steering from "../modules/network/uplink-steering/state-builder.ts";
-import * as lifecycle from "../modules/streaming/stream-lifecycle-status.ts";
 import * as detection from "../modules/system/device-detection.ts";
+import * as liveness from "../modules/system/stream-liveness-source.ts";
 import {
 	installAddonProcedure,
 	resetAddonProcedureDeps,
@@ -65,7 +66,7 @@ afterEach(() => {
 	fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("ambiguous ownership permits zero shaper teardown commands, including retry", async () => {
+test("ambiguous shaper ownership permits zero tc commands, including retry", async () => {
 	// Given a contradictory stored root and empty current sharing topology.
 	fs.writeFileSync(
 		join(root, "run/ceralive/uplink-shaper-roots.json"),
@@ -82,14 +83,18 @@ test("ambiguous ownership permits zero shaper teardown commands, including retry
 			return "";
 		},
 	);
-	const live = spyOn(lifecycle, "getStreamLifecycleState").mockReturnValue(
+	const live = spyOn(liveness, "getStreamLiveness").mockReturnValue(
 		"streaming",
 	);
+	const nft = spyOn(runner, "runWithStdin").mockResolvedValue("");
+	const inventory = spyOn(runner, "run").mockResolvedValue("");
 	restores.push(
 		() => real.mockRestore(),
 		() => desired.mockRestore(),
 		() => effects.mockRestore(),
 		() => live.mockRestore(),
+		() => nft.mockRestore(),
+		() => inventory.mockRestore(),
 	);
 	const runtime = await import(
 		`../modules/network/uplink-shaper/runtime.ts?authority=${encodeURIComponent(root)}`

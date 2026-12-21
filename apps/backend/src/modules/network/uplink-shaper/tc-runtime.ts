@@ -11,6 +11,7 @@ export async function readRootQdisc(ifname: string): Promise<RootQdisc> {
 		throw new ShaperUnavailableError(
 			"qdisc_inventory_failed",
 			error instanceof Error ? error.message : String(error),
+			{ cause: error },
 		);
 	}
 }
@@ -26,7 +27,10 @@ export function parseRootQdisc(output: string): RootQdisc {
 	);
 }
 
-export async function readClientBacklog(ifname: string): Promise<number> {
+export async function readClientBacklog(
+	ifname: string,
+	root: string = SHAPER_CONFIG.rootHandle,
+): Promise<number> {
 	const output = await applyTrafficControl([
 		"-s",
 		"qdisc",
@@ -34,7 +38,7 @@ export async function readClientBacklog(ifname: string): Promise<number> {
 		"dev",
 		ifname,
 		"parent",
-		`${SHAPER_CONFIG.rootHandle}2`,
+		`${root}2`,
 	]);
 	return parseBacklogBytes(output);
 }
