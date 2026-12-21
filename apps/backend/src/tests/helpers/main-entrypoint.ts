@@ -2,8 +2,12 @@ import { readFileSync } from "node:fs";
 import { parseAst } from "rolldown/parseAst";
 import { transformSync } from "rolldown/utils";
 
-/** Accepts any call or property read; stands in for imports a test ignores. */
-const inert: unknown = new Proxy(() => inert, {
+/** A regular function returns the same stand-in with or without `new`. */
+function ignoredImport(): unknown {
+	return inert;
+}
+
+const inert: unknown = new Proxy(ignoredImport, {
 	get: (_target, key) => {
 		if (key === "then") return undefined;
 		if (key === Symbol.toPrimitive) return () => 0;

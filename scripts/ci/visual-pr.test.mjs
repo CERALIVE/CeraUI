@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { file, Glob, YAML } from 'bun';
@@ -11,6 +19,38 @@ const expression = (body) => `${'$' + '{{'} ${body} }}`;
 const workflow = YAML.parse(
 	await file(new URL('../../.github/workflows/build-check.yml', import.meta.url)).text(),
 );
+
+test.each([0, 17])('visual worker state survives comparison exit %i as an artifact', (status) => {
+	const dir = mkdtempSync(join(tmpdir(), 'visual-state-'));
+	try {
+		mkdirSync(join(dir, 'apps/frontend'), { recursive: true });
+		mkdirSync(join(dir, 'dist/ci-runtime/usr/bin'), { recursive: true });
+		writeFileSync(join(dir, 'dist/ci-runtime/usr/bin/srtla_send'), '');
+		for (const name of ['bun', 'node', 'curl']) {
+			writeFileSync(join(dir, name), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o700 });
+		}
+		const script = new URL('./run-visual-pr.sh', import.meta.url).pathname;
+		const probe = `
+			test "$(stat -c %a "$CERAUI_VISUAL_WORKERS")" = 700
+			test "$(dirname "$CERAUI_VISUAL_WORKERS")" = /tmp
+			printf %s "$CERAUI_VISUAL_WORKERS" > "$CERAUI_VISUAL_WORKERS/receipt"
+			exit ${status}
+		`;
+		const run = spawnSync('bash', [script, 'bash', '-euc', probe], {
+			cwd: dir,
+			env: { PATH: `${dir}:/usr/bin:/bin` },
+			encoding: 'utf8',
+		});
+		expect(run.status, run.stderr).toBe(status);
+		const artifacts = join(dir, 'apps/frontend/test-results/worker-backends');
+		const runs = readdirSync(artifacts);
+		expect(runs).toHaveLength(1);
+		const prior = readFileSync(join(artifacts, runs[0], 'receipt'), 'utf8');
+		expect(existsSync(prior)).toBe(false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 test('the PR comparison command forbids retries and snapshot writes with the locked browser version', async () => {
 	const root = new URL('../../', import.meta.url);

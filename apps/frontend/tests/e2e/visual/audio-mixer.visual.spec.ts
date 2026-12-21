@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { isBackendSocket } from "../helpers/backend-socket.js";
 
 import type { Page } from '@playwright/test';
@@ -123,11 +125,16 @@ test.describe('@visual audio mixer', () => {
 		await expect(card).toHaveScreenshot('audio-mixer-idle.png', { maxDiffPixels: 100 });
 	});
 
-	test('@visual live — a mix session', { tag: ['@visual', '@desktop-only'] }, async ({ page }) => {
+	test('@visual live — a mix session', { tag: ['@visual', '@desktop-only'] }, async ({ page, workerBackend }) => {
+		const marker = workerBackend.streamingMarkerPath;
+		if (process.env.CERAUI_VISUAL_WORKERS) {
+			expect(dirname(dirname(marker))).toBe(process.env.CERAUI_VISUAL_WORKERS);
+		}
 		await idleWithTwoInputs(page);
 		await page.getByTestId('live-bar').getByRole('button', { name: 'Start stream' }).click();
 		const card = page.getByTestId('live-cockpit').getByTestId('audio-card');
 		await expect(card.getByTestId('audio-mixer-next-start')).toBeVisible({ timeout: 15_000 });
+		expect(existsSync(marker)).toBe(true);
 		await expect(page.getByTestId(`audio-strip-gain-${MAIN}`).getByRole('slider')).toBeEnabled();
 		// The idle-to-live swap leaves a timing-dependent scroll offset; frame the card
 		// from its top so every run captures the same pixels.

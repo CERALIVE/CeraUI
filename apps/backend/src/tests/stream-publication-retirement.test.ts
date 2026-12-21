@@ -312,7 +312,11 @@ test.each([
 			test6: { ...row, ipv6: v6 },
 		});
 		using _identity = spyOn(identity, "describeBondEntry").mockImplementation(
-			(iface, ip) => ({ iface, ip, linkId: `lnk_${iface}` }),
+			(iface, ip) => {
+				if (iface === "lo") return { iface, ip, linkId: "lnk_lo" };
+				if (iface === "test6") return { iface, ip, linkId: "lnk_test6" };
+				throw new Error(`Unexpected fixture interface: ${iface}`);
+			},
 		);
 		using _route = spyOn(commands, "run").mockImplementation(
 			async (cmd, args) => {

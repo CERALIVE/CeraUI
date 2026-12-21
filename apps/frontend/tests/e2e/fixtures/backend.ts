@@ -70,11 +70,10 @@ function passwordHash(): string {
 	return cachedPasswordHash;
 }
 
-/** State root lives under the gitignored repo-local test-results dir (Rule D). */
-const STATE_ROOT = path.resolve(
-	import.meta.dirname,
-	"../../../test-results/worker-backends",
-);
+// The visual container collects its private worker root into test-results on exit.
+const STATE_ROOT =
+	process.env.CERAUI_VISUAL_WORKERS ??
+	path.resolve(import.meta.dirname, "../../../test-results/worker-backends");
 
 type MockStart = NonNullable<
 	ReturnType<typeof import("../../../../backend/src/mocks/mock-service.js").getMockState>["engineStart"]

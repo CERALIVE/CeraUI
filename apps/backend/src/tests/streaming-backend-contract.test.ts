@@ -5,6 +5,7 @@ import type {
 	CerastreamClient,
 	EventParams,
 	StartResult,
+	StartWriteGate,
 } from "@ceraui/cerastream";
 import {
 	ATTEMPT_SCOPED_START_FEATURE,
@@ -25,6 +26,7 @@ import {
 	createLaunchTransaction,
 	type LaunchDeadlineTimers,
 } from "../modules/streaming/launch-transaction.ts";
+import type { RawRequestClient } from "../modules/streaming/raw-request.ts";
 import { START_PHASE_DEADLINES_MS } from "../modules/streaming/start-lifecycle-timing.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
 import type {
@@ -74,7 +76,7 @@ const silentLogger: CerastreamBackendDeps["logger"] = {
 };
 
 interface FakeClientHarness {
-	client: CerastreamClient;
+	client: CerastreamClient & RawRequestClient;
 	calls: Array<{ op: string; params?: unknown }>;
 	readonly subscribed: Promise<void>;
 	readonly started: Promise<void>;
@@ -93,20 +95,23 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 	let listener: ((event: EventParams) => void) | undefined;
 	let resolveSubscribed: (() => void) | undefined;
 	let resolveStarted: (() => void) | undefined;
-	let rejectStartOnClose: ((error: Error) => void) | undefined;
-	let rejectStopOnClose: ((error: Error) => void) | undefined;
-	const startClosed =
-		options.startGate === undefined
-			? undefined
-			: new Promise<never>((_resolve, reject) => {
-					rejectStartOnClose = reject;
-				});
-	const stopClosed =
-		options.stopGate === undefined
-			? undefined
-			: new Promise<never>((_resolve, reject) => {
-					rejectStopOnClose = reject;
-				});
+	const closed = deferred<void>();
+	let isClosed = false;
+	const closedError = () =>
+		new CerastreamConnectionError("client closed", undefined, "closed");
+	const stop = async (params: unknown, beforeWrite?: StartWriteGate) => {
+		// Rollback can attempt Stop after the launch socket has already closed.
+		calls.push({ op: "stop", params });
+		if (isClosed) throw closedError();
+		beforeWrite?.();
+		if (options.stopGate === undefined) return { state: "idle" } as const;
+		return await Promise.race([
+			options.stopGate,
+			closed.promise.then(() => {
+				throw closedError();
+			}),
+		]);
+	};
 	const subscribed = new Promise<void>((resolve) => {
 		resolveSubscribed = resolve;
 	});
@@ -116,7 +121,7 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 	const unexpected = (method: keyof CerastreamClient) => async () => {
 		throw new Error(`Unexpected fixture call: ${method}`);
 	};
-	const client: CerastreamClient = {
+	const client: CerastreamClient & RawRequestClient = {
 		hello: {
 			protocol: "cerastream-ipc/1",
 			schema_version: "test",
@@ -129,17 +134,31 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 			beforeWrite?.();
 			calls.push({ op: "start", params });
 			resolveStarted?.();
-			if (options.startGate !== undefined && startClosed !== undefined) {
-				return await Promise.race([options.startGate, startClosed]);
+			if (options.startGate !== undefined) {
+				return await Promise.race([
+					options.startGate,
+					closed.promise.then(() => {
+						throw new Error("client_closed");
+					}),
+				]);
 			}
 			return options.startResult ?? { session_id: "s1", state: "streaming" };
 		},
-		stop: async (params) => {
-			calls.push({ op: "stop", params });
-			if (options.stopGate !== undefined && stopClosed !== undefined) {
-				return await Promise.race([options.stopGate, stopClosed]);
+		stop: (params) => stop(params),
+		rawRequest: async (method, params, beforeWrite) => {
+			if (method === "stop") return stop(params, beforeWrite);
+			calls.push({ op: method, params });
+			if (method === "switch-audio") {
+				const p = params as {
+					audio_input_id: string;
+					mode?: "manual" | "auto";
+				};
+				return {
+					active_audio_input: p.audio_input_id,
+					mode: p.mode ?? "manual",
+				};
 			}
-			return { state: "idle" };
+			return {};
 		},
 		reloadConfig: async (params) => {
 			calls.push({ op: "reload-config", params });
@@ -225,22 +244,9 @@ function makeFakeClient(options: FakeClientOptions = {}): FakeClientHarness {
 		},
 		close: async () => {
 			calls.push({ op: "close" });
-			const closed = new Error("client_closed");
-			rejectStartOnClose?.(closed);
-			rejectStopOnClose?.(closed);
+			isClosed = true;
+			closed.resolve();
 		},
-	};
-	// The backend still dispatches `switch-audio` through raw JSON-RPC.
-	(client as unknown as Record<string, unknown>).rawRequest = async (
-		method: string,
-		params?: unknown,
-	) => {
-		calls.push({ op: method, params });
-		if (method === "switch-audio") {
-			const p = params as { audio_input_id: string; mode?: "manual" | "auto" };
-			return { active_audio_input: p.audio_input_id, mode: p.mode ?? "manual" };
-		}
-		return {};
 	};
 	return {
 		client,
@@ -397,6 +403,26 @@ describe("engine selection", () => {
 	});
 });
 
+test.each(["before", "after"] as const)(
+	"fake raw Stop distinguishes closure %s the write from an Idle reply",
+	async (order) => {
+		const gate = deferred<{ state: "idle" }>();
+		const { client, calls } = makeFakeClient({ stopGate: gate.promise });
+		let writes = 0;
+		if (order === "before") await client.close();
+
+		const reply = client.rawRequest("stop", undefined, () => {
+			writes++;
+		});
+		if (order === "after") await client.close();
+
+		await expect(reply).rejects.toBeInstanceOf(CerastreamConnectionError);
+		await expect(reply).rejects.toMatchObject({ code: "closed" });
+		expect(writes).toBe(order === "before" ? 0 : 1);
+		expect(calls.filter(({ op }) => op === "stop")).toHaveLength(1);
+	},
+);
+
 // ---------------------------------------------------------------------------
 // CerastreamBackend behavioural contract (real backend + fake IPC client).
 // ---------------------------------------------------------------------------
@@ -486,7 +512,9 @@ describe("CerastreamBackend behavioural contract", () => {
 			configPath: "/tmp/cerastream-contract.json",
 			logger: silentLogger,
 		});
-		const stopTimers: Array<() => void> = [];
+		const stopDeadline = deferred<() => void>();
+		const firstLaunch = deferred<{ result: Promise<void> }>();
+		const runtime = deferred<"idle">();
 		const launchTimers: Array<{ callback: () => void; delayMs: number }> = [];
 		let streaming = false;
 		let nextAttempt = 0;
@@ -504,7 +532,7 @@ describe("CerastreamBackend behavioural contract", () => {
 					if (!backend.stop(resolve, reject)) resolve();
 					expect(generation).toBeGreaterThan(0);
 				}),
-			queryRuntime: async () => "idle",
+			queryRuntime: () => runtime.promise,
 			stopDeadlineMs: 12,
 			retryPolicy: {
 				maxAttempts: 1,
@@ -515,8 +543,8 @@ describe("CerastreamBackend behavioural contract", () => {
 			},
 			now: () => 10,
 			scheduleTimeout: (callback) => {
-				stopTimers.push(callback);
-				return stopTimers.length;
+				stopDeadline.resolve(callback);
+				return 1;
 			},
 			cancelTimeout: () => undefined,
 			scheduleLaunchDeadline: (callback, delayMs) => {
@@ -527,16 +555,29 @@ describe("CerastreamBackend behavioural contract", () => {
 		});
 		const launch = () => backend.start(STREAM_CONFIG, RUN_OPTS);
 
-		const first = orchestrator.start({ origin: "ui", launch });
+		const first = orchestrator.start({
+			origin: "ui",
+			launch: () => {
+				const result = launch();
+				firstLaunch.resolve({ result });
+				return result;
+			},
+		});
 		await dead.started;
 		launchTimers.find(({ delayMs }) => delayMs === 10)?.callback();
-		await Bun.sleep(0);
-		stopTimers.shift()?.();
+		(await stopDeadline.promise)();
 		expect(await first).toMatchObject({ result: "failed" });
 		expect(streaming).toBe(false);
 		expect(orchestrator.snapshot().state).toBe("reconciling");
+		await expect((await firstLaunch.promise).result).rejects.toMatchObject({
+			failure: { phase: "start-rpc" },
+		});
 		await backend.settle();
-		expect(await orchestrator.reconcile()).toBe("idle");
+		// Retirement can start its own read. Hold Idle until cleanup is observable.
+		expect(orchestrator.snapshot().state).toBe("reconciling");
+		const reconciliation = orchestrator.reconcile();
+		runtime.resolve("idle");
+		expect(await reconciliation).toBe("idle");
 		expect(orchestrator.snapshot()).toEqual({
 			state: "idle",
 			generation: 1,
