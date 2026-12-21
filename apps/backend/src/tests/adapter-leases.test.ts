@@ -108,7 +108,7 @@ async function withAdapterFiles(
 			1n,
 			Array.from({ length: count }, (_, i) => ({
 				iface: "lo",
-				linkId: i === 0 ? "lnk_a" : `lnk_${i}`,
+				linkId: i === 0 ? "lnk_a" : mintLinkId(`fixture:${i}`),
 			})),
 		);
 		expect(files).toHaveLength(count);
