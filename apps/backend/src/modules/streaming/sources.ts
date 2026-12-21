@@ -1120,7 +1120,7 @@ export function noteStreamedSourceCommitted({
 		source: sourceId,
 		stableId,
 	});
-	publishSourcesIfChanged(getSourcesMessage());
+	publishSourcesIfChanged();
 	return true;
 }
 
@@ -1859,7 +1859,8 @@ function broadcastSourcesIfChanged(): void {
 	publishSourcesIfChanged(message);
 }
 
-function publishSourcesIfChanged(message: SourcesMessage): void {
+/** Publish from current caches without migrating the selection or clamping settings. */
+export function publishSourcesIfChanged(message = getSourcesMessage()): void {
 	const serialized = JSON.stringify(message);
 	if (serialized === lastBroadcastSources) return;
 	lastBroadcastSources = serialized;
