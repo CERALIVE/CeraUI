@@ -21,6 +21,15 @@ package contracts and quality (full lint, typechecks and RPC tests). A failed,
 cancelled or skipped lane fails the call. Only callers own concurrency: Build Check
 cancels superseded runs and Publish Release never cancels a running release.
 
+The `package-contracts` job always runs the release/package contract gate.
+Only pull requests then run `bash scripts/ci/verify-arm64-package.sh` as a
+required step. It builds from the workspace root with `BUILD_ARCH=arm64`,
+requires the production notification guard summary, checks the little-endian
+ELF64 AArch64 binary is executable, checks the frontend index and deployment copies, and verifies every
+message module named by the generated catalog plan. Logs include SHA-256 hashes
+of the outputs and frontend-resolved renderer files, the module count and the
+full sender JUnit report. Release dispatch skips only this additional proof.
+
 `publish-release.yml` calls the same jobs after version calculation and validated
 notes. On dispatch the quality job compares the calculated version with the
 manifest. Shared jobs restore caches without saving them. Only the temporary

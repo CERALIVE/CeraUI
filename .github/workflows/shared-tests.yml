@@ -383,6 +383,11 @@ jobs:
         working-directory: CeraUI
         run: bun run test:release-package-contracts
 
+      - name: ARM64 package proof
+        if: ${{ github.event_name == 'pull_request' }}
+        working-directory: CeraUI
+        run: bash scripts/ci/verify-arm64-package.sh
+
   quality:
     name: Lint, typecheck and RPC tests
     runs-on: ubuntu-latest

@@ -196,6 +196,7 @@ const catalogGenerationStep = [
 ].join('\n');
 
 const packageId = 'package-contracts';
+const releaseGate = (steps) => steps.find((step) => step.name === 'Release/package contract gate');
 const sharedResult = `shared-tests=${expression("needs['shared-tests'].result")}`;
 
 test('functional CI keeps four workers in the actual Playwright configuration', () => {
@@ -490,7 +491,7 @@ for (const [name, edit, error] of [
 	],
 	[
 		'backend package gate',
-		(jobs) => jobs['test-be'].steps.push(jobs[packageId].steps.at(-1)),
+		(jobs) => jobs['test-be'].steps.push(releaseGate(jobs[packageId].steps)),
 		'test-be must not run packaging',
 	],
 	[
@@ -536,10 +537,13 @@ for (const [name, edit] of [
 	['missing gem cache', (steps) => steps.splice(4, 1)],
 	['missing FPM install', (steps) => steps.splice(5, 1)],
 	['unlocked dependencies', (steps) => (steps[6].run = 'bun install')],
-	['missing command', (steps) => steps.pop()],
-	['echoed command', (steps) => (steps.at(-1).run = 'echo bun run test:release-package-contracts')],
-	['conditional gate', (steps) => (steps.at(-1).if = expression('false'))],
-	['ignored failure', (steps) => (steps.at(-1)['continue-on-error'] = true)],
+	['missing command', (steps) => steps.splice(steps.indexOf(releaseGate(steps)), 1)],
+	[
+		'echoed command',
+		(steps) => (releaseGate(steps).run = 'echo bun run test:release-package-contracts'),
+	],
+	['conditional gate', (steps) => (releaseGate(steps).if = expression('false'))],
+	['ignored failure', (steps) => (releaseGate(steps)['continue-on-error'] = true)],
 ]) {
 	test(`package-contracts rejects ${name}`, () => {
 		const workflow = YAML.parse(workflowSource);
@@ -547,6 +551,66 @@ for (const [name, edit] of [
 		expect(() => assertBuildCheckGraph(workflow)).toThrow('package-contracts.steps');
 	});
 }
+
+test('ARM64 package proof follows the unconditional release gate on PRs only', () => {
+	const workflow = YAML.parse(workflowSource);
+	const { steps } = workflow.jobs[packageId];
+	const gate = releaseGate(steps);
+	expect(gate).toBeDefined();
+	expect(gate.if).toBeUndefined();
+	expect(steps[steps.indexOf(gate) + 1].name).toBe('ARM64 package proof');
+	expect(() => assertBuildCheckGraph(workflow)).not.toThrow();
+});
+
+for (const [name, edit] of [
+	['missing proof', (steps, index) => steps.splice(index, 1)],
+	['disabled proof', (steps, index) => (steps[index].if = expression('false'))],
+	['echoed command', (steps, index) => (steps[index].run = `echo ${steps[index].run}`)],
+	['ignored proof failure', (steps, index) => (steps[index]['continue-on-error'] = true)],
+]) {
+	test(`ARM64 package proof rejects ${name}`, () => {
+		const workflow = YAML.parse(workflowSource);
+		const { steps } = workflow.jobs[packageId];
+		const index = steps.findIndex((step) => step.name === 'ARM64 package proof');
+		expect(index).toBeGreaterThanOrEqual(0);
+		edit(steps, index);
+		expect(() => assertBuildCheckGraph(workflow)).toThrow('package-contracts.steps');
+	});
+}
+
+function runPackageProofFixture(indexCommand) {
+	const dir = mkdtempSync(`${tmpdir()}/arm64-package-`);
+	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	const fixture = `
+		bun() {
+			[[ "$BUILD_ARCH" == arm64 && "$*" == "run build" ]] || exit 2
+			mkdir -p dist/public
+			echo binary > dist/ceralive
+			chmod a-x dist/ceralive
+			echo html > dist/index.html
+			${indexCommand}
+			echo 'Production notification guard: 1 keys, 1 locales, 0 failures'
+		}
+		source "$1"
+	`;
+	const script = `${repoRoot}scripts/ci/verify-arm64-package.sh`;
+	return spawnSync('bash', ['-c', fixture, 'proof', script], {
+		cwd: dir,
+		encoding: 'utf8',
+	});
+}
+
+test('ARM64 package proof rejects a symlink to a nonempty frontend index', () => {
+	const run = runPackageProofFixture('ln -s ../index.html dist/public/index.html');
+	expect(run.status, run.stderr).toBe(1);
+	expect(run.stderr).toContain('Expected regular non-symlink: dist/public/index.html');
+});
+
+test('ARM64 package proof rejects a nonexecutable regular binary', () => {
+	const run = runPackageProofFixture('cp dist/index.html dist/public/index.html');
+	expect(run.status, run.stderr).toBe(1);
+	expect(run.stderr).toContain('Expected executable: dist/ceralive');
+});
 
 for (const [code, visual, result] of [
 	['true', 'true', 'failure'],

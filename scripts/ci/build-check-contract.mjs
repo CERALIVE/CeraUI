@@ -759,6 +759,12 @@ function assertPackageSplit(root, backendSteps) {
 				'working-directory': 'CeraUI',
 				run: 'bun run test:release-package-contracts',
 			},
+			{
+				name: 'ARM64 package proof',
+				if: expression("github.event_name == 'pull_request'"),
+				'working-directory': 'CeraUI',
+				run: 'bash scripts/ci/verify-arm64-package.sh',
+			},
 		],
 		'package-contracts.steps',
 	);
