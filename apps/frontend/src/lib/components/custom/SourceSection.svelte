@@ -435,8 +435,8 @@ $effect(() => {
 		activeSource.id !== pick.source.id ||
 		activeSource.stableId !== pick.source.stableId ||
 		rowDisabled(activeSource) ||
-		// A quick switch back can match the row that predates both saves.
-		(activeSource !== pick.source && activeSource.selectedInputMode === pick.mode) ||
+		// Until the latest reply, even a new matching row can belong to an earlier pick.
+		(pick.applied && activeSource !== pick.source && activeSource.selectedInputMode === pick.mode) ||
 		!captureModeOptions(activeSource).some((option) => option.inputMode === pick.mode)
 	) pendingInputMode = undefined;
 });

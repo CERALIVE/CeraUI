@@ -2150,6 +2150,51 @@ describe("SourceSection — capture-format selector (todo 23)", () => {
 	});
 
 	it.each([
+		["MJPEG", ["mjpeg"]],
+		["MJPEG, H.264, MJPEG", ["mjpeg", "uvc_h264", "mjpeg"]],
+	] as const)(
+		"keeps the last pick for %s inside one round trip, list before reply",
+		async (_, modes) => {
+			const saves = modes.map((mode) => ({
+				mode,
+				reply: Promise.withResolvers<unknown>(),
+			}));
+			const { getByTestId, rerender } = mount({
+				sources: sourcesMsg([DUAL_FORMAT]),
+				config: { source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
+			});
+			const checked = () => getByTestId(MJPEG).getAttribute("aria-checked");
+			for (const { mode, reply } of saves) {
+				setConfig.mockReturnValueOnce(reply.promise);
+				await fireEvent.click(getByTestId(mode === "mjpeg" ? MJPEG : H264));
+			}
+			expect(setConfig).toHaveBeenCalledTimes(saves.length);
+
+			for (const { mode, reply } of saves) {
+				await rerender({
+					config: { source: DUAL_FORMAT.id, input_mode: mode },
+				});
+				await tick();
+				expect(checked()).toBe("true");
+				await rerender({
+					sources: sourcesMsg([{ ...DUAL_FORMAT, selectedInputMode: mode }]),
+				});
+				await tick();
+				expect(checked()).toBe("true");
+				reply.resolve({ success: true, applied: { input_mode: mode } });
+				await tick();
+				await tick();
+				expect(checked()).toBe("true");
+			}
+			await waitFor(() => expect(getFieldState("input_mode")).toBe("applied"));
+
+			// The latest reply hands control back to the already received list.
+			await rerender({ sources: sourcesMsg([DUAL_FORMAT]) });
+			expect(checked()).toBe("false");
+		},
+	);
+
+	it.each([
 		[
 			"another client saves H.264",
 			{ source: DUAL_FORMAT.id, input_mode: "uvc_h264" },
