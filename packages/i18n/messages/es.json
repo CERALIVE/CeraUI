@@ -2922,7 +2922,7 @@
 	"settings.updates.phase.synced": "Ambas particiones actualizadas",
 	"settings.updates.phase.quarantined": "Actualización apartada tras una falla",
 	"settings.updates.phase.failed": "Actualización fallida",
-	"settings.updates.spareCopyUnfinished": "Las actualizaciones esperan hasta que se complete la copia a la partición de reserva. Selecciona “Buscar actualizaciones” para volver a copiar ahora. Si sigue fallando, reinicia el dispositivo.",
+	"settings.updates.spareCopyUnfinished": "Las actualizaciones esperan la copia a la partición de reserva. Selecciona “Buscar actualizaciones” para volver a copiar. Si sigue fallando, reinicia el dispositivo.",
 	"settings.updates.badge.open": "Abrir actualizaciones de software",
 	"settings.updates.packages.origins": "Desde {origins}",
 	"settings.updates.system.status": "Estado",
