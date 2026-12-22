@@ -2786,7 +2786,7 @@
 	"live.encoder.pictureShape.widescreen": "Panorámica",
 	"live.encoder.pictureShape.vertical": "Vertical",
 	"live.encoder.pictureShape.match-feed": "Igual que el video",
-	"live.encoder.pictureShape.hint": "Panorámica es 16:9. Vertical es 9:16, para plataformas pensadas para el celular. Una imagen con otra forma lleva franjas negras en vez de estirarse.",
+	"live.encoder.pictureShape.hint": "Panorámica es 16:9. Vertical es 9:16, para plataformas pensadas para el celular. Una imagen con otra forma lleva barras negras en vez de estirarse.",
 	"live.encoder.pictureShape.matchFeedHint": "La transmisión toma la forma del video que llega y la mantiene hasta que la detengas. El video ya tiene que estar llegando.",
 	"live.encoder.pictureShape.needsOneCamera": "Vertical e Igual que el video necesitan una sola cámara, así que no puedes elegirlas mientras haya dos entradas combinadas.",
 	"live.encoder.pictureShape.unsupported": "Este dispositivo no puede cambiar la forma de la imagen de una transmisión en curso, así que no cambió nada.",
