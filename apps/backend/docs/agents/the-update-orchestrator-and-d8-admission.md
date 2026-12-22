@@ -215,9 +215,8 @@ is owed. See `docs/UPDATE-RECOVERY.md`.
   releases to idle without a recovery notice or a later mirror receipt, only
   after matching persisted state and two clean unit probes under CONTROL and
   the shared update flock, with current state and held locks rechecked.
-  An interrupted mirror (`slot-sync-unit-absent`, `slot-sync-incomplete`)
-  without a later proven mirror releases to idle under the same checks, with a
-  retry deadline and no recovery notice (`SYNC_INTERRUPTION_RELEASED`).
+  An interrupted mirror (`slot-sync-unit-absent`, `slot-sync-incomplete`) is not
+  released before it is repaired: it stays `failed` and is retried from there.
   These paths use fresh proof, CONTROL and the shared
   update flock. Package recovery additionally holds the four standard APT/dpkg
    OFD locks from first read through publication using inline Perl/direct fcntl,
@@ -666,8 +665,9 @@ rule in the maintenance probes.
   Absent legacy metadata means no
   deadline and zero refusals. Package and OS checks continue during that wait;
   every mirror retry still passes the unit's gates. An interrupted mirror shares
-  that schedule and counter: `failed` lasts until the next startup or tick, then
-  idle waits out the deadline. `slot-sync failed (exit N)` stays `failed`,
+  that schedule and counter but waits in `failed`, which holds every check and
+  install until the spare slot is repaired; a refused repair returns there too.
+  `slot-sync failed (exit N)` stays `failed`,
   persisted before `reset-failed` clears the unit's record.
   A receipt matches only when its
   `target_slot` also names the slot that is not booted now: an OS activation

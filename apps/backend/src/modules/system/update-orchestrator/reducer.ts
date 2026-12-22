@@ -24,6 +24,7 @@ import {
 	isInterruptedSync,
 	isRecordedSyncFailure,
 	isRecordedSyncRefusal,
+	slotSyncRetryDelayMs,
 } from "./sync-failure-recovery.ts";
 import type {
 	OrchestratorEvent,
@@ -635,23 +636,18 @@ function reduceSyncEligible(
 	}
 }
 
-function awaitMirrorRetry(
+function mirrorRetryAt(
 	state: OrchestratorState,
-	event: { readonly now: number; readonly retryAt: number },
-): OrchestratorState {
-	return enter(state, event.now, {
-		phase: "idle",
-		progress: null,
-		failureReason: null,
-		slotSync: {
-			nextAttemptAt: event.retryAt,
-			consecutiveRefusals:
-				Math.min(
-					state.slotSync?.consecutiveRefusals ?? 0,
-					Number.MAX_SAFE_INTEGER - 1,
-				) + 1,
-		},
-	});
+	retryAt: number,
+): NonNullable<OrchestratorState["slotSync"]> {
+	return {
+		nextAttemptAt: retryAt,
+		consecutiveRefusals:
+			Math.min(
+				state.slotSync?.consecutiveRefusals ?? 0,
+				Number.MAX_SAFE_INTEGER - 1,
+			) + 1,
+	};
 }
 
 function reduceSyncing(
@@ -663,16 +659,36 @@ function reduceSyncing(
 			return enter(state, event.now, {
 				phase: "synced",
 				progress: null,
+				...(isInterruptedSync(state.failureReason)
+					? { failureReason: null }
+					: {}),
 				slotSync: { nextAttemptAt: null, consecutiveRefusals: 0 },
 			});
-		case "SYNC_REFUSED":
-			return awaitMirrorRetry(state, event);
+		case "SYNC_REFUSED": {
+			// A refused repair is still owed: leaving `failed` would let checks and
+			// installs in ahead of it.
+			const repair = isInterruptedSync(state.failureReason);
+			return enter(state, event.now, {
+				phase: repair ? "failed" : "idle",
+				progress: null,
+				failureReason: repair ? state.failureReason : null,
+				slotSync: mirrorRetryAt(state, event.retryAt),
+			});
+		}
 		// A failed mirror is not evidence that the running version is bad.
 		case "SYNC_FAILED":
 			return enter(state, event.now, {
 				phase: "failed",
 				progress: null,
 				failureReason: event.reason,
+				...(isInterruptedSync(event.reason)
+					? {
+							slotSync: mirrorRetryAt(
+								state,
+								event.now + slotSyncRetryDelayMs(state.slotSync),
+							),
+						}
+					: {}),
 			});
 		default:
 			return state;
@@ -728,12 +744,13 @@ function reduceFailed(
 				},
 			});
 		}
-		case "SYNC_INTERRUPTION_RELEASED": {
+		// The reason stays until a mirror is proven; it marks this run as a repair.
+		case "SYNC_STARTED":
 			if (!isInterruptedSync(state.failureReason)) return state;
-			// Nothing is repaired yet, so an older recovery notice must not reappear.
-			const { recoveredNotice: _notice, ...rest } = state;
-			return awaitMirrorRetry(rest, event);
-		}
+			return enter(state, event.now, {
+				phase: "syncing",
+				progress: { percent: 0, etaSeconds: 0 },
+			});
 		case "SYNC_FAILURE_SUPERSEDED":
 			if (!isRecordedSyncFailure(state.failureReason)) return state;
 			return enter(state, event.now, {

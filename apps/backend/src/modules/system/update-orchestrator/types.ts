@@ -238,11 +238,6 @@ export type OrchestratorEvent =
 	| { readonly type: "SYNC_FAILURE_SUPERSEDED"; readonly now: number }
 	| { readonly type: "SYNC_REFUSAL_RELEASED"; readonly now: number }
 	| {
-			readonly type: "SYNC_INTERRUPTION_RELEASED";
-			readonly now: number;
-			readonly retryAt: number;
-	  }
-	| {
 			readonly type: "CELLULAR_OVERRIDE_GRANTED";
 			readonly now: number;
 			readonly id: string;

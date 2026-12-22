@@ -57,8 +57,8 @@ version must match the running system; its target must be the actual inactive
 rootfs, this boot's healthy record must identify the actual running rootfs, and
 RAUC must report exactly those two rootfs slots good. Missing, older, malformed,
 wrong-slot/version receipts, a running or currently failed unit, or any uncertain
-read retain the original failure, except for an interrupted run (below). No
-mark-good is ever issued.
+read retain the original failure. No mark-good is ever issued. An interrupted run
+is also retried (below).
 Wall-clock ambiguity conservatively retains failure; timestamps alone never
 establish slot identity. `SYNC_FAILURE_SUPERSEDED` returns directly to idle without
 replaying mirror cleanup or removing quarantine.
@@ -67,17 +67,31 @@ replaying mirror cleanup or removing quarantine.
 `slot-sync-incomplete` mean the run vanished without reporting an exit, as after a
 power loss. Nothing else would ever start the later mirror the rule above waits
 for, and `failed` runs no package or OS check, so such a device stayed on one
-bootable slot. When no later mirror is proven, the same persisted-state match,
-clean unit probes, locks and final recheck now allow
-`SYNC_INTERRUPTION_RELEASED`: `failed` returns to `idle`, at startup or on the next
-tick, with a retry deadline in `slotSync`. It starts nothing itself. Once the
-deadline passes, the ordinary idle gate and then the unit decide, so the
-healthy-boot, package, build, RAUC and lock checks are unchanged. The wait is the
-refusal schedule: 15 minutes, doubling to 6 hours, with one shared persisted
-counter that only a proven mirror resets. A mirror that is cut off on every boot
-therefore slows down instead of looping. The release logs a warning and shows no
-recovered notice, because nothing is repaired yet. State files written by an older
-release are released the same way, with no new persisted key.
+bootable slot. Recording the interruption now also records a retry deadline in
+`slotSync`. Once it passes, a tick in `failed` starts the mirror directly
+(`failed → syncing`) if the unit reads clean and the ordinary mirror gate allows
+it. The unit then decides under its own locks, so the healthy-boot, package,
+build, RAUC and pending-update refusals are unchanged. The wait is the refusal
+schedule: 15 minutes, doubling to 6 hours, with one shared persisted counter that
+only a proven mirror resets. A mirror that is cut off on every boot therefore
+slows down instead of looping.
+
+The phase stays `failed` for the whole wait on purpose. The spare slot is
+unbootable, and `failed` is the phase that admits no scheduled check, no Check
+now and no orchestrator install. Returning to `idle` first let a found update
+wait in `available` or `os-available`, where no mirror starts, and let packages
+install onto the only good system. `failureReason` is kept while the retry runs, so
+a refusal (exit 75) returns to `failed` with a new deadline instead of `idle`.
+Refusals of an ordinary mirror still return to `idle`: they happen before the unit
+touches the spare slot. The operator package path that does not read this phase
+(`system.startUpdate`) is unchanged.
+
+If the gate reports the spare slot as already mirrored and good, nothing is owed
+and the failure clears through `SYNC_FAILURE_SUPERSEDED`. State files written by an
+older release carry no deadline, so their first retry starts on the first tick
+whose gate passes. The gate needs a healthy boot recorded for the current
+packages. A device that received this version as a package update therefore copies
+only after its next restart. No persisted key was added.
 
 `slot-sync failed (exit N)` is not an interruption and still needs a proven later
 mirror, including exit 143 when systemd stops a running mirror (gap G1 in
@@ -2382,6 +2396,9 @@ Known limitations of the grace, recorded rather than fixed:
   unloaded shape and the mirror fails as `slot-sync-unit-absent`. That failure
   is retried like any interrupted mirror, as described in the
   interrupted-failure recovery section above. No mirror is inferred to have run.
+- A `systemctl start` that times out or throws is logged, not recorded as a
+  failure: whether systemd queued the job is unknown, so the same poll and grace
+  decide.
 - The retry deadline is wall clock too. A clock that steps backwards while it is
   pending lengthens the wait by that step.
 

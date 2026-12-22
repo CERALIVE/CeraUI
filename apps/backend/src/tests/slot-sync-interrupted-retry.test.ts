@@ -1,92 +1,27 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import type { SlotSyncProbeState } from "../modules/system/update-orchestrator/lock.ts";
 import {
 	loadOrchestratorState,
-	saveOrchestratorState,
-	setOrchestratorStateFilePathForTest,
+	orchestratorStateFilePath,
 } from "../modules/system/update-orchestrator/persistence.ts";
 import { reduceOrchestrator } from "../modules/system/update-orchestrator/reducer.ts";
 import {
 	getOrchestratorState,
-	resetOrchestratorRuntimeForTest,
 	runOrchestratorTick,
-	startUpdateOrchestrator,
 } from "../modules/system/update-orchestrator/runtime.ts";
-import type { SlotSyncEvidence } from "../modules/system/update-orchestrator/slot-sync-gate.ts";
+import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
 import {
-	initialOrchestratorState,
-	type OrchestratorState,
-} from "../modules/system/update-orchestrator/types.ts";
-import { raucSlots } from "./helpers/slot-sync-rauc.ts";
-import {
-	evidence,
-	fixture,
-	pastGrace,
-} from "./helpers/slot-sync-runtime-harness.ts";
+	MINUTE,
+	mirrored,
+	powerLossDevice,
+	removePowerLossDevices,
+	START,
+	stuck,
+} from "./helpers/slot-sync-power-loss.ts";
+import { evidence, pastGrace } from "./helpers/slot-sync-runtime-harness.ts";
 
-const MINUTE = 60_000;
-const START = 1_000_000_000;
-const mirrored: SlotSyncEvidence = {
-	...evidence,
-	receiptStateSha256: evidence.statusSha256,
-};
-
-let root: string | undefined;
-afterEach(async () => {
-	resetOrchestratorRuntimeForTest();
-	setOrchestratorStateFilePathForTest(null);
-	if (root) await rm(root, { recursive: true, force: true });
-	root = undefined;
-});
-
-/** A healthy device on slot A whose spare slot B is bad. Only agent.json, the
- * receipt and the slots outlive a boot; the unit's run and memory do not. */
-async function device(
-	initial: OrchestratorState,
-	overrides: Parameters<typeof fixture>[0] = {},
-) {
-	root = await mkdtemp(join(tmpdir(), "ceraui-sync-interrupted-"));
-	setOrchestratorStateFilePathForTest(join(root, "agent.json"));
-	saveOrchestratorState(initial);
-	const world = {
-		now: START,
-		starts: 0,
-		spare: "bad",
-		receipt: evidence,
-		probe: { kind: "inactive-clean" } as SlotSyncProbeState,
-	};
-	const { deps } = fixture({
-		now: () => world.now,
-		persist: saveOrchestratorState,
-		readSlotSyncEvidence: async () => world.receipt,
-		readRootSlots: async () => raucSlots("A", world.spare),
-		readBootedVersion: async () => "2026.12.2",
-		inspectSlotSync: async () => world.probe,
-		resetSlotSyncFailure: async () => {},
-		startSlotSync: async () => {
-			world.starts++;
-			world.probe = { kind: "running" };
-		},
-		...overrides,
-	});
-	const boot = async () => {
-		resetOrchestratorRuntimeForTest();
-		world.probe = { kind: "inactive-clean" };
-		await startUpdateOrchestrator(deps);
-	};
-	return { world, boot };
-}
-
-function stuck(failureReason: string): OrchestratorState {
-	return {
-		...initialOrchestratorState(START - MINUTE),
-		phase: "failed",
-		failureReason,
-	};
-}
+afterEach(removePowerLossDevices);
 
 for (const [reason, receipt] of [
 	["slot-sync-unit-absent", evidence],
@@ -94,121 +29,145 @@ for (const [reason, receipt] of [
 ] as const) {
 	test(`power lost during a mirror (${reason}) is followed by a new mirror that restores the spare slot`, async () => {
 		// Given a mirror CeraUI started itself, cut off by a power loss.
-		const { world, boot } = await device(initialOrchestratorState(START));
+		const { world, boot, finishCopy } = await powerLossDevice(
+			initialOrchestratorState(START),
+		);
 		world.receipt = receipt;
 		await boot();
 		expect(getOrchestratorState().phase).toBe("syncing");
+		await boot();
+		world.now += pastGrace(1);
+		await runOrchestratorTick();
+		const waiting = {
+			phase: "failed",
+			failureReason: reason,
+			slotSync: {
+				nextAttemptAt: world.now + 15 * MINUTE,
+				consecutiveRefusals: 1,
+			},
+		};
+		expect(await loadOrchestratorState()).toMatchObject(waiting);
+		// When the wait passes, across one more restart.
+		world.now += 10 * MINUTE;
+		await boot();
+		world.now += 5 * MINUTE - 1;
+		await runOrchestratorTick();
+		expect(await loadOrchestratorState()).toMatchObject(waiting);
+		expect(world.copyStarts).toHaveLength(1);
+		world.now += 1;
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe("syncing");
+		expect(world.copyStarts).toHaveLength(2);
+		// Then the finished retry settles, clears the failure and does not repeat.
+		finishCopy();
+		await runOrchestratorTick();
+		await runOrchestratorTick();
+		await runOrchestratorTick();
+		expect(await loadOrchestratorState()).toMatchObject({
+			phase: "idle",
+			failureReason: null,
+			slotSync: { nextAttemptAt: null, consecutiveRefusals: 0 },
+		});
+		expect(world.copyStarts).toHaveLength(2);
+	});
+
+	test(`a device an older release left at ${reason} copies on the first tick of a healthy boot`, async () => {
+		const { world, boot } = await powerLossDevice(stuck(reason));
+		world.receipt = receipt;
+		await boot();
+		await runOrchestratorTick();
+		expect(world.copyStarts).toEqual([START]);
+	});
+}
+
+test("a mirror that is cut off every time waits longer each time, up to six hours", async () => {
+	const { world, boot } = await powerLossDevice(
+		initialOrchestratorState(START),
+	);
+	await boot();
+	for (const [index, minutes] of [15, 30, 60, 120, 240, 360, 360].entries()) {
+		expect(getOrchestratorState().phase).toBe("syncing");
+		expect(world.copyStarts).toHaveLength(index + 1);
 		await boot();
 		world.now += pastGrace(1);
 		await runOrchestratorTick();
 		expect(getOrchestratorState()).toMatchObject({
 			phase: "failed",
-			failureReason: reason,
-		});
-		// When the device keeps running.
-		await runOrchestratorTick();
-		expect(await loadOrchestratorState()).toMatchObject({
-			phase: "idle",
-			failureReason: null,
-			slotSync: {
-				nextAttemptAt: world.now + 15 * MINUTE,
-				consecutiveRefusals: 1,
-			},
-		});
-		world.now += 15 * MINUTE - 1;
-		await runOrchestratorTick();
-		expect(world.starts).toBe(1);
-		world.now += 1;
-		await runOrchestratorTick();
-		expect(world.starts).toBe(2);
-		// Then the finished retry settles and clears the wait.
-		world.receipt = mirrored;
-		world.spare = "good";
-		world.probe = { kind: "inactive-clean" };
-		await runOrchestratorTick();
-		await runOrchestratorTick();
-		expect(await loadOrchestratorState()).toMatchObject({
-			phase: "idle",
-			slotSync: { nextAttemptAt: null, consecutiveRefusals: 0 },
-		});
-		expect(world.starts).toBe(2);
-	});
-
-	test(`a device an older release left at ${reason} recovers at startup, and a restart keeps its deadline`, async () => {
-		const { world, boot } = await device(stuck(reason));
-		world.receipt = receipt;
-		await boot();
-		const waiting = {
-			phase: "idle",
-			slotSync: { nextAttemptAt: START + 15 * MINUTE, consecutiveRefusals: 1 },
-		};
-		expect(await loadOrchestratorState()).toMatchObject(waiting);
-		world.now += 10 * MINUTE;
-		await boot();
-		expect(await loadOrchestratorState()).toMatchObject(waiting);
-		expect(world.starts).toBe(0);
-		world.now += 5 * MINUTE;
-		await runOrchestratorTick();
-		expect(world.starts).toBe(1);
-	});
-}
-
-test("a mirror that is cut off every time waits longer each time, up to six hours", async () => {
-	const { world, boot } = await device(initialOrchestratorState(START));
-	await boot();
-	for (const [index, minutes] of [15, 30, 60, 120, 240, 360, 360].entries()) {
-		expect(getOrchestratorState().phase).toBe("syncing");
-		expect(world.starts).toBe(index + 1);
-		await boot();
-		world.now += pastGrace(1);
-		await runOrchestratorTick();
-		await runOrchestratorTick();
-		expect(getOrchestratorState()).toMatchObject({
-			phase: "idle",
 			slotSync: {
 				nextAttemptAt: world.now + minutes * MINUTE,
 				consecutiveRefusals: index + 1,
 			},
 		});
-		world.now += minutes * MINUTE;
+		world.now += minutes * MINUTE - 1;
+		await runOrchestratorTick();
+		expect(world.copyStarts).toHaveLength(index + 1);
+		world.now += 1;
 		await runOrchestratorTick();
 	}
 });
 
 for (const [gate, patch] of [
 	["this boot is not proven healthy", { healthyState: null }],
-	["the packages changed", { statusSha256: "c".repeat(64) }],
+	["packages changed since this boot", { statusSha256: "c".repeat(64) }],
 	["the build changed", { buildId: "build-other" }],
 ] as const) {
-	test(`a due retry still starts nothing while ${gate}`, async () => {
-		const { world, boot } = await device(stuck("slot-sync-unit-absent"));
-		await boot();
-		world.now += 15 * MINUTE;
+	test(`a due repair starts nothing and stays owed while ${gate}`, async () => {
+		const { world, boot, run } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+		);
 		world.receipt = { ...evidence, ...patch };
-		await runOrchestratorTick();
-		expect(getOrchestratorState().phase).toBe("idle");
-		expect(world.starts).toBe(0);
+		await boot();
+		await run(60);
+		expect(getOrchestratorState().phase).toBe("failed");
+		expect(world.copyStarts).toEqual([]);
 		world.receipt = evidence;
-		await runOrchestratorTick();
-		expect(world.starts).toBe(1);
+		await run(1);
+		expect(world.copyStarts).toHaveLength(1);
 	});
 }
 
-test("a retry the unit refuses (exit 75, RAUC busy) waits on the same doubling schedule", async () => {
-	const { world, boot } = await device(stuck("slot-sync-unit-absent"));
+test("a repair the unit refuses (RAUC busy, or an update waiting in the spare slot) stays owed on the doubling schedule", async () => {
+	const { world, boot } = await powerLossDevice(stuck("slot-sync-unit-absent"));
 	await boot();
-	world.now += 15 * MINUTE;
+	for (const minutes of [15, 30]) {
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe("syncing");
+		world.probe = { kind: "refused", exitCode: 75 };
+		await runOrchestratorTick();
+		expect(await loadOrchestratorState()).toMatchObject({
+			phase: "failed",
+			failureReason: "slot-sync-unit-absent",
+			slotSync: { nextAttemptAt: world.now + minutes * MINUTE },
+		});
+		world.probe = { kind: "inactive-clean" };
+		world.now += minutes * MINUTE;
+	}
+	expect(world.copyStarts).toHaveLength(2);
+});
+
+test("a repair whose start command got no answer is judged by the unit and retried", async () => {
+	let starts = 0;
+	const { world, boot } = await powerLossDevice(
+		stuck("slot-sync-unit-absent"),
+		{
+			startSlotSync: async () => {
+				starts++;
+				throw new Error("systemctl timed out");
+			},
+		},
+	);
+	await boot();
 	await runOrchestratorTick();
-	world.probe = { kind: "refused", exitCode: 75 };
+	expect(getOrchestratorState().phase).toBe("syncing");
+	world.now += pastGrace(1);
 	await runOrchestratorTick();
 	expect(getOrchestratorState()).toMatchObject({
-		phase: "idle",
-		slotSync: {
-			nextAttemptAt: world.now + 30 * MINUTE,
-			consecutiveRefusals: 2,
-		},
+		phase: "failed",
+		failureReason: "slot-sync-unit-absent",
 	});
-	expect(world.starts).toBe(1);
+	world.now += 15 * MINUTE;
+	await runOrchestratorTick();
+	expect(starts).toBe(2);
 });
 
 for (const probe of [
@@ -219,71 +178,57 @@ for (const probe of [
 ] satisfies SlotSyncProbeState[]) {
 	test(`an interrupted mirror stays failed while its unit reads ${probe.kind}`, async () => {
 		const before = stuck("slot-sync-unit-absent");
-		const { world, boot } = await device(before, {
+		const { world, boot } = await powerLossDevice(before, {
 			inspectSlotSync: async () => probe,
 		});
 		await boot();
 		await runOrchestratorTick();
 		expect(await loadOrchestratorState()).toEqual(before);
-		expect(world.starts).toBe(0);
+		expect(world.copyStarts).toEqual([]);
 	});
 }
 
-test("an interrupted mirror no longer holds back package and OS checks", async () => {
-	const checks: string[] = [];
-	const { world, boot } = await device(stuck("slot-sync-unit-absent"), {
-		isStreamLive: () => false,
-		onlyMeteredCandidateExists: async () => false,
-		loadCapabilities: async () => ({
-			mode: "capable",
-			features: ["apt-all-packages", "slot-sync", "rauc-verity-streaming"],
-		}),
-		loadSettings: async () => ({
-			packagesAuto: true,
-			systemAuto: true,
-			schedule: { mode: "any-idle", start: "03:00", end: "05:00" },
-			channel: "stable",
-			allowPackagesOverCellular: true,
-			allowSystemOverCellular: true,
-		}),
-		runPackageCheck: async () => {
-			checks.push("packages");
-			return null;
-		},
-		checkOsManifest: async () => {
-			checks.push("os");
-			return {
-				available: false,
-				rateLimited: false,
-				failed: false,
-				reason: "",
-			};
+test("nothing is copied while the state file also claims an unsettled OS install", async () => {
+	const { world, boot } = await powerLossDevice({
+		...stuck("slot-sync-unit-absent"),
+		osStageRecovery: {
+			candidateKey: "candidate",
+			activeAttemptId: "00000000-0000-4000-8000-000000000001",
+			failedRounds: 0,
+			nextRetryAt: null,
+			mode: "automatic",
+			reason: null,
 		},
 	});
+	const bytes = await readFile(orchestratorStateFilePath(), "utf8");
 	await boot();
 	await runOrchestratorTick();
-	await runOrchestratorTick();
-	expect(checks).toEqual(["packages", "os"]);
-	expect(world.starts).toBe(0);
+	expect(getOrchestratorState().phase).toBe("failed");
+	expect(world.copyStarts).toEqual([]);
+	expect(await readFile(orchestratorStateFilePath(), "utf8")).toBe(bytes);
 });
 
-test("releasing an interrupted mirror claims no repair and clears no other failure", () => {
-	const event = {
-		type: "SYNC_INTERRUPTION_RELEASED",
-		now: 2_000,
-		retryAt: 902_000,
-	} as const;
-	const released = reduceOrchestrator(
-		{
-			...stuck("slot-sync-incomplete"),
-			recoveredNotice: { kind: "slot-sync-recovered", id: "sync:1" },
-		},
-		event,
+test("a spare slot that is already a good copy ends the failure without another copy", async () => {
+	const { world, boot } = await powerLossDevice(stuck("slot-sync-incomplete"));
+	world.receipt = mirrored;
+	world.spare = "good";
+	await boot();
+	await runOrchestratorTick();
+	expect(await loadOrchestratorState()).toMatchObject({
+		phase: "idle",
+		failureReason: null,
+	});
+	expect(world.copyStarts).toEqual([]);
+});
+
+test("only an interrupted mirror may start from the failed state", () => {
+	const event = { type: "SYNC_STARTED", now: 2_000 } as const;
+	expect(reduceOrchestrator(stuck("slot-sync-incomplete"), event).phase).toBe(
+		"syncing",
 	);
-	expect(released.phase).toBe("idle");
-	expect(released.recoveredNotice).toBeUndefined();
 	for (const reason of [
 		"slot-sync failed (exit 1)",
+		"slot-sync failed (exit 143)",
 		"slot-sync refused (exit 75)",
 		"commit_unit_absent_on_resume",
 		"slot-sync-incomplete\n",

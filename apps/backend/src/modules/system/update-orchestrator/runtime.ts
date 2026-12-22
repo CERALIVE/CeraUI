@@ -259,7 +259,11 @@ import {
 	killAndRestartRaucForStream,
 	stopPackageInstallUnitForStream,
 } from "./stream-abort.ts";
-import { slotSyncRetryDelayMs } from "./sync-failure-recovery.ts";
+import {
+	isInterruptedSync,
+	slotSyncRetryDelayMs,
+	syncUnitClean,
+} from "./sync-failure-recovery.ts";
 import {
 	initialOrchestratorState,
 	type OrchestratorEvent,
@@ -1647,16 +1651,37 @@ async function maybeFindSlotSyncCandidate(): Promise<void> {
 	}
 }
 
+// An interrupted mirror leaves the spare slot unbootable. The phase stays
+// `failed` until its retry starts, because `failed` admits no check or install:
+// nothing may change the only good system, or wait in front of its repair.
+function mirrorRepairOwed(): boolean {
+	return (
+		recoveryPersistenceValid &&
+		state.phase === "failed" &&
+		isInterruptedSync(state.failureReason)
+	);
+}
+
 async function maybeStartSlotSync(): Promise<void> {
-	if (state.phase !== "sync-eligible") return;
+	const { phase } = state;
+	const repair = mirrorRepairOwed();
+	if (phase !== "sync-eligible" && !repair) return;
 	if (deps.now() < (state.slotSync?.nextAttemptAt ?? 0)) {
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 		return;
 	}
 	try {
+		// A repair never restarts a unit that is running, unreadable or reporting
+		// a failure of its own.
+		if (repair && !syncUnitClean(await deps.inspectSlotSync())) return;
 		const gate = await checkSlotSyncGate();
 		noteSlotIdentityGate(gate);
-		if (state.phase !== "sync-eligible") return;
+		if (state.phase !== phase) return;
+		if (repair && !gate.allowed && gate.reason === "already-synced") {
+			dispatch({ type: "SYNC_FAILURE_SUPERSEDED", now: deps.now() });
+			if (state.recoveredNotice) notifyUpdate(state.recoveredNotice);
+			return;
+		}
 		if (!gate.allowed) {
 			logger.debug("update-orchestrator: slot-sync preflight skipped", {
 				reason: gate.reason,
@@ -1670,15 +1695,17 @@ async function maybeStartSlotSync(): Promise<void> {
 		return;
 	}
 	if (isDisruptiveActionPending()) return;
+	if (repair)
+		logger.warn("update-orchestrator: retrying an interrupted slot mirror", {
+			reason: state.failureReason,
+		});
 	dispatch({ type: "SYNC_STARTED", now: deps.now() });
 	try {
 		await deps.startSlotSync();
 	} catch (error) {
-		dispatch({
-			type: "SYNC_FAILED",
-			now: deps.now(),
-			reason: error instanceof Error ? error.message : String(error),
-		});
+		// A lost reply does not say whether systemd queued the job. The poll reads
+		// the unit, and a run that never happened is retried as interrupted.
+		logger.warn("update-orchestrator: slot-sync start unconfirmed", { error });
 	}
 }
 
@@ -3087,8 +3114,10 @@ export async function runOrchestratorTick(): Promise<void> {
 	} else if (state.phase === "os-staging" && !osStageInProcess) {
 		await settleInterruptedOsStage();
 	} else if (state.phase === "failed") {
-		if (!(await maybeRecoverFailedUpdate()))
+		if (!(await maybeRecoverFailedUpdate())) {
 			await maybeMigrateLegacyOsFailure();
+			await maybeStartSlotSync();
+		}
 	} else if (
 		state.phase === "os-staged" ||
 		state.phase === "os-activation-armed"
