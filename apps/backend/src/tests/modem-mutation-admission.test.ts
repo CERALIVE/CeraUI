@@ -116,7 +116,7 @@ describe("INTERNAL origins AWAIT instead of failing", () => {
 			beginRecoveryBarrier();
 			let launched = 0;
 			let settled: StartResult | undefined;
-			void orchestrator()
+			const starting = orchestrator()
 				.start({
 					origin,
 					launch: async () => {
@@ -134,6 +134,12 @@ describe("INTERNAL origins AWAIT instead of failing", () => {
 			completeRecoveryBarrier();
 			await settleMicrotasks();
 			expect(launched).toBe(1);
+			// Bound retirement at the end of this microtask drain. An immediate
+			// queued by launch would run before an immediate queued here.
+			await Promise.race([
+				starting,
+				new Promise<void>((resolve) => process.nextTick(resolve)),
+			]);
 			expect(settled?.result).toBe("started");
 		});
 	}

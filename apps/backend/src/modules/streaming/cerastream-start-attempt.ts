@@ -6,12 +6,17 @@ import {
 	CerastreamRpcError,
 	CHANGE_RECEIPT_FEATURE,
 	compositionLayoutSchema,
+	type FencePrepareParams,
+	fencePrepareParamsSchema,
 	LIFECYCLE_AUTHORITY_FEATURE,
+	PREPARE_START_FENCE_FEATURE,
 	RPC_ERROR_NUMERIC,
 	type RpcErrorCode,
 	rpcErrorCodeSchema,
 	type StartParams,
 } from "@ceraui/cerastream";
+import type { LaunchProof } from "./stream-launch-proof.ts";
+import type { EngineWrite } from "./stream-launch-record.ts";
 
 const codes = rpcErrorCodeSchema.enum;
 
@@ -38,16 +43,26 @@ export async function negotiateStart(
 	readonly scoped: boolean;
 	readonly authority: boolean;
 	readonly changeReceipts: boolean;
+	readonly fence?: FencePrepareParams;
 }> {
 	// Known older schemas predate Prepare/Cancel; preserve their launch traffic.
 	// A newer or unrecognized version still needs affirmative socket evidence.
 	if (Bun.semver.satisfies(client.hello.schema_version, "<0.25.0"))
 		return { scoped: false, authority: false, changeReceipts: false };
 	try {
-		const { features } = await client.getCapabilities();
+		const { features, prepare_handle } = await client.getCapabilities();
 		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
+		const fenced = features?.includes(PREPARE_START_FENCE_FEATURE) === true;
+		if ((fenced && !scoped) || (!fenced && prepare_handle !== undefined))
+			throw new CerastreamConnectionError("Inconsistent Prepare negotiation");
 		return {
 			scoped,
+			...(fenced && {
+				fence: fencePrepareParamsSchema.parse({
+					instance_id: client.hello.instance_id,
+					prepare_handle,
+				}),
+			}),
 			changeReceipts: features?.includes(CHANGE_RECEIPT_FEATURE) === true,
 			authority:
 				scoped &&
@@ -63,19 +78,92 @@ export async function negotiateStart(
 	}
 }
 
-export async function cancelScopedStart(
-	connect: () => Promise<CerastreamClient>,
+type Connect = () => Promise<CerastreamClient>;
+type Reservation = Exclude<EngineWrite, { mode: "legacy" }>;
+
+async function cancelScopedStart(
+	client: CerastreamClient,
 	attempt: CancelStart,
-): Promise<void> {
+	preDispatch: boolean,
+): Promise<boolean> {
+	// The Cancel socket needs scoped support, not an unused Prepare slot.
+	const { features } = await client.getCapabilities();
+	if (!features?.includes(ATTEMPT_SCOPED_START_FEATURE)) return false;
+	try {
+		return (
+			(await client.cancelStart(attempt)).attempt_id === attempt.attempt_id
+		);
+	} catch (error) {
+		const missing = codes["cerastream.state.not_owner"];
+		if (
+			error instanceof CerastreamRpcError &&
+			error.code === RPC_ERROR_NUMERIC[missing] &&
+			error.dataCode === missing
+		)
+			return preDispatch && client.hello.instance_id !== undefined;
+		throw error;
+	}
+}
+
+/** No media operations on restart. Only a live rollback may cancel an
+ * already submitted Start. A fence by itself says nothing about its graph. */
+export async function releaseReservation(
+	connect: Connect,
+	engine: Reservation,
+	cancelDispatched: boolean,
+): Promise<boolean> {
 	const client = await connect();
 	try {
-		if (await supportsScopedStart(client)) await client.cancelStart(attempt);
-	} catch (error) {
-		if (!hasStartRpcCode(error, codes["cerastream.state.not_owner"]))
-			throw error;
+		const instance = client.hello.instance_id;
+		if (instance !== (engine.instance ?? undefined)) {
+			return (
+				engine.instance !== null &&
+				instance !== undefined &&
+				fencePrepareParamsSchema.shape.instance_id.safeParse(instance).success
+			);
+		}
+		if (
+			engine.mode === "fenced" &&
+			(!cancelDispatched || engine.attempt === null)
+		) {
+			const key = fencePrepareParamsSchema.parse({
+				instance_id: engine.instance,
+				prepare_handle: engine.handle,
+			});
+			const receipt = await client.fencePrepare(key);
+			return (
+				receipt.outcome === "fenced" &&
+				receipt.instance_id === key.instance_id &&
+				receipt.prepare_handle === key.prepare_handle
+			);
+		}
+		if (!engine.attempt || (engine.stage !== "prepared" && !cancelDispatched))
+			return false;
+		return await cancelScopedStart(
+			client,
+			{ attempt_id: engine.attempt },
+			engine.stage === "prepared",
+		);
 	} finally {
 		await client.close();
 	}
+}
+
+export async function recoverLaunchReservation(
+	proof: LaunchProof,
+	connect: Connect,
+): Promise<void> {
+	const record = proof.evidence;
+	const engine = record?.engine;
+	if (
+		!record ||
+		record.reservationReleased ||
+		!engine ||
+		engine.mode === "legacy"
+	)
+		return;
+	if (await releaseReservation(connect, engine, false))
+		proof.noteReservationReleased(record.physicalId);
 }
 
 export function startRefusedBeforeAdmission(
@@ -91,7 +179,7 @@ export function startRefusedBeforeAdmission(
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
 	// Wire decode and the two audited geometry shapes precede admission
 	// (0.30.0 audited at 43915884, 0.31.0 at 4506b1ff, 0.32.0 at cerastream#335
-	// ab5fa1f and 0.33.0 at cerastream#361 ff073f1c: every Start route validates first).
+	// ab5fa1f, 0.33.0 at ff073f1c and 0.34.0 at e8e8bad4: all routes validate first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
@@ -100,7 +188,8 @@ export function startRefusedBeforeAdmission(
 		schemaVersion !== "0.30.0" &&
 		schemaVersion !== "0.31.0" &&
 		schemaVersion !== "0.32.0" &&
-		schemaVersion !== "0.33.0"
+		schemaVersion !== "0.33.0" &&
+		schemaVersion !== "0.34.0"
 	)
 		return false;
 	const composition = params.composition;

@@ -60,6 +60,7 @@
 import { z } from "zod";
 import { logger } from "../../helpers/logger.ts";
 import { run } from "../../helpers/run.ts";
+import { ReplayDeferred } from "../modems/mutation-rollback.ts";
 import { readSystemBootId } from "../streaming/armed-stream-marker.ts";
 import { hilinkDhcpSettingsBody } from "./hilink-documents.ts";
 import {
@@ -178,7 +179,8 @@ export function subnetContinuityLost(): Extract<
 }
 
 function ignoreUnreachable(error: unknown): undefined {
-	if (error instanceof RouterNetdevLost) throw error;
+	if (error instanceof RouterNetdevLost || error instanceof ReplayDeferred)
+		throw error;
 	return undefined;
 }
 

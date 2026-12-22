@@ -1,4 +1,9 @@
-import { retiringSweep, type StopRequest } from "./authority-stop.ts";
+import {
+	retiringSweep,
+	type StopRequest,
+	StreamStopUnconfirmed,
+} from "./authority-stop.ts";
+import { RETIREMENT_OBSERVER_LIMIT_MS } from "./stop-retirement-state.ts";
 import type { StreamSessionOrchestratorDeps } from "./stream-session-orchestrator.ts";
 
 type Timer = ReturnType<typeof globalThis.setTimeout> | number;
@@ -39,7 +44,7 @@ export function createSessionCleanup(
 			};
 			flight = current;
 			let engineRetiring = false;
-			const timer = clock.schedule(() => {
+			let timer = clock.schedule(() => {
 				if (!engineRetiring) current.reject(new Error("stop_timeout"));
 			}, deadlineMs);
 			let raw: Promise<void>;
@@ -47,7 +52,19 @@ export function createSessionCleanup(
 				raw = deps.stopRuntime(generation, confirmUnknown, {
 					...request,
 					noteRetiring: () => {
+						if (engineRetiring) return;
 						engineRetiring = true;
+						const facts = request?.facts;
+						if (!facts?.legacy || request?.recoverAdmission) return;
+						// The legacy observer drops its timer at matching release.
+						// Keep the same bound through the sweep, not the fresh verifier.
+						clock.cancel(timer);
+						timer = clock.schedule(() => {
+							if (!facts.swept)
+								current.reject(
+									new StreamStopUnconfirmed("retirement_unconfirmed"),
+								);
+						}, RETIREMENT_OBSERVER_LIMIT_MS);
 					},
 				});
 			} catch (error) {

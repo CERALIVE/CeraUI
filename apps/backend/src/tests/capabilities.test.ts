@@ -90,6 +90,31 @@ beforeEach(() => {
 });
 
 describe("getCapabilities — live", () => {
+	test("a socket's Prepare offer never reaches broadcast or fallback snapshots", async () => {
+		const caps = {
+			...makeCaps(),
+			features: ["status-snapshot", "prepare-start-fence"],
+			prepare_handle: "37",
+		};
+		const live = await getCapabilities({
+			fetchEngineCapabilities: async () => ({
+				caps,
+				schemaVersion: SCHEMA_VERSION,
+			}),
+			fetchEngineDevices: async () => ({ devices: [] }),
+			logger: silent,
+		});
+		const fallback = await getCapabilities({
+			fetchEngineCapabilities: async () => {
+				throw new Error("offline");
+			},
+			logger: silent,
+		});
+		for (const snapshot of [live, getCachedCapabilities(), fallback]) {
+			expect(snapshot).not.toHaveProperty("prepare_handle");
+			expect(snapshot?.features).toEqual(["status-snapshot"]);
+		}
+	});
 	test("a live engine fetch returns the caps and populates the cache", async () => {
 		const caps = makeCaps();
 
@@ -194,7 +219,8 @@ describe("getCapabilities — minimal safe set", () => {
 
 describe("getCapabilities — schema_version skew", () => {
 	test.each([
-		["0.33.0", undefined],
+		["0.34.0", undefined],
+		["0.33.0", true],
 		["0.32.0", true],
 		["0.30.0", true],
 	] as const)(

@@ -16,7 +16,6 @@
 */
 
 import { isSameSubnet } from "../../helpers/ip-addresses.ts";
-import killall from "../../helpers/killall.ts";
 import { logger } from "../../helpers/logger.ts";
 
 import { dnsCacheResolve, dnsCacheValidate } from "../network/dns.ts";
@@ -56,6 +55,7 @@ import {
 	setBondIdentityResolverForTest,
 } from "./bond-entry.ts";
 import { registerSrtlaBond } from "./link-telemetry.ts";
+import { captureSenderReload } from "./stream-launch-ownership.ts";
 
 export { isBondLinkMappable, setBondIdentityResolverForTest };
 
@@ -271,6 +271,6 @@ export function runWithCurrentBond<T>(
 	}
 }
 
-export function restartSrtla() {
-	void runWithCurrentBond(lastBond, () => killall(["-HUP", "srtla_send"]));
+export function restartSrtla(reload: () => void = captureSenderReload()) {
+	runWithCurrentBond(lastBond, reload);
 }

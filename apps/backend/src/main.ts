@@ -34,7 +34,6 @@ import {
 	installBootSignalGuards,
 } from "./helpers/boot-signals.ts";
 import { checkExecPath } from "./helpers/exec.ts";
-import killall from "./helpers/killall.ts";
 import { logger } from "./helpers/logger.ts";
 // allow: SIZE_OK — Sequential boot composition root; ordering and signal wiring are pinned by boot contract tests.
 import { terminationHandlers } from "./helpers/shutdown.ts";
@@ -146,9 +145,23 @@ import { captureOperatorStopIntent } from "./modules/streaming/operator-stop-int
 import { getPipelineList } from "./modules/streaming/pipelines.ts";
 import { setMockPreviewEncoderRealizedProvider } from "./modules/streaming/preview-encoder-status.ts";
 import { beginRecoveryBarrier } from "./modules/streaming/recovery-barrier.ts";
+import { priorServiceEmpty } from "./modules/streaming/sender-identity.ts";
 import { refreshAndBroadcastSources } from "./modules/streaming/sources.ts";
-import { runStreamRestoration } from "./modules/streaming/stream-restoration.ts";
+import { bindLaunchProof } from "./modules/streaming/stream-launch-guard.ts";
+import { LaunchProof } from "./modules/streaming/stream-launch-proof.ts";
+import {
+	inspectBootLaunch,
+	subscribeAutomaticStartStatus,
+} from "./modules/streaming/stream-lifecycle-status.ts";
+import {
+	prepareBootRestoration,
+	runStreamRestoration,
+} from "./modules/streaming/stream-restoration.ts";
 import { reconcileStreamSession } from "./modules/streaming/stream-session-orchestrator.ts";
+import {
+	prepareBootAutostart,
+	protectEarlyBootStop,
+} from "./modules/streaming/streamloop/autostart.ts";
 import {
 	getStreamingProcesses,
 	gracefulShutdown,
@@ -300,6 +313,10 @@ if (configAvailableAtBind) reseedMockPipeline();
 // device cannot say whether a modem is mid-rollback. Internal boot origins await
 // this promise; external arrivals get the typed `recovery_pending` refusal.
 beginRecoveryBarrier();
+const bootAutostartIntent = captureOperatorStopIntent();
+const removeEarlyBootStop = protectEarlyBootStop();
+const launchProof = shouldUseMocks() ? undefined : new LaunchProof();
+if (launchProof) bindLaunchProof(launchProof);
 
 // Clean up orphaned atomic-write temp files from a prior crash (fail-soft).
 // This must run after config load so we know the config dir exists.
@@ -315,8 +332,15 @@ void initUiBuildIdentity(readBuildIdentity);
 // could fail OR hang. It is the operator's only lifeline to the device, so it
 // must come up even when identity, the cloud channel, or the engine never do
 // (S6 — a top-level-await failure here previously bricked boot in the field).
-const bootAutostartIntent = captureOperatorStopIntent();
+const disposeAutomaticStartStatus = subscribeAutomaticStartStatus();
 await runCritical("ws-control-server", initServer);
+const releaseBootRestoration = shouldUseMocks()
+	? undefined
+	: prepareBootRestoration(bootAutostartIntent);
+const earlyAutostart = configAvailableAtBind
+	? prepareBootAutostart(bootAutostartIntent)
+	: undefined;
+if (earlyAutostart) removeEarlyBootStop();
 setEventSink((event) =>
 	broadcastMsgLocal(EVENT_PUSH, { append: [event] }, 0, undefined, true),
 );
@@ -326,12 +350,18 @@ logger.info(bootTimer.phase("🚀", "server"));
 // Type=notify holds the add-on poke until the guard exists, including the
 // native-runtime/import window before this module could install any handler.
 await runCritical("systemd-ready", notifyServiceReady);
+// Keep the guard closed on incomplete service evidence. Runtime reconciliation
+// retries this census independently of modem replay, never by process name.
+if (launchProof) inspectBootLaunch(() => priorServiceEmpty());
 
 if (!configAvailableAtBind) {
 	await awaitRuntimeConfig();
 	reseedMockPipeline();
 	void initRemote();
 }
+const bootAutostart =
+	earlyAutostart ?? prepareBootAutostart(bootAutostartIntent);
+if (!earlyAutostart) removeEarlyBootStop();
 
 // --- NON-CRITICAL boot phase. Each init is wrapped in guardNonCritical(): a
 //     failure is logged, flags the device readiness-reduced (surfaced on
@@ -407,7 +437,8 @@ if (!shouldUseMocks()) {
 	// The backend-restart half of restoration. `reconcileStreamSession()` above
 	// has already adopted an engine session that outlived this process. Its sender
 	// did not, so the run ends that session and starts the stream again.
-	void runStreamRestoration();
+	void runStreamRestoration({}, bootAutostartIntent);
+	releaseBootRestoration?.();
 } else {
 	noteStreamReconciliationCompleted(); // mock mode has no engine to adopt
 	noteStreamRuntimeObserved();
@@ -624,12 +655,6 @@ void initModemUpdateLoop({ monitor: networkMonitor });
 // fact have been undone.
 initFccUnlockModule();
 
-// make sure we didn't inherit orphan processes (cerastream is systemd-owned and
-// never spawned by CeraUI, so only srtla_send needs the orphan sweep). Awaited
-// before the barrier below opens: stream restoration and autostart launch a
-// sender after it, and a sweep still running then would stop that one.
-await killall(["srtla_send"]);
-
 await guardNonCritical("modem-mutation-recovery", async () => {
 	await initMutationRecovery();
 });
@@ -696,7 +721,7 @@ onHeartbeatTick(() => {
 startTelemetryRecorder();
 onHeartbeatTick(recordTelemetryTick);
 
-void checkAutoStartStream(bootAutostartIntent);
+void checkAutoStartStream(bootAutostartIntent, bootAutostart);
 
 // Engine protocol-compatibility probe (T-skew): fire-and-forget. A protocol-major
 // mismatch (e.g. a newer engine .deb against older baked-in bindings) raises a
@@ -733,6 +758,7 @@ void reconcileIngestDesiredState();
 void guardNonCritical("bluetooth", initBluetooth);
 
 function stopRecoveryRetries(): void {
+	disposeAutomaticStartStatus();
 	stopRuntimeConfigRecovery();
 	stopMutationRecovery();
 	stopLegacyTokenMigration();

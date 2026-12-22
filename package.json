@@ -58,6 +58,9 @@
 		"node": "26.0.0"
 	},
 	"packageManager": "bun@1.5.0",
+	"patchedDependencies": {
+		"svelte-sonner@1.2.3": "apps/frontend/src/patches/svelte-sonner@1.2.3.patch"
+	},
 	"workspaces": {
 		"packages": [
 			"apps/*",

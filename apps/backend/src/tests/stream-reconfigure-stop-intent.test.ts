@@ -267,7 +267,7 @@ async function profileCut(
 	let live = false;
 	let admissions = 0;
 	let updateAdmissions = 0;
-	let blockChecks = 0;
+	let restarting = false;
 	const session = owner.createStreamSessionOrchestrator({
 		createAttemptId: () => crypto.randomUUID(),
 		setStreamingStatus: (value) => {
@@ -287,9 +287,10 @@ async function profileCut(
 			return tryAcquireLifecycle("streaming");
 		},
 		blockingMutation: () => {
-			if (options.refuseRestart === "throws" && ++blockChecks > 1)
+			if (!restarting) return undefined;
+			if (options.refuseRestart === "throws")
 				throw new Error("modem probe crashed");
-			return options.refuseRestart === "mutation" && ++blockChecks > 1
+			return options.refuseRestart === "mutation"
 				? { stableKey: "modem-a" }
 				: undefined;
 		},
@@ -336,7 +337,11 @@ async function profileCut(
 		spyOn(owner, "stopForProfileRestart").mockImplementation(
 			session.stopForProfileRestart,
 		),
-		spyOn(owner, "startStreamSession").mockImplementation(session.start),
+		spyOn(owner, "startStreamSession").mockImplementation((request) => {
+			// One Start can probe the modem repeatedly before it launches.
+			restarting = request.origin === "set-profile";
+			return session.start(request);
+		}),
 		// The restart's own launch runs; only the stream start beneath it is fake.
 		spyOn(streamloop, "start").mockImplementation(
 			async (_conn, _params, _generation, attemptId = "restart") => {
@@ -693,26 +698,35 @@ test("a profile switch during a slow Start cuts it: one reconfigure Stop, then o
 });
 
 test("a switch while the Start waits for update admission retires that admission and its lease, then restarts once", async () => {
-	const h = await profileCut({ holdAdmission: true });
+	const h = await profileCut({
+		holdAdmission: true,
+		holdRestartAdmission: true,
+	});
 	try {
 		const started = h.start();
-		await h.admissionEntered;
+		expect(await first({ entry: h.admissionEntered, started })).toBe("entry");
 		const ack = switchTo("profile-a", 2500);
-		await settle();
-		// The cut admission still holds the lifecycle lease: no restart yet.
-		expect(h.launched).toEqual([]);
-		h.releaseAdmission();
+		// The replacement acquires the lease before the old update check answers.
+		expect(await first({ restart: h.restartAdmissionEntered, ack })).toBe(
+			"restart",
+		);
 		expect(await started).toMatchObject({
 			result: "cancelled",
 			stopCause: "reconfigure",
 		});
+		expect(h.launched).toEqual([]);
+		h.releaseRestartAdmission();
 		expect(await ack).toMatchObject({
 			status: "applied",
 			effectiveLatencyMs: 2500,
 		});
 		expect(h.launched).toEqual([2500]);
-		// Nothing was dispatched, so nothing is stopped on the engine.
+		// The stale allow must neither resurrect the cut Start nor stop its replacement.
+		h.releaseAdmission();
+		await settle();
+		expect(h.launched).toEqual([2500]);
 		expect(h.stops).toEqual([]);
+		expect(h.session.snapshot().state).toBe("streaming");
 	} finally {
 		await h.dispose();
 	}
@@ -956,9 +970,11 @@ test.each(["modem", "mutation", "throws"] as const)(
 					getConfig().audio_backend === "pipewire" ? undefined : "pipewire";
 			});
 			const original = h.start();
-			await h.launchEntered;
+			expect(await first({ launch: h.launchEntered, original })).toBe("launch");
 			const configuring = switchTo("profile-a", 2500);
-			await cleaning.promise;
+			expect(await first({ cleanup: cleaning.promise, configuring })).toBe(
+				"cleanup",
+			);
 			resetLifecycleInterlock();
 			const later = await switchTo("profile-b", 2200);
 			const beforeCleanup = notices.mock.calls.filter(
@@ -1067,7 +1083,7 @@ test.each([
 		const h = await profileCut({ refuseRestart });
 		try {
 			const started = h.start();
-			await h.launchEntered;
+			expect(await first({ launch: h.launchEntered, started })).toBe("launch");
 			expect(await switchTo("profile-a", 2500)).toMatchObject({
 				status: "unapplied",
 				reason: "profile_restart_failed",

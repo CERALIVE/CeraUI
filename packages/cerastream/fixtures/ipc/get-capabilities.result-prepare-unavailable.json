@@ -1,0 +1,91 @@
+{
+  "audio_mix": {
+    "max_inputs": 4,
+    "max_tracks": 4,
+    "gain_db_min": -60.0,
+    "gain_db_max": 12.0,
+    "delay_ms_max": 2000
+  },
+  "platform": {
+    "supports_h265": true,
+    "hardware_accelerated": true,
+    "max_resolution": "1920x1080",
+    "hardware_kind": "rk3588",
+    "source": "detected",
+    "converter": "librga"
+  },
+  "encoder": {
+    "codecs": [
+      "h265",
+      "h264"
+    ],
+    "default_codec": "h265",
+    "bitrate_range": {
+      "min": 500,
+      "max": 50000,
+      "unit": "kbps"
+    }
+  },
+  "encoders": [
+    {
+      "codec": "h264",
+      "max_resolution": "3840x2160",
+      "max_framerate": 60,
+      "formats": [
+        "NV12"
+      ],
+      "gates": {
+        "4k60": "untested",
+        "reason": "board drill todo 36 pending"
+      }
+    }
+  ],
+  "sources": [
+    {
+      "id": "hdmi",
+      "supports_audio": true,
+      "supports_resolution_override": true,
+      "supports_framerate_override": true,
+      "default_resolution": "1080p",
+      "default_framerate": 30
+    }
+  ],
+  "audio_live_switch": true,
+  "audio_backends": {
+    "supported": [
+      "alsa",
+      "pipewire"
+    ],
+    "active": "pipewire"
+  },
+  "latency_range": {
+    "min": 100,
+    "default": 1500,
+    "max": 5000
+  },
+  "fec_capable": true,
+  "supported_profiles": [
+    "balanced",
+    "low-latency",
+    "resilient",
+    "classic",
+    "low-latency-fec"
+  ],
+  "profile_catalog_version": "1.0.0",
+  "preview": {
+    "enabled": true,
+    "port": 9997,
+    "bound": true,
+    "preview_hw_capability": true
+  },
+  "features": [
+    "video-passthrough",
+    "composition",
+    "capture-selection-clear",
+    "attempt-scoped-start",
+    "status-snapshot",
+    "prepare-start-fence"
+  ],
+  "prepare_handle": null,
+  "pixel_paths": "silicon-only"
+}

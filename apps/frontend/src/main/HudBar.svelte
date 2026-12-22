@@ -23,10 +23,16 @@ import LinkIndicator from '$lib/components/custom/LinkIndicator.svelte';
 import * as Popover from '$lib/components/ui/popover';
 import * as Sheet from '$lib/components/ui/sheet';
 import { getStalenessState, type StalenessState } from '$lib/helpers/staleness';
+import { isOperationPending } from '$lib/rpc/async-operation.svelte';
+import { statusFieldIsCurrent } from '$lib/rpc/status-field-order';
+import { getStreamingAttemptGeneration } from '$lib/rpc/streaming-optimism.svelte';
+import { getStatus } from '$lib/rpc/subscriptions.svelte';
 import { getBufferingState } from '$lib/stores/buffering.svelte';
 import { getDisplayProfile, getDisplayRefreshNonce, prefersEinkTheme } from '$lib/stores/display-profile.svelte';
 import { getHudState, getSocTelemetry } from '$lib/stores/hud.svelte';
 import { getStreamHealthRollup, getStreamHealthState, type HealthIndicator, type HealthRollup } from '$lib/stores/stream-health.svelte';
+import { UNCONFIRMED_STOP_OPERATION, UNCONFIRMED_STREAM_LIFECYCLES } from '$lib/streaming/unconfirmed-stream';
+import { operatorStopUnresolved, startRecoveryUnknown } from '$lib/streaming/unresolved-stream-actions.svelte';
 import type { LinkSignal } from '$lib/types/hud';
 import { cn } from '$lib/utils';
 import { visibleLinkCount } from './hud-links-overflow';
@@ -59,16 +65,29 @@ let open = $state(false);
 const hud = $derived(getHudState());
 const loc = $derived(getLocale());
 
-// Connection / streaming state machine for the lead badge.
-const isOffline = $derived(hud.isFullyStale);
-const isLive = $derived(hud.isStreaming && !isOffline);
-
-// The three explicit HUD lifecycle states (Task 8, Live-Data Discipline). The
-// sheet renders exactly ONE status-wording node keyed off this, and every
-// live-only metric renders as absence ("—") outside `live` — never a dimmed
-// stale number.
-type HudLifecycle = 'live' | 'idle' | 'offline';
-const lifecycle = $derived<HudLifecycle>(isOffline ? 'offline' : isLive ? 'live' : 'idle');
+// The device retains either streaming flag during reconciliation. A true flag
+// can still offer Stop in LiveView without proving that media is going out.
+type HudLifecycle = 'live' | 'idle' | 'offline' | 'unknown';
+const lifecycle = $derived.by<HudLifecycle>(() => {
+	if (hud.isFullyStale) return 'offline';
+	const status = getStatus();
+	const phase = status?.stream_lifecycle;
+	if (
+		!statusFieldIsCurrent('is_streaming') ||
+		status?.stop_restart_required ||
+		(phase !== undefined && UNCONFIRMED_STREAM_LIFECYCLES.has(phase))
+	) return 'unknown';
+	if (hud.isStreaming) return 'live';
+	if (
+		operatorStopUnresolved() ||
+		startRecoveryUnknown(getStreamingAttemptGeneration()) ||
+		(phase === 'stopping' && isOperationPending(UNCONFIRMED_STOP_OPERATION))
+	) return 'unknown';
+	return 'idle';
+});
+const isOffline = $derived(lifecycle === 'offline');
+const isLive = $derived(lifecycle === 'live');
+const isUnknown = $derived(lifecycle === 'unknown');
 
 // Bitrate honesty: it is a LIVE streaming value, so it is shown ONLY while
 // genuinely live. Idle/offline render "—" (absence rendered as absence).
@@ -118,7 +137,13 @@ const bitrateLimitText = $derived(hud.bitrateCeilingKbps != null ? formatBitrate
 const buffering = $derived(getBufferingState());
 
 // Stream-health rollup (Task 13/14): tri-state liveness surfaced as a dot.
-const health = $derived(getStreamHealthState());
+// A retained positive or idle rollup cannot settle uncertainty. Keep warnings.
+function visibleHealth(state: HealthIndicator): HealthIndicator {
+	// Live can be confirmed before the first health sample of this stream.
+	if (isLive && state === 'idle') return 'unknown';
+	return isUnknown && (state === 'healthy' || state === 'idle') ? 'unknown' : state;
+}
+const health = $derived(visibleHealth(getStreamHealthState()));
 // A dead sender leaves the session open with nothing going out: the red health
 // word says so, and nothing here may call that Live.
 const isSending = $derived(isLive && health !== 'dead');
@@ -158,7 +183,7 @@ $effect(() => {
 	}
 });
 const rollup = $derived(isEink ? frozenRollup : getStreamHealthRollup());
-const rollupState = $derived<HealthIndicator>(rollup?.state ?? 'unknown');
+const rollupState = $derived(visibleHealth(rollup?.state ?? 'unknown'));
 const RollupIcon = $derived(HEALTH_ICON[rollupState]);
 const rollupIconColor = $derived(HEALTH_ICON_COLOR[rollupState]);
 const rollupLabel = $derived(
@@ -266,9 +291,10 @@ const streamingLastSeen = $derived(lastSeen(hud.lastUpdatedAt.streaming));
 // that survives a quiet window is announced. Detail stays in the expandable
 // sheet; this is the at-a-glance read for assistive tech.
 const TELEMETRY_ANNOUNCE_DEBOUNCE_MS = 1500;
+const standbyLabel = $derived(isUnknown ? m["hud.healthUnknown"]() : m["hud.idle"]());
 const telemetrySummary = $derived(
 	[
-		isOffline ? m["hud.offline"]() : isSending ? m["hud.live"]() : isLive ? healthLabel : m["hud.idle"](),
+		isOffline ? m["hud.offline"]() : isSending ? m["hud.live"]() : isLive ? healthLabel : standbyLabel,
 		`${m["hud.bitrate"]()}: ${bitrateText}${targetQualifierSuffix}`,
 		`${m["hud.network"]()}: ${hud.links.length}`,
 	].join(' · '),
@@ -276,6 +302,7 @@ const telemetrySummary = $derived(
 let announcedTelemetry = $state('');
 $effect(() => {
 	const next = telemetrySummary;
+	if (isUnknown || isOffline) announcedTelemetry = '';
 	const id = setTimeout(() => {
 		announcedTelemetry = next;
 	}, TELEMETRY_ANNOUNCE_DEBOUNCE_MS);
@@ -314,18 +341,18 @@ function linkLabel(link: LinkSignal): string {
 // the effect) and debounced so a burst coalesces to its final message.
 const activeLinkCount = $derived(hud.links.filter((link) => link.isConnected).length);
 let announcedTransition = $state('');
-let prevLive = false;
+let prevLive: boolean | undefined;
 let prevActiveLinks = 0;
-let primed = false;
 $effect(() => {
-	const live = isSending;
+	// A gap breaks the comparison. The first fresh verdict is a baseline,
+	// not evidence that a start or stop happened while the state was unknown.
+	const live = isUnknown || isOffline ? undefined : isSending;
 	const links = activeLinkCount;
 	let message: string | undefined;
-	if (!primed) {
-		primed = true;
-	} else if (live && !prevLive) {
+	if (live === undefined) announcedTransition = '';
+	if (live === true && prevLive === false) {
 		message = m["hud.announceStreamStarted"]();
-	} else if (!live && prevLive) {
+	} else if (live === false && prevLive === true) {
 		message = m["hud.announceStreamStopped"]();
 	} else if (links < prevActiveLinks) {
 		message = m["hud.announceLinkDropped"]();
@@ -410,7 +437,7 @@ $effect(() => {
 					<button
 						{...props}
 						type="button"
-						aria-labelledby={lifecycle === 'idle' && health === 'idle'
+						aria-labelledby={lifecycle === health
 							? `${detailsDescriptionId}-lifecycle`
 							: isLive && !isSending
 								? `${detailsDescriptionId}-health`
@@ -442,8 +469,12 @@ $effect(() => {
 								id={`${detailsDescriptionId}-lifecycle`}
 								class="text-muted-foreground inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.7rem] font-semibold uppercase tracking-wider"
 							>
-								<span class="bg-status-idle size-2 rounded-full"></span>
-								{m["hud.idle"]()}
+								{#if isUnknown}
+									<CircleHelpIcon class="size-3" aria-hidden="true" />
+								{:else}
+									<span class="bg-status-idle size-2 rounded-full"></span>
+								{/if}
+								{standbyLabel}
 							</span>
 						{/if}
 
@@ -676,7 +707,8 @@ $effect(() => {
 							{#if lifecycle === 'offline'}
 								<ClockIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
 								{m["hud.noSignal"]()}
-							{:else if rollup}
+							{:else if rollup || lifecycle !== 'idle'}
+								{#if isUnknown && rollupState !== 'unknown'}{standbyLabel}{/if}
 								<RollupIcon class={cn('size-4 shrink-0', rollupIconColor)} aria-hidden="true" />
 								{rollupLabel}
 							{:else}

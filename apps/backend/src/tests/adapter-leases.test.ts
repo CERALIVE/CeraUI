@@ -8,6 +8,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import * as fileHandles from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SenderStats } from "@ceraui/srtla-send/control";
@@ -21,6 +22,8 @@ import {
 	captureAdapterLeases,
 	closeAdapterLeases,
 	confirmAdapterLeases,
+	HeldAdapter,
+	PublicationLeases,
 	setAdapterKindResolverForTest,
 	setAdapterProcDirForTest,
 	wireLinkPresentation,
@@ -76,6 +79,60 @@ async function launched(generation = 1): Promise<void> {
 	setAdapterKindResolverForTest(() => "wifi");
 	await captureAdapterLeases(generation, entries);
 	bindAdapterLeasesToSender(PID);
+}
+
+async function withAdapterFiles(
+	count: number,
+	check: (
+		owner: PublicationLeases,
+		files: readonly fileHandles.FileHandle[],
+		replug: () => ReturnType<typeof row>,
+	) => Promise<void>,
+) {
+	const dir = mkdtempSync(join(tmpdir(), "adapter-capacity-"));
+	const path = join(dir, "lo");
+	const files: fileHandles.FileHandle[] = [];
+	const owner = new PublicationLeases();
+	const open = fileHandles.open;
+	try {
+		writeFileSync(path, "");
+		setAdapterProcDirForTest(dir);
+		using opened = spyOn(fileHandles, "open").mockImplementation(
+			async (...args) => {
+				const file = await open(...args);
+				if (args[0] === path) files.push(file);
+				return file;
+			},
+		);
+		await owner.prepare(
+			1n,
+			Array.from({ length: count }, (_, i) => ({
+				iface: "lo",
+				linkId: i === 0 ? "lnk_a" : mintLinkId(`fixture:${i}`),
+			})),
+		);
+		expect(files).toHaveLength(count);
+		let generation = 1;
+		await check(owner, files, () => {
+			writeFileSync(`${path}.new`, "");
+			renameSync(`${path}.new`, path);
+			const node = statSync(path, { bigint: true });
+			return row("1", {
+				dev: String(node.dev),
+				inode: String(node.ino),
+				generation: String(++generation),
+			});
+		});
+		await owner.close();
+		const attempts = opened.mock.calls.filter(([target]) => target === path);
+		expect(attempts).toHaveLength(17);
+		for (const file of files) expect(file.fd).toBe(-1);
+	} finally {
+		setAdapterProcDirForTest(null);
+		rmSync(dir, { recursive: true, force: true });
+		const remaining = files.filter((file) => file.fd >= 0);
+		await Promise.all(remaining.map((file) => file.close()));
+	}
 }
 
 afterEach(async () => {
@@ -489,6 +546,149 @@ describe("adapter leases", () => {
 			resetBindMapWriter();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("rejected mismatch closes exhaust replacement capacity without trusting a later proof", async () => {
+		await withAdapterFiles(15, async (owner, files, replug) => {
+			const live = replug();
+			const stale = owner.lookup(live);
+			const mismatch = row("1", { ...live.bind_observation, ifindex: "2" });
+			const fault = new Error("mismatched file still held");
+			using close = spyOn(HeldAdapter.prototype, "close")
+				.mockRejectedValueOnce(fault)
+				.mockRejectedValueOnce(fault);
+			await expect(owner.recover(mismatch)).rejects.toBe(fault);
+			await expect(owner.recover(mismatch)).rejects.toBe(fault);
+			expect(files).toHaveLength(17);
+			await owner.recover(live);
+			expect(files).toHaveLength(17);
+			expect(close).toHaveBeenCalledTimes(2);
+			expect(owner.lookup(live)).toBe(stale);
+			expect(stale?.matches(live.bind_observation)).toBe(false);
+		});
+	});
+
+	test("at sixteen holders a live swap succeeds but a missing span cannot use the extra slot", async () => {
+		await withAdapterFiles(16, async (owner, files, replug) => {
+			await owner.prepare(2n, [{ iface: "lo", linkId: "lnk_extra" }]);
+			const live = replug();
+			await owner.recover({
+				...live,
+				bind_observation: { ...live.bind_observation, birth_map: "2" },
+				link_id: "lnk_extra",
+			});
+			expect(files).toHaveLength(16);
+			await owner.recover(live);
+			expect(files).toHaveLength(17);
+			expect(owner.lookup(live)?.matches(live.bind_observation)).toBe(true);
+			expect(files[0]?.fd).toBe(-1);
+			for (const file of files.slice(1)) {
+				expect(file.fd).toBeGreaterThanOrEqual(0);
+			}
+		});
+	});
+
+	test("a failed predecessor close occupies the swap slot until exact retirement succeeds", async () => {
+		await withAdapterFiles(16, async (owner, files, replug) => {
+			const predecessor = files[0];
+			if (!predecessor) throw new Error("missing original file");
+			const fault = new Error("predecessor still held");
+			using close = spyOn(predecessor, "close")
+				.mockRejectedValueOnce(fault)
+				.mockRejectedValueOnce(fault);
+			const live = replug();
+			await expect(owner.recover(live)).rejects.toBe(fault);
+			const installed = owner.lookup(live);
+			expect(installed?.matches(live.bind_observation)).toBe(true);
+			const next = replug();
+			await owner.recover(next);
+			expect(files).toHaveLength(17);
+			expect(owner.lookup(next)).toBe(installed);
+			expect(installed?.matches(next.bind_observation)).toBe(false);
+
+			await expect(owner.close()).rejects.toBe(fault);
+			expect(predecessor.fd).toBeGreaterThanOrEqual(0);
+			for (const file of files.slice(1)) expect(file.fd).toBe(-1);
+			await owner.close();
+			expect(predecessor.fd).toBe(-1);
+			expect(close).toHaveBeenCalledTimes(3);
+		});
+	});
+
+	test("failed close keeps the original open file, not a same-key replacement, until a verified retry", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "adapters-"));
+		const path = join(dir, "lo");
+		writeFileSync(path, "");
+		setAdapterProcDirForTest(dir);
+		const holder = await fileHandles.open(path);
+		const first = new PublicationLeases();
+		const next = new PublicationLeases();
+		const rows = [{ iface: "lo", linkId: "lnk_a" }];
+		const fault = new Error("still held");
+		try {
+			using opened = spyOn(fileHandles, "open").mockResolvedValueOnce(holder);
+			await first.prepare(1n, rows);
+			opened.mockRestore();
+			using close = spyOn(holder, "close").mockRejectedValueOnce(fault);
+			await expect(first.close()).rejects.toBe(fault);
+			expect(holder.fd).toBeGreaterThanOrEqual(0);
+			await next.prepare(1n, rows);
+			await first.close();
+			expect(holder.fd).toBe(-1);
+			expect(close).toHaveBeenCalledTimes(2);
+			await first.close();
+			expect(close).toHaveBeenCalledTimes(2);
+			expect(
+				readdirSync("/proc/self/fd").filter((fd) => {
+					try {
+						return readlinkSync(`/proc/self/fd/${fd}`) === path;
+					} catch {
+						return false;
+					}
+				}),
+			).toHaveLength(1);
+		} finally {
+			await next.close();
+			await holder.close();
+			setAdapterProcDirForTest(null);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a late publication close failure survives the serialized capture tail", async () => {
+		const owner = new PublicationLeases();
+		const pending = Promise.withResolvers<HeldAdapter | undefined>();
+		const holder = await HeldAdapter.capture("lo");
+		if (!holder) throw new Error("loopback holder unavailable");
+		const fault = new Error("late close refused");
+		try {
+			using capture = spyOn(HeldAdapter, "capture").mockReturnValueOnce(
+				pending.promise,
+			);
+			using close = spyOn(holder, "close").mockRejectedValueOnce(fault);
+			const publication = owner.prepare(1n, [{ iface: "lo", linkId: "lnk_a" }]);
+			await Promise.resolve();
+			expect(capture).toHaveBeenCalledTimes(1);
+			const retirement = owner.close();
+			pending.resolve(holder);
+			await expect(publication).rejects.toBe(fault);
+			await expect(retirement).rejects.toBe(fault);
+			await owner.close();
+			expect(close).toHaveBeenCalledTimes(2);
+		} finally {
+			await holder.close();
+		}
+	});
+
+	test("a retired publication cannot re-open an earlier missed key", async () => {
+		const owner = new PublicationLeases();
+		using capture = spyOn(HeldAdapter, "capture").mockResolvedValueOnce(
+			undefined,
+		);
+		await owner.prepare(1n, [{ iface: "lo", linkId: "lnk_a" }]);
+		await owner.close();
+		await owner.recover(row("1"));
+		expect(capture).toHaveBeenCalledTimes(1);
 	});
 
 	test("stopping the session releases the holder and its class", async () => {

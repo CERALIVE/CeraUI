@@ -31,6 +31,26 @@ disabled while the source repository is private. Manual `workflow_dispatch`
 defaults to `dry_run=true`; explicitly setting it to `false` publishes through
 the same gates without the tag-push-only CeraUI refresh notification.
 
+## [Unreleased] - schema 0.34.0
+
+- Optional Prepare fence (`PREPARE_START_FENCE_FEATURE`, `prepare-start-fence`): an
+  engine that lists it with `attempt-scoped-start` returns a `prepare_handle` from
+  `get-capabilities`. `prepareStart()` sends that handle once per socket. If the reply is
+  lost, `fencePrepare()` on a fresh socket to the same engine instance retires the
+  reservation. A receipt doesn't stop a stream or prove Idle.
+- A null handle can't prepare a Start. A malformed handle rejects `getCapabilities()`, and
+  the newest read also rejects contradictory offers. The client doesn't fall back to an
+  unscoped Start.
+- Starting a capabilities read withdraws permission to prepare until it succeeds. When
+  reads overlap, an older reply still answers its caller but can't restore permission.
+- Older engines keep their requests: scoped engines without the fence still get
+  `prepare-start` without params, and unscoped Start is unchanged. Without a fence, a lost
+  Prepare reply leaves no attempt ID to cancel.
+- `start()` and `prepareStart()` accept an optional synchronous write gate
+  (`StartWriteGate`, `PrepareWriteGate`) that can refuse just before the write.
+- New exports: `prepareHandleSchema`, `prepareStartParamsSchema`,
+  `fencePrepareParamsSchema`, `fencePrepareResultSchema` and their types.
+
 ## [Unreleased] - schema 0.33.0
 
 - `active_encode.capture.network_auto_resume` is present only while the program

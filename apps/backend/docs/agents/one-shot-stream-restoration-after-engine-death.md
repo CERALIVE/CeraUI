@@ -110,43 +110,27 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   and `remote_key`; Zod strips everything outside the declared shape so a future
   copy-loop mistake cannot put a credential on disk. Do NOT "simplify" the
   write-path `parse()` away — it is the credential barrier, and a test asserts it.
-- **The engine session id is DIAGNOSTIC ONLY and can never be a gate.** Four
-  facts, each re-verified against current code rather than inherited: the
-  adoption seam answers `"streaming" | "idle" | "unknown"` and nothing else
-  (`streaming-backend.ts` `EngineRuntimeState`); `CerastreamBackend.start()`
-  parses the engine's `StartResult` for its `state` alone and drops the
-  `session_id` it really does carry (`grep session_id` across the backend hits
-  test fixtures only); the engine's `Event::Status` carries no session identity
-  (only the unrelated `Event::Preview` does); and the engine's ids are
-  process-local counters (`format!("cs-{}", inner.counter)`), so a restarted
-  engine re-issues `cs-1` for a DIFFERENT session — comparing them would be worse
-  than not comparing them.
+- **The legacy `session_id` is diagnostic, not proof of ownership.** On adoption,
+  `CerastreamBackend` reports the instance from `hello.instance_id` when present.
+  It reads `stream_id` from status, falling back to `attempt_id` if available.
+  Only a `stream_id` with lifecycle authority binds a targeted Stop on adoption.
 
-**ADOPTION WINS FIRST, FOR A STREAM THIS PROCESS SENDS.** The runtime-state check
-runs ahead of every marker gate: if the engine reports ANY streaming session, no
-second one is ever launched beside it. With a live sender the session is adopted via
-the existing `reconcile()` path and restoration does not happen. A marker survives a
-backend restart exactly as it survives an engine death, and only the engine can say
-which occurred. Asking about the marker first is how a device ends up with two
-sessions.
+**Adoption comes before relaunch.** When the engine is streaming and
+`getStreamingProcesses()` reports a local sender, the runner keeps the adopted
+stream instead of starting another.
 
-**A STREAM NOBODY SENDS IS ENDED, THEN JUDGED.** `srtla_send` is a child of the
-backend and dies with it, on a restart as on a crash, while the engine keeps encoding
-into a port nobody listens on. Adopting that session showed "streaming" with no video
-until the operator pressed Stop and Start. The runner therefore asks
-`getStreamingProcesses()` and, with no sender, first lets a config change cut short be
-judged against the running encode, then ends the session with the `sender_loss` stop
-cause and judges the marker like after an engine death. A change still undecided after
-its own 15 s bound keeps the previous settings. Losing only the engine's control
-connection retires the sender too, so it takes the same path, and
-`judgeAdoptedStream()` covers an engine that answers only after a run settled: every
-adoption is judged, whichever observer made it.
+**A missing local handle does not prove sender loss.** `srtla_send` can survive
+a backend restart. If the runner sees an adopted stream but no local sender,
+it checks ownership before and after judging any pending config change. The
+orchestrator checks the launch evidence below before allowing a `sender_loss`
+Stop. The runner needs an idle engine before it can restore from the marker.
 
-- The session is ended BEFORE the recovery barrier: a Stop needs no modem, and until
-  then the page shows a stream nobody sends. Health reads `dead` meanwhile
-  (`processExited` is true from boot and once the engine connection is lost, never for
-  an operator Stop's own sweep), it is sent with the adopted status, and the page shows
-  **Not streaming** and the red health word instead of **Live**; Stop stays available.
+- For a pending change without a receipt, reconciliation polls within a 15 s
+  budget. An undecided change keeps its marker for the next reconnect.
+- The runner can request this Stop before modem recovery finishes, including
+  when `judgeAdoptedStream()` reports a late adoption. The local `processExited`
+  flag starts true at boot. A `dead` health reading is not proof that the old
+  sender exited. Operator Stop stays available.
 - A stream that was live starts again with the snapshot it ran with, through the
   ordinary launch, so link changes and telemetry work as after any Start. A managed
   stream gets its receiver pair only if the control channel is already back; otherwise
@@ -159,7 +143,21 @@ adoption is judged, whichever observer made it.
   includes a press the engine's quarantine refuses. An admitted Start from the page or
   from remote control clears it too, even when that Start fails: the stream before must
   not go live in place of the one the person chose.
-- A session the engine will not end is reported as a failed recovery, never joined.
+- If `sender_loss` is refused, the runner returns `adopted` without stamping
+  the marker or reporting a failed recovery.
+- **No local sender is not enough on its own.** With the launch guard installed, the
+  automatic Stop also needs a committed launch record that matches the observed
+  session and proof that its sender is gone. With no record, the upgrade check must
+  have passed instead. Either way the boot must be verified, and the stream must keep
+  the same identity and owner while the pending change is judged. A marker from another boot
+  or attempt also forbids it. When a different stream appears, that stream is
+  adopted and left alone.
+- A failed process read leaves the stream protected. The periodic session check
+  looks again, and the marker is not spent. A temporary launch hold or raised
+  recovery barrier likewise restarts the 10 s undecided window. See
+  [the restart hold](../../../../docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested).
+- An operator Stop interrupts every wait in the run. While the run is eligible and
+  waiting, status reports `automatic_start_pending: true`.
 
 **Restoration fires only when ALL of these hold**, and each is independently
 blocking (one test per condition, each proven load-bearing by neutering it):
@@ -240,5 +238,7 @@ per independently-blocking condition, the adopt/restore/neither discrimination
 table driven through the REAL runner against REAL on-disk markers, the stop-cause
 table, one-attempt-only in both outcome directions, planned-shutdown suppression,
 boot_id mismatch, the credential-barrier assertion, the two-marker coexistence
-pair, and the orchestrator commit/stop seams.
+pair, and the orchestrator commit/stop seams. Restart ownership and successor
+protection are in `tests/stream-restart-ownership.test.ts`,
+`tests/stream-restart-dispatch.test.ts` and `tests/stream-restart-replay.test.ts`.
 

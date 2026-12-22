@@ -71,6 +71,9 @@ type SchemaManifest = Readonly<Record<string, readonly string[]>>;
 /** `@ceraui/cerastream` — the streaming engine's IPC wire. */
 const CERASTREAM_FIELDS: SchemaManifest = {
 	prepareStartResultSchema: ["attempt_id"],
+	fencePrepareResultSchema: ["instance_id", "prepare_handle", "outcome"],
+	cancelStartSchema: ["attempt_id"],
+	stopResultSchema: ["attempt_id", "outcome", "state"],
 	listSwitchTargetsResultSchema: [
 		"switch_targets.input_id",
 		"switch_targets.kind",
@@ -142,6 +145,7 @@ const CERASTREAM_FIELDS: SchemaManifest = {
 		"encoders.gates.reason",
 		"sources",
 		"features",
+		"prepare_handle",
 		"preview.enabled",
 		"preview.port",
 		"preview.bound",

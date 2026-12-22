@@ -6,14 +6,14 @@ import { z } from 'zod';
 import { type CerastreamClient, connect } from '../src/client.js';
 import { rpcRequestSchema } from '../src/envelope.js';
 import { CerastreamRpcError, CerastreamTimeoutError } from '../src/errors.js';
-import type { CheckMicRoutesParams } from '../src/mic-routes.js';
+import type { CheckMicRoutesParams, CheckMicRoutesResult } from '../src/mic-routes.js';
 
 test('mic route client preserves verified batch order and non-proof outcomes', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'csmic-'));
 	const path = join(dir, 'control.sock');
 	const first = `mic-report-v1:${'a'.repeat(64)}`;
 	const second = `mic-report-v1:${'b'.repeat(64)}`;
-	const replies: unknown[] = [
+	const replies: CheckMicRoutesResult[] = [
 		{ status: 'checked', proofs: [second, first] },
 		{ status: 'ambiguous' },
 		{ status: 'mismatch' },
@@ -99,7 +99,7 @@ test('proof replies require a valid envelope and the exact live request ID', asy
 	const dir = mkdtempSync(join(tmpdir(), 'csmic-rpc-'));
 	const path = join(dir, 'control.sock');
 	const proof = `mic-report-v1:${'a'.repeat(64)}`;
-	const checked = { status: 'checked', proofs: [proof] };
+	const checked = { status: 'checked', proofs: [proof] } satisfies CheckMicRoutesResult;
 	const request = {
 		audio: { device: 'hw:4,0' },
 		network: false,
@@ -132,6 +132,7 @@ test('proof replies require a valid envelope and the exact live request ID', asy
 						});
 					} else if (msg.method === 'get-capabilities') {
 						send({
+							jsonrpc: '2.0',
 							id: msg.id,
 							result: {
 								platform: {

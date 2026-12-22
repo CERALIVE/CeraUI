@@ -625,6 +625,7 @@ path retries instead of publishing a false idle state.
 
 Composition seeds the existing lifecycle projection from its owner before first
 hydration: retained protection is `reconciling`; absent/unprotected boot is `idle`.
+Until the previous sender is accounted for, that `idle` is published as `reconciling`.
 This state-only initialization neither broadcasts nor awaits an engine query
 before the server binds. The first safe transition still publishes, including
 same-state reconciliation. Runtime status evidence retains its producing client/epoch
@@ -641,7 +642,7 @@ must not Stop an unknown survived stream. Adopted-client status remains current
 after probe expiry. See the [engine seam](docs/agents/streaming-engine-seam.md),
 including the owner-gated, out-of-scope engine-status-snapshot follow-up.
 
-Fresh boot with an absent `/run` sentinel and no surviving session is an unprotected
+Fresh boot with an absent `/run` sentinel, an open launch guard and no surviving session is an unprotected
 admission baseline: Start and update admission remain available even if the engine
 is silent. Observation gates while in flight, not forever after silent completion.
 A present/unreadable sentinel, adopted session or unconfirmed launch rollback retains
@@ -679,6 +680,12 @@ new launch while that cleanup is pending. Socket loss and incomplete launch clea
 retain the generation and last confirmed live status. Guard rejection executes no
 projection setters. Reconciliation adopts both media truth and the OTA guard.
 See [the ownership state machine](../../docs/START-LIFECYCLE.md).
+
+A private launch record beside the sentinel carries sender and reservation evidence
+across a backend restart. Start, modem mutations and updates stay closed until that
+evidence and a fresh engine read confirm release. See
+[the restart hold](../../docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested).
+
 Real-child subprocess regressions
 reject termination-induced zero exits without losing genuine completed CLI
 success during output drainage, with exact injected-clock TERM/KILL/reap/drain

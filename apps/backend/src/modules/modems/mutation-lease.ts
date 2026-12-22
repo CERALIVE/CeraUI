@@ -52,7 +52,8 @@ import {
 	type ModemMutationLease,
 	tryAcquireModemMutation,
 } from "../streaming/lifecycle-admission.ts";
-import { refreshMutationBlocks } from "./mutation-blocks.ts";
+import { beginRecoveryBarrier } from "../streaming/recovery-barrier.ts";
+import { reconcileMutationBlocks } from "./mutation-blocks.ts";
 import {
 	commitMutationEntry,
 	journalNow,
@@ -111,6 +112,20 @@ export async function withModemMutation<T>(
 	}
 }
 
+// Start reads the published blocks, not the journal. Keep the physical lease
+// until that view is ready or recovery owns admission, even on an arming error.
+async function publishAndRelease(lease: ModemMutationLease): Promise<void> {
+	try {
+		const { unreadable } = await reconcileMutationBlocks();
+		if (unreadable.length > 0) beginRecoveryBarrier();
+	} catch {
+		// A failed census must not replace the mutation's own result or throw.
+		beginRecoveryBarrier();
+	} finally {
+		lease.release();
+	}
+}
+
 /**
  * Run a connectivity-losing mutation with a durable armed journal entry.
  *
@@ -158,9 +173,8 @@ export async function withJournaledModemMutation<T>(
 			await persistMutationFailure(
 				nextEntry(entry, "failed", journalNow(), "mutation was not dispatched"),
 			);
-			await refreshMutationBlocks().catch(() => undefined);
 		} finally {
-			acquired.lease.release();
+			await publishAndRelease(acquired.lease);
 		}
 		logger.error("refusing a modem mutation: its journal did not commit", {
 			module: "modems",
@@ -212,7 +226,6 @@ export async function withJournaledModemMutation<T>(
 		);
 		throw err;
 	} finally {
-		acquired.lease.release();
-		await refreshMutationBlocks().catch(() => undefined);
+		await publishAndRelease(acquired.lease);
 	}
 }

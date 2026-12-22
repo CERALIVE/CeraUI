@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
-import { StreamStartFailure } from "./start-failure-taxonomy.ts";
+import { logger } from "../../helpers/logger.ts";
+import {
+	StreamStartCancelled,
+	StreamStartFailure,
+} from "./start-failure-taxonomy.ts";
 import type { StreamProfile } from "./stream-profile.ts";
 import type { StreamLaunchContext } from "./stream-session-orchestrator.ts";
 
@@ -10,15 +14,109 @@ export function currentManagedLaunch() {
 	return launches.getStore()?.managed;
 }
 
+export function beginSenderLaunch() {
+	assertStreamDispatch();
+	const context = launches.getStore();
+	if (!context?.launchProof) return;
+	const launch = context.launchProof.begin(
+		context.attemptId,
+		context.senderExited,
+	);
+	context.senderLaunch = launch;
+	try {
+		assertStreamDispatch();
+	} catch (error) {
+		launch.notCreated();
+		throw error;
+	}
+	return launch;
+}
+
+export function currentSenderLaunch() {
+	return launches.getStore()?.senderLaunch;
+}
+
+/** Register before the writer can open anything. Stop, transaction rollback
+ * and the launch's finally all join this physical publication, not its retry. */
+export function registerBondRetirement(
+	release: (held: () => void) => Promise<void>,
+) {
+	const context = launches.getStore();
+	let closing: Promise<void> | undefined;
+	const retire = () => {
+		closing ??= release(() => context?.requireBondVacancy?.()).catch(
+			(error: unknown) => {
+				// Reconciliation owns the detached registry and its exact fault.
+				// Do not replace the launch verdict with a second error.
+				logger.warn("launch adapter retirement unconfirmed", { error });
+			},
+		);
+		return closing;
+	};
+	if (context) {
+		context.retireBond = retire;
+		context.registerBond?.(retire);
+	}
+	return retire;
+}
+
+export function currentBondRetirement() {
+	return launches.getStore()?.retireBond;
+}
+
+/** A dispatch gate is not a lifetime predicate for a live subscription. */
+export function assertStreamDispatch(): void {
+	assertStreamLaunchOwnership();
+	launches.getStore()?.assertDispatch?.();
+}
+
+/** A lost Start reply is not a failed preparation. Never turn it into a replay. */
+export function noteStartSubmitted(): void {
+	const context = launches.getStore();
+	if (context) context.startSubmitted = true;
+}
+
+/** Check before unwinding resources and again at the caller's settlement.
+ * A different public refusal must not discard physical release obligations. */
+export function rejectStreamPreparation(error: unknown): never {
+	const context = launches.getStore();
+	if (
+		context &&
+		!context.startSubmitted &&
+		!context.cancelled() &&
+		!(error instanceof StreamStartCancelled)
+	)
+		context.assertDispatch?.(
+			error instanceof StreamStartFailure ? error : undefined,
+		);
+	throw error;
+}
+
+export function assertEngineDispatch(): void {
+	assertStreamDispatch();
+	const context = launches.getStore();
+	if (context?.launchProof && !context.senderLaunch)
+		throw new Error("missing physical launch owner");
+}
+
+/** Network listeners are attached before spawn and invoked outside its context. */
+export function captureSenderReload(): () => boolean {
+	const context = launches.getStore();
+	return () =>
+		context !== undefined &&
+		!context.cancelled() &&
+		context.senderLaunch?.reload() === true;
+}
+
 export function withStreamLaunchOwnership(
 	context: StreamLaunchContext,
 	launch: () => Promise<void>,
 ): Promise<void> {
-	return launches.run(context, () => {
+	return launches.run(context, async () => {
 		try {
-			return launch();
+			await launch();
 		} catch (error) {
-			return Promise.reject(error);
+			rejectStreamPreparation(error);
 		}
 	});
 }
@@ -29,7 +127,13 @@ export function currentStreamLaunchOwner(): () => boolean {
 }
 
 export type LaunchRollback =
-	| { readonly kind: "transaction"; readonly run: () => Promise<void> }
+	| {
+			readonly kind: "transaction";
+			readonly run: () => Promise<void>;
+			readonly pending: () => boolean;
+			readonly rollingBack: () => boolean;
+			readonly watch: (notify: () => void) => void;
+	  }
 	| { readonly kind: "legacy-dispatched" };
 
 export function registerLaunchRollback(rollback: LaunchRollback): void {

@@ -24,7 +24,7 @@ file is the F1 audit reference.
 | Export                | Kind  | Value / Type                                                 |
 | --------------------- | ----- | ------------------------------------------------------------ |
 | `PROTOCOL_VERSION`    | const | `"cerastream-ipc/1"`                                         |
-| `SCHEMA_VERSION`      | const | `"0.33.0"`; additive within `cerastream-ipc/1`               |
+| `SCHEMA_VERSION`      | const | `"0.34.0"`; additive within `cerastream-ipc/1`               |
 | `COMPOSITION_FEATURE` | const | `"composition"` (catalog token; gate on the engine response) |
 | `DEFAULT_IPC_DIR`     | const | `"/run/cerastream"`                                          |
 | `IPC_DIR_ENV`         | const | `"CERASTREAM_IPC_DIR"`                                       |
@@ -51,6 +51,23 @@ file is the F1 audit reference.
 `CerastreamClient.listSwitchTargets()` returns `Promise<ListSwitchTargetsResult>`.
 `ActiveEncode.switch_targets` is optional; absent is unknown, `[]` is explicit.
 The root and `@ceraui/cerastream/session-switch` export this module.
+
+## `start-attempt.ts` (scoped Start; Prepare fence added in 0.34.0)
+
+| Export                                            | Kind                   | Contract                                                                                              |
+| ------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `startAttemptIdSchema` / `StartAttemptId`         | schema / inferred type | UUID v4                                                                                               |
+| `prepareStartResultSchema` / `PrepareStartResult` | schema / inferred type | `{attempt_id, expires_in_ms}`                                                                         |
+| `cancelStartSchema` / `CancelStart`               | schema / inferred type | `{attempt_id}`, for both params and result                                                            |
+| `prepareHandleSchema` / `PrepareHandle`           | schema / inferred type | 0.34.0. Decimal string from `1` to `18446744073709551615`. Compare it as text, never convert to number |
+| `prepareStartParamsSchema` / `PrepareStartParams` | schema / inferred type | 0.34.0. `{prepare_handle}`, null or absent                                                            |
+| `fencePrepareParamsSchema` / `FencePrepareParams` | schema / inferred type | 0.34.0. `{instance_id, prepare_handle}`                                                               |
+| `fencePrepareResultSchema` / `FencePrepareResult` | schema / inferred type | 0.34.0. The same key plus `outcome: "fenced"`                                                         |
+
+Feature tokens are `ATTEMPT_SCOPED_START_FEATURE` (`attempt-scoped-start`) and
+`PREPARE_START_FENCE_FEATURE` (`prepare-start-fence`). `getCapabilitiesResultSchema`
+carries `prepare_handle` as an optional, nullable field. These methods are kept out of
+`V1_METHODS`. See [Prepare negotiation](#prepare-negotiation) for how the client uses them.
 
 ## `errors.ts`
 
@@ -229,14 +246,56 @@ what `client.start()` accepts.
 | `SubscribeOptions`  | interface | `{ onDisconnect? }`, the optional third argument of `subscribeEvents`                                                                                       |
 | `EventHandler`      | type      | `(event: EventParams) => void`                                                                                                                              |
 | `Subscription`      | interface | `{ result, close() }`                                                                                                                                       |
+| `StartWriteGate`    | type      | `() => undefined`, the optional last argument of `start`                                                                                                    |
+| `PrepareWriteGate`  | type      | `(key: Readonly<FencePrepareParams> \| undefined) => undefined`, the optional argument of `prepareStart`                                                    |
 | `CerastreamClient`  | interface | the settled method surface                                                                                                                                  |
 | `connect`           | function  | `(options?: ConnectOptions) => Promise<CerastreamClient>` — opens the UDS, runs `hello`, returns a live client                                              |
 
-`CerastreamClient` members: `hello` (readonly), `start`, `stop`, `reloadConfig`,
+`CerastreamClient` members: `hello` (readonly), `start`, `prepareStart`,
+`fencePrepare`, `cancelStart`, `stop`, `reloadConfig`,
 `setBitrate`, `requestKeyframe`, `setEdidProfile`, `switchInput`, `listDevices`,
 `getCapabilities`, `changeConfig`, `subscribeEvents`, `previewSession`, `close`,
 and the optional `getChangeReceipt` and `ackChangeReceipt` (gate on
 `CHANGE_RECEIPT_FEATURE`).
+
+### Prepare negotiation
+
+Call `getCapabilities()` on the socket that will launch, and await it before
+`prepareStart()`. The permission it grants belongs to that socket alone. A reconnect
+withdraws it, and so does starting another read. If reads overlap, only the newest one can
+grant permission. An older reply on the same socket still resolves for its own caller, but
+it grants nothing, even when the newer read failed. `SCHEMA_VERSION` is the client's own
+version and proves nothing about the running engine.
+
+The table assumes that the newest read has succeeded.
+
+| Engine reply                                                       | `prepareStart()`                                                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Both tokens, a handle, and `hello.instance_id`                     | Sends `{prepare_handle}`. Works once per socket, even if the reply is lost or capabilities are read again |
+| Both tokens, null or missing handle                                | Rejects without a write                                                                          |
+| `attempt-scoped-start` only (older scoped engine)                  | Sends `prepare-start` without params, as before 0.34.0. No fence key exists                      |
+| Neither token (older unscoped engine)                              | Rejects without a write. Plain `start` without `attempt_id` is unchanged                         |
+
+A malformed handle always rejects its `getCapabilities()` call. The newest read also
+rejects a contradictory reply: a fence token without scoped Start, a handle without the
+fence token, a fence token that disappears on the same socket, a handle without a valid
+instance ID, or a different handle on the same socket. An older overlapping read skips
+those checks, so its result isn't proof of a usable offer. The client never falls back
+to an unscoped Start by itself, and callers shouldn't treat a failed negotiation as an
+older engine.
+
+`fencePrepare(key)` settles a Prepare whose reply was lost. Use a fresh socket to the same
+engine instance, one that hasn't called `prepareStart()`. Another instance is refused
+before any write, and the reply must echo both key fields. A receipt retires the
+reservation. It doesn't stop a stream or prove that the device is idle. On an older scoped
+engine, only `cancelStart()` with a known attempt ID is available, and it doesn't prove Idle
+either.
+
+**Write gates.** A gate runs synchronously just before the bytes are written, so a caller
+can record its intent or refuse. If it throws, the request rejects with that error and
+nothing is sent. Returning anything but `undefined`, including a Promise, also refuses.
+`PrepareWriteGate` receives the fence key, or `undefined` on an older scoped engine. An error
+or timeout after the gate has passed doesn't prove that the engine missed the request.
 
 ### Stop quarantine
 

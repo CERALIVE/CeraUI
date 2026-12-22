@@ -45,7 +45,10 @@ import { logger } from "../../helpers/logger.ts";
 import { readModemBands, writeModemBands } from "./band-mmcli.ts";
 import { getModemIdPath } from "./modem-wire-producer.ts";
 import { getModems } from "./modems-state.ts";
-import { registerMutationRollback } from "./mutation-rollback.ts";
+import {
+	registerMutationRollback,
+	requireReplayIdle,
+} from "./mutation-rollback.ts";
 
 /** The mmcli id of the modem behind a stable key, or `undefined`. */
 export function modemIdForStableKey(stableKey: string): string | undefined {
@@ -82,6 +85,7 @@ export async function restoreBandLock(
 	// never dispatched at all, so there is nothing to undo.
 	if (before.ok && sameSet(before.current, target)) return "restored";
 
+	requireReplayIdle();
 	if (!(await writeModemBands(deviceId, target))) {
 		logger.warn("band rollback: the modem refused the restore", {
 			module: "modems",

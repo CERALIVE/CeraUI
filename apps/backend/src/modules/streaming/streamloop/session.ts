@@ -30,13 +30,18 @@ import { onUsbNetScanCommitted } from "../../network/router-cellular-scan.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { sendStatus } from "../../ui/status.ts";
 import { getSocketSenderId } from "../../ui/websocket-server.ts";
-import { closeAdapterLeases } from "../adapter-leases.ts";
+import {
+	adapterReleaseHook,
+	currentPublication,
+	retainPublicationResource,
+	withPublication,
+} from "../adapter-leases.ts";
 import { clearAsrcProbeReject, isAsrcProbeRejectResolved } from "../audio.ts";
 import { LocalStopCleanupFailed, type StopRequest } from "../authority-stop.ts";
 import { setPendingAudioFollowAsrc } from "../auto-audio.ts";
 import { clearBindMapReport } from "../bind-map-disposition.ts";
 import { announceBindMapReport } from "../bind-map-notification.ts";
-import { stopLinkTelemetry } from "../link-telemetry.ts";
+import { retireLinkTelemetry } from "../link-telemetry.ts";
 import { restartSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
 import {
@@ -44,9 +49,12 @@ import {
 	StreamStartFailure,
 } from "../start-failure-taxonomy.ts";
 import {
-	assertStreamLaunchOwnership,
+	assertStreamDispatch,
+	captureSenderReload,
 	currentManagedLaunch,
 	currentStreamLaunchOwner,
+	registerBondRetirement,
+	rejectStreamPreparation,
 } from "../stream-launch-ownership.ts";
 import {
 	type ConfigParameters,
@@ -70,6 +78,7 @@ export {
 
 type SessionResources = {
 	readonly generation: number;
+	readonly retained: boolean;
 	readonly senderStarted: () => void;
 	readonly removeNetworkInterfacesChangeListener: () => void;
 };
@@ -83,8 +92,11 @@ let sessionResources: SessionResources | undefined;
 export function followNetworkChanges(
 	srtlaAddr: string,
 	generation: number,
+	retained = false,
 ): void {
 	const ownsLaunch = currentStreamLaunchOwner();
+	const published = currentPublication();
+	const reload = captureSenderReload();
 	const managed = currentManagedLaunch();
 	const bond = managed?.bond;
 	sessionResources?.removeNetworkInterfacesChangeListener();
@@ -92,11 +104,14 @@ export function followNetworkChanges(
 	let started = false;
 	let reloadOwed = false;
 	let usable = true;
+	// A retry can install new listeners in the same public generation.
+	const current = () =>
+		sessionResources === resources && published() && ownsLaunch();
 	const enqueue = (work: () => void | Promise<void>) => {
 		refreshing = refreshing.then(async () => {
-			if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+			if (!current()) return;
 			try {
-				await work();
+				await withPublication(current, work);
 			} catch (error) {
 				logger.warn("Failed to refresh SRTLA IP addresses", { error });
 			}
@@ -105,7 +120,11 @@ export function followNetworkChanges(
 	};
 	const reloadIfOwed = () => {
 		if (!reloadOwed || !usable || !(started || getIsStreaming())) return;
-		restartSrtla();
+		// Failed submission follows the same path as a stale bond: the queue
+		// reports it, and even an unchanged publication must try again.
+		restartSrtla(() => {
+			if (!reload()) throw new Error("Sender reload was not submitted");
+		});
 		reloadOwed = false;
 	};
 	const refreshBond = async () => {
@@ -117,9 +136,9 @@ export function followNetworkChanges(
 			srtlaAddr,
 			undefined,
 			managed,
-			() => sessionResources?.generation === generation && ownsLaunch(),
+			current,
 		);
-		if (sessionResources?.generation !== generation || !ownsLaunch()) return;
+		if (!current()) return;
 		// The next publication reports no change, so a reload that cannot go out
 		// yet has to be remembered: the sender may still be starting, and a pair
 		// never runs without its map.
@@ -128,32 +147,53 @@ export function followNetworkChanges(
 		reloadIfOwed();
 	};
 	const refreshSrtlaIpAddresses = () => enqueue(refreshBond);
-	const removeNetifListener = onNetworkInterfacesChange(
-		refreshSrtlaIpAddresses,
-	);
-	const removeScanListener = onUsbNetScanCommitted(refreshSrtlaIpAddresses);
-	const removeIpv6Listener =
-		bond &&
-		onIpv6AddressChange(() =>
-			enqueue(async () => {
-				// A sender downgrade leaves an IPv4 bond behind.
-				if (managed.bond) await refreshBond();
-			}),
-		);
-	if (bond) bond.refresh = refreshSrtlaIpAddresses;
-	sessionResources = {
+	const removers = new Set<() => void>();
+	const detach = () => {
+		if (sessionResources === resources) sessionResources = undefined;
+		if (bond?.refresh === refreshSrtlaIpAddresses) bond.refresh = undefined;
+	};
+	const retain = (remove: () => void) => {
+		removers.add(remove);
+		if (retained)
+			retainPublicationResource(async () => {
+				if (!removers.has(remove)) return;
+				await remove();
+				removers.delete(remove);
+			});
+	};
+	const resources: SessionResources = {
 		generation,
+		retained,
 		senderStarted: () => {
 			started = true;
 			void enqueue(reloadIfOwed);
 		},
 		removeNetworkInterfacesChangeListener: () => {
-			if (bond) bond.refresh = undefined;
-			removeNetifListener();
-			removeScanListener();
-			removeIpv6Listener?.();
+			detach();
+			for (const remove of removers) {
+				remove();
+				removers.delete(remove);
+			}
 		},
 	};
+	if (retained) {
+		retainPublicationResource(detach);
+		retainPublicationResource(() => refreshing);
+	}
+	sessionResources = resources;
+	retain(onNetworkInterfacesChange(refreshSrtlaIpAddresses));
+	retain(onUsbNetScanCommitted(refreshSrtlaIpAddresses));
+	if (bond) {
+		retain(
+			onIpv6AddressChange(() =>
+				enqueue(async () => {
+					// A sender downgrade leaves an IPv4 bond behind.
+					if (managed.bond) await refreshBond();
+				}),
+			),
+		);
+		bond.refresh = refreshSrtlaIpAddresses;
+	}
 }
 
 /** Hand the sender, now running, whatever changed while it was starting. */
@@ -165,7 +205,6 @@ export function noteSenderStarted(generation: number): void {
 export function stopFollowingNetworkChanges(generation: number): void {
 	if (sessionResources?.generation !== generation) return;
 	sessionResources.removeNetworkInterfacesChangeListener();
-	sessionResources = undefined;
 }
 
 /**
@@ -177,32 +216,37 @@ export async function launchOnBond(
 	generation: number,
 	attemptId: string,
 	launch: () => Promise<StartStreamResult>,
+	prepare: () => Promise<unknown> = () => prepareSrtlaIpAddresses(srtlaAddr),
 ): Promise<StartStreamResult> {
-	try {
-		await prepareSrtlaIpAddresses(srtlaAddr);
-		assertStreamLaunchOwnership();
-	} catch (error) {
-		// Publication opened adapter holders that no sender will ever use.
-		await closeAdapterLeases();
-		if (error instanceof StreamStartFailure) throw error;
-		throw new StreamStartFailure(
-			classifyStartFailure("params", error, attemptId, {
-				warn: (message, meta) => logger.warn(message, meta),
-			}),
-		);
-	}
-	followNetworkChanges(srtlaAddr, generation);
+	assertStreamDispatch();
+	const published = currentPublication();
+	const retire = registerBondRetirement(adapterReleaseHook());
 	let launched = false;
 	try {
-		const result = await launch();
-		launched = result.success;
-		if (launched) noteSenderStarted(generation);
-		return result;
-	} finally {
-		if (!launched && sessionResources?.generation === generation) {
-			stopFollowingNetworkChanges(generation);
-			await closeAdapterLeases();
+		try {
+			await withPublication(published, prepare);
+			assertStreamDispatch();
+			followNetworkChanges(srtlaAddr, generation, true);
+		} catch (error) {
+			if (error instanceof StreamStartFailure) throw error;
+			assertStreamDispatch();
+			throw new StreamStartFailure(
+				classifyStartFailure("params", error, attemptId, {
+					warn: (message, meta) => logger.warn(message, meta),
+				}),
+			);
 		}
+		const resources = sessionResources;
+		const result = await withPublication(published, launch);
+		if (!result.success) assertStreamDispatch();
+		launched = result.success;
+		if (launched && sessionResources === resources)
+			noteSenderStarted(generation);
+		return result;
+	} catch (error) {
+		rejectStreamPreparation(error);
+	} finally {
+		if (!launched) await retire();
 	}
 }
 
@@ -214,7 +258,7 @@ export async function start(
 	startAudio = acceptStartAudio(params),
 	video?: StartVideo,
 ): Promise<StartStreamResult> {
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	if (getIsStreaming()) {
 		sendStatus(conn);
 		return {
@@ -240,10 +284,11 @@ export async function start(
 	let c: Awaited<ReturnType<typeof updateConfig>>;
 	try {
 		c = await updateConfig(params, startAudio, video);
-		assertStreamLaunchOwnership();
+		assertStreamDispatch();
 	} catch (err) {
 		// A cut launch reports the cut, never the lookup or save it interrupted.
-		assertStreamLaunchOwnership();
+		if (err instanceof StreamStartFailure) throw err;
+		assertStreamDispatch();
 		if (typeof err === "string") {
 			startError(conn, err, senderId);
 		} else {
@@ -301,14 +346,22 @@ export async function start(
 export async function retireGenerationResources(
 	generation: number,
 ): Promise<void> {
+	if (sessionResources && sessionResources.generation !== generation) return;
 	// A deferred auto-audio follow (T7) only applies at the NEXT start; a stop
 	// cancels it so the picker never keeps a stale "follows on restart" hint.
 	setPendingAudioFollowAsrc(null);
-	stopFollowingNetworkChanges(generation);
-	await Promise.all(getStreamingProcesses().map(stopProcessAndWait));
-	// An overlapping retirement can outlive the stopped sender, not its successor.
+	// Capture every local obligation before yielding. A listener fault must
+	// neither strand a sender nor cause a later sweep of another generation.
+	const processes = getStreamingProcesses().map(stopProcessAndWait);
+	if (sessionResources && !sessionResources.retained)
+		processes.push((async () => stopFollowingNetworkChanges(generation))());
+	const retired = await Promise.allSettled([
+		...processes,
+		retireLinkTelemetry(),
+	]);
+	for (const result of retired)
+		if (result.status === "rejected") throw result.reason;
 	if (sessionResources !== undefined) return;
-	stopLinkTelemetry();
 	clearBindMapReport();
 	announceBindMapReport();
 }
@@ -320,7 +373,9 @@ export function stopGeneration(
 ): Promise<void> {
 	setPendingAudioFollowAsrc(null);
 	const backend = getStreamingBackend();
-	const sweep = () => retireGenerationResources(generation);
+	const sweep =
+		request.facts?.retireLaunch ??
+		(() => retireGenerationResources(generation));
 	// Authority settlement owns the sweep and publishes nothing itself.
 	const settled = backend.settleStop(request, sweep);
 	if (settled !== undefined) return settled;
@@ -331,6 +386,9 @@ export function stopGeneration(
 		) => {
 			if (finishPromise !== undefined) return finishPromise;
 			finishPromise = (async () => {
+				// A veto is not an engine failure: the original sender can still be live.
+				if (!outcome.ok && request.facts?.legacyProfile?.submitted === false)
+					throw outcome.error;
 				// A still unproved live retirement does not surrender its local sender.
 				if (
 					!outcome.ok &&
@@ -355,13 +413,14 @@ export function stopGeneration(
 					request.noteAdmissionHandback?.();
 					return;
 				}
-				updateStatus(false);
+				// The session owner publishes only after all local evidence clears.
+				if (!request.facts) updateStatus(false);
 			})();
 			void finishPromise.then(resolve, reject);
 			return finishPromise;
 		};
 
-		if (isAsrcProbeRejectResolved()) {
+		if (!request.facts?.legacyProfile && isAsrcProbeRejectResolved()) {
 			clearAsrcProbeReject();
 
 			if (getStreamingProcesses().length === 0) {
@@ -389,9 +448,16 @@ export function stopGeneration(
 		);
 
 		if (!foundEngine) {
+			if (request.facts?.retireLaunch) {
+				// Losing the launch client does not authorize a probe-and-Stop
+				// against whatever is running on a replacement engine.
+				void finish({ ok: false, error: new Error("engine_stop_unknown") });
+				return;
+			}
 			if (
-				sessionResources?.generation === generation ||
-				getStreamingProcesses().length > 0
+				!request.facts?.legacyProfile &&
+				(sessionResources?.generation === generation ||
+					getStreamingProcesses().length > 0)
 			) {
 				reportSessionInvariant(
 					generation,

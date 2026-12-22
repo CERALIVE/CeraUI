@@ -28,7 +28,11 @@ export function confirmUnownedEngineStop(
 	const fail = (error: unknown) => {
 		void finish({ ok: false, error });
 	};
-	if (request.requireRelease === true) {
+	// A probe could adopt a different stream and compare that stream to itself.
+	if (
+		request.requireRelease === true ||
+		(request.facts?.legacyProfile && request.facts.cause === "reconfigure")
+	) {
 		fail(new StreamStopUnconfirmed("release_unproven"));
 		return;
 	}

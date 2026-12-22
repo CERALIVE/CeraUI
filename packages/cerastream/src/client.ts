@@ -1,9 +1,5 @@
 import { existsSync } from 'node:fs';
-import {
-	ATTEMPT_SCOPED_START_FEATURE,
-	CONTROL_SOCKET_PATH,
-	PROTOCOL_VERSION,
-} from './constants.js';
+import { CONTROL_SOCKET_PATH, PROTOCOL_VERSION } from './constants.js';
 import {
 	type HelloResult,
 	helloResultSchema,
@@ -84,14 +80,23 @@ import {
 	checkMicRoutesResultSchema,
 } from './mic-routes.js';
 import { controlSocketPath } from './paths.js';
+import { PrepareOffer } from './prepare-offer.js';
 import { type ListSwitchTargetsResult, listSwitchTargetsResultSchema } from './session-switch.js';
 import {
 	type CancelStart,
 	cancelStartSchema,
+	type FencePrepareParams,
+	type FencePrepareResult,
+	fencePrepareParamsSchema,
+	fencePrepareResultSchema,
 	type PrepareStartResult,
 	prepareStartResultSchema,
 } from './start-attempt.js';
-import { LineSocket } from './transport.js';
+import { LineSocket, WriteVeto } from './transport.js';
+
+/** Run synchronously immediately before socket.write. Throw to veto. Never return a Promise. */
+export type StartWriteGate = () => undefined;
+export type PrepareWriteGate = (key: Readonly<FencePrepareParams> | undefined) => undefined;
 
 /** Options for {@link connect}. All optional — `connect({})` is valid. */
 export interface ConnectOptions {
@@ -171,10 +176,12 @@ export interface CerastreamClient {
 	 * @returns The new session id and initial stream state.
 	 * @throws {CerastreamRpcError} when params are invalid or already streaming.
 	 */
-	start(params: StartParams): Promise<StartResult>;
+	start(params: StartParams, beforeWrite?: StartWriteGate): Promise<StartResult>;
 
 	/** Prepare one launch on the same socket that advertised attempt-scoped Start. */
-	prepareStart(): Promise<PrepareStartResult>;
+	prepareStart(beforeWrite?: PrepareWriteGate): Promise<PrepareStartResult>;
+	/** On a fresh socket. A receipt retires a reservation, never a stream. */
+	fencePrepare(key: FencePrepareParams): Promise<FencePrepareResult>;
 
 	/** Cancel only this attempt. Success does not imply that the device is Idle. */
 	cancelStart(params: CancelStart): Promise<CancelStart>;
@@ -389,6 +396,8 @@ class ClientImpl implements CerastreamClient {
 
 	private socket: LineSocket | undefined;
 	private scopedSocket: LineSocket | undefined;
+	private offer: PrepareOffer | undefined;
+	private capabilityRead = 0;
 	private readonly prepared = new Map<string, number>();
 	private nextId = 1;
 	private readonly pending = new Map<RequestId, Pending>();
@@ -453,11 +462,14 @@ class ClientImpl implements CerastreamClient {
 	}
 
 	private async handshake(): Promise<HelloResult> {
+		const socket = this.socket;
 		const raw = await this.rawRequest('hello', {
 			protocol: PROTOCOL_VERSION,
 			client: this.clientName,
 		});
 		const result = helloResultSchema.parse(raw);
+		if (!socket || socket !== this.socket) throw closedError();
+		this.offer = new PrepareOffer(result.instance_id);
 		if (
 			result.previous_stream &&
 			result.previous_stream.instance_id.toLowerCase() === result.instance_id?.toLowerCase()
@@ -467,7 +479,7 @@ class ClientImpl implements CerastreamClient {
 		return result;
 	}
 
-	async start(params: StartParams): Promise<StartResult> {
+	async start(params: StartParams, beforeWrite?: StartWriteGate): Promise<StartResult> {
 		const parsed = startParamsSchema.parse(params);
 		if (parsed.attempt_id === undefined) {
 			if (parsed.mic_route_proofs !== undefined) {
@@ -477,7 +489,7 @@ class ClientImpl implements CerastreamClient {
 					'lost',
 				);
 			}
-			return startResultSchema.parse(await this.rawRequest('start', parsed));
+			return startResultSchema.parse(await this.rawRequest('start', parsed, beforeWrite));
 		}
 		const socket = this.socket;
 		if (!socket || socket !== this.scopedSocket || !this.prepared.has(parsed.attempt_id)) {
@@ -488,7 +500,7 @@ class ClientImpl implements CerastreamClient {
 			);
 		}
 		const method = parsed.mic_route_proofs === undefined ? 'start' : 'start-verified';
-		const raw = await this.rawRequest(method, parsed);
+		const raw = await this.rawRequest(method, parsed, beforeWrite);
 		const result =
 			method === 'start-verified'
 				? verifiedStartResultSchema.parse(raw)
@@ -502,17 +514,20 @@ class ClientImpl implements CerastreamClient {
 		}
 		return result;
 	}
-	async prepareStart(): Promise<PrepareStartResult> {
+	async prepareStart(beforeWrite?: PrepareWriteGate): Promise<PrepareStartResult> {
 		const socket = this.socket;
-		if (!socket || socket !== this.scopedSocket) {
+		if (!socket || socket !== this.scopedSocket || !this.offer) {
 			throw new CerastreamConnectionError(
 				'attempt-scoped Start was not negotiated on this socket',
 				undefined,
 				'lost',
 			);
 		}
+		const key = this.offer.claim();
 		const prepared = prepareStartResultSchema.parse(
-			await this.rawRequest('prepare-start', undefined),
+			await this.rawRequest('prepare-start', key && { prepare_handle: key.prepare_handle }, () =>
+				beforeWrite?.(key),
+			),
 		);
 		if (socket !== this.socket) {
 			throw new CerastreamConnectionError(
@@ -528,6 +543,19 @@ class ClientImpl implements CerastreamClient {
 		this.prepared.set(prepared.attempt_id, now + prepared.expires_in_ms);
 		return prepared;
 	}
+	async fencePrepare(key: FencePrepareParams): Promise<FencePrepareResult> {
+		const parsed = fencePrepareParamsSchema.parse(key);
+		if (!this.offer?.canFence(parsed.instance_id))
+			throw new CerastreamConnectionError('Fence requires a fresh socket to the issuing instance');
+		const result = fencePrepareResultSchema.parse(await this.rawRequest('fence-prepare', parsed));
+		if (
+			result.instance_id !== parsed.instance_id ||
+			result.prepare_handle !== parsed.prepare_handle
+		)
+			throw new CerastreamConnectionError('Fence did not echo the Prepare key');
+		return result;
+	}
+
 	async cancelStart(params: CancelStart): Promise<CancelStart> {
 		const parsed = cancelStartSchema.parse(params);
 		const result = cancelStartSchema.parse(await this.rawRequest('cancel-start', parsed));
@@ -605,14 +633,15 @@ class ClientImpl implements CerastreamClient {
 	}
 	async getCapabilities(): Promise<GetCapabilitiesResult> {
 		const socket = this.socket;
+		const read = ++this.capabilityRead;
+		this.scopedSocket = undefined;
 		const caps = getCapabilitiesResultSchema.parse(
 			await this.rawRequest('get-capabilities', undefined),
 		);
-		if (socket === this.socket) {
-			this.scopedSocket = caps.features?.includes(ATTEMPT_SCOPED_START_FEATURE)
-				? socket
-				: undefined;
-		}
+		if (!socket || socket !== this.socket || !this.offer) throw closedError();
+		// A stale read still answers its own caller, but cannot undo a newer
+		// refresh's revocation, even when that refresh failed during parsing.
+		if (read === this.capabilityRead && this.offer.negotiate(caps)) this.scopedSocket = socket;
 		return caps;
 	}
 	async changeConfig(params: ChangeConfigParams): Promise<ChangeConfigResult> {
@@ -739,6 +768,7 @@ class ClientImpl implements CerastreamClient {
 
 	private dropSocket(): void {
 		this.socket = undefined;
+		this.offer = undefined;
 		this.scopedSocket = undefined;
 		this.prepared.clear();
 		this.statusMode = undefined;
@@ -756,8 +786,12 @@ class ClientImpl implements CerastreamClient {
 		return pair.result.parse(raw) as ReturnType<(typeof requestSchemas)[M]['result']['parse']>;
 	}
 
-	private rawRequest(method: string, params: unknown): Promise<unknown> {
-		return this.request(method, params, (value) => value);
+	private rawRequest(
+		method: string,
+		params: unknown,
+		beforeWrite?: StartWriteGate,
+	): Promise<unknown> {
+		return this.request(method, params, (value) => value, undefined, beforeWrite);
 	}
 
 	private request<T>(
@@ -765,6 +799,7 @@ class ClientImpl implements CerastreamClient {
 		params: unknown,
 		decode: (value: unknown) => T,
 		subscribe?: SubscribeRequest,
+		beforeWrite?: StartWriteGate,
 	): Promise<T> {
 		const socket = this.socket;
 		if (!socket) {
@@ -792,7 +827,17 @@ class ClientImpl implements CerastreamClient {
 				method,
 				socket,
 				subscribe,
-				...(method === 'check-mic-routes' || method === 'start-verified'
+				...([
+					'check-mic-routes',
+					'start-verified',
+					'start',
+					'hello',
+					'get-capabilities',
+					'prepare-start',
+					'cancel-start',
+					'fence-prepare',
+					'stop',
+				].includes(method)
 					? {
 							proof: {
 								socket,
@@ -813,11 +858,15 @@ class ClientImpl implements CerastreamClient {
 				timer,
 			});
 			try {
-				socket.send(JSON.stringify(envelope));
+				socket.send(JSON.stringify(envelope), beforeWrite);
 			} catch (err) {
 				clearTimeout(timer);
 				this.pending.delete(id);
-				reject(new CerastreamConnectionError('failed to write request', err, 'lost'));
+				reject(
+					err instanceof WriteVeto
+						? err.cause
+						: new CerastreamConnectionError('failed to write request', err, 'lost'),
+				);
 			}
 		});
 	}
@@ -855,7 +904,13 @@ class ClientImpl implements CerastreamClient {
 				);
 				return;
 			}
-			pending.reject(new CerastreamConnectionError('invalid microphone proof response envelope'));
+			pending.reject(
+				new CerastreamConnectionError(
+					pending.method === 'check-mic-routes' || pending.method === 'start-verified'
+						? 'invalid microphone proof response envelope'
+						: `invalid ${pending.method} response envelope`,
+				),
+			);
 			return;
 		}
 

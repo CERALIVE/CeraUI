@@ -3,6 +3,7 @@ import { emitEvent, emitEventOnce } from "../events/emit.ts";
 import { reportActiveProfile } from "../remote-control/active-profile-reporter.ts";
 import {
 	hasStreamRuntimeObservation,
+	isStreamReconciliationCompleted,
 	noteStreamRuntimeObserved,
 } from "../system/stream-reconciliation-latch.ts";
 import { admitAndPrepareStreamStart } from "../system/update-orchestrator/runtime.ts";
@@ -26,13 +27,15 @@ import {
 	streamingBlockingMutation,
 	tryAcquireLifecycle,
 } from "./lifecycle-admission.ts";
+import { captureOperatorStopIntent } from "./operator-stop-intent.ts";
 import {
 	clearOtaStreamingMarker,
 	initialOtaStreamLiveness,
 	setOtaStreamingMarker,
 } from "./ota-streaming-marker.ts";
-import { awaitRecoveryBarrier, isRecoveryPending } from "./recovery-barrier.ts";
+import { awaitStartRecovery, isRecoveryPending } from "./recovery-barrier.ts";
 import { newAttemptId } from "./start-failure-taxonomy.ts";
+import { currentLaunchProof } from "./stream-launch-guard.ts";
 import {
 	clearStreamStopOutcome,
 	getStreamLifecycleState,
@@ -76,7 +79,13 @@ function reportStreamEnded(
 }
 
 export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
-	initialLiveness: initialOtaStreamLiveness,
+	// Do not touch /run during module evaluation before WS bind. The boot
+	// guard owns retained evidence until initial reconciliation completes.
+	initialLiveness: () =>
+		isStreamReconciliationCompleted() ? initialOtaStreamLiveness() : "idle",
+	launchProof: currentLaunchProof,
+	recoverReservation: (proof) =>
+		getStreamingBackend().recoverReservation(proof),
 	createAttemptId: newAttemptId,
 	setStreamingStatus: (streaming) => {
 		if (updateStatus(streaming) && !streaming) broadcastHealthIfChanged();
@@ -97,6 +106,9 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	hasRuntimeObservation: hasStreamRuntimeObservation,
 	streamAuthority: () => getStreamingBackend().authorityPeer(),
 	stopTarget: () => getStreamingBackend().stopTarget(),
+	captureProfileOwner: (request) =>
+		getStreamingBackend().captureProfileOwner(request),
+	senderSession: () => getStreamingBackend().senderSession(),
 	upgradeStop: () => getStreamingBackend().upgradeBoundStop(),
 	onEngineUnavailable: () => requestEngineReachabilityCheck("start"),
 	seedLifecycleState: seedStreamLifecycleState,
@@ -158,7 +170,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 			);
 	},
 	admitLifecycle: () => tryAcquireLifecycle("streaming"),
-	awaitRecovery: awaitRecoveryBarrier,
+	awaitRecovery: awaitStartRecovery,
 	recoveryPending: isRecoveryPending,
 	blockingMutation: streamingBlockingMutation,
 	admitUpdate: admitAndPrepareStreamStart,
@@ -172,11 +184,24 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	onOperatorStart: () => clearArmedStreamMarker(),
 	// Wherever it was adopted, a session without a sender has to be ended. The page
 	// hears dead with the status, or it would call that stream Live meanwhile.
-	onStreamAdopted: () => {
+	onStreamAdopted: (current, retryInspection) => {
 		if (getStreamingProcesses().length > 0) return;
+		const backend = getStreamingBackend();
+		const target = backend.stopTarget();
+		const intent = captureOperatorStopIntent();
 		broadcastHealthIfChanged();
 		void import("./stream-restoration.ts")
-			.then(({ judgeAdoptedStream }) => judgeAdoptedStream())
+			.then(async ({ judgeAdoptedStream, pendingUnsentEnd }) => {
+				if (retryInspection) await pendingUnsentEnd();
+				if (
+					intent() &&
+					current?.() !== false &&
+					backend === getStreamingBackend() &&
+					backend.stopTarget() === target &&
+					!target?.superseded
+				)
+					judgeAdoptedStream();
+			})
 			.catch((error) =>
 				logger.warn("adopted stream was not judged", { error }),
 			);

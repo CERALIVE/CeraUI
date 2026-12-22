@@ -41,11 +41,13 @@
  */
 
 import { logger } from "../../helpers/logger.ts";
+import { onOperatorStop } from "./operator-stop-intent.ts";
 
 let pending = false;
 let raisedAgain = false;
 let settled: Promise<void> = Promise.resolve();
 let lower: (() => void) | undefined;
+const automaticWaiters = new Set<() => void>();
 
 /**
  * Who retries a barrier raised AFTER startup replay (a journal read failing at
@@ -91,6 +93,7 @@ export function completeRecoveryBarrier(): boolean {
 	const resolve = lower;
 	lower = undefined;
 	resolve?.();
+	for (const wake of automaticWaiters) wake();
 	logger.info("modem-mutation replay complete; admission barrier lowered", {
 		module: "modems",
 	});
@@ -106,6 +109,21 @@ export function awaitRecoveryBarrier(): Promise<void> {
 	return settled;
 }
 
+/** Unlike journal replay, a Start can leave a barrier that never lowers. */
+export function awaitStartRecovery(signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.resolve();
+	if (!pending) return settled;
+	return new Promise((resolve) => {
+		const wake = () => {
+			automaticWaiters.delete(wake);
+			remove();
+			resolve();
+		};
+		const remove = onOperatorStop(wake, signal);
+		automaticWaiters.add(wake);
+	});
+}
+
 /** Test-only: drop any raised barrier so a suite starts from a lowered state. */
 export function resetRecoveryBarrier(): void {
 	retryOwner?.cancel();
@@ -113,6 +131,7 @@ export function resetRecoveryBarrier(): void {
 	pending = false;
 	raisedAgain = false;
 	lower?.();
+	for (const wake of automaticWaiters) wake();
 	lower = undefined;
 	settled = Promise.resolve();
 }

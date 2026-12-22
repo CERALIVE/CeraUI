@@ -97,6 +97,29 @@ Both watchdogs are action-lifetime fenced, so a completed cycle cannot stop or
 revert a later session. These are host carrier proofs, not browser or board
 qualification. See [START-LIFECYCLE](docs/START-LIFECYCLE.md).
 
+Backend launch retirement [PARTIAL, host tested]. A cancelled Start can
+return before the sender or its reservation is gone. Until cleanup and a
+fresh engine read prove vacancy, the device keeps Start, modem mutation
+and update admission closed. On an engine that negotiated scoped Start, late
+cleanup targets only its own attempt, so it cannot stop a replacement. An
+unscoped Start with an unclear outcome can trigger a device-wide Stop that
+can end a different stream on the same engine. On a fresh connection,
+automatic rollback requires matching engine instance IDs. If either ID is
+missing or they differ, CeraUI keeps protection and checks the engine's state instead.
+No such Stop is sent if the Start was never dispatched.
+This also covers adapters opened before sender startup, including during
+automatic restoration and its primary-only fallback. The evidence survives a
+CeraUI restart, so restarting CeraUI does not lift the hold. See
+[the restart hold](docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested).
+
+Automatic start waits [EXISTS, host tested]. Autostart and restoration wait
+through modem recovery, then check everything again before launching. The Live
+page offers Stop during that wait. When nothing else blocks a Start, its footer
+shows the waiting title instead of "Ready to go live" and manual Start stays
+enabled; a genuine blocker still wins. A blocked modem still refuses the Start.
+See
+[dispatch checks](docs/START-LIFECYCLE.md#dispatch-checks-and-automatic-waits-exists-host-tested).
+
 If a current Start watchdog exhausts its bounded evidence, the existing
 unconfirmed-state band offers the operator's Stop instead of leaving only
 disabled “Starting…”. Its generation-owned unknown record survives navigation
@@ -474,7 +497,7 @@ CeraUI/
 
 The app is organized into three primary destinations:
 
-- **Live** — a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker, with a single "Codec & delay" affordance owning all audio configuration. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network — no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
+- **Live** — a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker, with a single "Codec & delay" affordance owning all audio configuration. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network — no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/unknown/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
 - **Network** — connectivity overview. Bonded link status, WiFi networks (connect/disconnect/forget), cellular modems (APN, roaming, network type), Ethernet interfaces, hotspot configuration, and provider-aware Bluetooth controls. PipeWire images never try to start the retired BlueALSA unit, and a connected Bluetooth microphone is offered only when the installed provider agrees with the selected audio backend. Newly attached cellular hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence retains a non-actionable “Not controllable” row; descriptor-only guesses disappear and stay retired while attached, including across monitor restarts. Bluetooth descriptors never qualify by shape alone: wireless admission requires the full RNDIS triplet `e00103`, and `ID_MM_DEVICE_IGNORE=1` always excludes the device. Successful SIM PIN, PUK, and PIN2 unlocks update the affected modem row immediately over the existing push channel, without a page reload. Calm info/warning bands surface interface-topology issues without ever blocking a connection: a same-subnet notice when two bonded links deliberately share a subnet (normal for policy-routed bonding), and a policy-route warning if a bonded WiFi/modem link is missing its expected routing table.
 - **Settings**: system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. [Software Updates](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) groups system and kernel checks in the footer and keeps package refresh separate. Preflight refusals report their reason and clear the progress overlay. The post-acceptance silent-return gap is recorded in [D8 Known gaps](docs/agents/the-device-update-system.md), item (c).
 
@@ -713,7 +736,7 @@ To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive
 The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
 The engine version is independent of the workspace client.
 
-CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.33.0`)
+CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.34.0`)
 in both the backend and shared RPC package. The bindings include the opt-in
 `video_passthrough: "on"` (2026.12.3), keyed Live Apply receipts with a
 dedicated capacity refusal, `lifecycle-authority` Stop

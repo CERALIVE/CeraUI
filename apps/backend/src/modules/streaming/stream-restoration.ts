@@ -47,7 +47,7 @@
  * is what makes a repeatedly-firing reconnect hook harmless.
  */
 
-import type { LifecycleState } from "@ceraui/rpc/schemas";
+import type { LifecycleState, StopResult } from "@ceraui/rpc/schemas";
 import { isLocalIp } from "../../helpers/ip-addresses.ts";
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
@@ -56,10 +56,7 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
-import {
-	closeAdapterLeases,
-	recaptureAdapterLeases,
-} from "./adapter-leases.ts";
+import { recaptureAdapterLeases } from "./adapter-leases.ts";
 import {
 	ARMED_STREAM_FIELDS,
 	type ArmedStreamConfig,
@@ -78,15 +75,28 @@ import {
 	readArmedStreamMarker,
 	writeArmedStreamMarker,
 } from "./armed-stream-marker.ts";
-import { captureOperatorStopIntent } from "./operator-stop-intent.ts";
-import { awaitRecoveryBarrier } from "./recovery-barrier.ts";
-import { managedSlot } from "./start-config-merge.ts";
 import {
+	beginAutomaticStartWait,
+	captureOperatorStopIntent,
+	untilOperatorStop,
+} from "./operator-stop-intent.ts";
+import { awaitStartRecovery, isRecoveryPending } from "./recovery-barrier.ts";
+import { sameSession } from "./sender-loss.ts";
+import { managedSlot } from "./start-config-merge.ts";
+import { newAttemptId } from "./start-failure-taxonomy.ts";
+import { currentLaunchProof } from "./stream-launch-guard.ts";
+import {
+	assertStreamDispatch,
+	currentStreamLaunchOwner,
+} from "./stream-launch-ownership.ts";
+import {
+	captureLiveWriteFence,
 	getStreamSessionSnapshot,
 	reconcileStreamSession,
 	stopStreamSession,
 } from "./stream-session-orchestrator.ts";
 import type { EngineRuntimeState } from "./streaming-backend.ts";
+import { getStreamingBackend } from "./streaming-engine.ts";
 import { getStreamingProcesses } from "./streamloop/process-runner.ts";
 
 /**
@@ -212,13 +222,14 @@ export interface StreamRestorationDeps {
 	readonly runtimeState: () => Promise<EngineRuntimeState>;
 	readonly lifecycleState: () => LifecycleState;
 	readonly senderRunning: () => boolean;
-	readonly endSession: () => Promise<unknown>;
+	readonly endSession: () => Promise<StopResult> | Promise<void>;
 	/** Whether a launch of this stream has a link to use right now. */
 	readonly linksReady: (config: ArmedStreamConfig) => Promise<boolean>;
 	readonly launch: (
 		config: ArmedStreamConfig,
 		current: () => boolean,
 		readEligibleConfig: () => ArmedStreamConfig | undefined,
+		intent: RestorationIntent,
 	) => Promise<RestorationLaunchOutcome>;
 	readonly publish: (outcome: RestorationRunOutcome) => void;
 	readonly wait: (ms: number) => Promise<void>;
@@ -233,12 +244,31 @@ export interface StreamRestorationDeps {
 	 * half-recovered device would spend the single restoration attempt on a
 	 * verdict the recovery was about to change.
 	 */
-	readonly awaitRecovery: () => Promise<void>;
+	readonly awaitRecovery: (signal?: AbortSignal) => Promise<void>;
 }
 
-// A newer start has left idle before it publishes, and owns the holders from then.
-async function releaseUnownedHolders(): Promise<void> {
-	if (getStreamSessionSnapshot().state === "idle") await closeAdapterLeases();
+type RestorationIntent = {
+	readonly automaticAttemptId: string;
+	readonly onAdmitted: () => void;
+	readonly resumeAutomatic: () => Promise<boolean>;
+};
+
+/** Read-only projection. The runner still judges a fresh marker after replay. */
+export function prepareBootRestoration(current: () => boolean) {
+	const marker = readArmedStreamMarker({
+		...defaultArmedStreamMarkerDeps,
+		removeMarker: () => undefined,
+	});
+	const decision = decideStreamRestoration({
+		marker,
+		currentBootId: defaultArmedStreamMarkerDeps.readBootId(),
+		lifecycleState: "idle",
+		runtimeState: "idle",
+		elapsedMs: 0,
+	});
+	return decision.action === "restore"
+		? beginAutomaticStartWait(current)
+		: () => undefined;
 }
 
 /**
@@ -252,16 +282,12 @@ async function defaultLaunch(
 	config: ArmedStreamConfig,
 	current: () => boolean,
 	readEligibleConfig: () => ArmedStreamConfig | undefined,
+	intent: RestorationIntent,
 ): Promise<RestorationLaunchOutcome> {
 	const [
 		{ validateConfig },
-		{ resolveSrtla },
-		{
-			followNetworkChanges,
-			noteSenderStarted,
-			prepareSrtlaIpAddresses,
-			stopFollowingNetworkChanges,
-		},
+		{ getLastPublishedBond, resolveSrtla },
+		{ launchOnBond, prepareSrtlaIpAddresses },
 		{ startStream },
 		{ restoredStartAudio },
 		{ startStreamSession },
@@ -276,14 +302,24 @@ async function defaultLaunch(
 		import("./start-failure-taxonomy.ts"),
 	]);
 
+	if (!current()) return { ok: false, reason: "start_cancelled" };
 	let invalidConfig = false;
+	let primaryOnly = false;
 	let cancelled = false;
-	let preparedAddress: string | undefined;
+	let prepared:
+		| {
+				readonly generation: number;
+				address: string;
+				map: ReturnType<typeof getLastPublishedBond>;
+				owns: () => boolean;
+		  }
+		| undefined;
 	const starting = startStreamSession({
+		...intent,
 		origin: "restoration",
 		restoreSlot: managedSlot(config),
 		admissionCurrent: () => current() && readEligibleConfig() !== undefined,
-		launch: async ({ attemptId, generation }) => {
+		launch: async ({ attemptId, generation, releaseBeforeRetry }) => {
 			const admittedConfig = current() ? readEligibleConfig() : undefined;
 			if (admittedConfig === undefined) {
 				cancelled = true;
@@ -305,9 +341,11 @@ async function defaultLaunch(
 				...unset,
 				...admittedConfig,
 				...startAudio.config,
+				...(primaryOnly && { composition: undefined }),
 			};
 			const resolved = await validateConfig(launchConfig, startAudio).catch(
 				(error: unknown) => {
+					assertStreamDispatch();
 					invalidConfig = true;
 					throw new StreamStartFailure(
 						typedStartFailure(
@@ -319,11 +357,9 @@ async function defaultLaunch(
 					);
 				},
 			);
-			if (preparedAddress !== resolved.srtlaAddr) {
-				await prepareSrtlaIpAddresses(resolved.srtlaAddr);
-				preparedAddress = resolved.srtlaAddr;
-			}
-			if (!current() || readEligibleConfig() === undefined) {
+			const checkIntent = () => {
+				assertStreamDispatch();
+				if (current() && readEligibleConfig() !== undefined) return;
 				cancelled = true;
 				throw new StreamStartFailure(
 					typedStartFailure(
@@ -334,21 +370,52 @@ async function defaultLaunch(
 					),
 					"idle",
 				);
-			}
-			return startAudio.whileInFlight(
-				(async () => {
-					// A refused attempt rolls link telemetry back, releasing the holders.
-					// Reopened without rewriting the map: labels must not risk the bond.
+			};
+			checkIntent();
+			const address = resolved.srtlaAddr;
+			const prepare = async () => {
+				checkIntent();
+				const owns = currentStreamLaunchOwner();
+				// Readmission can select a new receiver pair at the same IPv4
+				// address. Only retries within one admission share its map history.
+				if (
+					prepared?.address === address &&
+					prepared.generation === generation &&
+					prepared.map === getLastPublishedBond()
+				) {
+					// Only the launch predicate changes. Keep the original interface
+					// witnesses and bytes; a label retry must not rewrite the bond.
+					prepared.owns = owns;
 					await recaptureAdapterLeases();
-					const srtlaAddr = resolved.managed
-						? resolved.srtlaAddr
-						: await resolveSrtla(resolved.srtlaAddr);
-					// Without this a restored stream never adds a network plugged in later.
-					followNetworkChanges(resolved.srtlaAddr, generation);
-					const send = (config: typeof launchConfig) =>
-						startStream(
+				} else {
+					const publication = {
+						generation,
+						address,
+						map: getLastPublishedBond(),
+						owns,
+					};
+					await prepareSrtlaIpAddresses(address, undefined, undefined, () =>
+						publication.owns(),
+					);
+					publication.map = getLastPublishedBond();
+					prepared = publication;
+				}
+				checkIntent();
+			};
+			let destination: string | undefined;
+			const send = (config: typeof launchConfig) =>
+				launchOnBond(
+					address,
+					generation,
+					attemptId,
+					async () => {
+						destination ??= resolved.managed
+							? address
+							: await resolveSrtla(address);
+						checkIntent();
+						return startStream(
 							resolved.pipeline,
-							srtlaAddr,
+							destination,
 							resolved.srtlaPort,
 							resolved.streamid,
 							{},
@@ -358,8 +425,13 @@ async function defaultLaunch(
 							undefined,
 							resolved.relaySelectionCurrent,
 						);
-					const launched = await send(launchConfig)
-						.catch((error: unknown) => {
+					},
+					prepare,
+				);
+			return startAudio.whileInFlight(
+				(async () => {
+					const launched = await send(launchConfig).catch(
+						async (error: unknown) => {
 							// Never lose the primary: a layout the engine refuses (its second
 							// camera unplugged meanwhile) restores the primary input alone.
 							const cause =
@@ -372,14 +444,14 @@ async function defaultLaunch(
 									cause !== "composition-unsupported")
 							)
 								throw error;
+							const release = releaseBeforeRetry?.();
+							if (release && !(await release)) throw error;
+							primaryOnly = true;
+							checkIntent();
 							return send({ ...launchConfig, composition: undefined });
-						})
-						.catch((error: unknown) => {
-							stopFollowingNetworkChanges(generation);
-							throw error;
-						});
+						},
+					);
 					if (!launched.success) {
-						stopFollowingNetworkChanges(generation);
 						throw new StreamStartFailure(
 							launched.failureClass !== undefined
 								? typedStartFailure(
@@ -395,7 +467,6 @@ async function defaultLaunch(
 									),
 						);
 					}
-					noteSenderStarted(generation);
 				})(),
 			);
 		},
@@ -405,7 +476,6 @@ async function defaultLaunch(
 	if (result.result === "started") return { ok: true };
 	// Busy means another session owns the holders.
 	if (result.result === "busy") return { ok: false, reason: "start_busy" };
-	await releaseUnownedHolders();
 	if (result.result === "cancelled" || cancelled)
 		return { ok: false, reason: "start_cancelled" };
 	if (invalidConfig) return { ok: false, reason: "config_invalid" };
@@ -485,7 +555,7 @@ function defaultDeps(): StreamRestorationDeps {
 		logger: defaultLogger,
 		pollIntervalMs: RESTORATION_POLL_MS,
 		unknownDeadlineMs: RESTORATION_UNKNOWN_DEADLINE_MS,
-		awaitRecovery: awaitRecoveryBarrier,
+		awaitRecovery: awaitStartRecovery,
 	};
 }
 
@@ -534,41 +604,151 @@ async function judgePendingChange(): Promise<void> {
 	await runInflightConfigChangeReconciliation();
 }
 
-/** End a session the engine holds but nothing sends; whether there was one. */
-async function endUnsentStream(deps: StreamRestorationDeps): Promise<boolean> {
+// A retry can arrive while the refused end is still unwinding. That runner
+// will return protected without consuming another adoption wake.
+let endingUnsent = false;
+export function pendingUnsentEnd(): Promise<RestorationRunOutcome> | undefined {
+	return endingUnsent ? inflight : undefined;
+}
+
+let wakeAdoption: (() => void) | undefined;
+
+/** Capture before judgement. A second live answer is not necessarily the
+ * stream we asked about, even within one public generation. */
+type UnsentDisposition = "absent" | "requested" | "confirmed" | "protected";
+async function endUnsentStream(
+	deps: StreamRestorationDeps,
+	current: () => boolean,
+): Promise<UnsentDisposition> {
 	const unsent = () =>
 		!deps.senderRunning() && deps.lifecycleState() === "streaming";
-	if (!unsent()) return false;
-	// Only the running encode can tell whether an Apply cut short took effect. One
-	// still undecided after its own bound keeps the previous settings.
-	await judgePendingChange();
-	if (!unsent()) return false;
-	deps.logger.warn(
-		"stream restoration: the engine is streaming but nothing sends it — ending it",
-		{ module: "streaming" },
-	);
-	await deps.endSession();
-	return true;
+	if (!unsent()) return "absent";
+	const backend = getStreamingBackend();
+	const session = backend.senderSession() ?? backend.stopTarget();
+	const proof = currentLaunchProof();
+	for (;;) {
+		const owner = captureLiveWriteFence("sender_loss");
+		const target = backend.stopTarget();
+		const permitted = () => {
+			if (
+				!current() ||
+				!owner() ||
+				!unsent() ||
+				backend !== getStreamingBackend() ||
+				target !== backend.stopTarget() ||
+				target?.superseded ||
+				proof !== currentLaunchProof()
+			)
+				return false;
+			const observed = backend.senderSession() ?? target;
+			if (
+				session
+					? !observed || !sameSession(session, observed)
+					: observed !== undefined
+			)
+				return false;
+			if (!proof) return true;
+			if (!session) return false;
+			const marker = readArmedStreamMarker(deps.marker);
+			return (
+				!marker ||
+				(marker.bootId === deps.marker.readBootId() &&
+					(marker.engineAttemptId === undefined ||
+						marker.engineAttemptId === session.id))
+			);
+		};
+		if (!permitted()) return "protected";
+		await untilOperatorStop(judgePendingChange(), current);
+		if (permitted()) break;
+		// Never carry judgement across an observation. Only the original run can
+		// request a fresh judgement; an intervening handoff permanently vetoes it.
+		if (
+			!current() ||
+			!session?.instance ||
+			!session.id ||
+			!owner.reobserved ||
+			!(await untilOperatorStop(owner.reobserved(), current))
+		)
+			return "protected";
+	}
+	deps.logger.warn("stream restoration: ending the confirmed unsent stream", {
+		module: "streaming",
+	});
+	endingUnsent = true;
+	const reply = await deps.endSession();
+	if (reply === undefined || reply.result === "stopped") endingUnsent = false;
+	if (reply === undefined) return "requested";
+	return reply.result === "stopped" ? "confirmed" : "protected";
 }
 
 async function runOnce(
 	deps: StreamRestorationDeps,
+	current: () => boolean,
+	handoff: () => void,
 ): Promise<RestorationRunOutcome> {
-	const current = captureOperatorStopIntent();
+	const automaticAttemptId = newAttemptId();
 	const startedAt = deps.now();
 	// Ending needs no modem, and until it is done the page shows a stream nobody sends.
-	let unsent = await endUnsentStream(deps);
-	await deps.awaitRecovery();
+	// Arm before the first check. A synchronous adoption in the gap before
+	// awaitRecovery, or while a later observation runs, must not be lost.
+	let adoption = Promise.withResolvers<"adopted">();
+	wakeAdoption = () => adoption.resolve("adopted");
+	let unsent = await endUnsentStream(deps, current);
+	if (!current()) return { result: "blocked", reason: "start_cancelled" };
+	if (unsent === "protected") return { result: "adopted" };
+	// Replay may need vacancy. Only this runner can retire an owned stream;
+	// release its listener if a successor vetoes recovery or the user stops.
+	const waitForReplay = async (
+		wait: StreamRestorationDeps["awaitRecovery"],
+	) => {
+		const controller = new AbortController();
+		try {
+			const ready = wait(controller.signal).then(() => "ready" as const);
+			while (
+				current() &&
+				(await untilOperatorStop(
+					Promise.race([adoption.promise, ready]),
+					current,
+				)) === "adopted"
+			) {
+				adoption = Promise.withResolvers<"adopted">();
+				if (unsent !== "absent") {
+					if (deps.lifecycleState() === "streaming") return false;
+					continue;
+				}
+				const result = await endUnsentStream(deps, current);
+				if (result === "protected") return false;
+				unsent = result;
+			}
+			return true;
+		} finally {
+			controller.abort();
+		}
+	};
+	if (!(await waitForReplay(deps.awaitRecovery))) return { result: "adopted" };
+	if (!current()) return { result: "blocked", reason: "start_cancelled" };
 	const { captureRecoveryPending, inputSwitchPending } = await import(
 		"./config-change-staging.ts"
 	);
 	let undecidedSince = deps.now();
 	let ended = false;
 	for (;;) {
-		const runtimeState = await deps.runtimeState();
+		if (isRecoveryPending() && current()) {
+			if (!(await waitForReplay(awaitStartRecovery)))
+				return { result: "adopted" };
+			undecidedSince = deps.now();
+			continue;
+		}
+		const runtimeState = current()
+			? await untilOperatorStop(deps.runtimeState(), current)
+			: undefined;
+		if (current() && isRecoveryPending()) continue;
 		const marker = readArmedStreamMarker(deps.marker);
-		if (marker !== undefined && !current())
-			return { result: "blocked", reason: "start_cancelled" };
+		if (!current() || runtimeState === undefined)
+			return {
+				result: "blocked",
+				reason: marker ? "start_cancelled" : "no_marker",
+			};
 		const undecidedMs = deps.now() - undecidedSince;
 		let decision: RestorationDecision = decideStreamRestoration({
 			marker,
@@ -586,10 +766,13 @@ async function runOnce(
 				);
 				return { result: "adopted" };
 			}
+			if (unsent === "confirmed") return { result: "adopted" };
 			if (!ended) {
 				// The engine answered only now, or did not end it the first time.
 				ended = true;
-				unsent = (await endUnsentStream(deps)) || unsent;
+				const result = await endUnsentStream(deps, current);
+				if (result === "protected") return { result: "adopted" };
+				if (result !== "absent") unsent = result;
 				undecidedSince = deps.now();
 				continue;
 			}
@@ -599,6 +782,15 @@ async function runOnce(
 			};
 		}
 
+		if (
+			decision.action !== "blocked" &&
+			runtimeState !== "streaming" &&
+			currentLaunchProof()?.held
+		) {
+			await untilOperatorStop(deps.wait(deps.pollIntervalMs), current);
+			undecidedSince = deps.now();
+			continue;
+		}
 		if (decision.action === "blocked") {
 			// A marker from a previous boot can never become eligible again, so it
 			// is retired rather than left to be re-judged on every reconnect.
@@ -624,11 +816,11 @@ async function runOnce(
 			}
 			if (deps.now() - undecidedSince >= deps.unknownDeadlineMs)
 				return { result: "blocked", reason: "change_settling" };
-			await deps.wait(deps.pollIntervalMs);
+			await untilOperatorStop(deps.wait(deps.pollIntervalMs), current);
 			continue;
 		}
 		if (decision.action === "wait") {
-			await deps.wait(deps.pollIntervalMs);
+			await untilOperatorStop(deps.wait(deps.pollIntervalMs), current);
 			continue;
 		}
 
@@ -653,16 +845,19 @@ async function runOnce(
 		if (marker === undefined) return { result: "blocked", reason: "no_marker" };
 
 		// A backend that just started may not have seen its links yet.
-		if (
-			unsent &&
-			undecidedMs < deps.unknownDeadlineMs &&
-			!(await deps.linksReady(marker.config))
-		) {
-			await deps.wait(deps.pollIntervalMs);
-			continue;
+		if (unsent !== "absent" && undecidedMs < deps.unknownDeadlineMs) {
+			const ready = await untilOperatorStop(
+				deps.linksReady(marker.config),
+				current,
+			);
+			if (!current() || isRecoveryPending()) continue;
+			if (!ready) {
+				await untilOperatorStop(deps.wait(deps.pollIntervalMs), current);
+				continue;
+			}
 		}
 
-		const launched = await deps.launch(marker.config, current, () => {
+		const readEligibleConfig = () => {
 			const latest = readArmedStreamMarker(deps.marker);
 			if (latest?.armedAt !== marker.armedAt) return undefined;
 			// Session admission independently owns the engine/lifecycle gate.
@@ -674,7 +869,32 @@ async function runOnce(
 				elapsedMs: deps.now() - startedAt,
 			});
 			return eligible.action === "restore" ? latest.config : undefined;
-		});
+		};
+		const launched = await deps.launch(
+			marker.config,
+			current,
+			readEligibleConfig,
+			{
+				automaticAttemptId,
+				onAdmitted: handoff,
+				resumeAutomatic: async () => {
+					const latest = readEligibleConfig();
+					if (!latest || !current()) return false;
+					if (unsent === "absent") return true;
+					const since = deps.now();
+					while (current() && deps.now() - since < deps.unknownDeadlineMs) {
+						if (
+							isRecoveryPending() ||
+							(await untilOperatorStop(deps.linksReady(latest), current))
+						)
+							break;
+						if (!current()) return false;
+						await untilOperatorStop(deps.wait(deps.pollIntervalMs), current);
+					}
+					return current();
+				},
+			},
+		);
 		if (!current() || (!launched.ok && launched.reason === "start_cancelled"))
 			return { result: "blocked", reason: "start_cancelled" };
 		const attemptElapsedMs = deps.now() - startedAt;
@@ -719,11 +939,16 @@ async function runOnce(
  */
 export function runStreamRestoration(
 	overrides: Partial<StreamRestorationDeps> = {},
+	current = captureOperatorStopIntent(),
 ): Promise<RestorationRunOutcome> {
 	if (inflight !== undefined) return inflight;
+	if (!current())
+		return Promise.resolve({ result: "blocked", reason: "start_cancelled" });
 	const deps: StreamRestorationDeps = { ...defaultDeps(), ...overrides };
-
-	const run = runOnce(deps)
+	const handoff = overrides.marker
+		? () => undefined
+		: prepareBootRestoration(current);
+	const run = runOnce(deps, current, handoff)
 		.catch((err: unknown): RestorationRunOutcome => {
 			// Leaving the marker untouched is the safe end state: an un-judged
 			// marker is re-judged on the next reconnect, whereas a half-written
@@ -735,6 +960,9 @@ export function runStreamRestoration(
 			return { result: "blocked", reason: "run_failed" };
 		})
 		.finally(() => {
+			endingUnsent = false;
+			wakeAdoption = undefined;
+			handoff();
 			inflight = undefined;
 		});
 
@@ -747,6 +975,7 @@ export function judgeAdoptedStream(
 	overrides: Partial<StreamRestorationDeps> = {},
 ): void {
 	if (inflight === undefined) void runStreamRestoration(overrides);
+	else wakeAdoption?.();
 }
 
 /** Test/teardown seam: resolve once the in-flight run has settled. */

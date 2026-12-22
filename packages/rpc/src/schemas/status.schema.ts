@@ -82,6 +82,8 @@ export const statusMessageSchema = z.object({
 	// The running stream was started with "No audio", whatever pick is saved now.
 	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
+	// An eligible automatic Start is waiting, independently of engine liveness.
+	automatic_start_pending: z.boolean().optional(),
 	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
 	stop_authority: z.boolean().optional(),
 	stop_restart_required: z.boolean().optional(),
@@ -486,6 +488,7 @@ export const statusResponseSchema = z.object({
 	// The running stream was started with "No audio", whatever pick is saved now.
 	audio_off_active: z.boolean().optional(),
 	stream_lifecycle: lifecycleStateSchema.optional(),
+	automatic_start_pending: statusMessageSchema.shape.automatic_start_pending,
 	// The device settles its own Stop: a pending Stop is observed, never resent by itself.
 	stop_authority: z.boolean().optional(),
 	stop_restart_required: z.boolean().optional(),

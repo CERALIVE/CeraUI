@@ -26,6 +26,16 @@ type Event =
 	| "connection-lost";
 type Harness = ReturnType<typeof modelHarness>;
 
+function markerOracle() {
+	return {
+		protected: false,
+		timedOut: false,
+		launchExpired: false,
+		stopRequested: false,
+		acknowledged: false,
+	};
+}
+
 function enabled(h: Harness): Event[] {
 	const events: Event[] = ["Start", "Stop", "idle", "streaming", "unknown"];
 	if (h.admissions.length) events.push("allowed", "refuse", "throw");
@@ -40,7 +50,7 @@ function enabled(h: Harness): Event[] {
 async function event(
 	h: Harness,
 	action: Event,
-	oracle: { protected: boolean; timedOut: boolean; launchExpired: boolean },
+	oracle: ReturnType<typeof markerOracle>,
 ): Promise<void> {
 	const before = h.view();
 	switch (action) {
@@ -69,6 +79,7 @@ async function event(
 		}
 		case "Stop":
 			if (!before.stopOutstanding) oracle.timedOut = false;
+			if (before.outstandingLaunches) oracle.stopRequested = true;
 			void h.stop();
 			if (before.stopOutstanding)
 				expect(h.view().stopCalls).toBe(before.stopCalls); // I6
@@ -93,6 +104,9 @@ async function event(
 			if (h.view().outstandingLaunches) {
 				oracle.protected = true;
 				oracle.launchExpired = false;
+				oracle.stopRequested = false;
+				oracle.acknowledged = false;
+				oracle.timedOut = false;
 			}
 			break;
 		case "refuse":
@@ -110,6 +124,8 @@ async function event(
 		case "launch-ok":
 			h.setEngine("streaming");
 			h.launchGates.shift()?.resolve();
+			// A late reply cannot undo an already acknowledged deadline Stop.
+			if (oracle.launchExpired && oracle.acknowledged) oracle.protected = false;
 			break;
 		case "launch-fail":
 			h.setEngine("idle");
@@ -125,24 +141,28 @@ async function event(
 				),
 			);
 			oracle.protected =
-				before.state === "stopping" ||
-				before.state === "stop_failed" ||
 				before.stopOutstanding > 0 ||
-				oracle.launchExpired;
+				((oracle.stopRequested || oracle.launchExpired) &&
+					!oracle.acknowledged);
 			break;
 		case "launch-timeout":
-			oracle.launchExpired = true;
+			if (!oracle.stopRequested) oracle.launchExpired = true;
 			h.timers.values().next().value?.();
 			break;
 		case "ack":
 		case "late-ack":
 			h.setEngine("idle");
 			h.stops.shift()?.resolve();
+			oracle.acknowledged = !oracle.timedOut;
 			if (!oracle.timedOut && !before.outstandingLaunches)
 				oracle.protected = false;
 			break;
 		case "reject":
 			h.stops.shift()?.reject(new Error("stop rejected"));
+			// A rejected deadline Stop triggers a new read only after the launch
+			// settles. Its answer is the model engine, not the projected lifecycle.
+			if (oracle.launchExpired && !before.outstandingLaunches)
+				oracle.protected = before.engine !== "idle";
 			break;
 		case "stop-timeout":
 			oracle.timedOut = true;
@@ -164,11 +184,6 @@ async function event(
 		}
 	}
 	await flush();
-	if (
-		h.view().state === "idle" &&
-		(action === "launch-ok" || action === "launch-fail")
-	)
-		oracle.protected = false;
 	h.assert();
 	expect(h.view().marked).toBe(oracle.protected); // I2 after EVERY event
 }
@@ -211,11 +226,7 @@ test("exhaustive enabled interleavings through five events preserve I1-I6", asyn
 			if (trace === undefined) break;
 			resetLifecycleInterlock();
 			const h = modelHarness();
-			const oracle = {
-				protected: false,
-				timedOut: false,
-				launchExpired: false,
-			};
+			const oracle = markerOracle();
 			try {
 				for (const action of trace) await event(h, action, oracle);
 				if (trace.length < 5)
@@ -239,11 +250,70 @@ test("exhaustive enabled interleavings through five events preserve I1-I6", asyn
 	}
 }, 120_000);
 
+test.each([
+	["launch-fail", "reject"],
+	["reject", "launch-fail"],
+] as const)(
+	"Start, allowed, launch-timeout, %s, %s: only fresh idle releases OTA protection",
+	async (first, second) => {
+		resetLifecycleInterlock();
+		const h = modelHarness();
+		const oracle = markerOracle();
+		try {
+			for (const action of [
+				"Start",
+				"allowed",
+				"launch-timeout",
+				first,
+			] as const)
+				await event(h, action, oracle);
+			expect(h.view().marked).toBe(true);
+			await event(h, second, oracle);
+			// Rejection while launch is pending cannot obtain a fresh observation.
+			if (first === "reject") {
+				expect(h.view().marked).toBe(true);
+				await event(h, "idle", oracle);
+			}
+			expect(h.view().marked).toBe(false);
+			expect(h.view().stopCalls).toBe(1);
+			await quiesce(h);
+		} finally {
+			resetLifecycleInterlock();
+		}
+	},
+);
+
+test.each(["unknown", "streaming"] as const)(
+	"failed deadline Stop retains protection when the fresh engine answer is %s",
+	async (answer) => {
+		resetLifecycleInterlock();
+		const h = modelHarness();
+		const oracle = markerOracle();
+		try {
+			for (const action of [
+				"Start",
+				"allowed",
+				"launch-timeout",
+				"launch-fail",
+			] as const)
+				await event(h, action, oracle);
+			// The earlier idle failure is stale by the time cleanup settles.
+			h.setEngine(answer);
+			await event(h, "reject", oracle);
+			expect(h.view().marked).toBe(true);
+			expect(h.view().stopCalls).toBe(1);
+			await quiesce(h);
+		} finally {
+			resetLifecycleInterlock();
+		}
+	},
+);
+
 test("Start after a late unowned Stop acknowledgement allows the next admission event", async () => {
 	// Given the five-event trace that parked the exhaustive event driver forever.
 	resetLifecycleInterlock();
 	const h = modelHarness();
-	const oracle = { protected: false, timedOut: false, launchExpired: false };
+	const oracle = markerOracle();
 	try {
 		// When the independent engine is idle after its late Stop acknowledgement.
 		for (const action of [

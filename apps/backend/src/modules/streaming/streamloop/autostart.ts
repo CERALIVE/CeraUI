@@ -29,14 +29,20 @@ import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
-import { captureOperatorStopIntent } from "../operator-stop-intent.ts";
+import {
+	beginAutomaticStartWait,
+	captureOperatorStopIntent,
+	onOperatorStop,
+	untilOperatorStop,
+} from "../operator-stop-intent.ts";
 import { sourceOptions } from "../paired-bond.ts";
-import { awaitRecoveryBarrier } from "../recovery-barrier.ts";
+import { awaitStartRecovery, isRecoveryPending } from "../recovery-barrier.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
 import { managedSlot } from "../start-config-merge.ts";
 import {
 	classifyStartFailure,
+	newAttemptId,
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
@@ -51,40 +57,130 @@ import { startStream } from "./start-stream.ts";
 export const AUTOSTART_CHECK_FILE = "/tmp/ceralive_restarted";
 export const AUTOSTART_MAX_LINK_ATTEMPTS = 5;
 
+// One boot decision, independent of restoration and the operator Stop epoch.
+let refreshBootPreference: (() => void) | undefined;
+
 export function setAutostart(value: boolean): boolean {
 	saveConfigChoice({ autostart: value });
-
+	refreshBootPreference?.();
 	broadcastConfig(getConfig());
 	return value;
 }
 
 export function setAutostartAfterUpdate(value: boolean): boolean {
 	saveConfigChoice({ autostart_after_update: value });
-
+	refreshBootPreference?.();
 	broadcastConfig(getConfig());
 	return value;
 }
 
-export async function checkAutoStartStream(current: () => boolean) {
-	const afterUpdate = takeUpdateReboot();
-	const { autostart, autostart_after_update } = getConfig();
-	// Don't autostart when restarting CeraLive after a software update or after a crash
-	if (autostart && !fs.existsSync(AUTOSTART_CHECK_FILE)) {
-		if (afterUpdate && !autostart_after_update) {
-			logger.info("autostart skipped: the box restarted to finish an update");
-			notificationBroadcast(
-				"stream_autostart_skipped",
-				"warning",
-				"The device restarted to finish an update, so your stream did not start on its own. Press Start Stream when you're ready.",
-				0,
-				true,
-				true,
-				true,
-				"notifications.streamAutostartAfterUpdate",
-			);
-		} else void autoStartStream(1, current);
+function recordBootDecision(): boolean {
+	try {
+		fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
+		return true;
+	} catch (error) {
+		logger.warn("autostart refused: cannot record boot decision", { error });
+		return false;
 	}
-	fs.writeFileSync(AUTOSTART_CHECK_FILE, "");
+}
+
+/** Stop can arrive while the control server is binding or config is unavailable. */
+export function protectEarlyBootStop() {
+	return onOperatorStop(recordBootDecision);
+}
+
+export function prepareBootAutostart(current: () => boolean) {
+	const restarted = fs.existsSync(AUTOSTART_CHECK_FILE);
+	// An ordinary boot may still be retried if init dies before the trigger.
+	// Consuming the persistent update note, however, is already a decision.
+	let guarded = restarted;
+	const guard = () => {
+		guarded ||= recordBootDecision();
+		return guarded;
+	};
+	const afterUpdate = takeUpdateReboot(guard);
+	const controller = new AbortController();
+	const { signal } = controller;
+	const eligible = () => {
+		const config = getConfig();
+		return (
+			current() &&
+			!signal.aborted &&
+			!!config.autostart &&
+			(!afterUpdate || !!config.autostart_after_update)
+		);
+	};
+	let release: (() => void) | undefined;
+	let triggered = false;
+	const finish = () => {
+		if (refreshBootPreference === refresh) refreshBootPreference = undefined;
+		removeStop();
+		release?.();
+	};
+	const disarm = () => {
+		guard();
+		controller.abort();
+		finish();
+	};
+	const refresh = () => {
+		if (eligible()) {
+			if (!triggered) release ??= beginAutomaticStartWait(eligible, signal);
+		} else if (release) disarm();
+	};
+	const removeStop = onOperatorStop(disarm);
+	if (restarted || !current() || (afterUpdate && !guarded)) finish();
+	else {
+		refreshBootPreference = refresh;
+		refresh();
+	}
+	return {
+		afterUpdate,
+		release() {
+			triggered = true;
+			finish();
+		},
+		trigger() {
+			if (triggered) return;
+			triggered = true;
+			removeStop();
+			if (restarted || !current() || (afterUpdate && !guarded)) return finish();
+			const seen = fs.existsSync(AUTOSTART_CHECK_FILE);
+			if (seen && !guarded) return finish();
+			if (!seen && !recordBootDecision()) return finish();
+			guarded = true;
+			if (eligible()) {
+				void autoStartStream(1, eligible, newAttemptId(), { signal, finish });
+				release?.();
+				return;
+			}
+			finish();
+			const config = getConfig();
+			if (afterUpdate && config.autostart && !config.autostart_after_update)
+				reportUpdateSkip();
+		},
+	};
+}
+
+export async function checkAutoStartStream(
+	current: () => boolean,
+	boot = prepareBootAutostart(current),
+) {
+	if (current()) boot.trigger();
+	else boot.release();
+}
+
+function reportUpdateSkip() {
+	logger.info("autostart skipped: the box restarted to finish an update");
+	notificationBroadcast(
+		"stream_autostart_skipped",
+		"warning",
+		"The device restarted to finish an update, so your stream did not start on its own. Press Start Stream when you're ready.",
+		0,
+		true,
+		true,
+		true,
+		"notifications.streamAutostartAfterUpdate",
+	);
 }
 
 /** IPv6 alone is enough only once the sender and the hub both confirmed pairs. */
@@ -96,63 +192,115 @@ export async function ipv6AloneIsEnough(slot: string): Promise<boolean> {
 
 export async function autoStartStream(
 	linkAttempt = 1,
-	current = captureOperatorStopIntent(),
+	eligible = captureOperatorStopIntent(),
+	attemptId = newAttemptId(),
+	boot?: { signal: AbortSignal; finish: () => void },
 ): Promise<void> {
-	// Autostart records a failed result and never retries, so it is invoked only
-	// once modem-mutation replay has finished — a refusal here is not a deferral,
-	// it is the whole boot intent being discarded.
-	await awaitRecoveryBarrier();
-
-	if (!current() || getIsStreaming() || isUpdating()) {
-		logger.info("autostart aborted");
-		return;
-	}
-
-	// If no interfaces are available, retry later as we won't be able to stream yet
-	const slot = managedSlot(getConfig());
-	if (
-		genSrtlaIpList().length < 1 &&
-		!(slot && (await ipv6AloneIsEnough(slot)))
-	) {
-		if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
-			setTimeout(
-				() => void autoStartStream(linkAttempt + 1, current),
-				AUTOSTART_RETRY_DELAY,
-			);
-			return;
+	const operator = captureOperatorStopIntent();
+	const current = () => operator() && eligible();
+	if (!current()) return boot?.finish();
+	const signal = boot?.signal;
+	const release = beginAutomaticStartWait(current, signal);
+	let scheduled = false;
+	try {
+		let links: boolean | undefined;
+		do {
+			links = await checkLinks(current, signal);
+		} while (current() && isRecoveryPending());
+		if (!current() || links === undefined) return;
+		if (links) {
+			await launchAutomatic({
+				attemptId,
+				current,
+				release,
+				linkAttempt,
+				signal,
+			});
+		} else if (linkAttempt < AUTOSTART_MAX_LINK_ATTEMPTS) {
+			const timer = setTimeout(() => {
+				remove();
+				const retry = autoStartStream(
+					linkAttempt + 1,
+					current,
+					attemptId,
+					boot,
+				);
+				release();
+				return retry;
+			}, AUTOSTART_RETRY_DELAY);
+			const remove = onOperatorStop(() => {
+				clearTimeout(timer);
+				boot?.finish();
+			}, signal);
+			scheduled = true;
+		} else reportNoLinks(linkAttempt);
+	} finally {
+		if (!scheduled) {
+			release();
+			boot?.finish();
 		}
-		logger.error("autostart failed", {
-			class: "network_links_unavailable",
+	}
+}
+
+async function checkLinks(current: () => boolean, signal?: AbortSignal) {
+	while (current()) {
+		await awaitStartRecovery(signal);
+		if (!current() || getIsStreaming() || isUpdating()) return undefined;
+		if (isRecoveryPending()) continue;
+		const slot = managedSlot(getConfig());
+		const ready =
+			genSrtlaIpList().length > 0 ||
+			!!(
+				slot &&
+				(await untilOperatorStop(ipv6AloneIsEnough(slot), current, signal))
+			);
+		if (!isRecoveryPending()) return current() ? ready : undefined;
+	}
+	return undefined;
+}
+
+function reportNoLinks(linkAttempt: number) {
+	logger.error("autostart failed", {
+		class: "network_links_unavailable",
+		attempt: linkAttempt,
+		maxAttempts: AUTOSTART_MAX_LINK_ATTEMPTS,
+		retryState: "exhausted",
+	});
+	try {
+		emitEvent("stream_autostart_failed", {
+			reason: "network_links_unavailable",
+		});
+	} catch {
+		// Event history must not alter stream control.
+	}
+	notificationBroadcast(
+		"stream_autostart_failed",
+		"error",
+		`Automatic stream start failed: no network links became available after ${linkAttempt}/${AUTOSTART_MAX_LINK_ATTEMPTS} checks. Open Settings → System Logs for details.`,
+		0,
+		false,
+		true,
+		true,
+		"notifications.streamAutostartNoLinksFailed",
+		{
 			attempt: linkAttempt,
 			maxAttempts: AUTOSTART_MAX_LINK_ATTEMPTS,
+			class: "network_links_unavailable",
 			retryState: "exhausted",
-		});
-		try {
-			emitEvent("stream_autostart_failed", {
-				reason: "network_links_unavailable",
-			});
-		} catch {
-			// Event history must not alter stream control.
-		}
-		notificationBroadcast(
-			"stream_autostart_failed",
-			"error",
-			`Automatic stream start failed: no network links became available after ${linkAttempt}/${AUTOSTART_MAX_LINK_ATTEMPTS} checks. Open Settings → System Logs for details.`,
-			0,
-			false,
-			true,
-			true,
-			"notifications.streamAutostartNoLinksFailed",
-			{
-				attempt: linkAttempt,
-				maxAttempts: AUTOSTART_MAX_LINK_ATTEMPTS,
-				class: "network_links_unavailable",
-				retryState: "exhausted",
-			},
-		);
-		return;
-	}
+		},
+	);
+}
 
+async function launchAutomatic(boot: {
+	readonly signal: AbortSignal | undefined;
+	readonly attemptId: string;
+	readonly current: () => boolean;
+	readonly release: () => void;
+	readonly linkAttempt: number;
+}) {
+	const { current } = boot;
+	if (!current()) return;
+	let checks = boot.linkAttempt;
 	const startAudio = acceptStartAudio();
 	let prepared:
 		| {
@@ -162,6 +310,33 @@ export async function autoStartStream(
 		| undefined;
 	const starting = startStreamSession({
 		origin: "autostart",
+		...(boot.signal && { autostartSignal: boot.signal }),
+		automaticAttemptId: boot.attemptId,
+		onAdmitted: boot.release,
+		resumeAutomatic: async () => {
+			while (current()) {
+				const ready = await checkLinks(current, boot.signal);
+				if (!current()) return false;
+				if (isRecoveryPending()) continue;
+				if (ready !== false) return ready === true;
+				if (checks >= AUTOSTART_MAX_LINK_ATTEMPTS) {
+					reportNoLinks(checks);
+					return false;
+				}
+				checks++;
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(() => {
+						remove();
+						resolve();
+					}, AUTOSTART_RETRY_DELAY);
+					const remove = onOperatorStop(() => {
+						clearTimeout(timer);
+						resolve();
+					}, boot.signal);
+				});
+			}
+			return false;
+		},
 		admissionCurrent: current,
 		prepare: async (attemptId) => {
 			const config = { ...structuredClone(getConfig()), ...startAudio.config };

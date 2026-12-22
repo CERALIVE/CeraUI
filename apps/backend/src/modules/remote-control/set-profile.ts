@@ -27,10 +27,10 @@
  *     (never applied), latency is clamped to the receiver window.
  *  2. Persist the resolved config to `config.json` (so it is applied on the next
  *     connect — apply-on-reconnect, never a live mid-stream mutation).
- *  3. When a Start is launching or a stream runs, CUT it once and restart on the
- *     saved profile after its release is proven; latency/profile cannot change
- *     live (the engine reload-config has no latency arm). An idle device only
- *     saves, and a switch that cannot be proven live is never acked `applied`.
+ *  3. Interrupt a pending Start or eligible live stream once and restart only
+ *     after release is proven. An idle device only saves. If a live legacy
+ *     switch lacks permission for the original run, save for the next Start
+ *     and return `profile_restart_unconfirmed`, not `applied`.
  *  4. Emit an ack `{ commandId, status, reason?, effectiveActiveProfile,
  *     effectiveLatencyMs }` back up the control channel.
  *
@@ -103,7 +103,7 @@ export interface SetProfileDeps {
 	/** The profile + latency the device currently runs under (for a reject ack). */
 	readActive: () => { profile: StreamProfileId; latencyMs: number } | undefined;
 	persist: (config: ResolvedProfileConfig) => void;
-	/** Cut what launches or runs and restart it on the saved profile; never live. */
+	/** Restart only when permitted. Never change the profile midstream. */
 	reconnect: (
 		expected: ResolvedProfileConfig,
 	) => ProfileReconnect | Promise<ProfileReconnect>;

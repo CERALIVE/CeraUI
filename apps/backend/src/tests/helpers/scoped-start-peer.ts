@@ -45,6 +45,7 @@ export type Scenario =
 	| "capacity"
 	| "legacy"
 	| "legacy-deadline"
+	| "legacy-race"
 	| "legacy-success"
 	| "legacy-cancelled"
 	| "old"
@@ -52,17 +53,37 @@ export type Scenario =
 	| "unknown";
 type Peer = { pending: string; prepared: boolean; index: number };
 
-export async function scopedStartPeer(scenario: Scenario) {
+export async function scopedStartPeer(
+	scenario: Scenario,
+	negotiation?: {
+		instance: string | undefined;
+		statusAttempt?: string | undefined;
+		offer: object;
+		prepare: "drop" | "reply";
+		fence?: object;
+		cancel?: "unsupported" | "not_owner";
+		invalidStart?: boolean;
+		onRequest?: (method: string) => void;
+	},
+) {
 	const dir = await mkdtemp(join(tmpdir(), "scoped-"));
 	const path = join(dir, "engine.sock");
 	const requests: { method: string; peer: number; attemptId?: string }[] = [];
 	const startAudio: StartParams["audio"][] = [];
+	const wire: { peer: number; method: string; params: unknown }[] = [];
 	const entered = Promise.withResolvers<void>();
 	const negotiating = Promise.withResolvers<void>();
 	const sendLaunchStatus =
 		Promise.withResolvers<(event: EventParams) => void>();
 	const replyStart = Promise.withResolvers<() => void>();
 	const launchClosed = Promise.withResolvers<void>();
+	const freshHello = Promise.withResolvers<() => void>();
+	const firstStop = Promise.withResolvers<(lost: boolean) => void>();
+	const rejectStart = Promise.withResolvers<(code: RpcErrorCode) => void>();
+	const rejectChange = Promise.withResolvers<() => void>();
+	const disconnectLaunch = Promise.withResolvers<() => void>();
+	let holdHello = false;
+	let holdStop = false;
 	let physical: "idle" | "ours" | "foreign" =
 		scenario === "foreign" ||
 		scenario === "not-owner" ||
@@ -96,6 +117,8 @@ export async function scopedStartPeer(scenario: Scenario) {
 						peer: socket.data.index,
 					};
 					requests.push(record);
+					wire.push({ ...record, params: request.params });
+					negotiation?.onRequest?.(request.method);
 					const send = (payload: object) =>
 						socket.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`);
 					const reply = (result: unknown) => send({ id: request.id, result });
@@ -109,13 +132,21 @@ export async function scopedStartPeer(scenario: Scenario) {
 							},
 						});
 					switch (request.method) {
-						case "hello":
-							reply({
-								protocol: "cerastream-ipc/1",
-								schema_version: scenario === "old" ? "0.24.0" : SCHEMA_VERSION,
-								engine_version: "fixture",
-							});
+						case "hello": {
+							const answer = () =>
+								reply({
+									protocol: "cerastream-ipc/1",
+									schema_version:
+										scenario === "old" ? "0.24.0" : SCHEMA_VERSION,
+									engine_version: "fixture",
+									instance_id: negotiation?.instance,
+								});
+							if (holdHello) {
+								holdHello = false;
+								freshHello.resolve(answer);
+							} else answer();
 							break;
+						}
 						case "get-capabilities":
 							negotiating.resolve();
 							if (
@@ -123,7 +154,14 @@ export async function scopedStartPeer(scenario: Scenario) {
 								socket.data.index === 1
 							)
 								break;
-							if (scenario === "malformed" && socket.data.index === 1) {
+							if (negotiation) {
+								reply({
+									...capabilities,
+									...negotiation.offer,
+									...(socket.data.index > 1 &&
+										negotiation.cancel === "unsupported" && { features: [] }),
+								});
+							} else if (scenario === "malformed" && socket.data.index === 1) {
 								reply({ ...capabilities, features: "attempt-scoped-start" });
 							} else if (scenario === "unknown" && socket.data.index === 1) {
 								send({
@@ -145,26 +183,42 @@ export async function scopedStartPeer(scenario: Scenario) {
 							break;
 						case "subscribe-events":
 							reply({ subscribed: ["status"] });
-							if (socket.data.index > 1) {
+							if (
+								socket.data.index > 1 ||
+								(scenario === "legacy-race" && physical === "foreign")
+							) {
 								// The binding installs the event handler in the reply continuation.
 								sendStatus = () =>
 									send({
 										method: "event",
 										params: {
 											type: "status",
+											...(scenario === "legacy-race" && { snapshot: true }),
 											seq: 1,
 											state: physical === "idle" ? "idle" : "streaming",
 											streaming: physical !== "idle",
+											...(physical !== "idle" &&
+												negotiation?.statusAttempt && {
+													attempt_id: negotiation.statusAttempt,
+												}),
 										},
 									});
+								if (scenario === "legacy-race") sendStatus();
 							}
 							break;
+						case "change-config":
+							rejectChange.resolve(() => refuse("cerastream.params.invalid"));
+							break;
 						case "prepare-start":
-							if (scenario === "capacity") refuse(capacity);
+							if (negotiation?.prepare === "drop") socket.end();
+							else if (scenario === "capacity") refuse(capacity);
 							else {
 								socket.data.prepared = true;
 								reply({ attempt_id: attempt, expires_in_ms: 30_000 });
 							}
+							break;
+						case "fence-prepare":
+							reply(negotiation?.fence);
 							break;
 						case "start": {
 							const params = startParamsSchema.parse(request.params);
@@ -172,6 +226,36 @@ export async function scopedStartPeer(scenario: Scenario) {
 							if (params.attempt_id !== undefined)
 								record.attemptId = params.attempt_id;
 							entered.resolve();
+							if (scenario === "legacy-race") {
+								if (socket.data.index === 1) {
+									physical = "ours";
+									sendLaunchStatus.resolve((event) =>
+										send({ method: "event", params: event }),
+									);
+									replyStart.resolve(() =>
+										reply({
+											session_id: "A",
+											state: "streaming",
+											attempt_id: params.attempt_id,
+										}),
+									);
+									disconnectLaunch.resolve(() => socket.end());
+									rejectStart.resolve((code) => {
+										if (code === busy || code === cancelled)
+											physical = "foreign";
+										refuse(code);
+									});
+								} else if (physical !== "idle") refuse(busy);
+								else {
+									physical = "foreign";
+									reply({ session_id: "B", state: "streaming" });
+								}
+								break;
+							}
+							if (negotiation?.invalidStart) {
+								refuse("cerastream.params.invalid");
+								break;
+							}
 							if (params.attempt_id !== undefined && !socket.data.prepared)
 								refuse(notOwner);
 							else if (scenario === "foreign") refuse(busy);
@@ -218,7 +302,13 @@ export async function scopedStartPeer(scenario: Scenario) {
 						case "cancel-start": {
 							const params = cancelStartSchema.parse(request.params);
 							record.attemptId = params.attempt_id;
-							if (params.attempt_id !== attempt || physical !== "ours")
+							if (
+								negotiation &&
+								!negotiation.cancel &&
+								params.attempt_id === attempt
+							)
+								reply(params);
+							else if (params.attempt_id !== attempt || physical !== "ours")
 								refuse(notOwner);
 							else {
 								physical = "idle";
@@ -229,7 +319,13 @@ export async function scopedStartPeer(scenario: Scenario) {
 						case "stop":
 							physical = "idle";
 							releaseLegacyStart?.();
-							reply({ state: "idle" });
+							if (holdStop) {
+								holdStop = false;
+								firstStop.resolve((lost) => {
+									if (lost) socket.end();
+									else reply({ state: "idle" });
+								});
+							} else reply({ state: "idle" });
 							break;
 					}
 				}
@@ -241,6 +337,7 @@ export async function scopedStartPeer(scenario: Scenario) {
 		await rm(dir, { recursive: true, force: true });
 	});
 	return {
+		wire,
 		path,
 		publishStatus: () => {
 			const publish = sendStatus;
@@ -250,6 +347,17 @@ export async function scopedStartPeer(scenario: Scenario) {
 		entered: entered.promise,
 		negotiating: negotiating.promise,
 		launchClosed: launchClosed.promise,
+		disconnectLaunch: disconnectLaunch.promise,
+		takeOver() {
+			physical = "foreign";
+		},
+		rejectStart: rejectStart.promise,
+		rejectChange: rejectChange.promise,
+		holdLegacyCleanup(holdReply = true) {
+			holdHello = true;
+			holdStop = holdReply;
+			return { hello: freshHello.promise, stop: firstStop.promise };
+		},
 		sendLaunchStatus: sendLaunchStatus.promise,
 		replyStart: replyStart.promise,
 		capabilityReads: () =>

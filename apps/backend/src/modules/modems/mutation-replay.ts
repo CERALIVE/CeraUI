@@ -73,7 +73,11 @@ import {
 	startMutationRecovery,
 	stopMutationRecovery,
 } from "./mutation-recovery-owner.ts";
-import { captureModemState, rollbackMutation } from "./mutation-rollback.ts";
+import {
+	captureModemState,
+	ReplayDeferred,
+	rollbackMutation,
+} from "./mutation-rollback.ts";
 import { replayDeviceAbsenceProven } from "./router-subnet-recovery-device.ts";
 // Side-effect imports: register each kind's rollback handler. Replay must not be
 // the first caller to discover a kind has no way back — that would report an
@@ -233,6 +237,7 @@ export async function runMutationReplay(): Promise<ReplaySummary> {
 			} catch (err) {
 				// Lost authority is an incomplete pass, never a verdict about the slot.
 				unreadable += 1;
+				if (err instanceof ReplayDeferred) continue;
 				logger.error("modem mutation replay failed for one device", {
 					module: "modems",
 					stableKey: hint.stableKey,

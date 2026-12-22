@@ -137,6 +137,9 @@
     "@tailwindcss/oxide",
     "@biomejs/biome",
   ],
+  "patchedDependencies": {
+    "svelte-sonner@1.2.3": "apps/frontend/src/patches/svelte-sonner@1.2.3.patch",
+  },
   "catalog": {
     "typescript": "^7.1.2",
     "zod": "^4.6.7",

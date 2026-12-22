@@ -66,7 +66,7 @@ import {
 	sameDestination,
 } from "./start-config-merge.ts";
 import {
-	assertStreamLaunchOwnership,
+	assertStreamDispatch,
 	currentManagedLaunch,
 	currentProfileRestart,
 } from "./stream-launch-ownership.ts";
@@ -350,16 +350,17 @@ export async function updateConfig(
 		streamid,
 		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
+	assertStreamDispatch();
 
 	const srtlaAddr = currentManagedLaunch()
 		? initialAddr
 		: await resolveSrtla(initialAddr);
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	if (relaySelectionCurrent?.() === false)
 		throw new Error("Relay selection changed during Start");
 	if (video?.commitBootstrap !== undefined) {
 		await video.commitBootstrap();
-		assertStreamLaunchOwnership();
+		assertStreamDispatch();
 		if (relaySelectionCurrent?.() === false)
 			throw new Error("Relay selection changed during Start");
 	}

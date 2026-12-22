@@ -1,9 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { readMutationEntry } from "../modules/modems/mutation-journal.ts";
+import {
+	withJournaledModemMutation,
+	withModemMutation,
+} from "../modules/modems/mutation-lease.ts";
 import {
 	isLifecycleHeld,
+	isModemMutationHeld,
 	resetLifecycleInterlock,
+	streamingBlockingMutation,
 	tryAcquireLifecycle,
 } from "../modules/streaming/lifecycle-admission.ts";
+import { isRecoveryPending } from "../modules/streaming/recovery-barrier.ts";
 import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
 import {
 	admitAndPrepareStreamStart,
@@ -12,10 +20,134 @@ import {
 	setOrchestratorStateForTest,
 } from "../modules/system/update-orchestrator/runtime.ts";
 import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
+import {
+	deferred,
+	seedFailedMutation,
+	useJournalReconciliationHarness,
+} from "./helpers/journal-reconciliation-harness.ts";
+import { seedRetirement } from "./helpers/retirement-exclusion-harness.ts";
 
 afterEach(() => {
 	resetLifecycleInterlock();
 	resetOrchestratorRuntimeForTest();
+});
+
+describe("Start across journal publication", () => {
+	const harness = useJournalReconciliationHarness();
+	const key = "usb:a";
+
+	async function start() {
+		let launches = 0;
+		const session = createStreamSessionOrchestrator({
+			createAttemptId: () => "publication",
+			setStreamingStatus: () => {},
+			stopRuntime: async () => {},
+			queryRuntime: async () => "idle",
+			admitLifecycle: () => tryAcquireLifecycle("streaming"),
+			recoveryPending: isRecoveryPending,
+			blockingMutation: streamingBlockingMutation,
+			markStreamingForOta: () => true,
+		});
+		const result = await session.start({
+			origin: "ui",
+			launch: async () => {
+				launches++;
+			},
+		});
+		return {
+			outcome:
+				result.result === "failed" ? result.failure.class : result.result,
+			launches,
+		};
+	}
+
+	test("no Start or same-key write slips between a failed mutation and its published block", async () => {
+		const armed = deferred();
+		const finish = deferred();
+		const presence = harness.pausePresence();
+		const mutation = withJournaledModemMutation(
+			key,
+			"usb-mode",
+			{},
+			async () => {
+				armed.release();
+				await finish.promise;
+				return { confirmed: false, value: "blocked" };
+			},
+		);
+		const retry = () => withModemMutation(key, async () => "ran");
+		const busy = { outcome: "modem_transition_active", launches: 0 } as const;
+		const inProgress = { ok: false, refusal: "mutation_in_progress" } as const;
+		try {
+			await armed.promise;
+			expect(await start()).toEqual(busy);
+			expect(await retry()).toEqual(inProgress);
+			finish.release();
+			await presence.entered;
+			expect((await readMutationEntry(key))?.state).toBe("failed");
+			expect(streamingBlockingMutation()).toBeUndefined();
+			expect(await start()).toEqual(busy);
+			expect(await retry()).toEqual(inProgress);
+			expect(await withModemMutation("usb:b", async () => "ran")).toEqual({
+				ok: true,
+				value: "ran",
+			});
+		} finally {
+			finish.release();
+			presence.release();
+			await mutation;
+		}
+		expect(await mutation).toEqual({ ok: true, value: "blocked" });
+		expect(isModemMutationHeld(key)).toBe(false);
+		expect(await start()).toEqual({ outcome: "mutation_blocked", launches: 0 });
+		expect(await retry()).toEqual({ ok: false, refusal: "mutation_blocked" });
+	});
+
+	test("a concurrent journal revision hands Start to recovery, not a stale block", async () => {
+		const presence = harness.pausePresence();
+		const operation = withJournaledModemMutation(
+			key,
+			"usb-mode",
+			{},
+			async () => ({ confirmed: false, value: "failed" }),
+		);
+		try {
+			await presence.entered;
+			await seedFailedMutation("usb:b");
+			expect(isModemMutationHeld(key)).toBe(true);
+		} finally {
+			presence.release();
+			await operation;
+		}
+		expect(isModemMutationHeld(key)).toBe(false);
+		expect(streamingBlockingMutation()).toBeUndefined();
+		expect(await start()).toEqual({ outcome: "recovery_pending", launches: 0 });
+	});
+
+	for (const [state, refusal] of [
+		["decommissioned", "device_decommissioned"],
+		["recommission-pending", "rebaseline_required"],
+	] as const) {
+		test(`confirmed retirement beside ${state} permits Start but not that device`, async () => {
+			await seedRetirement(state, "usb:b");
+			const result = await withJournaledModemMutation(
+				key,
+				"usb-mode",
+				{},
+				async () => ({
+					confirmed: true,
+					value: "unchanged",
+				}),
+			);
+			expect(result).toEqual({ ok: true, value: "unchanged" });
+			expect(await readMutationEntry(key)).toBeUndefined();
+			expect(await withModemMutation("usb:b", async () => "ran")).toEqual({
+				ok: false,
+				refusal,
+			});
+			expect(await start()).toEqual({ outcome: "started", launches: 1 });
+		});
+	}
 });
 
 test("Stop cancels a held D8 admission before launch or OTA marking and releases its real lease", async () => {

@@ -351,10 +351,27 @@ for (const probe of ["silent", "connect-failed"] as const) {
 	});
 }
 
+async function adoptWhileMarkerUnavailable() {
+	expect(await h.start()).toMatchObject({
+		result: "failed",
+		failure: { code: "ota_protection_failed", retriable: false },
+	});
+	expect(h.view().launches).toBe(0);
+	expect(h.calls()).toEqual([]);
+	// The refused launch has no subscription. Only adoption of an already
+	// live stream can supply the current status that retries protection.
+	h.engine.setEngine("streaming");
+	const adoption = h.session.reconcile();
+	await h.engine.probeSubscribed;
+	h.engine.status(0, true);
+	expect(await adoption).toBe("streaming");
+	expect(streamLiveness()).toBe("unknown");
+}
+
 test("N4 current streaming status retries failed sentinel write", async () => {
 	boot();
 	process.env.CERALIVE_STREAMING_MARKER = join(directory, "late", "streaming");
-	await h.start();
+	await adoptWhileMarkerUnavailable();
 	expect(streamLiveness()).toBe("unknown");
 	mkdirSync(join(directory, "late"));
 	h.engine.status(0, true);
@@ -429,8 +446,8 @@ for (const row of evidenceMatrix)
 		if (row.baseline === "failed-write") {
 			marker = join(directory, "late", "streaming");
 			process.env.CERALIVE_STREAMING_MARKER = marker;
-		}
-		if (!["fresh", "protected"].includes(row.baseline)) await h.start();
+			await adoptWhileMarkerUnavailable();
+		} else if (!["fresh", "protected"].includes(row.baseline)) await h.start();
 		if (row.baseline === "stopped") await h.session.stop("operator");
 		if (row.baseline === "blocked-clear") {
 			rmSync(marker);

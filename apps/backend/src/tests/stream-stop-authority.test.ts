@@ -69,11 +69,13 @@ import {
 	type StreamSessionOrchestratorDeps,
 } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
+import { confirmUnownedEngineStop } from "../modules/streaming/streamloop/stop-evidence.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
 import {
 	authorityEnginePeer,
+	type ChangeHandler,
 	type Facts,
 	INSTANCE_A,
 	INSTANCE_B,
@@ -85,17 +87,23 @@ import {
 } from "./helpers/authority-engine-peer.ts";
 import { flushEvidence } from "./helpers/stream-engine-evidence.ts";
 
-type Timer = { readonly fire: () => void; readonly ms: number; done: boolean };
+type Timer = {
+	readonly fire: () => void;
+	readonly ms: number;
+	readonly due: number;
+	done: boolean;
+};
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 function fakeClock() {
+	let now = 0;
 	const timers: Timer[] = [];
 	const watchers: Array<{ readonly ms: number; readonly resolve: () => void }> =
 		[];
 	const live = (ms: number) => timers.some((t) => t.ms === ms && !t.done);
 	return {
 		schedule: (fire: () => void, ms: number): TimerHandle => {
-			const timer: Timer = { fire, ms, done: false };
+			const timer: Timer = { fire, ms, due: now + ms, done: false };
 			timers.push(timer);
 			for (const watcher of watchers.filter((w) => w.ms === ms)) {
 				watchers.splice(watchers.indexOf(watcher), 1);
@@ -107,6 +115,20 @@ function fakeClock() {
 			(timer as unknown as Timer).done = true;
 		},
 		armed: live,
+		advanceTo: async (end: number) => {
+			for (;;) {
+				const next = timers
+					.filter((timer) => !timer.done && timer.due <= end)
+					.sort((a, b) => a.due - b.due)[0];
+				if (!next) break;
+				now = next.due;
+				next.done = true;
+				next.fire();
+				await flushEvidence();
+			}
+			now = end;
+			await flushEvidence();
+		},
 		whenArmed: (ms: number) =>
 			live(ms)
 				? Promise.resolve()
@@ -150,6 +172,7 @@ async function stage(
 		readonly authority?: boolean;
 		readonly legacyRetiring?: boolean;
 		readonly legacyUntypedRefusal?: boolean;
+		readonly probeAfterLoss?: true;
 		readonly instance?: string | undefined;
 		readonly beforeConnect?: () => void;
 		readonly onConnect?: (client: Awaited<ReturnType<typeof connect>>) => void;
@@ -226,7 +249,10 @@ async function stage(
 			session.noteConfigChangePhase(event);
 			note(`engine-phase:${event.attemptId}:${event.phase}`);
 		},
-		onSessionConnectionLost: () => undefined,
+		onSessionConnectionLost: () => {
+			if (options.probeAfterLoss) note("lost");
+		},
+		...(options.probeAfterLoss && { onEngineUnreachable: () => undefined }),
 	});
 	// Production's bridge, dispatching to this stage's backend.
 	const productionChange = cerastreamBackend.changeConfig;
@@ -251,10 +277,27 @@ async function stage(
 	const retire = options.retire ?? options.sender;
 	const legacyStop = (request: StopRequest) =>
 		new Promise<void>((resolve, reject) => {
-			if (!backend.stop(resolve, reject, request.noteRetiring, request.facts))
-				void backend
-					.confirmStop(request.noteRetiring, request.facts)
-					.then(resolve, reject);
+			if (backend.stop(resolve, reject, request.noteRetiring, request.facts))
+				return;
+			if (options.probeAfterLoss) {
+				confirmUnownedEngineStop(
+					async (outcome) => {
+						if (outcome.ok) resolve();
+						else reject(outcome.error);
+					},
+					{
+						query: () => backend.reconcileRuntimeState(),
+						stop: backend.stop.bind(backend),
+						confirmStop: backend.confirmStop.bind(backend),
+					},
+					() => request.facts?.cause === "operator",
+					request,
+				);
+				return;
+			}
+			void backend
+				.confirmStop(request.noteRetiring, request.facts)
+				.then(resolve, reject);
 		}).then(
 			async () => {
 				await sweep().catch((error: unknown) => {
@@ -330,6 +373,7 @@ async function stage(
 			: { onFailedApplyStreamEnd: options.onFailedApplyStreamEnd }),
 		streamAuthority: () => backend.authorityPeer(),
 		stopTarget: () => backend.stopTarget(),
+		captureProfileOwner: (request) => backend.captureProfileOwner(request),
 		upgradeStop: () => backend.upgradeBoundStop(),
 		changeRuntimeConfig: changeEngineRuntimeConfig,
 		publishConfigChangePhase: (event) => {
@@ -350,6 +394,7 @@ async function stage(
 	});
 	return {
 		engine,
+		pollDevices: () => backend.listDevicesIfActive(),
 		probe: () => backend.reconcileRuntimeState(),
 		clock,
 		session,
@@ -1150,6 +1195,47 @@ test.each(["legacy", "authority"] as const)(
 	},
 );
 
+test("legacy retiring reply cannot strand a profile Stop in the post-release sweep", async () => {
+	const s = await stage({ authority: false, legacyRetiring: true });
+	expect((await s.start()).result).toBe("started");
+	s.engine.setFacts(stoppingX, false);
+	const release = s.holdSweep();
+	const reading = s.engine.nextOrdinarySnapshot();
+	const restart = s.session.stopForProfileRestart();
+	if (!restart || restart === "unconfirmed")
+		throw new Error("missing profile cut");
+	const flight = restart.stopped;
+	try {
+		expect(await first({ reading, flight })).toBe("reading");
+		await s.clock.advanceTo(12_000);
+		expect(await Promise.race([flight, "pending"])).toBe("pending");
+		s.engine.setFacts({
+			...vacantFacts,
+			stop_settlement: { attempt_id: STREAM_X, outcome: "released" },
+		});
+		expect(await first({ sweeping: s.sweepStarted, flight })).toBe("sweeping");
+		await s.clock.advanceTo(89_999);
+		expect(await Promise.race([flight, "pending"])).toBe("pending");
+		await s.clock.advanceTo(90_000);
+		const answer = await Promise.race([flight, "pending"]);
+		expect(answer).toEqual({
+			result: "stop_failed",
+			reason: "retirement_unconfirmed",
+		});
+		expect(answer).not.toHaveProperty("confirmation");
+		expect(s.marked()).toBe(true);
+		expect(s.atIdle).toEqual([]);
+		expect(await s.start()).toMatchObject({ result: "busy" });
+		expect(s.engine.stops()).toEqual([{}]);
+	} finally {
+		release();
+		await s.sweeps[0];
+	}
+	await flushEvidence();
+	expect(restart.current()).toBe(false);
+	expect(s.confirmedStops).toEqual([]);
+});
+
 test.each(["legacy", "authority"] as const)(
 	"retirement matrix / %s / watcher drop / matching release",
 	async (firmware) => {
@@ -1554,10 +1640,8 @@ test("Stop decision table / legacy internal refusal has no quarantine verdict; f
 
 test("Stop decision table / cold backend / reads held quarantine without sending Stop", async () => {
 	const s = await stage();
-	s.engine.setFacts(
-		{ ...quarantinedX, stop_settlement: undefined } as Facts,
-		false,
-	);
+	const { stop_settlement: _settlement, ...cold } = quarantinedX;
+	s.engine.setFacts(cold, false);
 	await s.session.reconcile();
 	expect(s.log).toContain("restart-required:true");
 	expect(await s.start()).toMatchObject({ result: "busy" });
@@ -2703,6 +2787,408 @@ const recovering: Extract<EventParams, { type: "status" }> = {
 		},
 	},
 };
+
+type ProfileStage = Awaited<ReturnType<typeof stage>>;
+
+function liveProfileCut(s: ProfileStage) {
+	const profile = s.session.stopForProfileRestart();
+	if (!profile || profile === "unconfirmed")
+		throw new Error("expected a live profile cut");
+	return profile;
+}
+
+async function expectProfileWithheld(
+	s: ProfileStage,
+	profile: ReturnType<StreamSessionOrchestrator["stopForProfileRestart"]>,
+	live: Facts,
+) {
+	if (!profile) throw new Error("live stream mistaken for Idle");
+	const result = profile === "unconfirmed" ? profile : await profile.stopped;
+	expect(s.engine.stops()).toEqual([]);
+	expect(s.engine.facts()).toEqual(live);
+	expect(s.engine.starts()).toHaveLength(1);
+	expect(s.atIdle).toEqual([]);
+	expect(s.confirmedStops).toEqual([]);
+	expect(s.marked()).toBe(true);
+	if (profile !== "unconfirmed") {
+		expect(result).toMatchObject({ result: "stop_failed" });
+		expect(profile.current()).toBe(false);
+	}
+}
+
+test.each([
+	["replacement", INSTANCE_A, INSTANCE_B],
+	["missing session ID", undefined, INSTANCE_B],
+	["missing listener ID", INSTANCE_A, undefined],
+	["both IDs missing", undefined, undefined],
+] as const)("immediate legacy profile / %s", async (_name, instance, next) => {
+	const s = await stage({ authority: false, instance });
+	expect((await s.start()).result).toBe("started");
+	// Keep the same stream UUID so it cannot mask a missing engine identity.
+	const live = s.engine.facts();
+	s.engine.setHelloInstance(next);
+	await expectProfileWithheld(s, s.session.stopForProfileRestart(), live);
+	expect(s.sweeps).toHaveLength(0);
+	expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([{}]);
+});
+
+test("legacy profile / replacement at hello stays live until an explicit Stop", async () => {
+	const s = await stage({ authority: false });
+	expect((await s.start()).result).toBe("started");
+	const hello = s.engine.holdNextHello();
+	const profile = liveProfileCut(s);
+	try {
+		expect(await first({ hello: hello.seen, stop: profile.stopped })).toBe(
+			"hello",
+		);
+		s.engine.setHelloInstance(INSTANCE_B);
+		s.engine.setFacts(liveY, false);
+	} finally {
+		hello.release();
+	}
+	await expectProfileWithheld(s, profile, liveY);
+	expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([{}]);
+	expect(profile.current()).toBe(false);
+});
+
+test("legacy profile / confirmed Idle allows a new identified run to switch once", async () => {
+	const s = await stage({ authority: false });
+	expect((await s.start()).result).toBe("started");
+	await s.session.retireLostSession();
+	s.engine.restart(INSTANCE_B, false);
+	s.engine.setFacts(vacantFacts, false);
+	expect(await s.session.reconcile()).toBe("idle");
+	expect(s.session.stopForProfileRestart()).toBeUndefined();
+	expect(s.engine.stops()).toEqual([]);
+
+	s.engine.useNextStream(STREAM_Y);
+	expect((await s.start()).result).toBe("started");
+	const profile = liveProfileCut(s);
+	expect(await profile.stopped).toEqual({ result: "stopped" });
+	expect(profile.current()).toBe(true);
+	expect((await s.start(profile.current)).result).toBe("started");
+	expect(profile.current()).toBe(false);
+	expect(s.engine.stops()).toEqual([{}]);
+	expect(s.engine.starts()).toHaveLength(3);
+});
+
+test.each([
+	"timer",
+	"normal clear",
+	"operator takeover",
+	"same owner",
+] as const)(
+	"legacy profile / capture before any loss poll / %s",
+	async (order) => {
+		const s = await stage({ authority: false });
+		expect((await s.start()).result).toBe("started");
+		s.session.noteEngineStatus(recovering);
+		const profile = liveProfileCut(s);
+		if (order !== "same owner") {
+			s.engine.setHelloInstance(INSTANCE_B);
+			// A can still report that recovery ended after B owns the listener.
+			if (order === "normal clear") s.engine.pulse(false, 1);
+			s.engine.setFacts(liveY, false);
+		}
+		if (order !== "normal clear") {
+			await s.clock.advanceTo(64_999);
+			expect(await Promise.race([profile.stopped, "pending"])).toBe("pending");
+			expect(s.engine.connections()).toBe(1);
+			expect(s.engine.stops()).toEqual([]);
+		}
+		const press =
+			order === "operator takeover" ? s.session.stop("operator") : undefined;
+		if (order !== "normal clear") await s.clock.advanceTo(65_000);
+		if (press || order === "same owner") {
+			if (press) expect(await press).toEqual({ result: "stopped" });
+			expect(await profile.stopped).toEqual({ result: "stopped" });
+			expect(s.engine.stops()).toEqual([{}]);
+			expect(profile.current()).toBe(order === "same owner");
+		} else {
+			await expectProfileWithheld(s, profile, liveY);
+		}
+	},
+);
+
+test.each(["queued", "subsequent"] as const)(
+	"legacy profile / %s switch still owns X after invalid Apply parameters",
+	async (order) => {
+		const s = await stage({ authority: false });
+		expect((await s.start()).result).toBe("started");
+		const live = s.engine.facts();
+		const wire = Promise.withResolvers<Parameters<ChangeHandler>>();
+		s.engine.handleChange((...args) => wire.resolve(args));
+		const change = s.session.changeConfig({ resolution: "720p" });
+		expect(await first({ wire: wire.promise, change })).toBe("wire");
+		const [params, , , refuse] = await wire.promise;
+		expect(params).toMatchObject({ resolution: "1280x720" });
+		const queued = order === "queued" ? liveProfileCut(s) : undefined;
+		expect(s.engine.stops()).toEqual([]);
+		refuse("cerastream.params.invalid");
+		expect(await change).toEqual({
+			result: "reverted",
+			attemptId: "att_ui_1",
+			reason: "change_rejected",
+		});
+		expect(s.log.filter((entry) => entry.startsWith("phase:"))).toEqual([]);
+		if (!queued) {
+			expect(s.session.snapshot().state).toBe("streaming");
+			expect(s.engine.facts()).toEqual(live);
+			expect(s.engine.stops()).toEqual([]);
+			expect(s.atIdle).toEqual([]);
+			expect(s.marked()).toBe(true);
+		}
+		const profile = queued ?? liveProfileCut(s);
+		expect(await profile.stopped).toEqual({ result: "stopped" });
+		expect(profile.current()).toBe(true);
+		expect(s.engine.starts()).toHaveLength(1);
+		s.engine.useNextStream(STREAM_Y);
+		expect((await s.start(profile.current)).result).toBe("started");
+		expect(profile.current()).toBe(false);
+		expect(s.engine.starts()).toHaveLength(2);
+		expect(s.engine.facts().stream_id).toBe(STREAM_Y);
+		expect(s.engine.stops()).toEqual([{}]);
+	},
+);
+
+test.each([
+	"replacement",
+	"stopping then X",
+	"not streaming",
+	"deadline on X",
+] as const)(
+	"legacy profile / Apply withholds queued and subsequent switches on %s",
+	async (order) => {
+		const s = await stage({ authority: false });
+		expect((await s.start()).result).toBe("started");
+		const wire = Promise.withResolvers<Parameters<ChangeHandler>>();
+		s.engine.handleChange((...args) => wire.resolve(args));
+		const change = s.session.changeConfig({ resolution: "720p" });
+		expect(await first({ wire: wire.promise, change })).toBe("wire");
+		const [, , , refuse] = await wire.promise;
+		const profile = liveProfileCut(s);
+		expect(s.engine.stops()).toEqual([]);
+		if (order === "replacement") {
+			s.engine.setHelloInstance(INSTANCE_B);
+			s.engine.setFacts(liveY, false);
+		}
+		const live = s.engine.facts();
+		if (order === "deadline on X") {
+			await s.clock.advanceTo(RECONFIGURE_DEADLINE_MS);
+			expect(await change).toMatchObject({
+				result: "rollback_failed",
+				reason: "change_deadline_exceeded",
+			});
+		} else if (order === "not streaming") {
+			refuse("cerastream.state.not_streaming");
+			expect(await change).toEqual({
+				result: "rejected",
+				reason: "change_rejected",
+			});
+		} else {
+			refuse(
+				"cerastream.params.invalid",
+				order === "stopping then X" ? ["stopping", "streaming"] : [],
+			);
+			expect(await change).toMatchObject({
+				result: "reverted",
+				reason: "change_rejected",
+			});
+		}
+		await expectProfileWithheld(s, profile, live);
+		await expectProfileWithheld(s, s.session.stopForProfileRestart(), live);
+		expect(profile.current()).toBe(false);
+	},
+);
+
+test.each([
+	"healthy Apply",
+	"Idle then refusal",
+	"replacement after refusal",
+	"Idle then applied",
+	"rollback_failed",
+	"deadline",
+] as const)("legacy profile queued during Apply / %s", async (order) => {
+	const s = await stage({ authority: false });
+	expect((await s.start()).result).toBe("started");
+	const wire = Promise.withResolvers<Parameters<ChangeHandler>>();
+	s.engine.handleChange((...args) => wire.resolve(args));
+	const change = s.session.changeConfig({ resolution: "720p" });
+	expect(await first({ wire: wire.promise, change })).toBe("wire");
+	const [, reply, , refuse] = await wire.promise;
+	const profile = liveProfileCut(s);
+	expect(s.engine.stops()).toEqual([]);
+	if (order === "healthy Apply") {
+		reply("applied");
+		expect(await change).toMatchObject({ result: "applied" });
+		expect(await profile.stopped).toEqual({ result: "stopped" });
+		expect(s.engine.stops()).toEqual([{}]);
+		expect(profile.current()).toBe(true);
+		return;
+	}
+
+	// Y takes over before a fresh Stop hello, normally on the very same engine.
+	if (order === "deadline") {
+		s.engine.setFacts(liveY, false);
+		await s.clock.advanceTo(RECONFIGURE_DEADLINE_MS);
+		expect(await change).toMatchObject({
+			result: "rollback_failed",
+			reason: "change_deadline_exceeded",
+		});
+	} else if (order === "rollback_failed") {
+		s.engine.setFacts(vacantFacts, false);
+		reply("rollback_failed", "teardown_timeout");
+		s.engine.setFacts(liveY, false);
+		expect(await change).toMatchObject({
+			result: "rollback_failed",
+			reason: "teardown_timeout",
+		});
+	} else if (order === "Idle then applied") {
+		s.engine.eosIdle();
+		s.engine.setFacts(liveY, false);
+		reply("applied");
+		expect(await change).toMatchObject({ result: "applied" });
+	} else {
+		refuse("cerastream.state.not_streaming", ["idle"]);
+		if (order === "replacement after refusal")
+			s.engine.setHelloInstance(INSTANCE_B);
+		s.engine.setFacts(liveY, false);
+		expect(await change).toEqual({
+			result: "rejected",
+			reason: "change_rejected",
+		});
+		expect(s.log).toContain("engine-idle:while:reconfiguring");
+	}
+	await expectProfileWithheld(s, profile, liveY);
+});
+
+test.each([
+	"Idle",
+	"different stream",
+	"stopping then X",
+	"stopping then Y",
+	"stopping then Y with operator",
+] as const)(
+	"legacy profile / %s during fresh negotiation / only an explicit press can write",
+	async (signal) => {
+		const clients: Awaited<ReturnType<typeof connect>>[] = [];
+		const s = await stage({
+			authority: false,
+			onConnect: (client) => clients.push(client),
+		});
+		expect((await s.start()).result).toBe("started");
+		const original = clients[0];
+		if (!original) throw new Error("missing session socket");
+		const live = s.engine.facts();
+		const after =
+			signal === "stopping then Y" || signal === "stopping then Y with operator"
+				? liveY
+				: live;
+		const caps = s.engine.holdCaps();
+		const profile = liveProfileCut(s);
+		let press: ReturnType<typeof s.session.stop> | undefined;
+		try {
+			expect(await first({ caps: caps.seen, stop: profile.stopped })).toBe(
+				"caps",
+			);
+			if (signal === "Idle") s.engine.eosIdle();
+			else if (signal === "different stream") {
+				s.engine.setFacts(liveY, false);
+				s.engine.pulse(false, 1);
+			} else s.engine.setFacts(stoppingX);
+			s.engine.setFacts(after, false);
+			s.engine.pulse(false, 1);
+			// This reply follows both status frames on the original socket.
+			await original.listSwitchTargets();
+			expect(s.engine.stops()).toEqual([]);
+			if (signal === "stopping then Y with operator")
+				press = s.session.stop("operator");
+		} finally {
+			caps.release();
+		}
+		if (press) {
+			expect(await press).toEqual({ result: "stopped" });
+			expect(await profile.stopped).toEqual({ result: "stopped" });
+		} else {
+			await expectProfileWithheld(s, profile, after);
+			if (signal === "Idle" || signal === "different stream") return;
+			expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+		}
+		expect(s.engine.stops()).toEqual([{}]);
+		expect(profile.current()).toBe(false);
+	},
+);
+
+test.each([
+	"profile",
+	"capture expires first",
+	"cleanup rejected",
+	"operator takeover",
+] as const)(
+	"legacy socket loss during capture / live replacement / %s",
+	async (intent) => {
+		const retirement = Promise.withResolvers<void>();
+		const s = await stage({
+			authority: false,
+			probeAfterLoss: true,
+			retire: retirement.promise,
+		});
+		expect((await s.start()).result).toBe("started");
+		s.session.noteEngineStatus(recovering);
+		const profile = s.session.stopForProfileRestart();
+		if (!profile || profile === "unconfirmed")
+			throw new Error("missing parked profile");
+		const press =
+			intent === "operator takeover" ? s.session.stop("operator") : undefined;
+		expect(s.clock.armed(ENGINE_TRANSITION_STOP_DEADLINE_MS)).toBe(true);
+		expect(s.engine.stops()).toEqual([]);
+
+		s.engine.restart(INSTANCE_B, false);
+		s.engine.setFacts(liveY, false);
+		await s.pollDevices();
+		expect(s.log).toContain("lost");
+		const retiring = s.session.retireLostSession();
+		if (intent === "capture expires first") {
+			await s.clock.advanceTo(77_000);
+			expect(await Promise.race([profile.stopped, "pending"])).toEqual({
+				result: "stop_failed",
+				reason: "release_unproven",
+				confirmation: "unconfirmed",
+			});
+			expect(s.marked()).toBe(true);
+		}
+		if (intent === "cleanup rejected") {
+			const error = new Error("sender disposal failed");
+			retirement.reject(error);
+			await expect(retiring).rejects.toBe(error);
+		} else {
+			retirement.resolve();
+			await retiring;
+		}
+		const result = await profile.stopped;
+		if (press) {
+			expect(await press).toEqual({ result: "stopped" });
+			expect(result).toEqual({ result: "stopped" });
+		} else {
+			expect(s.engine.stops()).toEqual([]);
+			expect(s.engine.facts()).toEqual(liveY);
+			expect(result).toEqual({
+				result: "stop_failed",
+				reason: "release_unproven",
+				confirmation: "unconfirmed",
+			});
+			expect(s.marked()).toBe(true);
+			expect(s.atIdle).toEqual([]);
+			expect(profile.current()).toBe(false);
+			expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+		}
+		expect(profile.current()).toBe(false);
+		expect(s.engine.stops()).toEqual([{}]);
+		expect(s.engine.starts()).toHaveLength(1);
+	},
+);
 
 test("confirmed Stop retires the old capture transition before a new Start", async () => {
 	const s = await stage();

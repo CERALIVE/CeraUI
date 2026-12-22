@@ -295,8 +295,9 @@ The following must be in place before this channel can be implemented:
 - `getCapabilities()` continues to serve the LOCAL cerastream engine snapshot. It is
   NOT used for cloud receiver-caps.
 - The `device.setProfile` push path (Tasks 5+6) continues to gate profiles by receiver
-  kind on the platform side. The device applies whatever profile the platform pushes,
-  without needing to know the full caps set.
+  kind on the platform side. The device saves a supported profile without needing
+  the full caps set. If it cannot safely interrupt a live legacy stream, the
+  profile waits for the next Start.
 - The earned catalog is empty. `receiver_caps` is `null` in the capabilities snapshot.
 
 ---

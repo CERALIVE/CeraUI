@@ -22,6 +22,7 @@ import {
 	getStreamHealth,
 	HEALTH_EVENT_TYPE,
 } from "../modules/streaming/health.ts";
+import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import {
 	getStreamLifecycleState,
 	getStreamStopAuthority,
@@ -245,6 +246,7 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	sendToClient(ws, "status", {
 		is_streaming: streaming,
 		stream_lifecycle: getStreamLifecycleState(),
+		...(automaticStartPending() ? { automatic_start_pending: true } : {}),
 		...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,

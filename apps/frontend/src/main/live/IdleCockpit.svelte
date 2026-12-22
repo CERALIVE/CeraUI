@@ -57,6 +57,7 @@ interface Props {
 	sources: SourcesMessage | undefined;
 	netif: NetifMessage | undefined;
 	assessment: StartAssessment;
+	automaticStartWaiting?: boolean;
 	pipelines: Pipelines | undefined;
 	configRows: ConfigRow[];
 	isStreaming: boolean;
@@ -94,6 +95,7 @@ const {
 	sources,
 	netif,
 	assessment,
+	automaticStartWaiting = false,
 	pipelines,
 	configRows,
 	isStreaming,
@@ -218,6 +220,7 @@ const audioEmbeddedComingSoon = $derived(
 			bind:this={setup}
 			{netif}
 			{assessment}
+			{automaticStartWaiting}
 			{configRows}
 			{isStreaming}
 			{destinationValidated}

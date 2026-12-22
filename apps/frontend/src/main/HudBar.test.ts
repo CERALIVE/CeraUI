@@ -16,14 +16,39 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+	beginOperation,
+	destroyAsyncOperations,
+	getOperationPhase,
+	initAsyncOperations,
+} from "$lib/rpc/async-operation.svelte";
+import { noteLinkState, receiveEvidence } from "$lib/rpc/session-epoch.svelte";
+import { selectStatusFields } from "$lib/rpc/status-field-order";
+import {
+	getDisplayRefreshNonce,
+	requestDisplayRefresh,
+	resetDisplayRefresh,
+} from "$lib/stores/display-refresh.svelte";
 import type {
 	HealthIndicator,
 	HealthRollup,
 } from "$lib/stores/stream-health.svelte";
+import * as healthStore from "$lib/stores/stream-health.svelte";
+import { UNCONFIRMED_STOP_OPERATION } from "$lib/streaming/unconfirmed-stream";
+import {
+	claimOperatorStop,
+	noteStartRecoveryUnknown,
+	ownStartAttempt,
+	resetUnresolvedStreamActions,
+	settleOperatorStop,
+	settleStartRecoveryEvidence,
+} from "$lib/streaming/unresolved-stream-actions.svelte";
 import type { HudState, LinkSignal } from "$lib/types/hud";
 
+import { streamLifecycleFixture as stream } from "../tests/fixtures/reactive-stream-lifecycle.svelte";
 import HudBar from "./HudBar.svelte";
 
 type SocTelemetry = {
@@ -34,6 +59,9 @@ type SocTelemetry = {
 };
 
 const state = vi.hoisted(() => ({
+	eink: false,
+	restartRequired: false,
+	automaticWait: false,
 	hud: undefined as HudState | undefined,
 	health: "unknown" as HealthIndicator,
 	rollup: null as HealthRollup | null,
@@ -43,6 +71,18 @@ const state = vi.hoisted(() => ({
 		current: null,
 		isStale: false,
 	} as SocTelemetry,
+}));
+
+vi.mock("$lib/rpc/client", () => ({}));
+vi.mock("$lib/rpc/subscriptions.svelte", () => ({
+	getStatus: () => ({
+		stream_lifecycle: stream.lifecycle,
+		stop_restart_required: state.restartRequired,
+		automatic_start_pending: state.automaticWait,
+	}),
+}));
+vi.mock("$lib/rpc/streaming-optimism.svelte", () => ({
+	getStreamingAttemptGeneration: () => 7,
 }));
 
 vi.mock("$lib/stores/hud.svelte", () => ({
@@ -60,9 +100,9 @@ vi.mock("$lib/stores/buffering.svelte", () => ({
 }));
 
 vi.mock("$lib/stores/display-profile.svelte", () => ({
-	getDisplayProfile: () => ({ theme: "lcd" }),
-	getDisplayRefreshNonce: () => 0,
-	prefersEinkTheme: () => false,
+	getDisplayProfile: () => ({ theme: state.eink ? "eink" : "lcd" }),
+	getDisplayRefreshNonce: () => getDisplayRefreshNonce(),
+	prefersEinkTheme: () => state.eink,
 }));
 
 const noop = vi.hoisted(() => async () => ({
@@ -79,8 +119,11 @@ function makeHud(overrides: Partial<HudState> = {}): HudState {
 		isStreamingStale: false,
 		bitrateKbps: null,
 		measuredBitrateKbps: null,
+		bitrateCeilingKbps: null,
+		isBitrateBelowCeiling: false,
 		isBitrateStale: false,
 		links: [],
+		unbondedLinkCount: 0,
 		staleInterfaces: new Set<string>(),
 		temperature: null,
 		voltage: null,
@@ -180,10 +223,267 @@ function classesOf(el: HTMLElement): string[] {
 }
 
 beforeEach(() => {
+	stream.reset();
+	state.restartRequired = false;
+	state.automaticWait = false;
+	noteLinkState("connected");
+	selectStatusFields({ is_streaming: false }, receiveEvidence(), false);
 	state.hud = makeHud();
 	state.health = "unknown";
 	state.rollup = null;
 	state.soc = { temp: null, voltage: null, current: null, isStale: false };
+});
+
+afterEach(() => {
+	destroyAsyncOperations();
+	resetUnresolvedStreamActions();
+	vi.useRealTimers();
+});
+
+describe("HudBar unconfirmed stream", () => {
+	const lead = () =>
+		compactStrip().querySelector('[id$="-lifecycle"]')?.textContent?.trim();
+
+	it.each([
+		["reconciling", false, "idle"],
+		["stop_failed", true, "healthy"],
+	] as const)(
+		"%s overrides retained streaming=%s and %s health in the strip and sheet",
+		async (phase, isStreaming, health) => {
+			stream.lifecycle = phase;
+			state.hud = makeHud({ isStreaming, bitrateKbps: 4100 });
+			state.health = health;
+			state.rollup = { ...healthyRollup(), state: health };
+			setLocale("es");
+			try {
+				render(HudBar);
+				expect(lead()).toBe("Desconocido");
+				const indicator = screen.getByTestId("stream-health");
+				expect(indicator.dataset.state).toBe("unknown");
+				expect(indicator.title).toContain("Desconocido");
+				expect(
+					within(compactStrip()).getByRole("button", {
+						name: "Desconocido",
+						description: "Expandir detalles",
+					}),
+				).toBe(compactStrip().querySelector("button"));
+				expect(stripBitrate().textContent?.trim()).toBe("—");
+				const sheet = within(await openSheet());
+				expect(sheet.getByTestId("hud-sheet-subtitle").dataset.state).toBe(
+					"unknown",
+				);
+				expect(
+					sheet.getByTestId("stream-health-state").textContent?.trim(),
+				).toBe("Desconocido");
+				expect(sheet.queryByTestId("hud-constellation")).toBeNull();
+			} finally {
+				setLocale("en");
+			}
+		},
+	);
+
+	it.each(["degraded", "dead"] as const)(
+		"keeps a %s warning alongside uncertainty",
+		async (health) => {
+			stream.lifecycle = "reconciling";
+			state.health = health;
+			state.rollup = { ...degradedRollup("Link lost"), state: health };
+			render(HudBar);
+			const warning = health === "dead" ? "Dead" : "Degraded";
+			expect(lead()).toBe("Unknown");
+			expect(screen.getByRole("button", { name: `Unknown ${warning}` })).toBe(
+				compactStrip().querySelector("button"),
+			);
+			const sheet = within(await openSheet());
+			expect(sheet.getByTestId("stream-health-state").textContent).toContain(
+				warning,
+			);
+			expect(sheet.getByTestId("stream-health-reason-detail").textContent).toBe(
+				"Link lost",
+			);
+		},
+	);
+
+	it("keeps Offline ahead of uncertainty", async () => {
+		stream.lifecycle = "stop_failed";
+		state.hud = makeHud({ isFullyStale: true, isConnected: false });
+		render(HudBar);
+		expect(lead()).toBe("Offline");
+		const sheet = within(await openSheet());
+		expect(sheet.getByTestId("stream-health-state").textContent).toContain(
+			"No signal",
+		);
+	});
+
+	it("does not mistake legacy omission or automatic waiting for uncertainty", () => {
+		state.automaticWait = true;
+		render(HudBar);
+		expect(lead()).toBe("Idle");
+	});
+
+	it("shows a restart hold even with a retained true flag", () => {
+		state.restartRequired = true;
+		state.hud = throttledLiveHud();
+		render(HudBar);
+		expect(lead()).toBe("Unknown");
+	});
+
+	it("keeps an unresolved Stop after timeout and reconnect until settlement", () => {
+		vi.useFakeTimers();
+		initAsyncOperations();
+		const owner = claimOperatorStop();
+		beginOperation(UNCONFIRMED_STOP_OPERATION);
+		stream.lifecycle = "stopping";
+		render(HudBar);
+		expect(lead()).toBe("Unknown");
+		flushSync(() => vi.advanceTimersByTime(16_000));
+		expect(getOperationPhase(UNCONFIRMED_STOP_OPERATION)).toBe("timed_out");
+		expect(lead()).toBe("Unknown");
+		noteLinkState("disconnected");
+		noteLinkState("connected");
+		stream.lifecycle = undefined;
+		selectStatusFields({ is_streaming: false }, receiveEvidence(), false);
+		flushSync();
+		expect(lead()).toBe("Unknown");
+		flushSync(() => settleOperatorStop(owner));
+		expect(lead()).toBe("Idle");
+	});
+
+	it("keeps stopping unknown after acknowledgement while the operation is pending", () => {
+		beginOperation(UNCONFIRMED_STOP_OPERATION);
+		settleOperatorStop(claimOperatorStop());
+		stream.lifecycle = "stopping";
+		render(HudBar);
+		expect(lead()).toBe("Unknown");
+		stream.lifecycle = "idle";
+		flushSync();
+		expect(lead()).toBe("Idle");
+	});
+
+	it("shows exhausted Start recovery over held idle, not after fresh settlement", async () => {
+		stream.lifecycle = "idle";
+		ownStartAttempt(7);
+		noteStartRecoveryUnknown(7);
+		render(HudBar);
+		const sheet = within(await openSheet());
+		const verdict = sheet.getByTestId("stream-health-state");
+		expect(verdict.textContent?.trim()).toBe("Unknown");
+		settleStartRecoveryEvidence(
+			{ stream_lifecycle: "idle" },
+			receiveEvidence(),
+		);
+		flushSync();
+		expect(verdict.textContent?.trim()).toBe("Idle");
+	});
+
+	it.each([false, true])(
+		"withdraws retained streaming=%s until this link delivers the flag",
+		(isStreaming) => {
+			state.hud = makeHud({ isStreaming });
+			selectStatusFields(
+				{ is_streaming: isStreaming },
+				receiveEvidence(),
+				false,
+			);
+			render(HudBar);
+			const known = isStreaming ? "Live" : "Idle";
+			expect(lead()).toBe(known);
+			noteLinkState("disconnected");
+			noteLinkState("connected");
+			selectStatusFields({ ssh: undefined }, receiveEvidence(), isStreaming);
+			flushSync();
+			expect(lead()).toBe("Unknown");
+			selectStatusFields(
+				{ is_streaming: isStreaming },
+				receiveEvidence(),
+				isStreaming,
+			);
+			flushSync();
+			expect(lead()).toBe(known);
+		},
+	);
+
+	it("debounces the current verdict and never speaks a stream edge across uncertainty", () => {
+		vi.useFakeTimers();
+		state.hud = {
+			...makeHud(),
+			get isStreaming() {
+				return stream.streaming;
+			},
+		};
+		render(HudBar);
+		const summary = screen.getByTestId("hud-telemetry-status");
+		const edge = screen.getByTestId("hud-transition-status");
+		const advance = (ms: number) => flushSync(() => vi.advanceTimersByTime(ms));
+		advance(1500);
+		expect(summary.textContent).toBe("Idle · Bitrate: — · Network: 0");
+		stream.streaming = true;
+		flushSync();
+		advance(1499);
+		expect(edge.textContent).toBe("");
+		stream.lifecycle = "reconciling";
+		flushSync();
+		advance(1499);
+		expect(summary.textContent).toBe("");
+		expect(edge.textContent).toBe("");
+		advance(1);
+		expect(summary.textContent).toBe("Unknown · Bitrate: — · Network: 0");
+		expect(edge.textContent).toBe("");
+		stream.lifecycle = "streaming";
+		flushSync();
+		advance(1500);
+		expect(summary.textContent).toBe("Live · Bitrate: — · Network: 0");
+		expect(edge.textContent).toBe("");
+		stream.streaming = false;
+		stream.lifecycle = "idle";
+		flushSync();
+		advance(1499);
+		expect(edge.textContent).toBe("");
+		advance(1);
+		expect(edge.textContent).toBe("Streaming stopped");
+		stream.streaming = true;
+		stream.lifecycle = "streaming";
+		flushSync();
+		advance(1500);
+		expect(edge.textContent).toBe("Streaming started");
+		stream.lifecycle = "stop_failed";
+		flushSync();
+		advance(1500);
+		expect(edge.textContent).toBe("");
+	});
+
+	it("announces a real bonded link drop during uncertainty", () => {
+		vi.useFakeTimers();
+		stream.lifecycle = "reconciling";
+		const link: LinkSignal = {
+			id: "eth0",
+			type: "ethernet",
+			linkIndex: 0,
+			signal: null,
+			label: "Ethernet",
+			isConnected: true,
+			isStale: false,
+			throughputKbps: null,
+			rateTxKbps: null,
+			rateRxKbps: null,
+			enabled: true,
+			connectionState: "connected",
+		};
+		state.hud = {
+			...makeHud(),
+			get links() {
+				return stream.lifecycle === "reconciling" ? [link] : [];
+			},
+		};
+		render(HudBar);
+		stream.lifecycle = "stop_failed";
+		flushSync();
+		const edge = screen.getByTestId("hud-transition-status");
+		flushSync(() => vi.advanceTimersByTime(1499));
+		expect(edge.textContent).toBe("");
+		flushSync(() => vi.advanceTimersByTime(1));
+		expect(edge.textContent).toBe("A bonded link dropped");
+	});
 });
 
 describe("HudBar trigger label in name", () => {
@@ -536,6 +836,65 @@ describe("HudBar health honesty (Todo 19) — idle dot + tri-state tiles", () =>
 			bond: { linkCount: 0, activeLinks: 0 },
 		};
 	}
+
+	it.each(["idle", "absent"] as const)(
+		"recovers to Live with Unknown health when the rollup is %s",
+		async (rollup) => {
+			state.hud = throttledLiveHud();
+			state.health = rollup === "idle" ? "idle" : "unknown";
+			state.rollup = rollup === "idle" ? idleRollup() : null;
+			stream.lifecycle = "reconciling";
+			render(HudBar);
+			const strip = within(compactStrip());
+			expect(strip.getByRole("button", { name: "Unknown" })).toBeTruthy();
+			stream.lifecycle = "streaming";
+			selectStatusFields({ is_streaming: true }, receiveEvidence(), true);
+			flushSync();
+			expect(strip.getByTestId("stream-health").dataset.state).toBe("unknown");
+			expect(strip.getByRole("button", { name: "Live Unknown" })).toBeTruthy();
+			const sheet = within(await openSheet());
+			expect(sheet.getByTestId("hud-sheet-subtitle").dataset.state).toBe(
+				"live",
+			);
+			expect(sheet.getByTestId("stream-health-state").textContent?.trim()).toBe(
+				"Unknown",
+			);
+			expect(sheet.getByTestId("hud-constellation")).toBeTruthy();
+		},
+	);
+
+	it("keeps the frozen e-ink idle sample Unknown on Live until manual refresh", async () => {
+		state.eink = true;
+		state.hud = throttledLiveHud();
+		stream.lifecycle = "reconciling";
+		const sample = vi
+			.spyOn(healthStore, "getStreamHealthRollup")
+			.mockImplementation(() =>
+				stream.lifecycle === "streaming" ? healthyRollup() : idleRollup(),
+			);
+		try {
+			render(HudBar);
+			const sheet = within(await openSheet());
+			const verdict = sheet.getByTestId("stream-health-state");
+			expect(verdict.textContent?.trim()).toBe("Unknown");
+			stream.lifecycle = "streaming";
+			selectStatusFields({ is_streaming: true }, receiveEvidence(), true);
+			flushSync();
+			expect(sheet.getByTestId("hud-sheet-subtitle").dataset.state).toBe(
+				"live",
+			);
+			expect(verdict.textContent?.trim()).toBe("Unknown");
+			expect(sheet.getByTestId("health-process").dataset.state).toBe("unknown");
+			flushSync(requestDisplayRefresh);
+			expect(verdict.textContent?.trim()).toBe("Healthy");
+			expect(sheet.getByTestId("health-process").dataset.state).toBe("ok");
+		} finally {
+			sample.mockRestore();
+			state.eink = false;
+			resetDisplayRefresh();
+			delete window.__ceraDisplayRefreshCount;
+		}
+	});
 
 	it("idle renders a calm idle dot (data-state=idle), never the dead cross", () => {
 		state.health = "idle";

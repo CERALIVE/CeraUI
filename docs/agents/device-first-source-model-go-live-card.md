@@ -159,7 +159,7 @@ never-stale-past-stop rule.
 ### HUD 4-fact scope
 
 The persistent HUD strip (`HudBar.svelte`) surfaces exactly FOUR facts at a
-glance: the lifecycle/state badge (live/idle/offline), the health verdict dot,
+glance: the lifecycle/state badge (live/idle/unknown/offline), the health verdict dot,
 the bitrate, and ONE temperature chip. Voltage/current, per-link RTT/NAK/weight,
 and the bond constellation live ONLY in the expanded Sheet — adding a fifth
 compact-strip fact is a deliberate UX regression, not a tweak.

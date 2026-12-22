@@ -45,6 +45,7 @@ import { logger } from "../../helpers/logger.ts";
 import { noteStartLeaseEnded } from "../system/idle-state.ts";
 
 import { isRecoveryPending } from "./recovery-barrier.ts";
+import { currentLaunchProof } from "./stream-launch-guard.ts";
 
 export const LIFECYCLE_HOLDERS = ["streaming", "modem-transition"] as const;
 export type LifecycleHolder = (typeof LIFECYCLE_HOLDERS)[number];
@@ -111,6 +112,8 @@ let nextToken = 0;
  * specific error instead of decaying into a generic lease-busy one.
  */
 export function tryAcquireLifecycle(who: LifecycleHolder): LifecycleAdmission {
+	if (currentLaunchProof()?.held)
+		return { admitted: false, heldBy: "streaming", refusal: STREAMING_ACTIVE };
 	// A per-device mutation lease is the SAME exclusion as the legacy
 	// `"modem-transition"` holder, so it has to refuse a requester here too —
 	// otherwise a stream admission could slip past a mutation that took the
@@ -269,6 +272,8 @@ export function tryAcquireModemMutation(
 		};
 	}
 
+	if (currentLaunchProof()?.held)
+		return { admitted: false, refusal: STREAMING_ACTIVE };
 	return { admitted: true, lease: grantKeyLease(stableKey, false) };
 }
 

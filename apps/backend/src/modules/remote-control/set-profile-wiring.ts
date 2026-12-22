@@ -22,10 +22,11 @@
  * once at boot to bind the inert default deps to the real config / capabilities /
  * streaming session.
  *
- * `reconnect` is the apply-on-(re)connect side-effect: a Start still launching or
- * a running stream is cut once by a `reconfigure` Stop, and after its release is
- * proven one restart re-enters connect with the persisted config (the only way to
- * change latency — the engine reload-config has no latency arm). A newer switch
+ * `reconnect` requests one `reconfigure` Stop for a pending Start or eligible
+ * live stream. A live legacy switch needs matching engine instance IDs and
+ * permission for the original run. Without both, keep the saved settings and
+ * skip automatic Stop and restart. After proven release, one restart applies
+ * the saved latency, which cannot change midstream. A newer switch
  * takes over that one restart; a person's Stop or an unproven release leaves the
  * saved config for the next Start, and an idle device only saves.
  */

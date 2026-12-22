@@ -235,7 +235,7 @@ describe("the replay fence — every start waits for the mode", () => {
 	});
 	// Each leg is named for the ORIGIN whose call shape it reproduces. The three
 	// restoration origins reach this function through
-	// `runStreamRestoration()` → its launch → `startStream(..., attemptId,
+	// `runStreamRestoration` → its launch → `startStream(..., attemptId,
 	// markerConfig)`; that chain is pinned by the routing test below, so what the
 	// legs add is the ordering under each origin's own argument shape.
 	const legs = [
@@ -406,12 +406,14 @@ describe("the fence covers every start origin, not just the tested ones", () => 
 	});
 
 	test("all three restoration trigger sites route through runStreamRestoration", async () => {
+		expect(await read("main.ts")).toContain(
+			"void runStreamRestoration({}, bootAutostartIntent);",
+		);
 		for (const site of [
-			"main.ts",
 			"modules/streaming/engine-reconnect.ts",
 			"modules/streaming/cerastream-backend.ts",
 		]) {
-			expect(await read(site)).toContain("runStreamRestoration()");
+			expect(await read(site)).toContain("void runStreamRestoration();");
 		}
 		// …whose launch reaches the choke point, closing the chain.
 		expect(await read("modules/streaming/stream-restoration.ts")).toContain(

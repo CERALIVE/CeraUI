@@ -210,7 +210,7 @@ test.each([
 );
 
 // Audited with cerastream#335 and #361: every Start route still validates geometry first.
-test.each(["0.32.0", "0.33.0"])(
+test.each(["0.32.0", "0.33.0", "0.34.0"])(
 	"a %s engine's refused composition geometry leaves the other session live",
 	async (schema) => {
 		const h = harness(schema);

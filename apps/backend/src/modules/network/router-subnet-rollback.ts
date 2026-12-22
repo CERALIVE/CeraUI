@@ -35,6 +35,7 @@ import { z } from "zod";
 import {
 	type MutationRollbackHandler,
 	registerMutationRollback,
+	requireReplayIdle,
 } from "../modems/mutation-rollback.ts";
 import { readSystemBootId } from "../streaming/armed-stream-marker.ts";
 import { type NetdevWitness, netdevLifetimeFence } from "./netdev-lifetime.ts";
@@ -133,8 +134,13 @@ async function restoreSameBoot(
 		ifname = candidate.name;
 		isCurrent = candidate.proof;
 	}
-	return (await restoreSubnet({ ...plan, ifname }, undefined, isCurrent)) &&
-		isCurrent()
+	// The transport rechecks before POST and both DHCP commands, including
+	// renewals during discovery. Identity loss still takes precedence.
+	return (await restoreSubnet(
+		{ ...plan, ifname },
+		undefined,
+		() => isCurrent() && requireReplayIdle(),
+	)) && isCurrent()
 		? "restored"
 		: "failed";
 }
@@ -155,7 +161,9 @@ export async function restoreRouterSubnet(
 ): Promise<"restored" | "failed"> {
 	const plan = planFromPreState(preState);
 	if (plan === undefined) return "failed";
-	return (await restoreSubnet(plan)) ? "restored" : "failed";
+	return (await restoreSubnet(plan, undefined, requireReplayIdle))
+		? "restored"
+		: "failed";
 }
 
 export const routerSubnetRollback: MutationRollbackHandler = {

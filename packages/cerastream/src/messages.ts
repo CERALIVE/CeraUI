@@ -4,7 +4,7 @@ import { AUDIO_DELAY_MAX_MS } from './constants.js';
 import { helloParamsSchema, helloResultSchema } from './envelope.js';
 import { stopCauseSchema } from './events.js';
 import { micRouteProofsSchema } from './mic-routes.js';
-import { startAttemptIdSchema } from './start-attempt.js';
+import { prepareHandleSchema, startAttemptIdSchema } from './start-attempt.js';
 import {
 	audioBackendSchema,
 	balancerAlgorithmSchema,
@@ -451,6 +451,7 @@ export const getCapabilitiesResultSchema = z.object({
 	preview: previewAvailabilitySchema.optional(), // preview-server availability (unbound vs down)
 	network_embedded_audio: z.boolean().optional(), // engine routes network-ingest embedded audio to the mux
 	features: z.array(z.string()).optional(), // named engine features (e.g. "video-passthrough") for fail-closed negotiation
+	prepare_handle: prepareHandleSchema.nullable().optional(),
 	pixel_paths: z.literal('silicon-only').optional(),
 });
 export type GetCapabilitiesResult = z.infer<typeof getCapabilitiesResultSchema>;

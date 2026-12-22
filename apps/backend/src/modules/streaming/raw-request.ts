@@ -26,9 +26,15 @@
  * catchable error at the call site rather than a bare "not a function".
  */
 
+import type { StartWriteGate } from "@ceraui/cerastream";
+
 /** The raw JSON-RPC primitive the binding ships but does not declare. */
 export interface RawRequestClient {
-	rawRequest(method: string, params?: unknown): Promise<unknown>;
+	rawRequest(
+		method: string,
+		params?: unknown,
+		beforeWrite?: StartWriteGate,
+	): Promise<unknown>;
 }
 
 /** Thrown when the connected binding exposes no raw JSON-RPC primitive. */

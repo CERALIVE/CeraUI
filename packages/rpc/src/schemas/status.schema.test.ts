@@ -2,10 +2,42 @@ import { describe, expect, test } from 'bun:test';
 
 import {
 	activeEncodeSchema,
+	type LinkTelemetryMessage,
 	networkIngestSchema,
 	statusMessageSchema,
 	statusResponseSchema,
+	statusUpdateSchema,
 } from './status.schema';
+
+const idleStatus = {
+	is_streaming: false,
+	available_updates: null,
+	updating: false,
+	ssh: { user: 'user', user_pass: false, active: false, enabled: false },
+	wifi: {},
+	asrcs: [],
+	modems: {},
+};
+
+for (const [name, schema, base] of [
+	['full status', statusMessageSchema, idleStatus],
+	['status patch', statusUpdateSchema, {}],
+	['reconnect response', statusResponseSchema, { is_streaming: false }],
+] as const) {
+	test(`${name} preserves legacy omission and both automatic wait transitions`, () => {
+		expect(schema.parse(base)).toStrictEqual(base);
+		for (const automatic_start_pending of [true, false]) {
+			const message = { ...base, automatic_start_pending };
+			expect(schema.parse(message)).toStrictEqual(message);
+		}
+	});
+
+	test(`${name} rejects non-boolean automatic wait claims`, () => {
+		for (const automatic_start_pending of ['false', 1, null, { pending: true }]) {
+			expect(schema.safeParse({ ...base, automatic_start_pending }).success).toBe(false);
+		}
+	});
+}
 
 test('status preserves the local Live Wi-Fi proof policy with or without row proof', () => {
 	const link = {
@@ -26,7 +58,7 @@ test('status preserves the local Live Wi-Fi proof policy with or without row pro
 			links: [{ ...link, wifi_incarnation: 'radio-a' }],
 		},
 		{ links: [{ ...link, verified_kind: 'ethernet', summary_kind: 'ethernet' }] },
-	]) {
+	] satisfies LinkTelemetryMessage[]) {
 		expect(statusResponseSchema.parse({ linkTelemetry }).linkTelemetry).toEqual(linkTelemetry);
 	}
 	expect(
@@ -168,7 +200,7 @@ describe('resolved_asrc Auto-resolution fields (T1 — additive)', () => {
 			'no-same-device-audio',
 			'no-capture-audio',
 			'pipeline-default',
-		]) {
+		] as const) {
 			expect(
 				statusResponseSchema.parse({ is_streaming: true, resolved_asrc_reason: reason })
 					.resolved_asrc_reason,

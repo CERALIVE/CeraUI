@@ -57,9 +57,9 @@ import {
 import { clearStreamProcessExit } from "../health.ts";
 import { createLaunchTransaction } from "../launch-transaction.ts";
 import {
+	retireLinkTelemetry,
 	srtlaStatsFile,
 	startLinkTelemetry,
-	stopLinkTelemetry,
 } from "../link-telemetry.ts";
 import type { Pipeline } from "../pipelines.ts";
 import { replayPreviewEncodeMode } from "../preview-encode-replay.ts";
@@ -70,7 +70,9 @@ import {
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
 import {
-	assertStreamLaunchOwnership,
+	assertStreamDispatch,
+	beginSenderLaunch,
+	currentBondRetirement,
 	currentManagedLaunch,
 	currentProfileRestart,
 	noteConfirmedLaunchSource,
@@ -92,7 +94,7 @@ export interface StartStreamDeps {
 	readonly getStreamingBackend: () => StartStreamBackend;
 	readonly spawnStreamingLoop: typeof spawnStreamingLoop;
 	readonly startLinkTelemetry: typeof startLinkTelemetry;
-	readonly stopLinkTelemetry: typeof stopLinkTelemetry;
+	readonly stopLinkTelemetry: () => void | Promise<void>;
 	readonly stopProcessAndWait: typeof stopProcessAndWait;
 }
 
@@ -100,7 +102,7 @@ const defaultStartStreamDeps: StartStreamDeps = {
 	getStreamingBackend,
 	spawnStreamingLoop,
 	startLinkTelemetry,
-	stopLinkTelemetry,
+	stopLinkTelemetry: retireLinkTelemetry,
 	stopProcessAndWait,
 };
 
@@ -196,7 +198,7 @@ export async function startStream(
 	snapshot?: RuntimeConfig,
 	relaySelectionCurrent?: () => boolean,
 ): Promise<StartStreamResult> {
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	// The preview-encoder fence, and the reason it lives HERE. The engine fixes
 	// the preview encoder when it builds the main graph, so the operator's mode
 	// has to be in the engine's config BEFORE the `start` below — not racing it.
@@ -210,7 +212,7 @@ export async function startStream(
 	// It runs before every other side effect on purpose: a refused mode must cost
 	// nothing — no sender spawned and no audio probed.
 	const previewEncode = await replayPreviewEncodeMode();
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	if (!previewEncode.ok) {
 		return {
 			success: false,
@@ -228,7 +230,7 @@ export async function startStream(
 	if (saved.audio_backend !== startAudio.config.audio_backend) {
 		// The Bluetooth microphones may be listed for the backend saved since.
 		await refreshBluetoothAudioDevices();
-		assertStreamLaunchOwnership();
+		assertStreamDispatch();
 	}
 	const config: RuntimeConfig = {
 		...(snapshot ?? saved),
@@ -270,7 +272,7 @@ export async function startStream(
 		audioDeps,
 		chosen === undefined ? undefined : audioEvidence.get(chosen),
 	);
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	if (!audioReady) {
 		logger.warn("startStream: audio source probe failed; aborting start", {
 			asrc: launchConfig.asrc,
@@ -293,10 +295,11 @@ export async function startStream(
 	// Only a managed launch needs the answer this early. For any other one the
 	// wait would leave time for a network change to refuse the bond it holds.
 	const probe = managed && (await bindDeps.probe(srtlaSendExec));
-	if (managed) assertStreamLaunchOwnership();
+	if (managed) assertStreamDispatch();
 	// Only a sender that had pairs gets a managed launch, so this one lost them.
 	if (probe?.bindMap && !probe.receiverPair) {
 		const { withdrawPair } = await import("../../remote-control/channel.ts");
+		assertStreamDispatch();
 		withdrawPair();
 	}
 	if (
@@ -313,7 +316,7 @@ export async function startStream(
 		// Keep the confirmed IPv4 destination. The mixed IP file must never reach a legacy sender.
 		delete managed.bond;
 		const publication = await prepareSrtlaIpAddresses(srtlaAddr);
-		assertStreamLaunchOwnership();
+		assertStreamDispatch();
 		admittedBond = getLastPublishedBond();
 		if (!admittedBond || admittedBond.publication !== publication)
 			throw new StreamStartFailure(
@@ -328,8 +331,8 @@ export async function startStream(
 	let ipsContent: string;
 	try {
 		ipsContent = await Bun.file(setup.ips_file ?? "").text();
-		assertStreamLaunchOwnership();
 	} catch (error) {
+		assertStreamDispatch();
 		logger.warn("startStream: IP list read failed; aborting start", { error });
 		return {
 			success: false,
@@ -338,6 +341,7 @@ export async function startStream(
 			phase: "params",
 		};
 	}
+	assertStreamDispatch();
 	// ADR-003 §7: the capability probe runs BEFORE the argument vector is built,
 	// so a new CeraUI against an OLD sender emits the byte-identical legacy vector.
 	const pair = managed?.bond;
@@ -345,7 +349,7 @@ export async function startStream(
 		srtlaSendExec,
 		probe ? { ...bindDeps, probe: async () => probe } : bindDeps,
 	);
-	assertStreamLaunchOwnership();
+	assertStreamDispatch();
 	if (
 		pair &&
 		(!managed.endpoint.hostIpv6 ||
@@ -378,26 +382,30 @@ export async function startStream(
 	const transaction = createLaunchTransaction(attemptId, {
 		warn: (message, meta) => logger.warn(message, meta),
 	});
+	const retireBond = currentBondRetirement();
+	if (retireBond) transaction.register(retireBond, "telemetry");
 	try {
-		const sender = runWithCurrentBond(admittedBond, () =>
-			startStreamDeps.spawnStreamingLoop(
+		const sender = runWithCurrentBond(admittedBond, () => {
+			const args = [
+				...buildSrtlaSendArgs({
+					listenPort: SRTLA_LISTEN_PORT,
+					srtlaHost: srtlaAddr,
+					...(pair &&
+						managed.endpoint.hostIpv6 && {
+							srtlaHostIpv6: managed.endpoint.hostIpv6,
+						}),
+					srtlaPort,
+					ipsFile: setup.ips_file,
+					statsFile,
+					controlSocket,
+					execPath: setup.srtla_path,
+				}),
+				...bindMapArgs,
+			];
+			const launch = beginSenderLaunch();
+			const child = startStreamDeps.spawnStreamingLoop(
 				{ command: srtlaSendExec, role: "srtla_send" },
-				[
-					...buildSrtlaSendArgs({
-						listenPort: SRTLA_LISTEN_PORT,
-						srtlaHost: srtlaAddr,
-						...(pair &&
-							managed.endpoint.hostIpv6 && {
-								srtlaHostIpv6: managed.endpoint.hostIpv6,
-							}),
-						srtlaPort,
-						ipsFile: setup.ips_file,
-						statsFile,
-						controlSocket,
-						execPath: setup.srtla_path,
-					}),
-					...bindMapArgs,
-				],
+				args,
 				(err) => {
 					const resolved = resolveProcessError("srtla", err);
 					if (resolved) {
@@ -411,21 +419,26 @@ export async function startStream(
 						);
 					}
 				},
-			),
-		);
-		transaction.register(() => startStreamDeps.stopProcessAndWait(sender));
+			);
+			const retire = startStreamDeps.stopProcessAndWait;
+			transaction.register(() => retire(child), "sender");
+			launch?.observe(child.proc);
+			assertStreamDispatch();
+			return child;
+		});
 
 		// Begin ingesting srtla_send's per-uplink telemetry. Seed the conn_id->iface
 		// registry from the exact file srtla_send reads at spawn so tlm_id (file
 		// order) maps back to interface names.
 		pair?.spawned();
+		const stopTelemetry = startStreamDeps.stopLinkTelemetry;
+		transaction.register(stopTelemetry, "telemetry");
 		startStreamDeps.startLinkTelemetry(statsFile, ipsContent.split("\n"), {
 			controlSocket,
 			senderPid: sender.proc.pid,
 			senderExecutable: srtlaSendExec,
 			...(pair && { receiverBond: pair }),
 		});
-		transaction.register(() => startStreamDeps.stopLinkTelemetry());
 
 		// Live bitrate is read for ordinary dispatch; restoration uses the marker.
 		const dispatched =
@@ -434,6 +447,7 @@ export async function startStream(
 				: launchConfig;
 		const profileRestart = currentProfileRestart();
 		let dispatchedProfile = streamProfileOf(dispatched);
+		assertStreamDispatch();
 		await startStreamDeps.getStreamingBackend().start(
 			dispatched,
 			{

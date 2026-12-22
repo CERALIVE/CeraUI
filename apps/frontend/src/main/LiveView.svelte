@@ -20,7 +20,7 @@ import { viewLogs, viewLogsToast } from '$lib/device-logs/view-logs';
 import { getPipelineDisplayName } from '$lib/helpers/PipelineHelper';
 import { stopStreaming } from '$lib/helpers/SystemHelper';
 import { rpc } from '$lib/rpc';
-import { osCommand } from '$lib/rpc/async-operation.svelte';
+import { isOperationPending, osCommand } from '$lib/rpc/async-operation.svelte';
 import { markPending, onRpcResolved } from '$lib/rpc/dirty-registry.svelte';
 import {
 	beginFieldSync,
@@ -70,6 +70,7 @@ import { requestMutationBlockReveal } from '$lib/stores/mutation-block-reveal';
 import { getStreamHealthRollup, isVideoSignalLost } from '$lib/stores/stream-health.svelte';
 import { assessStart } from '$lib/streaming/assess-start';
 import { isSelectedAudioLost } from '$lib/streaming/audioLost';
+import { automaticWaitEpoch } from '$lib/streaming/automatic-start-stop.svelte';
 import type { MatchAction } from '$lib/streaming/capture-failover';
 import { captureStreamingEdit } from '$lib/streaming/compositionWrites.svelte';
 import { configChangeReport } from '$lib/streaming/configChangeCopy';
@@ -118,6 +119,7 @@ import {
 import {
 	showUnconfirmedStreamStop,
 	startOptimismSuperseded,
+	UNCONFIRMED_STOP_OPERATION,
 } from '$lib/streaming/unconfirmed-stream';
 import {
 	lifecycleSinceLostStartReply,
@@ -130,6 +132,7 @@ import { goLiveUpdateRefusal } from '$lib/updates/update-bands';
 // load on first open. This split is a bundling change, not an API change.
 import type { AudioConfigValues } from '$main/dialogs/AudioDialog.svelte';
 import type { EncoderConfig } from '$main/dialogs/EncoderDialog.svelte';
+import AutomaticStartBand from '$main/live/AutomaticStartBand.svelte';
 import { formatBitrate } from '$main/live/bitrate-display';
 import CapabilityTierBanner from '$main/live/CapabilityTierBanner.svelte';
 import IdleCockpit from '$main/live/IdleCockpit.svelte';
@@ -139,6 +142,7 @@ import type { ConfigRow } from '$main/live/StreamSettingsCard.svelte';
 import UnconfirmedStreamBand from '$main/live/UnconfirmedStreamBand.svelte';
 import UpdateRefusalBand from '$main/live/UpdateRefusalBand.svelte';
 import StartRefusalActions from './live/StartRefusalActions.svelte';
+import { closeStartFailure, manualStartFailure } from './live/start-failure-toast';
 
 // Reactive state — non-deprecated subscriptions getters only.
 const config = $derived(getConfig());
@@ -209,7 +213,6 @@ const streamLifecycle = $derived(getStatus()?.stream_lifecycle);
 const deviceStopping = $derived(
 	getIsStreaming(true) && getStatus(true)?.stream_lifecycle === 'stopping',
 );
-const stopProgress = $derived(getDeviceStopProgress());
 const liveAudioSettingsReady = $derived(
 	getIsConnected() &&
 		!stopRestartRequired &&
@@ -232,16 +235,35 @@ $effect(() => {
 	});
 	if (superseded) supersedeStartingOptimism(generation);
 });
+const unconfirmedStop = $derived({
+	lifecycle: streamLifecycle,
+	isStreaming,
+	optimismState: streamingOptimismState,
+	stopUnresolved: operatorStopUnresolved(),
+	startRecoveryUnknown: startRecoveryUnknown(getStreamingAttemptGeneration()),
+});
 // An unresolved operator Stop keeps the band, and keeps the header from saying
 // "Not streaming", until the device settles it (FIX-16-FRONT3 R2).
 const streamOutcomeUnknown = $derived(
-	stopRestartRequired || showUnconfirmedStreamStop({
-		lifecycle: streamLifecycle,
-		isStreaming,
-		optimismState: streamingOptimismState,
-		stopUnresolved: operatorStopUnresolved(),
-		startRecoveryUnknown: startRecoveryUnknown(getStreamingAttemptGeneration()),
-	}),
+	stopRestartRequired || showUnconfirmedStreamStop(unconfirmedStop),
+);
+// The device can stay reconciling while the band's Stop is still disabled.
+const unconfirmedStopPending = $derived(isOperationPending(UNCONFIRMED_STOP_OPERATION));
+const stopProgress = $derived(
+	getDeviceStopProgress() || (streamOutcomeUnknown && unconfirmedStopPending),
+);
+
+// An automatic start the device is holding back has no Stop of its own (#775).
+// A live stream, a restart request or the unconfirmed band (its in-flight Stop
+// included) already owns the screen's Stop, so the wait never adds a second one.
+const automaticStartWaiting = $derived(getStatus()?.automatic_start_pending === true);
+const stopAlreadyOffered = $derived(
+	isStreaming ||
+		stopRestartRequired ||
+		showUnconfirmedStreamStop({
+			...unconfirmedStop,
+			stopPending: unconfirmedStopPending,
+		}),
 );
 
 // ── Post-stream summary window ─────────────────────────────────────────────
@@ -442,13 +464,13 @@ let refusedStart: { readonly id: string; readonly intent: StartIntent } | undefi
 let refusalToastId: ReturnType<typeof toast.error> | undefined;
 $effect(() => () => {
 	viewMounted = false;
-	if (refusalToastId !== undefined) toast.dismiss(refusalToastId);
+	if (refusalToastId !== undefined) closeStartFailure(refusalToastId);
 });
 
 function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 	const attempt = failure.attemptId;
 	if (!claimStartFailurePresentation(attempt)) return;
-	if (refusalToastId !== undefined) toast.dismiss(refusalToastId);
+	if (refusalToastId !== undefined) closeStartFailure(refusalToastId);
 	const generation = getStreamingAttemptGeneration();
 	const repeated = consumeStartRetry(generation);
 	const decision = startAssessment.decision;
@@ -468,13 +490,13 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 		blockedReason,
 	);
 	if (step === undefined) {
-		toast.error(message, viewLogsToast(logKey));
+		manualStartFailure(message, viewLogsToast(logKey));
 		return;
 	}
 	const at = Date.now();
 	const activity = getStreamActivity();
 	const intent = refusedStart?.id === attempt ? refusedStart.intent : undefined;
-	const close = () => toast.dismiss(id);
+	const close = () => closeStartFailure(id);
 	const recover = () => {
 		if (isCurrent()) focusStartRecovery();
 	};
@@ -484,7 +506,9 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 		activity === getStreamActivity() &&
 		generation === getStreamingAttemptGeneration() &&
 		!showLiveCockpit;
-	const id = toast.error<typeof StartRefusalActions>(message, {
+	// The refusal owns its feedback even when the card moves between hosts.
+	let blocked = $state(false);
+	const id = manualStartFailure(message, {
 		// A separate corner keeps later notices from stacking this card offscreen.
 		position: 'bottom-left',
 		class:
@@ -493,6 +517,8 @@ function startFailureToast(failure: NonNullable<typeof streamingStartFailure>) {
 		description: StartRefusalActions,
 		componentProps: {
 			message,
+			get blocked() { return blocked; },
+			setBlocked: (value) => { blocked = value; },
 			close: () => {
 				recover();
 				close();
@@ -1476,6 +1502,10 @@ const configRows = $derived<ConfigRow[]>([
 		announce={false}
 	/>
 
+	{#key automaticWaitEpoch()}
+		<AutomaticStartBand waiting={automaticStartWaiting} superseded={stopAlreadyOffered} />
+	{/key}
+
 	{#if stopRestartRecovered && !stopRestartRequired}
 		<p class="rounded-lg border border-status-warning/40 bg-status-warning/10 p-4 text-status-warning" data-testid="stop-not-confirmed">
 			{m['live.stopRestartRecovered']()}
@@ -1565,6 +1595,7 @@ const configRows = $derived<ConfigRow[]>([
 		{/if}
 		<IdleCockpit
 			bind:this={idleCockpit}
+			automaticStartWaiting={automaticStartWaiting && !stopAlreadyOffered}
 			{config}
 			sources={getSources()}
 			{netif}

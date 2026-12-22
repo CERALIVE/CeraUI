@@ -282,6 +282,10 @@ Explicit `port` requests are never silently relocated.
 
 Every acquisition uses a fresh `mkdtemp` state directory under
 `test-results/worker-backends/`; it never deletes another acquisition's files.
+The visual runner instead sets `CERAUI_VISUAL_WORKERS` to a private temporary
+directory because the container user does not own the hosted checkout.
+The OTA marker and launch record stay with their worker. On exit the runner
+moves the run directory into `test-results/worker-backends/`, including on failure.
 The shared CI `config.json` seed is published by sibling-file rename: worker
 configuration modules may initialize it concurrently while fixtures copy it.
 `backend-config-seed.spec.ts` reads the shared seed at the write's truncation

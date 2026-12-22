@@ -29,10 +29,11 @@ function ciPreviewOrigin(): string {
 
 type WorkerFixtures = {
 	backendScenario: string;
-	backendHost: { start(): Promise<WorkerBackend> };
+	backendHost: { start(launchBoundary: boolean): Promise<WorkerBackend> };
 };
 
 type Fixtures = {
+	launchBoundary: boolean;
 	workerBackend: WorkerBackend;
 	backendRpc: BackendRpc;
 	authedPage: Page;
@@ -40,6 +41,7 @@ type Fixtures = {
 };
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
+	launchBoundary: [false, { option: true }],
 	// Per-worker MOCK_SCENARIO override. A spec opts in with
 	// `test.use({ backendScenario: 'modem-pin-locked' })`; because it is a
 	// worker-scoped option, Playwright allocates a SEPARATE worker for that value,
@@ -54,9 +56,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 			let backend: WorkerBackend | undefined;
 			try {
 				await use({
-					async start() {
+					async start(launchBoundary) {
 						await backend?.stop();
-						backend = await startWorkerBackend({ scenario: backendScenario });
+						backend = await startWorkerBackend({ scenario: backendScenario, launchBoundary });
 						return backend;
 					},
 				});
@@ -68,8 +70,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 	],
 	// Test-scoped acquisition resets process globals, timers AND CWD state through
 	// the existing stop/seed/start path before either a page or an RPC client uses it.
-	workerBackend: async ({ backendHost }, use, testInfo) => {
-		const backend = await backendHost.start();
+	workerBackend: async ({ backendHost, launchBoundary }, use, testInfo) => {
+		const backend = await backendHost.start(launchBoundary);
 		testInfo.annotations.push({
 			type: 'backend-port',
 			description: String(backend.port),

@@ -3,14 +3,14 @@ import { m } from '@ceraui/i18n/svelte';
 import { X } from '@lucide/svelte';
 import { Button } from '$lib/components/ui/button';
 
-let { primary, logs, message, close }: {
+let { primary, logs, message, close, blocked, setBlocked }: {
 	primary: { label: string; activate: (onBlocked?: () => void) => boolean };
 	logs: () => void;
 	message: string;
 	close: () => void;
+	blocked: boolean;
+	setBlocked: (value: boolean) => void;
 } = $props();
-
-let blocked = $state(false);
 </script>
 
 <!-- A focusable scroll area keeps the cause readable even when only one line fits. -->
@@ -19,7 +19,7 @@ let blocked = $state(false);
 	<p aria-live="polite" class="empty:sr-only">{blocked ? m["live.startFailure.actionUnavailable"]() : ''}</p>
 </section>
 <div class="refusal-actions flex shrink-0 flex-wrap gap-2" data-touch-region>
-	<Button class="max-w-full whitespace-normal text-start motion-reduce:transition-none" onclick={() => { blocked = !primary.activate(() => { blocked = true; }); }}>
+	<Button class="max-w-full whitespace-normal text-start motion-reduce:transition-none" onclick={() => setBlocked(!primary.activate(() => setBlocked(true)))}>
 		{primary.label}
 	</Button>
 	<Button class="max-w-full whitespace-normal text-start motion-reduce:transition-none" onclick={logs} variant="outline">

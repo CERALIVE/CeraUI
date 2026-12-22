@@ -2,6 +2,8 @@ import {
 	isLegalLifecycleTransition,
 	type LifecycleState,
 } from "@ceraui/rpc/schemas";
+import { adapterReleasePending } from "./adapter-leases.ts";
+import type { LaunchRetirement } from "./stream-launch-retirement.ts";
 import type { StreamProfile } from "./stream-profile.ts";
 import type { StreamSessionOrchestratorDeps } from "./stream-session-orchestrator.ts";
 
@@ -23,7 +25,29 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 	let generation = 0;
 	let epoch = 0;
 	let protectedForOta = false;
+	let cleared = false;
 	let launches = 0;
+	let retirement: LaunchRetirement | undefined;
+	let observation: symbol | undefined;
+	let needsVacancy = false;
+	const pending = (withinLaunch = false) =>
+		launches > (withinLaunch ? 1 : 0) || retirement?.pending === true;
+	const requireVacancy = () => {
+		needsVacancy = true;
+		observation = undefined;
+		protectionRequired = true;
+		deps.launchProof?.()?.requireVacancy();
+	};
+	const beforeObservation = (withinLaunch = false) => {
+		const proof = deps.launchProof?.();
+		observation =
+			pending(withinLaunch) || adapterReleasePending()
+				? undefined
+				: proof
+					? proof.beforeObservation()
+					: Symbol();
+		return observation;
+	};
 	let protectionRequired = initialLiveness === "unknown";
 	let confirmedLiveness: SessionLiveness = initialLiveness;
 	let published = false;
@@ -32,11 +56,17 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 		typeof deps.initialLiveness !== "function" ||
 		deps.initialLiveness() === "idle";
 	const unprotectedBaseline = () =>
-		!protectionRequired && launches === 0 && sentinelAbsent();
+		!adapterReleasePending() &&
+		!deps.launchProof?.()?.held &&
+		!protectionRequired &&
+		!pending() &&
+		!needsVacancy &&
+		sentinelAbsent();
 	const capture = (): SessionOwner => ({ generation, epoch });
 	const owns = (owner: SessionOwner) =>
 		owner.generation === generation && owner.epoch === epoch;
 	const invalidate = () => {
+		observation = undefined;
 		epoch++;
 		return capture();
 	};
@@ -59,36 +89,68 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 		return true;
 	};
 	const protect = () => {
+		cleared = false;
 		protectionRequired = true;
-		if (protectedForOta) return;
+		if (protectedForOta) return true;
 		try {
-			protectedForOta = deps.markStreamingForOta?.() !== false;
+			const proof = deps.launchProof?.();
+			protectedForOta = proof
+				? proof.mark(deps.markStreamingForOta)
+				: deps.markStreamingForOta?.() !== false;
 		} catch {
 			protectedForOta = false;
 		}
+		return protectedForOta;
 	};
+	const clear = (
+		vacancy: symbol | undefined,
+		withinLaunch = false,
+	): boolean => {
+		if (adapterReleasePending()) {
+			requireVacancy();
+			return false;
+		}
+		if (cleared && unprotectedBaseline()) return true;
+		if (
+			pending(withinLaunch) ||
+			(needsVacancy && (!vacancy || vacancy !== observation))
+		)
+			return false;
+		try {
+			const proof = deps.launchProof?.();
+			if (
+				proof
+					? !proof.clear(vacancy, deps.unmarkStreamingForOta ?? (() => false))
+					: deps.unmarkStreamingForOta?.() === false
+			)
+				return false;
+		} catch {
+			return false;
+		}
+		observation = undefined;
+		needsVacancy = false;
+		retirement = undefined;
+		protectionRequired = false;
+		protectedForOta = false;
+		cleared = true;
+		return true;
+	};
+
 	const commit = (
 		owner: SessionOwner,
 		next: LifecycleState,
 		liveness: SessionLiveness,
 		profile?: StreamProfile,
+		vacancy?: symbol,
 	): boolean => {
 		if (!owns(owner) || !canTransition(next)) return false;
-		if (liveness === "idle") {
-			try {
-				protectionRequired = deps.unmarkStreamingForOta?.() === false;
-			} catch {
-				protectionRequired = true;
-			}
-			if (!protectionRequired) protectedForOta = false;
-		}
-		if (
-			!transition(
-				liveness === "idle" && protectionRequired ? "reconciling" : next,
-				profile,
-			)
-		)
+		if (liveness === "idle" && !clear(vacancy)) {
+			protectionRequired = true;
+			confirmedLiveness = "unknown";
+			transition("reconciling");
 			return false;
+		}
+		if (!transition(next, profile)) return false;
 		confirmedLiveness = liveness;
 		switch (liveness) {
 			case "unknown":
@@ -120,8 +182,21 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 					? "streaming"
 					: "unknown",
 		get launchPending() {
-			return launches > 0;
+			return pending();
 		},
+		get needsVacancy() {
+			return needsVacancy || deps.launchProof?.()?.held === true;
+		},
+		requireVacancy,
+		beforeObservation,
+		trackRetirement: (next: LaunchRetirement) => {
+			retirement = next;
+		},
+		clearForRetry: (
+			owner: SessionOwner,
+			vacancy: symbol,
+			withinLaunch: boolean,
+		) => owns(owner) && state === "starting" && clear(vacancy, withinLaunch),
 		capture,
 		owns,
 		invalidate,
@@ -134,10 +209,14 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 			generation++;
 			return invalidate();
 		},
-		trackLaunch: (launch: Promise<void>): Promise<void> => {
+		trackLaunch: (
+			launch: Promise<void>,
+			settled: () => void,
+		): Promise<void> => {
 			launches++;
 			return launch.finally(() => {
 				launches--;
+				settled();
 			});
 		},
 	};

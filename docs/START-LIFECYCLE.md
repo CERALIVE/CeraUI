@@ -21,6 +21,9 @@ Typed modules:
 | Mapping table + attempt-id + retry policy + suppression predicate | `apps/backend/src/modules/streaming/start-failure-taxonomy.ts` |
 | Bounded retry runner + cancellation | `apps/backend/src/modules/streaming/stream-start-retry.ts` |
 | Suppression signals + keyed notifications/logs | `apps/backend/src/modules/streaming/stream-start-retry-reporting.ts` |
+| Launch record, sender proof and startup guard | `stream-launch-record.ts`, `stream-launch-proof.ts`, `sender-identity.ts`, `stream-launch-guard.ts` in `apps/backend/src/modules/streaming/` |
+| Dispatch checks and engine write stages | `stream-launch-ownership.ts`, `engine-launch-write.ts` in the same directory |
+| Automatic waits and operator Stop intent | `operator-stop-intent.ts`, `recovery-barrier.ts`, `streamloop/autostart.ts` in the same directory |
 | Contract tests (schema) | `packages/rpc/src/schemas/streaming-lifecycle.schema.test.ts` |
 | Contract tests (table-driven mapping) | `apps/backend/src/tests/start-failure-taxonomy.test.ts` |
 
@@ -139,8 +142,7 @@ stream, the first press on such an engine writes nothing and a second press stop
 it; an old engine still stops on the first press. A Stop answered while its local
 sweep still runs keeps protection, and nothing learns the engine or admits Start
 until the old sender has exited. A legacy untargeted Stop goes out only after its own socket shows the
-engine does not settle its own Stop; an old engine still receives exactly
-today's request.
+engine does not settle its own Stop. A manual Stop keeps the same request.
 A person's Stop is never parked behind a camera recovery on such an engine: it is
 sent at once and the engine cuts it in; a parked machine Stop shares its answer,
 never a restart. A person's or a profile switch's Stop that names the stream is
@@ -166,6 +168,20 @@ pending, a check before its launch throws, or its launch fails), the refusal is
 reported like any background Start failure if the switch still owns it. Its
 raw result spends the release before Bluetooth refresh: a later switch on
 the now-idle device only saves. An unconfirmed release does not count as idle.
+
+For a live legacy stream, bind permission to the original run before waiting
+for camera recovery or Apply. Just before sending an automatic profile Stop,
+require matching engine instance IDs on the original and fresh connections.
+Evidence that the run ended or changed revokes permission for this switch.
+A later live status or adoption cannot restore it. Matching IDs alone cannot
+detect a different stream on the same engine.
+
+If either ID is missing, the IDs differ or permission is otherwise unproven,
+save the profile for the next Start and return `profile_restart_unconfirmed`.
+Do not send Stop, restart automatically or tear down a possibly live sender.
+Keep protection in place. An operator can still stop the stream deliberately
+and start again after confirmed idle.
+
 At boot, a missing local marker is not evidence of idle: profile claims wait
 for a positive engine reconciliation result. After silent boot probes, the
 existing engine monitor keeps checking for that evidence without blocking Go
@@ -226,7 +242,9 @@ D8 origins, refusal payloads and timing policy are unchanged.
 
 The owner seeds the lifecycle projection at composition before hydration, without
 broadcast or an engine-query wait before server bind. Retained protection seeds
-`reconciling`; absent/unprotected boot seeds `idle`. The first safe transition
+`reconciling`; absent/unprotected boot seeds `idle`. While the launch guard is
+closed, the published projection reads `reconciling` even over a seeded `idle`
+(see [the restart hold](#launch-record-and-restart-hold-exists-host-tested)). The first safe transition
 still broadcasts, including same-state reconciliation. Runtime evidence carries its producing client/epoch
 predicate separately from presentation telemetry. New Start, client acquisition
 and Start acknowledgement invalidate it; previous idle or subscription replay
@@ -285,11 +303,62 @@ it cannot publish idle. A cancelled launch remains fenced until its continuation
 settles and final cleanup establishes idle; an outstanding old launch also blocks
 new admission even if an idle observation arrives.
 
+A profile Stop parked behind camera recovery keeps its original 77-second
+deadline through passive EOS. Joining does not reset it. If retirement is
+still pending at expiry, callers get an unconfirmed result. A legacy Stop
+reply reporting retirement also keeps its caller deadline through local
+cleanup. Protection continues until cleanup finishes and a fresh read proves
+vacancy. An unresolved or stale handoff cannot trigger another machine Stop
+or a profile restart.
+
+`stream-launch-retirement.ts` gives a cut physical launch one cleanup
+deadline shared by Stop, timeout and their joiners. The caller's deadline
+releases the lifecycle lease, not the launch record. Rollback initiates
+independent disposals in reverse acquisition order without awaiting Cancel
+before signalling the sender. A late acquisition joins the same owner.
+The launch socket stays available for legacy rollback Stop only when that
+write is still owed. A targeted Stop keeps its original peer and attempt
+across capture parking, operator takeover and observer replacement.
+
+With physical proof enabled, clearance also needs local retirement,
+verified sender exit or proven non-creation, reservation release and an
+engine vacancy read begun after those facts. Old-peer lost Prepare without
+a qualifying receipt stays blocked. Repeated Idle or EOS cannot replace
+that read. A fresh live successor is adopted, never stopped as the failed
+launch's sender loss. The committed owner's sender-loss path remains active.
+Retry backoff and restoration's primary-only fallback must first retire the
+previous physical attempt; the next sender gets a new identity.
+
+An adapter publication owns its open files even before sender spawn.
+Every launch origin enters `launchOnBond` before publication. This includes
+restoration and its primary-only fallback. A retry can reuse the unchanged
+map, but it gets its own holders and listeners only after the previous
+owner has retired and a fresh observation confirms vacancy. The launch
+owns cleanup even if preparation, name resolution or audio fails before
+there is a sender transaction. It does not wait for Idle to start cleanup.
+
+Adapter capture allows 16 ordinary holders plus one replacement-only slot.
+A failed close can occupy that slot until the exact holder retires. When
+no eligible slot remains, decline capture and retain ownership for cleanup.
+Never trust stale labels. Recovery remains eligible only for the exact
+missed generations, not the gaps between them.
+
+Withdrawal of labels does not close files. A retired publisher cannot
+reopen them, even if its first capture starts after Stop. Listener removal,
+pending refreshes and late telemetry clients belong to the same release.
+A failed removal does not prevent other disposals. A successful launch
+keeps its live resources. Sender exit and an overlapping
+Stop join one disposal. If it fails, reconciliation retries the retained
+owner, never a new file with the same link key. Publication and audio failures
+retain their original error while release remains unconfirmed. An operator
+joining an authority release gets `stopped` only after confirmed clearance,
+including the final marker removal.
+
 **OTA invariant:** the owner requests `/run/ceralive/streaming` whenever a live or
 possibly-effectful session requires protection, not for a silent observation of an
 unprotected baseline. A failed write cannot establish physical protection: the latch
 remains unconfirmed and the next current streaming status or protection call retries. It is cleared only by
-positive idle evidence (including acknowledged transactional rollback Stop), never
+positive idle evidence with the applicable retirement proof, never
 local rollback completion, Stop intent, `start_cleanup_timeout`,
 deadline expiry, or synthesized `rollback_failed / engine_connection_lost`.
 Failed clearance remains UNKNOWN and retries on the next affirmative idle status
@@ -306,7 +375,8 @@ Start whose rollback Stop is not acknowledged stays UNKNOWN; retries and replace
 Starts are refused. Acquisition continuations recheck ownership after connect and
 subscribe, before assigning resources and immediately before dispatching Start.
 
-Only a timely refusal proven to precede `Starting` skips the rollback Stop:
+For a dispatched unscoped Start, a timely refusal proven to precede `Starting`
+skips the rollback Stop:
 `already_streaming`, `audio.device_not_found`, or `params.invalid` when the
 submitted request itself proves dispatch rejection (out-of-range wire bitrate)
 or pre-occupancy rejection (a custom layout missing a rectangle, or a preset
@@ -321,10 +391,17 @@ a fresh connection. It adopts current concordant live, settles on current
 concordant idle, and retains UNKNOWN and protection on silence or unconfirmed
 evidence. A superseding Stop invalidates the probe before it can adopt or settle.
 
-Ambiguous outcomes, including a late refusal, timeout or lost reply, retain the
-existing global rollback Stop. That Stop cannot target the Start's own session
-and may end a different one. Attempt-scoped cancellation requires support
-from the running engine, not just the workspace client.
+Only a dispatched unscoped Start can trigger a global rollback Stop. A late
+refusal, timeout or lost reply can leave that Start ambiguous. Rollback skips
+the Stop if the engine cancelled the Start or a Stop was already submitted for
+that client. Rollback can use the original non-reconnecting launch socket.
+On a fresh legacy connection, automatic Stop requires both engine instance
+IDs to be present and equal. Otherwise, keep protection and reconcile
+without writing Stop. Never repeat a write that may have reached the engine.
+Joining cleanup does not authorize another Stop. A later explicit press is
+separate. A global Stop can end a different session on the same engine.
+Scoped launches use reservation cleanup instead.
+
 Temporary probe and adopted-session event authority are separate. Temporary
 status frames are evidence only. The first frame wakes the probe, but settlement
 uses the newest accepted frame, including later frames from the same socket read.
@@ -339,7 +416,7 @@ legacy status. A silent 2.5-second subscribed probe is UNKNOWN for protected ses
 its completion restores an unprotected baseline without creating a sentinel. Affirmative paths are current concordant idle
 status and operator Stop acknowledgement. Stop on an idle engine is harmless.
 
-Fresh boot with absent `/run` sentinel and no surviving/adopted session is an
+Fresh boot with absent `/run` sentinel, an open launch guard and no surviving/adopted session is an
 unprotected admission baseline, not an engine-idle observation. Start and package/OTA
 consumers remain admitted there. A probe gates only while in flight; silence cannot
 create a standing block when nothing requires protection. The sentinel absence is
@@ -371,6 +448,144 @@ reconciliation/old-stop regression. It checks launch exclusion, conservative OTA
 projection, stale completion rejection, lease release at quiescence, side-effect-free
 rejection and Stop joining. This is bounded host model coverage, not proof of every
 unbounded history, real engine scheduling, filesystem writes or board media.
+
+### Launch record and restart hold [EXISTS; host tested]
+
+The engine can report Idle while a sender from an earlier launch still runs, and
+a restarted backend no longer has that child's handle. One private record per
+physical launch closes this gap. It sits beside the OTA sentinel, at
+`/run/ceralive/streaming.launch.json` in production. The sentinel itself is still
+existence-only.
+
+**What it stores.** Boot ID, PID and time namespace, public and physical launch
+IDs, sender state, engine write stage, reservation state and the committed stream
+identity. It holds no credentials. The file is mode `0600`, and a first write never
+replaces an existing record. Later writes must match the whole previous revision.
+
+**Order of writes.** The sender is recorded as `possible` before spawn, then as a
+PID plus kernel start time. Each engine step is recorded before its bytes are
+sent. A failed sentinel or intent write prevents dispatch. If the engine
+acknowledges Start but saving its reply fails, CeraUI logs the storage error
+without rolling back the stream. The launch stays protected. A pending intent
+alone cannot establish commitment or release a reservation.
+
+**The guard.** `main.ts` binds a closed guard before the control server binds, and
+inspects the evidence once that server is up. Mock mode has no guard. While it is
+closed:
+
+- Start and physical modem mutations are refused, with the answers below;
+- update and disruptive-action gates can't read the device as idle;
+- the page still loads, and the operator's Stop still works.
+
+The hold doesn't have one error code. Each caller gets the first reason that applies:
+
+| Request | Order of answers while the guard is closed |
+|---|---|
+| Start from `ui`, `remote-control` or `set-profile` | `recovery_pending`, then `mutation_blocked`, then `busy`. `streaming.start` returns `busy` as `START_IN_PROGRESS`, or as `change_settling` when a settings change is still being settled |
+| Start from `autostart` or `restoration` | Waits on the hold only while `idle` or `reconciling`. A duplicate beside an adopted live stream returns `busy`. A mutation block is terminal when checked |
+| Physical modem mutation | `recovery_pending`, then that modem's journal block, then `mutation_in_progress`, then `streaming_active` |
+
+`tryAcquireLifecycle` also answers `streaming_active` while the guard is closed. For a
+Start that is a backstop, because the `busy` check runs before it.
+
+**After an upgrade there may be no record.** `priorServiceEmpty()` then checks that
+every process in `ceralive.service` descends from the current backend. It only
+reads. An incomplete view keeps the guard closed, and later reconciliations try
+again. The old name-based `srtla_send` sweep at boot is gone.
+
+**What opens it.** All of these, in this order:
+
+1. The sender is gone: its exit was seen, it was never created, its PID is absent
+   from the same process view, or that PID now has another start time.
+2. Any engine reservation is released (table below).
+3. An engine read that began after 1 and 2 reports Idle.
+4. The sentinel is removed, then the record.
+
+An Idle that was already in flight doesn't count. If the record is from another
+boot, steps 1 and 2 no longer apply, but step 3 does. Restarting CeraUI is not
+evidence of release.
+
+| Peer at launch | What releases the reservation |
+|---|---|
+| Advertises `prepare-start-fence` | A `fence-prepare` receipt for the same engine instance and handle, even if the Prepare reply was lost |
+| `attempt-scoped-start` only, attempt ID known | Exact `cancel-start` success, or `not_owner` when Start was never sent and the engine reports an instance ID |
+| `attempt-scoped-start` only, Prepare reply lost | Nothing on that same instance |
+| Either, engine since replaced | A valid, different instance ID, if the first instance ID was recorded |
+| `lifecycle-authority` | A targeted Stop of that attempt answered `not_started` or `released`, or a matching released `last_end` |
+| Unscoped Start | Nothing is reserved |
+
+An answered scoped Start also consumes its reservation. If none of these can be
+proved, the hold stays until a verified device reboot. Nothing reboots the device
+automatically.
+
+**A successor is protected from the automatic `sender_loss` Stop.** That Stop needs
+proof that the sender is gone, a verified current boot, and an observed session that
+stays the same from judgement to dispatch. The launch evidence must also fit:
+
+- With a record, the launch must be committed and match the session. A recorded stream
+  must equal the bound target. Without one, the answered engine write must match by
+  instance and attempt, or by instance alone for an unscoped Start.
+- With no record, as after an upgrade, the Stop is allowed only once the
+  `priorServiceEmpty()` check has passed. The boot, session and ownership checks still
+  apply.
+
+An abandoned launch, a replacement stream or an ambiguous handoff never gets this Stop.
+An operator's Stop is still available. This rule doesn't cover launch rollback: an
+unscoped Start that was sent and left unclear may still trigger a
+[device-wide rollback Stop](#session-ownership-state-machine-exists-host-proof-board-qualification-owed).
+See
+[stream restoration](../apps/backend/docs/agents/one-shot-stream-restoration-after-engine-death.md).
+
+Host coverage: `stream-launch-proof`, `stream-start-reservation`,
+`stream-sender-ownership`, `stream-restart-ownership`, `stream-restart-dispatch` and
+`stream-restart-projection` under `apps/backend/src/tests/`. No board has been
+qualified.
+
+### Dispatch checks and automatic waits [EXISTS; host tested]
+
+Modem recovery or a blocking mutation can begin after a Start was admitted. The
+owner therefore rechecks at each point where work could still be prevented: before
+the lifecycle lease, after D8 admission, after validation, after the managed relay
+lookup, before sender spawn and before every Prepare or Start write. The check
+looks at ownership first, then recovery, then the mutation block. A D8 refusal is
+reported ahead of a recovery that began during the same wait. Once Start has been
+sent, a later recovery can't revoke the live stream or its reply.
+
+| Origin | `recovery_pending` | `mutation_blocked` |
+|---|---|---|
+| `ui`, `remote-control`, `set-profile` | Refused at once | Refused at once |
+| `autostart`, `restoration` | Cleans up, frees the lease, waits, then checks everything again | Terminal |
+
+An automatic Start keeps one attempt ID through its waits, and a new physical ID
+is used for each launch. It waits on a closed launch guard only while the
+orchestrator is `idle` or `reconciling`. If reconciliation adopts a live stream,
+the duplicate returns `busy`. An operator Stop ends these waits without lowering
+recovery.
+
+**`status.automatic_start_pending`** tells clients that an eligible automatic Start
+is waiting. It is an optional boolean, separate from `stream_lifecycle`, and says
+nothing about engine state. Full status snapshots carry the current value, and later
+pushes carry changes. The short first frame after sign-in includes it only when true. It turns false when the Start is handed off, the operator presses
+Stop, autostart is disabled or the wait ends. With several waits, only the last
+one to end clears it. Older backends omit the field, and clients must read that as
+no wait.
+
+`AutomaticStartBand.svelte` shows a Stop during that wait and calls the ordinary
+`streaming.stop`. It never claims a stream is live. The band stays hidden while a
+live stream, the unconfirmed band or a restart request already offers the way out.
+A reply alone doesn't clear it: the device must end the wait. The frontend drops
+the value when the link changes or a full snapshot omits it.
+
+While that band owns Stop, the Start footer doesn't claim the device is ready.
+When local checks would otherwise say "Ready to go live", it shows the existing
+waiting title (`live.automaticStart.title`) in a neutral tone instead. Manual
+Start stays enabled, since an operator Start can legitimately beat the automatic
+recheck, and a real blocker still takes precedence over the waiting label. The
+band keeps the only waiting announcement.
+
+Host coverage: `stream-dispatch-admission`, `automatic-start-waits` and
+`automatic-start-status` under `apps/backend/src/tests/`, plus
+`LiveView.automatic-start-stop.test.ts` in `apps/frontend/src/main/`.
 
 ### Bounded subprocess completion [EXISTS; host tested]
 
@@ -809,6 +1024,14 @@ async-operation TTL turns a silent device into "not confirmed yet" with Stop
 enabled again. It does not drive the optimism overlay and does not clear
 notifications.
 
+On phone layouts, a transient Start failure notice shown while the band is up
+moves into the page flow just below the band instead of floating over its Stop.
+It's the same notice, with its text, View logs link, dismissal and remaining
+lifetime intact. Moving it is neither a dismissal nor a second presentation, it
+adds no persistent or archived entry, and nothing claims that failure caused the
+hold. Desktop placement is unchanged. Hover and press pause the timer only
+while the notification list that received the interaction still exists.
+
 The operator's Stop is a CLAIM, separate from the shared operation's phase
 (FIX-16-FRONT3 R2; the registry itself is unchanged). A reset after `stopping`
 fails the operation while the store keeps `stopping`; C3 then hid the band and
@@ -879,15 +1102,23 @@ status so the lost-stop-push recovery remains possible. These are host carrier
 proofs, not integrated-backend, browser-scheduling or hardware qualification.
 The full lost-confirmation transcript's incidence against the integrated
 backend/engine, actual media behavior and browser task scheduling remain UNKNOWN;
-phone/RTL touch markup is host-tested, not geometry or hit-testing qualification.
+host tests alone do not establish phone or RTL touch geometry.
 
 Not covered: `starting` and `stopping` seen from a client that did not start
 them have no Stop, but each is bounded and settles into `idle`, `streaming` or a
 row above. An `idle` lifecycle whose sentinel removal failed is invisible on the
-wire; surfacing it needs a new field and an owner decision under D154. The HUD's
-state chip still reads "Idle" while unconfirmed (it hosts no Stop; a third chip
-state is a design change owed with rendered QA). No board or browser has
-exercised this path: the rows above are host-tested with the real cockpits,
+wire; surfacing it needs a new field and an owner decision under D154. The
+status strip (`HudBar.svelte`) reads Unknown, not Idle, in its compact, expanded
+and accessible output while the stream state can't be confirmed, using the same
+lifecycle, unresolved Stop and exhausted Start evidence as the band. Offline and
+confirmed live still win, no start or stop announcement is invented, and the
+strip still hosts no Stop. The System Logs stream-state pill is separate and
+keeps its own states. Controlled Chromium tests on desktop and phone layouts
+exercised a lost Prepare reply, an unconfirmed Stop, its timeout and a second
+Stop press. The stream state stayed unknown and no second launch occurred.
+At 320 pixels wide, reaching Stop can require scrolling. These tests used
+simulated engine responses, not a physical board or a live stream.
+The rows above are host-tested with the real cockpits,
 band, header and stores (`LiveView.unconfirmed-real-stop.test.ts`,
 `LiveView.unconfirmed-real-reach.test.ts`), and over the REAL subscription
 store, reconnect hydrate and session epoch (`LiveView.real-store-start.test.ts`,

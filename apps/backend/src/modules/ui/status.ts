@@ -62,6 +62,7 @@ import {
 	type LinkTelemetryMessage,
 	linkTelemetryStatus,
 } from "../streaming/link-telemetry.ts";
+import { automaticStartPending } from "../streaming/operator-stop-intent.ts";
 import { AUDIO_CODECS } from "../streaming/pipeline-sources.ts";
 import { getPipelinesMessage } from "../streaming/pipelines.ts";
 import { getPreviewEncoderRealizedStatus } from "../streaming/preview-encoder-status.ts";
@@ -94,6 +95,7 @@ export type StatusResponseMessage = {
 	audio_mix_excluded?: AudioMixExcludedInput[];
 	audio_off_active?: boolean | undefined;
 	stream_lifecycle?: ReturnType<typeof getStreamLifecycleState>;
+	automatic_start_pending?: boolean;
 	stop_authority?: boolean;
 	stop_restart_required?: boolean;
 	stop_restart_recovered?: boolean;
@@ -138,6 +140,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
 			stream_lifecycle: getStreamLifecycleState(),
+			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
 			...streamStopRestartStatus(),
 			available_updates: getAvailableUpdates(),

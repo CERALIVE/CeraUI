@@ -42,6 +42,7 @@ import {
 	type GetCapabilitiesResult,
 	getCapabilitiesResultSchema,
 	type ListDevicesResult,
+	PREPARE_START_FENCE_FEATURE,
 	SCHEMA_VERSION,
 } from "@ceraui/cerastream";
 import {
@@ -533,8 +534,15 @@ async function resolveCapabilities(
 			);
 		// Speak kbps everywhere downstream: the engine may report the bitrate range
 		// in bps, so normalize it once here — the single unit-conversion seam.
+		// Socket-local admission evidence must never reach a broadcast or a cache.
+		const { prepare_handle: _handle, features, ...shared } = rawCaps;
 		const caps: GetCapabilitiesResult = {
-			...rawCaps,
+			...shared,
+			...(features && {
+				features: features.filter(
+					(token) => token !== PREPARE_START_FENCE_FEATURE,
+				),
+			}),
 			encoder: {
 				// Preserve the producer's optional default_codec while normalizing units.
 				...rawCaps.encoder,

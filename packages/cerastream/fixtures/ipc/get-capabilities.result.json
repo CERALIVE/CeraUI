@@ -83,7 +83,9 @@
     "composition",
     "capture-selection-clear",
     "attempt-scoped-start",
-    "status-snapshot"
+    "status-snapshot",
+    "prepare-start-fence"
   ],
+  "prepare_handle": "18446744073709551615",
   "pixel_paths": "silicon-only"
 }

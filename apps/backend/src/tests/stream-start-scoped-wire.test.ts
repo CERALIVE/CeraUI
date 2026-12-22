@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import { RPC_ERROR_NUMERIC } from "@ceraui/cerastream";
+import {
+	INTERNAL_LAUNCH_ORIGINS,
+	STREAM_LAUNCH_ORIGINS,
+} from "../modules/streaming/stream-session-contract.ts";
 import { launchHarness } from "./helpers/scoped-start-harness.ts";
 import {
 	attempt,
@@ -7,6 +11,85 @@ import {
 	cancelled,
 	capacity,
 } from "./helpers/scoped-start-peer.ts";
+
+for (const origin of STREAM_LAUNCH_ORIGINS) {
+	for (const gate of ["mutation_blocked", "recovery_pending"] as const) {
+		const title = `${origin}: ${gate} inside %s final %s write`;
+		const automatic = INTERNAL_LAUNCH_ORIGINS.has(origin);
+		test.each([
+			["old", "start"],
+			["legacy-success", "start"],
+			["success", "prepare-start"],
+			["success", "start"],
+		] as const)(title, async (scenario, method) => {
+			const h = await launchHarness(scenario, method, gate);
+			const starting = h.start(origin);
+			const first = await Promise.race([starting, h.waiting, h.entered]);
+			const prepared = scenario === "success" && method === "start";
+			expect(h.starts()).toEqual([]);
+			expect(h.prepares()).toHaveLength(prepared ? 1 : 0);
+			expect(h.cancels().map((call) => call.attemptId)).toEqual(
+				prepared ? [attempt] : [],
+			);
+			expect(h.stops()).toEqual([]);
+			if (gate === "recovery_pending" && automatic) {
+				expect(first).toBeUndefined();
+				expect(h.failures).toEqual([]);
+				if (scenario === "old") {
+					await h.stop();
+					expect(await starting).toEqual({
+						result: "cancelled",
+						attemptId: "ui-attempt",
+						stopCause: "operator",
+					});
+					h.clear();
+					expect(h.starts()).toEqual([]);
+				} else {
+					h.clear();
+					if (scenario === "success") {
+						const reply = await Promise.race([starting, h.replyStart]);
+						if (typeof reply !== "function") throw new Error("no Start");
+						h.raise();
+						reply();
+					}
+					expect(await starting).toEqual({
+						result: "started",
+						attemptId: "ui-attempt",
+					});
+					expect(h.starts()).toHaveLength(1);
+				}
+				expect(h.failures).toEqual([]);
+			} else {
+				expect(first).toMatchObject({
+					result: "failed",
+					attemptId: "ui-attempt",
+					failure: { class: gate, attemptId: "ui-attempt", retriable: false },
+				});
+				expect(h.failures).toEqual([gate]);
+			}
+		});
+	}
+}
+
+test.each([
+	["legacy-success", "subscribe"],
+	["foreign", "subscribe"],
+	["foreign", "prepare"],
+] as const)(
+	"a late recovery gate blocks %s after %s at the wire",
+	async (scenario, boundary) => {
+		const h = await launchHarness(scenario, boundary);
+		const result = await h.start();
+		expect(h.starts()).toEqual([]);
+		expect(h.prepares()).toHaveLength(boundary === "prepare" ? 1 : 0);
+		expect(h.cancels()).toHaveLength(boundary === "prepare" ? 1 : 0);
+		expect(h.stops()).toEqual([]);
+		expect(result).toMatchObject({
+			result: "failed",
+			failure: { class: "recovery_pending" },
+		});
+	},
+);
 
 test("an outer deadline before capability negotiation completes cannot stop a foreign stream", async () => {
 	const h = await launchHarness("negotiation-deadline");
