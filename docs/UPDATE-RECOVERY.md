@@ -124,14 +124,13 @@ startup and on every failed tick, and a repair. Both first pass
 `receiptBeforeFailureGone` in `runtime.ts`. It removes the old `sync-receipt.json`, syncs
 the directory, and only then writes `sync-receipt-retired-for` beside it with the
 failure's `enteredAt`. A receipt found beside a note for the current failure is from a
-later copy, one started by hand included, also after a CeraUI restart. Without that
-note, whatever receipt is there is removed. While the removal or the note fails,
+later copy, one started by hand included, also after a CeraUI restart. Without a
+usable note, a damaged one included, whatever receipt is there is removed. While the removal or the note fails,
 neither way is open: the failure and the package hold stay, and nothing is copied.
 `agent.json` has no new key, and an older CeraUI ignores the note.
 
-A copy leaves RAUC's record of the older bundle in place. While the receipt is gone and
-the note exists, the Slots section therefore shows the spare slot's version as not
-recorded, unless RAUC installed there after the failure.
+A copy leaves RAUC's record of the older bundle in place. While a copy failure is
+recorded, the Slots section therefore shows the spare slot's version as not recorded.
 
 **Not covered: an OS install cut off by a power loss.** It settles as
 `os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the

@@ -11,7 +11,10 @@
 import { describe, expect, test } from "bun:test";
 import { readUpdateDetails } from "../modules/system/update-orchestrator/details.ts";
 import { parseBothSlotStatus } from "../modules/system/update-orchestrator/slot-status.ts";
-import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
+import {
+	initialOrchestratorState,
+	type OrchestratorState,
+} from "../modules/system/update-orchestrator/types.ts";
 
 const FIXTURE_DIR = `${import.meta.dir}/fixtures/rauc`;
 const raucJson = await Bun.file(
@@ -23,6 +26,7 @@ const receipt: unknown = await Bun.file(
 
 function detailsFor(
 	readSlots: () => Promise<ReturnType<typeof parseBothSlotStatus>>,
+	state: Partial<OrchestratorState> = {},
 ) {
 	return readUpdateDetails({
 		loadCapabilities: async () => ({
@@ -32,7 +36,7 @@ function detailsFor(
 		readSlots,
 		readBootedVersion: async () => "2026.10.30",
 		readStagedReceipt: async () => undefined,
-		orchestratorState: () => initialOrchestratorState(0),
+		orchestratorState: () => ({ ...initialOrchestratorState(0), ...state }),
 		osSummary: () => ({ candidate: null, pendingCellular: null }),
 		lastTransport: () => undefined,
 	});
@@ -84,26 +88,41 @@ describe("parseBothSlotStatus on real RAUC 1.15 output", () => {
 	});
 });
 
-describe("the spare slot's version once its copy receipt was removed", () => {
+describe("the spare slot's version around a failed copy", () => {
+	// RAUC keeps naming the bundle it installed there before the copies.
+	const document = JSON.parse(raucJson);
+	for (const item of document.slots)
+		if (item["rootfs.0"]) item["rootfs.0"].slot_status.bundle.version = "old";
+	const versions = async (
+		receiptOnDisk: unknown,
+		state: Partial<OrchestratorState>,
+	) =>
+		(
+			await detailsFor(
+				async () =>
+					parseBothSlotStatus(JSON.stringify(document), receiptOnDisk),
+				state,
+			)
+		).slots?.map((slot) => slot.version);
 	const installed = Date.parse("2026-09-30T05:59:27Z");
-	const versions = (receiptOnDisk: unknown, retiredFor: number) =>
-		parseBothSlotStatus(raucJson, receiptOnDisk, retiredFor).map(
-			(slot) => slot.version,
-		);
+	const failureReason = "slot-sync-unit-absent";
 
-	test("RAUC's older bundle version is not shown as current", () => {
-		expect(versions(undefined, installed + 60_000)).toEqual(["36d8131", null]);
-	});
+	for (const phase of ["failed", "syncing"] as const)
+		for (const [clock, enteredAt] of [
+			["after", installed + 60_000],
+			["set back before", installed - 60_000],
+		] as const)
+			test(`is unknown while ${phase}, with the clock ${clock} RAUC's install time`, async () => {
+				expect(
+					await versions(undefined, { phase, failureReason, enteredAt }),
+				).toEqual(["36d8131", null]);
+			});
 
-	test("an OS update installed after the failed copy is shown", () => {
-		expect(versions(undefined, installed - 60_000)).toEqual([
+	test("a finished copy's receipt names the version again", async () => {
+		expect(await versions(receipt, { phase: "synced" })).toEqual([
 			"36d8131",
 			"36d8131",
 		]);
-	});
-
-	test("a new receipt names the version again", () => {
-		expect(versions(receipt, installed + 60_000)[1]).not.toBeNull();
 	});
 });
 

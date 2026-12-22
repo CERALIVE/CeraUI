@@ -15,6 +15,7 @@ import {
 	readStoredStateFile,
 	readStoredStateJson,
 	STORED_STATE_LIMITS,
+	StoredStateReadError,
 } from "./stored-state-file.ts";
 
 export const SYNC_RECEIPT_FILE =
@@ -39,14 +40,21 @@ export async function retireSyncReceipt(
 	syncOrchestratorDirectory(note);
 }
 
-/** The failure the last receipt was removed for; null if there is no usable note. */
+/** The failure the last receipt was removed for; null if there is no usable note.
+ * Damaged content is no proof, so it gets replaced; a failing disk still throws. */
 export async function readReceiptRetiredFor(
 	note = RECEIPT_RETIRED_FILE,
 ): Promise<number | null> {
-	const text = await readStoredStateFile(note, STORED_STATE_LIMITS.scalar);
-	return text !== null && /^[0-9]+(?:\.[0-9]+)?\n$/.test(text)
-		? Number(text)
-		: null;
+	const bytes = await readStoredStateBytes(
+		note,
+		STORED_STATE_LIMITS.scalar,
+	).catch((error: unknown) => {
+		if (error instanceof StoredStateReadError && error.reason === "oversize")
+			return null;
+		throw error;
+	});
+	const text = bytes?.toString("latin1") ?? "";
+	return /^[0-9]+(?:\.[0-9]+)?\n$/.test(text) ? Number(text) : null;
 }
 
 const healthyStateSchema = z

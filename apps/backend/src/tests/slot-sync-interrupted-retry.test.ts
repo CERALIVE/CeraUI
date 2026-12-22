@@ -480,6 +480,44 @@ test("while the old receipt cannot be removed, nothing clears the failure and no
 	expect(getOrchestratorState().phase).toBe("idle");
 });
 
+for (const [name, content] of [
+	["invalid bytes", Buffer.from([0xff, 0x0a])],
+	["too much content", Buffer.alloc(5000, "1")],
+] as const) {
+	test(`a retirement note with ${name} is replaced, and the copy still starts`, async () => {
+		const before = notices();
+		const dir = await mkdtemp(join(tmpdir(), "ceraui-sync-note-"));
+		try {
+			const receipt = join(dir, "sync-receipt.json");
+			const note = join(dir, "sync-receipt-retired-for");
+			await writeFile(receipt, "{}");
+			await writeFile(note, content);
+			const { world, boot, run } = await powerLossDevice(
+				stuck("slot-sync-unit-absent"),
+				{
+					readReceiptRetiredFor: () => readReceiptRetiredFor(note),
+					retireSyncReceipt: async (failedAt) => {
+						await retireSyncReceipt(failedAt, receipt, note);
+						world.receipt = evidence;
+					},
+				},
+			);
+			world.spare = "good";
+			world.receipt = oldReceipt;
+			await boot();
+			expect(await exists(receipt)).toBe(false);
+			expect(await readReceiptRetiredFor(note)).toBe(START - MINUTE);
+			expect(packageInstallHold()).toBe("repair_pending");
+			expect(notices()).toEqual(before);
+			await run(5);
+			expect(world.copyStarts).toHaveLength(1);
+			expect(getOrchestratorState().phase).toBe("idle");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+}
+
 for (const restarts of [false, true]) {
 	test(`a copy started by hand clears the failure${restarts ? ", also when CeraUI restarts before it notices" : ""}`, async () => {
 		const { world, boot, restart, run, finishCopy } = await powerLossDevice(
@@ -584,6 +622,10 @@ test("retiring the receipt removes the file and notes the failure it was removed
 		expect(await readReceiptRetiredFor(note)).toBe(START + 1);
 		await writeFile(note, "yesterday\n");
 		expect(await readReceiptRetiredFor(note)).toBeNull();
+		// Not a damaged note but a wrong entry: refuse, never guess.
+		await expect(readReceiptRetiredFor(dir)).rejects.toThrow(
+			"not_regular_file",
+		);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
