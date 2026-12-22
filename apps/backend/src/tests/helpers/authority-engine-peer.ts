@@ -739,8 +739,8 @@ export async function authorityEnginePeer(
 			keptReceipts.set(JSON.stringify(key), verdict);
 		},
 		receiptCount: () => keptReceipts.size,
-		dropReceiptLookups: () => {
-			receiptLookupDrops = true;
+		dropReceiptLookups: (drop = true) => {
+			receiptLookupDrops = drop;
 		},
 		nextReceiptAck: () =>
 			new Promise<void>((resolve) => {

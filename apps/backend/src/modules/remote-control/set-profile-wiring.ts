@@ -146,9 +146,7 @@ async function restartOnSavedProfile(
 		},
 		data: { isAuthenticated: true, lastActive: Date.now() },
 	} as unknown as import("ws").default;
-	// Viewers keep the picture they had. Read once: a retry of this restart must
-	// not read what its own first launch pinned.
-	const running = restart.endedStream ? runningSize() : undefined;
+	let running: ReturnType<typeof runningSize>;
 	let launched = false;
 	const flight: RestartFlight = {
 		raw: outcome.promise,
@@ -162,6 +160,10 @@ async function restartOnSavedProfile(
 			admittedRestart = flight;
 		},
 		launch: async ({ attemptId, generation }) => {
+			// Viewers keep the picture they had. Read after admission, which may only
+			// now have read that size from a receipt, and read once: a retry of this
+			// restart must not read what its own first launch pinned.
+			if (!launched && restart.endedStream) running = runningSize();
 			launched = true;
 			const result = await startStream(
 				stubConn,

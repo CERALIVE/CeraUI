@@ -1252,11 +1252,13 @@ export function createStreamSessionOrchestrator(
 			const afterRecovery = interrupted();
 			if (afterRecovery) return afterRecovery;
 			// A proved install can supersede the values a caller already
-			// submitted. Only permanent uncertainty leaves that intent intact.
+			// submitted. Only permanent uncertainty leaves that intent intact. A
+			// change saved when it applied owes only the old stream's size.
 			if (
-				captureRecoveryPending() ||
-				((request.origin === "ui" || request.origin === "remote-control") &&
-					verdict === "persisted_candidate")
+				verdict !== "already_saved" &&
+				(captureRecoveryPending() ||
+					((request.origin === "ui" || request.origin === "remote-control") &&
+						verdict === "persisted_candidate"))
 			)
 				return { result: "busy", attemptId, reason: "change_settling" };
 		}
