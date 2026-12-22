@@ -27,6 +27,16 @@ export const evidence: SlotSyncEvidence = {
 	receiptTargetSlot: "rootfs.1",
 };
 
+/** What the evidence reads once the receipt file is gone. */
+export const noReceipt = {
+	receiptStateSha256: null,
+	receiptTarget: "not-other",
+	receiptTargetSlot: null,
+	receiptCompletedAt: null,
+	receiptBuildId: null,
+	receiptImageVersion: null,
+} as const;
+
 export function fixture(
 	overrides: Partial<typeof defaultOrchestratorRuntimeDeps> = {},
 ) {
@@ -61,6 +71,9 @@ export function fixture(
 		readRootSlots: async () => raucSlots("A"),
 		readActivationArmed: async () => false,
 		readSpareInstall: async () => "consumed" as const,
+		retireSyncReceipt: async () => {
+			observed = { ...observed, ...noReceipt };
+		},
 		startSlotSync: async () => {
 			commands.push([
 				"systemctl",

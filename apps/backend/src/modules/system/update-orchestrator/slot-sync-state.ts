@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { z } from "zod";
+import { syncOrchestratorDirectory } from "./orchestrator-directory-sync.ts";
 import { readBootId } from "./os-identity.ts";
 import { readOsReleaseMetadata } from "./os-release-metadata.ts";
 import type {
@@ -17,6 +19,16 @@ import {
 export const SYNC_RECEIPT_FILE =
 	"/data/ceralive/update-state/sync-receipt.json";
 const HEALTHY_STATE_FILE = "/data/ceralive/update-state/healthy-state.json";
+
+/** The next copy replaces what this receipt describes. With it gone, a receipt
+ * on disk was written later, whatever the clock says. */
+export async function retireSyncReceipt(
+	path = SYNC_RECEIPT_FILE,
+): Promise<void> {
+	await rm(path, { force: true });
+	syncOrchestratorDirectory(path);
+}
+
 const healthyStateSchema = z
 	.object({
 		boot_id: z.string().min(1),

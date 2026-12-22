@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { exists, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { packageInstallHold } from "../modules/system/package-install-hold.ts";
 import type { SlotSyncProbeState } from "../modules/system/update-orchestrator/lock.ts";
 import {
 	loadOrchestratorState,
@@ -13,6 +16,7 @@ import {
 	runOrchestratorTick,
 } from "../modules/system/update-orchestrator/runtime.ts";
 import { parseSpareInstall } from "../modules/system/update-orchestrator/slot-status.ts";
+import { retireSyncReceipt } from "../modules/system/update-orchestrator/slot-sync-state.ts";
 import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
 import { getPersistentNotifications } from "../modules/ui/notifications.ts";
 import {
@@ -367,16 +371,14 @@ for (const [name, document, copies] of [
 	});
 }
 
-// Once the clock passes the date of a receipt that matches in every way, the
-// ordinary failure recovery may accept it, so that case stops before then.
-for (const [name, receiptBuildId, receiptImageVersion, minutes] of [
-	["another build", "build-old", "2026.11.0", 12 * 60],
-	["this build", evidence.buildId, VERSION, 50],
+for (const [name, receiptBuildId, receiptImageVersion] of [
+	["another build", "build-old", "2026.11.0"],
+	["this build", evidence.buildId, VERSION],
 ] as const) {
 	test(`after the clock was set back, a receipt from ${name} never stands in for a copy that did not run`, async () => {
 		const before = notices();
 		let starts = 0;
-		const { world, boot, run } = await powerLossDevice(
+		const { world, boot, restart, run } = await powerLossDevice(
 			stuck("slot-sync-unit-absent"),
 			{
 				startSlotSync: async () => {
@@ -393,13 +395,16 @@ for (const [name, receiptBuildId, receiptImageVersion, minutes] of [
 			receiptImageVersion,
 		};
 		await boot();
-		for (let minute = 0; minute < minutes; minute++) {
+		// The clock passes the receipt's date at minute 60, just after a restart.
+		for (let minute = 1; minute <= 12 * 60; minute++) {
+			if (minute === 59) await restart();
 			await run(1);
+			expect(packageInstallHold()).toBe("repair_pending");
 			expect(getOrchestratorState().failureReason).toBe(
 				"slot-sync-unit-absent",
 			);
 		}
-		expect(starts).toBeGreaterThan(1);
+		expect(starts).toBeGreaterThan(3);
 		expect(notices()).toEqual(before);
 	});
 }
@@ -426,32 +431,77 @@ test("a copy that finishes after the clock was set back still counts", async () 
 	});
 });
 
-for (const [name, minutes, build, settled] of [
-	["the finished copy", 3, evidence.buildId, true],
-	["a receipt dated in the future", 600, evidence.buildId, false],
-	["a receipt from another build", 3, "build-old", false],
+for (const [name, minutes, build] of [
+	["dated in the future", 600, evidence.buildId],
+	["from another build", 3, "build-old"],
+	["dated just after the retry began", 3, evidence.buildId],
 ] as const) {
-	test(`when CeraUI restarts during a repair, ${name} ${settled ? "settles it" : "does not"}`, async () => {
+	test(`when CeraUI restarts during a repair that never ran, an old receipt ${name} does not settle it`, async () => {
 		const { world, boot, restart } = await powerLossDevice(
 			stuck("slot-sync-unit-absent"),
+			{
+				startSlotSync: async () => {
+					throw new Error("not queued");
+				},
+			},
 		);
-		await boot();
-		await runOrchestratorTick();
-		expect(getOrchestratorState().phase).toBe("syncing");
-		await restart();
-		world.now += 5 * MINUTE;
 		world.spare = "good";
-		world.probe = { kind: "inactive-clean" };
 		world.receipt = {
 			...mirrored,
 			receiptCompletedAt: new Date(START + minutes * MINUTE).toISOString(),
 			receiptBuildId: build,
 			receiptImageVersion: VERSION,
 		};
+		await boot();
 		await runOrchestratorTick();
-		expect(getOrchestratorState().phase).toBe(settled ? "synced" : "failed");
+		expect(getOrchestratorState().phase).toBe("syncing");
+		await restart();
+		world.now += 5 * MINUTE;
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe("failed");
 	});
 }
+
+test("when CeraUI restarts during a repair, the finished copy settles it", async () => {
+	const { world, boot, restart, finishCopy } = await powerLossDevice(
+		stuck("slot-sync-unit-absent"),
+	);
+	await boot();
+	await runOrchestratorTick();
+	await restart();
+	world.now += 5 * MINUTE;
+	finishCopy();
+	await runOrchestratorTick();
+	expect(getOrchestratorState().phase).toBe("synced");
+});
+
+test("a repair waits while the old receipt cannot be removed", async () => {
+	const { world, boot, run } = await powerLossDevice(
+		stuck("slot-sync-unit-absent"),
+		{
+			retireSyncReceipt: async () => {
+				throw new Error("EIO");
+			},
+		},
+	);
+	await boot();
+	await run(5);
+	expect(getOrchestratorState().phase).toBe("failed");
+	expect(world.copyStarts).toEqual([]);
+});
+
+test("retiring the receipt removes the file, and an absent one is fine", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "ceraui-sync-receipt-"));
+	try {
+		const path = join(dir, "sync-receipt.json");
+		await writeFile(path, "{}");
+		await retireSyncReceipt(path);
+		expect(await exists(path)).toBe(false);
+		await retireSyncReceipt(path);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
 
 for (const reason of [
 	"slot-sync failed (exit 1)",

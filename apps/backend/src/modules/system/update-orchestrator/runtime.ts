@@ -250,7 +250,11 @@ import {
 	type SlotSyncGate,
 	slotSyncGate,
 } from "./slot-sync-gate.ts";
-import { readHealthyState, readSlotSyncEvidence } from "./slot-sync-state.ts";
+import {
+	readHealthyState,
+	readSlotSyncEvidence,
+	retireSyncReceipt,
+} from "./slot-sync-state.ts";
 import { SlotSyncTargetCache } from "./slot-sync-target-cache.ts";
 import {
 	defaultStaleServiceDeps,
@@ -268,7 +272,6 @@ import {
 import {
 	isInterruptedSync,
 	isRecordedSyncFailure,
-	laterSyncProven,
 	slotSyncRetryDelayMs,
 	syncUnitClean,
 } from "./sync-failure-recovery.ts";
@@ -359,6 +362,7 @@ export interface OrchestratorRuntimeDeps {
 	readonly inspectSlotSync: () => Promise<SlotSyncProbeState>;
 	readonly resetSlotSyncFailure: () => Promise<void>;
 	readonly readSlotSyncEvidence: () => Promise<SlotSyncEvidence>;
+	readonly retireSyncReceipt: () => Promise<void>;
 	readonly readHealthyState: typeof readHealthyState;
 	readonly readRootSlots: () => Promise<readonly RootSlotStatus[]>;
 	readonly cleanSlotSyncArchives: () => Promise<boolean>;
@@ -506,6 +510,7 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	inspectSlotSync,
 	resetSlotSyncFailure,
 	readSlotSyncEvidence,
+	retireSyncReceipt: () => retireSyncReceipt(),
 	readHealthyState,
 	readRootSlots,
 	cleanSlotSyncArchives: cleanAptCache,
@@ -580,7 +585,6 @@ let manualCheckHold: "capabilities" | "probe" | undefined;
 let osForceActivated = false;
 let osActivationInFlight = false;
 let slotSyncUndecidedReason: string | null = null;
-let receiptBeforeRepair: SlotSyncEvidence | undefined;
 let slotIdentityUnknownWarned = false;
 const slotSyncTargetCache = new SlotSyncTargetCache();
 let legacyOsFailureWarned = false;
@@ -748,7 +752,6 @@ export function resetOrchestratorRuntimeForTest(): void {
 	osForceActivated = false;
 	osActivationInFlight = false;
 	slotSyncUndecidedReason = null;
-	receiptBeforeRepair = undefined;
 	slotIdentityUnknownWarned = false;
 	slotSyncTargetCache.reset();
 	legacyOsFailureWarned = false;
@@ -1729,7 +1732,6 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 		return;
 	}
-	let receiptBefore: SlotSyncEvidence | undefined;
 	try {
 		// The failure is already saved, so its systemd record may go. Only the
 		// operator clears it; a running or unreadable unit is never restarted.
@@ -1737,8 +1739,6 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 		if (repair && !syncUnitClean(await deps.inspectSlotSync())) return;
 		const gate = await checkSlotSyncGate(repair);
 		noteSlotIdentityGate(gate);
-		if (repair && gate.allowed)
-			receiptBefore = await deps.readSlotSyncEvidence();
 		if (state.phase !== phase) return;
 		if (!gate.allowed) {
 			logger.debug("update-orchestrator: slot-sync preflight skipped", {
@@ -1747,6 +1747,10 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 			dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 			return;
 		}
+		// An older run's receipt must not pass for this one's, here, in the
+		// ordinary failure recovery or after a restart.
+		if (repair) await deps.retireSyncReceipt();
+		if (state.phase !== phase) return;
 	} catch (error) {
 		logger.warn("update-orchestrator: slot-sync preflight deferred", { error });
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
@@ -1758,7 +1762,6 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 			reason: state.failureReason,
 			manual,
 		});
-	receiptBeforeRepair = receiptBefore;
 	dispatch({ type: "SYNC_STARTED", now: deps.now() });
 	try {
 		await deps.startSlotSync();
@@ -1824,10 +1827,6 @@ async function settleIfMirrorTargetGood(
 	switch (verdict) {
 		case "good":
 			slotSyncUndecidedReason = null;
-			if (!(await repairProven(evidence, slots, now))) {
-				await concludeWithoutMatchingReceipt(now, evidence);
-				return;
-			}
 			await settleSlotSyncSucceeded(now);
 			return;
 		case "bad":
@@ -1848,26 +1847,6 @@ async function settleIfMirrorTargetGood(
 			return unreachable;
 		}
 	}
-}
-
-// A repair starts beside an older run's receipt, and a clock that was set back
-// can make that one look newer. A receipt that changed since the start is this
-// run's. After a restart nothing remembers the old one, so the proof is the one
-// failed recovery asks for.
-async function repairProven(
-	evidence: SlotSyncEvidence,
-	slots: readonly RootSlotStatus[],
-	now: number,
-): Promise<boolean> {
-	if (!isRecordedSyncFailure(state.failureReason) || receiptBeforeRepair)
-		return true;
-	return laterSyncProven({
-		evidence,
-		slots,
-		version: await deps.readBootedVersion(),
-		failureAt: state.enteredAt,
-		now,
-	});
 }
 
 // A target read bad right after two clean probes is an interrupted mark-good,
@@ -1963,20 +1942,14 @@ function receiptMayConfirmMirror(
 	return (
 		evidence !== null &&
 		evidence.receiptStateSha256 === evidence.statusSha256 &&
-		evidence.receiptTarget !== "not-other" &&
-		!(
-			isRecordedSyncFailure(state.failureReason) &&
-			receiptBeforeRepair &&
-			sameReceipt(evidence, receiptBeforeRepair)
-		)
+		evidence.receiptTarget !== "not-other"
 	);
 }
 
 function sameReceipt(a: SlotSyncEvidence, b: SlotSyncEvidence): boolean {
 	return (
 		a.receiptStateSha256 === b.receiptStateSha256 &&
-		a.receiptTargetSlot === b.receiptTargetSlot &&
-		a.receiptCompletedAt === b.receiptCompletedAt
+		a.receiptTargetSlot === b.receiptTargetSlot
 	);
 }
 

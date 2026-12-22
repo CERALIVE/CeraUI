@@ -18,7 +18,7 @@ import {
 	type OrchestratorState,
 } from "../../modules/system/update-orchestrator/types.ts";
 import { raucSlots } from "./slot-sync-rauc.ts";
-import { evidence, fixture } from "./slot-sync-runtime-harness.ts";
+import { evidence, fixture, noReceipt } from "./slot-sync-runtime-harness.ts";
 
 export const MINUTE = 60_000;
 export const START = 1_000_000_000;
@@ -72,6 +72,9 @@ export async function powerLossDevice(
 		readRootSlots: async () => raucSlots("A", world.spare),
 		readActivationArmed: async () => world.armed,
 		readSpareInstall: async () => world.spareInstall,
+		retireSyncReceipt: async () => {
+			world.receipt = { ...world.receipt, ...noReceipt };
+		},
 		readBootedVersion: async () => VERSION,
 		inspectSlotSync: async () => world.probe,
 		resetSlotSyncFailure: async () => {

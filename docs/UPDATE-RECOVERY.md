@@ -119,10 +119,11 @@ unit repeats its own checks under its locks.
 
 An older receipt never ends a recorded failure, even with both slots good. The gate's
 `already-synced` answer rests on that receipt, so a repair ignores it and copies
-again. Dates alone prove nothing, because the clock can be set back. The receipt must
-differ from the one read just before the copy started. After a
-CeraUI restart that earlier receipt is no longer known, so the repair needs the full
-`SYNC_FAILURE_SUPERSEDED` proof above, or it copies again.
+again. Dates alone prove nothing, because the clock can be set back. So a repair
+removes the old `sync-receipt.json`, and syncs its directory, before it starts the
+unit. Any receipt found later was written after that, for the poll, for the
+`SYNC_FAILURE_SUPERSEDED` proof above and after a CeraUI restart. If the file cannot be
+removed, the repair waits. Until a copy finishes, the slot shows no mirror time.
 
 **Not covered: an OS install cut off by a power loss.** It settles as
 `os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the
