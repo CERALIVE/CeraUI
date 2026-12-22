@@ -10,6 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { loadConfig } from "../../modules/config.ts";
 import { setup } from "../../modules/setup.ts";
 import { defaultAptSpaceDeps } from "../../modules/system/apt-space-admission.ts";
+import { setSavedUpdateStateRead } from "../../modules/system/package-install-hold.ts";
 import { markBootDegraded } from "../../modules/system/readiness.ts";
 import { setDetachedAptServiceDepsForTest } from "../../modules/system/software-update-service.ts";
 import * as updates from "../../modules/system/software-updates.ts";
@@ -117,6 +118,8 @@ for await (const line of console) {
 		process.exit(0);
 	}
 	if (line.trim() !== "recover") continue;
+	// main recovers only once startup has read the saved update state.
+	setSavedUpdateStateRead(true);
 	await updates.recoverSoftwareUpdateIfRunning();
 	process.stdout.write("session:recovered\n");
 }
