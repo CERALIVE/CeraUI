@@ -20,6 +20,7 @@ import {
 } from "../modules/wifi/wifi-interfaces.ts";
 import { nmcliFieldOutput } from "./helpers/nmcli-field-output.ts";
 import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
+import { stationBus } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "02:00:00:00:51:00";
 const SSID = "Fixture-Network";
@@ -154,15 +155,12 @@ for (const site of ["scan", "add", "activate", "bind"] as const) {
 					return true;
 				},
 			);
+			const bus = stationBus(FRESH, SSID);
+			bus.written = async () => {
+				profiles.set(FRESH, { keyMgmt: "" });
+				await hold("add");
+			};
 			setWifiJoinNmcliRunner(async (args) => {
-				if (args[0] === "connection" && args[1] === "add") {
-					profiles.set(FRESH, { keyMgmt: "" });
-					await hold("add");
-					return {
-						...OK,
-						stdout: `Connection '${SSID}' (${FRESH}) successfully added.`,
-					};
-				}
 				if (!args.includes("up")) throw new Error("unexpected join command");
 				const selected = args[args.indexOf("ifname") + 1];
 				namesAtActivation.push(`${selected}:${links.wlan0?.ifindex ?? "gone"}`);
@@ -198,6 +196,7 @@ for (const site of ["scan", "add", "activate", "bind"] as const) {
 					expect(frame.success).toBeUndefined();
 				}
 			} finally {
+				bus.restore();
 				release.resolve();
 				reads.mockRestore();
 				scan.mockRestore();

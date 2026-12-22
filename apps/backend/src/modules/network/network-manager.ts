@@ -233,7 +233,10 @@ export async function nmConnSetFields(
 			return true;
 		}
 
-		if (fields["802-11-wireless-security.psk"] !== undefined)
+		if (
+			fields["802-11-wireless-security.psk"] !== undefined ||
+			fields["802-11-wireless.ssid"] !== undefined
+		)
 			return await writeNmWifiSecret(argMatch(ID_RE, uuid), fields, permit);
 		const args = ["con", "modify", argMatch(ID_RE, uuid)];
 		for (const field in fields) {
@@ -638,7 +641,14 @@ export async function nmApConnAdd(
 		),
 		"connection.type": "802-11-wireless",
 	};
-	const initial = { ...submitted, "802-11-wireless-security.psk": "" };
+	// The inactive profile needs an SSID. Verify a per-attempt placeholder
+	// before publishing both private values through the guarded stdin writer.
+	const placeholder = uuid.replaceAll("-", "");
+	const initial = {
+		...submitted,
+		"802-11-wireless.ssid": placeholder,
+		"802-11-wireless-security.psk": "",
+	};
 	const readSubmitted = async (
 		id: string,
 		_fields?: Readonly<Record<string, string>>,
@@ -669,7 +679,10 @@ export async function nmApConnAdd(
 					stdout = await run("nmcli", [
 						"connection",
 						"add",
-						...Object.entries(fields)
+						...Object.entries({
+							...fields,
+							"802-11-wireless.ssid": placeholder,
+						})
 							.filter(([key]) => key !== "802-11-wireless-security.psk")
 							.flat(),
 					]);
@@ -681,7 +694,10 @@ export async function nmApConnAdd(
 						{
 							uuid,
 							kind: "modify",
-							fields: { "802-11-wireless-security.psk": identity.password },
+							fields: {
+								"802-11-wireless.ssid": identity.name,
+								"802-11-wireless-security.psk": identity.password,
+							},
 							run: (delta) => nmConnSetFields(uuid, delta, permit),
 						},
 						{ instance, readProfileInstance: readNmProfileInstance },

@@ -1,8 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import * as exec from "../helpers/exec.ts";
 import * as runner from "../helpers/run.ts";
 import {
@@ -91,11 +91,77 @@ test("first AP persists its credential without exposing it in any process argv",
 		).toBe(true);
 		expect(f.active()).toBe(uuid);
 		expect(statSync(f.nm.files.filename(uuid)).mode & 0o777).toBe(0o600);
+		expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe("First AP");
+		expect(f.commands.flat()).not.toContain("First AP");
 		expect(
 			f.commands.some((args) => args.some((arg) => arg.includes(f.secret))),
 		).toBe(false);
 		expect(f.logs.some((message) => message.includes(f.secret))).toBe(false);
 		expect(f.logs.some((message) => message.includes("First AP"))).toBe(false);
+	} finally {
+		await f.restore();
+	}
+});
+
+test.each(["success", "failure", "interruption"])(
+	"private hotspot handoff leaves no temporary credentials on %s",
+	async (outcome) => {
+		const f = await firstAp();
+		try {
+			expect((await f.start()).success).toBe(true);
+			const uuid = f.created();
+			if (!uuid) throw new Error("Missing first AP");
+			const directory = dirname(f.nm.files.filename(uuid));
+			const before = readdirSync(directory);
+			const password = " new\\key ; café ";
+			const ssid = "65;66;67;";
+			const ok = await nmConnSetFields(
+				uuid,
+				{
+					"802-11-wireless.ssid": ssid,
+					"802-11-wireless-security.psk": password,
+				},
+				async () => {
+					if (outcome === "interruption") throw new Error("Interrupted");
+					return outcome === "success";
+				},
+			);
+			expect(ok).toBe(outcome === "success");
+			expect(readdirSync(directory)).toEqual(before);
+			expect(f.settings.get(uuid)?.["802-11-wireless-security.psk"]).toBe(
+				ok ? password : f.secret,
+			);
+			expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe(
+				ok ? ssid : "First AP",
+			);
+			expect(f.commands.flat()).not.toContain(password);
+			expect(f.commands.flat()).not.toContain(ssid);
+		} finally {
+			await f.restore();
+		}
+	},
+);
+
+test("the next save removes a killed write's copy but keeps a rollback's", async () => {
+	const f = await firstAp();
+	try {
+		expect((await f.start()).success).toBe(true);
+		const uuid = f.created();
+		if (!uuid) throw new Error("Missing first AP");
+		const live = f.nm.files.filename(uuid);
+		const staged = join(
+			dirname(live),
+			`.${basename(live)}.${crypto.randomUUID()}.tmp`,
+		);
+		const keptAside = `${staged}.previous.tmp`;
+		await writeFile(staged, "psk=abandoned", { mode: 0o600 });
+		await writeFile(keptAside, "psk=recovery", { mode: 0o600 });
+		expect(
+			await nmConnSetFields(uuid, { "802-11-wireless.ssid": "Renamed AP" }),
+		).toBe(true);
+		const files = readdirSync(dirname(live));
+		expect(files).not.toContain(basename(staged));
+		expect(files).toContain(basename(keptAside));
 	} finally {
 		await f.restore();
 	}
@@ -170,6 +236,8 @@ test("an SSID-only profile update does not log the submitted SSID", async () => 
 			true,
 		);
 		expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe(ssid);
+		expect(f.commands.flat()).not.toContain(ssid);
+		expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe(ssid);
 		expect(
 			f.logs.some((line) => line.includes(ssid) || line.includes(f.secret)),
 		).toBe(false);
@@ -217,6 +285,8 @@ for (const failure of [false, true]) {
 			);
 			const saved = f.settings.get(uuid)?.["802-11-wireless-security.psk"];
 			expect(saved === (failure ? f.secret : secret)).toBe(true);
+			expect(f.commands.flat()).not.toContain("Saved AP");
+			expect(f.commands.flat()).not.toContain("First AP");
 			expect(
 				f.commands.some((args) =>
 					args.some((arg) => arg.includes(f.secret) || arg.includes(secret)),
@@ -249,6 +319,7 @@ test("existing-profile credential repair inherits the protected writer", async (
 			f.deps,
 		);
 		expect(result.success).toBe(true);
+		expect(f.commands.flat()).not.toContain("Repaired AP");
 		expect(
 			f.settings.get(uuid)?.["802-11-wireless-security.psk"] === secret,
 		).toBe(true);

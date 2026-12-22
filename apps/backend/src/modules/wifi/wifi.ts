@@ -63,8 +63,12 @@ import {
 	nmConnsGet,
 	nmcliParseSep,
 	parseNmConnActivated,
-	parseNmConnAddUuid,
 } from "../network/network-manager.ts";
+import {
+	addStationProfile,
+	type Station,
+	updateStationPassword,
+} from "../network/network-manager-station.ts";
 import type { ProfileWriteAdmission } from "../network/profile-write-permit.ts";
 import type { MessageSocket } from "../ui/message-socket.ts";
 import {
@@ -154,7 +158,9 @@ import {
 	type AdmittedWifiStationJoinPlan,
 	planOpenWifiJoin,
 	planWifiStationJoin,
-	saeActivateArgs,
+	resolveStationTarget,
+	stationActivateArgs,
+	WIFI_JOIN_TIMEOUT_S,
 } from "./wifi-station-security.ts";
 import { isVirtualBindingCurrent } from "./wifi-virtual-binding.ts";
 
@@ -934,33 +940,40 @@ async function joinViaNmAuto(args: string[]): Promise<WifiJoinOutcome> {
 		: { ok: true, uuid, authFailed: false };
 }
 
+/** A bus error can quote the submitted settings, so only its code is logged. */
+async function writeStationProfile<T>(
+	write: () => Promise<T>,
+): Promise<T | undefined> {
+	try {
+		return await write();
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) throw error;
+		logger.warn("wifiNew: NetworkManager rejected the profile write", {
+			reason:
+				/^org\.freedesktop\.[\w.]+/.exec(errorText(error))?.[0] ?? "no reply",
+		});
+		return undefined;
+	}
+}
+
 async function retrySavedJoin(
 	uuid: ConnectionUUID,
 	password: string,
-	connectArgs: string[],
+	ifname: string,
 ): Promise<WifiJoinOutcome> {
-	const changed = await joinNmcliRunner([
-		"connection",
-		"modify",
-		"uuid",
-		uuid,
-		"802-11-wireless-security.psk",
-		password,
-	]);
-	if (changed.exitCode !== 0)
-		return {
-			ok: false,
-			authFailed: wantedSecrets(`${changed.stdout}\n${changed.stderr}`),
-		};
-	const ifname = connectArgs[connectArgs.indexOf("ifname") + 1];
+	const changed = await writeStationProfile(() =>
+		updateStationPassword(uuid, password),
+	);
+	if (!changed) return { ok: false, authFailed: false };
 	const activated = await joinViaNmAuto([
 		"-w",
-		"15",
+		WIFI_JOIN_TIMEOUT_S,
 		"connection",
 		"up",
 		"uuid",
 		uuid,
-		...(ifname ? ["ifname", ifname] : []),
+		"ifname",
+		ifname,
 	]);
 	return activated.ok ? { ...activated, uuid } : activated;
 }
@@ -971,21 +984,14 @@ async function retrySavedJoin(
  * returned UUID, activation failure or timestamp.
  */
 async function joinViaNewProfile(
-	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "sae" | "open" }>,
+	station: Station,
 	current?: InterfaceCheck,
 ): Promise<WifiJoinOutcome> {
-	const added = await interfaceEffect(current, () =>
-		joinNmcliRunner(plan.addArgs),
+	const { plan } = station;
+	const uuid = await writeStationProfile(() =>
+		addStationProfile(station, current),
 	);
-	if (added.exitCode !== 0) {
-		return {
-			ok: false,
-			authFailed: false,
-		};
-	}
-
-	const parsed = parseNmConnAddUuid(added.stdout);
-	if (!parsed.ok) {
+	if (!uuid) {
 		logger.warn(
 			"wifiNew: NetworkManager returned no confirmed new profile UUID",
 		);
@@ -995,12 +1001,19 @@ async function joinViaNewProfile(
 		};
 	}
 
-	const uuid = parsed.value;
 	// Activation is name-bound even though the NetworkManager profile has a UUID.
-	const args = saeActivateArgs(uuid);
+	const args = stationActivateArgs(uuid);
 	if (plan.mode === "open") args.push("ifname", plan.ifname, "ap", plan.bssid);
+	if (plan.mode === "nm-auto") args.push("ifname", plan.ifname);
 	const activated = await interfaceEffect(current, () => joinNmcliRunner(args));
 	if (activated.exitCode !== 0 || !parseNmConnActivated(activated.stdout)) {
+		// A clean exit that names no result stays ambiguous for a password join.
+		if (
+			plan.mode === "nm-auto" &&
+			activated.exitCode === 0 &&
+			!/^Error:/.test(activated.stdout)
+		)
+			return { ok: true, authFailed: false };
 		return {
 			ok: false,
 			uuid,
@@ -1012,6 +1025,39 @@ async function joinViaNewProfile(
 		uuid,
 		authFailed: false,
 	};
+}
+
+/** Join what the radio hears now: absent networks fail before a profile exists. */
+async function joinWithPassword(
+	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
+	{ ssid, password }: WifiNewMessage["new"],
+): Promise<WifiJoinOutcome> {
+	const target = await resolveStationTarget(ssid, plan.ifname);
+	if (!target) return { ok: false, authFailed: false };
+	const { bssid, ssidBytes, security } = target;
+	switch (security) {
+		case "open":
+		case "enterprise":
+		case "other":
+			// nmcli never applied a password here. NM reuses or derives the profile.
+			return joinViaNmAuto([
+				"-w",
+				WIFI_JOIN_TIMEOUT_S,
+				"device",
+				"wifi",
+				"connect",
+				bssid,
+				"ifname",
+				plan.ifname,
+			]);
+		default:
+			return joinViaNewProfile({
+				plan: { ...plan, security },
+				ssid,
+				ssidBytes,
+				password,
+			});
+	}
 }
 
 function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
@@ -1039,7 +1085,6 @@ function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
 	if (!wifiInterface) return refuse();
 
 	const plan = planWifiStationJoin({
-		ssid: msg.ssid,
 		ifname: wifiInterface.ifname,
 		password: msg.password,
 		security: msg.security,
@@ -1112,7 +1157,10 @@ async function runWifiNew(
 	// before a same-SSID UUID grants authority to replace its secret.
 	let outcome: WifiJoinOutcome;
 	if (plan.mode !== "nm-auto") {
-		outcome = await joinViaNewProfile(plan, current);
+		outcome = await joinViaNewProfile(
+			{ plan, ssid: msg.ssid, password: msg.password },
+			current,
+		);
 	} else {
 		const keyMgmt =
 			savedUuid &&
@@ -1129,8 +1177,8 @@ async function runWifiNew(
 				: undefined;
 		outcome =
 			savedUuid && msg.password && keyMgmt === "wpa-psk"
-				? await retrySavedJoin(savedUuid, msg.password, plan.connectArgs)
-				: await joinViaNmAuto(plan.connectArgs);
+				? await retrySavedJoin(savedUuid, msg.password, plan.ifname)
+				: await joinWithPassword(plan, msg);
 	}
 
 	if (!outcome.ok) {

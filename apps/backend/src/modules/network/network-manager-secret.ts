@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { open, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { logger } from "../../helpers/logger.ts";
 import { run, runWithStdin } from "../../helpers/run.ts";
@@ -25,7 +25,14 @@ export async function serializeNmProfileModify(
 	fields: Readonly<Record<string, string>>,
 ): Promise<string> {
 	const password = fields["802-11-wireless-security.psk"];
+	const ssid = fields["802-11-wireless.ssid"];
 	let input = before;
+	if (ssid !== undefined) {
+		// A literal name like "65;66;" must not be interpreted as a byte list.
+		const bytes = new TextEncoder().encode(ssid);
+		if (!bytes.length || bytes.length > 32) throw new Error("Invalid SSID");
+		input += `\n[wifi]\nssid=${bytes.join(";")};\n`;
+	}
 	if (password !== undefined) {
 		const escaped = password
 			.replaceAll("\\", "\\\\")
@@ -37,6 +44,7 @@ export async function serializeNmProfileModify(
 	}
 	const ordinary = Object.entries(fields).filter(
 		([key]) =>
+			key !== "802-11-wireless.ssid" &&
 			key !== "802-11-wireless-security.psk" &&
 			(password === undefined || key !== "802-11-wireless-security.psk-flags"),
 	);
@@ -84,6 +92,20 @@ export async function readVerifiedNmWifiSecret(
 	} catch (error: unknown) {
 		if (!(error instanceof Error)) throw error;
 		return undefined;
+	}
+}
+
+/**
+ * A killed write leaves its staged copy, credential included, beside the live
+ * keyfile. Files a rollback set aside carry a longer suffix and are kept.
+ */
+async function removeAbandonedStages(filename: string): Promise<void> {
+	const directory = dirname(filename);
+	const prefix = `.${basename(filename)}.`;
+	for (const name of await readdir(directory)) {
+		if (!name.startsWith(prefix)) continue;
+		if (/^[0-9a-f-]{36}\.tmp$/.test(name.slice(prefix.length)))
+			await rm(join(directory, name), { force: true });
 	}
 }
 
@@ -148,6 +170,7 @@ export async function writeNmWifiSecret(
 	let stage: "file-publish-failed" | "load-failed" | "post-read-failed" =
 		"file-publish-failed";
 	try {
+		await removeAbandonedStages(filename);
 		const file = await open(temporary, "wx", 0o600);
 		try {
 			await file.writeFile(submitted);
@@ -174,7 +197,9 @@ export async function writeNmWifiSecret(
 			uuid,
 			{
 				...fields,
-				"802-11-wireless-security.psk-flags": "0",
+				...(fields["802-11-wireless-security.psk"] !== undefined
+					? { "802-11-wireless-security.psk-flags": "0" }
+					: {}),
 			},
 			trace,
 		);

@@ -193,16 +193,34 @@ with other names. The periodic interface parser must register their
 MAC even while disconnected, before the running/IPv4 gate; otherwise a scanned
 radio remains degraded and cannot resolve its numeric station join target.
 
+### Station credential transport [EXISTS]
+
+`network-manager-station.ts` sends the SSID bytes and personal key directly
+to NetworkManager over the existing system bus. `AddConnection2` blocks
+autoconnect until explicit activation. Only NetworkManager stores the profile:
+CeraUI creates no station password file. `nmcli` activates by UUID. Open
+joins still require the verified BSSID and leave autoconnect disabled until
+binding. SAE requires protected management frames. Transition networks retain
+the WPA2 leg. WEP uses its own key slot, never the PSK field.
+
+A password join first finds the network in the selected radio's scan, as
+`nmcli device wifi connect` did. The access point supplies the raw SSID bytes
+and the security, so a name broadcast in Latin-1 still matches and older
+clients may omit security. A network offering both PSK and 802.1X uses the PSK.
+One the radio no longer hears is refused before any profile is saved.
+
 A password retry reuses a saved UUID only when the requested security advertises
 a WPA/WPA2 personal leg (including WPA2/WPA3 transition mode) and a fresh profile
 read confirms `802-11-wireless-security.key-mgmt=wpa-psk`. Compatibility is
 resolved before any secret write. The retry updates PSK and activates the same
 profile on the requested interface; a failed update stops before activation.
-An incompatible same-SSID SAE profile remains untouched. WEP, enterprise, open,
-unknown security and unreadable profile security use the established
-`device wifi connect` path without a direct PSK write into the saved UUID.
-SAE-only requests keep their separate add/activate path. Authentication refusal
-text is read from both output streams.
+An incompatible same-SSID SAE profile remains untouched. The writer verifies
+the UUID and key management again on the original daemon. When no personal key
+applies, `device wifi connect` receives the AP address and interface, not the
+SSID or password. A refused write logs only NetworkManager's error code, because
+its message can quote the settings. Authentication refusal text is read from
+both output streams. Profile retention after failed activation is unchanged and
+is distinct from temporary credential storage.
 
 ### Native automatic-fallback qualification
 

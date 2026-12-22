@@ -83,6 +83,7 @@ import {
 	isolateWifiRegistry,
 	restoreWifiRegistry,
 } from "./helpers/wifi-registry.ts";
+import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "58:02:05:e1:79:1c";
 const KEY = "limited:3:0";
@@ -1473,6 +1474,10 @@ test("station selection remains available and clears the restored logical intent
 });
 
 test("limited station connect and new join succeed without an invalid MAC pin", async () => {
+	stationBus("00000000-0000-4000-8000-000000000081", "Station fixture");
+	spyOn(nm, "nmScanResults").mockResolvedValue([
+		stationScanRow("Station fixture", "WPA2"),
+	]);
 	spyOn(connections, "wifiUpdateScanResult").mockResolvedValue(false);
 	spyOn(nm, "nmConnsGet").mockResolvedValue([]);
 	spyOn(nm, "nmConnSetWifiMacAddress").mockImplementation(async () => {
@@ -1491,7 +1496,7 @@ test("limited station connect and new join succeed without an invalid MAC pin", 
 	});
 	await connecting;
 	setWifiJoinNmcliRunner(async () => ({
-		stdout: "Device 'wlan0' successfully activated with 'new-station-fixture'.",
+		stdout: "Connection successfully activated",
 		stderr: "",
 		exitCode: 0,
 	}));

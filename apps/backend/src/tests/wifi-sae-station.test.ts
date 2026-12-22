@@ -2,23 +2,14 @@
   WPA3-SAE station join — the profile is BUILT with `key-mgmt sae`, and only
   when the AP leaves no other leg.
 
-  `nmcli device wifi connect` has no argument that can state a key management,
-  so a SAE-only AP cannot be joined through it: NetworkManager picks, and a
-  profile that came out `wpa-psk` has already failed to activate by the time
-  anything could correct it. The SAE join therefore takes the two-step form that
-  CAN state it — `connection add … 802-11-wireless-security.key-mgmt sae` then
-  `connection up`.
-
-  Everything else keeps the single-step path BYTE-FOR-BYTE, which is the half
-  worth locking hardest: a WPA2 network, an open network, an enterprise network
-  and — the one that is easy to get wrong — a WPA2/WPA3 TRANSITION network,
-  which accepts a plain WPA2 association and would be broken by a pinned `sae`.
-
-  The whole join is driven over the injected nmcli runner, so no NetworkManager
-  is touched and every assertion is on argv.
+  Inspect the private D-Bus profile separately from the activation argv.
+  A transition network must retain its WPA2 leg.
 */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as pathJoin } from "node:path";
 
 import {
 	classifyWifiStationSecurity,
@@ -51,6 +42,7 @@ import {
 	SAE_STATION_NM_FIELDS,
 	stationSecurityFields,
 } from "../modules/wifi/wifi-station-security.ts";
+import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const ADAPTER: MacAddress = "aa:bb:cc:dd:ee:77";
 const IFNAME = "wlan0";
@@ -59,10 +51,9 @@ const PASSWORD = "correct horse battery";
 const NEW_UUID = "6f0c2f4a-9d2e-4b0f-9a11-0b6a1c9d5e33";
 
 /** nmcli's own confirmation lines, verbatim in shape. */
-const ADDED = `Connection '${SSID}' (${NEW_UUID}) successfully added.\n`;
 const ACTIVATED =
 	"Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/9)\n";
-const CONNECTED = `Device '${IFNAME}' successfully activated with '${NEW_UUID}'.\n`;
+let bus: ReturnType<typeof stationBus>;
 
 function makeInterface(): WifiInterface {
 	return {
@@ -78,16 +69,21 @@ function makeInterface(): WifiInterface {
 
 let calls: string[][] = [];
 let replies: NmcliRun[] = [];
+/** What the selected radio hears when a join resolves its access point. */
+let heard: string[] = [];
 let restoreTransportMocks = () => {};
 
 /** Drive the real `handleWifi` join path and return every nmcli argv it issued. */
-async function join(security: string | undefined): Promise<string[][]> {
+async function join(
+	security: string | undefined,
+	ssid = SSID,
+): Promise<string[][]> {
 	const frames: string[] = [];
 	const conn: MessageSocket = { send: (frame) => frames.push(frame) };
 	await handleWifi(conn, {
 		new: {
 			device: 0,
-			ssid: SSID,
+			ssid,
 			password: PASSWORD,
 			...(security !== undefined ? { security } : {}),
 		},
@@ -98,6 +94,7 @@ async function join(security: string | undefined): Promise<string[][]> {
 }
 
 beforeEach(() => {
+	bus = stationBus(NEW_UUID, SSID);
 	calls = [];
 	replies = [];
 	const binding = spyOn(
@@ -105,7 +102,10 @@ beforeEach(() => {
 		"nmConnSetWifiMacAddress",
 	).mockResolvedValue(true);
 	const profiles = spyOn(networkManager, "nmConnsGet").mockResolvedValue([""]);
-	const scan = spyOn(networkManager, "nmScanResults").mockResolvedValue([""]);
+	heard = [stationScanRow(SSID, "WPA2")];
+	const scan = spyOn(networkManager, "nmScanResults").mockImplementation(
+		async (fields) => (fields.startsWith("BSSID,") ? heard : [""]),
+	);
 	const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
 		throw new Error("Unexpected native command in injected station fixture");
 	});
@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	bus.restore();
 	setWifiJoinNmcliRunner(null);
 	restoreTransportMocks();
 	delete getWifiIdToMacAddress()[0];
@@ -137,6 +138,81 @@ afterEach(() => {
 	// `status` snapshot (see the notepad's leaked-module-state note).
 	expect(getWifiInterfacesByMacAddress()[ADAPTER]).toBeUndefined();
 });
+
+test.each(["WPA2", "WPA3", "WEP", "WPA2 WPA3"])(
+	"%s never puts station credentials in process arguments",
+	async (security) => {
+		heard = [stationScanRow(SSID, security)];
+		const issued = await join(security);
+		expect(issued.flat()).not.toContain(PASSWORD);
+		expect(issued.flat()).not.toContain(SSID);
+		expect(bus.writes).toHaveLength(1);
+		expect(
+			bus.writes[0]?.[
+				`802-11-wireless-security.${security === "WEP" ? "wep-key0" : "psk"}`
+			],
+		).toBe(PASSWORD);
+		expect(bus.writes[0]?.["802-11-wireless.ssid"]).toEqual(
+			new TextEncoder().encode(SSID),
+		);
+		expect(bus.closed).toBe(1);
+	},
+);
+
+test.each(["success", "refused", "interrupt"])(
+	"station profile %s delivers exact credentials without staging a password file",
+	async (outcome) => {
+		const previous = process.env.TMPDIR;
+		const directory = await mkdtemp(pathJoin(tmpdir(), "station-handoff-"));
+		const password = " private\\key\t; café ";
+		const ssid = "café:65;66;";
+		const during: string[][] = [];
+		heard = [stationScanRow(ssid, "WPA2")];
+		const logs = (["warn", "error", "info", "debug"] as const).map((level) =>
+			spyOn(logger, level).mockImplementation(() => logger),
+		);
+		try {
+			process.env.TMPDIR = directory;
+			bus.written = async () => {
+				during.push(await readdir(directory));
+			};
+			if (outcome === "interrupt") bus.failure = "interrupt";
+			replies = [
+				outcome === "refused"
+					? { stdout: "", stderr: "Activation failed", exitCode: 4 }
+					: { stdout: ACTIVATED, stderr: "", exitCode: 0 },
+			];
+			const terminal = Promise.withResolvers<string>();
+			await handleWifi(
+				{ send: (frame) => terminal.resolve(frame) },
+				{ new: { device: 0, ssid, password, security: "WPA2" } },
+			);
+			const answer = JSON.parse(await terminal.promise).wifi.new;
+			expect(answer).toEqual(
+				outcome === "success"
+					? { device: 0, success: true }
+					: { device: 0, error: "generic" },
+			);
+			expect(bus.writes[0]?.["802-11-wireless.ssid"]).toEqual(
+				new TextEncoder().encode(ssid),
+			);
+			expect(bus.writes[0]?.["802-11-wireless-security.psk"]).toBe(password);
+			expect(bus.closed).toBe(1);
+			expect(calls.flat()).not.toContain(password);
+			expect(calls.flat()).not.toContain(ssid);
+			expect(during).toEqual([[]]);
+			expect(await readdir(directory)).toEqual([]);
+			const logged = JSON.stringify(logs.map((level) => level.mock.calls));
+			expect(logged).not.toContain(JSON.stringify(password).slice(1, -1));
+			expect(logged).not.toContain(ssid);
+		} finally {
+			for (const level of logs) level.mockRestore();
+			if (previous === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = previous;
+			await rm(directory, { recursive: true, force: true });
+		}
+	},
+);
 
 describe("the shared SAE rule", () => {
 	test.each([
@@ -191,49 +267,44 @@ describe("the shared SAE rule", () => {
 
 describe("a SAE-only network is BUILT with key-mgmt sae", () => {
 	test("the profile field set includes sae, with pmf beside it", async () => {
-		replies = [
-			{ stdout: ADDED, stderr: "", exitCode: 0 },
-			{ stdout: ACTIVATED, stderr: "", exitCode: 0 },
-		];
+		replies = [{ stdout: ACTIVATED, stderr: "", exitCode: 0 }];
 
 		const issued = await join("WPA3");
 
-		expect(issued).toHaveLength(2);
-		const add = issued[0] as string[];
-		expect(add.slice(0, 2)).toEqual(["connection", "add"]);
-
-		// The assertion that matters: the field set nmcli is handed pins SAE.
-		const fields = argvFields(add);
+		expect(issued).toHaveLength(1);
+		const fields = bus.writes[0];
+		if (!fields) throw new Error("Missing station profile");
 		expect(fields["802-11-wireless-security.key-mgmt"]).toBe("sae");
-		expect(fields["802-11-wireless-security.pmf"]).toBe("required");
+		expect(fields["802-11-wireless-security.pmf"]).toBe(3);
 		expect(fields["802-11-wireless-security.psk"]).toBe(PASSWORD);
-		expect(fields.type).toBe("wifi");
-		expect(fields.ifname).toBe(IFNAME);
-		expect(fields.ssid).toBe(SSID);
+		expect(fields["connection.type"]).toBe("802-11-wireless");
+		expect(fields["connection.interface-name"]).toBe(IFNAME);
+		expect(fields["802-11-wireless.ssid"]).toEqual(
+			new TextEncoder().encode(SSID),
+		);
+		expect(fields["connection.uuid"]).toBe(NEW_UUID);
 
 		// …and it is the profile just built that gets activated.
-		expect(issued[1]).toEqual(["-w", "15", "conn", "up", NEW_UUID]);
+		expect(issued[0]).toEqual(["-w", "15", "conn", "up", NEW_UUID]);
 	});
 
-	test("nmcli reads `type` first, so it must be the first pair", () => {
+	test("the typed profile supplies the Wi-Fi type first, without a credential argument plan", async () => {
 		const plan = planWifiStationJoin({
-			ssid: SSID,
 			ifname: IFNAME,
 			password: PASSWORD,
 			security: "WPA3",
 		});
 		if (plan.mode !== "sae") throw new Error("expected the sae plan");
-		expect(plan.addArgs.slice(0, 4)).toEqual([
-			"connection",
-			"add",
-			"type",
-			"wifi",
+		expect(plan).toEqual({ mode: "sae", ifname: IFNAME });
+		await join("WPA3");
+		expect(Object.entries(bus.writes[0] ?? {})[0]).toEqual([
+			"connection.type",
+			"802-11-wireless",
 		]);
 	});
 
 	test("a passwordless SAE request is refused before any join command", () => {
 		const plan = planWifiStationJoin({
-			ssid: SSID,
 			ifname: IFNAME,
 			security: "WPA3",
 		});
@@ -242,7 +313,6 @@ describe("a SAE-only network is BUILT with key-mgmt sae", () => {
 
 	test("a failed activation reports the typed auth refusal, not a generic one", async () => {
 		replies = [
-			{ stdout: ADDED, stderr: "", exitCode: 0 },
 			{
 				stdout: "",
 				stderr: "Error: Secrets were required, but not provided.",
@@ -291,7 +361,6 @@ test.each([
 		replies =
 			mode === "SAE"
 				? [
-						{ stdout: ADDED, stderr: "", exitCode: 0 },
 						{
 							stdout: "",
 							stderr: "Secrets were required, but not provided",
@@ -344,7 +413,6 @@ test("a successful join skips malformed scan rows without logging their SSID", a
 	const malformed = `*:00\\:11\\:22\\:33\\:44\\:55:${SSID}:Infra:bad:100:90:****:WPA2`;
 	spyOn(networkManager, "nmScanResults").mockResolvedValue([malformed]);
 	replies = [
-		{ stdout: ADDED, stderr: "", exitCode: 0 },
 		{
 			stdout: ACTIVATED,
 			stderr: "",
@@ -376,6 +444,7 @@ test.each([
 		const otherPsk = "another-synthetic-psk";
 		const stderr = `Synthetic diagnostic containing ${otherPsk}`;
 		replies = [{ stdout, stderr, exitCode: 0 }];
+		if (security === "WPA3") bus.failure = stdout;
 		const warning = spyOn(logger, "warn").mockImplementation(() => logger);
 		try {
 			const frames: string[] = [];
@@ -409,10 +478,7 @@ test("a rejected retained-profile refresh cannot change or delay the refusal", a
 	const broadcast = spyOn(websocket, "broadcastMsg").mockImplementation(
 		() => {},
 	);
-	replies = [
-		{ stdout: ADDED, stderr: "", exitCode: 0 },
-		{ stdout: "", stderr: "Activation failed", exitCode: 4 },
-	];
+	replies = [{ stdout: "", stderr: "Activation failed", exitCode: 4 }];
 	const adapter = getWifiInterfacesByMacAddress()[ADAPTER];
 	if (!adapter) throw new Error("Missing test adapter");
 	adapter.saved[SSID] = "existing-profile";
@@ -564,6 +630,8 @@ test.each([
 	"%s retains its existing refusal",
 	async (_name, security, scripted, error) => {
 		replies = scripted;
+		if (security === "WPA3")
+			bus.failure = scripted[0]?.exitCode ? "interrupt" : "unconfirmed";
 		const sent: { wifi?: { new?: { error?: string; device?: number } } }[] = [];
 		await handleWifi(
 			{ send: (message) => sent.push(JSON.parse(message)) },
@@ -571,38 +639,53 @@ test.each([
 		);
 		await waitFor(() => sent.length > 0);
 		expect(sent.at(-1)?.wifi?.new).toEqual({ error, device: 0 });
+		if (security === "WPA3") {
+			expect(calls).toEqual([]);
+			expect(bus.closed).toBe(1);
+		}
 	},
 );
 
-describe("everything else keeps the single-step path, unchanged", () => {
+describe("non-SAE requests never pin SAE", () => {
 	test.each([
 		["a WPA2 network", "WPA2"],
 		["a WPA2/WPA3 transition network", "WPA2 WPA3"],
 		["an enterprise network", "WPA2 802.1X"],
 		["an open network", ""],
 		["a client that states no security at all", undefined],
-	])("%s issues ONE `device wifi connect` and never `sae`", async (_, sec) => {
-		const issued = await join(sec as string | undefined);
-
-		expect(issued).toHaveLength(1);
-		expect(issued[0]).toEqual([
-			"-w",
-			"15",
-			"device",
-			"wifi",
-			"connect",
-			SSID,
-			"ifname",
-			IFNAME,
-			"password",
-			PASSWORD,
-		]);
-		expect(JSON.stringify(issued)).not.toContain("sae");
-		expect(JSON.stringify(issued)).not.toContain("connection");
-	});
+	])(
+		"%s keeps credentials out of activation and never pins `sae`",
+		async (_, sec) => {
+			const bssid = "02:00:00:00:00:11";
+			heard = [stationScanRow(SSID, sec ?? "WPA2", { bssid })];
+			const issued = await join(sec as string | undefined);
+			if (sec === "WPA2 802.1X" || sec === "") {
+				expect(issued).toEqual([
+					["-w", "15", "device", "wifi", "connect", bssid, "ifname", IFNAME],
+				]);
+				expect(bus.writes).toEqual([]);
+				return;
+			}
+			expect(bus.writes[0]?.["802-11-wireless-security.key-mgmt"]).toBe(
+				"wpa-psk",
+			);
+			expect(issued).toHaveLength(1);
+			expect(issued[0]).toEqual([
+				"-w",
+				"15",
+				"conn",
+				"up",
+				NEW_UUID,
+				"ifname",
+				IFNAME,
+			]);
+			expect(JSON.stringify(issued)).not.toContain("sae");
+			expect(JSON.stringify(issued)).not.toContain("connection");
+		},
+	);
 
 	test("a WPA2 join still reports success off nmcli's own activation line", async () => {
-		replies = [{ stdout: CONNECTED, stderr: "", exitCode: 0 }];
+		replies = [{ stdout: ACTIVATED, stderr: "", exitCode: 0 }];
 		const sent: { wifi?: { new?: { success?: boolean } } }[] = [];
 
 		await handleWifi(
@@ -612,6 +695,48 @@ describe("everything else keeps the single-step path, unchanged", () => {
 		await waitFor(() => sent.length > 0);
 
 		expect(sent.at(-1)?.wifi?.new?.success).toBe(true);
+	});
+});
+
+describe("a password join follows the access point, as nmcli did", () => {
+	test("a name the router encodes as Latin-1 keeps its own bytes", async () => {
+		const bytes = Buffer.from("Café", "latin1");
+		heard = [stationScanRow("Café", "WPA2", { bytes })];
+		await join("WPA2", "Café");
+		expect(bus.writes[0]?.["802-11-wireless.ssid"]).toEqual(bytes);
+	});
+
+	test("the security on the air wins over a stale request", async () => {
+		heard = [stationScanRow(SSID, "WPA3", { rsn: "pair_ccmp sae" })];
+		await join("WPA2");
+		expect(bus.writes[0]?.["802-11-wireless-security.key-mgmt"]).toBe("sae");
+	});
+
+	test("a network offering both a password and 802.1X uses the password", async () => {
+		heard = [
+			stationScanRow(SSID, "WPA2 802.1X", { rsn: "pair_ccmp psk 802.1X" }),
+		];
+		await join("WPA2 802.1X");
+		expect(bus.writes[0]).toMatchObject({
+			"802-11-wireless-security.key-mgmt": "wpa-psk",
+			"802-11-wireless-security.psk": PASSWORD,
+		});
+	});
+
+	test("a network out of range fails before any profile is saved", async () => {
+		heard = [stationScanRow("Another-Network", "WPA2")];
+		const frames: string[] = [];
+		await handleWifi(
+			{ send: (frame) => frames.push(frame) },
+			{ new: { device: 0, ssid: SSID, password: PASSWORD, security: "WPA2" } },
+		);
+		await waitFor(() => frames.length > 0);
+		expect(JSON.parse(frames[0] ?? "null").wifi.new).toEqual({
+			error: "generic",
+			device: 0,
+		});
+		expect(calls).toEqual([]);
+		expect(bus.writes).toEqual([]);
 	});
 });
 
@@ -636,17 +761,6 @@ async function waitFor(done: () => boolean, timeoutMs = 5_000): Promise<void> {
 	}
 }
 
-/** `[k1, v1, k2, v2, …]` after the leading verb pair. */
-function argvFields(argv: string[]): Record<string, string> {
-	const fields: Record<string, string> = {};
-	for (let i = 2; i < argv.length; i += 2) {
-		const key = argv[i];
-		const value = argv[i + 1];
-		if (key !== undefined && value !== undefined) fields[key] = value;
-	}
-	return fields;
-}
-
 test("retrying a retained profile updates its secret and activates the same UUID", async () => {
 	const security = spyOn(networkManager, "nmConnGetFields").mockResolvedValue([
 		"wpa-psk",
@@ -655,7 +769,6 @@ test("retrying a retained profile updates its secret and activates the same UUID
 	if (!iface) throw new Error("missing fixture");
 	iface.saved[SSID] = "retained-uuid";
 	replies = [
-		{ stdout: "", stderr: "", exitCode: 0 },
 		{
 			stdout: "Connection successfully activated (D-Bus active path)",
 			stderr: "",
@@ -664,15 +777,14 @@ test("retrying a retained profile updates its secret and activates the same UUID
 	];
 	try {
 		const argv = await join("WPA2");
+		expect(argv.flat()).not.toContain(PASSWORD);
+		expect(bus.writes).toHaveLength(1);
+		expect(bus.writes[0]).toMatchObject({
+			"connection.uuid": "retained-uuid",
+			"connection.autoconnect-priority": 9,
+			"802-11-wireless-security.psk": PASSWORD,
+		});
 		expect(argv).toEqual([
-			[
-				"connection",
-				"modify",
-				"uuid",
-				"retained-uuid",
-				"802-11-wireless-security.psk",
-				PASSWORD,
-			],
 			[
 				"-w",
 				"15",
@@ -689,6 +801,30 @@ test("retrying a retained profile updates its secret and activates the same UUID
 	}
 });
 
+test("a retry nmcli accepts in other words still names the saved profile", async () => {
+	const security = spyOn(networkManager, "nmConnGetFields").mockResolvedValue([
+		"wpa-psk",
+	]);
+	const iface = getWifiInterfacesByMacAddress()[ADAPTER];
+	if (!iface) throw new Error("missing fixture");
+	iface.saved[SSID] = "retained-uuid";
+	replies = [{ stdout: "Unrecognized success", stderr: "", exitCode: 0 }];
+	const frames: string[] = [];
+	try {
+		await handleWifi(
+			{ send: (frame) => frames.push(frame) },
+			{ new: { device: 0, ssid: SSID, password: PASSWORD, security: "WPA2" } },
+		);
+		await waitFor(() => frames.length > 0);
+		expect(JSON.parse(frames[0] ?? "null").wifi.new).toEqual({
+			success: true,
+			device: 0,
+		});
+	} finally {
+		security.mockRestore();
+	}
+});
+
 test("a failed saved secret update never activates or deletes the profile", async () => {
 	const security = spyOn(networkManager, "nmConnGetFields").mockResolvedValue([
 		"wpa-psk",
@@ -697,15 +833,13 @@ test("a failed saved secret update never activates or deletes the profile", asyn
 	if (!iface) throw new Error("missing fixture");
 	iface.saved[SSID] = "retained-uuid";
 	replies = [{ stdout: "", stderr: "transport unavailable", exitCode: 1 }];
+	bus.failure = "interrupt";
 	try {
 		const argv = await join("WPA2");
-		expect(argv).toHaveLength(1);
-		expect(argv[0]?.slice(0, 4)).toEqual([
-			"connection",
-			"modify",
-			"uuid",
-			"retained-uuid",
-		]);
+		expect(argv).toEqual([]);
+		expect(bus.writes).toHaveLength(1);
+		expect(bus.writes[0]?.["connection.uuid"]).toBe("retained-uuid");
+		expect(bus.closed).toBe(1);
 	} finally {
 		security.mockRestore();
 	}

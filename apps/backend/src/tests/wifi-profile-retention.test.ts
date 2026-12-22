@@ -23,6 +23,7 @@ import {
 } from "../modules/wifi/wifi-interfaces.ts";
 import { nmcliFieldOutput } from "./helpers/nmcli-field-output.ts";
 import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
+import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "02:00:00:00:51:00";
 const SSID = "Fixture-Network";
@@ -49,6 +50,7 @@ type Profile = {
 let profiles: Map<string, Profile>;
 let adapter: WifiInterface;
 let restore = () => {};
+let bus: ReturnType<typeof stationBus>;
 
 function activate(uuid: string, security: string): NmcliRun {
 	const profile = profiles.get(uuid);
@@ -59,37 +61,33 @@ function activate(uuid: string, security: string): NmcliRun {
 	return compatible
 		? {
 				...OK,
-				stdout: `Device 'wlan0' successfully activated with '${uuid}'.`,
+				stdout: "Connection successfully activated",
 			}
 		: REFUSED;
 }
 
 function useTransport(security: string) {
+	spyOn(nm, "nmScanResults").mockResolvedValue([
+		stationScanRow(SSID, security, { bssid: SECURED_AP }),
+	]);
+	bus.written = async (fields) => {
+		const uuid = fields["connection.uuid"];
+		const keyMgmt = fields["802-11-wireless-security.key-mgmt"];
+		const psk = fields["802-11-wireless-security.psk"];
+		const wepKey = fields["802-11-wireless-security.wep-key0"];
+		if (typeof uuid !== "string" || typeof keyMgmt !== "string")
+			throw new Error("Missing secured profile");
+		profiles.set(uuid, {
+			keyMgmt,
+			...(typeof psk === "string" ? { psk } : {}),
+			...(typeof wepKey === "string" ? { wepKey } : {}),
+		});
+	};
 	setWifiJoinNmcliRunner(async (args) => {
-		if (args[0] === "connection" && args[1] === "modify") {
-			const uuid = args[3];
-			const profile = uuid ? profiles.get(uuid) : undefined;
-			if (!profile) throw new Error("Unknown fixture profile");
-			if (args[4] !== "802-11-wireless-security.psk")
-				throw new Error("Unexpected credential field");
-			profile.psk = args[5];
-			return OK;
-		}
-		if (args.includes("connect")) {
-			if (/802\.1X|ENTERPRISE|^$/i.test(security)) return REFUSED;
-			const password = args[args.indexOf("password") + 1];
-			// NM auto-selection can provision the requested security without
-			// changing an incompatible existing profile.
-			profiles.set(
-				FRESH,
-				security === "WEP"
-					? { keyMgmt: "none", wepKey: password }
-					: { keyMgmt: "wpa-psk", psk: password },
-			);
-			return activate(FRESH, security);
-		}
+		if (args.includes("connect")) return REFUSED;
 		if (args.includes("up")) {
-			const uuid = args[args.indexOf("uuid") + 1];
+			const uuid =
+				args[args.indexOf(args.includes("uuid") ? "uuid" : "up") + 1];
 			if (!uuid) throw new Error("Missing fixture UUID");
 			return activate(uuid, security);
 		}
@@ -118,6 +116,7 @@ function join(
 }
 
 beforeEach(() => {
+	bus = stationBus(FRESH, SSID);
 	profiles = new Map();
 	adapter = {
 		id: 0,
@@ -157,6 +156,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	bus.restore();
 	// A replaced open-join radio schedules a real rediscovery that would run in a later file.
 	stopWifiUpdateLoopForTest();
 	setWifiJoinNmcliRunner(null);
@@ -251,19 +251,12 @@ test.each([
 		const binding = spyOn(nm, "nmConnSetWifiMacAddress").mockResolvedValue(
 			true,
 		);
-		const profileAdds: string[][] = [];
+		const profileAdds = bus.writes;
 		const activations: string[][] = [];
 		const otherMutations: string[][] = [];
 		const frames: { success?: boolean; error?: string; device: number }[] = [];
 		const terminal = Promise.withResolvers<void>();
 		setWifiJoinNmcliRunner(async (args) => {
-			if (args[0] === "connection" && args[1] === "add") {
-				profileAdds.push(args);
-				return {
-					...OK,
-					stdout: `Connection '${SSID}' (${FRESH}) successfully added.`,
-				};
-			}
 			if (args.includes("up")) {
 				activations.push(args);
 				return scenario === "lost after verification"
@@ -299,8 +292,8 @@ test.each([
 
 			if (scenario === "lost after verification") {
 				expect(profileAdds).toHaveLength(1);
-				const add = profileAdds[0] ?? [];
-				expect(add[add.indexOf("connection.autoconnect") + 1]).toBe("no");
+				expect(activations.flat()).not.toContain(SSID);
+				expect(profileAdds[0]?.["connection.autoconnect"]).toBe(false);
 				expect(activations).toEqual([
 					["-w", "15", "conn", "up", FRESH, "ifname", "wlan0", "ap", OPEN_AP],
 				]);
@@ -366,24 +359,24 @@ test("an open join writes no secret and pins activation to its verified AP", asy
 	);
 	const binding = spyOn(nm, "nmConnSetWifiMacAddress").mockResolvedValue(true);
 	const activations: { uuid: string; bssid: string }[] = [];
+	bus.written = async (fields) => {
+		expect(fields["connection.autoconnect"]).toBe(false);
+		expect(fields["802-11-wireless.ssid"]).toEqual(
+			new TextEncoder().encode(SSID),
+		);
+		expect(
+			Object.keys(fields).some((key) =>
+				key.startsWith("802-11-wireless-security."),
+			),
+		).toBe(false);
+		profiles.set(FRESH, { keyMgmt: "" });
+	};
 	setWifiJoinNmcliRunner(async (args) => {
 		if (args.includes("connect")) {
 			activations.push({ uuid: SAVED, bssid: SECURED_AP });
 			return {
 				...OK,
 				stdout: `Device 'wlan0' successfully activated with '${SAVED}'.`,
-			};
-		}
-		if (args[0] === "connection" && args[1] === "add") {
-			expect(args).toContain("connection.autoconnect");
-			expect(args[args.indexOf("connection.autoconnect") + 1]).toBe("no");
-			expect(
-				args.some((arg) => arg.startsWith("802-11-wireless-security.")),
-			).toBe(false);
-			profiles.set(FRESH, { keyMgmt: "" });
-			return {
-				...OK,
-				stdout: `Connection '${SSID}' (${FRESH}) successfully added.`,
 			};
 		}
 		const uuid = args[args.indexOf("up") + 1];
@@ -437,15 +430,11 @@ test("an open join never activates on a radio that took the name while the profi
 			: [""],
 	);
 	const activations: string[][] = [];
+	bus.written = async () => {
+		links.wlan0 = { assignment: "1", phy: 1, ifindex: 23 };
+		profiles.set(FRESH, { keyMgmt: "" });
+	};
 	setWifiJoinNmcliRunner(async (args) => {
-		if (args[0] === "connection" && args[1] === "add") {
-			links.wlan0 = { assignment: "1", phy: 1, ifindex: 23 };
-			profiles.set(FRESH, { keyMgmt: "" });
-			return {
-				...OK,
-				stdout: `Connection '${SSID}' (${FRESH}) successfully added.`,
-			};
-		}
 		activations.push(args);
 		return { ...OK, stdout: "Connection successfully activated" };
 	});
@@ -598,7 +587,7 @@ test.each(["available", "unavailable", "throwing"] as const)(
 		const listing = spyOn(nm, "nmConnsGet").mockImplementation(
 			async (fields) => {
 				const names = fields.split(",");
-				const fieldSet = names.toSorted().join(",");
+				const fieldSet = [...names].sort().join(",");
 				if (fieldSet !== "type,uuid" && fieldSet !== "timestamp,type,uuid")
 					throw new Error("Unexpected profile listing fields");
 				if (availability === "throwing")
@@ -620,15 +609,26 @@ test.each(["available", "unavailable", "throwing"] as const)(
 			SSID,
 			MAC,
 		]);
+		bus.random.mockReturnValueOnce(FIRST).mockReturnValueOnce(SECOND);
+		spyOn(nm, "nmScanResults").mockResolvedValue([
+			stationScanRow("Fixture-First", "WPA2"),
+			stationScanRow("Fixture-Second", "WPA2"),
+		]);
+		bus.written = async (fields) => {
+			const id = fields["connection.uuid"];
+			if (id !== FIRST && id !== SECOND) throw new Error("Unexpected add");
+			expect(fields["connection.id"]).toBe(
+				id === FIRST ? "Fixture-First" : "Fixture-Second",
+			);
+			profiles.set(id, { keyMgmt: "wpa-psk" });
+		};
 		setWifiJoinNmcliRunner(async (args) => {
-			const ssid = args[args.indexOf("connect") + 1];
-			if (ssid === "Fixture-First") {
-				profiles.set(FIRST, { keyMgmt: "wpa-psk" });
+			const uuid = args[args.indexOf("up") + 1];
+			if (uuid === FIRST) {
 				firstStarted.resolve();
 				return firstReply.promise;
 			}
-			if (ssid !== "Fixture-Second") throw new Error("Unexpected join");
-			profiles.set(SECOND, { keyMgmt: "wpa-psk" });
+			if (uuid !== SECOND) throw new Error("Unexpected join");
 			secondStarted.resolve();
 			return secondReply.promise;
 		});
