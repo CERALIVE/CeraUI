@@ -2907,7 +2907,7 @@
 	"settings.updates.phase.synced": "Beide Slots aktuell",
 	"settings.updates.phase.quarantined": "Update nach einem Fehler zurückgestellt",
 	"settings.updates.phase.failed": "Update fehlgeschlagen",
-	"settings.updates.spareCopyUnfinished": "Die Kopie in den Reserve-Slot ist nicht abgeschlossen, daher hat dieses Gerät kein zweites System als Rückfallebene. Updates warten, bis die Kopie gelingt. Wähle „Nach Updates suchen“, um jetzt erneut zu kopieren. Wenn es weiterhin fehlschlägt, starte das Gerät neu.",
+	"settings.updates.spareCopyUnfinished": "Updates warten, bis die Kopie in den Reserve-Slot abgeschlossen ist. Wähle „Nach Updates suchen“, um jetzt erneut zu kopieren. Wenn es weiterhin fehlschlägt, starte das Gerät neu.",
 	"settings.updates.badge.open": "Software-Updates öffnen",
 	"settings.updates.packages.origins": "Von {origins}",
 	"settings.updates.system.status": "Status",

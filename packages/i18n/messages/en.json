@@ -2907,7 +2907,7 @@
 	"settings.updates.phase.synced": "Both slots up to date",
 	"settings.updates.phase.quarantined": "Update set aside after a failure",
 	"settings.updates.phase.failed": "Update failed",
-	"settings.updates.spareCopyUnfinished": "The copy to the standby slot has not finished, so this device has no second system to fall back on. Updates wait until the copy succeeds. Select “Check for updates” to copy again now. If it keeps failing, restart the device.",
+	"settings.updates.spareCopyUnfinished": "Updates wait until the copy to the standby slot is finished. Select “Check for updates” to copy again now. If it keeps failing, restart the device.",
 	"settings.updates.badge.open": "Open software updates",
 	"settings.updates.packages.origins": "From {origins}",
 	"settings.updates.system.status": "Status",
