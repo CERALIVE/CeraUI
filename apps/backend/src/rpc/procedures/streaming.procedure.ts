@@ -546,6 +546,15 @@ export const streamingStartProcedure = authedProcedure
 						isCompositionSupported(getLastCapabilities())
 							? config.composition
 							: undefined;
+					// The shape every Start names to an engine that takes one.
+					const pictureShape =
+						getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) ===
+						true
+							? effectivePictureShape(config.picture_shape, {
+									takesShape: true,
+									twoCameras: composition !== undefined,
+								})
+							: undefined;
 					// What the engine adapter would send for the camera, through the same
 					// rule, so the mock opens the mode the device would.
 					const orientation = effectiveSourceOrientation(
@@ -577,10 +586,16 @@ export const streamingStartProcedure = authedProcedure
 						},
 						...(audio === undefined ? {} : { audio }),
 						...(composition === undefined ? {} : { composition }),
-						...(orientation === undefined
+						...(pictureShape === undefined
+							? {}
+							: { picture_shape: pictureShape }),
+						// The camera, where the mock engine reads its picture.
+						...(orientation === undefined && pictureShape !== "match-feed"
 							? {}
 							: {
-									input_id: config.selected_video_input,
+									...(config.selected_video_input === undefined
+										? {}
+										: { input_id: config.selected_video_input }),
 									...(config.input_mode === undefined
 										? {}
 										: { input_mode: config.input_mode }),
@@ -590,15 +605,21 @@ export const streamingStartProcedure = authedProcedure
 									...(config.framerate === undefined
 										? {}
 										: { framerate: config.framerate }),
-									source_orientation: orientation,
+									...(orientation === undefined
+										? {}
+										: { source_orientation: orientation }),
 								}),
 					};
+					assertStreamDispatch();
 					try {
-						assertStreamDispatch();
 						startMockStreaming(params);
 					} catch (error) {
+						// The mock engine refuses before it starts anything.
 						if (!hasStartRpcCode(error, "cerastream.audio.device_not_found"))
-							throw error;
+							throw new StreamStartFailure(
+								classifyStartFailure("start-rpc", error, attemptId),
+								"idle",
+							);
 						// The mock skips the real audio probe but reports the same refusal.
 						legacyError = AUDIO_SOURCE_PROBE_FAILED;
 						throw new StreamStartFailure(

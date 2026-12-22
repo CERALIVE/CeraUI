@@ -32,6 +32,7 @@
  *                  because the engine named the real reason)
  *   start-rpc     -32602 with audio-device-unavailable: → audio_source_unavailable
  *   start-rpc     -32006 audio.device_not_found with its wire message → audio_source_unavailable
+ *   start-rpc     data.reason no-picture-to-match    → no_picture_to_match
  *   start-rpc     -32602 params.invalid / -32003     → start_invalid
  *   start-rpc     -32002 already / -32603 internal     → engine_internal
  *   start-rpc     CerastreamTimeoutError (10s request) → start_timeout (not retriable)
@@ -43,6 +44,7 @@ import {
 	CerastreamConnectionError,
 	CerastreamRpcError,
 	CerastreamTimeoutError,
+	NO_PICTURE_TO_MATCH,
 	RPC_ERROR_NUMERIC,
 	rpcErrorCodeSchema,
 	SOURCE_ORIENTATION_UNAVAILABLE,
@@ -299,6 +301,15 @@ function classifyClass(
 			return {
 				cls: "start_invalid",
 				code: START_SOURCE_ORIENTATION_UNAVAILABLE,
+				message: error.message,
+			};
+		}
+		// Match the feed waited for a picture and none came. Its own class, because
+		// the operator's next step is their camera, not their settings.
+		if (error.reason() === NO_PICTURE_TO_MATCH) {
+			return {
+				cls: "no_picture_to_match",
+				code: error.code,
 				message: error.message,
 			};
 		}

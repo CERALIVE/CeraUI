@@ -59,8 +59,8 @@ describe("mock capabilities producer schema", () => {
 			expect(wire.encoder.codecs).toEqual(
 				config.capabilities?.fullProfile ? ["H264", "H265"] : ["H264"],
 			);
-			// pocket3 runs the caps-full engine with one more camera.
-			if (scenario === "caps-full" || scenario === "pocket3") {
+			// pocket3 and feed-4x3 run the caps-full engine with other cameras.
+			if (["caps-full", "pocket3", "feed-4x3"].includes(scenario)) {
 				const expected = {
 					max_inputs: 4,
 					max_tracks: 4,

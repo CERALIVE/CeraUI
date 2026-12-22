@@ -56,9 +56,17 @@ export type StartRetryRunResult =
 			readonly observeRuntime?: true;
 	  };
 
+/** One launch's own limit, moved by the launch itself; never past the run's budget. */
+export type LaunchLimit = {
+	/** This launch turned out to need `ms` more than the policy gives it. */
+	readonly extend: (ms: number) => void;
+	/** This launch starts over: the policy's limit counts again from now. */
+	readonly renew: () => void;
+};
+
 export type StartRetryRunDeps = {
 	readonly attemptId: string;
-	readonly launch: (attempt: number) => Promise<void>;
+	readonly launch: (attempt: number, limit: LaunchLimit) => Promise<void>;
 	readonly classifyUnknown: (error: unknown) => StartFailure;
 	readonly cancelled: () => boolean;
 	readonly onLaunchTimeout: (
@@ -121,8 +129,13 @@ type LaunchOutcome =
 function runLaunchWithinDeadline(
 	deps: StartRetryRunDeps,
 	attempt: number,
-	deadlineMs: number,
+	attemptMs: number,
+	budgetMs: number,
 ): Promise<LaunchOutcome> {
+	const now = deps.now ?? Date.now;
+	const startedAt = now();
+	const budgetEndsAt = startedAt + budgetMs;
+	let endsAt = startedAt + attemptMs;
 	return new Promise((resolve) => {
 		let settled = false;
 		let deadlineExpired = false;
@@ -136,13 +149,29 @@ function runLaunchWithinDeadline(
 			deps.setCancelWait(undefined);
 			resolve(outcome);
 		};
-		const launch = deps.launch(attempt).then<LaunchOutcome, LaunchOutcome>(
-			() => ({ result: "started" }),
-			(error: unknown) =>
-				error instanceof StreamStartCancelled
-					? { result: "cancelled" }
-					: { result: "failed", error },
-		);
+		const moveDeadline = (next: number): void => {
+			endsAt = next;
+			if (timer === undefined || settled || deadlineExpired || deps.cancelled())
+				return;
+			deps.cancelDeadline(timer);
+			timer = deps.scheduleDeadline(
+				onDeadline,
+				Math.max(0, Math.min(endsAt, budgetEndsAt) - now()),
+			);
+		};
+		const limit: LaunchLimit = {
+			extend: (ms) => moveDeadline(endsAt + ms),
+			renew: () => moveDeadline(now() + attemptMs),
+		};
+		const launch = deps
+			.launch(attempt, limit)
+			.then<LaunchOutcome, LaunchOutcome>(
+				() => ({ result: "started" }),
+				(error: unknown) =>
+					error instanceof StreamStartCancelled
+						? { result: "cancelled" }
+						: { result: "failed", error },
+			);
 		void launch.then((outcome) => {
 			if (!deadlineExpired) finish(outcome);
 		});
@@ -155,10 +184,9 @@ function runLaunchWithinDeadline(
 			if (settled || deadlineExpired || deps.cancelled()) return;
 			const gateRemainingMs = deps.pendingGateRemainingMs?.() ?? 0;
 			if (gateRemainingMs > 0) {
-				timer = deps.scheduleDeadline(
-					onDeadline,
-					gateRemainingMs + GATE_DEFERRAL_SLACK_MS,
-				);
+				const deferMs = gateRemainingMs + GATE_DEFERRAL_SLACK_MS;
+				endsAt = now() + deferMs;
+				timer = deps.scheduleDeadline(onDeadline, deferMs);
 				return;
 			}
 			deadlineExpired = true;
@@ -186,7 +214,10 @@ function runLaunchWithinDeadline(
 					}),
 			);
 		};
-		timer = deps.scheduleDeadline(onDeadline, deadlineMs);
+		timer = deps.scheduleDeadline(
+			onDeadline,
+			Math.min(endsAt - startedAt, budgetMs),
+		);
 		const cancel = () => {
 			if (settled || deadlineExpired) return;
 			if (timer !== undefined) deps.cancelDeadline(timer);
@@ -254,12 +285,10 @@ export async function runStartWithRetry(
 		const launch = await runLaunchWithinDeadline(
 			deps,
 			attempts,
-			Math.min(
-				policy.attemptTimeoutMs ??
-					DEFAULT_START_RETRY_POLICY.attemptTimeoutMs ??
-					policy.totalBudgetMs,
-				remainingBeforeLaunch,
-			),
+			policy.attemptTimeoutMs ??
+				DEFAULT_START_RETRY_POLICY.attemptTimeoutMs ??
+				policy.totalBudgetMs,
+			remainingBeforeLaunch,
 		);
 		if (launch.result === "cancelled" || deps.cancelled()) {
 			return {

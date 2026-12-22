@@ -437,6 +437,22 @@ describe("deriveActiveSummary — capability vs active-config split (Todo 23)", 
 		expect(widescreen.vertical).toBeUndefined();
 	});
 
+	it("streaming match the feed: names the size the engine locked, not a tier", () => {
+		const summary = deriveActiveSummary(
+			{ resolution: "1080p", relay_protocol: "srtla" },
+			{
+				codec: "h264",
+				resolution: "1440x1080",
+				framerate: 30,
+				picture_shape: "match-feed",
+				tier: "1080p",
+			},
+			CAPS,
+		);
+		expect(summary.resolution).toBe("1440x1080");
+		expect(summary.vertical).toBeUndefined();
+	});
+
 	it("streaming: engine active_encode WINS over the requested config", () => {
 		const config: ConfigMessage = {
 			selected_video_input: "hdmi",

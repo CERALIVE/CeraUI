@@ -183,6 +183,34 @@ The mock engine reports the same running shape. A refused live shape change
 saves nothing, the bitrate included. Coverage: `picture-shape.test.ts`,
 `dev-capability-profile.test.ts`.
 
+`match-feed` takes the shape of the picture that comes in, so the engine has to
+measure one before it can lock a size. It waits up to 5 s for that picture, and
+`PICTURE_MEASURE_ALLOWANCE_MS` adds those 5 s to everything that would end the
+request sooner. For a Start: the launch phase, the client's request and the
+attempt limit of the retry run, which the launch moves itself through
+`currentLaunchLimit()`. For a live change: its connection, the orchestrator's
+deadline and the budget of a Stop parked behind it. The allowance travels with the
+request. The shared tables, the 60 s retry budget and every Start or change that
+measures nothing keep their limits, and a Start that sends `locked_size` measures
+nothing.
+
+**The locked size belongs to one stream.** The Start reply and the reply or
+receipt of the same change attempt are its only sources; a status message names no
+attempt and is never read for it. An operator's Start and autostart never send
+`locked_size`. A restoration always does when the marker has one, and a profile
+restart does when it ended a stream that ran and nothing it depends on was changed
+since (`keepRunningSize`). That check compares the saved shape and resolution
+noted when the size was locked with what is saved now, never with what runs: after
+autostart fell back to widescreen those two differ although nobody changed
+anything. A second camera added or removed since also counts as a change.
+
+**No picture.** The engine's `no-picture-to-match` is its own failure class,
+`no_picture_to_match`, and is not retried. An operator's Start stops there.
+Autostart has nobody to ask, so it starts once more as widescreen, with a full
+limit of its own, raises `notifications.pictureShapeNotMatched` and leaves the
+saved choice alone; a Stop pressed meanwhile wins. Coverage: `match-feed.test.ts`,
+`mock-match-feed.test.ts`.
+
 `source_orientation` (`landscape`, `portrait`) is how the selected USB camera
 captures, separate from the picture shape. `setConfig` saves it at once (`null`
 clears it, absent keeps it) and refuses an operator's write while a stream runs

@@ -38,6 +38,15 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   A field the snapshot omits launches unset rather than from `config.json`.
   The one exception is a marker from before the mix was
   recorded, which takes the saved mix and backend (below).
+- **It keeps the picture's size.** `locked_size` stands beside `picture_shape`,
+  from the Start reply or the applied change that locked it, and the restoration
+  sends both, so viewers get the same picture back for widescreen, vertical and
+  match the feed. A marker written before the size was kept computes it for
+  widescreen and vertical. A matched size cannot be computed and there may be no
+  picture to measure, so that marker restores as widescreen, raises
+  `notifications.pictureShapeNotMatched` and leaves the saved choice alone.
+  `saved_picture_shape` and `saved_resolution` note what was saved when the size
+  was locked; a profile restart compares them with what is saved then.
 - **Its audio is the running audio.** The marker is written once, so a live audio
   change the engine acknowledged is written into it and into the launch pin that a
   later arming reads (`followLiveAudio`): gain, mute and delay of the mix

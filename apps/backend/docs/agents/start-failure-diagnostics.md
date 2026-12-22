@@ -23,6 +23,13 @@ starting with `audio device not found: `. Only a Start RPC error matching all
 three fields maps to the same non-retriable audio class. The input ID remains
 in the logged diagnostic; other `-32006` replies remain `engine_internal`.
 
+The engine's params-invalid reason `no-picture-to-match` maps to its own
+non-retriable class, `no_picture_to_match`: the settings are valid, there was only
+no video to take the shape from, and sending video first is a decision for the
+operator. Its toast is the notification's own text
+(`notifications.streamStartNoPictureToMatchFailed`), not a second copy under
+`live.startFailure.class`.
+
 **It reaches the LOG, never the primary toast.** The frontend used to concatenate
 `message` onto the localized failure toast; that shipped a raw JSON-RPC/ALSA
 string (`invalid params: audio-device-unavailable: ALSA capture device

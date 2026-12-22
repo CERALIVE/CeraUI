@@ -246,7 +246,7 @@ what `client.start()` accepts.
 | `SubscribeOptions`  | interface | `{ onDisconnect? }`, the optional third argument of `subscribeEvents`                                                                                       |
 | `EventHandler`      | type      | `(event: EventParams) => void`                                                                                                                              |
 | `Subscription`      | interface | `{ result, close() }`                                                                                                                                       |
-| `StartWriteGate`    | type      | `() => undefined`, the optional last argument of `start`                                                                                                    |
+| `StartWriteGate`    | type      | `() => undefined`, the optional second argument of `start`; the third, `timeoutMs`, is that request's own limit                                             |
 | `PrepareWriteGate`  | type      | `(key: Readonly<FencePrepareParams> \| undefined) => undefined`, the optional argument of `prepareStart`                                                    |
 | `CerastreamClient`  | interface | the settled method surface                                                                                                                                  |
 | `connect`           | function  | `(options?: ConnectOptions) => Promise<CerastreamClient>` — opens the UDS, runs `hello`, returns a live client                                              |

@@ -33,6 +33,7 @@
 //          supervised process; its telemetry is owned by `link-telemetry.ts`.
 
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
+import type { HeldSize } from "./armed-stream-marker.ts";
 import type { StopFacts } from "./authority-stop.ts";
 import type { LaunchTransaction } from "./launch-transaction.ts";
 
@@ -53,6 +54,8 @@ export interface StreamRunOptions {
 	audioOff?: boolean;
 	/** An absent input in an admitted snapshot is also a selection. */
 	readonly pinVideoInput?: boolean;
+	/** The size this launch keeps, if any, and the saved choice it answers. */
+	readonly size?: HeldSize;
 	readonly assertRelaySelection?: () => void;
 	/** Refresh only the accepted audio selection at the engine request boundary. */
 	readonly audioAtDispatch?: () => Pick<RuntimeConfig, "asrc" | "audio_inputs">;

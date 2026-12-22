@@ -132,6 +132,9 @@ export async function changeEngineRuntimeConfig(
 		phase: result.phase,
 		...(result.reason === undefined ? {} : { reason: result.reason }),
 		...(result.legacyReply === true ? { legacyReply: true } : {}),
+		...(result.phase === "applied" && result.locked_size !== undefined
+			? { lockedSize: result.locked_size }
+			: {}),
 	};
 }
 

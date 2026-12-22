@@ -658,6 +658,7 @@ MOCK_SCENARIO=streaming-active bun run dev  # Override inline
 | `bt-mic-paired` | 1 | Yes | Idle — Bluetooth on with an HFP mic already paired, trusted and connected (battery 80%) |
 | `caps-full` | 2 | Yes | Idle — full engine caps: H265 + hw accel, audio-capable source, live audio switch, SRT transport |
 | `pocket3` | 2 | Yes | Idle — `caps-full` plus a DJI Osmo Pocket 3 whose H.264 format offers Landscape and Portrait |
+| `feed-4x3` | 2 | Yes | Idle, `caps-full` with a USB camera that captures 4:3 only, for Match the feed |
 | `engine-starting` | 1 | No | Idle — engine still booting, minimal safe floor + `engineStarting` flag |
 | `engine-unavailable` | 1 | No | Idle — engine unreachable, cached/minimal snapshot + `engineUnavailable` flag |
 

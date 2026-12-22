@@ -22,6 +22,7 @@ import {
 	compositionConfigSchema,
 	type GetCapabilitiesResult,
 	type ListDevicesResult,
+	NO_PICTURE_TO_MATCH,
 	PICTURE_SHAPE_FEATURE,
 	type ProcessErrorCode,
 	type ProcessErrorSource,
@@ -81,6 +82,7 @@ import {
 	buildMockCapsFullDeviceModes,
 	buildMockDeviceModes,
 	buildMockDualUsbAudioDevices,
+	buildMockFeed4x3DeviceModes,
 	buildMockPocket3DeviceModes,
 	CAPS_FULL_DEVICE_DISPLAY_NAMES,
 	DEFAULT_DEVICE_DISPLAY_NAMES,
@@ -227,10 +229,12 @@ const FULL_PROFILE_ACTIVE_ENCODE: ActiveEncode = {
 };
 
 // The scenarios that run today's full engine: every feature, the engine's native
-// bitrate units and the audio mix. pocket3 is caps-full with one more camera.
+// bitrate units and the audio mix. pocket3 and feed-4x3 are caps-full with other
+// cameras.
 const FULL_ENGINE_SCENARIOS: ReadonlySet<string> = new Set([
 	"caps-full",
 	"pocket3",
+	"feed-4x3",
 ]);
 
 // Active scenario's capabilities sub-config with any TEST-ONLY override
@@ -442,6 +446,12 @@ function resolveScenarioDeviceFixtures(): ScenarioDeviceFixtures {
 			displayNames: POCKET3_DEVICE_DISPLAY_NAMES,
 		};
 	}
+	if (getActiveScenario() === "feed-4x3") {
+		return {
+			modes: buildMockFeed4x3DeviceModes(),
+			displayNames: DEFAULT_DEVICE_DISPLAY_NAMES,
+		};
+	}
 	return {
 		modes: buildMockDeviceModes(),
 		displayNames: DEFAULT_DEVICE_DISPLAY_NAMES,
@@ -512,6 +522,7 @@ function scenarioAudioDevices(): MockAudioDevices {
 	switch (getActiveScenario()) {
 		case "caps-full":
 		case "pocket3":
+		case "feed-4x3":
 			return buildMockDualUsbAudioDevices({ "HDMI Input": "rockchiphdmiin" });
 		case "streaming-active":
 			return buildMockDualUsbAudioDevices();
@@ -843,21 +854,18 @@ function admitMockStart(params?: StartParams): void {
 			parsed.data.source_orientation !== undefined &&
 			mockOrientedCapture(parsed.data) === undefined
 		)
-			throw new CerastreamRpcError(
-				RPC_ERROR_NUMERIC["cerastream.params.invalid"],
-				`invalid params: ${SOURCE_ORIENTATION_UNAVAILABLE}`,
-				"cerastream.params.invalid",
-				null,
-				{
-					code: "cerastream.params.invalid",
-					reason: SOURCE_ORIENTATION_UNAVAILABLE,
-				},
-			);
+			throw mockStartRefusal(SOURCE_ORIENTATION_UNAVAILABLE);
+		const admitted = structuredClone(parsed.data);
+		if (admitted.picture_shape === "match-feed") {
+			admitted.locked_size ??= mockMatchedSize(admitted);
+			if (admitted.locked_size === undefined)
+				throw mockStartRefusal(NO_PICTURE_TO_MATCH);
+		}
 		const healthOverride = getMockState().mockHealthOverride;
 		updateMockState({
-			engineStart: structuredClone(parsed.data),
+			engineStart: admitted,
 			engineCompositionPrimaryInputId: compositionPrimary,
-			engineKnownGoodCandidate: structuredClone(parsed.data),
+			engineKnownGoodCandidate: structuredClone(admitted),
 			...(healthOverride === null
 				? {}
 				: { mockHealthOverride: { ...healthOverride, frameCount: 0 } }),
@@ -870,6 +878,17 @@ function admitMockStart(params?: StartParams): void {
 		});
 	}
 	setStreamingState(true);
+}
+
+/** The engine's refusal of a Start's values, by its machine-stable reason. */
+function mockStartRefusal(reason: string): CerastreamRpcError {
+	return new CerastreamRpcError(
+		RPC_ERROR_NUMERIC["cerastream.params.invalid"],
+		`invalid params: ${reason}`,
+		"cerastream.params.invalid",
+		null,
+		{ code: "cerastream.params.invalid", reason },
+	);
 }
 
 function mockAudioMixInvalid(token: EngineAudioToken): CerastreamRpcError {
@@ -1262,6 +1281,26 @@ function mockOrientedCapture(params: StartParams): OrientedCapture | undefined {
 }
 
 /**
+ * The size a match-feed Start locks: the shape of the camera's picture, filling
+ * the requested tier. `undefined` without a picture to measure, as from the mock's
+ * network inputs, which nobody sends to.
+ */
+function mockMatchedSize(params: StartParams): string | undefined {
+	if (params.pipeline === "rtmp" || params.pipeline === "srt") return undefined;
+	const { width, height } = mockOrientedCapture({
+		...params,
+		source_orientation: params.source_orientation ?? "landscape",
+	}) ?? { width: 16, height: 9 };
+	const [long = 0, short = 0] = (params.resolution ?? "1920x1080")
+		.split("x")
+		.map(Number);
+	const [maxWidth, maxHeight] = width < height ? [short, long] : [long, short];
+	const scale = Math.min(maxWidth / width, maxHeight / height);
+	const even = (side: number) => 2 * Math.round((side * scale) / 2);
+	return `${even(width)}x${even(height)}`;
+}
+
+/**
  * A camera started with an orientation reports the mode it actually opened
  * (`capture.active_source`) beside the output the operator asked for, which the
  * orientation never changes, as the engine does. Every other start is as before.
@@ -1304,22 +1343,27 @@ function withMockOrientedCapture(encode: ActiveEncode): ActiveEncode {
 /**
  * A mock engine that advertises `picture-shape` was named at Start the shape
  * that runs, as CeraUI names it on every Start, so it reports that shape, its
- * tier and, for vertical, the upright size, as the engine does.
+ * tier and the size it locked: upright for vertical, measured for match-feed.
  */
 function withMockPictureShape(encode: ActiveEncode): ActiveEncode {
 	if (getLastCapabilities()?.features?.includes(PICTURE_SHAPE_FEATURE) !== true)
 		return encode;
 	const config = getConfig();
-	const shape = effectivePictureShape(config.picture_shape, {
-		takesShape: true,
-		twoCameras: config.composition != null,
-	});
+	const start = getMockState().engineStart;
+	const shape =
+		start?.picture_shape ??
+		effectivePictureShape(config.picture_shape, {
+			takesShape: true,
+			twoCameras: config.composition != null,
+		});
 	const [width, height] = encode.resolution.split("x");
 	return {
 		...encode,
 		picture_shape: shape,
 		tier: fromEngineResolution(encode.resolution) ?? encode.resolution,
-		resolution: shape === "vertical" ? `${height}x${width}` : encode.resolution,
+		resolution:
+			start?.locked_size ??
+			(shape === "vertical" ? `${height}x${width}` : encode.resolution),
 	};
 }
 

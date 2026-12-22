@@ -327,11 +327,11 @@ describe("federation encoder bundle — the host's saved format settings", () =>
 			readFileSync(join(ROOT, "packages", "i18n", "messages", "en.json"), "utf8"),
 		) as Record<string, string>;
 		const vertical = document.querySelector<HTMLElement>('[data-testid="picture-shape-vertical"]');
-		const reason = document.querySelector('[data-testid="picture-shape-vertical-reason"]');
+		const reason = document.querySelector('[data-testid="picture-shape-reason"]');
 
 		expect(vertical?.getAttribute("aria-disabled")).toBe("true");
 		expect(reason?.textContent?.trim()).toBe(
-			catalog["live.encoder.pictureShape.verticalNeedsOneCamera"],
+			catalog["live.encoder.pictureShape.needsOneCamera"],
 		);
 		expect(vertical?.getAttribute("aria-describedby")).toBe(reason?.id);
 

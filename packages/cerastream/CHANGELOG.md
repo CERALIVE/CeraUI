@@ -33,6 +33,9 @@ the same gates without the tag-push-only CeraUI refresh notification.
 
 ## [Unreleased] - schema 0.36.0
 
+- `start` takes an optional third argument `timeoutMs`, the limit of that one
+  request. Absent keeps `requestTimeoutMs`. A match-feed Start without a
+  `locked_size` needs it, because the engine waits for a picture to measure.
 - `start` accepts `source_orientation` (`landscape`, `portrait`,
   `sourceOrientationSchema`), positional Start element 15, sent only when the
   running engine lists `SOURCE_ORIENTATION_FEATURE` (`source-orientation`). It

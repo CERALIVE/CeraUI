@@ -133,8 +133,10 @@ import {
 import {
 	defaultArmedStreamMarkerDeps,
 	followLiveAudio,
+	type HeldSize,
 	launchedStreamToken,
 	noteLaunchedEngineAttempt,
+	noteLaunchedShape,
 	pinnedLaunchedAudio,
 	readArmedStreamMarker,
 } from "./armed-stream-marker.ts";
@@ -235,11 +237,14 @@ import {
 import {
 	ENGINE_CLOSE_DEADLINE_MS,
 	ENGINE_STOP_REQUEST_DEADLINE_MS,
+	PICTURE_MEASURE_ALLOWANCE_MS,
 	RECONFIGURE_DEADLINE_MS,
+	START_PHASE_DEADLINES_MS,
 } from "./start-lifecycle-timing.ts";
 import {
 	assertStreamDispatch,
 	assertStreamLaunchOwnership,
+	currentLaunchLimit,
 	currentStreamLaunchOwner,
 	noteStartSubmitted,
 	registerLaunchRollback,
@@ -1046,7 +1051,18 @@ export class CerastreamBackend implements StreamingBackend {
 					params,
 					config.picture_shape,
 					negotiated.pictureShape,
+					opts.size,
 				);
+				// Only an engine that takes the shape measures, so only now is it known
+				// that this Start needs longer.
+				const measures =
+					params.picture_shape === "match-feed" &&
+					params.locked_size === undefined;
+				if (measures)
+					currentLaunchLimit()?.extend(PICTURE_MEASURE_ALLOWANCE_MS);
+				const startLimitMs = measures
+					? START_PHASE_DEADLINES_MS["start-rpc"] + PICTURE_MEASURE_ALLOWANCE_MS
+					: undefined;
 				params = await this.withSourceOrientation(
 					params,
 					config.source_orientation,
@@ -1232,6 +1248,7 @@ export class CerastreamBackend implements StreamingBackend {
 								? await client.start(
 										{ ...params, attempt_id: attempt.attempt_id },
 										submit,
+										startLimitMs,
 									)
 								: await this.dispatchStart(client, params, submit);
 							const parsed = startResultSchema.parse(reply);
@@ -1292,6 +1309,7 @@ export class CerastreamBackend implements StreamingBackend {
 							? "connect"
 							: "start-rpc";
 					},
+					startLimitMs,
 				);
 				await launchTransaction.runPhase("playing-wait", async () => {
 					if (ownsClient() && this.active && ownsLaunch())
@@ -1310,6 +1328,10 @@ export class CerastreamBackend implements StreamingBackend {
 				if (this.client === client && this.clientEpoch === clientEpoch) {
 					if (attempt !== undefined)
 						noteLaunchedEngineAttempt(attempt.attempt_id);
+					if (params.picture_shape !== undefined) {
+						noteLaunchedShape(params.picture_shape, result.locked_size);
+						this.notePictureNotMatched(params, opts.size);
+					}
 					this.delaySession = {
 						epoch: clientEpoch,
 						authority,
@@ -2576,7 +2598,11 @@ export class CerastreamBackend implements StreamingBackend {
 		const client = await this.deps.connect({
 			...this.deps.connectOptions,
 			autoReconnect: false,
-			requestTimeoutMs: RECONFIGURE_DEADLINE_MS,
+			requestTimeoutMs:
+				RECONFIGURE_DEADLINE_MS +
+				(params.picture_shape === "match-feed"
+					? PICTURE_MEASURE_ALLOWANCE_MS
+					: 0),
 		});
 		try {
 			if (client.hello.instance_id !== bound.instance)
@@ -3282,35 +3308,38 @@ export class CerastreamBackend implements StreamingBackend {
 	/**
 	 * Name the shape on every Start to an engine that takes one, widescreen
 	 * included: only then does the engine lock the size for the whole stream. An
-	 * engine that does not take it starts as today. Vertical needs a single camera,
-	 * so a stream that combines two inputs runs widescreen. Whenever the shape that
-	 * runs is not the saved one, the choice stays saved and one notice says why.
+	 * engine that does not take it starts as today. Every other shape needs a single
+	 * camera, so a stream that combines two inputs runs widescreen. Whenever the
+	 * shape that runs is not the saved one, the choice stays saved and one notice
+	 * says why. A Start that brings a stream back sends the size it had, too.
 	 */
 	private withPictureShape(
 		params: StartParamsWithAudioMode,
-		saved: RuntimeConfig["picture_shape"],
+		shape: RuntimeConfig["picture_shape"],
 		supported: boolean,
+		size: HeldSize | undefined,
 	): StartParamsWithAudioMode {
 		const { bridge } = this.deps;
-		const runs = effectivePictureShape(saved, {
+		const twoCameras = params.composition != null;
+		const runs = effectivePictureShape(shape, {
 			takesShape: supported,
-			twoCameras: params.composition != null,
+			twoCameras,
 		});
-		if (runs === (saved ?? "widescreen")) {
+		if (runs === (size?.saved_picture_shape ?? shape ?? "widescreen")) {
 			if (bridge.notificationExists(PICTURE_SHAPE_NOTICE))
 				bridge.removeNotification(PICTURE_SHAPE_NOTICE);
-		} else if (supported) {
+		} else if (supported && twoCameras) {
 			bridge.notify(
 				PICTURE_SHAPE_NOTICE,
 				"warning",
-				"Vertical needs a single camera, so this stream with two inputs is widescreen. Your choice stays saved.",
+				"The picture shape you chose needs a single camera, so this stream with two inputs is widescreen. Your choice stays saved.",
 				0,
 				true,
 				true,
 				true,
 				"notifications.pictureShapeNeedsOneCamera",
 			);
-		} else {
+		} else if (!supported) {
 			bridge.notify(
 				PICTURE_SHAPE_NOTICE,
 				"warning",
@@ -3322,7 +3351,41 @@ export class CerastreamBackend implements StreamingBackend {
 				"notifications.pictureShapeUnsupported",
 			);
 		}
-		return supported ? { ...params, picture_shape: runs } : params;
+		if (!supported) return params;
+		return {
+			...params,
+			picture_shape: runs,
+			...(size?.locked_size === undefined
+				? {}
+				: { locked_size: size.locked_size }),
+		};
+	}
+
+	/**
+	 * A stream CeraUI started by itself without a picture to match is widescreen.
+	 * Said once it is live, and only when no other reason is on screen already.
+	 */
+	private notePictureNotMatched(
+		params: StartParamsWithAudioMode,
+		size: HeldSize | undefined,
+	): void {
+		const { bridge } = this.deps;
+		if (
+			size?.saved_picture_shape !== "match-feed" ||
+			params.picture_shape === "match-feed" ||
+			bridge.notificationExists(PICTURE_SHAPE_NOTICE)
+		)
+			return;
+		bridge.notify(
+			PICTURE_SHAPE_NOTICE,
+			"warning",
+			"The stream started on its own before your video's shape was known, so it is widescreen. Match the feed stays saved for the next start.",
+			0,
+			true,
+			true,
+			true,
+			"notifications.pictureShapeNotMatched",
+		);
 	}
 
 	/**

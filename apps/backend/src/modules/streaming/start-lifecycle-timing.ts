@@ -20,6 +20,14 @@ export const START_PHASE_DEADLINES_MS: Readonly<
 	"playing-wait": 5_000,
 };
 
+/**
+ * What a match-the-feed Start or live change may take on top of its limit: the
+ * engine waits this long for a picture to measure. Passed per request, so no
+ * other Start or change waits longer. One that sends `locked_size` measures
+ * nothing.
+ */
+export const PICTURE_MEASURE_ALLOWANCE_MS = 5_000;
+
 export const STOP_DEADLINE_MS = 12_000;
 
 /**

@@ -64,6 +64,7 @@ const TERMINAL_NOTIFICATION_KEYS: Readonly<Record<StartFailureClass, string>> =
 		mutation_blocked: "notifications.streamStartMutationBlockedFailed",
 		capture_source_unavailable:
 			"notifications.streamStartCaptureSourceUnavailableFailed",
+		no_picture_to_match: "notifications.streamStartNoPictureToMatchFailed",
 		update_in_progress: "notifications.streamStartUpdateInProgressFailed",
 	};
 
@@ -143,6 +144,8 @@ const TERMINAL_FALLBACK_MESSAGES: Partial<Record<StartFailureClass, string>> = {
 		"Stream failed to start: a modem change couldn't be confirmed. Open Network and resolve it under Cellular.",
 	capture_source_unavailable:
 		"Stream failed to start: the video input could not be used. Check the camera and cable, then start again.",
+	no_picture_to_match:
+		"Stream failed to start: there is no video to match yet. Start sending video, or choose another picture shape, then start again.",
 	update_in_progress:
 		"Stream failed to start: a software update is being installed and can't be interrupted. Try again once it finishes.",
 };

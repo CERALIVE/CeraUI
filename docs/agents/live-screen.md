@@ -467,15 +467,16 @@ must keep that ABI.
 
 - `encoder-picture-shape` sits beside Resolution and renders only on an engine
   that lists `picture-shape`; anywhere else it has zero nodes. Its radio group
-  offers Widescreen and Vertical (`picture-shape-<shape>`) for every source,
-  network inputs included. A saved `match-feed` is kept and offered later.
+  offers Widescreen, Vertical and Match the feed (`picture-shape-<shape>`) for
+  every source, network inputs included. While Match the feed is selected its
+  own hint (`picture-shape-hint`) says that video has to be coming in first.
 - The dialog shows the shape the stream runs (`effectivePictureShape` from
   `@ceraui/rpc`). With a two-camera composition saved, Widescreen is selected
-  and Vertical stays visible with `aria-disabled` and the reason
-  `picture-shape-vertical-reason`, tied to it by `aria-describedby`; a saved
-  Vertical stays saved, and an untouched Save does not rewrite it. Where the
-  engine takes the shape, the backend refuses an explicit Vertical beside two
-  cameras and a layout over a running Vertical with
+  and the other two stay visible with `aria-disabled` and one shared reason
+  `picture-shape-reason`, tied to both by `aria-describedby`; the saved choice
+  stays saved, and an untouched Save does not rewrite it. Where the engine takes
+  the shape, the backend refuses either of them beside two cameras and a layout
+  over a stream running one with
   `picture_shape_needs_one_camera`; the layout card and the encoder save show
   its keyed copy. Editing a layout that already runs is never refused. A
   federated mount passes the host's saved `config.composition` as the dialog's
@@ -490,9 +491,15 @@ must keep that ABI.
   runs. It never predicts `willTryUntouched` for a shape other than widescreen
   or for two cameras, because that picture is re-encoded.
 - While live, `LiveSummaryStrip` names a shaped stream by its engine `tier`, so
-  1080x1920 reads "1080p vertical", never 1440p. An open preview that gets a new
+  1080x1920 reads "1080p vertical", never 1440p. A stream that matches the feed
+  reads as the exact size the engine locked, 1440x1080, because no preset names
+  it. An open preview that gets a new
   `codec-config` on the same socket closes its decoder or media source and
   resizes, without reconnecting.
+- A Start refused with `no_picture_to_match` leaves the stream stopped and the
+  choice saved. Its text names both ways forward, start sending video or pick
+  another shape, and arrives as an announced notice. A live Apply refused for the
+  same reason says so in the apply status and the stream keeps its picture.
 
 #### The Source card's camera orientation [EXISTS]
 

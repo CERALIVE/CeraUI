@@ -714,8 +714,12 @@ export function deriveActiveSummary(
 				config?.pipeline)
 			: (config?.source ?? config?.selected_video_input ?? config?.pipeline);
 
-	// A shaped stream names its tier: 1080x1920 is 1080p vertical, never 1440p.
-	const tier = activeEncode?.tier;
+	// A shaped stream names its tier: 1080x1920 is 1080p vertical, never 1440p. A
+	// matched one names the size the engine locked, which no tier describes.
+	const tier =
+		activeEncode?.picture_shape === "match-feed"
+			? undefined
+			: activeEncode?.tier;
 	const resolution = live
 		? tier !== undefined
 			? (normalizeResolutionToRung(tier) ?? tier)

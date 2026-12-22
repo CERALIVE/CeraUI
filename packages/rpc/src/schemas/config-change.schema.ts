@@ -86,6 +86,9 @@ export const CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT = 'teardown_timeout';
  */
 export const CONFIG_CHANGE_REASON_STOPPED = 'stopped';
 
+/** The engine's reason for a change to match the feed that found no picture to measure. */
+export const CONFIG_CHANGE_REASON_NO_PICTURE = 'no-picture-to-match';
+
 /** CeraUI's own reason for a transaction that outlived the declared bound. */
 export const CONFIG_CHANGE_REASON_DEADLINE = 'change_deadline_exceeded';
 
@@ -123,6 +126,8 @@ export const configChangeResultSchema = z.discriminatedUnion('result', [
 		attemptId: z.string(),
 		// A receipt proves the save, not that the stream is still on air.
 		confirmation: z.literal('saved').optional(),
+		// The size ("WxH") the engine locked with this change, when it named one.
+		lockedSize: z.string().optional(),
 	}),
 	z.object({ result: z.literal('reverted'), attemptId: z.string(), reason: z.string().optional() }),
 	z.object({

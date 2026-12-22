@@ -8,13 +8,14 @@ import { endStream, ensureAuthenticated, navigateTo } from "./helpers/index.js";
  * Picture shape on an engine that advertises `picture-shape` (caps-full). The
  * control is read through the accessibility tree and driven by keyboard only:
  * pick vertical, save, start, and the Live summary names the running size by
- * its tier and shape. A two-camera layout keeps vertical visible but
- * unavailable, announced with its reason.
+ * its tier and shape. A two-camera layout keeps every other shape visible but
+ * unavailable, announced with the reason.
  */
 
 const TITLE = en["live.encoder.pictureShape.title"];
 const WIDESCREEN = en["live.encoder.pictureShape.widescreen"];
 const VERTICAL = en["live.encoder.pictureShape.vertical"];
+const MATCH_FEED = en["live.encoder.pictureShape.match-feed"];
 
 test.use({ backendScenario: "caps-full" });
 
@@ -54,6 +55,7 @@ test.describe("picture shape", () => {
 			- radiogroup "${TITLE}":
 			  - radio "${WIDESCREEN}" [checked]
 			  - radio "${VERTICAL}"
+			  - radio "${MATCH_FEED}"
 		`);
 
 		await group.getByRole("radio", { name: VERTICAL }).focus();
@@ -92,7 +94,7 @@ test.describe("picture shape", () => {
 		).toBeChecked();
 	});
 
-	test("with two cameras, vertical is announced as unavailable together with its reason", async ({
+	test("with two cameras, every shape but widescreen is announced as unavailable together with its reason", async ({
 		page,
 		backendRpc,
 	}) => {
@@ -100,17 +102,16 @@ test.describe("picture shape", () => {
 			composition: { layout: "pip-top-right", secondary_input_id: "hdmi" },
 		});
 		const dialog = await openEncoder(page);
-		const vertical = dialog
-			.getByRole("radiogroup", { name: TITLE })
-			.getByRole("radio", { name: VERTICAL });
-
-		await expect(vertical).toHaveAttribute("aria-disabled", "true");
-		await expect(vertical).toHaveAccessibleDescription(
-			en["live.encoder.pictureShape.verticalNeedsOneCamera"],
-		);
-		await vertical.focus();
-		await page.keyboard.press("Enter");
-		await expect(vertical).not.toBeChecked();
+		for (const name of [VERTICAL, MATCH_FEED]) {
+			const option = dialog.getByRole("radiogroup", { name: TITLE }).getByRole("radio", { name });
+			await expect(option).toHaveAttribute("aria-disabled", "true");
+			await expect(option).toHaveAccessibleDescription(
+				en["live.encoder.pictureShape.needsOneCamera"],
+			);
+			await option.focus();
+			await page.keyboard.press("Enter");
+			await expect(option).not.toBeChecked();
+		}
 	});
 
 	// A network input is re-encoded to the shape like any camera, so Live names it

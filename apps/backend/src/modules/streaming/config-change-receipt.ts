@@ -214,7 +214,13 @@ export async function recoverConfigChangeReceipt(
 		}
 		if (receipt?.status === "settled") {
 			const installed = receipt.phase === "applied";
-			finish(marker, key, { installed });
+			finish(
+				marker,
+				key,
+				installed
+					? { installed, lockedSize: receipt.locked_size }
+					: { installed },
+			);
 			return installed ? "persisted_candidate" : "retained_previous";
 		}
 	} catch (error) {
@@ -238,7 +244,11 @@ export async function finishLiveConfigChange(
 	if (marker === undefined || key === undefined) {
 		if (outcome.result === "applied") {
 			const write = compositionCommit();
-			const saved = commitStagedConfigChange(stageId, write);
+			const saved = commitStagedConfigChange(
+				stageId,
+				write,
+				outcome.lockedSize,
+			);
 			if (saved !== undefined && !write.keepSavedComposition)
 				noteIdleConfigSave(saved);
 		} else if (
@@ -257,7 +267,11 @@ export async function finishLiveConfigChange(
 	try {
 		switch (outcome.result) {
 			case "applied":
-				finish(marker, key, { installed: true, write: compositionCommit() });
+				finish(marker, key, {
+					installed: true,
+					write: compositionCommit(),
+					lockedSize: outcome.lockedSize,
+				});
 				return { ...outcome, confirmation: "saved" };
 			case "reverted":
 				finish(marker, key, { installed: false });
@@ -288,7 +302,11 @@ export async function finishLiveConfigChange(
 						marker,
 						key,
 						terminal.phase === "applied"
-							? { installed: true, write: compositionCommit() }
+							? {
+									installed: true,
+									write: compositionCommit(),
+									lockedSize: terminal.locked_size,
+								}
 							: { installed: false },
 					);
 					return terminal.phase === "applied"

@@ -105,6 +105,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	onRuntimeObserved: noteStreamRuntimeObserved,
 	hasRuntimeObservation: hasStreamRuntimeObservation,
 	streamAuthority: () => getStreamingBackend().authorityPeer(),
+	locksPictureSize: () => getStreamingBackend().takesPictureShape(),
 	stopTarget: () => getStreamingBackend().stopTarget(),
 	captureProfileOwner: (request) =>
 		getStreamingBackend().captureProfileOwner(request),

@@ -67,6 +67,8 @@
 		"src/tests/uplink-steering-mark-layout.test.ts",
 		"src/tests/uplink-steering-rename-kernel.test.ts",
 		"src/tests/saved-login-bind-kernel.test.ts",
+		"src/tests/match-feed.test.ts",
+		"src/tests/mock-match-feed.test.ts",
 		"test-harness/live-engine-restart.ts"
 	],
 	"exclude": []

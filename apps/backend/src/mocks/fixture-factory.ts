@@ -276,6 +276,29 @@ const POCKET3_DEVICE_MODES = {
 	},
 } satisfies MockDeviceModes;
 
+// The feed-4x3 scenario: the default HDMI input plus the RØDE dongle carrying a
+// 4:3 picture, so a match-feed Start locks a size no fixed shape has.
+const FEED_4X3_DEVICE_MODES = {
+	...DEFAULT_DEVICE_MODES,
+	usb: {
+		kind: "uvc_h264",
+		modes: [
+			{
+				width: 1440,
+				height: 1080,
+				framerates: [30],
+				media_type: "video/x-h264",
+			},
+			{
+				width: 960,
+				height: 720,
+				framerates: [30],
+				media_type: "video/x-h264",
+			},
+		],
+	},
+} satisfies MockDeviceModes;
+
 // Realistic per-device display names keyed by list-devices input_id. Consumed ONLY
 // by the streaming provider's expandDeviceModes() to name the list-devices result
 // (the device_modes fold drops display_name entirely — a group is {kind, modes}).
@@ -427,6 +450,11 @@ export function buildMockPocket3DeviceModes(
 		...structuredClone(POCKET3_DEVICE_MODES),
 		...overrides,
 	});
+}
+
+/** Build the feed-4x3 `device_modes` map (HDMI + a RØDE carrying a 4:3 picture). */
+export function buildMockFeed4x3DeviceModes(): MockDeviceModes {
+	return mockDeviceModesSchema.parse(structuredClone(FEED_4X3_DEVICE_MODES));
 }
 
 const DEFAULT_STREAM_SOURCE = {

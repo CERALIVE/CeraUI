@@ -82,6 +82,7 @@ import {
 import {
 	ENGINE_TRANSITION_STOP_DEADLINE_MS,
 	LOSS_HANDOFF_BOUND_MS,
+	PICTURE_MEASURE_ALLOWANCE_MS,
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "./start-lifecycle-timing.ts";
@@ -102,6 +103,7 @@ import {
 } from "./stream-session-ownership.ts";
 import { streamSessionProductionDeps } from "./stream-session-production.ts";
 import {
+	type LaunchLimit,
 	runStartWithRetry,
 	type StartRetryDiagnostic,
 } from "./stream-start-retry.ts";
@@ -138,6 +140,7 @@ export type StreamLaunchContext = {
 	readonly generation: number;
 	readonly origin: StreamLaunchOrigin;
 	readonly cancelled: () => boolean;
+	readonly limit?: LaunchLimit;
 	readonly assertDispatch?: (rejected?: StreamStartFailure) => void;
 	startSubmitted?: boolean;
 	readonly registerRollback?: (rollback: LaunchRollback) => void;
@@ -203,6 +206,8 @@ export type EngineConfigChangeOutcome =
 			readonly phase: Exclude<ConfigChangePhase, "applying">;
 			readonly reason?: string;
 			readonly legacyReply?: true;
+			/** The size this terminal left on air, as the reply names it. */
+			readonly lockedSize?: string;
 	  }
 	| {
 			readonly phase: "rejected";
@@ -264,6 +269,8 @@ export type StreamSessionOrchestratorDeps = {
 		current: () => boolean,
 		stageId?: string,
 	) => Promise<EngineConfigChangeOutcome | undefined>;
+	/** The running stream's engine locks its size, so a change's reply names one. */
+	readonly locksPictureSize?: () => boolean;
 	readonly publishConfigChangePhase?: (event: ConfigChangeState) => void;
 	readonly scheduleTimeout?: (
 		callback: () => void,
@@ -394,6 +401,7 @@ type ActiveAttempt = {
 
 type ActiveConfigChange = {
 	readonly attemptId: string;
+	readonly deadlineMs: number;
 	admitted: boolean;
 	settled: boolean;
 	readonly settle: (outcome: EngineConfigChangeOutcome) => void;
@@ -413,6 +421,8 @@ type QueuedStop = {
 export type ProfileRestart = {
 	readonly stopped: Promise<StopResult>;
 	readonly current: () => boolean;
+	/** It ended a stream that ran, not a Start still on its way. */
+	readonly endedStream: boolean;
 	/** The newest switch's restart returned: this release grants nothing more. */
 	readonly retire: () => void;
 };
@@ -1563,7 +1573,7 @@ export function createStreamSessionOrchestrator(
 
 		const launchResult = await runStartWithRetry({
 			attemptId,
-			launch: (launchNumber) => {
+			launch: (launchNumber, limit) => {
 				attempt.retirement?.finish();
 				confirmedSource = undefined;
 				acceptedProfile = undefined;
@@ -1573,6 +1583,7 @@ export function createStreamSessionOrchestrator(
 					attemptId,
 					generation: attempt.generation,
 					origin: request.origin,
+					limit,
 					...(profileRestart !== undefined && { profileRestart }),
 					assertDispatch: (rejected) => {
 						const stale = context.cancelled();
@@ -1840,7 +1851,8 @@ export function createStreamSessionOrchestrator(
 		const attemptId = activeChange?.attemptId;
 		const parkedBy = stream;
 		const owner = ownership.capture();
-		const budgetMs = reconfigureDeadlineMs + stopDeadlineMs;
+		const budgetMs =
+			(activeChange?.deadlineMs ?? reconfigureDeadlineMs) + stopDeadlineMs;
 
 		const timer = scheduleTimeout(() => {
 			// Settle the waiter even when its owner moved: it must never strand.
@@ -3181,8 +3193,12 @@ export function createStreamSessionOrchestrator(
 		const observed = new Promise<EngineConfigChangeOutcome>((resolve) => {
 			settleObserved = resolve;
 		});
+		const deadlineMs =
+			reconfigureDeadlineMs +
+			(delta.picture_shape === "match-feed" ? PICTURE_MEASURE_ALLOWANCE_MS : 0);
 		const change: ActiveConfigChange = {
 			attemptId,
+			deadlineMs,
 			admitted: false,
 			settled: false,
 			// The verdict is the engine's, even after a Stop took the lifecycle.
@@ -3207,7 +3223,7 @@ export function createStreamSessionOrchestrator(
 						reason: CONFIG_CHANGE_REASON_DEADLINE,
 						local: true,
 					}),
-				reconfigureDeadlineMs,
+				deadlineMs,
 			);
 		});
 
@@ -3243,6 +3259,15 @@ export function createStreamSessionOrchestrator(
 		let outcome: Settlement;
 		try {
 			outcome = await Promise.race([observed, dispatched, deadline]);
+			// The engine's event names no size; its reply to this same attempt does.
+			if (
+				outcome.phase === "applied" &&
+				outcome.lockedSize === undefined &&
+				deps.locksPictureSize?.() === true
+			) {
+				const reply = await Promise.race([dispatched, deadline]);
+				if (reply.phase === "applied") outcome = reply;
+			}
 		} finally {
 			if (timer !== undefined) cancelTimeout(timer);
 			if (activeChange === change) activeChange = undefined;
@@ -3277,7 +3302,13 @@ export function createStreamSessionOrchestrator(
 				case "rejected":
 					return { result: "rejected", reason: outcome.reason };
 				case "applied":
-					return { result: "applied", attemptId };
+					return {
+						result: "applied",
+						attemptId,
+						...(outcome.lockedSize === undefined
+							? {}
+							: { lockedSize: outcome.lockedSize }),
+					};
 				case "reverted":
 					return { result: "reverted", attemptId, ...reason };
 				case "rollback_failed":
@@ -3392,6 +3423,7 @@ export function createStreamSessionOrchestrator(
 				restart: {
 					stopped,
 					current,
+					endedStream: cut === undefined,
 					retire: () => {
 						spent = true;
 					},

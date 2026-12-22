@@ -39,12 +39,12 @@ function stubLL(): Readonly<Record<MessageKey, MessageFn>> {
 	return {
 		"live.encoder.deviceModeUnsupported": () => DEVICE_MODE_COPY,
 		"notifications.saveFailed": () => GENERIC_COPY,
-		"live.encoder.pictureShape.verticalNeedsOneCamera": () => ONE_CAMERA_COPY,
+		"live.encoder.pictureShape.needsOneCamera": () => ONE_CAMERA_COPY,
 		"live.encoder.pictureShape.unsupported": () => SHAPE_UNSUPPORTED_COPY,
 	} as unknown as Readonly<Record<MessageKey, MessageFn>>;
 }
 
-const ONE_CAMERA_COPY = "vertical needs one camera copy";
+const ONE_CAMERA_COPY = "needs one camera copy";
 const SHAPE_UNSUPPORTED_COPY = "shape unsupported copy";
 
 describe("encoderSaveErrorMessage", () => {

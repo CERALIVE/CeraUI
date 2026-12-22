@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 /**
- * EncoderDialog — Picture shape (widescreen or vertical).
+ * EncoderDialog — Picture shape (widescreen, vertical or match the feed).
  *
  * Offered only when the engine advertises `picture-shape`: anywhere else the
  * control renders zero nodes, because nothing would apply the choice. With a
- * two-camera layout vertical is visible but unavailable, with the reason on
- * screen and tied to the option for a screen reader.
+ * two-camera layout every shape but widescreen is visible and unavailable, with
+ * the reason on screen and tied to the option for a screen reader.
  */
 import type {
 	CapabilitiesMessage,
 	CaptureStreamSource,
+	PictureShape,
 	SourcesMessage,
 } from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
@@ -90,7 +91,7 @@ const draft: EncoderConfig = {
 const q = (testid: string): HTMLElement | null =>
 	document.body.querySelector(`[data-testid="${testid}"]`);
 
-function option(shape: "widescreen" | "vertical"): HTMLElement {
+function option(shape: PictureShape): HTMLElement {
 	const element = q(`picture-shape-${shape}`);
 	if (!element) throw new Error(`${shape} option not rendered`);
 	return element;
@@ -201,8 +202,12 @@ describe("EncoderDialog — Picture shape", () => {
 		expect(option("vertical").textContent?.trim()).toBe(
 			en.live.encoder.pictureShape.vertical,
 		);
+		expect(option("match-feed").textContent?.trim()).toBe(
+			en.live.encoder.pictureShape["match-feed"],
+		);
 		expect(option("vertical").getAttribute("aria-checked")).toBe("true");
 		expect(option("widescreen").getAttribute("aria-checked")).toBe("false");
+		expect(option("match-feed").getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("seeds widescreen when nothing was saved, and an untouched Save writes no shape", async () => {
@@ -224,39 +229,54 @@ describe("EncoderDialog — Picture shape", () => {
 		);
 	});
 
-	it("puts a picked vertical on the draft", async () => {
-		const onSave = open();
-		await fireEvent.click(option("vertical"));
-		flushSync();
-		expect(option("vertical").getAttribute("aria-checked")).toBe("true");
+	it.each(["vertical", "match-feed"] as const)(
+		"puts a picked %s on the draft",
+		async (shape) => {
+			const onSave = open();
+			await fireEvent.click(option(shape));
+			flushSync();
+			expect(option(shape).getAttribute("aria-checked")).toBe("true");
 
-		await save();
-		expect(onSave.mock.calls[0]?.[0]).toMatchObject({
-			pictureShape: "vertical",
-			applyNow: false,
-		});
+			await save();
+			expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+				pictureShape: shape,
+				applyNow: false,
+			});
+		},
+	);
+
+	it("says that video must arrive first only while Match the feed is picked", async () => {
+		open();
+		const hint = () => q("picture-shape-hint")?.textContent?.trim();
+		expect(hint()).toBe(en.live.encoder.pictureShape.hint);
+		await fireEvent.click(option("match-feed"));
+		flushSync();
+		expect(hint()).toBe(en.live.encoder.pictureShape.matchFeedHint);
 	});
 
-	it("with a two-camera layout, vertical is unavailable and says why", async () => {
-		reactiveConfig.value = {
-			composition: { layout: "pip-top-right", secondary_input_id: "cam-2" },
-		} as never;
-		const onSave = open();
+	it.each(["vertical", "match-feed"] as const)(
+		"with a two-camera layout, %s is unavailable and says why",
+		async (shape) => {
+			reactiveConfig.value = {
+				composition: { layout: "pip-top-right", secondary_input_id: "cam-2" },
+			} as never;
+			const onSave = open();
 
-		const vertical = option("vertical");
-		expect(vertical.getAttribute("aria-disabled")).toBe("true");
-		const reason = q("picture-shape-vertical-reason");
-		expect(reason?.textContent?.trim()).toBe(
-			en.live.encoder.pictureShape.verticalNeedsOneCamera,
-		);
-		expect(vertical.getAttribute("aria-describedby")).toBe(reason?.id);
+			const blocked = option(shape);
+			expect(blocked.getAttribute("aria-disabled")).toBe("true");
+			const reason = q("picture-shape-reason");
+			expect(reason?.textContent?.trim()).toBe(
+				en.live.encoder.pictureShape.needsOneCamera,
+			);
+			expect(blocked.getAttribute("aria-describedby")).toBe(reason?.id);
 
-		await fireEvent.click(vertical);
-		flushSync();
-		expect(vertical.getAttribute("aria-checked")).toBe("false");
-		await save();
-		expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
-	});
+			await fireEvent.click(blocked);
+			flushSync();
+			expect(blocked.getAttribute("aria-checked")).toBe("false");
+			await save();
+			expect(onSave.mock.calls[0]?.[0].pictureShape).toBeUndefined();
+		},
+	);
 
 	it("a shape changed while live asks when to apply it", async () => {
 		state.streaming = true;
@@ -345,6 +365,13 @@ describe("EncoderDialog — the route line reads the shape that runs", () => {
 			"a saved vertical alone is re-encoded",
 			["picture-shape", ...CAMERA_STREAM],
 			"vertical",
+			undefined,
+			"sameFormatFixed",
+		],
+		[
+			"a saved match the feed alone is re-encoded",
+			["picture-shape", ...CAMERA_STREAM],
+			"match-feed",
 			undefined,
 			"sameFormatFixed",
 		],

@@ -225,6 +225,13 @@ production route, contract or procedure changes:
   The mock preview server keeps the last `start` frame it received
   (`lastPreviewStart`, read like `lastStartParams`); it still serves its one
   recorded picture.
+- The `feed-4x3` scenario is `caps-full` with a USB camera that captures 4:3
+  only (1440x1080 and 960x720). A match-feed Start on it locks that shape's size
+  and `active_encode` reports it until the stream stops. A network input has no
+  picture in the mock, so matching one is refused with `no-picture-to-match`; a
+  refused mock Start reports the engine idle, as a real one does. The mock engine
+  applies only layout changes live, so a live shape change needs the scripted
+  engine of `match-feed.test.ts`.
 - `setMockDeviceAttached("audio_<card>", attached)` unplugs or replugs an audio
   card: it leaves `getMockAudioDevices()`, so the audio sources and the engine
   registry drop it together, and clients hear it on `status` (`asrcs`,

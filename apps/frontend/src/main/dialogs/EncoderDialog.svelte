@@ -114,6 +114,7 @@ import {
 	Cable,
 	Columns3,
 	Cpu,
+	Proportions,
 	Radio,
 	RectangleHorizontal,
 	RectangleVertical,
@@ -250,6 +251,7 @@ const twoCameras = $derived(
 const PICTURE_SHAPES = [
 	{ shape: 'widescreen', icon: RectangleHorizontal },
 	{ shape: 'vertical', icon: RectangleVertical },
+	{ shape: 'match-feed', icon: Proportions },
 ] as const;
 const platformCaps = $derived(capabilities?.platform ?? platformCapsForHardware(hardware));
 // Bitrate clamps to the board's real window (encoder.bitrate_range), falling
@@ -1086,8 +1088,9 @@ function handleSave() {
 
 			<!-- Picture shape, beside Resolution and for every source, network inputs
 			     included. Only an engine that advertises it gets the control (zero nodes
-			     otherwise). Vertical beside two cameras stays visible, unavailable, with
-			     its reason on screen and tied to the option. -->
+			     otherwise). Beside two cameras every shape but widescreen stays visible,
+			     unavailable, with the reason on screen and tied to the option. On a phone
+			     Match the feed takes a row of its own, so no language is cut. -->
 			{#if pictureShapeOffered}
 				<div class="space-y-2" data-testid="encoder-picture-shape">
 					<div class="flex items-center justify-between gap-2">
@@ -1106,7 +1109,7 @@ function handleSave() {
 						/>
 					</div>
 					<div
-						class="bg-card/40 grid grid-cols-2 gap-1.5 rounded-lg border p-1"
+						class="bg-card/40 grid grid-cols-2 gap-1.5 rounded-lg border p-1 sm:grid-cols-3"
 						aria-label={m["live.encoder.pictureShape.title"]()}
 						role="radiogroup"
 					>
@@ -1117,9 +1120,9 @@ function handleSave() {
 							<button
 								type="button"
 								aria-checked={checked}
-								aria-describedby={blocked ? `picture-shape-${shape}-reason` : undefined}
+								aria-describedby={blocked ? 'picture-shape-reason' : undefined}
 								aria-disabled={blocked ? 'true' : undefined}
-								class="flex min-h-[44px] items-center justify-center gap-2 rounded-md px-2 py-2 text-xs font-medium transition-colors motion-reduce:transition-none {checked
+								class="flex min-h-[44px] items-center justify-center gap-2 rounded-md px-2 py-2 text-xs font-medium transition-colors last:col-span-2 motion-reduce:transition-none sm:last:col-span-1 {checked
 									? 'bg-primary/10 text-primary ring-primary ring-1'
 									: blocked
 										? 'text-muted-foreground cursor-not-allowed opacity-60'
@@ -1137,13 +1140,17 @@ function handleSave() {
 					{#if twoCameras}
 						<p
 							class="text-muted-foreground text-xs"
-							data-testid="picture-shape-vertical-reason"
-							id="picture-shape-vertical-reason"
+							data-testid="picture-shape-reason"
+							id="picture-shape-reason"
 						>
-							{m["live.encoder.pictureShape.verticalNeedsOneCamera"]()}
+							{m["live.encoder.pictureShape.needsOneCamera"]()}
 						</p>
 					{:else}
-						<p class="text-muted-foreground text-xs">{m["live.encoder.pictureShape.hint"]()}</p>
+						<p class="text-muted-foreground text-xs" data-testid="picture-shape-hint">
+							{localPictureShape === 'match-feed'
+								? m["live.encoder.pictureShape.matchFeedHint"]()
+								: m["live.encoder.pictureShape.hint"]()}
+						</p>
 					{/if}
 				</div>
 			{/if}

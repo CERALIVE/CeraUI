@@ -16,6 +16,8 @@ const LL = {
 		"The engine stopped responding.",
 	"live.encoder.applyPhase.reasonRejected": () =>
 		"The device could not use those settings.",
+	"live.encoder.applyPhase.reasonNoPictureToMatch": () =>
+		"There is no video to match.",
 	"live.encoder.applyPhase.reasonUnknown": () => "Check the system logs.",
 	"notifications.saveFailed": () => "Save failed",
 	"notifications.saved": () => "Saved",
@@ -134,6 +136,9 @@ describe("config-change operator copy", () => {
 		expect(keyOf("reverted")).toBe("live.encoder.applyPhase.reasonUnknown");
 		expect(keyOf("reverted", "change_rejected")).toBe(
 			"live.encoder.applyPhase.reasonRejected",
+		);
+		expect(keyOf("reverted", "no-picture-to-match")).toBe(
+			"live.encoder.applyPhase.reasonNoPictureToMatch",
 		);
 		expect(keyOf("rollback_failed", "teardown_timeout")).toBe(
 			"live.encoder.applyPhase.reasonTeardownTimeout",

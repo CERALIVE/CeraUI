@@ -2,6 +2,7 @@ import type { MessageFn, MessageKey } from "@ceraui/i18n/svelte";
 import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
+	CONFIG_CHANGE_REASON_NO_PICTURE,
 	CONFIG_CHANGE_REASON_REJECTED,
 	CONFIG_CHANGE_REASON_STOPPED,
 	CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT,
@@ -46,6 +47,8 @@ function reasonKey(reason: string | undefined) {
 		return "live.encoder.applyPhase.reasonEngineLost";
 	if (reason === CONFIG_CHANGE_REASON_REJECTED)
 		return "live.encoder.applyPhase.reasonRejected";
+	if (reason === CONFIG_CHANGE_REASON_NO_PICTURE)
+		return "live.encoder.applyPhase.reasonNoPictureToMatch";
 	return "live.encoder.applyPhase.reasonUnknown";
 }
 
