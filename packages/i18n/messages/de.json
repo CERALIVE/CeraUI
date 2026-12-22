@@ -2786,7 +2786,6 @@
 	"live.source.orientation.unavailable": "Dieses Kameraformat hat keinen Modus in dieser Ausrichtung.",
 	"live.encoder.pictureShape.tooltip": "Was die Zuschauer sehen. Wie die Kamera aufnimmt, legt ihre Ausrichtung unter Quelle fest.",
 	"live.summary.cameraCapture": "Kamera {resolution} mit {framerate} fps",
-	"live.startFailure.sourceOrientation": "Die Kamera hat in der gewählten Ausrichtung keinen Modus mit dieser Auflösung und Bildrate.",
 	"live.preview.unavailable.orientationUnavailable.title": "Vorschau kann diese Ausrichtung nicht nutzen",
 	"live.preview.unavailable.orientationUnavailable.body": "Die Kamera hat in der gewählten Ausrichtung keinen Modus mit dieser Auflösung und Bildrate. Wähle die andere Ausrichtung oder ein anderes Format.",
 	"notifications.sourceOrientationUnsupported": "Dieses Gerät kann die Kamera noch nicht in der gewählten Ausrichtung öffnen, daher nimmt sie wie bisher auf. Deine Auswahl bleibt gespeichert.",

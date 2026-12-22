@@ -2786,7 +2786,6 @@
 	"live.source.orientation.unavailable": "कैमरे के इस फ़ॉर्मैट में उस ओरिएंटेशन का कोई मोड नहीं है।",
 	"live.encoder.pictureShape.tooltip": "दर्शकों को क्या मिलता है। कैमरा कैसे कैप्चर करता है, यह स्रोत में उसका ओरिएंटेशन तय करता है।",
 	"live.summary.cameraCapture": "कैमरा {resolution} पर {framerate} fps",
-	"live.startFailure.sourceOrientation": "चुने गए ओरिएंटेशन में इस रिज़ॉल्यूशन और फ़्रेम रेट पर कैमरे का कोई मोड नहीं है।",
 	"live.preview.unavailable.orientationUnavailable.title": "पूर्वावलोकन यह ओरिएंटेशन इस्तेमाल नहीं कर सकता",
 	"live.preview.unavailable.orientationUnavailable.body": "चुने गए ओरिएंटेशन में इस रिज़ॉल्यूशन और फ़्रेम रेट पर कैमरे का कोई मोड नहीं है। दूसरा ओरिएंटेशन या कोई दूसरा फ़ॉर्मैट चुनें।",
 	"notifications.sourceOrientationUnsupported": "यह डिवाइस अभी कैमरे को आपके चुने ओरिएंटेशन में नहीं खोल सकता, इसलिए वह पहले की तरह कैप्चर करता है। आपकी पसंद सहेजी रहती है।",

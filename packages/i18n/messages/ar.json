@@ -2846,7 +2846,6 @@
 	"live.source.orientation.unavailable": "لا يحتوي تنسيق الكاميرا هذا على أي وضع بهذا الاتجاه.",
 	"live.encoder.pictureShape.tooltip": "ما يراه المشاهدون. طريقة التقاط الكاميرا يحددها اتجاهها ضمن المصدر.",
 	"live.summary.cameraCapture": "الكاميرا {resolution} بمعدل {framerate} إطارًا/ث",
-	"live.startFailure.sourceOrientation": "لا تملك الكاميرا أي وضع بالاتجاه الذي اخترته بهذه الدقة ومعدل الإطارات.",
 	"live.preview.unavailable.orientationUnavailable.title": "لا يمكن للمعاينة استخدام هذا الاتجاه",
 	"live.preview.unavailable.orientationUnavailable.body": "لا تملك الكاميرا أي وضع بالاتجاه الذي اخترته بهذه الدقة ومعدل الإطارات. اختر الاتجاه الآخر أو تنسيقًا آخر.",
 	"notifications.sourceOrientationUnsupported": "لا يستطيع هذا الجهاز بعدُ فتح الكاميرا بالاتجاه الذي اخترته، لذا تلتقط كما كانت من قبل. يبقى اختيارك محفوظًا.",

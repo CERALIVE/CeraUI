@@ -61,9 +61,9 @@ describe("a refused camera orientation", () => {
 			false,
 			true,
 		);
-		expect(copy.step).toBe("openSetup");
-		expect(copy.message).toContain(
-			"The camera has no mode in the orientation you chose at this resolution and frame rate.",
-		);
+		expect(copy).toEqual({
+			step: "openSetup",
+			message: en.notifications.streamStartSourceOrientationUnavailableFailed,
+		});
 	});
 });

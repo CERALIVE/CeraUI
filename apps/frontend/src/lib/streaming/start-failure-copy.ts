@@ -73,8 +73,6 @@ function classReason(failure: StartFailureCopyInput): string {
 			return m["live.startFailure.relayFamily"]();
 		if (failure.code === "relay_prepare_failed")
 			return m["live.startFailure.relayPrepare"]();
-		if (failure.code === "source_orientation_unavailable")
-			return m["live.startFailure.sourceOrientation"]();
 	}
 	if (
 		failure.class === "capture_source_unavailable" &&
@@ -107,6 +105,13 @@ export function startFailureMessage(
 		return {
 			step: undefined,
 			message: m["notifications.streamStartNoPictureToMatchFailed"](),
+		};
+	// Says itself what to choose; the button opens the place for it.
+	if (failure.code === "source_orientation_unavailable")
+		return {
+			step: "openSetup" as const,
+			message:
+				m["notifications.streamStartSourceOrientationUnavailableFailed"](),
 		};
 	const reason = classReason(failure);
 	const next = startFailureNextStep(failure, repeated, admitted);

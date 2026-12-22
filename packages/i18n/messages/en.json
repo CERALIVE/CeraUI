@@ -2786,7 +2786,6 @@
 	"live.source.orientation.unavailable": "This camera format has no mode in that orientation.",
 	"live.encoder.pictureShape.tooltip": "What viewers get. How the camera captures is its Orientation, under Source.",
 	"live.summary.cameraCapture": "Camera {resolution} at {framerate} fps",
-	"live.startFailure.sourceOrientation": "The camera has no mode in the orientation you chose at this resolution and frame rate.",
 	"live.preview.unavailable.orientationUnavailable.title": "Preview can't use this orientation",
 	"live.preview.unavailable.orientationUnavailable.body": "The camera has no mode in the orientation you chose at this resolution and frame rate. Choose the other orientation or another format.",
 	"notifications.sourceOrientationUnsupported": "This device can't open the camera in the orientation you chose yet, so it captures as before. Your choice stays saved.",

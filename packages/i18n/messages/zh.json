@@ -2566,7 +2566,6 @@
 	"live.source.orientation.unavailable": "此摄像头格式没有该方向的模式。",
 	"live.encoder.pictureShape.tooltip": "观众看到的形状。摄像头的拍摄方式由来源中的方向决定。",
 	"live.summary.cameraCapture": "摄像头 {resolution}，{framerate} fps",
-	"live.startFailure.sourceOrientation": "在所选方向下，没有符合此分辨率和帧率的摄像头模式。",
 	"live.preview.unavailable.orientationUnavailable.title": "预览无法使用此方向",
 	"live.preview.unavailable.orientationUnavailable.body": "在所选方向下，没有符合此分辨率和帧率的摄像头模式。请选择另一个方向或其他格式。",
 	"notifications.sourceOrientationUnsupported": "此设备暂时无法以你选择的方向打开摄像头，因此仍按原来的方式采集。你的选择仍会保存。",
