@@ -107,28 +107,45 @@ function readStamp(value: string | null | undefined): Stamp {
 	return Number.isFinite(ms) ? { kind: "at", ms } : { kind: "unusable" };
 }
 
-export function parseStagedActivation(stdout: string): StagedActivation {
+type RaucSlot = z.infer<typeof raucSlotSchema>;
+
+/** Null unless the document plainly shows one booted and one inactive slot. */
+function readRootfsPair(stdout: string): {
+	readonly bootedName: string;
+	readonly otherName: string;
+	readonly other: RaucSlot;
+	readonly primary: string | null | undefined;
+} | null {
 	let document: unknown;
 	try {
 		document = parseAuthorityJson(stdout);
 	} catch {
-		return "unknown";
+		return null;
 	}
 	const parsed = raucStatusSchema.safeParse(document);
-	if (!parsed.success) return "unknown";
+	if (!parsed.success) return null;
 	const rootfs = parsed.data.slots
 		.flatMap((item) => Object.entries(item))
 		.filter(([, slot]) => slot.class === "rootfs");
 	const booted = rootfs.filter(([, slot]) => slot.state === "booted");
-	const other = rootfs.find(([, slot]) => slot.state === "inactive");
+	const inactive = rootfs.find(([, slot]) => slot.state === "inactive");
 	const [bootedName] = booted[0] ?? [];
-	if (rootfs.length !== 2 || booted.length !== 1 || !bootedName || !other)
-		return "unknown";
-	const [otherName, slot] = other;
+	if (rootfs.length !== 2 || booted.length !== 1 || !bootedName || !inactive)
+		return null;
+	const [otherName, other] = inactive;
 	// RAUC reports boot_primary by slot name (every capture: "rootfs.1").
-	const primary = parsed.data.boot_primary;
-	if (primary === otherName) return "consumed";
-	if (primary !== bootedName) return "unknown";
+	return { bootedName, otherName, other, primary: parsed.data.boot_primary };
+}
+
+export function parseStagedActivation(stdout: string): StagedActivation {
+	const pair = readRootfsPair(stdout);
+	if (!pair) return "unknown";
+	if (pair.primary === pair.otherName) return "consumed";
+	if (pair.primary !== pair.bootedName) return "unknown";
+	return judgeInstallStamps(pair.other);
+}
+
+function judgeInstallStamps(slot: RaucSlot): StagedActivation {
 	const installed = readStamp(
 		slot.slot_status?.installed?.timestamp ?? slot.installed?.timestamp,
 	);
@@ -142,19 +159,47 @@ export function parseStagedActivation(stdout: string): StagedActivation {
 		: "consumed";
 }
 
-/** `incomplete`: RAUC stamps a failed or cut-off install too, but only `ok`
- * leaves a system in the slot that an activation could still boot. */
-export type SpareInstall = StagedActivation | "incomplete";
+/**
+ * Whether a copy may replace what the spare slot holds. Only `none`,
+ * `incomplete` and `consumed` say it may.
+ *
+ * - `none`: RAUC describes the slot and has no install on record for it, as on
+ *   a device that never took an OS update.
+ * - `incomplete`: RAUC started an install there that did not finish.
+ * - `consumed`: its last finished install was already activated.
+ * - `pending`: a finished install waits there, or the next boot will use it.
+ * - `unknown`: anything else, so the slot may hold a system nobody has booted.
+ */
+export type SpareInstall = StagedActivation | "none" | "incomplete";
 
 export function parseSpareInstall(stdout: string): SpareInstall {
-	const activation = parseStagedActivation(stdout);
-	if (activation !== "pending") return activation;
-	const spare = raucStatusSchema
-		.parse(parseAuthorityJson(stdout))
-		.slots.flatMap((item) => Object.values(item))
-		.find((slot) => slot.class === "rootfs" && slot.state === "inactive");
-	const status = spare?.slot_status?.status ?? spare?.status ?? "ok";
-	return status === "ok" ? "pending" : "incomplete";
+	const pair = readRootfsPair(stdout);
+	if (!pair) return "unknown";
+	// A slot that lost its boot attempts is no longer the primary, so this one
+	// was activated and has not been booted yet.
+	if (pair.primary === pair.otherName) return "pending";
+	if (pair.primary !== pair.bootedName) return "unknown";
+	const { other } = pair;
+	const status = other.slot_status?.status ?? other.status ?? null;
+	switch (status) {
+		case "pending":
+		case "update":
+		case "failed":
+			return "incomplete";
+		case "ok":
+			return judgeInstallStamps(other);
+		case null:
+			// A kernel update activates a slot that RAUC never installed.
+			return other.slot_status &&
+				!other.slot_status.installed &&
+				!other.slot_status.bundle?.version &&
+				!other.installed &&
+				!other.bundle?.version
+				? "none"
+				: judgeInstallStamps(other);
+		default:
+			return "unknown";
+	}
 }
 
 async function readRaucStatusDetailed(

@@ -1,3 +1,4 @@
+import { setSavedUpdateStateRead } from "../../modules/system/package-install-hold.ts";
 import { pendingPackageSuccess } from "../../modules/system/update-orchestrator/pending-success-fence.ts";
 import {
 	loadOrchestratorState,
@@ -39,6 +40,8 @@ export function pendingSuccessFixture() {
 		success,
 	};
 	saveOrchestratorState(baseline, f.file);
+	// Startup has read this state; the runtime reset above closed the latch.
+	setSavedUpdateStateRead(true);
 	pendingPackageSuccess.configure(
 		{
 			snapshot: () => h.memory,

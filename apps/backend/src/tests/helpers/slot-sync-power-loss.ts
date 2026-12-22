@@ -11,6 +11,7 @@ import {
 	runOrchestratorTick,
 	startUpdateOrchestrator,
 } from "../../modules/system/update-orchestrator/runtime.ts";
+import type { SpareInstall } from "../../modules/system/update-orchestrator/slot-status.ts";
 import type { SlotSyncEvidence } from "../../modules/system/update-orchestrator/slot-sync-gate.ts";
 import {
 	initialOrchestratorState,
@@ -22,6 +23,7 @@ import { evidence, fixture } from "./slot-sync-runtime-harness.ts";
 export const MINUTE = 60_000;
 export const START = 1_000_000_000;
 export const COPY_MINUTES = 3;
+export const VERSION = "2026.12.2";
 export const mirrored: SlotSyncEvidence = {
 	...evidence,
 	receiptStateSha256: evidence.statusSha256,
@@ -59,11 +61,7 @@ export async function powerLossDevice(
 		copyStarts: [] as number[],
 		spare: "bad",
 		armed: false,
-		spareInstall: "consumed" as
-			| "pending"
-			| "incomplete"
-			| "consumed"
-			| "unknown",
+		spareInstall: "consumed" as SpareInstall,
 		receipt: evidence,
 		probe: { kind: "inactive-clean" } as SlotSyncProbeState,
 	};
@@ -74,7 +72,7 @@ export async function powerLossDevice(
 		readRootSlots: async () => raucSlots("A", world.spare),
 		readActivationArmed: async () => world.armed,
 		readSpareInstall: async () => world.spareInstall,
-		readBootedVersion: async () => "2026.12.2",
+		readBootedVersion: async () => VERSION,
 		inspectSlotSync: async () => world.probe,
 		resetSlotSyncFailure: async () => {
 			// This fake unit keeps no systemd failure record to clear.
@@ -86,15 +84,21 @@ export async function powerLossDevice(
 		},
 		...overrides,
 	});
-	const boot = async () => {
+	/** CeraUI alone restarts; a running copy goes on without it. */
+	const restart = async () => {
 		resetOrchestratorRuntimeForTest();
-		world.probe = { kind: "inactive-clean" };
 		await startUpdateOrchestrator(deps);
+	};
+	const boot = async () => {
+		world.probe = { kind: "inactive-clean" };
+		await restart();
 	};
 	const finishCopy = () => {
 		world.receipt = {
 			...mirrored,
 			receiptCompletedAt: new Date(world.now).toISOString(),
+			receiptBuildId: evidence.buildId,
+			receiptImageVersion: VERSION,
 		};
 		world.spare = "good";
 		world.probe = { kind: "inactive-clean" };
@@ -111,5 +115,5 @@ export async function powerLossDevice(
 			await runOrchestratorTick();
 		}
 	};
-	return { world, boot, run, finishCopy };
+	return { world, boot, restart, run, finishCopy };
 }

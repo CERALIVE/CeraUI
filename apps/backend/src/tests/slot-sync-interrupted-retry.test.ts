@@ -12,6 +12,7 @@ import {
 	getOrchestratorWireState,
 	runOrchestratorTick,
 } from "../modules/system/update-orchestrator/runtime.ts";
+import { parseSpareInstall } from "../modules/system/update-orchestrator/slot-status.ts";
 import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
 import { getPersistentNotifications } from "../modules/ui/notifications.ts";
 import {
@@ -21,6 +22,7 @@ import {
 	removePowerLossDevices,
 	START,
 	stuck,
+	VERSION,
 } from "./helpers/slot-sync-power-loss.ts";
 import { evidence, pastGrace } from "./helpers/slot-sync-runtime-harness.ts";
 
@@ -249,9 +251,10 @@ test("an old receipt never ends the failure, even with both slots good; a new co
 });
 
 for (const [state, armed, spareInstall] of [
-	["is armed", true, "unknown"],
+	["is armed", true, "none"],
 	["is armed and stamped", true, "pending"],
 	["finished installing and was never activated", false, "pending"],
+	["may be there because RAUC's record cannot be read", false, "unknown"],
 ] as const) {
 	test(`nothing is copied over an OS update that ${state}`, async () => {
 		const { world, boot, run } = await powerLossDevice(
@@ -281,6 +284,9 @@ test("an ordinary mirror is not requested over an armed OS update either", async
 	await run(5);
 	expect(world.copyStarts).toEqual([]);
 	world.armed = false;
+	world.spareInstall = "unknown";
+	await run(5);
+	expect(world.copyStarts).toEqual([]);
 	world.spareInstall = "consumed";
 	await run(1);
 	expect(world.copyStarts).toHaveLength(1);
@@ -289,7 +295,7 @@ test("an ordinary mirror is not requested over an armed OS update either", async
 for (const [name, armed, spareInstall] of [
 	["was cut off or failed", false, "incomplete"],
 	["was already activated", true, "consumed"],
-	["was never installed", false, "unknown"],
+	["was never installed", false, "none"],
 ] as const) {
 	test(`an OS install that ${name} does not hold the repair back`, async () => {
 		const { world, boot, run } = await powerLossDevice(
@@ -300,6 +306,150 @@ for (const [name, armed, spareInstall] of [
 		await boot();
 		await run(1);
 		expect(world.copyStarts).toHaveLength(1);
+	});
+}
+
+const rauc = await Bun.file(
+	`${import.meta.dir}/fixtures/rauc/status-detailed-rock-5b-plus-rauc-1.15.txt`,
+).json();
+/** The Rock capture (booted from B, next boot B) with the spare slot A as the
+ * copy script leaves it when power is lost: marked bad, the rest untouched. */
+function raucAfterCut(
+	change: (spare: Record<string, unknown>, document: typeof rauc) => void,
+): string {
+	const document = structuredClone(rauc);
+	const slot = document.slots.find(
+		(item: Record<string, unknown>) => "rootfs.0" in item,
+	)["rootfs.0"];
+	slot.boot_status = "bad";
+	change(slot, document);
+	return JSON.stringify(document);
+}
+const newerInstall = {
+	installed: { timestamp: "2026-12-21T10:00:00Z", count: 4 },
+	activated: { timestamp: "2026-09-30T06:00:24Z", count: 2 },
+	status: "ok",
+};
+for (const [name, document, copies] of [
+	["whose last OS update was activated", raucAfterCut(() => {}), 1],
+	[
+		"that never took an OS update",
+		raucAfterCut((spare) => {
+			spare.slot_status = { bundle: { compatible: null } };
+		}),
+		1,
+	],
+	[
+		"that holds a newer OS update",
+		raucAfterCut((spare) => {
+			spare.slot_status = newerInstall;
+		}),
+		0,
+	],
+	[
+		"that holds a newer OS update while RAUC cannot name the next boot slot",
+		raucAfterCut((spare, status) => {
+			spare.slot_status = newerInstall;
+			status.boot_primary = null;
+		}),
+		0,
+	],
+	["whose RAUC status is cut short", "{", 0],
+] as const) {
+	test(`a cut-off copy into a spare slot ${name} is ${copies ? "made again" : "left alone"}`, async () => {
+		const { world, boot, run } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+			{ readSpareInstall: async () => parseSpareInstall(document) },
+		);
+		await boot();
+		await run(2);
+		expect(world.copyStarts).toHaveLength(copies);
+	});
+}
+
+// Once the clock passes the date of a receipt that matches in every way, the
+// ordinary failure recovery may accept it, so that case stops before then.
+for (const [name, receiptBuildId, receiptImageVersion, minutes] of [
+	["another build", "build-old", "2026.11.0", 12 * 60],
+	["this build", evidence.buildId, VERSION, 50],
+] as const) {
+	test(`after the clock was set back, a receipt from ${name} never stands in for a copy that did not run`, async () => {
+		const before = notices();
+		let starts = 0;
+		const { world, boot, run } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+			{
+				startSlotSync: async () => {
+					starts++;
+					throw new Error("not queued");
+				},
+			},
+		);
+		world.spare = "good";
+		world.receipt = {
+			...mirrored,
+			receiptCompletedAt: new Date(START + 60 * MINUTE).toISOString(),
+			receiptBuildId,
+			receiptImageVersion,
+		};
+		await boot();
+		for (let minute = 0; minute < minutes; minute++) {
+			await run(1);
+			expect(getOrchestratorState().failureReason).toBe(
+				"slot-sync-unit-absent",
+			);
+		}
+		expect(starts).toBeGreaterThan(1);
+		expect(notices()).toEqual(before);
+	});
+}
+
+test("a copy that finishes after the clock was set back still counts", async () => {
+	const { world, boot, finishCopy } = await powerLossDevice(
+		stuck("slot-sync-unit-absent"),
+	);
+	world.receipt = {
+		...mirrored,
+		receiptCompletedAt: new Date(START - 2 * MINUTE).toISOString(),
+		receiptBuildId: evidence.buildId,
+		receiptImageVersion: VERSION,
+	};
+	await boot();
+	await runOrchestratorTick();
+	expect(getOrchestratorState().phase).toBe("syncing");
+	world.now -= 60 * MINUTE;
+	finishCopy();
+	await runOrchestratorTick();
+	expect(getOrchestratorState()).toMatchObject({
+		phase: "synced",
+		failureReason: null,
+	});
+});
+
+for (const [name, minutes, build, settled] of [
+	["the finished copy", 3, evidence.buildId, true],
+	["a receipt dated in the future", 600, evidence.buildId, false],
+	["a receipt from another build", 3, "build-old", false],
+] as const) {
+	test(`when CeraUI restarts during a repair, ${name} ${settled ? "settles it" : "does not"}`, async () => {
+		const { world, boot, restart } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+		);
+		await boot();
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe("syncing");
+		await restart();
+		world.now += 5 * MINUTE;
+		world.spare = "good";
+		world.probe = { kind: "inactive-clean" };
+		world.receipt = {
+			...mirrored,
+			receiptCompletedAt: new Date(START + minutes * MINUTE).toISOString(),
+			receiptBuildId: build,
+			receiptImageVersion: VERSION,
+		};
+		await runOrchestratorTick();
+		expect(getOrchestratorState().phase).toBe(settled ? "synced" : "failed");
 	});
 }
 

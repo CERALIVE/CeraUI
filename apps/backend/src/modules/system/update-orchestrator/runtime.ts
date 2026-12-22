@@ -41,7 +41,10 @@ import {
 } from "../disruptive-action-reservation.ts";
 import { withServiceReservation } from "../disruptive-service-reservation.ts";
 import { getIdleStatus } from "../idle-activity.ts";
-import { setMirrorRepairHoldSource } from "../mirror-repair-hold.ts";
+import {
+	setSavedUpdateStateRead,
+	setSpareRepairSource,
+} from "../package-install-hold.ts";
 import {
 	aptUpdatesEnabled,
 	getLastInstallUnitVerdict,
@@ -265,6 +268,7 @@ import {
 import {
 	isInterruptedSync,
 	isRecordedSyncFailure,
+	laterSyncProven,
 	slotSyncRetryDelayMs,
 	syncUnitClean,
 } from "./sync-failure-recovery.ts";
@@ -576,6 +580,7 @@ let manualCheckHold: "capabilities" | "probe" | undefined;
 let osForceActivated = false;
 let osActivationInFlight = false;
 let slotSyncUndecidedReason: string | null = null;
+let receiptBeforeRepair: SlotSyncEvidence | undefined;
 let slotIdentityUnknownWarned = false;
 const slotSyncTargetCache = new SlotSyncTargetCache();
 let legacyOsFailureWarned = false;
@@ -721,6 +726,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	if (tickTimer) clearTimeout(tickTimer);
 	tickTimer = undefined;
 	started = false;
+	setSavedUpdateStateRead(false);
 	startupReadiness.setReady(false);
 	startupFlight.resetForTest();
 	startupCadence.resetForTest();
@@ -742,6 +748,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	osForceActivated = false;
 	osActivationInFlight = false;
 	slotSyncUndecidedReason = null;
+	receiptBeforeRepair = undefined;
 	slotIdentityUnknownWarned = false;
 	slotSyncTargetCache.reset();
 	legacyOsFailureWarned = false;
@@ -788,12 +795,11 @@ export function isDisruptiveUpdateAuthoritySettled(): boolean {
 }
 
 setDisruptiveUpdateBusySource(getOrchestratorDisruptionBusyReasons);
-setMirrorRepairHoldSource(
-	() => state.phase === "syncing" || mirrorRepairOwed(),
-);
+setSpareRepairSource(() => state.phase === "syncing" || copyFailureRecorded());
 
 export function setOrchestratorStateForTest(next: OrchestratorState): void {
 	adoptState(next);
+	setSavedUpdateStateRead(true);
 }
 
 export function getOrchestratorWireState(): UpdateOrchestratorWireState {
@@ -1603,23 +1609,34 @@ async function pollPackageInstallProgress(): Promise<void> {
 
 // The phase alone does not show an OS update waiting in the spare slot: it can
 // be armed or installed outside this state. The marker is the image's record;
-// the stamps are RAUC's. A marker left behind by a finished activation is stale.
-async function spareHoldsWaitingUpdate(): Promise<boolean> {
+// the rest is RAUC's. Only evidence that the slot is free allows a copy.
+async function judgeSpareInstall(): Promise<SlotSyncGate> {
 	const install = await deps.readSpareInstall();
-	return (
-		install === "pending" ||
-		(install !== "consumed" && (await deps.readActivationArmed()))
-	);
+	switch (install) {
+		case "unknown":
+			return { allowed: false, reason: "slot-identity-unknown" };
+		case "pending":
+			return { allowed: false, reason: "os-install-pending" };
+		case "none":
+		case "incomplete":
+			return (await deps.readActivationArmed())
+				? { allowed: false, reason: "os-install-pending" }
+				: { allowed: true };
+		// A marker left behind by a finished activation is stale.
+		case "consumed":
+			return { allowed: true };
+		default: {
+			const unreachable: never = install;
+			return unreachable;
+		}
+	}
 }
 
 async function checkSlotSyncGate(repair = false): Promise<SlotSyncGate> {
 	const gate = await judgeSlotSyncGate();
 	// After a failed copy, "already synced" is only the receipt of an older one.
 	const wanted = gate.allowed || (repair && gate.reason === "already-synced");
-	if (!wanted) return gate;
-	return (await spareHoldsWaitingUpdate())
-		? { allowed: false, reason: "os-install-pending" }
-		: { allowed: true };
+	return wanted ? judgeSpareInstall() : gate;
 }
 
 async function judgeSlotSyncGate(): Promise<SlotSyncGate> {
@@ -1694,11 +1711,11 @@ async function maybeFindSlotSyncCandidate(): Promise<void> {
 // until the next copy starts, because `failed` admits no check or install:
 // nothing may change the only good system, or wait in front of its repair.
 function mirrorRepairOwed(): boolean {
-	return (
-		recoveryPersistenceValid &&
-		state.phase === "failed" &&
-		isRecordedSyncFailure(state.failureReason)
-	);
+	return recoveryPersistenceValid && copyFailureRecorded();
+}
+
+function copyFailureRecorded(): boolean {
+	return state.phase === "failed" && isRecordedSyncFailure(state.failureReason);
 }
 
 // `manual` is the operator pressing Check: it skips the wait and may also retry
@@ -1712,6 +1729,7 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 		return;
 	}
+	let receiptBefore: SlotSyncEvidence | undefined;
 	try {
 		// The failure is already saved, so its systemd record may go. Only the
 		// operator clears it; a running or unreadable unit is never restarted.
@@ -1719,6 +1737,8 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 		if (repair && !syncUnitClean(await deps.inspectSlotSync())) return;
 		const gate = await checkSlotSyncGate(repair);
 		noteSlotIdentityGate(gate);
+		if (repair && gate.allowed)
+			receiptBefore = await deps.readSlotSyncEvidence();
 		if (state.phase !== phase) return;
 		if (!gate.allowed) {
 			logger.debug("update-orchestrator: slot-sync preflight skipped", {
@@ -1738,6 +1758,7 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 			reason: state.failureReason,
 			manual,
 		});
+	receiptBeforeRepair = receiptBefore;
 	dispatch({ type: "SYNC_STARTED", now: deps.now() });
 	try {
 		await deps.startSlotSync();
@@ -1803,6 +1824,10 @@ async function settleIfMirrorTargetGood(
 	switch (verdict) {
 		case "good":
 			slotSyncUndecidedReason = null;
+			if (!(await repairProven(evidence, slots, now))) {
+				await concludeWithoutMatchingReceipt(now, evidence);
+				return;
+			}
 			await settleSlotSyncSucceeded(now);
 			return;
 		case "bad":
@@ -1823,6 +1848,26 @@ async function settleIfMirrorTargetGood(
 			return unreachable;
 		}
 	}
+}
+
+// A repair starts beside an older run's receipt, and a clock that was set back
+// can make that one look newer. A receipt that changed since the start is this
+// run's. After a restart nothing remembers the old one, so the proof is the one
+// failed recovery asks for.
+async function repairProven(
+	evidence: SlotSyncEvidence,
+	slots: readonly RootSlotStatus[],
+	now: number,
+): Promise<boolean> {
+	if (!isRecordedSyncFailure(state.failureReason) || receiptBeforeRepair)
+		return true;
+	return laterSyncProven({
+		evidence,
+		slots,
+		version: await deps.readBootedVersion(),
+		failureAt: state.enteredAt,
+		now,
+	});
 }
 
 // A target read bad right after two clean probes is an interrupted mark-good,
@@ -1919,16 +1964,19 @@ function receiptMayConfirmMirror(
 		evidence !== null &&
 		evidence.receiptStateSha256 === evidence.statusSha256 &&
 		evidence.receiptTarget !== "not-other" &&
-		// A repair can start beside an older run's receipt; only its own counts.
-		(!isRecordedSyncFailure(state.failureReason) ||
-			Date.parse(evidence.receiptCompletedAt ?? "") > state.enteredAt)
+		!(
+			isRecordedSyncFailure(state.failureReason) &&
+			receiptBeforeRepair &&
+			sameReceipt(evidence, receiptBeforeRepair)
+		)
 	);
 }
 
 function sameReceipt(a: SlotSyncEvidence, b: SlotSyncEvidence): boolean {
 	return (
 		a.receiptStateSha256 === b.receiptStateSha256 &&
-		a.receiptTargetSlot === b.receiptTargetSlot
+		a.receiptTargetSlot === b.receiptTargetSlot &&
+		a.receiptCompletedAt === b.receiptCompletedAt
 	);
 }
 
@@ -3360,6 +3408,7 @@ async function startOrchestratorRuntime(
 		recoveryPersistenceValid = false;
 		adoptState(error.terminalState);
 		started = true;
+		setSavedUpdateStateRead(true);
 		await hydrateOsRollbackNotices(deps.quarantine);
 		scheduleNextTick();
 		return;
@@ -3439,6 +3488,7 @@ async function startOrchestratorRuntime(
 	pendingPackageSuccess.acknowledge(state);
 	pendingPackageSuccess.trackStartup(undefined);
 	started = true;
+	setSavedUpdateStateRead(true);
 	startupReadiness.setReady(true);
 	publishWireState();
 	hydrateOsStageRecoveryNotice(state);

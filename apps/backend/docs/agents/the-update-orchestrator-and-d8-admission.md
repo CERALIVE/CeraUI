@@ -218,7 +218,8 @@ is owed. See `docs/UPDATE-RECOVERY.md`.
   An interrupted mirror (`slot-sync-unit-absent`, `slot-sync-incomplete`) is not
   released before it is repaired: it stays `failed` and is retried from there.
   `slot-sync failed (exit N)` is retried only by the operator's Check. The package
-  launcher reads the same hold (`mirror-repair-hold.ts`).
+  launcher reads the same hold (`package-install-hold.ts`), which is closed until
+  startup has read the saved state.
   These paths use fresh proof, CONTROL and the shared
   update flock. Package recovery additionally holds the four standard APT/dpkg
    OFD locks from first read through publication using inline Perl/direct fcntl,

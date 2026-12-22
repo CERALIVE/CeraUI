@@ -86,9 +86,12 @@ Refusals of an ordinary mirror still return to `idle`: they happen before the un
 touches the spare slot.
 
 The package button (`system.startUpdate`) launches apt without the orchestrator, so
-it reads the same hold (`mirror-repair-hold.ts`) when it is pressed, when a delayed
+it reads the same hold (`package-install-hold.ts`) when it is pressed, when a delayed
 start fires and again just before apt launches. It refuses with `repair_pending`
-after any failed copy and while a copy is running.
+after any failed copy and while a copy is running. RPC opens before startup has
+read `agent.json`, so until that finishes it refuses with `check_unavailable`, in
+both package modes. An invalid record counts as read: it holds the button only if it
+still names a failed copy, and only repairing the record ends that hold.
 
 **Copying again by hand.** After any recorded copy failure, including
 `slot-sync failed (exit N)`, **Check for updates** copies again instead of checking.
@@ -99,17 +102,27 @@ onto the only good system because time passed. A spare slot that can never be
 written therefore holds updates until it is replaced or reflashed.
 
 **An OS update waiting in the spare slot.** The phase does not prove that slot is
-free, so every mirror start, ordinary or repair, also reads two other records: RAUC's
-stamps and the image's `activation-armed` marker. A finished install that is newer
-than its last activation is waiting, as is an armed one unless RAUC shows the
-activation already ran. RAUC stamps failed and cut-off installs too, so only
-`status: ok` counts as finished. An unreadable RAUC status starts nothing. The unit
-repeats its own checks under its locks.
+free, so every mirror start, ordinary or repair, also reads RAUC's status and the
+image's `activation-armed` marker. Only evidence that the slot is free allows a copy:
+
+| RAUC's record of the spare slot | Copy |
+|---|---|
+| no install on record (a device that never took an OS update) | unless the marker is armed |
+| last install failed or was cut off (`failed`, `pending`, `update`) | unless the marker is armed |
+| last finished install was already activated, and the running slot boots next | yes; an old marker is stale |
+| finished install newer than its last activation, or the spare slot boots next | no |
+| anything else: unreadable status, no next-boot slot, a stamp or status that cannot be read | no, with one warning |
+
+A copy that was cut off leaves the spare slot `bad` and out of the boot order. RAUC's
+record of its last install stays readable, so this does not hold the repair back. The
+unit repeats its own checks under its locks.
 
 An older receipt never ends a recorded failure, even with both slots good. The gate's
 `already-synced` answer rests on that receipt, so a repair ignores it and copies
-again, and only a receipt completed after the repair started settles it.
-`SYNC_FAILURE_SUPERSEDED` keeps the full proof above.
+again. Dates alone prove nothing, because the clock can be set back. The receipt must
+differ from the one read just before the copy started. After a
+CeraUI restart that earlier receipt is no longer known, so the repair needs the full
+`SYNC_FAILURE_SUPERSEDED` proof above, or it copies again.
 
 **Not covered: an OS install cut off by a power loss.** It settles as
 `os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the

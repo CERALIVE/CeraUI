@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
 import { setup } from "../modules/setup.ts";
 import {
 	getUpdateState,
@@ -12,7 +13,11 @@ import {
 	setSoftwareUpdateSizeRunner,
 	startSoftwareUpdate,
 } from "../modules/system/software-updates.ts";
-import { setOrchestratorStateForTest } from "../modules/system/update-orchestrator/runtime.ts";
+import { orchestratorStateFilePath } from "../modules/system/update-orchestrator/persistence.ts";
+import {
+	resetOrchestratorRuntimeForTest,
+	setOrchestratorStateForTest,
+} from "../modules/system/update-orchestrator/runtime.ts";
 import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
 import { useIdleStreamLivenessForFile } from "./helpers/bind-session-owner.ts";
 import {
@@ -35,6 +40,7 @@ beforeEach(() => {
 	process.env.NODE_ENV = "production";
 	setup.apt_update_enabled = true;
 	installs = 0;
+	setOrchestratorStateForTest(initialOrchestratorState(0));
 	setSoftwareUpdateRunner(() => {
 		installs++;
 		return { started: true };
@@ -70,6 +76,48 @@ test("the package button installs nothing until the spare slot is repaired", asy
 	expect(startSoftwareUpdate()).toEqual({ started: true });
 	expect(installs).toBe(1);
 });
+
+test("the hold is closed in a new process until startup opens it", async () => {
+	const path = `${import.meta.dir}/../modules/system/package-install-hold.ts`;
+	const fresh = await import(`${path}?new-process`);
+	expect(fresh.packageInstallHold()).toBe("check_unavailable");
+});
+
+for (const saved of [
+	stuck("slot-sync-unit-absent"),
+	initialOrchestratorState(0),
+]) {
+	test(`before startup has read a saved "${saved.phase}" state the package button installs nothing`, async () => {
+		const { boot } = await powerLossDevice(saved);
+		resetOrchestratorRuntimeForTest();
+		const refused = { started: false, reason: "check_unavailable" } as const;
+		expect(startSoftwareUpdate()).toEqual(refused);
+		const reading = boot();
+		expect(startSoftwareUpdate()).toEqual(refused);
+		await reading;
+		expect(startSoftwareUpdate()).toEqual(HELD);
+		expect(installs).toBe(0);
+	});
+}
+
+for (const [record, outcome] of [
+	[stuck("slot-sync-unit-absent"), HELD],
+	[stuck("apt-exit-nonzero"), { started: true }],
+] as const) {
+	test(`an invalid saved record that names ${record.failureReason} ${outcome.started ? "leaves the package button as it was" : "still holds the package button"}`, async () => {
+		const { boot } = await powerLossDevice(record);
+		const path = orchestratorStateFilePath();
+		await writeFile(
+			path,
+			JSON.stringify({
+				...JSON.parse(await readFile(path, "utf8")),
+				osStageRecovery: { mode: "nonsense" },
+			}),
+		);
+		await boot();
+		expect(startSoftwareUpdate()).toEqual(outcome);
+	});
+}
 
 test("a copy that reported its own error holds the package button too", async () => {
 	const { boot } = await powerLossDevice(stuck("slot-sync failed (exit 1)"));
