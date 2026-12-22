@@ -511,8 +511,8 @@ must keep that ABI.
   tied to the button by `aria-describedby`. It never disables a resolution or
   frame rate. Without the token nothing is disabled and nothing shows.
 - The route line, in the dialog and on the Output card, never promises the
-  camera's own stream when the orientation opens a mode other than the output
-  (`orientationNeedsEncode`).
+  camera's own stream when the orientation opens a mode other than the output,
+  or while the camera's formats are unknown (`orientationNeedsEncode`).
 - While live, `LiveSummaryStrip` adds the camera mode the engine opened
   (`active_encode.capture.active_source`) on its own line when it differs from
   the output, e.g. "Camera 1080x1920 at 30 fps" under a 2160p stream. The

@@ -53,7 +53,7 @@
  * `previewStartCapture`).
  */
 
-import { effectiveSourceOrientation, governingInputMode } from "@ceraui/rpc";
+import { governingInputMode, orientationsOffered } from "@ceraui/rpc";
 import {
 	type InputMode,
 	PREVIEW_CLOSE_UNAUTHORIZED,
@@ -77,10 +77,14 @@ import {
 import type { PreviewSocketData, ServerSocketData } from "../../rpc/types.ts";
 import { getConfig } from "../config.ts";
 import {
+	defaultFetchEngineDevices,
 	getCapabilities,
 	getLastCapabilities,
 } from "../streaming/capabilities.ts";
-import { settleSourceOrientationNotice } from "../streaming/source-orientation.ts";
+import {
+	readCameraFormats,
+	settleSourceOrientationNotice,
+} from "../streaming/source-orientation.ts";
 import {
 	configuredSelectionAnchor,
 	getSourcesMessage,
@@ -311,6 +315,8 @@ export interface PreviewCaptureDeps {
 	readonly sources: () => readonly StreamSource[];
 	/** The engine's own features, read live; `undefined` when it did not answer. */
 	readonly liveFeatures: () => Promise<readonly string[] | undefined>;
+	/** The engine's cameras, read live for one the source list knows no formats for. */
+	readonly listDevices: Parameters<typeof readCameraFormats>[1];
 	/** Raise the "stays saved" notice, or withdraw it. */
 	readonly settleNotice: (unsupported: boolean) => void;
 }
@@ -330,6 +336,7 @@ export function defaultPreviewCaptureDeps(): PreviewCaptureDeps {
 			);
 			return capabilities.engineUnavailable ? undefined : capabilities.features;
 		},
+		listDevices: () => defaultFetchEngineDevices(),
 		settleNotice: (unsupported) =>
 			settleSourceOrientationNotice(unsupported, {
 				notify: notificationBroadcast,
@@ -343,11 +350,12 @@ export function defaultPreviewCaptureDeps(): PreviewCaptureDeps {
  * The camera fields an idle preview of `inputId` adds to its start frame, by the
  * same rule a Start follows: only for the selected camera, only when its format
  * offers both orientations, and only to an engine whose own answer, read now
- * rather than from the cache, lists `source-orientation`. Where the choice would
- * apply but this engine cannot take it, the preview opens as before and one
- * notice says the choice stays saved, until an engine takes it or nothing is
- * left to send. `undefined` without asking the engine when
- * nothing would be added, so the frame stays byte-identical.
+ * rather than from the cache, lists `source-orientation`. A camera the source
+ * list knows no formats for is read from that engine too. Where the choice may
+ * apply but is not sent, the preview opens as before and one notice says the
+ * choice stays saved, until an engine takes it or nothing is left to send.
+ * `undefined` without asking the engine when nothing would be added, so the
+ * frame stays byte-identical.
  */
 export function previewStartCapture(
 	inputId: string,
@@ -369,21 +377,23 @@ export function previewStartCapture(
 	);
 	if (selected !== inputId) return undefined;
 	const source = sources.find((entry) => entry.id === inputId);
-	const camera = { source, inputMode: config.input_mode };
-	if (
-		effectiveSourceOrientation(saved, { ...camera, takesOrientation: true }) ===
-		undefined
-	) {
+	const known = orientationsOffered(source, config.input_mode);
+	if (known === false) {
 		deps.settleNotice(false);
 		return undefined;
 	}
-	return deps.liveFeatures().then((features) => {
+	return deps.liveFeatures().then(async (features) => {
 		if (features?.includes(SOURCE_ORIENTATION_FEATURE) !== true) {
 			if (features !== undefined) deps.settleNotice(true);
 			return undefined;
 		}
-		deps.settleNotice(false);
-		const inputMode = governingInputMode(source, config.input_mode);
+		const camera = known
+			? source
+			: await readCameraFormats(inputId, deps.listDevices);
+		const offered = orientationsOffered(camera, config.input_mode);
+		deps.settleNotice(offered === undefined);
+		if (!offered) return undefined;
+		const inputMode = governingInputMode(camera, config.input_mode);
 		return {
 			source_orientation: saved,
 			...(inputMode === undefined ? {} : { input_mode: inputMode }),

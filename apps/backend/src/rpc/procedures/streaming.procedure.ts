@@ -893,7 +893,10 @@ function resolveSourceOrientationChoice(
 								: undefined,
 						),
 				);
-	if (orientationDeliverable(source, requested, inputMode) !== false)
+	if (
+		sourceId !== undefined &&
+		orientationDeliverable(source, requested, inputMode) !== false
+	)
 		return { ok: true, orientation: requested };
 	if (
 		explicit !== undefined ||

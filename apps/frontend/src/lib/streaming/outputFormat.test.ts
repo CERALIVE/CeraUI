@@ -518,6 +518,19 @@ describe("a camera orientation never promises an untouched stream it would re-en
 		).toBe(true);
 	});
 
+	it("never promises an untouched stream while the camera's formats are unknown", () => {
+		const unprobed = {
+			...camera.source,
+			modes: [],
+			inputModes: undefined,
+			selectedInputMode: undefined,
+		};
+		for (const source of [unprobed, undefined])
+			expect(
+				orientationNeedsEncode({ ...camera, source, saved: "landscape" }),
+			).toBe(true);
+	});
+
 	it("an engine without the token, or nothing saved, keeps today's answer", () => {
 		expect(
 			orientationNeedsEncode({

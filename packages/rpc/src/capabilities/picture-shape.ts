@@ -5,7 +5,11 @@
  * Source picker, the Encoder dialog and the route line).
  */
 
-import type { CaptureInputMode, StreamSource } from '../schemas/sources.schema';
+import type {
+	CaptureInputMode,
+	CaptureStreamSource,
+	StreamSource,
+} from '../schemas/sources.schema';
 import {
 	type DeviceMode,
 	type InputMode,
@@ -48,12 +52,18 @@ export function orientedTier(width: number, height: number): Resolution | undefi
 	return normalizeResolutionToRung(`${Math.max(width, height)}x${Math.min(width, height)}`);
 }
 
+/** What of a capture source these rules read, for a camera the engine answered for directly. */
+export type CameraFormats = Pick<
+	CaptureStreamSource,
+	'origin' | 'kind' | 'inputModes' | 'selectedInputMode'
+>;
+
 /**
  * The format this source is opened in, honouring a pick (saved or drafted) only
  * while the device still advertises it; otherwise the engine's own selection.
  */
 export function governingInputMode(
-	source: StreamSource | undefined,
+	source: StreamSource | CameraFormats | undefined,
 	inputMode?: InputMode | undefined,
 ): InputMode | undefined {
 	if (source?.origin !== 'capture') return undefined;
@@ -72,7 +82,7 @@ export function governingInputMode(
 const SIGNAL_FOLLOWING: ReadonlySet<string> = new Set(['hdmi', 'camlink']);
 
 function governingFamily(
-	source: StreamSource | undefined,
+	source: StreamSource | CameraFormats | undefined,
 	inputMode?: InputMode | undefined,
 ): CaptureInputMode | undefined {
 	if (source?.origin !== 'capture' || SIGNAL_FOLLOWING.has(source.kind)) return undefined;
@@ -89,34 +99,46 @@ export function familyOffersOrientation(
 }
 
 /**
- * The governing format of this USB camera offers both orientations, never the
- * union of its formats. Nothing else (HDMI, network, a single orientation, or a
- * camera that reported no per-format split) gets the choice.
+ * Whether the governing format of this source offers both orientations, never
+ * the union of its formats. HDMI, network and a single orientation are `false`.
+ * `undefined` while nothing is known to judge by: the camera is not listed, or is
+ * listed without formats, as after an engine crash. An unknown is not a "no".
  */
-export function offersBothOrientations(
-	source: StreamSource | undefined,
+export function orientationsOffered(
+	source: StreamSource | CameraFormats | undefined,
 	inputMode?: InputMode | undefined,
-): boolean {
+): boolean | undefined {
+	if (source === undefined) return undefined;
+	if (source.origin !== 'capture' || SIGNAL_FOLLOWING.has(source.kind)) return false;
 	const family = governingFamily(source, inputMode);
+	if (family === undefined || family.modes.length === 0) return undefined;
 	return (
-		family !== undefined &&
 		familyOffersOrientation(family.modes, 'landscape') &&
 		familyOffersOrientation(family.modes, 'portrait')
 	);
 }
 
+/** The choice can be offered: the governing format is known to hold both orientations. */
+export function offersBothOrientations(
+	source: StreamSource | undefined,
+	inputMode?: InputMode | undefined,
+): boolean {
+	return orientationsOffered(source, inputMode) === true;
+}
+
 /**
  * The orientation a governing format can open in at all, for validating a save:
- * `undefined` when the source reports no ladder to judge by (an unknown never
- * refuses), otherwise whether that format has a mode in `orientation`.
+ * `undefined` when the source is not listed or reports no ladder to judge by (an
+ * unknown never refuses), otherwise whether that format has a mode in
+ * `orientation`.
  */
 export function orientationDeliverable(
 	source: StreamSource | undefined,
 	orientation: SourceOrientation,
 	inputMode?: InputMode | undefined,
 ): boolean | undefined {
-	if (source?.origin !== 'capture') return false;
-	if (SIGNAL_FOLLOWING.has(source.kind)) return false;
+	if (source === undefined) return undefined;
+	if (source.origin !== 'capture' || SIGNAL_FOLLOWING.has(source.kind)) return false;
 	const family = governingFamily(source, inputMode);
 	if (family === undefined || family.modes.length === 0) return undefined;
 	return familyOffersOrientation(family.modes, orientation);

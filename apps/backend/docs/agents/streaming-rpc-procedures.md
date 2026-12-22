@@ -195,13 +195,18 @@ camera keeps it. A Portrait the governing format cannot open is refused with
 where the engine lists `source-orientation`; elsewhere the stale choice is
 dropped. The sources build clears a saved orientation the present camera's
 format can no longer open, never one for a camera that is away. One rule decides
-what runs, `effectiveSourceOrientation` in `@ceraui/rpc`: the saved choice, only
+what runs, `orientationsOffered` in `@ceraui/rpc`: the saved choice, only
 to an engine whose own connection lists the token and only for a camera whose
-governing format offers both orientations. Start, autostart and restoration (the
+governing format offers both orientations. Its answer is yes, no or unknown, and
+unknown is never a no: after an engine crash the kernel scan replaces the camera
+list with rows that have no formats, or none at all, so the same rule then judges
+the engine's own `list-devices` answer (`readCameraFormats`), read on the
+connection the Start already holds. Start, autostart and restoration (the
 armed snapshot carries it) send it; the idle preview proxy adds it, with the
 format and the requested resolution and frame rate, to the start frame of that
-camera after a live capability read. Without the token both keep the choice
-saved, omit it and raise one keyed notice
+camera after a live capability read. Without the token, or with the camera's
+formats still unknown (the engine would refuse the whole Start), both keep the
+choice saved, omit it and raise one keyed notice
 (`notifications.sourceOrientationUnsupported`). A refused Start
 (`source-orientation-unavailable`) is `start_invalid` with code
 `source_orientation_unavailable`: not retried, never as another shape. Coverage:

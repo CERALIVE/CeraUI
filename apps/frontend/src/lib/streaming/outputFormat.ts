@@ -5,11 +5,11 @@
 // settings and the active source before start.
 
 import {
-	effectiveSourceOrientation,
 	intersectCaps,
 	MEDIA_TYPE_H264,
 	MEDIA_TYPE_H265,
 	type OfferedSet,
+	orientationsOffered,
 	type PlatformCaps,
 	resolveOrientedCapture,
 } from "@ceraui/rpc";
@@ -267,17 +267,20 @@ export interface OrientationRouteInput {
 /**
  * With an orientation sent, the engine passes the camera's stream through only
  * when the mode it opens is exactly the output, in size and rate; anything else
- * is re-encoded, so the route line must not promise an untouched stream. An
- * orientation that is not sent changes nothing.
+ * is re-encoded, so the route line must not promise an untouched stream, nor
+ * while the camera's formats are unknown. An orientation that is not sent
+ * changes nothing.
  */
 export function orientationNeedsEncode(input: OrientationRouteInput): boolean {
-	const orientation = effectiveSourceOrientation(input.saved, {
-		takesOrientation: input.takesOrientation,
-		source: input.source,
-		inputMode: input.inputMode,
-	});
-	if (orientation === undefined) return false;
-	if (input.resolution === undefined || input.framerate === undefined)
+	const orientation = input.saved;
+	if (orientation === undefined || !input.takesOrientation) return false;
+	const offered = orientationsOffered(input.source, input.inputMode);
+	if (offered === false) return false;
+	if (
+		offered === undefined ||
+		input.resolution === undefined ||
+		input.framerate === undefined
+	)
 		return true;
 	const capture = resolveOrientedCapture(
 		ladderForInputMode(input.source, input.inputMode) ??

@@ -1047,10 +1047,11 @@ export class CerastreamBackend implements StreamingBackend {
 					config.picture_shape,
 					negotiated.pictureShape,
 				);
-				params = this.withSourceOrientation(
+				params = await this.withSourceOrientation(
 					params,
 					config.source_orientation,
 					negotiated.sourceOrientation,
+					client,
 				);
 				negotiatingCapabilities = false;
 				assertStreamDispatch();
@@ -3327,24 +3328,26 @@ export class CerastreamBackend implements StreamingBackend {
 	/**
 	 * Send the saved orientation only to an engine whose own connection takes it,
 	 * and only for the camera being opened when its format offers both. Where it
-	 * would apply but this engine cannot take it, the stream starts as before and
-	 * one notice says the choice stays saved.
+	 * may apply but is not sent, the stream starts as before and one notice says
+	 * the choice stays saved.
 	 */
-	private withSourceOrientation(
+	private async withSourceOrientation(
 		params: StartParamsWithAudioMode,
 		saved: RuntimeConfig["source_orientation"],
 		supported: boolean,
-	): StartParamsWithAudioMode {
-		const { input_id: inputId, input_mode: inputMode } = params;
-		const applies = startSourceOrientation(saved, inputId, inputMode, true);
-		const runs = startSourceOrientation(saved, inputId, inputMode, supported);
-		settleSourceOrientationNotice(
-			applies !== undefined && runs === undefined,
-			this.deps.bridge,
+		client: CerastreamClient,
+	): Promise<StartParamsWithAudioMode> {
+		const { orientation, withheld } = await startSourceOrientation(
+			saved,
+			params.input_id,
+			params.input_mode,
+			supported,
+			() => client.listDevices(),
 		);
-		return runs === undefined
+		settleSourceOrientationNotice(withheld, this.deps.bridge);
+		return orientation === undefined
 			? params
-			: { ...params, source_orientation: runs };
+			: { ...params, source_orientation: orientation };
 	}
 
 	private buildStartParams(

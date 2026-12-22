@@ -51,6 +51,7 @@ import { initPipelines } from "../modules/streaming/pipelines.ts";
 import {
 	applyObservedEngineDevices,
 	getSourcesMessage,
+	refreshSourcesForHotplug,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { classifyStartFailure } from "../modules/streaming/start-failure-taxonomy.ts";
@@ -133,6 +134,43 @@ const HDMI = engineDevice(
 	"hdmi-rx",
 );
 
+// What the kernel scan that stands in for a dead engine knows of the camera.
+const SCANNED = {
+	input_id: "video1",
+	device_path: "/dev/video1",
+	display_name: "DJIPocket3: OsmoPocket3",
+	media_class: "video",
+	kind: "usb",
+} as const;
+
+/** The camera list after the engine died: the scan replaces it and the probe fails. */
+const rescan = (...observed: Parameters<typeof refreshSourcesForHotplug>[0]) =>
+	refreshSourcesForHotplug(observed, {
+		fetchEngineDevices: async () => {
+			throw new Error("the engine is down");
+		},
+	});
+const LISTS_WITHOUT_FORMATS = {
+	"the camera without its formats": () => rescan(SCANNED, HDMI),
+	"no camera": () => rescan(HDMI),
+	"a camera nobody has probed since boot": () => {
+		resetEngineDeviceCache();
+		return rescan(SCANNED);
+	},
+} as const;
+const listedCamera = () =>
+	getSourcesMessage().sources.find((source) => source.id === "video1");
+const landscapeOnly = () => {
+	const [h264, mjpeg] = POCKET3_MODES as [CaptureMode, CaptureMode];
+	return engineDevice(
+		"video1",
+		"uvc_h264",
+		[{ ...h264, caps: h264.caps.filter((c) => c.width > c.height) }, mjpeg],
+		"DJIPocket3: OsmoPocket3",
+		OSMO_STABLE,
+	);
+};
+
 const ENGINES = {
 	old: { schema: "0.35.0", features: ["picture-shape"], cached: [] },
 	capable: {
@@ -181,6 +219,7 @@ let previousStreaming: boolean;
 let server: ReturnType<typeof Bun.listen> | undefined;
 let backend: CerastreamBackend | undefined;
 let requests: Array<{ method: string; params?: unknown }>;
+let engineLists: () => unknown[];
 let notices: unknown[][];
 
 async function seed(features: readonly string[]): Promise<void> {
@@ -216,6 +255,7 @@ describe("Start, autostart and restoration", () => {
 		});
 		requests = [];
 		notices = [];
+		engineLists = () => [pocket3(), HDMI];
 	});
 
 	afterEach(async () => {
@@ -254,7 +294,7 @@ describe("Start, autostart and restoration", () => {
 					for (const line of lines) {
 						const request = rpcRequestSchema.parse(JSON.parse(line));
 						requests.push(request);
-						const result = (() => {
+						const answer = () => {
 							switch (request.method) {
 								case "hello":
 									return {
@@ -264,6 +304,8 @@ describe("Start, autostart and restoration", () => {
 									};
 								case "get-capabilities":
 									return caps(features);
+								case "list-devices":
+									return { devices: engineLists() };
 								case "subscribe-events":
 									return { subscribed: [] };
 								case "start":
@@ -273,9 +315,15 @@ describe("Start, autostart and restoration", () => {
 								default:
 									throw new Error(`Unexpected request: ${request.method}`);
 							}
-						})();
+						};
+						let reply: Record<string, unknown>;
+						try {
+							reply = { result: answer() };
+						} catch (error) {
+							reply = { error: { code: -32603, message: String(error) } };
+						}
 						socket.write(
-							`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`,
+							`${JSON.stringify({ jsonrpc: "2.0", id: request.id, ...reply })}\n`,
 						);
 					}
 				},
@@ -318,6 +366,8 @@ describe("Start, autostart and restoration", () => {
 	}
 
 	const orientationNotices = () => notices.filter(([name]) => name === NOTICE);
+	const deviceReads = () =>
+		requests.filter(({ method }) => method === "list-devices").length;
 	const savedFile = async () =>
 		runtimeConfigSchema.parse(await Bun.file(getConfigFilePath()).json());
 
@@ -351,9 +401,75 @@ describe("Start, autostart and restoration", () => {
 					expect(orientationNotices()).toHaveLength(expectNotice ? 1 : 0);
 					if (expectNotice)
 						expect(orientationNotices()[0]?.[7]).toBe(NOTICE_KEY);
+					expect(deviceReads()).toBe(0);
 				});
 			}
 		}
+
+		for (const [state, list] of Object.entries(LISTS_WITHOUT_FORMATS)) {
+			test(`${launchName} sends the saved Portrait when a rescan left ${state}`, async () => {
+				Object.assign(getConfig(), {
+					source_orientation: "portrait",
+					picture_shape: "vertical",
+				});
+				saveConfig();
+				const launch = await engine("capable");
+				const config = launchConfig();
+				await list();
+				expect(listedCamera()).not.toHaveProperty("inputModes");
+
+				const params = await startWith(launch, config);
+
+				expect([params.source_orientation, params.picture_shape]).toEqual([
+					"portrait",
+					"vertical",
+				]);
+				expect(orientationNotices()).toHaveLength(0);
+				expect(deviceReads()).toBe(1);
+			});
+		}
+	}
+
+	for (const [answer, lists, told] of [
+		["a camera with one orientation", () => [landscapeOnly()], 0],
+		["the camera without formats", () => [SCANNED], 1],
+		["no such camera", () => [HDMI], 1],
+		[
+			"an error",
+			() => {
+				throw new Error("device read failed");
+			},
+			1,
+		],
+	] as const) {
+		test(`after a rescan, an engine that answers with ${answer} starts without the orientation${told ? " and says the choice stays saved" : ""}`, async () => {
+			getConfig().source_orientation = "portrait";
+			saveConfig();
+			const launch = await engine("capable");
+			await rescan(SCANNED, HDMI);
+			engineLists = lists as () => unknown[];
+
+			const params = await startWith(launch, structuredClone(getConfig()));
+
+			expect(params).not.toHaveProperty("source_orientation");
+			expect(orientationNotices()).toHaveLength(told);
+			expect((await savedFile()).source_orientation).toBe("portrait");
+		});
+	}
+
+	for (const engineName of ["old", "unavailable"] as const) {
+		test(`after a rescan, the ${engineName} engine is not asked for its cameras, and the choice stays saved with a notice`, async () => {
+			getConfig().source_orientation = "portrait";
+			saveConfig();
+			const launch = await engine(engineName);
+			await rescan(SCANNED, HDMI);
+
+			const params = await startWith(launch, structuredClone(getConfig()));
+
+			expect(params).not.toHaveProperty("source_orientation");
+			expect(orientationNotices()).toHaveLength(1);
+			expect(deviceReads()).toBe(0);
+		});
 	}
 
 	for (const [name, config] of [
@@ -380,6 +496,10 @@ describe("Start, autostart and restoration", () => {
 describe("idle preview start frame", () => {
 	let probes: number;
 	let previewNotices: number;
+	let cameraReads: number;
+	let engineLists: () => Awaited<
+		ReturnType<PreviewCaptureDeps["listDevices"]>
+	>["devices"];
 
 	beforeEach(async () => {
 		previousConfig = structuredClone(getConfig());
@@ -393,6 +513,8 @@ describe("idle preview start frame", () => {
 		});
 		probes = 0;
 		previewNotices = 0;
+		cameraReads = 0;
+		engineLists = () => [pocket3(), HDMI];
 		await seed(["source-orientation"]);
 	});
 
@@ -411,6 +533,10 @@ describe("idle preview start frame", () => {
 			probes += 1;
 			return features;
 		},
+		listDevices: async () => {
+			cameraReads += 1;
+			return { devices: engineLists() };
+		},
 		settleNotice: (unsupported) => {
 			if (unsupported) previewNotices += 1;
 		},
@@ -426,6 +552,42 @@ describe("idle preview start frame", () => {
 			framerate: 60,
 		});
 		expect(previewNotices).toBe(0);
+	});
+
+	for (const [state, list] of Object.entries(LISTS_WITHOUT_FORMATS)) {
+		test(`a rescan that left ${state} still sends the orientation`, async () => {
+			await list();
+			expect(listedCamera()).not.toHaveProperty("inputModes");
+			expect(
+				await previewStartCapture("video1", deps(["source-orientation"])),
+			).toEqual({
+				source_orientation: "portrait",
+				input_mode: "uvc_h264",
+				resolution: "3840x2160",
+				framerate: 60,
+			});
+			expect([previewNotices, cameraReads]).toEqual([0, 1]);
+		});
+	}
+
+	test("after a rescan the preview opens as before when the engine lists one orientation, no formats, or takes no choice", async () => {
+		await rescan(SCANNED, HDMI);
+		engineLists = () => [landscapeOnly()];
+		expect(
+			await previewStartCapture("video1", deps(["source-orientation"])),
+		).toBeUndefined();
+		expect([previewNotices, cameraReads]).toEqual([0, 1]);
+
+		engineLists = () => [SCANNED];
+		expect(
+			await previewStartCapture("video1", deps(["source-orientation"])),
+		).toBeUndefined();
+		expect([previewNotices, cameraReads]).toEqual([1, 2]);
+
+		expect(
+			await previewStartCapture("video1", deps(["picture-shape"])),
+		).toBeUndefined();
+		expect([previewNotices, cameraReads]).toEqual([2, 2]);
 	});
 
 	test("a missing token despite cached support sends nothing, with one notice", async () => {
@@ -687,6 +849,18 @@ describe("saving the orientation", () => {
 		}
 	});
 
+	test("a format saved while the camera is not listed keeps it", async () => {
+		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
+		await fixture.write({ source_orientation: "portrait" });
+		fixture.devices.splice(0, 1);
+		applyObservedEngineDevices(fixture.devices);
+
+		const result = await fixture.write({ input_mode: "uvc_h264" });
+
+		expect(result.error).not.toBe("source_orientation_unavailable");
+		expect((await fixture.read()).source_orientation).toBe("portrait");
+	});
+
 	test("selecting another camera clears it; the same camera after a replug keeps it", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "portrait" });
@@ -881,6 +1055,24 @@ describe("the development engine (pocket3) on every source", () => {
 		if (savedMode === undefined) delete process.env.MOCK_MODE;
 		else process.env.MOCK_MODE = savedMode;
 		await rm(directory, { recursive: true, force: true });
+	});
+
+	test("the idle preview reads the engine's cameras itself when the list lost their formats", async () => {
+		await call(
+			setConfigProcedure,
+			{ source: "pocket3", source_orientation: "portrait" },
+			context(),
+		);
+		applyObservedEngineDevices([{ ...SCANNED, input_id: "pocket3" }]);
+		expect(
+			getSourcesMessage().sources.find((source) => source.id === "pocket3"),
+		).not.toHaveProperty("inputModes");
+
+		expect(await previewStartCapture("pocket3")).toMatchObject({
+			source_orientation: "portrait",
+			resolution: "3840x2160",
+			framerate: 30,
+		});
 	});
 
 	const CASES = [
