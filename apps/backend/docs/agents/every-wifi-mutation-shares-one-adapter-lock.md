@@ -234,12 +234,12 @@ Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
 the access point does.
 
 The saved list includes profiles pinned to an absent adapter, and CeraUI does not
-interpret pins itself. The direct WPA2 retry updates the preferred profile and
-leaves its pins to NetworkManager at activation, so it can change the password of
-a profile saved for another adapter and then fail. A join that goes through the
-scan updates only profiles in NetworkManager's `AvailableConnections` for that
-device, the list `device wifi connect` chose from. When that list has no match,
-the join adds its own profile and leaves the others alone.
+interpret pins itself. A direct WPA2 retry requires the preferred UUID in
+NetworkManager's `AvailableConnections` for the selected device. Otherwise the
+scan can identify a compatible, available sibling or a visible network for a
+new profile. A missed network may need another scan before the password can
+change. If the availability read fails, the join fails without updating or
+adding a profile.
 
 Compatibility is resolved before any secret write. The retry updates the key and
 activates the same profile on the requested interface; a failed update stops
