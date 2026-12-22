@@ -52,6 +52,10 @@ and the engine makes the final admission decision on a fresh Start.
 
 `canReadStopHandback` owns the admission-only identity rule. Cold
 attach can diagnose retained quarantine from a current authority snapshot.
+A quarantine found that way, or after a failed Start, holds the same record as
+a Stop and reopens on the same evidence. Each held read first settles a Start
+reservation still owed: a replaced engine cannot owe one, and without that
+step its vacancy could never clear the launch record.
 Matching history can still identify quarantine when replacement happens before
 the old Stop reply. Neither path invents a historical success. After handback,
 Live shows “Stop not confirmed” until another stream is live.
