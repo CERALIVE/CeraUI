@@ -2800,7 +2800,7 @@
 	"live.source.orientation.lockedWhileStreaming": "L'orientation ne peut pas changer pendant la diffusion. Arrêtez la diffusion pour la modifier.",
 	"live.source.orientation.unavailable": "Ce format de la caméra n'a aucun mode dans cette orientation.",
 	"live.encoder.pictureShape.tooltip": "Ce que voient les spectateurs. La façon dont la caméra capture se règle avec son Orientation, sous Source.",
-	"live.summary.cameraCapture": "Caméra {resolution} à {framerate} i/s",
+	"live.summary.cameraCapture": "Caméra {resolution} à {framerate} fps",
 	"live.preview.unavailable.orientationUnavailable.title": "L'aperçu ne peut pas utiliser cette orientation",
 	"live.preview.unavailable.orientationUnavailable.body": "La caméra n'a aucun mode dans l'orientation choisie à cette résolution et cette fréquence d'images. Choisissez l'autre orientation ou un autre format.",
 	"notifications.sourceOrientationUnsupported": "Cet appareil ne peut pas encore ouvrir la caméra dans l'orientation choisie ; elle capture donc comme avant. Votre choix reste enregistré.",

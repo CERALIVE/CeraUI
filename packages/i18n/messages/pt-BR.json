@@ -3266,7 +3266,7 @@
 	"timeline.stream_start_failed.detail.modem_transition_active": "Um modem estava trocando de modo USB.",
 	"timeline.stream_start_failed.detail.recovery_pending": "O dispositivo ainda estava concluindo a recuperação do modem.",
 	"timeline.stream_start_failed.detail.mutation_blocked": "Uma mudança em um modem não pôde ser desfeita, então o estado dele era desconhecido.",
-	"timeline.stream_start_failed.detail.no_picture_to_match": "Não havia vídeo para definir o formato.",
+	"timeline.stream_start_failed.detail.no_picture_to_match": "Não havia vídeo para definir o formato da imagem.",
 	"timeline.stream_start_failed.detail.capture_source_unavailable": "Não foi possível usar a entrada de vídeo.",
 	"timeline.stream_start_failed.detail.update_in_progress": "Uma atualização estava sendo instalada.",
 	"timeline.stream_start_failed.capture.negotiation_failed": "Não foi possível capturar o formato de sinal da entrada de vídeo.",
