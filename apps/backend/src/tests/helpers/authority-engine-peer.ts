@@ -130,9 +130,10 @@ export async function authorityEnginePeer(
 	let pendingCaps: (() => void) | undefined;
 	let capsSeen: (() => void) | undefined;
 	let nextStream = STREAM_X;
-	let holdStart: (() => void) | undefined;
+	let holdStart: ((code?: RpcErrorCode) => void) | undefined;
 	let startMode: "reply" | "hold" | "unread" = "reply";
 	let enforceStartVacancy = false;
+	let acceptCancels = false;
 	let onStop: StopHandler | undefined;
 	let onChange: ChangeHandler | undefined;
 	let receiptLookupDrops = false;
@@ -376,7 +377,8 @@ export async function authorityEnginePeer(
 									stream_id: STREAM_X,
 									vacant: false,
 								});
-								holdStart = () => refuse("cerastream.state.start_cancelled");
+								holdStart = (code = "cerastream.state.start_cancelled") =>
+									refuse(code);
 							} else answer();
 							break;
 						}
@@ -483,7 +485,8 @@ export async function authorityEnginePeer(
 							break;
 						}
 						case "cancel-start":
-							refuse("cerastream.state.not_owner");
+							if (acceptCancels) reply({ attempt_id: params?.attempt_id });
+							else refuse("cerastream.state.not_owner");
 							break;
 						case "list-switch-targets":
 							reply({
@@ -532,6 +535,10 @@ export async function authorityEnginePeer(
 		setFacts,
 		enforceStartVacancy: () => {
 			enforceStartVacancy = true;
+		},
+		/** Answer `cancel-start` for the named attempt instead of refusing it. */
+		acceptCancels: () => {
+			acceptCancels = true;
 		},
 		/** Model the authority server's fresh snapshot on resync, not a bare edge. */
 		authoritySnapshot: () => {
@@ -676,7 +683,8 @@ export async function authorityEnginePeer(
 			new Promise<void>((resolve) => {
 				ordinarySeen.push(resolve);
 			}),
-		cancelHeldStart: () => holdStart?.(),
+		/** Refuse the held Start, as the engine's own cancel unless `code` says why. */
+		cancelHeldStart: (code?: RpcErrorCode) => holdStart?.(code),
 		handleStop: (handler: StopHandler) => {
 			onStop = handler;
 		},

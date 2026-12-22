@@ -54,6 +54,11 @@ import {
 	defaultStagingDeps,
 	getStagedConfigChange,
 } from "../modules/streaming/config-change-staging.ts";
+import {
+	initEngineConnection,
+	settleEngineReconnect,
+	stopEngineReconnect,
+} from "../modules/streaming/engine-reconnect.ts";
 import { captureOperatorStopIntent } from "../modules/streaming/operator-stop-intent.ts";
 import { initPipelines } from "../modules/streaming/pipelines.ts";
 import {
@@ -62,6 +67,7 @@ import {
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "../modules/streaming/start-lifecycle-timing.ts";
+import { RETIREMENT_OBSERVER_LIMIT_MS } from "../modules/streaming/stop-retirement-state.ts";
 import {
 	createStreamSessionOrchestrator,
 	RECONFIGURE_STOP_TIMEOUT_REASON,
@@ -1522,6 +1528,272 @@ test.each([
 	},
 );
 
+const quarantinedEndX: StreamEnd = {
+	...releasedEnd(STREAM_X),
+	outcome: "quarantined",
+};
+/** A quarantined engine's own report once the work that outlasted its limit let go. */
+const lateReleasedX: Facts = { ...vacantFacts, last_end: quarantinedEndX };
+
+async function quarantinedStage(options: Parameters<typeof stage>[0] = {}) {
+	const s = await stage(options);
+	expect((await s.start()).result).toBe("started");
+	s.engine.setFacts(quarantinedX, false);
+	s.engine.handleStop((_params, reply) => reply("quarantined"));
+	expect(await s.session.stop("operator")).toMatchObject({
+		result: "stop_failed",
+	});
+	expect(s.log).toContain("restart-required:true");
+	return s;
+}
+
+type Stage = Awaited<ReturnType<typeof stage>>;
+
+async function expectStartHeld(s: Stage) {
+	expect(await s.start()).toMatchObject({ result: "busy" });
+	expect(s.marked()).toBe(true);
+	expect(s.atIdle).toEqual([]);
+	expect(s.log).not.toContain("handback-unconfirmed");
+	expect(s.log).not.toContain("restart-required:false");
+}
+
+/** One read of the released engine reopens Start and leaves the old Stop failed. */
+async function expectLateRelease(s: Stage) {
+	s.engine.setFacts(lateReleasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.session.snapshot().state).toBe("idle");
+	expect(s.marked()).toBe(false);
+	expect(s.log).toContain("restart-required:false");
+	expect(s.log.lastIndexOf("swept")).toBeLessThan(
+		s.log.indexOf("handback-unconfirmed"),
+	);
+	expect(s.log.indexOf("handback-unconfirmed")).toBeLessThan(
+		s.log.lastIndexOf("streaming:false"),
+	);
+	expect(s.log).not.toContain("operator-stop-confirmed");
+	expect(s.log.filter((entry) => entry === "stop-failed")).toHaveLength(1);
+	expect(s.engine.starts()).toHaveLength(1);
+	s.engine.holdStarts("reply");
+	expect((await s.start()).result).toBe("started");
+}
+
+test.each<[string, Facts | undefined]>([
+	["at the first read", undefined],
+	["after still holding the stream", quarantinedX],
+	["after Idle without vacancy", { ...lateReleasedX, vacant: false }],
+	["after a vacant report that names no end", vacantFacts],
+	[
+		"after a vacant report from before this stream",
+		{ ...vacantFacts, last_end: releasedEnd(STREAM_Y) },
+	],
+])(
+	"Stop decision table / quarantined engine releases late / %s / the same process reopens Start",
+	async (_label, earlier) => {
+		const s = await quarantinedStage();
+		if (earlier !== undefined) {
+			s.engine.setFacts(earlier, false);
+			for (let read = 0; read < 2; read++)
+				await s.session.reconcileLostSession(() => true);
+			await expectStartHeld(s);
+		}
+		await expectLateRelease(s);
+		expect(s.sweeps).toHaveLength(1);
+		expect(s.engine.stops()).toHaveLength(1);
+	},
+);
+
+test.each(["refuses the read", "is unreachable"] as const)(
+	"Stop decision table / quarantined engine releases late / the engine %s / Start stays blocked until it answers",
+	async (failure) => {
+		const s = await quarantinedStage();
+		s.engine.setFacts(lateReleasedX, false);
+		if (failure === "refuses the read") {
+			s.engine.rejectCaps();
+			await s.session.reconcileLostSession(() => true);
+		} else {
+			const restore = await s.engine.disconnect();
+			await s.session.reconcileLostSession(() => true);
+			await restore(INSTANCE_A);
+		}
+		await expectStartHeld(s);
+		await expectLateRelease(s);
+	},
+);
+
+test("Stop decision table / quarantined engine releases late / the periodic monitor finds it without a reconnect", async () => {
+	const s = await quarantinedStage();
+	let tick: (() => void) | undefined;
+	onTestFinished(stopEngineReconnect);
+	await initEngineConnection({
+		refreshCapabilities: async () => undefined,
+		isEngineReachable: () => true,
+		monitorControl: async () => true,
+		reconcileLoss: s.session.reconcileLostSession,
+		setTimer: (callback) => {
+			tick = callback;
+			const timer = setTimeout(callback, 0);
+			clearTimeout(timer);
+			return timer;
+		},
+		clearTimer: () => {},
+	});
+	tick?.();
+	await settleEngineReconnect();
+	await expectStartHeld(s);
+	s.engine.setFacts(lateReleasedX, false);
+	tick?.();
+	await settleEngineReconnect();
+	expect(s.session.snapshot().state).toBe("idle");
+	expect((await s.start()).result).toBe("started");
+});
+
+test("Stop decision table / quarantined engine releases late / an answer to a superseded read cannot reopen Start", async () => {
+	const s = await quarantinedStage();
+	s.engine.setFacts(lateReleasedX, false);
+	const hello = s.engine.holdNextHello();
+	let current = true;
+	const read = s.session.reconcileLostSession(() => current);
+	await hello.seen;
+	current = false;
+	hello.release();
+	await read;
+	await expectStartHeld(s);
+	await expectLateRelease(s);
+});
+
+test("Stop decision table / quarantined engine releases late / vacancy is read again after a retried cleanup", async () => {
+	let sweeps = 0;
+	const s = await quarantinedStage({
+		sweep: async () => {
+			if (++sweeps === 1) throw new Error("fixture sweep failed");
+			s.engine.setFacts({ ...lateReleasedX, vacant: false }, false);
+		},
+	});
+	s.engine.setFacts(lateReleasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.sweeps).toHaveLength(2);
+	await expectStartHeld(s);
+	await expectLateRelease(s);
+	expect(s.sweeps).toHaveLength(2);
+});
+
+test("Stop decision table / quarantined engine never releases / only its replacement reopens Start", async () => {
+	const s = await quarantinedStage();
+	for (let read = 0; read < 5; read++)
+		await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	s.engine.restart(INSTANCE_B);
+	s.engine.setFacts(vacantFacts, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.log).toContain("restart-required:false");
+	expect(s.log).not.toContain("operator-stop-confirmed");
+	expect((await s.start()).result).toBe("started");
+});
+
+test("Stop decision table / quarantined engine releases while the Stop reconnects / the Stop still fails, then Start reopens", async () => {
+	const s = await stage();
+	expect((await s.start()).result).toBe("started");
+	s.engine.setFacts(stoppingX, false);
+	s.engine.handleStop((_params, reply) => reply("retiring"));
+	const subscribed = s.engine.nextAuthoritySubscribe();
+	const stop = s.session.stop("operator");
+	await subscribed;
+	const retry = s.clock.whenArmed(1_000);
+	s.engine.restart(INSTANCE_A);
+	await retry;
+	s.engine.setFacts(lateReleasedX, false);
+	s.clock.fire(1_000);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "quarantined",
+		confirmation: "restart_required",
+	});
+	await expectStartHeld(s);
+	await expectLateRelease(s);
+	expect(s.engine.stops()).toHaveLength(1);
+});
+
+test("Stop decision table / a quarantine nobody saw / its late release still reopens Start", async () => {
+	const s = await stage();
+	expect((await s.start()).result).toBe("started");
+	s.engine.setFacts(stoppingX, false);
+	s.engine.handleStop((_params, reply) => reply("retiring"));
+	const bounded = s.clock.whenArmed(RETIREMENT_OBSERVER_LIMIT_MS);
+	const stop = s.session.stop("operator");
+	await bounded;
+	s.clock.fire(RETIREMENT_OBSERVER_LIMIT_MS);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "retirement_unconfirmed",
+	});
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	s.engine.setFacts(lateReleasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.session.snapshot().state).toBe("idle");
+	expect(s.log).toContain("handback-unconfirmed");
+	expect(s.log).not.toContain("operator-stop-confirmed");
+	expect(s.engine.stops()).toHaveLength(1);
+	expect((await s.start()).result).toBe("started");
+});
+
+test("Stop decision table / Start and Stop replies lost / the stream's own late release proves Start was consumed", async () => {
+	const s = await stage();
+	s.engine.holdStarts("unread");
+	const startSeen = s.engine.nextStart();
+	const started = s.start();
+	await startSeen;
+	s.engine.setFacts(quarantinedX, false);
+	// Same process, but every connection is lost: neither reply ever arrives.
+	s.engine.handleStop(() => s.engine.restart(INSTANCE_A));
+	const retry = s.clock.whenArmed(1_000);
+	const stopRead = s.engine.nextAuthoritySubscribe();
+	const startRead = s.engine.nextAuthoritySubscribe();
+	const stop = s.session.stop("operator");
+	await retry;
+	s.clock.fire(1_000);
+	await stopRead;
+	expect(await stop).toMatchObject({ reason: "quarantined" });
+	expect(await started).toMatchObject({ result: "cancelled" });
+	// The cut Start reads the engine once by itself; let that read finish.
+	await startRead;
+	await s.engine.closed(s.engine.connections());
+	s.engine.setFacts(vacantFacts, false);
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	await expectLateRelease(s);
+});
+
+test("Stop decision table / Start and Stop replies lost / the stream's own release settles the Stop", async () => {
+	const s = await stage();
+	s.engine.holdStarts("unread");
+	const startSeen = s.engine.nextStart();
+	const started = s.start();
+	await startSeen;
+	s.engine.setFacts(releasedX, false);
+	s.engine.handleStop(() => s.engine.restart(INSTANCE_A));
+	const retry = s.clock.whenArmed(1_000);
+	const stopRead = s.engine.nextAuthoritySubscribe();
+	const stop = s.session.stop("operator");
+	await retry;
+	s.clock.fire(1_000);
+	await stopRead;
+	const idle = s.until("idle");
+	s.clock.fire(STOP_RELEASE_DEADLINE_MS);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "launch_unfenced",
+	});
+	expect(await started).toMatchObject({ result: "cancelled" });
+	await idle;
+	expect(s.atIdle).toEqual([releasedX]);
+	expect(s.marked()).toBe(false);
+	expect(s.log).not.toContain("handback-unconfirmed");
+	expect(s.engine.starts()).toHaveLength(1);
+	s.engine.holdStarts("reply");
+	expect((await s.start()).result).toBe("started");
+});
+
 test("Stop decision table / same legacy engine trusts fresh Idle only after local cleanup, without confirming Stop", async () => {
 	const s = await stage({
 		authority: false,
@@ -1650,6 +1922,21 @@ test("Stop decision table / cold backend / reads held quarantine without sending
 	});
 	expect(s.engine.stops()).toHaveLength(0);
 	expect(s.sweeps).toHaveLength(0);
+});
+
+test("Stop decision table / cold backend / a held quarantine's late release reopens Start without sending Stop", async () => {
+	const s = await stage();
+	s.engine.setFacts({ ...stoppingX, last_end: quarantinedEndX }, false);
+	await s.session.reconcile();
+	expect(s.log).toContain("restart-required:true");
+	expect(await s.start()).toMatchObject({ result: "busy" });
+	s.engine.setFacts(lateReleasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.session.snapshot().state).toBe("idle");
+	expect(s.log).toContain("restart-required:false");
+	expect(s.engine.stops()).toHaveLength(0);
+	expect(s.sweeps).toHaveLength(1);
+	expect((await s.start()).result).toBe("started");
 });
 
 test("Stop decision table / replacement before quarantine reply / matching history preserves failure and reopens Start", async () => {

@@ -79,7 +79,8 @@ export type StopFacts = {
 		retirement?: LegacyStopProof;
 		settlement?: "released";
 	};
-	/** Terminal on the original instance, even if local cleanup also fails. */
+	/** Final for this Stop, even if local cleanup also fails. Only vacancy, from
+	 * the same instance or its replacement, reopens admission. */
 	quarantined?: boolean;
 	/** A replacement cannot clear this hold or start another passive flight. */
 	replacement?: boolean;
@@ -603,7 +604,7 @@ export function settleBound(
 			target &&
 			instance === target.instance &&
 			frame.last_end?.stream_id === target.id &&
-			frame.last_end.outcome === "released"
+			(frame.last_end.outcome === "released" || frame.vacant === true)
 		)
 			facts.releaseReservation?.();
 		if (checkingHandback) {
@@ -613,10 +614,9 @@ export function settleBound(
 				frame.state !== "idle" ||
 				frame.streaming ||
 				frame.stream_id !== undefined ||
-				(sameAuthority &&
-					(!fenced() ||
-						frame.last_end?.stream_id !== target?.id ||
-						frame.last_end?.outcome !== "released"))
+				// The same engine must name this stream's own end. Without it the
+				// report may predate the Stop, or a Start it has not consumed yet.
+				(sameAuthority && frame.last_end?.stream_id !== target?.id)
 			) {
 				finish({ kind: "unconfirmed", reason: "release_unproven" });
 				return;
@@ -624,6 +624,9 @@ export function settleBound(
 			const step =
 				retirementStep[swept === "done" ? "swept" : "waiting"].matching;
 			if (step === "release" && afterSweep) {
+				// A quarantined end that released late frees the engine, not the Stop.
+				const sameRelease =
+					sameAuthority && frame.last_end?.outcome === "released";
 				const legacy = facts.legacy?.retirement;
 				const sameLegacyRelease =
 					!authority &&
@@ -637,7 +640,7 @@ export function settleBound(
 					!authority &&
 					facts.legacy !== undefined &&
 					instance === facts.legacy.instance;
-				if (!sameAuthority && !sameLegacyRelease && !sameLegacyReply)
+				if (!sameRelease && !sameLegacyRelease && !sameLegacyReply)
 					request.noteAdmissionHandback?.();
 				finish({ kind: "released" });
 			} else if (step === "sweep" && swept === "no") startSweep();
@@ -768,7 +771,7 @@ export function settleBound(
 				if (
 					(replacement !== undefined && instance !== replacement.instance) ||
 					(sameAuthority
-						? facts.quarantined === true || facts.replacement === true
+						? facts.replacement === true
 						: !canReadStopHandback(instance, authority, facts) &&
 							(authority ||
 								facts.quarantined ||

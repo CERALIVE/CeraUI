@@ -510,8 +510,8 @@ evidence of release.
 | Advertises `prepare-start-fence` | A `fence-prepare` receipt for the same engine instance and handle, even if the Prepare reply was lost |
 | `attempt-scoped-start` only, attempt ID known | Exact `cancel-start` success, or `not_owner` when Start was never sent and the engine reports an instance ID |
 | `attempt-scoped-start` only, Prepare reply lost | Nothing on that same instance |
-| Either, engine since replaced | A valid, different instance ID, if the first instance ID was recorded |
-| `lifecycle-authority` | A targeted Stop of that attempt answered `not_started` or `released`, or a matching released `last_end` |
+| Either, engine since replaced | A valid, different instance ID, if the first instance ID was recorded. Reads of a held Stop check this too |
+| `lifecycle-authority` | A targeted Stop of that attempt answered `not_started` or `released`, a matching released `last_end`, or any matching `last_end` on a vacant snapshot |
 | Unscoped Start | Nothing is reserved |
 
 An answered scoped Start also consumes its reservation. If none of these can be

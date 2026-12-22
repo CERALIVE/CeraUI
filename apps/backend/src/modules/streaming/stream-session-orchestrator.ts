@@ -895,6 +895,18 @@ export function createStreamSessionOrchestrator(
 		deps.setStopRestartRequired?.(true);
 		reportStopFailure(facts);
 	};
+	/** A quarantine read from the engine, not met by this app's own Stop. Start
+	 * reopens on the same proof, so its record needs the same facts. */
+	const retainObservedQuarantine = (target: BoundStream): void =>
+		retainQuarantine({ ...admitStop(undefined, { target }), authority: true });
+	/** A replaced engine, or an exact fence, frees a Start whose reply never did. */
+	const settleReservation = (): Promise<void> | undefined => {
+		const proof = deps.launchProof?.();
+		if (!proof?.held || !proof.sameBoot) return;
+		return deps.recoverReservation?.(proof).catch((error: unknown) => {
+			logger.warn("Start reservation release unconfirmed", { error });
+		});
+	};
 
 	/** The Stop that cancelled a Start travels with its result. */
 	const cancelledStart = (attempt: ActiveAttempt): StartResult => {
@@ -1507,8 +1519,7 @@ export function createStreamSessionOrchestrator(
 						fresh: true,
 						current,
 						uncertainStatus: ownership.protect,
-						quarantine: (target) =>
-							retainQuarantine({ cause: undefined, authority: true, target }),
+						quarantine: retainObservedQuarantine,
 						adopt: (binding) => {
 							newStream();
 							stream.live = { binding };
@@ -2649,12 +2660,9 @@ export function createStreamSessionOrchestrator(
 				if (!ownsObservation() || adapterReleasePending())
 					return ownership.state;
 			}
-			if (proof?.held && proof.sameBoot && deps.recoverReservation) {
-				await deps
-					.recoverReservation(proof)
-					.catch((error: unknown) =>
-						logger.warn("Start reservation release unconfirmed", { error }),
-					);
+			const settling = settleReservation();
+			if (settling) {
+				await settling;
 				if (!ownsObservation()) return ownership.state;
 			}
 			vacancy = ownership.beforeObservation();
@@ -2663,8 +2671,7 @@ export function createStreamSessionOrchestrator(
 					fresh: ownership.needsVacancy || stopUnconfirmed,
 					current: ownsObservation,
 					uncertainStatus: ownership.protect,
-					quarantine: (target) =>
-						retainQuarantine({ cause: undefined, authority: true, target }),
+					quarantine: retainObservedQuarantine,
 					occupied: (session) => {
 						if (occupied && !sameSession(occupied, session))
 							foreignHandoff = true;
@@ -2865,6 +2872,12 @@ export function createStreamSessionOrchestrator(
 		let handback = false;
 		record.probing = true;
 		try {
+			const settling = settleReservation();
+			if (settling) {
+				await settling;
+				if (!current() || stopRecord !== record || !ownership.owns(owner))
+					return;
+			}
 			await stopWithinDeadline(owner.generation, false, {
 				facts,
 				observeOnly: true,

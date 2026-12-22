@@ -8,6 +8,7 @@ import {
 	settleBound,
 } from "../modules/streaming/authority-stop.ts";
 import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
+import { recoverLaunchReservation } from "../modules/streaming/cerastream-start-attempt.ts";
 import { clearOtaStreamingMarker } from "../modules/streaming/ota-streaming-marker.ts";
 import {
 	beginSenderLaunch,
@@ -15,8 +16,17 @@ import {
 } from "../modules/streaming/stream-launch-ownership.ts";
 import { LaunchProof } from "../modules/streaming/stream-launch-proof.ts";
 import { LaunchStore } from "../modules/streaming/stream-launch-record.ts";
-import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
-import { authorityEnginePeer } from "./helpers/authority-engine-peer.ts";
+import {
+	createStreamSessionOrchestrator,
+	type StreamSessionOrchestratorDeps,
+} from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	authorityEnginePeer,
+	type Facts,
+	INSTANCE_B,
+	releasedEnd,
+	vacantFacts,
+} from "./helpers/authority-engine-peer.ts";
 import { attempt, scopedStartPeer } from "./helpers/scoped-start-peer.ts";
 
 const instance = "10100000-1000-4100-8800-101000001001";
@@ -35,37 +45,56 @@ const intent = {
 	attempt: null,
 };
 
+const senderView = {
+	boot: () => instance,
+	namespace: () => "pid:[1]/time:[2]",
+	process: () => ({ pid: 123, parent: process.pid, birth: "4" }),
+};
+const engineConfig = {
+	max_br: 8000,
+	balancer: "adaptive" as const,
+	pipeline: "test",
+};
+const run = {
+	pipeline: "test",
+	host: "127.0.0.1",
+	port: 9000,
+	streamid: "test",
+};
+
+/** A new launch record on disk; `close` runs before its marker goes away. */
+function newProof(close: () => unknown) {
+	const dir = mkdtempSync(join(tmpdir(), "proof-"));
+	const marker = join(dir, "private", "streaming");
+	const prior = process.env.CERALIVE_STREAMING_MARKER;
+	process.env.CERALIVE_STREAMING_MARKER = marker;
+	onTestFinished(async () => {
+		await close();
+		if (prior === undefined) delete process.env.CERALIVE_STREAMING_MARKER;
+		else process.env.CERALIVE_STREAMING_MARKER = prior;
+		rmSync(dir, { recursive: true, force: true });
+	});
+	const proof = new LaunchProof(senderView);
+	proof.restore(() => true);
+	return { proof, marker };
+}
+
 async function launch(
 	options: Partial<NonNullable<Parameters<typeof scopedStartPeer>[1]>> = {},
 	refuse = false,
 	scenario: "success" | "lost" | "legacy-success" = "success",
 ) {
-	const dir = mkdtempSync(join(tmpdir(), "proof-"));
-	const marker = join(dir, "private", "streaming");
-	const prior = process.env.CERALIVE_STREAMING_MARKER;
-	process.env.CERALIVE_STREAMING_MARKER = marker;
 	const exited = Promise.withResolvers<number>();
 	const clients: Awaited<ReturnType<typeof connect>>[] = [];
-	onTestFinished(async () => {
+	const { proof, marker } = newProof(async () => {
 		exited.resolve(0);
 		for (const client of clients) await client.close();
-		if (prior === undefined) delete process.env.CERALIVE_STREAMING_MARKER;
-		else process.env.CERALIVE_STREAMING_MARKER = prior;
-		rmSync(dir, { recursive: true, force: true });
 	});
-	const view = {
-		boot: () => instance,
-		namespace: () => "pid:[1]/time:[2]",
-		process: () => ({ pid: 123, parent: process.pid, birth: "4" }),
-	};
-	const proof = new LaunchProof(view);
-	proof.restore(() => true);
 	expect(proof.mark()).toBe(true);
 	const writes: unknown[] = [];
 	const config = {
-		max_br: options.invalidStart ? 2 ** 32 : 8000,
-		balancer: "adaptive" as const,
-		pipeline: "test",
+		...engineConfig,
+		...(options.invalidStart && { max_br: 2 ** 32 }),
 	};
 	const negotiation = {
 		instance,
@@ -105,10 +134,7 @@ async function launch(
 		async () => {
 			beginSenderLaunch()?.observe({ pid: 123, exited: exited.promise });
 			await backend.start(config, {
-				pipeline: "test",
-				host: "127.0.0.1",
-				port: 9000,
-				streamid: "test",
+				...run,
 				onStartWritten: () => {
 					profiles++;
 				},
@@ -132,7 +158,10 @@ async function launch(
 	exited.resolve(0);
 	await exited.promise;
 	const restart = () => {
-		const next = new LaunchProof({ ...view, process: () => undefined });
+		const next = new LaunchProof({
+			...senderView,
+			process: () => undefined,
+		});
 		next.restore(() => false);
 		return next;
 	};
@@ -378,6 +407,41 @@ test("a rejected fence remains recoverable after restart without replaying Start
 	expect(h.peer.starts()).toEqual([]);
 });
 
+/** A session holding one adopted stream, whose Stops really settle on `path`. */
+function adoptedSession(
+	proof: LaunchProof,
+	path: string,
+	deps: Partial<StreamSessionOrchestratorDeps> = {},
+) {
+	const target = newBoundStream(instance, attempt, true);
+	return createStreamSessionOrchestrator({
+		initialLiveness: "unknown",
+		launchProof: () => proof,
+		createAttemptId: () => "after-restart",
+		setStreamingStatus: () => {},
+		queryRuntime: async () => "unknown",
+		stopTarget: () => target,
+		streamAuthority: () => true,
+		stopRuntime: async (_generation, _confirm, request) => {
+			if (!request?.facts) throw new Error("missing Stop facts");
+			await settleBound(
+				{
+					connect: () => connect({ socketPath: path }),
+					ownsTarget: (stream) => stream === target,
+					schedule: (fn, ms) => setTimeout(fn, ms),
+					cancel: clearTimeout,
+					warn: () => {},
+				},
+				request.facts,
+				request.observeOnly === true,
+				async () => {},
+				request,
+			).settled;
+		},
+		...deps,
+	});
+}
+
 test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 	"after restart a targeted %s response has only its exact reservation authority",
 	async (outcome) => {
@@ -389,33 +453,7 @@ test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 		expect(proof.evidence?.reservationReleased).toBe(false);
 		const engine = await authorityEnginePeer({ instance });
 		engine.handleStop((_params, answer) => answer(outcome));
-		const target = newBoundStream(instance, attempt, true);
-		const session = createStreamSessionOrchestrator({
-			initialLiveness: "unknown",
-			launchProof: () => proof,
-			createAttemptId: () => "after-restart",
-			setStreamingStatus: () => {},
-			queryRuntime: async () => "unknown",
-			stopTarget: () => target,
-			streamAuthority: () => true,
-			stopRuntime: async (_generation, _confirm, request) => {
-				if (!request?.facts) throw new Error("missing Stop facts");
-				await settleBound(
-					{
-						connect: () => connect({ socketPath: engine.path }),
-						ownsTarget: (stream) => stream === target,
-						schedule: (fn, ms) => setTimeout(fn, ms),
-						cancel: clearTimeout,
-						warn: () => {},
-					},
-					request.facts,
-					false,
-					async () => {},
-					request,
-				).settled;
-			},
-		});
-		await session.stop("operator");
+		await adoptedSession(proof, engine.path).stop("operator");
 		expect(engine.stops()).toEqual([
 			{ attempt_id: attempt, cause: "operator" },
 		]);
@@ -425,3 +463,218 @@ test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 		expect(proof.held).toBe(true);
 	},
 );
+
+const quarantinedEnd = {
+	...releasedEnd(attempt),
+	outcome: "quarantined",
+} as const;
+const stillHeld: Facts = {
+	state: "stopping",
+	stream_id: attempt,
+	vacant: false,
+	last_end: quarantinedEnd,
+};
+const lateReleased: Facts = {
+	state: "idle",
+	vacant: true,
+	last_end: quarantinedEnd,
+};
+
+test("a quarantined stream's late release on the same engine settles its lost Start reservation", async () => {
+	const h = await launch(
+		{ offer: old, prepare: "reply", cancel: "unsupported" },
+		false,
+		"lost",
+	);
+	const proof = h.restart();
+	expect(proof.evidence).toMatchObject({
+		engine: { stage: "start", attempt },
+		reservationReleased: false,
+	});
+	const engine = await authorityEnginePeer({ instance });
+	engine.setFacts(stillHeld);
+	engine.handleStop((_params, answer) => answer("quarantined"));
+	const session = adoptedSession(proof, engine.path, {
+		unmarkStreamingForOta: clearOtaStreamingMarker,
+	});
+	expect(await session.stop("operator")).toMatchObject({
+		reason: "quarantined",
+	});
+	await session.reconcileLostSession(() => true);
+	expect(proof.evidence?.reservationReleased).toBe(false);
+	expect(proof.held).toBe(true);
+
+	engine.setFacts(lateReleased);
+	await session.reconcileLostSession(() => true);
+	// This read released the reservation; only one begun after that may clear it.
+	expect(proof.evidence?.reservationReleased).toBe(true);
+	expect(proof.held).toBe(true);
+	await session.reconcileLostSession(() => true);
+	expect(proof.held).toBe(false);
+	expect(session.snapshot().state).toBe("idle");
+	expect(engine.stops()).toHaveLength(1);
+});
+
+test("a quarantined stream's lost Start reservation ends with the engine that owed it", async () => {
+	const h = await launch(
+		{ offer: old, prepare: "reply", cancel: "unsupported" },
+		false,
+		"lost",
+	);
+	const proof = h.restart();
+	const engine = await authorityEnginePeer({ instance });
+	engine.setFacts(stillHeld);
+	engine.handleStop((_params, answer) => answer("quarantined"));
+	const session = adoptedSession(proof, engine.path, {
+		unmarkStreamingForOta: clearOtaStreamingMarker,
+		recoverReservation: (guard) =>
+			recoverLaunchReservation(guard, () =>
+				connect({ socketPath: engine.path }),
+			),
+	});
+	await session.stop("operator");
+	await session.reconcileLostSession(() => true);
+	expect(proof.evidence?.reservationReleased).toBe(false);
+	engine.restart(INSTANCE_B);
+	engine.setFacts(vacantFacts, false);
+	await session.reconcileLostSession(() => true);
+	expect(proof.held).toBe(false);
+	expect(session.snapshot().state).toBe("idle");
+	expect(engine.stops()).toHaveLength(1);
+});
+
+/** A session wired as in production: real backend, Stop settlement and record. */
+function recordedSession(
+	proof: LaunchProof,
+	engine: Awaited<ReturnType<typeof authorityEnginePeer>>,
+	initialLiveness: "idle" | "unknown",
+) {
+	const backend = new CerastreamBackend({
+		connect: (options) => connect({ ...options, socketPath: engine.path }),
+		getConfig: () => engineConfig,
+	});
+	const log: string[] = [];
+	const held = Promise.withResolvers<void>();
+	const session = createStreamSessionOrchestrator({
+		initialLiveness,
+		launchProof: () => proof,
+		createAttemptId: () => "public",
+		setStreamingStatus: () => {},
+		setStopRestartRequired: (required) => {
+			log.push(`restart-required:${required}`);
+			if (required) held.resolve();
+		},
+		onStopConfirmed: () => log.push("stop-confirmed"),
+		unmarkStreamingForOta: clearOtaStreamingMarker,
+		recoverReservation: (guard) => backend.recoverReservation(guard),
+		queryRuntime: () => backend.reconcileRuntimeState(),
+		stopTarget: () => backend.stopTarget(),
+		streamAuthority: () => backend.authorityPeer(),
+		stopRuntime: (_generation, _confirm, request = {}) =>
+			backend.settleStop(
+				request,
+				request.facts?.retireLaunch ?? (async () => {}),
+			) ?? Promise.reject(new Error("unexpected legacy Stop")),
+	});
+	return { proof, engine, backend, session, log, held: held.promise };
+}
+
+const releases = ["releases it late", "is replaced"] as const;
+
+/** Reads as the periodic monitor makes them, one for each thing the engine says. */
+async function expectOnlyReleaseReopensStart(
+	{ proof, engine, session, log }: ReturnType<typeof recordedSession>,
+	release: (typeof releases)[number],
+) {
+	const start = () => session.start({ origin: "ui", launch: async () => {} });
+	const read = () => session.reconcileLostSession(() => true);
+	const expectBlocked = async () => {
+		await read();
+		expect(await start()).toMatchObject({ result: "busy" });
+		expect(proof.held).toBe(true);
+	};
+	for (const facts of [
+		stillHeld,
+		{ ...lateReleased, vacant: false },
+		vacantFacts,
+	]) {
+		engine.setFacts(facts, false);
+		await expectBlocked();
+	}
+	const reconnect = await engine.disconnect();
+	await expectBlocked();
+	expect(log).toEqual(["restart-required:true"]);
+	await reconnect(release === "is replaced" ? INSTANCE_B : instance);
+	if (release === "releases it late") engine.setFacts(lateReleased, false);
+
+	await read();
+	expect(session.snapshot().state).toBe("idle");
+	expect(proof.held).toBe(false);
+	expect(log).toEqual(["restart-required:true", "restart-required:false"]);
+	expect(engine.stops()).toEqual([]);
+	expect((await start()).result).toBe("started");
+}
+
+for (const release of releases) {
+	test.each(["answered", "lost"] as const)(
+		`CeraUI restarts while the engine holds a stream whose Start was %s / Start reopens once the engine ${release}`,
+		async (reply) => {
+			const h = await launch(
+				{ offer: old, prepare: "reply", cancel: "unsupported" },
+				false,
+				reply === "lost" ? "lost" : "success",
+			);
+			const engine = await authorityEnginePeer({ instance });
+			engine.setFacts(stillHeld);
+			const s = recordedSession(h.restart(), engine, "unknown");
+			expect(s.proof.evidence?.reservationReleased).toBe(reply === "answered");
+			await s.session.reconcile();
+			await s.held;
+			await expectOnlyReleaseReopensStart(s, release);
+		},
+	);
+
+	test.each(["the next read", "the launch's own retry"] as const)(
+		`a failed Start outlasts the engine's limit, found by %s / Start reopens once the engine ${release}`,
+		async (finder) => {
+			const retries = finder === "the launch's own retry";
+			const exited = Promise.withResolvers<number>();
+			const { proof } = newProof(() => exited.resolve(0));
+			const engine = await authorityEnginePeer({ instance });
+			const s = recordedSession(proof, engine, "idle");
+			// An accepted Cancel leaves nothing owed, so the retry may read the engine.
+			if (retries) engine.acceptCancels();
+			engine.holdStarts();
+			const seen = engine.nextStart();
+			const started = s.session.start({
+				origin: "ui",
+				launch: async ({ releaseBeforeRetry }) => {
+					beginSenderLaunch()?.observe({ pid: 123, exited: exited.promise });
+					try {
+						await s.backend.start(engineConfig, run);
+					} catch (error) {
+						exited.resolve(0);
+						await exited.promise;
+						if (retries) {
+							expect(await releaseBeforeRetry?.()).toBe(false);
+							expect(s.log).toEqual(["restart-required:true"]);
+						}
+						throw error;
+					}
+				},
+			});
+			await seen;
+			engine.setFacts(stillHeld, false);
+			engine.cancelHeldStart("cerastream.internal");
+			expect((await started).result).toBe("failed");
+			expect(proof.evidence?.reservationReleased).toBe(retries);
+			await s.held;
+			if (retries) {
+				// The failed Start reads its own hold once; let that read finish.
+				await engine.nextAuthoritySubscribe();
+				await engine.closed(engine.connections());
+			}
+			await expectOnlyReleaseReopensStart(s, release);
+		},
+	);
+}
