@@ -394,16 +394,15 @@ export async function readNmDeviceActivation(ifname: string) {
  */
 export async function nmAvailableConnections(
 	device: string,
-): Promise<ReadonlySet<ConnectionUUID>> {
+): Promise<ReadonlySet<ConnectionUUID> | undefined> {
 	const lines = await nmDeviceProp(
 		device,
 		"CONNECTIONS.AVAILABLE-CONNECTIONS",
 		"multiline",
 	);
+	if (!lines) return undefined;
 	return new Set(
-		(lines ?? []).flatMap(
-			(line) => /^[\w.-]+\[\d+\]:(\S+) \| /.exec(line)?.[1] ?? [],
-		),
+		lines.flatMap((line) => /^[\w.-]+\[\d+\]:(\S+) \| /.exec(line)?.[1] ?? []),
 	);
 }
 

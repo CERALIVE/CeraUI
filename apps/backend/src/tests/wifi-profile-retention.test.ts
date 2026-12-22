@@ -605,6 +605,48 @@ test.each(["WPA1 WPA2", "WPA2", "WPA2-Personal", "WPA2 WPA3"])(
 	},
 );
 
+test("a WPA2 retry reuses the available sibling instead of the preferred profile", async () => {
+	const original = { keyMgmt: "wpa-psk", psk: "fixture-original-password" };
+	profiles.set(SAVED, { ...original });
+	profiles.set(FIRST, { keyMgmt: "wpa-psk", psk: "fixture-wrong-password" });
+	adapter.savedAll = { [SSID]: [SAVED, FIRST] };
+	useTransport("WPA2");
+	const reads = pinSavedProfile({ "connection.interface-name": "wlan1" });
+	try {
+		expect(await join()).toEqual({ success: true, device: 0 });
+		expect([...profiles]).toEqual([
+			[SAVED, original],
+			[FIRST, { keyMgmt: "wpa-psk", psk: PASSWORD }],
+		]);
+	} finally {
+		reads.mockRestore();
+	}
+});
+
+test.each(["WPA2", null])(
+	"a %s retry neither updates nor adds a profile when availability fails",
+	async (security) => {
+		profiles.set(SAVED, {
+			keyMgmt: "wpa-psk",
+			psk: "fixture-original-password",
+		});
+		useTransport("WPA2");
+		spyOn(nm, "nmAvailableConnections").mockRestore();
+		const fields = spyOn(nm, "nmConnGetFields").mockResolvedValue(["wpa-psk"]);
+		const reads = spyOn(runner, "run").mockRejectedValue(new Error("offline"));
+		try {
+			expect(await join(SSID, security)).toEqual({
+				error: "generic",
+				device: 0,
+			});
+			expect(bus.writes).toEqual([]);
+		} finally {
+			reads.mockRestore();
+			fields.mockRestore();
+		}
+	},
+);
+
 test("a retry finds the password profile saved beside an enterprise one", async () => {
 	const enterprise = { keyMgmt: "wpa-eap" };
 	profiles.set(SAVED, { ...enterprise });
@@ -707,6 +749,7 @@ const ELSEWHERE = [
 ] as const;
 
 describe.each([
+	["a WPA2", "WPA2", "WPA2", "pair_ccmp psk"],
 	["an unlabelled", null, "WPA2", "pair_ccmp psk"],
 	["a WEP", "WEP", "WEP", "(none)"],
 	["a mixed 802.1X", "WPA2 802.1X", "WPA2 802.1X", "pair_ccmp psk 802.1X"],

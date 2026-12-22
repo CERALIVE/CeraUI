@@ -1070,10 +1070,8 @@ async function findReusableProfile(
  * client still reuses its profile. A network the radio does not hear then fails
  * before any profile exists.
  *
- * `saved` also lists profiles pinned to an absent adapter. The direct WPA2 retry
- * does not check that: NetworkManager refuses such a profile at activation, after
- * its password was updated. Behind the scan, only profiles NetworkManager lists
- * as usable on this radio are updated, as nmcli did.
+ * `saved` can include profiles pinned to another adapter. Check availability
+ * before writing, since activation is too late to protect the saved password.
  */
 async function joinWithPassword(
 	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
@@ -1081,7 +1079,15 @@ async function joinWithPassword(
 	password: string,
 	saved: readonly ConnectionUUID[],
 ): Promise<WifiJoinOutcome> {
-	if (canReuseWifiStationProfile(plan.security, "wpa-psk")) {
+	const usable = saved.length
+		? await nmAvailableConnections(plan.ifname)
+		: new Set<ConnectionUUID>();
+	if (!usable) return { ok: false, authFailed: false };
+	if (
+		saved[0] &&
+		usable.has(saved[0]) &&
+		canReuseWifiStationProfile(plan.security, "wpa-psk")
+	) {
 		const known = await findReusableProfile(saved.slice(0, 1), plan.security);
 		if (known) return retrySavedJoin(known, password, plan.ifname);
 	}
@@ -1100,9 +1106,6 @@ async function joinWithPassword(
 			"ifname",
 			plan.ifname,
 		]);
-	const usable = saved.length
-		? await nmAvailableConnections(plan.ifname)
-		: new Set<ConnectionUUID>();
 	const reusable = await findReusableProfile(
 		saved.filter((uuid) => usable.has(uuid)),
 		security,

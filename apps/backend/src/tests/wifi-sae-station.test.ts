@@ -110,6 +110,10 @@ beforeEach(() => {
 		"nmConnSetWifiMacAddress",
 	).mockResolvedValue(true);
 	const profiles = spyOn(networkManager, "nmConnsGet").mockResolvedValue([""]);
+	const usable = spyOn(
+		networkManager,
+		"nmAvailableConnections",
+	).mockResolvedValue(new Set(["retained-uuid"]));
 	heard = [stationScanRow(SSID, "WPA2")];
 	const scan = spyOn(networkManager, "nmScanResults").mockImplementation(
 		async (fields) => (fields.startsWith("BSSID,") ? heard : [""]),
@@ -123,6 +127,7 @@ beforeEach(() => {
 		} finally {
 			binding.mockRestore();
 			profiles.mockRestore();
+			usable.mockRestore();
 			scan.mockRestore();
 			spawn.mockRestore();
 		}
@@ -1056,7 +1061,8 @@ async function waitFor(done: () => boolean, timeoutMs = 5_000): Promise<void> {
 	}
 }
 
-test("retrying a retained profile updates its secret and activates the same UUID", async () => {
+test("an available retained profile updates and activates even with an empty scan", async () => {
+	heard = [];
 	const security = spyOn(networkManager, "nmConnGetFields").mockResolvedValue([
 		"wpa-psk",
 	]);
@@ -1096,8 +1102,8 @@ test("retrying a retained profile updates its secret and activates the same UUID
 	}
 });
 
-test("a WPA2 retry goes straight to the saved profile, whatever it is pinned to", async () => {
-	// NetworkManager judges the pins when it activates the profile.
+test("a WPA2 retry never writes or activates an unavailable profile without a scan match", async () => {
+	spyOn(networkManager, "nmAvailableConnections").mockResolvedValue(new Set());
 	const saved: Readonly<Record<string, string>> = {
 		"802-11-wireless-security.key-mgmt": "wpa-psk",
 		"802-11-wireless.mac-address": "02:11:22:33:44:55",
@@ -1110,12 +1116,19 @@ test("a WPA2 retry goes straight to the saved profile, whatever it is pinned to"
 	if (!iface) throw new Error("missing fixture");
 	iface.saved[SSID] = "retained-uuid";
 	heard = [];
+	const frames: string[] = [];
 	try {
-		const argv = await join("WPA2");
-		expect(argv.map((args) => args[5])).toEqual(["retained-uuid"]);
-		expect(bus.writes.map((written) => written["connection.uuid"])).toEqual([
-			"retained-uuid",
-		]);
+		await handleWifi(
+			{ send: (frame) => frames.push(frame) },
+			{ new: { device: 0, ssid: SSID, password: PASSWORD, security: "WPA2" } },
+		);
+		await waitFor(() => frames.length > 0);
+		expect(JSON.parse(frames[0] ?? "{}").wifi.new).toEqual({
+			error: "generic",
+			device: 0,
+		});
+		expect(calls).toEqual([]);
+		expect(bus.writes).toEqual([]);
 	} finally {
 		fields.mockRestore();
 	}
