@@ -23,9 +23,11 @@ engine-side operation.
 | Matching release on the same producer | Blocked until cleaned | Sweep once, then admit Idle; authority rechecks with a new snapshot |
 | Local sweep failed | Blocked | Keep the original attempt and target, but not its old Idle as readiness. Explicit retry and background reconciliation use the same read, cleanup and post-cleanup read sequence. |
 | Producer replaced before Stop confirms | Blocked until a separate handback read | Retire only the old local owner; never certify release from the replacement. |
-| Matched quarantine | Blocked; streaming service restart required | Keep the typed failure even if local cleanup also fails. Never resend Stop. |
+| Matched quarantine | Blocked until the same engine releases late or the streaming service restarts | Keep the typed failure even if local cleanup also fails. Never resend Stop. |
+| Same authority instance, fresh Idle and vacancy, `last_end` naming this stream as `quarantined` | Reopens after local handback | The work that outlasted the engine's limit has released everything. Admission only: the old Stop stays failed. |
 | Different authority instance, fresh Idle and vacancy | Reopens after local handback | Missing or mismatched history does not block this admission-only read, including if the old Stop reply was lost. |
 | Instance-less legacy engine reporting fresh Idle | Reopens after local handback | A restart is not required. An old Stop still needs its own confirmation, never bare Idle. |
+| Same authority instance whose vacant report names no end, or another stream's | Blocked | It may predate the Stop. It is unknown, not release. |
 | Same authority instance with an unresolved Stop, or any occupied or retiring engine | Blocked | Only matching release or a later admissible handback can reopen Start. |
 | Observation budget exhausted | Blocked | Keep the original proof identity; report unconfirmed rather than inferring Idle |
 
@@ -41,6 +43,10 @@ The quarantine recovery hold is separate from both a generic replacement fence
 and the blocked-camera guard. Replugging a camera can recover that attachment
 but does not clear a session quarantine. A fresh authority snapshot must show
 vacancy; a legacy status read must show Idle, not a retiring or live stream.
+An engine that can release late stays healthy, so nothing restarts it or drops
+a connection. The settled-engine monitor takes the fresh snapshot every 15 s
+while the hold lasts. An engine without late release never reports vacancy
+after a quarantine, so only its replacement reopens Start.
 These are admission facts only. CeraUI does not automatically start a stream,
 and the engine makes the final admission decision on a fresh Start.
 

@@ -15,8 +15,14 @@ import {
 } from "../modules/streaming/stream-launch-ownership.ts";
 import { LaunchProof } from "../modules/streaming/stream-launch-proof.ts";
 import { LaunchStore } from "../modules/streaming/stream-launch-record.ts";
-import { createStreamSessionOrchestrator } from "../modules/streaming/stream-session-orchestrator.ts";
-import { authorityEnginePeer } from "./helpers/authority-engine-peer.ts";
+import {
+	createStreamSessionOrchestrator,
+	type StreamSessionOrchestratorDeps,
+} from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	authorityEnginePeer,
+	releasedEnd,
+} from "./helpers/authority-engine-peer.ts";
 import { attempt, scopedStartPeer } from "./helpers/scoped-start-peer.ts";
 
 const instance = "10100000-1000-4100-8800-101000001001";
@@ -378,6 +384,41 @@ test("a rejected fence remains recoverable after restart without replaying Start
 	expect(h.peer.starts()).toEqual([]);
 });
 
+/** A session holding one adopted stream, whose Stops really settle on `path`. */
+function adoptedSession(
+	proof: LaunchProof,
+	path: string,
+	deps: Partial<StreamSessionOrchestratorDeps> = {},
+) {
+	const target = newBoundStream(instance, attempt, true);
+	return createStreamSessionOrchestrator({
+		initialLiveness: "unknown",
+		launchProof: () => proof,
+		createAttemptId: () => "after-restart",
+		setStreamingStatus: () => {},
+		queryRuntime: async () => "unknown",
+		stopTarget: () => target,
+		streamAuthority: () => true,
+		stopRuntime: async (_generation, _confirm, request) => {
+			if (!request?.facts) throw new Error("missing Stop facts");
+			await settleBound(
+				{
+					connect: () => connect({ socketPath: path }),
+					ownsTarget: (stream) => stream === target,
+					schedule: (fn, ms) => setTimeout(fn, ms),
+					cancel: clearTimeout,
+					warn: () => {},
+				},
+				request.facts,
+				request.observeOnly === true,
+				async () => {},
+				request,
+			).settled;
+		},
+		...deps,
+	});
+}
+
 test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 	"after restart a targeted %s response has only its exact reservation authority",
 	async (outcome) => {
@@ -389,33 +430,7 @@ test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 		expect(proof.evidence?.reservationReleased).toBe(false);
 		const engine = await authorityEnginePeer({ instance });
 		engine.handleStop((_params, answer) => answer(outcome));
-		const target = newBoundStream(instance, attempt, true);
-		const session = createStreamSessionOrchestrator({
-			initialLiveness: "unknown",
-			launchProof: () => proof,
-			createAttemptId: () => "after-restart",
-			setStreamingStatus: () => {},
-			queryRuntime: async () => "unknown",
-			stopTarget: () => target,
-			streamAuthority: () => true,
-			stopRuntime: async (_generation, _confirm, request) => {
-				if (!request?.facts) throw new Error("missing Stop facts");
-				await settleBound(
-					{
-						connect: () => connect({ socketPath: engine.path }),
-						ownsTarget: (stream) => stream === target,
-						schedule: (fn, ms) => setTimeout(fn, ms),
-						cancel: clearTimeout,
-						warn: () => {},
-					},
-					request.facts,
-					false,
-					async () => {},
-					request,
-				).settled;
-			},
-		});
-		await session.stop("operator");
+		await adoptedSession(proof, engine.path).stop("operator");
 		expect(engine.stops()).toEqual([
 			{ attempt_id: attempt, cause: "operator" },
 		]);
@@ -425,3 +440,44 @@ test.each(["not_started", "released", "not_target", "quarantined"] as const)(
 		expect(proof.held).toBe(true);
 	},
 );
+
+test("a quarantined stream's late release on the same engine settles its lost Start reservation", async () => {
+	const h = await launch(
+		{ offer: old, prepare: "reply", cancel: "unsupported" },
+		false,
+		"lost",
+	);
+	const proof = h.restart();
+	expect(proof.evidence).toMatchObject({
+		engine: { stage: "start", attempt },
+		reservationReleased: false,
+	});
+	const end = { ...releasedEnd(attempt), outcome: "quarantined" } as const;
+	const engine = await authorityEnginePeer({ instance });
+	engine.setFacts({
+		state: "stopping",
+		stream_id: attempt,
+		vacant: false,
+		last_end: end,
+	});
+	engine.handleStop((_params, answer) => answer("quarantined"));
+	const session = adoptedSession(proof, engine.path, {
+		unmarkStreamingForOta: clearOtaStreamingMarker,
+	});
+	expect(await session.stop("operator")).toMatchObject({
+		reason: "quarantined",
+	});
+	await session.reconcileLostSession(() => true);
+	expect(proof.evidence?.reservationReleased).toBe(false);
+	expect(proof.held).toBe(true);
+
+	engine.setFacts({ state: "idle", vacant: true, last_end: end });
+	await session.reconcileLostSession(() => true);
+	// This read released the reservation; only one begun after that may clear it.
+	expect(proof.evidence?.reservationReleased).toBe(true);
+	expect(proof.held).toBe(true);
+	await session.reconcileLostSession(() => true);
+	expect(proof.held).toBe(false);
+	expect(session.snapshot().state).toBe("idle");
+	expect(engine.stops()).toHaveLength(1);
+});

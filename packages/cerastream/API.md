@@ -302,10 +302,18 @@ or timeout after the gate has passed doesn't prove that the engine missed the re
 The client returns the targeted `stop` outcome without translating
 `quarantined` into an exception. A matching quarantine, including one
 observed later in authority `last_end` or `stop_settlement`, means the
-engine could not verify release and will keep Start blocked in that
-instance. A Stop retry cannot clear it. After the streaming service
-restarts, require a fresh authority snapshot with `vacant: true` from
-the replacement instance before offering Start. Treat `previous_stream`
+engine could not verify release in time and keeps Start blocked. A Stop
+retry cannot clear it. Before offering Start, require a fresh authority
+snapshot with `vacant: true`, from either instance:
+
+- The same instance, if the late work has since released everything. Its
+  `last_end` still names the stream as `quarantined`. A vacant frame that
+  doesn't name that stream may predate the Stop.
+- The replacement instance, after the streaming service restarts.
+
+Waiting only for a new `instance_id` can block Start for good: an engine
+that released late is healthy, and nothing restarts it. Neither case
+turns the old Stop into a success. Treat `previous_stream`
 as history, not readiness or success of the old Stop. Finish client-owned
 cleanup before offering Start. A reply or a final status may be missing;
 `retiring`, a disconnect, or an ordinary status heartbeat is not release
