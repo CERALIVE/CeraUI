@@ -24,6 +24,7 @@ import {
 	nmConnSetFields,
 	nmConnsGet,
 	nmcliParseSep,
+	unfinishedHotspotSsid,
 } from "../network/network-manager.ts";
 import {
 	type NmPruneProfileInstance,
@@ -431,6 +432,8 @@ async function observeHotspotConn(
 		"802-11-wireless.mac-address",
 	] as const);
 	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
+	// An interrupted creation is no hotspot yet; the policy pass removes it.
+	if (fields?.[1] === unfinishedHotspotSsid(uuid)) return;
 	/*
 	  A profile's pinned `802-11-wireless.mac-address` is only a usable adapter key
 	  while it holds a PERMANENT address. Profiles written before that was enforced
@@ -921,7 +924,12 @@ async function readApProfile(
 	if (wasHotspotConnDeletedSince(uuid, epoch)) return undefined;
 	if (deletingHotspotConns.has(uuid)) return undefined;
 	if (fields === undefined) return undefined;
-	if (fields[0] !== "ap" || !fields[1]) return undefined;
+	if (
+		fields[0] !== "ap" ||
+		!fields[1] ||
+		fields[1] === unfinishedHotspotSsid(uuid)
+	)
+		return undefined;
 	return {
 		uuid,
 		ssid: fields[1],

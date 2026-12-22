@@ -142,6 +142,23 @@ export type WifiStationJoinRequest = {
 /** Wall-clock cap handed to nmcli for the connecting steps, in seconds. */
 export const WIFI_JOIN_TIMEOUT_S = "15";
 
+/** Networks whose profile holds the operator's password itself. */
+export type PasswordSecurity = Extract<
+	WifiStationSecurityKind,
+	"psk" | "sae-transition" | "sae-only" | "wep"
+>;
+
+export function takesPassword(
+	security: WifiStationSecurityKind,
+): security is PasswordSecurity {
+	return (
+		security === "psk" ||
+		security === "sae-transition" ||
+		security === "sae-only" ||
+		security === "wep"
+	);
+}
+
 /**
  * The access point a password join will use, as the selected radio hears it.
  *
@@ -149,24 +166,47 @@ export const WIFI_JOIN_TIMEOUT_S = "15";
  * point, not from its caller, so a profile built here must do the same. The
  * displayed name is a decoded copy: a router that broadcasts Latin-1 is only
  * matched by its own bytes. A PSK leg wins on a mixed network, as it does in NM.
+ *
+ * Several access points can share a name. The requested security picks among
+ * them, then any that takes a password. An open one is used only on request, so
+ * a stronger open twin never replaces the network the password was meant for.
+ * The label alone cannot tell a mixed 802.1X network from a pure one, so of two
+ * rows that match it, the one that takes a password wins.
  */
-export async function resolveStationTarget(ssid: SSID, ifname: string) {
+export async function resolveStationTarget(
+	ssid: SSID,
+	ifname: string,
+	requested: WifiStationSecurityKind,
+) {
 	const rows = await nmScanResults(
 		"BSSID,SSID,SSID-HEX,SECURITY,WPA-FLAGS,RSN-FLAGS",
 		ifname,
 	);
-	for (const row of rows ?? []) {
+	const heard = (rows ?? []).flatMap((row) => {
 		const [address, name, hex, label, wpa, rsn] = nmcliParseSep(row);
-		const bssid = normalizeMacAddress(address);
-		if (name !== ssid || !bssid || !hex || label === undefined) continue;
+		if (name !== ssid || !address || !hex || label === undefined) return [];
+		const labelled = classifyWifiStationSecurity(label);
 		const security: WifiStationSecurityKind = `${wpa} ${rsn}`
 			.split(" ")
 			.includes("psk")
 			? "psk"
-			: classifyWifiStationSecurity(label);
-		return { bssid, ssidBytes: Buffer.from(hex, "hex"), security };
-	}
-	return undefined;
+			: labelled;
+		// nmcli matches an address by exact text, so it goes back unchanged.
+		return normalizeMacAddress(address)
+			? [{ address, ssidBytes: Buffer.from(hex, "hex"), security, labelled }]
+			: [];
+	});
+	const wanted = requested === "sae-transition" ? "psk" : requested;
+	const matching = heard.filter(
+		({ security, labelled }) =>
+			wanted !== "other" && (security === wanted || labelled === wanted),
+	);
+	return (
+		matching.find(({ security }) => takesPassword(security)) ??
+		matching[0] ??
+		heard.find(({ security }) => takesPassword(security)) ??
+		heard.find(({ security }) => security !== "open")
+	);
 }
 
 /** Argv for activating a profile this module just built. */

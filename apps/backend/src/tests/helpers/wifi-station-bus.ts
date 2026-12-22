@@ -22,12 +22,15 @@ function decode(settings: DbusValue | undefined) {
 	return fields;
 }
 
+/** nmcli prints addresses in upper case and matches them by exact text. */
+export const STATION_BSSID = "AA:BC:DE:F0:12:3F";
+
 /** One row of the live-target scan, escaped as `nmcli --terse` prints it. */
 export function stationScanRow(
 	ssid: string,
 	security: string,
 	{
-		bssid = "02:00:00:00:00:11",
+		bssid = STATION_BSSID,
 		bytes = Buffer.from(ssid),
 		rsn = "(none)",
 	}: { bssid?: string; bytes?: Uint8Array; rsn?: string } = {},
@@ -56,6 +59,7 @@ export function stationBus(
 		random,
 		written: async (_fields: ReturnType<typeof decode>): Promise<void> =>
 			undefined,
+		savedKeyMgmt: (_uuid: string): string => "wpa-psk",
 		failure: "",
 		closed: 0,
 		writes,
@@ -99,7 +103,7 @@ export function stationBus(
 									],
 									[
 										"802-11-wireless-security",
-										[["key-mgmt", variant("s", "wpa-psk")]],
+										[["key-mgmt", variant("s", state.savedKeyMgmt(saved))]],
 									],
 								],
 							],

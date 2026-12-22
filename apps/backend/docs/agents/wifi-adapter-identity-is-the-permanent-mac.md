@@ -152,6 +152,12 @@ receipt can grant creation or cleanup authority. Start carries that receipt.
 An indistinguishable exact clone before add readback remains outside this
 settings-based guarantee.
 
+A kill between those two writes leaves an inactive profile with the placeholder
+name and no password. Discovery ignores it, so the placeholder never becomes the
+hotspot's name. The next policy pass, normally at startup, deletes it under the
+adapter lock. The UUID must be the one saved before the add, and the name must
+still be the placeholder derived from it. A profile with any other name is kept.
+
 Every owned keyfile modify declares its exact delta. The existing operation
 helper holds the verified old inode open, predicts the resulting bytes with
 NM's own offline serializer and skips no-ops. A success adopts only exact

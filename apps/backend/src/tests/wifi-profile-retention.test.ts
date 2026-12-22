@@ -97,7 +97,7 @@ function useTransport(security: string) {
 
 function join(
 	ssid = SSID,
-	security = "WPA2",
+	security: string | undefined = "WPA2",
 	password = PASSWORD,
 	bssid?: string,
 ) {
@@ -117,6 +117,7 @@ function join(
 
 beforeEach(() => {
 	bus = stationBus(FRESH, SSID);
+	bus.savedKeyMgmt = (uuid) => profiles.get(uuid)?.keyMgmt ?? "";
 	profiles = new Map();
 	adapter = {
 		id: 0,
@@ -535,6 +536,83 @@ test.each(["WPA1 WPA2", "WPA2", "WPA2-Personal", "WPA2 WPA3"])(
 			expect([...profiles]).toEqual([
 				[SAVED, { keyMgmt: "wpa-psk", psk: PASSWORD }],
 			]);
+		} finally {
+			fields.mockRestore();
+		}
+	},
+);
+
+test("a retry finds the password profile saved beside an enterprise one", async () => {
+	const enterprise = { keyMgmt: "wpa-eap" };
+	profiles.set(SAVED, { ...enterprise });
+	profiles.set(FIRST, { keyMgmt: "wpa-psk", psk: "fixture-wrong-password" });
+	adapter.savedAll = { [SSID]: [SAVED, FIRST] };
+	const fields = spyOn(nm, "nmConnGetFields").mockImplementation(
+		async (uuid) => [profiles.get(uuid)?.keyMgmt ?? ""] as never,
+	);
+	useTransport("WPA2");
+	try {
+		expect(await join()).toEqual({ success: true, device: 0 });
+		expect([...profiles]).toEqual([
+			[SAVED, enterprise],
+			[FIRST, { keyMgmt: "wpa-psk", psk: PASSWORD }],
+		]);
+	} finally {
+		fields.mockRestore();
+	}
+});
+
+test.each([
+	["WPA2 802.1X", "pair_ccmp psk 802.1X", "psk"],
+	["WPA3-Enterprise", "pair_ccmp psk 802.1X", "psk"],
+	["WEP", "(none)", "wepKey"],
+] as const)(
+	"a wrong password, the right one and a rejoin on %s share one profile",
+	async (security, rsn, secret) => {
+		adapter.saved = {};
+		adapter.savedAll = {};
+		bus.random
+			.mockReturnValueOnce(FIRST)
+			.mockReturnValueOnce(SECOND)
+			.mockReturnValueOnce(FRESH);
+		useTransport(security);
+		spyOn(nm, "nmScanResults").mockResolvedValue([
+			stationScanRow(SSID, security, { rsn }),
+		]);
+		spyOn(nm, "nmConnsGet").mockImplementation(async () =>
+			[...profiles.keys()].map((uuid) => `${uuid}:802-11-wireless`),
+		);
+		const fields = spyOn(nm, "nmConnGetFields").mockImplementation(
+			async (uuid, names) => {
+				const values: Readonly<Record<string, string>> = {
+					"802-11-wireless.mode": "infrastructure",
+					"802-11-wireless.ssid": SSID,
+					"802-11-wireless.mac-address": MAC,
+					"802-11-wireless-security.key-mgmt":
+						profiles.get(uuid)?.keyMgmt ?? "",
+				};
+				return names.map((name) => values[name] ?? "") as never;
+			},
+		);
+		const attempt = async (password: string) => {
+			const refreshed = Promise.withResolvers<void>();
+			spyOn(websocket, "broadcastMsg").mockImplementation(() =>
+				refreshed.resolve(),
+			);
+			const outcome = await join(SSID, security, password);
+			await refreshed.promise;
+			return outcome;
+		};
+		try {
+			expect(await attempt("fixture-wrong-password")).toEqual({
+				error: "auth",
+				device: 0,
+			});
+			expect(adapter.saved[SSID]).toBe(FIRST);
+			expect(await attempt(PASSWORD)).toEqual({ success: true, device: 0 });
+			expect(await attempt(PASSWORD)).toEqual({ success: true, device: 0 });
+			expect([...profiles.keys()]).toEqual([FIRST]);
+			expect(profiles.get(FIRST)?.[secret]).toBe(PASSWORD);
 		} finally {
 			fields.mockRestore();
 		}

@@ -601,6 +601,11 @@ export class NmApConnAddError extends Error {
 	}
 }
 
+/** The name an AP profile carries until its real name and password are written. */
+export function unfinishedHotspotSsid(uuid: string): string {
+	return uuid.replaceAll("-", "");
+}
+
 /** Create a bound AP profile without selecting or activating a device. */
 export async function nmApConnAdd(
 	device: string,
@@ -643,7 +648,7 @@ export async function nmApConnAdd(
 	};
 	// The inactive profile needs an SSID. Verify a per-attempt placeholder
 	// before publishing both private values through the guarded stdin writer.
-	const placeholder = uuid.replaceAll("-", "");
+	const placeholder = unfinishedHotspotSsid(uuid);
 	const initial = {
 		...submitted,
 		"802-11-wireless.ssid": placeholder,

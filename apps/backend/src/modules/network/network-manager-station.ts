@@ -27,16 +27,19 @@ export type Station = {
 	readonly password?: string | undefined;
 };
 
+function wepKeyFields(password: string): [string, DbusValue][] {
+	return [
+		["wep-key0", variant("s", password)],
+		["wep-key-type", variant("u", 1)],
+	];
+}
+
 function securityFields({ plan, password }: Station) {
 	if (plan.mode === "open") return [];
 	if (!password || password.includes("\0")) return undefined;
 	const kind = plan.mode === "sae" ? "sae-only" : plan.security;
 	if (kind === "wep")
-		return [
-			["key-mgmt", variant("s", "none")],
-			["wep-key0", variant("s", password)],
-			["wep-key-type", variant("u", 1)],
-		];
+		return [["key-mgmt", variant("s", "none")], ...wepKeyFields(password)];
 	if (kind === "sae-only") {
 		const pmf = { required: 3 };
 		return [
@@ -60,6 +63,7 @@ function securityFields({ plan, password }: Station) {
 	if (kind !== "psk" && kind !== "sae-transition") return undefined;
 	return [
 		["key-mgmt", variant("s", "wpa-psk")],
+		["auth-alg", variant("s", "open")],
 		["psk", variant("s", password)],
 	];
 }
@@ -149,6 +153,7 @@ async function settingsOwner(bus: DbusTransport) {
 export async function updateStationPassword(
 	uuid: string,
 	password: string,
+	keyMgmt: string,
 ): Promise<boolean> {
 	if (password.includes("\0")) return false;
 	const bus = nmActivationBus.open();
@@ -184,11 +189,19 @@ export async function updateStationPassword(
 			!Array.isArray(settings) ||
 			!Array.isArray(security) ||
 			value(entry(settings, "connection"), "uuid") !== uuid ||
-			value(security, "key-mgmt") !== "wpa-psk"
+			value(security, "key-mgmt") !== keyMgmt
 		)
 			return false;
 		// GetSettings omits secrets. Retain the profile's unrelated settings.
-		security.push(["psk", variant("s", password)]);
+		const secret: [string, DbusValue][] =
+			keyMgmt === "none"
+				? wepKeyFields(password)
+				: [["psk", variant("s", password)]];
+		const kept = security.filter(
+			(pair) =>
+				!secret.some(([name]) => Array.isArray(pair) && pair[0] === name),
+		);
+		security.splice(0, security.length, ...kept, ...secret);
 		await bus.callMethod({
 			...connection,
 			member: "Update",

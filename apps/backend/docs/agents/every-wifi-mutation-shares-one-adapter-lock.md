@@ -207,17 +207,30 @@ A password join first finds the network in the selected radio's scan, as
 `nmcli device wifi connect` did. The access point supplies the raw SSID bytes
 and the security, so a name broadcast in Latin-1 still matches and older
 clients may omit security. A network offering both PSK and 802.1X uses the PSK.
-One the radio no longer hears is refused before any profile is saved.
+One the radio no longer hears is refused before any profile is saved. When
+several access points share a name, one matching the requested security wins,
+then any that takes a password. An open one is used only when the request asked
+for open security, so a password join never lands on a stronger open twin.
 
-A password retry reuses a saved UUID only when the requested security advertises
-a WPA/WPA2 personal leg (including WPA2/WPA3 transition mode) and a fresh profile
-read confirms `802-11-wireless-security.key-mgmt=wpa-psk`. Compatibility is
-resolved before any secret write. The retry updates PSK and activates the same
-profile on the requested interface; a failed update stops before activation.
-An incompatible same-SSID SAE profile remains untouched. The writer verifies
-the UUID and key management again on the original daemon. When no personal key
-applies, `device wifi connect` receives the AP address and interface, not the
-SSID or password. A refused write logs only NetworkManager's error code, because
+New PSK profiles carry `auth-alg=open`, as `device wifi connect` set. One
+difference remains: NetworkManager tied a profile for a factory-default name
+(such as `NETGEAR` or `linksys`) to the one access point it joined. These
+profiles match any access point with that name and password.
+
+A password join reuses a saved UUID only when the network takes a password and a
+fresh profile read confirms the matching key management (`wpa-psk` for a
+WPA/WPA2 personal leg, including WPA2/WPA3 transition mode, or `none` for WEP).
+The requested security can prove the network's side. When it cannot, as with an
+802.1X label on a mixed network or an older client, the access point does.
+Compatibility is resolved before any secret write. The retry updates the key and
+activates the same profile on the requested interface; a failed update stops
+before activation. A wrong password therefore leaves one profile, which the next
+attempt corrects. A request for a WPA3-only network always adds a profile. An
+incompatible same-SSID profile remains untouched. The writer verifies the UUID
+and key management again on the original daemon. When no password applies,
+`device wifi connect` receives the AP address and interface, not the SSID or
+password. The address goes back exactly as `nmcli` printed it, because that
+command compares it as case-sensitive text. A refused write logs only NetworkManager's error code, because
 its message can quote the settings. Authentication refusal text is read from
 both output streams. Profile retention after failed activation is unchanged and
 is distinct from temporary credential storage.

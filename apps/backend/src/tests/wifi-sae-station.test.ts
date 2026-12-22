@@ -42,7 +42,11 @@ import {
 	SAE_STATION_NM_FIELDS,
 	stationSecurityFields,
 } from "../modules/wifi/wifi-station-security.ts";
-import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
+import {
+	STATION_BSSID,
+	stationBus,
+	stationScanRow,
+} from "./helpers/wifi-station-bus.ts";
 
 const ADAPTER: MacAddress = "aa:bb:cc:dd:ee:77";
 const IFNAME = "wlan0";
@@ -656,12 +660,20 @@ describe("non-SAE requests never pin SAE", () => {
 	])(
 		"%s keeps credentials out of activation and never pins `sae`",
 		async (_, sec) => {
-			const bssid = "02:00:00:00:00:11";
-			heard = [stationScanRow(SSID, sec ?? "WPA2", { bssid })];
+			heard = [stationScanRow(SSID, sec ?? "WPA2")];
 			const issued = await join(sec as string | undefined);
 			if (sec === "WPA2 802.1X" || sec === "") {
 				expect(issued).toEqual([
-					["-w", "15", "device", "wifi", "connect", bssid, "ifname", IFNAME],
+					[
+						"-w",
+						"15",
+						"device",
+						"wifi",
+						"connect",
+						STATION_BSSID,
+						"ifname",
+						IFNAME,
+					],
 				]);
 				expect(bus.writes).toEqual([]);
 				return;
@@ -721,6 +733,72 @@ describe("a password join follows the access point, as nmcli did", () => {
 			"802-11-wireless-security.key-mgmt": "wpa-psk",
 			"802-11-wireless-security.psk": PASSWORD,
 		});
+	});
+
+	const TWIN_BSSID = "AA:BC:DE:F0:12:4E";
+	const open = stationScanRow(SSID, "");
+	const mixed = { bssid: TWIN_BSSID, rsn: "pair_ccmp psk 802.1X" };
+
+	test.each([
+		["WPA2", open, stationScanRow(SSID, "WPA2", { bssid: TWIN_BSSID }), "psk"],
+		[
+			undefined,
+			open,
+			stationScanRow(SSID, "WPA2", { bssid: TWIN_BSSID }),
+			"psk",
+		],
+		[
+			"WEP",
+			stationScanRow(SSID, "WPA2"),
+			stationScanRow(SSID, "WEP", { bssid: TWIN_BSSID }),
+			"wep-key0",
+		],
+		[
+			"WPA2 802.1X",
+			stationScanRow(SSID, "WPA2 802.1X", { rsn: "pair_ccmp 802.1X" }),
+			stationScanRow(SSID, "WPA2 802.1X", mixed),
+			"psk",
+		],
+	] as const)(
+		"a %s request skips a stronger same-name access point it was not meant for",
+		async (security, stronger, meant, secret) => {
+			heard = [stronger, meant];
+			const issued = await join(security);
+			expect(bus.writes).toHaveLength(1);
+			expect(bus.writes[0]?.[`802-11-wireless-security.${secret}`]).toBe(
+				PASSWORD,
+			);
+			expect(issued.map((args) => args[2])).toEqual(["conn"]);
+		},
+	);
+
+	test("an open request reaches the open one beside a stronger secured twin", async () => {
+		heard = [
+			stationScanRow(SSID, "WPA2"),
+			stationScanRow(SSID, "", { bssid: TWIN_BSSID }),
+		];
+		const issued = await join("");
+		expect(issued.map((args) => args[5])).toEqual([TWIN_BSSID]);
+		expect(bus.writes).toEqual([]);
+	});
+
+	test.each(["WPA2", "WEP", undefined])(
+		"a %s request never falls back to an open access point",
+		async (security) => {
+			heard = [open];
+			expect(await join(security)).toEqual([]);
+			expect(bus.writes).toEqual([]);
+		},
+	);
+
+	test.each([
+		["WPA2", "open"],
+		["WPA2 WPA3", "open"],
+		["WEP", undefined],
+	])("a new %s profile carries nmcli's auth-alg %s", async (security, alg) => {
+		heard = [stationScanRow(SSID, security)];
+		await join(security);
+		expect(bus.writes[0]?.["802-11-wireless-security.auth-alg"]).toBe(alg);
 	});
 
 	test("a network out of range fails before any profile is saved", async () => {

@@ -10,12 +10,13 @@ import {
 	initHotspotCredentials,
 	rememberHotspotCredentials,
 } from "../modules/wifi/hotspot-credentials.ts";
+import { wifiUpdateSavedConns } from "../modules/wifi/wifi.ts";
 import { wifiAdapterModeRecorder } from "../modules/wifi/wifi-adapter-mode.ts";
 import { cancelWifiAdapterReconciliation } from "../modules/wifi/wifi-adapter-reconcile-retry.ts";
 import { reconcileWifiAdapterPolicies } from "../modules/wifi/wifi-adapter-reconciler.ts";
 import { settlePending } from "../modules/wifi/wifi-hotspot-monitor.ts";
 import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
-import { firstAp, MAC } from "./helpers/wifi-first-ap-fixture.ts";
+import { firstAp, MAC, OTHER_UUID } from "./helpers/wifi-first-ap-fixture.ts";
 import { useFirstApRestart } from "./helpers/wifi-first-ap-instances.ts";
 
 for (const completion of ["confirmation", "cleanup"] as const) {
@@ -78,6 +79,77 @@ test("a refused creation-record write dispatches no add or activation", async ()
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test.each([
+	["our unfinished profile", undefined, false],
+	["a profile that has since been named", "Operator AP", true],
+] as const)(
+	"a kill between the two creation writes: startup sees %s",
+	async (_, renamed, preserved) => {
+		const dir = await mkdtemp(join(tmpdir(), "first-ap-kill-"));
+		const path = join(dir, "hotspot_credentials.json");
+		const killed = await firstAp();
+		let uuid = "";
+		let left: Record<string, string> = {};
+		let store = "";
+		try {
+			await initHotspotCredentials(path);
+			rememberHotspotCredentials(MAC, {
+				ssid: "First AP",
+				password: killed.secret,
+			});
+			killed.deps.credentials = hotspotCredentialsStore;
+			killed.faults.afterAdd = async () => {
+				uuid = killed.created() ?? "";
+				left = { ...killed.settings.get(uuid) };
+				store = await readFile(path, "utf8");
+			};
+			expect((await killed.start()).success).toBe(true);
+		} finally {
+			await killed.restore();
+		}
+		const placeholder = uuid.replaceAll("-", "");
+		expect(left["802-11-wireless.ssid"]).toBe(placeholder);
+		expect(left["802-11-wireless-security.psk"]).toBeUndefined();
+
+		const f = await firstAp();
+		const modes = getConfig().wifi_modes;
+		getConfig().wifi_modes = {};
+		try {
+			await Bun.write(path, store);
+			await initHotspotCredentials(path);
+			f.deps.credentials = hotspotCredentialsStore;
+			delete f.row.hotspot.name;
+			delete f.row.hotspot.password;
+			f.profiles.add(uuid);
+			f.settings.set(uuid, {
+				...left,
+				...(renamed ? { "802-11-wireless.ssid": renamed } : {}),
+			});
+			f.nm.add(uuid);
+			await wifiUpdateSavedConns();
+			expect(f.row.hotspot.name).not.toBe(placeholder);
+			await reconcileWifiAdapterPolicies({
+				identities: wifiRadioIdentity.state.rows,
+				active: new Map([["wlan0", null]]),
+			});
+			expect(f.profiles.has(uuid)).toBe(preserved);
+			expect(f.profiles.has(OTHER_UUID)).toBe(true);
+			expect(getPendingHotspotCreation(MAC)).toBeUndefined();
+			if (preserved) return;
+			expect((await f.start()).success).toBe(true);
+			expect(f.settings.get(f.created() ?? "")).toMatchObject({
+				"802-11-wireless.ssid": "First AP",
+			});
+			expect(f.row.hotspot.name).toBe("First AP");
+		} finally {
+			cancelWifiAdapterReconciliation();
+			getConfig().wifi_modes = modes;
+			await f.restore();
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 const replayOperator = await useFirstApRestart();
 test("observing an operator AP cannot create ownership or first-start provenance", async () => {
