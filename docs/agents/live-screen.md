@@ -486,7 +486,11 @@ must keep that ABI.
   changed. A live Apply of a shape holds the bitrate edited in the same save:
   LiveView sends it only once the device accepts the change, live through
   `setBitrate` when it applied and saved with `setConfig` when it went in for
-  the next start. A refused or reverted Apply sends no bitrate.
+  the next start. A refused or reverted Apply sends no bitrate. Neither does an
+  accepted one when a newer bitrate was chosen while it settled, on Live's
+  control, in another encoder save or on another client: the newer choice
+  stands, also when the slider is still being moved, when the device refused it,
+  or after leaving Live and coming back.
 - The route line, in the dialog and on the Output card, reads the shape that
   runs. It never predicts `willTryUntouched` for a shape other than widescreen
   or for two cameras, because that picture is re-encoded.
