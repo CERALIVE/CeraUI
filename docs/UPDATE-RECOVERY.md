@@ -57,12 +57,35 @@ version must match the running system; its target must be the actual inactive
 rootfs, this boot's healthy record must identify the actual running rootfs, and
 RAUC must report exactly those two rootfs slots good. Missing, older, malformed,
 wrong-slot/version receipts, a running or currently failed unit, or any uncertain
-read retain the original failure. No automatic mirror retry or mark-good is issued.
+read retain the original failure, except for an interrupted run (below). No
+mark-good is ever issued.
 Wall-clock ambiguity conservatively retains failure; timestamps alone never
 establish slot identity. `SYNC_FAILURE_SUPERSEDED` returns directly to idle without
 replaying mirror cleanup or removing quarantine.
 
-Both transitions persist a small optional `recoveredNotice` intent and use the
+**Automatic retry of an interrupted mirror.** `slot-sync-unit-absent` and
+`slot-sync-incomplete` mean the run vanished without reporting an exit, as after a
+power loss. Nothing else would ever start the later mirror the rule above waits
+for, and `failed` runs no package or OS check, so such a device stayed on one
+bootable slot. When no later mirror is proven, the same persisted-state match,
+clean unit probes, locks and final recheck now allow
+`SYNC_INTERRUPTION_RELEASED`: `failed` returns to `idle`, at startup or on the next
+tick, with a retry deadline in `slotSync`. It starts nothing itself. Once the
+deadline passes, the ordinary idle gate and then the unit decide, so the
+healthy-boot, package, build, RAUC and lock checks are unchanged. The wait is the
+refusal schedule: 15 minutes, doubling to 6 hours, with one shared persisted
+counter that only a proven mirror resets. A mirror that is cut off on every boot
+therefore slows down instead of looping. The release logs a warning and shows no
+recovered notice, because nothing is repaired yet. State files written by an older
+release are released the same way, with no new persisted key.
+
+`slot-sync failed (exit N)` is not an interruption and still needs a proven later
+mirror, including exit 143 when systemd stops a running mirror (gap G1 in
+[the update-system contract](agents/the-device-update-system.md)). A unit that is
+missing or unreadable reads `absent` and also stays failed.
+
+The two proven recoveries (`COMMIT_RESUME_SETTLED_CONSISTENT` and
+`SYNC_FAILURE_SUPERSEDED`) persist a small optional `recoveredNotice` intent and use the
 existing persistent, dismissible update notification mechanism. Startup rehydrates
 the same keyed notice without duplicating it. Package copy asks the operator to run
 Check again, not to assume the interrupted install succeeded. All ten catalogs
@@ -2243,8 +2266,9 @@ cache/fence rule. The shared slot-sync runtime harness injects the recovery lock
 so sticky-failure tests do not acquire the host's update flock. A persistently good
 idle target still costs one extra `rauc status` per minute indefinitely; board
 load validation remains owed.
-Persistently failing hardware still reaches the existing sticky `SYNC_FAILED`
-outcome; this change adds no automatic failure-clear or per-tick restart loop.
+A mirror that reports its own failure still reaches the existing sticky
+`SYNC_FAILED` outcome. Only an interrupted run is retried, on the bounded schedule
+in the interrupted-failure recovery section above, never on every tick.
 
 Completion is confirmed by that receipt, not by the unit's exit status. The unit
 is `Type=oneshot` without `RemainAfterExit`, and systemd 257 (Trixie) unloads a
@@ -2356,8 +2380,10 @@ Known limitations of the grace, recorded rather than fixed:
   backend that dies between the two leaves a persisted `syncing` phase with no
   job ever queued, so after the grace the unit still reads its previous
   unloaded shape and the mirror fails as `slot-sync-unit-absent`. That failure
-  stays failed unless a later successful mirror supplies every proof in the
+  is retried like any interrupted mirror, as described in the
   interrupted-failure recovery section above. No mirror is inferred to have run.
+- The retry deadline is wall clock too. A clock that steps backwards while it is
+  pending lengthens the wait by that step.
 
 On confirmed success the phase becomes `synced` *before* four independent,
 best-effort effects: reuse bounded `apt-get clean`, remove leftovers from

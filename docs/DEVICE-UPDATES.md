@@ -621,6 +621,7 @@ gaps for overlap with the independent legacy launcher. Transition table from
 | `failed` with exact `commit_unit_absent_on_resume` | root-only `HISTORICAL_COMMIT_ADJUDICATED` after durable receipt and plan archive | `idle` |
 | `failed` with exact `commit_unit_absent_on_resume` and recorded attempt boot/slot | `COMMIT_RESUME_SETTLED_CONSISTENT`, fresh absence/process/lock/dpkg and reboot-or-fallback proof | `idle`, old pending plan cleared, package check due immediately, recovered notice |
 | `failed` with a recorded slot-sync failure | `SYNC_FAILURE_SUPERSEDED`, later matching receipt, clean unit and both rootfs slots good | `idle`, recovered notice, no mirror/cleanup replay |
+| `failed` with exact `slot-sync-unit-absent` or `slot-sync-incomplete`, no later mirror proven | `SYNC_INTERRUPTION_RELEASED`, clean unit under the same locks | `idle`, no notice; the mirror gate may run again after 15 min, doubling to 6 h |
 | `failed` with a settled `unsafe` OS record (`activeAttemptId:null`), reason matching `failureReason` and exactly `rauc_recovery_unproven` or `os_stage_outcome_unknown_after_restart` | `OS_STAGE_RECOVERY_CONFIRMED` from a manual check, after positive OS evidence | `idle`, OS check due now, next round operator-only; notice cleared only on acceptance |
 | `failed` with exact `rauc_install_failed` and no recovery record (persisted by an older build) | `OS_STAGE_LEGACY_FAILURE_MIGRATED`, after positive OS evidence | `idle`, OS check due in 15 min |
 | `failed` with settled confirmable unsafe OS record and persisted attempt identity | `OS_UNLAUNCHED_STAGE_SETTLED`, exact current-boot/candidate/attempt witness plus fresh readiness | `os-available`, failed-round count unchanged, `rauc_install_failed` / operator-only; matching unresolved notice replaced |
@@ -786,8 +787,10 @@ stays failed. Shipped files without provenance still load but remain operator-on
 through the local receipt tool. A recorded sync failure likewise clears only
 after a later matching successful mirror: clean unit probes around the receipt,
 current digest/build/version/slot identity and both slots good. A genuine current
-failure stays visible. These paths hold CONTROL and the shared update lock and
-persist keyed recovered-notice intent before publishing idle. See the complete
+failure stays visible. The exception is a mirror that was cut off without
+reporting an exit, as by a power loss: it returns to idle and the ordinary mirror
+gate retries it after a bounded, growing wait. These paths hold CONTROL and the shared update lock and
+persist keyed recovered-notice intent before publishing a recovered idle. See the complete
 [proof and crash limits](UPDATE-RECOVERY.md#interrupted-package-and-mirror-failure-recovery-partial--host-proven-board-re-drill-owed).
 
 ### Scheduling
@@ -1486,8 +1489,9 @@ with the existing 10,000 ms command timeout. A clock step backward expires the
 cache. State-generation changes during observation refuse that result. This is
 a cheap decision, not a lock or a replacement for the unit's safety checks.
 Recovery dispatch and its bounds are host-tested; the exact-head fallback and
-automatic restoration drill on hardware remains owed. A failed mirror retains
-the existing failure policy, rather than starting again on every idle tick.
+automatic restoration drill on hardware remains owed. An interrupted mirror is
+retried after 15 minutes, doubling to 6 hours; one that reports its own failure
+retains the existing failure policy. Neither starts again on every idle tick.
 
 Completion is confirmed by `sync-receipt.json` matching the current dpkg SHA
 followed by a fresh probe that again reads finished and clean, not by the unit's
@@ -2155,8 +2159,9 @@ Not proven, and not claimed:
 - No production caller dispatches `RESET`: package `quarantined` and most `failed`
   states remain sticky. Recorded OS rollback instead returns to idle, including
   the narrowly evidenced historical-state migration above. An interrupted package
-  commit with recorded boot/slot provenance, and a recorded slot-sync failure
-  superseded by a later proven mirror, now return to idle by themselves under the
+  commit with recorded boot/slot provenance, a recorded slot-sync failure
+  superseded by a later proven mirror, and an interrupted slot mirror that is due
+  a retry, now return to idle by themselves under the
   proof rules in the transition table above; anything those rules cannot prove
   stays failed. Other exceptions are root-only
   `commit_unit_absent_on_resume` adjudication through the local recovery CLI

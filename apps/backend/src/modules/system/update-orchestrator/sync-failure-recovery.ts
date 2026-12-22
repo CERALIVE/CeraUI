@@ -5,15 +5,37 @@ import {
 	receiptConfirmsMirror,
 	type SlotSyncEvidence,
 } from "./slot-sync-gate.ts";
+import type { OrchestratorState } from "./types.ts";
+
+/**
+ * Wait before the next mirror attempt: 15 minutes, doubling to a six-hour cap.
+ * Refused and interrupted runs share one counter, reset only by a proven
+ * mirror. Five doublings already exceed the cap.
+ */
+export function slotSyncRetryDelayMs(
+	slotSync: OrchestratorState["slotSync"],
+): number {
+	return Math.min(
+		15 * 60_000 * 2 ** Math.min(slotSync?.consecutiveRefusals ?? 0, 5),
+		6 * 60 * 60_000,
+	);
+}
 
 export function isRecordedSyncRefusal(reason: string | null): boolean {
 	return reason === "slot-sync refused (exit 75)";
 }
 
+/** The run vanished without reporting an exit, as after a power loss. A run
+ * that reported its own failure is never an interruption. */
+export function isInterruptedSync(reason: string | null): boolean {
+	return (
+		reason === "slot-sync-incomplete" || reason === "slot-sync-unit-absent"
+	);
+}
+
 export function isRecordedSyncFailure(reason: string | null): boolean {
 	return (
-		reason === "slot-sync-incomplete" ||
-		reason === "slot-sync-unit-absent" ||
+		isInterruptedSync(reason) ||
 		/^slot-sync (?:failed|refused) \(exit [1-9][0-9]{0,2}\)$/.test(reason ?? "")
 	);
 }

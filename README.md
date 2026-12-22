@@ -255,8 +255,10 @@ x86_64/aarch64 LP64, independently of util-linux locking options. A 30-second
 read-only collection budget refuses late evidence without unlocking underneath
 cleanup/publication; holder loss after pending cleanup still refuses recovery.
 Missing historical provenance remains operator-only. A recorded
-mirror failure needs a later matching receipt, clean unit and both slots good.
-Neither path replays old work or calls an uncertain install successful; each
+mirror failure needs a later matching receipt, clean unit and both slots good. A
+mirror cut off by a power loss is retried by itself after 15 minutes, doubling to
+6 hours if it keeps being cut off; every mirror safety check still applies.
+Neither recovery path replays old work or calls an uncertain install successful; each
 persists a recovered-notice intent. These are host proofs, not both-board crash
 or power-loss qualification; see the same recovery contract.
 

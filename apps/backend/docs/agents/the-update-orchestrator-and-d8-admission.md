@@ -215,6 +215,9 @@ is owed. See `docs/UPDATE-RECOVERY.md`.
   releases to idle without a recovery notice or a later mirror receipt, only
   after matching persisted state and two clean unit probes under CONTROL and
   the shared update flock, with current state and held locks rechecked.
+  An interrupted mirror (`slot-sync-unit-absent`, `slot-sync-incomplete`)
+  without a later proven mirror releases to idle under the same checks, with a
+  retry deadline and no recovery notice (`SYNC_INTERRUPTION_RELEASED`).
   These paths use fresh proof, CONTROL and the shared
   update flock. Package recovery additionally holds the four standard APT/dpkg
    OFD locks from first read through publication using inline Perl/direct fcntl,
@@ -647,7 +650,7 @@ rule in the maintenance probes.
   healthcheck is `RemainAfterExit=yes` and a re-run is a boot-id no-op), so the
   90 s is a defensive bound; it is wall-clock, so an NTP step forward can
   shorten it, and a backend crash between persisting `SYNC_STARTED` and
-  `systemctl start` fails as a sticky `slot-sync-unit-absent` after it (both
+  `systemctl start` fails as `slot-sync-unit-absent` after it (both
   documented in UPDATE-RECOVERY.md). An `absent` CONFIRMATION probe (the second read,
   after a matching receipt) gives no verdict; the next poll's first probe
   decides. An `inactive-clean` read without this run's receipt waits out
@@ -662,8 +665,10 @@ rule in the maintenance probes.
   evaluation so boundary counters remain restart-readable at the 6-hour cap.
   Absent legacy metadata means no
   deadline and zero refusals. Package and OS checks continue during that wait;
-  every mirror retry still passes the unit's gates. Hard failures remain
-  `SYNC_FAILED`, persisted before `reset-failed` clears the unit's record.
+  every mirror retry still passes the unit's gates. An interrupted mirror shares
+  that schedule and counter: `failed` lasts until the next startup or tick, then
+  idle waits out the deadline. `slot-sync failed (exit N)` stays `failed`,
+  persisted before `reset-failed` clears the unit's record.
   A receipt matches only when its
   `target_slot` also names the slot that is not booted now: an OS activation
   swaps the booted slot without changing dpkg, and a SHA-only match skipped

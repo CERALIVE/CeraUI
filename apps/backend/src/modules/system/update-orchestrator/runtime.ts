@@ -259,6 +259,7 @@ import {
 	killAndRestartRaucForStream,
 	stopPackageInstallUnitForStream,
 } from "./stream-abort.ts";
+import { slotSyncRetryDelayMs } from "./sync-failure-recovery.ts";
 import {
 	initialOrchestratorState,
 	type OrchestratorEvent,
@@ -1790,12 +1791,11 @@ async function failSlotSyncFromUnit(
 	// record is gone the unit reads inactive-clean, and a matching receipt
 	// (published before mark-good) would turn a restart into a false success.
 	if (probe.kind === "refused") {
-		// Five doublings already exceed the six-hour delay cap.
-		const delay = Math.min(
-			15 * 60_000 * 2 ** Math.min(state.slotSync?.consecutiveRefusals ?? 0, 5),
-			6 * 60 * 60_000,
-		);
-		dispatch({ type: "SYNC_REFUSED", now, retryAt: now + delay });
+		dispatch({
+			type: "SYNC_REFUSED",
+			now,
+			retryAt: now + slotSyncRetryDelayMs(state.slotSync),
+		});
 	} else {
 		dispatch({
 			type: "SYNC_FAILED",

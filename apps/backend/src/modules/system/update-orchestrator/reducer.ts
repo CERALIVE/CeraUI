@@ -21,6 +21,7 @@ import {
 } from "./os-stage-retry.ts";
 import { reduceOsUnlaunchedSettlement } from "./os-unlaunched-state.ts";
 import {
+	isInterruptedSync,
 	isRecordedSyncFailure,
 	isRecordedSyncRefusal,
 } from "./sync-failure-recovery.ts";
@@ -634,6 +635,25 @@ function reduceSyncEligible(
 	}
 }
 
+function awaitMirrorRetry(
+	state: OrchestratorState,
+	event: { readonly now: number; readonly retryAt: number },
+): OrchestratorState {
+	return enter(state, event.now, {
+		phase: "idle",
+		progress: null,
+		failureReason: null,
+		slotSync: {
+			nextAttemptAt: event.retryAt,
+			consecutiveRefusals:
+				Math.min(
+					state.slotSync?.consecutiveRefusals ?? 0,
+					Number.MAX_SAFE_INTEGER - 1,
+				) + 1,
+		},
+	});
+}
+
 function reduceSyncing(
 	state: OrchestratorState,
 	event: OrchestratorEvent,
@@ -646,19 +666,7 @@ function reduceSyncing(
 				slotSync: { nextAttemptAt: null, consecutiveRefusals: 0 },
 			});
 		case "SYNC_REFUSED":
-			return enter(state, event.now, {
-				phase: "idle",
-				progress: null,
-				failureReason: null,
-				slotSync: {
-					nextAttemptAt: event.retryAt,
-					consecutiveRefusals:
-						Math.min(
-							state.slotSync?.consecutiveRefusals ?? 0,
-							Number.MAX_SAFE_INTEGER - 1,
-						) + 1,
-				},
-			});
+			return awaitMirrorRetry(state, event);
 		// A failed mirror is not evidence that the running version is bad.
 		case "SYNC_FAILED":
 			return enter(state, event.now, {
@@ -719,6 +727,12 @@ function reduceFailed(
 					consecutiveRefusals: state.slotSync?.consecutiveRefusals ?? 0,
 				},
 			});
+		}
+		case "SYNC_INTERRUPTION_RELEASED": {
+			if (!isInterruptedSync(state.failureReason)) return state;
+			// Nothing is repaired yet, so an older recovery notice must not reappear.
+			const { recoveredNotice: _notice, ...rest } = state;
+			return awaitMirrorRetry(rest, event);
 		}
 		case "SYNC_FAILURE_SUPERSEDED":
 			if (!isRecordedSyncFailure(state.failureReason)) return state;

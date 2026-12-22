@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { logger } from "../../../helpers/logger.ts";
 import type { SlotSyncProbeState } from "./lock.ts";
 import { notifyUpdate } from "./notifications.ts";
 import type { OsStageControlLease } from "./os-stage-control-lease.ts";
@@ -13,9 +14,11 @@ import { reduceOrchestrator } from "./reducer.ts";
 import type { RootSlotStatus } from "./slot-status.ts";
 import type { SlotSyncEvidence } from "./slot-sync-gate.ts";
 import {
+	isInterruptedSync,
 	isRecordedSyncFailure,
 	isRecordedSyncRefusal,
 	laterSyncProven,
+	slotSyncRetryDelayMs,
 	syncUnitClean,
 } from "./sync-failure-recovery.ts";
 import type { OrchestratorState } from "./types.ts";
@@ -55,6 +58,7 @@ export async function recoverFailedUpdate(
 	const refusal = isRecordedSyncRefusal(before.failureReason);
 	if (!packages && !isRecordedSyncFailure(before.failureReason)) return false;
 	if (packages && !before.packageAttempt) return false;
+	let mirrored = false;
 	await using lease = await port.acquireControl();
 	await using updateLock = await port.acquireUpdateLock();
 	await using packageLocks = packages
@@ -79,16 +83,14 @@ export async function recoverFailedUpdate(
 			const evidence = await port.readSyncEvidence();
 			const slots = await port.readSlots();
 			const version = await port.readVersion();
-			if (
-				!laterSyncProven({
-					evidence,
-					slots,
-					version,
-					failureAt: before.enteredAt,
-					now: port.now(),
-				})
-			)
-				return false;
+			mirrored = laterSyncProven({
+				evidence,
+				slots,
+				version,
+				failureAt: before.enteredAt,
+				now: port.now(),
+			});
+			if (!mirrored && !isInterruptedSync(before.failureReason)) return false;
 		}
 		if (!syncUnitClean(await port.inspectSync())) return false;
 	}
@@ -109,16 +111,31 @@ export async function recoverFailedUpdate(
 		port.snapshot() !== before
 	)
 		return false;
-	const next = reduceOrchestrator(before, {
-		type: packages
-			? "COMMIT_RESUME_SETTLED_CONSISTENT"
-			: refusal
-				? "SYNC_REFUSAL_RELEASED"
-				: "SYNC_FAILURE_SUPERSEDED",
-		now: port.now(),
-	});
+	const now = port.now();
+	const retryAt =
+		packages || refusal || mirrored
+			? null
+			: now + slotSyncRetryDelayMs(before.slotSync);
+	const next = reduceOrchestrator(
+		before,
+		retryAt === null
+			? {
+					type: packages
+						? "COMMIT_RESUME_SETTLED_CONSISTENT"
+						: refusal
+							? "SYNC_REFUSAL_RELEASED"
+							: "SYNC_FAILURE_SUPERSEDED",
+					now,
+				}
+			: { type: "SYNC_INTERRUPTION_RELEASED", now, retryAt },
+	);
 	port.persist(next);
 	port.adopt(next);
+	if (retryAt !== null)
+		logger.warn(
+			"update-orchestrator: slot mirror was interrupted; it will run again",
+			{ reason: before.failureReason, retryAt },
+		);
 	if (next.recoveredNotice) notifyUpdate(next.recoveredNotice);
 	return true;
 }
