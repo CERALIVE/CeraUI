@@ -42,6 +42,10 @@ import {
 import { withServiceReservation } from "../disruptive-service-reservation.ts";
 import { getIdleStatus } from "../idle-activity.ts";
 import {
+	setSavedUpdateStateRead,
+	setSpareRepairSource,
+} from "../package-install-hold.ts";
+import {
 	aptUpdatesEnabled,
 	getLastInstallUnitVerdict,
 	getUpdateState,
@@ -230,7 +234,9 @@ import {
 	type RootSlotStatus,
 	readBothSlotStatus,
 	readRootSlots,
+	readSpareInstall,
 	readStagedActivation,
+	type SpareInstall,
 	type StagedActivation,
 } from "./slot-status.ts";
 import {
@@ -244,7 +250,12 @@ import {
 	type SlotSyncGate,
 	slotSyncGate,
 } from "./slot-sync-gate.ts";
-import { readHealthyState, readSlotSyncEvidence } from "./slot-sync-state.ts";
+import {
+	readHealthyState,
+	readReceiptRetiredFor,
+	readSlotSyncEvidence,
+	retireSyncReceipt,
+} from "./slot-sync-state.ts";
 import { SlotSyncTargetCache } from "./slot-sync-target-cache.ts";
 import {
 	defaultStaleServiceDeps,
@@ -259,6 +270,13 @@ import {
 	killAndRestartRaucForStream,
 	stopPackageInstallUnitForStream,
 } from "./stream-abort.ts";
+import {
+	isInterruptedSync,
+	isRecordedSyncFailure,
+	isRecordedSyncRefusal,
+	slotSyncRetryDelayMs,
+	syncUnitClean,
+} from "./sync-failure-recovery.ts";
 import {
 	initialOrchestratorState,
 	type OrchestratorEvent,
@@ -338,6 +356,7 @@ export interface OrchestratorRuntimeDeps {
 		bootId: string,
 	) => Promise<void>;
 	readonly readStagedActivation: () => Promise<StagedActivation>;
+	readonly readSpareInstall: () => Promise<SpareInstall>;
 	readonly readBootId: typeof readBootId;
 	readonly readBootedVersion: typeof readBootedOsReleaseVersion;
 	readonly inspectOsOperation: typeof inspectOsOperation;
@@ -345,6 +364,8 @@ export interface OrchestratorRuntimeDeps {
 	readonly inspectSlotSync: () => Promise<SlotSyncProbeState>;
 	readonly resetSlotSyncFailure: () => Promise<void>;
 	readonly readSlotSyncEvidence: () => Promise<SlotSyncEvidence>;
+	readonly readReceiptRetiredFor: () => Promise<number | null>;
+	readonly retireSyncReceipt: (failedAt: number) => Promise<void>;
 	readonly readHealthyState: typeof readHealthyState;
 	readonly readRootSlots: () => Promise<readonly RootSlotStatus[]>;
 	readonly cleanSlotSyncArchives: () => Promise<boolean>;
@@ -484,6 +505,7 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	readOsReceipt: readStagedReceipt,
 	rebindOsReceipt: rebindStagedReceipt,
 	readStagedActivation,
+	readSpareInstall,
 	readBootId,
 	readBootedVersion: readBootedOsReleaseVersion,
 	inspectOsOperation,
@@ -491,6 +513,8 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	inspectSlotSync,
 	resetSlotSyncFailure,
 	readSlotSyncEvidence,
+	readReceiptRetiredFor: () => readReceiptRetiredFor(),
+	retireSyncReceipt: (failedAt) => retireSyncReceipt(failedAt),
 	readHealthyState,
 	readRootSlots,
 	cleanSlotSyncArchives: cleanAptCache,
@@ -710,6 +734,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	if (tickTimer) clearTimeout(tickTimer);
 	tickTimer = undefined;
 	started = false;
+	setSavedUpdateStateRead(false);
 	startupReadiness.setReady(false);
 	startupFlight.resetForTest();
 	startupCadence.resetForTest();
@@ -777,9 +802,11 @@ export function isDisruptiveUpdateAuthoritySettled(): boolean {
 }
 
 setDisruptiveUpdateBusySource(getOrchestratorDisruptionBusyReasons);
+setSpareRepairSource(() => state.phase === "syncing" || copyFailureRecorded());
 
 export function setOrchestratorStateForTest(next: OrchestratorState): void {
 	adoptState(next);
+	setSavedUpdateStateRead(true);
 }
 
 export function getOrchestratorWireState(): UpdateOrchestratorWireState {
@@ -896,7 +923,7 @@ function notePackageCommitSucceeded(): void {
 
 export type ManualCheckOutcome =
 	| { readonly started: true }
-	| { readonly started: false; readonly reason: "busy" };
+	| { readonly started: false; readonly reason: "busy" | "repair_pending" };
 
 function updateAdmissionReady(): Promise<boolean> {
 	if (osSettlementPersistence.pending)
@@ -961,7 +988,8 @@ function manualCheckAdmission(request?: ManualCheckProgress) {
 	if (
 		terminalKernelPhase(state.phase) ||
 		canMigrateLegacyOsFailure() ||
-		confirmableOsStageRecovery()
+		confirmableOsStageRecovery() ||
+		mirrorRepairOwed()
 	)
 		return "allowed";
 	return recoveryPersistenceValid &&
@@ -999,6 +1027,13 @@ export async function checkUpdatesNow(): Promise<ManualCheckOutcome> {
 				request.settled = true;
 				break;
 			case "recover":
+				// While a repair is owed, checking again means copying again.
+				if (mirrorRepairOwed()) {
+					await maybeStartSlotSync(true);
+					return getOrchestratorState().phase === "syncing"
+						? { started: true }
+						: { started: false, reason: "repair_pending" };
+				}
 				await maybeMigrateLegacyOsFailure();
 				await maybeConfirmOsStageRecovery();
 				request.recovered = true;
@@ -1150,6 +1185,7 @@ export async function installUpdatesNow(
 			return { started: false, reason: "not_available" };
 		case "already_updating":
 		case "updates_disabled":
+		case "repair_pending":
 		case undefined:
 			return { started: false, reason: "busy" };
 		default: {
@@ -1578,7 +1614,39 @@ async function pollPackageInstallProgress(): Promise<void> {
 
 // ─── slot-sync (sync-eligible -> syncing -> synced) ────────────────────────
 
-async function checkSlotSyncGate() {
+// The phase alone does not show an OS update waiting in the spare slot: it can
+// be armed or installed outside this state. The marker is the image's record;
+// the rest is RAUC's. Only evidence that the slot is free allows a copy.
+async function judgeSpareInstall(): Promise<SlotSyncGate> {
+	const install = await deps.readSpareInstall();
+	switch (install) {
+		case "unknown":
+			return { allowed: false, reason: "slot-identity-unknown" };
+		case "pending":
+			return { allowed: false, reason: "os-install-pending" };
+		case "none":
+		case "incomplete":
+			return (await deps.readActivationArmed())
+				? { allowed: false, reason: "os-install-pending" }
+				: { allowed: true };
+		// A marker left behind by a finished activation is stale.
+		case "consumed":
+			return { allowed: true };
+		default: {
+			const unreachable: never = install;
+			return unreachable;
+		}
+	}
+}
+
+async function checkSlotSyncGate(repair = false): Promise<SlotSyncGate> {
+	const gate = await judgeSlotSyncGate();
+	// After a failed copy, "already synced" is only the receipt of an older one.
+	const wanted = gate.allowed || (repair && gate.reason === "already-synced");
+	return wanted ? judgeSpareInstall() : gate;
+}
+
+async function judgeSlotSyncGate(): Promise<SlotSyncGate> {
 	const generation = stateGeneration;
 	const capabilities = await deps.loadCapabilities();
 	// On a legacy image the capability refusal is already decisive; do not
@@ -1646,16 +1714,57 @@ async function maybeFindSlotSyncCandidate(): Promise<void> {
 	}
 }
 
-async function maybeStartSlotSync(): Promise<void> {
-	if (state.phase !== "sync-eligible") return;
-	if (deps.now() < (state.slotSync?.nextAttemptAt ?? 0)) {
+// A failed mirror leaves the spare slot unbootable. The phase stays `failed`
+// until the next copy starts, because `failed` admits no check or install:
+// nothing may change the only good system, or wait in front of its repair.
+function mirrorRepairOwed(): boolean {
+	return recoveryPersistenceValid && copyFailureRecorded();
+}
+
+function copyFailureRecorded(): boolean {
+	return state.phase === "failed" && isRecordedSyncFailure(state.failureReason);
+}
+
+// A receipt that existed before a copy failed can never clear that failure. Its
+// date cannot tell, because the clock can be set back, so both ways out of a
+// recorded copy failure, ordinary recovery and a repair, first pass here. The
+// old receipt is removed, with a note on disk of the failure it was removed for.
+// A receipt found beside that note is from a later copy, one started by hand
+// included, also after a restart. Until this succeeds, neither way is open.
+async function receiptBeforeFailureGone(): Promise<boolean> {
+	const failedAt = state.enteredAt;
+	try {
+		if ((await deps.readReceiptRetiredFor()) !== failedAt)
+			await deps.retireSyncReceipt(failedAt);
+		return true;
+	} catch (error) {
+		logger.warn(
+			"update-orchestrator: failed copy stays failed, its old receipt cannot be removed",
+			{ error },
+		);
+		return false;
+	}
+}
+
+// `manual` is the operator pressing Check: it skips the wait and may also retry
+// a run that reported its own failure. No safety check is skipped.
+async function maybeStartSlotSync(manual = false): Promise<void> {
+	const { phase } = state;
+	const repair =
+		mirrorRepairOwed() && (manual || isInterruptedSync(state.failureReason));
+	if (phase !== "sync-eligible" && !repair) return;
+	if (!manual && deps.now() < (state.slotSync?.nextAttemptAt ?? 0)) {
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 		return;
 	}
 	try {
-		const gate = await checkSlotSyncGate();
+		// The failure is already saved, so its systemd record may go. Only the
+		// operator clears it; a running or unreadable unit is never restarted.
+		if (repair && manual) await deps.resetSlotSyncFailure();
+		if (repair && !syncUnitClean(await deps.inspectSlotSync())) return;
+		const gate = await checkSlotSyncGate(repair);
 		noteSlotIdentityGate(gate);
-		if (state.phase !== "sync-eligible") return;
+		if (state.phase !== phase) return;
 		if (!gate.allowed) {
 			logger.debug("update-orchestrator: slot-sync preflight skipped", {
 				reason: gate.reason,
@@ -1663,21 +1772,26 @@ async function maybeStartSlotSync(): Promise<void> {
 			dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 			return;
 		}
+		if (repair && !(await receiptBeforeFailureGone())) return;
+		if (state.phase !== phase) return;
 	} catch (error) {
 		logger.warn("update-orchestrator: slot-sync preflight deferred", { error });
 		dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 		return;
 	}
 	if (isDisruptiveActionPending()) return;
+	if (repair)
+		logger.warn("update-orchestrator: copying to the spare slot again", {
+			reason: state.failureReason,
+			manual,
+		});
 	dispatch({ type: "SYNC_STARTED", now: deps.now() });
 	try {
 		await deps.startSlotSync();
 	} catch (error) {
-		dispatch({
-			type: "SYNC_FAILED",
-			now: deps.now(),
-			reason: error instanceof Error ? error.message : String(error),
-		});
+		// A lost reply does not say whether systemd queued the job. The poll reads
+		// the unit, and a run that never happened is retried as interrupted.
+		logger.warn("update-orchestrator: slot-sync start unconfirmed", { error });
 	}
 }
 
@@ -1790,12 +1904,11 @@ async function failSlotSyncFromUnit(
 	// record is gone the unit reads inactive-clean, and a matching receipt
 	// (published before mark-good) would turn a restart into a false success.
 	if (probe.kind === "refused") {
-		// Five doublings already exceed the six-hour delay cap.
-		const delay = Math.min(
-			15 * 60_000 * 2 ** Math.min(state.slotSync?.consecutiveRefusals ?? 0, 5),
-			6 * 60 * 60_000,
-		);
-		dispatch({ type: "SYNC_REFUSED", now, retryAt: now + delay });
+		dispatch({
+			type: "SYNC_REFUSED",
+			now,
+			retryAt: now + slotSyncRetryDelayMs(state.slotSync),
+		});
 	} else {
 		dispatch({
 			type: "SYNC_FAILED",
@@ -2871,6 +2984,13 @@ async function maybeRecoverFailedUpdate(): Promise<boolean> {
 	failedRecoveryInFlight = true;
 	const generation = stateGeneration;
 	try {
+		// A refusal happened before the unit touched the slot; no receipt decides it.
+		if (
+			copyFailureRecorded() &&
+			!isRecordedSyncRefusal(state.failureReason) &&
+			!(await receiptBeforeFailureGone())
+		)
+			return false;
 		return await recoverFailedUpdate({
 			snapshot: () => state,
 			current: () =>
@@ -3087,8 +3207,10 @@ export async function runOrchestratorTick(): Promise<void> {
 	} else if (state.phase === "os-staging" && !osStageInProcess) {
 		await settleInterruptedOsStage();
 	} else if (state.phase === "failed") {
-		if (!(await maybeRecoverFailedUpdate()))
+		if (!(await maybeRecoverFailedUpdate())) {
 			await maybeMigrateLegacyOsFailure();
+			await maybeStartSlotSync();
+		}
 	} else if (
 		state.phase === "os-staged" ||
 		state.phase === "os-activation-armed"
@@ -3289,6 +3411,7 @@ async function startOrchestratorRuntime(
 		recoveryPersistenceValid = false;
 		adoptState(error.terminalState);
 		started = true;
+		setSavedUpdateStateRead(true);
 		await hydrateOsRollbackNotices(deps.quarantine);
 		scheduleNextTick();
 		return;
@@ -3368,6 +3491,7 @@ async function startOrchestratorRuntime(
 	pendingPackageSuccess.acknowledge(state);
 	pendingPackageSuccess.trackStartup(undefined);
 	started = true;
+	setSavedUpdateStateRead(true);
 	startupReadiness.setReady(true);
 	publishWireState();
 	hydrateOsStageRecoveryNotice(state);

@@ -40,6 +40,7 @@ import {
 	etaMinutes,
 	phaseLabelKey,
 	progressPercent,
+	spareCopyUnfinished,
 	updateCapabilityView,
 } from '$lib/updates/update-view';
 
@@ -183,6 +184,11 @@ const activityEta = $derived(activityPhase ? etaMinutes(orchestrator?.progress?.
 					<span class="text-muted-foreground">{m['settings.updates.activity.title']()}</span>
 					<span class="font-medium">{resolveMessageKey(phaseLabelKey(activityPhase))}</span>
 				</p>
+				{#if spareCopyUnfinished(orchestrator)}
+					<p class="text-sm" data-testid="update-spare-copy-unfinished">
+						{m['settings.updates.spareCopyUnfinished']()}
+					</p>
+				{/if}
 				{#if activityPercent !== undefined}
 					<Progress value={activityPercent} />
 					<p class="text-muted-foreground flex justify-between text-xs tabular-nums">

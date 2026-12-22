@@ -9,7 +9,10 @@
  * install, no `activated` stamp at all.
  */
 import { describe, expect, test } from "bun:test";
-import { parseStagedActivation } from "../modules/system/update-orchestrator/slot-status.ts";
+import {
+	parseSpareInstall,
+	parseStagedActivation,
+} from "../modules/system/update-orchestrator/slot-status.ts";
 
 const FIXTURE_DIR = `${import.meta.dir}/fixtures/rauc`;
 const cleanRauc = await Bun.file(
@@ -155,5 +158,75 @@ describe("parseStagedActivation", () => {
 				}),
 			),
 		).toBe("unknown");
+	});
+});
+
+describe("parseSpareInstall", () => {
+	const reinstalled = (status: string | null) =>
+		edit(crashRauc, (document) => {
+			Object.assign(slotStatus(document, "rootfs.0"), {
+				activated: { timestamp: "2026-09-30T06:00:24Z", count: 2 },
+				status,
+			});
+		});
+
+	test("a finished install newer than an older activation is waiting", () => {
+		expect(parseSpareInstall(reinstalled("ok"))).toBe("pending");
+		expect(parseSpareInstall(reinstalled(null))).toBe("pending");
+		expect(parseSpareInstall(crashRauc)).toBe("pending");
+	});
+
+	test("a failed or cut-off install is not waiting, although RAUC stamped it", () => {
+		for (const status of ["pending", "update", "failed"])
+			expect(parseSpareInstall(reinstalled(status))).toBe("incomplete");
+	});
+
+	test("an activated slot is free", () => {
+		expect(parseSpareInstall(cleanRauc)).toBe("consumed");
+	});
+
+	const withSpare = (slot_status: unknown) =>
+		edit(crashRauc, (document) => {
+			const spare = document.slots.find((item) => "rootfs.0" in item);
+			Object.assign(spare?.["rootfs.0"] ?? {}, { slot_status });
+		});
+
+	test("a slot RAUC never installed into is free", () => {
+		// What RAUC 1.15.2 reports on a Rock that never took an OS update.
+		const never = { bundle: { compatible: null } };
+		expect(parseSpareInstall(withSpare(never))).toBe("none");
+		// A kernel update activates the slot without a RAUC install.
+		const activated = { timestamp: "2026-09-30T06:00:24Z", count: 1 };
+		expect(parseSpareInstall(withSpare({ ...never, activated }))).toBe("none");
+	});
+
+	test("the slot the next boot will use is not free", () => {
+		const nextBoot = edit(cleanRauc, (document) => {
+			document.boot_primary = "rootfs.0";
+		});
+		expect(parseSpareInstall(nextBoot)).toBe("pending");
+	});
+
+	test("evidence that is missing or cannot be read is never free", () => {
+		const installed = { timestamp: "2026-09-30T08:38:53Z", count: 3 };
+		for (const document of [
+			"",
+			"{",
+			'{"slots":[]}',
+			withSpare(null),
+			withSpare(undefined),
+			withSpare({ status: "ok" }),
+			withSpare({ bundle: { version: "2026.12.3" } }),
+			withSpare({ installed: { count: 3 } }),
+			withSpare({ installed: { timestamp: "not-a-time" }, status: "ok" }),
+			withSpare({ installed, activated: { timestamp: "" }, status: "ok" }),
+			withSpare({ installed, activated: installed, status: "verifying" }),
+			...[undefined, null, "certs.0", "A"].map((primary) =>
+				edit(cleanRauc, (document) => {
+					Object.assign(document, { boot_primary: primary });
+				}),
+			),
+		])
+			expect(parseSpareInstall(document)).toBe("unknown");
 	});
 });

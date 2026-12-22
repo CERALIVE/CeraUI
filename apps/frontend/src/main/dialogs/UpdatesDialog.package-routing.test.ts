@@ -536,3 +536,44 @@ it.each(["busy", "not_available", "stream_active"])(
 		expect(rpc.system.startUpdate).not.toHaveBeenCalled();
 	},
 );
+
+it("a failed copy to the standby slot says why updates wait, and Check copies again", async () => {
+	phase = "failed";
+	failureReason = "slot-sync failed (exit 1)";
+	capabilities = {
+		mode: "capable",
+		features: ["apt-all-packages", "slot-sync", "rauc-verity-streaming"],
+	};
+	render(UpdatesDialog, { open: true });
+	expect(
+		(await screen.findByTestId("update-spare-copy-unfinished")).textContent,
+	).toContain(m["settings.updates.spareCopyUnfinished"]());
+	const check = await screen.findByTestId("update-system-check");
+	await waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+	await fireEvent.click(check);
+	expect(rpc.system.checkUpdatesNow).toHaveBeenCalledOnce();
+});
+
+it("another failure does not blame the copy", async () => {
+	phase = "failed";
+	failureReason = "apt-exit-nonzero";
+	render(UpdatesDialog, { open: true });
+	await screen.findByTestId("update-activity");
+	expect(screen.queryByTestId("update-spare-copy-unfinished")).toBeNull();
+});
+
+it("a package install refused for the copy shows that reason", async () => {
+	phase = "failed";
+	failureReason = "slot-sync-unit-absent";
+	vi.mocked(rpc.system.startUpdate).mockResolvedValueOnce({
+		success: false,
+		error: "repair_pending",
+	});
+	render(UpdatesDialog, { open: true });
+	const reason = m["settings.updates.spareCopyUnfinished"]();
+	await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(1));
+	await clickPackageUpdate();
+	await waitFor(() =>
+		expect(document.body.textContent?.split(reason)).toHaveLength(3),
+	);
+});

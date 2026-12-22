@@ -2954,6 +2954,7 @@
 	"settings.updates.phase.synced": "Ambos os slots atualizados",
 	"settings.updates.phase.quarantined": "Atualização deixada de lado após uma falha",
 	"settings.updates.phase.failed": "Falha na atualização",
+	"settings.updates.spareCopyUnfinished": "As atualizações aguardam a cópia para o slot reserva. Selecione “Verificar atualizações” para copiar novamente. Se falhar, reinicie o dispositivo.",
 	"settings.updates.badge.open": "Abrir atualizações de software",
 	"settings.updates.packages.origins": "De {origins}",
 	"settings.updates.system.status": "Estado",

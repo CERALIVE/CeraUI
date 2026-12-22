@@ -57,12 +57,99 @@ version must match the running system; its target must be the actual inactive
 rootfs, this boot's healthy record must identify the actual running rootfs, and
 RAUC must report exactly those two rootfs slots good. Missing, older, malformed,
 wrong-slot/version receipts, a running or currently failed unit, or any uncertain
-read retain the original failure. No automatic mirror retry or mark-good is issued.
+read retain the original failure. No mark-good is ever issued. An interrupted run
+is also retried (below).
 Wall-clock ambiguity conservatively retains failure; timestamps alone never
 establish slot identity. `SYNC_FAILURE_SUPERSEDED` returns directly to idle without
 replaying mirror cleanup or removing quarantine.
 
-Both transitions persist a small optional `recoveredNotice` intent and use the
+**Automatic retry of an interrupted mirror.** `slot-sync-unit-absent` and
+`slot-sync-incomplete` mean the run vanished without reporting an exit, as after a
+power loss. Nothing else would ever start the later mirror the rule above waits
+for, and `failed` runs no package or OS check, so such a device stayed on one
+bootable slot. Recording the interruption now also records a retry deadline in
+`slotSync`. Once it passes, a tick in `failed` starts the mirror directly
+(`failed → syncing`) if the unit reads clean and the ordinary mirror gate allows
+it. The unit then decides under its own locks, so the healthy-boot, package,
+build, RAUC and pending-update refusals are unchanged. The wait is the refusal
+schedule: 15 minutes, doubling to 6 hours, with one shared persisted counter that
+only a proven mirror resets. A mirror that is cut off on every boot therefore
+slows down instead of looping.
+
+The phase stays `failed` for the whole wait on purpose. The spare slot is
+unbootable, and `failed` is the phase that admits no scheduled check, no Check
+now and no orchestrator install. Returning to `idle` first let a found update
+wait in `available` or `os-available`, where no mirror starts, and let packages
+install onto the only good system. `failureReason` is kept while the retry runs, so
+a refusal (exit 75) returns to `failed` with a new deadline instead of `idle`.
+Refusals of an ordinary mirror still return to `idle`: they happen before the unit
+touches the spare slot.
+
+The package button (`system.startUpdate`) launches apt without the orchestrator, so
+it reads the same hold (`package-install-hold.ts`) when it is pressed, when a delayed
+start fires and again just before apt launches. It refuses with `repair_pending`
+after any failed copy and while a copy is running. RPC opens before startup has
+read `agent.json`, so until that finishes it refuses with `check_unavailable`, in
+both package modes. An invalid record counts as read: it holds the button only if it
+still names a failed copy, and only repairing the record ends that hold.
+
+**Copying again by hand.** After any recorded copy failure, including
+`slot-sync failed (exit N)`, **Check for updates** copies again instead of checking.
+It skips the wait and clears systemd's failure record, but no safety check: the
+gate and the unit still decide. If the copy cannot start, Check answers
+`repair_pending`. The Updates dialog says why updates wait. Nothing ever installs
+onto the only good system because time passed. A spare slot that can never be
+written therefore holds updates until it is replaced or reflashed.
+
+**An OS update waiting in the spare slot.** The phase does not prove that slot is
+free, so every mirror start, ordinary or repair, also reads RAUC's status and the
+image's `activation-armed` marker. Only evidence that the slot is free allows a copy:
+
+| RAUC's record of the spare slot | Copy |
+|---|---|
+| no install on record (a device that never took an OS update) | unless the marker is armed |
+| last install failed or was cut off (`failed`, `pending`, `update`) | unless the marker is armed |
+| last finished install was already activated, and the running slot boots next | yes; an old marker is stale |
+| finished install newer than its last activation, or the spare slot boots next | no |
+| anything else: unreadable status, no next-boot slot, a stamp or status that cannot be read | no, with one warning |
+
+A copy that was cut off leaves the spare slot `bad` and out of the boot order. RAUC's
+record of its last install stays readable, so this does not hold the repair back. The
+unit repeats its own checks under its locks.
+
+**A receipt that existed before a copy failed can never clear that failure**, even with
+both slots good. Dates prove nothing here, because the clock can be set back. Two ways
+out of a recorded copy failure use a receipt: `SYNC_FAILURE_SUPERSEDED`, tried at
+startup and on every failed tick, and a repair. Both first pass
+`receiptBeforeFailureGone` in `runtime.ts`. It removes the old `sync-receipt.json`, syncs
+the directory, and only then writes `sync-receipt-retired-for` beside it with the
+failure's `enteredAt`. A receipt found beside a note for the current failure is from a
+later copy, one started by hand included, also after a CeraUI restart. Without a
+usable note, a damaged one included, whatever receipt is there is removed. While the removal or the note fails,
+neither way is open: the failure and the package hold stay, and nothing is copied.
+`agent.json` has no new key, and an older CeraUI ignores the note.
+
+A copy leaves RAUC's record of the older bundle in place. While a copy failure is
+recorded, the Slots section therefore shows the spare slot's version as not recorded.
+
+**Not covered: an OS install cut off by a power loss.** It settles as
+`os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the
+spare slot. Copying over it would treat that uncertainty as safe, so it keeps its own
+operator recovery and is not retried here.
+
+State files written by an
+older release carry no deadline, so their first retry starts on the first tick
+whose gate passes. The gate needs a healthy boot recorded for the current
+packages. A device that received this version as a package update therefore copies
+only after its next restart. No persisted key was added.
+
+`slot-sync failed (exit N)` is not an interruption. It is never retried by itself
+and needs a proven later mirror or a copy started with Check, including exit 143 when systemd stops a running mirror (gap G1 in
+[the update-system contract](agents/the-device-update-system.md)). A unit that is
+missing or unreadable reads `absent` and also stays failed.
+
+The two proven recoveries (`COMMIT_RESUME_SETTLED_CONSISTENT` and
+`SYNC_FAILURE_SUPERSEDED`) persist a small optional `recoveredNotice` intent and use the
 existing persistent, dismissible update notification mechanism. Startup rehydrates
 the same keyed notice without duplicating it. Package copy asks the operator to run
 Check again, not to assume the interrupted install succeeded. All ten catalogs
@@ -2243,8 +2330,9 @@ cache/fence rule. The shared slot-sync runtime harness injects the recovery lock
 so sticky-failure tests do not acquire the host's update flock. A persistently good
 idle target still costs one extra `rauc status` per minute indefinitely; board
 load validation remains owed.
-Persistently failing hardware still reaches the existing sticky `SYNC_FAILED`
-outcome; this change adds no automatic failure-clear or per-tick restart loop.
+A mirror that reports its own failure still reaches the existing sticky
+`SYNC_FAILED` outcome. Only an interrupted run is retried, on the bounded schedule
+in the interrupted-failure recovery section above, never on every tick.
 
 Completion is confirmed by that receipt, not by the unit's exit status. The unit
 is `Type=oneshot` without `RemainAfterExit`, and systemd 257 (Trixie) unloads a
@@ -2356,8 +2444,13 @@ Known limitations of the grace, recorded rather than fixed:
   backend that dies between the two leaves a persisted `syncing` phase with no
   job ever queued, so after the grace the unit still reads its previous
   unloaded shape and the mirror fails as `slot-sync-unit-absent`. That failure
-  stays failed unless a later successful mirror supplies every proof in the
+  is retried like any interrupted mirror, as described in the
   interrupted-failure recovery section above. No mirror is inferred to have run.
+- A `systemctl start` that times out or throws is logged, not recorded as a
+  failure: whether systemd queued the job is unknown, so the same poll and grace
+  decide.
+- The retry deadline is wall clock too. A clock that steps backwards while it is
+  pending lengthens the wait by that step.
 
 On confirmed success the phase becomes `synced` *before* four independent,
 best-effort effects: reuse bounded `apt-get clean`, remove leftovers from

@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { z } from "zod";
+import { writeFileAtomicSync } from "../../../helpers/config-loader.ts";
+import { syncOrchestratorDirectory } from "./orchestrator-directory-sync.ts";
 import { readBootId } from "./os-identity.ts";
 import { readOsReleaseMetadata } from "./os-release-metadata.ts";
 import type {
@@ -12,11 +15,48 @@ import {
 	readStoredStateFile,
 	readStoredStateJson,
 	STORED_STATE_LIMITS,
+	StoredStateReadError,
 } from "./stored-state-file.ts";
 
 export const SYNC_RECEIPT_FILE =
 	"/data/ceralive/update-state/sync-receipt.json";
 const HEALTHY_STATE_FILE = "/data/ceralive/update-state/healthy-state.json";
+
+const RECEIPT_RETIRED_FILE =
+	"/data/ceralive/update-state/sync-receipt-retired-for";
+
+/** Removes the receipt from before the copy failure recorded at `failedAt`, then
+ * notes that failure. Beside the note, a receipt is from a later copy, whatever
+ * the clock says. The order survives a power loss: never a note without the
+ * removal. */
+export async function retireSyncReceipt(
+	failedAt: number,
+	receipt = SYNC_RECEIPT_FILE,
+	note = RECEIPT_RETIRED_FILE,
+): Promise<void> {
+	await rm(receipt, { force: true });
+	syncOrchestratorDirectory(receipt);
+	writeFileAtomicSync(note, `${failedAt}\n`);
+	syncOrchestratorDirectory(note);
+}
+
+/** The failure the last receipt was removed for; null if there is no usable note.
+ * Damaged content is no proof, so it gets replaced; a failing disk still throws. */
+export async function readReceiptRetiredFor(
+	note = RECEIPT_RETIRED_FILE,
+): Promise<number | null> {
+	const bytes = await readStoredStateBytes(
+		note,
+		STORED_STATE_LIMITS.scalar,
+	).catch((error: unknown) => {
+		if (error instanceof StoredStateReadError && error.reason === "oversize")
+			return null;
+		throw error;
+	});
+	const text = bytes?.toString("latin1") ?? "";
+	return /^[0-9]+(?:\.[0-9]+)?\n$/.test(text) ? Number(text) : null;
+}
+
 const healthyStateSchema = z
 	.object({
 		boot_id: z.string().min(1),

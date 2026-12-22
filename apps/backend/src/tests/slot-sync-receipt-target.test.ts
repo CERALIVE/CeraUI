@@ -205,6 +205,7 @@ describe("OPI-D1 through the runtime", () => {
 			runPackageCheck: async () => null,
 			readSlotSyncEvidence: async () => evidenceFor(receipt),
 			readRootSlots: async () => raucSlots("B"),
+			readSpareInstall: async () => "consumed",
 			startSlotSync: async () => {
 				starts++;
 			},

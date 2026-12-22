@@ -2954,6 +2954,7 @@
 	"settings.updates.phase.synced": "Les deux emplacements sont à jour",
 	"settings.updates.phase.quarantined": "Mise à jour écartée après un échec",
 	"settings.updates.phase.failed": "Échec de la mise à jour",
+	"settings.updates.spareCopyUnfinished": "Les mises à jour attendent la copie vers l'emplacement de réserve. Sélectionnez « Rechercher des mises à jour » pour relancer la copie. Si elle échoue, redémarrez l'appareil.",
 	"settings.updates.badge.open": "Ouvrir les mises à jour logicielles",
 	"settings.updates.packages.origins": "Depuis {origins}",
 	"settings.updates.system.status": "État",

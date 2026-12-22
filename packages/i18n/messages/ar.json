@@ -2999,6 +2999,7 @@
 	"settings.updates.phase.synced": "الفتحتان محدَّثتان",
 	"settings.updates.phase.quarantined": "استُبعد التحديث بعد فشل",
 	"settings.updates.phase.failed": "فشل التحديث",
+	"settings.updates.spareCopyUnfinished": "تنتظر التحديثات النسخ إلى الفتحة الاحتياطية. اختر «التحقق من وجود تحديثات» لإعادة النسخ. إذا فشل ذلك، أعد تشغيل الجهاز.",
 	"settings.updates.badge.open": "افتح تحديثات البرامج",
 	"settings.updates.packages.origins": "من {origins}",
 	"settings.updates.system.status": "الحالة",

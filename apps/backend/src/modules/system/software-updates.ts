@@ -120,6 +120,10 @@ import {
 	isDisruptiveActionPending,
 	resetDisruptiveActionReservationForTest,
 } from "./disruptive-action-reservation.ts";
+import {
+	type PackageInstallHold,
+	packageInstallHold,
+} from "./package-install-hold.ts";
 import { classifyPackageLayer } from "./package-layer.ts";
 import { getBootReadiness } from "./readiness.ts";
 import { readUpdateOutcome } from "./software-update-outcome.ts";
@@ -317,7 +321,7 @@ function failCurrentCheck(reason: UpdateCheckFailureReason): void {
 // Synchronous start refusals. Post-acceptance limits are in root AGENTS.md's
 // "D8 stream/update admission: what it does NOT cover", item (c).
 export type UpdateStartRefusal =
-	"updates_disabled" | "streaming" | "already_updating" | "check_unavailable";
+	"updates_disabled" | "streaming" | "already_updating" | PackageInstallHold;
 
 export type UpdateStartOutcome =
 	{ started: true } | { started: false; reason: UpdateStartRefusal };
@@ -1584,6 +1588,8 @@ export function startSoftwareUpdate(
 	if (pendingPackageSuccess.pending)
 		return refuseUpdateStart("check_unavailable");
 	if (!aptUpdatesEnabled()) return refuseUpdateStart("updates_disabled");
+	const hold = packageInstallHold();
+	if (hold) return refuseUpdateStart(hold);
 	if (!isStreamConfirmedIdle()) return refuseUpdateStart("streaming");
 	if (isUpdating()) return refuseUpdateStart("already_updating");
 	if (isSoftwareUpdateRecoveryInconclusive()) {
@@ -2049,6 +2055,12 @@ async function prepareSoftwareUpdate(
 	assertDisruptiveActionFree();
 	if (network.aborted() || !isStreamConfirmedIdle()) {
 		refuseUpdateStart("streaming");
+		return clearUnlaunchedUpdate();
+	}
+	// A mirror can start, or be found lost, while this install was preparing.
+	const hold = packageInstallHold();
+	if (hold) {
+		refuseUpdateStart(hold);
 		return clearUnlaunchedUpdate();
 	}
 	pendingPackageSuccess.assertEffectsAllowed();

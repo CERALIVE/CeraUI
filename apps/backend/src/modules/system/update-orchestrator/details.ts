@@ -38,6 +38,7 @@ import {
 	getPackageCheckDeferral,
 } from "./runtime.ts";
 import { type RootSlotStatus, readBothSlotStatus } from "./slot-status.ts";
+import { isRecordedSyncFailure } from "./sync-failure-recovery.ts";
 import type { OrchestratorPhase, OrchestratorState } from "./types.ts";
 
 const STAGED_PHASES: ReadonlySet<OrchestratorPhase> = new Set([
@@ -124,15 +125,19 @@ export async function readUpdateDetails(
 		nextAttemptAt: c.nextAttemptAt,
 		consecutiveFailures: c.consecutiveFailures,
 	});
+	// A copy may have replaced the spare slot while RAUC still names its old bundle.
+	const spareUnknown = isRecordedSyncFailure(state.failureReason);
 	return {
 		...(kernel ? { kernel } : {}),
 		slots: slots
 			? slots.map((slot) => ({
 					...slot,
 					version:
-						slot.state === "booted" && slot.version === null
-							? (bootedVersion ?? null)
-							: slot.version,
+						slot.state === "booted"
+							? (slot.version ?? bootedVersion ?? null)
+							: spareUnknown
+								? null
+								: slot.version,
 				}))
 			: null,
 		os: {

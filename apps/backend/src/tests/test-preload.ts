@@ -11,6 +11,7 @@ import {
 } from "../helpers/config-schemas.ts";
 import { setCredentialStoreState } from "../helpers/credential-store-state.ts";
 import { readMutationUdevExportDb } from "../modules/modems/modem-id-path-source.ts";
+import { setSavedUpdateStateRead } from "../modules/system/package-install-hold.ts";
 import { setStreamReconciliationCompletedForTest } from "../modules/system/stream-reconciliation-latch.ts";
 
 // Isolated globals still share /run; seed ownership only from this file's sentinel.
@@ -30,6 +31,8 @@ mock.module("../modules/setup.ts", () => ({ setup }));
 // A test process models a booted backend whose stream reconciliation returned;
 // suites that exercise the pre-reconciliation window close the latch themselves.
 setStreamReconciliationCompletedForTest(true);
+// The same for the saved update state the package launcher waits for.
+setSavedUpdateStateRead(true);
 // The same for the credential stores the log export waits for.
 setCredentialStoreState("hotspot", "ready");
 setCredentialStoreState("modem", "ready");

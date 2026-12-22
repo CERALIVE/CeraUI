@@ -2939,6 +2939,7 @@
 	"settings.updates.phase.synced": "दोनों स्लॉट अप टू डेट",
 	"settings.updates.phase.quarantined": "विफलता के बाद अपडेट अलग रखा गया",
 	"settings.updates.phase.failed": "अपडेट विफल",
+	"settings.updates.spareCopyUnfinished": "अपडेट स्टैंडबाय स्लॉट में कॉपी पूरी होने तक रुके रहेंगे। फिर से कॉपी करने के लिए “अपडेट जांचें” चुनें। अगर यह विफल हो, तो डिवाइस को रीस्टार्ट करें।",
 	"settings.updates.badge.open": "सॉफ़्टवेयर अपडेट खोलें",
 	"settings.updates.packages.origins": "स्रोत: {origins}",
 	"settings.updates.system.status": "स्थिति",

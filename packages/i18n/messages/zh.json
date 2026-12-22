@@ -2719,6 +2719,7 @@
 	"settings.updates.phase.synced": "两个槽位均已更新",
 	"settings.updates.phase.quarantined": "更新失败后已搁置",
 	"settings.updates.phase.failed": "更新失败",
+	"settings.updates.spareCopyUnfinished": "更新正在等待到备用槽位的复制完成。选择“检查更新”可重新复制。如果失败，请重启设备。",
 	"settings.updates.badge.open": "打开软件更新",
 	"settings.updates.packages.origins": "来源：{origins}",
 	"settings.updates.system.status": "状态",

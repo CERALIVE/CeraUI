@@ -27,6 +27,16 @@ export const evidence: SlotSyncEvidence = {
 	receiptTargetSlot: "rootfs.1",
 };
 
+/** What the evidence reads once the receipt file is gone. */
+export const noReceipt = {
+	receiptStateSha256: null,
+	receiptTarget: "not-other",
+	receiptTargetSlot: null,
+	receiptCompletedAt: null,
+	receiptBuildId: null,
+	receiptImageVersion: null,
+} as const;
+
 export function fixture(
 	overrides: Partial<typeof defaultOrchestratorRuntimeDeps> = {},
 ) {
@@ -34,6 +44,7 @@ export function fixture(
 	const cleanup: string[] = [];
 	let probe: "running" | "succeeded" | "absent" | "inactive-clean" = "running";
 	let observed = evidence;
+	let retiredFor: number | null = null;
 	const deps = {
 		...defaultOrchestratorRuntimeDeps,
 		readPackageAttempt: async () => undefined,
@@ -59,6 +70,13 @@ export function fixture(
 		isStreamLive: () => true, // a local-only mirror is permitted mid-stream
 		readSlotSyncEvidence: async () => observed,
 		readRootSlots: async () => raucSlots("A"),
+		readActivationArmed: async () => false,
+		readSpareInstall: async () => "consumed" as const,
+		readReceiptRetiredFor: async () => retiredFor,
+		retireSyncReceipt: async (failedAt: number) => {
+			observed = { ...observed, ...noReceipt };
+			retiredFor = failedAt;
+		},
 		startSlotSync: async () => {
 			commands.push([
 				"systemctl",
