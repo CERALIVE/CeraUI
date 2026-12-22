@@ -25,8 +25,9 @@ export function isRecordedSyncRefusal(reason: string | null): boolean {
 	return reason === "slot-sync refused (exit 75)";
 }
 
-/** The run vanished without reporting an exit, as after a power loss. A run
- * that reported its own failure is never an interruption. */
+/** The run vanished without reporting an exit, as after a power loss. Only this
+ * is retried automatically; a run that reported its own failure waits for the
+ * operator. */
 export function isInterruptedSync(reason: string | null): boolean {
 	return (
 		reason === "slot-sync-incomplete" || reason === "slot-sync-unit-absent"

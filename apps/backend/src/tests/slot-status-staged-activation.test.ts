@@ -9,7 +9,10 @@
  * install, no `activated` stamp at all.
  */
 import { describe, expect, test } from "bun:test";
-import { parseStagedActivation } from "../modules/system/update-orchestrator/slot-status.ts";
+import {
+	parseSpareInstall,
+	parseStagedActivation,
+} from "../modules/system/update-orchestrator/slot-status.ts";
 
 const FIXTURE_DIR = `${import.meta.dir}/fixtures/rauc`;
 const cleanRauc = await Bun.file(
@@ -155,5 +158,31 @@ describe("parseStagedActivation", () => {
 				}),
 			),
 		).toBe("unknown");
+	});
+});
+
+describe("parseSpareInstall", () => {
+	const reinstalled = (status: string | null) =>
+		edit(crashRauc, (document) => {
+			Object.assign(slotStatus(document, "rootfs.0"), {
+				activated: { timestamp: "2026-09-30T06:00:24Z", count: 2 },
+				status,
+			});
+		});
+
+	test("a finished install newer than an older activation is waiting", () => {
+		expect(parseSpareInstall(reinstalled("ok"))).toBe("pending");
+		expect(parseSpareInstall(reinstalled(null))).toBe("pending");
+		expect(parseSpareInstall(crashRauc)).toBe("pending");
+	});
+
+	test("a failed or cut-off install is not waiting, although RAUC stamped it", () => {
+		for (const status of ["pending", "failed"])
+			expect(parseSpareInstall(reinstalled(status))).toBe("incomplete");
+	});
+
+	test("an activated slot and an unreadable document keep their verdict", () => {
+		expect(parseSpareInstall(cleanRauc)).toBe("consumed");
+		expect(parseSpareInstall("{")).toBe("unknown");
 	});
 });

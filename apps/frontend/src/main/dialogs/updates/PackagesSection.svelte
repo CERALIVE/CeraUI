@@ -121,6 +121,8 @@ function startRefusalCopy(reason: string | undefined): string {
 			return m["general.updateReasonAlreadyUpdating"]();
 		case 'check_unavailable':
 			return m["general.updateReasonCheckUnavailable"]();
+		case 'repair_pending':
+			return m["settings.updates.spareCopyUnfinished"]();
 		case 'not_connected':
 			return m["settings.updates.refusal.notConnected"]();
 		default:

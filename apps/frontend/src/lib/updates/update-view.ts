@@ -89,6 +89,16 @@ export function phaseLabelKey(phase: UpdateOrchestratorPhase): string {
 
 export const UPDATE_PHASE_LABEL_KEYS = PHASE_LABEL_KEYS;
 
+/** The copy to the standby slot failed or was cut off, so updates wait for it. */
+export function spareCopyUnfinished(
+	wire: UpdateOrchestratorWireState | undefined | null,
+): boolean {
+	return (
+		wire?.phase === "failed" &&
+		(wire.failure_reason?.startsWith("slot-sync") ?? false)
+	);
+}
+
 /** A staged system image that takes effect on the next restart. */
 export function appliesAfterRestart(
 	phase: UpdateOrchestratorPhase | undefined,
@@ -238,6 +248,7 @@ const ACTION_REFUSAL_KEYS: ReadonlyMap<string, string> = new Map([
 	["UPDATE_ORCHESTRATOR_INITIALIZING", "settings.updates.refusal.initializing"],
 	["busy", "settings.updates.refusal.busy"],
 	["not_available", "settings.updates.refusal.notAvailable"],
+	["repair_pending", "settings.updates.spareCopyUnfinished"],
 	["stream_active", "settings.updates.refusal.streamActive"],
 	["booted_version_unknown", "settings.updates.refusal.bootedVersionUnknown"],
 	["not_connected", "settings.updates.refusal.notConnected"],

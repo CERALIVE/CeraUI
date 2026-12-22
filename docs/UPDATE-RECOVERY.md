@@ -83,18 +83,47 @@ wait in `available` or `os-available`, where no mirror starts, and let packages
 install onto the only good system. `failureReason` is kept while the retry runs, so
 a refusal (exit 75) returns to `failed` with a new deadline instead of `idle`.
 Refusals of an ordinary mirror still return to `idle`: they happen before the unit
-touches the spare slot. The operator package path that does not read this phase
-(`system.startUpdate`) is unchanged.
+touches the spare slot.
 
-If the gate reports the spare slot as already mirrored and good, nothing is owed
-and the failure clears through `SYNC_FAILURE_SUPERSEDED`. State files written by an
+The package button (`system.startUpdate`) launches apt without the orchestrator, so
+it reads the same hold (`mirror-repair-hold.ts`) when it is pressed, when a delayed
+start fires and again just before apt launches. It refuses with `repair_pending`
+after any failed copy and while a copy is running.
+
+**Copying again by hand.** After any recorded copy failure, including
+`slot-sync failed (exit N)`, **Check for updates** copies again instead of checking.
+It skips the wait and clears systemd's failure record, but no safety check: the
+gate and the unit still decide. If the copy cannot start, Check answers
+`repair_pending`. The Updates dialog says why updates wait. Nothing ever installs
+onto the only good system because time passed. A spare slot that can never be
+written therefore holds updates until it is replaced or reflashed.
+
+**An OS update waiting in the spare slot.** The phase does not prove that slot is
+free, so every mirror start, ordinary or repair, also reads two other records: RAUC's
+stamps and the image's `activation-armed` marker. A finished install that is newer
+than its last activation is waiting, as is an armed one unless RAUC shows the
+activation already ran. RAUC stamps failed and cut-off installs too, so only
+`status: ok` counts as finished. An unreadable RAUC status starts nothing. The unit
+repeats its own checks under its locks.
+
+An older receipt never ends a recorded failure, even with both slots good. The gate's
+`already-synced` answer rests on that receipt, so a repair ignores it and copies
+again, and only a receipt completed after the repair started settles it.
+`SYNC_FAILURE_SUPERSEDED` keeps the full proof above.
+
+**Not covered: an OS install cut off by a power loss.** It settles as
+`os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the
+spare slot. Copying over it would treat that uncertainty as safe, so it keeps its own
+operator recovery and is not retried here.
+
+State files written by an
 older release carry no deadline, so their first retry starts on the first tick
 whose gate passes. The gate needs a healthy boot recorded for the current
 packages. A device that received this version as a package update therefore copies
 only after its next restart. No persisted key was added.
 
-`slot-sync failed (exit N)` is not an interruption and still needs a proven later
-mirror, including exit 143 when systemd stops a running mirror (gap G1 in
+`slot-sync failed (exit N)` is not an interruption. It is never retried by itself
+and needs a proven later mirror or a copy started with Check, including exit 143 when systemd stops a running mirror (gap G1 in
 [the update-system contract](agents/the-device-update-system.md)). A unit that is
 missing or unreadable reads `absent` and also stays failed.
 

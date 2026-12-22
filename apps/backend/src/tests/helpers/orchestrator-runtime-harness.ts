@@ -69,6 +69,8 @@ export function fakeDeps(
 			failed: false,
 			reason: "",
 		}),
+		readActivationArmed: async () => false,
+		readSpareInstall: async () => "consumed",
 		startSlotSync: async () => {
 			// Package fixtures must not dispatch the host mirror service.
 		},

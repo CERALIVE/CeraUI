@@ -7,10 +7,13 @@ import {
 } from "../modules/system/update-orchestrator/persistence.ts";
 import { reduceOrchestrator } from "../modules/system/update-orchestrator/reducer.ts";
 import {
+	checkUpdatesNow,
 	getOrchestratorState,
+	getOrchestratorWireState,
 	runOrchestratorTick,
 } from "../modules/system/update-orchestrator/runtime.ts";
 import { initialOrchestratorState } from "../modules/system/update-orchestrator/types.ts";
+import { getPersistentNotifications } from "../modules/ui/notifications.ts";
 import {
 	MINUTE,
 	mirrored,
@@ -22,6 +25,11 @@ import {
 import { evidence, pastGrace } from "./helpers/slot-sync-runtime-harness.ts";
 
 afterEach(removePowerLossDevices);
+
+const notices = () =>
+	getPersistentNotifications(true)
+		.show.map((notice) => notice.name)
+		.filter((name) => name.startsWith("update:slot"));
 
 for (const [reason, receipt] of [
 	["slot-sync-unit-absent", evidence],
@@ -59,6 +67,7 @@ for (const [reason, receipt] of [
 		expect(getOrchestratorState().phase).toBe("syncing");
 		expect(world.copyStarts).toHaveLength(2);
 		// Then the finished retry settles, clears the failure and does not repeat.
+		world.now += MINUTE;
 		finishCopy();
 		await runOrchestratorTick();
 		await runOrchestratorTick();
@@ -208,28 +217,142 @@ test("nothing is copied while the state file also claims an unsettled OS install
 	expect(await readFile(orchestratorStateFilePath(), "utf8")).toBe(bytes);
 });
 
-test("a spare slot that is already a good copy ends the failure without another copy", async () => {
-	const { world, boot } = await powerLossDevice(stuck("slot-sync-incomplete"));
-	world.receipt = mirrored;
+test("an old receipt never ends the failure, even with both slots good; a new copy does", async () => {
+	const before = notices();
+	const { world, boot, finishCopy } = await powerLossDevice(
+		stuck("slot-sync-incomplete"),
+	);
 	world.spare = "good";
+	world.receipt = {
+		...mirrored,
+		receiptCompletedAt: new Date(START - 2 * MINUTE).toISOString(),
+		receiptBuildId: "build-old",
+		receiptImageVersion: "2026.11.0",
+	};
 	await boot();
 	await runOrchestratorTick();
-	expect(await loadOrchestratorState()).toMatchObject({
-		phase: "idle",
+	expect(getOrchestratorState().phase).toBe("syncing");
+	expect(world.copyStarts).toHaveLength(1);
+	// The unit has not begun yet: the old receipt must not read as its result.
+	world.spare = "good";
+	world.probe = { kind: "inactive-clean" };
+	await runOrchestratorTick();
+	expect(getOrchestratorState().phase).toBe("syncing");
+	expect(notices()).toEqual(before);
+	world.now += MINUTE;
+	finishCopy();
+	await runOrchestratorTick();
+	expect(getOrchestratorState()).toMatchObject({
+		phase: "synced",
 		failureReason: null,
 	});
+});
+
+for (const [state, armed, spareInstall] of [
+	["is armed", true, "unknown"],
+	["is armed and stamped", true, "pending"],
+	["finished installing and was never activated", false, "pending"],
+] as const) {
+	test(`nothing is copied over an OS update that ${state}`, async () => {
+		const { world, boot, run } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+		);
+		world.spare = "good";
+		world.armed = armed;
+		world.spareInstall = spareInstall;
+		await boot();
+		await run(30);
+		expect(await checkUpdatesNow()).toEqual({
+			started: false,
+			reason: "repair_pending",
+		});
+		expect(getOrchestratorState().phase).toBe("failed");
+		expect(world.copyStarts).toEqual([]);
+	});
+}
+
+test("an ordinary mirror is not requested over an armed OS update either", async () => {
+	const { world, boot, run } = await powerLossDevice(
+		initialOrchestratorState(START),
+	);
+	world.armed = true;
+	world.spareInstall = "pending";
+	await boot();
+	await run(5);
+	expect(world.copyStarts).toEqual([]);
+	world.armed = false;
+	world.spareInstall = "consumed";
+	await run(1);
+	expect(world.copyStarts).toHaveLength(1);
+});
+
+for (const [name, armed, spareInstall] of [
+	["was cut off or failed", false, "incomplete"],
+	["was already activated", true, "consumed"],
+	["was never installed", false, "unknown"],
+] as const) {
+	test(`an OS install that ${name} does not hold the repair back`, async () => {
+		const { world, boot, run } = await powerLossDevice(
+			stuck("slot-sync-unit-absent"),
+		);
+		world.armed = armed;
+		world.spareInstall = spareInstall;
+		await boot();
+		await run(1);
+		expect(world.copyStarts).toHaveLength(1);
+	});
+}
+
+for (const reason of [
+	"slot-sync failed (exit 1)",
+	"slot-sync failed (exit 143)",
+]) {
+	test(`${reason} is never retried by itself; pressing Check copies again`, async () => {
+		let resets = 0;
+		const { world, boot, run } = await powerLossDevice(stuck(reason), {
+			resetSlotSyncFailure: async () => {
+				resets++;
+				world.probe = { kind: "inactive-clean" };
+			},
+		});
+		await boot();
+		await run(24 * 60);
+		expect(world.copyStarts).toEqual([]);
+		world.probe = { kind: "failed", exitCode: 1 };
+		expect(getOrchestratorWireState()).toMatchObject({
+			phase: "failed",
+			failure_reason: reason,
+			can_check_now: true,
+		});
+		expect(await checkUpdatesNow()).toEqual({ started: true });
+		expect(resets).toBe(1);
+		expect(world.copyStarts).toHaveLength(1);
+		await run(5);
+		expect(world.spare).toBe("good");
+		expect(await loadOrchestratorState()).toMatchObject({
+			phase: "idle",
+			failureReason: null,
+		});
+	});
+}
+
+test("pressing Check does not bypass a safety check, and says so", async () => {
+	const { world, boot } = await powerLossDevice(stuck("slot-sync-unit-absent"));
+	world.receipt = { ...evidence, healthyState: null };
+	await boot();
+	expect(await checkUpdatesNow()).toEqual({
+		started: false,
+		reason: "repair_pending",
+	});
+	expect(getOrchestratorState().phase).toBe("failed");
 	expect(world.copyStarts).toEqual([]);
 });
 
-test("only an interrupted mirror may start from the failed state", () => {
+test("no other failure can start a mirror", () => {
 	const event = { type: "SYNC_STARTED", now: 2_000 } as const;
-	expect(reduceOrchestrator(stuck("slot-sync-incomplete"), event).phase).toBe(
-		"syncing",
-	);
 	for (const reason of [
-		"slot-sync failed (exit 1)",
-		"slot-sync failed (exit 143)",
-		"slot-sync refused (exit 75)",
+		"apt-exit-nonzero",
+		"os_stage_outcome_unknown_after_restart",
 		"commit_unit_absent_on_resume",
 		"slot-sync-incomplete\n",
 	]) {

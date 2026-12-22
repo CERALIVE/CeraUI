@@ -455,7 +455,8 @@ test.each(faultStages)(
 				progress: null,
 				failure_reason: reason,
 				cellular_override_id: null,
-				can_check_now: false,
+				// After a failed copy, Check is how the operator copies again.
+				can_check_now: stage === "sync",
 			},
 		]);
 		expect(

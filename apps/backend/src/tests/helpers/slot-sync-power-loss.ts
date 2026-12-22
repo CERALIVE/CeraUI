@@ -58,6 +58,12 @@ export async function powerLossDevice(
 		now: START,
 		copyStarts: [] as number[],
 		spare: "bad",
+		armed: false,
+		spareInstall: "consumed" as
+			| "pending"
+			| "incomplete"
+			| "consumed"
+			| "unknown",
 		receipt: evidence,
 		probe: { kind: "inactive-clean" } as SlotSyncProbeState,
 	};
@@ -66,6 +72,8 @@ export async function powerLossDevice(
 		persist: saveOrchestratorState,
 		readSlotSyncEvidence: async () => world.receipt,
 		readRootSlots: async () => raucSlots("A", world.spare),
+		readActivationArmed: async () => world.armed,
+		readSpareInstall: async () => world.spareInstall,
 		readBootedVersion: async () => "2026.12.2",
 		inspectSlotSync: async () => world.probe,
 		resetSlotSyncFailure: async () => {
@@ -84,7 +92,10 @@ export async function powerLossDevice(
 		await startUpdateOrchestrator(deps);
 	};
 	const finishCopy = () => {
-		world.receipt = mirrored;
+		world.receipt = {
+			...mirrored,
+			receiptCompletedAt: new Date(world.now).toISOString(),
+		};
 		world.spare = "good";
 		world.probe = { kind: "inactive-clean" };
 	};

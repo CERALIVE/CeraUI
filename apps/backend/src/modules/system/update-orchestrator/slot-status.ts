@@ -11,6 +11,7 @@ const slotContentSchema = {
 	bundle: z.object({ version: z.string().nullish() }).nullish(),
 	installed: z.object({ timestamp: z.string().nullish() }).nullish(),
 	activated: z.object({ timestamp: z.string().nullish() }).nullish(),
+	status: z.string().nullish(),
 };
 // RAUC 1.15 reports a non-bootable slot (certs.0) with null bootname and
 // boot_status, and nests bundle/installed under slot_status. A strict string
@@ -141,6 +142,21 @@ export function parseStagedActivation(stdout: string): StagedActivation {
 		: "consumed";
 }
 
+/** `incomplete`: RAUC stamps a failed or cut-off install too, but only `ok`
+ * leaves a system in the slot that an activation could still boot. */
+export type SpareInstall = StagedActivation | "incomplete";
+
+export function parseSpareInstall(stdout: string): SpareInstall {
+	const activation = parseStagedActivation(stdout);
+	if (activation !== "pending") return activation;
+	const spare = raucStatusSchema
+		.parse(parseAuthorityJson(stdout))
+		.slots.flatMap((item) => Object.values(item))
+		.find((slot) => slot.class === "rootfs" && slot.state === "inactive");
+	const status = spare?.slot_status?.status ?? spare?.status ?? "ok";
+	return status === "ok" ? "pending" : "incomplete";
+}
+
 async function readRaucStatusDetailed(
 	run: typeof spawnWithTimeout,
 ): Promise<string> {
@@ -168,6 +184,12 @@ export async function readRootSlots(
 	run: typeof spawnWithTimeout = spawnWithTimeout,
 ): Promise<RootSlotStatus[]> {
 	return parseBothSlotStatus(await readRaucStatusDetailed(run), null);
+}
+
+export async function readSpareInstall(
+	run: typeof spawnWithTimeout = spawnWithTimeout,
+): Promise<SpareInstall> {
+	return parseSpareInstall(await readRaucStatusDetailed(run));
 }
 
 export async function readStagedActivation(

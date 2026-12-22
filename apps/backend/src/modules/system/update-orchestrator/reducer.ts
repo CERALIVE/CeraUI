@@ -659,7 +659,7 @@ function reduceSyncing(
 			return enter(state, event.now, {
 				phase: "synced",
 				progress: null,
-				...(isInterruptedSync(state.failureReason)
+				...(isRecordedSyncFailure(state.failureReason)
 					? { failureReason: null }
 					: {}),
 				slotSync: { nextAttemptAt: null, consecutiveRefusals: 0 },
@@ -667,7 +667,7 @@ function reduceSyncing(
 		case "SYNC_REFUSED": {
 			// A refused repair is still owed: leaving `failed` would let checks and
 			// installs in ahead of it.
-			const repair = isInterruptedSync(state.failureReason);
+			const repair = isRecordedSyncFailure(state.failureReason);
 			return enter(state, event.now, {
 				phase: repair ? "failed" : "idle",
 				progress: null,
@@ -746,7 +746,7 @@ function reduceFailed(
 		}
 		// The reason stays until a mirror is proven; it marks this run as a repair.
 		case "SYNC_STARTED":
-			if (!isInterruptedSync(state.failureReason)) return state;
+			if (!isRecordedSyncFailure(state.failureReason)) return state;
 			return enter(state, event.now, {
 				phase: "syncing",
 				progress: { percent: 0, etaSeconds: 0 },

@@ -123,17 +123,19 @@ test("an OS update that may only install at night does not starve the repair", a
 	expect(d.order).toEqual([]);
 });
 
-test("an operator check cannot park an OS update in front of the repair", async () => {
+test("an operator check repairs first instead of parking an OS update in front", async () => {
 	const d = await afterPowerLoss({
 		os: true,
 		settings: { packagesAuto: false, systemAuto: false },
 	});
 	await d.run(5);
-	expect(await checkUpdatesNow()).toEqual({ started: false, reason: "busy" });
-	await d.run(SETTLED - 5);
-	expect(d.repairedAfter()).toBe(REPAIR_MINUTE);
+	expect(await checkUpdatesNow()).toEqual({ started: true });
+	expect(getOrchestratorState().phase).toBe("syncing");
+	expect(d.repairedAfter()).toBe(5);
+	await d.run(COPY_MINUTES + 2);
 	expect(d.world.spare).toBe("good");
-	// The same button works again once the spare slot is back.
+	expect(d.world.copyStarts).toHaveLength(2);
+	// With the spare slot back, the same button checks for updates again.
 	expect(await checkUpdatesNow()).toEqual({ started: true });
 	expect(getOrchestratorState().phase).toBe("os-available");
 	expect(d.order).toEqual([]);

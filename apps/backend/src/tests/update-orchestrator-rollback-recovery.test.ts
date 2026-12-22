@@ -188,6 +188,8 @@ test("the lagged mirror starts from recovered rollback idle", async () => {
 			receiptTarget: "not-other",
 			receiptTargetSlot: null,
 		}),
+		// The rolled-back slot was activated after its install.
+		readSpareInstall: async () => "consumed",
 		startSlotSync: async () => {
 			mirrors++;
 		},

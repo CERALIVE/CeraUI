@@ -622,7 +622,7 @@ gaps for overlap with the independent legacy launcher. Transition table from
 | `failed` with exact `commit_unit_absent_on_resume` | root-only `HISTORICAL_COMMIT_ADJUDICATED` after durable receipt and plan archive | `idle` |
 | `failed` with exact `commit_unit_absent_on_resume` and recorded attempt boot/slot | `COMMIT_RESUME_SETTLED_CONSISTENT`, fresh absence/process/lock/dpkg and reboot-or-fallback proof | `idle`, old pending plan cleared, package check due immediately, recovered notice |
 | `failed` with a recorded slot-sync failure | `SYNC_FAILURE_SUPERSEDED`, later matching receipt, clean unit and both rootfs slots good | `idle`, recovered notice, no mirror/cleanup replay |
-| `failed` with exact `slot-sync-unit-absent` or `slot-sync-incomplete` | `SYNC_STARTED`, deadline passed (15 min, doubling to 6 h), clean unit and the ordinary mirror gate | `syncing`, reason kept until the mirror is proven; `failed` meanwhile holds every check and install |
+| `failed` with a recorded slot-sync failure | `SYNC_STARTED`, clean unit and the mirror gate; by itself only for exact `slot-sync-unit-absent` or `slot-sync-incomplete` once the deadline passes (15 min, doubling to 6 h), or when the operator presses Check | `syncing`, reason kept until the mirror is proven; `failed` meanwhile holds every check and install, the package button included |
 | `failed` with a settled `unsafe` OS record (`activeAttemptId:null`), reason matching `failureReason` and exactly `rauc_recovery_unproven` or `os_stage_outcome_unknown_after_restart` | `OS_STAGE_RECOVERY_CONFIRMED` from a manual check, after positive OS evidence | `idle`, OS check due now, next round operator-only; notice cleared only on acceptance |
 | `failed` with exact `rauc_install_failed` and no recovery record (persisted by an older build) | `OS_STAGE_LEGACY_FAILURE_MIGRATED`, after positive OS evidence | `idle`, OS check due in 15 min |
 | `failed` with settled confirmable unsafe OS record and persisted attempt identity | `OS_UNLAUNCHED_STAGE_SETTLED`, exact current-boot/candidate/attempt witness plus fresh readiness | `os-available`, failed-round count unchanged, `rauc_install_failed` / operator-only; matching unresolved notice replaced |
@@ -790,7 +790,8 @@ after a later matching successful mirror: clean unit probes around the receipt,
 current digest/build/version/slot identity and both slots good. A genuine current
 failure stays visible. A mirror that was cut off without reporting an exit, as by
 a power loss, also stays `failed`, but CeraUI starts it again after a bounded,
-growing wait. Until then nothing is checked for or installed, so no update can
+growing wait. A copy that reported its own error waits for the operator to press
+Check. Until the copy succeeds nothing is checked for or installed, so no update can
 change the only good system or wait in front of its repair. The two recoveries
 hold CONTROL and the shared update lock and
 persist keyed recovered-notice intent before publishing idle. See the complete

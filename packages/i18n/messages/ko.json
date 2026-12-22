@@ -2687,6 +2687,7 @@
 	"settings.updates.phase.synced": "두 슬롯 모두 최신",
 	"settings.updates.phase.quarantined": "실패 후 업데이트 보류됨",
 	"settings.updates.phase.failed": "업데이트 실패",
+	"settings.updates.spareCopyUnfinished": "대기 슬롯으로의 복사가 완료되지 않아 이 기기에는 대신 부팅할 두 번째 시스템이 없습니다. 복사가 성공할 때까지 업데이트가 대기합니다. 지금 다시 복사하려면 “업데이트 확인”을 선택하세요. 계속 실패하면 기기를 다시 시작하세요.",
 	"settings.updates.badge.open": "소프트웨어 업데이트 열기",
 	"settings.updates.packages.origins": "출처: {origins}",
 	"settings.updates.system.status": "상태",

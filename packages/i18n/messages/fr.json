@@ -2922,6 +2922,7 @@
 	"settings.updates.phase.synced": "Les deux emplacements sont à jour",
 	"settings.updates.phase.quarantined": "Mise à jour écartée après un échec",
 	"settings.updates.phase.failed": "Échec de la mise à jour",
+	"settings.updates.spareCopyUnfinished": "La copie vers l'emplacement de réserve n'est pas terminée : cet appareil n'a donc pas de second système de secours. Les mises à jour attendent que la copie réussisse. Sélectionnez « Rechercher des mises à jour » pour relancer la copie maintenant. Si elle échoue encore, redémarrez l'appareil.",
 	"settings.updates.badge.open": "Ouvrir les mises à jour logicielles",
 	"settings.updates.packages.origins": "Depuis {origins}",
 	"settings.updates.system.status": "État",

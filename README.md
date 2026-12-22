@@ -258,7 +258,8 @@ Missing historical provenance remains operator-only. A recorded
 mirror failure needs a later matching receipt, clean unit and both slots good. A
 mirror cut off by a power loss is retried by itself after 15 minutes, doubling to
 6 hours if it keeps being cut off; every mirror safety check still applies, and
-no update is checked for or installed until the spare slot is repaired.
+no update is checked for or installed, by the package button either, until the
+spare slot is repaired. **Check for updates** copies again at once.
 Neither recovery path replays old work or calls an uncertain install successful; each
 persists a recovered-notice intent. These are host proofs, not both-board crash
 or power-loss qualification; see the same recovery contract.
