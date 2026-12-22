@@ -483,7 +483,7 @@ describe("W4A4-F5 — a live node path is verified against the anchor", () => {
 		);
 
 		expect(sent).not.toBeNull();
-		expect(JSON.parse(sent as string).input_id).toBe("/dev/video1");
+		expect(JSON.parse(sent?.frame as string).input_id).toBe("/dev/video1");
 	});
 
 	test("preview REFUSES a taken-over start rather than opening the inheritor", () => {

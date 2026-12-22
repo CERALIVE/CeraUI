@@ -27,6 +27,7 @@ import {
 } from "./config-change-persistence.ts";
 import {
 	changesCaptureRoute,
+	clearStagedConfigChange,
 	getStagedConfigChange,
 	type InflightConfigMarker,
 	releaseStagedConfigChange,
@@ -111,6 +112,7 @@ function finish(
 	removePendingNotice();
 	if (outcome.installed && outcome.write?.keepSavedComposition !== true)
 		noteIdleConfigSave(marker.candidate);
+	if (outcome.installed && outcome.sizeUnread) return;
 	// Cleanup only; never a prerequisite for admitting Stop or Start.
 	void withReceiptPeer(async (peer) => {
 		if (peer.hello.instance_id !== key.instance_id) return undefined;
@@ -198,7 +200,9 @@ export async function recoverConfigChangeReceipt(
 	| "retained_previous"
 	| "unconfirmed"
 	| "retired_unconfirmed"
+	| "already_saved"
 > {
+	const saved = marker.receipt?.installed === true;
 	let receipt: ReceiptEvidence | undefined =
 		marker.receipt?.prepared === true
 			? { status: "unrecoverable" }
@@ -209,6 +213,15 @@ export async function recoverConfigChangeReceipt(
 		receipt = await lookup(key);
 	}
 	try {
+		// The change is known to have applied, so without its receipt only the exact
+		// size is lost, and the next restart that needs one computes it.
+		if (
+			saved &&
+			(receipt?.status === "unrecoverable" || receipt?.status === "not_found")
+		) {
+			clearStagedConfigChange();
+			return "already_saved";
+		}
 		if (receipt?.status === "unrecoverable") {
 			retireUnconfirmed(marker);
 			return "retired_unconfirmed";
@@ -222,12 +235,14 @@ export async function recoverConfigChangeReceipt(
 					? { installed, lockedSize: receipt.locked_size }
 					: { installed },
 			);
+			if (saved) return "already_saved";
 			return installed ? "persisted_candidate" : "retained_previous";
 		}
 	} catch (error) {
 		if (!(error instanceof Error)) throw error;
 		logger.warn("Apply receipt could not be persisted; stage kept", { error });
 	}
+	if (saved) return "already_saved";
 	reportUnconfirmed();
 	return "unconfirmed";
 }
@@ -277,11 +292,13 @@ export async function finishLiveConfigChange(
 		switch (outcome.result) {
 			case "applied": {
 				// The engine's event settles a change without naming its size. When the
-				// reply that does was lost, only the receipt, dropped below, still has it.
-				const receipt =
-					outcome.lockedSize === undefined && movesLockedSize(marker.candidate)
-						? await lookup(key)
-						: undefined;
+				// reply that does was lost, only the receipt still has it. A failed read
+				// is not a lost size: the receipt stays unacknowledged for a later one.
+				const sizeOwed =
+					outcome.lockedSize === undefined && movesLockedSize(marker.candidate);
+				const receipt = sizeOwed ? await lookup(key) : undefined;
+				const sizeUnread =
+					sizeOwed && (receipt === undefined || receipt.status === "pending");
 				finish(marker, key, {
 					installed: true,
 					write: compositionCommit(),
@@ -289,8 +306,9 @@ export async function finishLiveConfigChange(
 						receipt?.status === "settled"
 							? receipt.locked_size
 							: outcome.lockedSize,
+					sizeUnread,
 				});
-				return { ...outcome, confirmation: "saved" };
+				return sizeUnread ? outcome : { ...outcome, confirmation: "saved" };
 			}
 			case "reverted":
 				finish(marker, key, { installed: false });

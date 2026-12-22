@@ -17,6 +17,7 @@ import {
 	getStagedConfigChange,
 	type InflightConfigMarker,
 	judgeInflightMarker,
+	keepStageForSize,
 	readInflightMarker,
 	releaseStagedConfigChange,
 	type StagedConfigFields,
@@ -179,15 +180,26 @@ export function settleReceiptedConfigChange(
 				readonly installed: true;
 				readonly write?: CompositionCommit;
 				readonly lockedSize?: string | undefined;
+				/** The receipt could not be read yet, so it may still name the size. */
+				readonly sizeUnread?: boolean;
 		  },
 ): void {
-	if (outcome.installed)
-		writeFields(
-			marker,
-			outcome.write ?? reopenedCompositionCommit(marker),
-			outcome.lockedSize,
-		);
-	clearStagedConfigChange();
+	if (outcome.installed) {
+		// Saved when it applied. What was saved or started since is newer.
+		if (marker.receipt?.installed)
+			followReceiptedChange(
+				{ locked_size: outcome.lockedSize },
+				marker.receipt.armed,
+			);
+		else
+			writeFields(
+				marker,
+				outcome.write ?? reopenedCompositionCommit(marker),
+				outcome.lockedSize,
+			);
+	}
+	if (outcome.installed && outcome.sizeUnread) keepStageForSize(marker);
+	else clearStagedConfigChange();
 	if (outcome.installed) broadcastConfig(getConfig());
 }
 
@@ -206,6 +218,7 @@ export type InflightReconciliation =
 	| "retained_previous"
 	| "unconfirmed"
 	| "retired_unconfirmed"
+	| "already_saved"
 	| "deferred";
 
 /**

@@ -434,8 +434,18 @@ engine locked, and only its own reply or receipt names the new one. The engine's
 settling event carries no size, so when it arrives first the orchestrator waits,
 inside the same deadline, for the reply to that attempt. If the reply never comes,
 the size is read from the change's receipt before that receipt is acknowledged and
-dropped. Without a receipt the stream marker keeps no size and a restoration
-computes it; the size from before the change is never kept. A reverted or refused
+dropped. A failed or pending read is not a lost size: the change is saved and
+answered `applied` without `confirmation: "saved"`, the receipt stays
+unacknowledged, and the stage stays on disk marked `installed`. The next recovery
+(the 15 s engine monitor, a reconnect or a Start) then writes only the size, and
+only to the stream that change ran on. Such a stage never refuses a Start, so an
+operator may Stop and Start again. A profile switch settles the running change
+first and stops the stream only when no receipt is left unread; see
+`docs/START-LIFECYCLE.md`. A receipt that is missing, or gone with its engine, is a
+lost size: the stage is dropped without the "not confirmed" notice. Without a size
+the stream marker keeps none and a restoration computes it; the size from before
+the change is never kept. A profile restart reads the running size after admission, because a Start
+recovers receipts there too. A reverted or refused
 change leaves the marker's size alone. A change to `match-feed` gets
 `PICTURE_MEASURE_ALLOWANCE_MS` (5 s) on top of `RECONFIGURE_DEADLINE_MS`.
 

@@ -75,6 +75,8 @@ const inflightMarkerSchema = z.object({
 			key: changeReceiptKeySchema,
 			armed: z.object({ armedAt: z.number(), bootId: z.string() }).optional(),
 			prepared: z.literal(true).optional(),
+			// Applied and saved. Only the size this receipt names is still unread.
+			installed: z.literal(true).optional(),
 		})
 		.optional(),
 });
@@ -257,6 +259,18 @@ export function inputSwitchPending(): boolean {
  * owning it any more, reconciliation judges that marker like a crash leftover.
  */
 export function releaseStagedConfigChange(): void {
+	freeStage();
+}
+
+/** Free the live waiter, but keep the receipt that still names the size. */
+export function keepStageForSize(marker: InflightConfigMarker): void {
+	defaultStagingDeps.writeMarker(
+		defaultStagingDeps.markerPath,
+		JSON.stringify({
+			...marker,
+			receipt: { ...marker.receipt, installed: true },
+		}),
+	);
 	freeStage();
 }
 

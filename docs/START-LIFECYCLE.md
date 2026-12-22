@@ -162,7 +162,11 @@ restart keeps the profile from that write. If the first write already
 carried different settings, the newer profile is saved for the next Start:
 there is no second targeted Stop and no claim that the newer profile is active.
 An operator Stop still vetoes the restart; a switch on a confirmed idle device
-only saves. If that restart cannot start (a modem re-enumeration
+only saves. While a live settings change keeps its receipt, the switch first waits
+for that change and tries once to read the receipt. If it stays unread, the stream
+keeps running, the profile is saved for the next Start and the answer is
+`profile_restart_failed`: a restart could change the picture size or be refused
+after the Stop. If a switch's restart cannot start (a modem re-enumeration
 holds the lifecycle lease, a modem change is blocked, recovery or an update is
 pending, a check before its launch throws, or its launch fails), the refusal is
 reported like any background Start failure if the switch still owns it. Its
