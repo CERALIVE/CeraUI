@@ -240,29 +240,35 @@ export const PREVIEW_SOURCE_TAKEN_OVER_FRAME = JSON.stringify({
 	reason: "source-unavailable",
 });
 
+/** What to forward, and the start it asks for when it names a camera. */
+type PreviewClientFrame = {
+	readonly frame: Frame;
+	readonly start?: Record<string, unknown> & { readonly input_id: string };
+};
+
 export function resolvePreviewStartFrame(
 	frame: Frame,
 	resolveInputId: (inputId: string) => string | null,
-): Frame | null {
+): PreviewClientFrame | null {
 	if (typeof frame !== "string") {
-		return frame;
+		return { frame };
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(frame);
 	} catch {
-		return frame;
+		return { frame };
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		return frame;
+		return { frame };
 	}
 	const msg = parsed as Record<string, unknown>;
 	if (msg.action !== "start") {
-		return frame;
+		return { frame };
 	}
 	const inputId = msg.input_id;
 	if (typeof inputId !== "string" || inputId === "") {
-		return frame;
+		return { frame };
 	}
 	const resolved = resolveInputId(inputId);
 	if (resolved === null) {
@@ -272,14 +278,15 @@ export function resolvePreviewStartFrame(
 		);
 		return null;
 	}
+	const start = { ...msg, input_id: resolved };
 	if (resolved === inputId) {
-		return frame;
+		return { frame, start };
 	}
 	logger.info(
 		"preview proxy: start input_id re-enumerated — resolved by stable identity",
 		{ from: inputId, to: resolved },
 	);
-	return JSON.stringify({ ...msg, input_id: resolved });
+	return { frame: JSON.stringify(start), start };
 }
 
 // FAIL-OPEN: a throw here (cold engine cache, capabilities unfetched) must
@@ -405,23 +412,6 @@ export function previewStartCapture(
 				: { framerate: config.framerate }),
 		};
 	});
-}
-
-/** The `input_id` a client→engine start frame names, if it is one. */
-function startFrameInputId(frame: Frame): string | undefined {
-	if (typeof frame !== "string") return undefined;
-	try {
-		const msg = JSON.parse(frame) as Record<string, unknown> | null;
-		return msg?.action === "start" && typeof msg.input_id === "string"
-			? msg.input_id
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function withPreviewCapture(frame: string, capture: PreviewCapture): string {
-	return JSON.stringify({ ...JSON.parse(frame), ...capture });
 }
 
 function sendUpstream(state: PreviewProxyState, frame: Frame): void {
@@ -648,11 +638,11 @@ export function createPreviewWebSocketHandler(
 			if (!state) {
 				return;
 			}
-			const frame = resolvePreviewStartFrame(
+			const received = resolvePreviewStartFrame(
 				toFrame(data),
 				deps.resolvePreviewInputId,
 			);
-			if (frame === null) {
+			if (received === null) {
 				try {
 					ws.send(PREVIEW_SOURCE_TAKEN_OVER_FRAME);
 				} catch {
@@ -660,11 +650,11 @@ export function createPreviewWebSocketHandler(
 				}
 				return;
 			}
-			const inputId = startFrameInputId(frame);
+			const { frame, start } = received;
 			const lookup =
-				inputId === undefined
+				start === undefined
 					? undefined
-					: deps.resolvePreviewCapture?.(inputId);
+					: deps.resolvePreviewCapture?.(start.input_id);
 			if (lookup === undefined && state.pending === undefined) {
 				sendUpstream(state, frame);
 				return;
@@ -677,7 +667,7 @@ export function createPreviewWebSocketHandler(
 					logger.warn(
 						"preview proxy: the camera orientation could not be added; the preview opens without it",
 						{
-							input_id: inputId,
+							input_id: start?.input_id,
 							error: error instanceof Error ? error.message : String(error),
 						},
 					);
@@ -686,9 +676,9 @@ export function createPreviewWebSocketHandler(
 				.then((capture) =>
 					sendUpstream(
 						state,
-						capture === undefined || typeof frame !== "string"
+						capture === undefined
 							? frame
-							: withPreviewCapture(frame, capture),
+							: JSON.stringify({ ...start, ...capture }),
 					),
 				);
 			state.pending = next;

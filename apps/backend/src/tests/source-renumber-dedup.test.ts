@@ -381,7 +381,7 @@ describe("preview start — resolves to the CURRENT node, not the saved one", ()
 			previewResolver(sources),
 		);
 
-		expect(JSON.parse(sent as string)).toEqual({
+		expect(JSON.parse(sent?.frame as string)).toEqual({
 			action: "start",
 			tier: "webcodecs",
 			input_id: "/dev/video2",
@@ -418,9 +418,9 @@ describe("preview start — resolves to the CURRENT node, not the saved one", ()
 			input_id: "/dev/video1",
 		});
 		// Byte-identical passthrough — the engine still answers source-unavailable.
-		expect(resolvePreviewStartFrame(frame, previewResolver(sources))).toBe(
-			frame,
-		);
+		expect(
+			resolvePreviewStartFrame(frame, previewResolver(sources))?.frame,
+		).toBe(frame);
 	});
 
 	it("NEGATIVE CONTROL — a DIFFERENT camera that took the freed node is never adopted", async () => {
@@ -434,16 +434,16 @@ describe("preview start — resolves to the CURRENT node, not the saved one", ()
 		});
 
 		const frame = JSON.stringify({ action: "start", input_id: "/dev/video3" });
-		expect(resolvePreviewStartFrame(frame, previewResolver(sources))).toBe(
-			frame,
-		);
+		expect(
+			resolvePreviewStartFrame(frame, previewResolver(sources))?.frame,
+		).toBe(frame);
 	});
 
 	it("leaves every frame that is not a resolvable start frame untouched", () => {
 		const resolve = () => "/dev/videoX";
 		const binary = new Uint8Array([1, 2, 3]).buffer;
 
-		expect(resolvePreviewStartFrame(binary, resolve)).toBe(binary);
+		expect(resolvePreviewStartFrame(binary, resolve)?.frame).toBe(binary);
 		for (const frame of [
 			JSON.stringify({ action: "stop" }),
 			JSON.stringify({ action: "start", tier: "mse" }),
@@ -452,7 +452,7 @@ describe("preview start — resolves to the CURRENT node, not the saved one", ()
 			JSON.stringify(["not", "an", "object"]),
 			"not json at all",
 		]) {
-			expect(resolvePreviewStartFrame(frame, resolve)).toBe(frame);
+			expect(resolvePreviewStartFrame(frame, resolve)?.frame).toBe(frame);
 		}
 	});
 });

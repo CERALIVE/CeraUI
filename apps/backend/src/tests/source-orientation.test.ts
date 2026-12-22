@@ -718,6 +718,28 @@ describe("idle preview start frame", () => {
 		expect(frames).toHaveLength(2);
 	});
 
+	test("the proxy reads a frame once, and asks for no orientation when the start names no camera", async () => {
+		const unnamed = { ...START, input_id: "" };
+		const asked: string[] = [];
+		const parse = spyOn(JSON, "parse");
+		try {
+			const frames = await engineReads(
+				(id) => {
+					asked.push(id);
+					return previewStartCapture(id, deps(["source-orientation"]));
+				},
+				[[START, unnamed]],
+			);
+			expect(frames[1]).toEqual(unnamed);
+			const reads = parse.mock.calls.filter(
+				([text]) => text === JSON.stringify(START),
+			).length;
+			expect({ asked, reads }).toEqual({ asked: ["video1"], reads: 1 });
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
 	test("a failed engine read forwards the start as sent, keeps the next frame behind it and logs why", async () => {
 		const warn = spyOn(logger, "warn");
 		try {
