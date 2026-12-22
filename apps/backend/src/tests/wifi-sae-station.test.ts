@@ -114,11 +114,6 @@ beforeEach(() => {
 	const scan = spyOn(networkManager, "nmScanResults").mockImplementation(
 		async (fields) => (fields.startsWith("BSSID,") ? heard : [""]),
 	);
-	// Nothing listed: a retry must qualify on the profile's own pins.
-	const usable = spyOn(
-		networkManager,
-		"nmAvailableConnections",
-	).mockResolvedValue(new Set());
 	const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
 		throw new Error("Unexpected native command in injected station fixture");
 	});
@@ -129,7 +124,6 @@ beforeEach(() => {
 			binding.mockRestore();
 			profiles.mockRestore();
 			scan.mockRestore();
-			usable.mockRestore();
 			spawn.mockRestore();
 		}
 	};
@@ -1102,15 +1096,15 @@ test("retrying a retained profile updates its secret and activates the same UUID
 	}
 });
 
-test("a WPA2 retry knows this adapter's own profile when the scan misses the network", async () => {
-	// nmcli prints the pinned address in upper case.
-	const own: Readonly<Record<string, string>> = {
+test("a WPA2 retry goes straight to the saved profile, whatever it is pinned to", async () => {
+	// NetworkManager judges the pins when it activates the profile.
+	const saved: Readonly<Record<string, string>> = {
 		"802-11-wireless-security.key-mgmt": "wpa-psk",
-		"802-11-wireless.mac-address": ADAPTER.toUpperCase(),
-		"connection.interface-name": IFNAME,
+		"802-11-wireless.mac-address": "02:11:22:33:44:55",
+		"match.path": "*",
 	};
 	const fields = spyOn(networkManager, "nmConnGetFields").mockImplementation(
-		async (_uuid, names) => names.map((name) => own[name] ?? "") as never,
+		async (_uuid, names) => names.map((name) => saved[name] ?? "") as never,
 	);
 	const iface = getWifiInterfacesByMacAddress()[ADAPTER];
 	if (!iface) throw new Error("missing fixture");

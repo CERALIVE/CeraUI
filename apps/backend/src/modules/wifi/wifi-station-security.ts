@@ -184,12 +184,11 @@ export async function resolveStationTarget(
 	requested: string | undefined,
 ) {
 	const rows = await nmScanResults(
-		"BSSID,SSID,SSID-HEX,SECURITY,WPA-FLAGS,RSN-FLAGS,CHAN,FREQ",
+		"BSSID,SSID,SSID-HEX,SECURITY,WPA-FLAGS,RSN-FLAGS",
 		ifname,
 	);
 	const heard = (rows ?? []).flatMap((row) => {
-		const [address, name, hex, label, wpa, rsn, channel, freq] =
-			nmcliParseSep(row);
+		const [address, name, hex, label, wpa, rsn] = nmcliParseSep(row);
 		if (name !== ssid || !address || !hex || label === undefined) return [];
 		const labelled = classifyWifiStationSecurity(label);
 		const security: WifiStationSecurityKind = `${wpa} ${rsn}`
@@ -200,8 +199,7 @@ export async function resolveStationTarget(
 		if (security === "open" || !normalizeMacAddress(address)) return [];
 		// nmcli matches an address by exact text, so it goes back unchanged.
 		const ssidBytes = Buffer.from(hex, "hex");
-		const mhz = Number.parseInt(freq ?? "", 10);
-		return [{ address, ssidBytes, security, label, labelled, channel, mhz }];
+		return [{ address, ssidBytes, security, label, labelled }];
 	});
 	const kind = classifyWifiStationSecurity(requested);
 	const wanted = kind === "sae-transition" ? "psk" : kind;
@@ -219,33 +217,6 @@ export async function resolveStationTarget(
 			? heard.find(({ label }) => label.split(" ").includes("OWE"))
 			: undefined)
 	);
-}
-
-/** What ties a saved profile to one adapter or access point; empty means any. */
-export type StationProfilePins = {
-	readonly bssid: string | undefined;
-	readonly band: string | undefined;
-	readonly channel: string | undefined;
-	readonly ifname: string | undefined;
-	readonly mac: string | undefined;
-	readonly port: string | undefined;
-	readonly matchIfname: string | undefined;
-};
-
-/** The checks nmcli made between a saved profile and the chosen access point. */
-export function stationTargetAccepts(
-	target: NonNullable<Awaited<ReturnType<typeof resolveStationTarget>>>,
-	{ bssid, band, channel }: StationProfilePins,
-): boolean {
-	if (
-		bssid &&
-		normalizeMacAddress(bssid) !== normalizeMacAddress(target.address)
-	)
-		return false;
-	if (band === "bg" && !(target.mhz >= 2412 && target.mhz <= 2484))
-		return false;
-	if (band === "a" && !(target.mhz >= 4915 && target.mhz <= 5825)) return false;
-	return !Number(channel) || channel === target.channel;
 }
 
 /** NetworkManager's own list of names that routers ship with. */

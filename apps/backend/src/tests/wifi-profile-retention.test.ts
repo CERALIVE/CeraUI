@@ -21,10 +21,8 @@ import {
 	stopWifiUpdateLoopForTest,
 	type WifiInterface,
 } from "../modules/wifi/wifi-interfaces.ts";
-import { wifiRadioIdentity } from "../modules/wifi/wifi-radio-identity.ts";
 import { nmcliFieldOutput } from "./helpers/nmcli-field-output.ts";
 import { mockWifiNameEvidence } from "./helpers/wifi-name-evidence.ts";
-import { fakeShadowSysfs } from "./helpers/wifi-radio-equivalence-shadow.ts";
 import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "02:00:00:00:51:00";
@@ -36,8 +34,6 @@ const SECOND = "00000000-0000-4000-8000-000000000054";
 const PASSWORD = "fixture-correct-password";
 const SECURED_AP = "02:00:00:00:51:01";
 const OPEN_AP = "02:00:00:00:51:02";
-/** Where `fakeShadowSysfs` puts phy 1. */
-const OWN_PORT = "platform-equivalence-phy1";
 const OK: NmcliRun = { stdout: "", stderr: "", exitCode: 0 };
 const REFUSED: NmcliRun = {
 	stdout: "",
@@ -140,8 +136,7 @@ async function joinAndRefresh(security: string | null, password: string) {
 /**
  * Answer nmcli's reads from `profiles`: SAVED carries these pins, every later
  * profile belongs to this adapter. NetworkManager lists a profile as available
- * only where its pins match, and only while it hears the network or the profile
- * says it is hidden.
+ * only where its pins match.
  */
 function pinSavedProfile(pins: Readonly<Record<string, string>>) {
 	spyOn(nm, "nmAvailableConnections").mockRestore();
@@ -163,15 +158,12 @@ function pinSavedProfile(pins: Readonly<Record<string, string>>) {
 		if (command !== "nmcli") throw new Error("Unexpected native command");
 		if (!args.includes("device"))
 			return nmcliFieldOutput(args, (name) => field(args.at(-1) ?? "", name));
-		const heard = (await nm.nmScanResults("SSID", "wlan0"))?.length;
 		return [...profiles.keys()]
 			.filter(
 				(uuid) =>
-					(heard || field(uuid, "802-11-wireless.hidden") === "yes") &&
 					["", MAC].includes(field(uuid, "802-11-wireless.mac-address")) &&
 					["", "wlan0"].includes(field(uuid, "connection.interface-name")) &&
-					["", "wlan0"].includes(field(uuid, "match.interface-name")) &&
-					["", "*", OWN_PORT].includes(field(uuid, "match.path")),
+					!field(uuid, "match.path"),
 			)
 			.map(
 				(uuid, index) =>
@@ -640,12 +632,10 @@ test.each([
 	"a profile tied to one router serves only that router, now at %s",
 	async (bssid, kept) => {
 		profiles.set(SAVED, { keyMgmt: "none", wepKey: "fixture-old-wep-key" });
-		const fields = spyOn(nm, "nmConnGetFields").mockImplementation(
-			async (uuid) =>
-				[
-					profiles.get(uuid)?.keyMgmt ?? "",
-					uuid === SAVED ? SECURED_AP : "",
-				] as never,
+		const fields = spyOn(nm, "nmConnGetFields").mockResolvedValue(["none"]);
+		// NetworkManager lists the profile only while it hears that router.
+		spyOn(nm, "nmAvailableConnections").mockResolvedValue(
+			new Set(bssid === SECURED_AP ? [SAVED] : []),
 		);
 		useTransport("WEP");
 		spyOn(nm, "nmScanResults").mockResolvedValue([
@@ -713,15 +703,13 @@ test.each([
 const ELSEWHERE = [
 	["an absent adapter", "802-11-wireless.mac-address", "02:11:22:33:44:55"],
 	["another interface", "connection.interface-name", "wlan1"],
-	["another interface rule", "match.interface-name", "wlan1"],
-	["another port", "match.path", "platform-equivalence-phy2"],
+	["another port", "match.path", "platform-fixture-usb-0:1:1.0"],
 ] as const;
 
 describe.each([
 	["an unlabelled", null, "WPA2", "pair_ccmp psk"],
 	["a WEP", "WEP", "WEP", "(none)"],
 	["a mixed 802.1X", "WPA2 802.1X", "WPA2 802.1X", "pair_ccmp psk 802.1X"],
-	["a WPA2", "WPA2", "WPA2", "pair_ccmp psk"],
 ] as const)("%s join", (_, security, onAir, rsn) => {
 	const profile = (password: string): Profile =>
 		onAir === "WEP"
@@ -760,83 +748,6 @@ describe.each([
 		},
 	);
 });
-
-test.each([
-	["its own port", true, { "match.path": OWN_PORT }],
-	["its own interface rule", true, { "match.interface-name": "wlan0" }],
-	[
-		"any port, for a hidden network",
-		true,
-		{ "match.path": "*", "802-11-wireless.hidden": "yes" },
-	],
-	["another port", false, { "match.path": "platform-equivalence-phy2" }],
-	["another interface rule", false, { "match.interface-name": "wlan1" }],
-] as const)(
-	"a WPA2 retry the scan misses reuses a profile pinned to %s: %p",
-	async (_, reused, pins) => {
-		const original = { keyMgmt: "wpa-psk", psk: "fixture-original-password" };
-		profiles.set(SAVED, { ...original });
-		useTransport("WPA2");
-		spyOn(nm, "nmScanResults").mockResolvedValue([]);
-		const restoreSysfs = await fakeShadowSysfs(() => [
-			{
-				ifname: "wlan0",
-				operational: MAC,
-				permanent: MAC,
-				ifindex: 10,
-				phy: 1,
-				state: "disconnected",
-			},
-		]);
-		await wifiRadioIdentity.discover([{ ifname: "wlan0", row: adapter }]);
-		const reads = pinSavedProfile(pins);
-		try {
-			expect(await join()).toEqual(
-				reused ? { success: true, device: 0 } : { error: "generic", device: 0 },
-			);
-			expect([...profiles]).toEqual([
-				[SAVED, reused ? { ...original, psk: PASSWORD } : original],
-			]);
-		} finally {
-			reads.mockRestore();
-			await restoreSysfs();
-		}
-	},
-);
-
-test.each([
-	["band", "a", false],
-	["channel", "36", false],
-	["band", "bg", true],
-	["channel", "6", true],
-] as const)(
-	"a profile locked to %s %s serves a 2.4 GHz access point: %p",
-	async (setting, value, reused) => {
-		const original = { keyMgmt: "wpa-psk", psk: "fixture-original-password" };
-		profiles.set(SAVED, { ...original });
-		useTransport("WPA2");
-		// A weaker 5 GHz twin is why NetworkManager still lists the profile.
-		spyOn(nm, "nmScanResults").mockResolvedValue([
-			stationScanRow(SSID, "WPA2", { bssid: SECURED_AP }),
-			stationScanRow(SSID, "WPA2", { channel: "36", freq: "5180 MHz" }),
-		]);
-		const reads = pinSavedProfile({ [`802-11-wireless.${setting}`]: value });
-		try {
-			expect(await join(SSID, null)).toEqual({ success: true, device: 0 });
-			const joined = { keyMgmt: "wpa-psk", psk: PASSWORD };
-			expect([...profiles]).toEqual(
-				reused
-					? [[SAVED, joined]]
-					: [
-							[SAVED, original],
-							[FRESH, joined],
-						],
-			);
-		} finally {
-			reads.mockRestore();
-		}
-	},
-);
 
 test.each(["available", "unavailable", "throwing"] as const)(
 	"overlapping failed joins retain staged and pending profiles through %s listing",

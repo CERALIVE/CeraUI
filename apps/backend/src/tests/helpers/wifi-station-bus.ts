@@ -33,15 +33,7 @@ export function stationScanRow(
 		bssid = STATION_BSSID,
 		bytes = Buffer.from(ssid),
 		rsn = "(none)",
-		channel = "6",
-		freq = "2437 MHz",
-	}: {
-		bssid?: string;
-		bytes?: Uint8Array;
-		rsn?: string;
-		channel?: string;
-		freq?: string;
-	} = {},
+	}: { bssid?: string; bytes?: Uint8Array; rsn?: string } = {},
 ) {
 	return [
 		bssid,
@@ -50,8 +42,6 @@ export function stationScanRow(
 		security,
 		"(none)",
 		rsn,
-		channel,
-		freq,
 	]
 		.map((field) => field.replace(/[\\:]/g, "\\$&"))
 		.join(":");

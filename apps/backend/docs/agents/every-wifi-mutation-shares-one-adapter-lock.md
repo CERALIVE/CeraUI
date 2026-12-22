@@ -233,17 +233,13 @@ A WPA2 request proves the network's side for the profile the adapter prefers.
 Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
 the access point does.
 
-The profile must also fit the radio and the access point, because the saved list
-includes profiles pinned to an absent adapter. NetworkManager's
-`AvailableConnections` for that device decides, as it did for
-`device wifi connect`: it already applies every interface, adapter address and
-port pin. After a scan, the profile's own address, band and channel must also
-match the chosen access point. The direct WPA2 retry has no scan, and
-NetworkManager leaves out a network it does not hear unless the profile is
-hidden. That retry therefore also accepts a profile whose interface, adapter
-address and port pins all name exactly this adapter. When nothing fits, the join
-never changes the other profile: it adds its own, or fails if the network is not
-in range.
+The saved list includes profiles pinned to an absent adapter, and CeraUI does not
+interpret pins itself. The direct WPA2 retry updates the preferred profile and
+leaves its pins to NetworkManager at activation, so it can change the password of
+a profile saved for another adapter and then fail. A join that goes through the
+scan updates only profiles in NetworkManager's `AvailableConnections` for that
+device, the list `device wifi connect` chose from. When that list has no match,
+the join adds its own profile and leaves the others alone.
 
 Compatibility is resolved before any secret write. The retry updates the key and
 activates the same profile on the requested interface; a failed update stops
