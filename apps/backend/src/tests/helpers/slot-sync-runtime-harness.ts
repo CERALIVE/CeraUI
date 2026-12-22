@@ -44,6 +44,7 @@ export function fixture(
 	const cleanup: string[] = [];
 	let probe: "running" | "succeeded" | "absent" | "inactive-clean" = "running";
 	let observed = evidence;
+	let retiredFor: number | null = null;
 	const deps = {
 		...defaultOrchestratorRuntimeDeps,
 		readPackageAttempt: async () => undefined,
@@ -71,8 +72,10 @@ export function fixture(
 		readRootSlots: async () => raucSlots("A"),
 		readActivationArmed: async () => false,
 		readSpareInstall: async () => "consumed" as const,
-		retireSyncReceipt: async () => {
+		readReceiptRetiredFor: async () => retiredFor,
+		retireSyncReceipt: async (failedAt: number) => {
 			observed = { ...observed, ...noReceipt };
+			retiredFor = failedAt;
 		},
 		startSlotSync: async () => {
 			commands.push([

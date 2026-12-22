@@ -252,6 +252,7 @@ import {
 } from "./slot-sync-gate.ts";
 import {
 	readHealthyState,
+	readReceiptRetiredFor,
 	readSlotSyncEvidence,
 	retireSyncReceipt,
 } from "./slot-sync-state.ts";
@@ -272,6 +273,7 @@ import {
 import {
 	isInterruptedSync,
 	isRecordedSyncFailure,
+	isRecordedSyncRefusal,
 	slotSyncRetryDelayMs,
 	syncUnitClean,
 } from "./sync-failure-recovery.ts";
@@ -362,7 +364,8 @@ export interface OrchestratorRuntimeDeps {
 	readonly inspectSlotSync: () => Promise<SlotSyncProbeState>;
 	readonly resetSlotSyncFailure: () => Promise<void>;
 	readonly readSlotSyncEvidence: () => Promise<SlotSyncEvidence>;
-	readonly retireSyncReceipt: () => Promise<void>;
+	readonly readReceiptRetiredFor: () => Promise<number | null>;
+	readonly retireSyncReceipt: (failedAt: number) => Promise<void>;
 	readonly readHealthyState: typeof readHealthyState;
 	readonly readRootSlots: () => Promise<readonly RootSlotStatus[]>;
 	readonly cleanSlotSyncArchives: () => Promise<boolean>;
@@ -510,7 +513,8 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	inspectSlotSync,
 	resetSlotSyncFailure,
 	readSlotSyncEvidence,
-	retireSyncReceipt: () => retireSyncReceipt(),
+	readReceiptRetiredFor: () => readReceiptRetiredFor(),
+	retireSyncReceipt: (failedAt) => retireSyncReceipt(failedAt),
 	readHealthyState,
 	readRootSlots,
 	cleanSlotSyncArchives: cleanAptCache,
@@ -1721,6 +1725,27 @@ function copyFailureRecorded(): boolean {
 	return state.phase === "failed" && isRecordedSyncFailure(state.failureReason);
 }
 
+// A receipt that existed before a copy failed can never clear that failure. Its
+// date cannot tell, because the clock can be set back, so both ways out of a
+// recorded copy failure, ordinary recovery and a repair, first pass here. The
+// old receipt is removed, with a note on disk of the failure it was removed for.
+// A receipt found beside that note is from a later copy, one started by hand
+// included, also after a restart. Until this succeeds, neither way is open.
+async function receiptBeforeFailureGone(): Promise<boolean> {
+	const failedAt = state.enteredAt;
+	try {
+		if ((await deps.readReceiptRetiredFor()) !== failedAt)
+			await deps.retireSyncReceipt(failedAt);
+		return true;
+	} catch (error) {
+		logger.warn(
+			"update-orchestrator: failed copy stays failed, its old receipt cannot be removed",
+			{ error },
+		);
+		return false;
+	}
+}
+
 // `manual` is the operator pressing Check: it skips the wait and may also retry
 // a run that reported its own failure. No safety check is skipped.
 async function maybeStartSlotSync(manual = false): Promise<void> {
@@ -1747,9 +1772,7 @@ async function maybeStartSlotSync(manual = false): Promise<void> {
 			dispatch({ type: "SYNC_SKIPPED", now: deps.now() });
 			return;
 		}
-		// An older run's receipt must not pass for this one's, here, in the
-		// ordinary failure recovery or after a restart.
-		if (repair) await deps.retireSyncReceipt();
+		if (repair && !(await receiptBeforeFailureGone())) return;
 		if (state.phase !== phase) return;
 	} catch (error) {
 		logger.warn("update-orchestrator: slot-sync preflight deferred", { error });
@@ -2961,6 +2984,13 @@ async function maybeRecoverFailedUpdate(): Promise<boolean> {
 	failedRecoveryInFlight = true;
 	const generation = stateGeneration;
 	try {
+		// A refusal happened before the unit touched the slot; no receipt decides it.
+		if (
+			copyFailureRecorded() &&
+			!isRecordedSyncRefusal(state.failureReason) &&
+			!(await receiptBeforeFailureGone())
+		)
+			return false;
 		return await recoverFailedUpdate({
 			snapshot: () => state,
 			current: () =>

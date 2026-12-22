@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { z } from "zod";
+import { writeFileAtomicSync } from "../../../helpers/config-loader.ts";
 import { syncOrchestratorDirectory } from "./orchestrator-directory-sync.ts";
 import { readBootId } from "./os-identity.ts";
 import { readOsReleaseMetadata } from "./os-release-metadata.ts";
@@ -20,13 +21,32 @@ export const SYNC_RECEIPT_FILE =
 	"/data/ceralive/update-state/sync-receipt.json";
 const HEALTHY_STATE_FILE = "/data/ceralive/update-state/healthy-state.json";
 
-/** The next copy replaces what this receipt describes. With it gone, a receipt
- * on disk was written later, whatever the clock says. */
+const RECEIPT_RETIRED_FILE =
+	"/data/ceralive/update-state/sync-receipt-retired-for";
+
+/** Removes the receipt from before the copy failure recorded at `failedAt`, then
+ * notes that failure. Beside the note, a receipt is from a later copy, whatever
+ * the clock says. The order survives a power loss: never a note without the
+ * removal. */
 export async function retireSyncReceipt(
-	path = SYNC_RECEIPT_FILE,
+	failedAt: number,
+	receipt = SYNC_RECEIPT_FILE,
+	note = RECEIPT_RETIRED_FILE,
 ): Promise<void> {
-	await rm(path, { force: true });
-	syncOrchestratorDirectory(path);
+	await rm(receipt, { force: true });
+	syncOrchestratorDirectory(receipt);
+	writeFileAtomicSync(note, `${failedAt}\n`);
+	syncOrchestratorDirectory(note);
+}
+
+/** The failure the last receipt was removed for; null if there is no usable note. */
+export async function readReceiptRetiredFor(
+	note = RECEIPT_RETIRED_FILE,
+): Promise<number | null> {
+	const text = await readStoredStateFile(note, STORED_STATE_LIMITS.scalar);
+	return text !== null && /^[0-9]+(?:\.[0-9]+)?\n$/.test(text)
+		? Number(text)
+		: null;
 }
 
 const healthyStateSchema = z

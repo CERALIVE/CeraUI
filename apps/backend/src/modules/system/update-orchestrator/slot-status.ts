@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { spawnWithTimeout } from "../../../helpers/spawn-policy.ts";
-import { SYNC_RECEIPT_FILE, syncReceiptSchema } from "./slot-sync-state.ts";
+import {
+	readReceiptRetiredFor,
+	SYNC_RECEIPT_FILE,
+	syncReceiptSchema,
+} from "./slot-sync-state.ts";
 import {
 	readStoredStateJson,
 	STORED_STATE_LIMITS,
@@ -42,6 +46,7 @@ export type RootSlotStatus = {
 export function parseBothSlotStatus(
 	stdout: string,
 	receipt: unknown,
+	receiptRetiredFor: number | null = null,
 ): RootSlotStatus[] {
 	const parsed = raucStatusSchema.parse(parseAuthorityJson(stdout));
 	const validReceipt = syncReceiptSchema.safeParse(receipt);
@@ -62,13 +67,24 @@ export function parseBothSlotStatus(
 							Date.parse(validReceipt.data.completed_at)))
 					? validReceipt.data
 					: null;
+			// A copy leaves RAUC's record of the older bundle in place. Once its
+			// receipt is gone, that record names the spare slot's content only if
+			// RAUC installed there after the failed copy.
+			const contentUnknown =
+				!validReceipt.success &&
+				receiptRetiredFor !== null &&
+				slot.state !== "booted" &&
+				!(Date.parse(installedAt ?? "") > receiptRetiredFor);
 			return [
 				{
 					name,
 					bootname: slot.bootname ?? null,
 					state: slot.state,
 					bootStatus: slot.boot_status ?? null,
-					version: mirror?.image_version || bundleVersion || null,
+					version:
+						mirror?.image_version ||
+						(contentUnknown ? null : bundleVersion) ||
+						null,
 					lastSyncedAt: mirror?.completed_at ?? null,
 				},
 			];
@@ -221,7 +237,7 @@ export async function readBothSlotStatus(
 		SYNC_RECEIPT_FILE,
 		STORED_STATE_LIMITS.receipt,
 	);
-	return parseBothSlotStatus(stdout, receipt);
+	return parseBothSlotStatus(stdout, receipt, await readReceiptRetiredFor());
 }
 
 /** Rootfs slot facts only; the settle check must not see the receipt overlay. */

@@ -117,13 +117,21 @@ A copy that was cut off leaves the spare slot `bad` and out of the boot order. R
 record of its last install stays readable, so this does not hold the repair back. The
 unit repeats its own checks under its locks.
 
-An older receipt never ends a recorded failure, even with both slots good. The gate's
-`already-synced` answer rests on that receipt, so a repair ignores it and copies
-again. Dates alone prove nothing, because the clock can be set back. So a repair
-removes the old `sync-receipt.json`, and syncs its directory, before it starts the
-unit. Any receipt found later was written after that, for the poll, for the
-`SYNC_FAILURE_SUPERSEDED` proof above and after a CeraUI restart. If the file cannot be
-removed, the repair waits. Until a copy finishes, the slot shows no mirror time.
+**A receipt that existed before a copy failed can never clear that failure**, even with
+both slots good. Dates prove nothing here, because the clock can be set back. Two ways
+out of a recorded copy failure use a receipt: `SYNC_FAILURE_SUPERSEDED`, tried at
+startup and on every failed tick, and a repair. Both first pass
+`receiptBeforeFailureGone` in `runtime.ts`. It removes the old `sync-receipt.json`, syncs
+the directory, and only then writes `sync-receipt-retired-for` beside it with the
+failure's `enteredAt`. A receipt found beside a note for the current failure is from a
+later copy, one started by hand included, also after a CeraUI restart. Without that
+note, whatever receipt is there is removed. While the removal or the note fails,
+neither way is open: the failure and the package hold stay, and nothing is copied.
+`agent.json` has no new key, and an older CeraUI ignores the note.
+
+A copy leaves RAUC's record of the older bundle in place. While the receipt is gone and
+the note exists, the Slots section therefore shows the spare slot's version as not
+recorded, unless RAUC installed there after the failure.
 
 **Not covered: an OS install cut off by a power loss.** It settles as
 `os_stage_outcome_unknown_after_restart`, which means a complete OS may be in the

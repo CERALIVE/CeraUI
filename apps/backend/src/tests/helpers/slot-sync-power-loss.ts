@@ -47,7 +47,7 @@ export function stuck(failureReason: string): OrchestratorState {
 }
 
 /** A healthy device on slot A whose spare slot B is bad. Only agent.json, the
- * receipt and the slots outlive a boot; the unit's run and memory do not. */
+ * receipt, its retirement note and the slots outlive a boot; the unit's run and memory do not. */
 export async function powerLossDevice(
 	initial: OrchestratorState,
 	overrides: Parameters<typeof fixture>[0] = {},
@@ -63,6 +63,7 @@ export async function powerLossDevice(
 		armed: false,
 		spareInstall: "consumed" as SpareInstall,
 		receipt: evidence,
+		retiredFor: null as number | null,
 		probe: { kind: "inactive-clean" } as SlotSyncProbeState,
 	};
 	const { deps } = fixture({
@@ -72,8 +73,10 @@ export async function powerLossDevice(
 		readRootSlots: async () => raucSlots("A", world.spare),
 		readActivationArmed: async () => world.armed,
 		readSpareInstall: async () => world.spareInstall,
-		retireSyncReceipt: async () => {
+		readReceiptRetiredFor: async () => world.retiredFor,
+		retireSyncReceipt: async (failedAt) => {
 			world.receipt = { ...world.receipt, ...noReceipt };
+			world.retiredFor = failedAt;
 		},
 		readBootedVersion: async () => VERSION,
 		inspectSlotSync: async () => world.probe,

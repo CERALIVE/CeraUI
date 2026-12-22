@@ -21,6 +21,7 @@ import type { UpdateState } from "@ceraui/rpc/schemas";
 import { UpdateQuarantine } from "../../modules/system/update-orchestrator/quarantine.ts";
 import {
 	defaultOrchestratorRuntimeDeps,
+	getOrchestratorState,
 	type OrchestratorRuntimeDeps,
 } from "../../modules/system/update-orchestrator/runtime.ts";
 import { withMemoryPersistence } from "./orchestrator-memory-persistence.ts";
@@ -71,6 +72,8 @@ export function fakeDeps(
 		}),
 		readActivationArmed: async () => false,
 		readSpareInstall: async () => "consumed",
+		// CeraUI had noted the failure before a fixture's receipt was written.
+		readReceiptRetiredFor: async () => getOrchestratorState().enteredAt,
 		startSlotSync: async () => {
 			// Package fixtures must not dispatch the host mirror service.
 		},

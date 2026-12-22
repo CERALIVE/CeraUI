@@ -84,6 +84,29 @@ describe("parseBothSlotStatus on real RAUC 1.15 output", () => {
 	});
 });
 
+describe("the spare slot's version once its copy receipt was removed", () => {
+	const installed = Date.parse("2026-09-30T05:59:27Z");
+	const versions = (receiptOnDisk: unknown, retiredFor: number) =>
+		parseBothSlotStatus(raucJson, receiptOnDisk, retiredFor).map(
+			(slot) => slot.version,
+		);
+
+	test("RAUC's older bundle version is not shown as current", () => {
+		expect(versions(undefined, installed + 60_000)).toEqual(["36d8131", null]);
+	});
+
+	test("an OS update installed after the failed copy is shown", () => {
+		expect(versions(undefined, installed - 60_000)).toEqual([
+			"36d8131",
+			"36d8131",
+		]);
+	});
+
+	test("a new receipt names the version again", () => {
+		expect(versions(receipt, installed + 60_000)[1]).not.toBeNull();
+	});
+});
+
 describe("getUpdateDetails slots on real RAUC output", () => {
 	test("the real document reaches the wire instead of degrading to null", async () => {
 		const details = await detailsFor(async () =>
