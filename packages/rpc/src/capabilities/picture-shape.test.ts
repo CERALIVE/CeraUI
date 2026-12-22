@@ -229,6 +229,99 @@ describe('resolveOrientedCapture: the camera mode an orientation opens', () => {
 		});
 	});
 
+	// The cases of cerastream's own ranking tests (capture/orientation/tests.rs), so
+	// the route line and the mock engine name the mode the engine opens.
+	describe('agrees with the engine', () => {
+		const ENGINE_DEFAULT = '1080p';
+		const ROWS = modes([1440, 1080, [25, 30, 60]], [1920, 1200, [30]]);
+
+		test.each([
+			[
+				'the asked box holds both sides',
+				[1920, 1080, 30],
+				[2048, 858, 30],
+				'1440p',
+				30,
+				[2048, 858, 30],
+			],
+			[
+				'the wider mode of one tier',
+				[1440, 1080, 30],
+				[1620, 960, 25],
+				'1080p',
+				30,
+				[1620, 960, 25],
+			],
+			[
+				'nothing larger than the largest box',
+				[3840, 2160, 30],
+				[4096, 2160, 30],
+				undefined,
+				30,
+				[3840, 2160, 30],
+			],
+		] as const)('%s', (_name, a, b, resolution, framerate, opened) => {
+			const ladder = modes([a[0], a[1], [a[2]]], [b[0], b[1], [b[2]]]);
+			const [width, height, rate] = opened;
+			expect(resolveOrientedCapture(ladder, 'landscape', { resolution, framerate })).toEqual({
+				width,
+				height,
+				framerate: rate,
+			});
+		});
+
+		test.each([
+			['neither axis asked', {}, [1440, 1080, 30]],
+			['only a rate asked', { framerate: 60 }, [1440, 1080, 60]],
+			['only a size asked', { resolution: '1440p' }, [1920, 1200, 30]],
+		] as const)('%s', (_name, request, [width, height, framerate]) => {
+			expect(
+				resolveOrientedCapture(ROWS, 'landscape', {
+					...request,
+					defaultResolution: ENGINE_DEFAULT,
+				}),
+			).toEqual({ width, height, framerate });
+		});
+
+		test('with no rate asked, 30 fps wins over a higher rate, and only then the highest', () => {
+			const at = (...framerates: number[]) =>
+				resolveOrientedCapture(modes([1920, 1080, framerates]), 'landscape', {
+					resolution: '1080p',
+				})?.framerate;
+			expect(at(25, 30, 60)).toBe(30);
+			expect(at(25, 50, 59.94)).toBe(59.94);
+		});
+
+		test('both ceilings hold for every size and rate, in either orientation', () => {
+			const ladder = modes([1280, 720, [30]], [1080, 1920, [30]]);
+			for (const resolution of [undefined, '480p', '720p', '1080p', '1440p', '2160p'] as const)
+				for (const framerate of [undefined, 25, 29.97, 30, 50, 59.94, 60] as const)
+					for (const orientation of ['landscape', 'portrait'] as const) {
+						const portrait = orientation === 'portrait';
+						const refused =
+							framerate === 25 ||
+							framerate === 29.97 ||
+							resolution === '480p' ||
+							(portrait && resolution === '720p');
+						expect(
+							resolveOrientedCapture(ladder, orientation, {
+								resolution,
+								framerate,
+								defaultResolution: ENGINE_DEFAULT,
+							}),
+						).toEqual(
+							refused
+								? undefined
+								: {
+										width: portrait ? 1080 : 1280,
+										height: portrait ? 1920 : 720,
+										framerate: 30,
+									},
+						);
+					}
+		});
+	});
+
 	test('an omitted axis is no ceiling: the largest mode in the orientation at its highest rate', () => {
 		expect(resolveOrientedCapture(POCKET3_H264, 'portrait', {})).toEqual({
 			width: 1080,

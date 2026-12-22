@@ -1125,6 +1125,28 @@ describe("the development engine (pocket3) on every source", () => {
 		{ name: "an HDMI input", config: { source: "hdmi" } },
 	] as const;
 
+	test("with no size or rate saved it opens the mode the engine would: its default size at 30 fps", async () => {
+		await call(setConfigProcedure, { source: "pocket3" }, context());
+		Object.assign(getConfig(), {
+			source_orientation: "landscape",
+			resolution: undefined,
+			framerate: undefined,
+		});
+		saveConfig();
+
+		expect(await call(streamingStartProcedure, {}, context())).toMatchObject({
+			success: true,
+		});
+
+		expect(getMockLastStartParams()).not.toHaveProperty("resolution");
+		expect(getMockLastStartParams()).not.toHaveProperty("framerate");
+		expect(getMockActiveEncode()?.capture?.active_source).toMatchObject({
+			width: 1920,
+			height: 1080,
+			framerate: 30,
+		});
+	});
+
 	for (const entry of CASES) {
 		test(`${entry.name} with a saved Portrait`, async () => {
 			expect(

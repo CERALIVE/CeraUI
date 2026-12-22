@@ -13,7 +13,6 @@ import type {
 import {
 	type DeviceMode,
 	type InputMode,
-	normalizeResolutionToRung,
 	type PictureShape,
 	type Resolution,
 	type SourceOrientation,
@@ -47,9 +46,20 @@ export function modeOrientation(mode: { width: number; height: number }): Source
 	return mode.height > mode.width ? 'portrait' : 'landscape';
 }
 
-/** The tier a mode sits on, read from its longer side: 1080x1920 is 1080p, never 1440p. */
+const TIERS: readonly Resolution[] = ['480p', '720p', '1080p', '1440p', '2160p'];
+
+function fitsTier(width: number, height: number, tier: Resolution): boolean {
+	const [long = 0, short = 0] = toEngineResolution(tier).split('x').map(Number);
+	return Math.max(width, height) <= long && Math.min(width, height) <= short;
+}
+
+/**
+ * The smallest tier whose box holds both sides of a mode in its own orientation, as
+ * the engine places it: 1080x1920 is 1080p, 2048x858 is 1440p. `undefined` when it
+ * is larger than any tier. Not `normalizeResolutionToRung`, which rounds down.
+ */
 export function orientedTier(width: number, height: number): Resolution | undefined {
-	return normalizeResolutionToRung(`${Math.max(width, height)}x${Math.min(width, height)}`);
+	return TIERS.find((tier) => fitsTier(width, height, tier));
 }
 
 /** What of a capture source these rules read, for a camera the engine answered for directly. */
@@ -176,24 +186,13 @@ export interface OrientedCapture {
 
 const RATE_TOLERANCE = 0.01;
 
-function tierBox(resolution: Resolution): { long: number; short: number } {
-	const [width, height] = toEngineResolution(resolution).split('x').map(Number);
-	return { long: Math.max(width ?? 0, height ?? 0), short: Math.min(width ?? 0, height ?? 0) };
-}
-
-const TIER_ORDER: readonly Resolution[] = ['480p', '720p', '1080p', '1440p', '2160p'];
-
-function tierRank(width: number, height: number): number {
-	const tier = orientedTier(width, height);
-	return tier === undefined ? -1 : TIER_ORDER.indexOf(tier);
-}
-
 /**
- * The camera mode the engine opens for an orientation (cerastream 0.36.0):
- * within one format's ladder, modes of that orientation whose longer side fits
- * the requested tier's width and shorter side its height, at a rate no higher
- * than requested. The highest tier wins, then the largest area, then the widest,
- * then the highest rate at or below the request. An omitted axis is no ceiling.
+ * The camera mode the engine opens for an orientation (cerastream 0.36.0,
+ * `rank` in `capture/orientation.rs`): within one format's ladder, modes of that
+ * orientation that fit the requested tier, at a rate no higher than requested. The
+ * highest tier wins, then the largest area, then the widest, then the highest rate.
+ * An omitted axis is no ceiling: without a size the tier the engine encodes by
+ * default (`defaultResolution`) comes first, without a rate 30 fps does.
  * `undefined` is the engine's `source-orientation-unavailable`.
  */
 export function resolveOrientedCapture(
@@ -202,31 +201,33 @@ export function resolveOrientedCapture(
 	request: {
 		readonly resolution?: Resolution | undefined;
 		readonly framerate?: number | undefined;
+		readonly defaultResolution?: Resolution | undefined;
 	},
 ): OrientedCapture | undefined {
-	const box = request.resolution === undefined ? undefined : tierBox(request.resolution);
-	let best: OrientedCapture | undefined;
-	for (const mode of modes) {
-		if (modeOrientation(mode) !== orientation) continue;
-		const long = Math.max(mode.width, mode.height);
-		const short = Math.min(mode.width, mode.height);
-		if (box !== undefined && (long > box.long || short > box.short)) continue;
-		for (const framerate of mode.framerates) {
-			if (request.framerate !== undefined && framerate > request.framerate + RATE_TOLERANCE)
-				continue;
-			const candidate = { width: mode.width, height: mode.height, framerate };
-			if (best === undefined || outranks(candidate, best)) best = candidate;
+	const { resolution, framerate: ceiling } = request;
+	let best: { readonly rank: readonly number[]; readonly capture: OrientedCapture } | undefined;
+	for (const { width, height, framerates } of modes) {
+		const tier = orientedTier(width, height);
+		if (modeOrientation({ width, height }) !== orientation || tier === undefined) continue;
+		if (resolution !== undefined && !fitsTier(width, height, resolution)) continue;
+		for (const framerate of framerates) {
+			if (ceiling !== undefined && framerate > ceiling + RATE_TOLERANCE) continue;
+			const rank = [
+				Number(resolution === undefined && tier === request.defaultResolution),
+				TIERS.indexOf(tier),
+				width * height,
+				width,
+				Number(ceiling === undefined && framerate === 30),
+				framerate,
+			];
+			if (best === undefined || outranks(rank, best.rank))
+				best = { rank, capture: { width, height, framerate } };
 		}
 	}
-	return best;
+	return best?.capture;
 }
 
-function outranks(a: OrientedCapture, b: OrientedCapture): boolean {
-	const order = [
-		tierRank(a.width, a.height) - tierRank(b.width, b.height),
-		a.width * a.height - b.width * b.height,
-		a.width - b.width,
-		a.framerate - b.framerate,
-	];
-	return (order.find((difference) => difference !== 0) ?? 0) > 0;
+function outranks(a: readonly number[], b: readonly number[]): boolean {
+	const decisive = a.findIndex((value, index) => value !== b[index]);
+	return decisive !== -1 && (a[decisive] ?? 0) > (b[decisive] ?? 0);
 }

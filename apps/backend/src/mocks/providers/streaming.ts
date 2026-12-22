@@ -1276,7 +1276,8 @@ function mockOrientedCapture(params: StartParams): OrientedCapture | undefined {
 	return resolveOrientedCapture(
 		groupDeviceCaps(family?.caps ?? device?.caps ?? []),
 		orientation,
-		{ resolution, framerate: params.framerate },
+		// The size the engine encodes when a Start names none.
+		{ resolution, framerate: params.framerate, defaultResolution: "1080p" },
 	);
 }
 
