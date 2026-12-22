@@ -40,6 +40,11 @@ import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { runningSize } from "../streaming/armed-stream-marker.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
+import { runInflightConfigChangeReconciliation } from "../streaming/config-change-reconcile-wiring.ts";
+import {
+	receiptRecoveryPending,
+	stagedChangeSettled,
+} from "../streaming/config-change-staging.ts";
 import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
 import { acceptStartAudio, type StartAudio } from "../streaming/start-audio.ts";
 import {
@@ -52,6 +57,7 @@ import {
 	sameStreamProfile,
 } from "../streaming/stream-profile.ts";
 import {
+	getStreamSessionSnapshot,
 	type ProfileRestart,
 	startStreamSession,
 	stopForProfileRestart,
@@ -87,12 +93,35 @@ type RestartFlight = {
 };
 let admittedRestart: RestartFlight | undefined;
 
+/**
+ * A running stream is not stopped while its last live change is unsettled. Its
+ * size may still be unread, and the restart would come back in another one, or be
+ * refused with the stream already off. `undefined` when the switch may go on.
+ */
+async function refuseUnsettledChange(
+	latest: () => boolean,
+): Promise<ProfileReconnect | undefined> {
+	const { state } = getStreamSessionSnapshot();
+	if (state !== "streaming" && state !== "reconfiguring") return undefined;
+	const operatorIntent = captureOperatorStopIntent();
+	await stagedChangeSettled();
+	await runInflightConfigChangeReconciliation();
+	if (!latest()) return "superseded";
+	if (!operatorIntent()) return "saved_for_next_start";
+	// As for a restart that Start answers `busy`.
+	return receiptRecoveryPending() ? "restart_failed" : undefined;
+}
+
 async function reconnect(expected: StreamProfile): Promise<ProfileReconnect> {
 	const turn = ++turns;
 	const latest = () => turn === turns;
 	// Admission moves the lifecycle generation, not the dashboard's one restart.
 	if (admittedRestart !== undefined)
 		return answerRestart(admittedRestart, { latest, expected });
+	if (receiptRecoveryPending()) {
+		const refusal = await refuseUnsettledChange(latest);
+		if (refusal !== undefined) return refusal;
+	}
 	const startAudio = acceptStartAudio();
 	const restart = stopForProfileRestart();
 	if (restart === undefined) {

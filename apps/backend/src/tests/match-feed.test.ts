@@ -744,17 +744,19 @@ describe("a live Apply", () => {
 	);
 
 	/** The engine applies the change and says so, then the connection drops before its reply. */
-	function loseReply(size: string) {
+	function loseReply(size: string, ready: Promise<void> = Promise.resolve()) {
 		const settled = Promise.withResolvers<void>();
 		phaseNoted = (phase) => phase === "applied" && settled.resolve();
-		peer.handleChange((params, _reply, drop) => {
+		peer.handleChange(async (params, _reply, drop) => {
+			await ready;
 			peer.keepVerdict(params, {
 				status: "settled",
 				phase: "applied",
 				locked_size: size,
 			});
 			peer.changeEvent(String(params?.attempt_id), "applied");
-			void settled.promise.then(drop);
+			await settled.promise;
+			drop();
 		});
 	}
 	const MOVES_THE_SIZE = [
@@ -846,35 +848,83 @@ describe("a live Apply", () => {
 			},
 		);
 
-		test.each([
-			["a profile restart", switchProfile],
-			[
-				"the operator's next Start",
-				async () => {
-					await stop();
-					expect(await start()).toMatchObject({ success: true });
-				},
-			],
-		] as const)(
-			"does not hold back %s while it stays out of reach, nor resize that stream",
-			async (_name, again) => {
-				await leaveSizeUnread({ picture_shape: "match-feed" }, "1280x960");
-				await again();
-				expect(starts).toHaveLength(2);
-				expect(shaped(starts[1])).toEqual({
-					picture_shape: "match-feed",
-					locked_size: undefined,
+		test("does not hold back the operator's next Start while it stays out of reach, nor resize that stream", async () => {
+			await leaveSizeUnread({ picture_shape: "match-feed" }, "1280x960");
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect(starts).toHaveLength(2);
+			expect(shaped(starts[1])).toEqual({
+				picture_shape: "match-feed",
+				locked_size: undefined,
+			});
+			peer.dropReceiptLookups(false);
+			const acked = peer.nextReceiptAck();
+			await runInflightConfigChangeReconciliation();
+			await acked;
+			expect(markerShape()).toEqual({
+				picture_shape: "match-feed",
+				locked_size: "1440x1080",
+			});
+		});
+
+		const REFUSED = { status: "unapplied", reason: "profile_restart_failed" };
+		/** The profile is saved, and the stream was neither stopped nor started. */
+		function expectLeftRunning() {
+			expect(peer.stops()).toEqual([]);
+			expect(starts).toHaveLength(1);
+			expect(getStreamSessionSnapshot().state).toBe("streaming");
+			expect(getConfig().srt_latency).toBe(2500);
+			expect(acks()).toEqual([]);
+		}
+
+		test("refuses a profile restart and keeps the stream running while it stays out of reach", async () => {
+			await leaveSizeUnread({ picture_shape: "match-feed" }, "1440x1080");
+			expect(await switchProfile()).toMatchObject(REFUSED);
+			expectLeftRunning();
+
+			peer.dropReceiptLookups(false);
+			expect(await switchProfile()).toMatchObject({ status: "applied" });
+			expect(shaped(starts[1])).toEqual({
+				picture_shape: "match-feed",
+				locked_size: "1440x1080",
+			});
+		});
+
+		describe("when the profile was switched before the change settled", () => {
+			async function switchDuringChange() {
+				await onAir({ picture_shape: "vertical" });
+				const engine = Promise.withResolvers<void>();
+				loseReply("1440x1080", engine.promise);
+				peer.dropReceiptLookups();
+				const sent = peer.nextChange();
+				const changing = apply({ picture_shape: "match-feed" });
+				await sent;
+				return { changing, switching: switchProfile(), settle: engine.resolve };
+			}
+
+			test("refuses the restart once the size is known to be unread", async () => {
+				const { changing, switching, settle } = await switchDuringChange();
+				settle();
+				await changing;
+				expect(await switching).toMatchObject(REFUSED);
+				expectLeftRunning();
+			});
+
+			test("an operator's Stop meanwhile keeps the stream stopped", async () => {
+				const { changing, switching, settle } = await switchDuringChange();
+				await stop();
+				// A stopped session hears no event, so the engine does not wait for it.
+				phaseNoted?.("applied");
+				settle();
+				await changing;
+				expect(await switching).toMatchObject({
+					status: "unapplied",
+					reason: "profile_saved_for_next_start",
 				});
-				peer.dropReceiptLookups(false);
-				const acked = peer.nextReceiptAck();
-				await runInflightConfigChangeReconciliation();
-				await acked;
-				expect(markerShape()).toEqual({
-					picture_shape: "match-feed",
-					locked_size: "1440x1080",
-				});
-			},
-		);
+				expect(starts).toHaveLength(1);
+				expect(getStreamSessionSnapshot().state).toBe("idle");
+			});
+		});
 
 		test("and is gone with the engine restores as widescreen, and never calls the change unconfirmed", async () => {
 			await leaveSizeUnread({ picture_shape: "match-feed" }, "1440x1080");
