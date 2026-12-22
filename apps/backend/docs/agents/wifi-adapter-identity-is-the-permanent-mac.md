@@ -153,13 +153,11 @@ An indistinguishable exact clone before add readback remains outside this
 settings-based guarantee.
 
 A kill between those two writes leaves an inactive profile with the placeholder
-name and no password. Discovery ignores it while it has no password, so an
-unfinished placeholder never becomes the hotspot's name. The next policy pass,
-normally at startup, deletes it under the adapter lock, but only with proof that
-nobody has touched it: the UUID is the one saved before the add, every field of
-that first write is unchanged, and the saved keyfile holds no password. The
-proof is read again right before the delete. Anything else is kept, including a
-profile an operator finished under the placeholder name.
+name, no password and autoconnect off. Discovery ignores it while it has no
+password, so an unfinished placeholder never becomes the hotspot's name, and the
+next Start adds its own profile. CeraUI does not delete the leftover: a later
+read cannot prove that an operator has not edited it since. A profile given a
+password under the placeholder name is a hotspot like any other.
 
 Every owned keyfile modify declares its exact delta. The existing operation
 helper holds the verified old inode open, predicts the resulting bytes with

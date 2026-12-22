@@ -237,7 +237,6 @@ test("an SSID-only profile update does not log the submitted SSID", async () => 
 		);
 		expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe(ssid);
 		expect(f.commands.flat()).not.toContain(ssid);
-		expect(f.settings.get(uuid)?.["802-11-wireless.ssid"]).toBe(ssid);
 		expect(
 			f.logs.some((line) => line.includes(ssid) || line.includes(f.secret)),
 		).toBe(false);

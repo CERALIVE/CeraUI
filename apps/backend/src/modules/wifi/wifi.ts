@@ -57,6 +57,7 @@ import {
 import {
 	type ConnectionUUID,
 	type MacAddress,
+	nmAvailableConnections,
 	nmConnDelete,
 	nmConnect,
 	nmConnGetFields,
@@ -161,7 +162,9 @@ import {
 	planOpenWifiJoin,
 	planWifiStationJoin,
 	resolveStationTarget,
+	type StationProfilePins,
 	stationActivateArgs,
+	stationTargetAccepts,
 	takesPassword,
 	WIFI_JOIN_TIMEOUT_S,
 } from "./wifi-station-security.ts";
@@ -1040,34 +1043,46 @@ type SavedStationProfile = {
 	readonly keyMgmt: string;
 };
 
-/**
- * The first saved profile whose own key management this network accepts. Once
- * the access point is known, a profile tied to a different one cannot serve it.
- */
+/** The first saved profile whose own key management and pins fit this join. */
 async function findReusableProfile(
 	saved: readonly ConnectionUUID[],
 	security: WifiStationSecurityKind,
-	address?: string,
+	fits: (pins: StationProfilePins) => boolean,
 ): Promise<SavedStationProfile | undefined> {
 	if (!takesPassword(security)) return undefined;
 	for (const uuid of saved) {
-		const [keyMgmt, tiedTo] =
+		const [keyMgmt, bssid, band, channel, ifname, mac, port] =
 			(await nmConnGetFields(
 				uuid,
-				["802-11-wireless-security.key-mgmt", "802-11-wireless.bssid"] as const,
+				[
+					"802-11-wireless-security.key-mgmt",
+					"802-11-wireless.bssid",
+					"802-11-wireless.band",
+					"802-11-wireless.channel",
+					"connection.interface-name",
+					"802-11-wireless.mac-address",
+					"match.path",
+				] as const,
 				undefined,
 				false,
 			)) ?? [];
-		if (!keyMgmt || !canReuseWifiStationProfile(security, keyMgmt)) continue;
 		if (
-			address &&
-			tiedTo &&
-			normalizeMacAddress(tiedTo) !== normalizeMacAddress(address)
+			keyMgmt &&
+			canReuseWifiStationProfile(security, keyMgmt) &&
+			fits({ bssid, band, channel, ifname, mac, port })
 		)
-			continue;
-		return { uuid, keyMgmt };
+			return { uuid, keyMgmt };
 	}
 	return undefined;
+}
+
+/** The address a station profile of this adapter is pinned to. */
+function stationHardwareMac(macAddress: string): MacAddress | undefined {
+	const row = getWifiInterfaceByMacAddress(macAddress);
+	return (
+		(row && bindingForRow(macAddress, row)?.mac) ??
+		normalizeMacAddress(macAddress)
+	);
 }
 
 /**
@@ -1077,15 +1092,28 @@ async function findReusableProfile(
  * access point does, which is how a WEP or mixed 802.1X network or an older
  * client still reuses its profile. A network the radio does not hear then fails
  * before any profile exists.
+ *
+ * A profile for another adapter keeps its password and this join gets its own.
+ * `saved` also lists profiles pinned to an absent adapter, so the preferred one
+ * must not name a different adapter or interface, or any port. After a scan,
+ * NetworkManager says which profiles this radio can use, as nmcli asked it.
  */
 async function joinWithPassword(
 	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
 	{ ssid, security: requested }: WifiNewMessage["new"],
 	password: string,
 	saved: readonly ConnectionUUID[],
+	macAddress: string,
 ): Promise<WifiJoinOutcome> {
 	if (canReuseWifiStationProfile(plan.security, "wpa-psk")) {
-		const known = await findReusableProfile(saved.slice(0, 1), plan.security);
+		const known = await findReusableProfile(
+			saved.slice(0, 1),
+			plan.security,
+			({ ifname, mac, port }) =>
+				!port &&
+				(!ifname || ifname === plan.ifname) &&
+				(!mac || normalizeMacAddress(mac) === stationHardwareMac(macAddress)),
+		);
 		if (known) return retrySavedJoin(known, password, plan.ifname);
 	}
 	const target = await resolveStationTarget(ssid, plan.ifname, requested);
@@ -1103,7 +1131,14 @@ async function joinWithPassword(
 			"ifname",
 			plan.ifname,
 		]);
-	const reusable = await findReusableProfile(saved, security, address);
+	const usable = saved.length
+		? await nmAvailableConnections(plan.ifname)
+		: new Set<ConnectionUUID>();
+	const reusable = await findReusableProfile(
+		saved.filter((uuid) => usable.has(uuid)),
+		security,
+		(pins) => stationTargetAccepts(target, pins),
+	);
 	return reusable
 		? retrySavedJoin(reusable, password, plan.ifname)
 		: joinViaNewProfile({
@@ -1225,7 +1260,7 @@ async function runWifiNew(
 	const { ssid, password } = msg;
 	const outcome =
 		plan.mode === "nm-auto" && password
-			? await joinWithPassword(plan, msg, password, saved)
+			? await joinWithPassword(plan, msg, password, saved, macAddress)
 			: await joinViaNewProfile({ plan, ssid, password }, current);
 
 	if (!outcome.ok) {
@@ -1269,10 +1304,7 @@ async function runWifiNew(
 	}
 
 	const uuid = outcome.uuid;
-	const currentRow = getWifiInterfaceByMacAddress(macAddress);
-	const hardwareMac =
-		(currentRow && bindingForRow(macAddress, currentRow)?.mac) ??
-		normalizeMacAddress(macAddress);
+	const hardwareMac = stationHardwareMac(macAddress);
 	if (
 		hardwareMac &&
 		!(await interfaceEffect(current, () =>

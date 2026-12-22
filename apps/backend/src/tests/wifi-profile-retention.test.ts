@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import * as retry from "../helpers/retry.ts";
 import * as runner from "../helpers/run.ts";
@@ -97,7 +97,8 @@ function useTransport(security: string) {
 
 function join(
 	ssid = SSID,
-	security: string | undefined = "WPA2",
+	/** `null` sends no label, as older clients do. */
+	security: string | null = "WPA2",
 	password = PASSWORD,
 	bssid?: string,
 ) {
@@ -109,10 +110,67 @@ function join(
 	void handleWifi(
 		{ send: (frame) => terminal.resolve(JSON.parse(frame).wifi.new) },
 		{
-			new: { device: 0, ssid, password, security, ...(bssid ? { bssid } : {}) },
+			new: {
+				device: 0,
+				ssid,
+				password,
+				...(security === null ? {} : { security }),
+				...(bssid ? { bssid } : {}),
+			},
 		},
 	);
 	return terminal.promise;
+}
+
+/** Join and wait until the saved list has been read again. */
+async function joinAndRefresh(security: string | null, password: string) {
+	const refreshed = Promise.withResolvers<void>();
+	spyOn(websocket, "broadcastMsg").mockImplementation(() =>
+		refreshed.resolve(),
+	);
+	const outcome = await join(SSID, security, password);
+	await refreshed.promise;
+	return outcome;
+}
+
+/**
+ * Answer nmcli's reads from `profiles`: SAVED carries these pins, every later
+ * profile belongs to this adapter. NetworkManager lists a profile as available
+ * only where its pins match.
+ */
+function pinSavedProfile(pins: Readonly<Record<string, string>>) {
+	spyOn(nm, "nmAvailableConnections").mockRestore();
+	const field = (uuid: string, name: string) => {
+		const values: Readonly<Record<string, string>> = {
+			"802-11-wireless.mode": "infrastructure",
+			"802-11-wireless.ssid": SSID,
+			"802-11-wireless-security.key-mgmt": profiles.get(uuid)?.keyMgmt ?? "",
+			...(uuid === SAVED
+				? pins
+				: {
+						"802-11-wireless.mac-address": MAC,
+						"connection.interface-name": "wlan0",
+					}),
+		};
+		return values[name] ?? "";
+	};
+	return spyOn(runner, "run").mockImplementation(async (command, args) => {
+		if (command !== "nmcli") throw new Error("Unexpected native command");
+		if (!args.includes("device"))
+			return nmcliFieldOutput(args, (name) => field(args.at(-1) ?? "", name));
+		return [...profiles.keys()]
+			.filter(
+				(uuid) =>
+					["", MAC].includes(field(uuid, "802-11-wireless.mac-address")) &&
+					["", "wlan0"].includes(field(uuid, "connection.interface-name")) &&
+					!field(uuid, "match.path"),
+			)
+			.map(
+				(uuid, index) =>
+					`CONNECTIONS.AVAILABLE-CONNECTIONS[${index + 1}]:${uuid} | ${SSID}`,
+			)
+			.join("\n");
+	});
 }
 
 beforeEach(() => {
@@ -133,6 +191,9 @@ beforeEach(() => {
 	const binding = spyOn(nm, "nmConnSetWifiMacAddress").mockResolvedValue(true);
 	const listing = spyOn(nm, "nmConnsGet").mockResolvedValue([""]);
 	const scan = spyOn(nm, "nmScanResults").mockResolvedValue([""]);
+	const usable = spyOn(nm, "nmAvailableConnections").mockImplementation(
+		async () => new Set(profiles.keys()),
+	);
 	const deletion = spyOn(nm, "nmConnDelete").mockImplementation(async (uuid) =>
 		profiles.delete(uuid),
 	);
@@ -149,6 +210,7 @@ beforeEach(() => {
 			binding.mockRestore();
 			listing.mockRestore();
 			scan.mockRestore();
+			usable.mockRestore();
 			deletion.mockRestore();
 			broadcast.mockRestore();
 			spawn.mockRestore();
@@ -623,15 +685,7 @@ test.each([
 				return names.map((name) => values[name] ?? "") as never;
 			},
 		);
-		const attempt = async (password: string) => {
-			const refreshed = Promise.withResolvers<void>();
-			spyOn(websocket, "broadcastMsg").mockImplementation(() =>
-				refreshed.resolve(),
-			);
-			const outcome = await join(SSID, security, password);
-			await refreshed.promise;
-			return outcome;
-		};
+		const attempt = (password: string) => joinAndRefresh(security, password);
 		try {
 			expect(await attempt("fixture-wrong-password")).toEqual({
 				error: "auth",
@@ -644,6 +698,90 @@ test.each([
 			expect(profiles.get(FIRST)?.[secret]).toBe(PASSWORD);
 		} finally {
 			fields.mockRestore();
+		}
+	},
+);
+
+const ELSEWHERE = [
+	["an absent adapter", "802-11-wireless.mac-address", "02:11:22:33:44:55"],
+	["another interface", "connection.interface-name", "wlan1"],
+	["another port", "match.path", "platform-fixture-usb-0:1:1.0"],
+] as const;
+
+describe.each([
+	["an unlabelled", null, "WPA2", "pair_ccmp psk"],
+	["a WEP", "WEP", "WEP", "(none)"],
+	["a mixed 802.1X", "WPA2 802.1X", "WPA2 802.1X", "pair_ccmp psk 802.1X"],
+	["a WPA2", "WPA2", "WPA2", "pair_ccmp psk"],
+] as const)("%s join", (_, security, onAir, rsn) => {
+	const profile = (password: string): Profile =>
+		onAir === "WEP"
+			? { keyMgmt: "none", wepKey: password }
+			: { keyMgmt: "wpa-psk", psk: password };
+
+	test.each(ELSEWHERE)(
+		"leaves the password saved for %s alone and keeps one profile of its own",
+		async (_place, pin, value) => {
+			const original = profile("fixture-original-password");
+			profiles.set(SAVED, { ...original });
+			bus.random.mockReturnValueOnce(FRESH).mockReturnValueOnce(SECOND);
+			useTransport(onAir);
+			spyOn(nm, "nmScanResults").mockResolvedValue([
+				stationScanRow(SSID, onAir, { rsn }),
+			]);
+			spyOn(nm, "nmConnsGet").mockImplementation(async () =>
+				[...profiles.keys()].map((uuid) => `${uuid}:802-11-wireless`),
+			);
+			const reads = pinSavedProfile({ [pin]: value });
+			try {
+				expect(
+					await joinAndRefresh(security, "fixture-wrong-password"),
+				).toEqual({ error: "auth", device: 0 });
+				expect(await joinAndRefresh(security, PASSWORD)).toEqual({
+					success: true,
+					device: 0,
+				});
+				expect([...profiles]).toEqual([
+					[SAVED, original],
+					[FRESH, profile(PASSWORD)],
+				]);
+			} finally {
+				reads.mockRestore();
+			}
+		},
+	);
+});
+
+test.each([
+	["band", "a", false],
+	["channel", "36", false],
+	["band", "bg", true],
+	["channel", "6", true],
+] as const)(
+	"a profile locked to %s %s serves a 2.4 GHz access point: %p",
+	async (setting, value, reused) => {
+		const original = { keyMgmt: "wpa-psk", psk: "fixture-original-password" };
+		profiles.set(SAVED, { ...original });
+		useTransport("WPA2");
+		// A weaker 5 GHz twin is why NetworkManager still lists the profile.
+		spyOn(nm, "nmScanResults").mockResolvedValue([
+			stationScanRow(SSID, "WPA2", { bssid: SECURED_AP }),
+			stationScanRow(SSID, "WPA2", { channel: "36", freq: "5180 MHz" }),
+		]);
+		const reads = pinSavedProfile({ [`802-11-wireless.${setting}`]: value });
+		try {
+			expect(await join(SSID, null)).toEqual({ success: true, device: 0 });
+			const joined = { keyMgmt: "wpa-psk", psk: PASSWORD };
+			expect([...profiles]).toEqual(
+				reused
+					? [[SAVED, joined]]
+					: [
+							[SAVED, original],
+							[FRESH, joined],
+						],
+			);
+		} finally {
+			reads.mockRestore();
 		}
 	},
 );

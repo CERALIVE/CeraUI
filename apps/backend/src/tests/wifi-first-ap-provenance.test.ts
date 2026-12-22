@@ -80,37 +80,21 @@ test("a refused creation-record write dispatches no add or activation", async ()
 	}
 });
 
-const PSK = "802-11-wireless-security.psk";
-const OPERATOR_PSK = "operator-fixture-password";
-const NAMED = { "802-11-wireless.ssid": "Operator AP" };
-const FINISHED = { [PSK]: OPERATOR_PSK };
-
 test.each([
-	["profile nobody touched", {}, "file", false],
-	["renamed profile", NAMED, "file", true],
-	["profile given a password under its first name", FINISHED, "file", true],
+	["nobody touched", {}, undefined],
 	[
-		"profile given a password and a new ID",
-		{ ...FINISHED, "connection.id": "Weekend AP" },
-		"file",
-		true,
+		"an operator renamed",
+		{ "802-11-wireless.ssid": "Operator AP" },
+		"Operator AP",
 	],
 	[
-		"profile given only a new ID",
-		{ "connection.id": "Weekend AP" },
-		"file",
-		true,
+		"an operator gave a password under its first name",
+		{ "802-11-wireless-security.psk": "operator-fixture-password" },
+		"its first name",
 	],
-	[
-		"profile set to autostart",
-		{ "connection.autoconnect": "yes" },
-		"file",
-		true,
-	],
-	["password only the keyfile shows", FINISHED, "keyfile only", true],
 ] as const)(
-	"a kill between the two creation writes: startup meets a %s",
-	async (_, edits: Readonly<Record<string, string>>, shown, preserved) => {
+	"after a kill between the two creation writes, startup keeps a profile %s",
+	async (_, edits: Readonly<Record<string, string>>, shown) => {
 		const dir = await mkdtemp(join(tmpdir(), "first-ap-kill-"));
 		const path = join(dir, "hotspot_credentials.json");
 		const killed = await firstAp();
@@ -149,24 +133,27 @@ test.each([
 			f.profiles.add(uuid);
 			f.settings.set(uuid, { ...left, ...edits });
 			f.nm.add(uuid);
-			if (shown === "keyfile only") delete f.settings.get(uuid)?.[PSK];
 			await wifiUpdateSavedConns();
 			// Once it has a password it is a real hotspot, whatever its name.
-			const finished = shown === "file" && edits[PSK] !== undefined;
-			expect(f.row.hotspot.name === placeholder).toBe(finished);
+			expect(f.row.hotspot.name).toBe(
+				shown === "its first name" ? placeholder : shown,
+			);
 			await reconcileWifiAdapterPolicies({
 				identities: wifiRadioIdentity.state.rows,
 				active: new Map([["wlan0", null]]),
 			});
-			expect(f.profiles.has(uuid)).toBe(preserved);
-			expect(f.profiles.has(OTHER_UUID)).toBe(true);
+			expect([...f.profiles].sort()).toEqual([OTHER_UUID, uuid].sort());
 			expect(getPendingHotspotCreation(MAC)).toBeUndefined();
-			if (preserved) return;
+			if (shown) return;
+			// The leftover neither blocks the next Start nor lends it its name.
 			expect((await f.start()).success).toBe(true);
+			expect(f.created()).not.toBe(uuid);
 			expect(f.settings.get(f.created() ?? "")).toMatchObject({
 				"802-11-wireless.ssid": "First AP",
 			});
+			await wifiUpdateSavedConns();
 			expect(f.row.hotspot.name).toBe("First AP");
+			expect(f.profiles.has(uuid)).toBe(true);
 		} finally {
 			cancelWifiAdapterReconciliation();
 			getConfig().wifi_modes = modes;

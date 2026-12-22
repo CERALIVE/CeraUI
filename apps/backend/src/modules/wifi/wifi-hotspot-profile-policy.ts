@@ -1,8 +1,5 @@
 import { logger } from "../../helpers/logger.ts";
-import {
-	initialHotspotFields,
-	nmConnSetFields,
-} from "../network/network-manager.ts";
+import { nmConnSetFields } from "../network/network-manager.ts";
 import { readNmProfileInstance } from "../network/network-manager-profile-instance.ts";
 import type { DeviceLockResult } from "../network/state/device-lock.ts";
 import {
@@ -29,11 +26,9 @@ import type { WifiPolicyObservation } from "./wifi-adapter-reconciler.ts";
 import { uniqueHotspotAddress } from "./wifi-autoconnect-policy.ts";
 import { getWifiInterfacesByMacAddress } from "./wifi-connections.ts";
 import {
-	deleteInactiveHotspotProfile,
 	nmDisconnectActivation,
 	observeHotspotActivation,
 } from "./wifi-hotspot-activity.ts";
-import { recordHotspotProfileDeletion } from "./wifi-hotspot-discovery-fence.ts";
 import { observeHotspotProfile } from "./wifi-hotspot-profile-observation.ts";
 import {
 	type HotspotProfileOperation,
@@ -61,31 +56,6 @@ function skipConflictingPins(): undefined {
 		{ code: "wifi-hotspot-policy-pin-conflict" },
 	);
 	return undefined;
-}
-
-/**
- * A kill between the two writes of a first creation leaves an inactive profile
- * with a placeholder name and no password. The UUID saved before the first write
- * proves we made it. Every field of that first write, with no password in the
- * saved keyfile, proves nobody has finished it since. Both are checked again
- * right before the delete, and anything else is kept.
- */
-async function removeInterruptedCreation(
-	owner: string,
-	uuid: string,
-	current: () => boolean,
-): Promise<boolean> {
-	if (getPendingHotspotCreationInstance(owner)) return false;
-	const readUntouched = (id: string) =>
-		readNmProfileInstance(id, initialHotspotFields(id));
-	const deleted = await deleteInactiveHotspotProfile(
-		uuid,
-		await readUntouched(uuid),
-		readUntouched,
-		() => current() && getPendingHotspotCreation(owner) === uuid,
-	);
-	if (deleted) recordHotspotProfileDeletion(uuid);
-	return deleted;
 }
 
 /** Checked profile actions; the reconciler owns serialization, health and retries. */
@@ -122,13 +92,6 @@ export async function applyHotspotProfilePolicy(
 				.map((row) => row.lifetime?.phyPath),
 		).size > 1;
 	for (const uuid of uuids) {
-		if (
-			uuid === pendingCreation &&
-			(await removeInterruptedCreation(owner, uuid, current))
-		) {
-			clearHotspotProfileCreation(owner, uuid);
-			continue;
-		}
 		const profile = await observeHotspotProfile(uuid);
 		if (!current()) return { success: true, result: undefined };
 		switch (profile.kind) {

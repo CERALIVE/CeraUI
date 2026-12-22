@@ -214,8 +214,11 @@ wins, then any that takes a password.
 A password join never lands on an open network. The RPC input and the join plan
 both refuse a password for a network the request itself calls open, and the
 lookup drops open access points. A type without a password that this build does
-not know, such as OWE, is reached only by a request with that same label. Open
-networks are joined only without a password, through the verified BSSID.
+not know, such as OWE, is reached by a request with that same label. An older
+client that sends no label reaches OWE when nothing else by that name takes its
+password, as it did before, but never `OWE-TM`, the unencrypted half of a
+transition network. Open networks are joined only without a password, through the
+verified BSSID.
 
 New profiles match what `device wifi connect` created: PSK ones carry
 `auth-alg=open`, and one for a factory-default name (such as `NETGEAR` or
@@ -228,7 +231,17 @@ fresh profile read confirms the matching key management (`wpa-psk` for a
 WPA/WPA2 personal leg, including WPA2/WPA3 transition mode, or `none` for WEP).
 A WPA2 request proves the network's side for the profile the adapter prefers.
 Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
-the access point does, and a profile tied to a different one is skipped.
+the access point does.
+
+The profile must also fit the radio and the access point, because the saved list
+includes profiles pinned to an absent adapter. After a scan, NetworkManager's
+`AvailableConnections` for that device decides, as it did for
+`device wifi connect`: it already applies interface, adapter address and port
+pins. The profile's own address, band and channel must then match the chosen
+access point. The direct WPA2 retry has no scan, so it skips a profile that names
+another interface or adapter address, or any port. When nothing fits, the join
+adds its own profile and leaves the other password alone.
+
 Compatibility is resolved before any secret write. The retry updates the key and
 activates the same profile on the requested interface; a failed update stops
 before activation. A wrong password therefore leaves one profile, which the next

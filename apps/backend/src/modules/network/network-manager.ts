@@ -388,6 +388,25 @@ export async function readNmDeviceActivation(ifname: string) {
 	};
 }
 
+/**
+ * The profiles NetworkManager would let this device activate now. It has already
+ * applied every pin a profile can carry: interface, adapter address, port, range.
+ */
+export async function nmAvailableConnections(
+	device: string,
+): Promise<ReadonlySet<ConnectionUUID>> {
+	const lines = await nmDeviceProp(
+		device,
+		"CONNECTIONS.AVAILABLE-CONNECTIONS",
+		"multiline",
+	);
+	return new Set(
+		(lines ?? []).flatMap(
+			(line) => /^[\w.-]+\[\d+\]:(\S+) \| /.exec(line)?.[1] ?? [],
+		),
+	);
+}
+
 /** Callers using an active path must prove the current daemon owns that receipt. */
 export async function nmDisconnect(
 	uuid: ConnectionUUID,
@@ -606,24 +625,6 @@ export function unfinishedHotspotSsid(uuid: string): string {
 	return uuid.replaceAll("-", "");
 }
 
-/** Every AP profile starts like this: inactive, unnamed and without a password. */
-export function initialHotspotFields(uuid: string) {
-	return {
-		"connection.id": "Hotspot",
-		"connection.autoconnect": "no",
-		"802-11-wireless.ssid": unfinishedHotspotSsid(uuid),
-		"802-11-wireless.mode": "ap",
-		"ipv4.method": "shared",
-		"ipv6.method": "ignore",
-		"802-11-wireless-security.key-mgmt": "wpa-psk",
-		"802-11-wireless-security.proto": "rsn",
-		"802-11-wireless-security.pairwise": "ccmp",
-		"802-11-wireless-security.group": "ccmp",
-		"802-11-wireless-security.psk": "",
-		"802-11-wireless-security.psk-flags": "0",
-	};
-}
-
 /** Create a bound AP profile without selecting or activating a device. */
 export async function nmApConnAdd(
 	device: string,
@@ -641,9 +642,17 @@ export async function nmApConnAdd(
 	const fields = {
 		type: "wifi",
 		ifname: device,
-		...initialHotspotFields(uuid),
+		"connection.id": "Hotspot",
 		"802-11-wireless.ssid": identity.name,
+		"802-11-wireless.mode": "ap",
+		"ipv4.method": "shared",
+		"ipv6.method": "ignore",
+		"802-11-wireless-security.key-mgmt": "wpa-psk",
+		"802-11-wireless-security.proto": "rsn",
+		"802-11-wireless-security.pairwise": "ccmp",
+		"802-11-wireless-security.group": "ccmp",
 		"802-11-wireless-security.psk": identity.password,
+		"802-11-wireless-security.psk-flags": "0",
 		...bindingFields,
 		"connection.autoconnect": "no",
 		"connection.uuid": uuid,

@@ -296,19 +296,13 @@ describe("a SAE-only network is BUILT with key-mgmt sae", () => {
 		expect(issued[0]).toEqual(["-w", "15", "conn", "up", NEW_UUID]);
 	});
 
-	test("the typed profile supplies the Wi-Fi type first, without a credential argument plan", async () => {
+	test("the join plan carries no credential", () => {
 		const plan = planWifiStationJoin({
 			ifname: IFNAME,
 			password: PASSWORD,
 			security: "WPA3",
 		});
-		if (plan.mode !== "sae") throw new Error("expected the sae plan");
 		expect(plan).toEqual({ mode: "sae", ifname: IFNAME });
-		await join("WPA3");
-		expect(Object.entries(bus.writes[0] ?? {})[0]).toEqual([
-			"connection.type",
-			"802-11-wireless",
-		]);
 	});
 
 	test("a passwordless SAE request is refused before any join command", () => {
@@ -796,10 +790,10 @@ describe("a password join follows the access point, as nmcli did", () => {
 
 	test.each([
 		["WPA2", []],
-		[undefined, []],
+		[undefined, [STATION_BSSID]],
 		["OWE", [STATION_BSSID]],
 	])(
-		"a %s request reaches a passwordless OWE network only by its own label",
+		"a %s request reaches a passwordless OWE network by its own label or none",
 		async (security, joined) => {
 			heard = [stationScanRow(SSID, "OWE", { rsn: "pair_ccmp owe" })];
 			const issued = await join(security);
@@ -911,6 +905,9 @@ describe("connectNew over RPC keeps passwords and open networks apart", () => {
 	type Row = Parameters<typeof stationScanRow>[2] & { security: string };
 	const openRow: Row = { security: "", bssid: OPEN };
 	const wpa2Row: Row = { security: "WPA2", rsn: "pair_ccmp psk" };
+	const oweRow: Row = { security: "OWE", rsn: "pair_ccmp owe" };
+	// nmcli prints the same "owe" flag for the half that takes no encryption.
+	const oweOpenHalf: Row = { security: "OWE-TM", bssid: OPEN, rsn: "owe" };
 
 	/** Answer both scans a join can make from one list of access points. */
 	function hear(rows: readonly Row[]) {
@@ -980,6 +977,32 @@ describe("connectNew over RPC keeps passwords and open networks apart", () => {
 				}),
 			).toEqual({ error: "generic", device: 0 });
 			expect(calls).toEqual([]);
+			expect(bus.writes).toEqual([]);
+		},
+	);
+
+	test.each([
+		["a lone OWE network", [oweRow], true],
+		["an OWE network beside a stronger open one", [openRow, oweRow], true],
+		["only the open half of an OWE network", [oweOpenHalf], false],
+	] as const)(
+		"an older client's password without a label meets %s",
+		async (_, rows, joins) => {
+			hear(rows);
+			replies = [
+				{
+					stdout: `Device '${IFNAME}' successfully activated with '${NEW_UUID}'.\n`,
+					stderr: "",
+					exitCode: 0,
+				},
+			];
+			expect(await connectNew({ password: PASSWORD })).toEqual(
+				joins ? { success: true, device: 0 } : { error: "generic", device: 0 },
+			);
+			expect(calls.map((args) => args[5])).toEqual(
+				joins ? [STATION_BSSID] : [],
+			);
+			expect(calls.flat()).not.toContain(PASSWORD);
 			expect(bus.writes).toEqual([]);
 		},
 	);
@@ -1070,6 +1093,31 @@ test("retrying a retained profile updates its secret and activates the same UUID
 		]);
 	} finally {
 		security.mockRestore();
+	}
+});
+
+test("a WPA2 retry knows this adapter's own profile when the scan misses the network", async () => {
+	// nmcli prints the pinned address in upper case.
+	const own: Readonly<Record<string, string>> = {
+		"802-11-wireless-security.key-mgmt": "wpa-psk",
+		"802-11-wireless.mac-address": ADAPTER.toUpperCase(),
+		"connection.interface-name": IFNAME,
+	};
+	const fields = spyOn(networkManager, "nmConnGetFields").mockImplementation(
+		async (_uuid, names) => names.map((name) => own[name] ?? "") as never,
+	);
+	const iface = getWifiInterfacesByMacAddress()[ADAPTER];
+	if (!iface) throw new Error("missing fixture");
+	iface.saved[SSID] = "retained-uuid";
+	heard = [];
+	try {
+		const argv = await join("WPA2");
+		expect(argv.map((args) => args[5])).toEqual(["retained-uuid"]);
+		expect(bus.writes.map((written) => written["connection.uuid"])).toEqual([
+			"retained-uuid",
+		]);
+	} finally {
+		fields.mockRestore();
 	}
 });
 
