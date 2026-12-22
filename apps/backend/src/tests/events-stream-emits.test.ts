@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { CerastreamRpcError } from "@ceraui/cerastream";
 import * as events from "../modules/events/emit.ts";
 import * as armed from "../modules/streaming/armed-stream-marker.ts";
 import {
@@ -338,6 +339,26 @@ test.each([
 		expect(emit.mock.calls).toEqual([["stream_reconfigured", { outcome }]]);
 	},
 );
+
+test("a change the engine refused before it began records nothing", async () => {
+	const h = session({
+		changeRuntimeConfig: async () => {
+			throw new CerastreamRpcError(
+				-32602,
+				"invalid params: no-picture-to-match",
+				"cerastream.params.invalid",
+				7,
+				{ code: "cerastream.params.invalid", reason: "no-picture-to-match" },
+			);
+		},
+	});
+	await h.start({ origin: "ui", launch: async () => {} });
+	emit.mockClear();
+	expect(await h.changeConfig({ picture_shape: "match-feed" })).toMatchObject({
+		result: "reverted",
+	});
+	expect(emit.mock.calls).toEqual([]);
+});
 
 test.each([
 	{ result: "recovered" },

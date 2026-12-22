@@ -9,22 +9,28 @@ import {
 	MEDIA_TYPE_H264,
 	MEDIA_TYPE_H265,
 	type OfferedSet,
+	orientationsOffered,
 	type PlatformCaps,
+	resolveOrientedCapture,
 } from "@ceraui/rpc";
 import {
 	type ActiveEncode,
 	type CapabilitiesMessage,
 	type InputMode,
+	type PictureShape,
+	type Resolution,
 	ROUTE_REASONS,
+	type SourceOrientation,
 	type StreamingSetConfigInput,
 	type StreamSource,
+	toEngineResolution,
 	type VideoCodec,
 	type VideoPassthrough,
 } from "@ceraui/rpc/schemas";
 
 import { STREAMING_MODE } from "$lib/components/streaming/ValidationAdapter";
 
-import { governingInputMode } from "./capture-modes";
+import { governingInputMode, ladderForInputMode } from "./capture-modes";
 import { captureModeCodecs, sourceOffersCodec } from "./passthrough";
 
 export type BalancerAlgorithm = NonNullable<
@@ -55,6 +61,12 @@ export interface RouteInput {
 	/** The engine honors a saved `on` ({@link cameraStreamOffered}). */
 	cameraStreamOffered?: boolean;
 	source: StreamSource | undefined;
+	/** The shape the stream will run (`effectivePictureShape`); absent reads as widescreen. */
+	pictureShape?: PictureShape;
+	/** A two-camera composition is on: the composited picture is always re-encoded. */
+	twoCameras?: boolean;
+	/** The camera opens a mode other than the output ({@link orientationNeedsEncode}). */
+	captureEncodes?: boolean;
 	/** The engine's realized encode; present only while live. */
 	activeEncode?: ActiveEncode | null;
 }
@@ -194,12 +206,17 @@ export function resolveRoute(input: RouteInput): ResolvedRoute {
 	const route = (outcome: RouteOutcome) =>
 		withOptional({ outcome, outputCodec }, inputCodec);
 	if (inputCodec === undefined) return route("encoded");
-	// Only the operator's `on`, on an engine that honors it, sends the camera's stream.
+	// Only the operator's `on`, on an engine that honors it, sends the camera's
+	// stream, and only from a single camera in widescreen: any other shape, and
+	// two composited cameras, are re-encoded.
 	if (
 		fixed &&
 		input.passthrough === "on" &&
 		input.cameraStreamOffered === true &&
-		offers
+		offers &&
+		input.twoCameras !== true &&
+		input.captureEncodes !== true &&
+		(input.pictureShape ?? "widescreen") === "widescreen"
 	)
 		return route("willTryUntouched");
 	if (offers) return route(fixed ? "sameFormatFixed" : "sameFormatAdapted");
@@ -232,4 +249,55 @@ export function routeReasonKey(reason: string | undefined): string | undefined {
 		(ROUTE_REASONS as readonly string[]).includes(reason)
 		? `live.encoder.route.reason.${reason}`
 		: undefined;
+}
+
+/** What the route line needs to know about a saved camera orientation. */
+export interface OrientationRouteInput {
+	readonly source: StreamSource | undefined;
+	readonly saved: SourceOrientation | undefined;
+	/** The engine lists `source-orientation`. */
+	readonly takesOrientation: boolean;
+	readonly inputMode?: InputMode | undefined;
+	readonly resolution: Resolution | undefined;
+	readonly framerate: number | undefined;
+	/** The shape the stream runs. */
+	readonly pictureShape: PictureShape;
+}
+
+/**
+ * With an orientation sent, the engine passes the camera's stream through only
+ * when the mode it opens is exactly the output, in size and rate; anything else
+ * is re-encoded, so the route line must not promise an untouched stream, nor
+ * while the camera's formats are unknown. An orientation that is not sent
+ * changes nothing.
+ */
+export function orientationNeedsEncode(input: OrientationRouteInput): boolean {
+	const orientation = input.saved;
+	if (orientation === undefined || !input.takesOrientation) return false;
+	const offered = orientationsOffered(input.source, input.inputMode);
+	if (offered === false) return false;
+	if (
+		offered === undefined ||
+		input.resolution === undefined ||
+		input.framerate === undefined
+	)
+		return true;
+	const capture = resolveOrientedCapture(
+		ladderForInputMode(input.source, input.inputMode) ??
+			input.source?.modes ??
+			[],
+		orientation,
+		{ resolution: input.resolution, framerate: input.framerate },
+	);
+	if (capture === undefined) return true;
+	const [width = 0, height = 0] = toEngineResolution(input.resolution)
+		.split("x")
+		.map(Number);
+	const [outWidth, outHeight] =
+		input.pictureShape === "vertical" ? [height, width] : [width, height];
+	return (
+		capture.width !== outWidth ||
+		capture.height !== outHeight ||
+		capture.framerate !== input.framerate
+	);
 }

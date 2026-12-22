@@ -641,11 +641,11 @@ require — each row is a site that was found and mapped.
 | 13 | **subscribe** timeout (`CerastreamTimeoutError`) | `cerastream-backend.ts:449-451` (`subscribeEvents`) | `subscribe` | `start_timeout` | no |
 | 14 | **subscribe** connection lost (`CerastreamConnectionError`) | `cerastream-backend.ts:449-451` | `subscribe` | `engine_unavailable` | no |
 | 15 | start-RPC `-32000` unsupported_version | `errors.js:74` | `start-rpc` | `protocol_incompatible` | no |
-| 16 | start-RPC `-32602` params.invalid | `errors.js:75` | `start-rpc` | `start_invalid` | no |
+| 16 | start-RPC `-32602` params.invalid | `errors.js:75` | `start-rpc` | `start_invalid`; `no_picture_to_match` when `data.reason` is `no-picture-to-match` | no |
 | 17 | start-RPC `-32002` already_streaming | `errors.js:77` | `start-rpc` | `engine_internal`; no rollback Stop and liveness unknown when `data.code` is `cerastream.state.already_streaming` or absent (`startRefusedAsAlreadyStreaming`; see [Session ownership](#session-ownership-state-machine-exists-host-proof-board-qualification-owed)) | no |
 | 18 | start-RPC `-32003` device.not_found | `errors.js:78` | `start-rpc` | `start_invalid` | no |
 | 19 | start-RPC `-32603` internal | `errors.js:82` | `start-rpc` | `engine_internal` | no |
-| 20 | client **request timeout** (10s) on the `start` RPC | client `client.js:9` (`requestTimeoutMs: 10_000`) | `start-rpc` | `start_timeout` | no |
+| 20 | client **request timeout** (10s, 15s for a Start that measures) on the `start` RPC | client `client.js:9` (`requestTimeoutMs: 10_000`) | `start-rpc` | `start_timeout` | no |
 | 21 | **PLAYING wait** timeout | (see note) | `playing-wait` | `start_timeout` | no |
 | 22 | any **unmapped/opaque** shape | fallback in `classifyStartFailure` | *(caller phase)* | `engine_internal` | no |
 
@@ -716,6 +716,10 @@ per-attempt launch deadline, AND a total-time budget
 - Every failed launch finishes its transactional rollback before the backoff timer
   is armed. Stop cancels that timer by generation and produces `cancelled` with no
   notification.
+- A match-feed Start that sends no `locked_size` has to measure the picture first.
+  It gets 5 seconds more (`PICTURE_MEASURE_ALLOWANCE_MS`) in the launch phase, the
+  client's request and this attempt limit, never past the total budget. The policy
+  and the phase table keep their values.
 - A launch that remains in flight for 10 seconds has its generation cancelled and
   bounded cleanup awaited before it becomes a retriable connect-phase
   `start_timeout`. The launch itself must then settle before backoff is armed. If
@@ -761,6 +765,7 @@ start, so Todo 27 rolls back and escalates instead.
 | `start_timeout` | `connect` | A connect-phase timeout is a slow-boot race and retries cleanly; a timeout AFTER connect means a half-applied start on a wedged engine, so a retry would stack a duplicate start — escalate instead. |
 | `protocol_incompatible` | *(none)* | An engine/bindings protocol-major mismatch is deterministic — the same binaries never negotiate on retry, so surface an update prompt instead of looping. |
 | `start_invalid` | *(none)* | Invalid params/config are deterministic — an identical retry fails identically, so the operator (or cloud) must fix the input first. |
+| `no_picture_to_match` | *(none)* | Match the feed found no video to take the shape from. Sending video or picking another shape is the operator's call, so a Start is not repeated; autostart starts once as widescreen instead. |
 | `engine_internal` | *(none)* | A deterministic engine-side fault or state conflict (e.g. already_streaming / -32603); retrying masks a real bug and can orphan resources — surface with a journal pointer. |
 | `update_in_progress` | *(none)* | A cached refusing phase, fresh wire read or positive/fail-closed probe blocked admission. Wait for that condition to clear; automatic retry is not authorized. |
 

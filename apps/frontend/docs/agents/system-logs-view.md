@@ -725,6 +725,7 @@ Rules for this copy:
 | `timeline.stream_start_failed.detail.engine_restarting` | The streaming engine was restarting. |
 | `timeline.stream_start_failed.detail.protocol_incompatible` | The streaming engine's version does not match this software. |
 | `timeline.stream_start_failed.detail.start_invalid` | The stream settings or the device were not valid for a start. |
+| `timeline.stream_start_failed.detail.no_picture_to_match` | There was no video to match the picture shape to. |
 | `timeline.stream_start_failed.detail.engine_internal` | The streaming engine reported an internal error. |
 | `timeline.stream_start_failed.detail.start_timeout` | The streaming engine did not confirm the stream in time. |
 | `timeline.stream_start_failed.detail.audio_source_unavailable` | The selected audio input was not available. |

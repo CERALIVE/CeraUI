@@ -66,12 +66,16 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 		...(staged.composition === undefined
 			? {}
 			: { composition: staged.composition }),
+		...(staged.picture_shape === undefined
+			? {}
+			: { picture_shape: staged.picture_shape }),
 	} satisfies StreamConfigChangeDelta;
 }
 
 function writeFields(
 	marker: InflightConfigMarker,
 	{ keepSavedComposition, grant }: CompositionCommit,
+	lockedSize?: string,
 ): void {
 	const fields = marker.candidate;
 	// Preserve the applied delta and its source identity before writing config.json.
@@ -99,6 +103,24 @@ function writeFields(
 			...(composition === undefined
 				? {}
 				: { composition: composition ?? undefined }),
+			// The size this very change locked. A change that moved it without naming
+			// the new one leaves none, and a restoration computes it. The saved choice
+			// follows only for what this change sent: a resolution saved for the next
+			// Start stays a difference that a profile restart notices.
+			...(lockedSize !== undefined ||
+			resolution !== undefined ||
+			sent.picture_shape !== undefined
+				? { locked_size: lockedSize }
+				: {}),
+			...(resolution === undefined
+				? {}
+				: { saved_resolution: resolutionSchema.safeParse(resolution).data }),
+			...(sent.picture_shape === undefined
+				? {}
+				: { saved_picture_shape: sent.picture_shape }),
+			...(fields.source_orientation === null
+				? { source_orientation: undefined }
+				: {}),
 		},
 		fields.source === undefined
 			? undefined
@@ -132,11 +154,12 @@ function writeFields(
 export function commitStagedConfigChange(
 	attemptId: string,
 	write: CompositionCommit = { keepSavedComposition: false },
+	lockedSize?: string,
 ): StagedConfigFields | undefined {
 	const marker = getStagedConfigChange();
 	if (marker?.attemptId !== attemptId) return undefined;
 	try {
-		writeFields(marker, write);
+		writeFields(marker, write, lockedSize);
 		clearStagedConfigChange();
 	} finally {
 		// The legacy waiter is done even if its disk marker needs reconciliation.
@@ -152,10 +175,18 @@ export function settleReceiptedConfigChange(
 	marker: InflightConfigMarker,
 	outcome:
 		| { readonly installed: false }
-		| { readonly installed: true; readonly write?: CompositionCommit },
+		| {
+				readonly installed: true;
+				readonly write?: CompositionCommit;
+				readonly lockedSize?: string | undefined;
+		  },
 ): void {
 	if (outcome.installed)
-		writeFields(marker, outcome.write ?? reopenedCompositionCommit(marker));
+		writeFields(
+			marker,
+			outcome.write ?? reopenedCompositionCommit(marker),
+			outcome.lockedSize,
+		);
 	clearStagedConfigChange();
 	if (outcome.installed) broadcastConfig(getConfig());
 }

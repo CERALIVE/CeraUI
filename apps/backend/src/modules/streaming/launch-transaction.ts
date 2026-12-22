@@ -36,6 +36,8 @@ export type LaunchTransaction = {
 		phase: StartDeadlinePhase,
 		operation: () => Promise<Result>,
 		errorPhase?: (error: unknown) => StartDeadlinePhase,
+		/** This phase's own limit; absent keeps the shared table's. */
+		deadlineMs?: number,
 	) => Promise<Result>;
 	readonly rollback: () => Promise<void>;
 };
@@ -105,16 +107,15 @@ export function createLaunchTransaction(
 		phase: StartDeadlinePhase,
 		operation: () => Promise<Result>,
 		errorPhase: (error: unknown) => StartDeadlinePhase = () => phase,
+		deadlineMs = START_PHASE_DEADLINES_MS[phase],
 	): Promise<Result> => {
 		let timer: LaunchTimer | undefined;
 		let deadlineExpired = false;
 		const timeout = new Promise<never>((_resolve, reject) => {
 			timer = timers.schedule(() => {
 				deadlineExpired = true;
-				reject(
-					new CerastreamTimeoutError(phase, START_PHASE_DEADLINES_MS[phase]),
-				);
-			}, START_PHASE_DEADLINES_MS[phase]);
+				reject(new CerastreamTimeoutError(phase, deadlineMs));
+			}, deadlineMs);
 		});
 		try {
 			return await Promise.race([operation(), timeout]);

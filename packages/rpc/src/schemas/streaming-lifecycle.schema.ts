@@ -85,6 +85,9 @@ export const START_FAILURE_CLASSES = [
 	// deterministic by definition ("an identical retry fails identically"), and
 	// one of this class's causes is transient — see `captureCause` below.
 	'capture_source_unavailable',
+	// Match the feed had no picture to take its shape from: nothing is wrong, the
+	// input is just not sending video yet.
+	'no_picture_to_match',
 	// D8 admission refusal; see docs/DEVICE-UPDATES.md and root AGENTS.md's
 	// "D8 stream/update admission: what it does NOT cover".
 	'update_in_progress',
@@ -325,6 +328,10 @@ export const START_FAILURE_RETRIABILITY: Record<
 	capture_source_unavailable: {
 		retriablePhases: [],
 		why: 'The capture input could not be brought up, and by default that is a standing condition — an unsupported signal format and an absent signal both fail identically on retry. The ONE transient cause is overridden per-cause below rather than by widening this row, so a class that is deterministic for two of its three causes never advertises itself as retriable.',
+	},
+	no_picture_to_match: {
+		retriablePhases: [],
+		why: 'The engine already waited for a picture. The operator starts sending video or picks another shape; autostart, with nobody there to choose, starts once more as widescreen itself.',
 	},
 	update_in_progress: {
 		retriablePhases: [],

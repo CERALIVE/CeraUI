@@ -173,10 +173,16 @@ export interface CerastreamClient {
 	/**
 	 * Start the streaming pipeline (encode → bond → SRT).
 	 * @param params Unified engine config (pipeline, SRT, bitrate, input).
+	 * @param timeoutMs This Start's own limit; absent keeps `requestTimeoutMs`. A
+	 * match-feed Start without a `locked_size` waits for a picture to measure.
 	 * @returns The new session id and initial stream state.
 	 * @throws {CerastreamRpcError} when params are invalid or already streaming.
 	 */
-	start(params: StartParams, beforeWrite?: StartWriteGate): Promise<StartResult>;
+	start(
+		params: StartParams,
+		beforeWrite?: StartWriteGate,
+		timeoutMs?: number,
+	): Promise<StartResult>;
 
 	/** Prepare one launch on the same socket that advertised attempt-scoped Start. */
 	prepareStart(beforeWrite?: PrepareWriteGate): Promise<PrepareStartResult>;
@@ -350,7 +356,7 @@ export interface CerastreamClient {
 
 interface Pending {
 	method: string;
-	proof?: { socket: LineSocket; deadline: number };
+	proof?: { socket: LineSocket; timeoutMs: number; deadline: number };
 	socket: LineSocket;
 	subscribe: SubscribeRequest | undefined;
 	resolve(value: unknown): void;
@@ -479,7 +485,11 @@ class ClientImpl implements CerastreamClient {
 		return result;
 	}
 
-	async start(params: StartParams, beforeWrite?: StartWriteGate): Promise<StartResult> {
+	async start(
+		params: StartParams,
+		beforeWrite?: StartWriteGate,
+		timeoutMs?: number,
+	): Promise<StartResult> {
 		const parsed = startParamsSchema.parse(params);
 		if (parsed.attempt_id === undefined) {
 			if (parsed.mic_route_proofs !== undefined) {
@@ -489,7 +499,9 @@ class ClientImpl implements CerastreamClient {
 					'lost',
 				);
 			}
-			return startResultSchema.parse(await this.rawRequest('start', parsed, beforeWrite));
+			return startResultSchema.parse(
+				await this.rawRequest('start', parsed, beforeWrite, timeoutMs),
+			);
 		}
 		const socket = this.socket;
 		if (!socket || socket !== this.scopedSocket || !this.prepared.has(parsed.attempt_id)) {
@@ -500,7 +512,7 @@ class ClientImpl implements CerastreamClient {
 			);
 		}
 		const method = parsed.mic_route_proofs === undefined ? 'start' : 'start-verified';
-		const raw = await this.rawRequest(method, parsed, beforeWrite);
+		const raw = await this.rawRequest(method, parsed, beforeWrite, timeoutMs);
 		const result =
 			method === 'start-verified'
 				? verifiedStartResultSchema.parse(raw)
@@ -790,8 +802,9 @@ class ClientImpl implements CerastreamClient {
 		method: string,
 		params: unknown,
 		beforeWrite?: StartWriteGate,
+		timeoutMs?: number,
 	): Promise<unknown> {
-		return this.request(method, params, (value) => value, undefined, beforeWrite);
+		return this.request(method, params, (value) => value, undefined, beforeWrite, timeoutMs);
 	}
 
 	private request<T>(
@@ -800,6 +813,7 @@ class ClientImpl implements CerastreamClient {
 		decode: (value: unknown) => T,
 		subscribe?: SubscribeRequest,
 		beforeWrite?: StartWriteGate,
+		timeoutMs = this.requestTimeoutMs,
 	): Promise<T> {
 		const socket = this.socket;
 		if (!socket) {
@@ -815,14 +829,14 @@ class ClientImpl implements CerastreamClient {
 
 		return new Promise<T>((resolve, reject) => {
 			const timer = setTimeout(() => {
-				const timeout = new CerastreamTimeoutError(method, this.requestTimeoutMs);
+				const timeout = new CerastreamTimeoutError(method, timeoutMs);
 				if (subscribe?.asked.topics.includes('status')) {
 					this.discard(socket, 'timeout', timeout);
 					return;
 				}
 				this.pending.delete(id);
 				reject(timeout);
-			}, this.requestTimeoutMs);
+			}, timeoutMs);
 			this.pending.set(id, {
 				method,
 				socket,
@@ -841,7 +855,8 @@ class ClientImpl implements CerastreamClient {
 					? {
 							proof: {
 								socket,
-								deadline: performance.now() + this.requestTimeoutMs,
+								timeoutMs,
+								deadline: performance.now() + timeoutMs,
 							},
 						}
 					: {}),
@@ -888,7 +903,7 @@ class ClientImpl implements CerastreamClient {
 			this.pending.delete(id);
 			clearTimeout(pending.timer);
 			if (performance.now() >= pending.proof.deadline) {
-				pending.reject(new CerastreamTimeoutError(pending.method, this.requestTimeoutMs));
+				pending.reject(new CerastreamTimeoutError(pending.method, pending.proof.timeoutMs));
 				return;
 			}
 			const success = proofSuccessEnvelopeSchema.safeParse(msg);

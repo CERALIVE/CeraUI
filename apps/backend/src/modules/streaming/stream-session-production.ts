@@ -105,6 +105,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	onRuntimeObserved: noteStreamRuntimeObserved,
 	hasRuntimeObservation: hasStreamRuntimeObservation,
 	streamAuthority: () => getStreamingBackend().authorityPeer(),
+	locksPictureSize: () => getStreamingBackend().takesPictureShape(),
 	stopTarget: () => getStreamingBackend().stopTarget(),
 	captureProfileOwner: (request) =>
 		getStreamingBackend().captureProfileOwner(request),
@@ -112,7 +113,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	upgradeStop: () => getStreamingBackend().upgradeBoundStop(),
 	onEngineUnavailable: () => requestEngineReachabilityCheck("start"),
 	seedLifecycleState: seedStreamLifecycleState,
-	setLifecycleState: (state, profile) => {
+	setLifecycleState: (state, profile, unchanged) => {
 		const previous = getStreamLifecycleState();
 		updateStreamLifecycleState(
 			state,
@@ -124,6 +125,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 		}
 		if (
 			previous === "reconfiguring" &&
+			unchanged !== true &&
 			(state === "streaming" || state === "idle" || state === "reconciling")
 		)
 			recordEvent(() => emitEvent("stream_reconfigured", { outcome: state }));

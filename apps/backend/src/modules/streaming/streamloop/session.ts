@@ -36,6 +36,7 @@ import {
 	retainPublicationResource,
 	withPublication,
 } from "../adapter-leases.ts";
+import { keepRunningSize, type runningSize } from "../armed-stream-marker.ts";
 import { clearAsrcProbeReject, isAsrcProbeRejectResolved } from "../audio.ts";
 import { LocalStopCleanupFailed, type StopRequest } from "../authority-stop.ts";
 import { setPendingAudioFollowAsrc } from "../auto-audio.ts";
@@ -257,6 +258,8 @@ export async function start(
 	attemptId = "legacy-start",
 	startAudio = acceptStartAudio(params),
 	video?: StartVideo,
+	/** The stream this Start brings back, which keeps its shape and size. */
+	running?: ReturnType<typeof runningSize>,
 ): Promise<StartStreamResult> {
 	assertStreamDispatch();
 	if (getIsStreaming()) {
@@ -322,7 +325,9 @@ export async function start(
 				attemptId,
 				undefined,
 				startAudio,
-				c.snapshot,
+				running === undefined
+					? c.snapshot
+					: keepRunningSize(c.snapshot, running),
 				c.relaySelectionCurrent,
 			),
 		);

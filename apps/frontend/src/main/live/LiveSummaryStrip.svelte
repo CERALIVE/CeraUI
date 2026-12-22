@@ -69,7 +69,12 @@ const segments = $derived.by<Segment[]>(() => {
 		segs.push({ key: 'source', values: [{ key: 'source', text }] });
 	}
 	const modeValues: { key: string; text: string }[] = [];
-	if (summary.resolution) modeValues.push({ key: 'resolution', text: summary.resolution });
+	if (summary.resolution) {
+		const text = summary.vertical
+			? m["live.summary.verticalResolution"]({ resolution: summary.resolution })
+			: summary.resolution;
+		modeValues.push({ key: 'resolution', text });
+	}
 	if (typeof summary.framerate === 'number') {
 		modeValues.push({ key: 'framerate', text: `${summary.framerate}fps` });
 	}
@@ -142,6 +147,17 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 			</span>
 		{/if}
 	</p>
+
+	<!-- The camera mode the engine opened, apart from the output above, only when
+	     the two differ (a camera orientation, a backup camera). -->
+	{#if summary.capture}
+		<p class="text-muted-foreground font-mono text-xs" data-live-value="capture">
+			{m["live.summary.cameraCapture"]({
+				resolution: summary.capture.resolution,
+				framerate: summary.capture.framerate,
+			})}
+		</p>
+	{/if}
 
 	<!-- Audio line: current audio + a calm pending-follow hint pill (never the -->
 	<!-- future follow target rendered as if it were the live value). -->

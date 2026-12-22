@@ -7,6 +7,7 @@ import {
 } from "./start-failure-taxonomy.ts";
 import type { StreamProfile } from "./stream-profile.ts";
 import type { StreamLaunchContext } from "./stream-session-orchestrator.ts";
+import type { LaunchLimit } from "./stream-start-retry.ts";
 
 const launches = new AsyncLocalStorage<StreamLaunchContext>();
 
@@ -68,6 +69,11 @@ export function currentBondRetirement() {
 export function assertStreamDispatch(): void {
 	assertStreamLaunchOwnership();
 	launches.getStore()?.assertDispatch?.();
+}
+
+/** This launch's limit (see `LaunchLimit`); a launch outside a session has none. */
+export function currentLaunchLimit(): LaunchLimit | undefined {
+	return launches.getStore()?.limit;
 }
 
 /** A lost Start reply is not a failed preparation. Never turn it into a replay. */

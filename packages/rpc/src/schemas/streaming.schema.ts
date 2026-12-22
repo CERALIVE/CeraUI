@@ -9,6 +9,8 @@ import {
 	COMPOSITION_FEATURE,
 	COMPOSITION_GEOMETRY_FEATURE,
 	COMPOSITION_RECT_MIN,
+	PICTURE_SHAPE_FEATURE,
+	SOURCE_ORIENTATION_FEATURE,
 } from '@ceraui/cerastream/constants';
 import { rpcErrorSchema } from '@ceraui/cerastream/envelope';
 import {
@@ -30,6 +32,10 @@ import {
 	compositionConfigSchema,
 	compositionLayoutSchema,
 	compositionRectSchema,
+	type PictureShape,
+	pictureShapeSchema,
+	type SourceOrientation,
+	sourceOrientationSchema,
 } from '@ceraui/cerastream/types';
 import { z } from 'zod';
 import { configChangeResultSchema } from './config-change.schema';
@@ -55,7 +61,13 @@ export {
 	encoderCapabilitySchema,
 	encoderCapsSchema,
 	failoverRatePolicyInputSchema,
+	PICTURE_SHAPE_FEATURE,
+	type PictureShape,
+	pictureShapeSchema,
 	platformCapsSchema,
+	SOURCE_ORIENTATION_FEATURE,
+	type SourceOrientation,
+	sourceOrientationSchema,
 	videoSourceCapSchema,
 };
 
@@ -533,6 +545,10 @@ export const streamingConfigInputSchema = z.object({
 	// Sender-owned input policy for capture failover. The producer schema is closed
 	// so this config can never persist an engine value it would reject.
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	// The program's shape, its own setting beside `resolution` (which still picks
+	// the camera mode). Saved for every engine; sent only to one that advertises
+	// `picture-shape`. Absent reads as widescreen.
+	picture_shape: pictureShapeSchema.optional(),
 	// Two-leg PiP/PbP composition, gated on the engine's `composition` feature
 	// token. `null` is an explicit CLEAR — absent means "leave the persisted value
 	// alone", so without it an operator could never turn composition back off.
@@ -556,7 +572,13 @@ export type StreamingConfigInput = z.infer<typeof streamingConfigInputSchema>;
  * Absent/false is the unchanged default — persist now, apply on next start —
  * so no existing caller changes behaviour.
  */
+// How the selected USB camera captures: saved at once by `setConfig` alone and
+// sent only at Start and for its idle preview, to an engine that advertises
+// `source-orientation`. Absent keeps the saved value; `null` clears it.
+const sourceOrientationWriteSchema = sourceOrientationSchema.nullable().optional();
+
 export const streamingSetConfigInputSchema = streamingConfigInputSchema.extend({
+	source_orientation: sourceOrientationWriteSchema,
 	apply_now: z.boolean().optional(),
 	composition_write: z
 		.object({
@@ -986,6 +1008,19 @@ export function normalizeResolutionToRung(value: string): Resolution | undefined
 	return snapped;
 }
 
+/**
+ * The tier of a running OUTPUT size. The engine names it (`tier`) for a stream
+ * that chose a shape, because a height alone misreads 1080x1920 as 1440p; an
+ * older engine only ever sends a landscape size, which the camera-mode ladder
+ * places correctly.
+ */
+export function outputResolutionRung(
+	resolution: string,
+	tier: string | undefined,
+): Resolution | undefined {
+	return normalizeResolutionToRung(tier ?? resolution);
+}
+
 /** A bitrate window with an explicit unit — the wire shape of `encoder.bitrate_range`. */
 export interface BitrateRange {
 	min: number;
@@ -1092,6 +1127,10 @@ export const configMessageSchema = z.object({
 	// Persisted capture failover policy. This is an apply-on-next-session setting;
 	// CeraUI does not issue a live reload from this schema layer.
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	// The saved picture shape, echoed so the Encoder dialog seeds from it.
+	picture_shape: pictureShapeSchema.optional(),
+	// The saved camera orientation, echoed so the Source picker seeds from it.
+	source_orientation: sourceOrientationSchema.optional(),
 	// The persisted composition selection, echoed so the card renders the saved
 	// secondary/layout/alpha on reload. Absent means composition is off.
 	composition: compositionConfigSchema.optional(),
@@ -1155,6 +1194,8 @@ export const GET_CONFIG_KEYS = [
 	'video_codec',
 	'video_passthrough',
 	'failover_rate_policy',
+	'picture_shape',
+	'source_orientation',
 	'selected_video_input',
 	'source',
 	'input_mode',
@@ -1205,7 +1246,10 @@ export type StreamingStopOutput = z.infer<typeof streamingStopOutputSchema>;
 // carrying an unresolvable `source` is rejected (T3). Absent on success.
 export const streamingSetConfigOutputSchema = z.object({
 	success: z.boolean(),
-	applied: streamingConfigInputSchema.partial().optional(),
+	applied: streamingConfigInputSchema
+		.extend({ source_orientation: sourceOrientationWriteSchema })
+		.partial()
+		.optional(),
 	error: z.string().optional(),
 	// Present ONLY for an apply-now save: the transaction's terminal outcome.
 	// `success` still reports whether the SAVE was accepted, so a `reverted`

@@ -86,6 +86,15 @@ export const CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT = 'teardown_timeout';
  */
 export const CONFIG_CHANGE_REASON_STOPPED = 'stopped';
 
+/** The engine's reason for a change to match the feed that found no picture to measure. */
+export const CONFIG_CHANGE_REASON_NO_PICTURE = 'no-picture-to-match';
+
+/** The engine's reason for a change to a stream whose SRT input has no video. */
+export const CONFIG_CHANGE_REASON_SRT_NO_VIDEO = 'srt-input-unavailable';
+
+/** The engine's reason for a change the camera has no mode for in its orientation. */
+export const CONFIG_CHANGE_REASON_ORIENTATION = 'source-orientation-unavailable';
+
 /** CeraUI's own reason for a transaction that outlived the declared bound. */
 export const CONFIG_CHANGE_REASON_DEADLINE = 'change_deadline_exceeded';
 
@@ -123,6 +132,8 @@ export const configChangeResultSchema = z.discriminatedUnion('result', [
 		attemptId: z.string(),
 		// A receipt proves the save, not that the stream is still on air.
 		confirmation: z.literal('saved').optional(),
+		// The size ("WxH") the engine locked with this change, when it named one.
+		lockedSize: z.string().optional(),
 	}),
 	z.object({ result: z.literal('reverted'), attemptId: z.string(), reason: z.string().optional() }),
 	z.object({

@@ -25,6 +25,33 @@ it.each([
 	["logs.deleteLegacyDebug", () => rpc.logs.deleteLegacyDebug(), 75_000],
 	["logs.clearAll", () => rpc.logs.clearAll(), 210_000],
 	["events.clear", () => rpc.events.clear(), undefined],
+	// The device may take 82 s to settle a live change, then look up its receipt.
+	[
+		"streaming.setConfig",
+		() =>
+			rpc.streaming.setConfig({ picture_shape: "match-feed", apply_now: true }),
+		95_000,
+	],
+	[
+		"streaming.setConfig",
+		() => rpc.streaming.setConfig({ max_br: 6000 }),
+		undefined,
+	],
+	// The layout lane counts on the usual limit: at it, a waiting Stop goes first.
+	...(
+		[
+			{ composition: null },
+			{ composition_rect: { x: 0, y: 0, width: 0.5, height: 0.5 } },
+			{ composition_patch: { alpha: 0.5 } },
+		] as const
+	).map(
+		(layout) =>
+			[
+				"streaming.setConfig",
+				() => rpc.streaming.setConfig({ ...layout, apply_now: true } as never),
+				undefined,
+			] as const,
+	),
 ] as const)(
 	"%s uses its expected client deadline",
 	async (path, call, timeout) => {

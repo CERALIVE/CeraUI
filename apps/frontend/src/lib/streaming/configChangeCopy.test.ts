@@ -16,6 +16,12 @@ const LL = {
 		"The engine stopped responding.",
 	"live.encoder.applyPhase.reasonRejected": () =>
 		"The device could not use those settings.",
+	"live.encoder.applyPhase.reasonNoPictureToMatch": () =>
+		"There is no video to match.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": () =>
+		"The SRT input has no video.",
+	"live.preview.unavailable.orientationUnavailable.body": () =>
+		"The camera has no mode in that orientation.",
 	"live.encoder.applyPhase.reasonUnknown": () => "Check the system logs.",
 	"notifications.saveFailed": () => "Save failed",
 	"notifications.saved": () => "Saved",
@@ -134,6 +140,15 @@ describe("config-change operator copy", () => {
 		expect(keyOf("reverted")).toBe("live.encoder.applyPhase.reasonUnknown");
 		expect(keyOf("reverted", "change_rejected")).toBe(
 			"live.encoder.applyPhase.reasonRejected",
+		);
+		expect(keyOf("reverted", "no-picture-to-match")).toBe(
+			"live.encoder.applyPhase.reasonNoPictureToMatch",
+		);
+		expect(keyOf("reverted", "srt-input-unavailable")).toBe(
+			"live.encoder.applyPhase.reasonSrtNoVideo",
+		);
+		expect(keyOf("reverted", "source-orientation-unavailable")).toBe(
+			"live.preview.unavailable.orientationUnavailable.body",
 		);
 		expect(keyOf("rollback_failed", "teardown_timeout")).toBe(
 			"live.encoder.applyPhase.reasonTeardownTimeout",

@@ -34,7 +34,11 @@ import {
 	resetActiveEncodeLiveness,
 	resetActivePassthrough,
 } from "../active-passthrough.ts";
-import { pinLaunchedAudio } from "../armed-stream-marker.ts";
+import {
+	type HeldSize,
+	launchSize,
+	pinLaunchedAudio,
+} from "../armed-stream-marker.ts";
 import {
 	type AudioIdentityEvidence,
 	asrcProbe,
@@ -193,9 +197,9 @@ export async function startStream(
 	streamid: string,
 	audioDeps: AudioProbeDeps = {},
 	attemptId = "legacy-start",
-	configOverride: Partial<RuntimeConfig> | undefined,
+	configOverride: (Partial<RuntimeConfig> & HeldSize) | undefined,
 	startAudio: StartAudio,
-	snapshot?: RuntimeConfig,
+	snapshot?: RuntimeConfig & HeldSize,
 	relaySelectionCurrent?: () => boolean,
 ): Promise<StartStreamResult> {
 	assertStreamDispatch();
@@ -232,7 +236,7 @@ export async function startStream(
 		await refreshBluetoothAudioDevices();
 		assertStreamDispatch();
 	}
-	const config: RuntimeConfig = {
+	const config: RuntimeConfig & HeldSize = {
 		...(snapshot ?? saved),
 		...(configOverride && {
 			...configOverride,
@@ -241,6 +245,7 @@ export async function startStream(
 		...startAudio.config,
 	};
 	const launchConfig = resolveLaunchConfig(config);
+	const size = launchSize(config);
 	const chosen = launchConfig.asrc;
 	const wasAuto = config.asrc === AUDIO_SOURCE_AUTO;
 	const autoEvidence =
@@ -458,6 +463,7 @@ export async function startStream(
 				// Auto's launch copy can read "No audio" without the operator picking it.
 				audioOff,
 				pinVideoInput: snapshot !== undefined || configOverride !== undefined,
+				size,
 				...(relaySelectionCurrent !== undefined && { assertRelaySelection }),
 				...(profileRestart !== undefined && {
 					latencyAtDispatch: () => {
@@ -499,6 +505,7 @@ export async function startStream(
 					// The request actually sent, never a value saved since.
 					pinLaunchedAudio({
 						...dispatched,
+						...size,
 						...(profileRestart !== undefined && {
 							srt_latency: dispatchedProfile.latencyMs,
 						}),

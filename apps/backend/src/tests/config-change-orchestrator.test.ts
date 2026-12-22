@@ -22,6 +22,7 @@ import {
 import { logger } from "../helpers/logger.ts";
 import { newBoundStream } from "../modules/streaming/authority-stop.ts";
 import {
+	PICTURE_MEASURE_ALLOWANCE_MS,
 	RECONFIGURE_DEADLINE_MS,
 	STOP_DEADLINE_MS,
 } from "../modules/streaming/start-lifecycle-timing.ts";
@@ -468,6 +469,28 @@ describe("a parked stop is bounded and announced", () => {
 		expect(parked?.[1]).toMatchObject({
 			budgetMs: RECONFIGURE_DEADLINE_MS + STOP_DEADLINE_MS,
 		});
+	});
+
+	test("a stop parked behind a change to match the feed waits out that change's own limit", async () => {
+		await bringToStreaming(h);
+		void h.orchestrator.changeConfig({ picture_shape: "match-feed" });
+		await settleMicrotasks();
+
+		void h.orchestrator.stop("reconfigure");
+		await settleMicrotasks();
+
+		const parked = warns.find(([message]) =>
+			message.includes("parked behind an in-flight config change"),
+		);
+		expect(parked?.[1]).toMatchObject({
+			budgetMs:
+				RECONFIGURE_DEADLINE_MS +
+				PICTURE_MEASURE_ALLOWANCE_MS +
+				STOP_DEADLINE_MS,
+		});
+		expect(
+			h.clock.pending(RECONFIGURE_DEADLINE_MS + PICTURE_MEASURE_ALLOWANCE_MS),
+		).toHaveLength(1);
 	});
 
 	test("a released stop disarms its deadline so a late tick cannot overwrite the answer", async () => {

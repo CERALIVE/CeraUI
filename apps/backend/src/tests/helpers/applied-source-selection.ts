@@ -55,6 +55,7 @@ export const SECOND_CAMERA = { ...osmo("video2"), stable_id: SECOND_STABLE };
  * discovery and the engine's eventual transaction answer are supplied. */
 export async function sourceSelectionFixture(
 	changeRuntimeConfig?: StreamSessionOrchestratorDeps["changeRuntimeConfig"],
+	devices = [osmo(), SECOND_CAMERA],
 ) {
 	const dir = await mkdtemp(join(tmpdir(), "applied-selection-"));
 	const priorPath = getConfigFilePath();
@@ -113,7 +114,6 @@ export async function sourceSelectionFixture(
 		fetchEngineDevices: async () => ({ devices: [] }),
 	});
 	resetEngineDeviceCache();
-	const devices = [osmo(), SECOND_CAMERA];
 	const networkIngest: NetworkIngest = { rtmp: null, srt: null };
 	applyObservedEngineDevices(devices);
 	const sources = () => {

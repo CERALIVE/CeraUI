@@ -61,6 +61,7 @@ function startFailureNextStep(
 		case "modem_transition_active":
 		case "recovery_pending":
 		case "capture_source_unavailable":
+		case "no_picture_to_match":
 		case "update_in_progress":
 			return undefined;
 	}
@@ -98,6 +99,19 @@ export function startFailureMessage(
 		return {
 			step: undefined,
 			message: m["notifications.streamStartAttemptCapacity"](),
+		};
+	// Names both ways forward itself; the logs hold nothing more.
+	if (failure.class === "no_picture_to_match")
+		return {
+			step: undefined,
+			message: m["notifications.streamStartNoPictureToMatchFailed"](),
+		};
+	// Says itself what to choose; the button opens the place for it.
+	if (failure.code === "source_orientation_unavailable")
+		return {
+			step: "openSetup" as const,
+			message:
+				m["notifications.streamStartSourceOrientationUnavailableFailed"](),
 		};
 	const reason = classReason(failure);
 	const next = startFailureNextStep(failure, repeated, admitted);

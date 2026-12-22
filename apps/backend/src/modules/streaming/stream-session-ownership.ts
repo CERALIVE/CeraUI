@@ -80,11 +80,12 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 	const transition = (
 		next: LifecycleState,
 		profile?: StreamProfile,
+		unchanged?: boolean,
 	): boolean => {
 		if (state === next && published) return true;
 		if (!canTransition(next)) return false;
 		state = next;
-		deps.setLifecycleState?.(state, profile);
+		deps.setLifecycleState?.(state, profile, unchanged);
 		published = true;
 		return true;
 	};
@@ -142,6 +143,7 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 		liveness: SessionLiveness,
 		profile?: StreamProfile,
 		vacancy?: symbol,
+		unchanged?: boolean,
 	): boolean => {
 		if (!owns(owner) || !canTransition(next)) return false;
 		if (liveness === "idle" && !clear(vacancy)) {
@@ -150,7 +152,7 @@ export function createSessionOwnership(deps: StreamSessionOrchestratorDeps) {
 			transition("reconciling");
 			return false;
 		}
-		if (!transition(next, profile)) return false;
+		if (!transition(next, profile, unchanged)) return false;
 		confirmedLiveness = liveness;
 		switch (liveness) {
 			case "unknown":

@@ -79,6 +79,7 @@ process.on('message', (message: unknown) => {
 		composition: state.engineStart?.composition ?? null,
 		audioInputs: state.engineStart?.audio?.inputs ?? [],
 		lastStartParams: state.lastStartParams,
+		lastPreviewStart: state.lastPreviewStart,
 	});
 });
 const { getServer } = await import('../../../../backend/src/rpc/server.js');

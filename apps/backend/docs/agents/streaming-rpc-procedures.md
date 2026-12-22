@@ -156,6 +156,90 @@ default. Loading saved settings does not rewrite values, and runtime defaults ar
 unchanged. Coverage: `streaming-format-settings.test.ts`,
 `on-air-baseline.test.ts` and `cerastream-start-assembly.test.ts`.
 
+`picture_shape` (`widescreen`, `vertical`, `match-feed`) is saved for every
+engine and has no runtime default; absent reads as widescreen. A Start decides
+from the `get-capabilities` of the connection that starts it, never the cache:
+an engine listing `picture-shape` gets the shape on every Start, widescreen
+included, because only then does the engine lock the size. Any other engine
+starts as before; a saved shape other than widescreen stays saved and one
+keyed notice (`notifications.pictureShapeUnsupported`) says so. Restoration,
+autostart and a profile restart take the same path, and the armed snapshot
+carries the shape. A live change is an apply-now field: it is refused with
+`picture_shape_unsupported` before anything is saved or stopped unless the
+running stream's own connection listed the token. Every reader decides from the
+shape the stream runs, `effectivePictureShape` in `@ceraui/rpc`: widescreen on
+an engine without the token or beside a two-camera composition, the saved
+choice otherwise. Start sends that shape to an engine that takes one; when it
+is not the saved choice, the choice stays saved and one keyed notice says why
+(`notifications.pictureShapeUnsupported`, or
+`notifications.pictureShapeNeedsOneCamera` beside two cameras). The save guard
+judges a live change by the running stream's own connection and any other save
+by the engine's last capabilities. Where the engine takes the shape it refuses,
+with `picture_shape_needs_one_camera`, an explicit shape the layout cannot run
+and a layout that would turn a running shape other than widescreen into
+widescreen. Editing a layout that already runs widescreen (position, opacity,
+size, a camera swap) and any save on an engine without the token go through.
+The mock engine reports the same running shape. A refused live shape change
+saves nothing, the bitrate included. Coverage: `picture-shape.test.ts`,
+`dev-capability-profile.test.ts`.
+
+`match-feed` takes the shape of the picture that comes in, so the engine has to
+measure one before it can lock a size. It waits up to 5 s for that picture, and
+`PICTURE_MEASURE_ALLOWANCE_MS` adds those 5 s to everything that would end the
+request sooner. For a Start: the launch phase, the client's request and the
+attempt limit of the retry run, which the launch moves itself through
+`currentLaunchLimit()`. For a live change: its connection, the orchestrator's
+deadline and the budget of a Stop parked behind it. The allowance travels with the
+request. The shared tables, the 60 s retry budget and every Start or change that
+measures nothing keep their limits, and a Start that sends `locked_size` measures
+nothing.
+
+**The locked size belongs to one stream.** The Start reply and the reply or
+receipt of the same change attempt are its only sources; a status message names no
+attempt and is never read for it. An operator's Start and autostart never send
+`locked_size`. A restoration always does when the marker has one, and a profile
+restart does when it ended a stream that ran and nothing it depends on was changed
+since (`keepRunningSize`). That check compares the saved shape and resolution
+noted when the size was locked with what is saved now, never with what runs: after
+autostart fell back to widescreen those two differ although nobody changed
+anything. A second camera added or removed since also counts as a change.
+
+**No picture.** The engine's `no-picture-to-match` is its own failure class,
+`no_picture_to_match`, and is not retried. An operator's Start stops there.
+Autostart has nobody to ask, so it starts once more as widescreen, with a full
+limit of its own, raises `notifications.pictureShapeNotMatched` and leaves the
+saved choice alone; a Stop pressed meanwhile wins. Coverage: `match-feed.test.ts`,
+`mock-match-feed.test.ts`.
+
+`source_orientation` (`landscape`, `portrait`) is how the selected USB camera
+captures, separate from the picture shape. `setConfig` saves it at once (`null`
+clears it, absent keeps it) and refuses an operator's write while a stream runs
+with `source_orientation_streaming`; other saves go through. It is scoped like
+`input_mode`: selecting another camera, a live switch to another camera and a
+source-changing Apply clear it (the Apply only on `applied`, through its staged
+candidate; it is never sent in `change-config`), while a replug of the same
+camera keeps it. A Portrait the governing format cannot open is refused with
+`source_orientation_unavailable`, and so is a format pick that would strand it
+where the engine lists `source-orientation`; elsewhere the stale choice is
+dropped. The sources build clears a saved orientation the present camera's
+format can no longer open, never one for a camera that is away. One rule decides
+what runs, `orientationsOffered` in `@ceraui/rpc`: the saved choice, only
+to an engine whose own connection lists the token and only for a camera whose
+governing format offers both orientations. Its answer is yes, no or unknown, and
+unknown is never a no: after an engine crash the kernel scan replaces the camera
+list with rows that have no formats, or none at all, so the same rule then judges
+the engine's own `list-devices` answer (`readCameraFormats`), read on the
+connection the Start already holds. Start, autostart and restoration (the
+armed snapshot carries it) send it; the idle preview proxy adds it, with the
+format and the requested resolution and frame rate, to the start frame of that
+camera after a live capability read. Without the token, or with the camera's
+formats still unknown (the engine would refuse the whole Start), both keep the
+choice saved, omit it and raise one keyed notice
+(`notifications.sourceOrientationUnsupported`). A refused Start
+(`source-orientation-unavailable`) is `start_invalid` with code
+`source_orientation_unavailable`: not retried, never as another shape. Coverage:
+`source-orientation.test.ts`.
+
 ### Audio inputs [EXISTS]
 
 `setConfig({ audio_inputs })` stores picker ids, tracks, gain in dB, mute and

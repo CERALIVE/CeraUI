@@ -327,6 +327,24 @@ describe("apply-now directive (wave-3 todo 12)", () => {
 	});
 });
 
+describe("picture shape", () => {
+	it("forwards a changed shape for every source, network inputs included", () => {
+		for (const gate of [bothOverrides, noOverrides]) {
+			const input = buildEncoderSetConfig(
+				makeDraft({ pictureShape: "vertical" }),
+				gate,
+			);
+			expect(input.picture_shape).toBe("vertical");
+		}
+	});
+
+	it("omits the shape when the operator did not change it", () => {
+		expect(
+			"picture_shape" in buildEncoderSetConfig(makeDraft(), bothOverrides),
+		).toBe(false);
+	});
+});
+
 describe("failover rate policy (capture-failover-resilience todo 21)", () => {
 	it("forwards the operator's policy verbatim", () => {
 		for (const policy of ["retime", "adapt"] as const) {

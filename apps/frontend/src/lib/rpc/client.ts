@@ -137,6 +137,7 @@ import type {
 	SimUnlockOutput,
 	SshPersistentInput,
 	StreamingConfigInput,
+	StreamingSetConfigInput,
 	StreamingSetConfigOutput,
 	StreamingStartOutputExtended,
 	StreamingStopOutput,
@@ -666,6 +667,29 @@ const PROCEDURE_TIMEOUT_MS: Readonly<Record<string, number>> = {
 	"logs.clearAll": 210_000,
 };
 
+/**
+ * A live Apply answers once the engine settled it: at most 82 s on the device,
+ * then a few more to look up its receipt. Giving up earlier would report a
+ * change as failed that still goes through.
+ */
+const LIVE_APPLY_TIMEOUT_MS = 95_000;
+
+function callTimeout(path: string[], input: unknown): number | undefined {
+	const procedure = path.join(".");
+	if (
+		procedure === "streaming.setConfig" &&
+		typeof input === "object" &&
+		input !== null &&
+		"apply_now" in input &&
+		input.apply_now === true &&
+		// The layout lane counts on the usual limit: at it, a waiting Stop goes
+		// first (compositionWrites.svelte.ts).
+		!Object.keys(input).some((field) => field.startsWith("composition"))
+	)
+		return LIVE_APPLY_TIMEOUT_MS;
+	return PROCEDURE_TIMEOUT_MS[procedure];
+}
+
 function createRPCProxy<T extends object>(
 	client: RPCClient,
 	path: string[] = [],
@@ -678,7 +702,7 @@ function createRPCProxy<T extends object>(
 			return client.call(
 				path,
 				input,
-				PROCEDURE_TIMEOUT_MS[path.join(".")],
+				callTimeout(path, input),
 				typeof onSent === "function" ? () => onSent() : undefined,
 			);
 		},
@@ -761,7 +785,7 @@ export interface TypedRPC {
 		getAudioCodecs: () => Promise<unknown>;
 		getConfig: () => Promise<unknown>;
 		setConfig: (
-			input: StreamingConfigInput,
+			input: StreamingSetConfigInput,
 		) => Promise<StreamingSetConfigOutput>;
 		setSourceVisibility: (
 			input: SetSourceVisibilityInput,

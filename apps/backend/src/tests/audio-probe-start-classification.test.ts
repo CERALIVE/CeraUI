@@ -32,6 +32,7 @@ import {
 	typedStartFailure,
 } from "../modules/streaming/start-failure-taxonomy.ts";
 import {
+	type LaunchLimit,
 	runStartWithRetry,
 	type StartRetryDiagnostic,
 } from "../modules/streaming/stream-start-retry.ts";
@@ -244,5 +245,73 @@ describe("startStream self-classifies the probe failure", () => {
 		} finally {
 			config.asrc = savedAsrc;
 		}
+	});
+});
+
+/** One launch that finds out mid-way that it needs longer, on the virtual clock. */
+function runExtendedLaunch(
+	launch: (
+		wait: (ms: number) => Promise<void>,
+		gate: (ms: number) => Promise<void>,
+		limit: LaunchLimit,
+	) => Promise<void>,
+	retryPolicy = DEFAULT_START_RETRY_POLICY,
+) {
+	const clock = createVirtualClock();
+	let gateEndsAt = 0;
+	const wait = (ms: number) =>
+		new Promise<void>((resolve) => {
+			clock.schedule(resolve, ms);
+		});
+	const gate = (ms: number) => {
+		gateEndsAt = clock.now() + ms;
+		return wait(ms);
+	};
+	return clock.settle(
+		runStartWithRetry({
+			attemptId: "att_test",
+			launch: (_attempt, limit) => launch(wait, gate, limit),
+			classifyUnknown: (): StartFailure =>
+				typedStartFailure("att_test", "start-rpc", "engine_internal"),
+			cancelled: () => false,
+			onLaunchTimeout: async () => {},
+			setCancelWait: () => {},
+			schedule: (callback, delayMs) => clock.schedule(callback, delayMs),
+			cancelTimer: (timer) => clock.cancel(timer as number),
+			scheduleDeadline: (callback, delayMs) =>
+				clock.schedule(callback, delayMs),
+			cancelDeadline: (timer) => clock.cancel(timer as number),
+			cleanupDeadlineMs: 12_000,
+			now: () => clock.now(),
+			pendingGateRemainingMs: () => Math.max(0, gateEndsAt - clock.now()),
+			retryPolicy,
+		}),
+	);
+}
+
+describe("a launch that asks for more time", () => {
+	const MORE = 5_000;
+
+	test("gets it on top of the time an audio probe already added", async () => {
+		const result = await runExtendedLaunch(async (wait, gate, limit) => {
+			await gate(AUDIO_PROBE_TIMEOUT_MS);
+			limit.extend(MORE);
+			await wait(MORE);
+		});
+		expect(result.result).toBe("started");
+	});
+
+	test("never gets past the run's total budget", async () => {
+		const result = await runExtendedLaunch(
+			async (wait, _gate, limit) => {
+				limit.extend(MORE);
+				await wait(13_000);
+			},
+			{ ...DEFAULT_START_RETRY_POLICY, totalBudgetMs: 12_000 },
+		);
+		expect(result).toMatchObject({
+			result: "failed",
+			failure: { class: "start_timeout" },
+		});
 	});
 });

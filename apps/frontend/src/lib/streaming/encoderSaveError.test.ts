@@ -26,6 +26,8 @@ import {
 import {
 	DEVICE_MODE_UNSUPPORTED_ERROR,
 	encoderSaveErrorMessage,
+	PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR,
+	PICTURE_SHAPE_UNSUPPORTED_ERROR,
 } from "./encoderSaveError";
 
 const LOCALES = { ar, de, en, es, fr, hi, ja, ko, "pt-BR": ptBR, zh };
@@ -37,14 +39,28 @@ function stubLL(): Readonly<Record<MessageKey, MessageFn>> {
 	return {
 		"live.encoder.deviceModeUnsupported": () => DEVICE_MODE_COPY,
 		"notifications.saveFailed": () => GENERIC_COPY,
+		"live.encoder.pictureShape.needsOneCamera": () => ONE_CAMERA_COPY,
+		"live.encoder.pictureShape.unsupported": () => SHAPE_UNSUPPORTED_COPY,
 	} as unknown as Readonly<Record<MessageKey, MessageFn>>;
 }
+
+const ONE_CAMERA_COPY = "needs one camera copy";
+const SHAPE_UNSUPPORTED_COPY = "shape unsupported copy";
 
 describe("encoderSaveErrorMessage", () => {
 	it("names the CAUSE for a device-truth refusal", () => {
 		expect(
 			encoderSaveErrorMessage(DEVICE_MODE_UNSUPPORTED_ERROR, stubLL()),
 		).toBe(DEVICE_MODE_COPY);
+	});
+
+	it("names the cause of a refused picture shape", () => {
+		expect(
+			encoderSaveErrorMessage(PICTURE_SHAPE_NEEDS_ONE_CAMERA_ERROR, stubLL()),
+		).toBe(ONE_CAMERA_COPY);
+		expect(
+			encoderSaveErrorMessage(PICTURE_SHAPE_UNSUPPORTED_ERROR, stubLL()),
+		).toBe(SHAPE_UNSUPPORTED_COPY);
 	});
 
 	it("falls back to the generic failure for any other refusal", () => {

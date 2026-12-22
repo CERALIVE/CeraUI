@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import {
 	initMockService,
+	setStreamingState,
 	shouldUseMocks,
 	stopMockService,
 } from "../mocks/mock-service.ts";
@@ -11,6 +12,7 @@ import {
 	getMockEngineDevices,
 	setMockEngineCapabilities,
 } from "../mocks/providers/streaming.ts";
+import { getConfig } from "../modules/config.ts";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,
@@ -178,6 +180,76 @@ describe("MOCK_SCENARIO=streaming-active", () => {
 			active_input: "hdmi",
 		});
 	});
+});
+
+// The mock engine reports the shape a stream actually runs, as the engine does,
+// on every source: a saved vertical runs upright alone, widescreen beside two
+// cameras, and an engine without the token reports no shape at all. A network
+// input keeps the codec it arrived in and its route.
+const PIP = { layout: "pip-top-right", secondary_input_id: "hdmi" } as const;
+const NETWORK_INPUT_CODEC = { rtmp: "h264", srt: "h265" } as const;
+
+describe("the mock engine reports the picture shape that runs on every source", () => {
+	for (const source of [undefined, "hdmi", "rtmp", "srt"] as const) {
+		const kept =
+			source === "rtmp" || source === "srt"
+				? {
+						active_input: source,
+						input_codec: NETWORK_INPUT_CODEC[source],
+						route_reason: "adaptive-active",
+					}
+				: {};
+		for (const [scenario, composition, expected] of [
+			[
+				"caps-full",
+				undefined,
+				{
+					...kept,
+					picture_shape: "vertical",
+					resolution: "1080x1920",
+					tier: "1080p",
+				},
+			],
+			[
+				"caps-full",
+				PIP,
+				{
+					...kept,
+					picture_shape: "widescreen",
+					resolution: "1920x1080",
+					tier: "1080p",
+				},
+			],
+			["streaming-active", undefined, { ...kept, resolution: "1920x1080" }],
+			["streaming-active", PIP, { ...kept, resolution: "1920x1080" }],
+		] as const) {
+			test(`${scenario}, ${source ?? "default"} source: a saved vertical ${composition ? "beside two cameras" : "alone"}`, async () => {
+				bootMockScenario(scenario);
+				await resolveLikeBoot();
+				const config = getConfig();
+				const saved = {
+					source: config.source,
+					picture_shape: config.picture_shape,
+					composition: config.composition,
+				};
+				Object.assign(config, {
+					source,
+					picture_shape: "vertical",
+					composition,
+				});
+				setStreamingState(true);
+				try {
+					const encode = getMockActiveEncode();
+					expect(encode).toMatchObject(expected);
+					if (!("picture_shape" in expected))
+						expect(encode).not.toHaveProperty("picture_shape");
+				} finally {
+					setStreamingState(false);
+					Object.assign(config, saved);
+				}
+			});
+		}
+	}
 });
 
 describe("setMockEngineCapabilities (TEST-ONLY seam)", () => {

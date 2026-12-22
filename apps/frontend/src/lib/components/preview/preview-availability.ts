@@ -66,6 +66,9 @@ import type { CapabilitiesMessage } from "@ceraui/rpc/schemas";
  *                           capture device is held by another consumer.
  *  • `pipelineFailed`     — the engine's typed failure frame `pipeline-failed`:
  *                           the idle-preview pipeline could not reach PLAYING.
+ *  • `orientationUnavailable` — the engine's typed failure frame
+ *                           `source-orientation-unavailable`: the camera's format
+ *                           has no mode in the saved orientation for the request.
  *  • `pausedHidden`       — NOT an error. The client OWNS a 30s viewer-liveness
  *                           timer: once the preview has gone unwatched
  *                           (tab hidden, canvas scrolled off, or the host
@@ -88,6 +91,7 @@ export type PreviewAvailability =
 	| "sourceUnavailable"
 	| "deviceBusy"
 	| "pipelineFailed"
+	| "orientationUnavailable"
 	| "passthroughActive"
 	| "pausedHidden";
 
@@ -154,6 +158,7 @@ export const PREVIEW_ENGINE_FAILURE_REASONS = [
 	"device-busy",
 	"pipeline-failed",
 	"passthrough-active",
+	"source-orientation-unavailable",
 ] as const;
 
 export type PreviewEngineFailureReason =
@@ -168,6 +173,7 @@ const ENGINE_FAILURE_BAND: Record<
 		| "deviceBusy"
 		| "pipelineFailed"
 		| "passthroughActive"
+		| "orientationUnavailable"
 	>
 > = {
 	"no-source-applied": "noSourceApplied",
@@ -175,6 +181,7 @@ const ENGINE_FAILURE_BAND: Record<
 	"device-busy": "deviceBusy",
 	"pipeline-failed": "pipelineFailed",
 	"passthrough-active": "passthroughActive",
+	"source-orientation-unavailable": "orientationUnavailable",
 };
 
 /**
@@ -213,6 +220,7 @@ export const TERMINAL_PREVIEW_BANDS: ReadonlySet<PreviewAvailability> =
 		"sourceUnavailable",
 		"deviceBusy",
 		"pipelineFailed",
+		"orientationUnavailable",
 		"passthroughActive",
 		"pausedHidden",
 	]);

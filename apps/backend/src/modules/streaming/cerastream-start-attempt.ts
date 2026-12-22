@@ -9,10 +9,12 @@ import {
 	type FencePrepareParams,
 	fencePrepareParamsSchema,
 	LIFECYCLE_AUTHORITY_FEATURE,
+	PICTURE_SHAPE_FEATURE,
 	PREPARE_START_FENCE_FEATURE,
 	RPC_ERROR_NUMERIC,
 	type RpcErrorCode,
 	rpcErrorCodeSchema,
+	SOURCE_ORIENTATION_FEATURE,
 	type StartParams,
 } from "@ceraui/cerastream";
 import type { LaunchProof } from "./stream-launch-proof.ts";
@@ -35,7 +37,7 @@ export async function supportsScopedStart(
 	return (await negotiateStart(client)).scoped;
 }
 
-/** Scoped Start and lifecycle authority, read from this connection's own peer. */
+/** Scoped Start, lifecycle authority, picture shape and source orientation, read from this connection's own peer. */
 export async function negotiateStart(
 	client: CerastreamClient,
 	onFailure?: (error: unknown) => void,
@@ -44,11 +46,19 @@ export async function negotiateStart(
 	readonly authority: boolean;
 	readonly changeReceipts: boolean;
 	readonly fence?: FencePrepareParams;
+	readonly pictureShape: boolean;
+	readonly sourceOrientation: boolean;
 }> {
 	// Known older schemas predate Prepare/Cancel; preserve their launch traffic.
 	// A newer or unrecognized version still needs affirmative socket evidence.
 	if (Bun.semver.satisfies(client.hello.schema_version, "<0.25.0"))
-		return { scoped: false, authority: false, changeReceipts: false };
+		return {
+			scoped: false,
+			authority: false,
+			changeReceipts: false,
+			pictureShape: false,
+			sourceOrientation: false,
+		};
 	try {
 		const { features, prepare_handle } = await client.getCapabilities();
 		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
@@ -64,6 +74,9 @@ export async function negotiateStart(
 				}),
 			}),
 			changeReceipts: features?.includes(CHANGE_RECEIPT_FEATURE) === true,
+			pictureShape: features?.includes(PICTURE_SHAPE_FEATURE) === true,
+			sourceOrientation:
+				features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
 			authority:
 				scoped &&
 				client.hello.instance_id !== undefined &&
@@ -179,7 +192,8 @@ export function startRefusedBeforeAdmission(
 	if (!hasStartRpcCode(error, codes["cerastream.params.invalid"])) return false;
 	// Wire decode and the two audited geometry shapes precede admission
 	// (0.30.0 audited at 43915884, 0.31.0 at 4506b1ff, 0.32.0 at cerastream#335
-	// ab5fa1f, 0.33.0 at ff073f1c and 0.34.0 at e8e8bad4: all routes validate first).
+	// ab5fa1f, 0.33.0 at ff073f1c, 0.34.0 at e8e8bad4, 0.35.0 at cerastream#370
+	// a66923e9 and 0.36.0 at cerastream#372 62840b9d: every Start route validates first).
 	if (params.bitrate.max_bitrate > 0xffff_ffff) return true;
 	if (
 		schemaVersion !== "0.24.0" &&
@@ -189,7 +203,9 @@ export function startRefusedBeforeAdmission(
 		schemaVersion !== "0.31.0" &&
 		schemaVersion !== "0.32.0" &&
 		schemaVersion !== "0.33.0" &&
-		schemaVersion !== "0.34.0"
+		schemaVersion !== "0.34.0" &&
+		schemaVersion !== "0.35.0" &&
+		schemaVersion !== "0.36.0"
 	)
 		return false;
 	const composition = params.composition;

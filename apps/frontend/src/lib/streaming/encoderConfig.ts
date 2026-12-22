@@ -13,6 +13,7 @@
  *   draft.balancer       → balancer     (only when the operator flipped the adaptive switch)
  *   draft.passthrough    → video_passthrough (only when the operator flipped the camera-stream switch)
  *   draft.failoverRatePolicy → failover_rate_policy (only when the dialog offered it)
+ *   draft.pictureShape   → picture_shape (only when offered and changed; never pipeline-gated)
  *   draft.resolution     → resolution  (CAPABILITY-GATED)
  *   draft.framerate      → framerate   (CAPABILITY-GATED)
  *
@@ -87,6 +88,11 @@ export function buildEncoderSetConfig(
 	if (draft.failoverRatePolicy !== undefined) {
 		input.failover_rate_policy = draft.failoverRatePolicy;
 	}
+	// The output's shape, not a camera mode: every source takes it, network
+	// inputs included, so it is not gated on the pipeline's override support.
+	if (draft.pictureShape !== undefined) {
+		input.picture_shape = draft.pictureShape;
+	}
 
 	// Capability-gated overrides: only forward when the pipeline supports them.
 	const gate = getOverrideGate(pipeline);
@@ -103,4 +109,18 @@ export function buildEncoderSetConfig(
 	if (draft.applyNow === true) input.apply_now = true;
 
 	return input;
+}
+
+/**
+ * A live picture-shape change is judged by the device before anything moves, so
+ * a bitrate edited in the same save waits for that verdict instead of going
+ * live ahead of it: a refused or reverted change then leaves the bitrate as it
+ * was. Every other save keeps applying its bitrate at once.
+ */
+export function bitrateAwaitsShapeApply(draft: EncoderConfig): boolean {
+	return (
+		draft.applyNow === true &&
+		draft.pictureShape !== undefined &&
+		draft.bitrate !== undefined
+	);
 }

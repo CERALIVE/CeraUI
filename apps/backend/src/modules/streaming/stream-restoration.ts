@@ -73,6 +73,7 @@ import {
 	type RecoveryFailureReason,
 	type RestorationDecision,
 	readArmedStreamMarker,
+	savedSizeChoice,
 	writeArmedStreamMarker,
 } from "./armed-stream-marker.ts";
 import {
@@ -147,6 +148,11 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("composition");
 	copy("balancer");
 	copy("failover_rate_policy");
+	copy("picture_shape");
+	copy("locked_size");
+	copy("saved_picture_shape");
+	copy("saved_resolution");
+	copy("source_orientation");
 	return snapshot as ArmedStreamConfig;
 }
 
@@ -334,6 +340,11 @@ async function defaultLaunch(
 				);
 			}
 			const startAudio = restoredStartAudio(admittedConfig);
+			// A marker an older CeraUI wrote knows no size. Widescreen and vertical
+			// compute it; a matched one cannot be, and may have no picture to measure.
+			const notMatched =
+				admittedConfig.picture_shape === "match-feed" &&
+				admittedConfig.locked_size === undefined;
 			const unset = Object.fromEntries(
 				ARMED_STREAM_FIELDS.map((field) => [field, undefined]),
 			) as Partial<ArmedStreamConfig>;
@@ -341,6 +352,10 @@ async function defaultLaunch(
 				...unset,
 				...admittedConfig,
 				...startAudio.config,
+				...(notMatched && {
+					...savedSizeChoice(admittedConfig),
+					picture_shape: "widescreen" as const,
+				}),
 				...(primaryOnly && { composition: undefined }),
 			};
 			const resolved = await validateConfig(launchConfig, startAudio).catch(

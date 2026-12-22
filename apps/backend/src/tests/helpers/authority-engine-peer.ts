@@ -87,12 +87,27 @@ export type StopHandler = (
 	reply: (outcome: TargetedStopOutcome) => void,
 	drop: () => void,
 ) => void;
+/** Answers Start itself: `answer` goes live, with what the engine adds to its reply. */
+export type StartHandler = (
+	params: Record<string, unknown>,
+	answer: (added?: { readonly locked_size: string }) => void,
+	refuse: (reason: string) => void,
+) => void;
 export type ChangeHandler = (
 	params: Record<string, unknown> | undefined,
-	reply: (phase: string, reason?: string, attemptId?: string) => void,
+	reply: (
+		phase: string,
+		reason?: string,
+		attemptId?: string,
+		lockedSize?: string,
+	) => void,
 	/** Lose the connection that carried this change. */
 	drop: () => void,
-	refuse: (code: RpcErrorCode, before?: readonly Facts["state"][]) => void,
+	refuse: (
+		code: RpcErrorCode,
+		before?: readonly Facts["state"][],
+		reason?: string,
+	) => void,
 ) => void;
 
 /**
@@ -135,6 +150,7 @@ export async function authorityEnginePeer(
 	let enforceStartVacancy = false;
 	let acceptCancels = false;
 	let onStop: StopHandler | undefined;
+	let onStart: StartHandler | undefined;
 	let onChange: ChangeHandler | undefined;
 	let receiptLookupDrops = false;
 	const keptReceipts = new Map<string, ChangeReceipt>();
@@ -242,6 +258,7 @@ export async function authorityEnginePeer(
 					const refuse = (
 						code: RpcErrorCode,
 						before: readonly Facts["state"][] = [],
+						reason?: string,
 					) => {
 						const notices = before.map((state) =>
 							JSON.stringify({
@@ -264,8 +281,9 @@ export async function authorityEnginePeer(
 									id: request.id,
 									error: {
 										code: RPC_ERROR_NUMERIC[code],
-										message: code,
-										data: { code },
+										message:
+											reason === undefined ? code : `invalid params: ${reason}`,
+										data: { code, ...(reason === undefined ? {} : { reason }) },
 									},
 								}),
 								"",
@@ -358,7 +376,7 @@ export async function authorityEnginePeer(
 								refuse("cerastream.state.already_streaming");
 								break;
 							}
-							const answer = () => {
+							const answer = (added: object = {}) => {
 								setFacts({
 									state: "streaming",
 									stream_id: nextStream,
@@ -369,8 +387,22 @@ export async function authorityEnginePeer(
 									session_id: "cs-1",
 									state: "streaming",
 									attempt_id: nextStream,
+									...added,
 								});
 							};
+							if (onStart !== undefined) {
+								onStart(params ?? {}, answer, (reason) =>
+									send({
+										id: request.id,
+										error: {
+											code: RPC_ERROR_NUMERIC["cerastream.params.invalid"],
+											message: `invalid params: ${reason}`,
+											data: { code: "cerastream.params.invalid", reason },
+										},
+									}),
+								);
+								break;
+							}
 							if (startMode === "hold") {
 								setFacts({
 									state: "starting",
@@ -445,10 +477,13 @@ export async function authorityEnginePeer(
 							// The engine names an attempt the caller did not name `cc-N`.
 							onChange?.(
 								params,
-								(phase, reason, attemptId) =>
+								(phase, reason, attemptId, lockedSize) =>
 									reply({
 										attempt_id: attemptId ?? params?.attempt_id ?? "cc-1",
 										phase,
+										...(lockedSize === undefined
+											? {}
+											: { locked_size: lockedSize }),
 										...(reason === undefined ? {} : { reason }),
 										state: facts.state,
 									}),
@@ -687,6 +722,9 @@ export async function authorityEnginePeer(
 		cancelHeldStart: (code?: RpcErrorCode) => holdStart?.(code),
 		handleStop: (handler: StopHandler) => {
 			onStop = handler;
+		},
+		handleStart: (handler: StartHandler) => {
+			onStart = handler;
 		},
 		handleChange: (handler: ChangeHandler) => {
 			onChange = handler;

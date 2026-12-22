@@ -1,13 +1,23 @@
+<script module lang="ts">
+// Counts the bitrates chosen on this page: a move of Live's control, or an
+// encoder save that sends one. It tells a held bitrate that a newer one exists.
+// Module scope: leaving Live and coming back mounts a new view while an older
+// one may still be waiting for the device.
+let bitrateChoices = 0;
+</script>
+
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { isAudioLiveSwitchEnabled } from '@ceraui/rpc';
+import { effectivePictureShape, isAudioLiveSwitchEnabled } from '@ceraui/rpc';
 import {
 	type AudioCodec,
 	BITRATE_DEFAULT_MAX,
 	BITRATE_DEFAULT_MIN,
 	BITRATE_MAX,
 	BITRATE_MIN,
+	PICTURE_SHAPE_FEATURE,
 	type RelayProtocol,
+	SOURCE_ORIENTATION_FEATURE,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
 } from '@ceraui/rpc/schemas';
@@ -82,12 +92,13 @@ import {
 	resolveValidationEndpoint,
 } from '$lib/streaming/destination-validation.svelte';
 import { dispatchStart } from '$lib/streaming/dispatch-start';
-import { buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
+import { bitrateAwaitsShapeApply, buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
 import {
 	cameraStreamOffered,
 	expectedOutputCodec,
+	orientationNeedsEncode,
 	resolveRoute,
 	routeCopy,
 } from '$lib/streaming/outputFormat';
@@ -921,6 +932,18 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	const input = buildEncoderSetConfig(saved, effectivePipelineData);
 	// An untouched Save carries nothing: send no request, so no saved key is rewritten.
 	if (Object.keys(input).length === 0) return;
+	// A live shape change is judged before anything moves: its bitrate stays out
+	// of the Apply and is sent only once the device accepts the change.
+	const heldBitrate = bitrateAwaitsShapeApply(saved) ? input.max_br : undefined;
+	if (heldBitrate !== undefined) delete input.max_br;
+	else if (input.max_br !== undefined) bitrateChoices += 1;
+	// The device can take over a minute to answer. A bitrate chosen meanwhile, on
+	// this page or on another client, is newer than the held one and stays. Read
+	// from the store: `config` stops updating once this view is left.
+	const choices = bitrateChoices;
+	const savedBitrate = getConfig()?.max_br;
+	const newerBitrate = () =>
+		bitrateChoices !== choices || getConfig()?.max_br !== savedBitrate;
 	// `apply_now` is a directive, not a config field — locking it would leave a
 	// pending field the server never echoes back.
 	const fields = Object.entries(input).filter(([field]) => field !== 'apply_now');
@@ -932,6 +955,20 @@ async function handleEncoderSave(saved: EncoderConfig) {
 		// toast "Saved" over a config the device never accepted.
 		const result = await rpc.streaming.setConfig(input);
 		if (!current()) return;
+		// Live when the change reached the stream, saved with it when it went in for
+		// the next start; a refused or reverted change keeps the bitrate it had.
+		if (heldBitrate !== undefined && result.success && !newerBitrate()) {
+			if (result.configChange === undefined) {
+				const bitrateSave = await rpc.streaming.setConfig({ max_br: heldBitrate });
+				if (!current()) return;
+				if (!bitrateSave.success) {
+					toast.error(encoderSaveErrorMessage(bitrateSave.error, m));
+					return;
+				}
+			} else if (result.configChange.result === 'applied') {
+				await commitBitrate(heldBitrate);
+			}
+		}
 		// An apply-now save reports the TRANSACTION outcome, not just the save:
 		// a `reverted` change is an accepted save whose stream never changed, so
 		// "Saved" alone would be a lie.
@@ -1162,6 +1199,7 @@ function clampBitrate(kbps: number): number {
 // owner per mode: live → setBitrate here, idle → EncoderDialog.
 async function commitBitrate(kbps: number) {
 	const clamped = clampBitrate(kbps);
+	bitrateChoices += 1;
 	const write = { link: getLinkEpoch(), stream: getStreamingAttemptGeneration() };
 	const current = () =>
 		bitrateWrite === write && write.link === getLinkEpoch() &&
@@ -1228,6 +1266,10 @@ const encoderRoute = $derived.by(() => {
 	const source = config?.source ? sources?.sources.find((s) => s.id === config.source) : undefined;
 	if (!source) return undefined;
 	const caps = getCapabilities();
+	const pictureShape = effectivePictureShape(config?.picture_shape, {
+		takesShape: caps?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
+		twoCameras: config?.composition != null,
+	});
 	const route = resolveRoute({
 		outputCodec: expectedOutputCodec(
 			config?.video_codec,
@@ -1238,6 +1280,17 @@ const encoderRoute = $derived.by(() => {
 		passthrough: config?.video_passthrough,
 		cameraStreamOffered: cameraStreamOffered(caps),
 		source,
+		pictureShape,
+		twoCameras: config?.composition != null,
+		captureEncodes: orientationNeedsEncode({
+			source,
+			saved: config?.source_orientation,
+			takesOrientation: caps?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+			inputMode: config?.input_mode,
+			resolution: config?.resolution,
+			framerate: config?.framerate,
+			pictureShape,
+		}),
 	});
 	const copy = routeCopy(route);
 	return { outcome: route.outcome, text: t(copy.key, copy.params) };
@@ -1558,6 +1611,7 @@ const configRows = $derived<ConfigRow[]>([
 			onStep={stepBitrate}
 			onSliderChange={(v) => {
 				interacting = true;
+				bitrateChoices += 1;
 				bitrateDraft = v;
 			}}
 			onSliderCommit={(v) => {

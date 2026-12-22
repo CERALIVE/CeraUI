@@ -86,6 +86,8 @@ export interface MockEngineState {
 	readonly audioInputs: NonNullable<NonNullable<MockStart["audio"]>["inputs"]>;
 	/** The params of the last `start` request the mock engine received, admitted or refused. */
 	readonly lastStartParams: Record<string, unknown> | null;
+	/** The last idle-preview `start` frame the mock preview server received, as forwarded. */
+	readonly lastPreviewStart: Record<string, unknown> | null;
 }
 
 export interface WorkerBackend {

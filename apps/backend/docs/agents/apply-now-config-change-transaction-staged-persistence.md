@@ -217,7 +217,13 @@ CeraUI sends. Only a board could disprove them.
   belongs to that session's client and epoch. No new socket or Stop is needed.
   Without qualifying Idle, the owner stays unknown: no legacy Streaming frame
   can identify the refused stream. Refusal leaves an active Stop owner alone.
-  Other structured refusals
+  The engine answers `change-config` with an error only before it begins the
+  change, so a `cerastream.params.invalid` that names its reason in
+  `error.data.reason` is `reverted` with that reason: the stream runs as it did,
+  no `stream_reconfigured` event is recorded, and the operator reads what to do.
+  `no-picture-to-match`, `srt-input-unavailable` and
+  `source-orientation-unavailable` have their own copy; any other reason points at
+  System Logs. Other structured refusals
   retain the existing RPC mapping. `classifyConfigChangeDispatchError` keeps a dead
   socket, timeout or unknown fault distinct from a proved refusal, using
   `rollback_failed{engine_connection_lost}` as the fail-safe DEFAULT. Collapsing
@@ -412,6 +418,26 @@ saved next-start codec is not evidence that the previous session was replaced.
 Missing runtime measurements and omitted previous values remain unknown; a
 decisive live verdict requires one side to match and the other to contradict the
 same observations. Identical compared facts defer in either direction.
+
+A source change that leaves a saved camera orientation behind stages
+`source_orientation: null` in its candidate. It is never part of the
+`change-config` delta and is written, with the restore snapshot following it,
+only when the change is `applied`; a refused or reverted change keeps it.
+
+`picture_shape` is a transaction axis. The engine reports a shaped stream's
+`tier` beside its pixels, and the judge compares that tier, because a height
+alone reads 1080x1920 as 1440p and the marker would never settle. A side
+without a shape, and an engine that reports none, both read as widescreen.
+
+An `applied` change that names a shape or a resolution also moves the size the
+engine locked, and only its own reply or receipt names the new one. The engine's
+settling event carries no size, so when it arrives first the orchestrator waits,
+inside the same deadline, for the reply to that attempt. If the reply never comes,
+the size is read from the change's receipt before that receipt is acknowledged and
+dropped. Without a receipt the stream marker keeps no size and a restoration
+computes it; the size from before the change is never kept. A reverted or refused
+change leaves the marker's size alone. A change to `match-feed` gets
+`PICTURE_MEASURE_ALLOWANCE_MS` (5 s) on top of `RECONFIGURE_DEADLINE_MS`.
 
 The in-repo `@ceraui/cerastream` status has no exact capture-mode or
 routed-pipeline measurement. Its output codec, incoming `input_codec`, geometry

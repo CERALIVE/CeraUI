@@ -18,6 +18,7 @@ import {
 	notificationExists,
 	notificationRemove,
 } from "../ui/notifications.ts";
+import { runningSize } from "./armed-stream-marker.ts";
 import {
 	abandonStagedConfigChange,
 	type CompositionCommit,
@@ -214,7 +215,13 @@ export async function recoverConfigChangeReceipt(
 		}
 		if (receipt?.status === "settled") {
 			const installed = receipt.phase === "applied";
-			finish(marker, key, { installed });
+			finish(
+				marker,
+				key,
+				installed
+					? { installed, lockedSize: receipt.locked_size }
+					: { installed },
+			);
 			return installed ? "persisted_candidate" : "retained_previous";
 		}
 	} catch (error) {
@@ -223,6 +230,14 @@ export async function recoverConfigChangeReceipt(
 	}
 	reportUnconfirmed();
 	return "unconfirmed";
+}
+
+/** Whether applying `fields` moves the size the engine locked for the stream. */
+function movesLockedSize(fields: InflightConfigMarker["candidate"]): boolean {
+	return (
+		fields.picture_shape !== undefined ||
+		(fields.resolution != null && runningSize()?.locked_size !== undefined)
+	);
 }
 
 /** Settle a live waiter without trusting a timeout, a disconnect or a snapshot. */
@@ -238,7 +253,11 @@ export async function finishLiveConfigChange(
 	if (marker === undefined || key === undefined) {
 		if (outcome.result === "applied") {
 			const write = compositionCommit();
-			const saved = commitStagedConfigChange(stageId, write);
+			const saved = commitStagedConfigChange(
+				stageId,
+				write,
+				outcome.lockedSize,
+			);
 			if (saved !== undefined && !write.keepSavedComposition)
 				noteIdleConfigSave(saved);
 		} else if (
@@ -256,9 +275,23 @@ export async function finishLiveConfigChange(
 	}
 	try {
 		switch (outcome.result) {
-			case "applied":
-				finish(marker, key, { installed: true, write: compositionCommit() });
+			case "applied": {
+				// The engine's event settles a change without naming its size. When the
+				// reply that does was lost, only the receipt, dropped below, still has it.
+				const receipt =
+					outcome.lockedSize === undefined && movesLockedSize(marker.candidate)
+						? await lookup(key)
+						: undefined;
+				finish(marker, key, {
+					installed: true,
+					write: compositionCommit(),
+					lockedSize:
+						receipt?.status === "settled"
+							? receipt.locked_size
+							: outcome.lockedSize,
+				});
 				return { ...outcome, confirmation: "saved" };
+			}
 			case "reverted":
 				finish(marker, key, { installed: false });
 				return outcome;
@@ -288,7 +321,11 @@ export async function finishLiveConfigChange(
 						marker,
 						key,
 						terminal.phase === "applied"
-							? { installed: true, write: compositionCommit() }
+							? {
+									installed: true,
+									write: compositionCommit(),
+									lockedSize: terminal.locked_size,
+								}
 							: { installed: false },
 					);
 					return terminal.phase === "applied"

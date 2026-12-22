@@ -342,6 +342,7 @@ const REFUSAL_TOKENS = new Set([
 	"composition_geometry_unsupported",
 	"composition_rect_invalid",
 	"composition_running_unknown",
+	"picture_shape_needs_one_camera",
 ]);
 
 /** The keyed copy for a composition write the device or the engine did not apply. */

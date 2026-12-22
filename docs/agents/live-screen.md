@@ -463,6 +463,83 @@ must keep that ABI.
   its own. The federated Encoder bundle reads the host's `balancer` and
   `video_passthrough` and resets through `host.setConfig`; the ABI stays 1.
 
+#### The Encoder dialog's picture shape [EXISTS]
+
+- `encoder-picture-shape` sits beside Resolution and renders only on an engine
+  that lists `picture-shape`; anywhere else it has zero nodes. Its radio group
+  offers Widescreen, Vertical and Match the feed (`picture-shape-<shape>`) for
+  every source, network inputs included. While Match the feed is selected its
+  own hint (`picture-shape-hint`) says that video has to be coming in first.
+- The dialog shows the shape the stream runs (`effectivePictureShape` from
+  `@ceraui/rpc`). With a two-camera composition saved, Widescreen is selected
+  and the other two stay visible with `aria-disabled` and one shared reason
+  `picture-shape-reason`, tied to both by `aria-describedby`; the saved choice
+  stays saved, and an untouched Save does not rewrite it. Where the engine takes
+  the shape, the backend refuses either of them beside two cameras and a layout
+  over a stream running one with
+  `picture_shape_needs_one_camera`; the layout card and the encoder save show
+  its keyed copy. Editing a layout that already runs is never refused. A
+  federated mount passes the host's saved `config.composition` as the dialog's
+  `composition` prop, so the hosted dialog keeps the same rule.
+- A changed shape while live is restart-requiring: it shows "Applies on next
+  start" and the apply-now choice. Save writes `picture_shape` only when it
+  changed. A live Apply of a shape holds the bitrate edited in the same save:
+  LiveView sends it only once the device accepts the change, live through
+  `setBitrate` when it applied and saved with `setConfig` when it went in for
+  the next start. A refused or reverted Apply sends no bitrate. Neither does an
+  accepted one when a newer bitrate was chosen while it settled, on Live's
+  control, in another encoder save or on another client. That includes a slider
+  still being moved, and a choice made after leaving Live and coming back. If the
+  device refused the newer bitrate, neither is used and the running one stays.
+- `BitrateAdjuster` gives its slider the bitrate rounded to the slider's steps
+  and range. Any other value the slider rounds itself and reports as a change,
+  which would count as the operator's. The label and the steppers use the real
+  bitrate.
+- The route line, in the dialog and on the Output card, reads the shape that
+  runs. It never predicts `willTryUntouched` for a shape other than widescreen
+  or for two cameras, because that picture is re-encoded.
+- While live, `LiveSummaryStrip` names a shaped stream by its engine `tier`, so
+  1080x1920 reads "1080p vertical", never 1440p. A stream that matches the feed
+  reads as the exact size the engine locked, 1440x1080, because no preset names
+  it. An open preview that gets a new
+  `codec-config` on the same socket closes its decoder or media source and
+  resizes, without reconnecting.
+- A Start refused with `no_picture_to_match` leaves the stream stopped and the
+  choice saved. Its text names both ways forward, start sending video or pick
+  another shape, and arrives as an announced notice. A live Apply refused for the
+  same reason says so in its result toast, "Couldn't apply" with the reason, and
+  the stream keeps its picture. So does one refused because the SRT input has no
+  video, or because the camera has no mode in its orientation.
+- The Encoder dialog's live Apply waits up to 95 s for its answer
+  (`LIVE_APPLY_TIMEOUT_MS` in `lib/rpc/client.ts`), because the device may take
+  82 s to settle a change. The layout lane keeps the usual 30 s.
+
+#### The Source card's camera orientation [EXISTS]
+
+- On the selected USB camera, beside the format picker and in its pattern,
+  `source-orientation-<id>` offers Landscape and Portrait
+  (`source-orientation-<id>-<orientation>`) only when the engine lists
+  `source-orientation` and the camera's governing format holds both
+  orientations (a square mode counts as landscape); never the union of formats,
+  never HDMI or network inputs. Nothing is checked until a choice is saved. It
+  saves at once with `setConfig({ source_orientation })` through the field-sync
+  lock and is disabled while streaming. As with a format, only the latest save
+  settles the field, and a pick still being saved never shows on another camera.
+  Its "?" says how the camera captures; the Picture shape "?" in the Encoder
+  dialog says what viewers get.
+- A saved orientation disables a format that has no mode in it, with the reason
+  tied to the button by `aria-describedby`. It never disables a resolution or
+  frame rate. Without the token nothing is disabled and nothing shows.
+- The route line, in the dialog and on the Output card, never promises the
+  camera's own stream when the orientation opens a mode other than the output,
+  or while the camera's formats are unknown (`orientationNeedsEncode`).
+- While live, `LiveSummaryStrip` adds the camera mode the engine opened
+  (`active_encode.capture.active_source`) on its own line when it differs from
+  the output, e.g. "Camera 1080x1920 at 30 fps" under a 2160p stream. The
+  engine's exact rate reads as its setting (60000/1001 is 59.94), and network
+  inputs and standby add nothing. The idle preview shows `orientationUnavailable` for the engine's
+  `source-orientation-unavailable`; saving another choice redials it.
+
 #### The Audio card's mixer [EXISTS]
 
 - A saved input that is unplugged or belongs to another network source stays in

@@ -16,6 +16,7 @@ import {
 	configChangePhaseSchema,
 	inputModeSchema,
 	mediaClassSchema,
+	pictureShapeSchema,
 	previewEncodeModeSchema,
 	previewTierSchema,
 	sessionAudioSchema,
@@ -34,6 +35,7 @@ export const startParamsSchema = cerastreamConfigSchema.extend({
 export type StartParams = z.infer<typeof startParamsSchema>;
 
 export const startResultSchema = z.object({
+	locked_size: z.string().optional(), // 0.35.0: only when the request named picture_shape
 	session_id: z.string(),
 	state: streamStateSchema, // "starting" | "streaming"
 	attempt_id: startAttemptIdSchema.optional(),
@@ -451,6 +453,7 @@ export const getCapabilitiesResultSchema = z.object({
 	preview: previewAvailabilitySchema.optional(), // preview-server availability (unbound vs down)
 	network_embedded_audio: z.boolean().optional(), // engine routes network-ingest embedded audio to the mux
 	features: z.array(z.string()).optional(), // named engine features (e.g. "video-passthrough") for fail-closed negotiation
+	// 0.34.0 (`prepare-start-fence`): this socket's one Prepare key; null once claimed or fenced.
 	prepare_handle: prepareHandleSchema.nullable().optional(),
 	pixel_paths: z.literal('silicon-only').optional(),
 });
@@ -482,6 +485,8 @@ export const changeConfigParamsSchema = z
 		input_mode: captureDeviceKindSchema.nullable().optional(), // null restores defaults; absent retains
 		composition: compositionConfigSchema.nullable().optional(),
 		failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+		// 0.35.0: a new shape locks a new size; `locked_size` is refused here, Start only.
+		picture_shape: pictureShapeSchema.optional(),
 	})
 	.refine(
 		({ stream_id, attempt_id, receipt, ...delta }) =>
@@ -495,6 +500,7 @@ export type ChangeConfigParams = z.infer<typeof changeConfigParamsSchema>;
 // Tier-1 error means the transaction never started, so a caller can tell
 // "nothing happened" from "something happened and here is what".
 export const changeConfigResultSchema = z.object({
+	locked_size: z.string().optional(), // 0.35.0: the size this terminal left on air, for a shaped stream
 	attempt_id: z.string(), // correlates with every config-change event of the attempt
 	phase: configChangePhaseSchema, // the TERMINAL phase reached
 	state: streamStateSchema, // engine state at the reply: streaming after applied/reverted, idle after rollback_failed; stopping or idle once a Stop retired the stream
@@ -510,6 +516,31 @@ export type ChangeConfigResult = z.infer<typeof changeConfigResultSchema>;
  * `REASON_TEARDOWN_TIMEOUT`; consumers render it distinctly.
  */
 export const REASON_TEARDOWN_TIMEOUT = 'teardown_timeout' as const;
+
+/**
+ * `error.data.reason` beside `cerastream.params.invalid` (0.35.0): a vertical or
+ * matched picture was asked for together with a two-camera layout. Refused
+ * before Start or before a live replacement tears anything down.
+ */
+export const SHAPE_UNSUPPORTED_WITH_COMPOSITION = 'shape-unsupported-with-composition' as const;
+/**
+ * `error.data.reason` beside `cerastream.params.invalid` (0.35.0): match the feed
+ * found no picture to measure within its read deadline. Also a rollback reason.
+ */
+export const NO_PICTURE_TO_MATCH = 'no-picture-to-match' as const;
+/**
+ * `error.data.reason` beside `cerastream.params.invalid`: a `change-config`
+ * would rebuild a stream whose SRT input has no video. Refused before anything is
+ * torn down; the change can be sent again once the publisher is back.
+ */
+export const SRT_INPUT_UNAVAILABLE = 'srt-input-unavailable' as const;
+/**
+ * `error.data.reason` beside `cerastream.params.invalid` (0.36.0), and the idle
+ * preview's `preview-error` reason: the selected camera's format has no mode in
+ * the requested orientation within the requested ceilings. Never retried as
+ * another shape.
+ */
+export const SOURCE_ORIENTATION_UNAVAILABLE = 'source-orientation-unavailable' as const;
 
 // ---- change receipts (change-receipt, additive) ----
 // A change-config with `receipt: true`, `stream_id` and `attempt_id` keeps its
@@ -534,6 +565,7 @@ export type ChangeReceiptKey = z.infer<typeof changeReceiptKeySchema>;
 export const changeReceiptSchema = z.discriminatedUnion('status', [
 	z.object({
 		status: z.literal('settled'),
+		locked_size: z.string().optional(), // 0.35.0: as the settled reply carried it
 		phase: configChangePhaseSchema.exclude(['applying']),
 		reason: z.string().optional(),
 	}),

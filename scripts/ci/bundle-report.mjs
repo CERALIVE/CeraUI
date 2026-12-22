@@ -118,14 +118,16 @@ const SPA_BASELINE = {
 // across 10 locales: roughly 32 further keys, comfortably clear of the 43 B of
 // build nondeterminism observed between this measurement and CI's own, and far
 // too small to absorb another feature-scale surface. #662 adds an approved
-// 2 KiB to both absolute ceilings (TD-spa-i18n-catalog-size); #784 adds 2 more.
-const SPA_TOTAL_ABSOLUTE_HEADROOM = 21 * KIB;
+// 2 KiB to both absolute ceilings (TD-spa-i18n-catalog-size); #784 adds 2 more
+// and #806 one. #928 (picture shape and camera orientation, 33 texts in ten
+// locales) adds an approved 7 KiB here and 6 KiB to the precache.
+const SPA_TOTAL_ABSOLUTE_HEADROOM = 28 * KIB;
 
 // The precache aggregate's binding constraint, added 2026-09-04 for exactly the
 // reason the total has one: re-deriving it under the 1.12 ratio alone would
 // release ~135 KiB of unearned headroom, 20x the growth that forced the
-// re-derivation. Same allowance as the total.
-const SPA_PRECACHE_ABSOLUTE_HEADROOM = 21 * KIB;
+// re-derivation. Raised together with the total.
+const SPA_PRECACHE_ABSOLUTE_HEADROOM = 27 * KIB;
 
 // The baselines a tracked, accepted regression displaced, newest last. Kept so a
 // budget above can never read as "the size it has always been", and re-stated on
@@ -228,6 +230,12 @@ const FEDERATION_BASELINE = {
 	'encoder.js': 22_713,
 	'audio.js': 7_753,
 	'InfoPopover.js': 6_104,
+	// ComingSoon, shared by Audio and Server, rode inside the InfoPopover chunk
+	// above until the encoder dialog's picture shape help also used InfoPopover;
+	// Rollup then folded InfoPopover into toast-host.js, under that file's own
+	// ceiling, and left ComingSoon as its own chunk. Measured 2026-12-21 at 924 B;
+	// InfoPopover keeps its 6,104 B ceiling should it split out again.
+	'ComingSoon.js': 924,
 	'input.js': 3_845,
 	// Shared by Audio and Encoder since before main 0e16840e; not a catalog split.
 	// Measured with the compact federation output (all other ceilings unchanged).

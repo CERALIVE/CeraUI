@@ -2,6 +2,7 @@ import type { PipelineOverrideField } from "@ceraui/rpc";
 import type {
 	CompositionConfig,
 	InputMode,
+	SourceOrientation,
 	StreamingSetConfigInput,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
@@ -24,6 +25,7 @@ const APPLY_NOW_FIELDS = [
 	"video_codec",
 	"input_mode",
 	"composition",
+	"picture_shape",
 ] as const;
 
 /** Every field a held change commits when the engine answers. */
@@ -54,6 +56,8 @@ type StageApplyNowFieldsInput = {
 		| Extract<ResolveSourceRoutingResult, { ok: true }>
 		| undefined;
 	readonly inputMode: InputMode | undefined;
+	/** The camera orientation this save leaves saved; a change to it is cleared with the source. */
+	readonly sourceOrientation?: SourceOrientation | undefined;
 	readonly sources: readonly StreamSource[];
 	/** Overrides the destination pipeline cannot honor; the candidate clears them. */
 	readonly derivedClears: readonly PipelineOverrideField[];
@@ -71,6 +75,7 @@ export function stageApplyNowFields({
 	config,
 	sourceRouting,
 	inputMode,
+	sourceOrientation,
 	sources,
 	derivedClears,
 	runningComposition,
@@ -119,6 +124,15 @@ export function stageApplyNowFields({
 						composition: runningComposition,
 						saved_composition: input.composition,
 					}),
+		...(input.picture_shape === undefined
+			? {}
+			: { picture_shape: input.picture_shape }),
+		// Saved, never sent: a camera change drops the orientation only once the
+		// engine has taken the new camera, as it does the format.
+		...(sourceOrientation === undefined &&
+		config.source_orientation !== undefined
+			? { source_orientation: null }
+			: {}),
 		// Routed from the source or the mode: it moves only with them.
 		...(input.pipeline === undefined ? {} : { pipeline: input.pipeline }),
 		...(sourceRouting === undefined
@@ -143,6 +157,9 @@ export function stageApplyNowFields({
 		...(config.input_mode === undefined
 			? {}
 			: { input_mode: config.input_mode }),
+		...(config.picture_shape === undefined
+			? {}
+			: { picture_shape: config.picture_shape }),
 		...(config.pipeline === undefined ? {} : { pipeline: config.pipeline }),
 		...(config.selected_video_input === undefined
 			? {}

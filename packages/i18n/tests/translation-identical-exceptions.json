@@ -239,6 +239,11 @@
 		"locales": ["de", "es", "fr", "pt-BR"],
 		"reason": "es live.encoder.route.reason.passthrough-off reads \"El passthrough está desactivado en la configuración guardada.\"; fr live.encoder.route.reason.passthrough-off reads \"Le passthrough est désactivé dans les réglages enregistrés.\" de live.encoder.route.reason.passthrough-off reads \"Passthrough ist in den gespeicherten Einstellungen ausgeschaltet.\"; pt-BR live.encoder.route.reason.passthrough-off reads \"O passthrough está desativado nas configurações salvas.\", keeping the term untranslated."
 	},
+	"live.encoder.pictureShape.vertical": {
+		"value": "Vertical",
+		"locales": ["es", "fr", "pt-BR"],
+		"reason": "\"Vertical\" is the Spanish, French and Portuguese word for this orientation; es live.encoder.pictureShape.hint reads \"Vertical es 9:16\", fr reads \"Vertical correspond au 9:16\" and pt-BR reads \"Vertical é 9:16\"."
+	},
 	"live.encoder.probedCapAudio": {
 		"value": "Audio",
 		"locales": ["de", "es", "fr"],
@@ -404,10 +409,25 @@
 		"locales": ["de", "fr"],
 		"reason": "\"Format\" is the German and French word; de live.source.modeApplyNote reads \"Ein Formatwechsel startet die Aufnahme beim nächsten Livegang neu.\" and fr live.source.modeApplyNote reads \"Changer de format relance la capture au moment de passer en direct.\""
 	},
+	"live.source.orientation.label": {
+		"value": "Orientation",
+		"locales": ["fr"],
+		"reason": "French \"Orientation\" is the French word for this setting; fr live.source.orientation.unavailable reads \"Ce format de la caméra n'a aucun mode dans cette orientation.\""
+	},
+	"live.source.orientation.portrait": {
+		"value": "Portrait",
+		"locales": ["fr"],
+		"reason": "French \"Portrait\" is the French term for the tall orientation, paired with \"Paysage\"; fr live.source.orientation.formatNoPortrait reads \"Ce format n'a pas de mode portrait.\""
+	},
 	"live.streamingActive": {
 		"value": "Streaming",
 		"locales": ["de"],
 		"reason": "de hud.announceStreamStarted reads \"Streaming gestartet\" and systemLogs.source.engine reads \"Streaming-Engine\"."
+	},
+	"live.summary.verticalResolution": {
+		"value": "{resolution} vertical",
+		"locales": ["es", "fr", "pt-BR"],
+		"reason": "Resolution placeholder followed by the Spanish, French and Portuguese adjective vertical, the same word as live.encoder.pictureShape.vertical in each listed catalog."
 	},
 	"live.title": {
 		"value": "Live",

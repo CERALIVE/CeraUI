@@ -233,6 +233,72 @@ const CAPS_FULL_DEVICE_MODES = {
 	},
 } satisfies MockDeviceModes;
 
+// The pocket3 scenario: the default HDMI + RØDE devices PLUS a DJI Osmo Pocket 3
+// whose H.264 format offers both orientations (4K only in landscape, at most
+// 30 fps) and whose MJPEG format is landscape only, so the orientation choice
+// shows for one format and the other format is the one Portrait cannot use.
+const POCKET3_DEVICE_MODES = {
+	...DEFAULT_DEVICE_MODES,
+	pocket3: {
+		kind: "uvc_h264",
+		modes: [
+			{
+				width: 3840,
+				height: 2160,
+				framerates: [24, 25, 30],
+				media_type: "video/x-h264",
+			},
+			{
+				width: 1920,
+				height: 1080,
+				framerates: [25, 30, 60],
+				media_type: "video/x-h264",
+			},
+			{
+				width: 1080,
+				height: 1920,
+				framerates: [25, 30],
+				media_type: "video/x-h264",
+			},
+			{
+				width: 1920,
+				height: 1080,
+				framerates: [30, 60],
+				media_type: "image/jpeg",
+			},
+			{
+				width: 1280,
+				height: 720,
+				framerates: [30],
+				media_type: "image/jpeg",
+			},
+		],
+	},
+} satisfies MockDeviceModes;
+
+// The feed-4x3 scenario: the default HDMI input plus the RØDE dongle carrying a
+// 4:3 picture, so a match-feed Start locks a size no fixed shape has.
+const FEED_4X3_DEVICE_MODES = {
+	...DEFAULT_DEVICE_MODES,
+	usb: {
+		kind: "uvc_h264",
+		modes: [
+			{
+				width: 1440,
+				height: 1080,
+				framerates: [30],
+				media_type: "video/x-h264",
+			},
+			{
+				width: 960,
+				height: 720,
+				framerates: [30],
+				media_type: "video/x-h264",
+			},
+		],
+	},
+} satisfies MockDeviceModes;
+
 // Realistic per-device display names keyed by list-devices input_id. Consumed ONLY
 // by the streaming provider's expandDeviceModes() to name the list-devices result
 // (the device_modes fold drops display_name entirely — a group is {kind, modes}).
@@ -249,6 +315,11 @@ export const DEFAULT_DEVICE_DISPLAY_NAMES: Record<string, string> = {
 export const CAPS_FULL_DEVICE_DISPLAY_NAMES: Record<string, string> = {
 	...DEFAULT_DEVICE_DISPLAY_NAMES,
 	usb2: "Magewell USB Capture HDMI 4K+",
+};
+
+export const POCKET3_DEVICE_DISPLAY_NAMES: Record<string, string> = {
+	...DEFAULT_DEVICE_DISPLAY_NAMES,
+	pocket3: "DJI Osmo Pocket 3",
 };
 
 // ─── Builders ────────────────────────────────────────────────────────────────
@@ -369,6 +440,21 @@ export function buildMockCapsFullDeviceModes(
 		...structuredClone(CAPS_FULL_DEVICE_MODES),
 		...overrides,
 	});
+}
+
+/** Build the pocket3 `device_modes` map (HDMI + RØDE + a Pocket 3 with both orientations). */
+export function buildMockPocket3DeviceModes(
+	overrides: MockDeviceModes = {},
+): MockDeviceModes {
+	return mockDeviceModesSchema.parse({
+		...structuredClone(POCKET3_DEVICE_MODES),
+		...overrides,
+	});
+}
+
+/** Build the feed-4x3 `device_modes` map (HDMI + a RØDE carrying a 4:3 picture). */
+export function buildMockFeed4x3DeviceModes(): MockDeviceModes {
+	return mockDeviceModesSchema.parse(structuredClone(FEED_4X3_DEVICE_MODES));
 }
 
 const DEFAULT_STREAM_SOURCE = {

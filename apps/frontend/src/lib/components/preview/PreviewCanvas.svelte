@@ -257,7 +257,9 @@ function configureWebCodecs(msg: {
 	coded_height?: number;
 }): void {
 	if (!supportsWebCodecs) return;
-	sawKeyframe = false;
+	// A second config on the same socket (the program changed size) replaces the
+	// decoder: the old one must not paint a late frame at the old size.
+	releaseDecoders();
 	decoder = new VideoDecoder({
 		output: (frame) => paintFrame(frame),
 		error: () => {
@@ -278,6 +280,7 @@ function configureWebCodecs(msg: {
 
 function configureMse(msg: { mime?: string; init_segment?: string }): void {
 	if (!supportsMse || !msg.mime || !videoEl) return;
+	releaseDecoders();
 	mediaSource = new MediaSource();
 	mediaObjectUrl = URL.createObjectURL(mediaSource);
 	videoEl.src = mediaObjectUrl;
@@ -817,9 +820,15 @@ function scheduleReconnect(): void {
 
 function resetMedia(): void {
 	teardownWebrtc();
-	sawKeyframe = false;
 	rmsDb = [];
 	peakDb = [];
+	releaseDecoders();
+}
+
+// The WebCodecs decoder and MSE source of the current configuration, and the
+// media queued for them. A new configuration waits for its own keyframe.
+function releaseDecoders(): void {
+	sawKeyframe = false;
 	pendingSegments.length = 0;
 	try {
 		if (decoder && decoder.state !== 'closed') decoder.close();
@@ -984,36 +993,45 @@ function isSessionActive(s: PreviewStatus): boolean {
 	return s === 'connecting' || s === 'reconnecting' || s === 'waiting' || s === 'live';
 }
 
-// Baseline for the applied-source follow effect: only a genuine CHANGE to the
-// broadcast-confirmed config.source (never the initial value) restarts the dial.
-let appliedSource: string | undefined;
-let appliedSourceTracked = false;
+// Baseline for the applied-source follow effect: only a genuine CHANGE to what the
+// broadcast-confirmed config opens (never the initial value) restarts the dial.
+let applied:
+	| { source: string | undefined; orientation: string | undefined; request: string }
+	| undefined;
 
-// Follow only the APPLIED (broadcast-confirmed) config.source, not a pending pick.
-// Restart an active dial, or unblock an enabled preview that was waiting for a source.
+// Follow only the APPLIED (broadcast-confirmed) config.source and its camera
+// orientation, not a pending pick. Restart an active dial, or unblock an enabled
+// preview that was waiting for a source or for a mode in the saved orientation.
 $effect(() => {
-	const source = getConfig()?.source;
+	const config = getConfig();
+	const source = config?.source;
+	const orientation = config?.source_orientation;
+	// What the backend asks the camera for with an orientation: a change to any of it
+	// can answer the engine's "no mode in this orientation".
+	const request = [orientation, config?.input_mode, config?.resolution, config?.framerate].join();
 	untrack(() => {
-		if (!appliedSourceTracked) {
-			appliedSourceTracked = true;
-			appliedSource = source;
-			return;
-		}
-		if (source === appliedSource) return;
-		appliedSource = source;
-		if (!enabled) return;
-		if (recovering) {
+		const before = applied;
+		applied = { source, orientation, request };
+		if (before === undefined || !enabled) return;
+		const sourceChanged = source !== before.source;
+		if (sourceChanged && recovering) {
 			closeReason = recovering;
 			recovering = null;
 			return;
 		}
-		if (source !== undefined && closeReason === 'noSourceApplied') {
+		if (
+			(closeReason === 'noSourceApplied' && sourceChanged && source !== undefined) ||
+			(closeReason === 'orientationUnavailable' && (sourceChanged || request !== before.request))
+		) {
 			resetLadder();
 			// The availability effect owns the dial once this band clears.
 			closeReason = null;
 			return;
 		}
-		if (!isSessionActive(status)) return;
+		// A cleared orientation is no restart of its own: it leaves with its camera, in
+		// the frame after the one that named the new source.
+		const orientationChanged = orientation !== undefined && orientation !== before.orientation;
+		if (!(sourceChanged || orientationChanged) || !isSessionActive(status)) return;
 		// A new source retries from the top of the ladder (WebRTC first).
 		resetLadder();
 		// stop()/start() each bump the connection generation, so an in-flight mint
@@ -1120,6 +1138,11 @@ const unavailableBand = $derived.by(() => {
 			return { title: m["live.preview.unavailable.pipelineFailed.title"](), body: m["live.preview.unavailable.pipelineFailed.body"]() };
 		case 'passthroughActive':
 			return { title: m["live.preview.unavailable.passthroughActive.title"](), body: m["live.preview.unavailable.passthroughActive.body"]() };
+		case 'orientationUnavailable':
+			return {
+				title: m["live.preview.unavailable.orientationUnavailable.title"](),
+				body: m["live.preview.unavailable.orientationUnavailable.body"](),
+			};
 		case 'pausedHidden':
 			return { title: m["live.preview.unavailable.pausedHidden.title"](), body: m["live.preview.unavailable.pausedHidden.body"]() };
 		default:

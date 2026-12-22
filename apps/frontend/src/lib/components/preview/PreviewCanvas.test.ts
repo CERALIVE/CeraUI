@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	resetHarnessConfig,
 	setCameras,
+	setHarnessCapture,
 	setHarnessSource,
 } from "../../../tests/fixtures/preview-config-harness.svelte";
 import PreviewCanvas from "./PreviewCanvas.svelte";
@@ -430,6 +431,56 @@ describe("PreviewCanvas", () => {
 		);
 	});
 
+	it("a second codec-config on the same socket turns the open preview tall: old decoder closed, canvas resized", async () => {
+		const decoders: Array<{ config?: unknown; closed: boolean }> = [];
+		vi.stubGlobal(
+			"VideoDecoder",
+			class {
+				state = "unconfigured";
+				record: { config?: unknown; closed: boolean } = { closed: false };
+				constructor() {
+					decoders.push(this.record);
+				}
+				configure(config: unknown): void {
+					this.state = "configured";
+					this.record.config = config;
+				}
+				decode(): void {}
+				close(): void {
+					this.state = "closed";
+					this.record.closed = true;
+				}
+			},
+		);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		const { container, getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		const ws = FakeWebSocket.instances.at(-1);
+		ws?.onopen?.({});
+		const config = (width: number, height: number) => ({
+			data: JSON.stringify({
+				type: "codec-config",
+				tier: "webcodecs",
+				codec: "avc1.42001f",
+				coded_width: width,
+				coded_height: height,
+			}),
+		});
+
+		ws?.onmessage?.(config(640, 360));
+		ws?.onmessage?.(config(360, 640));
+		await tick();
+
+		expect(FakeWebSocket.instances).toHaveLength(1);
+		expect(decoders.map((decoder) => decoder.closed)).toEqual([true, false]);
+		expect(decoders[1]?.config).toMatchObject({
+			codedWidth: 360,
+			codedHeight: 640,
+		});
+		const canvas = container.querySelector("canvas");
+		expect([canvas?.width, canvas?.height]).toEqual([360, 640]);
+	});
+
 	it("falls back to the unsupported message when no codec path exists", async () => {
 		for (const target of [window, globalThis] as Record<string, unknown>[]) {
 			delete target.VideoDecoder;
@@ -694,6 +745,7 @@ describe("PreviewCanvas", () => {
 		["device-busy", "deviceBusy"],
 		["pipeline-failed", "pipelineFailed"],
 		["passthrough-active", "passthroughActive"],
+		["source-orientation-unavailable", "orientationUnavailable"],
 	] as const) {
 		it(`renders a distinct band for the engine preview-error frame '${reason}'`, async () => {
 			vi.stubGlobal("VideoDecoder", DecoderStub);
@@ -1020,6 +1072,87 @@ describe("PreviewCanvas", () => {
 		await tick();
 		expect(getByTestId("preview").getAttribute("data-status")).toBe("waiting");
 	});
+
+	it("redials an open preview once when another camera orientation is saved", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		setHarnessSource("pocket3");
+
+		const { getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		const first = FakeWebSocket.instances[0];
+		assert(first);
+		goLive(first);
+		await tick();
+
+		setHarnessCapture({ source_orientation: "portrait" });
+		await flush();
+		expect(first.readyState).toBe(3);
+		expect(FakeWebSocket.instances).toHaveLength(2);
+
+		// The same choice echoed again, or an output setting, opens nothing new.
+		setHarnessCapture({ source_orientation: "portrait", resolution: "720p" });
+		await flush();
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
+	});
+
+	it("redials once for another camera, though its cleared orientation arrives in a second frame", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		setHarnessSource("pocket3");
+		setHarnessCapture({ source_orientation: "portrait" });
+
+		const { getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		goLive(FakeWebSocket.instances[0]);
+		await tick();
+
+		setHarnessSource("hdmi");
+		await flush();
+		setHarnessCapture({});
+		await flush();
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
+	});
+
+	for (const [change, next] of [
+		["the other orientation", { source_orientation: "landscape" }],
+		["another format", { source_orientation: "portrait", input_mode: "mjpeg" }],
+		[
+			"another resolution",
+			{ source_orientation: "portrait", resolution: "1080p" },
+		],
+		["another frame rate", { source_orientation: "portrait", framerate: 30 }],
+	] as const) {
+		it(`leaves the orientation-unavailable band and redials once ${change} is saved`, async () => {
+			vi.stubGlobal("VideoDecoder", DecoderStub);
+			vi.stubGlobal("WebSocket", FakeWebSocket);
+			setHarnessSource("pocket3");
+			setHarnessCapture({ source_orientation: "portrait" });
+
+			const { getByTestId, queryByTestId } = render(PreviewCanvas);
+			await turnOn(getByTestId);
+			FakeWebSocket.instances[0]?.onopen?.({});
+			FakeWebSocket.instances[0]?.onmessage?.({
+				data: JSON.stringify({
+					type: "preview-error",
+					reason: "source-orientation-unavailable",
+				}),
+			});
+			await tick();
+			expect(
+				getByTestId("preview-unavailable").getAttribute("data-reason"),
+			).toBe("orientationUnavailable");
+
+			setHarnessCapture(next);
+			await flush();
+
+			expect(queryByTestId("preview-unavailable")).toBeNull();
+			expect(FakeWebSocket.instances).toHaveLength(2);
+		});
+	}
 
 	it("dials exactly one live socket on a rapid double source change with a delayed mint (double-dial guard)", async () => {
 		// Controllable mint: capture each resolver so a restart lands while a mint is

@@ -352,6 +352,10 @@ export const activeEncodeSchema = z.object({
 	// Engine-owned capture resilience state. Compose the producer schema so CeraUI
 	// cannot silently strip a future published capture-status field.
 	capture: captureStatusSchema.optional(),
+	// The running shape and the smallest tier holding `resolution` (cerastream
+	// 0.35.0), only on a stream that chose a shape. Open strings, as on the wire.
+	picture_shape: z.string().optional(),
+	tier: z.string().optional(),
 	codec: z.string(),
 	resolution: z.string(),
 	framerate: z.number(),

@@ -30,6 +30,8 @@
   • `normalizeValue` (StreamingUtils) clamps/steps the bitrate before commit.
   • On save the live bitrate is applied via `updateMaxBitrate` (no-op unless
     streaming); `onSave` sends the changed settings to the caller to persist.
+    A live picture-shape Apply leaves its bitrate to the caller, which sends it
+    only once the device accepts the change.
   • The compact `PreviewCanvas` stays mounted (#72) — it owns its own socket and
     tears down on dialog close.
   • RTL-safe (logical spacing), reduced-motion inherits AppDialog suppression, and
@@ -38,6 +40,7 @@
 <script module lang="ts">
 import type {
 	Framerate,
+	PictureShape,
 	Resolution,
 	StreamingSetConfigInput,
 	VideoCodec,
@@ -48,11 +51,16 @@ import type { BalancerAlgorithm } from '$lib/streaming/outputFormat';
 
 export type FailoverRatePolicy = NonNullable<StreamingSetConfigInput['failover_rate_policy']>;
 
+// The engine opens the saved camera orientation (cerastream 0.36.0). Local for the
+// same reason as the tokens below.
+const SOURCE_ORIENTATION_FEATURE = 'source-orientation';
 // The `get-capabilities.features` token (cerastream `ENGINE_FEATURES`) gating
 // the backup-camera policy selector. Kept local so the federated bundle stays
 // self-contained: importing the live-cockpit helper here would fold it into the
 // dialog's shared chunk.
 const FAILOVER_RATE_POLICY_FEATURE = 'failover-rate-policy';
+// The engine takes `picture_shape` (cerastream 0.35.0). Local for the same reason.
+const PICTURE_SHAPE_FEATURE = 'picture-shape';
 
 export interface EncoderConfig {
 	// Legacy field: the encoder dialog is pure encoding and no longer selects or
@@ -80,6 +88,9 @@ export interface EncoderConfig {
 	// the draft ONLY when the engine advertised the feature and the dialog
 	// offered the choice; absent otherwise so no policy is written blind.
 	failoverRatePolicy?: FailoverRatePolicy;
+	// The program's shape. OUT only when the engine advertises the feature and the
+	// operator picked another one; IN it seeds a hosted mount.
+	pictureShape?: PictureShape;
 	// The operator's EXPLICIT apply-now choice for a restart-requiring edit made
 	// mid-stream. Absent/false is the unchanged "apply on next start" default —
 	// a mid-broadcast restart is never implied by the save alone.
@@ -89,7 +100,7 @@ export interface EncoderConfig {
 
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { intersectCaps } from '@ceraui/rpc';
+import { effectivePictureShape, intersectCaps } from '@ceraui/rpc';
 import {
 	type ActiveEncode,
 	BITRATE_DEFAULT_MIN,
@@ -103,13 +114,17 @@ import {
 	Cable,
 	Columns3,
 	Cpu,
+	Proportions,
 	Radio,
+	RectangleHorizontal,
+	RectangleVertical,
 	Usb,
 	Video,
 	Zap,
 } from '@lucide/svelte';
 
 import AppliesNextStart from '$lib/components/custom/AppliesNextStart.svelte';
+import InfoPopover from '$lib/components/custom/InfoPopover.svelte';
 import LabeledSlider from '$lib/components/custom/LabeledSlider.svelte';
 import LabeledSwitch from '$lib/components/custom/LabeledSwitch.svelte';
 import AppDialog from '$lib/components/dialogs/AppDialog.svelte';
@@ -151,12 +166,14 @@ import {
 	governingInputMode,
 	inputModeLabelKey,
 } from '$lib/streaming/capture-modes';
+import { bitrateAwaitsShapeApply } from '$lib/streaming/encoderConfig';
 import {
 	automaticCodec,
 	cameraStreamOffered,
 	codecLabel,
 	expectedOutputCodec,
 	manualCodecs,
+	orientationNeedsEncode,
 	type RouteOutcome,
 	resolveRoute,
 	routeCopy,
@@ -183,6 +200,11 @@ interface Props {
 	 * undefined. Additive-optional: a device mount leaves it unset.
 	 */
 	capabilities?: CapabilitiesMessage;
+	/**
+	 * Host-supplied saved layout for a federated mount, which has no device config
+	 * subscription. Additive-optional: a device mount leaves it unset.
+	 */
+	composition?: StreamingSetConfigInput['composition'];
 	/** The engine's realized encode while live; the route line reads it. */
 	activeEncode?: ActiveEncode | null;
 	/**
@@ -197,6 +219,7 @@ let {
 	config,
 	onSave,
 	capabilities: capabilitiesOverride,
+	composition: compositionOverride,
 	activeEncode = null,
 	onResetPassthrough,
 }: Props = $props();
@@ -217,6 +240,19 @@ const failoverPolicyOffered = $derived(
 	capabilities?.features?.includes(FAILOVER_RATE_POLICY_FEATURE) === true,
 );
 const cameraOffered = $derived(cameraStreamOffered(capabilities));
+// FAIL-CLOSED like the policy above: no token, no control, nothing saved blind.
+const pictureShapeOffered = $derived(
+	capabilities?.features?.includes(PICTURE_SHAPE_FEATURE) === true,
+);
+// Two cameras need widescreen: the engine refuses any other shape beside them.
+const twoCameras = $derived(
+	(compositionOverride === undefined ? savedConfig?.composition : compositionOverride) != null,
+);
+const PICTURE_SHAPES = [
+	{ shape: 'widescreen', icon: RectangleHorizontal },
+	{ shape: 'vertical', icon: RectangleVertical },
+	{ shape: 'match-feed', icon: Proportions },
+] as const;
 const platformCaps = $derived(capabilities?.platform ?? platformCapsForHardware(hardware));
 // Bitrate clamps to the board's real window (encoder.bitrate_range), falling
 // back to the schema-wide range only until the contract arrives.
@@ -282,6 +318,20 @@ let resettingPassthrough = $state(false);
 // unconfigured board seeds there rather than onto an unstated choice.
 let localFailoverPolicy = $state<FailoverRatePolicy>('retime');
 
+// Nothing saved reads as widescreen, the shape every stream had before this choice.
+// The dialog shows the shape the stream runs: a saved choice the engine or the
+// layout cannot run stays saved, and an untouched Save does not rewrite it.
+function runningPictureShape(saved: PictureShape | undefined): PictureShape {
+	return effectivePictureShape(saved, { takesShape: pictureShapeOffered, twoCameras });
+}
+let localPictureShape = $state<PictureShape>('widescreen');
+let seededPictureShape = $state<PictureShape>('widescreen');
+
+function setPictureShape(shape: PictureShape): void {
+	if (shape !== 'widescreen' && twoCameras) return;
+	localPictureShape = shape;
+}
+
 // Whether the last bitrate commit was snapped into the board window (drives the
 // inline "adjusted to the supported range" notice).
 let bitrateClamped = $state(false);
@@ -319,6 +369,7 @@ function seedDraft(fromSaved: boolean): void {
 		localOverlay = savedConfig?.bitrate_overlay ?? false;
 		seedFormat();
 		localFailoverPolicy = savedConfig?.failover_rate_policy ?? 'retime';
+		localPictureShape = runningPictureShape(savedConfig?.picture_shape);
 	} else {
 		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
 			resolution: config?.resolution ?? savedConfig?.resolution,
@@ -330,7 +381,9 @@ function seedDraft(fromSaved: boolean): void {
 		seedFormat();
 		localFailoverPolicy =
 			config?.failoverRatePolicy ?? savedConfig?.failover_rate_policy ?? 'retime';
+		localPictureShape = runningPictureShape(config?.pictureShape ?? savedConfig?.picture_shape);
 	}
+	seededPictureShape = localPictureShape;
 	seededResolution = localResolution;
 	seededFramerate = localFramerate;
 	seededBitrate = localBitrate;
@@ -389,6 +442,17 @@ const route = $derived(
 		passthrough: localPassthrough,
 		cameraStreamOffered: cameraOffered,
 		source: activeSource,
+		pictureShape: runningPictureShape(localPictureShape),
+		twoCameras,
+		captureEncodes: orientationNeedsEncode({
+			source: activeSource,
+			saved: savedConfig?.source_orientation,
+			takesOrientation: capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+			inputMode: savedConfig?.input_mode,
+			resolution: localResolution,
+			framerate: localFramerate,
+			pictureShape: runningPictureShape(localPictureShape),
+		}),
 		activeEncode: isStreaming ? activeEncode : null,
 	}),
 );
@@ -488,6 +552,9 @@ const resolutionAppliesNextStart = $derived(
 const framerateAppliesNextStart = $derived(
 	appliesOnNextStart('framerate', isStreaming, localFramerate !== seededFramerate),
 );
+const pictureShapeAppliesNextStart = $derived(
+	appliesOnNextStart('picture_shape', isStreaming, localPictureShape !== seededPictureShape),
+);
 
 // A restart-requiring edit while live is the ONLY case that gets a choice. The
 // default stays 'nextStart' so a save can never surprise a live broadcast.
@@ -495,6 +562,7 @@ const choiceRequired = $derived(
 	restartChoiceRequired(isStreaming, [
 		...(localResolution !== seededResolution ? ['resolution'] : []),
 		...(localFramerate !== seededFramerate ? ['framerate'] : []),
+		...(localPictureShape !== seededPictureShape ? ['picture_shape'] : []),
 	]),
 );
 let applyMode = $state<'nextStart' | 'now'>('nextStart');
@@ -615,10 +683,13 @@ function handleSave() {
 		...(failoverPolicyOffered && localFailoverPolicy !== seededFailoverPolicy
 			? { failoverRatePolicy: localFailoverPolicy }
 			: {}),
+		...(pictureShapeOffered && localPictureShape !== seededPictureShape
+			? { pictureShape: localPictureShape }
+			: {}),
 		applyNow: choiceRequired && applyMode === 'now',
 	};
 	// Apply a changed bitrate live; no-op unless currently streaming.
-	if (bitrateChanged) updateMaxBitrate(normalized, isStreaming);
+	if (bitrateChanged && !bitrateAwaitsShapeApply(next)) updateMaxBitrate(normalized, isStreaming);
 
 	// Notify LiveView so it can persist the selection via rpc.streaming.setConfig.
 	onSave?.(next);
@@ -1014,6 +1085,75 @@ function handleSave() {
 						: '\u2014'}
 				</span>
 			</div>
+
+			<!-- Picture shape, beside Resolution and for every source, network inputs
+			     included. Only an engine that advertises it gets the control (zero nodes
+			     otherwise). Beside two cameras every shape but widescreen stays visible,
+			     unavailable, with the reason on screen and tied to the option. On a phone
+			     Match the feed takes a row of its own, so no language is cut. -->
+			{#if pictureShapeOffered}
+				<div class="space-y-2" data-testid="encoder-picture-shape">
+					<div class="flex items-center justify-between gap-2">
+						<span class="inline-flex items-center gap-1 text-sm font-medium">
+							{m["live.encoder.pictureShape.title"]()}
+							<InfoPopover
+								body={m["live.encoder.pictureShape.tooltip"]()}
+								testId="picture-shape-info"
+								title={m["live.encoder.pictureShape.title"]()}
+							/>
+						</span>
+						<AppliesNextStart
+							show={pictureShapeAppliesNextStart}
+							label={m["live.encoder.appliesNextStart"]()}
+							data-testid="picture-shape-applies-next-start"
+						/>
+					</div>
+					<div
+						class="bg-card/40 grid grid-cols-2 gap-1.5 rounded-lg border p-1 sm:grid-cols-3"
+						aria-label={m["live.encoder.pictureShape.title"]()}
+						role="radiogroup"
+					>
+						{#each PICTURE_SHAPES as { shape, icon: ShapeIcon } (shape)}
+							{const checked = $derived(localPictureShape === shape)}
+							{const blocked = $derived(shape !== 'widescreen' && twoCameras)}
+							<!-- biome-ignore lint/a11y/useSemanticElements: Each shape stages localPictureShape through this text button, the dialog's segmented-radio pattern; a blocked option keeps its focus and announces its reason, which a disabled native radio cannot. -->
+							<button
+								type="button"
+								aria-checked={checked}
+								aria-describedby={blocked ? 'picture-shape-reason' : undefined}
+								aria-disabled={blocked ? 'true' : undefined}
+								class="flex min-h-[44px] items-center justify-center gap-2 rounded-md px-2 py-2 text-xs font-medium transition-colors last:col-span-2 motion-reduce:transition-none sm:last:col-span-1 {checked
+									? 'bg-primary/10 text-primary ring-primary ring-1'
+									: blocked
+										? 'text-muted-foreground cursor-not-allowed opacity-60'
+										: 'text-muted-foreground hover:bg-primary/5'}"
+								data-active={checked}
+								data-testid="picture-shape-{shape}"
+								onclick={() => setPictureShape(shape)}
+								role="radio"
+							>
+								<ShapeIcon aria-hidden={true} class="size-4 shrink-0" />
+								{m[`live.encoder.pictureShape.${shape}`]()}
+							</button>
+						{/each}
+					</div>
+					{#if twoCameras}
+						<p
+							class="text-muted-foreground text-xs"
+							data-testid="picture-shape-reason"
+							id="picture-shape-reason"
+						>
+							{m["live.encoder.pictureShape.needsOneCamera"]()}
+						</p>
+					{:else}
+						<p class="text-muted-foreground text-xs" data-testid="picture-shape-hint">
+							{localPictureShape === 'match-feed'
+								? m["live.encoder.pictureShape.matchFeedHint"]()
+								: m["live.encoder.pictureShape.hint"]()}
+						</p>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- Resolution: every rung is shown; rungs outside the capability-offered
 			     set render disabled (aria-disabled + reason title), never hidden. -->

@@ -1,0 +1,43 @@
+{
+  "pipeline": "h264_camlink_1080p",
+  "srt": {
+    "host": "relay.example.com",
+    "port": 8890,
+    "streamid": "publish/live/cera",
+    "latency_ms": 2000,
+    "latency_max_ms": 8000,
+    "reduced_packet_size": false,
+    "fec": "fec,layout:staircase,rows:10,cols:10,arq:onreq",
+    "receiver_supports_fec": true
+  },
+  "bitrate": {
+    "min_bitrate": 500,
+    "max_bitrate": 6000,
+    "balancer": "adaptive"
+  },
+  "input_id": "video0",
+  "resolution": "1920x1080",
+  "audio": {
+    "inputs": [
+      {
+        "input_id": "embedded",
+        "tracks": [
+          1,
+          2
+        ],
+        "gain_db": -12.5,
+        "mute": false,
+        "delay_ms": 250
+      }
+    ],
+    "backend": "pipewire",
+    "mode": "device",
+    "device": "usbaudio",
+    "codec": "opus",
+    "delay_ms": -120
+  },
+  "video_passthrough": "auto",
+  "failover_rate_policy": "retime",
+  "picture_shape": "vertical",
+  "locked_size": "1080x1920"
+}

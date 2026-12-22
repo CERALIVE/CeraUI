@@ -25,10 +25,11 @@
  * covers the pathological case where a later ladder change re-invalidates it.
  */
 
-import type { StreamSource } from "@ceraui/rpc";
+import { orientationDeliverable, type StreamSource } from "@ceraui/rpc";
 import { getConfig, saveConfig } from "../config.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { clampPersistedDeviceMode } from "./device-mode-guard.ts";
+import { resolveSourceIdentity } from "./sources.ts";
 
 /** Notification name (and persistent key) for the one-time clamp report. */
 export const CLAMPED_MODE_NOTIFICATION = "encoder-mode-clamped";
@@ -102,5 +103,34 @@ export function reconcilePersistedDeviceMode(
 			},
 		);
 	}
+	return true;
+}
+
+/**
+ * Drop a saved camera orientation the selected camera's governing format can no
+ * longer open (a replacement camera, a format it stopped offering), so it is
+ * neither shown nor sent. A camera that is away keeps it: an unknown never
+ * subtracts, and a replug of the same camera finds its choice again. The output
+ * settings are never touched. Returns whether the config changed.
+ */
+export function reconcilePersistedSourceOrientation(
+	sources: readonly StreamSource[],
+	persist: () => void = saveConfig,
+): boolean {
+	const config = getConfig();
+	const saved = config.source_orientation;
+	if (saved === undefined || config.source === undefined) return false;
+	const id = resolveSourceIdentity(
+		config.source,
+		sources,
+		config.last_seen_devices,
+		config.source_stable_id,
+	);
+	const source = sources.find((entry) => entry.id === id);
+	if (source === undefined || source.lost === true) return false;
+	if (orientationDeliverable(source, saved, config.input_mode) !== false)
+		return false;
+	config.source_orientation = undefined;
+	persist();
 	return true;
 }

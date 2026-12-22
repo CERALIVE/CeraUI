@@ -16,7 +16,11 @@ import type {
 	ResolvedAsrcReason,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
-import { AUDIO_SOURCE_AUTO, fromEngineResolution } from "@ceraui/rpc/schemas";
+import {
+	AUDIO_SOURCE_AUTO,
+	fromEngineResolution,
+	normalizeResolutionToRung,
+} from "@ceraui/rpc/schemas";
 
 import {
 	axisCeiling,
@@ -26,7 +30,7 @@ import {
 	scopeModesToMediaType,
 } from "$lib/components/streaming/ValidationAdapter";
 
-import { isCaptureStandby } from "./capture-failover";
+import { captureRate, isCaptureStandby } from "./capture-failover";
 
 /**
  * How the audio-source control should render:
@@ -600,6 +604,10 @@ export interface ActiveSummary {
 	sourceLabelKey?: string;
 	/** Display resolution — a token (`1080p`) when resolvable, else the raw `WxH`. */
 	resolution: string | undefined;
+	/** The live stream is vertical: its tier reads with the shape, never as a taller tier. */
+	vertical?: true;
+	/** The camera mode the engine opened, when it is not the output (a camera orientation, a backup). */
+	capture?: { resolution: string; framerate: number };
 	framerate: number | undefined;
 	/** Human codec label (`H.265`); undefined when neither engine nor config set one. */
 	codec: string | undefined;
@@ -661,6 +669,18 @@ function resolveSourceOrigin(
 	return findSourceById(sourceId, sources)?.origin;
 }
 
+/** The camera mode the engine opened, unless the output reads the same to an operator. */
+function cameraCapture(encode: ActiveEncode): ActiveSummary["capture"] {
+	const opened = encode.capture?.active_source;
+	if (opened === undefined) return undefined;
+	const resolution = `${opened.width}x${opened.height}`;
+	const framerate = captureRate(opened.framerate);
+	return resolution === encode.resolution &&
+		framerate === captureRate(encode.framerate)
+		? undefined
+		: { resolution, framerate };
+}
+
 /**
  * Derive the active-encode summary, preferring engine truth (`activeEncode`,
  * present only while streaming) over the saved `config` (idle). Pure and
@@ -694,10 +714,19 @@ export function deriveActiveSummary(
 				config?.pipeline)
 			: (config?.source ?? config?.selected_video_input ?? config?.pipeline);
 
+	// A shaped stream names its tier: 1080x1920 is 1080p vertical, never 1440p. A
+	// matched one names the size the engine locked, which no tier describes.
+	const tier =
+		activeEncode?.picture_shape === "match-feed"
+			? undefined
+			: activeEncode?.tier;
 	const resolution = live
-		? (fromEngineResolution(activeEncode?.resolution ?? "") ??
-			activeEncode?.resolution)
+		? tier !== undefined
+			? (normalizeResolutionToRung(tier) ?? tier)
+			: (fromEngineResolution(activeEncode?.resolution ?? "") ??
+				activeEncode?.resolution)
 		: config?.resolution;
+	const vertical = live && activeEncode?.picture_shape === "vertical";
 
 	const framerate = live ? activeEncode?.framerate : config?.framerate;
 
@@ -705,6 +734,10 @@ export function deriveActiveSummary(
 
 	const isNetworkSource =
 		resolveSourceOrigin(sourceId || undefined, sources) === "network";
+	const capture =
+		live && activeEncode && !standby && !isNetworkSource
+			? cameraCapture(activeEncode)
+			: undefined;
 	const inputCodecToken = live ? activeEncode?.input_codec : undefined;
 	const sessionTarget = activeEncode?.switch_targets?.find(
 		(target) => target.input_id === sourceId,
@@ -717,6 +750,8 @@ export function deriveActiveSummary(
 			? { sourceLabelKey: "settings.sources.test" }
 			: {}),
 		resolution: resolution || undefined,
+		...(vertical ? { vertical: true as const } : {}),
+		...(capture === undefined ? {} : { capture }),
 		framerate: typeof framerate === "number" ? framerate : undefined,
 		codec: codecToken ? formatCodec(codecToken) : undefined,
 		inputCodec:

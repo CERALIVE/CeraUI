@@ -86,6 +86,7 @@ import {
 	type ListSwitchTargetsResult,
 	listSwitchTargetsResultSchema,
 	type PartialCerastreamConfig,
+	PICTURE_SHAPE_FEATURE,
 	type ReloadConfigParams,
 	type RuntimeErrorEvent,
 	type SetAudioMixParams,
@@ -106,6 +107,7 @@ import {
 	switchAudioResultSchema,
 	writeCerastreamConfig,
 } from "@ceraui/cerastream";
+import { effectivePictureShape } from "@ceraui/rpc";
 import type {
 	ActiveEncode,
 	BufferingStatus,
@@ -131,8 +133,10 @@ import {
 import {
 	defaultArmedStreamMarkerDeps,
 	followLiveAudio,
+	type HeldSize,
 	launchedStreamToken,
 	noteLaunchedEngineAttempt,
+	noteLaunchedShape,
 	pinnedLaunchedAudio,
 	readArmedStreamMarker,
 } from "./armed-stream-marker.ts";
@@ -222,6 +226,10 @@ import {
 import { reloadAfterPlaybackProof } from "./live-delay-playback.ts";
 import { asRawRequestClient, isRawRequestClient } from "./raw-request.ts";
 import {
+	settleSourceOrientationNotice,
+	startSourceOrientation,
+} from "./source-orientation.ts";
+import {
 	classifyStartFailure,
 	StreamStartCancelled,
 	StreamStartFailure,
@@ -229,11 +237,14 @@ import {
 import {
 	ENGINE_CLOSE_DEADLINE_MS,
 	ENGINE_STOP_REQUEST_DEADLINE_MS,
+	PICTURE_MEASURE_ALLOWANCE_MS,
 	RECONFIGURE_DEADLINE_MS,
+	START_PHASE_DEADLINES_MS,
 } from "./start-lifecycle-timing.ts";
 import {
 	assertStreamDispatch,
 	assertStreamLaunchOwnership,
+	currentLaunchLimit,
 	currentStreamLaunchOwner,
 	noteStartSubmitted,
 	registerLaunchRollback,
@@ -251,6 +262,8 @@ import type {
 import { PROCESS_ERROR_CODES } from "./streamloop/process-error-patterns.ts";
 
 const CERASTREAM_PIPELINE_PATH = "/tmp/cerastream-pipeline.txt";
+/** Raised when a saved picture shape cannot reach the engine that starts the stream. */
+const PICTURE_SHAPE_NOTICE = "picture-shape-unsupported";
 /** The engine's wire id for the silent leg of a live audio switch. */
 const AUDIO_SILENCE_LEG_ID = "silence";
 
@@ -280,6 +293,8 @@ export interface CerastreamBridge {
 		duration: number,
 		isPersistent: boolean,
 		isDismissable: boolean,
+		authedOnly?: boolean,
+		key?: string,
 	): void;
 	notificationExists(name: string): boolean;
 	removeNotification(name: string): void;
@@ -495,6 +510,10 @@ export function extractActiveEncode(event: unknown): ActiveEncode | null {
 		...(typeof a.passthrough === "boolean"
 			? { passthrough: a.passthrough }
 			: {}),
+		...(typeof a.picture_shape === "string"
+			? { picture_shape: a.picture_shape }
+			: {}),
+		...(typeof a.tier === "string" ? { tier: a.tier } : {}),
 	};
 }
 
@@ -898,6 +917,8 @@ export class CerastreamBackend implements StreamingBackend {
 	private boundFlight: BoundFlight | undefined;
 	/** What the last negotiation learned: the peer speaks lifecycle authority. */
 	private peerAuthority: boolean | undefined;
+	/** The running stream's own engine takes `picture_shape`, as its connection said. */
+	private pictureShape: boolean | undefined;
 	private lastPolicyReloadRequested: string | undefined;
 
 	constructor(deps: Partial<CerastreamBackendDeps> = {}) {
@@ -1025,6 +1046,29 @@ export class CerastreamBackend implements StreamingBackend {
 				scoped = negotiated.scoped;
 				authority = negotiated.authority;
 				this.peerAuthority = authority;
+				this.pictureShape = negotiated.pictureShape;
+				params = this.withPictureShape(
+					params,
+					config.picture_shape,
+					negotiated.pictureShape,
+					opts.size,
+				);
+				// Only an engine that takes the shape measures, so only now is it known
+				// that this Start needs longer.
+				const measures =
+					params.picture_shape === "match-feed" &&
+					params.locked_size === undefined;
+				if (measures)
+					currentLaunchLimit()?.extend(PICTURE_MEASURE_ALLOWANCE_MS);
+				const startLimitMs = measures
+					? START_PHASE_DEADLINES_MS["start-rpc"] + PICTURE_MEASURE_ALLOWANCE_MS
+					: undefined;
+				params = await this.withSourceOrientation(
+					params,
+					config.source_orientation,
+					negotiated.sourceOrientation,
+					client,
+				);
 				negotiatingCapabilities = false;
 				assertStreamDispatch();
 				const onEvent = (event: EventParams) => {
@@ -1204,6 +1248,7 @@ export class CerastreamBackend implements StreamingBackend {
 								? await client.start(
 										{ ...params, attempt_id: attempt.attempt_id },
 										submit,
+										startLimitMs,
 									)
 								: await this.dispatchStart(client, params, submit);
 							const parsed = startResultSchema.parse(reply);
@@ -1264,6 +1309,7 @@ export class CerastreamBackend implements StreamingBackend {
 							? "connect"
 							: "start-rpc";
 					},
+					startLimitMs,
 				);
 				await launchTransaction.runPhase("playing-wait", async () => {
 					if (ownsClient() && this.active && ownsLaunch())
@@ -1282,6 +1328,10 @@ export class CerastreamBackend implements StreamingBackend {
 				if (this.client === client && this.clientEpoch === clientEpoch) {
 					if (attempt !== undefined)
 						noteLaunchedEngineAttempt(attempt.attempt_id);
+					if (params.picture_shape !== undefined) {
+						noteLaunchedShape(params.picture_shape, result.locked_size);
+						this.notePictureNotMatched(params, opts.size);
+					}
 					this.delaySession = {
 						epoch: clientEpoch,
 						authority,
@@ -2046,6 +2096,8 @@ export class CerastreamBackend implements StreamingBackend {
 				return "unknown";
 			}
 			const peerAuthority = authority && client.hello.instance_id !== undefined;
+			const peerPictureShape =
+				capabilities.features?.includes(PICTURE_SHAPE_FEATURE) === true;
 			// The first status subscription fixes this socket's mode.
 			const snapshot = capabilities.features?.includes(STATUS_SNAPSHOT_FEATURE);
 			let latestStatus: Extract<EventParams, { type: "status" }> | undefined;
@@ -2208,6 +2260,7 @@ export class CerastreamBackend implements StreamingBackend {
 					this.deps.logger,
 				);
 				this.peerAuthority = peerAuthority;
+				this.pictureShape = peerPictureShape;
 				this.client = client;
 				adoptedEpoch = ++this.clientEpoch;
 				const attemptId = status.stream_id ?? status.attempt_id;
@@ -2277,6 +2330,7 @@ export class CerastreamBackend implements StreamingBackend {
 			if (!settling && !this.boundFlight && status !== undefined) {
 				if (runtimeState === "idle") {
 					this.peerAuthority = peerAuthority;
+					this.pictureShape = peerPictureShape;
 					this.clientEpoch++;
 					this.active = false;
 					this.subscription = undefined;
@@ -2431,6 +2485,11 @@ export class CerastreamBackend implements StreamingBackend {
 		);
 	}
 
+	/** A live shape change can reach the engine running this stream. */
+	takesPictureShape(): boolean {
+		return this.pictureShape === true;
+	}
+
 	changeReceiptKey(attemptId: string): ChangeReceiptKey | undefined {
 		const bound = this.boundStream;
 		if (bound === undefined || bound !== this.receiptStream) return undefined;
@@ -2539,7 +2598,11 @@ export class CerastreamBackend implements StreamingBackend {
 		const client = await this.deps.connect({
 			...this.deps.connectOptions,
 			autoReconnect: false,
-			requestTimeoutMs: RECONFIGURE_DEADLINE_MS,
+			requestTimeoutMs:
+				RECONFIGURE_DEADLINE_MS +
+				(params.picture_shape === "match-feed"
+					? PICTURE_MEASURE_ALLOWANCE_MS
+					: 0),
 		});
 		try {
 			if (client.hello.instance_id !== bound.instance)
@@ -3116,6 +3179,7 @@ export class CerastreamBackend implements StreamingBackend {
 		invalidateCapabilities();
 		// The engine may come back as another build: learn it again.
 		this.peerAuthority = undefined;
+		this.pictureShape = undefined;
 
 		this.deps.logger.error(
 			"cerastream: session control connection lost; retiring the engine session",
@@ -3239,6 +3303,114 @@ export class CerastreamBackend implements StreamingBackend {
 		return Object.keys(audio).length > 0 || inputs !== undefined
 			? { ...audio, ...(inputs === undefined ? {} : { inputs }) }
 			: undefined;
+	}
+
+	/**
+	 * Name the shape on every Start to an engine that takes one, widescreen
+	 * included: only then does the engine lock the size for the whole stream. An
+	 * engine that does not take it starts as today. Every other shape needs a single
+	 * camera, so a stream that combines two inputs runs widescreen. Whenever the
+	 * shape that runs is not the saved one, the choice stays saved and one notice
+	 * says why. A Start that brings a stream back sends the size it had, too.
+	 */
+	private withPictureShape(
+		params: StartParamsWithAudioMode,
+		shape: RuntimeConfig["picture_shape"],
+		supported: boolean,
+		size: HeldSize | undefined,
+	): StartParamsWithAudioMode {
+		const { bridge } = this.deps;
+		const twoCameras = params.composition != null;
+		const runs = effectivePictureShape(shape, {
+			takesShape: supported,
+			twoCameras,
+		});
+		if (runs === (size?.saved_picture_shape ?? shape ?? "widescreen")) {
+			if (bridge.notificationExists(PICTURE_SHAPE_NOTICE))
+				bridge.removeNotification(PICTURE_SHAPE_NOTICE);
+		} else if (supported && twoCameras) {
+			bridge.notify(
+				PICTURE_SHAPE_NOTICE,
+				"warning",
+				"The picture shape you chose needs a single camera, so this stream with two inputs is widescreen. Your choice stays saved.",
+				0,
+				true,
+				true,
+				true,
+				"notifications.pictureShapeNeedsOneCamera",
+			);
+		} else if (!supported) {
+			bridge.notify(
+				PICTURE_SHAPE_NOTICE,
+				"warning",
+				"This device can't send the picture shape you chose yet, so the stream is widescreen. Your choice stays saved.",
+				0,
+				true,
+				true,
+				true,
+				"notifications.pictureShapeUnsupported",
+			);
+		}
+		if (!supported) return params;
+		return {
+			...params,
+			picture_shape: runs,
+			...(size?.locked_size === undefined
+				? {}
+				: { locked_size: size.locked_size }),
+		};
+	}
+
+	/**
+	 * A stream CeraUI started by itself without a picture to match is widescreen.
+	 * Said once it is live, and only when no other reason is on screen already.
+	 */
+	private notePictureNotMatched(
+		params: StartParamsWithAudioMode,
+		size: HeldSize | undefined,
+	): void {
+		const { bridge } = this.deps;
+		if (
+			size?.saved_picture_shape !== "match-feed" ||
+			params.picture_shape === "match-feed" ||
+			bridge.notificationExists(PICTURE_SHAPE_NOTICE)
+		)
+			return;
+		bridge.notify(
+			PICTURE_SHAPE_NOTICE,
+			"warning",
+			"The stream started on its own before your video's shape was known, so it is widescreen. Match the feed stays saved for the next start.",
+			0,
+			true,
+			true,
+			true,
+			"notifications.pictureShapeNotMatched",
+		);
+	}
+
+	/**
+	 * Send the saved orientation only to an engine whose own connection takes it,
+	 * and only for the camera being opened when its format offers both. Where it
+	 * may apply but is not sent, the stream starts as before and one notice says
+	 * the choice stays saved.
+	 */
+	private async withSourceOrientation(
+		params: StartParamsWithAudioMode,
+		saved: RuntimeConfig["source_orientation"],
+		supported: boolean,
+		client: CerastreamClient,
+	): Promise<StartParamsWithAudioMode> {
+		const { orientation, withheld } = await startSourceOrientation(
+			saved,
+			params.input_id,
+			params.input_mode,
+			supported,
+			() => client.listDevices(),
+		);
+		settleSourceOrientationNotice(withheld, this.deps.bridge);
+		return orientation === undefined
+			? params
+			: { ...params, source_orientation: orientation };
 	}
 
 	private buildStartParams(

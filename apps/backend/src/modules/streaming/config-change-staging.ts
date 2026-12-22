@@ -9,6 +9,7 @@ import {
 	inputModeSchema,
 	normalizeFramerateToRung,
 	normalizeResolutionToRung,
+	pictureShapeSchema,
 	videoCodecSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
@@ -38,6 +39,11 @@ const stagedFieldsSchema = z.object({
 	// leg, so it is a transaction like the axes above — never a live reload.
 	// `null` is the clear a switch to a different camera makes, as for composition.
 	input_mode: inputModeSchema.nullable().optional(),
+	// A new shape locks a new output size, so it is a transaction too.
+	picture_shape: pictureShapeSchema.optional(),
+	// Never sent: the clear a change to another camera makes to the saved
+	// orientation, written only on `applied`.
+	source_orientation: z.null().optional(),
 });
 export type StagedConfigFields = z.infer<typeof stagedFieldsSchema>;
 
@@ -322,6 +328,8 @@ export type EngineEncodeSnapshot = {
 	readonly resolution?: string;
 	readonly framerate?: number;
 	readonly codec?: string;
+	/** The running shape; absent on a stream that named none, which is widescreen. */
+	readonly pictureShape?: string;
 	readonly activeInput?: string;
 	readonly pipelinePlaying?: boolean;
 	readonly framesEmitted?: number;
@@ -391,6 +399,10 @@ function paramsMatch(
 					engine.activeInput === undefined
 				? undefined
 				: fields.selected_video_input === engine.activeInput,
+		axes.picture_shape === undefined
+			? true
+			: (fields.picture_shape ?? "widescreen") ===
+				(engine.pictureShape ?? "widescreen"),
 	];
 	if (checks.includes(false)) return false;
 	return checks.includes(undefined) ? undefined : true;

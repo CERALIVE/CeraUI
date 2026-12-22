@@ -29,6 +29,7 @@ import { emitEvent } from "../../events/emit.ts";
 import { isUpdating } from "../../system/software-updates.ts";
 import { takeUpdateReboot } from "../../system/update-reboot-note.ts";
 import { notificationBroadcast } from "../../ui/notifications.ts";
+import { savedSizeChoice } from "../armed-stream-marker.ts";
 import {
 	beginAutomaticStartWait,
 	captureOperatorStopIntent,
@@ -46,6 +47,7 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "../start-failure-taxonomy.ts";
+import { assertStreamDispatch } from "../stream-launch-ownership.ts";
 import {
 	getStreamSessionSnapshot,
 	startStreamSession,
@@ -308,6 +310,9 @@ async function launchAutomatic(boot: {
 				readonly endpoint: Awaited<ReturnType<typeof validateConfig>>;
 		  }
 		| undefined;
+	// Match the feed found no picture, and nobody is there to pick another shape:
+	// this start runs widescreen instead. The saved choice is not touched.
+	let notMatched = false;
 	const starting = startStreamSession({
 		origin: "autostart",
 		...(boot.signal && { autostartSignal: boot.signal }),
@@ -350,7 +355,13 @@ async function launchAutomatic(boot: {
 			}
 			return undefined;
 		},
-		launch: async ({ attemptId, generation, managed }) => {
+		launch: async ({
+			attemptId,
+			generation,
+			managed,
+			limit,
+			releaseBeforeRetry,
+		}) => {
 			if (prepared === undefined)
 				throw new Error("Autostart launched without validated config");
 			const { config, endpoint: c } = prepared;
@@ -368,11 +379,8 @@ async function launchAutomatic(boot: {
 				);
 			const srtlaAddr =
 				managed?.endpoint.host ?? (await resolveSrtla(c.srtlaAddr));
-			const launched = await launchOnBond(
-				srtlaAddr,
-				generation,
-				attemptId,
-				() =>
+			const send = () =>
+				launchOnBond(srtlaAddr, generation, attemptId, () =>
 					startStream(
 						c.pipeline,
 						srtlaAddr,
@@ -382,10 +390,30 @@ async function launchAutomatic(boot: {
 						attemptId,
 						undefined,
 						startAudio,
-						config,
+						notMatched
+							? {
+									...config,
+									...savedSizeChoice(config),
+									picture_shape: "widescreen",
+								}
+							: config,
 						managed?.current ?? c.relaySelectionCurrent,
 					),
-			);
+				);
+			const launched = await send().catch(async (error: unknown) => {
+				if (
+					notMatched ||
+					!(error instanceof StreamStartFailure) ||
+					error.failure.class !== "no_picture_to_match"
+				)
+					throw error;
+				limit?.renew();
+				const release = releaseBeforeRetry?.();
+				if (release && !(await release)) throw error;
+				assertStreamDispatch();
+				notMatched = true;
+				return send();
+			});
 			if (!launched.success) {
 				throw new StreamStartFailure(
 					launched.failureClass !== undefined

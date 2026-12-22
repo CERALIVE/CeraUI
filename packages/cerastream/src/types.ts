@@ -233,6 +233,21 @@ export const audioConfigSchema = z.object({
 export type AudioConfig = z.infer<typeof audioConfigSchema>;
 
 /**
+ * The program's shape (0.35.0), separate from the camera mode `resolution` opens.
+ * Send it only to an engine whose own `features` name `picture-shape`.
+ */
+export const pictureShapeSchema = z.enum(['widescreen', 'vertical', 'match-feed']);
+export type PictureShape = z.infer<typeof pictureShapeSchema>;
+
+/**
+ * How the selected USB camera captures (0.36.0): `landscape` (width at least the
+ * height, square included) or `portrait`. Start only, and only to an engine whose
+ * own `features` name `source-orientation`. It never sets the output shape or size.
+ */
+export const sourceOrientationSchema = z.enum(['landscape', 'portrait']);
+export type SourceOrientation = z.infer<typeof sourceOrientationSchema>;
+
+/**
  * Unified cerastream engine config — the complete shape needed to `start` a
  * stream and the canonical persisted profile. `start` params ARE this config
  * (messages.ts re-exports it), so the wire contract and the stored config can
@@ -251,6 +266,9 @@ export const cerastreamConfigSchema = z.object({
 	input_mode: captureDeviceKindSchema.optional(), // additive (0.11.0): which MODE family of the selected device to capture in, naming a list-devices modes[].pipeline_kind. Absent ⇒ the engine's precedence pick (h265 → h264 → mjpeg → raw). The ONLY way to reach the non-precedence family of a dual-format camera; a family the device does not expose is a typed cerastream.params.invalid, never a silent fallback
 	composition: compositionConfigSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	picture_shape: pictureShapeSchema.optional(), // 0.35.0: naming it locks the encoded size for the whole stream
+	locked_size: z.string().optional(), // 0.35.0: "WxH" a restore re-sends with its picture_shape; Start only
+	source_orientation: sourceOrientationSchema.optional(), // 0.36.0: positional element 15; Start only
 });
 export type CerastreamConfig = z.infer<typeof cerastreamConfigSchema>;
 export type PartialCerastreamConfig = z.input<typeof cerastreamConfigSchema>;

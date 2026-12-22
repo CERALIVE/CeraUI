@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+
+import { en } from "../../tests/helpers/catalog";
 import { startFailureMessage } from "./start-failure-copy";
 
 describe("managed SRTLA start failures", () => {
@@ -25,5 +27,43 @@ describe("managed SRTLA start failures", () => {
 		);
 		expect(copy.step).toBe("openSetup");
 		expect(copy.message).toContain("The relay address could not be confirmed.");
+	});
+});
+
+describe("no picture to match", () => {
+	it("says the two ways forward and nothing about logs or retrying", () => {
+		expect(
+			startFailureMessage(
+				{
+					class: "no_picture_to_match",
+					phase: "start-rpc",
+					retriable: false,
+				},
+				false,
+				true,
+			),
+		).toEqual({
+			step: undefined,
+			message: en.notifications.streamStartNoPictureToMatchFailed,
+		});
+	});
+});
+
+describe("a refused camera orientation", () => {
+	it("names the orientation and opens stream setup; never retried", () => {
+		const copy = startFailureMessage(
+			{
+				class: "start_invalid",
+				phase: "start-rpc",
+				retriable: false,
+				code: "source_orientation_unavailable",
+			},
+			false,
+			true,
+		);
+		expect(copy).toEqual({
+			step: "openSetup",
+			message: en.notifications.streamStartSourceOrientationUnavailableFailed,
+		});
 	});
 });

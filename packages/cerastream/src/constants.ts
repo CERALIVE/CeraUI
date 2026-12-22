@@ -13,7 +13,7 @@ export const PROTOCOL_VERSION = 'cerastream-ipc/1' as const;
  * additive-only within protocol major `cerastream-ipc/1` (ADR-0002 §4); this value
  * only moves when the wire schema itself does, in lockstep across both languages.
  */
-export const SCHEMA_VERSION = '0.34.0' as const;
+export const SCHEMA_VERSION = '0.36.0' as const;
 
 /** Known session route reasons; the wire schema accepts future strings too. */
 export const ROUTE_REASONS = [
@@ -169,6 +169,20 @@ export const CHANGE_RECEIPT_FEATURE = 'change-receipt' as const;
 export const VIDEO_PASSTHROUGH_ON_FEATURE = 'video-passthrough-on' as const;
 
 /**
+ * `start` and `change-config` accept `picture_shape` (0.35.0). Advertised only
+ * where the converter can paint black bars, so an engine without it must never
+ * be sent a shape. Mirrors the Rust `PICTURE_SHAPE_FEATURE`.
+ */
+export const PICTURE_SHAPE_FEATURE = 'picture-shape' as const;
+
+/**
+ * `start` accepts `source_orientation` (0.36.0), and so does the idle preview's
+ * start frame. Advertised with the same converter as `picture-shape`. Start only:
+ * never part of `change-config`. Mirrors the Rust `SOURCE_ORIENTATION_FEATURE`.
+ */
+export const SOURCE_ORIENTATION_FEATURE = 'source-orientation' as const;
+
+/**
  * Named engine features `get-capabilities` advertises in `features`. This is the
  * fail-closed negotiation contract: CeraUI sends a new out-of-schema field ONLY
  * when its feature is listed, so an engine that predates a feature (and silently
@@ -199,6 +213,8 @@ export const ENGINE_FEATURES = [
 	CHANGE_RECEIPT_FEATURE,
 	VIDEO_PASSTHROUGH_ON_FEATURE,
 	PREPARE_START_FENCE_FEATURE,
+	PICTURE_SHAPE_FEATURE,
+	SOURCE_ORIENTATION_FEATURE,
 ] as const;
 
 /** Engine binary name (systemd-owned; CeraUI never spawns it — ADR-0005). */

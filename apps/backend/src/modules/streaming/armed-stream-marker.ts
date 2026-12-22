@@ -74,6 +74,9 @@ import {
 	audioInputSettingSchema,
 	inputModeSchema,
 	type LifecycleState,
+	type PictureShape,
+	pictureShapeSchema,
+	sourceOrientationSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
 
@@ -81,6 +84,7 @@ import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
 import {
 	balancerSchema,
 	framerateSchema,
+	type RuntimeConfig,
 	relayProtocolSchema,
 	resolutionSchema,
 	videoCodecSchema,
@@ -141,8 +145,21 @@ const armedStreamConfigSchema = z.object({
 	composition: compositionConfigSchema.optional(),
 	balancer: balancerSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
+	/** The shape on air. The engine locked `locked_size` ("WxH") with it for the stream. */
+	picture_shape: pictureShapeSchema.optional(),
+	locked_size: z.string().optional(),
+	/** What was saved when this size was locked; a later save shows as a difference. */
+	saved_picture_shape: pictureShapeSchema.optional(),
+	saved_resolution: resolutionSchema.optional(),
+	source_orientation: sourceOrientationSchema.optional(),
 });
 export type ArmedStreamConfig = z.infer<typeof armedStreamConfigSchema>;
+
+/** The size a launch keeps instead of computing it, and the saved choice behind it. */
+export type HeldSize = Pick<
+	ArmedStreamConfig,
+	"locked_size" | "saved_picture_shape" | "saved_resolution"
+>;
 
 /** What a marker omits, the stream ran without: a launch never fills it from a save. */
 export const ARMED_STREAM_FIELDS = armedStreamConfigSchema.keyof().options;
@@ -173,6 +190,86 @@ export function pinnedLaunchedAudio(): LaunchedAudio | undefined {
 export function noteLaunchedEngineAttempt(id: string): void {
 	if (launchedAudio !== undefined && startAttemptIdSchema.safeParse(id).success)
 		launchedAudio = { ...launchedAudio, engineAttemptId: id };
+}
+
+/** The shape and size the engine answered the latest launch with. */
+export function noteLaunchedShape(
+	picture_shape: PictureShape,
+	locked_size: string | undefined,
+): void {
+	if (launchedAudio !== undefined)
+		launchedAudio = { ...launchedAudio, picture_shape, locked_size };
+}
+
+/**
+ * The saved choice a size is locked for. Compared later with what is saved then,
+ * never with what runs: after an automatic start fell back to widescreen those
+ * two differ although nobody changed anything.
+ */
+export function savedSizeChoice(
+	config: Pick<RuntimeConfig, "picture_shape" | "resolution">,
+): Pick<HeldSize, "saved_picture_shape" | "saved_resolution"> {
+	return {
+		saved_picture_shape: config.picture_shape ?? "widescreen",
+		saved_resolution: config.resolution,
+	};
+}
+
+/** What `config` launches with: the size it keeps, if any, and the choice behind it. */
+export function launchSize(
+	config: Pick<RuntimeConfig, "picture_shape" | "resolution"> & HeldSize,
+): HeldSize {
+	return config.saved_picture_shape === undefined
+		? savedSizeChoice(config)
+		: {
+				locked_size: config.locked_size,
+				saved_picture_shape: config.saved_picture_shape,
+				saved_resolution: config.saved_resolution,
+			};
+}
+
+type RunningSize = Pick<
+	ArmedStreamConfig,
+	"picture_shape" | "composition" | keyof HeldSize
+>;
+
+/**
+ * The shape and size of the stream that just ran: this process's own launch, or
+ * the marker of a stream it adopted. For {@link keepRunningSize}.
+ */
+export function runningSize(): RunningSize | undefined {
+	if (launchedAudio !== undefined) return launchedAudio;
+	const marker = readArmedStreamMarker();
+	return marker !== undefined &&
+		marker.bootId === defaultArmedStreamMarkerDeps.readBootId() &&
+		marker.attempt === undefined
+		? marker.config
+		: undefined;
+}
+
+/**
+ * What a restart that nobody asked for launches: `saved` in the shape and size
+ * that ran, so viewers keep their picture. A resolution or shape saved since that
+ * size was locked is a choice for this Start: it launches as saved, with no size.
+ * So does a second camera added or removed since, because two cameras always run
+ * widescreen and one camera runs the saved shape.
+ */
+export function keepRunningSize(
+	saved: RuntimeConfig,
+	running: RunningSize,
+): RuntimeConfig & HeldSize {
+	const choice = savedSizeChoice(saved);
+	return running.locked_size === undefined ||
+		running.saved_picture_shape !== choice.saved_picture_shape ||
+		running.saved_resolution !== choice.saved_resolution ||
+		(running.composition == null) !== (saved.composition == null)
+		? saved
+		: {
+				...saved,
+				...choice,
+				picture_shape: running.picture_shape,
+				locked_size: running.locked_size,
+			};
 }
 
 /** Which launch a reply answers: a launch or a Stop moves it, a live follow never. */
@@ -378,6 +475,9 @@ export function followLiveVideo(
 			| "framerate"
 			| "video_codec"
 			| "composition"
+			| "picture_shape"
+			| keyof HeldSize
+			| "source_orientation"
 		>
 	>,
 	selection?: { readonly source: string; readonly stableId: string | null },

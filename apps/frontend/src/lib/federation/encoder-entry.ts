@@ -2,6 +2,7 @@ import { m } from "@ceraui/i18n/svelte";
 import type {
 	ConfigMessage,
 	Framerate,
+	PictureShape,
 	Resolution,
 	VideoCodec,
 	VideoPassthrough,
@@ -38,10 +39,12 @@ type HostedEncoderConfig = {
 	readonly balancer?: BalancerAlgorithm;
 	readonly passthrough?: VideoPassthrough;
 	readonly failoverRatePolicy?: FailoverRatePolicy;
+	readonly pictureShape?: PictureShape;
 };
 
 function encoderConfig(config: ConfigMessage | undefined): HostedEncoderConfig {
 	const policy = config?.failover_rate_policy;
+	const shape = config?.picture_shape;
 	return {
 		resolution: config?.resolution,
 		framerate: config?.framerate,
@@ -51,6 +54,7 @@ function encoderConfig(config: ConfigMessage | undefined): HostedEncoderConfig {
 		balancer: config?.balancer,
 		passthrough: config?.video_passthrough,
 		...(policy === undefined ? {} : { failoverRatePolicy: policy }),
+		...(shape === undefined ? {} : { pictureShape: shape }),
 	};
 }
 
@@ -104,6 +108,8 @@ export function mountDialog(
 			open: true,
 			config: encoderConfig(options.config),
 			capabilities: options.capabilities,
+			// Two cameras keep Vertical unavailable here exactly as on the device.
+			composition: options.config?.composition,
 			onResetPassthrough: () => resetPassthrough(options),
 			onSave: (draft: HostedEncoderConfig) => {
 				void saveEncoderConfig(options, draft);

@@ -38,6 +38,7 @@ import {
 import { logger } from "../../helpers/logger.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
+import { runningSize } from "../streaming/armed-stream-marker.ts";
 import { getLastCapabilities } from "../streaming/capabilities.ts";
 import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
 import { acceptStartAudio, type StartAudio } from "../streaming/start-audio.ts";
@@ -145,6 +146,9 @@ async function restartOnSavedProfile(
 		},
 		data: { isAuthenticated: true, lastActive: Date.now() },
 	} as unknown as import("ws").default;
+	// Viewers keep the picture they had. Read once: a retry of this restart must
+	// not read what its own first launch pinned.
+	const running = restart.endedStream ? runningSize() : undefined;
 	let launched = false;
 	const flight: RestartFlight = {
 		raw: outcome.promise,
@@ -165,6 +169,8 @@ async function restartOnSavedProfile(
 				generation,
 				attemptId,
 				startAudio,
+				undefined,
+				running,
 			);
 			if (!result.success) {
 				throw new StreamStartFailure(
