@@ -501,8 +501,14 @@ const ORIENTATIONS = [
 const orientationTaken = $derived(
 	capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
 );
-let pendingOrientation = $state<SourceOrientation | undefined>(undefined);
-const shownOrientation = $derived(pendingOrientation ?? config?.source_orientation);
+// Like a format pick: it belongs to the camera it was made on, and only the
+// latest one settles the field.
+let pendingOrientation = $state.raw<{ source: string | undefined; orientation: SourceOrientation }>();
+const shownOrientation = $derived(
+	pendingOrientation && pendingOrientation.source === config?.source
+		? pendingOrientation.orientation
+		: config?.source_orientation,
+);
 function orientationOffered(source: StreamSource): boolean {
 	return (
 		orientationTaken &&
@@ -532,25 +538,26 @@ const ORIENTATION_REFUSAL_COPY: Record<string, () => string> = {
 };
 async function handleSelectOrientation(orientation: SourceOrientation): Promise<void> {
 	if (isStreaming || shownOrientation === orientation) return;
-	pendingOrientation = orientation;
+	const pick = { source: config?.source, orientation };
+	pendingOrientation = pick;
 	beginFieldSync(ORIENTATION_FIELD, orientation);
 	markFieldApplying(ORIENTATION_FIELD);
 	try {
 		const result = await rpc.streaming.setConfig({ source_orientation: orientation });
 		if (result.success && result.applied?.source_orientation !== undefined) {
-			markFieldApplied(ORIENTATION_FIELD, result.applied.source_orientation);
+			if (pendingOrientation === pick) markFieldApplied(ORIENTATION_FIELD, result.applied.source_orientation);
 		} else {
-			markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
+			if (pendingOrientation === pick) markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
 			toast.error(
 				ORIENTATION_REFUSAL_COPY[result.error ?? '']?.() ??
 					m["live.source.orientation.saveFailed"](),
 			);
 		}
 	} catch {
-		markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
+		if (pendingOrientation === pick) markFieldFailed(ORIENTATION_FIELD, config?.source_orientation);
 		toast.error(m["live.source.orientation.saveFailed"]());
 	} finally {
-		pendingOrientation = undefined;
+		if (pendingOrientation === pick) pendingOrientation = undefined;
 	}
 }
 

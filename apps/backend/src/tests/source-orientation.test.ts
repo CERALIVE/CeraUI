@@ -12,6 +12,7 @@ import {
 	SCHEMA_VERSION,
 	startParamsSchema,
 } from "@ceraui/cerastream";
+import { sourcesMessageSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {
 	type RuntimeConfig,
@@ -72,13 +73,14 @@ import {
 	previewStartCapture,
 } from "../modules/ui/preview-proxy.ts";
 import { mintPreviewToken } from "../modules/ui/preview-token.ts";
+import { addClient, removeClient } from "../rpc/events.ts";
 import {
 	applySwitchInputFollow,
 	setConfigProcedure,
 	streamingStartProcedure,
 	streamingStopProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
-import type { PreviewSocketData } from "../rpc/types.ts";
+import type { AppWebSocket, PreviewSocketData } from "../rpc/types.ts";
 import { sourceSelectionFixture } from "./helpers/applied-source-selection.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import {
@@ -643,6 +645,46 @@ describe("saving the orientation", () => {
 			"uvc_h264",
 			"portrait",
 		]);
+	});
+
+	test("a tab hears the orientation and the new camera list from a format save, only the orientation from its own save, nothing from a refused format", async () => {
+		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
+		const heard: Record<string, unknown>[] = [];
+		const tab = {
+			data: { isAuthenticated: true, lastActive: 0 },
+			send: (message: string) => heard.push(JSON.parse(message)),
+		} as unknown as AppWebSocket;
+		const frames = async (input: Record<string, unknown>) => {
+			heard.length = 0;
+			await fixture.write(input);
+			return heard.filter((frame) => "config" in frame || "sources" in frame);
+		};
+		const listed = (frame?: Record<string, unknown>) =>
+			sourcesMessageSchema
+				.parse(frame?.sources)
+				.sources.find((source) => source.id === "video1");
+		addClient(tab);
+		try {
+			const landscape = await frames({ source_orientation: "landscape" });
+			expect(landscape).toHaveLength(1);
+			expect(landscape[0]).toMatchObject({
+				config: { source_orientation: "landscape" },
+			});
+
+			const mjpeg = await frames({ input_mode: "mjpeg" });
+			expect(mjpeg).toHaveLength(2);
+			expect(mjpeg[0]).toMatchObject({
+				config: { input_mode: "mjpeg", source_orientation: "landscape" },
+			});
+			expect(listed(mjpeg[1])).toMatchObject({ selectedInputMode: "mjpeg" });
+
+			const h264 = await frames({ input_mode: "uvc_h264" });
+			expect(listed(h264[1])).toMatchObject({ selectedInputMode: "uvc_h264" });
+			await frames({ source_orientation: "portrait" });
+			expect(await frames({ input_mode: "mjpeg" })).toEqual([]);
+		} finally {
+			removeClient(tab);
+		}
 	});
 
 	test("selecting another camera clears it; the same camera after a replug keeps it", async () => {

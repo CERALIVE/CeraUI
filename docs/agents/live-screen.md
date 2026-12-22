@@ -503,8 +503,10 @@ must keep that ABI.
   orientations (a square mode counts as landscape); never the union of formats,
   never HDMI or network inputs. Nothing is checked until a choice is saved. It
   saves at once with `setConfig({ source_orientation })` through the field-sync
-  lock and is disabled while streaming. Its "?" says how the camera captures;
-  the Picture shape "?" in the Encoder dialog says what viewers get.
+  lock and is disabled while streaming. As with a format, only the latest save
+  settles the field, and a pick still being saved never shows on another camera.
+  Its "?" says how the camera captures; the Picture shape "?" in the Encoder
+  dialog says what viewers get.
 - A saved orientation disables a format that has no mode in it, with the reason
   tied to the button by `aria-describedby`. It never disables a resolution or
   frame rate. Without the token nothing is disabled and nothing shows.

@@ -17,6 +17,7 @@ import type {
 	StreamSource,
 } from "@ceraui/rpc/schemas";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { en } from "../../../tests/helpers/catalog";
@@ -345,6 +346,80 @@ describe("SourceSection — camera orientation", () => {
 			);
 		});
 	}
+
+	for (const [outcome, reply, toasts] of [
+		["refused", { success: false, error: "source_orientation_unavailable" }, 1],
+		[
+			"successful",
+			{ success: true, applied: { source_orientation: "portrait" } },
+			0,
+		],
+	] as const) {
+		it(`an older ${outcome} save cannot settle a newer pick`, async () => {
+			const older = Promise.withResolvers<unknown>();
+			const newer = Promise.withResolvers<unknown>();
+			setConfig
+				.mockReturnValueOnce(older.promise)
+				.mockReturnValueOnce(newer.promise);
+			const { container, rerender } = mount({
+				sources: sourcesMsg([POCKET3]),
+				config: { source: POCKET3.id },
+			});
+			const landscape = q(
+				container,
+				"source-orientation-pocket3-landscape",
+			) as HTMLElement;
+			await fireEvent.click(
+				q(container, "source-orientation-pocket3-portrait") as HTMLElement,
+			);
+			await fireEvent.click(landscape);
+
+			older.resolve(reply);
+			await older.promise;
+			await tick();
+			expect(toastError).toHaveBeenCalledTimes(toasts);
+			expect(getFieldState("source_orientation")).toBe("applying");
+			expect(landscape.getAttribute("aria-checked")).toBe("true");
+
+			await rerender({
+				config: { source: POCKET3.id, source_orientation: "landscape" },
+			});
+			newer.resolve({
+				success: true,
+				applied: { source_orientation: "landscape" },
+			});
+			await waitFor(() =>
+				expect(getFieldState("source_orientation")).toBe("applied"),
+			);
+			expect(landscape.getAttribute("aria-checked")).toBe("true");
+		});
+	}
+
+	it("a pick still being saved never shows on another camera", async () => {
+		const save = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(save.promise);
+		const other: CaptureStreamSource = { ...POCKET3, id: "other" };
+		const { container, rerender } = mount({
+			sources: sourcesMsg([POCKET3, other]),
+			config: { source: POCKET3.id },
+		});
+		await fireEvent.click(
+			q(container, "source-orientation-pocket3-portrait") as HTMLElement,
+		);
+		await rerender({ config: { source: other.id } });
+		expect(
+			q(container, "source-orientation-other-portrait")?.getAttribute(
+				"aria-checked",
+			),
+		).toBe("false");
+		save.resolve({
+			success: true,
+			applied: { source_orientation: "portrait" },
+		});
+		await waitFor(() =>
+			expect(getFieldState("source_orientation")).toBe("applied"),
+		);
+	});
 
 	it("with Portrait saved, a format without portrait modes is disabled with its reason; resolutions are untouched", () => {
 		const { container } = mount({
