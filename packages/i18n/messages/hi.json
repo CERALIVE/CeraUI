@@ -444,6 +444,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "डिवाइस का स्ट्रीमिंग इंजन प्रतिक्रिया देना बंद कर गया।",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "कोई वीडियो नहीं है जिसका आकार लिया जा सके। वीडियो भेजना शुरू करें या तस्वीर का कोई दूसरा आकार चुनें।",
 	"live.encoder.applyPhase.reasonRejected": "डिवाइस उन सेटिंग्स का उपयोग नहीं कर सका।",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "SRT इनपुट पर कोई वीडियो नहीं है। वीडियो भेजना शुरू करें, फिर बदलाव दोबारा लागू करें।",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "कैमरा समय पर मुक्त नहीं हुआ।",
 	"live.encoder.applyPhase.reasonUnknown": "विवरण के लिए सेटिंग्स → सिस्टम लॉग देखें।",
 	"live.encoder.applyPhase.reverted": "लागू नहीं हो सका — आपकी पिछली सेटिंग्स अब भी चल रही हैं",

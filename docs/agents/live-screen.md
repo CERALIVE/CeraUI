@@ -499,7 +499,12 @@ must keep that ABI.
 - A Start refused with `no_picture_to_match` leaves the stream stopped and the
   choice saved. Its text names both ways forward, start sending video or pick
   another shape, and arrives as an announced notice. A live Apply refused for the
-  same reason says so in the apply status and the stream keeps its picture.
+  same reason says so in its result toast, "Couldn't apply" with the reason, and
+  the stream keeps its picture. So does one refused because the SRT input has no
+  video, or because the camera has no mode in its orientation.
+- The Encoder dialog's live Apply waits up to 95 s for its answer
+  (`LIVE_APPLY_TIMEOUT_MS` in `lib/rpc/client.ts`), because the device may take
+  82 s to settle a change. The layout lane keeps the usual 30 s.
 
 #### The Source card's camera orientation [EXISTS]
 

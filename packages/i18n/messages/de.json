@@ -444,6 +444,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "Die Streaming-Engine des Geräts antwortet nicht mehr.",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "Es gibt kein Video, dessen Format übernommen werden kann. Sende zuerst ein Video oder wähle ein anderes Bildformat.",
 	"live.encoder.applyPhase.reasonRejected": "Das Gerät konnte diese Einstellungen nicht verwenden.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "Über den SRT-Eingang kommt kein Video. Sende ein Video und wende die Änderung dann erneut an.",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "Die Kamera wurde nicht rechtzeitig freigegeben.",
 	"live.encoder.applyPhase.reasonUnknown": "Details findest du unter Einstellungen → Systemprotokolle.",
 	"live.encoder.applyPhase.reverted": "Konnte nicht angewendet werden — deine bisherigen Einstellungen laufen weiter",

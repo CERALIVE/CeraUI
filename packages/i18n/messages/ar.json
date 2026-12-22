@@ -448,6 +448,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "توقف محرك البث في الجهاز عن الاستجابة.",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "لا يوجد فيديو لمطابقة شكله. ابدأ بإرسال الفيديو أو اختر شكل صورة آخر.",
 	"live.encoder.applyPhase.reasonRejected": "تعذّر على الجهاز استخدام هذه الإعدادات.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "لا يصل فيديو عبر مدخل SRT. ابدأ بإرسال الفيديو ثم طبّق التغيير مرة أخرى.",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "لم يتم تحرير الكاميرا في الوقت المناسب.",
 	"live.encoder.applyPhase.reasonUnknown": "راجع الإعدادات ← سجلات النظام للحصول على التفاصيل.",
 	"live.encoder.applyPhase.reverted": "تعذّر التطبيق — لا تزال إعداداتك السابقة قيد التشغيل",

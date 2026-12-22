@@ -119,7 +119,7 @@ const SPA_BASELINE = {
 // build nondeterminism observed between this measurement and CI's own, and far
 // too small to absorb another feature-scale surface. #662 adds an approved
 // 2 KiB to both absolute ceilings (TD-spa-i18n-catalog-size); #784 adds 2 more
-// and #806 one. #928 (picture shape and camera orientation, 32 texts in ten
+// and #806 one. #928 (picture shape and camera orientation, 33 texts in ten
 // locales) adds an approved 7 KiB here and 6 KiB to the precache.
 const SPA_TOTAL_ABSOLUTE_HEADROOM = 28 * KIB;
 

@@ -429,6 +429,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "デバイスのストリーミングエンジンが応答しなくなりました。",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "形を合わせる映像がありません。映像の送信を始めるか、別の画面の形を選んでください。",
 	"live.encoder.applyPhase.reasonRejected": "デバイスはその設定を使用できませんでした。",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "SRT 入力に映像がありません。映像の送信を始めてから、変更をもう一度適用してください。",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "カメラを時間内に解放できませんでした。",
 	"live.encoder.applyPhase.reasonUnknown": "詳細は 設定 → システムログ を確認してください。",
 	"live.encoder.applyPhase.reverted": "適用できませんでした — 以前の設定のまま動作しています",

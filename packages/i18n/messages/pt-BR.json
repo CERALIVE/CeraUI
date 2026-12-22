@@ -445,6 +445,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "O motor de transmissão do dispositivo parou de responder.",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "Não há vídeo para definir o formato. Comece a enviar vídeo ou escolha outro formato de imagem.",
 	"live.encoder.applyPhase.reasonRejected": "O dispositivo não conseguiu usar essas configurações.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "A entrada SRT não tem vídeo. Comece a enviar vídeo e aplique a alteração de novo.",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "A câmera não foi liberada a tempo.",
 	"live.encoder.applyPhase.reasonUnknown": "Veja Configurações → Registros do sistema para detalhes.",
 	"live.encoder.applyPhase.reverted": "Não foi possível aplicar — suas configurações anteriores continuam ativas",

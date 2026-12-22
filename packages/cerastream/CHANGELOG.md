@@ -36,6 +36,9 @@ the same gates without the tag-push-only CeraUI refresh notification.
 - `start` takes an optional third argument `timeoutMs`, the limit of that one
   request. Absent keeps `requestTimeoutMs`. A match-feed Start without a
   `locked_size` needs it, because the engine waits for a picture to measure.
+- New export `SRT_INPUT_UNAVAILABLE` (`srt-input-unavailable`), the engine's
+  existing `cerastream.params.invalid` reason for a `change-config` to a stream
+  whose SRT input has no video.
 - `start` accepts `source_orientation` (`landscape`, `portrait`,
   `sourceOrientationSchema`), positional Start element 15, sent only when the
   running engine lists `SOURCE_ORIENTATION_FEATURE` (`source-orientation`). It

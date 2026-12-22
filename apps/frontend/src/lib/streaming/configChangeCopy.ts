@@ -3,7 +3,9 @@ import {
 	CONFIG_CHANGE_REASON_DEADLINE,
 	CONFIG_CHANGE_REASON_ENGINE_LOST,
 	CONFIG_CHANGE_REASON_NO_PICTURE,
+	CONFIG_CHANGE_REASON_ORIENTATION,
 	CONFIG_CHANGE_REASON_REJECTED,
+	CONFIG_CHANGE_REASON_SRT_NO_VIDEO,
 	CONFIG_CHANGE_REASON_STOPPED,
 	CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT,
 	type ConfigChangeResult,
@@ -49,6 +51,10 @@ function reasonKey(reason: string | undefined) {
 		return "live.encoder.applyPhase.reasonRejected";
 	if (reason === CONFIG_CHANGE_REASON_NO_PICTURE)
 		return "live.encoder.applyPhase.reasonNoPictureToMatch";
+	if (reason === CONFIG_CHANGE_REASON_SRT_NO_VIDEO)
+		return "live.encoder.applyPhase.reasonSrtNoVideo";
+	if (reason === CONFIG_CHANGE_REASON_ORIENTATION)
+		return "live.preview.unavailable.orientationUnavailable.body";
 	return "live.encoder.applyPhase.reasonUnknown";
 }
 

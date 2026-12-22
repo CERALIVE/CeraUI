@@ -24,6 +24,8 @@ import {
 	NO_PICTURE_TO_MATCH,
 	PICTURE_SHAPE_FEATURE,
 	SCHEMA_VERSION,
+	SOURCE_ORIENTATION_UNAVAILABLE,
+	SRT_INPUT_UNAVAILABLE,
 } from "@ceraui/cerastream";
 import type {
 	PictureShape,
@@ -60,6 +62,7 @@ import {
 	runStreamRestoration,
 } from "../modules/streaming/stream-restoration.ts";
 import {
+	getStreamSessionSnapshot,
 	noteStreamSessionConfigChangePhase,
 	noteStreamSessionEngineStatus,
 	reconcileStreamSession,
@@ -134,6 +137,8 @@ let starts: StartParams[];
 /** Whether the camera has delivered a picture the engine can measure. */
 let picture: boolean;
 let raised: Map<string, string | undefined>;
+/** Told once the session has heard an engine event about a live change. */
+let phaseNoted: ((phase: string) => void) | undefined;
 
 const lockFor = (params: StartParams) =>
 	(params.locked_size as string | undefined) ??
@@ -180,6 +185,7 @@ beforeEach(async () => {
 	});
 
 	starts = [];
+	phaseNoted = undefined;
 	picture = true;
 	peer = await authorityEnginePeer({
 		receipts: true,
@@ -215,7 +221,10 @@ beforeEach(async () => {
 		getActiveInput: () => undefined,
 		isEmbeddedAudioActive: () => false,
 		onEngineStatus: noteStreamSessionEngineStatus,
-		onConfigChangePhase: noteStreamSessionConfigChangePhase,
+		onConfigChangePhase: (event) => {
+			noteStreamSessionConfigChangePhase(event);
+			phaseNoted?.(event.phase);
+		},
 		bridge: {
 			notify: (...args: unknown[]) =>
 				raised.set(String(args[0]), args[7] as string | undefined),
@@ -702,6 +711,70 @@ describe("a live Apply", () => {
 			locked_size: "1080x1920",
 		});
 	});
+
+	// The engine reads the picture before it begins a change, so these are errors,
+	// not verdicts: nothing was torn down and the stream runs as before.
+	test.each([
+		[NO_PICTURE_TO_MATCH, { picture_shape: "match-feed" }],
+		[SRT_INPUT_UNAVAILABLE, { picture_shape: "match-feed" }],
+		[SRT_INPUT_UNAVAILABLE, { resolution: "720p" }],
+		[SOURCE_ORIENTATION_UNAVAILABLE, { resolution: "720p" }],
+		["a-reason-of-a-newer-engine", { resolution: "720p" }],
+	] as const)(
+		"the engine refused with %s before it began says why (%o)",
+		async (reason, change) => {
+			await onAir({ picture_shape: "vertical" });
+			peer.handleChange((_params, _reply, _drop, refuse) =>
+				refuse("cerastream.params.invalid", [], reason),
+			);
+			expect(await apply(change)).toMatchObject({
+				configChange: { result: "reverted", reason },
+			});
+			expect(getStreamSessionSnapshot().state).toBe("streaming");
+			expect(getConfig()).toMatchObject({
+				picture_shape: "vertical",
+				resolution: "1080p",
+			});
+			expect(markerShape()).toEqual({
+				picture_shape: "vertical",
+				locked_size: "1080x1920",
+			});
+		},
+	);
+
+	test.each([
+		[
+			"another shape",
+			{ picture_shape: "match-feed" },
+			"match-feed",
+			"1440x1080",
+		],
+		["another resolution", { resolution: "720p" }, "vertical", "720x1280"],
+	] as const)(
+		"to %s keeps its size when the connection drops between the event and the reply",
+		async (_name, change, shape, size) => {
+			await onAir({ picture_shape: "vertical" });
+			const settled = Promise.withResolvers<void>();
+			phaseNoted = (phase) => phase === "applied" && settled.resolve();
+			peer.handleChange((params, _reply, drop) => {
+				peer.keepVerdict(params, {
+					status: "settled",
+					phase: "applied",
+					locked_size: size,
+				} as never);
+				peer.changeEvent(String(params?.attempt_id), "applied");
+				void settled.promise.then(drop);
+			});
+			expect(await apply(change)).toMatchObject({
+				configChange: { result: "applied" },
+			});
+			expect((await restart()).sent).toEqual({
+				picture_shape: shape,
+				locked_size: size,
+			});
+			expect(raised.get(NOTICE)).toBeUndefined();
+		},
+	);
 
 	test("that could not be written to the marker leaves the old size, never half of the new", async () => {
 		await onAir({ picture_shape: "widescreen" });

@@ -429,6 +429,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "设备的推流引擎已停止响应。",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "没有可供匹配的视频。请先开始发送视频，或选择其他画面形状。",
 	"live.encoder.applyPhase.reasonRejected": "设备无法使用这些设置。",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "SRT 输入没有视频。请先开始发送视频，再重新应用更改。",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "摄像头未能及时释放。",
 	"live.encoder.applyPhase.reasonUnknown": "详情请查看 设置 → 系统日志。",
 	"live.encoder.applyPhase.reverted": "无法应用 — 仍在使用你之前的设置",

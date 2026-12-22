@@ -109,6 +109,43 @@ describe("a refused transaction is not a failed rollback", () => {
 		});
 	});
 
+	const refusal = (message: string, reason?: string) =>
+		new CerastreamRpcError(
+			-32602,
+			`invalid params: ${message}`,
+			"cerastream.params.invalid",
+			7,
+			{
+				code: "cerastream.params.invalid",
+				...(reason === undefined ? {} : { reason }),
+			},
+		);
+
+	test.each([true, false])(
+		"a refusal that names its reason keeps it (receipt kept: %p)",
+		(keepsReceipt) => {
+			const noPublisher = refusal(
+				"srt-input-unavailable: the SRT input has no video; apply this change once its publisher is back",
+				"srt-input-unavailable",
+			);
+			expect(
+				classifyConfigChangeDispatchError(noPublisher, keepsReceipt),
+			).toEqual({ phase: "reverted", reason: "srt-input-unavailable" });
+		},
+	);
+
+	test("a delivery the engine already knows is still looked up, not called refused", () => {
+		expect(
+			classifyConfigChangeDispatchError(
+				refusal("change-receipt-duplicate: this attempt is kept"),
+				true,
+			),
+		).toEqual({
+			phase: "rollback_failed",
+			reason: CONFIG_CHANGE_REASON_ENGINE_LOST,
+		});
+	});
+
 	test("a lost control connection stays rollback_failed — engine state is unprovable", () => {
 		const lost = new CerastreamConnectionError(
 			"control connection is not open",

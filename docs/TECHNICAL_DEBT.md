@@ -230,18 +230,18 @@ separately because the remedies and the exit measurements differ.
 **2026-12-21: Picture shape and camera orientation (#928), approved cap
 increase.** With Bun 1.5.0 and the same build and report commands, main
 `f4951abe` measures **1,282,899 B total SPA gzip / 1,482,203 B precache** and
-the finished branch **1,298,346 B / 1,497,652 B**, adding **15,447 B /
-15,449 B**. Hosted Build Check had already refused `7c0b3486`, the branch before
+the finished branch **1,298,800 B / 1,498,109 B**, adding **15,901 B /
+15,906 B**. Hosted Build Check had already refused `7c0b3486`, the branch before
 Match the feed, at **1,295,883 B / 1,495,191 B**, over the old caps by
-**3,334 B / 2,849 B**. The catalog chunks carry **11,074 B** of the growth: 32 new
+**3,334 B / 2,849 B**. The catalog chunks carry **11,393 B** of the growth: 33 new
 texts in ten locales. The rest is mostly the two controls and their Live
 summary. Lazy loading cannot lower either aggregate, because both count every
 chunk. The one text that repeated another, a second message for a refused camera
 orientation, is gone and saved **417 B / 418 B**. The approved increase changes
 only the two absolute caps: **7 KiB** for the total, from **1,292,549 to
 1,299,717 B**, and **6 KiB** for the precache, from **1,492,342 to 1,498,486 B**.
-That leaves **1,371 B / 834 B** against the local build. The initial route went
-down from **437,898 to 431,203 B**, because the QR code library left it.
+That leaves **917 B / 377 B** against the local build. The initial route went
+down from **437,898 to 431,316 B**, because the QR code library left it.
 Baselines, ratios, other limits and precache selection stay fixed; the debt
 remains open.
 

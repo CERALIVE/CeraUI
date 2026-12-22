@@ -18,6 +18,7 @@ import {
 	notificationExists,
 	notificationRemove,
 } from "../ui/notifications.ts";
+import { runningSize } from "./armed-stream-marker.ts";
 import {
 	abandonStagedConfigChange,
 	type CompositionCommit,
@@ -231,6 +232,14 @@ export async function recoverConfigChangeReceipt(
 	return "unconfirmed";
 }
 
+/** Whether applying `fields` moves the size the engine locked for the stream. */
+function movesLockedSize(fields: InflightConfigMarker["candidate"]): boolean {
+	return (
+		fields.picture_shape !== undefined ||
+		(fields.resolution != null && runningSize()?.locked_size !== undefined)
+	);
+}
+
 /** Settle a live waiter without trusting a timeout, a disconnect or a snapshot. */
 export async function finishLiveConfigChange(
 	stageId: string,
@@ -266,13 +275,23 @@ export async function finishLiveConfigChange(
 	}
 	try {
 		switch (outcome.result) {
-			case "applied":
+			case "applied": {
+				// The engine's event settles a change without naming its size. When the
+				// reply that does was lost, only the receipt, dropped below, still has it.
+				const receipt =
+					outcome.lockedSize === undefined && movesLockedSize(marker.candidate)
+						? await lookup(key)
+						: undefined;
 				finish(marker, key, {
 					installed: true,
 					write: compositionCommit(),
-					lockedSize: outcome.lockedSize,
+					lockedSize:
+						receipt?.status === "settled"
+							? receipt.locked_size
+							: outcome.lockedSize,
 				});
 				return { ...outcome, confirmation: "saved" };
+			}
 			case "reverted":
 				finish(marker, key, { installed: false });
 				return outcome;

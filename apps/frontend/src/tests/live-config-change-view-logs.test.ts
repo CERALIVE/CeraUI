@@ -143,18 +143,25 @@ describe("LiveView: encoder apply outcome toasts", () => {
 			.toEqual([`${phase.reverted} ${phase.reasonUnknown}`, VIEW_LOGS]);
 	});
 
-	it("offers nothing when the device named the reason", async () => {
-		await saveWith({
-			result: "reverted",
-			attemptId: "a1",
-			reason: "change_rejected",
-		});
+	it.each([
+		["change_rejected", phase.reasonRejected],
+		["no-picture-to-match", phase.reasonNoPictureToMatch],
+		["srt-input-unavailable", phase.reasonSrtNoVideo],
+		[
+			"source-orientation-unavailable",
+			en.live.preview.unavailable.orientationUnavailable.body,
+		],
+	])(
+		"offers nothing when the device named the reason (%s)",
+		async (reason, says) => {
+			await saveWith({ result: "reverted", attemptId: "a1", reason });
 
-		await expect
-			.poll(() => toast.warning.mock.calls[0]?.[0])
-			.toBe(`${phase.reverted} ${phase.reasonRejected}`);
-		expect(toast.warning.mock.calls[0]?.[1]).toBeUndefined();
-	});
+			await expect
+				.poll(() => toast.warning.mock.calls[0]?.[0])
+				.toBe(`${phase.reverted} ${says}`);
+			expect(toast.warning.mock.calls[0]?.[1]).toBeUndefined();
+		},
+	);
 
 	it("offers nothing when the change went live", async () => {
 		await saveWith({ result: "applied", attemptId: "a1" });

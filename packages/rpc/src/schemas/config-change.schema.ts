@@ -89,6 +89,12 @@ export const CONFIG_CHANGE_REASON_STOPPED = 'stopped';
 /** The engine's reason for a change to match the feed that found no picture to measure. */
 export const CONFIG_CHANGE_REASON_NO_PICTURE = 'no-picture-to-match';
 
+/** The engine's reason for a change to a stream whose SRT input has no video. */
+export const CONFIG_CHANGE_REASON_SRT_NO_VIDEO = 'srt-input-unavailable';
+
+/** The engine's reason for a change the camera has no mode for in its orientation. */
+export const CONFIG_CHANGE_REASON_ORIENTATION = 'source-orientation-unavailable';
+
 /** CeraUI's own reason for a transaction that outlived the declared bound. */
 export const CONFIG_CHANGE_REASON_DEADLINE = 'change_deadline_exceeded';
 

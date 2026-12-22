@@ -529,6 +529,12 @@ export const SHAPE_UNSUPPORTED_WITH_COMPOSITION = 'shape-unsupported-with-compos
  */
 export const NO_PICTURE_TO_MATCH = 'no-picture-to-match' as const;
 /**
+ * `error.data.reason` beside `cerastream.params.invalid`: a `change-config`
+ * would rebuild a stream whose SRT input has no video. Refused before anything is
+ * torn down; the change can be sent again once the publisher is back.
+ */
+export const SRT_INPUT_UNAVAILABLE = 'srt-input-unavailable' as const;
+/**
  * `error.data.reason` beside `cerastream.params.invalid` (0.36.0), and the idle
  * preview's `preview-error` reason: the selected camera's format has no mode in
  * the requested orientation within the requested ceilings. Never retried as

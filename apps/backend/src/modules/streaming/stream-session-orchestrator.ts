@@ -252,9 +252,11 @@ export type StreamSessionOrchestratorDeps = {
 	readonly onRuntimeObserved?: () => void;
 	readonly hasRuntimeObservation?: () => boolean;
 	readonly seedLifecycleState?: (state: LifecycleState) => void;
+	/** `unchanged`: the engine refused a live change before it began. */
 	readonly setLifecycleState?: (
 		state: LifecycleState,
 		profile?: StreamProfile,
+		unchanged?: boolean,
 	) => void;
 	readonly invariantViolation?: (
 		from: LifecycleState,
@@ -3126,6 +3128,7 @@ export function createStreamSessionOrchestrator(
 	const settleConfigChangeState = (
 		outcome: EngineConfigChangeOutcome,
 		withheldProfile: boolean,
+		unchanged: boolean,
 	): LifecycleState => {
 		if (withheldProfile) {
 			// An ambiguous Apply cannot prove either that X is still ours or
@@ -3137,7 +3140,14 @@ export function createStreamSessionOrchestrator(
 			return ownership.state;
 		}
 		if (outcome.phase === "applied" || outcome.phase === "reverted") {
-			ownership.commit(ownership.capture(), "streaming", "streaming");
+			ownership.commit(
+				ownership.capture(),
+				"streaming",
+				"streaming",
+				undefined,
+				undefined,
+				unchanged,
+			);
 			return ownership.state;
 		}
 		if (
@@ -3332,7 +3342,9 @@ export function createStreamSessionOrchestrator(
 		// The engine refused the parameters before touching the live graph.
 		// Other dispatch errors can share the same public "reverted" verdict.
 		const refusedBeforeAdmission =
-			outcome.invalidParams && outcome.phase === "reverted" && !change.admitted;
+			outcome.invalidParams === true &&
+			outcome.phase === "reverted" &&
+			!change.admitted;
 		if (
 			refusedBeforeAdmission &&
 			!deps.streamAuthority?.() &&
@@ -3352,7 +3364,11 @@ export function createStreamSessionOrchestrator(
 			pending.facts.cause === "reconfigure" &&
 			pending.facts.legacyProfile !== undefined &&
 			(profileOwnerLost || foreignHandoff);
-		const settled = settleConfigChangeState(outcome, withheldProfile);
+		const settled = settleConfigChangeState(
+			outcome,
+			withheldProfile,
+			refusedBeforeAdmission,
+		);
 		publishVerdict();
 
 		// One ordered handoff: verdict published, then the parked Stop owns the

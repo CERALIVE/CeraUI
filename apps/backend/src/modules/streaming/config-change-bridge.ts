@@ -158,6 +158,11 @@ export function classifyConfigChangeDispatchError(
 				error.data.reason === CHANGE_RECEIPT_CAPACITY)
 		)
 			return { phase: "rejected", reason: CHANGE_RECEIPT_CAPACITY };
+		// The engine answers with an error only before it begins a change, so the
+		// stream runs as it did. Its typed reason tells the operator what to do.
+		const refusal = error.reason();
+		if (error.dataCode === "cerastream.params.invalid" && refusal !== undefined)
+			return { phase: "reverted", reason: refusal };
 		if (
 			keepsReceipt &&
 			(error.dataCode === "cerastream.state.already_streaming" ||

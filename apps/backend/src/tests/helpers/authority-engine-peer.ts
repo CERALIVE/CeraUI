@@ -103,7 +103,11 @@ export type ChangeHandler = (
 	) => void,
 	/** Lose the connection that carried this change. */
 	drop: () => void,
-	refuse: (code: RpcErrorCode, before?: readonly Facts["state"][]) => void,
+	refuse: (
+		code: RpcErrorCode,
+		before?: readonly Facts["state"][],
+		reason?: string,
+	) => void,
 ) => void;
 
 /**
@@ -254,6 +258,7 @@ export async function authorityEnginePeer(
 					const refuse = (
 						code: RpcErrorCode,
 						before: readonly Facts["state"][] = [],
+						reason?: string,
 					) => {
 						const notices = before.map((state) =>
 							JSON.stringify({
@@ -276,8 +281,9 @@ export async function authorityEnginePeer(
 									id: request.id,
 									error: {
 										code: RPC_ERROR_NUMERIC[code],
-										message: code,
-										data: { code },
+										message:
+											reason === undefined ? code : `invalid params: ${reason}`,
+										data: { code, ...(reason === undefined ? {} : { reason }) },
 									},
 								}),
 								"",

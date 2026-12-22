@@ -445,6 +445,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "Le moteur de diffusion de l'appareil ne répond plus.",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "Il n'y a pas de vidéo dont reprendre le format. Commencez à envoyer de la vidéo ou choisissez un autre format d'image.",
 	"live.encoder.applyPhase.reasonRejected": "L'appareil n'a pas pu utiliser ces réglages.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "L'entrée SRT ne reçoit pas de vidéo. Commencez à envoyer de la vidéo, puis appliquez à nouveau la modification.",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "La caméra n'a pas été libérée à temps.",
 	"live.encoder.applyPhase.reasonUnknown": "Consultez Paramètres → Journaux système pour plus de détails.",
 	"live.encoder.applyPhase.reverted": "Impossible d'appliquer — vos réglages précédents sont toujours actifs",

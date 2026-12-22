@@ -444,6 +444,7 @@
 	"live.encoder.applyPhase.reasonEngineLost": "The device's streaming engine stopped responding.",
 	"live.encoder.applyPhase.reasonNoPictureToMatch": "There is no video to match. Start sending video, or choose another picture shape.",
 	"live.encoder.applyPhase.reasonRejected": "The device couldn't use those settings.",
+	"live.encoder.applyPhase.reasonSrtNoVideo": "The SRT input has no video. Start sending video, then apply the change again.",
 	"live.encoder.applyPhase.reasonTeardownTimeout": "The camera wasn't released in time.",
 	"live.encoder.applyPhase.reasonUnknown": "Check Settings → System Logs for details.",
 	"live.encoder.applyPhase.reverted": "Couldn't apply — your previous settings are still running",
