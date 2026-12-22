@@ -14,16 +14,12 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	COMPOSITION_FEATURE,
-	connect,
 	type GetCapabilitiesResult,
 	NO_PICTURE_TO_MATCH,
 	PICTURE_SHAPE_FEATURE,
-	SCHEMA_VERSION,
 	SOURCE_ORIENTATION_UNAVAILABLE,
 	SRT_INPUT_UNAVAILABLE,
 } from "@ceraui/cerastream";
@@ -33,63 +29,41 @@ import type {
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
-import {
-	getConfig,
-	getConfigFilePath,
-	saveConfig,
-	setConfigFilePath,
-} from "../modules/config.ts";
+import { getConfig, saveConfig } from "../modules/config.ts";
 import {
 	handleSetProfile,
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
-import { setup } from "../modules/setup.ts";
 import {
 	ARMED_STREAM_MARKER_FILE,
 	defaultArmedStreamMarkerDeps,
 	pinLaunchedAudio,
 	readArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
-import { clearCapabilitiesCache } from "../modules/streaming/capabilities.ts";
-import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import { runInflightConfigChangeReconciliation } from "../modules/streaming/config-change-reconcile-wiring.ts";
-import * as runtime from "../modules/streaming/engine-runtime-state.ts";
-import { initPipelines } from "../modules/streaming/pipelines.ts";
-import * as srtla from "../modules/streaming/srtla.ts";
 import { RECONFIGURE_DEADLINE_MS } from "../modules/streaming/start-lifecycle-timing.ts";
-import {
-	armStreamRestoration,
-	runStreamRestoration,
-} from "../modules/streaming/stream-restoration.ts";
+import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
 import {
 	getStreamSessionSnapshot,
-	noteStreamSessionConfigChangePhase,
-	noteStreamSessionEngineStatus,
 	reconcileStreamSession,
 	retireLostStreamSession,
 } from "../modules/streaming/stream-session-orchestrator.ts";
-import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
-import { updateStatus } from "../modules/streaming/streaming.ts";
-import * as registry from "../modules/streaming/streaming-engine.ts";
 import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
-import type { StreamingProcess } from "../modules/streaming/streamloop/process-runner.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
-import { setStartStreamDepsForTest } from "../modules/streaming/streamloop/start-stream.ts";
-import * as notifications from "../modules/ui/notifications.ts";
 import {
 	setConfigProcedure,
 	streamingStartProcedure,
 	streamingStopProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
 import {
-	authorityEnginePeer,
 	releasedEnd,
 	STREAM_X,
 	STREAM_Y,
 	vacantFacts,
 } from "./helpers/authority-engine-peer.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
+import { productionStream } from "./helpers/production-stream.ts";
 
 const SIZES: Record<PictureShape, string> = {
 	widescreen: "1920x1080",
@@ -122,22 +96,16 @@ const CAPS: GetCapabilitiesResult = {
 	features: [PICTURE_SHAPE_FEATURE, COMPOSITION_FEATURE],
 };
 
-type Peer = Awaited<ReturnType<typeof authorityEnginePeer>>;
+type Stream = Awaited<ReturnType<typeof productionStream>>;
 type StartParams = Record<string, unknown>;
 
-let directory: string;
-let previousDirectory: string;
-let previousPath: string;
-let previousConfig: RuntimeConfig;
-let previousIps: string | undefined;
-let previousSocket: string | undefined;
-const env = { ...process.env };
-let peer: Peer;
-let backend: CerastreamBackend;
+let stream: Stream;
+let peer: Stream["peer"];
+let backend: Stream["backend"];
+let raised: Stream["raised"];
 let starts: StartParams[];
 /** Whether the camera has delivered a picture the engine can measure. */
 let picture: boolean;
-let raised: Map<string, string | undefined>;
 /** Told once the session has heard an engine event about a live change. */
 let phaseNoted: ((phase: string) => void) | undefined;
 
@@ -146,53 +114,19 @@ const lockFor = (params: StartParams) =>
 	SIZES[params.picture_shape as PictureShape];
 
 beforeEach(async () => {
-	delete process.env.MOCK_MODE;
-	process.env.NODE_ENV = "test";
-	directory = await mkdtemp(join(tmpdir(), "match-feed-"));
-	previousDirectory = process.cwd();
-	process.chdir(directory);
-	process.env.CERALIVE_STREAMING_MARKER = join(directory, "streaming");
-	previousPath = getConfigFilePath();
-	previousConfig = structuredClone(getConfig());
-	previousIps = setup.ips_file;
-	previousSocket = setup.cerastream_socket;
-	setup.ips_file = join(directory, "ips");
-	await Bun.write(setup.ips_file, "192.0.2.2\n");
-	setConfigFilePath(join(directory, "config.json"));
-	for (const key of Object.keys(getConfig()))
-		Reflect.deleteProperty(getConfig(), key);
-	Object.assign(getConfig(), {
-		pipeline: "test",
-		asrc: "No audio",
-		delay: 0,
-		max_br: 8000,
-		srt_latency: 2000,
-		bitrate_overlay: false,
-		relay_protocol: "srtla",
-		srtla_addr: "127.0.0.1",
-		srtla_port: 5000,
-		srt_streamid: "match-feed",
-		resolution: "1080p",
-	});
-	saveConfig();
-	updateStatus(false);
-	clearCapabilitiesCache();
-	await initPipelines({
-		fetchEngineCapabilities: async () => ({
-			caps: CAPS,
-			schemaVersion: SCHEMA_VERSION,
-		}),
-		fetchEngineDevices: async () => ({ devices: [] }),
-	});
-
 	starts = [];
 	phaseNoted = undefined;
 	picture = true;
-	peer = await authorityEnginePeer({
-		receipts: true,
-		features: [PICTURE_SHAPE_FEATURE, COMPOSITION_FEATURE],
+	stream = await productionStream({
+		name: "match-feed",
+		caps: CAPS,
+		peer: {
+			receipts: true,
+			features: [PICTURE_SHAPE_FEATURE, COMPOSITION_FEATURE],
+		},
+		onChangePhase: (phase) => phaseNoted?.(phase),
 	});
-	setup.cerastream_socket = peer.path;
+	({ peer, backend, raised } = stream);
 	peer.handleStart((params, answer, refuse) => {
 		starts.push(params);
 		if (
@@ -211,101 +145,12 @@ beforeEach(async () => {
 		peer.useNextStream(STREAM_Y);
 		reply("released");
 	});
-
-	raised = new Map();
-	backend = new CerastreamBackend({
-		connect: (options) => connect({ ...options, socketPath: peer.path }),
-		connectOptions: { autoReconnect: false },
-		getConfig,
-		saveConfig,
-		configPath: join(directory, "engine.json"),
-		getActiveInput: () => undefined,
-		isEmbeddedAudioActive: () => false,
-		onEngineStatus: noteStreamSessionEngineStatus,
-		onConfigChangePhase: (event) => {
-			noteStreamSessionConfigChangePhase(event);
-			phaseNoted?.(event.phase);
-		},
-		bridge: {
-			notify: (...args: unknown[]) =>
-				raised.set(String(args[0]), args[7] as string | undefined),
-			notificationExists: (name: string) => raised.has(name),
-			removeNotification: (name: string) => raised.delete(name),
-			broadcastStatus: () => {},
-			broadcastBuffering: () => {},
-		} as never,
-		logger: { debug() {}, info() {}, warn() {}, error() {} },
-	});
-	spyOn(registry, "getStreamingBackend").mockImplementation(() => backend);
-	spyOn(runtime, "queryEngineRuntimeStreaming").mockImplementation(() =>
-		backend.reconcileRuntimeState(),
-	);
-	setStartStreamDepsForTest({
-		getStreamingBackend: () => backend,
-		spawnStreamingLoop: () =>
-			({
-				proc: { exited: Promise.resolve(0) },
-				spawnfile: "srtla_send",
-				exitListeners: [],
-			}) as unknown as StreamingProcess,
-		startLinkTelemetry: () => {},
-		stopLinkTelemetry: () => {},
-		stopProcessAndWait: async () => {},
-	});
-	spyOn(streamSessionProductionDeps, "admitUpdate").mockImplementation(
-		async () => ({ allowed: true }),
-	);
-	spyOn(streamSessionProductionDeps, "queryRuntime").mockImplementation(() =>
-		backend.reconcileRuntimeState(),
-	);
-	spyOn(streamSessionProductionDeps, "onStreamCommitted").mockImplementation(
-		() => {},
-	);
-	spyOn(streamSessionProductionDeps, "onStreamArmed").mockImplementation(() => {
-		armStreamRestoration();
-	});
-	spyOn(srtla, "resolveSrtla").mockImplementation(async (addr) => addr);
-	spyOn(srtla, "genSrtlaIpList").mockReturnValue(["192.0.2.2"]);
-	spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
-		async () => ({
-			ok: true as const,
-			generation: 1,
-			changed: true,
-			sidecarPath: join(directory, "ips.bindmap.json"),
-		}),
-	);
-	const notify = notifications.notificationBroadcast;
-	spyOn(notifications, "notificationBroadcast").mockImplementation(
-		(...args: Parameters<typeof notify>) => {
-			raised.set(args[0], args[7]);
-		},
-	);
-	// The marker itself is the real file, in this test's own directory.
-	spyOn(defaultArmedStreamMarkerDeps, "readBootId").mockReturnValue("boot");
 });
 
 afterEach(async () => {
 	await stop();
-	peer.setFacts(vacantFacts);
-	expect(await reconcileStreamSession()).toBe("idle");
-	await backend.settle();
-	jest.restoreAllMocks();
 	resetSetProfile();
-	setStartStreamDepsForTest(null);
-	pinLaunchedAudio(undefined);
-	clearCapabilitiesCache();
-	for (const key of Object.keys(getConfig()))
-		Reflect.deleteProperty(getConfig(), key);
-	Object.assign(getConfig(), previousConfig);
-	setConfigFilePath(previousPath);
-	setup.ips_file = previousIps;
-	setup.cerastream_socket = previousSocket;
-	process.chdir(previousDirectory);
-	for (const key of ["NODE_ENV", "MOCK_MODE", "CERALIVE_STREAMING_MARKER"]) {
-		if (env[key] === undefined) delete process.env[key];
-		else process.env[key] = env[key];
-	}
-	await rm(directory, { recursive: true, force: true });
+	await stream.close();
 });
 
 const context = () => ({ context: makeRpcContext() });
@@ -519,7 +364,7 @@ describe("a profile restart", () => {
 			ok: true as const,
 			generation: 2,
 			changed: false,
-			sidecarPath: join(directory, "ips.bindmap.json"),
+			sidecarPath: join(process.cwd(), "ips.bindmap.json"),
 		};
 		spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementation(
 			async () => {

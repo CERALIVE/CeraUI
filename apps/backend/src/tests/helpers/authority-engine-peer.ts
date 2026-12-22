@@ -128,6 +128,10 @@ export async function authorityEnginePeer(
 		readonly features?: readonly string[];
 		/** Absent on a pre-authority (0.26) engine's hello. */
 		readonly instance?: string | undefined;
+		/** The schema an older engine announces. */
+		readonly schema?: string;
+		/** The cameras `list-devices` answers with; without it the engine refuses. */
+		readonly devices?: () => readonly object[];
 	} = {},
 ) {
 	const dir = await mkdtemp(join(tmpdir(), "authority-"));
@@ -295,7 +299,7 @@ export async function authorityEnginePeer(
 							const answer = () =>
 								reply({
 									protocol: "cerastream-ipc/1",
-									schema_version: SCHEMA_VERSION,
+									schema_version: options.schema ?? SCHEMA_VERSION,
 									engine_version: "fixture",
 									...(instance === undefined ? {} : { instance_id: instance }),
 									...(previousStream === undefined
@@ -537,6 +541,10 @@ export async function authorityEnginePeer(
 							else options.onSwitch(switched);
 							break;
 						}
+						case "list-devices":
+							if (options.devices) reply({ devices: options.devices() });
+							else refuse("cerastream.internal");
+							break;
 						default:
 							refuse("cerastream.internal");
 					}
