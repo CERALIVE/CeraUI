@@ -25,5 +25,9 @@ export const wifiNewInputSchema = z
 			password.length >= WIFI_PASSWORD_MIN ||
 			(password === '' && wifiStationAllowsBlankPassword(security)),
 		{ path: ['password'], message: 'Password must be at least 8 characters' },
+	)
+	.refine(
+		({ password, security }) => password === '' || !wifiStationAllowsBlankPassword(security),
+		{ path: ['password'], message: 'An open network takes no password' },
 	);
 export type WifiNewInput = z.infer<typeof wifiNewInputSchema>;

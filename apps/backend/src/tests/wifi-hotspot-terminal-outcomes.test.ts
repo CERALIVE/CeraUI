@@ -14,11 +14,12 @@
     a terminal frame the operator's keyed op could only expire on its TTL.
 */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { wifiMessageSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
+import * as network from "../modules/network/network-manager.ts";
 import { withDeviceLock } from "../modules/network/state/device-lock.ts";
 import {
 	getWifiState,
@@ -56,6 +57,7 @@ import {
 	restoreWifiRegistry,
 } from "./helpers/wifi-registry.ts";
 import { wifiRequestBinding } from "./helpers/wifi-request-binding.ts";
+import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "dc:a6:32:7e:01:01";
 const DEVICE_ID = "0";
@@ -418,15 +420,31 @@ describe("a station join that resolves no connection is terminal (F-07)", () => 
 		}));
 
 		const sent: string[] = [];
+		const answered = Promise.withResolvers<void>();
 		const conn = {
 			data: { isAuthenticated: true, lastActive: Date.now() },
-			send: (message: string) => sent.push(message),
+			send: (message: string) => {
+				sent.push(message);
+				answered.resolve();
+			},
 		} as unknown as AppWebSocket;
 
-		const dispatched = handleWifi(conn, {
-			new: { device: 0, ssid: "CeraNet", password: "supersecret" },
-		});
-		for (let i = 0; i < 20; i++) await Promise.resolve();
+		const bus = stationBus("00000000-0000-4000-8000-000000000071", "CeraNet");
+		const scan = spyOn(network, "nmScanResults").mockResolvedValue([
+			stationScanRow("CeraNet", "WPA2"),
+		]);
+		const list = spyOn(network, "nmConnsGet").mockResolvedValue([]);
+		try {
+			await handleWifi(conn, {
+				new: { device: 0, ssid: "CeraNet", password: "supersecret" },
+			});
+			await answered.promise;
+			expect(bus.writes).toHaveLength(1);
+		} finally {
+			bus.restore();
+			scan.mockRestore();
+			list.mockRestore();
+		}
 
 		const frames = sent
 			.map((raw) => JSON.parse(raw) as { wifi?: unknown })
@@ -437,7 +455,6 @@ describe("a station join that resolves no connection is terminal (F-07)", () => 
 			new: { error: "ambiguous", device: 0 },
 		});
 		expect(wifiMessageSchema.safeParse(frames[0]).success).toBe(true);
-		await dispatched;
 	});
 
 	test("an unresolvable adapter answers rather than going quiet", async () => {

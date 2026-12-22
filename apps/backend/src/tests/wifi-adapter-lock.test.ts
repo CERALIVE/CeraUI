@@ -50,6 +50,7 @@ import {
 	isolateWifiRegistry,
 	restoreWifiRegistry,
 } from "./helpers/wifi-registry.ts";
+import { stationBus, stationScanRow } from "./helpers/wifi-station-bus.ts";
 
 const MAC = "dc:a6:32:5e:11:01";
 const IFNAME = "wlan0";
@@ -96,6 +97,7 @@ function makeInterface(): WifiInterfaceWithHotspot {
 
 function makeDeps(over: Partial<HotspotActivationDeps>): HotspotActivationDeps {
 	return {
+		readProfileInstance: async () => undefined,
 		nmConnect: async () => true,
 		nmConnSetFields: async () => true,
 		nmApConnAdd: async () => "hotspot-uuid",
@@ -107,6 +109,7 @@ function makeDeps(over: Partial<HotspotActivationDeps>): HotspotActivationDeps {
 		credentials: { get: () => undefined, remember: () => {} },
 		findHotspotConn: async () => undefined,
 		pruneHotspotConns: async () => {},
+		releaseConcurrentInterface: async () => true,
 		...over,
 	};
 }
@@ -131,6 +134,9 @@ beforeEach(() => {
 	setWifiState({ [MAC]: { ...iface, mode: "station" } });
 	onWifiChange(() => {});
 	joinCalls = [];
+	spyOn(networkManager, "nmScanResults").mockResolvedValue([
+		stationScanRow("CeraNet", "WPA2"),
+	]);
 	setWifiJoinNmcliRunner(async (args) => {
 		joinCalls.push(args);
 		return { stdout: "", stderr: "", exitCode: 0 };
@@ -192,6 +198,7 @@ describe("the canonical per-adapter WiFi lock (F-02)", () => {
 
 describe("connectNew races a hotspot start on ONE adapter (F-01 + F-10)", () => {
 	test("the second op observes the first op's terminal state, never interleaved", async () => {
+		const bus = stationBus("00000000-0000-4000-8000-000000000061", "CeraNet");
 		const gate = deferred<string | undefined>();
 		const first = startHotspotForInterface(
 			MAC,
@@ -209,6 +216,7 @@ describe("connectNew races a hotspot start on ONE adapter (F-01 + F-10)", () => 
 		await settle();
 		expect(refused).toEqual({ success: false, error: "DEVICE_BUSY" });
 		expect(joinCalls).toEqual([]);
+		expect(bus.writes).toEqual([]);
 
 		// Let the hotspot transaction reach its terminal state (activation fails,
 		// so it rolls the adapter back to station and releases the lock).
@@ -224,10 +232,10 @@ describe("connectNew races a hotspot start on ONE adapter (F-01 + F-10)", () => 
 			{ device: DEVICE_ID, ssid: "CeraNet", password: "supersecret" },
 			{ context: makeContext() },
 		);
-		await settle();
 		expect(admitted).toEqual({ success: true });
-		expect(joinCalls.length).toBeGreaterThan(0);
 		await profilesListed.promise;
+		expect(bus.writes).toHaveLength(1);
+		expect(joinCalls.length).toBeGreaterThan(0);
 
 		// The second op ran strictly AFTER the first settled: the rollback is
 		// fully applied and no transition is left mid-flight.

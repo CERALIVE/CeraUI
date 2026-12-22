@@ -193,16 +193,66 @@ with other names. The periodic interface parser must register their
 MAC even while disconnected, before the running/IPv4 gate; otherwise a scanned
 radio remains degraded and cannot resolve its numeric station join target.
 
-A password retry reuses a saved UUID only when the requested security advertises
-a WPA/WPA2 personal leg (including WPA2/WPA3 transition mode) and a fresh profile
-read confirms `802-11-wireless-security.key-mgmt=wpa-psk`. Compatibility is
-resolved before any secret write. The retry updates PSK and activates the same
-profile on the requested interface; a failed update stops before activation.
-An incompatible same-SSID SAE profile remains untouched. WEP, enterprise, open,
-unknown security and unreadable profile security use the established
-`device wifi connect` path without a direct PSK write into the saved UUID.
-SAE-only requests keep their separate add/activate path. Authentication refusal
-text is read from both output streams.
+### Station credential transport [EXISTS]
+
+`network-manager-station.ts` sends the SSID bytes and personal key directly
+to NetworkManager over the existing system bus. `AddConnection2` blocks
+autoconnect until explicit activation. Only NetworkManager stores the profile:
+CeraUI creates no station password file. `nmcli` activates by UUID. Open
+joins still require the verified BSSID and leave autoconnect disabled until
+binding. SAE requires protected management frames. Transition networks retain
+the WPA2 leg. WEP uses its own key slot, never the PSK field.
+
+A password join first finds the network in the selected radio's scan, as
+`nmcli device wifi connect` did. The access point supplies the raw SSID bytes
+and the security, so a name broadcast in Latin-1 still matches and older
+clients may omit security. A network offering both PSK and 802.1X uses the PSK.
+When this lookup finds nothing, the join is refused before any profile is saved.
+When several access points share a name, one matching the requested security
+wins, then any that takes a password.
+
+A password join never lands on an open network. The RPC input and the join plan
+both refuse a password for a network the request itself calls open, and the
+lookup drops open access points. A type without a password that this build does
+not know, such as OWE, is reached by a request with that same label. An older
+client that sends no label reaches OWE when nothing else by that name takes its
+password, as it did before, but never `OWE-TM`, the unencrypted half of a
+transition network. Open networks are joined only without a password, through the
+verified BSSID.
+
+New profiles match what `device wifi connect` created: PSK ones carry
+`auth-alg=open`, and one for a factory-default name (such as `NETGEAR` or
+`linksys`) is tied to the access point it joined. The list of names is
+NetworkManager's own. WPA3-only joins used `connection add` before, which tied
+nothing, and still do not.
+
+A password join reuses a saved UUID only when the network takes a password and a
+fresh profile read confirms the matching key management (`wpa-psk` for a
+WPA/WPA2 personal leg, including WPA2/WPA3 transition mode, or `none` for WEP).
+A WPA2 request proves the network's side for the profile the adapter prefers.
+Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
+the access point does.
+
+The saved list includes profiles pinned to an absent adapter, and CeraUI does not
+interpret pins itself. The direct WPA2 retry updates the preferred profile and
+leaves its pins to NetworkManager at activation, so it can change the password of
+a profile saved for another adapter and then fail. A join that goes through the
+scan updates only profiles in NetworkManager's `AvailableConnections` for that
+device, the list `device wifi connect` chose from. When that list has no match,
+the join adds its own profile and leaves the others alone.
+
+Compatibility is resolved before any secret write. The retry updates the key and
+activates the same profile on the requested interface; a failed update stops
+before activation. A wrong password therefore leaves one profile, which the next
+attempt corrects. A request for a WPA3-only network always adds a profile. An
+incompatible same-SSID profile remains untouched. The writer verifies the UUID
+and key management again on the original daemon. When no password applies,
+`device wifi connect` receives the AP address and interface, not the SSID or
+password. The address goes back exactly as `nmcli` printed it, because that
+command compares it as case-sensitive text. A refused write logs only NetworkManager's error code, because
+its message can quote the settings. Authentication refusal text is read from
+both output streams. Profile retention after failed activation is unchanged and
+is distinct from temporary credential storage.
 
 ### Native automatic-fallback qualification
 

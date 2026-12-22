@@ -16,27 +16,13 @@
 */
 
 /*
-  The nmcli half of the WPA3-SAE station join: argv, and nothing else.
+  Station security and profile selection. Only activation uses nmcli argv.
 
   The RULE — which networks need `sae` — is `@ceraui/rpc`
   `capabilities/wifi-station-security.ts`, shared verbatim with the frontend's
   offering so the two cannot disagree. This module only maps its verdict onto
   NetworkManager's vocabulary, exactly as `wifi-hotspot-security.ts` does for
   the AP side.
-
-  WHY A SAE JOIN IS BUILT RATHER THAN CONNECTED
-  ---------------------------------------------
-  `nmcli device wifi connect <ssid> password <pw>` both CREATES and ACTIVATES a
-  profile in one step, and it is what every non-SAE join keeps using. Its
-  key-mgmt is chosen by NetworkManager, and there is no argument to state one:
-  `device wifi connect` accepts only `name`/`bssid`/`password`/`wep-key-type`/
-  `hidden`/`private`. So on an SAE-only AP there is nothing to correct — a
-  profile that came out `wpa-psk` has already failed to activate, and setting
-  `sae` on it afterwards would be a field write onto a connection the failure
-  path is about to delete.
-
-  The SAE join therefore takes the two-step form that CAN state it:
-  `connection add … 802-11-wireless-security.key-mgmt sae` then `connection up`.
 
   SAE MANDATES PMF, SO THE TWO FIELDS MOVE TOGETHER. This is the same landmine
   `hotspotSecurityFields` documents on the AP side: a `sae` profile left on
@@ -68,10 +54,10 @@ import { normalizeMacAddress } from "./wifi-permanent-mac.ts";
  * — there is no separate `sae-password` setting — so only these two differ from
  * an ordinary personal profile.
  */
-export const SAE_STATION_NM_FIELDS: Readonly<Record<string, string>> = {
+export const SAE_STATION_NM_FIELDS = {
 	"802-11-wireless-security.key-mgmt": "sae",
 	"802-11-wireless-security.pmf": "required",
-};
+} as const;
 
 /**
  * The security fields a station profile for this network must carry, or `{}`
@@ -87,12 +73,7 @@ export function stationSecurityFields(
 	return requiresSaeKeyMgmt(security) ? { ...SAE_STATION_NM_FIELDS } : {};
 }
 
-/**
- * How a join reaches NetworkManager.
- *
- * `nm-auto` is the unchanged `device wifi connect` path every pre-WPA3 join
- * took, byte-for-byte. `sae` is the two-step build described in the header.
- */
+/** Keep private settings separate from activation arguments. */
 type WifiStationJoinPlan =
 	| { readonly mode: "refused" }
 	| { readonly mode: "verify-open" }
@@ -101,13 +82,12 @@ type WifiStationJoinPlan =
 export type AdmittedWifiStationJoinPlan =
 	| {
 			readonly mode: "nm-auto";
-			readonly connectArgs: string[];
+			readonly ifname: string;
 			readonly security: WifiStationSecurityKind;
 	  }
-	| { readonly mode: "sae"; readonly addArgs: string[] }
+	| { readonly mode: "sae"; readonly ifname: string }
 	| {
 			readonly mode: "open";
-			readonly addArgs: string[];
 			readonly ifname: string;
 			readonly bssid: string;
 	  };
@@ -144,32 +124,16 @@ export async function planOpenWifiJoin(
 	// prevents a changed AP from making NM select a secured UUID after the read.
 	return {
 		mode: "open",
-		addArgs: [
-			"connection",
-			"add",
-			"type",
-			"wifi",
-			"ifname",
-			ifname,
-			"con-name",
-			ssid,
-			"ssid",
-			ssid,
-			"connection.autoconnect",
-			"no",
-		],
 		ifname,
 		bssid,
 	} as const satisfies {
 		mode: "open";
-		addArgs: string[];
 		ifname: string;
 		bssid: string;
 	};
 }
 
 export type WifiStationJoinRequest = {
-	readonly ssid: SSID;
 	readonly ifname: string;
 	readonly password?: string | undefined;
 	readonly security?: string | undefined;
@@ -178,70 +142,129 @@ export type WifiStationJoinRequest = {
 /** Wall-clock cap handed to nmcli for the connecting steps, in seconds. */
 export const WIFI_JOIN_TIMEOUT_S = "15";
 
-function nmAutoArgs({ ssid, ifname, password }: WifiStationJoinRequest) {
-	const args = [
-		"-w",
-		WIFI_JOIN_TIMEOUT_S,
-		"device",
-		"wifi",
-		"connect",
-		ssid,
-		"ifname",
-		ifname,
-	];
-	if (password) {
-		args.push("password", password);
-	}
-	return args;
+/** Networks whose profile holds the operator's password itself. */
+export type PasswordSecurity = Extract<
+	WifiStationSecurityKind,
+	"psk" | "sae-transition" | "sae-only" | "wep"
+>;
+
+export function takesPassword(
+	security: WifiStationSecurityKind,
+): security is PasswordSecurity {
+	return (
+		security === "psk" ||
+		security === "sae-transition" ||
+		security === "sae-only" ||
+		security === "wep"
+	);
 }
 
 /**
- * Argv for `connection add`.
+ * The access point a password join will use, as the selected radio hears it.
  *
- * Insertion order is load-bearing: nmcli reads `type` first, and object key
- * order is what the caller iterates. The profile is named after the SSID so a
- * SAE join is indistinguishable from an `nm-auto` one in `nmcli con show` —
- * `wifiUpdateSavedConns` keys on `802-11-wireless.ssid` either way.
+ * `nmcli device wifi connect` took the name and the security from the access
+ * point, not from its caller, so a profile built here must do the same. The
+ * displayed name is a decoded copy: a router that broadcasts Latin-1 is only
+ * matched by its own bytes. A PSK leg wins on a mixed network, as it does in NM.
+ *
+ * Several access points can share a name. The requested security picks among
+ * them, then any that takes a password. The label alone cannot tell a mixed
+ * 802.1X network from a pure one, so of two rows that match it, the one that
+ * takes a password wins.
+ *
+ * An open access point is never a target: a password was meant for something
+ * else. A type this build does not know, such as OWE, takes no password either.
+ * A request reaches it by naming the same label. An older client that names none
+ * reaches OWE last, as it did through nmcli, but not "OWE-TM": that is the
+ * unencrypted half of a transition network.
  */
-function saeAddArgs({ ssid, ifname, password }: WifiStationJoinRequest) {
-	const fields: Record<string, string> = {
-		type: "wifi",
+export async function resolveStationTarget(
+	ssid: SSID,
+	ifname: string,
+	requested: string | undefined,
+) {
+	const rows = await nmScanResults(
+		"BSSID,SSID,SSID-HEX,SECURITY,WPA-FLAGS,RSN-FLAGS",
 		ifname,
-		"con-name": ssid,
-		ssid,
-		...SAE_STATION_NM_FIELDS,
-	};
-	if (password) {
-		fields["802-11-wireless-security.psk"] = password;
-	}
+	);
+	const heard = (rows ?? []).flatMap((row) => {
+		const [address, name, hex, label, wpa, rsn] = nmcliParseSep(row);
+		if (name !== ssid || !address || !hex || label === undefined) return [];
+		const labelled = classifyWifiStationSecurity(label);
+		const security: WifiStationSecurityKind = `${wpa} ${rsn}`
+			.split(" ")
+			.includes("psk")
+			? "psk"
+			: labelled;
+		if (security === "open" || !normalizeMacAddress(address)) return [];
+		// nmcli matches an address by exact text, so it goes back unchanged.
+		const ssidBytes = Buffer.from(hex, "hex");
+		return [{ address, ssidBytes, security, label, labelled }];
+	});
+	const kind = classifyWifiStationSecurity(requested);
+	const wanted = kind === "sae-transition" ? "psk" : kind;
+	const matching = heard.filter(({ security, label, labelled }) =>
+		wanted === "other"
+			? label === requested
+			: security === wanted || labelled === wanted,
+	);
+	return (
+		matching.find(({ security }) => takesPassword(security)) ??
+		matching[0] ??
+		heard.find(({ security }) => takesPassword(security)) ??
+		heard.find(({ security }) => security === "enterprise") ??
+		(requested === undefined
+			? heard.find(({ label }) => label.split(" ").includes("OWE"))
+			: undefined)
+	);
+}
 
-	const args = ["connection", "add"];
-	for (const [field, value] of Object.entries(fields)) {
-		args.push(field, value);
-	}
-	return args;
+/** NetworkManager's own list of names that routers ship with. */
+const FACTORY_SSIDS = new Set([
+	"linksys",
+	"linksys-a",
+	"linksys-g",
+	"default",
+	"belkin54g",
+	"NETGEAR",
+	"o2DSL",
+	"WLAN",
+	"ALICE-WLAN",
+	"Speedport W 501V",
+	"TURBONETT",
+]);
+
+/**
+ * `nmcli device wifi connect` had NetworkManager tie a new profile for one of
+ * these names to the access point it joined, so that a neighbour's router with
+ * the same name is never tried.
+ */
+export function isFactorySsid(ssidBytes: Uint8Array): boolean {
+	return FACTORY_SSIDS.has(Buffer.from(ssidBytes).toString("latin1"));
 }
 
 /** Argv for activating a profile this module just built. */
-export function saeActivateArgs(uuid: string): string[] {
+export function stationActivateArgs(uuid: string): string[] {
 	return ["-w", WIFI_JOIN_TIMEOUT_S, "conn", "up", argMatch(ID_RE, uuid)];
 }
 
 /**
  * Resolve how this join runs.
  *
- * Only an explicitly open target can join without a password. An internal
- * caller that missed RPC validation must not dispatch a malformed join.
+ * Only an explicitly open target can join without a password, and only without
+ * one. An internal caller that missed RPC validation must not dispatch a
+ * malformed join.
  */
 export function planWifiStationJoin(
 	request: WifiStationJoinRequest,
 ): WifiStationJoinPlan {
 	const security = classifyWifiStationSecurity(request.security);
-	if (!request.password) {
-		return { mode: security === "open" ? "verify-open" : "refused" };
+	// A password for an open network contradicts itself, so neither is trusted.
+	if (security === "open")
+		return { mode: request.password ? "refused" : "verify-open" };
+	if (!request.password) return { mode: "refused" };
+	if (security === "sae-only") {
+		return { mode: "sae", ifname: request.ifname };
 	}
-	if (security === "sae-only" && request.password) {
-		return { mode: "sae", addArgs: saeAddArgs(request) };
-	}
-	return { mode: "nm-auto", connectArgs: nmAutoArgs(request), security };
+	return { mode: "nm-auto", ifname: request.ifname, security };
 }

@@ -71,6 +71,11 @@ transitions. Frozen-clock regression coverage lives in
 `apps/frontend/src/main/navigation/Navigation.test.ts`; browser navigation keeps
 the [existing state-based assertions](apps/frontend/tests/e2e/PLAYBOOK.md#navigateto-helper).
 
+**Wi-Fi credentials [EXISTS].** The backend sends station names and passwords
+over the system bus and hotspot values through the guarded keyfile writer,
+not as command arguments. NetworkManager still saves profiles for reconnects.
+See [station credential transport](apps/backend/docs/agents/every-wifi-mutation-shares-one-adapter-lock.md#station-credential-transport-exists).
+
 **Wi-Fi incarnation binding [EXISTS; backend enforcement pending].** Local status may
 include an optional opaque radio lifetime token. Hotspot requests accept it
 without enforcing it. The frontend binds hotspot drafts and acknowledgement to

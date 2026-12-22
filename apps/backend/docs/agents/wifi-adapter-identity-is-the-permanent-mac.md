@@ -136,7 +136,14 @@ mode changes retain their immediate handoff refusal.
 
 ### Hotspot profile writes [EXISTS; native requalification pending]
 
-The NetworkManager boundary keeps PSKs off child argv and environment. It
+The NetworkManager boundary keeps SSIDs and PSKs off child argv and environment.
+First add uses a UUID-derived placeholder SSID on the inactive profile.
+After verifying that initial profile, the writer supplies the real SSID as
+a byte list and the escaped PSK in the same keyfile on stdin. Name-only
+changes use the same writer. A write killed partway can leave its root-only
+staged copy in NetworkManager's profile directory; the next save of that
+profile removes it. The previous keyfile, set aside during publication, is
+the recovery copy: it stays after a failed rollback or a later kill. It
 normalizes secret-bearing keyfile data through the existing bounded stdin
 runner, writes a mode-0600 sibling, fsyncs and atomically publishes it before
 asking NM to load it. First add remains inactive and autoconnect-off; submitted
@@ -144,6 +151,13 @@ SSID, security, credential and binding fields must match before the checked
 receipt can grant creation or cleanup authority. Start carries that receipt.
 An indistinguishable exact clone before add readback remains outside this
 settings-based guarantee.
+
+A kill between those two writes leaves an inactive profile with the placeholder
+name, no password and autoconnect off. Discovery ignores it while it has no
+password, so an unfinished placeholder never becomes the hotspot's name, and the
+next Start adds its own profile. CeraUI does not delete the leftover: a later
+read cannot prove that an operator has not edited it since. A profile given a
+password under the placeholder name is a hotspot like any other.
 
 Every owned keyfile modify declares its exact delta. The existing operation
 helper holds the verified old inode open, predicts the resulting bytes with

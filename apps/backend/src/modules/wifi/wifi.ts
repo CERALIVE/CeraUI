@@ -20,6 +20,7 @@
 import {
 	canReuseWifiStationProfile,
 	classifyWifiStationSecurity,
+	type WifiStationSecurityKind,
 	wifiStationAllowsBlankPassword,
 } from "@ceraui/rpc";
 import type {
@@ -56,6 +57,7 @@ import {
 import {
 	type ConnectionUUID,
 	type MacAddress,
+	nmAvailableConnections,
 	nmConnDelete,
 	nmConnect,
 	nmConnGetFields,
@@ -63,8 +65,12 @@ import {
 	nmConnsGet,
 	nmcliParseSep,
 	parseNmConnActivated,
-	parseNmConnAddUuid,
 } from "../network/network-manager.ts";
+import {
+	addStationProfile,
+	type Station,
+	updateStationPassword,
+} from "../network/network-manager-station.ts";
 import type { ProfileWriteAdmission } from "../network/profile-write-permit.ts";
 import type { MessageSocket } from "../ui/message-socket.ts";
 import {
@@ -152,9 +158,13 @@ import {
 } from "./wifi-radio-publication.ts";
 import {
 	type AdmittedWifiStationJoinPlan,
+	isFactorySsid,
 	planOpenWifiJoin,
 	planWifiStationJoin,
-	saeActivateArgs,
+	resolveStationTarget,
+	stationActivateArgs,
+	takesPassword,
+	WIFI_JOIN_TIMEOUT_S,
 } from "./wifi-station-security.ts";
 import { isVirtualBindingCurrent } from "./wifi-virtual-binding.ts";
 
@@ -654,7 +664,12 @@ export async function wifiUpdateSavedConns(
 	savedConnectionsRefresh = refresh;
 	const snapshots = Object.entries(getWifiInterfacesByMacAddress()).map(
 		([macAddress, original]) => {
-			const shadow: WifiInterface = { ...original, saved: {}, savedAll: {} };
+			// Keyed by network name, which may be "constructor": inherit nothing.
+			const shadow: WifiInterface = {
+				...original,
+				saved: Object.create(null),
+				savedAll: Object.create(null),
+			};
 			return { macAddress, original, shadow };
 		},
 	);
@@ -934,33 +949,40 @@ async function joinViaNmAuto(args: string[]): Promise<WifiJoinOutcome> {
 		: { ok: true, uuid, authFailed: false };
 }
 
+/** A bus error can quote the submitted settings, so only its code is logged. */
+async function writeStationProfile<T>(
+	write: () => Promise<T>,
+): Promise<T | undefined> {
+	try {
+		return await write();
+	} catch (error) {
+		if (error instanceof InterfaceReplacedError) throw error;
+		logger.warn("wifiNew: NetworkManager rejected the profile write", {
+			reason:
+				/^org\.freedesktop\.[\w.]+/.exec(errorText(error))?.[0] ?? "no reply",
+		});
+		return undefined;
+	}
+}
+
 async function retrySavedJoin(
-	uuid: ConnectionUUID,
+	{ uuid, keyMgmt }: SavedStationProfile,
 	password: string,
-	connectArgs: string[],
+	ifname: string,
 ): Promise<WifiJoinOutcome> {
-	const changed = await joinNmcliRunner([
-		"connection",
-		"modify",
-		"uuid",
-		uuid,
-		"802-11-wireless-security.psk",
-		password,
-	]);
-	if (changed.exitCode !== 0)
-		return {
-			ok: false,
-			authFailed: wantedSecrets(`${changed.stdout}\n${changed.stderr}`),
-		};
-	const ifname = connectArgs[connectArgs.indexOf("ifname") + 1];
+	const changed = await writeStationProfile(() =>
+		updateStationPassword(uuid, password, keyMgmt),
+	);
+	if (!changed) return { ok: false, authFailed: false };
 	const activated = await joinViaNmAuto([
 		"-w",
-		"15",
+		WIFI_JOIN_TIMEOUT_S,
 		"connection",
 		"up",
 		"uuid",
 		uuid,
-		...(ifname ? ["ifname", ifname] : []),
+		"ifname",
+		ifname,
 	]);
 	return activated.ok ? { ...activated, uuid } : activated;
 }
@@ -971,21 +993,14 @@ async function retrySavedJoin(
  * returned UUID, activation failure or timestamp.
  */
 async function joinViaNewProfile(
-	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "sae" | "open" }>,
+	station: Station,
 	current?: InterfaceCheck,
 ): Promise<WifiJoinOutcome> {
-	const added = await interfaceEffect(current, () =>
-		joinNmcliRunner(plan.addArgs),
+	const { plan } = station;
+	const uuid = await writeStationProfile(() =>
+		addStationProfile(station, current),
 	);
-	if (added.exitCode !== 0) {
-		return {
-			ok: false,
-			authFailed: false,
-		};
-	}
-
-	const parsed = parseNmConnAddUuid(added.stdout);
-	if (!parsed.ok) {
+	if (!uuid) {
 		logger.warn(
 			"wifiNew: NetworkManager returned no confirmed new profile UUID",
 		);
@@ -995,12 +1010,19 @@ async function joinViaNewProfile(
 		};
 	}
 
-	const uuid = parsed.value;
 	// Activation is name-bound even though the NetworkManager profile has a UUID.
-	const args = saeActivateArgs(uuid);
+	const args = stationActivateArgs(uuid);
 	if (plan.mode === "open") args.push("ifname", plan.ifname, "ap", plan.bssid);
+	if (plan.mode === "nm-auto") args.push("ifname", plan.ifname);
 	const activated = await interfaceEffect(current, () => joinNmcliRunner(args));
 	if (activated.exitCode !== 0 || !parseNmConnActivated(activated.stdout)) {
+		// A clean exit that names no result stays ambiguous for a password join.
+		if (
+			plan.mode === "nm-auto" &&
+			activated.exitCode === 0 &&
+			!/^Error:/.test(activated.stdout)
+		)
+			return { ok: true, authFailed: false };
 		return {
 			ok: false,
 			uuid,
@@ -1012,6 +1034,88 @@ async function joinViaNewProfile(
 		uuid,
 		authFailed: false,
 	};
+}
+
+type SavedStationProfile = {
+	readonly uuid: ConnectionUUID;
+	readonly keyMgmt: string;
+};
+
+/** The first of these saved profiles whose own key management takes this password. */
+async function findReusableProfile(
+	saved: readonly ConnectionUUID[],
+	security: WifiStationSecurityKind,
+): Promise<SavedStationProfile | undefined> {
+	if (!takesPassword(security)) return undefined;
+	for (const uuid of saved) {
+		const keyMgmt = (
+			await nmConnGetFields(
+				uuid,
+				["802-11-wireless-security.key-mgmt"] as const,
+				undefined,
+				false,
+			)
+		)?.[0];
+		if (keyMgmt && canReuseWifiStationProfile(security, keyMgmt))
+			return { uuid, keyMgmt };
+	}
+	return undefined;
+}
+
+/**
+ * Both the network and the stored profile must take the password before a
+ * same-name UUID grants authority to replace its secret. A WPA2 request proves
+ * the network's side for the profile the adapter already prefers. Otherwise the
+ * access point does, which is how a WEP or mixed 802.1X network or an older
+ * client still reuses its profile. A network the radio does not hear then fails
+ * before any profile exists.
+ *
+ * `saved` also lists profiles pinned to an absent adapter. The direct WPA2 retry
+ * does not check that: NetworkManager refuses such a profile at activation, after
+ * its password was updated. Behind the scan, only profiles NetworkManager lists
+ * as usable on this radio are updated, as nmcli did.
+ */
+async function joinWithPassword(
+	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
+	{ ssid, security: requested }: WifiNewMessage["new"],
+	password: string,
+	saved: readonly ConnectionUUID[],
+): Promise<WifiJoinOutcome> {
+	if (canReuseWifiStationProfile(plan.security, "wpa-psk")) {
+		const known = await findReusableProfile(saved.slice(0, 1), plan.security);
+		if (known) return retrySavedJoin(known, password, plan.ifname);
+	}
+	const target = await resolveStationTarget(ssid, plan.ifname, requested);
+	if (!target) return { ok: false, authFailed: false };
+	const { address, ssidBytes, security } = target;
+	if (!takesPassword(security))
+		// nmcli never applied a password here. NM reuses or derives the profile.
+		return joinViaNmAuto([
+			"-w",
+			WIFI_JOIN_TIMEOUT_S,
+			"device",
+			"wifi",
+			"connect",
+			address,
+			"ifname",
+			plan.ifname,
+		]);
+	const usable = saved.length
+		? await nmAvailableConnections(plan.ifname)
+		: new Set<ConnectionUUID>();
+	const reusable = await findReusableProfile(
+		saved.filter((uuid) => usable.has(uuid)),
+		security,
+	);
+	return reusable
+		? retrySavedJoin(reusable, password, plan.ifname)
+		: joinViaNewProfile({
+				plan: { ...plan, security },
+				ssid,
+				ssidBytes,
+				password,
+				...(isFactorySsid(ssidBytes) ? { bssid: address } : {}),
+			});
 }
 
 function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
@@ -1039,7 +1143,6 @@ function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
 	if (!wifiInterface) return refuse();
 
 	const plan = planWifiStationJoin({
-		ssid: msg.ssid,
 		ifname: wifiInterface.ifname,
 		password: msg.password,
 		security: msg.security,
@@ -1087,8 +1190,22 @@ function wifiNew(conn: MessageSocket, msg: WifiNewMessage["new"]) {
 		macAddress,
 		plan,
 		senderId,
-		wifiInterface.saved[msg.ssid],
+		savedStationProfiles(wifiInterface, msg.ssid),
 	);
+}
+
+/** The adapter's own choice first, then same-name siblings, as nmcli reused them. */
+function savedStationProfiles(
+	{ saved, savedAll }: WifiInterface,
+	ssid: SSID,
+): ConnectionUUID[] {
+	// A network can be named "constructor", which every plain object inherits.
+	const own = <T>(map: Record<SSID, T>) =>
+		Object.hasOwn(map, ssid) ? map[ssid] : undefined;
+	const primary = own(saved);
+	return [
+		...new Set([...(primary ? [primary] : []), ...(own(savedAll) ?? [])]),
+	];
 }
 
 // Reconcile retained profiles for explicit Forget without delaying a join's
@@ -1105,33 +1222,14 @@ async function runWifiNew(
 	macAddress: string,
 	plan: AdmittedWifiStationJoinPlan,
 	senderId: ReturnType<typeof getSocketSenderId>,
-	savedUuid?: ConnectionUUID,
+	saved: readonly ConnectionUUID[] = [],
 	current?: InterfaceCheck,
 ) {
-	// Both the requested network and the stored profile must support PSK
-	// before a same-SSID UUID grants authority to replace its secret.
-	let outcome: WifiJoinOutcome;
-	if (plan.mode !== "nm-auto") {
-		outcome = await joinViaNewProfile(plan, current);
-	} else {
-		const keyMgmt =
-			savedUuid &&
-			msg.password &&
-			canReuseWifiStationProfile(plan.security, "wpa-psk")
-				? (
-						await nmConnGetFields(
-							savedUuid,
-							["802-11-wireless-security.key-mgmt"] as const,
-							undefined,
-							false,
-						)
-					)?.[0]
-				: undefined;
-		outcome =
-			savedUuid && msg.password && keyMgmt === "wpa-psk"
-				? await retrySavedJoin(savedUuid, msg.password, plan.connectArgs)
-				: await joinViaNmAuto(plan.connectArgs);
-	}
+	const { ssid, password } = msg;
+	const outcome =
+		plan.mode === "nm-auto" && password
+			? await joinWithPassword(plan, msg, password, saved)
+			: await joinViaNewProfile({ plan, ssid, password }, current);
 
 	if (!outcome.ok) {
 		conn.send(

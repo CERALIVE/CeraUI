@@ -37,6 +37,8 @@ export function encodeProfile(
 		if (field === "connection.autoconnect")
 			value = value === "yes" ? "true" : "false";
 		if (field === "802-11-wireless-security.pmf") value = pmf[value] ?? value;
+		if (field === "802-11-wireless.ssid" && /^(?:\d+;)+$/.test(raw))
+			value = `${new TextEncoder().encode(raw).join(";")};`;
 		let section = sections.get(group);
 		if (!section) {
 			section = new Map();
@@ -87,6 +89,10 @@ export function decodeProfile(input: string): Record<string, string> {
 						throw new Error("Invalid fake keyfile escape");
 				}
 			});
+		if (key === "802-11-wireless.ssid" && /^(?:\d+;)+$/.test(value))
+			value = new TextDecoder("utf-8", { fatal: true }).decode(
+				Uint8Array.from(value.slice(0, -1).split(";").map(Number)),
+			);
 		if (key === "connection.type" && value === "wifi")
 			value = "802-11-wireless";
 		if (key === "connection.autoconnect")
