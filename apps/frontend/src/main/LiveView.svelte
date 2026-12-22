@@ -1,3 +1,11 @@
+<script module lang="ts">
+// Counts the bitrates chosen on this page: a move of Live's control, or an
+// encoder save that sends one. It tells a held bitrate that a newer one exists.
+// Module scope: leaving Live and coming back mounts a new view while an older
+// one may still be waiting for the device.
+let bitrateChoices = 0;
+</script>
+
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import { effectivePictureShape, isAudioLiveSwitchEnabled } from '@ceraui/rpc';
@@ -928,6 +936,14 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	// of the Apply and is sent only once the device accepts the change.
 	const heldBitrate = bitrateAwaitsShapeApply(saved) ? input.max_br : undefined;
 	if (heldBitrate !== undefined) delete input.max_br;
+	else if (input.max_br !== undefined) bitrateChoices += 1;
+	// The device can take over a minute to answer. A bitrate chosen meanwhile, on
+	// this page or on another client, is newer than the held one and stays. Read
+	// from the store: `config` stops updating once this view is left.
+	const choices = bitrateChoices;
+	const savedBitrate = getConfig()?.max_br;
+	const newerBitrate = () =>
+		bitrateChoices !== choices || getConfig()?.max_br !== savedBitrate;
 	// `apply_now` is a directive, not a config field — locking it would leave a
 	// pending field the server never echoes back.
 	const fields = Object.entries(input).filter(([field]) => field !== 'apply_now');
@@ -941,7 +957,7 @@ async function handleEncoderSave(saved: EncoderConfig) {
 		if (!current()) return;
 		// Live when the change reached the stream, saved with it when it went in for
 		// the next start; a refused or reverted change keeps the bitrate it had.
-		if (heldBitrate !== undefined && result.success) {
+		if (heldBitrate !== undefined && result.success && !newerBitrate()) {
 			if (result.configChange === undefined) {
 				const bitrateSave = await rpc.streaming.setConfig({ max_br: heldBitrate });
 				if (!current()) return;
@@ -1183,6 +1199,7 @@ function clampBitrate(kbps: number): number {
 // owner per mode: live → setBitrate here, idle → EncoderDialog.
 async function commitBitrate(kbps: number) {
 	const clamped = clampBitrate(kbps);
+	bitrateChoices += 1;
 	const write = { link: getLinkEpoch(), stream: getStreamingAttemptGeneration() };
 	const current = () =>
 		bitrateWrite === write && write.link === getLinkEpoch() &&
@@ -1594,6 +1611,7 @@ const configRows = $derived<ConfigRow[]>([
 			onStep={stepBitrate}
 			onSliderChange={(v) => {
 				interacting = true;
+				bitrateChoices += 1;
 				bitrateDraft = v;
 			}}
 			onSliderCommit={(v) => {
