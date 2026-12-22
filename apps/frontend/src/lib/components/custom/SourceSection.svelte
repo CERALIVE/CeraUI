@@ -77,7 +77,6 @@ import { Button } from '$lib/components/ui/button';
 import * as Card from '$lib/components/ui/card';
 import * as Select from '$lib/components/ui/select';
 import { copyToClipboard } from '$lib/helpers/clipboard';
-import { generateDeviceAccessQr } from '$lib/helpers/NetworkHelper';
 import { rpc } from '$lib/rpc';
 import {
 	beginFieldSync,
@@ -740,6 +739,8 @@ $effect(() => {
 		networkSources.map(async (source) => {
 			if (!source.url) return;
 			try {
+				// This section is on the initial route, so the QR library loads only for a network source.
+				const { generateDeviceAccessQr } = await import('$lib/helpers/NetworkHelper');
 				next[source.id] = await generateDeviceAccessQr(source.url);
 			} catch {
 				// A QR failure just omits the image — the URL + copy still work.

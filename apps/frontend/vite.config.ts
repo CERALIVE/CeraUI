@@ -160,6 +160,11 @@ export default defineConfig(({ mode }) => {
 								return "raw-logs-virtualizer";
 							}
 
+							// Only lazily loaded code draws QR codes: keep the library in that chunk, since a vendor chunk is on the initial route.
+							if (/\/node_modules\/(?:qrcode|dijkstrajs)\//.test(id)) {
+								return null;
+							}
+
 							// Core Svelte framework (largest)
 							if (
 								id.includes("svelte") ||
@@ -183,7 +188,6 @@ export default defineConfig(({ mode }) => {
 								id.includes("clsx") ||
 								id.includes("tailwind-merge") ||
 								id.includes("tailwind-variants") ||
-								id.includes("qrcode") ||
 								id.includes("svelte-persistent-runes")
 							) {
 								return "vendor-utils";
