@@ -488,9 +488,13 @@ must keep that ABI.
   `setBitrate` when it applied and saved with `setConfig` when it went in for
   the next start. A refused or reverted Apply sends no bitrate. Neither does an
   accepted one when a newer bitrate was chosen while it settled, on Live's
-  control, in another encoder save or on another client: the newer choice
-  stands, also when the slider is still being moved, when the device refused it,
-  or after leaving Live and coming back.
+  control, in another encoder save or on another client. That includes a slider
+  still being moved, and a choice made after leaving Live and coming back. If the
+  device refused the newer bitrate, neither is used and the running one stays.
+- `BitrateAdjuster` gives its slider the bitrate rounded to the slider's steps
+  and range. Any other value the slider rounds itself and reports as a change,
+  which would count as the operator's. The label and the steppers use the real
+  bitrate.
 - The route line, in the dialog and on the Output card, reads the shape that
   runs. It never predicts `willTryUntouched` for a shape other than widescreen
   or for two cameras, because that picture is re-encoded.

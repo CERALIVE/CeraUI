@@ -38,6 +38,11 @@ const {
 	onSliderCommit,
 	showLabel = true,
 }: Props = $props();
+
+// The slider rounds any other value itself, and reports that as the operator's move.
+const sliderValue = $derived(
+	Math.min(sliderMax, Math.max(sliderMin, Math.round(bitrateDraft / step) * step)),
+);
 </script>
 
 <!-- Bitrate control — live hot-adjust only (T12). Mounted solely in LiveCockpit's
@@ -74,7 +79,7 @@ const {
 			onValueChange={onSliderChange}
 			onValueCommit={onSliderCommit}
 			step={step}
-			value={bitrateDraft}
+			value={sliderValue}
 			valueText={bitrateLabel}
 		/>
 		<Button

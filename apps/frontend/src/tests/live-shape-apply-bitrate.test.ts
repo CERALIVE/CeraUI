@@ -99,9 +99,10 @@ vi.mock("$lib/rpc/streaming-optimism.svelte", () => ({
 vi.mock("$main/live/IdleCockpit.svelte", async () => ({
 	default: (await import("./fixtures/IdleCockpitEncoderStub.svelte")).default,
 }));
-// Only the bitrate control of the live cockpit, and it is the real one.
+// Only the bitrate control of the live cockpit, and it is the real one: the
+// slider itself on a wide screen, a button that opens it in a sheet on a phone.
 vi.mock("$main/live/LiveCockpit.svelte", async () => ({
-	default: (await import("../main/live/BitrateAdjuster.svelte")).default,
+	default: (await import("../main/live/PhoneBitrateControl.svelte")).default,
 }));
 vi.mock("$main/live/LiveHeader.svelte", async () => ({
 	default: (await import("./fixtures/Noop.svelte")).default,
@@ -131,13 +132,23 @@ import LiveView from "../main/LiveView.svelte";
 const savedConfig = (max_br: number) =>
 	({ relay_server: "fra", max_br, pipeline: "hdmi" }) as const;
 
+/** The breakpoint from which Live shows the slider without a sheet. */
+let wideScreen: EventTarget & { matches: boolean };
+
 beforeAll(() => installJsdomShims(() => {}));
 beforeEach(() => {
 	reactiveConfig.value = savedConfig(6000);
+	wideScreen = Object.assign(new EventTarget(), { matches: true });
+	vi.stubGlobal("matchMedia", (query: string) =>
+		query === "(min-width: 640px)"
+			? wideScreen
+			: Object.assign(new EventTarget(), { matches: false }),
+	);
 });
 
 afterEach(() => {
 	cleanup();
+	vi.unstubAllGlobals();
 	streamingFlag.reset();
 	reactiveConfig.reset();
 	setConfig.mockReset();
@@ -223,6 +234,26 @@ describe("LiveView: a live Vertical Apply holds its bitrate for the verdict", ()
 		expect(setBitrate).not.toHaveBeenCalled();
 	});
 });
+
+// The control shows and steps the bitrate that runs, not the one the slider can.
+it.each([
+	["off the slider's steps", 6100, "6.1 Mbps", 6350],
+	["above the slider's range", 15000, "15 Mbps", 15250],
+])(
+	"a bitrate %s is stepped from where it is",
+	async (_where, saved, label, next) => {
+		reactiveConfig.value = savedConfig(saved);
+		streamingFlag.value = true;
+		setBitrate.mockResolvedValue({ success: true, applied: next });
+		render(LiveView);
+		expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
+			label,
+		);
+		await fireEvent.click(screen.getByRole("button", { name: /^\+250/ }));
+
+		expect(setBitrate.mock.calls).toEqual([[{ max_br: next }]]);
+	},
+);
 
 const VERDICTS = [
 	[
@@ -356,5 +387,78 @@ describe("LiveView: a bitrate chosen while the Apply settles is the newer one", 
 		await settle(VERDICTS[0][1]);
 
 		expect(requestsMovingTheBitrate()).toEqual([{ max_br: 5500 }]);
+	});
+
+	// A slider given a value off its own steps or range rounds it, and reports that
+	// as a change although nobody touched it.
+	describe("a slider that appears meanwhile, untouched, is not a choice", () => {
+		type Live = Awaited<ReturnType<typeof applyInFlight>>;
+		const comeBack = (live: Live) => {
+			live.leaveLive();
+			render(LiveView);
+		};
+		const openSheet = async () => {
+			await fireEvent.click(
+				screen.getByRole("button", { name: /^Change bitrate limit/ }),
+			);
+			await screen.findByRole("slider");
+		};
+
+		it.each([
+			["coming back to Live", true, comeBack],
+			["opening the phone sheet", false, openSheet],
+			[
+				"coming back to Live on a phone and opening the sheet",
+				false,
+				async (live: Live) => {
+					comeBack(live);
+					await openSheet();
+				},
+			],
+			[
+				"widening a phone-size window",
+				false,
+				() => {
+					wideScreen.matches = true;
+					wideScreen.dispatchEvent(new Event("change"));
+					flushSync();
+				},
+			],
+		])("%s", async (_how, wide, appear) => {
+			reactiveConfig.value = savedConfig(6100);
+			wideScreen.matches = wide;
+			const live = await applyInFlight();
+			await appear(live);
+			expect(slider().getAttribute("aria-valuenow")).toBe("6000");
+			await live(VERDICTS[0][1]);
+
+			expect(requestsMovingTheBitrate()).toEqual([{ max_br: 5500 }]);
+			reactiveConfig.value = savedConfig(5500);
+			flushSync();
+			expect(slider().getAttribute("aria-valuenow")).toBe("5500");
+		});
+
+		it.each([
+			["below the slider's range", 1000, "2000"],
+			["above the slider's range", 15000, "12000"],
+		])("with a saved bitrate %s", async (_where, saved, shown) => {
+			reactiveConfig.value = savedConfig(saved);
+			const live = await applyInFlight();
+			comeBack(live);
+			expect(slider().getAttribute("aria-valuenow")).toBe(shown);
+			await live(VERDICTS[0][1]);
+
+			expect(requestsMovingTheBitrate()).toEqual([{ max_br: 5500 }]);
+		});
+
+		it("but one step from the rounded value is", async () => {
+			reactiveConfig.value = savedConfig(6100);
+			const live = await applyInFlight();
+			comeBack(live);
+			expect(await dragTo(42.5)).toBe(6250);
+			await live(VERDICTS[0][1]);
+
+			expect(requestsMovingTheBitrate()).toEqual([]);
+		});
 	});
 });
