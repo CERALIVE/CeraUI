@@ -2687,7 +2687,7 @@
 	"settings.updates.phase.synced": "両スロットとも最新",
 	"settings.updates.phase.quarantined": "失敗後に更新を保留",
 	"settings.updates.phase.failed": "更新に失敗",
-	"settings.updates.spareCopyUnfinished": "更新は待機スロットへのコピーの完了を待っています。もう一度コピーするには「アップデートを確認」を選択してください。失敗が続く場合は、デバイスを再起動してください。",
+	"settings.updates.spareCopyUnfinished": "更新は待機スロットへのコピーの完了を待っています。もう一度コピーするには「アップデートを確認」を選択してください。失敗した場合は、デバイスを再起動してください。",
 	"settings.updates.badge.open": "ソフトウェアアップデートを開く",
 	"settings.updates.packages.origins": "取得元: {origins}",
 	"settings.updates.system.status": "状態",
