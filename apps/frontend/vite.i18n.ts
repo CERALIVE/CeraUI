@@ -126,7 +126,7 @@ const STRING_LITERAL = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da
 const PLAIN_COMMENT = String.raw`\/\*(?:[^*]|\*(?!\/))*\*\/\s*`;
 // The dispatcher must close over Paraglide's runtime bindings, not local names.
 const PLAIN_PREAMBLE = new RegExp(
-	String.raw`^(?:${PLAIN_COMMENT}|import \* as __paraglideRegistry from '\.\.\/registry\.js';?\s*)*import \{ getLocale, experimentalStaticLocale \} from '\.\.\/runtime\.js';\s*(?:${PLAIN_COMMENT})*(?:export )?const [A-Za-z_$][\w$]* = (?:${PLAIN_COMMENT})?$`,
+	String.raw`^(?:${PLAIN_COMMENT}|import \* as __paraglideRegistry from '\.\.\/registry\.js';?\s*)*import \{ getLocale, experimentalStaticLocale \} from '\.\.\/runtime\.js';\s*(?:${PLAIN_COMMENT})*(?:export )?const ([A-Za-z_$][\w$]*) = (?:${PLAIN_COMMENT})?$`,
 );
 const PLAIN_LOOKUP = new RegExp(
 	String.raw`\(\(inputs = \{\}, options = \{\}\) => \{\n\tvoid inputs;\n\tconst locale = experimentalStaticLocale \?\? options\.locale \?\? getLocale\(\)\n((?:\tif \(locale === "[\w-]+"\) return ${LOCALIZED_LITERAL}${STRING_LITERAL}\)\n)*)\treturn ${LOCALIZED_LITERAL}(${STRING_LITERAL})\)\n\}\);`,
@@ -176,6 +176,52 @@ function compactTemplate(source: string): string | null {
 	return `import { templateMessage } from ${JSON.stringify(PLAIN_MESSAGE_RUNTIME)};\n${module.preamble}templateMessage(${JSON.stringify(key)},${JSON.stringify(table)});${module.exports ?? ""}\n`;
 }
 
+function plainTable(source: string) {
+	const match = PLAIN_LOOKUP.exec(source);
+	if (!match?.[1] || !match[2]) return null;
+	const symbol = PLAIN_PREAMBLE.exec(source.slice(0, match.index))?.[1];
+	if (!symbol) return null;
+	const base = match[2];
+	const translations = new Map<string, string>();
+	for (const [, locale, message] of match[1].matchAll(PLAIN_BRANCH)) {
+		if (!locale || message === undefined || !PLAIN_LOCALES.includes(locale) || translations.has(locale))
+			return null;
+		translations.set(locale, message);
+	}
+	return {
+		symbol,
+		match,
+		table: [base, ...PLAIN_LOCALES.map((locale) => translations.get(locale) ?? base)],
+	};
+}
+
+// Keep text in the same language close together for gzip, within each lazy
+// namespace. Only inline literal modules with the generator's exact named export.
+const MESSAGE_IMPORT = /^import \{ ("[\w.-]+") as (_\d+) \} from "(\.\.\/\.\.\/src\/paraglide\/messages\/[\w$]+\.js)";$/gm;
+
+function compactNamespace(id: string) {
+	const bindings: string[] = [];
+	const rows: string[][] = [];
+	const barrel = readFileSync(id, "utf8").replace(MESSAGE_IMPORT,
+		(line, key: string, binding: string, file: string) => {
+			const source = readFileSync(path.resolve(path.dirname(id), file), "utf8");
+			const plain = plainTable(source);
+			if (!plain) return line;
+			const { match, table, symbol } = plain;
+			if (source.slice(match.index + match[0].length).trim() !== `export { ${symbol} as ${key} }`)
+				return line;
+			bindings.push(binding);
+			rows.push(table);
+			return "";
+		});
+	if (!rows[0]) return null;
+	const columns = rows[0].map((_, i) => `[${rows.map((row) => row[i]).join(",")}]`);
+	return `import { plainMessage } from ${JSON.stringify(PLAIN_MESSAGE_RUNTIME)};
+const columns = [${columns.join(",")}];
+const [${bindings.join(",")}] = columns[0].map((_, i) => plainMessage(columns.map(column => column[i])));
+${barrel}`;
+}
+
 /** Share locale dispatch for pinned Paraglide literals and single-read templates in the SPA. */
 export function compactPlainMessages() {
 	return {
@@ -200,22 +246,12 @@ export const templateMessage = (key, packed) => {
 	};
 };`;
 			}
+			if (NAMESPACE_BARREL.test(id)) return compactNamespace(id);
 			if (!PER_MESSAGE_MODULE.test(id)) return null;
 			const source = readFileSync(id, "utf8");
-			const match = PLAIN_LOOKUP.exec(source);
-			if (!match?.[1] || !match[2] || !PLAIN_PREAMBLE.test(source.slice(0, match.index)))
-				return compactTemplate(source);
-			const base = match[2];
-			const translations = new Map<string, string>();
-			for (const [, locale, message] of match[1].matchAll(PLAIN_BRANCH)) {
-				if (!locale || message === undefined || !PLAIN_LOCALES.includes(locale) || translations.has(locale))
-					return null;
-				translations.set(locale, message);
-			}
-			const table = [
-				base,
-				...PLAIN_LOCALES.map((locale) => translations.get(locale) ?? base),
-			];
+			const plain = plainTable(source);
+			if (!plain) return compactTemplate(source);
+			const { match, table } = plain;
 			// Keep the compiler's JSON escapes, and leave pipe-bearing rows as arrays.
 			const packed = table.some((literal) => /\||\\u007c/i.test(literal))
 				? `[${table.join(",")}]`

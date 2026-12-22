@@ -222,6 +222,40 @@ it("delivers the shared production runtime and preserves every compacted catalog
 	});
 }, 90_000);
 
+it("preserves every namespace key and locale when grouping literal translations", async () => {
+	await withScratch(async (dir) => {
+		const barrels = join(PARAGLIDE_OUTDIR, "../../generated/namespaces");
+		const paths = readdirSync(barrels)
+			.filter((file) => file.endsWith(".js"))
+			.map((file) => join(barrels, file));
+		const before = await bundle(join(dir, "original"), paths);
+		const after = await bundle(join(dir, "production"), paths, [
+			await productionPlugin(),
+		]);
+		expect(after.compacted.has(join(barrels, "live.js"))).toBe(true);
+		expect(after.emitted.has(literal)).toBe(false);
+		for (const [index, module] of before.modules.entries()) {
+			const original = binding(module, "messages");
+			const packed = binding(after.modules[index], "messages");
+			if (
+				!original ||
+				typeof original !== "object" ||
+				!packed ||
+				typeof packed !== "object"
+			)
+				throw new Error(`Missing namespace ${paths[index]}`);
+			expect(Object.keys(packed)).toEqual(Object.keys(original));
+			for (const key of Object.keys(original)) {
+				for (const locale of [...locales, undefined]) {
+					expect(render(packed, key, locale), `${key}: ${locale}`).toBe(
+						render(original, key, locale),
+					);
+				}
+			}
+		}
+	});
+}, 90_000);
+
 const dollars = [
 	{ key: "double", en: 'Show "$$ | help"', de: "Zeige $$", ja: "$$ を表示" },
 	{ key: "match", en: "Use $&", de: "Nutze $&", ja: "$& を使用" },
