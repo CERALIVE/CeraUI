@@ -234,13 +234,16 @@ Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
 the access point does.
 
 The profile must also fit the radio and the access point, because the saved list
-includes profiles pinned to an absent adapter. After a scan, NetworkManager's
+includes profiles pinned to an absent adapter. NetworkManager's
 `AvailableConnections` for that device decides, as it did for
-`device wifi connect`: it already applies interface, adapter address and port
-pins. The profile's own address, band and channel must then match the chosen
-access point. The direct WPA2 retry has no scan, so it skips a profile that names
-another interface or adapter address, or any port. When nothing fits, the join
-adds its own profile and leaves the other password alone.
+`device wifi connect`: it already applies every interface, adapter address and
+port pin. After a scan, the profile's own address, band and channel must also
+match the chosen access point. The direct WPA2 retry has no scan, and
+NetworkManager leaves out a network it does not hear unless the profile is
+hidden. That retry therefore also accepts a profile whose interface, adapter
+address and port pins all name exactly this adapter. When nothing fits, the join
+never changes the other profile: it adds its own, or fails if the network is not
+in range.
 
 Compatibility is resolved before any secret write. The retry updates the key and
 activates the same profile on the requested interface; a failed update stops

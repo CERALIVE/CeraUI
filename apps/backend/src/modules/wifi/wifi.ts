@@ -1047,11 +1047,11 @@ type SavedStationProfile = {
 async function findReusableProfile(
 	saved: readonly ConnectionUUID[],
 	security: WifiStationSecurityKind,
-	fits: (pins: StationProfilePins) => boolean,
+	fits: (pins: StationProfilePins, uuid: ConnectionUUID) => boolean,
 ): Promise<SavedStationProfile | undefined> {
 	if (!takesPassword(security)) return undefined;
 	for (const uuid of saved) {
-		const [keyMgmt, bssid, band, channel, ifname, mac, port] =
+		const [keyMgmt, bssid, band, channel, ifname, mac, port, matchIfname] =
 			(await nmConnGetFields(
 				uuid,
 				[
@@ -1062,6 +1062,7 @@ async function findReusableProfile(
 					"connection.interface-name",
 					"802-11-wireless.mac-address",
 					"match.path",
+					"match.interface-name",
 				] as const,
 				undefined,
 				false,
@@ -1069,20 +1070,21 @@ async function findReusableProfile(
 		if (
 			keyMgmt &&
 			canReuseWifiStationProfile(security, keyMgmt) &&
-			fits({ bssid, band, channel, ifname, mac, port })
+			fits({ bssid, band, channel, ifname, mac, port, matchIfname }, uuid)
 		)
 			return { uuid, keyMgmt };
 	}
 	return undefined;
 }
 
-/** The address a station profile of this adapter is pinned to. */
-function stationHardwareMac(macAddress: string): MacAddress | undefined {
+/** The address and port that name this adapter in a profile's pins. */
+function stationHardware(macAddress: string) {
 	const row = getWifiInterfaceByMacAddress(macAddress);
-	return (
-		(row && bindingForRow(macAddress, row)?.mac) ??
-		normalizeMacAddress(macAddress)
-	);
+	const binding = row && bindingForRow(macAddress, row);
+	return {
+		mac: binding?.mac ?? normalizeMacAddress(macAddress),
+		port: binding?.devicePath,
+	};
 }
 
 /**
@@ -1094,9 +1096,10 @@ function stationHardwareMac(macAddress: string): MacAddress | undefined {
  * before any profile exists.
  *
  * A profile for another adapter keeps its password and this join gets its own.
- * `saved` also lists profiles pinned to an absent adapter, so the preferred one
- * must not name a different adapter or interface, or any port. After a scan,
- * NetworkManager says which profiles this radio can use, as nmcli asked it.
+ * `saved` also lists profiles pinned to an absent adapter, so NetworkManager says
+ * which ones this radio can use, as nmcli asked it. It leaves out a network it
+ * does not hear, so the preferred profile also qualifies without it when every
+ * pin names exactly this adapter.
  */
 async function joinWithPassword(
 	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
@@ -1105,14 +1108,20 @@ async function joinWithPassword(
 	saved: readonly ConnectionUUID[],
 	macAddress: string,
 ): Promise<WifiJoinOutcome> {
+	const usable = saved.length
+		? await nmAvailableConnections(plan.ifname)
+		: new Set<ConnectionUUID>();
 	if (canReuseWifiStationProfile(plan.security, "wpa-psk")) {
+		const own = stationHardware(macAddress);
 		const known = await findReusableProfile(
 			saved.slice(0, 1),
 			plan.security,
-			({ ifname, mac, port }) =>
-				!port &&
-				(!ifname || ifname === plan.ifname) &&
-				(!mac || normalizeMacAddress(mac) === stationHardwareMac(macAddress)),
+			({ ifname, matchIfname, mac, port }, uuid) =>
+				usable.has(uuid) ||
+				((!ifname || ifname === plan.ifname) &&
+					(!matchIfname || matchIfname === plan.ifname) &&
+					(!mac || normalizeMacAddress(mac) === own.mac) &&
+					(!port || port === own.port)),
 		);
 		if (known) return retrySavedJoin(known, password, plan.ifname);
 	}
@@ -1131,9 +1140,6 @@ async function joinWithPassword(
 			"ifname",
 			plan.ifname,
 		]);
-	const usable = saved.length
-		? await nmAvailableConnections(plan.ifname)
-		: new Set<ConnectionUUID>();
 	const reusable = await findReusableProfile(
 		saved.filter((uuid) => usable.has(uuid)),
 		security,
@@ -1304,7 +1310,7 @@ async function runWifiNew(
 	}
 
 	const uuid = outcome.uuid;
-	const hardwareMac = stationHardwareMac(macAddress);
+	const { mac: hardwareMac } = stationHardware(macAddress);
 	if (
 		hardwareMac &&
 		!(await interfaceEffect(current, () =>

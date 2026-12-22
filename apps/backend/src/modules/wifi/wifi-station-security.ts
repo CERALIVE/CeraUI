@@ -229,6 +229,7 @@ export type StationProfilePins = {
 	readonly ifname: string | undefined;
 	readonly mac: string | undefined;
 	readonly port: string | undefined;
+	readonly matchIfname: string | undefined;
 };
 
 /** The checks nmcli made between a saved profile and the chosen access point. */

@@ -114,6 +114,11 @@ beforeEach(() => {
 	const scan = spyOn(networkManager, "nmScanResults").mockImplementation(
 		async (fields) => (fields.startsWith("BSSID,") ? heard : [""]),
 	);
+	// Nothing listed: a retry must qualify on the profile's own pins.
+	const usable = spyOn(
+		networkManager,
+		"nmAvailableConnections",
+	).mockResolvedValue(new Set());
 	const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
 		throw new Error("Unexpected native command in injected station fixture");
 	});
@@ -124,6 +129,7 @@ beforeEach(() => {
 			binding.mockRestore();
 			profiles.mockRestore();
 			scan.mockRestore();
+			usable.mockRestore();
 			spawn.mockRestore();
 		}
 	};
