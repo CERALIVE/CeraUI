@@ -207,21 +207,28 @@ A password join first finds the network in the selected radio's scan, as
 `nmcli device wifi connect` did. The access point supplies the raw SSID bytes
 and the security, so a name broadcast in Latin-1 still matches and older
 clients may omit security. A network offering both PSK and 802.1X uses the PSK.
-One the radio no longer hears is refused before any profile is saved. When
-several access points share a name, one matching the requested security wins,
-then any that takes a password. An open one is used only when the request asked
-for open security, so a password join never lands on a stronger open twin.
+When this lookup finds nothing, the join is refused before any profile is saved.
+When several access points share a name, one matching the requested security
+wins, then any that takes a password.
 
-New PSK profiles carry `auth-alg=open`, as `device wifi connect` set. One
-difference remains: NetworkManager tied a profile for a factory-default name
-(such as `NETGEAR` or `linksys`) to the one access point it joined. These
-profiles match any access point with that name and password.
+A password join never lands on an open network. The RPC input and the join plan
+both refuse a password for a network the request itself calls open, and the
+lookup drops open access points. A type without a password that this build does
+not know, such as OWE, is reached only by a request with that same label. Open
+networks are joined only without a password, through the verified BSSID.
+
+New profiles match what `device wifi connect` created: PSK ones carry
+`auth-alg=open`, and one for a factory-default name (such as `NETGEAR` or
+`linksys`) is tied to the access point it joined. The list of names is
+NetworkManager's own. WPA3-only joins used `connection add` before, which tied
+nothing, and still do not.
 
 A password join reuses a saved UUID only when the network takes a password and a
 fresh profile read confirms the matching key management (`wpa-psk` for a
 WPA/WPA2 personal leg, including WPA2/WPA3 transition mode, or `none` for WEP).
-The requested security can prove the network's side. When it cannot, as with an
-802.1X label on a mixed network or an older client, the access point does.
+A WPA2 request proves the network's side for the profile the adapter prefers.
+Otherwise, as with WEP, an 802.1X label on a mixed network or an older client,
+the access point does, and a profile tied to a different one is skipped.
 Compatibility is resolved before any secret write. The retry updates the key and
 activates the same profile on the requested interface; a failed update stops
 before activation. A wrong password therefore leaves one profile, which the next

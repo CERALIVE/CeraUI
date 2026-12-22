@@ -16,6 +16,7 @@ import {
 	requiresSaeKeyMgmt,
 	wifiJoinRefusal,
 } from "@ceraui/rpc";
+import { call } from "@orpc/server";
 import { logger } from "../helpers/logger.ts";
 import type { MacAddress } from "../modules/network/network-manager.ts";
 import * as networkManager from "../modules/network/network-manager.ts";
@@ -42,6 +43,9 @@ import {
 	SAE_STATION_NM_FIELDS,
 	stationSecurityFields,
 } from "../modules/wifi/wifi-station-security.ts";
+import { createContext } from "../rpc/context.ts";
+import { wifiConnectNewProcedure } from "../rpc/procedures/wifi.procedure.ts";
+import type { AppWebSocket } from "../rpc/types.ts";
 import {
 	STATION_BSSID,
 	stationBus,
@@ -662,7 +666,13 @@ describe("non-SAE requests never pin SAE", () => {
 		async (_, sec) => {
 			heard = [stationScanRow(SSID, sec ?? "WPA2")];
 			const issued = await join(sec as string | undefined);
-			if (sec === "WPA2 802.1X" || sec === "") {
+			if (sec === "") {
+				// A password for an open network is refused, not dropped.
+				expect(issued).toEqual([]);
+				expect(bus.writes).toEqual([]);
+				return;
+			}
+			if (sec === "WPA2 802.1X") {
 				expect(issued).toEqual([
 					[
 						"-w",
@@ -772,15 +782,93 @@ describe("a password join follows the access point, as nmcli did", () => {
 		},
 	);
 
-	test("an open request reaches the open one beside a stronger secured twin", async () => {
-		heard = [
-			stationScanRow(SSID, "WPA2"),
-			stationScanRow(SSID, "", { bssid: TWIN_BSSID }),
-		];
-		const issued = await join("");
-		expect(issued.map((args) => args[5])).toEqual([TWIN_BSSID]);
+	test.each([
+		["alone", [open]],
+		[
+			"beside a secured twin",
+			[stationScanRow(SSID, "WPA2"), stationScanRow(SSID, "")],
+		],
+	])("a password for an open network %s joins nothing", async (_, rows) => {
+		heard = rows;
+		expect(await join("")).toEqual([]);
 		expect(bus.writes).toEqual([]);
 	});
+
+	test.each([
+		["WPA2", []],
+		[undefined, []],
+		["OWE", [STATION_BSSID]],
+	])(
+		"a %s request reaches a passwordless OWE network only by its own label",
+		async (security, joined) => {
+			heard = [stationScanRow(SSID, "OWE", { rsn: "pair_ccmp owe" })];
+			const issued = await join(security);
+			expect(issued.map((args) => args[5])).toEqual(joined);
+			expect(bus.writes).toEqual([]);
+		},
+	);
+
+	test.each([
+		["NETGEAR", "WPA2", STATION_BSSID],
+		["linksys", "WEP", STATION_BSSID],
+		["NETGEAR-Home", "WPA2", undefined],
+		["netgear", "WPA2", undefined],
+		// The WPA3 path never went through `device wifi connect`.
+		["NETGEAR", "WPA3", undefined],
+	])(
+		"a new %s %s profile is tied to %s, as nmcli tied it",
+		async (ssid, security, bssid) => {
+			heard = [stationScanRow(ssid, security)];
+			await join(security, ssid);
+			expect(bus.writes).toHaveLength(1);
+			expect(bus.writes[0]?.["802-11-wireless.bssid"]).toEqual(
+				bssid && Buffer.from(bssid.replaceAll(":", ""), "hex"),
+			);
+		},
+	);
+
+	test("a saved network named constructor reaches the saved list", async () => {
+		const names = new Map([
+			["first", "constructor"],
+			["second", SSID],
+		]);
+		const listing = spyOn(networkManager, "nmConnsGet").mockResolvedValue(
+			[...names.keys()].map((uuid) => `${uuid}:802-11-wireless`),
+		);
+		const fields = spyOn(networkManager, "nmConnGetFields").mockImplementation(
+			async (uuid) =>
+				["infrastructure", names.get(uuid) ?? "", ADAPTER, "wpa-psk"] as never,
+		);
+		try {
+			await wifiUpdateSavedConns();
+			const adapter = getWifiInterfacesByMacAddress()[ADAPTER];
+			expect(Object.entries(adapter?.saved ?? {})).toEqual([
+				["constructor", "first"],
+				[SSID, "second"],
+			]);
+			expect(Object.entries(adapter?.savedAll ?? {})).toEqual([
+				["constructor", ["first"]],
+				[SSID, ["second"]],
+			]);
+		} finally {
+			listing.mockRestore();
+			fields.mockRestore();
+		}
+	});
+
+	test.each(["constructor", "toString", "__proto__"])(
+		"a first join to a network named %s adds its profile",
+		async (ssid) => {
+			for (const security of ["WPA2", "WPA3"]) {
+				heard = [stationScanRow(ssid, security)];
+				await join(security, ssid);
+			}
+			expect(bus.writes.map((fields) => fields["connection.id"])).toEqual([
+				ssid,
+				ssid,
+			]);
+		},
+	);
 
 	test.each(["WPA2", "WEP", undefined])(
 		"a %s request never falls back to an open access point",
@@ -815,6 +903,112 @@ describe("a password join follows the access point, as nmcli did", () => {
 		});
 		expect(calls).toEqual([]);
 		expect(bus.writes).toEqual([]);
+	});
+});
+
+describe("connectNew over RPC keeps passwords and open networks apart", () => {
+	const OPEN = "AA:BC:DE:F0:12:5D";
+	type Row = Parameters<typeof stationScanRow>[2] & { security: string };
+	const openRow: Row = { security: "", bssid: OPEN };
+	const wpa2Row: Row = { security: "WPA2", rsn: "pair_ccmp psk" };
+
+	/** Answer both scans a join can make from one list of access points. */
+	function hear(rows: readonly Row[]) {
+		spyOn(networkManager, "nmScanResults").mockImplementation(
+			async (fields) => {
+				if (!fields.startsWith("BSSID,")) return [""];
+				return rows.map(({ security, ...row }) => {
+					const cells = stationScanRow(SSID, security, row);
+					if (!fields.includes(",MODE,")) return cells;
+					const hex = Buffer.from(SSID).toString("hex").toUpperCase();
+					return cells.replace(`:${hex}:`, ":Infra:");
+				});
+			},
+		);
+	}
+
+	async function connectNew(input: {
+		password: string;
+		security?: string;
+		bssid?: string;
+	}) {
+		const terminal = Promise.withResolvers<unknown>();
+		const ws = {
+			data: { isAuthenticated: true, lastActive: Date.now() },
+			send: (frame: string) => {
+				const answer = JSON.parse(frame).wifi?.new;
+				if (answer) terminal.resolve(answer);
+			},
+		} as unknown as AppWebSocket;
+		const reply = await call(
+			wifiConnectNewProcedure,
+			{ device: "0", ssid: SSID, ...input },
+			{ context: createContext(ws) },
+		);
+		expect(reply).toEqual({ success: true });
+		return terminal.promise;
+	}
+
+	test.each([
+		["a lone open network", [openRow]],
+		["an open network beside a WPA2 twin", [openRow, wpa2Row]],
+	])(
+		"%s refuses a request that calls it open and sends a password",
+		async (_, rows) => {
+			hear(rows);
+			for (const bssid of [undefined, OPEN])
+				await expect(
+					connectNew({
+						password: PASSWORD,
+						security: "",
+						...(bssid ? { bssid } : {}),
+					}),
+				).rejects.toThrow("Input validation failed");
+			expect(calls).toEqual([]);
+			expect(bus.writes).toEqual([]);
+		},
+	);
+
+	test.each(["WPA2", "WEP", undefined])(
+		"a %s password never lands on a lone open network",
+		async (security) => {
+			hear([openRow]);
+			expect(
+				await connectNew({
+					password: PASSWORD,
+					...(security ? { security } : {}),
+				}),
+			).toEqual({ error: "generic", device: 0 });
+			expect(calls).toEqual([]);
+			expect(bus.writes).toEqual([]);
+		},
+	);
+
+	test("a WPA2 password goes to the WPA2 twin of a stronger open network", async () => {
+		hear([openRow, wpa2Row]);
+		replies = [{ stdout: ACTIVATED, stderr: "", exitCode: 0 }];
+		expect(await connectNew({ password: PASSWORD, security: "WPA2" })).toEqual({
+			success: true,
+			device: 0,
+		});
+		expect(bus.writes).toHaveLength(1);
+		expect(bus.writes[0]?.["802-11-wireless-security.psk"]).toBe(PASSWORD);
+		expect(calls).toEqual([
+			["-w", "15", "conn", "up", NEW_UUID, "ifname", IFNAME],
+		]);
+	});
+
+	test("a blank-password join still reaches the open network it verified", async () => {
+		hear([wpa2Row, openRow]);
+		replies = [{ stdout: ACTIVATED, stderr: "", exitCode: 0 }];
+		expect(
+			await connectNew({ password: "", security: "", bssid: OPEN }),
+		).toEqual({ success: true, device: 0 });
+		expect(bus.writes).toHaveLength(1);
+		expect(
+			bus.writes[0]?.["802-11-wireless-security.key-mgmt"],
+		).toBeUndefined();
+		expect(calls[0]?.slice(-2)).toEqual(["ap", OPEN.toLowerCase()]);
 	});
 });
 

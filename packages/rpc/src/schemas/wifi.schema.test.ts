@@ -23,6 +23,15 @@ describe('Wi-Fi join BSSID input', () => {
 		expect(wifiNewInputSchema.parse(open)).toEqual(open);
 	});
 
+	test.each(['', 'open', '--'])(
+		'rejects a password for an open network labelled %j',
+		(security) => {
+			const result = wifiNewInputSchema.safeParse({ ...open, password: 'test-password', security });
+			expect(result.success).toBe(false);
+			expect(result.error?.issues.map((issue) => issue.path)).toEqual([['password']]);
+		},
+	);
+
 	test('keeps the legacy password-bearing request valid without BSSID', () => {
 		const legacy = { device: '0', ssid: 'Home', password: 'test-password' };
 		expect(wifiNewInputSchema.parse(legacy)).toEqual(legacy);

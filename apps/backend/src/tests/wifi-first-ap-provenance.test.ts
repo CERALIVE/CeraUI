@@ -80,12 +80,37 @@ test("a refused creation-record write dispatches no add or activation", async ()
 	}
 });
 
+const PSK = "802-11-wireless-security.psk";
+const OPERATOR_PSK = "operator-fixture-password";
+const NAMED = { "802-11-wireless.ssid": "Operator AP" };
+const FINISHED = { [PSK]: OPERATOR_PSK };
+
 test.each([
-	["our unfinished profile", undefined, false],
-	["a profile that has since been named", "Operator AP", true],
+	["profile nobody touched", {}, "file", false],
+	["renamed profile", NAMED, "file", true],
+	["profile given a password under its first name", FINISHED, "file", true],
+	[
+		"profile given a password and a new ID",
+		{ ...FINISHED, "connection.id": "Weekend AP" },
+		"file",
+		true,
+	],
+	[
+		"profile given only a new ID",
+		{ "connection.id": "Weekend AP" },
+		"file",
+		true,
+	],
+	[
+		"profile set to autostart",
+		{ "connection.autoconnect": "yes" },
+		"file",
+		true,
+	],
+	["password only the keyfile shows", FINISHED, "keyfile only", true],
 ] as const)(
-	"a kill between the two creation writes: startup sees %s",
-	async (_, renamed, preserved) => {
+	"a kill between the two creation writes: startup meets a %s",
+	async (_, edits: Readonly<Record<string, string>>, shown, preserved) => {
 		const dir = await mkdtemp(join(tmpdir(), "first-ap-kill-"));
 		const path = join(dir, "hotspot_credentials.json");
 		const killed = await firstAp();
@@ -122,13 +147,13 @@ test.each([
 			delete f.row.hotspot.name;
 			delete f.row.hotspot.password;
 			f.profiles.add(uuid);
-			f.settings.set(uuid, {
-				...left,
-				...(renamed ? { "802-11-wireless.ssid": renamed } : {}),
-			});
+			f.settings.set(uuid, { ...left, ...edits });
 			f.nm.add(uuid);
+			if (shown === "keyfile only") delete f.settings.get(uuid)?.[PSK];
 			await wifiUpdateSavedConns();
-			expect(f.row.hotspot.name).not.toBe(placeholder);
+			// Once it has a password it is a real hotspot, whatever its name.
+			const finished = shown === "file" && edits[PSK] !== undefined;
+			expect(f.row.hotspot.name === placeholder).toBe(finished);
 			await reconcileWifiAdapterPolicies({
 				identities: wifiRadioIdentity.state.rows,
 				active: new Map([["wlan0", null]]),

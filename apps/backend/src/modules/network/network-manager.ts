@@ -606,6 +606,24 @@ export function unfinishedHotspotSsid(uuid: string): string {
 	return uuid.replaceAll("-", "");
 }
 
+/** Every AP profile starts like this: inactive, unnamed and without a password. */
+export function initialHotspotFields(uuid: string) {
+	return {
+		"connection.id": "Hotspot",
+		"connection.autoconnect": "no",
+		"802-11-wireless.ssid": unfinishedHotspotSsid(uuid),
+		"802-11-wireless.mode": "ap",
+		"ipv4.method": "shared",
+		"ipv6.method": "ignore",
+		"802-11-wireless-security.key-mgmt": "wpa-psk",
+		"802-11-wireless-security.proto": "rsn",
+		"802-11-wireless-security.pairwise": "ccmp",
+		"802-11-wireless-security.group": "ccmp",
+		"802-11-wireless-security.psk": "",
+		"802-11-wireless-security.psk-flags": "0",
+	};
+}
+
 /** Create a bound AP profile without selecting or activating a device. */
 export async function nmApConnAdd(
 	device: string,
@@ -623,17 +641,9 @@ export async function nmApConnAdd(
 	const fields = {
 		type: "wifi",
 		ifname: device,
-		"connection.id": "Hotspot",
+		...initialHotspotFields(uuid),
 		"802-11-wireless.ssid": identity.name,
-		"802-11-wireless.mode": "ap",
-		"ipv4.method": "shared",
-		"ipv6.method": "ignore",
-		"802-11-wireless-security.key-mgmt": "wpa-psk",
-		"802-11-wireless-security.proto": "rsn",
-		"802-11-wireless-security.pairwise": "ccmp",
-		"802-11-wireless-security.group": "ccmp",
 		"802-11-wireless-security.psk": identity.password,
-		"802-11-wireless-security.psk-flags": "0",
 		...bindingFields,
 		"connection.autoconnect": "no",
 		"connection.uuid": uuid,

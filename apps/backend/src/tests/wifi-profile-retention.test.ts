@@ -497,10 +497,11 @@ test.each([
 			const result = await join(SSID, security);
 			expect(profiles.get(SAVED)).toEqual(original);
 			const provisioned = !/802\.1X|ENTERPRISE|^$/i.test(security);
+			// A password for an open network is refused before NetworkManager is asked.
 			expect(result).toEqual(
 				provisioned
 					? { success: true, device: 0 }
-					: { error: "auth", device: 0 },
+					: { error: security === "" ? "generic" : "auth", device: 0 },
 			);
 			expect(profiles.has(FRESH)).toBe(provisioned);
 		} finally {
@@ -561,6 +562,34 @@ test("a retry finds the password profile saved beside an enterprise one", async 
 		fields.mockRestore();
 	}
 });
+
+test.each([
+	[SECURED_AP, [SAVED]],
+	["02:00:00:00:51:09", [SAVED, FRESH]],
+] as const)(
+	"a profile tied to one router serves only that router, now at %s",
+	async (bssid, kept) => {
+		profiles.set(SAVED, { keyMgmt: "none", wepKey: "fixture-old-wep-key" });
+		const fields = spyOn(nm, "nmConnGetFields").mockImplementation(
+			async (uuid) =>
+				[
+					profiles.get(uuid)?.keyMgmt ?? "",
+					uuid === SAVED ? SECURED_AP : "",
+				] as never,
+		);
+		useTransport("WEP");
+		spyOn(nm, "nmScanResults").mockResolvedValue([
+			stationScanRow(SSID, "WEP", { bssid }),
+		]);
+		try {
+			expect(await join(SSID, "WEP")).toEqual({ success: true, device: 0 });
+			expect([...profiles.keys()]).toEqual([...kept]);
+			expect(profiles.get(kept.at(-1) ?? "")?.wepKey).toBe(PASSWORD);
+		} finally {
+			fields.mockRestore();
+		}
+	},
+);
 
 test.each([
 	["WPA2 802.1X", "pair_ccmp psk 802.1X", "psk"],

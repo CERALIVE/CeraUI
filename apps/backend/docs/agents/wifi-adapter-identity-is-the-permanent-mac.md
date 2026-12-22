@@ -153,10 +153,13 @@ An indistinguishable exact clone before add readback remains outside this
 settings-based guarantee.
 
 A kill between those two writes leaves an inactive profile with the placeholder
-name and no password. Discovery ignores it, so the placeholder never becomes the
-hotspot's name. The next policy pass, normally at startup, deletes it under the
-adapter lock. The UUID must be the one saved before the add, and the name must
-still be the placeholder derived from it. A profile with any other name is kept.
+name and no password. Discovery ignores it while it has no password, so an
+unfinished placeholder never becomes the hotspot's name. The next policy pass,
+normally at startup, deletes it under the adapter lock, but only with proof that
+nobody has touched it: the UUID is the one saved before the add, every field of
+that first write is unchanged, and the saved keyfile holds no password. The
+proof is read again right before the delete. Anything else is kept, including a
+profile an operator finished under the placeholder name.
 
 Every owned keyfile modify declares its exact delta. The existing operation
 helper holds the verified old inode open, predicts the resulting bytes with

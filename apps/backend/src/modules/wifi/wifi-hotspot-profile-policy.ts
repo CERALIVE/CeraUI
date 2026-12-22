@@ -1,13 +1,9 @@
 import { logger } from "../../helpers/logger.ts";
 import {
-	nmConnGetFields,
+	initialHotspotFields,
 	nmConnSetFields,
-	unfinishedHotspotSsid,
 } from "../network/network-manager.ts";
-import {
-	readNmProfileInstance,
-	readNmPruneProfileInstance,
-} from "../network/network-manager-profile-instance.ts";
+import { readNmProfileInstance } from "../network/network-manager-profile-instance.ts";
 import type { DeviceLockResult } from "../network/state/device-lock.ts";
 import {
 	clearHotspotProfileCreation,
@@ -70,7 +66,9 @@ function skipConflictingPins(): undefined {
 /**
  * A kill between the two writes of a first creation leaves an inactive profile
  * with a placeholder name and no password. The UUID saved before the first write
- * and the name derived from it prove the profile is ours.
+ * proves we made it. Every field of that first write, with no password in the
+ * saved keyfile, proves nobody has finished it since. Both are checked again
+ * right before the delete, and anything else is kept.
  */
 async function removeInterruptedCreation(
 	owner: string,
@@ -78,18 +76,12 @@ async function removeInterruptedCreation(
 	current: () => boolean,
 ): Promise<boolean> {
 	if (getPendingHotspotCreationInstance(owner)) return false;
-	const profile = await readNmPruneProfileInstance(uuid);
-	const ssid = await nmConnGetFields(
-		uuid,
-		["802-11-wireless.ssid"] as const,
-		undefined,
-		false,
-	);
-	if (ssid?.[0] !== unfinishedHotspotSsid(uuid)) return false;
+	const readUntouched = (id: string) =>
+		readNmProfileInstance(id, initialHotspotFields(id));
 	const deleted = await deleteInactiveHotspotProfile(
 		uuid,
-		profile,
-		readNmPruneProfileInstance,
+		await readUntouched(uuid),
+		readUntouched,
 		() => current() && getPendingHotspotCreation(owner) === uuid,
 	);
 	if (deleted) recordHotspotProfileDeletion(uuid);

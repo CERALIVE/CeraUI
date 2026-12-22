@@ -24,8 +24,14 @@ export type Station = {
 	readonly ssid: string;
 	/** What the access point broadcasts, when that is not the name's UTF-8. */
 	readonly ssidBytes?: Uint8Array | undefined;
+	/** The one access point this profile may join. */
+	readonly bssid?: string | undefined;
 	readonly password?: string | undefined;
 };
+
+function macAddressBytes(address: string): Uint8Array {
+	return Buffer.from(address.replaceAll(":", ""), "hex");
+}
 
 function wepKeyFields(password: string): [string, DbusValue][] {
 	return [
@@ -96,6 +102,9 @@ export async function addStationProfile(
 					"ssid",
 					variant("ay", station.ssidBytes ?? new TextEncoder().encode(ssid)),
 				],
+				...(station.bssid
+					? [["bssid", variant("ay", macAddressBytes(station.bssid))]]
+					: []),
 			],
 		],
 	];

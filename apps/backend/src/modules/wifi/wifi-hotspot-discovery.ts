@@ -306,6 +306,14 @@ export async function handleHotspotConn(
 	return observeHotspotConn(macAddress_, uuid, options);
 }
 
+/**
+ * An interrupted creation is no hotspot yet. One that was since given a password
+ * is, whatever its name.
+ */
+function isUnfinishedHotspot(uuid: string, ssid: string, psk: string): boolean {
+	return ssid === unfinishedHotspotSsid(uuid) && psk === "";
+}
+
 /** Lock acquisition may restart the observation without re-entering the public sweep hook. */
 async function observeHotspotConn(
 	macAddress_: string | undefined,
@@ -432,8 +440,7 @@ async function observeHotspotConn(
 		"802-11-wireless.mac-address",
 	] as const);
 	if (!isCurrent() || wasHotspotConnDeletedSince(uuid, epoch)) return;
-	// An interrupted creation is no hotspot yet; the policy pass removes it.
-	if (fields?.[1] === unfinishedHotspotSsid(uuid)) return;
+	if (fields && isUnfinishedHotspot(uuid, fields[1], fields[2])) return;
 	/*
 	  A profile's pinned `802-11-wireless.mac-address` is only a usable adapter key
 	  while it holds a PERMANENT address. Profiles written before that was enforced
@@ -927,7 +934,7 @@ async function readApProfile(
 	if (
 		fields[0] !== "ap" ||
 		!fields[1] ||
-		fields[1] === unfinishedHotspotSsid(uuid)
+		isUnfinishedHotspot(uuid, fields[1], fields[2])
 	)
 		return undefined;
 	return {

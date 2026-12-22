@@ -157,6 +157,7 @@ import {
 } from "./wifi-radio-publication.ts";
 import {
 	type AdmittedWifiStationJoinPlan,
+	isFactorySsid,
 	planOpenWifiJoin,
 	planWifiStationJoin,
 	resolveStationTarget,
@@ -662,7 +663,12 @@ export async function wifiUpdateSavedConns(
 	savedConnectionsRefresh = refresh;
 	const snapshots = Object.entries(getWifiInterfacesByMacAddress()).map(
 		([macAddress, original]) => {
-			const shadow: WifiInterface = { ...original, saved: {}, savedAll: {} };
+			// Keyed by network name, which may be "constructor": inherit nothing.
+			const shadow: WifiInterface = {
+				...original,
+				saved: Object.create(null),
+				savedAll: Object.create(null),
+			};
 			return { macAddress, original, shadow };
 		},
 	);
@@ -1034,43 +1040,55 @@ type SavedStationProfile = {
 	readonly keyMgmt: string;
 };
 
-/** The first saved profile whose own key management this network accepts. */
+/**
+ * The first saved profile whose own key management this network accepts. Once
+ * the access point is known, a profile tied to a different one cannot serve it.
+ */
 async function findReusableProfile(
 	saved: readonly ConnectionUUID[],
 	security: WifiStationSecurityKind,
+	address?: string,
 ): Promise<SavedStationProfile | undefined> {
 	if (!takesPassword(security)) return undefined;
 	for (const uuid of saved) {
-		const keyMgmt = (
-			await nmConnGetFields(
+		const [keyMgmt, tiedTo] =
+			(await nmConnGetFields(
 				uuid,
-				["802-11-wireless-security.key-mgmt"] as const,
+				["802-11-wireless-security.key-mgmt", "802-11-wireless.bssid"] as const,
 				undefined,
 				false,
-			)
-		)?.[0];
-		if (keyMgmt && canReuseWifiStationProfile(security, keyMgmt))
-			return { uuid, keyMgmt };
+			)) ?? [];
+		if (!keyMgmt || !canReuseWifiStationProfile(security, keyMgmt)) continue;
+		if (
+			address &&
+			tiedTo &&
+			normalizeMacAddress(tiedTo) !== normalizeMacAddress(address)
+		)
+			continue;
+		return { uuid, keyMgmt };
 	}
 	return undefined;
 }
 
 /**
  * Both the network and the stored profile must take the password before a
- * same-name UUID grants authority to replace its secret. The request can prove
- * the network's side at once. Otherwise the access point does, which is how a
- * mixed 802.1X network or an older client still reuses its profile. A network
- * the radio does not hear fails before any profile exists.
+ * same-name UUID grants authority to replace its secret. A WPA2 request proves
+ * the network's side for the profile the adapter already prefers. Otherwise the
+ * access point does, which is how a WEP or mixed 802.1X network or an older
+ * client still reuses its profile. A network the radio does not hear then fails
+ * before any profile exists.
  */
 async function joinWithPassword(
 	plan: Extract<AdmittedWifiStationJoinPlan, { mode: "nm-auto" }>,
-	ssid: string,
+	{ ssid, security: requested }: WifiNewMessage["new"],
 	password: string,
 	saved: readonly ConnectionUUID[],
 ): Promise<WifiJoinOutcome> {
-	const known = await findReusableProfile(saved, plan.security);
-	if (known) return retrySavedJoin(known, password, plan.ifname);
-	const target = await resolveStationTarget(ssid, plan.ifname, plan.security);
+	if (canReuseWifiStationProfile(plan.security, "wpa-psk")) {
+		const known = await findReusableProfile(saved.slice(0, 1), plan.security);
+		if (known) return retrySavedJoin(known, password, plan.ifname);
+	}
+	const target = await resolveStationTarget(ssid, plan.ifname, requested);
 	if (!target) return { ok: false, authFailed: false };
 	const { address, ssidBytes, security } = target;
 	if (!takesPassword(security))
@@ -1085,7 +1103,7 @@ async function joinWithPassword(
 			"ifname",
 			plan.ifname,
 		]);
-	const reusable = await findReusableProfile(saved, security);
+	const reusable = await findReusableProfile(saved, security, address);
 	return reusable
 		? retrySavedJoin(reusable, password, plan.ifname)
 		: joinViaNewProfile({
@@ -1093,6 +1111,7 @@ async function joinWithPassword(
 				ssid,
 				ssidBytes,
 				password,
+				...(isFactorySsid(ssidBytes) ? { bssid: address } : {}),
 			});
 }
 
@@ -1177,9 +1196,12 @@ function savedStationProfiles(
 	{ saved, savedAll }: WifiInterface,
 	ssid: SSID,
 ): ConnectionUUID[] {
-	const primary = saved[ssid];
+	// A network can be named "constructor", which every plain object inherits.
+	const own = <T>(map: Record<SSID, T>) =>
+		Object.hasOwn(map, ssid) ? map[ssid] : undefined;
+	const primary = own(saved);
 	return [
-		...new Set([...(primary ? [primary] : []), ...(savedAll[ssid] ?? [])]),
+		...new Set([...(primary ? [primary] : []), ...(own(savedAll) ?? [])]),
 	];
 }
 
@@ -1203,7 +1225,7 @@ async function runWifiNew(
 	const { ssid, password } = msg;
 	const outcome =
 		plan.mode === "nm-auto" && password
-			? await joinWithPassword(plan, ssid, password, saved)
+			? await joinWithPassword(plan, msg, password, saved)
 			: await joinViaNewProfile({ plan, ssid, password }, current);
 
 	if (!outcome.ok) {

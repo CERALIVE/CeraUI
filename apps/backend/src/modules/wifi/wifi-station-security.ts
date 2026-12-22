@@ -168,15 +168,18 @@ export function takesPassword(
  * matched by its own bytes. A PSK leg wins on a mixed network, as it does in NM.
  *
  * Several access points can share a name. The requested security picks among
- * them, then any that takes a password. An open one is used only on request, so
- * a stronger open twin never replaces the network the password was meant for.
- * The label alone cannot tell a mixed 802.1X network from a pure one, so of two
- * rows that match it, the one that takes a password wins.
+ * them, then any that takes a password. The label alone cannot tell a mixed
+ * 802.1X network from a pure one, so of two rows that match it, the one that
+ * takes a password wins.
+ *
+ * An open access point is never a target: a password was meant for something
+ * else. A type this build does not know, such as OWE, takes no password either,
+ * so only a request that names the same label reaches it.
  */
 export async function resolveStationTarget(
 	ssid: SSID,
 	ifname: string,
-	requested: WifiStationSecurityKind,
+	requested: string | undefined,
 ) {
 	const rows = await nmScanResults(
 		"BSSID,SSID,SSID-HEX,SECURITY,WPA-FLAGS,RSN-FLAGS",
@@ -191,22 +194,48 @@ export async function resolveStationTarget(
 			.includes("psk")
 			? "psk"
 			: labelled;
+		if (security === "open" || !normalizeMacAddress(address)) return [];
 		// nmcli matches an address by exact text, so it goes back unchanged.
-		return normalizeMacAddress(address)
-			? [{ address, ssidBytes: Buffer.from(hex, "hex"), security, labelled }]
-			: [];
+		const ssidBytes = Buffer.from(hex, "hex");
+		return [{ address, ssidBytes, security, label, labelled }];
 	});
-	const wanted = requested === "sae-transition" ? "psk" : requested;
-	const matching = heard.filter(
-		({ security, labelled }) =>
-			wanted !== "other" && (security === wanted || labelled === wanted),
+	const kind = classifyWifiStationSecurity(requested);
+	const wanted = kind === "sae-transition" ? "psk" : kind;
+	const matching = heard.filter(({ security, label, labelled }) =>
+		wanted === "other"
+			? label === requested
+			: security === wanted || labelled === wanted,
 	);
 	return (
 		matching.find(({ security }) => takesPassword(security)) ??
 		matching[0] ??
 		heard.find(({ security }) => takesPassword(security)) ??
-		heard.find(({ security }) => security !== "open")
+		heard.find(({ security }) => security === "enterprise")
 	);
+}
+
+/** NetworkManager's own list of names that routers ship with. */
+const FACTORY_SSIDS = new Set([
+	"linksys",
+	"linksys-a",
+	"linksys-g",
+	"default",
+	"belkin54g",
+	"NETGEAR",
+	"o2DSL",
+	"WLAN",
+	"ALICE-WLAN",
+	"Speedport W 501V",
+	"TURBONETT",
+]);
+
+/**
+ * `nmcli device wifi connect` had NetworkManager tie a new profile for one of
+ * these names to the access point it joined, so that a neighbour's router with
+ * the same name is never tried.
+ */
+export function isFactorySsid(ssidBytes: Uint8Array): boolean {
+	return FACTORY_SSIDS.has(Buffer.from(ssidBytes).toString("latin1"));
 }
 
 /** Argv for activating a profile this module just built. */
@@ -217,17 +246,19 @@ export function stationActivateArgs(uuid: string): string[] {
 /**
  * Resolve how this join runs.
  *
- * Only an explicitly open target can join without a password. An internal
- * caller that missed RPC validation must not dispatch a malformed join.
+ * Only an explicitly open target can join without a password, and only without
+ * one. An internal caller that missed RPC validation must not dispatch a
+ * malformed join.
  */
 export function planWifiStationJoin(
 	request: WifiStationJoinRequest,
 ): WifiStationJoinPlan {
 	const security = classifyWifiStationSecurity(request.security);
-	if (!request.password) {
-		return { mode: security === "open" ? "verify-open" : "refused" };
-	}
-	if (security === "sae-only" && request.password) {
+	// A password for an open network contradicts itself, so neither is trusted.
+	if (security === "open")
+		return { mode: request.password ? "refused" : "verify-open" };
+	if (!request.password) return { mode: "refused" };
+	if (security === "sae-only") {
 		return { mode: "sae", ifname: request.ifname };
 	}
 	return { mode: "nm-auto", ifname: request.ifname, security };
