@@ -245,7 +245,13 @@ orientations, `orientedOutputCaps` checks the output against the platform and
 pipeline. Discovery does not clamp it to a camera mode. The engine picks a
 capture within those ceilings or refuses to open it. For example, Landscape
 1080p30 can use 720p30 capture even when the camera offers 1080p only at 60 fps.
-Without an effective orientation the existing device ladder still applies.
+Discovery preserves the output even when the engine lacks the token. If the
+camera loses the chosen orientation, discovery drops it but remembers the
+camera, format and output in `oriented_output` so another scan or reboot cannot
+clamp that target. Even without a selection anchor, the record follows a
+proven node migration and checks the observed stable ID to exclude a different
+camera reusing that node. An explicit orientation edit removes this record. Without
+either a saved orientation or a matching record, discovery uses the device ladder.
 Coverage: `picture-choices-matrix.test.ts` and `EncoderDialog.axes.test.ts`.
 
 ### Audio inputs [EXISTS]

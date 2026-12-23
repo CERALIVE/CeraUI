@@ -1,22 +1,16 @@
-/**
- * Reactive config-source harness for PreviewCanvas.test.ts.
- *
- * A plain `vi.fn` mock of `getConfig()` cannot drive Svelte reactivity across the
- * `$effect` boundary — the component's applied-source follow effect only re-runs
- * when it reads a genuine `$state`. This compiled rune module owns that `$state`
- * and exposes it through `getHarnessConfig()`, so the mocked `getConfig()` can
- * delegate here and a `setHarnessSource(...)` call re-runs the effect exactly like
- * a real `config` broadcast would.
- */
+/** Reactive camera roster and device config frames for PreviewCanvas.test.ts. */
 import type { CaptureStreamSource, ConfigMessage } from "@ceraui/rpc/schemas";
+import {
+	handleMessageForTest,
+	resetState,
+} from "$lib/rpc/subscriptions.svelte";
 
 type CaptureRequest = Pick<
 	ConfigMessage,
 	"source_orientation" | "input_mode" | "resolution" | "framerate"
 >;
 
-let source = $state<string | undefined>(undefined);
-let capture = $state.raw<CaptureRequest>({});
+let capture: CaptureRequest = {};
 let roster = $state.raw<readonly Camera[]>();
 
 type Camera = Pick<CaptureStreamSource, "id"> & Partial<CaptureStreamSource>;
@@ -38,20 +32,22 @@ export function getHarnessSources() {
 }
 
 export function setHarnessSource(next: string | undefined): void {
-	source = next;
+	if (next === undefined)
+		handleMessageForTest("config_clear", { keys: ["source"] });
+	else handleMessageForTest("config", { source: next });
 }
 
 /** The saved camera settings beside the source, replaced as a whole. */
 export function setHarnessCapture(next: CaptureRequest): void {
+	// Send clear frames from the device's last choice, not the merged tab state.
+	const keys = Object.keys(capture).filter((key) => !Object.hasOwn(next, key));
 	capture = next;
-}
-
-export function getHarnessConfig(): { source?: string } & CaptureRequest {
-	return { source, ...capture };
+	handleMessageForTest("config", next);
+	if (keys.length) handleMessageForTest("config_clear", { keys });
 }
 
 export function resetHarnessConfig(): void {
-	source = undefined;
+	resetState();
 	capture = {};
 	roster = undefined;
 }

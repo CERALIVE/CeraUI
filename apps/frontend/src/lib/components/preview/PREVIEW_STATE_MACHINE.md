@@ -157,9 +157,12 @@ A newly confirmed `config.source_orientation` redials an active idle preview.
 With an orientation set, changes to `input_mode`, `resolution` or `framerate`
 also redial because the proxy adds those fields only to the start frame. An
 identical echo or an output edit during a live program leaves the socket alone.
-A cleared orientation does not redial: it leaves with
-its camera, in the `config_clear` frame after the `config` frame that already redialed
-for the new source.
+Clearing the orientation on the same camera redials the idle preview without
+the old capture request. When the camera changes, the `config` frame already
+redials for the new source. The store drops an omitted orientation on that
+switch, so the following `config_clear` does not dial again. An explicit
+Portrait on both cameras still counts as Portrait on the second camera,
+so clearing it later restarts that preview.
 
 `config.source` may legitimately hold a COARSE pipeline id rather than a device id
 — e.g. `"hdmi"` when the operator picks a source row that no enumerated device is

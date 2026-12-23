@@ -278,6 +278,17 @@ export const runtimeConfigSchema = z.object({
 	// Absent from the defaults like `picture_shape`: absent keeps the engine's own
 	// choice, and a previous release drops the key while keeping everything else.
 	source_orientation: sourceOrientationSchema.optional(),
+	// Discovery cleared the orientation, not the operator's output choice.
+	// Remember only that camera, format and target across subsequent scans.
+	oriented_output: z
+		.object({
+			camera: z.string(),
+			stable_id: z.string().optional(),
+			input_mode: inputModeSchema.optional(),
+			resolution: resolutionSchema.optional(),
+			framerate: framerateSchema.optional(),
+		})
+		.optional(),
 	// Device-first operator source selection (StreamSource id). Additive-optional;
 	// `pipeline`/`selected_video_input` stay the engine-wire fields DERIVED from it
 	// at the procedure layer (T3). A legacy config without it back-derives `source`

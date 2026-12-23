@@ -20,6 +20,7 @@ import {
 	PREVIEW_CLOSE_UNAUTHORIZED,
 	PREVIEW_CLOSE_UPSTREAM_DOWN,
 	PREVIEW_CLOSE_UPSTREAM_UNAVAILABLE,
+	type SourceOrientation,
 } from '@ceraui/rpc/schemas';
 import { Eye, EyeOff, Loader, LoaderCircle, Play, ServerOff } from '@lucide/svelte';
 import { onDestroy, type Snippet, untrack } from 'svelte';
@@ -996,7 +997,7 @@ function isSessionActive(s: PreviewStatus): boolean {
 // Baseline for the applied-source follow effect: only a genuine CHANGE to what the
 // broadcast-confirmed config opens (never the initial value) restarts the dial.
 let applied:
-	| { source: string | undefined; request: string }
+	| { source: string | undefined; request: string; orientation: SourceOrientation | undefined }
 	| undefined;
 
 // Follow only the APPLIED (broadcast-confirmed) config.source and its camera
@@ -1011,7 +1012,7 @@ $effect(() => {
 	const request = [orientation, config?.input_mode, config?.resolution, config?.framerate].join();
 	untrack(() => {
 		const before = applied;
-		applied = { source, request };
+		applied = { source, request, orientation };
 		if (before === undefined || !enabled) return;
 		const sourceChanged = source !== before.source;
 		if (sourceChanged && recovering) {
@@ -1028,9 +1029,10 @@ $effect(() => {
 			closeReason = null;
 			return;
 		}
-		// A cleared orientation is no restart of its own: it leaves with its camera, in
-		// the frame after the one that named the new source.
-		const captureChanged = orientation !== undefined && request !== before.request && !getIsStreaming();
+		const captureChanged =
+			(before.orientation !== undefined || orientation !== undefined) &&
+			request !== before.request &&
+			!getIsStreaming();
 		if (!(sourceChanged || captureChanged) || !isSessionActive(status)) return;
 		// A new source retries from the top of the ladder (WebRTC first).
 		resetLadder();

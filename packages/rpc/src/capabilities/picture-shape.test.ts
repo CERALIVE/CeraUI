@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from 'bun:test';
 
-import type { CaptureInputMode, StreamSource } from '../schemas';
+import type { CaptureInputMode, NetworkStreamSource, StreamSource } from '../schemas';
 import type { DeviceMode } from '../schemas/streaming.schema';
 import {
 	effectiveSourceOrientation,
@@ -124,13 +124,16 @@ describe('which orientations a camera offers', () => {
 				origin: 'network',
 				id: 'rtmp',
 				pipelineId: 'rtmp',
+				labelKey: 'settings.sources.rtmp',
+				requiresGateway: 'rtmp',
+				url: 'rtmp://192.168.1.100:1935/publish/live',
 				modes: [],
 				supportsAudio: true,
 				supportsResolutionOverride: false,
 				supportsFramerateOverride: false,
 				audioKind: 'embedded',
 				available: true,
-			} as unknown as StreamSource),
+			} satisfies NetworkStreamSource),
 		).toBe(false);
 	});
 

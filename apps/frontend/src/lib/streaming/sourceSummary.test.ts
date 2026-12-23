@@ -647,21 +647,22 @@ describe("findSourceById — identity-aware row lookup", () => {
 	});
 });
 
+const RTMP_SOURCE: NetworkStreamSource = {
+	origin: "network",
+	id: "rtmp",
+	pipelineId: "rtmp",
+	labelKey: "settings.sources.rtmp",
+	requiresGateway: "rtmp",
+	url: "rtmp://192.168.1.100:1935/publish/live",
+	modes: [],
+	supportsAudio: true,
+	supportsResolutionOverride: false,
+	supportsFramerateOverride: false,
+	audioKind: "embedded",
+	available: true,
+};
+
 describe("deriveActiveSummary — incoming-codec transcode field (T14)", () => {
-	const RTMP_SOURCE: NetworkStreamSource = {
-		origin: "network",
-		id: "rtmp",
-		pipelineId: "rtmp",
-		labelKey: "settings.sources.rtmp",
-		requiresGateway: "rtmp",
-		url: "rtmp://192.168.1.100:1935/publish/live",
-		modes: [],
-		supportsAudio: true,
-		supportsResolutionOverride: false,
-		supportsFramerateOverride: false,
-		audioKind: "embedded",
-		available: true,
-	};
 	const HDMI_CAPTURE: CaptureStreamSource = {
 		origin: "capture",
 		id: "hdmi-0",
@@ -1317,19 +1318,13 @@ describe("deriveActiveSummary — the camera mode a stream actually opened", () 
 	});
 
 	it("names no camera mode for a network input or while standby holds the picture", () => {
-		const network = {
-			id: "rtmp",
-			origin: "network",
-			kind: "rtmp",
-			displayName: "RTMP",
-		} as unknown as StreamSource;
 		const live = encode({ width: 1280, height: 720, framerate: 30 });
 		expect(
 			deriveActiveSummary(
 				{ resolution: "2160p", relay_protocol: "srtla" },
 				{ ...live, active_input: "rtmp" },
 				CAPS,
-				[network],
+				[RTMP_SOURCE],
 			).capture,
 		).toBeUndefined();
 		expect(

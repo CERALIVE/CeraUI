@@ -1797,6 +1797,12 @@ export function reconcileConfiguredSourceIdentity(
 	}
 
 	if (captureWritePending()) return false;
+	if (
+		config.source_stable_id === undefined &&
+		config.oriented_output?.camera === configured
+	) {
+		config.oriented_output.camera = successor;
+	}
 	config.source = successor;
 	if (config.selected_video_input === configured) {
 		config.selected_video_input = successor;
