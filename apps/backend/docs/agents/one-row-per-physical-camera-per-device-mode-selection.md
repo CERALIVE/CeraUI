@@ -53,6 +53,12 @@ owns per-family projection; missing per-device mode or kind data invents no
 selector. `last_streamed_source` remains the remembered slot, never the current
 selection. `getSourcesMessage` supplies current selection context from config.
 
+An immediate, explicit format pick with an orientation can establish a missing
+anchor from the selected camera's stable ID. The next source snapshot then
+reports that family to the dialog and Start. Discovery never binds a carried
+format. If identity is missing or mismatched, a different default family cannot
+rewrite the saved oriented output.
+
 **Routing is mode-aware, because the two formats are two pipelines.** The same
 camera reaches the engine through `libuvch264` in H.264 mode and `usb_mjpeg` in
 MJPEG mode, so `deriveEngineRouting` re-answers the pipeline question against the
@@ -70,7 +76,13 @@ checks as a signal refresh. It does not wait for a probe or restart capture.
 the engine owns the libuvc-release → re-enumeration-barrier → open transaction and
 rolls it back honestly. Do NOT build a second transaction in CeraUI.
 
-**Save-time validation intersects the SELECTED mode's ladder only.** This is ONE
+**Oriented output uses the selected family's pipeline limits.** When the engine
+takes the orientation and that family offers both, the dialog and save guard
+compare canonical tiers (`4k` is `2160p`). An unrestricted output accepts the
+RPC's film rates (23.98 and 24) without adding them to the capture ladder or
+menu. Coverage: `picture-choices-matrix.test.ts` and `EncoderDialog.axes.test.ts`.
+
+**Otherwise, save-time validation intersects the SELECTED mode's ladder only.** This is ONE
 substitution, not a fork: `@ceraui/rpc` `device-mode-truth.ts` already scopes a
 ladder by "the media type the KIND names", so `device-mode-guard.ts`
 `governingKind()` hands it the selected mode instead of the device's scalar kind.

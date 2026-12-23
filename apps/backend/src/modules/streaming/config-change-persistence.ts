@@ -119,7 +119,8 @@ function writeFields(
 			...(sent.picture_shape === undefined
 				? {}
 				: { saved_picture_shape: sent.picture_shape }),
-			...(fields.source_orientation === null
+			// Source changes follow the running identity, not the disk clear.
+			...(fields.source === undefined && fields.source_orientation === null
 				? { source_orientation: undefined }
 				: {}),
 		},

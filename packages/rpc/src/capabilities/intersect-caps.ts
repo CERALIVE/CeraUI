@@ -13,6 +13,7 @@
  * silently drifting local mirror.
  */
 import type { PlatformCaps, VideoSourceCap } from '@ceraui/cerastream/messages';
+import type { StreamSource } from '../schemas/sources.schema';
 import {
 	AVAILABLE_FRAMERATES,
 	AVAILABLE_RESOLUTIONS,
@@ -25,6 +26,18 @@ import {
 } from '../schemas/streaming.schema';
 
 export type { PlatformCaps, VideoSourceCap };
+
+/** Project the source builder's pipeline limits into the capability intersection. */
+export function videoSourceCapFromStreamSource(source: StreamSource): VideoSourceCap {
+	return {
+		id: source.id,
+		supports_audio: source.supportsAudio,
+		supports_resolution_override: source.supportsResolutionOverride,
+		supports_framerate_override: source.supportsFramerateOverride,
+		default_resolution: source.defaultResolution ?? '1080p',
+		default_framerate: source.defaultFramerate ?? 30,
+	};
+}
 
 /**
  * A single per-device capture format from cerastream `list-devices`. Mirrors the

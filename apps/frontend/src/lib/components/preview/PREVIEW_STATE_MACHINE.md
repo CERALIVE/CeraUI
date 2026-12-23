@@ -153,8 +153,11 @@ the new `input_id` while preview is active. If the preview is still enabled and
 shows `noSourceApplied`, confirming a source clears that band so the usual
 availability gate can start a fresh session without a manual toggle.
 
-A newly confirmed `config.source_orientation` redials an active preview the same way,
-because the backend adds it to the start frame. A cleared one does not: it leaves with
+A newly confirmed `config.source_orientation` redials an active idle preview.
+With an orientation set, changes to `input_mode`, `resolution` or `framerate`
+also redial because the proxy adds those fields only to the start frame. An
+identical echo or an output edit during a live program leaves the socket alone.
+A cleared orientation does not redial: it leaves with
 its camera, in the `config_clear` frame after the `config` frame that already redialed
 for the new source.
 

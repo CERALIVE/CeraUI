@@ -55,6 +55,38 @@ export function resetPersistedDeviceModeClamp(): void {
 	notified = false;
 }
 
+// A reused node (or a scan missing identity) cannot judge the saved camera.
+function orientedSource(
+	sources: readonly StreamSource[],
+): StreamSource | undefined {
+	const config = getConfig();
+	if (config.source === undefined) return undefined;
+	const id = resolveSourceIdentity(
+		config.source,
+		sources,
+		config.last_seen_devices,
+		config.source_stable_id,
+	);
+	const source = sources.find((entry) => entry.id === id);
+	if (source?.lost === true) return undefined;
+	if (
+		config.source_stable_id !== undefined &&
+		(source?.origin !== "capture" ||
+			source.stableId !== config.source_stable_id)
+	)
+		return undefined;
+	// A carried format without an anchor is not a fresh pick. Neither it nor
+	// the row's different default is evidence for rewriting the saved output.
+	if (
+		config.source_stable_id === undefined &&
+		config.input_mode !== undefined &&
+		source?.origin === "capture" &&
+		config.input_mode !== source.selectedInputMode
+	)
+		return undefined;
+	return source;
+}
+
 /**
  * Clamp an out-of-ladder persisted encode target onto the nearest mode the
  * configured source can actually deliver. Returns whether the config changed.
@@ -68,9 +100,14 @@ export function reconcilePersistedDeviceMode(
 		return false;
 	}
 
+	const oriented = config.source_orientation !== undefined;
+	const source = oriented ? orientedSource(sources) : undefined;
+	if (oriented && source === undefined) return false;
 	const nearest = clampPersistedDeviceMode(
 		{
-			sourceId: config.source,
+			sourceId: source?.id ?? config.source,
+			inputMode: oriented ? config.input_mode : undefined,
+			orientation: config.source_orientation,
 			resolution: config.resolution,
 			framerate: config.framerate,
 		},
@@ -120,14 +157,8 @@ export function reconcilePersistedSourceOrientation(
 	const config = getConfig();
 	const saved = config.source_orientation;
 	if (saved === undefined || config.source === undefined) return false;
-	const id = resolveSourceIdentity(
-		config.source,
-		sources,
-		config.last_seen_devices,
-		config.source_stable_id,
-	);
-	const source = sources.find((entry) => entry.id === id);
-	if (source === undefined || source.lost === true) return false;
+	const source = orientedSource(sources);
+	if (source === undefined) return false;
 	if (orientationDeliverable(source, saved, config.input_mode) !== false)
 		return false;
 	config.source_orientation = undefined;

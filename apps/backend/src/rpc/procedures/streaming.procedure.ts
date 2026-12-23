@@ -1060,6 +1060,16 @@ export const setConfigProcedure = liveWriteProcedure
 		const orientationAsked = input.source_orientation !== undefined;
 		delete input.source_orientation;
 
+		// A fresh oriented format pick can identify a legacy selection. Never
+		// infer that identity from a carried format or replace an existing anchor.
+		const bindFormat =
+			input.source === undefined &&
+			input.input_mode !== undefined &&
+			effectiveOrientation !== undefined &&
+			config.source !== undefined &&
+			config.source_stable_id === undefined &&
+			resolveSelectionAnchor(config.source, sourcesSnapshot) !== undefined;
+
 		let sourceRouting:
 			| Extract<ResolveSourceRoutingResult, { ok: true }>
 			| undefined;
@@ -1076,7 +1086,7 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 			sourceRouting = routed;
 			input.pipeline = routed.pipeline;
-		} else if (modeChanged && config.source !== undefined) {
+		} else if ((modeChanged || bindFormat) && config.source !== undefined) {
 			// A mode-only save still moves the pipeline — a dual-format camera is
 			// `libuvch264` in H.264 mode and `usb_mjpeg` in MJPEG mode — so the
 			// PERSISTED selection is re-routed under the new mode. It resolves
@@ -1162,6 +1172,7 @@ export const setConfigProcedure = liveWriteProcedure
 					// they will now be negotiated on: the very point of the per-media_type
 					// split is that 1080p60 on H.264 says nothing about MJPEG.
 					inputMode: effectiveInputMode,
+					orientation: effectiveOrientation,
 				},
 				{ sources: sourcesSnapshot, lastSeenDevices: config.last_seen_devices },
 			);
@@ -1478,6 +1489,8 @@ export const setConfigProcedure = liveWriteProcedure
 			config.source = input.source;
 			config.selected_video_input = sourceRouting.selected_video_input;
 			noteSourceSelectionWrite(input.source, sourcesSnapshot);
+		} else if (marker === undefined && bindFormat) {
+			noteSourceSelectionWrite(config.source, sourcesSnapshot);
 		}
 		// Written even when it resolves to `undefined`: that is the CLEAR, and it is
 		// what stops a mode chosen for one camera governing the next one. A staged
@@ -1603,7 +1616,8 @@ export const setConfigProcedure = liveWriteProcedure
 		if (input.composition !== undefined)
 			noteCompositionWrite(config, compositionGrant);
 		broadcastConfig(config);
-		if (marker === undefined && modeChanged) publishSourcesIfChanged();
+		if (marker === undefined && (modeChanged || bindFormat))
+			publishSourcesIfChanged();
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
 			await refreshBluetoothAudioDevices();
@@ -1862,9 +1876,7 @@ export function applySwitchInputFollow(
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
 	config.input_mode = inputMode;
-	// The orientation belongs to the camera it was chosen for. The running camera
-	// keeps its own in the engine; only the saved choice and the restore snapshot
-	// of the stream, which now names the new camera, drop it.
+	// This comparison governs disk only. The running camera can differ.
 	if (!sameCamera) config.source_orientation = undefined;
 	config.selected_video_input = routed.selected_video_input;
 	noteSourceSelectionWrite(inputId, { stableId });
@@ -1872,10 +1884,7 @@ export function applySwitchInputFollow(
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
-			{
-				selected_video_input: inputId,
-				...(sameCamera ? {} : { source_orientation: undefined }),
-			},
+			{ selected_video_input: inputId },
 			{ source: inputId, stableId },
 		);
 	saveConfig();

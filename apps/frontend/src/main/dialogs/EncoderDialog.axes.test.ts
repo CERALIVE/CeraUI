@@ -277,6 +277,113 @@ afterEach(() => {
 vi.setConfig({ testTimeout: 15000 });
 
 describe("EncoderDialog — pure-encoding source-tolerant axes", () => {
+	it("uses the confirmed MJPEG pipeline limits instead of the scalar H.264 limits", () => {
+		const modes = [
+			{ width: 1920, height: 1080, framerates: [60] },
+			{ width: 1280, height: 720, framerates: [30] },
+		];
+		const jpeg = [...modes, { width: 1080, height: 1920, framerates: [30] }];
+		state.sources = sourcesMessage("rk3588", [
+			{
+				...USB_SOURCE,
+				modes: [...modes, ...jpeg],
+				selectedInputMode: "mjpeg",
+				supportsFramerateOverride: false,
+				defaultFramerate: 60,
+				inputModes: [
+					{
+						inputMode: "uvc_h264",
+						mediaType: "video/x-h264",
+						pipelineId: "libuvch264",
+						modes,
+					},
+					{
+						inputMode: "mjpeg",
+						mediaType: "image/jpeg",
+						pipelineId: "usb_mjpeg",
+						modes: jpeg,
+					},
+				],
+			},
+		]);
+		state.capabilities = capsWith({
+			features: ["source-orientation"],
+			sources: [
+				{
+					id: "usb_mjpeg",
+					supports_audio: true,
+					supports_resolution_override: true,
+					supports_framerate_override: true,
+					default_resolution: "1920x1080",
+					default_framerate: 30,
+				},
+			],
+		});
+		seedConfig({
+			source: USB_SOURCE.id,
+			input_mode: "mjpeg",
+			source_orientation: "landscape",
+		});
+		render(EncoderDialog, { props: { open: true, config: encoderConfig() } });
+		expect(
+			screen
+				.getByTestId("encoder-active-input-mode")
+				.getAttribute("data-input-mode"),
+		).toBe("mjpeg");
+		expect(
+			screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+		).toBe(false);
+	});
+
+	it.each([
+		[true, true, "1080p", "1080p", 30, true],
+		[false, true, "1080p", "1080p", 30, false],
+		[true, false, "1080p", "1080p", 30, false],
+		[true, true, "720p", "1080p", 30, false],
+		[true, true, "2160p", "4k", 30, true],
+		[true, true, "1080p", "4k", 30, false],
+		[true, true, "1080p", "1080p", 24, true],
+		[true, true, "1080p", "1080p", 23.98, true],
+	] as const)(
+		"orientation %s, engine support %s, platform max %s, %s at %s: save %s",
+		(oriented, capable, max, resolution, framerate, allowed) => {
+			const modes = [
+				{ width: 1920, height: 1080, framerates: [60] },
+				{ width: 1280, height: 720, framerates: [30] },
+				{ width: 1080, height: 1920, framerates: [30] },
+			];
+			state.capabilities = capsWith({
+				features: capable ? ["source-orientation"] : [],
+				platform: { ...capsWith().platform, max_resolution: max },
+			});
+			state.sources = sourcesMessage("rk3588", [
+				{
+					...USB_SOURCE,
+					modes,
+					selectedInputMode: "uvc_h264",
+					inputModes: [
+						{
+							inputMode: "uvc_h264",
+							mediaType: "video/x-h264",
+							pipelineId: "libuvch264",
+							modes,
+						},
+					],
+				},
+			]);
+			seedConfig({
+				source: USB_SOURCE.id,
+				...(oriented ? { source_orientation: "landscape" } : {}),
+			});
+			render(EncoderDialog, {
+				props: { open: true, config: encoderConfig({ resolution, framerate }) },
+			});
+			expect(
+				screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+			).toBe(!allowed);
+		},
+	);
+
 	it("caps-full: reaches the 4K/60 ceiling and enables H.265", async () => {
 		state.pipelines = pipelinesMessage("rk3588");
 		state.capabilities = capsWith();
