@@ -12,7 +12,9 @@ import type {
 } from '../schemas/sources.schema';
 import {
 	type DeviceMode,
+	type Framerate,
 	type InputMode,
+	normalizeResolutionToRung,
 	type PictureShape,
 	type Resolution,
 	type SourceOrientation,
@@ -22,6 +24,7 @@ import {
 	intersectCaps,
 	type OfferedSet,
 	type PlatformCaps,
+	type VideoSourceCap,
 	videoSourceCapFromStreamSource,
 } from './intersect-caps';
 
@@ -188,11 +191,35 @@ export function effectiveSourceOrientation(
  * Only the platform and pipeline constrain the output itself. */
 export function orientedOutputCaps(
 	saved: SourceOrientation | undefined,
-	context: SourceOrientationContext & { readonly platform: PlatformCaps },
+	context: SourceOrientationContext & {
+		readonly platform: PlatformCaps;
+		readonly pipelines: readonly VideoSourceCap[] | undefined;
+	},
 ): OfferedSet | undefined {
 	const { source, platform } = context;
 	if (!source || effectiveSourceOrientation(saved, context) === undefined) return undefined;
-	return intersectCaps(platform, videoSourceCapFromStreamSource(source), 'streaming');
+	// The row inherits the scalar kind's limits, not necessarily the picked format's.
+	const pipelineId = governingFamily(source, context.inputMode)?.pipelineId;
+	const pipeline = context.pipelines?.find((entry) => entry.id === pipelineId);
+	return intersectCaps(platform, pipeline ?? videoSourceCapFromStreamSource(source), 'streaming');
+}
+
+/** The RPC accepts 4k and film rates even though they are not separate menu choices. */
+export function orientedOutputSupport(
+	output: OfferedSet,
+	resolution: Resolution | undefined,
+	framerate: Framerate | undefined,
+) {
+	const tier = resolution === undefined ? undefined : normalizeResolutionToRung(resolution);
+	return {
+		resolution:
+			resolution === undefined ||
+			output.resolutions.some((value) => normalizeResolutionToRung(value) === tier),
+		framerate:
+			framerate === undefined ||
+			output.supportsFramerateOverride ||
+			output.framerates.includes(framerate),
+	};
 }
 
 export interface OrientedCapture {

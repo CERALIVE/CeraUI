@@ -35,6 +35,7 @@ import {
 	nearestDeliverableMode,
 	type OfferedSet,
 	orientedOutputCaps,
+	orientedOutputSupport,
 	type Resolution,
 	type SourceModeCeiling,
 	type SourceOrientation,
@@ -78,6 +79,7 @@ function governingLadder(
 			source,
 			inputMode,
 			platform: caps.platform,
+			pipelines: caps.sources,
 			takesOrientation:
 				caps.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
 		});
@@ -163,15 +165,14 @@ export function verifySaveDeviceMode(
 	const ladder = governingLadder(target, sources, lastSeenDevices);
 	if (ladder === undefined) return { supported: true };
 	if ("resolutions" in ladder) {
-		if (
-			target.resolution !== undefined &&
-			!ladder.resolutions.includes(target.resolution)
-		)
+		const supported = orientedOutputSupport(
+			ladder,
+			target.resolution,
+			target.framerate,
+		);
+		if (!supported.resolution)
 			return { supported: false, reason: "resolution_above_source_signal" };
-		if (
-			target.framerate !== undefined &&
-			!ladder.framerates.includes(target.framerate)
-		)
+		if (!supported.framerate)
 			return { supported: false, reason: "framerate_above_source_signal" };
 		return { supported: true };
 	}

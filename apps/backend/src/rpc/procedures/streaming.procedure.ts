@@ -1060,6 +1060,16 @@ export const setConfigProcedure = liveWriteProcedure
 		const orientationAsked = input.source_orientation !== undefined;
 		delete input.source_orientation;
 
+		// A fresh oriented format pick can identify a legacy selection. Never
+		// infer that identity from a carried format or replace an existing anchor.
+		const bindFormat =
+			input.source === undefined &&
+			input.input_mode !== undefined &&
+			effectiveOrientation !== undefined &&
+			config.source !== undefined &&
+			config.source_stable_id === undefined &&
+			resolveSelectionAnchor(config.source, sourcesSnapshot) !== undefined;
+
 		let sourceRouting:
 			| Extract<ResolveSourceRoutingResult, { ok: true }>
 			| undefined;
@@ -1076,7 +1086,7 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 			sourceRouting = routed;
 			input.pipeline = routed.pipeline;
-		} else if (modeChanged && config.source !== undefined) {
+		} else if ((modeChanged || bindFormat) && config.source !== undefined) {
 			// A mode-only save still moves the pipeline — a dual-format camera is
 			// `libuvch264` in H.264 mode and `usb_mjpeg` in MJPEG mode — so the
 			// PERSISTED selection is re-routed under the new mode. It resolves
@@ -1479,6 +1489,8 @@ export const setConfigProcedure = liveWriteProcedure
 			config.source = input.source;
 			config.selected_video_input = sourceRouting.selected_video_input;
 			noteSourceSelectionWrite(input.source, sourcesSnapshot);
+		} else if (marker === undefined && bindFormat) {
+			noteSourceSelectionWrite(config.source, sourcesSnapshot);
 		}
 		// Written even when it resolves to `undefined`: that is the CLEAR, and it is
 		// what stops a mode chosen for one camera governing the next one. A staged
@@ -1604,7 +1616,8 @@ export const setConfigProcedure = liveWriteProcedure
 		if (input.composition !== undefined)
 			noteCompositionWrite(config, compositionGrant);
 		broadcastConfig(config);
-		if (marker === undefined && modeChanged) publishSourcesIfChanged();
+		if (marker === undefined && (modeChanged || bindFormat))
+			publishSourcesIfChanged();
 		reportActiveProfile();
 		if (input.audio_backend !== undefined) {
 			await refreshBluetoothAudioDevices();

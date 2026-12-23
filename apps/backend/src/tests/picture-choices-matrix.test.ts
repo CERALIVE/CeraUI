@@ -46,6 +46,7 @@ import {
 	cap,
 	engineDevice,
 	H264,
+	MJPEG,
 	OSMO_STABLE,
 } from "./helpers/dual-mode-camera.ts";
 import { engineReads } from "./helpers/preview-pipe.ts";
@@ -92,7 +93,7 @@ const camera = (...tuples: Tuple[]) =>
 				media_type: H264,
 				pipeline_kind: "uvc_h264",
 				caps: tuples.map(([width, height, fps]) =>
-					cap(width, height, `${fps}/1`, H264),
+					cap(width, height, fps === 23.98 ? "24000/1001" : `${fps}/1`, H264),
 				),
 			},
 		] satisfies CaptureMode[],
@@ -340,6 +341,110 @@ describe("the camera's mode never changes the saved output", () => {
 		[1280, 720, 30],
 		[1080, 1920, 30],
 	);
+
+	const dualFormat = engineDevice(
+		"video1",
+		"uvc_h264",
+		[
+			{
+				media_type: H264,
+				pipeline_kind: "uvc_h264",
+				caps: [cap(1920, 1080, "60/1", H264), cap(1280, 720, "30/1", H264)],
+			},
+			{
+				media_type: MJPEG,
+				pipeline_kind: "mjpeg",
+				caps: [
+					cap(1920, 1080, "60/1", MJPEG),
+					cap(1280, 720, "30/1", MJPEG),
+					cap(1080, 1920, "30/1", MJPEG),
+				],
+			},
+		],
+		"Dual format camera",
+		OSMO_STABLE,
+	);
+	test("an explicit oriented MJPEG pick on a legacy selection survives discovery and Start", async () => {
+		await engine("capable", {}, dualFormat);
+		await loadConfig();
+		expect(await savedFile()).not.toHaveProperty("source_stable_id");
+		const pick = {
+			input_mode: "mjpeg",
+			source_orientation: "landscape",
+			resolution: "1080p",
+			framerate: 30,
+		} as const;
+		expect(
+			await call(setConfigProcedure, { ...pick }, context()),
+		).toMatchObject({ success: true });
+		applyObservedDevicesAndBroadcast([dualFormat]);
+		await loadConfig();
+		const disk = await savedFile();
+		const row = getSourcesMessage().sources.find(({ id }) => id === "video1");
+		expect(await start()).toMatchObject({ success: true });
+		expect(disk).toMatchObject({
+			...pick,
+			pipeline: "usb_mjpeg",
+			source_stable_id: OSMO_STABLE,
+		});
+		expect(row).toMatchObject({ selectedInputMode: "mjpeg" });
+		expect(starts[0]).toMatchObject({
+			...pick,
+			resolution: "1920x1080",
+			pipeline: "usb_mjpeg",
+		});
+	});
+
+	for (const [identity, anchor, live] of [
+		["replacement", OSMO_STABLE, "usb:replacement"],
+		["missing live identity", OSMO_STABLE, undefined],
+		["unconfirmed legacy format", undefined, OSMO_STABLE],
+	] as const) {
+		test(`${identity} cannot change the selected camera's oriented output`, async () => {
+			await engine(
+				"capable",
+				{
+					source_stable_id: anchor,
+					input_mode: "mjpeg",
+					pipeline: "usb_mjpeg",
+					source_orientation: "landscape",
+				},
+				dualFormat,
+			);
+			applyObservedDevicesAndBroadcast([{ ...dualFormat, stable_id: live }]);
+			const row = getSourcesMessage().sources.find(({ id }) => id === "video1");
+			expect(row).toMatchObject({ selectedInputMode: "uvc_h264" });
+			expect((await savedFile()).source_stable_id).toBe(anchor);
+			expect(await output()).toEqual({ resolution: "1080p", framerate: 30 });
+		});
+	}
+
+	for (const [resolution, framerate, pixels] of [
+		["4k", 30, "3840x2160"],
+		["1080p", 23.98, "1920x1080"],
+		["1080p", 24, "1920x1080"],
+	] as const) {
+		test(`a resolution-only save preserves oriented ${resolution} at ${framerate} through Start`, async () => {
+			await engine(
+				"capable",
+				{ resolution: "720p", framerate, source_orientation: "landscape" },
+				camera([1920, 1080, framerate], [1080, 1920, framerate]),
+			);
+			await loadConfig();
+			expect(
+				await call(setConfigProcedure, { resolution }, context()),
+			).toMatchObject({ success: true });
+			applyObservedDevicesAndBroadcast([engineCamera]);
+			await loadConfig();
+			expect(await output()).toEqual({ resolution, framerate });
+			expect(await start()).toMatchObject({ success: true });
+			expect(starts[0]).toMatchObject({
+				resolution: pixels,
+				framerate,
+				source_orientation: "landscape",
+			});
+		});
+	}
 
 	test("discovery preserves oriented output but still clamps an omitted orientation", async () => {
 		await engine("capable", { source_orientation: "landscape" }, asymmetric);

@@ -100,7 +100,7 @@ export interface EncoderConfig {
 
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { effectivePictureShape, intersectCaps, orientedOutputCaps } from '@ceraui/rpc';
+import { effectivePictureShape, intersectCaps, orientedOutputCaps, orientedOutputSupport } from '@ceraui/rpc';
 import {
 	type ActiveEncode,
 	BITRATE_DEFAULT_MIN,
@@ -580,23 +580,31 @@ $effect(() => {
 // in the Source section, so a change arrives here as a fresh `sources` broadcast
 // and re-derives both this chip and the axes from the SAME value.
 const activeInputMode = $derived(governingInputMode(activeSource));
-const axes = $derived.by(() => {
-	const output = orientedOutputCaps(savedConfig?.source_orientation, {
+const orientedOutput = $derived(
+	orientedOutputCaps(savedConfig?.source_orientation, {
 		source: activeSource,
 		inputMode: activeInputMode,
 		takesOrientation: capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
 		platform: platformCaps,
-	});
-	return output ? { offered: output, deviceModes: undefined }
-		: offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode);
-});
+		pipelines: capabilities?.sources,
+	}),
+);
+const axes = $derived(
+	orientedOutput
+		? { offered: orientedOutput, deviceModes: undefined }
+		: offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode),
+);
 const offered = $derived(axes.offered);
 const resolutionChoices = $derived(resolutionOptions(offered));
 // Framerate options are gated per selected resolution: a rate the device+mode
 // can't drive at localResolution renders disabled-with-reason, never hidden.
 const framerateChoices = $derived(framerateOptionsForResolution(axes, localResolution));
-const resolutionSupported = $derived(offered.resolutions.includes(localResolution));
+const orientedSupport = $derived(
+	orientedOutput && orientedOutputSupport(orientedOutput, localResolution, localFramerate),
+);
+const resolutionSupported = $derived(orientedSupport?.resolution ?? offered.resolutions.includes(localResolution));
 const framerateSupported = $derived(
+	orientedSupport?.framerate ??
 	framerateChoices.find((option) => option.value === localFramerate)?.supported ?? false,
 );
 // Current-vs-device-max summary (replaces preset highlighting): the active source's
@@ -676,8 +684,8 @@ function handleSave() {
 	// active input). Resolution/framerate stay capability-
 	// gated against the active source's override support; when no source is known
 	// (federated mount) they pass through and the consumer re-gates on the pipeline.
-	const allowResolution = activeSource?.supportsResolutionOverride ?? true;
-	const allowFramerate = activeSource?.supportsFramerateOverride ?? true;
+	const allowResolution = offered.supportsResolutionOverride;
+	const allowFramerate = offered.supportsFramerateOverride;
 	// Only what the operator changed in this session: an untouched Save carries
 	// nothing, so no saved value is rewritten.
 	const next: EncoderConfig = {
