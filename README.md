@@ -61,7 +61,9 @@ start. Saved keys, defaults and passthrough choices remain unchanged. See the
 but cannot confirm the picture, Live says “Change not confirmed.” The attempted
 settings are not saved. After a lost Apply reply, CeraUI checks the save and
 the current stream separately. It can pick up a new stream without waiting
-for it to end or sending the old change again. See
+for it to end or sending the old change again. If the new stream is stuck
+stopping, Start becomes available once the engine confirms release and
+local cleanup finishes. An old Stop never targets the new stream. See
 [Apply recovery](apps/backend/docs/agents/apply-now-config-change-transaction-staged-persistence.md).
 
 **Audio input backend [EXISTS; hardware qualification owed].** Capable engines

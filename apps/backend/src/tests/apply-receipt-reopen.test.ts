@@ -459,26 +459,51 @@ test("lost Apply reply and failed first probe recover the same live stream befor
 async function lostOutcome(
 	receipt: ChangeReceipt | undefined,
 	prepare?: (engine: Awaited<ReturnType<typeof fixture>>["engine"]) => void,
-	waitFor?: "release",
+	waitFor?: "release" | "interrupt",
 ) {
 	const app = await fixture();
 	app.engine.handleChange((params, _reply, drop) => {
 		if (receipt) app.engine.keepVerdict(params, receipt);
 		prepare?.(app.engine);
+		if (waitFor === "interrupt") {
+			// Both readers see Y take ownership on X's still-open status socket.
+			app.engine.setFacts({
+				state: "starting",
+				stream_id: STREAM_Y,
+				vacant: false,
+			});
+			app.engine.setFacts(producingY, false);
+			app.engine.handleStop((_params, reply) => reply("not_target"));
+			const release = app.engine.holdOrdinarySnapshots();
+			void app.engine.nextOrdinarySnapshot().then(async () => {
+				app.engine.setFacts(quarantineY, false);
+				const readingStop = app.engine.nextAuthoritySubscribe();
+				child.send("stop");
+				await readingStop;
+				release();
+			});
+		}
 		drop();
 	});
-	const next = Promise.withResolvers<unknown>();
-	const { child, message } = app.open("lost-outcome", waitFor, next.resolve);
+	let next = Promise.withResolvers<unknown>();
+	const { child, message } = app.open("lost-outcome", waitFor, (reply) =>
+		next.resolve(reply),
+	);
 	const result = await message;
 	expect(app.engine.changes()).toHaveLength(1);
 	expect(app.engine.stops()).toEqual([]);
+	const send = (
+		command: "reconcile" | "edit" | "refresh" | "stop" | "start",
+	) => {
+		next = Promise.withResolvers<unknown>();
+		child.send(command);
+		return next.promise;
+	};
 	return {
 		...app,
 		result,
-		reconcile: (command: "reconcile" | "edit" = "reconcile") => {
-			child.send(command);
-			return next.promise;
-		},
+		send,
+		reconcile: (command: "reconcile" | "edit" = "reconcile") => send(command),
 	};
 }
 
@@ -705,6 +730,151 @@ const quarantine = {
 	},
 } as const;
 
+const quarantineY = {
+	...quarantine,
+	stream_id: STREAM_Y,
+	last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
+} as const;
+const lateReleaseY = { ...vacantFacts, last_end: quarantineY.last_end };
+const heldY = {
+	state: "reconciling",
+	restartRequired: true,
+	protected: true,
+	publishedIdle: false,
+	sweeps: 0,
+};
+const refusedStop = {
+	result: "stop_failed",
+	reason: "quarantined",
+	confirmation: "restart_required",
+};
+
+async function successorQuarantine(
+	when: "before" | "during" | "after",
+	instance = INSTANCE_A,
+) {
+	let delivered = false;
+	const app = await lostOutcome(unconfirmedPicture, (engine) => {
+		engine.setHelloInstance(instance);
+		engine.setFacts(when === "before" ? quarantineY : producingY, false);
+		if (when !== "during") return;
+		// The new ordinary subscription now sees stopping instead of playing.
+		const release = engine.holdOrdinarySnapshots();
+		void engine.nextOrdinarySnapshot().then(() => {
+			engine.setFacts(quarantineY, false);
+			release();
+			delivered = true;
+		});
+	});
+	if (when === "during") expect(delivered).toBe(true);
+	if (when !== "after") return { app, observed: app.result };
+	expect(app.result).toMatchObject({
+		state: "streaming",
+		sender: { instance, id: STREAM_Y },
+	});
+	app.engine.setFacts(quarantineY, false);
+	return { app, observed: await app.send("refresh") };
+}
+
+const reopened = {
+	state: "idle",
+	isStreaming: false,
+	restartRequired: false,
+	protected: false,
+	sweeps: 1,
+};
+
+test("lost answer: Stop overtakes Y's ordinary subscription and sees quarantine first", async () => {
+	const app = await lostOutcome(unconfirmedPicture, undefined, "interrupt");
+	app.engine.setFacts(lateReleaseY, false);
+	const released = await app.reconcile();
+	const restarted = await app.send("start");
+	expect(app.engine.stops()).toEqual([]);
+	expect({ held: app.result, released, restarted }).toMatchObject({
+		held: {
+			restartRequired: true,
+			protected: true,
+			publishedIdle: false,
+			stop: refusedStop,
+		},
+		released: reopened,
+		restarted: { manual: { result: "started" } },
+	});
+}, 45_000);
+
+for (const when of ["before", "during", "after"] as const) {
+	// Let a regression reach the engine release deadline and test late handback.
+	test(`lost answer: Y quarantined ${when} adoption, Stop before vacancy cannot lock Start`, async () => {
+		const { app, observed } = await successorQuarantine(when);
+		const stopped = await app.send("stop");
+		const held = await app.reconcile();
+		const blocked = await app.send("start");
+		app.engine.setFacts(lateReleaseY, false);
+		const released = await app.reconcile();
+		const checked = await app.reconcile();
+		const restarted = await app.send("start");
+		expect(app.engine.stops()).toEqual([]);
+		expect({ stopped, released, checked, restarted }).toMatchObject({
+			stopped: { ...heldY, stop: refusedStop },
+			released: reopened,
+			checked: reopened,
+			restarted: { manual: { result: "started" } },
+		});
+		expect(observed).toMatchObject({ ...heldY, passiveReleases: 0 });
+		expect(held).toMatchObject(heldY);
+		expect(blocked).toMatchObject({ ...heldY, manual: { result: "busy" } });
+		expect(app.engine.starts()).toHaveLength(2);
+		expect(app.engine.changes()).toHaveLength(1);
+	}, 45_000);
+
+	test(`lost answer: Y quarantined ${when} adoption, Stop after vacancy cannot act on the old ticket`, async () => {
+		const { app, observed } = await successorQuarantine(when);
+		expect(observed).toMatchObject(heldY);
+		app.engine.setFacts(lateReleaseY, false);
+		// A press can arrive after the engine frees Y but before our next read.
+		expect(await app.send("stop")).toMatchObject({
+			...heldY,
+			stop: refusedStop,
+		});
+		expect(await app.reconcile()).toMatchObject(reopened);
+		expect(await app.send("stop")).toMatchObject({
+			...reopened,
+			stop: { result: "stopped" },
+		});
+		expect(await app.send("start")).toMatchObject({
+			manual: { result: "started" },
+		});
+		expect(app.engine.stops()).toEqual([]);
+		expect(app.engine.starts()).toHaveLength(2);
+		expect(app.engine.changes()).toHaveLength(1);
+	});
+}
+
+test.each([
+	["same engine", INSTANCE_A],
+	["replacement engine", INSTANCE_B],
+] as const)(
+	"lost answer: Y quarantine on the %s cannot be cleared by X's return or end",
+	async (_, instance) => {
+		const { app, observed } = await successorQuarantine("before", instance);
+		expect(observed).toMatchObject(heldY);
+		app.engine.setFacts({ ...producingY, stream_id: STREAM_X }, false);
+		expect(await app.reconcile()).toMatchObject(heldY);
+		app.engine.setFacts(
+			{ ...vacantFacts, last_end: releasedEnd(STREAM_X) },
+			false,
+		);
+		expect(await app.reconcile()).toMatchObject(heldY);
+		expect(await app.send("start")).toMatchObject({
+			manual: { result: "busy" },
+		});
+		app.engine.setFacts(lateReleaseY, false);
+		expect(await app.reconcile()).toMatchObject(reopened);
+		expect(app.engine.stops()).toEqual([]);
+		expect(app.engine.starts()).toHaveLength(1);
+	},
+);
+
 test("lost answer: exact quarantine requires restart until the verified late release", async () => {
 	const app = await lostOutcome(
 		{ status: "settled", phase: "rollback_failed", reason: "internal_error" },
@@ -738,14 +908,7 @@ test.each([
 			last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
 		},
 	],
-	[
-		"foreign quarantine",
-		{
-			...quarantine,
-			stream_id: STREAM_Y,
-			last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
-		},
-	],
+	["successor with X's historical end", { ...quarantine, stream_id: STREAM_Y }],
 	["stopping", { state: "stopping", vacant: false, stream_id: STREAM_X }],
 	["released but occupied", { ...quarantine, last_end: releasedEnd(STREAM_X) }],
 	["idle but occupied", { ...vacantFacts, vacant: false }],

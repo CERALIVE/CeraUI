@@ -2116,7 +2116,13 @@ export class CerastreamBackend implements StreamingBackend {
 				)
 					return "vacant";
 				const same = sameEngine && status.stream_id === target?.id;
-				if (same && quarantineTarget(instance, status)) return "quarantined";
+				const quarantined = quarantineTarget(instance, status);
+				if (quarantined) {
+					if (same && target) return target;
+					// A replacement cannot speak for X. A distinct current Y
+					// can establish its own quarantine without first going live.
+					if (!targetOnly && quarantined.id !== target?.id) return quarantined;
+				}
 				if (
 					!status.stream_id ||
 					status.vacant !== false ||
@@ -2238,13 +2244,15 @@ export class CerastreamBackend implements StreamingBackend {
 				// subscription, not a release wait or a live vote for the old stream.
 				await client.close();
 				if (!ownsProbe() || status === undefined) return "unknown";
-				switch (targetEvidence(status)) {
-					case "quarantined":
-						if (target && !this.boundFlight) {
-							uncertainStatus();
-							reportRuntimeQuarantine(target);
-						}
-						return "unknown";
+				const evidence = targetEvidence(status);
+				if (typeof evidence !== "string") {
+					if (!this.boundFlight) {
+						uncertainStatus();
+						reportRuntimeQuarantine(evidence);
+					}
+					return "unknown";
+				}
+				switch (evidence) {
 					case "vacant":
 						if (!liveApply) return "unknown";
 						if (!sameEngine) this.boundStream = undefined;
@@ -2269,16 +2277,6 @@ export class CerastreamBackend implements StreamingBackend {
 						this.boundStream === target,
 				};
 				return "streaming";
-			}
-			if (
-				successor &&
-				(!status?.stream_id ||
-					!matchesSenderFrame(status, successor) ||
-					status.active_encode?.pipeline_playing === false)
-			) {
-				subscription.close();
-				await client.close();
-				return "unknown";
 			}
 			const classified =
 				status === undefined
@@ -2310,6 +2308,18 @@ export class CerastreamBackend implements StreamingBackend {
 					await client.close();
 					return "unknown";
 				}
+			}
+			// Y may have entered quarantine between the producing sample and
+			// this subscription. Check that above before rejecting a non-live Y.
+			if (
+				successor &&
+				(!status?.stream_id ||
+					!matchesSenderFrame(status, successor) ||
+					status.active_encode?.pipeline_playing === false)
+			) {
+				subscription.close();
+				await client.close();
+				return "unknown";
 			}
 			if (
 				ownsProbe() &&

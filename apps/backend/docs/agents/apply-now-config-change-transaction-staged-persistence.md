@@ -111,13 +111,21 @@ to go idle. Adoption retires launch and restoration settings belonging to
 the previous stream. A superseded Stop target stays fenced even if the same
 ID returns: a new press uses the new binding.
 
-The same authority check distinguishes fresh production, vacancy, exact
-quarantine and incomplete evidence. Quarantine requires a nonvacant,
-nonstreaming `stopping` frame naming the bound stream both as current and
-as the quarantined end on its own instance. Keep the restart warning and
-Start hold until verified release. Only vacancy sends this Apply check to
-the release owner for cleanup and verification before Idle. Missing
-identity or loss of authority alone cannot establish replacement.
+Quarantine requires a nonvacant, nonstreaming `stopping` frame from the
+authority naming the same stream as both current and quarantined end.
+That can be the original stream X or a distinct successor Y, even before
+adoption. A replacement process cannot speak for X. If Y stops between
+the live sample and its ordinary subscription, ask the authority for the
+current owner before rejecting the non-live sample. A historical end
+alone, a mismatched end or missing identity cannot establish quarantine.
+
+Keep the restart warning and block Start until verified release. If Stop
+or its recovery read is first to see Y quarantined, use Y for the release
+check only. Never send X's Stop to Y or credit Y's release to X. On the
+same engine, require vacant Idle naming Y's end after local cleanup.
+`apply-receipt-reopen.test.ts` covers Stop on both sides of vacancy and
+`stream-stop-authority.test.ts` covers first proof after the Stop deadline.
+
 Acknowledgement follows the config write and stage removal; a legacy unlink
 failure still releases the in-process waiter.
 

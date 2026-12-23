@@ -82,6 +82,8 @@ export type StopFacts = {
 	/** Final for this Stop, even if local cleanup also fails. Only vacancy, from
 	 * the same instance or its replacement, reopens admission. */
 	quarantined?: boolean;
+	/** A superseded Stop can observe a successor's quarantine, never write to it. */
+	quarantinedSuccessor?: string;
 	/** A replacement cannot clear this hold or start another passive flight. */
 	replacement?: boolean;
 	/** Once a peer calls this retirement, reconnect never reverts to bare vacancy. */
@@ -593,6 +595,24 @@ export function settleBound(
 		instance: string | undefined,
 	) => {
 		if (done || (facts.quarantined && !checkingHandback)) return;
+		// Stop or its recovery read can be first to see the new owner. Only
+		// exact current quarantine changes handback, never the Stop ticket.
+		if (
+			!facts.quarantined &&
+			target &&
+			authority &&
+			instance === target.instance &&
+			fenced() &&
+			frame.stream_id !== target.id
+		) {
+			const successor = quarantineTarget(instance, frame);
+			if (successor) {
+				noteBoundStreamOwner(target, frame);
+				facts.quarantinedSuccessor = successor.id;
+				quarantine();
+				return;
+			}
+		}
 		if (
 			target !== undefined &&
 			frame.last_end?.stream_id === target.id &&
@@ -608,6 +628,7 @@ export function settleBound(
 		)
 			facts.releaseReservation?.();
 		if (checkingHandback) {
+			const heldId = facts.quarantinedSuccessor ?? target?.id;
 			if (
 				(authority && frame.vacant !== true) ||
 				frame.vacant === false ||
@@ -616,7 +637,7 @@ export function settleBound(
 				frame.stream_id !== undefined ||
 				// The same engine must name this stream's own end. Without it the
 				// report may predate the Stop, or a Start it has not consumed yet.
-				(sameAuthority && frame.last_end?.stream_id !== target?.id)
+				(sameAuthority && frame.last_end?.stream_id !== heldId)
 			) {
 				finish({ kind: "unconfirmed", reason: "release_unproven" });
 				return;
@@ -626,7 +647,9 @@ export function settleBound(
 			if (step === "release" && afterSweep) {
 				// A quarantined end that released late frees the engine, not the Stop.
 				const sameRelease =
-					sameAuthority && frame.last_end?.outcome === "released";
+					sameAuthority &&
+					facts.quarantinedSuccessor === undefined &&
+					frame.last_end?.outcome === "released";
 				const legacy = facts.legacy?.retirement;
 				const sameLegacyRelease =
 					!authority &&

@@ -1849,6 +1849,52 @@ test("Stop decision table / a quarantine nobody saw / its late release still reo
 	expect((await s.start()).result).toBe("started");
 });
 
+test("successor quarantine first seen after the Stop deadline reopens Start without confirming the old Stop", async () => {
+	const s = await stage();
+	expect((await s.start()).result).toBe("started");
+	s.engine.handleStop((_params, reply) => {
+		s.engine.setFacts({ state: "stopping", vacant: false }, false);
+		reply("not_target");
+	});
+	const reading = s.engine.nextAuthoritySubscribe();
+	const stop = s.session.stop("operator");
+	await reading;
+	s.clock.fire(STOP_RELEASE_DEADLINE_MS);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "release_deadline",
+	});
+
+	// A different historical end is not evidence of a new current owner.
+	const end = { ...quarantinedEndX, stream_id: STREAM_Y };
+	s.engine.setFacts({ ...vacantFacts, last_end: end }, false);
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	expect(s.log).not.toContain("restart-required:true");
+	s.engine.setFacts(
+		{ ...stoppingX, stream_id: STREAM_Y, last_end: end },
+		false,
+	);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.log).toContain("restart-required:true");
+	expect(await s.session.stop("operator")).toMatchObject({
+		confirmation: "restart_required",
+	});
+	s.engine.setFacts(releasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	s.engine.setFacts(releasedY, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.atIdle).toEqual([releasedY]);
+	expect(s.log).toContain("handback-unconfirmed");
+	expect(s.confirmedStops).toEqual([]);
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+	expect(s.sweeps).toHaveLength(1);
+	expect((await s.start()).result).toBe("started");
+});
+
 test("Stop decision table / Start and Stop replies lost / the stream's own late release proves Start was consumed", async () => {
 	const s = await stage();
 	s.engine.holdStarts("unread");

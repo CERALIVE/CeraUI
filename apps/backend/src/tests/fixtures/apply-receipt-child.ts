@@ -32,6 +32,7 @@ import {
 } from "../../modules/streaming/ota-streaming-marker.ts";
 import { buildSources } from "../../modules/streaming/sources.ts";
 import { acceptStartAudio } from "../../modules/streaming/start-audio.ts";
+import { beginSenderLaunch } from "../../modules/streaming/stream-launch-ownership.ts";
 import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
 import {
 	setStreamStopRestartRequired,
@@ -128,13 +129,19 @@ const save = (apply_now: boolean, resolution: "720p" | "1080p" | "2160p") =>
 const start = (origin: "ui" | "restoration", config = getConfig()) =>
 	session.start({
 		origin,
-		launch: () =>
-			engine.start(config, {
+		launch: () => {
+			// A manual Start after handback has a launch proof and needs a sender.
+			beginSenderLaunch()?.observe({
+				pid: 123,
+				exited: Promise.withResolvers<number>().promise,
+			});
+			return engine.start(config, {
 				pipeline: config.pipeline ?? "test",
 				host: "127.0.0.1",
 				port: 9000,
 				streamid: "test",
-			}),
+			});
+		},
 	});
 const peer = process.send?.bind(process);
 if (peer === undefined) throw new Error("child needs an IPC parent");
@@ -512,7 +519,12 @@ if (mode === "reopen-live") {
 	if (mode === "missing-key") engine.changeReceiptKey = () => undefined;
 	if (failedProbe || mode === "lost-outcome") {
 		// A protected launch requires fresh evidence, not Start's cached status.
-		proof = new LaunchProof();
+		const boot = crypto.randomUUID();
+		proof = new LaunchProof({
+			boot: () => boot,
+			namespace: () => "pid:[1]/time:[2]",
+			process: () => ({ pid: 123, parent: process.pid, birth: "4" }),
+		});
 		proof.restore(() => true);
 		proof.requireVacancy();
 	}
@@ -526,6 +538,14 @@ if (mode === "reopen-live") {
 		mode === "socket-open" || mode === "picture" ? "1080p" : "720p",
 	);
 	if (mode === "lost-outcome") {
+		const interrupted =
+			process.argv[3] === "interrupt"
+				? new Promise((resolve) => {
+						process.once("message", () =>
+							resolve(session.stopForCaller("operator").flight),
+						);
+					})
+				: undefined;
 		const saved = await apply;
 		const status = () => ({
 			state: session.snapshot().state,
@@ -547,8 +567,19 @@ if (mode === "reopen-live") {
 			}
 		};
 		await settleRelease();
-		process.once("message", async (command) => {
-			await session.reconcileLostSession(() => true);
+		process.on("message", async (command) => {
+			if (command === "stop") {
+				const stop = await session.stopForCaller("operator").flight;
+				peer({ ...status(), stop });
+				return;
+			}
+			if (command === "start") {
+				const manual = await start("ui");
+				peer({ ...status(), manual });
+				return;
+			}
+			if (command === "refresh") await session.reconcile();
+			else await session.reconcileLostSession(() => true);
 			await settleRelease();
 			const recovered = status();
 			const next =
@@ -563,6 +594,7 @@ if (mode === "reopen-live") {
 		});
 		peer({
 			saved,
+			...(interrupted && { stop: await interrupted }),
 			...status(),
 			notifications: getPersistentNotifications(true).show,
 		});
