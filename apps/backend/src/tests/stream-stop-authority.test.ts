@@ -176,6 +176,7 @@ const stoppingX: Facts = {
 async function stage(
 	options: {
 		readonly authority?: boolean;
+		readonly receipts?: boolean;
 		readonly legacyRetiring?: boolean;
 		readonly legacyUntypedRefusal?: boolean;
 		readonly probeAfterLoss?: true;
@@ -693,6 +694,117 @@ const productionEvents = {
 	onFailedApplyStreamEnd: (stream: string) =>
 		streamSessionProductionDeps.onFailedApplyStreamEnd?.(stream) ?? false,
 };
+
+test("a receipt-capable stream cannot send a direct Apply without its prepared stage", async () => {
+	const s = await stage({ receipts: true });
+	await s.start();
+	s.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await s.session.changeConfig({ resolution: "720p" })).toMatchObject({
+		result: "rollback_failed",
+		reason: "engine_connection_lost",
+	});
+	expect(s.engine.changes()).toEqual([]);
+});
+
+test.each(["reply", "event"] as const)(
+	"live picture %s rechecks the same stream and never claims a later engine end",
+	async (winner) => {
+		const ring = await eventRing();
+		const s = await stage(productionEvents);
+		const { change, answer } = await changing(s);
+		const terminal = ["rollback_failed", "picture_unconfirmed_live"] as const;
+		if (winner === "event") s.engine.changeEvent("att_ui_1", ...terminal);
+		else answer(...terminal);
+		expect(await change).toEqual({
+			result: "rollback_failed",
+			attemptId: "att_ui_1",
+			reason: terminal[1],
+		});
+		if (winner === "event") answer(...terminal);
+		else s.engine.changeEvent("att_ui_1", ...terminal);
+		expect(s.session.snapshot().state).toBe("streaming");
+		expect(s.atIdle).toEqual([]);
+		expect(s.marked()).toBe(true);
+		expect(s.sweeps).toEqual([]);
+		expect(s.engine.changes()).toHaveLength(1);
+		const idle = s.until("idle");
+		s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+		await idle;
+		expect(
+			s.log.filter((entry) => entry === "phase:rollback_failed"),
+		).toHaveLength(1);
+		expect(s.engine.stops()).toEqual([]);
+		expect(ring.rows().map(([code]) => code)).not.toContain(
+			"stream_config_change_ended",
+		);
+	},
+);
+
+test("a live picture verdict ignores cached production and a foreign snapshot, then retries without release", async () => {
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	const live = s.engine.facts();
+	s.engine.setFacts({ ...live, stream_id: STREAM_Y }, false);
+	answer("rollback_failed", "picture_unconfirmed_live");
+	expect(
+		await first({
+			probe: s.clock.whenArmed(ENGINE_STATE_RECONCILE_TIMEOUT),
+			settled: change,
+		}),
+	).toBe("probe");
+	s.clock.fire(ENGINE_STATE_RECONCILE_TIMEOUT);
+	await change;
+	expect(s.session.snapshot().state).toBe("reconciling");
+	expect(s.marked()).toBe(true);
+	s.engine.setFacts(live, false);
+	expect(await s.session.reconcile()).toBe("streaming");
+	expect(s.atIdle).toEqual([]);
+	expect(s.sweeps).toEqual([]);
+	expect(s.engine.stops()).toEqual([]);
+
+	// A foreign owner fences old writes, not a new press after recovery.
+	s.engine.handleStop((_params, reply) => {
+		s.engine.setFacts(releasedX);
+		reply("released");
+	});
+	const action = first({
+		sent: s.engine.nextStop(),
+		waiting: s.engine.nextAuthoritySubscribe(),
+	});
+	const stop = s.session.stop("operator");
+	expect(await action).toBe("sent");
+	expect(await stop).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+});
+
+test("a live picture check overtaken by ordinary Idle still learns the new engine's live stream", async () => {
+	const s = await stage();
+	const { change, answer } = await changing(s);
+	const probe = s.engine.holdNextHello();
+	answer("rollback_failed", "picture_unconfirmed_live");
+	expect(await first({ probe: probe.seen, settled: change })).toBe("probe");
+	s.engine.setHelloInstance(INSTANCE_B);
+	s.engine.setFacts(liveY, false);
+	const idle = s.untilLogged("engine-idle:while:reconciling");
+	s.engine.eosIdle();
+	await idle;
+	probe.drop();
+	await change;
+	await s.session.reconcileLostSession(() => true);
+	expect(s.session.snapshot().state).toBe("streaming");
+	expect(s.atIdle).toEqual([]);
+	expect(s.engine.stops()).toEqual([]);
+	s.engine.handleStop((_request, reply) => {
+		s.engine.setFacts(releasedY);
+		reply("released");
+	});
+	expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_Y, cause: "operator" },
+	]);
+});
 
 test.each(["after", "before"] as const)(
 	"a settings change that fails records one Events row when the engine ends its stream (end %s the verdict)",
@@ -1734,6 +1846,52 @@ test("Stop decision table / a quarantine nobody saw / its late release still reo
 	expect(s.log).toContain("handback-unconfirmed");
 	expect(s.log).not.toContain("operator-stop-confirmed");
 	expect(s.engine.stops()).toHaveLength(1);
+	expect((await s.start()).result).toBe("started");
+});
+
+test("successor quarantine first seen after the Stop deadline reopens Start without confirming the old Stop", async () => {
+	const s = await stage();
+	expect((await s.start()).result).toBe("started");
+	s.engine.handleStop((_params, reply) => {
+		s.engine.setFacts({ state: "stopping", vacant: false }, false);
+		reply("not_target");
+	});
+	const reading = s.engine.nextAuthoritySubscribe();
+	const stop = s.session.stop("operator");
+	await reading;
+	s.clock.fire(STOP_RELEASE_DEADLINE_MS);
+	expect(await stop).toEqual({
+		result: "stop_failed",
+		reason: "release_deadline",
+	});
+
+	// A different historical end is not evidence of a new current owner.
+	const end = { ...quarantinedEndX, stream_id: STREAM_Y };
+	s.engine.setFacts({ ...vacantFacts, last_end: end }, false);
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	expect(s.log).not.toContain("restart-required:true");
+	s.engine.setFacts(
+		{ ...stoppingX, stream_id: STREAM_Y, last_end: end },
+		false,
+	);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.log).toContain("restart-required:true");
+	expect(await s.session.stop("operator")).toMatchObject({
+		confirmation: "restart_required",
+	});
+	s.engine.setFacts(releasedX, false);
+	await s.session.reconcileLostSession(() => true);
+	await expectStartHeld(s);
+	s.engine.setFacts(releasedY, false);
+	await s.session.reconcileLostSession(() => true);
+	expect(s.atIdle).toEqual([releasedY]);
+	expect(s.log).toContain("handback-unconfirmed");
+	expect(s.confirmedStops).toEqual([]);
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+	expect(s.sweeps).toHaveLength(1);
 	expect((await s.start()).result).toBe("started");
 });
 

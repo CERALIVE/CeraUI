@@ -1633,10 +1633,12 @@ export const setConfigProcedure = liveWriteProcedure
 
 		if (stagesComposition && compositionRevision(getConfig()) !== expected)
 			return STALE_COMPOSITION;
-		const receiptKey = shouldUseMocks()
-			? undefined
-			: getStreamingBackend().changeReceiptKey(marker.attemptId);
-		if (!stageConfigChange(marker, undefined, receiptKey))
+		const backend = shouldUseMocks() ? undefined : getStreamingBackend();
+		const receiptKey = backend?.changeReceiptKey(marker.attemptId);
+		if (
+			(backend?.requiresChangeReceipt() && !receiptKey) ||
+			!stageConfigChange(marker, undefined, receiptKey)
+		)
 			return { success: false, applied, configChange: { result: "busy" } };
 		const staged = marker.candidate;
 		let keepSavedComposition = false;

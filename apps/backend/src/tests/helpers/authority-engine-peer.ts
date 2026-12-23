@@ -708,6 +708,7 @@ export async function authorityEnginePeer(
 			return {
 				seen: seen.promise,
 				closed: closed.promise,
+				drop: () => heldHello?.socket?.end(),
 				release: () => heldHello?.answer?.(),
 			};
 		},

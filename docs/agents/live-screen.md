@@ -286,7 +286,11 @@ rollup visible after Stop even if Details was never opened.
   watchdog read, once the connection is up. A newer live flag can precede the
   lifecycle update at the start edge, and live reconfiguration can still be
   stopped. An explicit `true` on this connection keeps Stop usable while the
-  device reports `stop_failed` or `reconciling`. A live flag and a `stopping`
+  device reports `stop_failed` or `reconciling`. That retained flag is not
+  live evidence. Show “Stream state not confirmed” in the existing polite
+  status region instead of the header chip, the “Now streaming” label and
+  the phone's sending verdict. Quarantine takes precedence. Keep the
+  cockpit mounted without starting a session summary. A live flag and a `stopping`
   report from the current link show **Stopping...** in the header and disable
   the Live bar's Stop, even if this tab did not send the request. Reconnect
   hydration restores that display without sending a Stop. Neither fact

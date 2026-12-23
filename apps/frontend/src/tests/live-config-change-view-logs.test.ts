@@ -110,8 +110,9 @@ afterEach(() => {
 
 async function saveWith(
 	configChange: StreamingSetConfigOutput["configChange"],
+	success = true,
 ) {
-	setConfig.mockResolvedValue({ success: true, applied: {}, configChange });
+	setConfig.mockResolvedValue({ success, applied: {}, configChange });
 	const view = render(LiveView);
 	await fireEvent.click(view.getByTestId("open-encoder"));
 	await fireEvent.click(await view.findByTestId("encoder-save"));
@@ -119,6 +120,22 @@ async function saveWith(
 }
 
 describe("LiveView: encoder apply outcome toasts", () => {
+	it("warns without a log action for an unconfirmed live change", async () => {
+		await saveWith(
+			{
+				result: "rollback_failed",
+				attemptId: "a1",
+				reason: "picture_unconfirmed_live",
+			},
+			false,
+		);
+		await expect
+			.poll(() => toast.warning.mock.calls)
+			.toEqual([["Change not confirmed.", undefined]]);
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(toast.success).not.toHaveBeenCalled();
+	});
+
 	it("offers View logs when a failed rollback's reason is unnamed", async () => {
 		await saveWith({
 			result: "rollback_failed",

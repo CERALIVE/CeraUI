@@ -57,6 +57,15 @@ balancer selection or clear a saved codec with `video_codec: null` for the next
 start. Saved keys, defaults and passthrough choices remain unchanged. See the
 [settings contract](apps/backend/docs/agents/streaming-rpc-procedures.md#format-settings-exists).
 
+**Live picture changes [EXISTS, host tested].** If the engine keeps streaming
+but cannot confirm the picture, Live says “Change not confirmed.” The attempted
+settings are not saved. After a lost Apply reply, CeraUI checks the save and
+the current stream separately. It can pick up a new stream without waiting
+for it to end or sending the old change again. If the new stream is stuck
+stopping, Start becomes available once the engine confirms release and
+local cleanup finishes. An old Stop never targets the new stream. See
+[Apply recovery](apps/backend/docs/agents/apply-now-config-change-transaction-staged-persistence.md).
+
 **Audio input backend [EXISTS; hardware qualification owed].** Capable engines
 can receive saved inputs and tracks, with gain, mute and delay updates while a
 mix session runs. The single-source default retains its existing engine path.

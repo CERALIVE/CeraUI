@@ -86,6 +86,13 @@ export const CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT = 'teardown_timeout';
  */
 export const CONFIG_CHANGE_REASON_STOPPED = 'stopped';
 
+export const CONFIG_CHANGE_REASON_PICTURE_UNCONFIRMED_LIVE = 'picture_unconfirmed_live';
+
+/** Terminal events and receipts carry no lifecycle state. */
+export function isLivePictureUnconfirmed(phase: string, reason?: string): boolean {
+	return phase === 'rollback_failed' && reason === CONFIG_CHANGE_REASON_PICTURE_UNCONFIRMED_LIVE;
+}
+
 /** The engine's reason for a change to match the feed that found no picture to measure. */
 export const CONFIG_CHANGE_REASON_NO_PICTURE = 'no-picture-to-match';
 

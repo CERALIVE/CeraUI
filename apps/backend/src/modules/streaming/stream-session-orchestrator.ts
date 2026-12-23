@@ -11,6 +11,7 @@ import {
 	type ConfigChangePhase,
 	type ConfigChangeResult,
 	type ConfigChangeState,
+	isLivePictureUnconfirmed,
 	type LifecycleState,
 	type StartFailure,
 	type StartFailureClass,
@@ -494,6 +495,7 @@ export function createStreamSessionOrchestrator(
 		};
 	};
 	type StreamRun = {
+		liveApply?: "bound" | "current";
 		automaticHandoff?: ReturnType<typeof Promise.withResolvers<void>>;
 		live?: LiveStream;
 		legacyIndicator?: { readonly id: string; readonly cancel: () => void };
@@ -550,6 +552,7 @@ export function createStreamSessionOrchestrator(
 	const flight = () => stopRecord?.flight;
 	const hold = () => (stopRecord?.held === true ? stopRecord.facts : undefined);
 	const ownStop = (facts: StopFacts): StopRecord => {
+		delete stream.liveApply;
 		if (stopRecord?.facts !== facts) stopRecord = { facts, stream };
 		return stopRecord;
 	};
@@ -1932,7 +1935,11 @@ export function createStreamSessionOrchestrator(
 			// On an authority peer an Idle frame starts release observation, not Idle.
 			if (hold() !== undefined || deps.streamAuthority?.() === true) {
 				if (hold() !== undefined) void reconcileStopHold(() => true);
-				else observeRelease();
+				else if (stream.liveApply && !stream.loss) {
+					// Ordinary Idle can supersede a probe, but cannot prove vacancy.
+					if (currentObservation?.()) ownership.invalidate();
+					else void reconcile();
+				} else observeRelease();
 				clearEngineTransition();
 				return;
 			}
@@ -2653,6 +2660,10 @@ export function createStreamSessionOrchestrator(
 		const epoch = ++reconciliationEpoch;
 		const currentIntent = captureOperatorStopIntent();
 		const previousLive = stream.live?.binding ?? stream.live?.observed;
+		const liveApply = stream.loss ? undefined : stream.liveApply;
+		// Only the first check of an explicit live verdict asks about that run
+		// alone. A retry must be able to learn a successor, just like a lost reply.
+		if (liveApply) stream.liveApply = "current";
 		let occupied = previousLive;
 		let verifiedProfile = false;
 		let retryInspection = false;
@@ -2685,7 +2696,8 @@ export function createStreamSessionOrchestrator(
 			vacancy = ownership.beforeObservation();
 			runtimeState = await withRuntimeObservationOwner(
 				{
-					fresh: ownership.needsVacancy || stopUnconfirmed,
+					fresh: !!liveApply || ownership.needsVacancy || stopUnconfirmed,
+					liveApply,
 					current: ownsObservation,
 					uncertainStatus: ownership.protect,
 					quarantine: retainObservedQuarantine,
@@ -2768,6 +2780,11 @@ export function createStreamSessionOrchestrator(
 			!ownership.commit(owner, "reconciling", "unknown")
 		)
 			return ownership.state;
+		if (liveApply && runtimeState === "idle" && deps.streamAuthority?.()) {
+			// Vacancy permits cleanup, not an Idle commit before the local sweep.
+			observeRelease();
+			return ownership.state;
+		}
 		if (runtimeState !== "unknown") deps.onRuntimeObserved?.();
 		if (
 			runtimeState !== "unknown" &&
@@ -2794,6 +2811,7 @@ export function createStreamSessionOrchestrator(
 				adopted = true;
 			}
 			if (runtimeState === "streaming" && stream.live) {
+				delete stream.liveApply;
 				if (proof && (!active || stream.live.senderContinuity)) {
 					proof.requireVacancy();
 					if (!vacancy || !proof.senderDeparted())
@@ -2839,7 +2857,8 @@ export function createStreamSessionOrchestrator(
 			}
 		}
 		if (runtimeState === "unknown") {
-			if (hold() !== undefined) return ownership.state;
+			// Missing picture evidence is not a request to retire the sender.
+			if (hold() !== undefined || liveApply) return ownership.state;
 			ownership.settleUnprotectedObservation(owner);
 			observeRelease();
 		}
@@ -3153,6 +3172,7 @@ export function createStreamSessionOrchestrator(
 			return ownership.state;
 		}
 		if (
+			stream.liveApply ||
 			outcome.phase === "rejected" ||
 			outcome.reason === CONFIG_CHANGE_REASON_DEADLINE ||
 			outcome.reason === "engine_connection_lost"
@@ -3285,9 +3305,9 @@ export function createStreamSessionOrchestrator(
 			if (activeChange === change) activeChange = undefined;
 		}
 		// Only the engine's verdict confirms a failure; a local deadline or lost reply does not.
-		reportApplyEnd(
-			outcome.phase === "rollback_failed" && outcome.local !== true,
-		);
+		const livePicture = isLivePictureUnconfirmed(outcome.phase, outcome.reason);
+		const failedEnd = outcome.phase === "rollback_failed" && !livePicture;
+		reportApplyEnd(failedEnd && outcome.local !== true);
 		const reason =
 			outcome.reason === undefined ? {} : { reason: outcome.reason };
 		const publishVerdict = () => {
@@ -3337,7 +3357,7 @@ export function createStreamSessionOrchestrator(
 
 		const releasing =
 			deps.streamAuthority?.() === true &&
-			outcome.phase === "rollback_failed" &&
+			failedEnd &&
 			outcome.reason !== CONFIG_CHANGE_REASON_DEADLINE &&
 			outcome.reason !== "engine_connection_lost";
 		const pending = stream.queuedStop ?? stream.capture?.parked;
@@ -3358,7 +3378,7 @@ export function createStreamSessionOrchestrator(
 			!deps.streamAuthority?.() &&
 			((outcome.local && !refusedBeforeAdmission) ||
 				outcome.phase === "rejected" ||
-				outcome.phase === "rollback_failed")
+				failedEnd)
 		)
 			profileOwnerLost = true;
 		const withheldProfile =
@@ -3366,6 +3386,17 @@ export function createStreamSessionOrchestrator(
 			pending.facts.cause === "reconfigure" &&
 			pending.facts.legacyProfile !== undefined &&
 			(profileOwnerLost || foreignHandoff);
+		// Receipt lookup follows this reconciliation. A lost answer to a sent
+		// Apply can still mean the stream is live, not waiting for release.
+		const receipt = getStagedConfigChange()?.receipt;
+		const awaitingReceipt =
+			outcome.local &&
+			failedEnd &&
+			preparedAttempt !== undefined &&
+			receipt?.key.attempt_id === preparedAttempt &&
+			!receipt.prepared;
+		if (livePicture) stream.liveApply = "bound";
+		else if (awaitingReceipt) stream.liveApply = "current";
 		const settled = settleConfigChangeState(
 			outcome,
 			withheldProfile,

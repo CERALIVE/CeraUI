@@ -4,8 +4,12 @@ import { getConfig, loadConfig } from "../../modules/config.ts";
 import { STREAMING_DISPATCH } from "../../modules/remote-control/streaming-command-dispatch.ts";
 import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-status.ts";
 import {
+	ARMED_STREAM_MARKER_FILE,
 	noteStreamStopped,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
+	readArmedStreamMarker,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import { cerastreamBackend as engine } from "../../modules/streaming/cerastream-backend.ts";
 import {
@@ -22,14 +26,28 @@ import {
 	INFLIGHT_MARKER_FILE,
 	readInflightMarker,
 } from "../../modules/streaming/config-change-staging.ts";
+import {
+	clearOtaStreamingMarker,
+	setOtaStreamingMarker,
+} from "../../modules/streaming/ota-streaming-marker.ts";
 import { buildSources } from "../../modules/streaming/sources.ts";
-import { updateStreamLifecycleState } from "../../modules/streaming/stream-lifecycle-status.ts";
+import { acceptStartAudio } from "../../modules/streaming/start-audio.ts";
+import { beginSenderLaunch } from "../../modules/streaming/stream-launch-ownership.ts";
+import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
+import {
+	setStreamStopRestartRequired,
+	streamStopRestartStatus,
+	updateStreamLifecycleState,
+} from "../../modules/streaming/stream-lifecycle-status.ts";
 import {
 	armStreamRestoration,
 	runStreamRestoration,
 } from "../../modules/streaming/stream-restoration.ts";
 import { createStreamSessionOrchestrator } from "../../modules/streaming/stream-session-orchestrator.ts";
-import { updateStatus } from "../../modules/streaming/streaming.ts";
+import {
+	getIsStreaming,
+	updateStatus,
+} from "../../modules/streaming/streaming.ts";
 import { getPersistentNotifications } from "../../modules/ui/notifications.ts";
 import {
 	setConfigProcedure,
@@ -42,20 +60,45 @@ import { osmo } from "../helpers/dual-mode-camera.ts";
 await loadConfig();
 const noop = () => undefined;
 const mode = process.argv[2];
+const failedProbe = mode === "picture" && process.argv[3] === "failed-probe";
+let proof: LaunchProof | undefined;
+let passiveReleases = 0;
+let releaseFlight: Promise<void> | undefined;
+let sweeps = 0;
+let publishedIdle = false;
+const observations: string[] = [];
 let authorityReachable = true;
 const session = createStreamSessionOrchestrator({
 	createAttemptId: () => crypto.randomUUID(),
 	initialLiveness: () => "idle",
-	setStreamingStatus: noop,
-	setLifecycleState: (state) => updateStreamLifecycleState(state, true),
-	markStreamingForOta: noop,
-	unmarkStreamingForOta: noop,
+	setStreamingStatus: (streaming) => {
+		if (mode !== "lost-outcome") return;
+		if (!streaming) publishedIdle = true;
+		updateStatus(streaming);
+	},
+	setLifecycleState: (state) => {
+		if (state === "idle" && getIsStreaming()) publishedIdle = true;
+		updateStreamLifecycleState(state, true);
+	},
+	markStreamingForOta: setOtaStreamingMarker,
+	unmarkStreamingForOta: clearOtaStreamingMarker,
 	streamAuthority: () => authorityReachable && engine.authorityPeer(),
 	stopTarget: () => engine.stopTarget(),
-	stopRuntime: (_generation, _confirm, request = {}) =>
-		engine.settleStop(request, async () => undefined) ?? Promise.resolve(),
+	senderSession: () => engine.senderSession(),
+	launchProof: () => proof,
+	setStopRestartRequired: setStreamStopRestartRequired,
+	stopRuntime: (_generation, _confirm, request = {}) => {
+		if (request.observeOnly) passiveReleases++;
+		const flight =
+			engine.settleStop(request, async () => {
+				sweeps++;
+			}) ?? Promise.resolve();
+		if (mode === "lost-outcome") releaseFlight = flight;
+		return flight;
+	},
 	queryRuntime: async () => {
 		const state = await engine.reconcileRuntimeState();
+		if (failedProbe) observations.push(state);
 		if (mode === "engine-outage") authorityReachable = state !== "unknown";
 		return state;
 	},
@@ -86,13 +129,19 @@ const save = (apply_now: boolean, resolution: "720p" | "1080p" | "2160p") =>
 const start = (origin: "ui" | "restoration", config = getConfig()) =>
 	session.start({
 		origin,
-		launch: () =>
-			engine.start(config, {
+		launch: () => {
+			// A manual Start after handback has a launch proof and needs a sender.
+			beginSenderLaunch()?.observe({
+				pid: 123,
+				exited: Promise.withResolvers<number>().promise,
+			});
+			return engine.start(config, {
 				pipeline: config.pipeline ?? "test",
 				host: "127.0.0.1",
 				port: 9000,
 				streamid: "test",
-			}),
+			});
+		},
 	});
 const peer = process.send?.bind(process);
 if (peer === undefined) throw new Error("child needs an IPC parent");
@@ -423,6 +472,10 @@ if (mode === "reopen-live") {
 		notifications: getPersistentNotifications(true).show,
 	});
 } else {
+	if (mode === "lost-outcome") {
+		const { resolution, framerate } = getConfig();
+		pinLaunchedAudio({ ...acceptStartAudio().config, resolution, framerate });
+	}
 	if ((await start("ui")).result !== "started")
 		throw new Error("fixture failed to start");
 	armStreamRestoration();
@@ -463,8 +516,107 @@ if (mode === "reopen-live") {
 			return unlink(path);
 		};
 	}
-	const apply = save(true, mode === "socket-open" ? "1080p" : "720p");
-	if (mode === "refused" || mode === "unlink-legacy") {
+	if (mode === "missing-key") engine.changeReceiptKey = () => undefined;
+	if (failedProbe || mode === "lost-outcome") {
+		// A protected launch requires fresh evidence, not Start's cached status.
+		const boot = crypto.randomUUID();
+		proof = new LaunchProof({
+			boot: () => boot,
+			namespace: () => "pid:[1]/time:[2]",
+			process: () => ({ pid: 123, parent: process.pid, birth: "4" }),
+		});
+		proof.restore(() => true);
+		proof.requireVacancy();
+	}
+	if (mode === "picture") {
+		const armed = JSON.parse(fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8"));
+		armed.config.locked_size = "1280x720";
+		fs.writeFileSync(ARMED_STREAM_MARKER_FILE, JSON.stringify(armed));
+	}
+	const apply = save(
+		true,
+		mode === "socket-open" || mode === "picture" ? "1080p" : "720p",
+	);
+	if (mode === "lost-outcome") {
+		const interrupted =
+			process.argv[3] === "interrupt"
+				? new Promise((resolve) => {
+						process.once("message", () =>
+							resolve(session.stopForCaller("operator").flight),
+						);
+					})
+				: undefined;
+		const saved = await apply;
+		const status = () => ({
+			state: session.snapshot().state,
+			isStreaming: getIsStreaming(),
+			publishedIdle,
+			sender: engine.senderSession(),
+			launch: pinnedLaunchedAudio()?.engineAttemptId,
+			armed: readArmedStreamMarker()?.engineAttemptId,
+			protected: proof?.held,
+			restartRequired: streamStopRestartStatus().stop_restart_required,
+			passiveReleases,
+			sweeps,
+		});
+		// Only a release case can wait for an end. A still-live peer may never idle.
+		const settleRelease = async () => {
+			if (releaseFlight && process.argv[3] === "release") {
+				await Promise.allSettled([releaseFlight]);
+				await new Promise<void>((resolve) => setImmediate(resolve));
+			}
+		};
+		await settleRelease();
+		process.on("message", async (command) => {
+			if (command === "stop") {
+				const stop = await session.stopForCaller("operator").flight;
+				peer({ ...status(), stop });
+				return;
+			}
+			if (command === "start") {
+				const manual = await start("ui");
+				peer({ ...status(), manual });
+				return;
+			}
+			if (command === "refresh") await session.reconcile();
+			else await session.reconcileLostSession(() => true);
+			await settleRelease();
+			const recovered = status();
+			const next =
+				command === "edit"
+					? await call(
+							setConfigProcedure,
+							{ framerate: 25, apply_now: true },
+							{ context },
+						)
+					: undefined;
+			peer({ ...recovered, next });
+		});
+		peer({
+			saved,
+			...(interrupted && { stop: await interrupted }),
+			...status(),
+			notifications: getPersistentNotifications(true).show,
+		});
+	} else if (failedProbe) {
+		const saved = await apply;
+		const afterReceipt = session.snapshot().state;
+		await session.reconcileLostSession(() => true);
+		const recovered = session.snapshot().state;
+		const next = await call(
+			setConfigProcedure,
+			{ framerate: 25, apply_now: true },
+			{ context },
+		);
+		peer({
+			saved,
+			afterReceipt,
+			recovered,
+			observations,
+			passiveReleases,
+			next,
+		});
+	} else if (mode === "refused" || mode === "unlink-legacy") {
 		const saved = await apply.catch((error: unknown) => {
 			if (!(error instanceof Error)) throw error;
 			return { error: error.message };
@@ -472,6 +624,8 @@ if (mode === "reopen-live") {
 		await session.stopForCaller("operator").flight;
 		peer({ saved, manual: await start("ui") });
 	} else if (
+		mode === "picture" ||
+		mode === "missing-key" ||
 		mode === "legacy" ||
 		mode === "capacity" ||
 		mode === "unlink-receipt"
@@ -479,7 +633,9 @@ if (mode === "reopen-live") {
 		const saved = await apply;
 		peer({
 			saved,
-			...(mode === "capacity" ? { state: session.snapshot().state } : {}),
+			...(mode === "capacity" || mode === "picture"
+				? { state: session.snapshot().state }
+				: {}),
 		});
 	} else {
 		process.once("message", async () => {

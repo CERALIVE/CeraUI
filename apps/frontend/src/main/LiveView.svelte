@@ -131,6 +131,7 @@ import {
 	showUnconfirmedStreamStop,
 	startOptimismSuperseded,
 	UNCONFIRMED_STOP_OPERATION,
+	UNCONFIRMED_STREAM_LIFECYCLES,
 } from '$lib/streaming/unconfirmed-stream';
 import {
 	lifecycleSinceLostStartReply,
@@ -253,10 +254,13 @@ const unconfirmedStop = $derived({
 	stopUnresolved: operatorStopUnresolved(),
 	startRecoveryUnknown: startRecoveryUnknown(getStreamingAttemptGeneration()),
 });
-// An unresolved operator Stop keeps the band, and keeps the header from saying
-// "Not streaming", until the device settles it (FIX-16-FRONT3 R2).
+// The retained flag keeps the live Stop usable, but cannot prove that a
+// stream is running while the device checks the outcome of a lost Apply.
+const retainedLive = $derived(
+	isStreaming && streamLifecycle !== undefined && UNCONFIRMED_STREAM_LIFECYCLES.has(streamLifecycle),
+);
 const streamOutcomeUnknown = $derived(
-	stopRestartRequired || showUnconfirmedStreamStop(unconfirmedStop),
+	stopRestartRequired || retainedLive || showUnconfirmedStreamStop(unconfirmedStop),
 );
 // The device can stay reconciling while the band's Stop is still disabled.
 const unconfirmedStopPending = $derived(isOperationPending(UNCONFIRMED_STOP_OPERATION));
@@ -1481,12 +1485,12 @@ const configRows = $derived<ConfigRow[]>([
 	class:short-live={isStreaming}
 >
 	<LiveHeader
-		{isStreaming}
+		isStreaming={isStreaming && !streamOutcomeUnknown}
 		stopping={deviceStopping}
 		unconfirmed={streamOutcomeUnknown}
 		dead={streamDead}
 	/>
-	<span role="status" aria-live="polite" class="sr-only" data-testid="live-stop-status"
+	<span role="status" aria-live="polite" class={retainedLive && !stopRestartRequired ? 'block text-sm font-medium' : 'sr-only'} data-testid="live-stop-status"
 	>{stopRestartRequired
 		? m['live.stopRestartRequired']()
 		: stopProgress
@@ -1633,6 +1637,7 @@ const configRows = $derived<ConfigRow[]>([
 			{audioSourceLost}
 			{videoSignalLost}
 			{streamDead}
+			unconfirmed={retainedLive}
 			{isStreaming}
 			optimismState={deviceStopping ? 'stopping' : streamingOptimismState}
 			{summaryMode}

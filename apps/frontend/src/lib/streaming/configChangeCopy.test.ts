@@ -28,6 +28,28 @@ const LL = {
 } satisfies Parameters<typeof configChangeReport>[1];
 
 describe("config-change operator copy", () => {
+	it("warns without a stop or log hint only for the exact live picture verdict", () => {
+		const change = {
+			result: "rollback_failed",
+			attemptId: "a1",
+			reason: "picture_unconfirmed_live",
+		} as const;
+		expect(configChangeReport(change, LL)).toEqual({
+			level: "warning",
+			message: "Change not confirmed.",
+		});
+		expect(
+			configChangeReport({ ...change, reason: `${change.reason}_other` }, LL),
+		).toEqual({
+			level: "error",
+			message: "Could not apply, and the stream stopped Check the system logs.",
+			reasonKey: "live.encoder.applyPhase.reasonUnknown",
+		});
+		expect(
+			configChangeReport({ ...change, result: "reverted" }, LL)?.message,
+		).toBe("Could not apply. Check the system logs.");
+	});
+
 	it("reports applied as a success", () => {
 		expect(
 			configChangeReport({ result: "applied", attemptId: "a1" }, LL),

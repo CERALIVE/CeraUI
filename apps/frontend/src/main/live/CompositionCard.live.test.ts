@@ -253,6 +253,25 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 		expect(radio("pbp-left-right").getAttribute("aria-checked")).toBe("false");
 	});
 
+	it("announces an unconfirmed live layout without a stop claim or log action", async () => {
+		setConfig.mockResolvedValue({
+			success: false,
+			applied: {},
+			configChange: {
+				result: "rollback_failed",
+				attemptId: "attempt-1",
+				reason: "picture_unconfirmed_live",
+			},
+		});
+		renderCard(true);
+		await fireEvent.click(radio("pbp-left-right"));
+		const message = await screen.findByText("Change not confirmed.");
+		expect(message.closest('[role="alert"]')?.textContent?.trim()).toBe(
+			"Change not confirmed.",
+		);
+		expect(screen.queryByTestId("view-logs-action")).toBeNull();
+	});
+
 	it("streaming: a refusal whose reason the device did not name offers View logs in its band", async () => {
 		setConfig.mockResolvedValue({
 			success: true,

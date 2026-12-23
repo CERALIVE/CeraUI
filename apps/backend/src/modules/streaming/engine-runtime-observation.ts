@@ -5,6 +5,7 @@ import type { EngineRuntimeState } from "./streaming-backend.ts";
 
 type RuntimeObservation = {
 	readonly fresh?: boolean;
+	readonly liveApply?: "bound" | "current" | undefined;
 	readonly current: () => boolean;
 	readonly occupied?: (session: SenderSession) => void;
 	readonly uncertainStatus: () => void;
@@ -15,6 +16,10 @@ type RuntimeObservation = {
 	) => void;
 };
 const observations = new AsyncLocalStorage<RuntimeObservation>();
+
+export function currentLiveApplyCheck() {
+	return observations.getStore()?.liveApply;
+}
 
 export function requiresFreshRuntimeObservation(): boolean {
 	return observations.getStore()?.fresh === true;

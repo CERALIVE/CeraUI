@@ -95,9 +95,39 @@ On a receipt-capable engine, the first stage write stores the exact key as
 prepared, before opening the Apply socket. The legacy snapshot judge cannot
 mistake an unchanged live encode for an installed Apply if the process dies
 during that handshake. Only an installed verdict saves the candidate. A lost reply
-can recover the verdict without resending Apply. Acknowledgement follows the
-config write and stage removal; a legacy unlink failure still releases the
-in-process waiter.
+can recover the verdict without resending Apply. After keyed dispatch, a local
+timeout or disconnect can precede receipt lookup. A receipt settles the
+save, not stream liveness. A failed probe leaves normal reconciliation
+eligible to retry. An ordinary Idle notification can invalidate that probe
+but cannot prove vacancy or start a wait for the stream to end.
+
+After a lost answer, check the current stream. A fresh authority snapshot
+can confirm that the original stream is producing or identify a different
+one, even on another engine. The latter needs its own ordinary subscription
+for status and change events. Check its engine and stream again before
+adopting it. The ordinary snapshot can omit the encode, but cannot contradict
+the live sample. Do not require old end history or wait for a live successor
+to go idle. Adoption retires launch and restoration settings belonging to
+the previous stream. A superseded Stop target stays fenced even if the same
+ID returns: a new press uses the new binding.
+
+Quarantine requires a nonvacant, nonstreaming `stopping` frame from the
+authority naming the same stream as both current and quarantined end.
+That can be the original stream X or a distinct successor Y, even before
+adoption. A replacement process cannot speak for X. If Y stops between
+the live sample and its ordinary subscription, ask the authority for the
+current owner before rejecting the non-live sample. A historical end
+alone, a mismatched end or missing identity cannot establish quarantine.
+
+Keep the restart warning and block Start until verified release. If Stop
+or its recovery read is first to see Y quarantined, use Y for the release
+check only. Never send X's Stop to Y or credit Y's release to X. On the
+same engine, require vacant Idle naming Y's end after local cleanup.
+`apply-receipt-reopen.test.ts` covers Stop on both sides of vacancy and
+`stream-stop-authority.test.ts` covers first proof after the Stop deadline.
+
+Acknowledgement follows the config write and stage removal; a legacy unlink
+failure still releases the in-process waiter.
 
 Apply and Live Switch do not prove an engine order by socket write order.
 The backend refuses a Switch while an Apply owns its stage (including receipt
@@ -181,7 +211,15 @@ reason, which wins the race against the dead-socket rejection. Both are fenced o
 `attemptId`, so a phase from a superseded transaction can never settle the
 current one. Every outcome leaves `reconfiguring`: `applied`/`reverted` return
 to `streaming`; deadlines or loss go to `reconciling`; on a scoped engine an
-admitted `rollback_failed` hands off to release observation, not direct Idle.
+ordinary admitted `rollback_failed` hands off to release observation, not direct Idle.
+The exact pair `rollback_failed` / `picture_unconfirmed_live` leaves a stream
+running without confirming the change. Publish it once, keep the sender and OTA
+protection, and honor Stop first. Otherwise ask for a fresh producing snapshot
+of the same bound stream. Without that proof, a later check can establish
+the current session independently. A real release still settles normally. Never save the trial or
+its size, even if its pixels match on reconnect. Receipt-capable sessions
+require the prepared key before sending. Deploy this consumer before enabling
+the engine behavior; receipt support alone does not identify this consumer.
 An admitted observer can receive the unknown-outcome deadline/loss reason;
 local pre-admission errors and timeouts do not broadcast an engine phase.
 
@@ -259,8 +297,8 @@ The engine delta carries a
 pipeline only for a source switch. Non-restart fields in the same save persist
 immediately, unchanged. `config.json` is written ONLY on `applied`
 (`commitStagedConfigChange`); `reverted`/`rollback_failed`/`busy`/`rejected` all
-leave the persisted values byte-identical, because those values are still the
-ones the engine is running.
+leave the persisted values byte-identical. They remain the accepted settings,
+not necessarily a description of the current picture.
 
 The same candidate owns the **source-derived override residue**. A switch to a
 non-override ingest pipeline makes the running source's saved
