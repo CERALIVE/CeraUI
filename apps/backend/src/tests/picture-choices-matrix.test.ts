@@ -21,9 +21,10 @@ import {
 import type { StreamingSetConfigInput } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
-import { getConfigFilePath } from "../modules/config.ts";
+import { getConfigFilePath, loadConfig } from "../modules/config.ts";
 import { groupDeviceCaps } from "../modules/streaming/capabilities.ts";
 import {
+	applyObservedDevicesAndBroadcast,
 	applyObservedEngineDevices,
 	getSourcesMessage,
 	resetEngineDeviceCache,
@@ -334,16 +335,45 @@ describe("the camera's mode never changes the saved output", () => {
 		return { resolution, framerate };
 	};
 
+	const asymmetric = camera(
+		[1920, 1080, 60],
+		[1280, 720, 30],
+		[1080, 1920, 30],
+	);
+
+	test("discovery preserves oriented output but still clamps an omitted orientation", async () => {
+		await engine("capable", { source_orientation: "landscape" }, asymmetric);
+		applyObservedDevicesAndBroadcast([engineCamera]);
+		expect(await output()).toEqual({ resolution: "1080p", framerate: 30 });
+		expect(
+			await call(setConfigProcedure, { source_orientation: null }, context()),
+		).toMatchObject({ success: true });
+		applyObservedDevicesAndBroadcast([engineCamera]);
+		expect(await output()).toEqual({ resolution: "1080p", framerate: 60 });
+	});
+
 	test("1080p30 stays saved when the camera steps down to 720p30", async () => {
 		await engine(
 			"capable",
 			{
-				resolution: "1080p",
+				resolution: "720p",
 				framerate: 30,
 				source_orientation: "landscape",
 			},
-			camera([1920, 1080, 60], [1280, 720, 30], [1080, 1920, 30]),
+			asymmetric,
 		);
+		// Load normal runtime defaults before the first save, as on boot.
+		await loadConfig();
+		expect(
+			await call(
+				setConfigProcedure,
+				{ resolution: "1080p", framerate: 30 },
+				context(),
+			),
+		).toMatchObject({ success: true });
+		expect(await output()).toEqual({ resolution: "1080p", framerate: 30 });
+		applyObservedDevicesAndBroadcast([engineCamera]);
+		await loadConfig();
 		const opened = openRankedMode();
 		const before = await savedFile();
 

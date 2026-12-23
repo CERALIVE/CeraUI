@@ -277,6 +277,49 @@ afterEach(() => {
 vi.setConfig({ testTimeout: 15000 });
 
 describe("EncoderDialog — pure-encoding source-tolerant axes", () => {
+	it.each([
+		[true, true, "1080p", true],
+		[false, true, "1080p", false],
+		[true, false, "1080p", false],
+		[true, true, "720p", false],
+	] as const)(
+		"1080p30 with orientation %s, engine support %s, platform max %s: save %s",
+		(oriented, capable, max, allowed) => {
+			const modes = [
+				{ width: 1920, height: 1080, framerates: [60] },
+				{ width: 1280, height: 720, framerates: [30] },
+				{ width: 1080, height: 1920, framerates: [30] },
+			];
+			state.capabilities = capsWith({
+				features: capable ? ["source-orientation"] : [],
+				platform: { ...capsWith().platform, max_resolution: max },
+			});
+			state.sources = sourcesMessage("rk3588", [
+				{
+					...USB_SOURCE,
+					modes,
+					selectedInputMode: "uvc_h264",
+					inputModes: [
+						{
+							inputMode: "uvc_h264",
+							mediaType: "video/x-h264",
+							pipelineId: "libuvch264",
+							modes,
+						},
+					],
+				},
+			]);
+			seedConfig({
+				source: USB_SOURCE.id,
+				...(oriented ? { source_orientation: "landscape" } : {}),
+			});
+			render(EncoderDialog, { props: { open: true, config: encoderConfig() } });
+			expect(
+				screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+			).toBe(!allowed);
+		},
+	);
+
 	it("caps-full: reaches the 4K/60 ceiling and enables H.265", async () => {
 		state.pipelines = pipelinesMessage("rk3588");
 		state.capabilities = capsWith();

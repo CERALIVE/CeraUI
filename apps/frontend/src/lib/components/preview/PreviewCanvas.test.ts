@@ -21,6 +21,7 @@ import { DEFAULT_WEBRTC_SIGNALING_TIMEOUT_MS } from "./preview-tier-ladder";
 // Controllable capability snapshot: the component reads it through
 // getCapabilities() to decide whether the preview is dialable.
 const capsMock = vi.hoisted(() => ({ value: undefined as unknown }));
+const streaming = vi.hoisted(() => ({ live: false }));
 // getConfig() is delegated to a compiled rune harness so a source change drives the
 // applied-source follow effect reactively (a plain mock can't — see the harness).
 vi.mock("$lib/rpc/subscriptions.svelte", async () => {
@@ -29,6 +30,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", async () => {
 	);
 	return {
 		getCapabilities: () => capsMock.value,
+		getIsStreaming: () => streaming.live,
 		getConfig: () => harness.getHarnessConfig(),
 		getSources: harness.getHarnessSources,
 	};
@@ -119,6 +121,7 @@ afterEach(() => {
 	cleanup();
 	FakeWebSocket.instances = [];
 	capsMock.value = undefined;
+	streaming.live = false;
 	mintMock.mockReset();
 	mintMock.mockImplementation(async () => ({ token: "tok-1", ttlMs: 30000 }));
 	resetHarnessConfig();
@@ -1077,6 +1080,7 @@ describe("PreviewCanvas", () => {
 		vi.stubGlobal("VideoDecoder", DecoderStub);
 		vi.stubGlobal("WebSocket", FakeWebSocket);
 		setHarnessSource("pocket3");
+		setHarnessCapture({ resolution: "720p" });
 
 		const { getByTestId } = render(PreviewCanvas);
 		await turnOn(getByTestId);
@@ -1085,17 +1089,90 @@ describe("PreviewCanvas", () => {
 		goLive(first);
 		await tick();
 
-		setHarnessCapture({ source_orientation: "portrait" });
+		setHarnessCapture({ source_orientation: "portrait", resolution: "720p" });
 		await flush();
 		expect(first.readyState).toBe(3);
 		expect(FakeWebSocket.instances).toHaveLength(2);
 
-		// The same choice echoed again, or an output setting, opens nothing new.
+		// An identical config echo opens nothing new.
 		setHarnessCapture({ source_orientation: "portrait", resolution: "720p" });
 		await flush();
 		expect(FakeWebSocket.instances).toHaveLength(2);
 		expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
 	});
+
+	for (const change of [
+		{ resolution: "720p" },
+		{ framerate: 25 },
+		{ input_mode: "mjpeg" },
+	] as const) {
+		it(`replaces a healthy oriented idle preview on ${JSON.stringify(change)} and recovers after refusal`, async () => {
+			vi.stubGlobal("VideoDecoder", DecoderStub);
+			vi.stubGlobal("WebSocket", FakeWebSocket);
+			setHarnessSource("pocket3");
+			const original = {
+				source_orientation: "portrait",
+				resolution: "1080p",
+				framerate: 30,
+				input_mode: "uvc_h264",
+			} as const;
+			setHarnessCapture(original);
+			const { getByTestId, queryByTestId } = render(PreviewCanvas);
+			await turnOn(getByTestId);
+			const first = FakeWebSocket.instances[0];
+			assert(first);
+			goLive(first);
+			await flush();
+			setHarnessCapture({ ...original, ...change });
+			await flush();
+			expect(first.readyState).toBe(3);
+			expect(FakeWebSocket.instances).toHaveLength(2);
+			const refused = FakeWebSocket.instances[1];
+			assert(refused);
+			refused.onopen?.({});
+			refused.onmessage?.({
+				data: JSON.stringify({
+					type: "preview-error",
+					reason: "source-orientation-unavailable",
+				}),
+			});
+			await flush();
+			expect(
+				getByTestId("preview-unavailable").getAttribute("data-reason"),
+			).toBe("orientationUnavailable");
+			setHarnessCapture(original);
+			await flush();
+			expect(FakeWebSocket.instances).toHaveLength(3);
+			goLive(FakeWebSocket.instances[2]);
+			await flush();
+			expect(queryByTestId("preview-unavailable")).toBeNull();
+			expect(getByTestId("preview").getAttribute("data-status")).toBe(
+				"waiting",
+			);
+		});
+	}
+
+	it.each([true, false])(
+		"keeps the socket for output edits on live program or unoriented idle preview (live: %s)",
+		async (live) => {
+			vi.stubGlobal("VideoDecoder", DecoderStub);
+			vi.stubGlobal("WebSocket", FakeWebSocket);
+			streaming.live = live;
+			setHarnessSource("pocket3");
+			const selection = live
+				? ({ source_orientation: "portrait" } as const)
+				: {};
+			setHarnessCapture({ ...selection, resolution: "1080p" });
+			const { getByTestId } = render(PreviewCanvas);
+			await turnOn(getByTestId);
+			goLive(FakeWebSocket.instances[0]);
+			await flush();
+			setHarnessCapture({ ...selection, resolution: "720p" });
+			await flush();
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(FakeWebSocket.instances[0]?.readyState).not.toBe(3);
+		},
+	);
 
 	it("redials once for another camera, though its cleared orientation arrives in a second frame", async () => {
 		vi.stubGlobal("VideoDecoder", DecoderStub);

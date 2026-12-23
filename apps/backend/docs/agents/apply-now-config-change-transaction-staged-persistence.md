@@ -421,8 +421,11 @@ same observations. Identical compared facts defer in either direction.
 
 A source change that leaves a saved camera orientation behind stages
 `source_orientation: null` in its candidate. It is never part of the
-`change-config` delta and is written, with the restore snapshot following it,
-only when the change is `applied`; a refused or reverted change keeps it.
+`change-config` delta and is written only when the change is `applied`;
+a refused or reverted change keeps it. A next-start save can already name a
+different camera. On an acknowledged switch or Apply, the launch pin and the
+recovery marker each keep their orientation only if their own previous stable
+ID matches the confirmed camera. The saved config does not decide that match.
 
 `picture_shape` is a transaction axis. The engine reports a shaped stream's
 `tier` beside its pixels, and the judge compares that tier, because a height

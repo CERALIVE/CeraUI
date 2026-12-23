@@ -12,6 +12,7 @@ import {
 	scopeModesToMediaType,
 	singleModeSourceCeiling,
 	type VideoSourceCap,
+	videoSourceCapFromStreamSource,
 } from "@ceraui/rpc";
 import {
 	AUDIO_DELAY_MAX,
@@ -211,25 +212,7 @@ export function videoSourceCapFromPipeline(
 	};
 }
 
-/**
- * Project a device-first {@link StreamSource} onto the {@link VideoSourceCap}
- * shape `intersectCaps()` expects — the source-keyed counterpart of
- * {@link videoSourceCapFromPipeline}. The StreamSource facets already come from
- * the backend `sources` builder (itself derived from the capability service), so
- * this is a pure shape adapter, not a second source of truth.
- */
-export function videoSourceCapFromStreamSource(
-	source: StreamSource,
-): VideoSourceCap {
-	return {
-		id: source.id,
-		supports_audio: source.supportsAudio,
-		supports_resolution_override: source.supportsResolutionOverride,
-		supports_framerate_override: source.supportsFramerateOverride,
-		default_resolution: source.defaultResolution ?? "1080p",
-		default_framerate: source.defaultFramerate ?? 30,
-	};
-}
+export { videoSourceCapFromStreamSource };
 
 /**
  * The effective offered capability set for the current platform ∩ selected

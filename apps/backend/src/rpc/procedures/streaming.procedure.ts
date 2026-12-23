@@ -1162,6 +1162,7 @@ export const setConfigProcedure = liveWriteProcedure
 					// they will now be negotiated on: the very point of the per-media_type
 					// split is that 1080p60 on H.264 says nothing about MJPEG.
 					inputMode: effectiveInputMode,
+					orientation: effectiveOrientation,
 				},
 				{ sources: sourcesSnapshot, lastSeenDevices: config.last_seen_devices },
 			);
@@ -1860,9 +1861,7 @@ export function applySwitchInputFollow(
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
 	config.input_mode = inputMode;
-	// The orientation belongs to the camera it was chosen for. The running camera
-	// keeps its own in the engine; only the saved choice and the restore snapshot
-	// of the stream, which now names the new camera, drop it.
+	// This comparison governs disk only. The running camera can differ.
 	if (!sameCamera) config.source_orientation = undefined;
 	config.selected_video_input = routed.selected_video_input;
 	noteSourceSelectionWrite(inputId, { stableId });
@@ -1870,10 +1869,7 @@ export function applySwitchInputFollow(
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
-			{
-				selected_video_input: inputId,
-				...(sameCamera ? {} : { source_orientation: undefined }),
-			},
+			{ selected_video_input: inputId },
 			{ source: inputId, stableId },
 		);
 	saveConfig();

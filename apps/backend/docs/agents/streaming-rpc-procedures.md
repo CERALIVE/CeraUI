@@ -240,6 +240,14 @@ choice saved, omit it and raise one keyed notice
 `source_orientation_unavailable`: not retried, never as another shape. Coverage:
 `source-orientation.test.ts`.
 
+For an explicit orientation on a capable engine and a format offering both
+orientations, `orientedOutputCaps` checks the output against the platform and
+pipeline. Discovery does not clamp it to a camera mode. The engine picks a
+capture within those ceilings or refuses to open it. For example, Landscape
+1080p30 can use 720p30 capture even when the camera offers 1080p only at 60 fps.
+Without an effective orientation the existing device ladder still applies.
+Coverage: `picture-choices-matrix.test.ts` and `EncoderDialog.axes.test.ts`.
+
 ### Audio inputs [EXISTS]
 
 `setConfig({ audio_inputs })` stores picker ids, tracks, gain in dB, mute and

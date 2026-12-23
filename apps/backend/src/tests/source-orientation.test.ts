@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	CAPTURE_SELECTION_CLEAR_FEATURE,
 	type CaptureMode,
 	CerastreamRpcError,
 	connect,
@@ -55,8 +56,14 @@ import {
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { classifyStartFailure } from "../modules/streaming/start-failure-taxonomy.ts";
-import { captureArmedStreamConfig } from "../modules/streaming/stream-restoration.ts";
-import { noteStreamSessionEngineStatus } from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	captureArmedStreamConfig,
+	runStreamRestoration,
+} from "../modules/streaming/stream-restoration.ts";
+import {
+	noteStreamSessionEngineStatus,
+	retireLostStreamSession,
+} from "../modules/streaming/stream-session-orchestrator.ts";
 import {
 	getIsStreaming,
 	updateStatus,
@@ -78,7 +85,15 @@ import {
 	streamingStopProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
-import { sourceSelectionFixture } from "./helpers/applied-source-selection.ts";
+import {
+	SECOND_STABLE,
+	sourceSelectionFixture,
+} from "./helpers/applied-source-selection.ts";
+import {
+	releasedEnd,
+	STREAM_Y,
+	vacantFacts,
+} from "./helpers/authority-engine-peer.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import {
 	cap,
@@ -88,6 +103,7 @@ import {
 	OSMO_STABLE,
 } from "./helpers/dual-mode-camera.ts";
 import { engineReads } from "./helpers/preview-pipe.ts";
+import { productionStream } from "./helpers/production-stream.ts";
 
 // A DJI Osmo Pocket 3 as its UVC descriptors read: H.264 offers both
 // orientations (4K only in landscape), MJPEG is landscape only.
@@ -888,6 +904,110 @@ describe("saving the orientation", () => {
 			expect((await fixture.read()).source_orientation).toBe(
 				kept ? "portrait" : undefined,
 			);
+		});
+	}
+});
+
+describe("restoration after saving a different next-start camera", () => {
+	for (const [action, target] of [
+		["switch", "video2"],
+		["apply", "video2"],
+		["switch", "video1"],
+	] as const) {
+		test(`${action} to ${target} restores only that camera's orientation`, async () => {
+			const features = [
+				...ENGINES.capable.features,
+				CAPTURE_SELECTION_CLEAR_FEATURE,
+			];
+			const devices = [
+				pocket3(),
+				{ ...pocket3("video2"), stable_id: SECOND_STABLE },
+			];
+			const stream = await productionStream({
+				name: "orientation-restore",
+				caps: caps(features),
+				peer: { receipts: true, features, devices: () => devices },
+				config: {
+					pipeline: "libuvch264",
+					source: "video1",
+					selected_video_input: "video1",
+					source_stable_id: OSMO_STABLE,
+					source_orientation: "portrait",
+					framerate: 30,
+				},
+			});
+			const { peer } = stream;
+			const starts: Record<string, unknown>[] = [];
+			const context = () => ({ context: makeRpcContext() });
+			peer.handleStart((params, answer) => {
+				starts.push(params);
+				answer();
+			});
+			peer.handleStop((params, reply) => {
+				peer.setFacts({
+					...vacantFacts,
+					last_end: releasedEnd(String(params?.attempt_id)),
+				});
+				reply("released");
+			});
+			try {
+				applyObservedEngineDevices(devices);
+				expect(
+					await call(streamingStartProcedure, {}, context()),
+				).toMatchObject({ success: true });
+				expect(starts[0]).toMatchObject({
+					input_id: "video1",
+					source_orientation: "portrait",
+				});
+				expect(
+					await call(setConfigProcedure, { source: "video2" }, context()),
+				).toMatchObject({ success: true });
+				const saved = await Bun.file(getConfigFilePath()).json();
+				expect(saved.source_stable_id).toBe(SECOND_STABLE);
+				expect(saved).not.toHaveProperty("source_orientation");
+				expect(pinnedLaunchedAudio()?.source_orientation).toBe("portrait");
+
+				if (action === "switch") {
+					applySwitchInputFollow(target, {
+						success: true,
+						active_input: target,
+						gap_ms: 8,
+					});
+				} else {
+					peer.handleChange((_params, reply) => reply("applied"));
+					expect(
+						await call(
+							setConfigProcedure,
+							{ source: target, apply_now: true },
+							context(),
+						),
+					).toMatchObject({
+						success: true,
+						configChange: { result: "applied" },
+					});
+				}
+				const pin = pinnedLaunchedAudio();
+				peer.restart(crypto.randomUUID());
+				peer.setFacts(vacantFacts, false);
+				peer.useNextStream(STREAM_Y);
+				await retireLostStreamSession();
+				expect((await runStreamRestoration({ publish: () => {} })).result).toBe(
+					"recovered",
+				);
+				expect(starts).toHaveLength(2);
+				expect(starts[1]?.input_id).toBe(target);
+				if (target === "video2")
+					expect(starts[1]).not.toHaveProperty("source_orientation");
+				else expect(starts[1]?.source_orientation).toBe("portrait");
+				expect(pin?.source).toBe(target);
+				expect(pin?.source_orientation).toBe(
+					target === "video1" ? "portrait" : undefined,
+				);
+			} finally {
+				await call(streamingStopProcedure, undefined, context());
+				await stream.close();
+				resetEngineDeviceCache();
+			}
 		});
 	}
 });

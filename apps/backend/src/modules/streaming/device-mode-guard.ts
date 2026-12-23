@@ -25,6 +25,7 @@
  * hardware can honour, which is the same dishonesty in the other direction.
  */
 
+import { SOURCE_ORIENTATION_FEATURE } from "@ceraui/cerastream";
 import {
 	type DeviceMode,
 	type DeviceModeVerdict,
@@ -32,12 +33,16 @@ import {
 	type Framerate,
 	type InputMode,
 	nearestDeliverableMode,
+	type OfferedSet,
+	orientedOutputCaps,
 	type Resolution,
 	type SourceModeCeiling,
+	type SourceOrientation,
 	type StreamSource,
 } from "@ceraui/rpc";
 
 import type { LastSeenDevice } from "../../helpers/config-schemas.ts";
+import { getLastCapabilities } from "./capabilities.ts";
 import { getSourcesMessage, resolveSourceIdentity } from "./sources.ts";
 
 /**
@@ -59,15 +64,26 @@ interface GoverningLadder {
  * across a replug still finds its device instead of silently failing open.
  */
 function governingLadder(
-	sourceId: string | undefined,
+	{ sourceId, inputMode, orientation }: DeviceModeTarget,
 	sources: readonly StreamSource[],
 	lastSeenDevices: readonly LastSeenDevice[] | undefined,
-	inputMode: InputMode | undefined,
-): GoverningLadder | undefined {
+): GoverningLadder | OfferedSet | undefined {
 	if (sourceId === undefined) return undefined;
 	const effectiveId = resolveSourceIdentity(sourceId, sources, lastSeenDevices);
 	const source = sources.find((entry) => entry.id === effectiveId);
-	if (source === undefined || source.modes.length === 0) return undefined;
+	if (source === undefined) return undefined;
+	const caps = getLastCapabilities();
+	if (caps && orientation !== undefined) {
+		const output = orientedOutputCaps(orientation, {
+			source,
+			inputMode,
+			platform: caps.platform,
+			takesOrientation:
+				caps.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+		});
+		if (output) return output;
+	}
+	if (source.modes.length === 0) return undefined;
 	return {
 		modes: source.modes,
 		// The shared rule scopes a ladder by the media type the KIND names, so
@@ -111,6 +127,7 @@ export interface DeviceModeTarget {
 	framerate: Framerate | undefined;
 	/** The mode being saved. Absent → the source's own selected/scalar mode. */
 	inputMode?: InputMode | undefined;
+	orientation?: SourceOrientation | undefined;
 }
 
 /** Injected state, so the load-time clamp can be driven without the singletons. */
@@ -143,13 +160,21 @@ export function verifySaveDeviceMode(
 	deps?: DeviceModeGuardDeps,
 ): DeviceModeVerdict {
 	const { sources, lastSeenDevices } = resolveDeps(deps);
-	const ladder = governingLadder(
-		target.sourceId,
-		sources,
-		lastSeenDevices,
-		target.inputMode,
-	);
+	const ladder = governingLadder(target, sources, lastSeenDevices);
 	if (ladder === undefined) return { supported: true };
+	if ("resolutions" in ladder) {
+		if (
+			target.resolution !== undefined &&
+			!ladder.resolutions.includes(target.resolution)
+		)
+			return { supported: false, reason: "resolution_above_source_signal" };
+		if (
+			target.framerate !== undefined &&
+			!ladder.framerates.includes(target.framerate)
+		)
+			return { supported: false, reason: "framerate_above_source_signal" };
+		return { supported: true };
+	}
 	return evaluateDeviceMode({
 		modes: ladder.modes,
 		kind: ladder.kind,
@@ -169,13 +194,8 @@ export function clampPersistedDeviceMode(
 	deps?: DeviceModeGuardDeps,
 ): SourceModeCeiling | undefined {
 	const { sources, lastSeenDevices } = resolveDeps(deps);
-	const ladder = governingLadder(
-		target.sourceId,
-		sources,
-		lastSeenDevices,
-		target.inputMode,
-	);
-	if (ladder === undefined) return undefined;
+	const ladder = governingLadder(target, sources, lastSeenDevices);
+	if (ladder === undefined || !("modes" in ladder)) return undefined;
 	const query = {
 		modes: ladder.modes,
 		kind: ladder.kind,

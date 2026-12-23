@@ -100,7 +100,7 @@ export interface EncoderConfig {
 
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import { effectivePictureShape, intersectCaps } from '@ceraui/rpc';
+import { effectivePictureShape, intersectCaps, orientedOutputCaps } from '@ceraui/rpc';
 import {
 	type ActiveEncode,
 	BITRATE_DEFAULT_MIN,
@@ -580,7 +580,16 @@ $effect(() => {
 // in the Source section, so a change arrives here as a fresh `sources` broadcast
 // and re-derives both this chip and the axes from the SAME value.
 const activeInputMode = $derived(governingInputMode(activeSource));
-const axes = $derived(offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode));
+const axes = $derived.by(() => {
+	const output = orientedOutputCaps(savedConfig?.source_orientation, {
+		source: activeSource,
+		inputMode: activeInputMode,
+		takesOrientation: capabilities?.features?.includes(SOURCE_ORIENTATION_FEATURE) === true,
+		platform: platformCaps,
+	});
+	return output ? { offered: output, deviceModes: undefined }
+		: offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode);
+});
 const offered = $derived(axes.offered);
 const resolutionChoices = $derived(resolutionOptions(offered));
 // Framerate options are gated per selected resolution: a rate the device+mode

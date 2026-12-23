@@ -442,6 +442,23 @@ export function writeArmedStreamMarker(
 	}
 }
 
+// A next-start save can already name another camera. Compare the acknowledged
+// selection with each running snapshot, never with the saved config.
+function mergeLiveChange<T extends Pick<ArmedStreamConfig, "source_stable_id">>(
+	snapshot: T,
+	change: Partial<LaunchedAudio>,
+) {
+	const changedCamera =
+		change.source !== undefined &&
+		(change.source_stable_id === undefined ||
+			change.source_stable_id !== snapshot.source_stable_id);
+	return {
+		...snapshot,
+		...change,
+		...(changedCamera ? { source_orientation: undefined } : {}),
+	};
+}
+
 /**
  * A live change the engine acknowledged is part of the running stream, so a
  * restoration brings it back: the pin carries it into a marker still to be armed,
@@ -454,11 +471,11 @@ export function followLiveAudio(
 ): void {
 	if (Object.keys(change).length === 0) return;
 	if (launchedAudio !== undefined)
-		launchedAudio = { ...launchedAudio, ...change };
+		launchedAudio = mergeLiveChange(launchedAudio, change);
 	const marker = readArmedStreamMarker(deps);
 	if (marker === undefined) return;
 	writeArmedStreamMarker(
-		{ ...marker, config: { ...marker.config, ...change } },
+		{ ...marker, config: mergeLiveChange(marker.config, change) },
 		deps,
 	);
 }
@@ -516,12 +533,12 @@ export function followReceiptedChange(
 		JSON.stringify(
 			armedStreamMarkerSchema.parse({
 				...marker,
-				config: { ...marker.config, ...change },
+				config: mergeLiveChange(marker.config, change),
 			}),
 		),
 	);
 	if (launchedAudio !== undefined)
-		launchedAudio = { ...launchedAudio, ...change };
+		launchedAudio = mergeLiveChange(launchedAudio, change);
 }
 
 export function clearArmedStreamMarker(

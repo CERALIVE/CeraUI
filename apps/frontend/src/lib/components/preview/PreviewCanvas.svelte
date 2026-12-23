@@ -52,7 +52,7 @@ import {
 import { Button } from '$lib/components/ui/button';
 import { getPreviewSocketUrl } from '$lib/env';
 import { rpc } from '$lib/rpc';
-import { getCapabilities, getConfig, getSources } from '$lib/rpc/subscriptions.svelte';
+import { getCapabilities, getConfig, getIsStreaming, getSources } from '$lib/rpc/subscriptions.svelte';
 import { cn } from '$lib/utils';
 
 interface Props {
@@ -996,7 +996,7 @@ function isSessionActive(s: PreviewStatus): boolean {
 // Baseline for the applied-source follow effect: only a genuine CHANGE to what the
 // broadcast-confirmed config opens (never the initial value) restarts the dial.
 let applied:
-	| { source: string | undefined; orientation: string | undefined; request: string }
+	| { source: string | undefined; request: string }
 	| undefined;
 
 // Follow only the APPLIED (broadcast-confirmed) config.source and its camera
@@ -1011,7 +1011,7 @@ $effect(() => {
 	const request = [orientation, config?.input_mode, config?.resolution, config?.framerate].join();
 	untrack(() => {
 		const before = applied;
-		applied = { source, orientation, request };
+		applied = { source, request };
 		if (before === undefined || !enabled) return;
 		const sourceChanged = source !== before.source;
 		if (sourceChanged && recovering) {
@@ -1030,8 +1030,8 @@ $effect(() => {
 		}
 		// A cleared orientation is no restart of its own: it leaves with its camera, in
 		// the frame after the one that named the new source.
-		const orientationChanged = orientation !== undefined && orientation !== before.orientation;
-		if (!(sourceChanged || orientationChanged) || !isSessionActive(status)) return;
+		const captureChanged = orientation !== undefined && request !== before.request && !getIsStreaming();
+		if (!(sourceChanged || captureChanged) || !isSessionActive(status)) return;
 		// A new source retries from the top of the ladder (WebRTC first).
 		resetLadder();
 		// stop()/start() each bump the connection generation, so an in-flight mint

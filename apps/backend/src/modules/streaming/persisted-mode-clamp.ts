@@ -71,6 +71,7 @@ export function reconcilePersistedDeviceMode(
 	const nearest = clampPersistedDeviceMode(
 		{
 			sourceId: config.source,
+			orientation: config.source_orientation,
 			resolution: config.resolution,
 			framerate: config.framerate,
 		},

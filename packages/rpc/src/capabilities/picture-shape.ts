@@ -18,6 +18,12 @@ import {
 	type SourceOrientation,
 	toEngineResolution,
 } from '../schemas/streaming.schema';
+import {
+	intersectCaps,
+	type OfferedSet,
+	type PlatformCaps,
+	videoSourceCapFromStreamSource,
+} from './intersect-caps';
 
 /** What besides the saved choice decides the shape a stream runs. */
 export interface PictureShapeContext {
@@ -176,6 +182,17 @@ export function effectiveSourceOrientation(
 ): SourceOrientation | undefined {
 	if (saved === undefined || !takesOrientation) return undefined;
 	return offersBothOrientations(source, inputMode) ? saved : undefined;
+}
+
+/** Oriented capture ranks camera modes under the output ceilings at open time.
+ * Only the platform and pipeline constrain the output itself. */
+export function orientedOutputCaps(
+	saved: SourceOrientation | undefined,
+	context: SourceOrientationContext & { readonly platform: PlatformCaps },
+): OfferedSet | undefined {
+	const { source, platform } = context;
+	if (!source || effectiveSourceOrientation(saved, context) === undefined) return undefined;
+	return intersectCaps(platform, videoSourceCapFromStreamSource(source), 'streaming');
 }
 
 export interface OrientedCapture {
