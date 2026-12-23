@@ -1012,13 +1012,9 @@ $effect(() => {
 	const request = [orientation, config?.input_mode, config?.resolution, config?.framerate].join();
 	untrack(() => {
 		const before = applied;
-		if (before?.source === source && before?.request === request) return;
-		const sourceChanged = before !== undefined && source !== before.source;
-		// A source switch can still carry the old camera's orientation until
-		// config_clear arrives. That clear belongs to the dial we just replaced.
-		const carried = sourceChanged && before.orientation === orientation;
-		applied = { source, request, orientation: carried ? undefined : orientation };
+		applied = { source, request, orientation };
 		if (before === undefined || !enabled) return;
+		const sourceChanged = source !== before.source;
 		if (sourceChanged && recovering) {
 			closeReason = recovering;
 			recovering = null;

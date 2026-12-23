@@ -4,6 +4,7 @@ import { ok as assert } from "node:assert/strict";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleMessageForTest } from "$lib/rpc/subscriptions.svelte";
 
 import {
 	resetHarnessConfig,
@@ -22,16 +23,20 @@ import { DEFAULT_WEBRTC_SIGNALING_TIMEOUT_MS } from "./preview-tier-ladder";
 // getCapabilities() to decide whether the preview is dialable.
 const capsMock = vi.hoisted(() => ({ value: undefined as unknown }));
 const streaming = vi.hoisted(() => ({ live: false }));
-// getConfig() is delegated to a compiled rune harness so a source change drives the
-// applied-source follow effect reactively (a plain mock can't — see the harness).
-vi.mock("$lib/rpc/subscriptions.svelte", async () => {
+// Keep the real config merge: equal orientations on different cameras can be
+// explicitly confirmed or just awaiting the following config_clear frame.
+vi.mock("$lib/rpc/subscriptions.svelte", async (importOriginal) => {
+	const subscriptions =
+		await importOriginal<typeof import("$lib/rpc/subscriptions.svelte")>();
 	const harness = await import(
 		"../../../tests/fixtures/preview-config-harness.svelte"
 	);
 	return {
 		getCapabilities: () => capsMock.value,
 		getIsStreaming: () => streaming.live,
-		getConfig: () => harness.getHarnessConfig(),
+		getConfig: subscriptions.getConfig,
+		handleMessageForTest: subscriptions.handleMessageForTest,
+		resetState: subscriptions.resetState,
 		getSources: harness.getHarnessSources,
 	};
 });
@@ -1192,6 +1197,37 @@ describe("PreviewCanvas", () => {
 		expect(first.readyState).toBe(3);
 		expect(FakeWebSocket.instances).toHaveLength(2);
 		expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
+	});
+
+	it("redials on a later clear when the new camera explicitly kept Portrait", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		handleMessageForTest("config", {
+			source: "video1",
+			source_orientation: "portrait",
+		});
+		const { getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		goLive(FakeWebSocket.instances[0]);
+		await flush();
+
+		handleMessageForTest("config", {
+			source: "video2",
+			source_orientation: "portrait",
+		});
+		await flush();
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const second = FakeWebSocket.instances[1];
+		assert(second);
+		goLive(second);
+		await flush();
+
+		handleMessageForTest("config", { source: "video2" });
+		await flush();
+		handleMessageForTest("config_clear", { keys: ["source_orientation"] });
+		await flush();
+		expect(FakeWebSocket.instances).toHaveLength(3);
+		expect(second.readyState).toBe(3);
 	});
 
 	it("redials once for another camera, though its cleared orientation arrives in a second frame", async () => {

@@ -1507,6 +1507,14 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 		merged[field] = value;
 		reconcileReactive(field, value);
 	}
+	// Orientation belongs to one camera. Don't carry it into a new source
+	// while waiting for config_clear, but keep an explicitly repeated choice.
+	if (
+		by === "push" &&
+		merged.source !== configState?.source &&
+		incoming.source_orientation === undefined
+	)
+		delete merged.source_orientation;
 	if (changed) startConfigGeneration += 1;
 	configState = merged as ConfigMessage;
 	startEvidenceLink.config = link;

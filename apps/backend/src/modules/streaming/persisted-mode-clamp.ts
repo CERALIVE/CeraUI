@@ -103,15 +103,25 @@ export function reconcilePersistedDeviceMode(
 	// A missing engine token or camera mode affects this open only. Even after
 	// discovery drops an impossible orientation, its output is not a legacy mode.
 	const saved = config.oriented_output;
+	if (config.source_orientation !== undefined) return false;
 	if (
-		config.source_orientation !== undefined ||
-		(saved !== undefined &&
-			saved.camera === (config.source_stable_id ?? config.source) &&
-			saved.input_mode === config.input_mode &&
-			saved.resolution === config.resolution &&
-			saved.framerate === config.framerate)
-	)
-		return false;
+		saved !== undefined &&
+		saved.input_mode === config.input_mode &&
+		saved.resolution === config.resolution &&
+		saved.framerate === config.framerate
+	) {
+		const source = orientedSource(sources);
+		// A legacy selection has no anchor. Follow the observed hardware across
+		// renumbering, but never lend its output to a known replacement.
+		const stableId =
+			config.source_stable_id ??
+			(source?.origin === "capture" ? source.stableId : undefined);
+		const sameCamera =
+			saved.stable_id !== undefined && stableId !== undefined
+				? saved.stable_id === stableId
+				: saved.camera === (config.source_stable_id ?? config.source);
+		if (sameCamera) return false;
+	}
 	const nearest = clampPersistedDeviceMode(
 		{
 			sourceId: config.source,
@@ -170,6 +180,7 @@ export function reconcilePersistedSourceOrientation(
 		return false;
 	config.oriented_output = {
 		camera: config.source_stable_id ?? config.source,
+		stable_id: source.origin === "capture" ? source.stableId : undefined,
 		input_mode: config.input_mode,
 		resolution: config.resolution,
 		framerate: config.framerate,

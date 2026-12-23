@@ -475,6 +475,43 @@ describe("the camera's mode never changes the saved output", () => {
 		});
 	}
 
+	test("after Portrait disappears, an unanchored camera keeps 2160p60 across renumbering but a replacement does not inherit it", async () => {
+		const target = { resolution: "2160p", framerate: 60 } as const;
+		await engine("capable", target);
+		expect(
+			await call(
+				setConfigProcedure,
+				{ source_orientation: "portrait" },
+				context(),
+			),
+		).toMatchObject({ success: true });
+		expect(await savedFile()).not.toHaveProperty("source_stable_id");
+		const reduced = camera([3840, 2160, 30], [1920, 1080, 30]);
+		applyObservedDevicesAndBroadcast([reduced]);
+		expect(await savedFile()).not.toHaveProperty("source_orientation");
+		expect(await output()).toEqual(target);
+
+		await loadConfig();
+		const moved = {
+			...reduced,
+			input_id: "video2",
+			device_path: "/dev/video2",
+		};
+		applyObservedDevicesAndBroadcast([moved]);
+		expect((await savedFile()).source).toBe("video2");
+		expect(await output()).toEqual(target);
+		await loadConfig();
+		applyObservedDevicesAndBroadcast([moved]);
+		expect(await output()).toEqual(target);
+
+		applyObservedDevicesAndBroadcast([{ ...moved, stable_id: undefined }]);
+		expect(await output()).toEqual(target);
+		applyObservedDevicesAndBroadcast([
+			{ ...moved, stable_id: "usb:replacement" },
+		]);
+		expect(await output()).toEqual({ resolution: "2160p", framerate: 30 });
+	});
+
 	test("discovery preserves oriented output but still clamps an omitted orientation", async () => {
 		await engine("capable", { source_orientation: "landscape" }, asymmetric);
 		applyObservedDevicesAndBroadcast([engineCamera]);

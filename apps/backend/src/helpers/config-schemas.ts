@@ -283,6 +283,7 @@ export const runtimeConfigSchema = z.object({
 	oriented_output: z
 		.object({
 			camera: z.string(),
+			stable_id: z.string().optional(),
 			input_mode: inputModeSchema.optional(),
 			resolution: resolutionSchema.optional(),
 			framerate: framerateSchema.optional(),

@@ -248,7 +248,9 @@ capture within those ceilings or refuses to open it. For example, Landscape
 Discovery preserves the output even when the engine lacks the token. If the
 camera loses the chosen orientation, discovery drops it but remembers the
 camera, format and output in `oriented_output` so another scan or reboot cannot
-clamp that target. An explicit orientation edit removes this record. Without
+clamp that target. Even without a selection anchor, the record follows a
+proven node migration and checks the observed stable ID to exclude a different
+camera reusing that node. An explicit orientation edit removes this record. Without
 either a saved orientation or a matching record, discovery uses the device ladder.
 Coverage: `picture-choices-matrix.test.ts` and `EncoderDialog.axes.test.ts`.
 
