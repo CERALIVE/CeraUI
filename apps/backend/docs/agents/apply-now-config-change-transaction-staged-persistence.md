@@ -99,9 +99,15 @@ can recover the verdict without resending Apply. After keyed dispatch, a local
 timeout or disconnect can precede receipt lookup. If the first fresh check
 fails, keep checking the bound stream on normal reconciliation rather than
 waiting for it to end. A receipt settles the save, not stream liveness.
-Acknowledgement follows the
-config write and stage removal; a legacy unlink failure still releases the
-in-process waiter.
+The same authority check distinguishes fresh production, vacancy, exact
+quarantine and incomplete evidence. Quarantine requires a nonvacant,
+nonstreaming `stopping` frame naming the bound stream both as current and
+as the quarantined end on its own instance. Keep the restart warning and
+Start hold until verified release. Vacancy or a positively identified new
+engine goes to the release owner for cleanup and verification. Missing
+identity or loss of authority alone cannot establish replacement.
+Acknowledgement follows the config write and stage removal; a legacy unlink
+failure still releases the in-process waiter.
 
 Apply and Live Switch do not prove an engine order by socket write order.
 The backend refuses a Switch while an Apply owns its stage (including receipt

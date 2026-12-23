@@ -25,7 +25,11 @@ import {
 } from "../../modules/streaming/config-change-staging.ts";
 import { buildSources } from "../../modules/streaming/sources.ts";
 import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
-import { updateStreamLifecycleState } from "../../modules/streaming/stream-lifecycle-status.ts";
+import {
+	setStreamStopRestartRequired,
+	streamStopRestartStatus,
+	updateStreamLifecycleState,
+} from "../../modules/streaming/stream-lifecycle-status.ts";
 import {
 	armStreamRestoration,
 	runStreamRestoration,
@@ -47,6 +51,8 @@ const mode = process.argv[2];
 const failedProbe = mode === "picture" && process.argv[3] === "failed-probe";
 let proof: LaunchProof | undefined;
 let passiveReleases = 0;
+let releaseFlight: Promise<void> | undefined;
+let sweeps = 0;
 const observations: string[] = [];
 let authorityReachable = true;
 const session = createStreamSessionOrchestrator({
@@ -59,11 +65,15 @@ const session = createStreamSessionOrchestrator({
 	streamAuthority: () => authorityReachable && engine.authorityPeer(),
 	stopTarget: () => engine.stopTarget(),
 	launchProof: () => proof,
+	setStopRestartRequired: setStreamStopRestartRequired,
 	stopRuntime: (_generation, _confirm, request = {}) => {
 		if (request.observeOnly) passiveReleases++;
-		return (
-			engine.settleStop(request, async () => undefined) ?? Promise.resolve()
-		);
+		const flight =
+			engine.settleStop(request, async () => {
+				sweeps++;
+			}) ?? Promise.resolve();
+		if (mode === "lost-outcome") releaseFlight = flight;
+		return flight;
 	},
 	queryRuntime: async () => {
 		const state = await engine.reconcileRuntimeState();
@@ -491,7 +501,29 @@ if (mode === "reopen-live") {
 		true,
 		mode === "socket-open" || mode === "picture" ? "1080p" : "720p",
 	);
-	if (failedProbe) {
+	if (mode === "lost-outcome") {
+		const saved = await apply;
+		const status = () => ({
+			state: session.snapshot().state,
+			restartRequired: streamStopRestartStatus().stop_restart_required,
+			passiveReleases,
+			sweeps,
+		});
+		// Let the observer's settlement reach the orchestrator before sampling.
+		if (releaseFlight) {
+			await Promise.allSettled([releaseFlight]);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
+		process.once("message", async () => {
+			await session.reconcileLostSession(() => true);
+			peer(status());
+		});
+		peer({
+			saved,
+			...status(),
+			notifications: getPersistentNotifications(true).show,
+		});
+	} else if (failedProbe) {
 		const saved = await apply;
 		const afterReceipt = session.snapshot().state;
 		await session.reconcileLostSession(() => true);

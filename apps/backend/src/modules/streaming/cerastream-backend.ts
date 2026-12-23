@@ -2060,14 +2060,25 @@ export class CerastreamBackend implements StreamingBackend {
 			(!liveApply || this.boundStream === target) &&
 			(!afterRefusal ||
 				(this.refusalEvidenceFence === refusal && refusal?.() === true));
-		const targetLive = (status: Extract<EventParams, { type: "status" }>) =>
-			status.stream_id === target?.id &&
-			status.vacant === false &&
-			status.state === "streaming" &&
-			status.streaming &&
-			status.snapshot === true &&
-			status.capture_transition_active !== true &&
-			status.active_encode?.pipeline_playing === true;
+		// Use the same evidence to wake the reader and to judge the last frame.
+		// A receipt can settle the save but cannot settle any of these states.
+		const targetEvidence = (
+			status: Extract<EventParams, { type: "status" }>,
+		) => {
+			if (status.vacant === true) return "vacant";
+			if (!target || status.stream_id !== target.id) return "unknown";
+			if (quarantineTarget(target.instance, status)) return "quarantined";
+			if (
+				status.vacant === false &&
+				status.state === "streaming" &&
+				status.streaming &&
+				status.snapshot === true &&
+				status.capture_transition_active !== true &&
+				status.active_encode?.pipeline_playing === true
+			)
+				return "streaming";
+			return "unknown";
+		};
 		const schemaAttempt = beginEngineSchemaObservation();
 		try {
 			client = await this.deps.connect({
@@ -2099,7 +2110,16 @@ export class CerastreamBackend implements StreamingBackend {
 				verifyTarget &&
 				(!authority || client.hello.instance_id !== target?.instance)
 			) {
+				const instance = client.hello.instance_id;
 				await client.close();
+				// A different process cannot speak for X. Let the release owner
+				// retire the old sender and verify handback on its own connection.
+				if (
+					ownsProbe() &&
+					instance !== undefined &&
+					instance !== target?.instance
+				)
+					liveApply?.checkRelease();
 				return "unknown";
 			}
 			const peerAuthority = authority && client.hello.instance_id !== undefined;
@@ -2135,7 +2155,7 @@ export class CerastreamBackend implements StreamingBackend {
 					occupied?.({ instance: probeClient.hello.instance_id, id });
 				// A later frame in the same read can withdraw the first proof.
 				latestStatus = event;
-				if (verifyTarget && event.vacant !== true && !targetLive(event)) return;
+				if (verifyTarget && targetEvidence(event) === "unknown") return;
 				// A socket read can deliver several frames before the waiter resumes.
 				// The temporary subscription observes; only settlement can publish.
 				// Only Idle or a reported encode decides whether a capture transition is open.
@@ -2209,8 +2229,21 @@ export class CerastreamBackend implements StreamingBackend {
 				// owner; a different stream cannot satisfy this owner's live fence.
 				await client.close();
 				if (!ownsProbe() || status === undefined) return "unknown";
-				if (status.vacant === true) liveApply?.vacant();
-				if (!targetLive(status)) return "unknown";
+				switch (targetEvidence(status)) {
+					case "quarantined":
+						if (target && !this.boundFlight) {
+							uncertainStatus();
+							reportRuntimeQuarantine(target);
+						}
+						return "unknown";
+					case "vacant":
+						liveApply?.checkRelease();
+						return "unknown";
+					case "unknown":
+						return "unknown";
+					case "streaming":
+						break;
+				}
 				this.refusalEvidenceFence = undefined;
 				this.runtimeEvidence = {
 					state: "streaming",

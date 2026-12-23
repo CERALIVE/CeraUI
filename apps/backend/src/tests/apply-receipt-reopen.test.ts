@@ -455,6 +455,327 @@ test("lost Apply reply and failed first probe recover the same live stream befor
 	expect(app.engine.stops()).toEqual([]);
 });
 
+/** Drop only the dedicated Apply connection. The original stream socket stays open. */
+async function lostOutcome(
+	receipt: ChangeReceipt | undefined,
+	prepare?: (engine: Awaited<ReturnType<typeof fixture>>["engine"]) => void,
+) {
+	const app = await fixture();
+	app.engine.handleChange((params, _reply, drop) => {
+		if (receipt) app.engine.keepVerdict(params, receipt);
+		prepare?.(app.engine);
+		drop();
+	});
+	const next = Promise.withResolvers<unknown>();
+	const { child, message } = app.open("lost-outcome", "", next.resolve);
+	const result = await message;
+	expect(app.engine.changes()).toHaveLength(1);
+	expect(app.engine.stops()).toEqual([]);
+	return {
+		...app,
+		result,
+		reconcile: () => {
+			child.send("reconcile");
+			return next.promise;
+		},
+	};
+}
+
+test.each([
+	{ phase: "applied", locked_size: "1280x720" },
+	{ phase: "reverted", reason: "no-picture-to-match" },
+	{ phase: "rollback_failed", reason: "picture_unconfirmed_live" },
+] as const)("lost answer: producing X with $phase", async (terminal) => {
+	const app = await lostOutcome({ status: "settled", ...terminal });
+	const installed = terminal.phase === "applied";
+	expect(app.result).toMatchObject({
+		saved: {
+			success: terminal.phase !== "rollback_failed",
+			configChange: {
+				result: terminal.phase,
+				...(installed
+					? { confirmation: "saved" }
+					: { reason: terminal.reason }),
+			},
+		},
+		state: "streaming",
+		restartRequired: false,
+		passiveReleases: 0,
+		sweeps: 0,
+	});
+	expect((await app.readState("config.json")).resolution).toBe(
+		installed ? "720p" : "1080p",
+	);
+	if (installed)
+		expect((await app.readState("stream.armed.json")).config.locked_size).toBe(
+			"1280x720",
+		);
+});
+
+test.each(["stopped", "teardown_timeout", "internal_error", undefined])(
+	"lost answer: vacancy after rollback_failed / %s retires the sender once",
+	async (reason) => {
+		const app = await lostOutcome(
+			{ status: "settled", phase: "rollback_failed", reason },
+			(engine) =>
+				engine.setFacts(
+					{
+						...vacantFacts,
+						last_end: {
+							...releasedEnd(STREAM_X),
+							cause: reason === "stopped" ? "operator" : "engine",
+						},
+					},
+					false,
+				),
+		);
+		expect(app.result).toMatchObject({
+			saved: {
+				success: false,
+				configChange: {
+					result: "rollback_failed",
+					...(reason && { reason }),
+				},
+			},
+			state: "idle",
+			restartRequired: false,
+			sweeps: 1,
+		});
+		expect((await app.readState("config.json")).resolution).toBe("1080p");
+	},
+);
+
+const quarantine = {
+	state: "stopping",
+	vacant: false,
+	stream_id: STREAM_X,
+	last_end: {
+		...releasedEnd(STREAM_X),
+		cause: "engine",
+		outcome: "quarantined",
+	},
+} as const;
+
+test("lost answer: exact quarantine requires restart until the verified late release", async () => {
+	const app = await lostOutcome(
+		{ status: "settled", phase: "rollback_failed", reason: "internal_error" },
+		(engine) => engine.setFacts(quarantine, false),
+	);
+	expect(app.result).toMatchObject({
+		saved: {
+			success: false,
+			configChange: { result: "rollback_failed", reason: "internal_error" },
+		},
+		state: "reconciling",
+		restartRequired: true,
+		passiveReleases: 0,
+		sweeps: 0,
+	});
+	app.engine.setFacts({ ...vacantFacts, last_end: quarantine.last_end }, false);
+	expect(await app.reconcile()).toMatchObject({
+		state: "idle",
+		restartRequired: false,
+		sweeps: 1,
+	});
+	expect(app.engine.stops()).toEqual([]);
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+});
+
+test.each([
+	[
+		"wrong end",
+		{
+			...quarantine,
+			last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
+		},
+	],
+	[
+		"foreign quarantine",
+		{
+			...quarantine,
+			stream_id: STREAM_Y,
+			last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
+		},
+	],
+	["stopping", { ...quarantine, last_end: undefined }],
+	["released but occupied", { ...quarantine, last_end: releasedEnd(STREAM_X) }],
+	["idle but occupied", { ...vacantFacts, vacant: false }],
+	["starting", { state: "starting", stream_id: STREAM_X, vacant: false }],
+	["bare live", { state: "streaming", stream_id: STREAM_X, vacant: false }],
+	[
+		"not playing",
+		{
+			state: "streaming",
+			stream_id: STREAM_X,
+			vacant: false,
+			settled: true,
+			playing: false,
+		},
+	],
+	[
+		"transition",
+		{
+			state: "streaming",
+			stream_id: STREAM_X,
+			vacant: false,
+			settled: true,
+			capture_transition_active: true,
+		},
+	],
+] as const)(
+	"lost answer: %s proves neither live production nor quarantine",
+	async (_label, facts) => {
+		const app = await lostOutcome(
+			{
+				status: "settled",
+				phase: "rollback_failed",
+				reason: "picture_unconfirmed_live",
+			},
+			(engine) => engine.setFacts(facts, false),
+		);
+		expect(app.result).toMatchObject({
+			state: "reconciling",
+			restartRequired: false,
+			passiveReleases: 0,
+			sweeps: 0,
+		});
+		app.engine.setFacts(
+			{ state: "streaming", stream_id: STREAM_X, vacant: false, settled: true },
+			false,
+		);
+		expect(await app.reconcile()).toMatchObject({
+			state: "streaming",
+			restartRequired: false,
+		});
+	},
+);
+
+test.each([
+	"pending",
+	"not_found",
+	"lookup failure",
+	"instance_mismatch",
+] as const)(
+	"lost answer: %s is not an install or a stream end",
+	async (status) => {
+		const app = await lostOutcome(
+			status === "lookup failure" ? undefined : { status },
+			(engine) => {
+				if (status === "lookup failure") engine.dropReceiptLookups();
+			},
+		);
+		const retired = status === "instance_mismatch";
+		expect(app.result).toMatchObject({
+			saved: {
+				success: false,
+				configChange: {
+					result: "rollback_failed",
+					reason: "engine_connection_lost",
+				},
+			},
+			state: "streaming",
+			restartRequired: false,
+			passiveReleases: 0,
+			notifications: expect.arrayContaining([
+				expect.objectContaining({
+					key: retired
+						? "live.encoder.applyPhase.unconfirmedRetry"
+						: "live.encoder.applyPhase.unconfirmed",
+				}),
+			]),
+		});
+		if (retired)
+			await expect(app.readState("config.inflight.json")).rejects.toMatchObject(
+				{ code: "ENOENT" },
+			);
+		else
+			expect(
+				(await app.readState("config.inflight.json")).receipt.key.stream_id,
+			).toBe(STREAM_X);
+		expect((await app.readState("config.json")).resolution).toBe("1080p");
+	},
+);
+
+test("lost answer: a missing receipt is retired only after vacancy and a second miss", async () => {
+	const app = await lostOutcome(undefined, (engine) =>
+		engine.setFacts(vacantFacts, false),
+	);
+	expect(app.result).toMatchObject({
+		state: "idle",
+		restartRequired: false,
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	expect(app.engine.receiptRequests().map(({ method }) => method)).toEqual([
+		"get-change-receipt",
+		"get-change-receipt",
+	]);
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+});
+
+test("lost answer: failed probe followed by quarantine sets the restart warning on retry", async () => {
+	const app = await lostOutcome(
+		{ status: "settled", phase: "rollback_failed" },
+		(engine) => {
+			engine.rejectCaps();
+			engine.setFacts(quarantine, false);
+		},
+	);
+	expect(app.result).toMatchObject({
+		state: "reconciling",
+		passiveReleases: 0,
+		restartRequired: false,
+	});
+	expect(await app.reconcile()).toMatchObject({
+		state: "reconciling",
+		restartRequired: true,
+		passiveReleases: 0,
+	});
+});
+
+test.each(["authority", "instance"] as const)(
+	"lost answer: absent %s is not a replacement or release",
+	async (missing) => {
+		const app = await lostOutcome(
+			{ status: "settled", phase: "reverted" },
+			(engine) => {
+				if (missing === "authority") engine.changeAuthority(false);
+				else engine.setHelloInstance(undefined);
+			},
+		);
+		expect(app.result).toMatchObject({
+			state: "reconciling",
+			restartRequired: false,
+			passiveReleases: 0,
+		});
+		app.engine.changeAuthority(true);
+		app.engine.setHelloInstance(INSTANCE_A);
+		expect(await app.reconcile()).toMatchObject({
+			state: "streaming",
+			sweeps: 0,
+		});
+	},
+);
+
+test("lost answer: a new engine cannot quarantine X and verified vacancy reopens admission", async () => {
+	const app = await lostOutcome(undefined, (engine) => {
+		engine.setHelloInstance(INSTANCE_B);
+		engine.setFacts(quarantine, false);
+	});
+	expect(app.result).toMatchObject({
+		state: "reconciling",
+		restartRequired: false,
+		notifications: expect.arrayContaining([retiredNotice]),
+	});
+	app.engine.setFacts(vacantFacts, false);
+	expect(await app.reconcile()).toMatchObject({
+		state: "idle",
+		restartRequired: false,
+		sweeps: 1,
+	});
+	expect(app.engine.stops()).toEqual([]);
+	expect((await app.readState("config.json")).resolution).toBe("1080p");
+});
+
 test("an old authority engine applies normally without a receipt request or opt-in", async () => {
 	const app = await fixture(false);
 	app.engine.handleChange((_params, reply) => reply("applied"));

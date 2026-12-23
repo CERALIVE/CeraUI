@@ -7,7 +7,8 @@ type RuntimeObservation = {
 	readonly fresh?: boolean;
 	readonly liveApply?: {
 		readonly target: BoundStream | undefined;
-		readonly vacant: () => void;
+		/** Vacancy or a replaced engine needs independent release verification. */
+		readonly checkRelease: () => void;
 	};
 	readonly current: () => boolean;
 	readonly occupied?: (session: SenderSession) => void;

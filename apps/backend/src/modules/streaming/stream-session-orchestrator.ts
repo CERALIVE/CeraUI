@@ -2657,7 +2657,7 @@ export function createStreamSessionOrchestrator(
 		const currentIntent = captureOperatorStopIntent();
 		const previousLive = stream.live?.binding ?? stream.live?.observed;
 		const liveApply = stream.loss ? undefined : stream.liveApply;
-		let vacantAfterApply = false;
+		let checkApplyRelease = false;
 		let occupied = previousLive;
 		let verifiedProfile = false;
 		let retryInspection = false;
@@ -2694,8 +2694,8 @@ export function createStreamSessionOrchestrator(
 					...(liveApply && {
 						liveApply: {
 							target: liveApply.target,
-							vacant: () => {
-								vacantAfterApply = true;
+							checkRelease: () => {
+								checkApplyRelease = true;
 							},
 						},
 					}),
@@ -2854,8 +2854,8 @@ export function createStreamSessionOrchestrator(
 		}
 		if (runtimeState === "unknown") {
 			// Missing picture evidence is not a request to retire the sender.
-			if (liveApply && !vacantAfterApply) return ownership.state;
 			if (hold() !== undefined) return ownership.state;
+			if (liveApply && !checkApplyRelease) return ownership.state;
 			ownership.settleUnprotectedObservation(owner);
 			observeRelease();
 		}
