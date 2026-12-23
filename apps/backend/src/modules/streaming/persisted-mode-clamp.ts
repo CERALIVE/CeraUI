@@ -100,14 +100,21 @@ export function reconcilePersistedDeviceMode(
 		return false;
 	}
 
-	const oriented = config.source_orientation !== undefined;
-	const source = oriented ? orientedSource(sources) : undefined;
-	if (oriented && source === undefined) return false;
+	// A missing engine token or camera mode affects this open only. Even after
+	// discovery drops an impossible orientation, its output is not a legacy mode.
+	const saved = config.oriented_output;
+	if (
+		config.source_orientation !== undefined ||
+		(saved !== undefined &&
+			saved.camera === (config.source_stable_id ?? config.source) &&
+			saved.input_mode === config.input_mode &&
+			saved.resolution === config.resolution &&
+			saved.framerate === config.framerate)
+	)
+		return false;
 	const nearest = clampPersistedDeviceMode(
 		{
-			sourceId: source?.id ?? config.source,
-			inputMode: oriented ? config.input_mode : undefined,
-			orientation: config.source_orientation,
+			sourceId: config.source,
 			resolution: config.resolution,
 			framerate: config.framerate,
 		},
@@ -161,6 +168,12 @@ export function reconcilePersistedSourceOrientation(
 	if (source === undefined) return false;
 	if (orientationDeliverable(source, saved, config.input_mode) !== false)
 		return false;
+	config.oriented_output = {
+		camera: config.source_stable_id ?? config.source,
+		input_mode: config.input_mode,
+		resolution: config.resolution,
+		framerate: config.framerate,
+	};
 	config.source_orientation = undefined;
 	persist();
 	return true;

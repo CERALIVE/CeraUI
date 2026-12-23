@@ -1174,6 +1174,26 @@ describe("PreviewCanvas", () => {
 		},
 	);
 
+	it("redials once when Portrait clears on the same idle camera", async () => {
+		vi.stubGlobal("VideoDecoder", DecoderStub);
+		vi.stubGlobal("WebSocket", FakeWebSocket);
+		setHarnessSource("pocket3");
+		setHarnessCapture({ source_orientation: "portrait" });
+		const { getByTestId } = render(PreviewCanvas);
+		await turnOn(getByTestId);
+		const first = FakeWebSocket.instances[0];
+		assert(first);
+		goLive(first);
+		await flush();
+
+		setHarnessCapture({});
+		await flush();
+
+		expect(first.readyState).toBe(3);
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
+	});
+
 	it("redials once for another camera, though its cleared orientation arrives in a second frame", async () => {
 		vi.stubGlobal("VideoDecoder", DecoderStub);
 		vi.stubGlobal("WebSocket", FakeWebSocket);

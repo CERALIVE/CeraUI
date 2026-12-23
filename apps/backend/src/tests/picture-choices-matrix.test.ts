@@ -446,6 +446,35 @@ describe("the camera's mode never changes the saved output", () => {
 		});
 	}
 
+	for (const [name, listed, remaining] of [
+		["capable", camera([3840, 2160, 30], [1920, 1080, 30]), undefined],
+		["old", POCKET3, "portrait"],
+	] as const) {
+		test(`discovery on the ${name} engine preserves 2160p60 through reload and rescan when Portrait cannot be sent`, async () => {
+			const target = { resolution: "2160p", framerate: 60 } as const;
+			await engine(name, {
+				...target,
+				source_stable_id: OSMO_STABLE,
+				source_orientation: "portrait",
+			});
+			applyObservedDevicesAndBroadcast([listed]);
+			const first = await savedFile();
+			await loadConfig();
+			applyObservedDevicesAndBroadcast([listed]);
+			const second = await savedFile();
+			for (const saved of [first, second]) {
+				expect(saved.source_orientation).toBe(remaining);
+				expect(saved).toMatchObject(target);
+			}
+
+			expect(
+				await call(setConfigProcedure, { source_orientation: null }, context()),
+			).toMatchObject({ success: true });
+			applyObservedDevicesAndBroadcast([listed]);
+			expect(await output()).toEqual({ resolution: "2160p", framerate: 30 });
+		});
+	}
+
 	test("discovery preserves oriented output but still clamps an omitted orientation", async () => {
 		await engine("capable", { source_orientation: "landscape" }, asymmetric);
 		applyObservedDevicesAndBroadcast([engineCamera]);

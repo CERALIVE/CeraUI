@@ -1500,6 +1500,7 @@ export const setConfigProcedure = liveWriteProcedure
 		// carries waits in its candidate instead, so only `applied` writes it.
 		if (marker?.candidate.source_orientation === undefined)
 			config.source_orientation = effectiveOrientation;
+		if (orientationAsked) config.oriented_output = undefined;
 		if (input.bitrate_overlay !== undefined)
 			config.bitrate_overlay = input.bitrate_overlay;
 
