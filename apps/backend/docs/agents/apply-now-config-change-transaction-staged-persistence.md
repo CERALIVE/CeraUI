@@ -96,15 +96,27 @@ prepared, before opening the Apply socket. The legacy snapshot judge cannot
 mistake an unchanged live encode for an installed Apply if the process dies
 during that handshake. Only an installed verdict saves the candidate. A lost reply
 can recover the verdict without resending Apply. After keyed dispatch, a local
-timeout or disconnect can precede receipt lookup. If the first fresh check
-fails, keep checking the bound stream on normal reconciliation rather than
-waiting for it to end. A receipt settles the save, not stream liveness.
+timeout or disconnect can precede receipt lookup. A receipt settles the
+save, not stream liveness. A failed probe leaves normal reconciliation
+eligible to retry. An ordinary Idle notification can invalidate that probe
+but cannot prove vacancy or start a wait for the stream to end.
+
+After a lost answer, check the current stream. A fresh authority snapshot
+can confirm that the original stream is producing or identify a different
+one, even on another engine. The latter needs its own ordinary subscription
+for status and change events. Check its engine and stream again before
+adopting it. The ordinary snapshot can omit the encode, but cannot contradict
+the live sample. Do not require old end history or wait for a live successor
+to go idle. Adoption retires launch and restoration settings belonging to
+the previous stream. A superseded Stop target stays fenced even if the same
+ID returns: a new press uses the new binding.
+
 The same authority check distinguishes fresh production, vacancy, exact
 quarantine and incomplete evidence. Quarantine requires a nonvacant,
 nonstreaming `stopping` frame naming the bound stream both as current and
 as the quarantined end on its own instance. Keep the restart warning and
-Start hold until verified release. Vacancy or a positively identified new
-engine goes to the release owner for cleanup and verification. Missing
+Start hold until verified release. Only vacancy sends this Apply check to
+the release owner for cleanup and verification before Idle. Missing
 identity or loss of authority alone cannot establish replacement.
 Acknowledgement follows the config write and stage removal; a legacy unlink
 failure still releases the in-process waiter.
@@ -195,8 +207,8 @@ ordinary admitted `rollback_failed` hands off to release observation, not direct
 The exact pair `rollback_failed` / `picture_unconfirmed_live` leaves a stream
 running without confirming the change. Publish it once, keep the sender and OTA
 protection, and honor Stop first. Otherwise ask for a fresh producing snapshot
-of the same bound stream. Missing evidence leaves reconciliation pending, not
-an end watch. A real release still settles normally. Never save the trial or
+of the same bound stream. Without that proof, a later check can establish
+the current session independently. A real release still settles normally. Never save the trial or
 its size, even if its pixels match on reconnect. Receipt-capable sessions
 require the prepared key before sending. Deploy this consumer before enabling
 the engine behavior; receipt support alone does not identify this consumer.

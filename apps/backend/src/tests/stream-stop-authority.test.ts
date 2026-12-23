@@ -761,6 +761,49 @@ test("a live picture verdict ignores cached production and a foreign snapshot, t
 	expect(s.atIdle).toEqual([]);
 	expect(s.sweeps).toEqual([]);
 	expect(s.engine.stops()).toEqual([]);
+
+	// A foreign owner fences old writes, not a new press after recovery.
+	s.engine.handleStop((_params, reply) => {
+		s.engine.setFacts(releasedX);
+		reply("released");
+	});
+	const action = first({
+		sent: s.engine.nextStop(),
+		waiting: s.engine.nextAuthoritySubscribe(),
+	});
+	const stop = s.session.stop("operator");
+	expect(await action).toBe("sent");
+	expect(await stop).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_X, cause: "operator" },
+	]);
+});
+
+test("a live picture check overtaken by ordinary Idle still learns the new engine's live stream", async () => {
+	const s = await stage();
+	const { change, answer } = await changing(s);
+	const probe = s.engine.holdNextHello();
+	answer("rollback_failed", "picture_unconfirmed_live");
+	expect(await first({ probe: probe.seen, settled: change })).toBe("probe");
+	s.engine.setHelloInstance(INSTANCE_B);
+	s.engine.setFacts(liveY, false);
+	const idle = s.untilLogged("engine-idle:while:reconciling");
+	s.engine.eosIdle();
+	await idle;
+	probe.drop();
+	await change;
+	await s.session.reconcileLostSession(() => true);
+	expect(s.session.snapshot().state).toBe("streaming");
+	expect(s.atIdle).toEqual([]);
+	expect(s.engine.stops()).toEqual([]);
+	s.engine.handleStop((_request, reply) => {
+		s.engine.setFacts(releasedY);
+		reply("released");
+	});
+	expect(await s.session.stop("operator")).toEqual({ result: "stopped" });
+	expect(s.engine.stops()).toEqual([
+		{ attempt_id: STREAM_Y, cause: "operator" },
+	]);
 });
 
 test.each(["after", "before"] as const)(

@@ -537,6 +537,52 @@ it("retiring a legacy Apply clears Applying and frees the next stream's controls
 	expect(layout().hasAttribute("disabled")).toBe(true);
 });
 
+it("lost Apply: a retained live flag keeps Stop, not a claim about the stream", async () => {
+	const { container } = render(LiveView);
+	const audio = () =>
+		within(getByTestId(container, "live-cockpit")).queryByRole("button", {
+			name: "Audio Settings",
+		});
+	deliverStatus({ is_streaming: true, stream_lifecycle: "streaming" });
+	await settle();
+	expect(header(container)).toContain("Streaming");
+	expect(container.textContent).toContain("Now streaming");
+	deliverStatus({ stream_lifecycle: "reconfiguring" });
+	socket().deliver({
+		"config-change": { attemptId: "picture", phase: "applying" },
+	});
+	await settle();
+	expect(getByTestId(container, "config-change-applying")).toBeTruthy();
+	deliverStatus({ stream_lifecycle: "reconciling" });
+	socket().deliver({
+		"config-change": {
+			attemptId: "picture",
+			phase: "rollback_failed",
+			reason: "engine_connection_lost",
+		},
+	});
+	await settle();
+	expect(queryByTestId(container, "config-change-applying")).toBeNull();
+	expect(header(container)).not.toContain("Streaming");
+	expect(header(container)).not.toContain("Not streaming");
+	expect(container.textContent).not.toContain("Now streaming");
+	expect(container.textContent).not.toContain("Session ended");
+	const status = getByTestId(container, "live-stop-status");
+	expect(status.textContent).toBe("Stream state not confirmed");
+	expect(status.classList.contains("sr-only")).toBe(false);
+	expect(controls(container)).toEqual([
+		{ label: "Stop Stream", disabled: false },
+	]);
+	expect(audio()).toBeNull();
+	deliverStatus({ stream_lifecycle: "streaming" });
+	await settle();
+	expect(header(container)).toContain("Streaming");
+	expect(container.textContent).toContain("Now streaming");
+	expect(container.textContent).not.toContain("Stream state not confirmed");
+	expect(audio()?.hasAttribute("disabled")).toBe(false);
+	expect(sentCount("streaming.stop")).toBe(0);
+});
+
 describe("Live bar Stop confirmation over the real socket", () => {
 	it("cannot Stop from a lifecycle-only receipt and confirms once the live boolean arrives", async () => {
 		const { container, getByText } = render(LiveView);

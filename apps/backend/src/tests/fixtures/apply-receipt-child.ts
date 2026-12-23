@@ -6,7 +6,10 @@ import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-sta
 import {
 	ARMED_STREAM_MARKER_FILE,
 	noteStreamStopped,
+	pinLaunchedAudio,
+	pinnedLaunchedAudio,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
+	readArmedStreamMarker,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import { cerastreamBackend as engine } from "../../modules/streaming/cerastream-backend.ts";
 import {
@@ -23,7 +26,12 @@ import {
 	INFLIGHT_MARKER_FILE,
 	readInflightMarker,
 } from "../../modules/streaming/config-change-staging.ts";
+import {
+	clearOtaStreamingMarker,
+	setOtaStreamingMarker,
+} from "../../modules/streaming/ota-streaming-marker.ts";
 import { buildSources } from "../../modules/streaming/sources.ts";
+import { acceptStartAudio } from "../../modules/streaming/start-audio.ts";
 import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
 import {
 	setStreamStopRestartRequired,
@@ -35,7 +43,10 @@ import {
 	runStreamRestoration,
 } from "../../modules/streaming/stream-restoration.ts";
 import { createStreamSessionOrchestrator } from "../../modules/streaming/stream-session-orchestrator.ts";
-import { updateStatus } from "../../modules/streaming/streaming.ts";
+import {
+	getIsStreaming,
+	updateStatus,
+} from "../../modules/streaming/streaming.ts";
 import { getPersistentNotifications } from "../../modules/ui/notifications.ts";
 import {
 	setConfigProcedure,
@@ -53,17 +64,26 @@ let proof: LaunchProof | undefined;
 let passiveReleases = 0;
 let releaseFlight: Promise<void> | undefined;
 let sweeps = 0;
+let publishedIdle = false;
 const observations: string[] = [];
 let authorityReachable = true;
 const session = createStreamSessionOrchestrator({
 	createAttemptId: () => crypto.randomUUID(),
 	initialLiveness: () => "idle",
-	setStreamingStatus: noop,
-	setLifecycleState: (state) => updateStreamLifecycleState(state, true),
-	markStreamingForOta: noop,
-	unmarkStreamingForOta: noop,
+	setStreamingStatus: (streaming) => {
+		if (mode !== "lost-outcome") return;
+		if (!streaming) publishedIdle = true;
+		updateStatus(streaming);
+	},
+	setLifecycleState: (state) => {
+		if (state === "idle" && getIsStreaming()) publishedIdle = true;
+		updateStreamLifecycleState(state, true);
+	},
+	markStreamingForOta: setOtaStreamingMarker,
+	unmarkStreamingForOta: clearOtaStreamingMarker,
 	streamAuthority: () => authorityReachable && engine.authorityPeer(),
 	stopTarget: () => engine.stopTarget(),
+	senderSession: () => engine.senderSession(),
 	launchProof: () => proof,
 	setStopRestartRequired: setStreamStopRestartRequired,
 	stopRuntime: (_generation, _confirm, request = {}) => {
@@ -445,6 +465,10 @@ if (mode === "reopen-live") {
 		notifications: getPersistentNotifications(true).show,
 	});
 } else {
+	if (mode === "lost-outcome") {
+		const { resolution, framerate } = getConfig();
+		pinLaunchedAudio({ ...acceptStartAudio().config, resolution, framerate });
+	}
 	if ((await start("ui")).result !== "started")
 		throw new Error("fixture failed to start");
 	armStreamRestoration();
@@ -486,13 +510,13 @@ if (mode === "reopen-live") {
 		};
 	}
 	if (mode === "missing-key") engine.changeReceiptKey = () => undefined;
+	if (failedProbe || mode === "lost-outcome") {
+		// A protected launch requires fresh evidence, not Start's cached status.
+		proof = new LaunchProof();
+		proof.restore(() => true);
+		proof.requireVacancy();
+	}
 	if (mode === "picture") {
-		if (failedProbe) {
-			// A protected launch requires fresh evidence, not Start's cached status.
-			proof = new LaunchProof();
-			proof.restore(() => true);
-			proof.requireVacancy();
-		}
 		const armed = JSON.parse(fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8"));
 		armed.config.locked_size = "1280x720";
 		fs.writeFileSync(ARMED_STREAM_MARKER_FILE, JSON.stringify(armed));
@@ -505,18 +529,37 @@ if (mode === "reopen-live") {
 		const saved = await apply;
 		const status = () => ({
 			state: session.snapshot().state,
+			isStreaming: getIsStreaming(),
+			publishedIdle,
+			sender: engine.senderSession(),
+			launch: pinnedLaunchedAudio()?.engineAttemptId,
+			armed: readArmedStreamMarker()?.engineAttemptId,
+			protected: proof?.held,
 			restartRequired: streamStopRestartStatus().stop_restart_required,
 			passiveReleases,
 			sweeps,
 		});
-		// Let the observer's settlement reach the orchestrator before sampling.
-		if (releaseFlight) {
-			await Promise.allSettled([releaseFlight]);
-			await new Promise<void>((resolve) => setImmediate(resolve));
-		}
-		process.once("message", async () => {
+		// Only a release case can wait for an end. A still-live peer may never idle.
+		const settleRelease = async () => {
+			if (releaseFlight && process.argv[3] === "release") {
+				await Promise.allSettled([releaseFlight]);
+				await new Promise<void>((resolve) => setImmediate(resolve));
+			}
+		};
+		await settleRelease();
+		process.once("message", async (command) => {
 			await session.reconcileLostSession(() => true);
-			peer(status());
+			await settleRelease();
+			const recovered = status();
+			const next =
+				command === "edit"
+					? await call(
+							setConfigProcedure,
+							{ framerate: 25, apply_now: true },
+							{ context },
+						)
+					: undefined;
+			peer({ ...recovered, next });
 		});
 		peer({
 			saved,

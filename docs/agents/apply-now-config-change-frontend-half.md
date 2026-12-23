@@ -57,6 +57,11 @@ reconciliation) is documented in
   standalone warning **Change not confirmed.** No stop claim, reason suffix
   or log action accompanies it. The stream can still be running on a backup
   or black, and the attempted settings were not saved.
+  The status of the stream is separate. During reconciliation a retained
+  `is_streaming: true` keeps the Live bar's Stop, not the “Streaming” or
+  “Now streaming” labels. Live shows “Stream state not confirmed” until
+  the device settles. A confirmed live session makes Audio Settings
+  available again. A quarantine keeps its own restart warning.
   A receipted `applied` result confirms **Saved**, not that the settings are
   still live. If recovery retires a receipt it can never establish, the notice
   says **Your last change wasn’t confirmed. You can set it again.** It does not

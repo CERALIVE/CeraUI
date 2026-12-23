@@ -85,6 +85,7 @@ interface Props {
 	audioEmbedded?: boolean;
 	/** The session is open but its sender is dead, so nothing is being sent. */
 	streamDead?: boolean;
+	unconfirmed?: boolean;
 	onOpenAudioSettings?: () => void;
 	// ── LiveSourceSwitch (live capture-source switch card) ─────────────────────
 	sources?: SourcesMessage | undefined;
@@ -169,6 +170,7 @@ const {
 	audioPending = undefined,
 	audioEmbedded = false,
 	streamDead = false,
+	unconfirmed = false,
 	onOpenAudioSettings,
 	sources = undefined,
 	config = undefined,
@@ -216,7 +218,7 @@ const {
 
 const wide = typeof globalThis.matchMedia === 'function' ? new MediaQuery(WIDE_DESKTOP_QUERY) : undefined;
 const glance = lazyDialog(() => import('./LiveGlance.svelte'));
-const showGlance = $derived(isStreaming && !summaryMode && !wide?.current);
+const showGlance = $derived(isStreaming && !unconfirmed && !summaryMode && !wide?.current);
 const LiveGlance = $derived(glance.current);
 $effect(() => {
 	if (showGlance) glance.request();
@@ -493,7 +495,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				{audioCurrent}
 				{audioPending}
 				{audioEmbedded}
-				dead={streamDead}
+				dead={streamDead || unconfirmed}
 				{onOpenAudioSettings}
 			/>
 

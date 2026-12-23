@@ -459,6 +459,7 @@ test("lost Apply reply and failed first probe recover the same live stream befor
 async function lostOutcome(
 	receipt: ChangeReceipt | undefined,
 	prepare?: (engine: Awaited<ReturnType<typeof fixture>>["engine"]) => void,
+	waitFor?: "release",
 ) {
 	const app = await fixture();
 	app.engine.handleChange((params, _reply, drop) => {
@@ -467,15 +468,15 @@ async function lostOutcome(
 		drop();
 	});
 	const next = Promise.withResolvers<unknown>();
-	const { child, message } = app.open("lost-outcome", "", next.resolve);
+	const { child, message } = app.open("lost-outcome", waitFor, next.resolve);
 	const result = await message;
 	expect(app.engine.changes()).toHaveLength(1);
 	expect(app.engine.stops()).toEqual([]);
 	return {
 		...app,
 		result,
-		reconcile: () => {
-			child.send("reconcile");
+		reconcile: (command: "reconcile" | "edit" = "reconcile") => {
+			child.send(command);
 			return next.promise;
 		},
 	};
@@ -499,6 +500,11 @@ test.each([
 			},
 		},
 		state: "streaming",
+		isStreaming: true,
+		launch: STREAM_X,
+		armed: STREAM_X,
+		publishedIdle: false,
+		protected: true,
 		restartRequired: false,
 		passiveReleases: 0,
 		sweeps: 0,
@@ -510,6 +516,146 @@ test.each([
 		expect((await app.readState("stream.armed.json")).config.locked_size).toBe(
 			"1280x720",
 		);
+});
+
+const unconfirmedPicture = {
+	status: "settled",
+	phase: "rollback_failed",
+	reason: "picture_unconfirmed_live",
+} as const;
+const producingY = {
+	state: "streaming",
+	stream_id: STREAM_Y,
+	vacant: false,
+	settled: true,
+} as const;
+
+test.each([
+	["same engine", INSTANCE_A, releasedEnd(STREAM_X)],
+	["same engine without end history", INSTANCE_A, undefined],
+	["replacement engine", INSTANCE_B, undefined],
+] as const)(
+	"lost answer: adopts a lasting successor on the %s",
+	async (_, instance, last_end) => {
+		const app = await lostOutcome(unconfirmedPicture, (engine) => {
+			engine.setHelloInstance(instance);
+			engine.setFacts({ ...producingY, ...(last_end && { last_end }) }, false);
+		});
+		expect(app.result).toMatchObject({
+			saved: {
+				success: false,
+				configChange: {
+					result: "rollback_failed",
+					reason:
+						instance === INSTANCE_A
+							? "picture_unconfirmed_live"
+							: "engine_connection_lost",
+				},
+			},
+			publishedIdle: false,
+		});
+		app.engine.handleChange((_params, reply) => reply("applied"));
+		expect(await app.reconcile("edit")).toMatchObject({
+			state: "streaming",
+			isStreaming: true,
+			publishedIdle: false,
+			restartRequired: false,
+			protected: true,
+			sender: { instance, id: STREAM_Y },
+			next: { success: true, configChange: { result: "applied" } },
+		});
+		expect(app.engine.changes().map(({ params }) => params)).toEqual([
+			{
+				resolution: "1280x720",
+				stream_id: STREAM_X,
+				receipt: true,
+				attempt_id: expect.any(String),
+			},
+			{
+				framerate: 25,
+				stream_id: STREAM_Y,
+				receipt: true,
+				attempt_id: expect.any(String),
+			},
+		]);
+		expect(await app.readState("config.json")).toMatchObject({
+			resolution: "1080p",
+			framerate: 25,
+		});
+		expect(app.engine.stops()).toEqual([]);
+		expect(app.engine.starts()).toHaveLength(1);
+	},
+);
+
+test("lost answer: the new subscription can confirm Y without repeating its authority encode", async () => {
+	let sentLifecycle = false;
+	const app = await lostOutcome(unconfirmedPicture, (engine) => {
+		engine.setFacts(producingY, false);
+		const release = engine.holdOrdinarySnapshots();
+		void engine.nextOrdinarySnapshot().then(() => {
+			engine.setFacts({ ...producingY, settled: false }, false);
+			release();
+			sentLifecycle = true;
+		});
+	});
+	expect(sentLifecycle).toBe(true);
+	expect(app.result).toMatchObject({
+		state: "streaming",
+		publishedIdle: false,
+		sender: { instance: INSTANCE_A, id: STREAM_Y },
+	});
+});
+
+test("lost answer: a successor that stops producing before adoption must recover before a live edit", async () => {
+	const successor = { ...producingY, last_end: releasedEnd(STREAM_X) };
+	const app = await lostOutcome(
+		{ status: "settled", phase: "reverted" },
+		(engine) => {
+			engine.setFacts(successor, false);
+			const release = engine.holdOrdinarySnapshots();
+			void engine.nextOrdinarySnapshot().then(() => {
+				engine.setFacts({ ...successor, playing: false }, false);
+				release();
+			});
+		},
+	);
+	expect(app.result).toMatchObject({
+		state: "reconciling",
+		publishedIdle: false,
+		protected: true,
+		passiveReleases: 0,
+	});
+	app.engine.setFacts(successor, false);
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await app.reconcile("edit")).toMatchObject({
+		state: "streaming",
+		publishedIdle: false,
+		sender: { instance: INSTANCE_A, id: STREAM_Y },
+		next: { success: true, configChange: { result: "applied" } },
+	});
+	expect(app.engine.changes().map(({ params }) => params?.stream_id)).toEqual([
+		STREAM_X,
+		STREAM_Y,
+	]);
+	expect(app.engine.stops()).toEqual([]);
+});
+
+test("lost answer: an adopted stream cannot inherit the old launch or edit its restoration settings", async () => {
+	const app = await lostOutcome(unconfirmedPicture, (engine) =>
+		engine.setFacts(producingY, false),
+	);
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await app.reconcile("edit")).toMatchObject({
+		state: "streaming",
+		sender: { instance: INSTANCE_A, id: STREAM_Y },
+		launch: undefined,
+		armed: undefined,
+		next: { success: true, configChange: { result: "applied" } },
+	});
+	expect((await app.readState("config.json")).framerate).toBe(25);
+	await expect(app.readState("stream.armed.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
 });
 
 test.each(["stopped", "teardown_timeout", "internal_error", undefined])(
@@ -528,6 +674,7 @@ test.each(["stopped", "teardown_timeout", "internal_error", undefined])(
 					},
 					false,
 				),
+			"release",
 		);
 		expect(app.result).toMatchObject({
 			saved: {
@@ -538,6 +685,8 @@ test.each(["stopped", "teardown_timeout", "internal_error", undefined])(
 				},
 			},
 			state: "idle",
+			isStreaming: false,
+			protected: false,
 			restartRequired: false,
 			sweeps: 1,
 		});
@@ -597,7 +746,7 @@ test.each([
 			last_end: { ...quarantine.last_end, stream_id: STREAM_Y },
 		},
 	],
-	["stopping", { ...quarantine, last_end: undefined }],
+	["stopping", { state: "stopping", vacant: false, stream_id: STREAM_X }],
 	["released but occupied", { ...quarantine, last_end: releasedEnd(STREAM_X) }],
 	["idle but occupied", { ...vacantFacts, vacant: false }],
 	["starting", { state: "starting", stream_id: STREAM_X, vacant: false }],
@@ -697,8 +846,10 @@ test.each([
 );
 
 test("lost answer: a missing receipt is retired only after vacancy and a second miss", async () => {
-	const app = await lostOutcome(undefined, (engine) =>
-		engine.setFacts(vacantFacts, false),
+	const app = await lostOutcome(
+		undefined,
+		(engine) => engine.setFacts(vacantFacts, false),
+		"release",
 	);
 	expect(app.result).toMatchObject({
 		state: "idle",
@@ -757,10 +908,14 @@ test.each(["authority", "instance"] as const)(
 );
 
 test("lost answer: a new engine cannot quarantine X and verified vacancy reopens admission", async () => {
-	const app = await lostOutcome(undefined, (engine) => {
-		engine.setHelloInstance(INSTANCE_B);
-		engine.setFacts(quarantine, false);
-	});
+	const app = await lostOutcome(
+		undefined,
+		(engine) => {
+			engine.setHelloInstance(INSTANCE_B);
+			engine.setFacts(quarantine, false);
+		},
+		"release",
+	);
 	expect(app.result).toMatchObject({
 		state: "reconciling",
 		restartRequired: false,

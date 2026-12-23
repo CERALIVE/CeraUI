@@ -5,11 +5,7 @@ import type { EngineRuntimeState } from "./streaming-backend.ts";
 
 type RuntimeObservation = {
 	readonly fresh?: boolean;
-	readonly liveApply?: {
-		readonly target: BoundStream | undefined;
-		/** Vacancy or a replaced engine needs independent release verification. */
-		readonly checkRelease: () => void;
-	};
+	readonly liveApply?: "bound" | "current" | undefined;
 	readonly current: () => boolean;
 	readonly occupied?: (session: SenderSession) => void;
 	readonly uncertainStatus: () => void;
