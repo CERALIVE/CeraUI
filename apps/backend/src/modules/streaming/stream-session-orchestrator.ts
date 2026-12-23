@@ -3384,7 +3384,16 @@ export function createStreamSessionOrchestrator(
 			pending.facts.cause === "reconfigure" &&
 			pending.facts.legacyProfile !== undefined &&
 			(profileOwnerLost || foreignHandoff);
-		if (livePicture) stream.liveApply = { target };
+		// Receipt lookup follows this reconciliation. A lost answer to a sent
+		// Apply can still mean the stream is live, not waiting for release.
+		const receipt = getStagedConfigChange()?.receipt;
+		const awaitingReceipt =
+			outcome.local &&
+			failedEnd &&
+			preparedAttempt !== undefined &&
+			receipt?.key.attempt_id === preparedAttempt &&
+			!receipt.prepared;
+		if (livePicture || awaitingReceipt) stream.liveApply = { target };
 		const settled = settleConfigChangeState(
 			outcome,
 			withheldProfile,

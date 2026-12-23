@@ -95,7 +95,11 @@ On a receipt-capable engine, the first stage write stores the exact key as
 prepared, before opening the Apply socket. The legacy snapshot judge cannot
 mistake an unchanged live encode for an installed Apply if the process dies
 during that handshake. Only an installed verdict saves the candidate. A lost reply
-can recover the verdict without resending Apply. Acknowledgement follows the
+can recover the verdict without resending Apply. After keyed dispatch, a local
+timeout or disconnect can precede receipt lookup. If the first fresh check
+fails, keep checking the bound stream on normal reconciliation rather than
+waiting for it to end. A receipt settles the save, not stream liveness.
+Acknowledgement follows the
 config write and stage removal; a legacy unlink failure still releases the
 in-process waiter.
 

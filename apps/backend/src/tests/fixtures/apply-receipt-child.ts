@@ -24,6 +24,7 @@ import {
 	readInflightMarker,
 } from "../../modules/streaming/config-change-staging.ts";
 import { buildSources } from "../../modules/streaming/sources.ts";
+import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
 import { updateStreamLifecycleState } from "../../modules/streaming/stream-lifecycle-status.ts";
 import {
 	armStreamRestoration,
@@ -43,6 +44,10 @@ import { osmo } from "../helpers/dual-mode-camera.ts";
 await loadConfig();
 const noop = () => undefined;
 const mode = process.argv[2];
+const failedProbe = mode === "picture" && process.argv[3] === "failed-probe";
+let proof: LaunchProof | undefined;
+let passiveReleases = 0;
+const observations: string[] = [];
 let authorityReachable = true;
 const session = createStreamSessionOrchestrator({
 	createAttemptId: () => crypto.randomUUID(),
@@ -53,10 +58,16 @@ const session = createStreamSessionOrchestrator({
 	unmarkStreamingForOta: noop,
 	streamAuthority: () => authorityReachable && engine.authorityPeer(),
 	stopTarget: () => engine.stopTarget(),
-	stopRuntime: (_generation, _confirm, request = {}) =>
-		engine.settleStop(request, async () => undefined) ?? Promise.resolve(),
+	launchProof: () => proof,
+	stopRuntime: (_generation, _confirm, request = {}) => {
+		if (request.observeOnly) passiveReleases++;
+		return (
+			engine.settleStop(request, async () => undefined) ?? Promise.resolve()
+		);
+	},
 	queryRuntime: async () => {
 		const state = await engine.reconcileRuntimeState();
+		if (failedProbe) observations.push(state);
 		if (mode === "engine-outage") authorityReachable = state !== "unknown";
 		return state;
 	},
@@ -466,6 +477,12 @@ if (mode === "reopen-live") {
 	}
 	if (mode === "missing-key") engine.changeReceiptKey = () => undefined;
 	if (mode === "picture") {
+		if (failedProbe) {
+			// A protected launch requires fresh evidence, not Start's cached status.
+			proof = new LaunchProof();
+			proof.restore(() => true);
+			proof.requireVacancy();
+		}
 		const armed = JSON.parse(fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8"));
 		armed.config.locked_size = "1280x720";
 		fs.writeFileSync(ARMED_STREAM_MARKER_FILE, JSON.stringify(armed));
@@ -474,7 +491,25 @@ if (mode === "reopen-live") {
 		true,
 		mode === "socket-open" || mode === "picture" ? "1080p" : "720p",
 	);
-	if (mode === "refused" || mode === "unlink-legacy") {
+	if (failedProbe) {
+		const saved = await apply;
+		const afterReceipt = session.snapshot().state;
+		await session.reconcileLostSession(() => true);
+		const recovered = session.snapshot().state;
+		const next = await call(
+			setConfigProcedure,
+			{ framerate: 25, apply_now: true },
+			{ context },
+		);
+		peer({
+			saved,
+			afterReceipt,
+			recovered,
+			observations,
+			passiveReleases,
+			next,
+		});
+	} else if (mode === "refused" || mode === "unlink-legacy") {
 		const saved = await apply.catch((error: unknown) => {
 			if (!(error instanceof Error)) throw error;
 			return { error: error.message };

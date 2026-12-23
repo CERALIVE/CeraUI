@@ -384,6 +384,77 @@ test.each(["reply", "lost reply", "restart"] as const)(
 	},
 );
 
+test("lost Apply reply and failed first probe recover the same live stream before the next edit", async () => {
+	const app = await fixture();
+	await app.seedConfig({ resolution: "720p", framerate: 30, pipeline: "test" });
+	const reason = "picture_unconfirmed_live";
+	const changed = app.engine.nextChange();
+	const acknowledged = app.engine.nextReceiptAck();
+	let dropReply: () => void = () => {};
+	app.engine.handleChange((params, _reply, drop) => {
+		app.engine.keepVerdict(params, {
+			status: "settled",
+			phase: "rollback_failed",
+			reason,
+		});
+		dropReply = drop;
+	});
+	const first = app.open("picture", "failed-probe");
+	await changed;
+	const probe = app.engine.holdNextHello();
+	dropReply();
+	await probe.seen;
+	const freshSnapshot = app.engine.nextAuthoritySubscribe();
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	probe.drop();
+	const result = await first.message;
+	await acknowledged;
+	const attempt = app.engine.changes()[0]?.params?.attempt_id;
+	expect(app.engine.receiptRequests()[0]).toMatchObject({
+		method: "get-change-receipt",
+		params: {
+			instance_id: INSTANCE_A,
+			stream_id: STREAM_X,
+			attempt_id: attempt,
+		},
+	});
+	expect(result).toMatchObject({
+		saved: {
+			success: false,
+			configChange: { result: "rollback_failed", reason, attemptId: attempt },
+		},
+		afterReceipt: "reconciling",
+		passiveReleases: 0,
+		observations: ["unknown", "streaming"],
+		recovered: "streaming",
+		next: { success: true, configChange: { result: "applied" } },
+	});
+	await freshSnapshot;
+	expect(app.engine.changes().map(({ params }) => params)).toEqual([
+		{
+			resolution: "1920x1080",
+			receipt: true,
+			stream_id: STREAM_X,
+			attempt_id: attempt,
+		},
+		{
+			framerate: 25,
+			receipt: true,
+			stream_id: STREAM_X,
+			attempt_id: expect.any(String),
+		},
+	]);
+	expect(await app.readState("config.json")).toMatchObject({
+		resolution: "720p",
+		framerate: 25,
+	});
+	expect((await app.readState("stream.armed.json")).config).toMatchObject({
+		resolution: "720p",
+		locked_size: "1280x720",
+	});
+	expect(app.engine.stops()).toEqual([]);
+});
+
 test("an old authority engine applies normally without a receipt request or opt-in", async () => {
 	const app = await fixture(false);
 	app.engine.handleChange((_params, reply) => reply("applied"));
