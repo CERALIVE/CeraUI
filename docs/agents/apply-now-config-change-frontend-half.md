@@ -53,6 +53,10 @@ reconciliation) is documented in
   with the localized reason, without claiming the stream stopped or that either
   set of settings is on air. This applies to the encoder toast and inline
   composition messages.
+  Only `rollback_failed` with exactly `picture_unconfirmed_live` shows the
+  standalone warning **Change not confirmed.** No stop claim, reason suffix
+  or log action accompanies it. The stream can still be running on a backup
+  or black, and the attempted settings were not saved.
   A receipted `applied` result confirms **Saved**, not that the settings are
   still live. If recovery retires a receipt it can never establish, the notice
   says **Your last change wasn’t confirmed. You can set it again.** It does not

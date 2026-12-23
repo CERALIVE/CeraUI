@@ -295,6 +295,95 @@ test.each(["pending", "disconnected"] as const)(
 	},
 );
 
+test("a receipt engine without a prepared key refuses before staging or dispatch", async () => {
+	const app = await fixture();
+	app.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await app.open("missing-key").message).toMatchObject({
+		saved: { success: false, configChange: { result: "busy" } },
+	});
+	expect(app.engine.changes()).toEqual([]);
+	await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+		code: "ENOENT",
+	});
+});
+
+test.each(["reply", "lost reply", "restart"] as const)(
+	"unconfirmed 1080p on air keeps saved and armed 720p after %s",
+	async (route) => {
+		const app = await fixture();
+		await app.seedConfig({
+			resolution: "720p",
+			framerate: 30,
+			pipeline: "test",
+		});
+		const terminal = {
+			phase: "rollback_failed",
+			reason: "picture_unconfirmed_live",
+		} as const;
+		app.engine.handleChange((params, reply, drop) => {
+			app.engine.keepVerdict(params, { status: "settled", ...terminal });
+			if (route === "reply") reply(terminal.phase, terminal.reason);
+			if (route === "lost reply") drop();
+		});
+		const dispatched = app.engine.nextChange();
+		const acknowledged = app.engine.nextReceiptAck();
+		const first = app.open("picture");
+		await Promise.race([dispatched, first.message]);
+		expect(app.engine.changes().map(({ params }) => params)).toEqual([
+			{
+				resolution: "1920x1080",
+				receipt: true,
+				stream_id: STREAM_X,
+				attempt_id: expect.any(String),
+			},
+		]);
+		const key = {
+			instance_id: INSTANCE_A,
+			stream_id: STREAM_X,
+			attempt_id: app.engine.changes()[0]?.params?.attempt_id,
+		};
+		if (route === "restart") {
+			first.child.kill("SIGKILL");
+			expect(await first.child.exited).toBe(137);
+			expect(await app.open("reopen-live").message).toMatchObject({
+				verdict: "retained_previous",
+				state: "streaming",
+			});
+		} else {
+			expect(await first.message).toMatchObject({
+				state: "streaming",
+				saved: {
+					success: false,
+					configChange: {
+						result: terminal.phase,
+						reason: terminal.reason,
+						attemptId: key.attempt_id,
+					},
+				},
+			});
+		}
+		await acknowledged;
+		expect(
+			app.engine
+				.receiptRequests()
+				.map(({ method, params }) => [method, params]),
+		).toEqual([
+			...(route === "reply" ? [] : [["get-change-receipt", key]]),
+			["ack-change-receipt", key],
+		]);
+		expect((await app.readState("config.json")).resolution).toBe("720p");
+		expect((await app.readState("stream.armed.json")).config).toMatchObject({
+			resolution: "720p",
+			locked_size: "1280x720",
+		});
+		await expect(app.readState("config.inflight.json")).rejects.toMatchObject({
+			code: "ENOENT",
+		});
+		expect(app.engine.changes()).toHaveLength(1);
+		expect(app.engine.stops()).toEqual([]);
+	},
+);
+
 test("an old authority engine applies normally without a receipt request or opt-in", async () => {
 	const app = await fixture(false);
 	app.engine.handleChange((_params, reply) => reply("applied"));

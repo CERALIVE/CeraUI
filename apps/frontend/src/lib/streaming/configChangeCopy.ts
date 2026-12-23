@@ -9,6 +9,7 @@ import {
 	CONFIG_CHANGE_REASON_STOPPED,
 	CONFIG_CHANGE_REASON_TEARDOWN_TIMEOUT,
 	type ConfigChangeResult,
+	isLivePictureUnconfirmed,
 } from "@ceraui/rpc/schemas";
 
 /** The subset of the facade's `m` these pure helpers need: keyed lookup only. */
@@ -86,6 +87,11 @@ export function configChangeReport(
 		};
 	}
 	if (change.result === "rollback_failed") {
+		if (isLivePictureUnconfirmed(change.result, change.reason))
+			return {
+				level: "warning",
+				message: msg["live.encoder.applyPhase.unconfirmed"](),
+			};
 		const key = reasonKey(change.reason);
 		// A local timeout or disconnect is not a terminal verdict from the engine.
 		const headline =

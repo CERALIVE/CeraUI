@@ -181,7 +181,15 @@ reason, which wins the race against the dead-socket rejection. Both are fenced o
 `attemptId`, so a phase from a superseded transaction can never settle the
 current one. Every outcome leaves `reconfiguring`: `applied`/`reverted` return
 to `streaming`; deadlines or loss go to `reconciling`; on a scoped engine an
-admitted `rollback_failed` hands off to release observation, not direct Idle.
+ordinary admitted `rollback_failed` hands off to release observation, not direct Idle.
+The exact pair `rollback_failed` / `picture_unconfirmed_live` leaves a stream
+running without confirming the change. Publish it once, keep the sender and OTA
+protection, and honor Stop first. Otherwise ask for a fresh producing snapshot
+of the same bound stream. Missing evidence leaves reconciliation pending, not
+an end watch. A real release still settles normally. Never save the trial or
+its size, even if its pixels match on reconnect. Receipt-capable sessions
+require the prepared key before sending. Deploy this consumer before enabling
+the engine behavior; receipt support alone does not identify this consumer.
 An admitted observer can receive the unknown-outcome deadline/loss reason;
 local pre-admission errors and timeouts do not broadcast an engine phase.
 
@@ -259,8 +267,8 @@ The engine delta carries a
 pipeline only for a source switch. Non-restart fields in the same save persist
 immediately, unchanged. `config.json` is written ONLY on `applied`
 (`commitStagedConfigChange`); `reverted`/`rollback_failed`/`busy`/`rejected` all
-leave the persisted values byte-identical, because those values are still the
-ones the engine is running.
+leave the persisted values byte-identical. They remain the accepted settings,
+not necessarily a description of the current picture.
 
 The same candidate owns the **source-derived override residue**. A switch to a
 non-override ingest pipeline makes the running source's saved

@@ -176,6 +176,7 @@ const stoppingX: Facts = {
 async function stage(
 	options: {
 		readonly authority?: boolean;
+		readonly receipts?: boolean;
 		readonly legacyRetiring?: boolean;
 		readonly legacyUntypedRefusal?: boolean;
 		readonly probeAfterLoss?: true;
@@ -693,6 +694,74 @@ const productionEvents = {
 	onFailedApplyStreamEnd: (stream: string) =>
 		streamSessionProductionDeps.onFailedApplyStreamEnd?.(stream) ?? false,
 };
+
+test("a receipt-capable stream cannot send a direct Apply without its prepared stage", async () => {
+	const s = await stage({ receipts: true });
+	await s.start();
+	s.engine.handleChange((_params, reply) => reply("applied"));
+	expect(await s.session.changeConfig({ resolution: "720p" })).toMatchObject({
+		result: "rollback_failed",
+		reason: "engine_connection_lost",
+	});
+	expect(s.engine.changes()).toEqual([]);
+});
+
+test.each(["reply", "event"] as const)(
+	"live picture %s rechecks the same stream and never claims a later engine end",
+	async (winner) => {
+		const ring = await eventRing();
+		const s = await stage(productionEvents);
+		const { change, answer } = await changing(s);
+		const terminal = ["rollback_failed", "picture_unconfirmed_live"] as const;
+		if (winner === "event") s.engine.changeEvent("att_ui_1", ...terminal);
+		else answer(...terminal);
+		expect(await change).toEqual({
+			result: "rollback_failed",
+			attemptId: "att_ui_1",
+			reason: terminal[1],
+		});
+		if (winner === "event") answer(...terminal);
+		else s.engine.changeEvent("att_ui_1", ...terminal);
+		expect(s.session.snapshot().state).toBe("streaming");
+		expect(s.atIdle).toEqual([]);
+		expect(s.marked()).toBe(true);
+		expect(s.sweeps).toEqual([]);
+		expect(s.engine.changes()).toHaveLength(1);
+		const idle = s.until("idle");
+		s.engine.setFacts({ ...vacantFacts, last_end: endedBy("engine") });
+		await idle;
+		expect(
+			s.log.filter((entry) => entry === "phase:rollback_failed"),
+		).toHaveLength(1);
+		expect(s.engine.stops()).toEqual([]);
+		expect(ring.rows().map(([code]) => code)).not.toContain(
+			"stream_config_change_ended",
+		);
+	},
+);
+
+test("a live picture verdict ignores cached production and a foreign snapshot, then retries without release", async () => {
+	const s = await stage(productionEvents);
+	const { change, answer } = await changing(s);
+	const live = s.engine.facts();
+	s.engine.setFacts({ ...live, stream_id: STREAM_Y }, false);
+	answer("rollback_failed", "picture_unconfirmed_live");
+	expect(
+		await first({
+			probe: s.clock.whenArmed(ENGINE_STATE_RECONCILE_TIMEOUT),
+			settled: change,
+		}),
+	).toBe("probe");
+	s.clock.fire(ENGINE_STATE_RECONCILE_TIMEOUT);
+	await change;
+	expect(s.session.snapshot().state).toBe("reconciling");
+	expect(s.marked()).toBe(true);
+	s.engine.setFacts(live, false);
+	expect(await s.session.reconcile()).toBe("streaming");
+	expect(s.atIdle).toEqual([]);
+	expect(s.sweeps).toEqual([]);
+	expect(s.engine.stops()).toEqual([]);
+});
 
 test.each(["after", "before"] as const)(
 	"a settings change that fails records one Events row when the engine ends its stream (end %s the verdict)",

@@ -4,6 +4,7 @@ import { getConfig, loadConfig } from "../../modules/config.ts";
 import { STREAMING_DISPATCH } from "../../modules/remote-control/streaming-command-dispatch.ts";
 import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-status.ts";
 import {
+	ARMED_STREAM_MARKER_FILE,
 	noteStreamStopped,
 	RESTORATION_UNKNOWN_DEADLINE_MS,
 } from "../../modules/streaming/armed-stream-marker.ts";
@@ -463,7 +464,16 @@ if (mode === "reopen-live") {
 			return unlink(path);
 		};
 	}
-	const apply = save(true, mode === "socket-open" ? "1080p" : "720p");
+	if (mode === "missing-key") engine.changeReceiptKey = () => undefined;
+	if (mode === "picture") {
+		const armed = JSON.parse(fs.readFileSync(ARMED_STREAM_MARKER_FILE, "utf8"));
+		armed.config.locked_size = "1280x720";
+		fs.writeFileSync(ARMED_STREAM_MARKER_FILE, JSON.stringify(armed));
+	}
+	const apply = save(
+		true,
+		mode === "socket-open" || mode === "picture" ? "1080p" : "720p",
+	);
 	if (mode === "refused" || mode === "unlink-legacy") {
 		const saved = await apply.catch((error: unknown) => {
 			if (!(error instanceof Error)) throw error;
@@ -472,6 +482,8 @@ if (mode === "reopen-live") {
 		await session.stopForCaller("operator").flight;
 		peer({ saved, manual: await start("ui") });
 	} else if (
+		mode === "picture" ||
+		mode === "missing-key" ||
 		mode === "legacy" ||
 		mode === "capacity" ||
 		mode === "unlink-receipt"
@@ -479,7 +491,9 @@ if (mode === "reopen-live") {
 		const saved = await apply;
 		peer({
 			saved,
-			...(mode === "capacity" ? { state: session.snapshot().state } : {}),
+			...(mode === "capacity" || mode === "picture"
+				? { state: session.snapshot().state }
+				: {}),
 		});
 	} else {
 		process.once("message", async () => {

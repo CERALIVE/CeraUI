@@ -274,6 +274,25 @@ describe("apply-now config change — typed outcomes", () => {
 		});
 	});
 
+	test("an unconfirmed live change gives the queued Stop one real dispatch", async () => {
+		await bringToStreaming(h);
+		const change = h.orchestrator.changeConfig({ framerate: 60 });
+		const stop = h.orchestrator.stop("operator");
+		expect(h.stopCalls).toEqual([]);
+		h.settleChange({
+			phase: "rollback_failed",
+			reason: "picture_unconfirmed_live",
+		});
+		expect(await change).toEqual({
+			result: "rollback_failed",
+			attemptId: changeAttemptId(h),
+			reason: "picture_unconfirmed_live",
+		});
+		expect(await stop).toEqual({ result: "stopped" });
+		expect(h.stopCalls).toHaveLength(1);
+		expect(h.orchestrator.snapshot().state).toBe("idle");
+	});
+
 	test("rollback_failed leaves reconfiguring for idle — never a stuck applying", async () => {
 		// Given a live stream.
 		await bringToStreaming(h);
