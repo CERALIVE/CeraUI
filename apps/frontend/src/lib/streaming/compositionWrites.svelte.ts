@@ -353,6 +353,9 @@ export function compositionRefusal(
 	if (change !== undefined && change.result !== "applied")
 		return configChangeReport(change, m);
 	if (result.success) return undefined;
+	// Another camera has the number the second one had.
+	if (result.error === "source_taken_over")
+		return { message: m["live.startFailed.source_taken_over"]() };
 	return {
 		message:
 			result.error !== undefined && REFUSAL_TOKENS.has(result.error)

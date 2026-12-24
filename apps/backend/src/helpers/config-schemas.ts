@@ -47,7 +47,6 @@ import {
 	audioCodecSchema,
 	audioInputSettingSchema,
 	balancerAlgorithmSchema,
-	compositionConfigSchema,
 	type DetectionMethod,
 	detectionMethodSchema,
 	deviceKindSchema,
@@ -69,6 +68,7 @@ import {
 	relayProviderMetaSchema,
 	resolverDecidedBySchema,
 	SRTLA_MIN_LATENCY_MS,
+	savedCompositionSchema,
 	sourceOrientationSchema,
 	sourcesVisibilitySchema,
 	streamProfileIdSchema,
@@ -342,7 +342,7 @@ export const runtimeConfigSchema = z.object({
 	// `RUNTIME_CONFIG_DEFAULTS` — the engine only advertises `composition` after
 	// its `rgacompositor` READY-trial passes, so a default here would send a
 	// two-leg start to every board that cannot build one.
-	composition: compositionConfigSchema.optional(),
+	composition: savedCompositionSchema.optional(),
 	// Last-seen capture-device snapshots (C7): deduped-by-id, LRU-capped at 12
 	// with the current `config.source` id eviction-exempt. Serves the
 	// across-restart lost-row case (a configured device unplugged before boot);

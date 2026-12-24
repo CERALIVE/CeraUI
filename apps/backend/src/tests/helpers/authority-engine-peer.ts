@@ -91,7 +91,8 @@ export type StopHandler = (
 export type StartHandler = (
 	params: Record<string, unknown>,
 	answer: (added?: { readonly locked_size: string }) => void,
-	refuse: (reason: string) => void,
+	/** `detail` is what the engine adds to the error, such as its capture causes. */
+	refuse: (reason: string, detail?: object) => void,
 ) => void;
 export type ChangeHandler = (
 	params: Record<string, unknown> | undefined,
@@ -395,13 +396,17 @@ export async function authorityEnginePeer(
 								});
 							};
 							if (onStart !== undefined) {
-								onStart(params ?? {}, answer, (reason) =>
+								onStart(params ?? {}, answer, (reason, detail) =>
 									send({
 										id: request.id,
 										error: {
 											code: RPC_ERROR_NUMERIC["cerastream.params.invalid"],
 											message: `invalid params: ${reason}`,
-											data: { code: "cerastream.params.invalid", reason },
+											data: {
+												code: "cerastream.params.invalid",
+												reason,
+												...detail,
+											},
 										},
 									}),
 								);

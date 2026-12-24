@@ -1,6 +1,7 @@
 import type { CaptureStatus } from "@ceraui/cerastream";
 import {
 	isNetworkSourceSelected,
+	type SavedComposition,
 	type StreamSource,
 } from "@ceraui/rpc/schemas";
 import { getConfig } from "../config.ts";
@@ -60,6 +61,8 @@ const standing = new Map<string, string>();
 const lostInputs = new Map<string, string>();
 /** Every input that has been live in this stream, with the name it had then. */
 const seenLive = new Map<string, string | undefined>();
+/** The second camera of the saved layout, when this stream runs without it. */
+let leftOut: string | undefined;
 let standbySince: number | undefined;
 let networkReturns = false;
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
@@ -92,6 +95,7 @@ function retractAll(): void {
 	standbySince = undefined;
 	lostInputs.clear();
 	seenLive.clear();
+	leftOut = undefined;
 	for (const name of [...standing.keys()]) retract(name);
 }
 
@@ -137,6 +141,21 @@ function longStandby(): void {
 	);
 }
 
+/**
+ * A stream that started by itself runs without its layout's second camera, which
+ * is away. The next status frame tells the operator, by the name the camera had
+ * when it was last plugged in.
+ */
+export function noteSecondCameraLeftOut({
+	secondary_stable_id: stableId,
+}: SavedComposition): void {
+	leftOut =
+		stableId === undefined
+			? undefined
+			: getConfig().last_seen_devices?.find((d) => d.stableId === stableId)
+					?.displayName;
+}
+
 /** An absent capture block in a live partial frame is not recovery evidence. */
 export function noteCaptureStatus(
 	capture: CaptureStatus | undefined,
@@ -168,6 +187,17 @@ export function noteCaptureStatus(
 	}
 	const lost = new Set<string>();
 	if (capture.state !== "standby" && activeCamera !== undefined) {
+		const raiseLost = (id: string, name: string) => {
+			lost.add(id);
+			raise(
+				id,
+				`Camera ${name} lost — streaming continues on ${activeCamera}`,
+				"notifications.captureInputLost",
+				{ name, activeCamera },
+			);
+		};
+		if (leftOut !== undefined && leftOut !== activeCamera)
+			raiseLost("capture-input-lost:second-camera", leftOut);
 		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
 		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {
@@ -177,14 +207,7 @@ export function noteCaptureStatus(
 			// That is a loss only for a camera the operator is counting on.
 			if (!seenLive.has(input_id) && !selected.includes(currentId(input_id)))
 				continue;
-			const id = `capture-input-lost:${input_id}`;
-			lost.add(id);
-			raise(
-				id,
-				`Camera ${name} lost — streaming continues on ${activeCamera}`,
-				"notifications.captureInputLost",
-				{ name, activeCamera },
-			);
+			raiseLost(`capture-input-lost:${input_id}`, name);
 			if (!lostInputs.has(input_id)) {
 				lostInputs.set(input_id, name);
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });

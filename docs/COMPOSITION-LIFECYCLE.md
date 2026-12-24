@@ -108,6 +108,52 @@ refusal that blocked the ordinary switching graph after the lifecycle repair.
   stop-log wording correction are host-tested additions after the above binary;
   neither is misrepresented as present in its hardware receipt.
 
+## The second camera keeps its identity [PARTIAL — host-tested, no board]
+
+`secondary_input_id` is a `/dev/video` number, and a camera that is unplugged
+and returns often gets another one. The saved composition therefore also holds
+`secondary_stable_id`, the hardware identity of the camera that was chosen
+(`savedCompositionSchema`). The rules are the main source's
+([contract](../apps/backend/docs/agents/a-live-node-path-is-not-proof-of-the-operator-s-device.md));
+the identity sits inside the composition, so the staged Apply, the launch record
+and the restoration marker carry it with no field of their own.
+
+- `setConfig` sets it when a second camera is named, from the camera that has
+  that number then (`identifySecondCamera`). A layout-only edit keeps it. A page
+  cannot send it, and no engine request carries it.
+- `locateSecondCamera` answers with the camera's number now. Every Start (at the
+  press, and again in `startStream` for every origin) and every live layout-only
+  edit goes through it. The source refresh also writes the new number into the
+  saved composition, in place, so `composition_revision` stands and an edit
+  already under way is not refused as stale.
+- **Another camera is never sent in its place.** When the camera is away and
+  another one has its number, a pressed Start is refused as
+  `secondary-unavailable` and a live layout-only edit as `source_taken_over`,
+  with nothing sent. A launch nobody pressed (autostart, a profile restart, a
+  restoration) runs the main camera alone. The saved choice stays, and the layout
+  card shows the camera that has the number as a choice, not as the one selected.
+- Such a launch raises "Camera X lost" once the main camera is live
+  (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
+  engine refused. The camera does not rejoin that stream when it returns.
+- **Two cameras can report one identity**, as two of a model with one serial do.
+  Seen together once, when one is chosen or at any source refresh since, the
+  saved identity is marked `secondary_id_shared` and stays marked. The camera is
+  then used only under the number it was chosen by, and only while a camera with
+  that identity has it. While the saved layout names that camera, the mark also
+  covers the running stream's launch record and its restoration marker. Naming a
+  camera with another identity clears it.
+- **What cannot be told:** a twin CeraUI never saw together with the chosen
+  camera looks like that camera under a new number, and a twin that takes the
+  chosen number looks like it too. Both are used.
+- A layout saved by an older CeraUI has no identity. Its first confirmed Start
+  that somebody tapped saves the one it showed (`noteStreamedSecondCamera`). A
+  launch nobody pressed does not: another camera may have the number by then.
+
+Proof: `second-camera-renumber.test.ts` (real saves, Starts, live edits, hotplug,
+a profile restart and a restoration against a socket engine that knows only the
+cameras plugged in) and `CompositionCard.live.test.ts`. A live edit after a renumber also needs an
+engine that moves its own layout to the new number.
+
 ## Free placement [PARTIAL — host-tested, no board]
 
 The second input can sit anywhere in the frame: `composition.layout: 'custom'`

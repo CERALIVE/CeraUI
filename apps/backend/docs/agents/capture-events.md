@@ -34,6 +34,11 @@ in (`no_signal`), for the whole stream. So:
   engine reports the loss, and another camera can take its device path.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
+- A stream that started by itself without its layout's second camera, which is
+  away, gives the same warning from its first status frame
+  (`noteSecondCameraLeftOut`). The engine never had that camera, so there is no
+  `capture_input_lost` event. The name is the one it was last plugged in with;
+  without a saved identity there is no name, and no warning.
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`

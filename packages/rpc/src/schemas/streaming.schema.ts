@@ -81,6 +81,20 @@ if (firstCompositionLayout === undefined)
 	throw new Error('compositionLayoutSchema advertises no layout options');
 export const COMPOSITION_LAYOUT_DEFAULT: CompositionLayout = firstCompositionLayout;
 
+/**
+ * The composition as the device saves it, echoes it and restores it: with the
+ * hardware identity of its second camera, because `secondary_input_id` is a
+ * number the kernel gives to another camera once this one is gone. The device
+ * sets the identity itself, and the engine is never sent it. Absent when the
+ * engine named none. `secondary_id_shared` says that two cameras were seen with
+ * this identity: it cannot find the chosen one under another number then.
+ */
+export const savedCompositionSchema = compositionConfigSchema.extend({
+	secondary_stable_id: z.string().optional(),
+	secondary_id_shared: z.boolean().optional(),
+});
+export type SavedComposition = z.infer<typeof savedCompositionSchema>;
+
 const RECT_UNIT = 10_000;
 
 /**
@@ -1133,7 +1147,7 @@ export const configMessageSchema = z.object({
 	source_orientation: sourceOrientationSchema.optional(),
 	// The persisted composition selection, echoed so the card renders the saved
 	// secondary/layout/alpha on reload. Absent means composition is off.
-	composition: compositionConfigSchema.optional(),
+	composition: savedCompositionSchema.optional(),
 	composition_revision: z.string().optional(),
 	// SRT receive-profile tuning, echoed back so the card reflects the saved
 	// values on reload (Tasks 18/19).

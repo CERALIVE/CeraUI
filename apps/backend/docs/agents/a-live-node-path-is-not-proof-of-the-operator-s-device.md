@@ -97,3 +97,6 @@ four regression controls: a genuine same-identity renumber, an anchorless legacy
 config, an anchored path still held by its own device, and a live row with no
 `stableId`).
 
+The second camera of a layout follows the same rules, with its anchor inside the
+saved composition: [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
+

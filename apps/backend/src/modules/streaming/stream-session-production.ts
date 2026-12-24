@@ -168,8 +168,10 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 		notificationRemove("stream_autostart_skipped");
 		if (source === undefined) return;
 		void import("./sources.ts")
-			.then(({ noteStreamedSourceCommitted }) => {
-				if (current()) noteStreamedSourceCommitted(source);
+			.then(({ noteStreamedSecondCamera, noteStreamedSourceCommitted }) => {
+				if (!current()) return;
+				noteStreamedSourceCommitted(source);
+				noteStreamedSecondCamera(source.composition);
 			})
 			.catch((error) =>
 				logger.warn("stream commit bookkeeping failed", { error }),

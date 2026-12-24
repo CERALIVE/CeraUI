@@ -193,6 +193,13 @@ describe("compositionWrites", () => {
 			expect(copy).toBe(resolveMessageKey(`live.layout.error.${error}`));
 			expect(copy).not.toBe(m["notifications.saveFailed"]());
 		}
+		expect(
+			compositionRefusal({
+				success: false,
+				error: "source_taken_over",
+				applied: {},
+			})?.message,
+		).toBe(m["live.startFailed.source_taken_over"]());
 		expect(compositionRefusal(SAVED)).toBeUndefined();
 	});
 });

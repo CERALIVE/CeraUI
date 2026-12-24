@@ -58,7 +58,6 @@
 
 import fs from "node:fs";
 import {
-	compositionConfigSchema,
 	failoverRatePolicyInputSchema,
 	startAttemptIdSchema,
 } from "@ceraui/cerastream";
@@ -76,6 +75,7 @@ import {
 	type LifecycleState,
 	type PictureShape,
 	pictureShapeSchema,
+	savedCompositionSchema,
 	sourceOrientationSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
@@ -142,7 +142,7 @@ const armedStreamConfigSchema = z.object({
 	source_stable_id: z.string().optional(),
 	selected_video_input: z.string().optional(),
 	input_mode: inputModeSchema.optional(),
-	composition: compositionConfigSchema.optional(),
+	composition: savedCompositionSchema.optional(),
 	balancer: balancerSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
 	/** The shape on air. The engine locked `locked_size` ("WxH") with it for the stream. */
