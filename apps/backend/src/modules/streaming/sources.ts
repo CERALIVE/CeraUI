@@ -74,6 +74,7 @@ import { getConfig, saveConfig } from "../config.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { clearHdmiSignalErrorOnRecovery } from "../system/hdmi-signal-notification.ts";
 import type { EngineAudioDevice } from "./audio-naming.ts";
+import { currentStableId, deviceStableId } from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
 	getLastCapabilities,
@@ -1299,15 +1300,6 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
 }
 
 /**
- * The identity a camera has now that was saved as `stableId`, possibly before
- * CeraUI met another camera with the same one (see `tellTwinsApart`).
- */
-export function currentStableId(stableId: string): string {
-	const port = getConfig().twin_cameras?.[stableId];
-	return port === undefined ? stableId : `${stableId}@${port}`;
-}
-
-/**
  * Give two cameras that report one identity an identity each.
  *
  * Several models report one serial for every unit, so with one of two such
@@ -1341,11 +1333,11 @@ function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
 		logger.info("sources: two cameras report one identity", { id, known });
 	}
 	return devices.map((device) => {
-		const { stable_id: id, physical_group_id: port, ...rest } = device;
-		if (device.media_class !== "video" || !id || !(id in twins)) return device;
-		return port
-			? { ...rest, stable_id: `${id}@${port}`, physical_group_id: port }
-			: rest;
+		const id = deviceStableId(device);
+		if (device.media_class !== "video" || id === device.stable_id)
+			return device;
+		const { stable_id: _shared, ...rest } = device;
+		return id === undefined ? rest : { ...rest, stable_id: id };
 	});
 }
 
