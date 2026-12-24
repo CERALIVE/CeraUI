@@ -296,6 +296,8 @@ const defaultSshServiceRunner: SshServiceRunner = async (action) => {
 };
 
 let sshServiceRunner: SshServiceRunner = defaultSshServiceRunner;
+// The boot reconcile must not stop an SSH start the operator just made.
+let operatorStartedSsh = false;
 
 export function setSshServiceRunner(runner: SshServiceRunner): void {
 	sshServiceRunner = runner;
@@ -304,6 +306,7 @@ export function setSshServiceRunner(runner: SshServiceRunner): void {
 export function resetSshServiceRunner(): void {
 	resetDisruptiveActionReservationForTest();
 	sshServiceRunner = defaultSshServiceRunner;
+	operatorStartedSsh = false;
 }
 
 // systemctl ssh BOOT-PERSISTENCE seam. A SIBLING of sshServiceRunner, never an
@@ -377,13 +380,10 @@ export async function startStopSsh(
 		if (password === undefined) return false;
 	}
 
-	const { getDisruptiveActionDecision } = await import(
-		"./disruptive-action-runtime.ts"
-	);
 	try {
-		await withServiceReservation(() => sshServiceRunner(action), {
-			unit: "ssh.service",
-			decision: getDisruptiveActionDecision,
+		await queueSshPersistence(async () => {
+			await withSshReservation(() => sshServiceRunner(action));
+			operatorStartedSsh = action === "start";
 		});
 	} catch (err) {
 		if (err instanceof DisruptiveActionRefusal) throw err;
@@ -398,10 +398,20 @@ export async function startStopSsh(
 		: status?.active === false;
 }
 
+async function withSshReservation(run: () => Promise<void>) {
+	const { getDisruptiveActionDecision } = await import(
+		"./disruptive-action-runtime.ts"
+	);
+	return withServiceReservation(run, {
+		unit: "ssh.service",
+		decision: getDisruptiveActionDecision,
+	});
+}
+
 let sshPersistenceTail: Promise<unknown> = Promise.resolve();
 
 function queueSshPersistence<T>(operation: () => Promise<T>): Promise<T> {
-	// Both writers share request order, even after a preceding request rejected.
+	// Order service commands with boot reconciliation and persistence changes.
 	const result = sshPersistenceTail.then(operation, operation);
 	sshPersistenceTail = result;
 	return result;
@@ -571,7 +581,10 @@ export function reconcileSshPersistence(
 				await sshPersistenceRunner("enable");
 				await sshServiceRunner("start");
 			} else {
-				await sshPersistenceRunner("disable");
+				await withSshReservation(async () => {
+					await sshPersistenceRunner("disable");
+					if (!operatorStartedSsh) await sshServiceRunner("stop");
+				});
 			}
 		} catch (err) {
 			logger.error("Failed to reconcile SSH boot persistence", { err });
