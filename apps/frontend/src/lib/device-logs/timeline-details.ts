@@ -178,6 +178,7 @@ export const DETAILS: { readonly [C in EventCode]: Detail<C> | null } = {
 		params.name === undefined
 			? null
 			: withValues("capture_source_lost", { name: params.name }),
+	capture_source_detected: null,
 	capture_source_recovered: (params) =>
 		params.name === undefined
 			? null

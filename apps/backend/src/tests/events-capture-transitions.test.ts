@@ -88,8 +88,7 @@ for (const mode of ["recording", "store"] as const) {
 		h.video([]);
 		h.video(["B"]);
 		expect(h.events()).toEqual([{ code: "capture_source_lost", params: {} }]);
-		// Keep the existing notification behavior, including its empty-scan toast.
-		expect(h.notices).toContain("active-source-lost-recovered");
+		expect(h.notices).toEqual(["active-source-lost"]);
 		h.video(["A"]);
 		h.video(["A"]);
 		h.video(["B"]);
@@ -97,9 +96,9 @@ for (const mode of ["recording", "store"] as const) {
 		h.video(["A"]);
 		expect(h.events().map((event) => event.code)).toEqual([
 			"capture_source_lost",
-			"capture_source_recovered",
+			"capture_source_detected",
 			"capture_source_lost",
-			"capture_source_recovered",
+			"capture_source_detected",
 		]);
 	});
 
@@ -107,6 +106,7 @@ for (const mode of ["recording", "store"] as const) {
 		const h = harness(mode);
 		h.video(["B"], "A");
 		h.video(["B"], "B");
+		expect(h.notices).toEqual(["active-source-lost"]);
 		h.video(["C"], "B");
 		expect(h.events().map((event) => event.code)).toEqual([
 			"capture_source_lost",
@@ -117,8 +117,13 @@ for (const mode of ["recording", "store"] as const) {
 		expect(h.events().map((event) => event.code)).toEqual([
 			"capture_source_lost",
 			"capture_source_lost",
-			"capture_source_recovered",
-			"capture_source_recovered",
+			"capture_source_detected",
+			"capture_source_detected",
+		]);
+		expect(h.notices).toEqual([
+			"active-source-lost",
+			"active-source-lost",
+			"active-source-detected",
 		]);
 	});
 
@@ -156,7 +161,7 @@ for (const mode of ["recording", "store"] as const) {
 			if (code === "capture_input_lost") h.capture(["B"], ["A"]);
 			if (code === "capture_input_returned") h.capture(["A"]);
 			if (code === "capture_source_lost") h.video(["B"]);
-			if (code === "capture_source_recovered") h.video(["A"]);
+			if (code === "capture_source_detected") h.video(["A"]);
 		});
 		h.capture(["B"], ["A"]);
 		h.capture(["A"]);
@@ -166,7 +171,7 @@ for (const mode of ["recording", "store"] as const) {
 			"capture_input_lost",
 			"capture_input_returned",
 			"capture_source_lost",
-			"capture_source_recovered",
+			"capture_source_detected",
 		]);
 	});
 }

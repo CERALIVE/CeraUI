@@ -280,6 +280,8 @@ export const EVENT_REGISTRY = {
 	),
 	bootloader_update_failed: entry('device', empty, 'error', () => 'device:bootloader'),
 	capture_source_lost: entry('capture', source, 'error', () => 'capture:source'),
+	capture_source_detected: entry('capture', empty, 'info', () => 'capture:source'),
+	// Older devices recorded rediscovery as recovery. Keep stored events readable.
 	capture_source_recovered: entry('capture', source, 'success', () => 'capture:source'),
 	audio_source_lost: entry('capture', empty, 'warning', () => 'capture:audio'),
 	audio_source_recovered: entry('capture', empty, 'success', () => 'capture:audio'),

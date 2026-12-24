@@ -28,8 +28,8 @@ From `Object.keys(EVENT_REGISTRY)` grouped by `family` (Bun import of
 | cellular | 7 |
 | update | 23 |
 | device | 10 |
-| capture | 8 |
-| **Total** | **69** |
+| capture | 9 |
+| **Total** | **70** |
 
 22 update codes use the `update(...)` helper (`events.schema.ts:91-97`); the
 other 47 use `entry(...)`. Severities: `error`, `warning`, `info`, `success`

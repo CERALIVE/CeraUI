@@ -105,12 +105,15 @@ test("default producers persist real records and push their trailing recoveries"
 			["audio_source_lost", undefined],
 			["capture_input_lost", undefined],
 			["capture_standby_entered", undefined],
-			["capture_source_recovered", 1],
+			["capture_source_detected", 1],
 			["audio_source_recovered", 1],
 			["capture_input_returned", 1],
 			["capture_standby_exited", 1],
 		]);
 		expect(stored).toEqual(pushed);
+		expect(
+			stored.find((e) => e.code === "capture_source_detected")?.severity,
+		).toBe("info");
 		expect(stored.every((event) => !("serial" in event.params))).toBe(true);
 	} finally {
 		setCaptureResilienceDepsForTest(null);

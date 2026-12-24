@@ -88,15 +88,17 @@ afterEach(() => {
 	resetEventEmitterForTest();
 });
 
-test("active video loss and recovery emit once per existing indicator edge", () => {
+test("a listed but silent camera on standby is detected once, not recovered", () => {
+	noteCaptureStatus(standby(), true);
 	video(true, ["private-serial-0"]);
 	video(true, ["private-serial-1"]);
 	video(true, ["private-serial-1"]);
 	video(true, ["private-serial-0"]);
 	video(true, ["private-serial-0"]);
 	expect(events).toEqual([
+		{ code: "capture_standby_entered", params: { durationSec: 2 } },
 		{ code: "capture_source_lost", params: {} },
-		{ code: "capture_source_recovered", params: {} },
+		{ code: "capture_source_detected", params: {} },
 	]);
 });
 

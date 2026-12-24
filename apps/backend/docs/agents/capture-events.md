@@ -1,10 +1,13 @@
 # Capture events [EXISTS]
 
 `src/modules/streaming/lifecycle-indicators.ts` records active video and audio
-loss from the existing streaming verdict. Event state is separate from the
-notification state: only a positive observation of the same source ID in the
-device set records video recovery. Empty scans, source selection changes and
-repeated reports cannot manufacture a recovery or another uninterrupted loss.
+loss from the existing streaming verdict. Seeing the same missing ID again
+records `capture_source_detected` (info). For the active source, the warning
+asks the operator to check the picture. Empty scans never prove detection.
+Switching away clears the active warning silently, not the missing ID.
+The old `capture_source_recovered` code is for reading history only.
+The device list and attached `live_inputs` do not prove per-camera picture
+delivery. `frames_emitted` counts output, including black standby.
 Stopping a stream clears event state without claiming recovery. Video events
 omit the optional name because this boundary has device IDs rather than
 operator names.

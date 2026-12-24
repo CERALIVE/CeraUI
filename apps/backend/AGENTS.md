@@ -22,7 +22,7 @@ Full PR gate: `bun run test`, `bun run test:e2e`, `bun run check:tech-debt`,
 |---|---|
 | Before changes, read the owning contract | [Index](docs/agents/README.md) |
 | Versions | [Contract](docs/agents/a-version-an-operator-reads-must-be-a-live-read.md) |
-| Device events | [Contract](docs/agents/device-events.md) |
+| Events | [Registry](docs/agents/device-events.md), [capture](docs/agents/capture-events.md) |
 | Device logs | [Contract](docs/agents/device-logs.md) |
 | Projection, modem roster and first-sight USB bond admission | [Contract](docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md) |
 | Cellular composition and wire projection | [the-cellular-subsystem-one-composition-root-one-wire.md](docs/agents/the-cellular-subsystem-one-composition-root-one-wire.md) |
@@ -35,7 +35,7 @@ Full PR gate: `bun run test`, `bun run test:e2e`, `bun run check:tech-debt`,
 | Exact-name update roster and installation | [software-update-start-contract.md](docs/agents/software-update-start-contract.md) |
 | Update discovery and actionable entries | [software-update-check-contract.md](docs/agents/software-update-check-contract.md) |
 | Update orchestrator, D8, OS staging and slot mirroring | [the-update-orchestrator-and-d8-admission.md](docs/agents/the-update-orchestrator-and-d8-admission.md) |
-| Streaming RPC, lifecycle, audio inputs | [streaming-rpc-procedures.md](docs/agents/streaming-rpc-procedures.md) |
+| Streaming RPC, lifecycle, audio inputs | [Contract](docs/agents/streaming-rpc-procedures.md) |
 | Apply-now candidates, negotiated capture clears and applied-only persistence | [Staged persistence](docs/agents/apply-now-config-change-transaction-staged-persistence.md) |
 | Saved capture modes and automatic defaults | [Per-device modes](docs/agents/one-row-per-physical-camera-per-device-mode-selection.md) |
 | Live capture and audio visibility | [Contract](docs/agents/a-live-capture-device-is-never-silently-dropped.md) |

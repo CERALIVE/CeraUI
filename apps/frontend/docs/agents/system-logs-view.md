@@ -899,7 +899,8 @@ turned into underscores, plus update_failed.
 |---|---|
 | `timeline.capture_source_lost.title` | Video source lost |
 | `timeline.capture_source_lost.detail` | Source: {name} |
-| `timeline.capture_source_recovered.title` | Video source recovered |
+| `timeline.capture_source_detected.title` | Video source detected again |
+| `timeline.capture_source_recovered.title` | Video source detected again (historical code) |
 | `timeline.capture_source_recovered.detail` | Source: {name} |
 | `timeline.audio_source_lost.title` | Audio source lost |
 | `timeline.audio_source_recovered.title` | Audio source recovered |
