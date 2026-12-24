@@ -16,16 +16,38 @@ that input. Passthrough and cameras still warming after a Start or rebuild
 are listed without that proof. `frames_emitted` counts output, including
 black standby.
 
-`src/modules/streaming/capture-resilience.ts` records input loss and return at
-the existing backup-loss decision and positive `live_inputs` observations.
-It retains the product name shown at loss until that same input is live again.
-Replacing a per-input notice with standby, a missing catalog or a partial
-status frame leaves the loss unresolved and deduplicated. Device paths,
-persisted IDs and serials never enter event params.
+`src/modules/streaming/capture-resilience.ts` turns the engine's
+`degraded_inputs` into the "Camera X lost" warning and the `capture_input_lost`
+event. That list is not a list of losses: at Start the engine probes every input
+and lists each one it could not open, such as an HDMI input with nothing plugged
+in (`no_signal`), for the whole stream. So:
+
+- An input is lost only if it had been in `live_inputs` earlier in this stream. That
+  includes a backup camera the operator did not select.
+- The selected source (`selected_video_input`, else `source`) also counts when this
+  process never saw it live, which happens after CeraUI restarts mid-stream. The
+  engine refuses a Start without that source, so it had been live.
+- Any other input that never was live gives no warning and no event. That includes
+  the second camera of a composition if it was missing from the start.
+- The warning is replaced when another camera takes over the stream, so it always
+  names the one in use.
+
+Every notice of this module, including the standby notice and its 10-minute
+reminder, is taken down when the session reaches `idle`
+(`stream-session-production.ts`). That covers Stop, a failed Start and an engine
+that ended the stream. It is not done at the Stop press, because a status frame
+still on its way would raise the notice again. A Stop the engine has not confirmed
+keeps it.
+
+It records a return at a positive `live_inputs` observation, and retains the
+product name shown at loss until that same input is live again. Replacing a
+per-input notice with standby, a missing catalog or a partial status frame leaves
+the loss unresolved and deduplicated. Device paths, persisted IDs and serials never
+enter event params.
 The registry's `activeCamera` field is a boolean:
-loss notices concern a backup camera, while return events state whether that
-camera is now the active input. Notification params retain their existing
-active camera display name.
+a lost input never carries the stream, so loss events say `false`, while return
+events state whether that camera is now the active input. Notification params
+retain their existing active camera display name.
 
 Standby entry and exit use the existing standby timestamp and clock to record
 elapsed seconds, clamped to zero after clock changes or a future timestamp.

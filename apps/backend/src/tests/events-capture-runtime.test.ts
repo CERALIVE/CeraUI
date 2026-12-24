@@ -60,6 +60,7 @@ test("default producers persist real records and push their trailing recoveries"
 				}),
 			),
 		networkInput: () => false,
+		selectedSource: () => "A",
 		now: () => now,
 		notify: () => {},
 		removeNotification: () => {},

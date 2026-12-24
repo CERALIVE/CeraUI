@@ -4,6 +4,7 @@ import {
 	captureSourceSchema,
 	notificationsMessageSchema,
 } from "@ceraui/rpc/schemas";
+import { getConfig } from "../modules/config.ts";
 import {
 	CAPTURE_STANDBY_LONG_NOTICE_MS,
 	noteCaptureStatus,
@@ -33,6 +34,7 @@ const sources = [
 		supportsFramerateOverride: true,
 		audioKind: "none",
 		available: true,
+		previousIds: [`${id}-before-replug`],
 	}),
 );
 
@@ -46,7 +48,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
 	});
 }
 
-function harness(network = false) {
+function harness(network = false, selected: string | "saved" = "camera-a") {
 	let now = 10_000;
 	let next = 0;
 	const timers = new Map<number, () => void>();
@@ -58,9 +60,11 @@ function harness(network = false) {
 		persistent: boolean;
 	}> = [];
 	const removed: string[] = [];
+	const recorded: string[] = [];
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
 		networkInput: () => network,
+		...(selected === "saved" ? {} : { selectedSource: () => selected }),
 		now: () => now,
 		setTimer: (fn) => {
 			const id = ++next;
@@ -86,10 +90,14 @@ function harness(network = false) {
 		removeNotification: (name) => {
 			removed.push(name);
 		},
+		emitEvent: (code) => {
+			recorded.push(code);
+		},
 	});
 	return {
 		shown,
 		removed,
+		recorded,
 		advance: (ms: number) => {
 			now += ms;
 		},
@@ -169,6 +177,10 @@ test("unresolved device ids never leak into a notice", () => {
 
 test("two lost cameras keep separate notice identities and recover independently", () => {
 	const h = harness();
+	noteCaptureStatus(
+		fixture({ live_inputs: ["camera-a", "camera-b", "camera-c"] }),
+		true,
+	);
 	const withThird = fixture({
 		state: "degraded",
 		live_inputs: ["camera-b"],
@@ -386,4 +398,133 @@ test("suspensions and rate adaptation each retract when their kind ends", () => 
 		noteCaptureStatus(fixture(), true);
 		expect(h.removed[h.removed.length - 1]).toBe(name);
 	}
+});
+
+const active = (input_id: string) => ({
+	input_id,
+	width: 1920,
+	height: 1080,
+	framerate: 30,
+	retimed: false,
+	rescaled: false,
+});
+
+test("an HDMI input with nothing plugged in is never reported lost when another camera was selected", () => {
+	const h = harness();
+	// What a ROCK 5B+ reports for its whole stream with a USB camera selected.
+	const frame = fixture({
+		state: "degraded",
+		live_inputs: ["camera-a", "camera-c"],
+		degraded_inputs: [{ input_id: "camera-b", cause: "no_signal" }],
+		active_source: active("camera-a"),
+	});
+	noteCaptureStatus(frame, true);
+	noteCaptureStatus(frame, true);
+	expect(h.shown).toEqual([]);
+	expect(h.recorded).toEqual([]);
+});
+
+test.each([
+	["another camera", "camera-a"],
+	["only a kind of source", "hdmi"],
+])(
+	"with %s selected, a backup that had been live warns when it drops and an empty input does not",
+	(_, selected) => {
+		const h = harness(false, selected);
+		const empty = { input_id: "camera-c", cause: "no_signal" };
+		const bothLive = fixture({
+			state: "degraded",
+			degraded_inputs: [empty],
+			active_source: active("camera-a"),
+		});
+		noteCaptureStatus(bothLive, true);
+		expect(h.shown).toEqual([]);
+		noteCaptureStatus(
+			fixture({
+				state: "degraded",
+				live_inputs: ["camera-a"],
+				degraded_inputs: [empty, { input_id: "camera-b", cause: "no_signal" }],
+				active_source: active("camera-a"),
+			}),
+			true,
+		);
+		expect(h.shown.map((n) => n.params)).toEqual([
+			{ name: "HDMI Input", activeCamera: "Osmo Pocket" },
+		]);
+		expect(h.recorded).toEqual(["capture_input_lost"]);
+		noteCaptureStatus(bothLive, true);
+		expect(h.removed).toEqual(["capture-input-lost:camera-b"]);
+	},
+);
+
+test.each([
+	["source", { source: "camera-b" }],
+	["capture input", { source: "hdmi", selected_video_input: "camera-b" }],
+] as const)(
+	"the saved %s warns even if this process never saw it live",
+	(_, saved) => {
+		const config = getConfig();
+		const { source, selected_video_input } = config;
+		try {
+			Object.assign(config, saved);
+			const h = harness(false, "saved");
+			noteCaptureStatus(
+				fixture({
+					state: "degraded",
+					live_inputs: ["camera-c"],
+					degraded_inputs: [{ input_id: "camera-b" }],
+				}),
+				true,
+			);
+			expect(h.shown.map((n) => n.params?.name)).toEqual(["HDMI Input"]);
+		} finally {
+			Object.assign(config, { source, selected_video_input });
+		}
+	},
+);
+
+test("a selected camera still warns under the id it had before a replug", () => {
+	const h = harness();
+	noteCaptureStatus(
+		fixture({
+			state: "degraded",
+			live_inputs: ["camera-b"],
+			degraded_inputs: [{ input_id: "camera-a-before-replug" }],
+			active_source: active("camera-b"),
+		}),
+		true,
+	);
+	expect(h.shown.map((n) => n.params?.name)).toEqual(["Osmo Pocket"]);
+});
+
+test("an input that was live in the last stream is not lost in a new one it never joined", () => {
+	const h = harness();
+	noteCaptureStatus(fixture(), true);
+	noteCaptureStatus(undefined, false);
+	noteCaptureStatus(
+		fixture({
+			state: "degraded",
+			live_inputs: ["camera-a"],
+			degraded_inputs: [{ input_id: "camera-b", cause: "no_signal" }],
+		}),
+		true,
+	);
+	expect(h.shown).toEqual([]);
+});
+
+test("the notice names the camera that carries the stream now", () => {
+	const h = harness();
+	for (const carrying of ["camera-b", "camera-c", "camera-c"])
+		noteCaptureStatus(
+			fixture({
+				state: "degraded",
+				live_inputs: [carrying],
+				degraded_inputs: [{ input_id: "camera-a" }],
+			}),
+			true,
+		);
+	expect(h.shown.map((n) => n.params?.activeCamera)).toEqual([
+		"HDMI Input",
+		"BRIO",
+	]);
 });
