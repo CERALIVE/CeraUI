@@ -1,12 +1,9 @@
 /**
  * RPC error taxonomy — the frontend half (Task 2).
  *
- * The backend adapter classifies every handler failure as one of two wire
- * codes: `VALIDATION_ERROR` (an input/output schema rejection, carrying the
- * safe field paths that failed) or `INTERNAL_ERROR` (any other fault). This
- * module carries that code across the RPC-client boundary ({@link RpcError})
- * and maps it to a distinct, localizable toast ({@link describeRpcError},
- * {@link rpcErrorToNotification}).
+ * {@link RpcError} preserves the adapter's wire code, including UNAUTHORIZED.
+ * {@link describeRpcError} uses safe field paths for validation failures and
+ * the generic request-failed copy otherwise.
  *
  * Pure + rune-free: it imports no Svelte runtime and no live message store, so the
  * text resolution stays at the toast host — this layer only chooses the i18n
