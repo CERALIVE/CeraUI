@@ -31,7 +31,8 @@
 // Each indicator is EMIT-ON-TRANSITION: entering the bad state raises ONE
 // persistent error notification (deduped by name — a repeated "still bad" report
 // never re-toasts); recovering removes that persistent notification and raises a
-// single transient "recovered" toast. A stream stop clears any lingering
+// single transient toast. Video discovery can only ask for a picture check.
+// A stream stop clears any lingering
 // indicator SILENTLY (no false "recovered" toast — the stream ended, it did not
 // heal). Every effectful surface (notify / removeNotification) is injected so the
 // transition machine is exercisable fixture-driven with no real broadcast.
@@ -53,7 +54,7 @@ interface IndicatorCopy {
 	/** Persistent error copy shown while the bad state holds. */
 	lostKey: string;
 	lostMsg: string;
-	/** Transient success copy shown once on recovery. */
+	/** Transient copy shown once when the condition clears. */
 	recoveredKey: string;
 	recoveredMsg: string;
 }
@@ -69,8 +70,8 @@ const INDICATOR_COPY: Record<LifecycleIndicator, IndicatorCopy> = {
 		lostKey: "notifications.activeSourceLost",
 		lostMsg:
 			"The video source you're streaming was lost. Reconnect it, or switch to another source to keep your stream alive.",
-		recoveredKey: "notifications.activeSourceRecovered",
-		recoveredMsg: "Video source reconnected.",
+		recoveredKey: "notifications.activeSourceDetected",
+		recoveredMsg: "Video source detected again. Check the picture.",
 	},
 	"active-audio-lost": {
 		lostKey: "notifications.activeAudioLost",
@@ -183,11 +184,12 @@ export function evaluateIndicator(
 		return "lost";
 	}
 
-	// Recovered: drop the persistent error, then a transient success toast.
+	// Device discovery proves presence, not that the camera sends pictures.
 	deps.removeNotification(indicator);
+	const detected = indicator === "active-source-lost";
 	deps.notify(
-		`${indicator}-recovered`,
-		"success",
+		detected ? "active-source-detected" : `${indicator}-recovered`,
+		detected ? "warning" : "success",
 		copy.recoveredMsg,
 		5,
 		false,
@@ -209,21 +211,28 @@ export function reportActiveVideoSource(p: {
 	presentSourceIds: readonly string[];
 }): void {
 	const activeSourceId = p.activeSourceId;
-	const bad =
-		activeSourceId !== undefined &&
-		p.presentSourceIds.length > 0 &&
-		!p.presentSourceIds.includes(activeSourceId);
-	evaluateIndicator("active-source-lost", p.isStreaming, bad);
 	if (!p.isStreaming) {
 		lostVideoSources.clear();
+		evaluateIndicator("active-source-lost", false, false);
 		return;
 	}
+	// Switching away retracts the warning silently. An empty scan is unknown.
+	if (activeSourceId === undefined || !lostVideoSources.has(activeSourceId))
+		evaluateIndicator("active-source-lost", false, false);
+	if (p.presentSourceIds.length === 0) return;
 	for (const id of lostVideoSources) {
 		if (!p.presentSourceIds.includes(id)) continue;
 		lostVideoSources.delete(id);
-		indicatorDeps.emitEvent("capture_source_recovered", {});
+		if (id === activeSourceId)
+			evaluateIndicator("active-source-lost", true, false);
+		indicatorDeps.emitEvent("capture_source_detected", {});
 	}
-	if (bad && !lostVideoSources.has(activeSourceId)) {
+	if (
+		activeSourceId !== undefined &&
+		!p.presentSourceIds.includes(activeSourceId)
+	) {
+		evaluateIndicator("active-source-lost", true, true);
+		if (lostVideoSources.has(activeSourceId)) return;
 		lostVideoSources.add(activeSourceId);
 		indicatorDeps.emitEvent("capture_source_lost", {});
 	}

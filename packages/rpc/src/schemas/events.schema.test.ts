@@ -133,6 +133,7 @@ const samples = {
 	hardware_identity_drift: { detected: 'rock5b', configured: 'rock5b-plus' },
 	bootloader_update_failed: {},
 	capture_source_lost: { name: 'Camera' },
+	capture_source_detected: {},
 	capture_source_recovered: {},
 	audio_source_lost: {},
 	audio_source_recovered: {},

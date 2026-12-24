@@ -64,14 +64,14 @@ poll succeeds — see `apps/backend/AGENTS.md` → SIGUSR2 UDEV HOTPLUG HOOK.
 **Status: EXISTS**
 
 ### `usb-source-disconnect-streaming`
-**Current indicator:** `apps/backend/src/modules/streaming/devices.ts:381-389` hooks
-the hotplug rebroadcast + applied-source id, calling into
-`apps/backend/src/modules/streaming/lifecycle-indicators.ts:196-210`
-(`reportActiveVideoSource`), which raises a persistent, dedupe-by-name notification
-on the ok→bad edge while `isStreaming()`. Frontend:
-`apps/frontend/src/main/live/LiveCockpit.svelte:132-174` renders the
-`active-source-lost-banner` (salvage-derived markup) + a toast; a recovery
-(bad→ok) clears the notification and fires a single transient "recovered" toast.
+**Current indicator:** `apps/backend/src/modules/streaming/devices.ts:527-531`
+passes the active source ID and device list to `reportActiveVideoSource` in
+`apps/backend/src/modules/streaming/lifecycle-indicators.ts`. Losing the active
+source while streaming raises a persistent notification.
+`apps/frontend/src/main/live/LiveCockpit.svelte:412` shows the
+`active-source-lost-banner`. When the same active source reappears in the
+device list, a five-second warning replaces the notification and asks the
+operator to check the picture. Detection alone does not confirm video recovery.
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — live-drilled via
 RØDE USB-unbind mid-stream: toast + banner + recovered toast all PASS
 (`task-20-device-stability-wrapup.md` Drill 2+3).
@@ -406,8 +406,7 @@ feeds that gate to the Start control's disabled-with-reason state.
 
 ### `source-unplugged-midstream`
 **Current indicator:** identical code path to `usb-source-disconnect-streaming`
-above — `devices.ts:381-389` → `lifecycle-indicators.ts:196-210` →
-`LiveCockpit.svelte:132-174`. These are the same canonical row under two names in
+above. These are the same canonical row under two names in
 the source audit; documented here for completeness against the plan's exact
 31-ID list.
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — see

@@ -476,6 +476,12 @@ describe("eventCopy: a detail sentence for every code", () => {
 		expect(text(copy.detail)).toBe(expected);
 	});
 
+	it("describes both current and historical device scans as detection", () => {
+		for (const code of ["capture_source_detected", "capture_source_recovered"])
+			expect(copyOf(code).title).toBe("Video source detected again");
+		expect(copyOf("capture_source_detected").glyph.icon).toBe(Info);
+	});
+
 	it("gives every registry code its own title", () => {
 		for (const code of Object.keys(EVENT_REGISTRY)) {
 			expect(copyOf(code).title).toBe(t[code].title);

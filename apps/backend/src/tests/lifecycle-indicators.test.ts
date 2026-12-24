@@ -158,6 +158,24 @@ describe("lifecycle-indicators typed reporters (badness derivation)", () => {
 		expect(spy.notifies[0]?.name).toBe("active-source-lost");
 	});
 
+	test("video: re-listing asks for a picture check instead of announcing success", () => {
+		for (const presentSourceIds of [["B"], [], ["A"], ["A"]])
+			reportActiveVideoSource({
+				isStreaming: true,
+				activeSourceId: "A",
+				presentSourceIds,
+			});
+		expect(spy.removes).toEqual(["active-source-lost"]);
+		expect(spy.notifies).toHaveLength(2);
+		expect(spy.notifies[1]).toMatchObject({
+			name: "active-source-detected",
+			key: "notifications.activeSourceDetected",
+			msg: "Video source detected again. Check the picture.",
+			type: "warning",
+			isPersistent: false,
+		});
+	});
+
 	test("video: an empty device set is the pre-scan state, NOT a loss", () => {
 		reportActiveVideoSource({
 			isStreaming: true,

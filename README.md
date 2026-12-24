@@ -33,6 +33,10 @@ System Logs offers Retry for that log. Retry fetches it again.
 After a reconnect, the System Logs boot list refreshes so **Running now**
 matches the device's current boot. See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
 
+**Video source detected again** means a missing source is back in the
+device list. Check for a moving picture at the receiver. The stream can
+still be on black standby. See [capture events](apps/backend/docs/agents/capture-events.md).
+
 **Support bundle backend [EXISTS].** Authenticated local clients can preview a
 manifest and download a bounded, redacted support bundle. Privacy validation
 finishes before a download ticket is issued; a secret colliding with structured
