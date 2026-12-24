@@ -42,6 +42,10 @@ import {
 import { bootRuntimeConfig } from "../modules/config-boot.ts";
 import { setup } from "../modules/setup.ts";
 import {
+	DisruptiveActionRefusal,
+	reserveDisruptiveAction,
+} from "../modules/system/disruptive-action-reservation.ts";
+import {
 	ensureSshPasswordSynced,
 	getCachedSshStatus,
 	getSshPasswordHash,
@@ -983,7 +987,8 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 
 	test.each([
 		[true, false, ["enable", "start"]],
-		[false, true, ["disable"]],
+		[false, true, ["disable", "stop"]],
+		[false, false, []],
 	] as const)(
 		"stored %p reconciles a unit enabled=%p",
 		async (choice, enabled, expected) => {
@@ -1048,6 +1053,56 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 		expect(calls).toEqual(["start"]);
 		expect(getConfig().ssh_persistent).toBeUndefined();
 		expect(storedChoice()).toBeUndefined();
+	});
+
+	const start = () => startStopSsh(stubWs(), "start_ssh", statusDeps());
+	const boot = () =>
+		reconcileSshPersistence(true, statusDeps({ enabled: true }));
+
+	test.each(["start", "disable"] as const)(
+		"keeps an operator start when %s is still in flight",
+		async (first) => {
+			getConfig().ssh_persistent = false;
+			const held = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const run = async (action: string) => {
+				calls.push(action);
+				if (action === first) {
+					held.resolve();
+					await release.promise;
+				}
+			};
+			setSshServiceRunner(run);
+			setSshPersistenceRunner(run);
+			const pending = first === "start" ? start() : boot();
+			await held.promise;
+			const next = first === "start" ? boot() : start();
+			await new Promise<void>(setImmediate);
+			release.resolve();
+			expect(await Promise.all([pending, next])).toContain(true);
+			expect(calls).toEqual(
+				first === "start" ? ["start", "disable"] : ["disable", "stop", "start"],
+			);
+		},
+	);
+
+	test("a refusal preserves the old link and a failed start still allows cleanup", async () => {
+		getConfig().ssh_persistent = false;
+		const held = reserveDisruptiveAction({ allowed: true }, "service");
+		if (!held.allowed) throw new Error(held.reason);
+		await expect(start()).rejects.toBeInstanceOf(DisruptiveActionRefusal);
+		await boot();
+		expect(calls).toEqual([]);
+		held.reservation.releaseAfterCompletion();
+
+		setSshServiceRunner(async (action) => {
+			calls.push(action);
+			if (action === "start")
+				throw Object.assign(new Error("failed"), { code: 1 });
+		});
+		expect(await start()).toBe(false);
+		await boot();
+		expect(calls).toEqual(["start", "disable", "stop"]);
 	});
 
 	test("stored enabled without a password neither enables nor starts", async () => {

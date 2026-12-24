@@ -400,8 +400,9 @@ wire status intentionally maps both masks and probe failures to false:
   alone and the operator can save an explicit choice.
 - Saved true plus disabled runs `enable ssh`, then `start ssh`, only with a
   persisted `ssh_pass` and successful password sync on this boot.
-- Saved false plus enabled runs `disable ssh` and leaves any running session
-  alone. An already matching unit needs no command.
+- Saved false plus enabled runs `disable ssh`, then `stop ssh`, because the
+  slot's old link may have started the daemon. Both commands require service
+  admission. Operator commands share the queue so a successful Start is kept.
 - Masked, runtime-only and other non-enabled/disabled states are untouched.
   Probe, command and config-save errors are logged and swallowed; under mocks
   reconciliation performs no probe, command or write.
