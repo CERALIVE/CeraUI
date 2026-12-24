@@ -15,6 +15,7 @@ import {
 	getSourcesMessage,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 /** The real source list, which drops the row of an unplugged USB camera. */
 
@@ -82,8 +83,14 @@ const FIELDS = [
 	"twin_cameras",
 ] as const;
 let saved: Record<string, unknown>;
+let ports: ReturnType<typeof usbSockets>;
 
 beforeEach(async () => {
+	ports = usbSockets();
+	ports.plug([
+		"platform/fc880000.usb/usb5/5-1",
+		"platform/fc880000.usb/usb5/5-4",
+	]);
 	const config = getConfig();
 	saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
 	for (const field of FIELDS) delete config[field];
@@ -143,6 +150,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	ports.close();
 	setCaptureResilienceDepsForTest(null);
 	resetEngineDeviceCache();
 	clearCapabilitiesCache();

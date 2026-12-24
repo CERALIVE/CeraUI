@@ -50,6 +50,7 @@ import {
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import { engineDevice, OSMO_MODES } from "./helpers/dual-mode-camera.ts";
 import { productionStream } from "./helpers/production-stream.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 const FEATURES = ["composition", "composition-geometry"];
 const CAPS: GetCapabilitiesResult = {
@@ -73,17 +74,34 @@ const CAPS: GetCapabilitiesResult = {
 	features: FEATURES,
 };
 
+/**
+ * A USB port is written as its bus number at the first boot and the port behind it.
+ * The kernel gives a controller another bus number at another boot.
+ */
+let rebooted: Readonly<Record<string, number>> = {};
+const busNow = (usbPort: string) => {
+	const [bus = "", port] = usbPort.split("-");
+	return { controller: bus, bus: rebooted[bus] ?? Number(bus), port };
+};
 const camera =
 	(name: string, usbPort: string, serial = name) =>
-	(number: number) =>
-		engineDevice(
+	(number: number) => {
+		const { controller, bus, port } = busNow(usbPort);
+		sockets.set(
+			`usb:${bus}-${port}`,
+			`platform/fc${controller}00000.usb/xhci-hcd.${bus + 10}.auto/usb${bus}/${bus}-${port}`,
+		);
+		return engineDevice(
 			`video${number}`,
 			"uvc_h264",
 			OSMO_MODES,
 			name,
 			`usb:2ca3:0023:${serial}`,
-			usbPort,
+			`${bus}-${port}`,
 		);
+	};
+/** Where the kernel has each USB port named so far in this boot. */
+const sockets = new Map<string, string>();
 const main = camera("MAIN", "5-1");
 const inset = camera("INSET", "5-2");
 const other = camera("OTHER", "5-3");
@@ -97,6 +115,7 @@ const LAYOUT: CompositionConfig = {
 };
 
 let plugged: ReturnType<typeof main>[];
+let usb: ReturnType<typeof usbSockets>;
 let stream: Awaited<ReturnType<typeof productionStream>>;
 /** The name of the second camera each accepted Start or live edit put on air. */
 let onAir: (string | undefined)[];
@@ -132,6 +151,9 @@ async function plugWhileEngineLists(
 	cameras: typeof plugged,
 ): Promise<void> {
 	plugged = cameras;
+	usb.plug(
+		cameras.flatMap((row) => sockets.get(row.physical_group_id ?? "") ?? []),
+	);
 	await sources.refreshSourcesForHotplug(
 		cameras.map(({ input_id, device_path, display_name }) => ({
 			input_id,
@@ -160,6 +182,8 @@ const saved = async () =>
 		| undefined;
 
 beforeEach(async () => {
+	usb = usbSockets();
+	rebooted = {};
 	onAir = [];
 	mainOnAir = [];
 	sent = [];
@@ -221,6 +245,7 @@ afterEach(async () => {
 	await stop();
 	sources.resetEngineDeviceCache();
 	await stream.close();
+	usb.close();
 	setCaptureResilienceDepsForTest(null);
 	// The identity is CeraUI's own: no request to the engine carries it.
 	for (const layout of sent)
@@ -604,6 +629,76 @@ test("a twin that has its number after a restart is told apart", async () => {
 	expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
 });
 
+// The same sockets and cables, but the kernel started the USB controllers in
+// another order. Recorded on an Orange Pi 5 Plus and a ROCK 5B+.
+describe.each([
+	["every bus keeps its number", {}],
+	["two bus numbers trade places", { 5: 3, 3: 5 }],
+	["only the chosen cameras' bus has another number", { 5: 6 }],
+	["the chosen cameras' bus has the number of a third one", { 5: 7, 7: 5 }],
+] as const)("the device reboots and %s", (_how, buses) => {
+	const farTwin = camera("TWIN", "3-1", "INSET");
+	const farMainTwin = camera("MAIN TWIN", "3-2", "MAIN");
+	const reboot = async () => {
+		await ceraUiRestarts();
+		sockets.clear();
+		rebooted = buses;
+	};
+	const chosen = [["MAIN"], ["INSET"]];
+
+	test.each([
+		["with the numbers they had", 1, 2, 3, 4],
+		["with the numbers of their twins", 4, 3, 2, 1],
+	])(
+		"the chosen cameras go on air, %s",
+		async (_which, mainAt, insetAt, twinAt, mainTwinAt) => {
+			await plug(main(1), inset(2), farTwin(3), farMainTwin(4));
+			await reboot();
+			await plug(
+				main(mainAt),
+				inset(insetAt),
+				farTwin(twinAt),
+				farMainTwin(mainTwinAt),
+			);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(chosen);
+			expect(await source()).toBe(`video${mainAt}`);
+			expect(previewOf(`video${mainAt}`)).toBe(`video${mainAt}`);
+		},
+	);
+
+	test("they go on air when their twins are long gone", async () => {
+		await plug(main(1), inset(2), farTwin(3), farMainTwin(4));
+		await plug(main(1), inset(2));
+		await reboot();
+		await plug(main(1), inset(2));
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(chosen);
+	});
+
+	test("they go on air when their twins were added while the device was off", async () => {
+		await reboot();
+		await plug(farMainTwin(3), farTwin(4), main(1), inset(2));
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(chosen);
+	});
+
+	test("their twins do not go on air while they are away", async () => {
+		await plug(main(1), inset(2), farTwin(3), farMainTwin(4));
+		await reboot();
+		await plug(farMainTwin(1), farTwin(2));
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(mainOnAir).toEqual([]);
+		await plug(farMainTwin(1), farTwin(2), main(6), inset(7));
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(chosen);
+	});
+});
+
 test("a twin seen before a restart is still told apart after it", async () => {
 	await plug(main(1), inset(2), twin(3), mainTwin(4));
 	await ceraUiRestarts();
@@ -779,8 +874,7 @@ describe("a twin of the second camera is first plugged in during the stream", ()
 });
 
 test("a settings file from before CeraUI kept the USB port does not get in the way", async () => {
-	for (const seen of getConfig().last_seen_devices ?? [])
-		delete seen.physicalGroupId;
+	for (const seen of getConfig().last_seen_devices ?? []) delete seen.usbPort;
 	saveConfig();
 	await plug(main(1), mainTwin(4));
 	await plug(other(1), mainTwin(4));
@@ -869,6 +963,15 @@ describe.each([
 		);
 	},
 );
+
+test("a camera moved to another USB port is still followed when its old row is listed once more", async () => {
+	const cameras = [elsewhere.main(8), elsewhere.inset(9)];
+	await plugWhileEngineLists([main(1), inset(2), ...cameras], cameras);
+	await plug(...cameras);
+
+	expect(await start()).toMatchObject({ success: true });
+	expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+});
 
 describe("a running stream lost its second camera and its twin is there", () => {
 	beforeEach(async () => {

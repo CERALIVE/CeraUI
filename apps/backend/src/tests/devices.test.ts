@@ -19,6 +19,7 @@ import {
 	fromEngineDevice,
 } from "../modules/streaming/devices.ts";
 import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 function makeDeps(
 	overrides: Partial<DeviceRegistryDeps> = {},
@@ -303,6 +304,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	const main = (number: number) => camera(number, "MAIN", "5-1");
 	const second = (number: number) => camera(number, "SECOND", "5-2");
 	let saved: object;
+	let ports: ReturnType<typeof usbSockets>;
 	let listed: ReturnType<typeof camera>[] | null;
 	let registry: ReturnType<typeof createDeviceRegistry>;
 	const shown: string[] = [];
@@ -312,6 +314,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	};
 
 	beforeEach(async () => {
+		ports = usbSockets();
 		const config = getConfig();
 		saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
 		Object.assign(config, {
@@ -345,6 +348,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	});
 	afterEach(() => {
 		mock.restore();
+		ports.close();
 		setLifecycleIndicatorDepsForTest(null);
 		Object.assign(getConfig(), saved);
 	});
@@ -377,7 +381,11 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	});
 
 	test("its twin on its number is not the main one detected again", async () => {
-		getConfig().twin_cameras = { "usb:MAIN": "usb:5-1" };
+		getConfig().twin_cameras = { "usb:MAIN": "fc880000.usb-1" };
+		ports.plug([
+			"platform/fc880000.usb/usb5/5-1",
+			"platform/fc880000.usb/usb5/5-4",
+		]);
 		const twin = (number: number) => camera(number, "MAIN", "5-4");
 		await scan(twin(3));
 		await scan(twin(1));

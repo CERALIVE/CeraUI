@@ -193,9 +193,10 @@ export const lastSeenDeviceSchema = z.object({
 	// without it, deduping the list would strand a `config.source` still holding
 	// a retired path. Additive + optional: an older config parses unchanged.
 	previousIds: z.array(z.string()).optional(),
-	// The USB port it was last on, as the engine names it. Says which camera a
-	// saved identity means once a second one reports the same (`twin_cameras`).
-	physicalGroupId: z.string().optional(),
+	// The USB port it was last on, by a name that survives a reboot (`usbPort` in
+	// camera-identity.ts). Says which camera a saved identity means once a second
+	// one reports the same (`twin_cameras`).
+	usbPort: z.string().optional(),
 });
 
 export type LastSeenDevice = z.infer<typeof lastSeenDeviceSchema>;

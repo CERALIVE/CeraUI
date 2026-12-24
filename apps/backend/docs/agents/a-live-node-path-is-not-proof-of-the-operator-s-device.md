@@ -105,10 +105,16 @@ whichever twin was plugged in: with the chosen camera away, `config.source` move
 onto its twin and stayed there.
 
 - **`tellTwinsApart` gives each its own identity**, where CeraUI takes in the device
-  list: once two devices with one `stable_id` are listed together on two different
-  `physical_group_id` ports, each is named `<stable_id>@<port>`, as the engine
-  itself names a camera without a serial. Every rule above, the Lost row, the saved
+  list: once two devices with one `stable_id` are listed together on two different USB
+  ports, each is named `<stable_id>@<port>`. Every rule above, the Lost row, the saved
   format and orientation and the second camera of a layout then work unchanged.
+- **Never save `physical_group_id`.** Its `usb:5-1` starts with a bus number, and the
+  kernel hands those out in the order the USB controllers start. On an Orange Pi 5
+  Plus two of them traded places between two boots, so the saved name moved to the
+  other camera. `usbPort` in `camera-identity.ts` turns it into the controller's
+  address and the ports behind it (`fc880000.usb-1`), read from where
+  `/sys/bus/usb/devices/5-1` points. It leaves out `xhci-hcd.9.auto`, whose number
+  changes too. Comparing two rows of one list by `physical_group_id` is fine.
 - One camera listed under its old and its new number has one port, so it is not
   taken for two.
 - `twin_cameras` in `config.json` keeps this for good, with the port of the camera
@@ -127,7 +133,8 @@ onto its twin and stayed there.
   to be chosen again.
 
 Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,
-previews, a restart, hotplug and a restoration, for both cameras of a layout).
+previews, a restart, reboots with other bus numbers, hotplug and a restoration, for
+both cameras of a layout) and `tests/usb-port.test.ts` (places recorded on boards).
 
 The second camera of a layout follows the same rules, with its anchor inside the
 saved composition: [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).

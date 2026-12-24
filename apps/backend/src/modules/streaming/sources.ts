@@ -74,7 +74,7 @@ import { getConfig, saveConfig } from "../config.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { clearHdmiSignalErrorOnRecovery } from "../system/hdmi-signal-notification.ts";
 import type { EngineAudioDevice } from "./audio-naming.ts";
-import { currentStableId, deviceStableId } from "./camera-identity.ts";
+import { currentStableId, deviceStableId, usbPort } from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
 	getLastCapabilities,
@@ -1286,6 +1286,7 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
 	if (device.media_class !== "video") return undefined;
 	const pipelineId = deviceKindToPipelineId(device.kind);
 	if (pipelineId === undefined) return undefined;
+	const port = usbPort(device.physical_group_id);
 	return {
 		id: device.input_id,
 		displayName: device.display_name,
@@ -1293,9 +1294,7 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
 		pipelineId,
 		devicePath: device.device_path,
 		...(device.stable_id !== undefined ? { stableId: device.stable_id } : {}),
-		...(device.physical_group_id !== undefined
-			? { physicalGroupId: device.physical_group_id }
-			: {}),
+		...(port !== undefined ? { usbPort: port } : {}),
 	};
 }
 
@@ -1304,9 +1303,9 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
  *
  * Several models report one serial for every unit, so with one of two such
  * cameras unplugged its identity names the other. Once both are listed together,
- * on different USB ports, each carries its port as well, as the engine does for a
- * camera without a serial. One camera can be listed twice, under its old and its
- * new number, but it has one port. A row whose port is not known has no identity.
+ * on different USB ports, each carries its port as well (see `usbPort`). One camera
+ * can be listed twice, under its old and its new number, but it has one port. A row
+ * whose port is not known has no identity.
  *
  * Kept for good in `twin_cameras`, with the port of the camera everything saved
  * so far is about: the only one CeraUI knew by that identity.
@@ -1316,18 +1315,21 @@ function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
 	const twins = { ...config.twin_cameras };
 	const ports = new Map<string, string>();
 	for (const device of devices) {
-		const { stable_id: id, physical_group_id: port } = device;
-		if (device.media_class !== "video" || !id || !port || id in twins) continue;
+		const id = device.stable_id;
+		if (device.media_class !== "video" || !id || id in twins) continue;
+		const port = usbPort(device.physical_group_id);
+		if (port === undefined) continue;
 		if ((ports.get(id) ?? port) === port) {
 			ports.set(id, port);
 			continue;
 		}
 		const known =
-			config.last_seen_devices?.find((d) => d.stableId === id)
-				?.physicalGroupId ??
+			config.last_seen_devices?.find((d) => d.stableId === id)?.usbPort ??
 			// A settings file from before CeraUI kept the port has the number only.
-			devices.find((d) => d.input_id === config.source && d.stable_id === id)
-				?.physical_group_id;
+			usbPort(
+				devices.find((d) => d.input_id === config.source && d.stable_id === id)
+					?.physical_group_id,
+			);
 		twins[id] = known ?? "";
 		config.twin_cameras = twins;
 		logger.info("sources: two cameras report one identity", { id, known });
