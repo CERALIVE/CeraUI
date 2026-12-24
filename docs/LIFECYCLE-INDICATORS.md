@@ -68,6 +68,11 @@ poll succeeds — see `apps/backend/AGENTS.md` → SIGUSR2 UDEV HOTPLUG HOOK.
 passes the active source ID and device list to `reportActiveVideoSource` in
 `apps/backend/src/modules/streaming/lifecycle-indicators.ts`. Losing the active
 source while streaming raises a persistent notification.
+An empty list is treated as unknown, except when it is the engine's own answer
+and the engine listed the active source earlier in the same stream with no
+unavailable scan since: that is the only listed device being unplugged.
+No video-source report is made while the stream is stopping, because Stop closes
+the camera before discovery lists it again.
 `apps/frontend/src/main/live/LiveCockpit.svelte:412` shows the
 `active-source-lost-banner`. When the same active source reappears in the
 device list, a five-second warning replaces the notification and asks the

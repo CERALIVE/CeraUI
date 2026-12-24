@@ -127,6 +127,7 @@ export function setLifecycleIndicatorDepsForTest(
 export function resetLifecycleIndicatorState(): void {
 	indicatorStates.clear();
 	lostVideoSources.clear();
+	engineListedSource = undefined;
 }
 
 type IndicatorState = "ok" | "bad";
@@ -135,6 +136,7 @@ type IndicatorState = "ok" | "bad";
 // (ok→bad or bad→ok) emits, which is exactly the dedupe contract.
 const indicatorStates = new Map<LifecycleIndicator, IndicatorState>();
 const lostVideoSources = new Set<string>();
+let engineListedSource: string | undefined;
 
 /**
  * Core emit-on-transition machine. `isStreaming` gates every indicator — an
@@ -202,24 +204,35 @@ export function evaluateIndicator(
 
 /**
  * Indicator 1 — active video source disconnected mid-stream. Bad iff the applied
- * source id is set, the device set has been reported (non-empty — an empty list
- * is the pre-first-scan state, not a loss), and the applied id is absent from it.
+ * source id is set and absent from the reported device set. An empty set is
+ * unknown (startup, reconnect, engine unavailable) unless the engine itself
+ * listed that source earlier in this stream without an unavailable scan since.
  */
 export function reportActiveVideoSource(p: {
 	isStreaming: boolean;
 	activeSourceId: string | undefined;
 	presentSourceIds: readonly string[];
+	engineListed?: boolean;
 }): void {
 	const activeSourceId = p.activeSourceId;
 	if (!p.isStreaming) {
 		lostVideoSources.clear();
+		engineListedSource = undefined;
 		evaluateIndicator("active-source-lost", false, false);
 		return;
 	}
 	// Switching away retracts the warning silently. An empty scan is unknown.
 	if (activeSourceId === undefined || !lostVideoSources.has(activeSourceId))
 		evaluateIndicator("active-source-lost", false, false);
-	if (p.presentSourceIds.length === 0) return;
+	if (!p.engineListed) engineListedSource = undefined;
+	else if (
+		activeSourceId !== undefined &&
+		p.presentSourceIds.includes(activeSourceId)
+	)
+		engineListedSource = activeSourceId;
+	const lastDeviceLeft =
+		activeSourceId !== undefined && engineListedSource === activeSourceId;
+	if (p.presentSourceIds.length === 0 && !lastDeviceLeft) return;
 	for (const id of lostVideoSources) {
 		if (!p.presentSourceIds.includes(id)) continue;
 		lostVideoSources.delete(id);
