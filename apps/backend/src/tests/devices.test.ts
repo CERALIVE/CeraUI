@@ -267,6 +267,7 @@ describe("device registry", () => {
 			isStreaming: true,
 			activeSourceId: "/dev/video63",
 			presentSourceIds: ["/dev/video0"],
+			engineListed: false,
 		});
 	});
 });

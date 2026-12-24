@@ -55,6 +55,7 @@ import {
 import { releasesV4l2Node } from "./held-devices.ts";
 import { reportActiveVideoSource } from "./lifecycle-indicators.ts";
 import { applyOnboardVideoDisplayRule } from "./onboard-display-names.ts";
+import { getStreamLifecycleState } from "./stream-lifecycle-status.ts";
 import { getConfiguredEngine } from "./streaming-engine.ts";
 import { getStreamingProcesses } from "./streamloop/process-runner.ts";
 
@@ -115,6 +116,11 @@ export interface DeviceRegistryDeps {
 	pollMs: number;
 	signalRecheckMs: number;
 	logger: Pick<typeof defaultLogger, "debug" | "warn" | "error">;
+}
+
+interface DeviceScan {
+	devices: CaptureDevice[];
+	engineListed: boolean;
 }
 
 export interface DeviceRegistry {
@@ -478,7 +484,7 @@ export function createDeviceRegistry(
 		);
 	}
 
-	async function scan(): Promise<CaptureDevice[]> {
+	async function observe(): Promise<DeviceScan> {
 		const engineDevices = await deps.getEngineDevices();
 		if (engineDevices !== null) {
 			// Engine reachable → authoritative source (engine ids + typed kinds).
@@ -488,10 +494,14 @@ export function createDeviceRegistry(
 				engineWasReachable = true;
 				reconcileSelectedInput(engineDevices);
 			}
-			return engineDevices;
+			return { devices: engineDevices, engineListed: true };
 		}
 		engineWasReachable = false;
-		return v4l2Scan();
+		return { devices: await v4l2Scan(), engineListed: false };
+	}
+
+	async function scan(): Promise<CaptureDevice[]> {
+		return (await observe()).devices;
 	}
 
 	function getMessage(): DevicesMessage {
@@ -502,8 +512,8 @@ export function createDeviceRegistry(
 		};
 	}
 
-	function applyAndBroadcast(next: CaptureDevice[]): DevicesMessage {
-		devices = next;
+	function applyAndBroadcast(next: DeviceScan): DevicesMessage {
+		devices = next.devices;
 		const message = getMessage();
 		const serialized = JSON.stringify(message);
 		if (serialized !== lastSerialized) {
@@ -524,17 +534,21 @@ export function createDeviceRegistry(
 		// set WHILE streaming raises a persistent notification (the idle
 		// SourceSection banner never mounts live, so this was previously silent).
 		// Evaluated on every apply (not just a set change) so a re-plug clears it.
-		deps.reportActiveVideoSource({
-			isStreaming: deps.isStreaming(),
-			activeSourceId: activeInput ?? deps.getSelectedVideoInput(),
-			presentSourceIds: devices.map((d) => d.input_id),
-		});
+		// Stop closes the camera before discovery lists it again: not a loss.
+		if (getStreamLifecycleState() !== "stopping") {
+			deps.reportActiveVideoSource({
+				isStreaming: deps.isStreaming(),
+				activeSourceId: activeInput ?? deps.getSelectedVideoInput(),
+				presentSourceIds: devices.map((d) => d.input_id),
+				engineListed: next.engineListed,
+			});
+		}
 		return message;
 	}
 
 	async function rescan(): Promise<DevicesMessage> {
 		try {
-			return applyAndBroadcast(await scan());
+			return applyAndBroadcast(await observe());
 		} catch (err) {
 			deps.logger.warn("device discovery: scan failed", { err });
 			return getMessage();
@@ -544,16 +558,16 @@ export function createDeviceRegistry(
 	async function switchInput(inputId: string): Promise<SwitchInputOutput> {
 		const started = deps.now();
 		// Re-scan fresh so a device yanked since the last broadcast is caught.
-		let fresh: CaptureDevice[];
+		let observed: DeviceScan;
 		try {
-			fresh = await scan();
+			observed = await observe();
 		} catch (err) {
 			deps.logger.error("device switch: rescan failed", { err });
 			return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
 		}
-		applyAndBroadcast(fresh);
+		applyAndBroadcast(observed);
 
-		const target = fresh.find((d) => d.input_id === inputId);
+		const target = observed.devices.find((d) => d.input_id === inputId);
 		if (!target) {
 			return {
 				success: false,
@@ -577,7 +591,7 @@ export function createDeviceRegistry(
 
 		activeInput = inputId;
 		const gap_ms = Math.max(0, Math.round(deps.now() - started));
-		applyAndBroadcast(fresh);
+		applyAndBroadcast(observed);
 		return { success: true, active_input: inputId, gap_ms };
 	}
 
