@@ -147,6 +147,20 @@ also covers its component tree, including component-local TypeScript configs;
 therefore a change to an inherited compiler option invalidates the affected
 cache before packaging.
 
+### Compressed SPA files [EXISTS; host-tested]
+
+The production frontend build writes a gzip copy (`<file>.gz`) beside every text
+file of 1 KiB or more in `dist/public` (`apps/frontend/vite.compress.ts`), after
+the service worker is generated, so the copies are not in its precache list. The
+backend sends the copy to a browser that accepts gzip and the plain file to
+everyone else, including byte-range requests. It is gzip only because browsers
+do not offer Brotli over plain HTTP.
+
+Files under `assets/` have a content hash in their name and are served as
+immutable for a year. Everything else, `index.html` and `sw.js` included, is
+served with `no-cache`, so a browser asks for it again on every load. The copies
+add about 1.2 MB to the installed SPA.
+
 ## Versioning
 
 CeraUI uses **Calendar Versioning (CalVer)** with automatic version detection.

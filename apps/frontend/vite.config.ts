@@ -9,6 +9,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 import { BUILD_BRAND } from "./brand.config.ts";
 import { generateUniqueVersion, pwaConfig } from "./pwa.config.ts";
+import { precompressPlugin } from "./vite.compress.ts";
 import {
 	compactPlainMessages,
 	devOnlyI18nNamespacePlugin,
@@ -113,6 +114,10 @@ export default defineConfig(({ mode }) => {
 			spaSourcemapRelocationPlugin({
 				outDir: SPA_OUT_DIR,
 				mapDir: SPA_MAP_DIR,
+				enabled: mode === "production",
+			}),
+			precompressPlugin({
+				outDir: SPA_OUT_DIR,
 				enabled: mode === "production",
 			}),
 		],
