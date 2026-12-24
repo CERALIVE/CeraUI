@@ -17,6 +17,8 @@ export interface CaptureResilienceDeps {
 	readonly sources: () => readonly StreamSource[];
 	/** The running stream reads a network input, for engines that do not say so. */
 	readonly networkInput: () => boolean;
+	/** What the operator chose: the source and the second camera of a composition. */
+	readonly selectedInputs?: () => readonly string[];
 	readonly notify: typeof notificationBroadcast;
 	readonly removeNotification: (name: string) => void;
 	readonly emitEvent?: typeof emitEvent;
@@ -32,6 +34,13 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 	return {
 		sources: () => getSourcesMessage().sources,
 		networkInput: () => isNetworkSourceSelected(getConfig()),
+		selectedInputs: () => {
+			const { selected_video_input, source, composition } = getConfig();
+			return [
+				selected_video_input ?? source,
+				composition?.secondary_input_id,
+			].filter((id) => id !== undefined);
+		},
 		notify: notificationBroadcast,
 		removeNotification: notificationRemove,
 		emitEvent,
@@ -49,6 +58,8 @@ let deps = defaultDeps();
 /** Each standing notice and the text it shows now. */
 const standing = new Map<string, string>();
 const lostInputs = new Map<string, string>();
+/** Every input that has been live in this stream, with the name it had then. */
+const seenLive = new Map<string, string | undefined>();
 let standbySince: number | undefined;
 let networkReturns = false;
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
@@ -64,10 +75,10 @@ function raise(
 	key: string,
 	params?: { name: string; activeCamera: string },
 ): void {
-	if (standing.get(name) === key) return;
+	if (standing.get(name) === message) return;
 	// Taken down first: the sender may drop a second text for a name already shown.
 	retract(name);
-	standing.set(name, key);
+	standing.set(name, message);
 	deps.notify(name, "warning", message, 0, true, true, true, key, params);
 }
 
@@ -80,6 +91,7 @@ function retractAll(): void {
 	clearStandbyTimer();
 	standbySince = undefined;
 	lostInputs.clear();
+	seenLive.clear();
 	for (const name of [...standing.keys()]) retract(name);
 }
 
@@ -90,10 +102,10 @@ export function setCaptureResilienceDepsForTest(
 	deps = { ...defaultDeps(), ...next };
 }
 
-function nameFor(
+function cameraFor(
 	id: string,
 	sources: readonly StreamSource[],
-): string | undefined {
+): { readonly id: string; readonly displayName: string } | undefined {
 	const matches = sources.filter(
 		(row) =>
 			row.origin === "capture" &&
@@ -101,7 +113,7 @@ function nameFor(
 	);
 	const match = matches[0];
 	return matches.length === 1 && match?.origin === "capture"
-		? match.displayName
+		? match
 		: undefined;
 }
 
@@ -137,8 +149,15 @@ export function noteCaptureStatus(
 	if (capture === undefined) return;
 	const sources = deps.sources();
 	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
-	const activeCamera =
-		activeId === undefined ? undefined : nameFor(activeId, sources);
+	for (const id of capture.live_inputs)
+		seenLive.set(id, cameraFor(id, sources)?.displayName ?? seenLive.get(id));
+	// An unplugged camera leaves the source list and another can take its id, so the
+	// name it had while live, or when it was reported lost, comes first.
+	const nameFor = (id: string) =>
+		seenLive.get(id) ??
+		lostInputs.get(id) ??
+		cameraFor(id, sources)?.displayName;
+	const activeCamera = activeId === undefined ? undefined : nameFor(activeId);
 	for (const [id, name] of lostInputs) {
 		if (!capture.live_inputs.includes(id)) continue;
 		lostInputs.delete(id);
@@ -149,10 +168,16 @@ export function noteCaptureStatus(
 	}
 	const lost = new Set<string>();
 	if (capture.state !== "standby" && activeCamera !== undefined) {
-		for (const degraded of capture.degraded_inputs) {
-			const name = nameFor(degraded.input_id, sources);
-			if (name === undefined || degraded.input_id === activeId) continue;
-			const id = `capture-input-lost:${degraded.input_id}`;
+		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
+		const selected = deps.selectedInputs().map(currentId);
+		for (const { input_id } of capture.degraded_inputs) {
+			const name = nameFor(input_id);
+			if (name === undefined || input_id === activeId) continue;
+			// The engine also lists what it only probed, such as HDMI without a signal.
+			// That is a loss only for a camera the operator is counting on.
+			if (!seenLive.has(input_id) && !selected.includes(currentId(input_id)))
+				continue;
+			const id = `capture-input-lost:${input_id}`;
 			lost.add(id);
 			raise(
 				id,
@@ -160,8 +185,8 @@ export function noteCaptureStatus(
 				"notifications.captureInputLost",
 				{ name, activeCamera },
 			);
-			if (!lostInputs.has(degraded.input_id)) {
-				lostInputs.set(degraded.input_id, name);
+			if (!lostInputs.has(input_id)) {
+				lostInputs.set(input_id, name);
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });
 			}
 		}

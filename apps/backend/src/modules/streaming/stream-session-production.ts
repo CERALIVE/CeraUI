@@ -78,6 +78,16 @@ function reportStreamEnded(
 	);
 }
 
+/** Unconditional: a restart may own the session by the time the import resolves,
+ * and the notices of the run that ended must still go. */
+function clearCaptureNotices(): void {
+	void import("./capture-resilience.ts")
+		.then(({ noteCaptureStatus }) => noteCaptureStatus(undefined, false))
+		.catch((error) =>
+			logger.warn("capture notices were not cleared", { error }),
+		);
+}
+
 export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	// Do not touch /run during module evaluation before WS bind. The boot
 	// guard owns retained evidence until initial reconciliation completes.
@@ -129,6 +139,9 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 			(state === "streaming" || state === "idle" || state === "reconciling")
 		)
 			recordEvent(() => emitEvent("stream_reconfigured", { outcome: state }));
+		// Every run ends here. A clear at the Stop press is too early: a frame still
+		// on its way would raise the notice again.
+		if (state === "idle") clearCaptureNotices();
 		// Settled again: a hub that reconnected meanwhile hears the profile now.
 		if (state === "idle" || state === "streaming")
 			recordEvent(() => reportActiveProfile());

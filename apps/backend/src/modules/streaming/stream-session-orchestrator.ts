@@ -2379,10 +2379,6 @@ export function createStreamSessionOrchestrator(
 			}
 		}
 		if (!ownsRun()) return unconfirmed;
-		const intentOwner = ownership.capture();
-		void import("./capture-resilience.ts").then(({ noteCaptureStatus }) => {
-			if (ownership.owns(intentOwner)) noteCaptureStatus(undefined, false);
-		});
 		// The browser submits immediately. Only the scoped producer can cut
 		// an admitted Apply; legacy gives it the full ordered transaction budget.
 		const cutsIntoChange =

@@ -74,6 +74,7 @@ beforeEach(() => {
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
 		networkInput: () => false,
+		selectedInputs: () => ["private-serial-0"],
 		now: () => now,
 		notify: () => {},
 		removeNotification: () => {},
@@ -132,6 +133,12 @@ test("stopping silently clears indicators and permits a later loss edge", () => 
 });
 
 test("input loss dedupes and each camera returns independently with product names", () => {
+	noteCaptureStatus(
+		status({
+			live_inputs: ["private-serial-0", "private-serial-1", "private-serial-2"],
+		}),
+		true,
+	);
 	noteCaptureStatus(lost(0, 2), true);
 	noteCaptureStatus(lost(0, 2), true);
 	noteCaptureStatus(
