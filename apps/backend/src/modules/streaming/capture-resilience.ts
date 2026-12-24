@@ -10,7 +10,11 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
-import { getSourcesMessage } from "./sources.ts";
+import {
+	currentStableId,
+	getSourcesMessage,
+	locateSecondCamera,
+} from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
@@ -61,8 +65,10 @@ const standing = new Map<string, string>();
 const lostInputs = new Map<string, string>();
 /** Every input that has been live in this stream, with the name it had then. */
 const seenLive = new Map<string, string | undefined>();
-/** The second camera of the saved layout, when this stream runs without it. */
-let leftOut: string | undefined;
+/** The saved layout and its second camera's name, when this stream runs without it. */
+let leftOut:
+	| { readonly layout: SavedComposition; readonly name: string }
+	| undefined;
 let standbySince: number | undefined;
 let networkReturns = false;
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
@@ -146,14 +152,13 @@ function longStandby(): void {
  * is away. The next status frame tells the operator, by the name the camera had
  * when it was last plugged in.
  */
-export function noteSecondCameraLeftOut({
-	secondary_stable_id: stableId,
-}: SavedComposition): void {
-	leftOut =
-		stableId === undefined
-			? undefined
-			: getConfig().last_seen_devices?.find((d) => d.stableId === stableId)
-					?.displayName;
+export function noteSecondCameraLeftOut(layout: SavedComposition): void {
+	const id =
+		layout.secondary_stable_id && currentStableId(layout.secondary_stable_id);
+	const name =
+		id &&
+		getConfig().last_seen_devices?.find((d) => d.stableId === id)?.displayName;
+	leftOut = name ? { layout, name } : undefined;
 }
 
 /** An absent capture block in a live partial frame is not recovery evidence. */
@@ -196,8 +201,14 @@ export function noteCaptureStatus(
 				{ name, activeCamera },
 			);
 		};
-		if (leftOut !== undefined && leftOut !== activeCamera)
-			raiseLost("capture-input-lost:second-camera", leftOut);
+		// The operator can have put it on air since. Its name does not say so: two
+		// cameras of one model can have the same.
+		if (
+			leftOut !== undefined &&
+			locateSecondCamera(leftOut.layout, sources)?.secondary_input_id !==
+				activeId
+		)
+			raiseLost("capture-input-lost:second-camera", leftOut.name);
 		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
 		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {

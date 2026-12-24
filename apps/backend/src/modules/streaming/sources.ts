@@ -894,12 +894,24 @@ export function resolveSourceIdentity(
 	).id;
 }
 
-/** The one live capture row carrying a given stable identity, if any. */
+/**
+ * The one live capture row carrying a given stable identity, if any. Two rows not
+ * known to share a USB port may be two cameras, so neither is the one.
+ */
 function findByStableId(
 	sources: readonly StreamSource[],
 	stableId: string,
 ): StreamSource | undefined {
-	return sources.find((s) => s.origin === "capture" && s.stableId === stableId);
+	const [row, ...others] = sources
+		.filter((s) => s.origin === "capture")
+		.filter((s) => s.stableId === stableId);
+	return others.every(
+		(other) =>
+			other.physicalGroupId !== undefined &&
+			other.physicalGroupId === row?.physicalGroupId,
+	)
+		? row
+		: undefined;
 }
 
 export interface SourceIdentityResolution {
@@ -920,7 +932,7 @@ export interface SourceIdentityResolution {
  * The short-circuit this replaces asked only whether the persisted path was
  * still live, never WHICH device answered to it — so a crossed drop/replug of
  * two cameras silently re-pointed a saved selection at the wrong one, and the
- * preview looked perfectly healthy while doing it. `anchorStableId` is the
+ * preview looked perfectly healthy while doing it. `savedStableId` is the
  * identity captured when the selection was WRITTEN, which is the only evidence
  * that survives the fold (afterwards several remembered devices legitimately
  * claim the same path, so `unambiguousStableId` refuses — correctly — to guess).
@@ -933,8 +945,9 @@ export function resolveSourceIdentityDetailed(
 	sourceId: string,
 	sources: readonly StreamSource[],
 	lastSeenDevices?: readonly LastSeenDevice[],
-	anchorStableId?: string,
+	savedStableId?: string,
 ): SourceIdentityResolution {
+	const anchorStableId = savedStableId && currentStableId(savedStableId);
 	const live = sources.find((s) => s.id === sourceId);
 	if (live !== undefined) {
 		if (anchorStableId === undefined) return { id: sourceId, takenOver: false };
@@ -1065,52 +1078,26 @@ export function resolveSelectionAnchor(
 }
 
 /**
- * Whether two cameras report one identity, as two of a model with one serial do:
- * now, or at any time since the saved layout named its camera. A launch record
- * can be older than that.
- */
-function identityShared(
-	stableId: string,
-	sources: readonly StreamSource[],
-): boolean {
-	const saved = getConfig().composition;
-	return (
-		(saved?.secondary_id_shared === true &&
-			saved.secondary_stable_id === stableId) ||
-		sources.filter(
-			(s) =>
-				s.origin === "capture" && s.lost !== true && s.stableId === stableId,
-		).length > 1
-	);
-}
-
-/**
  * A layout with the identity of the camera that has its second input's number
- * now, marked when another camera shares it: once this one is gone, it would
- * name the other.
+ * now.
  */
 export function identifySecondCamera(
 	composition: CompositionConfig,
 	sources: readonly StreamSource[],
 ): SavedComposition {
-	const stableId = resolveSelectionAnchor(
-		composition.secondary_input_id,
-		sources,
-	);
 	return {
 		...composition,
-		secondary_stable_id: stableId,
-		secondary_id_shared:
-			(stableId !== undefined && identityShared(stableId, sources)) ||
-			undefined,
+		secondary_stable_id: resolveSelectionAnchor(
+			composition.secondary_input_id,
+			sources,
+		),
 	};
 }
 
 /**
  * A layout with the number its second camera has now, by the rules the main
  * source follows; `undefined` when that camera is away and another one has its
- * number. A camera that is away keeps its number, and the engine refuses it. One
- * with a shared identity is used under the number it was chosen by, or not at all.
+ * number. A camera that is away keeps its number, and the engine refuses it.
  */
 export function locateSecondCamera(
 	composition: SavedComposition,
@@ -1119,16 +1106,9 @@ export function locateSecondCamera(
 	const { secondary_input_id: saved, secondary_stable_id: stableId } =
 		composition;
 	if (stableId === undefined) return composition;
-	const plugged = sources.filter((s) => s.lost !== true);
 	const { id, takenOver } = resolveSourceIdentityDetailed(
 		saved,
-		// Which of two cameras with one identity was meant, only the number says.
-		composition.secondary_id_shared || identityShared(stableId, plugged)
-			? plugged.filter(
-					(s) =>
-						s.id === saved || s.origin !== "capture" || s.stableId !== stableId,
-				)
-			: plugged,
+		sources.filter((s) => s.lost !== true),
 		undefined,
 		stableId,
 	);
@@ -1220,7 +1200,6 @@ export function noteStreamedSecondCamera(
 	)
 		return;
 	saved.secondary_stable_id = streamed.secondary_stable_id;
-	saved.secondary_id_shared = streamed.secondary_id_shared;
 	saveConfig();
 	broadcastConfig(getConfig());
 }
@@ -1313,7 +1292,83 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
 		pipelineId,
 		devicePath: device.device_path,
 		...(device.stable_id !== undefined ? { stableId: device.stable_id } : {}),
+		...(device.physical_group_id !== undefined
+			? { physicalGroupId: device.physical_group_id }
+			: {}),
 	};
+}
+
+/**
+ * The identity a camera has now that was saved as `stableId`, possibly before
+ * CeraUI met another camera with the same one (see `tellTwinsApart`).
+ */
+export function currentStableId(stableId: string): string {
+	const port = getConfig().twin_cameras?.[stableId];
+	return port === undefined ? stableId : `${stableId}@${port}`;
+}
+
+/**
+ * Give two cameras that report one identity an identity each.
+ *
+ * Several models report one serial for every unit, so with one of two such
+ * cameras unplugged its identity names the other. Once both are listed together,
+ * on different USB ports, each carries its port as well, as the engine does for a
+ * camera without a serial. One camera can be listed twice, under its old and its
+ * new number, but it has one port. A row whose port is not known has no identity.
+ *
+ * Kept for good in `twin_cameras`, with the port of the camera everything saved
+ * so far is about: the only one CeraUI knew by that identity.
+ */
+function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
+	const config = getConfig();
+	const twins = { ...config.twin_cameras };
+	const ports = new Map<string, string>();
+	for (const device of devices) {
+		const { stable_id: id, physical_group_id: port } = device;
+		if (device.media_class !== "video" || !id || !port || id in twins) continue;
+		if ((ports.get(id) ?? port) === port) {
+			ports.set(id, port);
+			continue;
+		}
+		const known =
+			config.last_seen_devices?.find((d) => d.stableId === id)
+				?.physicalGroupId ??
+			// A settings file from before CeraUI kept the port has the number only.
+			devices.find((d) => d.input_id === config.source && d.stable_id === id)
+				?.physical_group_id;
+		twins[id] = known ?? "";
+		config.twin_cameras = twins;
+		logger.info("sources: two cameras report one identity", { id, known });
+	}
+	return devices.map((device) => {
+		const { stable_id: id, physical_group_id: port, ...rest } = device;
+		if (device.media_class !== "video" || !id || !(id in twins)) return device;
+		return port
+			? { ...rest, stable_id: `${id}@${port}`, physical_group_id: port }
+			: rest;
+	});
+}
+
+/** Bring every saved identity up to date with `tellTwinsApart`. */
+function renameSavedTwins(): void {
+	const config = getConfig();
+	if (config.twin_cameras === undefined || captureWritePending()) return;
+	const { composition, oriented_output: output } = config;
+	const before = JSON.stringify(config);
+	const renamed = (id: string | undefined) => id && currentStableId(id);
+	config.source_stable_id = renamed(config.source_stable_id);
+	config.last_streamed_source_stable_id = renamed(
+		config.last_streamed_source_stable_id,
+	);
+	if (composition)
+		composition.secondary_stable_id = renamed(composition.secondary_stable_id);
+	if (output) {
+		output.camera = currentStableId(output.camera);
+		output.stable_id = renamed(output.stable_id);
+	}
+	if (JSON.stringify(config) === before) return;
+	saveConfig();
+	broadcastConfig(config);
 }
 
 /**
@@ -1683,7 +1738,8 @@ function commitEngineDevices(
 	current: () => boolean = () => true,
 ): void {
 	if (probe !== undefined) rememberEngineVideoDevices(probe.devices);
-	engineDeviceCache = [...devices];
+	engineDeviceCache = tellTwinsApart(devices);
+	renameSavedTwins();
 	engineViewSelectionToken = probe?.selectionToken ?? sourceSelectionToken;
 	recordObservedDevices(engineDeviceCache);
 	// Deliberately on EVERY commit, not only a changed one: a transient
@@ -1916,26 +1972,21 @@ export function reconcileConfiguredSourceIdentity(
 
 /**
  * Keep the saved layout on its second camera when that camera has another number
- * now, and mark its identity for good once two cameras are seen with it: as soon
- * as one of them is unplugged, nothing else tells them apart. Written in place:
- * the operator's layout is the same one, so an edit already under way on a page
- * stays valid (see `compositionRevision`).
+ * now. Written in place: the operator's layout is the same one, so an edit
+ * already under way on a page stays valid (see `compositionRevision`).
  */
 function reconcileSecondCamera(sources: readonly StreamSource[]): void {
 	const saved = getConfig().composition;
 	if (saved?.secondary_stable_id === undefined || captureWritePending()) return;
 	const from = saved.secondary_input_id;
 	const to = locateSecondCamera(saved, sources)?.secondary_input_id ?? from;
-	const shared = identityShared(saved.secondary_stable_id, sources);
-	if (to === from && shared === (saved.secondary_id_shared === true)) return;
+	if (to === from) return;
 	saved.secondary_input_id = to;
-	if (shared) saved.secondary_id_shared = true;
 	saveConfig();
 	broadcastConfig(getConfig());
-	logger.info("sources: the layout's second camera was seen again", {
+	logger.info("sources: the layout's second camera has a new number", {
 		from,
 		to,
-		shared,
 	});
 }
 

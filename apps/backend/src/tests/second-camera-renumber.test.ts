@@ -1,12 +1,12 @@
 /**
- * The second camera of a layout stays the same physical camera when it comes
- * back under another `/dev/video` number.
+ * The main and the second camera of a layout stay the same physical cameras when
+ * they come back under another `/dev/video` number.
  *
  * Real saves, Starts, live edits, hotplug refreshes and a restoration, against
  * an engine on a real socket that knows only the cameras plugged in now: it
  * opens the camera behind the number it is sent and refuses a number nobody has.
- * A camera whose identity another one shares is used under its own number, or not
- * at all.
+ * Two cameras with one identity are told apart by the USB port the engine
+ * reports, and one is never used in the other's place.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
@@ -36,6 +36,7 @@ import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts
 import { retireLostStreamSession } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
+import { defaultPreviewProxyDeps } from "../modules/ui/preview-proxy.ts";
 import {
 	setConfigProcedure,
 	streamingStartProcedure,
@@ -73,7 +74,7 @@ const CAPS: GetCapabilitiesResult = {
 };
 
 const camera =
-	(name: string, serial = name) =>
+	(name: string, usbPort: string, serial = name) =>
 	(number: number) =>
 		engineDevice(
 			`video${number}`,
@@ -81,10 +82,11 @@ const camera =
 			OSMO_MODES,
 			name,
 			`usb:2ca3:0023:${serial}`,
+			usbPort,
 		);
-const main = camera("MAIN");
-const inset = camera("INSET");
-const other = camera("OTHER");
+const main = camera("MAIN", "5-1");
+const inset = camera("INSET", "5-2");
+const other = camera("OTHER", "5-3");
 
 const commitStream = streamSessionProductionDeps.onStreamCommitted;
 
@@ -98,30 +100,53 @@ let plugged: ReturnType<typeof main>[];
 let stream: Awaited<ReturnType<typeof productionStream>>;
 /** The name of the second camera each accepted Start or live edit put on air. */
 let onAir: (string | undefined)[];
+/** The name of the main camera each accepted Start put on air. */
+let mainOnAir: (string | undefined)[];
 let sent: { secondary_input_id: string }[];
 /** The text of every camera notice on screen. */
 const shown = new Map<string, string>();
 
 const second = (params: Record<string, unknown> | undefined) =>
 	params?.composition as { secondary_input_id: string } | undefined;
+const nameOf = (id: unknown) =>
+	plugged.find((row) => row.input_id === id)?.display_name;
 const open = (params: Record<string, unknown> | undefined) => {
 	const layout = second(params);
 	if (layout === undefined) return true;
 	sent.push(layout);
-	return plugged.some((row) => row.input_id === layout.secondary_input_id);
+	return nameOf(layout.secondary_input_id) !== undefined;
 };
 const record = (params: Record<string, unknown> | undefined) =>
-	onAir.push(
-		plugged.find((row) => row.input_id === second(params)?.secondary_input_id)
-			?.display_name,
-	);
+	onAir.push(nameOf(second(params)?.secondary_input_id));
 
 /** The cameras plugged in from now on, as a hotplug reports them. */
 async function plug(...cameras: typeof plugged): Promise<void> {
+	await plugWhileEngineLists(cameras, cameras);
+}
+/**
+ * CeraUI's own scan sees numbers and names. The rest is the engine's to say, whose
+ * list can still be the one from before, or not come.
+ */
+async function plugWhileEngineLists(
+	listed: typeof plugged | undefined,
+	cameras: typeof plugged,
+): Promise<void> {
 	plugged = cameras;
-	await sources.refreshSourcesForHotplug(cameras, {
-		fetchEngineDevices: async () => ({ devices: cameras }) as never,
-	});
+	await sources.refreshSourcesForHotplug(
+		cameras.map(({ input_id, device_path, display_name }) => ({
+			input_id,
+			device_path,
+			display_name,
+			media_class: "video",
+			kind: "usb",
+		})),
+		{
+			fetchEngineDevices: async () => {
+				if (listed === undefined) throw new Error("the engine is away");
+				return { devices: listed } as never;
+			},
+		},
+	);
 }
 
 const context = () => ({ context: makeRpcContext() });
@@ -136,6 +161,7 @@ const saved = async () =>
 
 beforeEach(async () => {
 	onAir = [];
+	mainOnAir = [];
 	sent = [];
 	shown.clear();
 	setCaptureResilienceDepsForTest({
@@ -158,11 +184,17 @@ beforeEach(async () => {
 		peer: { receipts: true, features: FEATURES, devices: () => plugged },
 	});
 	stream.peer.handleStart((params, answer, refuse) => {
+		const mainId = params?.input_id;
+		if (nameOf(mainId) === undefined)
+			return refuse("no_signal", {
+				capture_causes: [{ device: String(mainId), cause: "no_signal" }],
+			});
 		if (!open(params)) {
 			const cause = "secondary-unavailable";
 			const device = second(params)?.secondary_input_id;
 			return refuse(cause, { capture_causes: [{ device, cause }] });
 		}
+		mainOnAir.push(nameOf(mainId));
 		record(params);
 		answer();
 	});
@@ -357,12 +389,12 @@ async function switchProfile(): Promise<string> {
 	}
 }
 
-/** The engine's next status frame, with only the main camera live. */
-const mainIsLive = () =>
+/** The engine's next status frame, with only the main input live. */
+const mainIsLive = (id = "video1") =>
 	noteCaptureStatus(
 		captureStatusSchema.parse({
 			state: "live",
-			live_inputs: ["video1"],
+			live_inputs: [id],
 			degraded_inputs: [],
 			failover_rate_policy: "retime",
 		}),
@@ -401,6 +433,55 @@ describe.each([
 	});
 });
 
+describe("two cameras of one model, with the main one alone after an engine failure", () => {
+	const POCKET = "Osmo Pocket 3";
+	const restored = async (
+		left: ReturnType<typeof camera>,
+		right: ReturnType<typeof camera>,
+		alone: ReturnType<typeof camera>,
+	) => {
+		await plug(left(1), right(2));
+		expect(await save({ source: "video1" })).toMatchObject({ success: true });
+		expect(
+			await save({ composition_patch: { secondary_input_id: "video2" } }),
+		).toMatchObject({ success: true });
+		expect(await start()).toMatchObject({ success: true });
+		await plug(alone(1));
+		expect(await engineDies()).toBe("recovered");
+	};
+
+	test("the operator is told, also when both have the same name", async () => {
+		const left = camera(POCKET, "5-1", "LEFT");
+		await restored(left, camera(POCKET, "5-2", "RIGHT"), left);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([
+			`Camera ${POCKET} lost \u2014 streaming continues on ${POCKET}`,
+		]);
+	});
+
+	test("the operator is told which of two with one serial it was", async () => {
+		// The engine numbers two cameras of one name while both are plugged in.
+		await restored(
+			camera(`${POCKET} #1`, "5-1", "POCKET"),
+			camera(`${POCKET} #2`, "5-2", "POCKET"),
+			camera(POCKET, "5-1", "POCKET"),
+		);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([
+			`Camera ${POCKET} #2 lost \u2014 streaming continues on ${POCKET}`,
+		]);
+	});
+
+	test("once the operator puts that camera on air, it is not called lost", async () => {
+		const left = camera(POCKET, "5-1", "LEFT");
+		const right = camera(POCKET, "5-2", "RIGHT");
+		await restored(left, right, left);
+		await plug(left(1), right(5));
+		mainIsLive("video5");
+		expect([...shown.values()]).toEqual([]);
+	});
+});
+
 test("a recovery the engine refuses the second camera of says that the camera is lost", async () => {
 	expect(await start()).toMatchObject({ success: true });
 	await plug(main(1));
@@ -412,25 +493,27 @@ test("a recovery the engine refuses the second camera of says that the camera is
 });
 
 // Some models report one serial for every unit, so either can be the saved one.
-const twin = camera("TWIN", "INSET");
+const twin = camera("TWIN", "5-4", "INSET");
 
-test.each([
-	["plugged in when it was chosen", [main(1), inset(2), twin(3)], [twin(3)]],
-	["plugged in later", [main(1), inset(2)], [twin(3), inset(5)]],
-] as const)(
-	"a camera with the same serial, %s, is never sent in its place",
-	async (_when, chosen, after) => {
-		await plug(...chosen);
-		expect(
-			await save({ composition_patch: { secondary_input_id: "video2" } }),
-		).toMatchObject({ success: true });
-		await plug(main(1), ...after);
+test("a camera with the same serial, plugged in when it was chosen, is never sent in its place", async () => {
+	await plug(main(1), inset(2), twin(3));
+	expect(
+		await save({ composition_patch: { secondary_input_id: "video2" } }),
+	).toMatchObject({ success: true });
+	await plug(main(1), twin(3));
 
-		expect(await start()).toMatchObject({ success: false });
-		expect(onAir).toEqual([]);
-		expect((await saved())?.secondary_input_id).toBe("video2");
-	},
-);
+	expect(await start()).toMatchObject({ success: false });
+	expect(onAir).toEqual([]);
+	expect((await saved())?.secondary_input_id).toBe("video2");
+});
+
+test("a camera with the same serial, plugged in later, does not keep it from being followed", async () => {
+	await plug(main(1), twin(3), inset(5));
+
+	expect((await saved())?.secondary_input_id).toBe("video5");
+	expect(await start()).toMatchObject({ success: true });
+	expect(onAir).toEqual(["INSET"]);
+});
 
 /** Runs what follows a confirmed stream, which the harness leaves out, and resolves once it is done. */
 function bookkeeping(): Promise<void> {
@@ -499,15 +582,293 @@ describe.each(Object.entries(SEEN_TOGETHER))("%s", (_case, prepare) => {
 	});
 });
 
-test("what CeraUI reads back after a restart still says that a twin was seen", async () => {
-	await plug(main(1), inset(2), twin(3));
+const mainTwin = camera("MAIN TWIN", "5-5", "MAIN");
+const source = async () => (await Bun.file(getConfigFilePath()).json()).source;
+/** The number an idle preview of `id` opens. */
+const previewOf = (id: string) =>
+	defaultPreviewProxyDeps().resolvePreviewInputId(id);
+/** CeraUI starts again and knows what its settings file says. */
+async function ceraUiRestarts(): Promise<void> {
+	sources.resetEngineDeviceCache();
+	const { last_seen_devices, twin_cameras } = runtimeConfigSchema.parse(
+		await Bun.file(getConfigFilePath()).json(),
+	);
+	Object.assign(getConfig(), { last_seen_devices, twin_cameras });
+}
 
-	const file = await Bun.file(getConfigFilePath()).json();
-	expect(runtimeConfigSchema.parse(file).composition).toMatchObject({
-		secondary_input_id: "video2",
-		secondary_id_shared: true,
+test("a twin that has its number after a restart is told apart", async () => {
+	await ceraUiRestarts();
+	await plug(mainTwin(1), twin(2), main(6), inset(7));
+
+	expect(await start()).toMatchObject({ success: true });
+	expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+});
+
+test("a twin seen before a restart is still told apart after it", async () => {
+	await plug(main(1), inset(2), twin(3), mainTwin(4));
+	await ceraUiRestarts();
+	await plug(twin(3), mainTwin(4));
+
+	expect(await start()).toMatchObject({ success: false });
+	expect(await source()).toBe("video1");
+	expect((await saved())?.secondary_input_id).toBe("video2");
+	await plug(main(6), inset(7));
+	expect(await start()).toMatchObject({ success: true });
+	expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+});
+
+describe.each([
+	["plugged in later", false],
+	["plugged in when it was chosen", true],
+] as const)("the main camera has a twin, %s", (_when, chosenAgain) => {
+	beforeEach(async () => {
+		await plug(main(1), inset(2), mainTwin(3));
+		if (chosenAgain)
+			expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	});
+
+	test("while the chosen camera is away, a Start does not put the twin on air", async () => {
+		await plug(inset(2), mainTwin(3));
+
+		const started = await start();
+		expect(mainOnAir).toEqual([]);
+		expect(started).toMatchObject({ success: false });
+		expect(await source()).toBe("video1");
+	});
+
+	test("while the chosen camera is away, a preview does not open the twin", async () => {
+		await plug(inset(2), mainTwin(3));
+		expect(previewOf("video1")).toBe("video1");
+		await plug(other(1), inset(2), mainTwin(3));
+		expect(previewOf("video1")).toBeNull();
+	});
+
+	test("with another camera on its number, Start says so and nothing opens", async () => {
+		await plug(other(1), inset(2), mainTwin(3));
+
+		const started = await start();
+		expect(mainOnAir).toEqual([]);
+		expect(started).toMatchObject({
+			success: false,
+			error: "source_taken_over",
+		});
+		expect(await source()).toBe("video1");
+	});
+
+	test.each([
+		["after a short dropout", [mainTwin(3), main(1)], "video1"],
+		["back under a new number", [mainTwin(3), main(6)], "video6"],
+		["with its twin under a new number", [mainTwin(8), main(1)], "video1"],
+		[
+			"back while another camera has its number",
+			[other(1), mainTwin(3), main(6)],
+			"video6",
+		],
+	] as const)(
+		"%s it is the camera that goes on air",
+		async (_how, cameras, id) => {
+			await plug(inset(2), mainTwin(3));
+			await plug(inset(2), ...cameras);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(mainOnAir).toEqual(["MAIN"]);
+			expect(await source()).toBe(id);
+			expect(previewOf(id)).toBe(id);
+		},
+	);
+
+	test("while the engine is away, a preview still opens the chosen camera", async () => {
+		await plugWhileEngineLists(undefined, [main(1), inset(2), mainTwin(3)]);
+		expect(previewOf("video1")).toBe("video1");
+	});
+
+	test("the camera list shows the chosen one as lost beside its twin", async () => {
+		const noted = bookkeeping();
+		expect(await start()).toMatchObject({ success: true });
+		await noted;
+		await stop();
+		await plug(inset(2), mainTwin(3));
+
+		const rows = sources.getSourcesMessage().sources;
+		expect(rows.find((row) => row.id === "video1")).toMatchObject({
+			displayName: "MAIN",
+			lost: true,
+		});
+		expect(rows.find((row) => row.id === "video3")).not.toHaveProperty(
+			"previousIds",
+		);
+		expect(await start()).toMatchObject({
+			success: false,
+			error: "source_lost",
+		});
+	});
+
+	test("a twin that takes its number is not used, nor followed to another one", async () => {
+		await plug(inset(2), mainTwin(1));
+
+		expect(previewOf("video1")).toBeNull();
+		expect(await start()).toMatchObject({
+			success: false,
+			error: "source_taken_over",
+		});
+		await plug(inset(2), mainTwin(8));
+		expect(await start()).toMatchObject({ success: false });
+		expect(mainOnAir).toEqual([]);
+		expect(await source()).toBe("video1");
+	});
+
+	test("a stream brought back after an engine failure stays off the twin", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(inset(2), mainTwin(3));
+		await engineDies();
+
+		expect(mainOnAir).toEqual(["MAIN"]);
+		expect(await source()).toBe("video1");
 	});
 });
+
+test("a twin that takes the second camera's number is not used", async () => {
+	await plug(main(1), inset(2), twin(3));
+	await plug(main(1), twin(2));
+
+	expect(await start()).toMatchObject(UNAVAILABLE);
+	expect(sent).toEqual([]);
+});
+
+test("everything saved about a camera is still about it once its twin shows up", async () => {
+	const noted = bookkeeping();
+	expect(await start()).toMatchObject({ success: true });
+	await noted;
+	await stop();
+	const config = getConfig();
+	const known = config.source_stable_id;
+	config.oriented_output = { camera: String(known), stable_id: known };
+	await plug(main(1), inset(2), twin(3), mainTwin(4));
+
+	const identity = (id: string) =>
+		sources.resolveSelectionAnchor(id, sources.getSourcesMessage().sources);
+	const file = await Bun.file(getConfigFilePath()).json();
+	const id = identity("video1");
+	expect(id).not.toBe(identity("video4"));
+	expect(file).toMatchObject({
+		source_stable_id: id,
+		last_streamed_source_stable_id: id,
+		oriented_output: { camera: id, stable_id: id },
+		composition: { secondary_stable_id: identity("video2") },
+	});
+});
+
+describe("a twin of the second camera is first plugged in during the stream", () => {
+	beforeEach(async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1), inset(2), twin(3));
+	});
+
+	test("live edits reach the chosen camera, also under a new number", async () => {
+		expect(await save(MOVE)).toMatchObject({ success: true });
+		await plug(main(1), twin(3), inset(5));
+		expect(await save(MOVE)).toMatchObject({ success: true });
+		expect(onAir).toEqual(["INSET", "INSET", "INSET"]);
+	});
+
+	test("a stream brought back after an engine failure has the chosen camera", async () => {
+		await plug(main(1), twin(3), inset(5));
+		expect(await engineDies()).toBe("recovered");
+		expect(onAir).toEqual(["INSET", "INSET"]);
+	});
+});
+
+test("a settings file from before CeraUI kept the USB port does not get in the way", async () => {
+	for (const seen of getConfig().last_seen_devices ?? [])
+		delete seen.physicalGroupId;
+	saveConfig();
+	await plug(main(1), mainTwin(4));
+	await plug(other(1), mainTwin(4));
+	await plug(other(1), mainTwin(4), main(6));
+
+	expect(await source()).toBe("video6");
+});
+
+test("without the engine's word on two cameras with one identity, neither is picked", async () => {
+	// CeraUI has met both, one at a time, so its own scan knows their identity.
+	await plug(mainTwin(3), inset(2));
+	await plug(main(6), inset(2));
+	await plug(main(1), inset(2));
+	expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	await plugWhileEngineLists(undefined, [mainTwin(3), inset(2), main(6)]);
+
+	expect(await start()).toMatchObject({ success: false });
+	expect(mainOnAir).toEqual([]);
+	expect(await source()).toBe("video1");
+});
+
+test("cameras seen since do not make CeraUI forget a twin", async () => {
+	await plug(main(1), inset(2), twin(3), mainTwin(4));
+	// The first two take the numbers of both chosen cameras.
+	const others = Array.from({ length: 14 }, (_, i) =>
+		camera(`OTHER ${i}`, `6-${i}`)(i < 2 ? i + 1 : i + 10),
+	);
+	await plug(...others);
+	await plug(twin(3), mainTwin(4));
+	expect(await source()).toBe("video1");
+	expect((await saved())?.secondary_input_id).toBe("video2");
+
+	await plug(main(6), inset(7), twin(3), mainTwin(4));
+	expect(await source()).toBe("video6");
+	expect((await saved())?.secondary_input_id).toBe("video7");
+});
+
+const elsewhere = {
+	main: camera("MAIN", "7-1"),
+	inset: camera("INSET", "7-2"),
+};
+const RENUMBERED = {
+	main: {
+		both: [inset(2), main(1), main(6)],
+		after: [inset(2), main(6)],
+		moved: [inset(2), elsewhere.main(8)],
+	},
+	second: {
+		both: [main(1), inset(2), inset(6)],
+		after: [main(1), inset(6)],
+		moved: [main(1), elsewhere.inset(8)],
+	},
+};
+
+// One refresh can still list a camera under the number it just left.
+describe.each([
+	["the engine lists both", 3],
+	["the engine lists the old one, the system the new one", 2],
+] as const)(
+	"one camera under two numbers in one refresh: %s",
+	(_how, listed) => {
+		test.each(Object.entries(RENUMBERED))(
+			"the %s camera is still followed, also to another USB port",
+			async (_which, { both, after, moved }) => {
+				// CeraUI has met the camera under both numbers.
+				await plug(...after);
+				await plug(main(1), inset(2));
+				expect(await save({ source: "video1" })).toMatchObject({
+					success: true,
+				});
+				expect(
+					await save({ composition_patch: { secondary_input_id: "video2" } }),
+				).toMatchObject({ success: true });
+				await plugWhileEngineLists(both.slice(0, listed), after);
+				await plug(...after);
+				expect(await start()).toMatchObject({ success: true });
+				await stop();
+				await plug(...moved);
+
+				expect(await start()).toMatchObject({ success: true });
+				expect([mainOnAir, onAir]).toEqual([
+					["MAIN", "MAIN"],
+					["INSET", "INSET"],
+				]);
+			},
+		);
+	},
+);
 
 describe("a running stream lost its second camera and its twin is there", () => {
 	beforeEach(async () => {

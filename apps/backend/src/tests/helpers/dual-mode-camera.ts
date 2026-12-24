@@ -50,6 +50,7 @@ export function engineDevice(
 	modes: CaptureMode[],
 	displayName: string,
 	stableId: string,
+	usbPort?: string,
 ): CaptureDevice {
 	return fromEngineDevice({
 		input_id,
@@ -60,6 +61,7 @@ export function engineDevice(
 		caps: modes.flatMap((mode) => mode.caps),
 		modes,
 		stable_id: stableId,
+		...(usbPort === undefined ? {} : { physical_group_id: `usb:${usbPort}` }),
 	});
 }
 

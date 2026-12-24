@@ -97,6 +97,38 @@ four regression controls: a genuine same-identity renumber, an anchorless legacy
 config, an anchored path still held by its own device, and a live row with no
 `stableId`).
 
+## TWO CAMERAS WITH ONE IDENTITY [PARTIAL — host-tested, no board]
+
+The engine builds `stable_id` from the USB serial, and some models report one
+serial for every unit (every DJI Osmo Pocket 3 does). The identity alone then named
+whichever twin was plugged in: with the chosen camera away, `config.source` moved
+onto its twin and stayed there.
+
+- **`tellTwinsApart` gives each its own identity**, where CeraUI takes in the device
+  list: once two devices with one `stable_id` are listed together on two different
+  `physical_group_id` ports, each is named `<stable_id>@<port>`, as the engine
+  itself names a camera without a serial. Every rule above, the Lost row, the saved
+  format and orientation and the second camera of a layout then work unchanged.
+- One camera listed under its old and its new number has one port, so it is not
+  taken for two.
+- `twin_cameras` in `config.json` keeps this for good, with the port of the camera
+  that had the identity to itself before. `renameSavedTwins` brings the saved
+  identities up to date, and `resolveSourceIdentityDetailed` reads an older one, in a
+  running stream's launch record for example, through `currentStableId`.
+- A row of such a model without a port has no identity. Two rows with one identity
+  that are not known to share a port are not chosen between. Both last until the
+  next answer of the engine.
+- A libuvc camera gets a new number every time it is closed. That is why a twin is
+  followed on its port instead of being held to the number it was chosen by, which
+  would lose the selection after every preview.
+- **What cannot be told:** a twin CeraUI never saw together with the chosen camera
+  looks like that camera, and so does one plugged into the USB port of the chosen
+  camera. Both are used. A camera that has a twin and moves to another USB port has
+  to be chosen again.
+
+Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,
+previews, a restart, hotplug and a restoration, for both cameras of a layout).
+
 The second camera of a layout follows the same rules, with its anchor inside the
 saved composition: [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
 
