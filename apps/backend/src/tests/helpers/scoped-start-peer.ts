@@ -33,6 +33,11 @@ const capabilities = {
 	sources: [],
 } satisfies GetCapabilitiesResult;
 export type Scenario =
+	| "source-changed"
+	| "source-changed-again"
+	| "source-changed-foreign"
+	| "source-changed-hdmi-first"
+	| "source-changed-usb-first"
 	| "lost"
 	| "deadline"
 	| "foreign-deadline"
@@ -70,6 +75,7 @@ export async function scopedStartPeer(
 	const path = join(dir, "engine.sock");
 	const requests: { method: string; peer: number; attemptId?: string }[] = [];
 	const startAudio: StartParams["audio"][] = [];
+	const startInputs: StartParams["input_id"][] = [];
 	const wire: { peer: number; method: string; params: unknown }[] = [];
 	const entered = Promise.withResolvers<void>();
 	const negotiating = Promise.withResolvers<void>();
@@ -223,9 +229,45 @@ export async function scopedStartPeer(
 						case "start": {
 							const params = startParamsSchema.parse(request.params);
 							startAudio.push(params.audio);
+							startInputs.push(params.input_id);
 							if (params.attempt_id !== undefined)
 								record.attemptId = params.attempt_id;
 							entered.resolve();
+							if (scenario.startsWith("source-changed")) {
+								if (scenario === "source-changed-foreign") physical = "foreign";
+								if (
+									startAudio.length === 1 ||
+									scenario === "source-changed-again"
+								) {
+									const causes = [
+										{ device: "/dev/video1", cause: "source-changed" },
+									];
+									const hdmi = { device: "/dev/video0", cause: "no_signal" };
+									if (scenario === "source-changed-hdmi-first")
+										causes.unshift(hdmi);
+									if (scenario === "source-changed-usb-first")
+										causes.push(hdmi);
+									send({
+										id: request.id,
+										error: {
+											code: -32602,
+											message: "capture refused",
+											data: {
+												code: "cerastream.params.invalid",
+												capture_causes: causes,
+											},
+										},
+									});
+								} else {
+									physical = "ours";
+									reply({
+										session_id: "cs-2",
+										state: "streaming",
+										attempt_id: attempt,
+									});
+								}
+								break;
+							}
 							if (scenario === "legacy-race") {
 								if (socket.data.index === 1) {
 									physical = "ours";
@@ -364,6 +406,7 @@ export async function scopedStartPeer(
 			requests.filter(({ method }) => method === "get-capabilities"),
 		starts: () => requests.filter(({ method }) => method === "start"),
 		startAudio,
+		startInputs,
 		prepares: () => requests.filter(({ method }) => method === "prepare-start"),
 		cancels: () => requests.filter(({ method }) => method === "cancel-start"),
 		stops: () => requests.filter(({ method }) => method === "stop"),

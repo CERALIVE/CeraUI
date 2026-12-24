@@ -120,8 +120,12 @@ const RPC_CODE_TO_CLASS: Record<number, StartFailureClass> = {
  */
 function captureCauseOf(
 	error: CerastreamRpcError,
+	inputId: string | undefined,
 ): StartFailureCaptureCause | undefined {
-	const reported = error.captureCauses()[0]?.cause;
+	// The engine lists all refused devices in ID order, not selection order.
+	const causes = error.captureCauses();
+	const selected = causes.find(({ device }) => device === inputId);
+	const reported = (selected ?? causes[0])?.cause;
 	return reported !== undefined &&
 		(START_FAILURE_CAPTURE_CAUSES as readonly string[]).includes(reported)
 		? (reported as StartFailureCaptureCause)
@@ -152,6 +156,7 @@ function diagnosticMessageField(error: unknown): { message?: string } {
 
 export interface ClassifyDeps {
 	warn: (message: string, meta?: Record<string, unknown>) => void;
+	readonly inputId?: string;
 }
 
 const defaultClassifyDeps: ClassifyDeps = {
@@ -270,7 +275,7 @@ function classifyClass(
 				message: error.message,
 			};
 		}
-		const captureCause = captureCauseOf(error);
+		const captureCause = captureCauseOf(error, deps.inputId);
 		if (captureCause !== undefined) {
 			return {
 				cls: "capture_source_unavailable",

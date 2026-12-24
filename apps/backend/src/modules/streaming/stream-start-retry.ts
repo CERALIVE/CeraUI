@@ -84,7 +84,9 @@ export type StartRetryRunDeps = {
 	readonly cancelDeadline: (timer: RetryTimer) => void;
 	readonly cleanupDeadlineMs: number;
 	readonly cleanupBound?: () => Promise<void>;
-	readonly releaseBeforeRetry?: () => Promise<boolean> | undefined;
+	readonly releaseBeforeRetry?: (
+		requireIdle: boolean,
+	) => Promise<boolean> | undefined;
 	/**
 	 * Remaining grace of a bounded pre-engine gate the launch is legitimately
 	 * sitting in, else 0. While positive the attempt deadline is deferred rather
@@ -275,6 +277,7 @@ export async function runStartWithRetry(
 	const now = deps.now ?? Date.now;
 	const startedAt = now();
 	let attempts = 0;
+	let retriedChangedSource = false;
 
 	while (true) {
 		attempts += 1;
@@ -351,18 +354,22 @@ export async function runStartWithRetry(
 			const delayMs = nextBackoffDelayMs(attempts - 1, policy);
 			const remainingMs = policy.totalBudgetMs - elapsedMs;
 
+			const changed = failure.captureCause === "source-changed";
 			const retry =
-				liveness === "idle" &&
+				(changed ? !retriedChangedSource : liveness === "idle") &&
 				shouldRetryStart(failure, { attempts, elapsedMs }, policy) &&
 				delayMs < remainingMs;
-			const release = retry ? deps.releaseBeforeRetry?.() : undefined;
-			if (release && !(await release)) liveness = "unknown";
+			// A scoped refusal does not prove idle. Only a fresh observation
+			// under the current launch owner can authorize a new camera pick.
+			const release = retry ? deps.releaseBeforeRetry?.(changed) : undefined;
+			if (release) liveness = (await release) ? "idle" : "unknown";
 			if (deps.cancelled()) return { result: "cancelled", liveness };
 			if (
 				retry &&
 				liveness === "idle" &&
 				now() - startedAt + delayMs < policy.totalBudgetMs
 			) {
+				if (changed) retriedChangedSource = true;
 				deps.reportRetry?.(
 					diagnostic(failure, {
 						state: "scheduled",

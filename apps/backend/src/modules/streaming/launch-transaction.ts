@@ -23,6 +23,8 @@ export type LaunchDeadlineTimers = {
 type ResourceKind =
 	"local" | "sender" | "telemetry" | "reservation" | "legacy-stop";
 type Cleanup = () => void | Promise<void>;
+type LaunchErrorSite =
+	StartDeadlinePhase | { phase: "start-rpc"; inputId: string };
 
 export type LaunchTransaction = {
 	readonly register: (cleanup: Cleanup, kind?: ResourceKind) => void;
@@ -35,7 +37,7 @@ export type LaunchTransaction = {
 	readonly runPhase: <Result>(
 		phase: StartDeadlinePhase,
 		operation: () => Promise<Result>,
-		errorPhase?: (error: unknown) => StartDeadlinePhase,
+		errorPhase?: (error: unknown) => LaunchErrorSite,
 		/** This phase's own limit; absent keeps the shared table's. */
 		deadlineMs?: number,
 	) => Promise<Result>;
@@ -106,7 +108,7 @@ export function createLaunchTransaction(
 	const runPhase = async <Result>(
 		phase: StartDeadlinePhase,
 		operation: () => Promise<Result>,
-		errorPhase: (error: unknown) => StartDeadlinePhase = () => phase,
+		errorPhase: (error: unknown) => LaunchErrorSite = () => phase,
 		deadlineMs = START_PHASE_DEADLINES_MS[phase],
 	): Promise<Result> => {
 		let timer: LaunchTimer | undefined;
@@ -121,12 +123,13 @@ export function createLaunchTransaction(
 			return await Promise.race([operation(), timeout]);
 		} catch (error) {
 			if (error instanceof StreamStartFailure) throw error;
+			const site = deadlineExpired ? phase : errorPhase(error);
 			throw new StreamStartFailure(
 				classifyStartFailure(
-					deadlineExpired ? phase : errorPhase(error),
+					typeof site === "string" ? site : site.phase,
 					error,
 					attemptId,
-					{ warn },
+					typeof site === "string" ? { warn } : { warn, inputId: site.inputId },
 				),
 			);
 		} finally {

@@ -383,6 +383,7 @@ describe("typed capture causes — the class carries a first-class discriminator
 		{ cause: "negotiation_failed", retriable: false },
 		{ cause: "no_signal", retriable: false },
 		{ cause: "device_busy", retriable: true },
+		{ cause: "source-changed", retriable: true },
 	] as const;
 
 	for (const { cause, retriable } of causes) {
@@ -421,6 +422,20 @@ describe("typed capture causes — the class carries a first-class discriminator
 		expect(shouldRetryStart(negotiation, { attempts: 1, elapsedMs: 100 })).toBe(
 			false,
 		);
+	});
+
+	test("a camera change in prose alone cannot trigger a retry", () => {
+		const failure = classifyStartFailure(
+			"start-rpc",
+			new CerastreamRpcError(
+				-32602,
+				"invalid params: source-changed: changed during Start",
+				"cerastream.params.invalid",
+				null,
+			),
+			"att_prose",
+		);
+		expect(failure).toMatchObject({ class: "start_invalid", retriable: false });
 	});
 
 	test("an empty cause list leaves the legacy start_invalid classification alone", () => {

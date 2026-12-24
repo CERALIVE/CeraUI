@@ -100,6 +100,11 @@ export function startFailureMessage(
 			step: undefined,
 			message: m["notifications.streamStartAttemptCapacity"](),
 		};
+	if (failure.captureCause === "source-changed")
+		return {
+			step: undefined,
+			message: m["notifications.streamStartCaptureSourceChangedFailed"](),
+		};
 	// Names both ways forward itself; the logs hold nothing more.
 	if (failure.class === "no_picture_to_match")
 		return {
