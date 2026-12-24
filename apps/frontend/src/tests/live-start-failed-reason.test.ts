@@ -415,6 +415,22 @@ describe("LiveView typed start-failure rendering (Todo 29)", () => {
 		},
 	);
 
+	it("explains a changed input without assuming an automatic retry ran", async () => {
+		state.failure = {
+			class: "capture_source_unavailable",
+			phase: "start-rpc",
+			retriable: true,
+			attemptId: "att_changed",
+			captureCause: "source-changed",
+		};
+		render(LiveView);
+		await tick();
+		expect(toastError).toHaveBeenCalledWith(
+			en.notifications.streamStartCaptureSourceChangedFailed,
+			undefined,
+		);
+	});
+
 	it("gives camera and cable guidance when an older failure omits its capture cause", async () => {
 		state.failure = {
 			class: "capture_source_unavailable",

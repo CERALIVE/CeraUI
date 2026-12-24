@@ -83,7 +83,7 @@ export const START_FAILURE_CLASSES = [
 	// the structured `error.data.capture_causes` the start RPC rejects with. It
 	// is its own class rather than a `start_invalid` because that class is
 	// deterministic by definition ("an identical retry fails identically"), and
-	// one of this class's causes is transient — see `captureCause` below.
+	// some capture causes are transient. See `captureCause` below.
 	'capture_source_unavailable',
 	// Match the feed had no picture to take its shape from: nothing is wrong, the
 	// input is just not sending video yet.
@@ -111,6 +111,7 @@ export const START_FAILURE_CAPTURE_CAUSES = [
 	// both silently unjudgeable and drop them back to the legacy classification.
 	'composition-unsupported',
 	'secondary-unavailable',
+	'source-changed',
 ] as const;
 export const startFailureCaptureCauseSchema = z.enum(START_FAILURE_CAPTURE_CAUSES);
 export type StartFailureCaptureCause = z.infer<typeof startFailureCaptureCauseSchema>;
@@ -327,7 +328,7 @@ export const START_FAILURE_RETRIABILITY: Record<
 	},
 	capture_source_unavailable: {
 		retriablePhases: [],
-		why: 'The capture input could not be brought up, and by default that is a standing condition — an unsupported signal format and an absent signal both fail identically on retry. The ONE transient cause is overridden per-cause below rather than by widening this row, so a class that is deterministic for two of its three causes never advertises itself as retriable.',
+		why: 'Only a typed transient capture cause permits retry. An unsupported format or absent signal will not improve just by starting again.',
 	},
 	no_picture_to_match: {
 		retriablePhases: [],
@@ -341,11 +342,8 @@ export const START_FAILURE_RETRIABILITY: Record<
 
 /**
  * The phases each capture cause is retriable on — the cause-aware OVERRIDE of
- * the class row above. `device_busy` is the only transient one: the input is
- * held for a moment (a libuvc rebind, the idle meter releasing a card), and the
- * bounded retry runner is exactly the right length of wait for it. It is scoped
- * to `start-rpc` because that is the only phase the engine can report a capture
- * cause from.
+ * the class row above. A busy input may become free, and a fresh Start can
+ * pick up a camera that reconnected during the previous attempt.
  */
 export const START_FAILURE_CAPTURE_CAUSE_RETRIABILITY: Record<
 	StartFailureCaptureCause,
@@ -359,6 +357,7 @@ export const START_FAILURE_CAPTURE_CAUSE_RETRIABILITY: Record<
 	// not there does not appear because it was asked again.
 	'composition-unsupported': [],
 	'secondary-unavailable': [],
+	'source-changed': ['start-rpc'],
 };
 
 /**

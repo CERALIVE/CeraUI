@@ -26,6 +26,7 @@ export async function launchHarness(
 	const waiting = Promise.withResolvers<void>();
 	const lower = Promise.withResolvers<void>();
 	const failures: string[] = [];
+	const retry = Promise.withResolvers<void>();
 	onTestFinished(async () => {
 		for (const client of clients) await client.close();
 	});
@@ -91,6 +92,7 @@ export async function launchHarness(
 			}
 		},
 		reportTerminalFailure: ({ class: reason }) => failures.push(reason),
+		reportRetry: () => retry.resolve(),
 		initialLiveness: () => "idle",
 		setStreamingStatus: () => undefined,
 		markStreamingForOta: () => {
@@ -129,6 +131,7 @@ export async function launchHarness(
 	});
 	return {
 		...peer,
+		retry: retry.promise,
 		waiting: waiting.promise,
 		clear: () => {
 			recovery = false;
@@ -139,16 +142,21 @@ export async function launchHarness(
 		},
 		failures,
 		stop: () => session.stop("operator"),
-		start: (origin: StreamLaunchOrigin = "ui") =>
+		start: (origin: StreamLaunchOrigin = "ui", inputId?: string) =>
 			session.start({
 				origin,
 				launch: () =>
-					backend.start(config, {
-						pipeline: "test",
-						host: "127.0.0.1",
-						port: 9000,
-						streamid: "test",
-					}),
+					backend.start(
+						inputId === undefined
+							? config
+							: { ...config, selected_video_input: inputId },
+						{
+							pipeline: "test",
+							host: "127.0.0.1",
+							port: 9000,
+							streamid: "test",
+						},
+					),
 			}),
 		statusFrames,
 		wireReceived: wireReceived.promise,

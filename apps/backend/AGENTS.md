@@ -48,7 +48,7 @@ Full PR gate: `bun run test`, `bun run test:e2e`, `bun run check:tech-debt`,
 | Wi-Fi identity, logical-owner reconciliation, bounded restore, lifetime tokens and captured frame correlation | [wifi-adapter-identity-is-the-permanent-mac.md](docs/agents/wifi-adapter-identity-is-the-permanent-mac.md); [additive protocol](../../docs/WIFI-INCARNATION-PROTOCOL.md) |
 | Notifications and scoped retraction | [a-persistent-notification-must-be-retractable.md](docs/agents/a-persistent-notification-must-be-retractable.md) |
 | Test fixtures and forbidden patterns | [anti-patterns.md](docs/agents/anti-patterns.md) |
-| Start failures and operator diagnostics | [start-failure-diagnostics.md](docs/agents/start-failure-diagnostics.md) |
+| Start failures and camera-change retry | [start-failure-diagnostics.md](docs/agents/start-failure-diagnostics.md) |
 | Update, recovery, D8 stream-admission, disruptive-action, OS-stage and add-on helper hard rules | [update-orchestrator-hard-rules.md](docs/agents/update-orchestrator-hard-rules.md) |
 
 ## HARD RULES

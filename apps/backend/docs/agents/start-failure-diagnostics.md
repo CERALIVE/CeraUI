@@ -65,6 +65,7 @@ enum that keeps the bindings' relative order):
 | `device_busy` | the node is held by another opener | **yes** | the failure toast |
 | `composition-unsupported` | the board cannot combine two video inputs (its `rgacompositor` trial failed) | **no** | the toast, plus an inline refusal on the Composition card |
 | `secondary-unavailable` | the second input of a picture-in-picture layout is not there | **no** | the toast, plus an inline refusal on the Composition card |
+| `source-changed` | the input changed during Start, for example when a camera reconnected | **once** | the failure toast |
 
 The two composition rows keep the producer's HYPHENATED spelling on purpose.
 The classifier compares the engine's string to the enum verbatim, so "tidying"
@@ -74,10 +75,10 @@ the class; the composition pair rode in with the two-leg composition work and
 sits under the same class because it is the same refusal, one leg further along.
 
 **CeraUI's enum is a deliberate SUBSET of the engine's.** The bindings'
-`captureCauseSchema` publishes eleven causes; this build judges five. The other
-six (`no_silicon_converter`, `decoder-unavailable`,
-`software-pixel-path-rejected`, `unsupported-format`, `interlaced-unsupported`,
-`source-changed`) are ones this build cannot yet turn into a retry verdict and
+`captureCauseSchema` publishes eleven causes; this build judges six. The other
+five (`no_silicon_converter`, `decoder-unavailable`,
+`software-pixel-path-rejected`, `unsupported-format`, `interlaced-unsupported`)
+are ones this build cannot yet turn into a retry verdict and
 operator copy, so they are dropped to the legacy classification by design, not
 by omission, and the skew test pins the producer's full list so a new engine
 cause is a visible diff rather than a silent one. Adding a cause here means
@@ -96,12 +97,21 @@ Six rules are load-bearing:
   (`START_FAILURE_CAPTURE_CAUSE_RETRIABILITY`). Every existing caller is unchanged,
   and the branch is scoped to this one class — do not make a second class
   cause-aware without a reason of the same shape.
-- **Retrying `device_busy` is the only retry that can succeed.** The other four
+- **Only `device_busy` and `source-changed` permit a retry.** The other four
   describe the signal on the cable, the camera at the far end of it, or a board
   capability that a retry budget cannot change; re-running the same launch against
   the same unchanged input spends the retry budget to be told the same thing three
   more times. `device_busy` is a contended opener (a libuvc rebind, the idle meter
   releasing a card), which is exactly the transient the bounded retry exists for.
+  For `source-changed`, the existing runner allows one fresh pick within the
+  normal attempt and time limits. The launch owner must release the previous
+  attempt and observe idle first. Unknown state, another stream or operator
+  Stop prevents the retry. A second change ends the attempt. The Live toast
+  uses `notifications.streamStartCaptureSourceChangedFailed` directly so it
+  never claims a retry happened when the guard prevented it.
+  Boot autostart reuses its validated settings. If the camera returns under
+  another device number, the retry still requests the original input and
+  may fail with `start_invalid`. It does not choose a different camera.
   A `capture_source_unavailable` carrying NO cause is non-retriable, because
   nothing has said the condition is transient.
 - **An ABSENT or UNRECOGNISED cause degrades to the legacy path, byte-identically.**
@@ -109,9 +119,10 @@ Six rules are load-bearing:
   older engine falls straight through to the numeric-code table. An unrecognised
   cause STRING is dropped rather than minting the class without a discriminator: an
   unjudgeable cause cannot decide retriability, and degrading keeps a future engine
-  enum from breaking the build. The classifier reads the FIRST reported cause
-  (`captureCauses()[0]`): the engine lists one entry per refused device, in its
-  own order, and the first is the one the operator's toast can act on.
+  enum from breaking the build. The engine lists refused devices in ID order.
+  Use the entry whose `device` exactly matches the `input_id` sent with this
+  Start. If no input was sent or none matches, use the first entry. An empty
+  HDMI input must not hide a reconnect on the selected USB camera, or vice versa.
 - **There is no free-prose parsing anywhere on this path.** The cause is read from
   the typed `data` field only; the engine's `message` keeps its existing role (log
   only, never the toast) exactly as the section above states.
@@ -122,7 +133,7 @@ Six rules are load-bearing:
   per-cause selection (`CAPTURE_TERMINAL_NOTIFICATION_KEYS`, one key per cause in
   `stream-start-retry-reporting.ts`) over it. On the render side
   `live.startFailure.class.capture_source_unavailable` has one `.<cause>` child per
-  enum member and NO string of its own — the frontend test helper re-nests the flat
+  cause except `source-changed` and NO string of its own. The frontend test helper re-nests the flat
   dotted catalog, so a key that is both a string and an object collides. The
   cause-less fallback is `live.startFailed.generic`, unreachable because the mapper
   never mints the class without a cause. Copy ships in all 10 locales and names the
@@ -131,7 +142,7 @@ Six rules are load-bearing:
   second band beside the standing `hdmi_error`.
 - **The frontend splits the causes by SURFACE, and the split is by cause, never by
   class.** `startFailureMessage` keys the toast
-  `live.startFailure.class.<class>.<captureCause>` for every cause. `LiveView`
+  `live.startFailure.class.<class>.<captureCause>` except as noted above. `LiveView`
   also hands `failure.captureCause` down to `IdleCockpit` → `CompositionCard`,
   which renders an inline refusal ONLY for the two composition causes: that card
   owns the second leg, so a composition refusal belongs beside the control that
@@ -141,8 +152,10 @@ Six rules are load-bearing:
   failure rendering".
 
 Coverage: `apps/backend/src/tests/start-failure-taxonomy.test.ts` (the
-three-cause capture matrix, the cause-aware retry table, the empty-list and
-unrecognised-cause legacy fallbacks), `apps/backend/src/tests/cerastream-bindings-skew.test.ts`
+four-cause capture matrix, the cause-aware retry table, the empty-list and
+unrecognised-cause legacy fallbacks), `apps/backend/src/tests/stream-start-camera-change.test.ts`
+(both device orders, fallback, scoped retry, repeat refusal, competing stream
+and Stop), `apps/backend/src/tests/cerastream-bindings-skew.test.ts`
 (the published enum order, `captureCauses()` presence and empty-on-absence, and
 `SCHEMA_VERSION`), and `apps/frontend/src/tests/live-start-failed-reason.test.ts`
 (per-cause toast rendering plus the operator-copy sweep). The two composition

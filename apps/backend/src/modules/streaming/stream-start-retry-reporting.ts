@@ -21,9 +21,7 @@ import {
 } from "./start-failure-taxonomy.ts";
 import type { StartRetryDiagnostic } from "./stream-start-retry.ts";
 
-// `capture_source_unavailable` is retriable for exactly one of its causes
-// (`device_busy`), so the retry copy names that condition directly rather than
-// the class — a retry for any other cause is unreachable by construction.
+// A changed source has separate copy below; it need not be busy.
 const RETRY_NOTIFICATION_KEYS = {
 	engine_unavailable: "notifications.streamStartEngineUnavailableRetrying",
 	engine_restarting: "notifications.streamStartEngineRestartingRetrying",
@@ -78,6 +76,7 @@ const CAPTURE_TERMINAL_NOTIFICATION_KEYS: Readonly<
 	negotiation_failed: "notifications.streamStartCaptureNegotiationFailed",
 	no_signal: "notifications.streamStartCaptureNoSignalFailed",
 	device_busy: "notifications.streamStartCaptureDeviceBusyFailed",
+	"source-changed": "notifications.streamStartCaptureSourceChangedFailed",
 	"composition-unsupported":
 		"notifications.streamStartCompositionUnsupportedFailed",
 	"secondary-unavailable":
@@ -93,6 +92,8 @@ const CAPTURE_TERMINAL_FALLBACK_MESSAGES: Readonly<
 		"Stream failed to start: the video input is not carrying a signal. Check the camera is on and the cable is connected, then start again.",
 	device_busy:
 		"Stream failed to start: the video input was busy and did not free up. Wait a moment, then start again.",
+	"source-changed":
+		"The video input changed while the stream was starting. Check the camera and cable, then start again.",
 	"composition-unsupported":
 		"Stream failed to start: this device cannot combine two video inputs. Turn off the Composition card, then start again.",
 	"secondary-unavailable":
@@ -197,16 +198,20 @@ export function reportStartRetry(diagnostic: StartRetryDiagnostic): void {
 		logger.error("stream start retry invariant violated", diagnostic);
 		return;
 	}
-	const key = RETRY_NOTIFICATION_KEYS[diagnostic.class];
+	const changed = diagnostic.captureCause === "source-changed";
 	notificationBroadcast(
 		"stream_start_retry",
 		"warning",
-		`${RETRY_FALLBACK_MESSAGES[diagnostic.class]}; retrying (${diagnostic.retry.nextAttempt}/${diagnostic.retry.maxAttempts}).`,
+		changed
+			? "The video input changed while the stream was starting. Trying again…"
+			: `${RETRY_FALLBACK_MESSAGES[diagnostic.class]}; retrying (${diagnostic.retry.nextAttempt}/${diagnostic.retry.maxAttempts}).`,
 		5,
 		false,
 		true,
 		true,
-		key,
+		changed
+			? "notifications.streamStartCaptureSourceChangedRetrying"
+			: RETRY_NOTIFICATION_KEYS[diagnostic.class],
 		notificationParams(diagnostic),
 	);
 }

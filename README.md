@@ -167,6 +167,11 @@ with the operator's Stop. Proven non-dispatch and typed negative Start results
 still revert. The real-carrier matrix adds the timeout dimension without changing
 its acknowledged-Start contract; browser/engine incidence remains unqualified.
 
+If the video input changes during Start, CeraUI can try once more after it
+confirms the previous launch has ended and the engine is idle. Stop cancels
+the retry. If the input changes again, check the camera and cable before
+starting again.
+
 **Device updates [EXISTS].** The update orchestrator checks for package and
 system updates on a schedule alongside the older package-update RPC path. It
 automatically installs while idle, and

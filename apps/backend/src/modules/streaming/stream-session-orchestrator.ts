@@ -1669,7 +1669,10 @@ export function createStreamSessionOrchestrator(
 				if (!attempt.retirement) throw new Error("missing launch retirement");
 				return attempt.retirement.bound();
 			},
-			releaseBeforeRetry,
+			releaseBeforeRetry: (requireIdle) => {
+				if (requireIdle) ownership.requireVacancy();
+				return releaseBeforeRetry();
+			},
 			onLaunchTimeout: async (launchNumber, rollback) => {
 				cancelledLaunch = launchNumber;
 				if (active !== attempt) return;

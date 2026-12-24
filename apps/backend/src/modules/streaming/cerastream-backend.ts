@@ -1307,6 +1307,8 @@ export class CerastreamBackend implements StreamingBackend {
 							(refusedBeforeAdmission || engineCancelled)
 						)
 							this.legacyStops.set(client, "refused");
+						if (dispatched && params.input_id !== undefined)
+							return { phase: "start-rpc", inputId: params.input_id };
 						return opts.onStartWritten !== undefined &&
 							!dispatched &&
 							!scoped &&
