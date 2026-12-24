@@ -6,11 +6,15 @@ records `capture_source_detected` (info). For the active source, the warning
 asks the operator to check the picture. Empty scans never prove detection.
 Switching away clears the active warning silently, not the missing ID.
 The old `capture_source_recovered` code is for reading history only.
-The device list and attached `live_inputs` do not prove per-camera picture
-delivery. `frames_emitted` counts output, including black standby.
 Stopping a stream clears event state without claiming recovery. Video events
 omit the optional name because this boundary has device IDs rather than
 operator names.
+
+The device list does not prove pictures. Since cerastream #373, a camera
+lost during a stream returns to `live_inputs` only after a picture reaches
+that input. Passthrough and cameras still warming after a Start or rebuild
+are listed without that proof. `frames_emitted` counts output, including
+black standby.
 
 `src/modules/streaming/capture-resilience.ts` records input loss and return at
 the existing backup-loss decision and positive `live_inputs` observations.
