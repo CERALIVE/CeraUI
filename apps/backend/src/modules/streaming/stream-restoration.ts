@@ -278,6 +278,40 @@ export function prepareBootRestoration(current: () => boolean) {
 }
 
 /**
+ * The stream's config with its main camera by the number it has now. A camera can
+ * change its number while the engine is away, and CeraUI's own scan sees numbers but
+ * not cameras, so the engine is asked first. The second camera is looked up in
+ * `startStream`, from the same list. A main camera that is gone keeps its number:
+ * another one may take over a stream that was live.
+ */
+async function locateRestoredCamera(
+	config: ArmedStreamConfig,
+): Promise<ArmedStreamConfig> {
+	const [
+		{ defaultFetchEngineDevices },
+		{ getSourcesMessage, locateMainCamera, tryRefreshEngineDeviceCache },
+	] = await Promise.all([import("./capabilities.ts"), import("./sources.ts")]);
+	let overtaken: boolean;
+	do {
+		overtaken = false;
+		const fresh = await tryRefreshEngineDeviceCache(
+			{
+				fetchEngineDevices: async (current) => {
+					const devices = await defaultFetchEngineDevices(current);
+					overtaken = true;
+					return devices;
+				},
+			},
+			currentStreamLaunchOwner(),
+		);
+		assertStreamDispatch();
+		// The engine answered, but a newer scan began meanwhile: ask again.
+		if (fresh) overtaken = false;
+	} while (overtaken);
+	return locateMainCamera(config, getSourcesMessage().sources) ?? config;
+}
+
+/**
  * Launch the single restart attempt with the marker's snapshot.
  *
  * Every collaborator is imported lazily for the module-ordering reason the rest
@@ -353,7 +387,7 @@ async function defaultLaunch(
 			) as Partial<ArmedStreamConfig>;
 			const launchConfig = {
 				...unset,
-				...admittedConfig,
+				...(await locateRestoredCamera(admittedConfig)),
 				...startAudio.config,
 				...(notMatched && {
 					...savedSizeChoice(admittedConfig),
