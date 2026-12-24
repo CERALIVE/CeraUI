@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { captureStatusSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
+import type { CaptureDevice } from "@ceraui/rpc/schemas";
+import { getConfig } from "../modules/config.ts";
+import {
+	clearCapabilitiesCache,
+	getCapabilities,
+} from "../modules/streaming/capabilities.ts";
+import {
+	noteCaptureStatus,
+	setCaptureResilienceDepsForTest,
+} from "../modules/streaming/capture-resilience.ts";
+import {
+	applyObservedEngineDevices,
+	getSourcesMessage,
+	resetEngineDeviceCache,
+} from "../modules/streaming/sources.ts";
+
+/** The real source list, which drops the row of an unplugged USB camera. */
+
+const usb = (input_id: string, display_name: string): CaptureDevice => ({
+	input_id,
+	device_path: input_id,
+	display_name,
+	media_class: "video",
+	kind: "uvc_h264",
+	stable_id: `usb:${display_name}`,
+});
+const EMPTY_HDMI: CaptureDevice = {
+	input_id: "/dev/video0",
+	device_path: "/dev/video0",
+	display_name: "HDMI Input",
+	media_class: "video",
+	kind: "hdmi",
+};
+const POCKET = usb("/dev/video3", "Pocket 3");
+const RODE = usb("/dev/video6", "RODE HDMI");
+
+const listed = () =>
+	getSourcesMessage()
+		.sources.filter((row) => row.origin === "capture")
+		.map((row) => row.id)
+		.sort();
+
+function status(live: readonly CaptureDevice[], lost: CaptureDevice[] = []) {
+	noteCaptureStatus(
+		captureStatusSchema.parse({
+			state: "degraded",
+			live_inputs: live.map((device) => device.input_id),
+			degraded_inputs: [EMPTY_HDMI, ...lost].map((device) => ({
+				input_id: device.input_id,
+				cause: "no_signal",
+			})),
+			failover_rate_policy: "retime",
+		}),
+		true,
+	);
+}
+
+const shown = new Map<string, unknown>();
+const recorded: unknown[] = [];
+const lostNotice = (name: string) => [
+	["capture-input-lost:/dev/video6", { name, activeCamera: "Pocket 3" }],
+];
+const lostEvent = (name: string) => [
+	["capture_input_lost", { name, activeCamera: false }],
+];
+
+const FIELDS = [
+	"source",
+	"source_stable_id",
+	"selected_video_input",
+	"composition",
+	"last_seen_devices",
+	"last_streamed_source",
+	"last_streamed_source_stable_id",
+] as const;
+let saved: Record<string, unknown>;
+
+beforeEach(async () => {
+	const config = getConfig();
+	saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
+	for (const field of FIELDS) delete config[field];
+	config.last_seen_devices = [];
+	resetEngineDeviceCache();
+	clearCapabilitiesCache();
+	await getCapabilities({
+		fetchEngineCapabilities: async () => ({
+			caps: {
+				platform: {
+					supports_h265: true,
+					hardware_accelerated: true,
+					max_resolution: "1080p",
+				},
+				encoder: {
+					codecs: ["h264"],
+					bitrate_range: { min: 500, max: 20000, unit: "kbps" },
+				},
+				sources: ["hdmi", "libuvch264"].map((id) => ({
+					id,
+					supports_audio: false,
+					supports_resolution_override: true,
+					supports_framerate_override: true,
+					default_resolution: "1080p",
+					default_framerate: 30,
+				})),
+			},
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	Object.assign(config, {
+		source: POCKET.input_id,
+		source_stable_id: POCKET.stable_id,
+		last_streamed_source: POCKET.input_id,
+		last_streamed_source_stable_id: POCKET.stable_id,
+	});
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	shown.clear();
+	recorded.length = 0;
+	setCaptureResilienceDepsForTest({
+		sources: () => getSourcesMessage().sources,
+		networkInput: () => false,
+		notify: (name, _type, _msg, _s, _p, _d, _a, _key, params) => {
+			shown.set(name, params);
+		},
+		removeNotification: (name) => {
+			shown.delete(name);
+		},
+		emitEvent: (code, params) => {
+			recorded.push([code, params]);
+		},
+		now: () => 10_000,
+		setTimer: () => 1,
+		clearTimer: () => undefined,
+	});
+});
+
+afterEach(() => {
+	setCaptureResilienceDepsForTest(null);
+	resetEngineDeviceCache();
+	clearCapabilitiesCache();
+	Object.assign(getConfig(), saved);
+});
+
+const unplugFromList = () => applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
+const pictureInPicture = () => {
+	getConfig().composition = {
+		layout: "pip-top-right",
+		secondary_input_id: RODE.input_id,
+	};
+};
+
+for (const [role, setUp] of [
+	["backup", () => undefined],
+	["second camera of picture-in-picture", pictureInPicture],
+] as const) {
+	test(`an unplugged ${role} keeps its warning when the engine reports it before the list drops it`, () => {
+		setUp();
+		status([POCKET, RODE]);
+		expect([...shown]).toEqual([]);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+		unplugFromList();
+		expect(listed()).toEqual(["/dev/video0", "/dev/video3"]);
+		status([POCKET], [RODE]);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+		expect(recorded).toEqual(lostEvent("RODE HDMI"));
+	});
+
+	test(`an unplugged ${role} warns when the list drops it before the engine reports it`, () => {
+		setUp();
+		status([POCKET, RODE]);
+		unplugFromList();
+		expect(listed()).toEqual(["/dev/video0", "/dev/video3"]);
+		// The engine still counts it as live here.
+		status([POCKET, RODE]);
+		expect([...shown]).toEqual([]);
+		status([POCKET], [RODE]);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+		expect(recorded).toEqual(lostEvent("RODE HDMI"));
+		noteCaptureStatus(undefined, false);
+		expect([...shown]).toEqual([]);
+	});
+}
+
+test("a second camera without a picture from the start keeps its warning once unplugged", () => {
+	pictureInPicture();
+	status([POCKET], [RODE]);
+	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+	unplugFromList();
+	status([POCKET], [RODE]);
+	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+	expect(recorded).toEqual(lostEvent("RODE HDMI"));
+});
+
+test("a warning keeps the lost camera's name when another one takes its device path", () => {
+	status([POCKET, RODE]);
+	applyObservedEngineDevices([
+		EMPTY_HDMI,
+		POCKET,
+		usb(RODE.input_id, "Logitech BRIO"),
+	]);
+	status([POCKET], [RODE]);
+	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+});
+
+test("a warning stays while the camera carrying the stream is missing from the list", () => {
+	getConfig().last_streamed_source = undefined;
+	getConfig().last_streamed_source_stable_id = undefined;
+	status([POCKET, RODE]);
+	status([POCKET], [RODE]);
+	applyObservedEngineDevices([EMPTY_HDMI]);
+	expect(listed()).toEqual(["/dev/video0"]);
+	status([POCKET], [RODE]);
+	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+});

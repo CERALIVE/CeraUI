@@ -74,7 +74,7 @@ beforeEach(() => {
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
 		networkInput: () => false,
-		selectedSource: () => "private-serial-0",
+		selectedInputs: () => ["private-serial-0"],
 		now: () => now,
 		notify: () => {},
 		removeNotification: () => {},

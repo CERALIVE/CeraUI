@@ -63,7 +63,7 @@ export function captureTransitions(mode: "recording" | "store") {
 	setCaptureResilienceDepsForTest({
 		sources: () => catalog,
 		networkInput: () => false,
-		selectedSource: () => "A",
+		selectedInputs: () => ["A"],
 		now: () => now,
 		notify: (name) => notices.push(name),
 		removeNotification: () => undefined,

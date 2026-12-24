@@ -22,13 +22,16 @@ event. That list is not a list of losses: at Start the engine probes every input
 and lists each one it could not open, such as an HDMI input with nothing plugged
 in (`no_signal`), for the whole stream. So:
 
-- An input is lost only if it had been in `live_inputs` earlier in this stream. That
+- An input that had been in `live_inputs` earlier in this stream is lost. That
   includes a backup camera the operator did not select.
-- The selected source (`selected_video_input`, else `source`) also counts when this
-  process never saw it live, which happens after CeraUI restarts mid-stream. The
-  engine refuses a Start without that source, so it had been live.
-- Any other input that never was live gives no warning and no event. That includes
-  the second camera of a composition if it was missing from the start.
+- What the operator selected also counts when it never was live: the source
+  (`selected_video_input`, else `source`), whose loss CeraUI can miss by restarting
+  mid-stream, and the second camera of a composition, which can have no picture from
+  the start.
+- Any other input that never was live gives no warning and no event.
+- The warning uses the name the camera had while live, or when first reported lost.
+  Unplugging a USB camera removes it from the source list, before or after the
+  engine reports the loss, and another camera can take its device path.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
 

@@ -64,7 +64,7 @@ function harness(network = false, selected: string | "saved" = "camera-a") {
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
 		networkInput: () => network,
-		...(selected === "saved" ? {} : { selectedSource: () => selected }),
+		...(selected === "saved" ? {} : { selectedInputs: () => [selected] }),
 		now: () => now,
 		setTimer: (fn) => {
 			const id = ++next;
@@ -460,11 +460,18 @@ test.each([
 test.each([
 	["source", { source: "camera-b" }],
 	["capture input", { source: "hdmi", selected_video_input: "camera-b" }],
+	[
+		"second camera",
+		{
+			source: "camera-a",
+			composition: { layout: "pip-top-right", secondary_input_id: "camera-b" },
+		},
+	],
 ] as const)(
 	"the saved %s warns even if this process never saw it live",
 	(_, saved) => {
 		const config = getConfig();
-		const { source, selected_video_input } = config;
+		const { source, selected_video_input, composition } = config;
 		try {
 			Object.assign(config, saved);
 			const h = harness(false, "saved");
@@ -478,7 +485,7 @@ test.each([
 			);
 			expect(h.shown.map((n) => n.params?.name)).toEqual(["HDMI Input"]);
 		} finally {
-			Object.assign(config, { source, selected_video_input });
+			Object.assign(config, { source, selected_video_input, composition });
 		}
 	},
 );
