@@ -176,12 +176,15 @@ import {
 	configuredSelectionAnchor,
 	getSourceSelectionTokens,
 	getSourcesMessage,
+	identifySecondCamera,
+	locateSecondCamera,
 	noteSourceSelectionWrite,
 	publishSourcesIfChanged,
 	type ResolveSourceRoutingResult,
 	resolveSelectionAnchor,
 	resolveSourceIdentity,
 	resolveSourceRouting,
+	SOURCE_TAKEN_OVER_ERROR,
 	tryRefreshEngineDeviceCache,
 } from "../../modules/streaming/sources.ts";
 import {
@@ -212,6 +215,7 @@ import {
 	getConfiguredEngine,
 	getStreamingBackend,
 } from "../../modules/streaming/streaming-engine.ts";
+import { resolveLaunchComposition } from "../../modules/streaming/streamloop/launch-config.ts";
 import { AUDIO_SOURCE_PROBE_FAILED } from "../../modules/streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../../modules/streaming/streamloop.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
@@ -401,6 +405,23 @@ export const streamingStartProcedure = authedProcedure
 						selected_video_input: routed.selected_video_input,
 						source_stable_id: resolveSelectionAnchor(source, sources),
 					};
+				}
+
+				if (
+					saved.composition !== undefined &&
+					isCompositionSupported(getLastCapabilities())
+				) {
+					saved.composition = resolveLaunchComposition(saved.composition);
+					// As the engine refuses a second camera that is not there.
+					if (saved.composition === undefined)
+						throw new StreamStartFailure({
+							...typedStartFailure(
+								attemptId,
+								"params",
+								"capture_source_unavailable",
+							),
+							captureCause: "secondary-unavailable",
+						});
 				}
 
 				const bootstrapRouting = routing;
@@ -1238,15 +1259,16 @@ export const setConfigProcedure = liveWriteProcedure
 			input.composition_patch?.secondary_input_id === undefined &&
 			changesRunningStream(input);
 		const launched = layoutOnlyLive ? pinnedLaunchedAudio() : undefined;
+		const running =
+			launched?.composition &&
+			locateSecondCamera(launched.composition, sourcesSnapshot);
 		const runningWrite = !layoutOnlyLive
 			? undefined
 			: launched === undefined
 				? { error: COMPOSITION_RUNNING_UNKNOWN_ERROR }
-				: resolveCompositionWrite(
-						input,
-						launched.composition,
-						getLastCapabilities(),
-					);
+				: launched.composition !== undefined && running === undefined
+					? { error: SOURCE_TAKEN_OVER_ERROR }
+					: resolveCompositionWrite(input, running, getLastCapabilities());
 		if (runningWrite && "error" in runningWrite) {
 			logger.warn("setConfig: the running stream cannot take this layout", {
 				module: "streaming",
@@ -1267,8 +1289,15 @@ export const setConfigProcedure = liveWriteProcedure
 			});
 			return { success: false, error: compositionWrite.error, applied: {} };
 		}
+		// A camera named here is the one that has this number now; a layout-only
+		// edit keeps the saved camera, identity included.
 		if (compositionWrite.composition !== undefined)
-			input.composition = compositionWrite.composition;
+			input.composition =
+				compositionWrite.composition !== null &&
+				(input.composition !== undefined ||
+					input.composition_patch?.secondary_input_id !== undefined)
+					? identifySecondCamera(compositionWrite.composition, sourcesSnapshot)
+					: compositionWrite.composition;
 		delete input.composition_rect;
 		delete input.composition_patch;
 

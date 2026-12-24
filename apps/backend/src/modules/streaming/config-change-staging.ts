@@ -2,7 +2,6 @@ import fs from "node:fs";
 import {
 	type ChangeReceiptKey,
 	changeReceiptKeySchema,
-	compositionConfigSchema,
 } from "@ceraui/cerastream";
 
 import {
@@ -10,6 +9,7 @@ import {
 	normalizeFramerateToRung,
 	normalizeResolutionToRung,
 	pictureShapeSchema,
+	savedCompositionSchema,
 	videoCodecSchema,
 } from "@ceraui/rpc/schemas";
 import { z } from "zod";
@@ -21,10 +21,10 @@ import { armedStreamReceiptIdentity } from "./armed-stream-marker.ts";
 export const INFLIGHT_MARKER_FILE = "config.inflight.json";
 
 const stagedFieldsSchema = z.object({
-	composition: compositionConfigSchema.nullable().optional(),
+	composition: savedCompositionSchema.nullable().optional(),
 	// A live layout-only edit keeps each camera: `composition` is what the
 	// running stream gets, this the saved composition written instead. Never sent.
-	saved_composition: compositionConfigSchema.nullable().optional(),
+	saved_composition: savedCompositionSchema.nullable().optional(),
 	source: z.string().optional(),
 	pipeline: z.string().optional(),
 	selected_video_input: z.string().nullable().optional(),

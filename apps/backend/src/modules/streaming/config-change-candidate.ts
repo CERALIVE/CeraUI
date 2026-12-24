@@ -1,7 +1,7 @@
 import type { PipelineOverrideField } from "@ceraui/rpc";
 import type {
-	CompositionConfig,
 	InputMode,
+	SavedComposition,
 	SourceOrientation,
 	StreamingSetConfigInput,
 	StreamSource,
@@ -62,7 +62,7 @@ type StageApplyNowFieldsInput = {
 	/** Overrides the destination pipeline cannot honor; the candidate clears them. */
 	readonly derivedClears: readonly PipelineOverrideField[];
 	/** What the running stream gets instead of `input.composition`, which stays the saved one. */
-	readonly runningComposition?: CompositionConfig | undefined;
+	readonly runningComposition?: SavedComposition | undefined;
 };
 
 /** This save asks to change the running stream, and one is running. */

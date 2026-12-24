@@ -1,7 +1,13 @@
 import {
 	type StreamingConfigInput,
+	savedCompositionSchema,
 	streamingConfigInputSchema,
 } from "@ceraui/rpc/schemas";
+
+// The saved layout names its second camera; what a page may send does not.
+const persistedStartConfigSchema = streamingConfigInputSchema.extend({
+	composition: savedCompositionSchema.nullable().optional(),
+});
 
 function definedFields(input: StreamingConfigInput): StreamingConfigInput {
 	return Object.fromEntries(
@@ -41,7 +47,7 @@ export function mergePersistedStartConfig(
 	persistedConfig: unknown,
 	requestedConfig: unknown,
 ): StreamingConfigInput {
-	const persisted = streamingConfigInputSchema.parse(persistedConfig);
+	const persisted = persistedStartConfigSchema.parse(persistedConfig);
 	const requested = definedFields(
 		streamingConfigInputSchema.parse(requestedConfig),
 	);

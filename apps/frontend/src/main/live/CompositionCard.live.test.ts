@@ -523,6 +523,38 @@ describe("CompositionCard — live layout, opacity and second input", () => {
 		).toBe(false);
 	});
 
+	it.each([
+		["its own camera", "usb:second", "Second Cam", "true"],
+		["another camera", "usb:other", "/dev/video1", "false"],
+	])(
+		"with %s at the saved number, that camera shows as the second input only when it is the saved one",
+		async (_holder, stableId, named, chosen) => {
+			session.streaming = false;
+			render(CompositionCard, {
+				props: {
+					sources: {
+						...SOURCES,
+						sources: [
+							capture("/dev/video0", "Primary Cam"),
+							{ ...capture("/dev/video1", "Second Cam"), stableId },
+						],
+					},
+					config: {
+						...CONFIG,
+						composition: { ...SAVED, secondary_stable_id: "usb:second" },
+					},
+					isStreaming: false,
+				},
+			});
+
+			const trigger = screen.getByLabelText(m["live.composition.secondary"]());
+			expect(trigger.textContent?.trim()).toBe(named);
+			await fireEvent.keyDown(trigger, { key: "ArrowDown" });
+			const option = await screen.findByRole("option", { name: "Second Cam" });
+			expect(option.getAttribute("aria-selected")).toBe(chosen);
+		},
+	);
+
 	it("streaming: while another change is applying, the controls wait for it", async () => {
 		configChange.view = { attemptId: "other", phase: "applying" };
 		renderCard(true);

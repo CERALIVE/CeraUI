@@ -85,7 +85,10 @@ import {
 import { streamProfileOf } from "../stream-profile.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 import { srtlaSendExec } from "./exec-paths.ts";
-import { resolveLaunchConfig } from "./launch-config.ts";
+import {
+	resolveLaunchComposition,
+	resolveLaunchConfig,
+} from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
 import { prepareSrtlaIpAddresses } from "./srtla-ip-preparation.ts";
@@ -244,6 +247,15 @@ export async function startStream(
 		}),
 		...startAudio.config,
 	};
+	if (config.composition !== undefined) {
+		// A pressed Start was refused at the press. A launch nobody pressed keeps the
+		// main camera, as a restoration does, and never another camera beside it.
+		config.composition = resolveLaunchComposition(config.composition);
+		if (config.composition === undefined)
+			logger.warn(
+				"startStream: another camera has the second camera's number; starting the main camera alone",
+			);
+	}
 	const launchConfig = resolveLaunchConfig(config);
 	const size = launchSize(config);
 	const chosen = launchConfig.asrc;

@@ -149,12 +149,13 @@ export function registerLaunchRollback(rollback: LaunchRollback): void {
 export type ConfirmedLaunchSource = {
 	readonly sourceId: string;
 	readonly stableId?: string | undefined;
+	readonly composition?: RuntimeConfig["composition"];
 };
 
 export function noteConfirmedLaunchSource(
 	config: Pick<
 		RuntimeConfig,
-		"source" | "selected_video_input" | "source_stable_id"
+		"source" | "selected_video_input" | "source_stable_id" | "composition"
 	>,
 ): void {
 	const context = launches.getStore();
@@ -163,7 +164,11 @@ export function noteConfirmedLaunchSource(
 	// answered, and the cancelling Stop settles that answer.
 	if (context === undefined || context.cancelled() || sourceId === undefined)
 		return;
-	context.confirmSource?.({ sourceId, stableId: config.source_stable_id });
+	context.confirmSource?.({
+		sourceId,
+		stableId: config.source_stable_id,
+		composition: config.composition,
+	});
 }
 
 export function recordAcceptedStreamProfile(profile: StreamProfile): void {

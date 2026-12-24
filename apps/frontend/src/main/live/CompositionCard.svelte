@@ -41,6 +41,7 @@ import type {
 	CompositionConfig,
 	CompositionLayout,
 	ConfigMessage,
+	SavedComposition,
 	SourcesMessage,
 	StartFailureCaptureCause,
 	StreamingSetConfigInput,
@@ -96,7 +97,7 @@ const persisted = $derived(config?.composition);
 // A live change the engine has not answered yet. It shows as the choice; once
 // the answer lands it is dropped, so an applied change reads from the config
 // echo and a refused one falls back to the persisted, still-running values.
-let pending = $state<CompositionConfig | undefined>(undefined);
+let pending = $state<SavedComposition | undefined>(undefined);
 let liveRefusal = $state<ReturnType<typeof compositionRefusal>>(undefined);
 // When the device answered, so View logs opens at the refusal, not at the click.
 let liveAnsweredAt = $state<number>();
@@ -132,9 +133,18 @@ const layout = $derived<CompositionLayout>(
 );
 const alpha = $derived(shown?.alpha ?? DEFAULT_ALPHA);
 
-const secondaryName = $derived(
-	candidates.find((s) => s.id === secondaryId)?.displayName ?? secondaryId,
+// The number alone can belong to another camera by now: the saved one is away
+// then, and the camera that has its number stays a choice the operator can make.
+const secondary = $derived(
+	candidates.find(
+		(s) =>
+			s.id === secondaryId &&
+			(s.stableId === undefined ||
+				shown?.secondary_stable_id === undefined ||
+				s.stableId === shown.secondary_stable_id),
+	),
 );
+const secondaryName = $derived(secondary?.displayName ?? secondaryId);
 
 const refusal = $derived(
 	captureCause !== undefined && COMPOSITION_CAUSES.has(captureCause)
@@ -334,7 +344,7 @@ function endAdjustment(): void {
 					disabled={busy}
 					onValueChange={(value) => patch({ secondary_input_id: value })}
 					type="single"
-					value={secondaryId}
+					value={secondary?.id ?? ''}
 				>
 					<Select.Trigger id="composition-secondary-trigger" class="w-full">
 						{secondaryName ?? m["live.composition.secondary"]()}

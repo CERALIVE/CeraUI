@@ -11,9 +11,9 @@ import {
 	type CapabilitiesMessage,
 	COMPOSITION_FEATURE,
 	COMPOSITION_GEOMETRY_FEATURE,
-	type CompositionConfig,
 	compositionRectFits,
 	presetRect,
+	type SavedComposition,
 	type StreamingSetConfigInput,
 } from "@ceraui/rpc/schemas";
 
@@ -53,20 +53,20 @@ export function resolveCompositionWrite(
 		StreamingSetConfigInput,
 		"composition" | "composition_patch" | "composition_rect"
 	>,
-	saved: CompositionConfig | undefined,
+	saved: SavedComposition | undefined,
 	caps: CapabilitiesMessage | undefined,
-): { composition: CompositionConfig | null | undefined } | { error: string } {
+): { composition: SavedComposition | null | undefined } | { error: string } {
 	const {
 		composition,
 		composition_patch: patch,
 		composition_rect: rect,
 	} = input;
-	let next = composition;
+	let next: SavedComposition | null | undefined = composition;
 	if (patch !== undefined || rect !== undefined) {
 		const base = composition === undefined ? saved : composition;
 		if (base == null) return { error: COMPOSITION_OFF_ERROR };
 		const statedLayout = patch?.layout ?? composition?.layout;
-		const merged: CompositionConfig = {
+		const merged: SavedComposition = {
 			...base,
 			...(patch?.secondary_input_id === undefined
 				? {}

@@ -50,6 +50,7 @@ import type {
 import { deviceKindToPipelineId } from "@ceraui/rpc";
 import type {
 	CaptureDevice,
+	CompositionConfig,
 	DevicesMessage,
 	Framerate,
 	InputMode,
@@ -57,6 +58,7 @@ import type {
 	PipelineAudioKind,
 	RequiresGateway,
 	Resolution,
+	SavedComposition,
 	SourceDegraded,
 	SourcesMessage,
 	SourcesVisibility,
@@ -1062,6 +1064,70 @@ export function resolveSelectionAnchor(
 	return stableId === undefined || stableId === "" ? undefined : stableId;
 }
 
+/** Whether two cameras plugged in now report one identity, as two of a model with one serial do. */
+function identityShared(
+	stableId: string,
+	sources: readonly StreamSource[],
+): boolean {
+	return (
+		sources.filter((s) => s.origin === "capture" && s.stableId === stableId)
+			.length > 1
+	);
+}
+
+/**
+ * A layout with the identity of the camera that has its second input's number
+ * now. None is kept when another camera shares it: once this one is gone, that
+ * identity would name the other.
+ */
+export function identifySecondCamera(
+	composition: CompositionConfig,
+	sources: readonly StreamSource[],
+): SavedComposition {
+	const stableId = resolveSelectionAnchor(
+		composition.secondary_input_id,
+		sources,
+	);
+	return {
+		...composition,
+		secondary_stable_id:
+			stableId === undefined || identityShared(stableId, sources)
+				? undefined
+				: stableId,
+	};
+}
+
+/**
+ * A layout with the number its second camera has now, by the rules the main
+ * source follows; `undefined` when that camera is away and another one has its
+ * number. A camera that is away keeps its number, and the engine refuses it.
+ */
+export function locateSecondCamera(
+	composition: SavedComposition,
+	sources: readonly StreamSource[],
+): SavedComposition | undefined {
+	const { secondary_input_id: saved, secondary_stable_id: stableId } =
+		composition;
+	if (stableId === undefined) return composition;
+	const plugged = sources.filter((s) => s.lost !== true);
+	const { id, takenOver } = resolveSourceIdentityDetailed(
+		saved,
+		// Which of two cameras with one identity was meant, only the number says.
+		identityShared(stableId, plugged)
+			? plugged.filter(
+					(s) =>
+						s.id === saved || s.origin !== "capture" || s.stableId !== stableId,
+				)
+			: plugged,
+		undefined,
+		stableId,
+	);
+	if (takenOver) return undefined;
+	return id === saved
+		? composition
+		: { ...composition, secondary_input_id: id };
+}
+
 /**
  * The anchor governing `sourceId`, or `undefined` when it is not the PERSISTED
  * selection. A freshly stated pick carries no anchor yet — the operator is
@@ -1125,6 +1191,26 @@ export function noteStreamedSourceCommitted({
 	});
 	publishSourcesIfChanged();
 	return true;
+}
+
+/**
+ * A layout saved without its second camera's identity, by an older CeraUI, takes
+ * it from a start that has just streamed that camera under the saved number.
+ */
+export function noteStreamedSecondCamera(
+	streamed: SavedComposition | undefined,
+): void {
+	const saved = getConfig().composition;
+	if (
+		streamed?.secondary_stable_id === undefined ||
+		saved === undefined ||
+		saved.secondary_stable_id !== undefined ||
+		saved.secondary_input_id !== streamed.secondary_input_id
+	)
+		return;
+	saved.secondary_stable_id = streamed.secondary_stable_id;
+	saveConfig();
+	broadcastConfig(getConfig());
 }
 
 /** Test seam: the current operator-write / committed-view token pair. */
@@ -1816,6 +1902,26 @@ export function reconcileConfiguredSourceIdentity(
 	return true;
 }
 
+/**
+ * Keep the saved layout on its second camera when that camera has another number
+ * now. Written in place: the operator's layout is the same one, so an edit
+ * already under way on a page stays valid (see `compositionRevision`).
+ */
+function reconcileSecondCamera(sources: readonly StreamSource[]): void {
+	const saved = getConfig().composition;
+	if (saved === undefined || captureWritePending()) return;
+	const from = saved.secondary_input_id;
+	const to = locateSecondCamera(saved, sources)?.secondary_input_id ?? from;
+	if (to === from) return;
+	saved.secondary_input_id = to;
+	saveConfig();
+	broadcastConfig(getConfig());
+	logger.info("sources: the layout's second camera has a new number", {
+		from,
+		to,
+	});
+}
+
 // The last payload `broadcastSources` put on the wire, so a periodic re-probe
 // can honour the "on-change" cadence of the `sources` event instead of pushing
 // an identical snapshot to every client on every tick.
@@ -1824,6 +1930,7 @@ let lastBroadcastSources: string | undefined;
 /** Push the current `sources` snapshot to all authenticated clients. */
 export function broadcastSources(): void {
 	const message = getSourcesMessage();
+	reconcileSecondCamera(message.sources);
 	// `config.source` feeds `collectLostCandidates`, so a migration has to be
 	// rebuilt rather than published from the pre-migration snapshot.
 	if (reconcileConfiguredSourceIdentity(message.sources)) {
@@ -1863,6 +1970,7 @@ function broadcastSourcesIfChanged(): void {
 	// with the right one sitting in the very same list. Reconciling here bounds
 	// that self-heal to one recheck interval instead of leaving it to chance.
 	const built = getSourcesMessage();
+	reconcileSecondCamera(built.sources);
 	const message = reconcileConfiguredSourceIdentity(built.sources)
 		? getSourcesMessage()
 		: built;
