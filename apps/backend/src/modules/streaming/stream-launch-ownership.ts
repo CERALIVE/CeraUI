@@ -167,7 +167,12 @@ export function noteConfirmedLaunchSource(
 	context.confirmSource?.({
 		sourceId,
 		stableId: config.source_stable_id,
-		composition: config.composition,
+		// Nobody watches a launch nobody tapped, so it does not say which camera an
+		// older layout means.
+		composition:
+			context.origin === "ui" || context.origin === "remote-control"
+				? config.composition
+				: undefined,
 	});
 }
 

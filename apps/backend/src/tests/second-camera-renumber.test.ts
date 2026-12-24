@@ -5,11 +5,14 @@
  * Real saves, Starts, live edits, hotplug refreshes and a restoration, against
  * an engine on a real socket that knows only the cameras plugged in now: it
  * opens the camera behind the number it is sent and refuses a number nobody has.
- * Where CeraUI cannot tell that a camera is the saved one, it sends none in its
- * place.
+ * A camera whose identity another one shares is used under its own number, or not
+ * at all.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import type { GetCapabilitiesResult } from "@ceraui/cerastream";
+import {
+	captureStatusSchema,
+	type GetCapabilitiesResult,
+} from "@ceraui/cerastream";
 import type {
 	CompositionConfig,
 	StreamingSetConfigInput,
@@ -22,6 +25,10 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import {
+	noteCaptureStatus,
+	setCaptureResilienceDepsForTest,
+} from "../modules/streaming/capture-resilience.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
 import * as sources from "../modules/streaming/sources.ts";
@@ -92,6 +99,8 @@ let stream: Awaited<ReturnType<typeof productionStream>>;
 /** The name of the second camera each accepted Start or live edit put on air. */
 let onAir: (string | undefined)[];
 let sent: { secondary_input_id: string }[];
+/** The text of every camera notice on screen. */
+const shown = new Map<string, string>();
 
 const second = (params: Record<string, unknown> | undefined) =>
 	params?.composition as { secondary_input_id: string } | undefined;
@@ -128,13 +137,32 @@ const saved = async () =>
 beforeEach(async () => {
 	onAir = [];
 	sent = [];
+	shown.clear();
+	setCaptureResilienceDepsForTest({
+		sources: () => sources.getSourcesMessage().sources,
+		networkInput: () => false,
+		notify: (name, _type, message) => {
+			shown.set(name, message);
+		},
+		removeNotification: (name) => {
+			shown.delete(name);
+		},
+		emitEvent: () => undefined,
+		now: () => 0,
+		setTimer: () => 0,
+		clearTimer: () => undefined,
+	});
 	stream = await productionStream({
 		name: "second-camera",
 		caps: CAPS,
 		peer: { receipts: true, features: FEATURES, devices: () => plugged },
 	});
 	stream.peer.handleStart((params, answer, refuse) => {
-		if (!open(params)) return refuse("secondary-unavailable");
+		if (!open(params)) {
+			const cause = "secondary-unavailable";
+			const device = second(params)?.secondary_input_id;
+			return refuse(cause, { capture_causes: [{ device, cause }] });
+		}
 		record(params);
 		answer();
 	});
@@ -161,6 +189,7 @@ afterEach(async () => {
 	await stop();
 	sources.resetEngineDeviceCache();
 	await stream.close();
+	setCaptureResilienceDepsForTest(null);
 	// The identity is CeraUI's own: no request to the engine carries it.
 	for (const layout of sent)
 		expect(layout).not.toHaveProperty("secondary_stable_id");
@@ -328,6 +357,19 @@ async function switchProfile(): Promise<string> {
 	}
 }
 
+/** The engine's next status frame, with only the main camera live. */
+const mainIsLive = () =>
+	noteCaptureStatus(
+		captureStatusSchema.parse({
+			state: "live",
+			live_inputs: ["video1"],
+			degraded_inputs: [],
+			failover_rate_policy: "retime",
+		}),
+		true,
+	);
+const LEFT_OUT = "Camera INSET lost \u2014 streaming continues on MAIN";
+
 // CeraUI launches these by itself, so they keep the main camera on air.
 describe.each([
 	["restored after an engine failure", engineDies, "recovered"],
@@ -339,6 +381,8 @@ describe.each([
 
 		expect(await relaunch()).toBe(done);
 		expect(onAir).toEqual(["INSET", "INSET"]);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([]);
 	});
 
 	test("runs the main camera alone while the second one is away and another has its number", async () => {
@@ -348,7 +392,23 @@ describe.each([
 		expect(await relaunch()).toBe(done);
 		expect(onAir).toEqual(["INSET", undefined]);
 		expect(await saved()).toMatchObject(LAYOUT);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([LEFT_OUT]);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([LEFT_OUT]);
+		noteCaptureStatus(undefined, false);
+		expect([...shown.values()]).toEqual([]);
 	});
+});
+
+test("a recovery the engine refuses the second camera of says that the camera is lost", async () => {
+	expect(await start()).toMatchObject({ success: true });
+	await plug(main(1));
+
+	expect(await engineDies()).toBe("recovered");
+	expect(onAir).toEqual(["INSET", undefined]);
+	mainIsLive();
+	expect([...shown.values()]).toEqual([LEFT_OUT]);
 });
 
 // Some models report one serial for every unit, so either can be the saved one.
@@ -372,9 +432,8 @@ test.each([
 	},
 );
 
-test("a layout saved by an older CeraUI follows its camera once a stream has shown it", async () => {
-	delete getConfig().composition?.secondary_stable_id;
-	saveConfig();
+/** Runs what follows a confirmed stream, which the harness leaves out, and resolves once it is done. */
+function bookkeeping(): Promise<void> {
 	const noted = Promise.withResolvers<void>();
 	const note = sources.noteStreamedSecondCamera;
 	spyOn(sources, "noteStreamedSecondCamera").mockImplementation((...args) => {
@@ -384,9 +443,111 @@ test("a layout saved by an older CeraUI follows its camera once a stream has sho
 	spyOn(streamSessionProductionDeps, "onStreamCommitted").mockImplementation(
 		(...args) => commitStream?.(...args),
 	);
+	return noted.promise;
+}
+
+const SEEN_TOGETHER = {
+	"the twin was plugged in later": async () => {
+		await plug(main(1), inset(2), twin(3));
+		return [main(1), twin(3)];
+	},
+	"a stream ran while the twin, there when it was chosen, was unplugged":
+		async () => {
+			await plug(main(1), inset(2), twin(3));
+			await save({ composition_patch: { secondary_input_id: "video2" } });
+			await plug(main(1), inset(2));
+			const noted = bookkeeping();
+			expect(await start()).toMatchObject({ success: true });
+			await noted;
+			await stop();
+			onAir = [];
+			return [main(1), twin(3)];
+		},
+	"the twin is the main camera": async () => {
+		await plug(main(1), inset(2), twin(3));
+		expect(await save({ source: "video3" })).toMatchObject({ success: true });
+		return [twin(3)];
+	},
+} as const;
+
+describe.each(Object.entries(SEEN_TOGETHER))("%s", (_case, prepare) => {
+	test("while the chosen camera is away, Start is refused and the twin stays off air", async () => {
+		await plug(...(await prepare()));
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(onAir).toEqual([]);
+		expect((await saved())?.secondary_input_id).toBe("video2");
+	});
+
+	test("after a short dropout the layout is still on the chosen camera", async () => {
+		const without = await prepare();
+		await plug(...without);
+		await plug(...without, inset(2));
+
+		expect((await saved())?.secondary_input_id).toBe("video2");
+		expect(await start()).toMatchObject({ success: true });
+		expect(onAir).toEqual(["INSET"]);
+	});
+
+	test("another camera under its number is refused too", async () => {
+		await prepare();
+		await plug(main(1), twin(3), other(2));
+		sent = [];
+
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(sent).toEqual([]);
+	});
+});
+
+test("what CeraUI reads back after a restart still says that a twin was seen", async () => {
+	await plug(main(1), inset(2), twin(3));
+
+	const file = await Bun.file(getConfigFilePath()).json();
+	expect(runtimeConfigSchema.parse(file).composition).toMatchObject({
+		secondary_input_id: "video2",
+		secondary_id_shared: true,
+	});
+});
+
+describe("a running stream lost its second camera and its twin is there", () => {
+	beforeEach(async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1), inset(2), twin(3));
+		await plug(main(1), twin(3));
+	});
+
+	test("a live edit is refused", async () => {
+		expect(await save(MOVE)).toMatchObject({ success: false });
+		expect(onAir).toEqual(["INSET"]);
+	});
+
+	test("after an engine failure the main camera runs alone, and the operator is told", async () => {
+		expect(await engineDies()).toBe("recovered");
+		expect(onAir).toEqual(["INSET", undefined]);
+		mainIsLive();
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+	});
+});
+
+test("a stream nobody tapped does not decide which camera an older layout means", async () => {
+	expect(await start()).toMatchObject({ success: true });
+	delete getConfig().composition?.secondary_stable_id;
+	saveConfig();
+	await plug(main(1), other(2));
+	const noted = bookkeeping();
+
+	expect(await switchProfile()).toBe("applied");
+	await noted;
+	expect(await saved()).not.toHaveProperty("secondary_stable_id");
+});
+
+test("a layout saved by an older CeraUI follows its camera once a stream has shown it", async () => {
+	delete getConfig().composition?.secondary_stable_id;
+	saveConfig();
+	const noted = bookkeeping();
 
 	expect(await start()).toMatchObject({ success: true });
-	await noted.promise;
+	await noted;
 	await plug(main(1), other(2), inset(5));
 	expect(await save(MOVE)).toMatchObject({ success: true });
 	await stop();

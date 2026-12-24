@@ -53,6 +53,7 @@ import {
 	resolveBindMapArgs,
 } from "../bind-map-spawn.ts";
 import { getLastCapabilities } from "../capabilities.ts";
+import { noteSecondCameraLeftOut } from "../capture-resilience.ts";
 import { SRTLA_LISTEN_PORT } from "../constants.ts";
 import {
 	embeddedAudioActive,
@@ -247,10 +248,11 @@ export async function startStream(
 		}),
 		...startAudio.config,
 	};
-	if (config.composition !== undefined) {
+	const second = config.composition;
+	if (second !== undefined) {
 		// A pressed Start was refused at the press. A launch nobody pressed keeps the
 		// main camera, as a restoration does, and never another camera beside it.
-		config.composition = resolveLaunchComposition(config.composition);
+		config.composition = resolveLaunchComposition(second);
 		if (config.composition === undefined)
 			logger.warn(
 				"startStream: another camera has the second camera's number; starting the main camera alone",
@@ -536,6 +538,8 @@ export async function startStream(
 			transaction,
 		);
 		noteConfirmedLaunchSource(dispatched);
+		if (second !== undefined && config.composition === undefined)
+			noteSecondCameraLeftOut(second);
 		recordAcceptedStreamProfile(dispatchedProfile);
 	} catch (error) {
 		await transaction.rollback();

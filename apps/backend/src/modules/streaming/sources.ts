@@ -1064,21 +1064,30 @@ export function resolveSelectionAnchor(
 	return stableId === undefined || stableId === "" ? undefined : stableId;
 }
 
-/** Whether two cameras plugged in now report one identity, as two of a model with one serial do. */
+/**
+ * Whether two cameras report one identity, as two of a model with one serial do:
+ * now, or at any time since the saved layout named its camera. A launch record
+ * can be older than that.
+ */
 function identityShared(
 	stableId: string,
 	sources: readonly StreamSource[],
 ): boolean {
+	const saved = getConfig().composition;
 	return (
-		sources.filter((s) => s.origin === "capture" && s.stableId === stableId)
-			.length > 1
+		(saved?.secondary_id_shared === true &&
+			saved.secondary_stable_id === stableId) ||
+		sources.filter(
+			(s) =>
+				s.origin === "capture" && s.lost !== true && s.stableId === stableId,
+		).length > 1
 	);
 }
 
 /**
  * A layout with the identity of the camera that has its second input's number
- * now. None is kept when another camera shares it: once this one is gone, that
- * identity would name the other.
+ * now, marked when another camera shares it: once this one is gone, it would
+ * name the other.
  */
 export function identifySecondCamera(
 	composition: CompositionConfig,
@@ -1090,17 +1099,18 @@ export function identifySecondCamera(
 	);
 	return {
 		...composition,
-		secondary_stable_id:
-			stableId === undefined || identityShared(stableId, sources)
-				? undefined
-				: stableId,
+		secondary_stable_id: stableId,
+		secondary_id_shared:
+			(stableId !== undefined && identityShared(stableId, sources)) ||
+			undefined,
 	};
 }
 
 /**
  * A layout with the number its second camera has now, by the rules the main
  * source follows; `undefined` when that camera is away and another one has its
- * number. A camera that is away keeps its number, and the engine refuses it.
+ * number. A camera that is away keeps its number, and the engine refuses it. One
+ * with a shared identity is used under the number it was chosen by, or not at all.
  */
 export function locateSecondCamera(
 	composition: SavedComposition,
@@ -1113,7 +1123,7 @@ export function locateSecondCamera(
 	const { id, takenOver } = resolveSourceIdentityDetailed(
 		saved,
 		// Which of two cameras with one identity was meant, only the number says.
-		identityShared(stableId, plugged)
+		composition.secondary_id_shared || identityShared(stableId, plugged)
 			? plugged.filter(
 					(s) =>
 						s.id === saved || s.origin !== "capture" || s.stableId !== stableId,
@@ -1195,7 +1205,8 @@ export function noteStreamedSourceCommitted({
 
 /**
  * A layout saved without its second camera's identity, by an older CeraUI, takes
- * it from a start that has just streamed that camera under the saved number.
+ * it from a Start that somebody tapped and that has just streamed that camera
+ * under the saved number.
  */
 export function noteStreamedSecondCamera(
 	streamed: SavedComposition | undefined,
@@ -1209,6 +1220,7 @@ export function noteStreamedSecondCamera(
 	)
 		return;
 	saved.secondary_stable_id = streamed.secondary_stable_id;
+	saved.secondary_id_shared = streamed.secondary_id_shared;
 	saveConfig();
 	broadcastConfig(getConfig());
 }
@@ -1904,21 +1916,26 @@ export function reconcileConfiguredSourceIdentity(
 
 /**
  * Keep the saved layout on its second camera when that camera has another number
- * now. Written in place: the operator's layout is the same one, so an edit
- * already under way on a page stays valid (see `compositionRevision`).
+ * now, and mark its identity for good once two cameras are seen with it: as soon
+ * as one of them is unplugged, nothing else tells them apart. Written in place:
+ * the operator's layout is the same one, so an edit already under way on a page
+ * stays valid (see `compositionRevision`).
  */
 function reconcileSecondCamera(sources: readonly StreamSource[]): void {
 	const saved = getConfig().composition;
-	if (saved === undefined || captureWritePending()) return;
+	if (saved?.secondary_stable_id === undefined || captureWritePending()) return;
 	const from = saved.secondary_input_id;
 	const to = locateSecondCamera(saved, sources)?.secondary_input_id ?? from;
-	if (to === from) return;
+	const shared = identityShared(saved.secondary_stable_id, sources);
+	if (to === from && shared === (saved.secondary_id_shared === true)) return;
 	saved.secondary_input_id = to;
+	if (shared) saved.secondary_id_shared = true;
 	saveConfig();
 	broadcastConfig(getConfig());
-	logger.info("sources: the layout's second camera has a new number", {
+	logger.info("sources: the layout's second camera was seen again", {
 		from,
 		to,
+		shared,
 	});
 }
 

@@ -298,6 +298,7 @@ async function defaultLaunch(
 		{ restoredStartAudio },
 		{ startStreamSession },
 		{ StreamStartFailure, classifyStartFailure, typedStartFailure },
+		{ noteSecondCameraLeftOut },
 	] = await Promise.all([
 		import("./streaming.ts"),
 		import("./srtla.ts"),
@@ -306,11 +307,13 @@ async function defaultLaunch(
 		import("./start-audio.ts"),
 		import("./stream-session-orchestrator.ts"),
 		import("./start-failure-taxonomy.ts"),
+		import("./capture-resilience.ts"),
 	]);
 
 	if (!current()) return { ok: false, reason: "start_cancelled" };
 	let invalidConfig = false;
 	let primaryOnly = false;
+	let secondAway = false;
 	let cancelled = false;
 	let prepared:
 		| {
@@ -462,6 +465,7 @@ async function defaultLaunch(
 							const release = releaseBeforeRetry?.();
 							if (release && !(await release)) throw error;
 							primaryOnly = true;
+							secondAway = cause === "secondary-unavailable";
 							checkIntent();
 							return send({ ...launchConfig, composition: undefined });
 						},
@@ -482,6 +486,8 @@ async function defaultLaunch(
 									),
 						);
 					}
+					if (secondAway && admittedConfig.composition !== undefined)
+						noteSecondCameraLeftOut(admittedConfig.composition);
 				})(),
 			);
 		},

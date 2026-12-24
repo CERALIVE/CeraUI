@@ -132,11 +132,22 @@ and the restoration marker carry it with no field of their own.
   with nothing sent. A launch nobody pressed (autostart, a profile restart, a
   restoration) runs the main camera alone. The saved choice stays, and the layout
   card shows the camera that has the number as a choice, not as the one selected.
-- Two cameras that report one identity cannot be told apart. With both plugged
-  in when one is chosen no identity is saved; with a second one plugged in later
-  the saved one is not followed. Only the number counts then, as before.
-- A layout saved by an older CeraUI has no identity. Its first confirmed stream
-  saves the one it showed (`noteStreamedSecondCamera`).
+- Such a launch raises "Camera X lost" once the main camera is live
+  (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
+  engine refused. The camera does not rejoin that stream when it returns.
+- **Two cameras can report one identity**, as two of a model with one serial do.
+  Seen together once, when one is chosen or at any source refresh since, the
+  saved identity is marked `secondary_id_shared` and stays marked. The camera is
+  then used only under the number it was chosen by, and only while a camera with
+  that identity has it. While the saved layout names that camera, the mark also
+  covers the running stream's launch record and its restoration marker. Naming a
+  camera with another identity clears it.
+- **What cannot be told:** a twin CeraUI never saw together with the chosen
+  camera looks like that camera under a new number, and a twin that takes the
+  chosen number looks like it too. Both are used.
+- A layout saved by an older CeraUI has no identity. Its first confirmed Start
+  that somebody tapped saves the one it showed (`noteStreamedSecondCamera`). A
+  launch nobody pressed does not: another camera may have the number by then.
 
 Proof: `second-camera-renumber.test.ts` (real saves, Starts, live edits, hotplug,
 a profile restart and a restoration against a socket engine that knows only the
