@@ -1012,6 +1012,20 @@ export function isNumberTaken(stableId: string): boolean {
 	return engineRows(stableId).some((row) => takerOfNumber(row) !== undefined);
 }
 
+/** Whether a camera has another number by now than in the engine's list. */
+export function hasNewNumber(stableId: string): boolean {
+	const listed = engineDeviceCache.filter(listedByEngine);
+	return engineRows(stableId).some(({ input_id, physical_group_id: port }) =>
+		hasOtherNumber(
+			input_id,
+			port,
+			listed
+				.filter((other) => other.physical_group_id === port)
+				.map((other) => other.input_id),
+		),
+	);
+}
+
 /**
  * Whether the engine's list is out of date about a camera: it has another number by now,
  * or another camera has its number and the list does not know that one where it is. The
@@ -1020,25 +1034,20 @@ export function isNumberTaken(stableId: string): boolean {
  */
 export function hasMoved(stableId: string): boolean {
 	const listed = engineDeviceCache.filter(listedByEngine);
-	return engineRows(stableId).some((row) => {
-		const { input_id, physical_group_id: port } = row;
-		const taker = takerOfNumber(row);
-		return (
-			hasOtherNumber(
-				input_id,
-				port,
-				listed
-					.filter((other) => other.physical_group_id === port)
-					.map((other) => other.input_id),
-			) ||
-			(taker !== undefined &&
+	return (
+		hasNewNumber(stableId) ||
+		engineRows(stableId).some((row) => {
+			const taker = takerOfNumber(row);
+			return (
+				taker !== undefined &&
 				!listed.some(
 					(other) =>
 						other.physical_group_id === taker &&
 						usbDeviceOfNumber(other.device_path) === taker,
-				))
-		);
-	});
+				)
+			);
+		})
+	);
 }
 
 /**
@@ -1313,6 +1322,13 @@ function completePicks(): void {
 			completed = true;
 		}
 		if (
+			config.last_streamed_source === id &&
+			config.last_streamed_source_stable_id === undefined
+		) {
+			config.last_streamed_source_stable_id = stable_id;
+			completed = true;
+		}
+		if (
 			composition?.secondary_input_id === id &&
 			composition.secondary_stable_id === undefined
 		) {
@@ -1460,7 +1476,8 @@ export function configuredSelectionAnchor(
  */
 export function noteStreamedSourceCommitted({
 	sourceId,
-	stableId,
+	// The list can have named a camera only after the launch took its settings.
+	stableId = lateIdentity(sourceId),
 }: import("./stream-launch-ownership.ts").ConfirmedLaunchSource): boolean {
 	const config = getConfig();
 	if (

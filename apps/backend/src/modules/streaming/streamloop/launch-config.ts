@@ -17,6 +17,7 @@ import {
 	getEngineDeviceCache,
 	getSourcesMessage,
 	hasMoved,
+	hasNewNumber,
 	identifySecondCamera,
 	isComingBack,
 	isNumberTaken,
@@ -179,12 +180,20 @@ export function confirmPreviewCamera(
 
 async function askForPreviewCamera(stableId: string): Promise<boolean> {
 	const until = performance.now() + LISTING_WAIT_MS;
+	let answersAll = true;
 	for (let asked = 1; ; asked++) {
 		const fresh = await tryRefreshEngineDeviceCache({
-			fetchEngineDevices: defaultFetchEngineDevices,
+			fetchEngineDevices: (current) =>
+				defaultFetchEngineDevices(current).catch((error) => {
+					answersAll = false;
+					throw error;
+				}),
 		});
 		if (fresh !== undefined && !hasMoved(stableId)) return true;
-		if (asked === LISTING_ASKS || performance.now() >= until) return false;
+		if (asked === LISTING_ASKS || performance.now() >= until)
+			// The engine had the time to list a camera that is new on this number. It never lists
+			// a device whose formats it cannot read, and then its list stands, as at a Start.
+			return fresh !== undefined && answersAll && !hasNewNumber(stableId);
 		await Bun.sleep(LISTING_PAUSE_MS);
 	}
 }

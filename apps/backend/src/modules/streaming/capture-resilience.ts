@@ -371,15 +371,18 @@ function goneSecondCamera(
 			isSameCamera(secondId, camera?.stableId),
 		) ?? unnamedCamera(number, sources, layout);
 	if (only === undefined || second === undefined) return second;
-	// Plugged in again. It can be for the next stream only, but the engine does not wait
-	// for a camera that this one never had.
+	// Plugged in again. It can be for the next stream only. Then the record of the launch
+	// does not have it, and the engine does not wait for it. The engine names each camera of
+	// a layout, on air or not, until another one gets its place. After that it does not put
+	// this one back on air.
 	const isOnAir = live.some((id) =>
 		isSameCamera(secondId, cameraFor(id, sources)?.stableId),
 	);
-	const isAwaited =
+	const wasOnAir =
+		runningSize()?.composition !== undefined ||
 		isWaitedFor(second, waiting) ||
 		waiting.some(({ input_id }) => isSameCamera(secondId, input_id));
-	return isAwaited && !isOnAir ? second : undefined;
+	return wasOnAir && !isOnAir ? second : undefined;
 }
 
 function longStandby(): void {

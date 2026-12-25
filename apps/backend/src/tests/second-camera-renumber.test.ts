@@ -3203,6 +3203,24 @@ describe("another camera gets a chosen one's number, and that one has none", () 
 			expect(await previewOf("video1")).toBe("video1");
 		});
 
+		test("opens it when the engine never lists the device that has its number", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+			const asked = engineSays(MAIN_TAKEN.before());
+
+			expect(await previewOf("video1")).toBe("video1");
+			expect(asked.mock.calls.length).toBeGreaterThan(5);
+		});
+
+		test("opens nothing when the engine leaves a question about that device unanswered", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+			engineSays(MAIN_TAKEN.before());
+			spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValueOnce(
+				new Error("no answer"),
+			);
+
+			expect(await previewOf("video1")).toBeNull();
+		});
+
 		test("opens nothing when the engine does not say where it is", async () => {
 			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
 			engineGivesNoList();
@@ -3419,6 +3437,32 @@ describe("a camera goes on air before the engine's list names it", () => {
 				restored?.input_id,
 				second(restored)?.secondary_input_id,
 			]).toContain("video3");
+		},
+	);
+
+	test.each([
+		["it has been picked with its name", "before"],
+		["its name comes during the launch", "launch"],
+		["its name comes during the stream", "stream"],
+	] as const)(
+		"the camera list shows it as lost after the stream, beside its twin on its number: %s",
+		async (_when, listed) => {
+			const all = () => plug(main(1), inset(2), chosen(3));
+			await comesBack();
+			if (listed === "before") await all();
+			await save({ source: "video3", composition: null });
+			if (listed === "launch") listedDuringLaunch();
+			const noted = bookkeeping();
+			expect(await start()).toMatchObject({ success: true });
+			await noted;
+			if (listed === "stream") await all();
+			await stop();
+			await plug(main(1), inset(2), twin(3));
+
+			const rows = sources.getSourcesMessage().sources;
+			expect(
+				rows.flatMap((row) => (row.lost ? [row.displayName] : [])),
+			).toEqual(["OSMO"]);
 		},
 	);
 

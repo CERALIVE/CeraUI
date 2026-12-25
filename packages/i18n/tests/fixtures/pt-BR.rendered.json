@@ -710,7 +710,7 @@
 	"live.startFailed.generic": "Falha ao iniciar a transmissão",
 	"live.startFailed.pipeline_stall": "A fonte de entrada travou ao iniciar. Verifique a fonte e tente novamente.",
 	"live.startFailed.source_lost": "A fonte selecionada foi desconectada. Reconecte-a ou escolha outra fonte e tente novamente.",
-	"live.startFailed.source_taken_over": "Outro dispositivo agora ocupa a conexão da câmera selecionada. Reconecte essa câmera ou escolha a que você quer e tente novamente.",
+	"live.startFailed.source_taken_over": "Outro dispositivo agora ocupa a conexão da câmera selecionada. Se a pré-visualização dessa câmera estiver ativa, pare-a e aguarde alguns segundos. Se não, reconecte a câmera ou escolha a que você quer. Depois, tente novamente.",
 	"live.startFailed.source_unavailable": "A fonte selecionada não está disponível no momento. Escolha outra fonte ou verifique suas configurações e tente novamente.",
 	"live.startFailed.srt_connect_failed": "Não foi possível acessar o servidor SRT. Verifique o destino e sua conexão e tente novamente.",
 	"live.startFailed.srt_connection_lost": "A conexão SRT caiu antes do início da transmissão. Tentar novamente pode ajudar.",

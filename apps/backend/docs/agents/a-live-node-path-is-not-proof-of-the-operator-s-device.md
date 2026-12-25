@@ -76,7 +76,9 @@ reports the one outcome a bare id cannot express:
   (`identifyLiveCamera`), so a restoration does not open what has its number by then. A
   launch that is under way when the list comes has no record yet. It takes the identity
   from the pick when it makes one (`withLateIdentities`), not from the saved choice: that
-  can be another camera for the next stream by then.
+  can be another camera for the next stream by then. The camera streamed last gets it too,
+  during the launch or the stream. Without it the source list has no Lost row for that
+  camera once another one has its number.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -87,6 +89,9 @@ reports the one outcome a bare id cannot express:
   `isNumberTaken`), the start waits while the engine is asked, up to 2 s
   (`confirmPreviewCamera`), and is refused if that does not settle it. It is not refused
   right away: the page does not dial again by itself for a camera that was never lost.
+  Some USB devices are never in the engine's list, because it cannot read their formats.
+  When one of them has the number, the engine's list stands after those 2 s, as at a Start:
+  it has answered every question and still has the camera there.
   The "resolves, never rejects" contract is otherwise unchanged — a true
   unplug still passes through so the ENGINE authors the reason.
 - **The periodic signal recheck reconciles too**, and that is load-bearing rather
