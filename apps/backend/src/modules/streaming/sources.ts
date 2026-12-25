@@ -1166,10 +1166,7 @@ export function noteSourceSelectionWrite(
 	getConfig().source_stable_id =
 		sources !== undefined && "stableId" in sources
 			? (sources.stableId ?? undefined)
-			: resolveSelectionAnchor(
-					sourceId,
-					sources ?? getSourcesMessage().sources,
-				);
+			: identifyPick(sourceId, sources ?? getSourcesMessage().sources);
 }
 
 /**
@@ -1188,19 +1185,65 @@ export function resolveSelectionAnchor(
 }
 
 /**
+ * Numbers the operator picked while the list did not say which camera has them: the
+ * engine did not answer, or had not listed the camera yet. See `completePicks`.
+ */
+const unidentifiedPicks = new Set<string>();
+
+/** The identity to save with a camera the operator picks now. */
+export function identifyPick(
+	id: string,
+	sources: readonly StreamSource[],
+): string | undefined {
+	const stableId = resolveSelectionAnchor(id, sources);
+	if (stableId === undefined) unidentifiedPicks.add(id);
+	else unidentifiedPicks.delete(id);
+	return stableId;
+}
+
+/**
+ * Save the identity of a camera picked without one, from the first list that has it.
+ * Only for picks since CeraUI started whose number was there all the time, or left
+ * CeraUI's own scan because the engine uses the camera (`publishHotplug`): any other
+ * number may have gone from the chosen camera to another one.
+ */
+function completePicks(): void {
+	if (unidentifiedPicks.size === 0 || captureWritePending()) return;
+	const config = getConfig();
+	const { composition } = config;
+	let completed = false;
+	for (const { input_id: id, media_class, stable_id } of engineDeviceCache) {
+		if (media_class !== "video" || !stable_id || !unidentifiedPicks.delete(id))
+			continue;
+		if (config.source === id && config.source_stable_id === undefined) {
+			config.source_stable_id = stable_id;
+			completed = true;
+		}
+		if (
+			composition?.secondary_input_id === id &&
+			composition.secondary_stable_id === undefined
+		) {
+			composition.secondary_stable_id = stable_id;
+			completed = true;
+		}
+	}
+	if (!completed) return;
+	saveConfig();
+	broadcastConfig(config);
+}
+
+/**
  * A layout with the identity of the camera that has its second input's number
  * now.
  */
 export function identifySecondCamera(
 	composition: CompositionConfig,
 	sources: readonly StreamSource[],
+	identify = resolveSelectionAnchor,
 ): SavedComposition {
 	return {
 		...composition,
-		secondary_stable_id: resolveSelectionAnchor(
-			composition.secondary_input_id,
-			sources,
-		),
+		secondary_stable_id: identify(composition.secondary_input_id, sources),
 	};
 }
 
@@ -1396,6 +1439,8 @@ export function getSourceSelectionTokens(): {
 let engineDeviceCache: CaptureDevice[] = [];
 // Order by initiation, not completion, across all video observation paths.
 let videoObservationGeneration = 0;
+// The observation behind the engine's last answer that is in use.
+let answeredObservation = 0;
 
 function beginVideoObservation(): () => boolean {
 	const generation = ++videoObservationGeneration;
@@ -1403,7 +1448,13 @@ function beginVideoObservation(): () => boolean {
 }
 // A hotplug overtaken before it published still owes its transition: the
 // observation that is current when it answers publishes it instead.
-let owedHotplug: { observed: readonly CaptureDevice[] } | undefined;
+let owedHotplug:
+	| {
+			observed: readonly CaptureDevice[];
+			/** The unidentified picks whose number that scan no longer saw. */
+			unseen: readonly string[];
+	  }
+	| undefined;
 
 // The parallel AUDIO cache (T4). The video cache above overlays into
 // `buildSources`; audio devices are DELIBERATELY excluded from that video list,
@@ -1914,9 +1965,13 @@ function commitEngineDevices(
 	// The committing caller's guard, carried into the queued audio re-resolve.
 	current: () => boolean = () => true,
 ): void {
-	if (probe !== undefined) rememberEngineVideoDevices(probe.devices);
+	if (probe !== undefined) {
+		rememberEngineVideoDevices(probe.devices);
+		answeredObservation = videoObservationGeneration;
+	}
 	engineDeviceCache = tellTwinsApart(devices);
 	renameSavedTwins();
+	completePicks();
 	engineViewSelectionToken = probe?.selectionToken ?? sourceSelectionToken;
 	if (probe !== undefined) noteListedCameras(engineDeviceCache, probe.closings);
 	recordObservedDevices(engineDeviceCache);
@@ -1926,6 +1981,14 @@ function commitEngineDevices(
 	clearHdmiSignalErrorOnRecovery(engineDeviceCache);
 	if (probe !== undefined) commitEngineAudioDevices(probe, current);
 	for (const listener of deviceListListeners) listener();
+}
+
+/**
+ * How many camera lists CeraUI has asked for, and which of them the engine has answered
+ * last. Only a list asked for after something happened is sure to show it.
+ */
+export function cameraLists(): { asked: number; answered: number } {
+	return { asked: videoObservationGeneration, answered: answeredObservation };
 }
 
 const deviceListListeners = new Set<() => void>();
@@ -2014,6 +2077,7 @@ export function resetEngineDeviceCache(): void {
 	sessionSeenDeviceSnapshots.clear();
 	lastEngineVideoDevices.clear();
 	listedAt.clear();
+	unidentifiedPicks.clear();
 	lastBroadcastSources = undefined;
 	sourceSelectionToken = 0;
 	engineViewSelectionToken = 0;
@@ -2387,10 +2451,14 @@ export async function refreshSourcesForHotplug(
 	// The ticket is taken SYNCHRONOUSLY, before any await, so two transitions
 	// still order by the moment they were RAISED (the fence's whole premise).
 	const latest = beginVideoObservation();
-	const owed = { observed: hostObserved };
+	const owed: typeof owedHotplug = { observed: hostObserved, unseen: [] };
 	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
 	owed.observed = observed;
+	owed.unseen = [...unidentifiedPicks].filter(
+		(id) => !observed.some((device) => device.input_id === id),
+	);
+	for (const id of owed.unseen) unidentifiedPicks.delete(id);
 	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	publishHotplug(observed, probe);
@@ -2402,6 +2470,7 @@ function publishHotplug(
 	probe: EngineDeviceProbe | undefined,
 	current: () => boolean = () => true,
 ): void {
+	const unseen = owedHotplug?.unseen ?? [];
 	owedHotplug = undefined;
 	if (probe === undefined) {
 		applyObservedDevicesAndBroadcast(
@@ -2409,11 +2478,16 @@ function publishHotplug(
 		);
 		return;
 	}
+	// The engine takes a camera it uses from the kernel, a preview's for example. So this
+	// answer can still name a picked camera that the scan no longer saw. A later one
+	// cannot: another camera can have the number by then.
+	for (const id of unseen) unidentifiedPicks.add(id);
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
 		probe,
 		current,
 	);
+	for (const id of unseen) unidentifiedPicks.delete(id);
 	broadcastSources();
 }
 

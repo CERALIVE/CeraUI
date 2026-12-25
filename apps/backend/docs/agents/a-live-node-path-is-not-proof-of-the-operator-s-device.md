@@ -62,6 +62,14 @@ reports the one outcome a bare id cannot express:
   whatever it was called before. `streaming.setConfig` therefore passes NO anchor
   and writes a fresh one; only the START path (resolving the PERSISTED selection)
   and the reconciler pass one.
+- **A pick the list cannot name yet gets its identity from the next one that can**
+  (`identifyPick`, `completePicks`): the engine did not answer, or had not listed the
+  camera. This covers the source, also by a live switch, and the second camera of a
+  layout. It holds only for picks since CeraUI started, and it ends when a hotplug
+  shows the number gone, because another camera can have it after that. A camera that
+  the engine uses is gone from CeraUI's own scan too, for example when its preview
+  opens. So the engine's answer to that scan may still name it (`publishHotplug`). A
+  selection saved earlier without an identity stays without one.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).

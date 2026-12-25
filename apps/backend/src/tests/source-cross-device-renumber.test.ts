@@ -42,28 +42,39 @@ import {
 	expect,
 	test,
 } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
 	DeviceKind,
 	NetworkIngest,
+	StreamingSetConfigInput,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
 import type { LastSeenDevice } from "../helpers/config-schemas.ts";
-import { getConfig } from "../modules/config.ts";
+import {
+	getConfig,
+	getConfigFilePath,
+	setConfigFilePath,
+} from "../modules/config.ts";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,
 } from "../modules/streaming/capabilities.ts";
+import { duringInputSwitch } from "../modules/streaming/config-change-staging.ts";
 import * as sourcesModule from "../modules/streaming/sources.ts";
 import { resolvePreviewStartFrame } from "../modules/ui/preview-proxy.ts";
 import {
+	applySwitchInputFollow,
 	setConfigProcedure,
 	setStreamingProcedureDepsForTest,
 } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 const realSources = { ...sourcesModule };
 
@@ -234,7 +245,7 @@ function crossedSnapshots(): LastSeenDevice[] {
 }
 
 /** Seed the capability snapshot the REAL `getSourcesMessage()` folds against. */
-async function seedCaps(): Promise<void> {
+async function seedCaps(features?: string[]): Promise<void> {
 	await getCapabilities({
 		fetchEngineCapabilities: async () => ({
 			caps: {
@@ -248,6 +259,7 @@ async function seedCaps(): Promise<void> {
 					bitrate_range: { min: 500, max: 20000, unit: "kbps" },
 				},
 				sources: goldenCapSources(),
+				...(features !== undefined ? { features } : {}),
 			},
 			schemaVersion: SCHEMA_VERSION,
 		}),
@@ -341,6 +353,221 @@ describe("W4A4-F5 — the operator's selection carries an identity anchor", () =
 
 		expect(saved.success).toBe(true);
 		expect(getConfig().source).toBe("/dev/video0");
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+});
+
+// ---------------------------------------------------------------------------
+// A pick made before the engine says which camera has the number
+// ---------------------------------------------------------------------------
+
+describe("a camera picked while the engine does not say which one it is", () => {
+	/** Two cameras with one name and one serial, as the engine lists them. */
+	const osmo = (usbPort: string) => (number: number) => ({
+		...captureDevice(`/dev/video${number}`, "uvc_h264", {
+			display_name: OSMO_NAME,
+			stable_id: OSMO_STABLE,
+		}),
+		physical_group_id: `usb:${usbPort}`,
+	});
+	const chosen = osmo("5-1");
+	const twin = osmo("5-4");
+	const CHOSEN = `${OSMO_STABLE}@fc880000.usb-1`;
+	const TWIN = `${OSMO_STABLE}@fc880000.usb-4`;
+
+	/** CeraUI's own scan sees numbers and names only. */
+	const scanned = (...numbers: number[]) =>
+		numbers.map((number) =>
+			captureDevice(`/dev/video${number}`, "usb", { display_name: OSMO_NAME }),
+		);
+	const engine = (listed: CaptureDevice[] | undefined) => ({
+		fetchEngineDevices: async () => {
+			if (listed === undefined) throw new Error("the engine is away");
+			return { devices: listed };
+		},
+	});
+	const save = (input: StreamingSetConfigInput) =>
+		call(setConfigProcedure, input, { context: makeContext() });
+
+	let ports: ReturnType<typeof usbSockets>;
+	// Test files that run at the same time share the default settings file.
+	const sharedFile = getConfigFilePath();
+	let directory: string;
+
+	beforeEach(async () => {
+		directory = mkdtempSync(join(tmpdir(), "late-identity-"));
+		setConfigFilePath(join(directory, "config.json"));
+		resetConfig();
+		ports = usbSockets();
+		ports.plug([
+			"platform/fc880000.usb/usb5/5-1",
+			"platform/fc880000.usb/usb5/5-4",
+		]);
+		setStreamingProcedureDepsForTest({
+			validatePersistedPipeline: () => ({ valid: true }),
+		});
+		await seedCaps(["composition", "composition-geometry"]);
+		// The two have been told apart before.
+		await realSources.refreshSourcesForHotplug(
+			scanned(1, 3),
+			engine([chosen(1), twin(3)]),
+		);
+	});
+	afterEach(() => {
+		resetConfig();
+		getConfig().twin_cameras = undefined;
+		getConfig().composition = undefined;
+		setStreamingProcedureDepsForTest(null);
+		ports.close();
+		setConfigFilePath(sharedFile);
+		rmSync(directory, { recursive: true, force: true });
+	});
+
+	for (const [engineState, answer] of [
+		["is away", undefined],
+		["has not listed it yet", []],
+	] as const)
+		test(`the engine ${engineState}: its next list completes the choice, and the twin is not used`, async () => {
+			await realSources.refreshSourcesForHotplug(
+				scanned(1),
+				engine(answer && [...answer]),
+			);
+			expect(await save({ source: "/dev/video1" })).toMatchObject({
+				success: true,
+			});
+			expect(getConfig().source_stable_id).toBeUndefined();
+
+			await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+			expect(getConfig().source_stable_id).toBe(CHOSEN);
+
+			await realSources.refreshSourcesForHotplug(scanned(1), engine([twin(1)]));
+			const { source = "", source_stable_id, last_seen_devices } = getConfig();
+			expect(
+				realSources.resolveSourceRouting(
+					source,
+					realSources.getSourcesMessage().sources,
+					last_seen_devices,
+					source_stable_id,
+				),
+			).toEqual({ ok: false, error: realSources.SOURCE_TAKEN_OVER_ERROR });
+		});
+
+	test("the second camera of a layout gets its identity too", async () => {
+		await realSources.refreshSourcesForHotplug(
+			scanned(1, 3),
+			engine(undefined),
+		);
+		await save({ source: "/dev/video1" });
+		expect(
+			await save({
+				composition: {
+					secondary_input_id: "/dev/video3",
+					layout: "pip-top-right",
+					alpha: 1,
+				},
+			}),
+		).toMatchObject({ success: true });
+
+		await realSources.recheckSourceSignals(
+			scanned(1, 3),
+			engine([chosen(1), twin(3)]),
+		);
+		expect(getConfig()).toMatchObject({
+			source_stable_id: CHOSEN,
+			composition: { secondary_stable_id: TWIN },
+		});
+	});
+
+	const pickNameless = async () => {
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([]));
+		await save({ source: "/dev/video1" });
+		expect(getConfig().source_stable_id).toBeUndefined();
+	};
+
+	test("a preview opened before the next list does not lose the choice", async () => {
+		await pickNameless();
+		// The preview takes the camera from the kernel. Only the engine lists it now.
+		await realSources.refreshSourcesForHotplug([], engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("nor does it when the regular list answers before the one for that change", async () => {
+		await pickNameless();
+		const { promise: asked, resolve: answer } = Promise.withResolvers<void>();
+		const opened = realSources.refreshSourcesForHotplug([], {
+			fetchEngineDevices: async () => {
+				await asked;
+				return { devices: [chosen(1)] };
+			},
+		});
+		await realSources.recheckSourceSignals([], engine([chosen(1)]));
+		answer();
+		await opened;
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("a camera gone from the kernel that the engine cannot be using is not mixed up with the next one", async () => {
+		await pickNameless();
+		const mjpeg = (row: CaptureDevice) => ({ ...row, kind: "mjpeg" as const });
+		await realSources.refreshSourcesForHotplug([], engine([mjpeg(chosen(1))]));
+		await realSources.refreshSourcesForHotplug(
+			scanned(1),
+			engine([mjpeg(twin(1))]),
+		);
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+
+	test("a camera that takes the number while the engine still answers is not mixed up with the chosen one", async () => {
+		await pickNameless();
+		const { promise: asked, resolve: answer } = Promise.withResolvers<void>();
+		const pulled = realSources.refreshSourcesForHotplug([], {
+			fetchEngineDevices: async () => {
+				await asked;
+				return { devices: [chosen(1)] };
+			},
+		});
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([twin(1)]));
+		answer();
+		await pulled;
+		await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+
+	test("a camera switched to live gets its identity from the next list", async () => {
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([]));
+		applySwitchInputFollow("/dev/video1", {
+			success: true,
+			active_input: "/dev/video1",
+			gap_ms: 1,
+		});
+		expect(getConfig()).toMatchObject({ source: "/dev/video1" });
+		expect(getConfig().source_stable_id).toBeUndefined();
+
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("the identity waits for a settings change that is still being written", async () => {
+		await pickNameless();
+		await duringInputSwitch(async () => {
+			await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+			expect(getConfig().source_stable_id).toBeUndefined();
+		});
+		// The same list again, so nothing but the identity is new in the settings file.
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+		expect(await Bun.file(getConfigFilePath()).json()).toMatchObject({
+			source_stable_id: CHOSEN,
+		});
+	});
+
+	test("a camera that was pulled before the engine answers is not mixed up with the next one", async () => {
+		await realSources.refreshSourcesForHotplug(scanned(1), engine(undefined));
+		await save({ source: "/dev/video1" });
+		await realSources.refreshSourcesForHotplug([], engine(undefined));
+		await realSources.refreshSourcesForHotplug(scanned(1), engine(undefined));
+
+		await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
 		expect(getConfig().source_stable_id).toBeUndefined();
 	});
 });
