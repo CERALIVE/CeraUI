@@ -115,10 +115,11 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   a camera or a format, which is the engine's own rule (`mode_owner`). For any other camera
   the restoration takes its default format and the closest size it has (`fitToCamera` in
   `streamloop/launch-config.ts`), never a format saved for the next Start, and names it as
-  the new `preset_camera`. After a switch there and back everything is sent as launched. So
-  it is for a camera that has the number of a lost one, when it can do what was launched,
-  and while the engine does not say what the camera can do. `locked_size` stays in every
-  case, so viewers get the same picture size.
+  the new `preset_camera`. After a switch there and back everything is sent as launched. A
+  switch clears the orientation in the record, so `preset_camera` keeps that as well. What
+  was launched is also sent for a camera that has the number of a lost one, when it can do
+  it, and while the engine does not say what the camera can do. `locked_size` stays in
+  every case, so viewers get the same picture size.
 - **A marker that cannot be kept true is retired.** A failed marker write (arming,
   a follow, the attempt stamp, the shutdown stamp) clears it rather than leaving an
   older stream to restore. Clearing deletes the file; an undeletable one is emptied

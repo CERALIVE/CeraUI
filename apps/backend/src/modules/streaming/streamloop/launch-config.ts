@@ -283,11 +283,17 @@ function fitToCamera<T extends RestorableConfig>(
 	located: boolean,
 	sources: readonly StreamSource[],
 ): T {
+	if (located && hasOwnPreset(config)) {
+		// A switch clears the orientation in the record, also one there and back.
+		const { source_orientation = config.preset_camera?.source_orientation } =
+			config;
+		return { ...config, source_orientation };
+	}
 	const listed = sources.find(({ id }) => id === config.source);
 	// Without its formats nothing says that it cannot do what was launched.
 	if (listed?.origin !== "capture" || listed.modes.length === 0) return config;
 	const { selectedInputMode: _forTheNextStart, ...camera } = listed;
-	if (located ? hasOwnPreset(config) : canRun(camera, config)) return config;
+	if (!located && canRun(camera, config)) return config;
 	const routing = deriveEngineRouting(camera.id, [camera]);
 	if (routing === undefined) return config;
 	return {
