@@ -4420,6 +4420,79 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			expect(await save({ framerate: 30 })).toMatchObject({ success: true });
 			expect(getConfig().input_mode).toBe(input_mode);
 		});
+
+		test.each([
+			["", async () => {}],
+			[", also after a restart of CeraUI", () => ceraUiRestarts()],
+		] as const)(
+			"the saved size stays until the chosen one is back%s",
+			async (_when, between) => {
+				await between();
+				await plug(main(1), small(3));
+				expect(getConfig()).toMatchObject({ resolution, framerate: 30 });
+
+				await plug(main(1), small(3), large(5));
+				expect(getConfig()).toMatchObject({ source: "video5", resolution });
+			},
+		);
+
+		test("the new one can be picked, and the size fits it at once", async () => {
+			expect(await save({ source: "video3" })).toMatchObject({ success: true });
+			expect(getConfig()).toMatchObject({ resolution: "720p", framerate: 30 });
+			expect(getConfig().input_mode).toBeUndefined();
+			expect(await save({ resolution })).toMatchObject({ success: false });
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(stream.peer.starts().at(-1)?.params).toMatchObject({
+				input_id: "video3",
+				resolution: "1280x720",
+			});
+		});
+	});
+
+	test.each(FORMATS)(
+		"a smaller one on a number of its own can be picked, %s, and the size fits it at once",
+		async (_case, input_mode, resolution) => {
+			await choose(input_mode, resolution);
+			await plug(main(1), large(3), small(4));
+			expect(getConfig()).toMatchObject({ resolution });
+
+			expect(await save({ source: "video4" })).toMatchObject({ success: true });
+			expect(getConfig()).toMatchObject({
+				source: "video4",
+				resolution: "720p",
+			});
+		},
+	);
+
+	test("the operator is told at every pick that lowers the size", async () => {
+		const told = () =>
+			stream.notices.filter(
+				([, key]) => key === "notifications.encoderModeClamped",
+			).length;
+		await choose("mjpeg", "2160p");
+		await plug(main(1), large(3), small(4));
+		expect(told()).toBe(0);
+
+		for (const times of [1, 2]) {
+			expect(await save({ source: "video4" })).toMatchObject({ success: true });
+			expect(told()).toBe(times);
+			await save({
+				source: "video3",
+				input_mode: "mjpeg",
+				resolution: "2160p",
+			});
+			expect(getConfig()).toMatchObject({ resolution: "2160p" });
+		}
+	});
+
+	test("a pick changes no size that the new one can do", async () => {
+		await choose("mjpeg", "2160p");
+		await plug(main(1), large(3), small(4));
+		await save({ resolution: "720p" });
+
+		expect(await save({ source: "video4" })).toMatchObject({ success: true });
+		expect(getConfig()).toMatchObject({ resolution: "720p", framerate: 30 });
 	});
 
 	test("every size can be saved while the list has not named the chosen one yet", async () => {
@@ -4441,6 +4514,12 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 		expect(await save({ resolution: "1080p" })).toMatchObject({
 			success: true,
 		});
+		await plugWhileEngineLists(
+			[main(1), small(3)],
+			[main(1), small(3), large(5)],
+		);
+		expect(getConfig().source_stable_id).toBeUndefined();
+		expect(getConfig()).toMatchObject({ resolution: "1080p" });
 	});
 
 	test("a choice saved without an identity goes by its number", async () => {

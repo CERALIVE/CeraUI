@@ -157,6 +157,7 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
+import { fitDeviceModeToPick } from "../../modules/streaming/persisted-mode-clamp.ts";
 import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
 import {
 	getEffectiveHardware,
@@ -1189,11 +1190,12 @@ export const setConfigProcedure = liveWriteProcedure
 		// re-sent on every start. Both axes resolve input-then-persisted, because a
 		// half-save is still a full pairing against the hardware. And the source is
 		// the one being SAVED: checking the persisted one waves through exactly the
-		// ladder switch that makes the combo illegal.
+		// ladder switch that makes the combo illegal. A pick that only leaves the
+		// format of the camera before asks for no size: the saved one is fitted below.
 		if (
 			input.resolution !== undefined ||
 			input.framerate !== undefined ||
-			modeChanged
+			(modeChanged && input.input_mode !== undefined)
 		) {
 			const verdict = verifySaveDeviceMode(
 				{
@@ -1658,6 +1660,8 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 
 		saveConfig();
+		if (sourceRouting !== undefined)
+			fitDeviceModeToPick(streamingProcedureDeps.getSourcesMessage().sources);
 		if (input.composition !== undefined)
 			noteCompositionWrite(config, compositionGrant);
 		broadcastConfig(config);
