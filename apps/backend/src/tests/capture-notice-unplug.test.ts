@@ -450,6 +450,28 @@ describe("a camera the operator chose is away when CeraUI restarts during the st
 		]);
 		expect(recorded).toEqual([]);
 	});
+
+	test("but a camera on its number that the operator picks instead is reported without a picture", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
+		noteSecondCameraLeftOut(savedLayout(), POCKET.input_id);
+		status([POCKET]);
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, BRIO]);
+		status([POCKET]);
+		expect(recorded).toEqual([]);
+
+		getConfig().composition = {
+			...savedLayout(),
+			secondary_stable_id: BRIO.stable_id,
+		};
+		status([POCKET], [BRIO]);
+		expect(shown.get("capture-input-lost:/dev/video6")).toEqual({
+			name: "Logitech BRIO",
+			activeCamera: "Pocket 3",
+		});
+		expect(recorded).toEqual(lostEvent("Logitech BRIO"));
+	});
 });
 
 describe("a camera of the layout comes back under another number", () => {

@@ -41,7 +41,9 @@ in (`no_signal`), for the whole stream. So:
   the start. The saved identity says which camera that is (`unnamedCamera`), because
   another one can have its number after such a restart. If that camera is live under
   another number, or CeraUI does not remember its name, nobody is reported. In a stream
-  that started without its second camera, the number of that camera does not count.
+  that started without its second camera, that camera does not count, and neither does
+  another one for having its number. One that the operator has chosen in its place since
+  does count, by its saved identity (`layoutOnAir`).
 - Any other input that never was live gives no warning and no event.
 - The warning uses the name the camera had while live, or when first reported lost.
   Unplugging a USB camera removes it from the source list, before or after the

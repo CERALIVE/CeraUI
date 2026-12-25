@@ -41,12 +41,10 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 		sources: () => getSourcesMessage().sources,
 		networkInput: () => isNetworkSourceSelected(getConfig()),
 		selectedInputs: () => {
-			const { selected_video_input, source, composition } = getConfig();
-			const second = composition?.secondary_input_id;
+			const { selected_video_input, source } = getConfig();
 			return [
 				selected_video_input ?? source,
-				// Without it on air, only another camera can have its number.
-				second === leftOut?.layout.secondary_input_id ? undefined : second,
+				layoutOnAir()?.secondary_input_id,
 			].filter((id) => id !== undefined);
 		},
 		notify: notificationBroadcast,
@@ -165,6 +163,23 @@ function cameraToRemember(
 	// a pulled camera is made from the remembered device, which has the identity.
 	const seen = getConfig().last_seen_devices?.find(({ id }) => id === row.id);
 	return { ...row, stableId: seen?.stableId };
+}
+
+/**
+ * The saved layout, unless this stream runs without its second camera: only another camera
+ * can have that number then. The operator can have chosen that other one since.
+ */
+function layoutOnAir(): SavedComposition | undefined {
+	const { composition } = getConfig();
+	const out = leftOut?.layout;
+	if (composition?.secondary_input_id !== out?.secondary_input_id)
+		return composition;
+	const [saved, away] = [composition, out].map(
+		(layout) =>
+			layout?.secondary_stable_id &&
+			currentStableId(layout.secondary_stable_id),
+	);
+	return saved && away && saved !== away ? composition : undefined;
 }
 
 /** The name a camera had when it was last plugged in. */
