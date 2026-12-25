@@ -54,8 +54,16 @@ in (`no_signal`), for the whole stream. So:
   stays all the same while the engine waits. That of the layout's second camera
   (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
   or the layout has another one. Plugging it in alone does not end the warning, because
-  the engine does not put a camera it has forgotten back on air. The main camera has the
-  notice of `lifecycle-indicators.ts`, which stays until that camera is back.
+  the engine does not put a camera it has forgotten back on air.
+- The identity of a camera without a serial, or with a twin, has its USB port in it. In
+  another port it is still the same camera (`isSameCamera`), unless the two were ever
+  plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
+  there, the stream remembers it by the new identity (`followToPort`). It is one camera
+  only: the one that had its number, which is where the engine puts it, or else another
+  one that is off air. Two of one model that were never plugged in together cannot be told
+  apart. A saved choice does not move with it: after a new Start the camera has to be
+  chosen again. The main camera has the notice of `lifecycle-indicators.ts`, which stays
+  until that camera is back.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
 - A stream that started by itself without its layout's second camera, which is

@@ -84,6 +84,7 @@ import {
 	hasTwin,
 	usbPort,
 	usbPortOfNumber,
+	withoutPort,
 } from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
@@ -596,9 +597,16 @@ function foldIdentity(
 		.filter((id) => id !== survivor.id)
 		.slice(0, RETIRED_ID_MEMORY);
 	const usbPort = survivor.usbPort ?? superseded.usbPort;
+	const pluggedInWith = [
+		...new Set([
+			...(superseded.pluggedInWith ?? []),
+			...(survivor.pluggedInWith ?? []),
+		]),
+	];
 	return {
 		...survivor,
 		...(usbPort !== undefined && { usbPort }),
+		...(pluggedInWith.length > 0 && { pluggedInWith }),
 		...(previousIds.length > 0 && { previousIds }),
 	};
 }
@@ -1713,6 +1721,16 @@ function recordObservedDevices(devices: readonly CaptureDevice[]): void {
 		snapshots.push(snapshot);
 	}
 	if (snapshots.length === 0) return;
+	const inPorts = snapshots.filter(
+		({ stableId, usbPort }) => usbPort && withoutPort(stableId),
+	);
+	for (const snapshot of inPorts) {
+		const others = inPorts
+			.filter(({ stableId }) => stableId !== snapshot.stableId)
+			.filter((d) => withoutPort(d.stableId) === withoutPort(snapshot.stableId))
+			.flatMap(({ stableId }) => stableId ?? []);
+		if (others.length > 0) snapshot.pluggedInWith = others;
+	}
 
 	const config = getConfig();
 	const current = config.last_seen_devices ?? [];
