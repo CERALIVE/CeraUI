@@ -35,6 +35,21 @@ export function isAnotherCamera(
 }
 
 /**
+ * Whether the operator picked another source, by the choice saved `before` and `now`. Once
+ * its identity is known, the number of a camera says nothing: it gets a new one when it is
+ * plugged in again. An identity that comes later, or gets its USB port added (`@port`), is
+ * no pick. One that is gone is: only a pick clears it, which can arrive after the number.
+ */
+export function isNewPick(
+	before: Pick<ConfigMessage, "source" | "source_stable_id">,
+	now: Pick<ConfigMessage, "source" | "source_stable_id">,
+): boolean {
+	const [was, is] = [before.source_stable_id, now.source_stable_id];
+	if (was === undefined) return before.source !== now.source;
+	return is !== was && !is?.startsWith(`${was}@`);
+}
+
+/**
  * Whether a row is the source the operator chose. Not a camera that has the number of the
  * chosen one while that is away: the device refuses to start it until it is picked.
  */

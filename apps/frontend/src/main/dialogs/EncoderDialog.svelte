@@ -105,6 +105,7 @@ import {
 	type ActiveEncode,
 	BITRATE_DEFAULT_MIN,
 	type CapabilitiesMessage,
+	type ConfigMessage,
 	type DeviceKind,
 	type StreamSource,
 } from '@ceraui/rpc/schemas';
@@ -166,6 +167,7 @@ import {
 	governingInputMode,
 	inputModeLabelKey,
 } from '$lib/streaming/capture-modes';
+import { isNewPick } from '$lib/streaming/effective-source';
 import { bitrateAwaitsShapeApply } from '$lib/streaming/encoderConfig';
 import {
 	automaticCodec,
@@ -349,12 +351,12 @@ let seededFailoverPolicy = $state<FailoverRatePolicy>('retime');
 // Each open seeds from the saved device config or the federated host's settings,
 // never from the last submission, which the device may not have saved.
 let seeded = $state(false);
-// The source id the draft was last seeded for. When the saved source changes while
-// the dialog is open (the operator picked a new input in the Source section) the
-// draft is RE-seeded from the NEW active config and a calm note is surfaced —
-// never a silent swap. Federation-safe: with no source in config both stay
-// undefined and the initial seed path is byte-unchanged.
-let seededSource = $state<string | undefined>(undefined);
+// The saved choice the draft belongs to. When the operator picks a new input while the
+// dialog is open (in the Source section, or on another page) the draft is RE-seeded from
+// the NEW active config and a calm note is surfaced — never a silent swap. The same
+// camera under a new number keeps the draft (`isNewPick`). Federation-safe: with no
+// source in config nothing is ever a new pick.
+let seededChoice: Pick<ConfigMessage, 'source' | 'source_stable_id'> = {};
 let sourceChangedNote = $state(false);
 
 function seedDraft(fromSaved: boolean): void {
@@ -406,20 +408,22 @@ function seedFormat(): void {
 }
 
 $effect(() => {
-	const currentSource = savedConfig?.source;
+	const choice = {
+		source: savedConfig?.source,
+		source_stable_id: savedConfig?.source_stable_id,
+	};
 	if (open && !seeded) {
 		seedDraft(false);
-		seededSource = currentSource;
 		sourceChangedNote = false;
 		seeded = true;
-	} else if (open && seeded && currentSource !== seededSource) {
+	} else if (open && isNewPick(seededChoice, choice)) {
 		seedDraft(true);
-		seededSource = currentSource;
 		sourceChangedNote = true;
 	} else if (!open) {
 		seeded = false;
 		sourceChangedNote = false;
 	}
+	seededChoice = choice;
 });
 
 // ── Active source (read-only context) ──────────────────────────────────────────

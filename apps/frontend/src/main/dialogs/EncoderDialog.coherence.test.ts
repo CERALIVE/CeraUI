@@ -275,3 +275,99 @@ describe("EncoderDialog — source-change re-seed (C7)", () => {
 		expect(q("axis-current")?.textContent).toContain("720p");
 	});
 });
+
+describe("EncoderDialog — unsaved changes and the number of the camera", () => {
+	const CHOSEN = "usb:2ca3:0023:SERIAL";
+	const camera = (id: string, stableId: string): CaptureStreamSource => ({
+		...USB_SOURCE,
+		id,
+		stableId,
+	});
+	/** What the device says after it saved a source, or gave the saved one another number. */
+	const deviceHas = (source: string, stableId: string | undefined) => {
+		reactiveSources.value = sourcesMessage([
+			camera(source, stableId ?? CHOSEN),
+		]);
+		reactiveConfig.value = {
+			source,
+			...(stableId && { source_stable_id: stableId }),
+			resolution: "1080p",
+			framerate: 30,
+			max_br: 6000,
+		} as never;
+		flushSync();
+	};
+	const bitrate = () =>
+		document.body.querySelector<HTMLInputElement>("#encoder-bitrate");
+	const openAndChange = async () => {
+		const onSave = vi.fn();
+		render(EncoderDialog, {
+			props: { open: true, config: encoderConfig({ bitrate: 6000 }), onSave },
+		});
+		flushSync();
+		await fireEvent.input(bitrate() as HTMLInputElement, {
+			target: { value: "7000" },
+		});
+		return onSave;
+	};
+
+	it.each([
+		["gets a new number", CHOSEN, "/dev/video5", CHOSEN],
+		[
+			"gets a new number while a second one with its serial is plugged in",
+			CHOSEN,
+			"/dev/video5",
+			`${CHOSEN}@fc880000.usb-1`,
+		],
+		["is named by the engine later", undefined, "/dev/video1", CHOSEN],
+	])("they stay when the camera %s", async (_what, before, source, after) => {
+		deviceHas("/dev/video1", before);
+		const onSave = await openAndChange();
+
+		deviceHas(source, after);
+		expect(q("encoder-source-changed-note")).toBeNull();
+		expect(bitrate()?.value).toBe("7000");
+
+		await fireEvent.click(saveButton() as HTMLButtonElement);
+		expect(onSave.mock.calls[0]?.[0]).toMatchObject({ bitrate: 7000 });
+	});
+
+	it.each([
+		["another number", "/dev/video5"],
+		["the same number", "/dev/video1"],
+	])(
+		"they go when another camera is picked under %s, and the note says so",
+		async (_where, source) => {
+			deviceHas("/dev/video1", CHOSEN);
+			await openAndChange();
+
+			deviceHas(source, "usb:other");
+			expect(q("encoder-source-changed-note")).not.toBeNull();
+			expect(bitrate()?.value).toBe("6000");
+		},
+	);
+
+	// The device clears the identity in a message of its own, after the new source.
+	it.each([
+		["a source without one", "test"],
+		["a camera on its number that is not named yet", "/dev/video1"],
+	])("they go when the identity is cleared for %s", async (_what, source) => {
+		deviceHas("/dev/video1", CHOSEN);
+		await openAndChange();
+
+		deviceHas(source, CHOSEN);
+		deviceHas(source, undefined);
+		expect(q("encoder-source-changed-note")).not.toBeNull();
+		expect(bitrate()?.value).toBe("6000");
+	});
+
+	it("they stay when a camera that was named later gets a new number after that", async () => {
+		deviceHas("/dev/video1", undefined);
+		await openAndChange();
+		deviceHas("/dev/video1", CHOSEN);
+
+		deviceHas("/dev/video5", CHOSEN);
+		expect(q("encoder-source-changed-note")).toBeNull();
+		expect(bitrate()?.value).toBe("7000");
+	});
+});
