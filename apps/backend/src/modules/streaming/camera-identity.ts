@@ -42,10 +42,10 @@ export function usbPort(groupId: string | undefined): string | undefined {
 }
 
 /**
- * The USB port of the camera behind a `/dev/video` number, from the kernel, which has
- * a camera before the engine lists it. None for a number that no USB device has.
+ * The USB device that has a `/dev/video` number now, from the kernel, by the name the
+ * engine gives it: `usb:5-1`. None for a number that no USB device has.
  */
-export function usbPortOfNumber(id: string): string | undefined {
+export function usbDeviceOfNumber(id: string): string | undefined {
 	const number = id.slice(id.lastIndexOf("/") + 1);
 	let interfaces: string[];
 	try {
@@ -57,8 +57,15 @@ export function usbPortOfNumber(id: string): string | undefined {
 		interfaces
 			.find((name) => existsSync(`${usbDevices}/${name}/video4linux/${number}`))
 			?.split(":") ?? [];
-	return usbPort(device && `usb:${device}`);
+	return device && `usb:${device}`;
 }
+
+/**
+ * The USB port of the camera behind a `/dev/video` number. The kernel has a camera
+ * before the engine lists it.
+ */
+export const usbPortOfNumber = (id: string): string | undefined =>
+	usbPort(usbDeviceOfNumber(id));
 
 /**
  * Whether the kernel has a listed camera under another number than `id`, or no longer at

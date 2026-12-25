@@ -19,6 +19,7 @@ import {
 	hasMoved,
 	identifySecondCamera,
 	isComingBack,
+	isNumberTaken,
 	locateCamera,
 	locateMainCamera,
 	locateSecondCamera,
@@ -159,6 +160,34 @@ async function answeredBy(
 	}
 }
 
+/** Whether the kernel gives a reason to ask the engine where a camera is. */
+const isInDoubt = (stableId: string): boolean =>
+	hasMoved(stableId) || isNumberTaken(stableId);
+
+/**
+ * Know from the engine where a camera is, for a preview of it. Nothing when its last list
+ * stands. Otherwise it is asked until its list agrees with the kernel, for as long as at a
+ * Start. Unlike a Start this does not repeat an overtaken question at once, or the two
+ * could go on overtaking each other. Returns whether it is known.
+ */
+export function confirmPreviewCamera(
+	stableId: string,
+): Promise<boolean> | undefined {
+	return isInDoubt(stableId) ? askForPreviewCamera(stableId) : undefined;
+}
+
+async function askForPreviewCamera(stableId: string): Promise<boolean> {
+	const until = performance.now() + LISTING_WAIT_MS;
+	for (let asked = 1; ; asked++) {
+		const fresh = await tryRefreshEngineDeviceCache({
+			fetchEngineDevices: defaultFetchEngineDevices,
+		});
+		if (fresh !== undefined && !hasMoved(stableId)) return true;
+		if (asked === LISTING_ASKS || performance.now() >= until) return false;
+		await Bun.sleep(LISTING_PAUSE_MS);
+	}
+}
+
 /**
  * Know from the engine where the chosen cameras are, for a Start somebody tapped. Its
  * last list usually says so and the kernel agrees, and then nothing is asked. Returns
@@ -172,7 +201,7 @@ export async function confirmChosenCameras(
 		(camera) =>
 			!isComingBack(camera.stableId) &&
 			engineLists(camera, sources) &&
-			!hasMoved(camera.stableId),
+			!isInDoubt(camera.stableId),
 	);
 	return confirmed || askForCameras(config);
 }

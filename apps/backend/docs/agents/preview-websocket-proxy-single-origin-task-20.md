@@ -73,6 +73,9 @@ divergence between dev and prod dial targets.
   reserialization), and anything that is not a well-formed `start` frame with a
   non-empty string `input_id` — binary access units, WebRTC signaling, `stop`,
   malformed JSON, a coarse-source start that omits `input_id` — is untouched.
+  The start waits when the kernel speaks against the engine's last camera list, and frames
+  sent meanwhile queue behind it: see
+  [the preview rule](a-live-node-path-is-not-proof-of-the-operator-s-device.md).
   The resolver is FAIL-OPEN: any throw yields the original id. Config self-heal
   is unchanged and still persists the migration via
   `reconcileConfiguredSourceIdentity` on the `sources` broadcast.

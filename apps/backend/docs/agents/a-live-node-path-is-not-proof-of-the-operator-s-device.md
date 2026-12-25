@@ -80,7 +80,11 @@ reports the one outcome a bare id cannot express:
 - **Preview refuses instead of opening the inheritor.** `resolvePreviewInputId`
   answers `null` on a takeover and the proxy replies with the typed
   `{"type":"preview-error","reason":"source-unavailable"}` frame CeraUI already
-  bands. The "resolves, never rejects" contract is otherwise unchanged — a true
+  bands. When the kernel speaks against the engine's last list (`hasMoved`,
+  `isNumberTaken`), the start waits while the engine is asked, up to 2 s
+  (`confirmPreviewCamera`), and is refused if that does not settle it. It is not refused
+  right away: the page does not dial again by itself for a camera that was never lost.
+  The "resolves, never rejects" contract is otherwise unchanged — a true
   unplug still passes through so the ENGINE authors the reason.
 - **The periodic signal recheck reconciles too**, and that is load-bearing rather
   than tidy. The hotplug refresh fires on a device-SET change, and on the board it
@@ -168,6 +172,12 @@ chosen one, or the launch failed.
   - No number at the port is no contradiction: the engine has the camera open, for a
     preview for example, or closed it a moment ago. Its list is right then, and nothing is
     asked. Nor is the number of another input that the engine lists at that port.
+  - Another USB device under the listed number is one (`isNumberTaken`). The engine opens
+    a camera without its number, so the next one plugged in can get it. v2026.12.0 then
+    takes the number as the new camera. From #421 on it still means the open one, until the
+    engine has closed that and not got it back for 3 s. So the engine is asked, at the press
+    and at the launch. Its new list counts at once when it knows the new camera where the
+    kernel has it, under whatever name. The number can be that camera's second node.
   - The camera can get its number between the lookup and the Start. `assertCamerasStay`
     looks once more right before the Start is sent and refuses it as `source-changed`. The
     start retry then looks the cameras up again.

@@ -91,6 +91,7 @@ import {
 	resolveSourceIdentity,
 	resolveSourceIdentityDetailed,
 } from "../streaming/sources.ts";
+import { confirmPreviewCamera } from "../streaming/streamloop/launch-config.ts";
 import { notePreviewEnded } from "../system/idle-state.ts";
 import {
 	notificationBroadcast,
@@ -231,7 +232,9 @@ export function createPreviewQueue(): BoundedDropOldestQueue<Frame> {
  * the operator's own is gone (W4A4-F5). Forwarding then previews the inheritor —
  * measured on a board as 45 frames of healthy-looking video from a device nobody
  * chose. The caller answers the client with the typed `source-unavailable`
- * instead, which is what that state actually is.
+ * instead, which is what that state actually is. The same answer goes out when the
+ * kernel says that the camera's number is no longer its own and the engine does not say
+ * where the camera is.
  */
 // The typed band CeraUI already renders for "the selected source is gone" — the
 // honest answer for a node path a different camera has taken over.
@@ -249,7 +252,15 @@ type PreviewClientFrame = {
 export function resolvePreviewStartFrame(
 	frame: Frame,
 	resolveInputId: (inputId: string) => string | null,
-): PreviewClientFrame | null {
+): PreviewClientFrame | null;
+export function resolvePreviewStartFrame(
+	frame: Frame,
+	resolveInputId: PreviewProxyDeps["resolvePreviewInputId"],
+): PreviewClientFrame | null | Promise<PreviewClientFrame | null>;
+export function resolvePreviewStartFrame(
+	frame: Frame,
+	resolveInputId: PreviewProxyDeps["resolvePreviewInputId"],
+): PreviewClientFrame | null | Promise<PreviewClientFrame | null> {
 	if (typeof frame !== "string") {
 		return { frame };
 	}
@@ -271,6 +282,17 @@ export function resolvePreviewStartFrame(
 		return { frame };
 	}
 	const resolved = resolveInputId(inputId);
+	return resolved instanceof Promise
+		? resolved.then((id) => withInputId(frame, msg, inputId, id))
+		: withInputId(frame, msg, inputId, resolved);
+}
+
+function withInputId(
+	frame: Frame,
+	msg: Record<string, unknown>,
+	inputId: string,
+	resolved: string | null,
+): PreviewClientFrame | null {
 	if (resolved === null) {
 		logger.warn(
 			"preview proxy: refusing a start whose node path was taken over by another device",
@@ -289,15 +311,31 @@ export function resolvePreviewStartFrame(
 	return { frame: JSON.stringify(start), start };
 }
 
+// When the kernel speaks against the engine's last list, the engine is asked first, and
+// without its answer nothing opens: the number can be another camera's by now.
+function defaultResolvePreviewInputId(
+	inputId: string,
+): string | null | Promise<string | null> {
+	// The saved source can get its new number while the engine is asked.
+	const anchor = configuredSelectionAnchor(inputId);
+	const asked = anchor && confirmPreviewCamera(anchor);
+	return asked
+		? asked.then((known) => (known ? locatePreview(inputId, anchor) : null))
+		: locatePreview(inputId, anchor);
+}
+
 // FAIL-OPEN: a throw here (cold engine cache, capabilities unfetched) must
 // degrade to the pre-existing passthrough, never break the preview.
-function defaultResolvePreviewInputId(inputId: string): string | null {
+function locatePreview(
+	inputId: string,
+	anchor: string | undefined,
+): string | null {
 	try {
 		const resolution = resolveSourceIdentityDetailed(
 			inputId,
 			getSourcesMessage().sources,
 			getConfig().last_seen_devices,
-			configuredSelectionAnchor(inputId),
+			anchor,
 		);
 		return resolution.takenOver ? null : resolution.id;
 	} catch (error) {
@@ -436,8 +474,11 @@ export interface PreviewProxyDeps {
 	/**
 	 * Map a preview `start` frame's `input_id` onto the CURRENT node path, or
 	 * `null` to refuse the start because that path is now a different device.
+	 * A promise when the engine has to be asked first.
 	 */
-	resolvePreviewInputId: (inputId: string) => string | null;
+	resolvePreviewInputId: (
+		inputId: string,
+	) => string | null | Promise<string | null>;
 	/**
 	 * The camera fields a start frame for `inputId` adds, or `undefined` for
 	 * none. Absent → frames pass as they are.
@@ -642,45 +683,59 @@ export function createPreviewWebSocketHandler(
 				toFrame(data),
 				deps.resolvePreviewInputId,
 			);
-			if (received === null) {
-				try {
-					ws.send(PREVIEW_SOURCE_TAKEN_OVER_FRAME);
-				} catch {
-					// downstream dropped; its close handler tears the pair down
-				}
-				return;
-			}
-			const { frame, start } = received;
-			const lookup =
-				start === undefined
-					? undefined
-					: deps.resolvePreviewCapture?.(start.input_id);
-			if (lookup === undefined && state.pending === undefined) {
-				sendUpstream(state, frame);
-				return;
-			}
-			// The frame waits for the engine's answer, and every later frame waits
-			// behind it, so the engine still reads them in the order they were sent.
-			const next = (state.pending ?? Promise.resolve())
-				.then(() => lookup)
-				.catch((error: unknown) => {
-					logger.warn(
-						"preview proxy: the camera orientation could not be added; the preview opens without it",
-						{
-							input_id: start?.input_id,
-							error: error instanceof Error ? error.message : String(error),
-						},
-					);
+			const relay = (
+				resolved: PreviewClientFrame | null,
+			): Promise<void> | undefined => {
+				if (resolved === null) {
+					try {
+						ws.send(PREVIEW_SOURCE_TAKEN_OVER_FRAME);
+					} catch {
+						// downstream dropped; its close handler tears the pair down
+					}
 					return undefined;
-				})
-				.then((capture) =>
-					sendUpstream(
-						state,
-						capture === undefined
-							? frame
-							: JSON.stringify({ ...start, ...capture }),
-					),
-				);
+				}
+				const { frame, start } = resolved;
+				const lookup =
+					start === undefined
+						? undefined
+						: deps.resolvePreviewCapture?.(start.input_id);
+				if (lookup === undefined) {
+					sendUpstream(state, frame);
+					return undefined;
+				}
+				return lookup
+					.catch((error: unknown) => {
+						logger.warn(
+							"preview proxy: the camera orientation could not be added; the preview opens without it",
+							{
+								input_id: start?.input_id,
+								error: error instanceof Error ? error.message : String(error),
+							},
+						);
+						return undefined;
+					})
+					.then((capture) =>
+						sendUpstream(
+							state,
+							capture === undefined
+								? frame
+								: JSON.stringify({ ...start, ...capture }),
+						),
+					);
+			};
+			// The frame waits for the engine's answers, and every later frame waits
+			// behind it, so the engine still reads them in the order they were sent.
+			const next =
+				state.pending === undefined && !(received instanceof Promise)
+					? relay(received)
+					: Promise.all([received, state.pending])
+							.then(([resolved]) => relay(resolved))
+							.catch((error: unknown) => {
+								logger.warn("preview proxy: a frame could not be forwarded", {
+									error: error instanceof Error ? error.message : String(error),
+								});
+							});
+			if (next === undefined) return;
 			state.pending = next;
 			void next.finally(() => {
 				if (state.pending === next) state.pending = undefined;

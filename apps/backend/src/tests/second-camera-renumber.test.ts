@@ -2633,15 +2633,17 @@ describe("the cameras get other numbers when a stream ends, and CeraUI has not s
 	});
 });
 
+/** As cerastream #421 lists a camera whose number is another one's name already. */
+const named = (row: ReturnType<typeof main>) => ({
+	...row,
+	input_id: String(row.stable_id),
+});
+
 // CeraUI looks again shortly after a camera has its node back, and the engine takes it
 // back a moment later. Until then a camera it has just closed is missing from the list of
 // cerastream v2026.12.0. From cerastream #421 on it is listed under the number it had, and
 // another camera on that number by its identity.
 describe("CeraUI's last list is from just before the engine had its cameras back", () => {
-	const named = (row: ReturnType<typeof main>) => ({
-		...row,
-		input_id: String(row.stable_id),
-	});
 	const PLACES = [
 		{
 			what: "another one has the main one's number",
@@ -2713,6 +2715,71 @@ describe("CeraUI's last list is from just before the engine had its cameras back
 		});
 	});
 
+	test.each(PLACES)("a preview opens the chosen one, $what", async (place) => {
+		await plugWhileEngineLists(place.held(), place.now());
+
+		const id = String(await previewOf("video1"));
+		expect(nameOf(id)).toBe("MAIN");
+	});
+
+	test("a preview waits for the engine", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.now());
+		spyOn(capabilities, "defaultFetchEngineDevices")
+			.mockResolvedValueOnce({ devices: TAKEN.held() } as never)
+			.mockResolvedValueOnce({ devices: TAKEN.held() } as never);
+
+		expect(await previewOf("video1")).toBe("video4");
+		expect(pauses.mock.calls).toHaveLength(2);
+	});
+
+	test("a preview opens nothing when the engine's list stays the same for 2 s", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.now());
+		const asked = spyOn(
+			capabilities,
+			"defaultFetchEngineDevices",
+		).mockResolvedValue({ devices: TAKEN.held() } as never);
+
+		expect(await previewOf("video1")).toBeNull();
+		expect(asked.mock.calls.length).toBeLessThan(15);
+	});
+
+	test("a preview still knows its camera when CeraUI saves the new number meanwhile", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.now());
+		spyOn(capabilities, "defaultFetchEngineDevices").mockImplementationOnce(
+			async () => {
+				await sources.refreshEngineDeviceCache();
+				sources.broadcastSources();
+				return { devices: TAKEN.held() } as never;
+			},
+		);
+
+		expect(await previewOf("video1")).toBe("video4");
+		expect(await source()).toBe("video4");
+	});
+
+	test("a preview and a Start at the same moment both open the chosen one", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.now());
+		// The pause between two questions is what keeps them from overtaking each other.
+		spyOn(Bun, "sleep").mockRestore();
+
+		const [preview, started] = await Promise.all([
+			previewOf("video1"),
+			start(),
+		]);
+		expect(preview).toBe("video4");
+		expect(started).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(both);
+	});
+
+	test("a preview asks nothing while nobody else has the number", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.held());
+		kernelHas([inset(2)], [main(1)]);
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+
+		expect(previewOf("video1")).toBe("video1");
+		expect(asked).not.toHaveBeenCalled();
+	});
+
 	/** The engine has the chosen ones open or has just closed them, so Linux has no number. */
 	const engineHolds = async () => {
 		await plugWhileEngineLists(TAKEN.held(), TAKEN.held());
@@ -2721,11 +2788,24 @@ describe("CeraUI's last list is from just before the engine had its cameras back
 
 	test("a Start asks nothing while the engine has the camera open for a preview", async () => {
 		await engineHolds();
+		kernelHas([], [main(1), inset(2)]);
 		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
 
 		expect(await start()).toMatchObject({ success: true });
 		expect([mainOnAir, onAir]).toEqual(both);
 		expect(asked).not.toHaveBeenCalled();
+	});
+
+	test("a Start asks once at the tap and once at the launch while another one has the number of the open camera", async () => {
+		await engineHolds();
+		const asked = spyOn(
+			capabilities,
+			"defaultFetchEngineDevices",
+		).mockResolvedValue({ devices: TAKEN.held() } as never);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(both);
+		expect(asked).toHaveBeenCalledTimes(2);
 	});
 
 	test("a Start does not open the one that has its number when the chosen one is pulled", async () => {
@@ -2821,6 +2901,207 @@ describe("CeraUI's last list is from just before the engine had its cameras back
 				["MAIN", "MAIN"],
 				["INSET", "INSET"],
 			]);
+		});
+	});
+});
+
+// The engine opens a camera without its number, and the kernel gives that number to the
+// next camera plugged in. cerastream v2026.12.0 then lists the new one and not the one it
+// has open. From #421 on it lists both while it has the camera open, and for 3 s after.
+describe("another camera gets a chosen one's number, and that one has none", () => {
+	const PLACES = [
+		{
+			which: "the main one",
+			before: () => [main(1), inset(2)],
+			open: () => main(1),
+			taken: () => [other(1), inset(2)],
+			both: () => [main(1), named(other(1)), inset(2)],
+			back: () => [other(1), inset(2), main(4)],
+			refused: { success: false, error: "source_taken_over" },
+		},
+		{
+			which: "the second one",
+			before: () => [main(1), inset(2)],
+			open: () => inset(2),
+			taken: () => [main(1), other(2)],
+			both: () => [main(1), inset(2), named(other(2))],
+			back: () => [main(1), other(2), inset(4)],
+			refused: {
+				success: false,
+				failure: {
+					class: "capture_source_unavailable",
+					captureCause: "secondary-unavailable",
+				},
+			},
+		},
+	];
+	const [MAIN_TAKEN] = PLACES as [(typeof PLACES)[number]];
+	/** What the engine answers from now on, and opens by. The kernel is not touched. */
+	const engineSays = (
+		...answers: [typeof plugged, ...(typeof plugged)[]]
+	): { mock: { calls: unknown[][] } } => {
+		plugged = answers.at(-1) ?? plugged;
+		return spyOn(capabilities, "defaultFetchEngineDevices").mockImplementation(
+			async () =>
+				({
+					devices: answers.length > 1 ? answers.shift() : answers[0],
+				}) as never,
+		);
+	};
+	/** The new one is plugged in after CeraUI read `list`. */
+	const pluggedIn = async (
+		{ taken, open }: (typeof PLACES)[number],
+		list: typeof plugged,
+	) => {
+		await plugWhileEngineLists(list, list);
+		kernelHas(taken(), [open()]);
+	};
+	beforeEach(() => {
+		spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	});
+
+	test.each(PLACES)(
+		"cerastream v2026.12.0, during a preview: a Start does not open the new one, $which",
+		async (place) => {
+			await pluggedIn(place, place.before());
+			engineSays(place.taken());
+
+			expect(await start()).toMatchObject(place.refused);
+			expect(stream.peer.starts()).toEqual([]);
+			expect(await source()).toBe("video1");
+		},
+	);
+
+	test.each(PLACES)(
+		"cerastream v2026.12.0, right after a preview: a Start opens the chosen one, $which",
+		async (place) => {
+			await pluggedIn(place, place.before());
+			plugged = place.back();
+			spyOn(capabilities, "defaultFetchEngineDevices").mockImplementation(
+				async () => {
+					kernelHas(plugged);
+					return { devices: plugged } as never;
+				},
+			);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+		},
+	);
+
+	test.each(PLACES)(
+		"cerastream #421, during a preview: a Start opens the chosen one, $which",
+		async (place) => {
+			await pluggedIn(place, place.before());
+			engineSays(place.both());
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+		},
+	);
+
+	test.each(PLACES)(
+		"cerastream #421, no number for more than 3 s: a Start does not open the new one, $which",
+		async (place) => {
+			await pluggedIn(place, place.both());
+			engineSays(place.taken());
+
+			expect(await start()).toMatchObject(place.refused);
+			expect(stream.peer.starts()).toEqual([]);
+		},
+	);
+
+	test.each([
+		["a tapped Start", async () => void (await start())],
+		["an automatic start", async () => (await automaticStart()).ended],
+	] as const)(
+		"%s asks again when the engine has not noticed the new one either",
+		async (_what, launch) => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+			const asked = engineSays(
+				MAIN_TAKEN.before(),
+				MAIN_TAKEN.before(),
+				MAIN_TAKEN.taken(),
+			);
+
+			await launch();
+			expect(stream.peer.starts()).toEqual([]);
+			expect(asked.mock.calls.length).toBeGreaterThanOrEqual(3);
+		},
+	);
+
+	test("a Start goes by the engine's list when that never has the new one", async () => {
+		await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+		const asked = engineSays(MAIN_TAKEN.before());
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+		expect(asked.mock.calls.length).toBeLessThan(30);
+	});
+
+	test.each(PLACES)(
+		"a Start looks again when the new one comes between the launch's look and its Start, $which",
+		async (place) => {
+			await plugWhileEngineLists(place.before(), place.before());
+			kernelHas([], [main(1), inset(2)]);
+			const retryPolicy = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+			Object.assign(streamSessionProductionDeps, { retryPolicy });
+			spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
+				async () => {
+					kernelHas(place.taken(), [place.open()]);
+					engineSays(place.taken());
+					return [];
+				},
+			);
+
+			try {
+				expect(await start()).toMatchObject({ success: false });
+			} finally {
+				Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+			}
+			expect(stream.peer.starts()).toEqual([]);
+		},
+	);
+
+	test("nothing waits when the new one is listed and only its second node has the number", async () => {
+		const list = [main(1), inset(2), other(5)];
+		await plugWhileEngineLists(list, list);
+		kernelHas([inset(2), other(5), other(1)], [main(1)]);
+		engineSays(list);
+
+		expect(await previewOf("video1")).toBe("video1");
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+		expect(Bun.sleep).not.toHaveBeenCalled();
+	});
+
+	describe("a preview of the main one", () => {
+		test("does not open the new one that the engine lists instead", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+			engineSays(MAIN_TAKEN.taken());
+
+			expect(await previewOf("video1")).toBeNull();
+		});
+
+		test("does not open the new one when the engine has given up the main one", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.both());
+			engineSays(MAIN_TAKEN.taken());
+
+			expect(await previewOf("video1")).toBeNull();
+		});
+
+		test("opens it again while the engine still has it open and lists both", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.both());
+			engineSays(MAIN_TAKEN.both());
+
+			expect(await previewOf("video1")).toBe("video1");
+		});
+
+		test("opens nothing when the engine does not say where it is", async () => {
+			await pluggedIn(MAIN_TAKEN, MAIN_TAKEN.before());
+			engineGivesNoList();
+
+			expect(await previewOf("video1")).toBeNull();
 		});
 	});
 });
