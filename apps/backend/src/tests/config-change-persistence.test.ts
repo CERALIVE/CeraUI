@@ -94,6 +94,9 @@ import type { EngineRuntimeState } from "../modules/streaming/streaming-backend.
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
 import { engineDevice, OSMO_MODES, osmo } from "./helpers/dual-mode-camera.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
+
+useScratchWorkingDirectory();
 
 function makeContext(): RPCContext {
 	const ws = {

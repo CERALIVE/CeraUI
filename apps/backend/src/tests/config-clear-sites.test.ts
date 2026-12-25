@@ -98,6 +98,9 @@ import {
 } from "./helpers/bond-toggle-fixture.ts";
 import { useConfigClient } from "./helpers/config-client.ts";
 import { OSMO_STABLE, osmo } from "./helpers/dual-mode-camera.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
+
+useScratchWorkingDirectory();
 
 const { tab, frames, heardFrom } = useConfigClient();
 const cleared = (...keys: string[]) => ["config", { keys }];
