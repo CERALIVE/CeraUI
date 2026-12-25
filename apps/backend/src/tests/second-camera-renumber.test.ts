@@ -33,7 +33,11 @@ import {
 } from "../modules/streaming/capture-resilience.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
-import { deriveKind } from "../modules/streaming/devices.ts";
+import {
+	createDeviceRegistry,
+	deriveKind,
+	fromEngineDevice,
+} from "../modules/streaming/devices.ts";
 import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
@@ -222,7 +226,8 @@ beforeEach(async () => {
 		peer: { receipts: true, features: FEATURES, devices: () => plugged },
 	});
 	stream.peer.handleStart((params, answer, refuse) => {
-		const mainId = params?.input_id;
+		// A Start that names no camera opens the first one.
+		const mainId = params?.input_id ?? plugged[0]?.input_id;
 		if (nameOf(mainId) === undefined)
 			return refuse("no_signal", {
 				capture_causes: [{ device: String(mainId), cause: "no_signal" }],
@@ -1089,6 +1094,103 @@ describe("a launch nobody tapped, while the engine does not list the second came
 		expect(asked).toEqual(["video2"]);
 		expect(getStreamSessionSnapshot().state).toBe("idle");
 	});
+});
+
+/** It keeps its number while it is in use, so the first check that misses it counts. */
+const card = (name: string, usbPort: string) => (number: number) => ({
+	...camera(name, usbPort)(number),
+	kind: "mjpeg" as const,
+});
+const CARDS = {
+	"with an identity": (row: ReturnType<typeof main>) => row,
+	"without an identity": ({ stable_id: _none, ...row }: (typeof plugged)[0]) =>
+		row as ReturnType<typeof main>,
+};
+
+describe.each(Object.entries(CARDS))(
+	"the chosen capture card %s was away at the first device check of a stream",
+	(_which, as) => {
+		const first = as(card("FIRST", "5-3")(0));
+		const chosen = as(card("CARD", "5-1")(1));
+		beforeEach(async () => {
+			await plug(first, chosen);
+			await save({ composition: null });
+			expect(await save({ source: "video1" })).toMatchObject({ success: true });
+			expect(await start()).toMatchObject({ success: true });
+			const checks = createDeviceRegistry({
+				getEngineDevices: async () => plugged.map(fromEngineDevice),
+				onDevicesChanged: () => undefined,
+				reportActiveVideoSource: () => undefined,
+				broadcast: () => undefined,
+				notify: () => undefined,
+			});
+			await plug(first);
+			await checks.rescan();
+			expect(getConfig().selected_video_input).toBeUndefined();
+			await plug(first, chosen);
+			await checks.rescan();
+		});
+
+		test("a changed profile has it on air", async () => {
+			expect(await switchProfile()).toBe("applied");
+			expect(mainOnAir).toEqual(["CARD", "CARD"]);
+		});
+
+		test("a stream restored after an engine failure has it on air", async () => {
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toEqual(["CARD", "CARD"]);
+		});
+
+		test("an automatic start has it on air, also after a tapped one", async () => {
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			await stop();
+			await ceraUiRestarts();
+
+			await autoStartStream();
+			expect(mainOnAir).toEqual(["CARD", "CARD", "CARD"]);
+		});
+
+		test("an automatic start does not open another one while it is away", async () => {
+			await stop();
+			await ceraUiRestarts();
+			await plug(first);
+
+			const { ended, giveUp } = await automaticStart();
+			giveUp();
+			await ended;
+			expect(mainOnAir).toEqual(["CARD"]);
+		});
+	},
+);
+
+test("a number that several cameras had does not become the first camera", async () => {
+	const one = card("ONE", "5-1");
+	const two = card("TWO", "5-2");
+	for (const cameras of [
+		[one(1)],
+		[one(6)],
+		[two(1), one(6)],
+		[two(4), one(6)],
+	])
+		await plug(...cameras);
+	// As an older CeraUI saved it.
+	const config = getConfig();
+	Object.assign(config, { source: "video1", composition: undefined });
+	delete config.source_stable_id;
+	delete config.selected_video_input;
+
+	await autoStartStream();
+	expect(mainOnAir).toEqual([]);
+});
+
+test("a source that is no camera is still started without a number", async () => {
+	expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+	await save({ composition: null });
+	await autoStartStream();
+
+	expect(stream.peer.starts()).toHaveLength(1);
+	expect(stream.peer.starts()[0]?.params).not.toHaveProperty("input_id");
 });
 
 describe("the cameras change between the decision to start and the launch", () => {
