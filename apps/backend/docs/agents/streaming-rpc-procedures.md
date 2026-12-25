@@ -218,7 +218,8 @@ with `source_orientation_streaming`; other saves go through. It is scoped like
 `input_mode`: selecting another camera, a live switch to another camera and a
 source-changing Apply clear it (the Apply only on `applied`, through its staged
 candidate; it is never sent in `change-config`), while a replug of the same
-camera keeps it. A Portrait the governing format cannot open is refused with
+camera keeps it. A live switch back in the same stream restores both
+(`choiceAfterSwitch`). A Portrait the governing format cannot open is refused with
 `source_orientation_unavailable`, and so is a format pick that would strand it
 where the engine lists `source-orientation`; elsewhere the stale choice is
 dropped. The sources build clears a saved orientation the present camera's

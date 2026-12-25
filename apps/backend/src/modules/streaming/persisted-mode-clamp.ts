@@ -38,6 +38,7 @@ import {
 	notificationRemove,
 } from "../ui/notifications.ts";
 import { launchedStreamToken } from "./armed-stream-marker.ts";
+import { currentStableId } from "./camera-identity.ts";
 import { clampPersistedDeviceMode } from "./device-mode-guard.ts";
 import { findSavedSource } from "./sources.ts";
 
@@ -72,6 +73,30 @@ export function resetPersistedDeviceModeClamp(): void {
 export function fitDeviceModeToPick(sources: readonly StreamSource[]): boolean {
 	notified = false;
 	return reconcilePersistedDeviceMode(sources);
+}
+
+type CameraChoice = Pick<RuntimeConfig, "input_mode" | "source_orientation">;
+
+/** What each camera had when the stream was switched away from it. */
+let left = { stream: -1, choices: new Map<string, CameraChoice>() };
+
+/**
+ * The format and orientation to save with the camera that the operator has switched to
+ * during a stream. They belong to one camera, so another one never gets them. But the next
+ * switch often goes back, and then each has its own again. A number does not tell cameras
+ * apart, so one without an identity starts without them too.
+ */
+export function choiceAfterSwitch(stableId: string | undefined): CameraChoice {
+	const { input_mode, source_orientation, source_stable_id } = getConfig();
+	const stream = launchedStreamToken();
+	if (left.stream !== stream) left = { stream, choices: new Map() };
+	if (source_stable_id !== undefined)
+		left.choices.set(source_stable_id, { input_mode, source_orientation });
+	// The identity can have changed since, when a second camera with its serial came.
+	const own = new Map(
+		[...left.choices].map(([id, choice]) => [currentStableId(id), choice]),
+	);
+	return (stableId && own.get(stableId)) || {};
 }
 
 type SavedSize = Pick<RuntimeConfig, "resolution" | "framerate">;
