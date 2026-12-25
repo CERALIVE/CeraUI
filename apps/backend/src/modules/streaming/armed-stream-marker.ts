@@ -57,6 +57,7 @@
  */
 
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
 	failoverRatePolicyInputSchema,
 	startAttemptIdSchema,
@@ -478,6 +479,34 @@ export function followLiveAudio(
 		{ ...marker, config: mergeLiveChange(marker.config, change) },
 		deps,
 	);
+}
+
+/**
+ * The engine's list names a camera that was picked without an identity. If the running
+ * stream has it too, a restoration finds it again under another number.
+ */
+export function identifyLiveCamera(number: string, stableId: string): void {
+	const identified = <T extends Partial<ArmedStreamConfig>>(running: T): T => ({
+		...running,
+		...(running.source === number && running.source_stable_id === undefined
+			? { source_stable_id: stableId }
+			: {}),
+		...(running.composition?.secondary_input_id === number &&
+		running.composition.secondary_stable_id === undefined
+			? {
+					composition: {
+						...running.composition,
+						secondary_stable_id: stableId,
+					},
+				}
+			: {}),
+	});
+	if (launchedAudio !== undefined) launchedAudio = identified(launchedAudio);
+	const marker = readArmedStreamMarker();
+	if (marker === undefined) return;
+	const config = identified(marker.config);
+	if (!isDeepStrictEqual(config, marker.config))
+		writeArmedStreamMarker({ ...marker, config });
 }
 
 /** Keep the confirmed capture identity together, including clearing an old anchor. */

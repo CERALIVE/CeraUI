@@ -69,7 +69,11 @@ reports the one outcome a bare id cannot express:
   shows the number gone, because another camera can have it after that. A camera that
   the engine uses is gone from CeraUI's own scan too, for example when its preview
   opens. So the engine's answer to that scan may still name it (`publishHotplug`). A
-  selection saved earlier without an identity stays without one.
+  selection saved earlier without an identity stays without one. If the camera is on
+  air already, the running stream's record gets the identity as well
+  (`identifyLiveCamera`), so a restoration does not open what has its number by then. A
+  launch that is under way when the list comes has no record yet. It takes the identity
+  from the saved choice when it makes one (`withLateIdentities`).
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -168,7 +172,9 @@ chosen one, or the launch failed.
   [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
 - **Every launch names its camera.** The engine opens the first one it lists when a
   Start names none. `reconcileSelectedInput` clears `selected_video_input` when the
-  first device check of a stream misses the camera, and the source stays. So
+  first device check of a stream misses the camera, and the source stays. A camera that
+  dropped out just after Start and is back under another number by that check is not
+  missed: the engine lists it, and the source list moves the number next. So
   `locateMainCamera` sets the number from the source, also for a camera that was saved
   without an identity: `last_seen_devices` knows that a source was a camera.
 - **An automatic start waits for the camera first**, up to 60 s, because it can come up

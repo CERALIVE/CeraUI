@@ -77,6 +77,7 @@ import { broadcastConfig } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { clearHdmiSignalErrorOnRecovery } from "../system/hdmi-signal-notification.ts";
+import { identifyLiveCamera } from "./armed-stream-marker.ts";
 import type { EngineAudioDevice } from "./audio-naming.ts";
 import {
 	currentStableId,
@@ -1210,7 +1211,8 @@ export function identifyPick(
 }
 
 /**
- * Save the identity of a camera picked without one, from the first list that has it.
+ * Save the identity of a camera picked without one, from the first list that has it,
+ * also for the running stream.
  * Only for picks since CeraUI started whose number was there all the time, or left
  * CeraUI's own scan because the engine uses the camera (`publishHotplug`): any other
  * number may have gone from the chosen camera to another one.
@@ -1223,6 +1225,7 @@ function completePicks(): void {
 	for (const { input_id: id, media_class, stable_id } of engineDeviceCache) {
 		if (media_class !== "video" || !stable_id || !unidentifiedPicks.delete(id))
 			continue;
+		identifyLiveCamera(id, stable_id);
 		if (config.source === id && config.source_stable_id === undefined) {
 			config.source_stable_id = stable_id;
 			completed = true;
