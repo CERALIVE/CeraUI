@@ -318,7 +318,7 @@ function defaultResolvePreviewInputId(
 ): string | null | Promise<string | null> {
 	// The saved source can get its new number while the engine is asked.
 	const anchor = configuredSelectionAnchor(inputId);
-	const asked = anchor && confirmPreviewCamera(anchor);
+	const asked = anchor && confirmPreviewCamera(inputId, anchor);
 	return asked
 		? asked.then((known) => (known ? locatePreview(inputId, anchor) : null))
 		: locatePreview(inputId, anchor);

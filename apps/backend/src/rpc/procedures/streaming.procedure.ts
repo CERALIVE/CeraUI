@@ -412,7 +412,10 @@ export const streamingStartProcedure = authedProcedure
 						source,
 						pipeline: routed.pipeline,
 						selected_video_input: routed.selected_video_input,
-						source_stable_id: resolveSelectionAnchor(source, sources),
+						// The engine may not have answered above, and CeraUI's own scan has no
+						// identity. With the saved one the launch asks which camera it is.
+						source_stable_id:
+							resolveSelectionAnchor(source, sources) ?? saved.source_stable_id,
 					};
 				}
 
