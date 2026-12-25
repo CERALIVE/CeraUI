@@ -71,7 +71,13 @@ import {
 	vacantFacts,
 } from "./helpers/authority-engine-peer.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
-import { engineDevice, OSMO_MODES } from "./helpers/dual-mode-camera.ts";
+import {
+	cap,
+	engineDevice,
+	H264,
+	MJPEG,
+	OSMO_MODES,
+} from "./helpers/dual-mode-camera.ts";
 import { productionStream } from "./helpers/production-stream.ts";
 import { usbSockets } from "./helpers/usb-sockets.ts";
 
@@ -4336,4 +4342,115 @@ test("a stream started by itself tells that its second camera is missing when no
 	expect([...shown.values()]).toEqual([
 		"Camera video3 lost \u2014 streaming continues on MAIN",
 	]);
+});
+
+describe("another camera has the chosen one's number, and cannot do its sizes", () => {
+	type Format = [kind: "uvc_h264" | "uvc_h265" | "mjpeg", media: string];
+	const sized =
+		(name: string, usbPort: string, ...formats: [Format, number[]][]) =>
+		(number: number) => {
+			const { physical_group_id } = camera(name, usbPort)(number);
+			const modes = formats.map(([[pipeline_kind, media_type], heights]) => ({
+				media_type,
+				pipeline_kind,
+				caps: heights.map((height) =>
+					cap((height * 16) / 9, height, "30/1", media_type),
+				),
+			}));
+			return {
+				...engineDevice(
+					`video${number}`,
+					"uvc_h264",
+					modes,
+					name,
+					`usb:2ca3:0023:${name}`,
+				),
+				physical_group_id,
+			};
+		};
+	const large = sized(
+		"LARGE",
+		"5-6",
+		[
+			["uvc_h264", H264],
+			[1080, 720],
+		],
+		[
+			["mjpeg", MJPEG],
+			[2160, 1080, 720],
+		],
+	);
+	const small = sized(
+		"SMALL",
+		"5-7",
+		[["uvc_h264", H264], [720]],
+		[["uvc_h265", "video/x-h265"], [720]],
+	);
+	const FORMATS = [
+		["with its format saved", "mjpeg", "2160p"],
+		["with no format saved", undefined, "1080p"],
+	] as const;
+	const choose = async (
+		input_mode: "mjpeg" | undefined,
+		resolution: "2160p" | "1080p",
+	) => {
+		await save({ composition: null });
+		await plug(main(1), large(3));
+		await save({ source: "video3" });
+		if (input_mode) await save({ input_mode });
+		expect(await save({ resolution, framerate: 30 })).toMatchObject({
+			success: true,
+		});
+		await plug(main(1));
+	};
+
+	describe.each(FORMATS)("%s", (_case, input_mode, resolution) => {
+		beforeEach(async () => {
+			await choose(input_mode, resolution);
+			await plug(main(1), small(3));
+		});
+
+		test("every size can be saved, as while no camera has the number", async () => {
+			for (const size of ["720p", resolution] as const) {
+				expect(await save({ resolution: size })).toMatchObject({
+					success: true,
+				});
+				expect(getConfig()).toMatchObject({ resolution: size });
+			}
+			expect(await save({ framerate: 30 })).toMatchObject({ success: true });
+			expect(getConfig().input_mode).toBe(input_mode);
+		});
+	});
+
+	test("every size can be saved while the list has not named the chosen one yet", async () => {
+		const twin = sized("LARGE", "5-8", [
+			["uvc_h264", H264],
+			[1080, 720],
+		]);
+		await save({ composition: null });
+		await plug(main(1), large(3), twin(4));
+		await plug(main(1));
+		await plugWhileEngineLists([main(1)], [main(1), large(3)]);
+		await save({ source: "video3" });
+		expect(getConfig().source_stable_id).toBeUndefined();
+		await plugWhileEngineLists(
+			[main(1), small(3)],
+			[main(1), small(3), large(5)],
+		);
+
+		expect(await save({ resolution: "1080p" })).toMatchObject({
+			success: true,
+		});
+	});
+
+	test("a choice saved without an identity goes by its number", async () => {
+		await choose(undefined, "1080p");
+		delete getConfig().source_stable_id;
+		await plug(main(1), small(3));
+
+		expect(await save({ resolution: "1080p" })).toMatchObject({
+			success: false,
+			error: "device_mode_unsupported",
+		});
+	});
 });

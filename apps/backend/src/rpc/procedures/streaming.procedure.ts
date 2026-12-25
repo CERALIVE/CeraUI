@@ -174,6 +174,7 @@ import { switchSessionInput } from "../../modules/streaming/session-switch.ts";
 import {
 	broadcastSources,
 	configuredSelectionAnchor,
+	findSavedSource,
 	getSourceSelectionTokens,
 	getSourcesMessage,
 	identifyPick,
@@ -911,6 +912,21 @@ type OrientationChoice =
 				| typeof SOURCE_ORIENTATION_UNAVAILABLE_ERROR;
 	  };
 
+/** The source this save is about: the one it picks, or else the saved one. */
+function sourceOfSave(
+	input: StreamingSetConfigInput,
+	config: RuntimeConfig,
+	sources: readonly StreamSource[],
+): StreamSource | undefined {
+	if (input.source === undefined) return findSavedSource(config, sources);
+	const id = resolveSourceIdentity(
+		input.source,
+		sources,
+		config.last_seen_devices,
+	);
+	return sources.find((source) => source.id === id);
+}
+
 /**
  * The camera orientation this save leaves saved, scoped like the format: to the
  * selected camera's identity and its governing format. It is the operator's to
@@ -942,25 +958,13 @@ function resolveSourceOrientationChoice(
 				? config.source_orientation
 				: undefined;
 	if (requested === undefined) return { ok: true, orientation: undefined };
-	const sourceId = input.source ?? config.source;
-	const source =
-		sourceId === undefined
-			? undefined
-			: sources.find(
-					(entry) =>
-						entry.id ===
-						resolveSourceIdentity(
-							sourceId,
-							sources,
-							config.last_seen_devices,
-							input.source === undefined
-								? configuredSelectionAnchor(sourceId)
-								: undefined,
-						),
-				);
 	if (
-		sourceId !== undefined &&
-		orientationDeliverable(source, requested, inputMode) !== false
+		(input.source ?? config.source) !== undefined &&
+		orientationDeliverable(
+			sourceOfSave(input, config, sources),
+			requested,
+			inputMode,
+		) !== false
 	)
 		return { ok: true, orientation: requested };
 	if (
@@ -1008,23 +1012,7 @@ function resolveInputModeChoice(
 		input.framerate === undefined
 	)
 		return { ok: true, inputMode: config.input_mode };
-	const sourceId = input.source ?? config.source;
-	const source =
-		sourceId === undefined
-			? undefined
-			: sources.find(
-					(entry) =>
-						entry.id ===
-						resolveSourceIdentity(
-							sourceId,
-							sources,
-							config.last_seen_devices,
-							input.source === undefined
-								? configuredSelectionAnchor(sourceId)
-								: undefined,
-						),
-				);
-
+	const source = sourceOfSave(input, config, sources);
 	const carried = staysOnTheSameDevice(input, config, sources)
 		? config.input_mode
 		: undefined;
@@ -1209,7 +1197,7 @@ export const setConfigProcedure = liveWriteProcedure
 		) {
 			const verdict = verifySaveDeviceMode(
 				{
-					sourceId: input.source ?? config.source,
+					sourceId: sourceOfSave(input, config, sourcesSnapshot)?.id,
 					resolution: input.resolution ?? config.resolution,
 					framerate: input.framerate ?? config.framerate,
 					// A mode SWITCH re-validates the persisted axes against the ladder
