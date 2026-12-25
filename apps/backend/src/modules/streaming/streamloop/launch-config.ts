@@ -16,11 +16,13 @@ import {
 	getEngineDeviceCache,
 	getSourcesMessage,
 	identifySecondCamera,
+	isComingBack,
 	locateMainCamera,
 	locateSecondCamera,
 	modelName,
 	SOURCE_LOST_ERROR,
 	SOURCE_TAKEN_OVER_ERROR,
+	stopExpecting,
 	tryRefreshEngineDeviceCache,
 } from "../sources.ts";
 import {
@@ -115,8 +117,13 @@ async function askForCameras(config: ChosenCameras): Promise<boolean> {
 		const listed = getSourcesMessage().sources;
 		const settled =
 			chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
-			there.every(({ input_id: id }) => engineLists({ id }, listed));
-		if (settled || asked === LISTING_ASKS) return true;
+			(there.every(({ input_id: id }) => engineLists({ id }, listed)) &&
+				!chosen.some(({ stableId }) => isComingBack(stableId)));
+		if (settled) return true;
+		if (asked === LISTING_ASKS) {
+			for (const { stableId } of chosen) stopExpecting(stableId);
+			return true;
+		}
 		await Bun.sleep(LISTING_PAUSE_MS);
 	}
 }
@@ -129,8 +136,8 @@ export async function confirmChosenCameras(
 	config: ChosenCameras,
 	sources: readonly StreamSource[],
 ): Promise<boolean> {
-	const confirmed = chosenCameras(config).every((camera) =>
-		engineLists(camera, sources),
+	const confirmed = chosenCameras(config).every(
+		(camera) => !isComingBack(camera.stableId) && engineLists(camera, sources),
 	);
 	return confirmed || askForCameras(config);
 }

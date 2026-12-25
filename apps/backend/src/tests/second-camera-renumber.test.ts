@@ -137,6 +137,8 @@ let onAir: (string | undefined)[];
 /** The name of the main camera each accepted Start put on air. */
 let mainOnAir: (string | undefined)[];
 let sent: { secondary_input_id: string }[];
+/** What happens to the cameras during the next Start, which fails by it. */
+let interrupt: (() => void) | undefined;
 /** The text of every camera notice on screen. */
 const shown = new Map<string, string>();
 
@@ -243,6 +245,14 @@ beforeEach(async () => {
 		};
 		// A Start that names no camera opens the first one.
 		const mainId = params?.input_id ?? plugged[0]?.input_id;
+		if (interrupt !== undefined) {
+			interrupt();
+			interrupt = undefined;
+			const cause = "source-changed";
+			return refuse(cause, {
+				capture_causes: [{ device: String(mainId), cause }],
+			});
+		}
 		if (nameOf(mainId) === undefined)
 			return refuse("no_signal", {
 				capture_causes: [{ device: String(mainId), cause: "no_signal" }],
@@ -2189,6 +2199,143 @@ test("a tapped Start asks the engine about the second camera too", async () => {
 
 	expect(await start()).toMatchObject({ success: true });
 	expect(onAir).toEqual(["INSET"]);
+});
+
+// The engine opens a camera through libuvc without its number. When it closes the
+// cameras of a stream, each gets the first number that is free.
+describe("the cameras get other numbers when a stream ends, and CeraUI has not seen it", () => {
+	const TRADED = () => [inset(1), main(2)];
+	/** The engine lists these before what is plugged in, one list for each question. */
+	const lists = (...answers: (typeof plugged)[]) => {
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+		for (const devices of answers)
+			asked.mockResolvedValueOnce({ devices } as never);
+		return asked;
+	};
+	const streamEnds = async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await stop();
+		[mainOnAir, onAir] = [[], []];
+	};
+	let pauses: { mock: { calls: unknown[][] } };
+	beforeEach(() => {
+		pauses = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	});
+
+	test.each([
+		["the two trade numbers", TRADED],
+		["another one gets the main one's", () => [other(1), inset(2), main(6)]],
+		["another one gets the second one's", () => [main(1), other(2), inset(5)]],
+	])("%s: a tapped Start opens the chosen ones", async (_what, cameras) => {
+		await streamEnds();
+		plugged = cameras();
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("a list from during the stream does not say where they are now", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1), inset(2));
+		await stop();
+		[mainOnAir, onAir] = [[], []];
+		plugged = TRADED();
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("nor does one that was asked for during the stream and comes after it", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		const answer = Promise.withResolvers<never>();
+		const refreshing = sources.refreshEngineDeviceCache({
+			fetchEngineDevices: () => answer.promise,
+		});
+		await stop();
+		[mainOnAir, onAir] = [[], []];
+		answer.resolve({ devices: [main(1), inset(2)] } as never);
+		await refreshing;
+		plugged = TRADED();
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("a Start that is tried again after its cameras were opened looks for them again", async () => {
+		const retry = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+		Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
+		interrupt = () => {
+			plugged = TRADED();
+		};
+
+		try {
+			expect(await start()).toMatchObject({ success: true });
+		} finally {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		}
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("a tapped Start waits for the one that is back last", async () => {
+		await streamEnds();
+		await plug(inset(1));
+		plugged = TRADED();
+		lists([inset(1)], [inset(1)]);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("also when CeraUI's own scan takes the other one for it, as both are one model", async () => {
+		await save({ composition: null });
+		await plug(pocket(1), otherPocket(2));
+		await save({ source: "video1" });
+		await save({ composition: LAYOUT });
+		await streamEnds();
+		await plugWhileEngineLists([], [otherPocket(1)]);
+		plugged = [otherPocket(1), pocket(2)];
+		lists([otherPocket(1)], [otherPocket(1)]);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(stream.peer.starts().at(-1)?.params).toMatchObject({
+			input_id: "video2",
+			composition: { secondary_input_id: "video1" },
+		});
+	});
+
+	test("only the first Start waits for one that does not come back", async () => {
+		await streamEnds();
+		await plug(inset(1));
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(pauses.mock.calls.length).toBeGreaterThan(0);
+		const waited = pauses.mock.calls.length;
+		expect(await start()).toMatchObject({ success: false });
+		expect(pauses.mock.calls.length).toBe(waited);
+		expect(mainOnAir).toEqual([]);
+	});
+
+	test("no Start waits for one that was pulled during the stream", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1));
+		await stop();
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(pauses.mock.calls).toEqual([]);
+	});
+
+	test("a tapped Start asks once, and not at all when the engine has listed them since", async () => {
+		await streamEnds();
+		const asked = lists();
+		expect(await start()).toMatchObject({ success: true });
+		expect(asked).toHaveBeenCalledTimes(1);
+
+		await stop();
+		await plug(main(1), inset(2));
+		asked.mockClear();
+		expect(await start()).toMatchObject({ success: true });
+		expect(asked).not.toHaveBeenCalled();
+	});
 });
 
 describe("the engine lists a camera without an identity on the main one's old number", () => {

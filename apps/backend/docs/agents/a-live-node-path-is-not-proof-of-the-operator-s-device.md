@@ -117,7 +117,8 @@ chosen one, or the launch failed.
   identity, does not ask.
 - **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
   (`confirmChosenCameras`, at the press and again at the launch): its last list names
-  them under their saved numbers. That is the usual case and costs nothing. A hotplug
+  them under their saved numbers, and no stream has ended since. That is the usual case
+  and costs nothing. A hotplug
   can show CeraUI's own scan first, which knows a number and a name. An HDMI input
   there has no identity, and a second camera of one model gets the identity the first
   one had under that number (`withKnownEngineMetadata`). `engineLists` takes only rows
@@ -132,6 +133,15 @@ chosen one, or the launch failed.
   count, because the scan also sees decoders, which the engine never lists.
   The engine waits as long at a Start (`LISTING_WAIT` in cerastream), but takes whatever
   has the number.
+- **A list from before the last stream ended does not count** (`noteCamerasClosed`, at
+  every end of a run and before a failed attempt is repeated). The engine opens a libuvc
+  camera without its number, and at the close it gets the first one that is free. So two
+  cameras of a layout can trade numbers, or a camera plugged in meanwhile has one of
+  them. During the stream the engine goes on listing each under the number it had first.
+  The next Start asks and waits, up to the same 2 s, for the chosen cameras the stream
+  had (`isComingBack`), also when it lists something under each saved number already.
+  Only one Start waits for a camera that does not come back. A restoration asks once and
+  does not wait.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
   number, the launch fails as `capture_source_unavailable` and nothing is sent. So does
   a Start whose camera the engine does not list. A profile restart does
