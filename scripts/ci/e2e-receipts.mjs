@@ -20,7 +20,7 @@
  * reason is null except for a runtime skip with a worker and skip annotation.
  * The v1 expectedStatus is the onBegin snapshot. Runtime expectations come
  * from the same onTestEnd events Playwright replays. A null skip reason can
- * be a bare worker modifier or a workerless serial deferral, never inferred
+ * be a bare worker modifier or a workerless deferral, never inferred
  * without the worker index and annotations. Await list(scope, output).
  * writeReceipt is exclusive, including on failure. Keep diagnostics outside DIR.
  */
@@ -277,7 +277,7 @@ function checkBlob(path, rows, records) {
 		.trimEnd()
 		.split('\n')
 		.map((line) => JSON.parse(line))
-		.filter((e) => !['onStepBegin', 'onStepEnd', 'onAttach', 'onStdIO'].includes(e.method));
+		.filter((e) => !['onAttach', 'onStdIO'].includes(e.method));
 	same(
 		events.slice(0, 4).map((e) => e.method),
 		['onBlobReportMetadata', 'onConfigure', 'onProject', 'onBegin'],
@@ -291,6 +291,7 @@ function checkBlob(path, rows, records) {
 	const byIdentity = new Map(rows.map((row) => [key(row), row]));
 	const tests = [];
 	const serial = new Map();
+	const enclosing = new Map();
 	function visit(suite, parents, titles) {
 		const ancestors = [...parents, suite];
 		for (const entry of suite.entries) {
@@ -306,6 +307,7 @@ function checkBlob(path, rows, records) {
 					expectedStatus: declaration({ expectedStatus: 'passed', annotations: entry.annotations }),
 				};
 				tests.push(test);
+				enclosing.set(key(test), ancestors);
 				assert(
 					Number.isSafeInteger(entry.retries) && entry.retries >= 0,
 					`${path} invalid retry limit`,
@@ -339,9 +341,17 @@ function checkBlob(path, rows, records) {
 			seen.add(result.id);
 			assert.equal(result.retry, attempts.length, `${path} retry mismatch ${testId}`);
 			assert(!attempts.length || attempts.at(-1).end, `${path} overlapping retries ${testId}`);
-			const record = { identity, result, start: position };
+			const record = { identity, result, start: position, hooks: new Map() };
 			attempts.push(record);
 			pending.set(result.id, record);
+		} else if (['onStepBegin', 'onStepEnd'].includes(method)) {
+			const step = params?.step;
+			const record = pending.get(params?.resultId);
+			if (!record) continue;
+			if (method === 'onStepBegin') {
+				if (step.category === 'hook' && step.title === 'beforeAll hook')
+					record.hooks.set(step.id, step.location);
+			} else if (step.error) record.failedSetup ??= record.hooks.get(step.id);
 		} else {
 			assert.equal(method, 'onTestEnd', `${path} unexpected blob event ${method}`);
 			const { test, result } = params;
@@ -398,6 +408,33 @@ function checkBlob(path, rows, records) {
 		const evidence = records.get(key(row));
 		assert.equal(evidence.length, row.attempts.length, `${path} missing start or retry ${row.id}`);
 	}
+	// Outside serial groups only a failed beforeAll defers tests: what is left of
+	// the hook's own suite. The blob names no mode and no suite for a hook, so
+	// require its failure between two attempts of the deferred test, declared
+	// before any suite that holds the failed test alone. Retry numbers can differ.
+	function followsFailedSetup(test, index, retry) {
+		const ref = key(test);
+		const { result, start } = records.get(ref)[retry];
+		if (result.workerIndex !== -1) return false;
+		const previous = records.get(ref)[retry - 1]?.end ?? -1;
+		const suites = enclosing.get(ref);
+		return tests.slice(0, index).some((peer) => {
+			const id = key(peer);
+			if (peer.repeatEachIndex !== test.repeatEachIndex) return false;
+			// Another file is a suite of its own at line 0, before any hook.
+			const own = enclosing.get(id).find((s) => !suites.includes(s));
+			return records
+				.get(id)
+				.some(
+					(r, i) =>
+						r.failedSetup &&
+						!['skipped', r.expectedStatus].includes(byIdentity.get(id).attempts[i].status) &&
+						previous < r.start &&
+						r.end < start &&
+						(!own || precedes(r.failedSetup, own.location)),
+				);
+		});
+	}
 	// Blob-only authenticity check: a deferred callback must have a real
 	// predecessor in this suite instance. It never supplies a test verdict.
 	for (const [index, t] of tests.entries()) {
@@ -427,17 +464,22 @@ function checkBlob(path, rows, records) {
 					);
 				});
 			const label = `${path} ${t.id} retry ${a.retry}`;
+			const explained = witness || followsFailedSetup(t, index, a.retry);
 			if (deferred) {
-				assert(witness, `${label} no failed serial predecessor`);
+				assert(explained, `${label} no failed serial predecessor or beforeAll hook`);
 				const previous = a.retry === 0 ? 'passed' : evidence[a.retry - 1].expectedStatus;
 				assert.equal(
 					evidence[a.retry].expectedStatus,
 					previous,
 					`${label} invalid serial deferral`,
 				);
-			} else assert(witness, `${label} skipped retry outside failed serial group`);
+			} else assert(explained, `${label} skipped retry outside failed serial group or setup`);
 		}
 	}
+}
+
+function precedes(a, b) {
+	return a.file === b.file && (a.line < b.line || (a.line === b.line && a.column < b.column));
 }
 
 function checkLane(dir, lane, state) {

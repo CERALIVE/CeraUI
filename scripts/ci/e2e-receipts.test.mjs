@@ -1141,6 +1141,251 @@ for (const [fault, change, message] of [
 			serialEvidence(`${cwd}/${dir}`, set, () => undefined);
 			expect(() => verify(`${cwd}/${dir}`, run, `${cwd}/${dir}.expected.json`)).toThrow(message);
 		}));
+// The shape Playwright records when a file-level beforeAll fails outside a serial
+// group: the hook step fails inside the first test, the next one has no worker.
+function setupEvidence(root, edit = () => undefined, set = serialFixture()) {
+	replay(set);
+	materialize(root, set, expectedInput(set));
+	const events = blobEvents('desktop', set.lanes[0].passes[1].results);
+	const [file, ...others] = events[2].params.project.suites.splice(0);
+	file.location = { file: 'desktop0.spec.ts', line: 0, column: 0 };
+	file.entries.push(...others.flatMap((suite) => suite.entries));
+	for (const [i, suite] of file.entries.entries())
+		suite.location = { file: 'desktop0.spec.ts', line: 5 + 4 * i, column: 6 };
+	events[2].params.project.suites.push(file);
+	// Everything on retry 0 first: the failed leader, then the tests it put off.
+	const callbacks = events.splice(4, events.length - 5);
+	const attempts = callbacks.flatMap((begin, i) => (i % 2 ? [] : [[begin, callbacks[i + 1]]]));
+	attempts.sort(([a], [b]) => a.params.result.retry - b.params.result.retry);
+	events.splice(4, 0, ...attempts.flat());
+	for (const [begin, end] of attempts.slice(1, others.length + 1)) {
+		begin.params.result.workerIndex = -1;
+		end.params.test.expectedStatus = set.lanes[0].tests.at(-1).expectedStatus;
+	}
+	const { testId, result } = events[4].params;
+	const step = (method, data) => ({ method, params: { testId, resultId: result.id, step: data } });
+	const error = { message: 'Error: Port 40957 is already in use' };
+	const location = { file: 'desktop0.spec.ts', line: 2, column: 6 };
+	const outer = { id: 'outer', title: 'Before Hooks', category: 'hook' };
+	const hook = { id: 'hook', parentStepId: 'outer', title: 'beforeAll hook', category: 'hook' };
+	events.splice(
+		5,
+		0,
+		step('onStepBegin', outer),
+		step('onStepBegin', { ...hook, location }),
+		step('onStepEnd', { id: 'hook', error }),
+		step('onStepEnd', { id: 'outer', error }),
+	);
+	edit(events);
+	replaceArchive(root, 'desktop-1', zip(root, events));
+	return () => verify(root, run, `${root}.expected.json`);
+}
+test('a failed beforeAll outside a serial group explains the tests it put off', () =>
+	sandbox((cwd) => {
+		const stats = setupEvidence(`${cwd}/${dir}`)();
+		expect(stats).toMatchObject({ tests: 10, retries: 2 });
+		expect(stats.runtimeSkips).toEqual([{ id: 'desktop3', reason: 'desktop layout unavailable' }]);
+	}));
+for (const [fault, change, message = 'no failed serial predecessor'] of [
+	[
+		'a setup that did not fail',
+		(e) => {
+			e[7].params.step.error = undefined;
+		},
+	],
+	[
+		'a failed beforeEach',
+		(e) => {
+			e[6].params.step.title = 'beforeEach hook';
+		},
+	],
+	[
+		'an ordinary step named like the hook',
+		(e) => {
+			e[6].params.step.category = 'test.step';
+		},
+	],
+	[
+		'a setup failure recorded for another attempt',
+		(e) => {
+			for (const { params } of e.slice(5, 9)) params.resultId = 'desktop0/1';
+		},
+	],
+	[
+		'a setup failure in a later attempt',
+		(e) => {
+			for (const { params } of e.slice(5, 9)) params.resultId = 'desktop0/1';
+			e.splice(9, 0, ...e.splice(5, 4));
+		},
+	],
+	[
+		'a setup failure in a test that was expected to fail',
+		(e) => {
+			e[9].params.test.expectedStatus = 'failed';
+			e[9].params.result.annotations = [{ type: 'fail' }];
+		},
+	],
+	[
+		'a hook inside the describe of the failed test only',
+		(e) => {
+			e[6].params.step.location.line = 6;
+		},
+	],
+	[
+		'a hook on the same line as that describe, after it',
+		(e) => {
+			Object.assign(e[6].params.step.location, { line: 5, column: 40 });
+		},
+	],
+	[
+		'a hook that cannot be placed in the spec file',
+		(e) => {
+			e[6].params.step.location.file = 'helpers/setup.ts';
+		},
+	],
+	[
+		'a hook without a location',
+		(e) => {
+			e[6].params.step.location = undefined;
+		},
+	],
+	[
+		'another instance of the file',
+		(e) => {
+			const { suites } = e[2].params.project;
+			suites.push({ ...suites[0], entries: suites[0].entries.splice(1) });
+		},
+	],
+	[
+		'a put-off test declared before the failed one',
+		(e) => {
+			e[2].params.project.suites[0].entries.reverse();
+		},
+	],
+	[
+		'a put-off test recorded before the failure',
+		(e) => {
+			e.splice(4, 0, ...e.splice(10, 2));
+		},
+	],
+	[
+		'a put-off test that had a worker',
+		(e) => {
+			e[10].params.result.workerIndex = 0;
+		},
+		'serial deferral has worker',
+	],
+	[
+		'a rewritten expectation',
+		(e) => {
+			e[11].params.test.expectedStatus = 'skipped';
+		},
+		'invalid serial deferral',
+	],
+	[
+		'a missing retry of the put-off test',
+		(e) => {
+			e.splice(14, 2);
+		},
+		'missing start or retry',
+	],
+	[
+		'a missing end of that retry',
+		(e) => {
+			e.splice(15, 1);
+		},
+		'missing end',
+	],
+])
+	test(`failed setup archive rejects ${fault}`, () =>
+		sandbox((cwd) => {
+			expect(setupEvidence(`${cwd}/${dir}`, change)).toThrow(message);
+		}));
+test('one failed setup cannot put the same test off twice', () =>
+	sandbox((cwd) => {
+		const set = serialFixture();
+		const { attempts } = set.lanes[0].passes[1].results[1];
+		attempts.splice(1, 0, { ...attempts[0], retry: 1 });
+		attempts[2].retry = 2;
+		expect(
+			setupEvidence(
+				`${cwd}/${dir}`,
+				(e) => {
+					e[14].params.result.workerIndex = -1;
+					e[15].params.test.expectedStatus = 'passed';
+				},
+				set,
+			),
+		).toThrow('desktop5 retry 1 no failed serial predecessor');
+	}));
+test('a test put off by a failed setup must still run', () =>
+	sandbox((cwd) => {
+		const set = serialFixture();
+		const row = set.lanes[0].passes[1].results[1];
+		row.attempts.pop();
+		row.outcome = 'skipped';
+		expect(setupEvidence(`${cwd}/${dir}`, undefined, set)).toThrow('unexplained runtime skip');
+	}));
+test('a put-off test cannot supply the failed setup for another one', () =>
+	sandbox((cwd) => {
+		const set = serialFixture();
+		const pass = set.lanes[0].passes[1];
+		const identity = { ...set.lanes[0].tests.at(-1), id: 'desktop6', titles: ['other', 'last'] };
+		pass.assigned.push(identity.id);
+		pass.results.push({ ...structuredClone(pass.results[1]), ...identity });
+		for (const lane of set.lanes.slice(0, 5))
+			Object.assign(lane, census([...lane.tests, identity]));
+		// The real hook belongs to the describe that holds the first two tests.
+		const real = (e) => {
+			const { entries } = e[2].params.project.suites[0];
+			entries[0].entries.push(...entries.splice(1, 1)[0].entries);
+			e[6].params.step.location.line = 6;
+		};
+		const forged = (e) => {
+			real(e);
+			const steps = structuredClone(e.slice(5, 9));
+			for (const { params } of steps) {
+				Object.assign(params, { testId: 'desktop5', resultId: 'desktop5/0' });
+				if (params.step.location) params.step.location.line = 2;
+			}
+			e.splice(11, 0, ...steps);
+		};
+		for (const [name, change] of Object.entries({ real, forged }))
+			expect(setupEvidence(`${cwd}/${name}`, change, structuredClone(set))).toThrow(
+				'desktop6 retry 0 no failed serial predecessor',
+			);
+	}));
+test('a failed setup in another repeat explains nothing', () =>
+	sandbox((cwd) => {
+		const set = serialFixture();
+		set.lanes[0].passes[1].results[1].repeatEachIndex = 1;
+		for (const lane of set.lanes.slice(0, 5)) {
+			lane.tests.at(-1).repeatEachIndex = 1;
+			lane.censusDigest = hash(JSON.stringify(lane.tests));
+		}
+		expect(setupEvidence(`${cwd}/${dir}`, undefined, set)).toThrow('no failed serial predecessor');
+	}));
+test('a failed setup puts a static skip off too, but never one that had a worker', () =>
+	sandbox((cwd) => {
+		const set = serialFixture();
+		const row = set.lanes[0].passes[1].results[1];
+		row.expectedStatus = 'skipped';
+		row.outcome = 'skipped';
+		row.attempts[1].status = 'skipped';
+		for (const lane of set.lanes.slice(0, 5)) {
+			lane.tests.at(-1).expectedStatus = 'skipped';
+			lane.censusDigest = hash(JSON.stringify(lane.tests));
+		}
+		const accepted = setupEvidence(`${cwd}/put-off`, undefined, structuredClone(set));
+		expect(accepted().staticSkips.toSorted()).toEqual(['desktop2', 'desktop5', 'mobile2']);
+		for (const [name, change] of [
+			['worker', (e) => Object.assign(e[10].params.result, { workerIndex: 0 })],
+			['no-failure', (e) => Object.assign(e[7].params.step, { error: undefined })],
+		])
+			expect(setupEvidence(`${cwd}/${name}`, change, structuredClone(set))).toThrow(
+				'skipped retry outside failed serial group',
+			);
+	}));
 test('reasoned skip cannot create a retry without a serial failure', () =>
 	sandbox((cwd) => {
 		const set = fixture();
@@ -1687,6 +1932,7 @@ for (const [mode, label] of [
 		'repeat',
 		'repeated real nested cases retain unique files, projects, static and runtime modifiers',
 	],
+	['setup', 'real beforeAll failures put tests off outside serial groups and pass on retry'],
 ])
 	test(label, () => sandbox((cwd) => runMatrix(mode, cwd)), 720000);
 
@@ -1807,6 +2053,23 @@ function runMatrix(mode, cwd) {
 						test('runtime',()=>test.skip(true,'condition'));
 						test('late',({},i)=>{if(!i.retry)throw Error('first')});
 					})`;
+	}
+	if (mode === 'setup') {
+		const hook = `test.beforeAll(({},i)=>{if(!i.retry)throw Error('setup')})`;
+		bodies[0] = `test('outside',()=>{});test.describe('group',()=>{${hook};test('one',()=>{});test('two',()=>{})})`;
+		bodies[4] = `test.describe.configure({mode:'default'});${hook};test.describe('first',()=>test('leader',()=>{}));
+			test.describe('second',()=>{
+				test('tail',()=>{});
+				test.skip('static tail',()=>{});
+				test('runtime tail',()=>test.skip(true,'condition'));
+				test.fail('known tail',()=>{throw Error('known')});
+			});
+			${hook}`;
+		// The hook times out on the leader's retry, before the first run of late.
+		bodies[5] = `test.describe.configure({mode:'default'});
+			test.beforeAll(async({},i)=>{if(i.title==='early'&&i.retry===1){test.setTimeout(250);await new Promise(()=>{})}});
+			test('early',({},i)=>{if(!i.retry)throw Error('first')});
+			test('late',()=>{})`;
 	}
 	for (const [i, body] of bodies.entries())
 		writeFileSync(`${specs}/${i + 1}.spec.ts`, `import {test} from '@playwright/test';${body};`);
@@ -2142,6 +2405,54 @@ function runMatrix(mode, cwd) {
 		expect(green.status, green.stderr).toBe(0);
 		expect(JSON.parse(green.stdout)).toMatchObject({ tests: 21, retries: 6 });
 		return { dir: root, run: lists.desktop.run, expected: `${root}.expected.json` };
+	}
+	if (mode === 'setup') {
+		merge(27);
+		const rows = load(`${root}/merged.json`).results;
+		for (const [title, statuses, outcome] of [
+			['outside', ['passed'], 'expected'],
+			['one', ['failed', 'passed'], 'flaky'],
+			['two', ['skipped', 'passed'], 'expected'],
+			['leader', ['failed', 'passed'], 'flaky'],
+			['tail', ['skipped', 'passed'], 'expected'],
+			['static tail', ['skipped', 'skipped'], 'skipped'],
+			['runtime tail', ['skipped', 'skipped'], 'skipped'],
+			['known tail', ['skipped', 'failed'], 'expected'],
+			['early', ['failed', 'timedOut', 'passed'], 'flaky'],
+			['late', ['skipped', 'passed'], 'expected'],
+		]) {
+			const cases = rows.filter((t) => t.titles.at(-1) === title);
+			expect(cases, title).toHaveLength(2);
+			for (const row of cases) {
+				expect(row.attempts.map((a) => a.status)).toEqual(statuses);
+				expect(row.outcome).toBe(outcome);
+			}
+		}
+		const green = invoke(cwd, verifyArgs);
+		expect(green.status, green.stderr).toBe(0);
+		const stats = JSON.parse(green.stdout);
+		expect(stats).toMatchObject({ tests: 27, retries: 20 });
+		expect(stats.staticSkips).toHaveLength(4);
+		expect(stats.runtimeSkips).toHaveLength(4);
+		expect(stats.expectedFailures).toHaveLength(4);
+		// The same genuine report without the hook's error is not evidence.
+		const stream = spawnSync('unzip', ['-p', `${pool}/desktop-5-remainder.zip`, 'report.jsonl'], {
+			env: process.env,
+			timeout: 5000,
+			encoding: 'utf8',
+		});
+		expect(stream.status).toBe(0);
+		const events = stream.stdout
+			.trimEnd()
+			.split('\n')
+			.map((line) => JSON.parse(line));
+		const hook = events.find((e) => e.params?.step?.title === 'beforeAll hook').params.step.id;
+		const end = events.find((e) => e.method === 'onStepEnd' && e.params.step.id === hook);
+		expect(end.params.step.error.message).toBe('Error: setup');
+		end.params.step.error = undefined;
+		replaceArchive(root, 'desktop-5', zip(root, events));
+		reject('no failed serial predecessor');
+		return;
 	}
 	if (mode !== 'planned') {
 		const total = mode === 'native' ? 21 : 70;
