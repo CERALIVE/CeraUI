@@ -42,9 +42,11 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 		networkInput: () => isNetworkSourceSelected(getConfig()),
 		selectedInputs: () => {
 			const { selected_video_input, source, composition } = getConfig();
+			const second = composition?.secondary_input_id;
 			return [
 				selected_video_input ?? source,
-				composition?.secondary_input_id,
+				// Without it on air, only another camera can have its number.
+				second === leftOut?.layout.secondary_input_id ? undefined : second,
 			].filter((id) => id !== undefined);
 		},
 		notify: notificationBroadcast,
@@ -165,6 +167,34 @@ function cameraToRemember(
 	return { ...row, stableId: seen?.stableId };
 }
 
+/** The name a camera had when it was last plugged in. */
+function lastName(stableId: string): string | undefined {
+	return getConfig().last_seen_devices?.find((d) => d.stableId === stableId)
+		?.displayName;
+}
+
+/**
+ * The camera a number stands for when CeraUI could not name it while it was live, because
+ * it has been away since before a restart of CeraUI for example. Another camera can have
+ * the number by now, so for one that the operator chose the saved identity tells.
+ */
+function unnamedCamera(
+	id: string,
+	sources: readonly StreamSource[],
+): SeenCamera | undefined {
+	const { source, source_stable_id, composition } = getConfig();
+	const saved =
+		id === composition?.secondary_input_id
+			? composition.secondary_stable_id
+			: id === source
+				? source_stable_id
+				: undefined;
+	if (saved === undefined) return cameraToRemember(id, sources);
+	const stableId = currentStableId(saved);
+	const name = lastName(stableId);
+	return name === undefined ? undefined : { id, name, stableId };
+}
+
 /** Whether the list has this camera under this number. */
 function isListed(
 	{ stableId }: SeenCamera,
@@ -248,8 +278,7 @@ export function noteSecondCameraLeftOut(
 	const { secondary_input_id: id, secondary_stable_id: stableId } = layout;
 	const seen = getConfig().last_seen_devices ?? [];
 	if (stableId !== undefined) {
-		const saved = currentStableId(stableId);
-		const name = seen.find((d) => d.stableId === saved)?.displayName;
+		const name = lastName(currentStableId(stableId));
 		leftOut = name ? { layout, name } : undefined;
 		return;
 	}
@@ -294,7 +323,7 @@ export function noteCaptureStatus(
 		[
 			seenLive.get(id),
 			[...lostCameras.values()].find((camera) => camera.id === id),
-			cameraToRemember(id, sources),
+			capture.live_inputs.includes(id) ? undefined : unnamedCamera(id, sources),
 		].find(
 			(camera) =>
 				camera !== undefined &&

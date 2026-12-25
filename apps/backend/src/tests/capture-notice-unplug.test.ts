@@ -8,6 +8,7 @@ import {
 } from "../modules/streaming/capabilities.ts";
 import {
 	noteCaptureStatus,
+	noteSecondCameraLeftOut,
 	setCaptureResilienceDepsForTest,
 } from "../modules/streaming/capture-resilience.ts";
 import {
@@ -325,6 +326,129 @@ describe("the list drops the pulled main camera before the engine reports it los
 		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
 		status([RODE], [nameless]);
 		expect(recorded).toEqual([POCKET_LOST, lostEvent("Logitech BRIO")[0]]);
+	});
+});
+
+describe("a camera the operator chose is away when CeraUI restarts during the stream", () => {
+	// A new one every time: meeting a twin changes the saved one in place.
+	const savedLayout = () => ({
+		layout: "pip-top-right" as const,
+		secondary_input_id: RODE.input_id,
+		secondary_stable_id: RODE.stable_id,
+	});
+	const BRIO = usb(RODE.input_id, "Logitech BRIO");
+	const rodeBack = usb("/dev/video11", "RODE HDMI");
+	const RODE_LOST = lostEvent("RODE HDMI");
+	const rodeReturned = [
+		...RODE_LOST,
+		["capture_input_returned", { name: "RODE HDMI", activeCamera: false }],
+	];
+	/** The list CeraUI reads first after its restart. */
+	const restart = (...cameras: CaptureDevice[]) => {
+		noteCaptureStatus(undefined, false);
+		resetEngineDeviceCache();
+		applyObservedEngineDevices([EMPTY_HDMI, ...cameras]);
+	};
+	const newCameraGoesLive = () => {
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, BRIO]);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+		status([POCKET, BRIO]);
+		status([POCKET, BRIO]);
+		expect([...shown]).toEqual([]);
+		expect(recorded).toEqual(RODE_LOST);
+
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, BRIO, rodeBack]);
+		status([POCKET, BRIO, rodeBack]);
+		expect(recorded).toEqual(rodeReturned);
+	};
+	beforeEach(() => {
+		getConfig().composition = savedLayout();
+	});
+
+	test("the second one is named, not a new camera that gets its number", () => {
+		restart(POCKET);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+		newCameraGoesLive();
+	});
+
+	test("also when the new camera has the number before CeraUI hears of the stream", () => {
+		restart(POCKET, BRIO);
+		newCameraGoesLive();
+	});
+
+	test("the same goes for the main one", () => {
+		const other = usb(POCKET.input_id, "Logitech BRIO");
+		restart(RODE, other);
+		status([RODE], [POCKET]);
+		status([RODE, other]);
+		expect(recorded).toEqual(lostEvent("Pocket 3"));
+	});
+
+	test("the second one is told from its twin, also by the identity it had before that was met", () => {
+		const twin = usb("/dev/video7", "RODE HDMI", "5-4");
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE, twin]);
+		getConfig().composition = savedLayout();
+		const twinInstead = usb(RODE.input_id, "RODE HDMI", "5-4");
+		restart(POCKET, twinInstead);
+		const config = getConfig();
+		config.composition = savedLayout();
+		config.last_seen_devices = config.last_seen_devices?.filter(
+			({ stableId }) => stableId !== RODE.stable_id,
+		);
+		status([POCKET], [RODE]);
+		status([POCKET, twinInstead]);
+		expect(recorded).toEqual(RODE_LOST);
+	});
+
+	test("nobody is lost when the second one is live under another number", () => {
+		restart(POCKET, rodeBack, BRIO);
+		getConfig().composition = savedLayout();
+		status([POCKET, rodeBack], [BRIO]);
+		expect([...shown]).toEqual([]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("no other camera is named when CeraUI does not remember the second one", () => {
+		getConfig().last_seen_devices = [];
+		restart(POCKET, BRIO);
+		status([POCKET], [RODE]);
+		expect([...shown]).toEqual([]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("also when it was pulled before CeraUI had its first list", () => {
+		noteCaptureStatus(undefined, false);
+		resetEngineDeviceCache();
+		status([POCKET, RODE]);
+		newCameraGoesLive();
+	});
+
+	test("the camera on air is named by the list only", () => {
+		noteCaptureStatus(undefined, false);
+		resetEngineDeviceCache();
+		status([BRIO], [POCKET]);
+		expect([...shown]).toEqual([]);
+		applyObservedEngineDevices([EMPTY_HDMI, BRIO]);
+		status([BRIO], [POCKET]);
+		expect([...shown.values()]).toEqual([
+			{ name: "Pocket 3", activeCamera: "Logitech BRIO" },
+		]);
+	});
+
+	test("a stream that started without the second one tells that once", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, BRIO]);
+		noteSecondCameraLeftOut(savedLayout(), POCKET.input_id);
+		// The engine lists what it could not open at Start.
+		status([POCKET], [BRIO]);
+		expect([...shown]).toEqual([
+			[
+				"capture-input-lost:second-camera",
+				{ name: "RODE HDMI", activeCamera: "Pocket 3" },
+			],
+		]);
+		expect(recorded).toEqual([]);
 	});
 });
 
