@@ -84,6 +84,7 @@ import {
 	deviceStableId,
 	hasOtherNumber,
 	hasTwin,
+	usbDeviceOfNumber,
 	usbPort,
 	usbPortOfNumber,
 	withoutPort,
@@ -988,24 +989,56 @@ export function engineLists(
 	);
 }
 
+/** The engine's last rows for a camera. */
+const engineRows = (stableId: string): CaptureDevice[] =>
+	engineDeviceCache.filter(
+		(row) => listedByEngine(row) && row.stable_id === currentStableId(stableId),
+	);
+
+/** The other USB device that has the number of this row now, by the engine's name for it. */
+function takerOfNumber({
+	input_id,
+	physical_group_id: port,
+}: CaptureDevice): string | undefined {
+	const holder = port && usbDeviceOfNumber(input_id);
+	return holder === port ? undefined : holder;
+}
+
 /**
- * Whether a camera has another number by now than the engine's list says. The engine can
- * list one it has closed under the old number until its discovery has it back. From then
- * on that number means whatever camera is on it.
+ * Whether another camera has the number that the engine's list has for this one. The engine
+ * opens a camera without its number, so the next one plugged in can get it.
+ */
+export function isNumberTaken(stableId: string): boolean {
+	return engineRows(stableId).some((row) => takerOfNumber(row) !== undefined);
+}
+
+/**
+ * Whether the engine's list is out of date about a camera: it has another number by now,
+ * or another camera has its number and the list does not know that one where it is. The
+ * engine can list one it has closed under the old number until its discovery has it back.
+ * From then on that number means whatever camera is on it.
  */
 export function hasMoved(stableId: string): boolean {
 	const listed = engineDeviceCache.filter(listedByEngine);
-	return listed.some(
-		({ input_id, stable_id, physical_group_id: port }) =>
-			stable_id === currentStableId(stableId) &&
+	return engineRows(stableId).some((row) => {
+		const { input_id, physical_group_id: port } = row;
+		const taker = takerOfNumber(row);
+		return (
 			hasOtherNumber(
 				input_id,
 				port,
 				listed
 					.filter((other) => other.physical_group_id === port)
 					.map((other) => other.input_id),
-			),
-	);
+			) ||
+			(taker !== undefined &&
+				!listed.some(
+					(other) =>
+						other.physical_group_id === taker &&
+						usbDeviceOfNumber(other.device_path) === taker,
+				))
+		);
+	});
 }
 
 /**

@@ -235,6 +235,66 @@ describe("preview proxy — upstream failure codes", () => {
 	});
 });
 
+describe("preview proxy — the engine is asked where the camera is", () => {
+	/** What the engine reads when the answer comes only after both frames were sent. */
+	async function engineReadsAfter(answer: string | null) {
+		const read: Record<string, unknown>[] = [];
+		const upstream = track(
+			Bun.serve({
+				port: 0,
+				fetch: (req, s) =>
+					s.upgrade(req) ? undefined : new Response("no", { status: 400 }),
+				websocket: {
+					message(ws, msg) {
+						read.push(JSON.parse(String(msg)));
+						ws.send(JSON.stringify({ type: "read" }));
+					},
+				},
+			}),
+		);
+		const asked = Promise.withResolvers<string | null>();
+		const port = startProxy({
+			consumeToken: () => true,
+			resolveUpstreamUrl: () => `ws://127.0.0.1:${upstream.port}`,
+			resolvePreviewInputId: () => asked.promise,
+			resolvePreviewCapture: () => undefined,
+		});
+		const texts: Record<string, unknown>[] = [];
+		const last = Promise.withResolvers<void>();
+		const ws = new WebSocket(`ws://127.0.0.1:${port}/preview?token=t`);
+		ws.onopen = () => {
+			ws.send(JSON.stringify({ action: "start", input_id: "video1" }));
+			ws.send(JSON.stringify({ action: "stop" }));
+			ws.ping?.();
+		};
+		ws.onmessage = ({ data }) => {
+			texts.push(JSON.parse(String(data)));
+			if (read.at(-1)?.action === "stop") last.resolve();
+		};
+		ws.addEventListener("pong", () => asked.resolve(answer));
+		await last.promise;
+		ws.close();
+		return { read, texts };
+	}
+
+	it("sends the start with the camera's number, and what came after it later", async () => {
+		const { read } = await engineReadsAfter("video4");
+		expect(read).toEqual([
+			{ action: "start", input_id: "video4" },
+			{ action: "stop" },
+		]);
+	});
+
+	it("tells the browser when there is no such camera, and goes on", async () => {
+		const { read, texts } = await engineReadsAfter(null);
+		expect(read).toEqual([{ action: "stop" }]);
+		expect(texts[0]).toEqual({
+			type: "preview-error",
+			reason: "source-unavailable",
+		});
+	});
+});
+
 describe("system.mintPreviewToken — authed only", () => {
 	it("rejects an unauthenticated RPC context", async () => {
 		await expect(
