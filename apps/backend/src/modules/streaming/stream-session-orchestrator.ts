@@ -136,6 +136,8 @@ export type StreamLaunchContext = {
 	readonly registerBond?: (retire: () => Promise<void>) => void;
 	readonly requireBondVacancy?: () => void;
 	readonly releaseBeforeRetry?: () => Promise<boolean> | undefined;
+	/** The engine refused the second camera of the layout, so this launch leaves it out. */
+	secondCameraRefused?: boolean;
 	readonly managed?: ManagedLaunch;
 	readonly attemptId: string;
 	readonly generation: number;

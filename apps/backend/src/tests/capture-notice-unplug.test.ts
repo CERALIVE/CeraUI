@@ -13,6 +13,7 @@ import {
 import {
 	applyObservedEngineDevices,
 	getSourcesMessage,
+	recheckSourceSignals,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { usbSockets } from "./helpers/usb-sockets.ts";
@@ -63,6 +64,8 @@ function status(live: readonly CaptureDevice[], lost: CaptureDevice[] = []) {
 	);
 }
 
+/** The numbers a listed camera had before, by the one it has now. */
+let formerly: Record<string, string[]>;
 const shown = new Map<string, unknown>();
 const recorded: unknown[] = [];
 const lostNotice = (name: string) => [
@@ -128,10 +131,17 @@ beforeEach(async () => {
 		last_streamed_source_stable_id: POCKET.stable_id,
 	});
 	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	formerly = {};
 	shown.clear();
 	recorded.length = 0;
 	setCaptureResilienceDepsForTest({
-		sources: () => getSourcesMessage().sources,
+		sources: () =>
+			getSourcesMessage().sources.map((row) => {
+				const previousIds = formerly[row.id];
+				return row.origin === "capture" && previousIds
+					? { ...row, previousIds }
+					: row;
+			}),
 		networkInput: () => false,
 		notify: (name, _type, _msg, _s, _p, _d, _a, _key, params) => {
 			shown.set(name, params);
@@ -259,6 +269,65 @@ test("a pulled camera is not reported as returned when its twin gets its number,
 	]);
 });
 
+describe("the list drops the pulled main camera before the engine reports it lost", () => {
+	const BRIO = usb(POCKET.input_id, "Logitech BRIO");
+	const POCKET_LOST = lostEvent("Pocket 3")[0];
+	const POCKET_BACK = [
+		"capture_input_returned",
+		{ name: "Pocket 3", activeCamera: false },
+	];
+	/** Reported lost now. Then another camera gets its number, and it comes back itself. */
+	const onlyItsOwnReturnCounts = (other: CaptureDevice) => {
+		status([RODE], [POCKET]);
+		expect(recorded).toEqual([POCKET_LOST]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE, other]);
+		status([RODE, other]);
+		status([RODE, other]);
+		expect(recorded).toEqual([POCKET_LOST]);
+
+		const back = usb("/dev/video11", "Pocket 3");
+		applyObservedEngineDevices([EMPTY_HDMI, RODE, other, back]);
+		status([RODE, other, back]);
+		status([RODE, other, back]);
+		expect(recorded).toEqual([POCKET_LOST, POCKET_BACK]);
+	};
+
+	test("another camera on its number is not its return when one more status counted it as live", () => {
+		status([POCKET, RODE]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+		status([POCKET, RODE]);
+		onlyItsOwnReturnCounts(BRIO);
+	});
+
+	test("nor when CeraUI hears of the stream only then, after a restart of its own", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+		onlyItsOwnReturnCounts(BRIO);
+	});
+
+	test("nor its twin after a list that the engine left unanswered", () => {
+		const twin = usb("/dev/video7", "Pocket 3", "5-4");
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE, twin]);
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+		status([POCKET, RODE]);
+		// CeraUI's own scan knows the number and the name, not the USB port.
+		const { physical_group_id: _port, ...scanned } = POCKET;
+		applyObservedEngineDevices([EMPTY_HDMI, scanned, RODE]);
+		status([POCKET, RODE]);
+		onlyItsOwnReturnCounts(usb(POCKET.input_id, "Pocket 3", "5-4"));
+	});
+
+	test("a camera of another name on its number is itself, also without an identity", () => {
+		status([POCKET, RODE]);
+		status([RODE], [POCKET]);
+		const { stable_id: _none, ...nameless } = BRIO;
+		applyObservedEngineDevices([EMPTY_HDMI, RODE, nameless]);
+		status([RODE, nameless]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+		status([RODE], [nameless]);
+		expect(recorded).toEqual([POCKET_LOST, lostEvent("Logitech BRIO")[0]]);
+	});
+});
+
 describe("a camera of the layout comes back under another number", () => {
 	const pocketLost = lostEvent("Pocket 3")[0];
 	const rodeLost = lostEvent("RODE HDMI")[0];
@@ -325,6 +394,147 @@ describe("a camera of the layout comes back under another number", () => {
 			returned("Pocket 3", true),
 			pocketLost,
 		]);
+	});
+
+	/** The engine's answer to a question asked now, or once `asked` is resolved. */
+	const nextList = (devices: CaptureDevice[], asked?: Promise<void>) =>
+		recheckSourceSignals(devices, {
+			fetchEngineDevices: async () => {
+				await asked;
+				return { devices };
+			},
+		});
+
+	test("the second one live on the first one's number before the next list is not the first", async () => {
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+
+		await nextList([EMPTY_HDMI, rodeInstead]);
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+
+		await nextList([EMPTY_HDMI, rodeInstead, pocketInstead]);
+		status([rodeInstead, pocketInstead]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", false)]);
+	});
+
+	test("a list that still has the pulled one does not make another camera the first", async () => {
+		// The engine lists a pulled camera for some seconds.
+		await nextList([EMPTY_HDMI, POCKET, RODE]);
+		status([], [POCKET, RODE]);
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+	});
+
+	test("a list asked for before the number went live does not say who has it", async () => {
+		const { promise: asked, resolve: answer } = Promise.withResolvers<void>();
+		const list = nextList([EMPTY_HDMI, POCKET, RODE], asked);
+		status([rodeInstead]);
+		answer();
+		await list;
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+	});
+
+	test("the first one back on its own number is reported once the next list has it", async () => {
+		status([POCKET], [RODE]);
+		expect(recorded).toEqual([pocketLost, rodeLost]);
+		await nextList([EMPTY_HDMI, POCKET]);
+		status([POCKET], [RODE]);
+		status([POCKET], [RODE]);
+		expect(recorded).toEqual([
+			pocketLost,
+			rodeLost,
+			returned("Pocket 3", true),
+		]);
+	});
+
+	test("the first one plugged in and pulled again is not back while the engine counts it as lost", () => {
+		applyObservedEngineDevices([EMPTY_HDMI]);
+		status([], [POCKET, RODE]);
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
+		// Another camera has its number, so the engine names it by its identity.
+		status([rodeInstead], [{ ...POCKET, input_id: "usb:Pocket 3" }]);
+		expect(recorded).toEqual([pocketLost]);
+	});
+
+	test("the first one plugged in elsewhere and pulled again is not back while the engine counts it as lost", () => {
+		applyObservedEngineDevices([EMPTY_HDMI]);
+		status([], [POCKET, RODE]);
+		applyObservedEngineDevices([EMPTY_HDMI, usb("/dev/video11", "Pocket 3")]);
+		status([usb("/dev/video11", "RODE HDMI")], [POCKET]);
+		expect(recorded).toEqual([pocketLost]);
+	});
+
+	for (const [when, others] of [
+		["", []],
+		[
+			", also when its twin is met then",
+			[usb("/dev/video7", "Pocket 3", "5-4")],
+		],
+	] as const)
+		test(`the first one is not lost again on its old number while it is live on another${when}`, async () => {
+			const elsewhere = usb("/dev/video11", "Pocket 3");
+			for (let i = 0; i < 3; i++) {
+				await nextList([EMPTY_HDMI, RODE, elsewhere, ...others]);
+				status([RODE, elsewhere], [POCKET]);
+			}
+			expect(recorded).toEqual([pocketLost, returned("Pocket 3", false)]);
+		});
+
+	test("nor is it the one lost when the second one was live there before the next list", async () => {
+		const elsewhere = usb("/dev/video11", "Pocket 3");
+		status([rodeInstead, elsewhere]);
+		await nextList([EMPTY_HDMI, rodeInstead, elsewhere]);
+		status([elsewhere], [rodeInstead]);
+		for (let i = 0; i < 2; i++) {
+			await nextList([EMPTY_HDMI, elsewhere]);
+			status([elsewhere], [rodeInstead]);
+		}
+		expect(recorded).toEqual([
+			pocketLost,
+			returned("Pocket 3", true),
+			rodeLost,
+		]);
+		expect([...shown.values()]).toEqual([
+			{ name: "RODE HDMI", activeCamera: "Pocket 3" },
+		]);
+	});
+
+	test("the first one plugged into its old number again is reported at once", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+		status([RODE], [POCKET]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE, POCKET]);
+		status([RODE, POCKET]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+		status([RODE], [POCKET]);
+		applyObservedEngineDevices([EMPTY_HDMI, RODE, POCKET]);
+		status([RODE, POCKET]);
+		expect(recorded).toEqual([
+			pocketLost,
+			returned("Pocket 3", false),
+			pocketLost,
+			returned("Pocket 3", false),
+		]);
+	});
+
+	test("another camera on a number the first one had before is not the first one", () => {
+		const elsewhere = usb("/dev/video11", "Pocket 3");
+		formerly = { [elsewhere.input_id]: [POCKET.input_id] };
+		applyObservedEngineDevices([EMPTY_HDMI, elsewhere]);
+		status([rodeInstead], [elsewhere]);
+		expect(recorded).toEqual([pocketLost]);
+		status([rodeInstead, elsewhere]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", false)]);
+	});
+
+	test("the first one is back when an engine goes on using its number from before", async () => {
+		const elsewhere = usb("/dev/video11", "Pocket 3");
+		formerly = { [elsewhere.input_id]: [POCKET.input_id] };
+		status([POCKET]);
+		await nextList([EMPTY_HDMI, elsewhere]);
+		status([POCKET]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", true)]);
 	});
 
 	test("its twin on its number is not reported as the first one", () => {

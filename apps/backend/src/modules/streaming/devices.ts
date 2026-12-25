@@ -362,10 +362,22 @@ function defaultClearSelectedVideoInput(): void {
 	saveConfig();
 }
 
+/**
+ * The selected source by its identity: another camera can have had its number before, or
+ * have it now. Without an identity, the last camera seen on the number.
+ */
 function defaultRememberedDeviceKind(inputId: string): DeviceKind | undefined {
-	const remembered = getConfig().last_seen_devices?.find(
-		(d) => d.id === inputId || d.previousIds?.includes(inputId),
-	);
+	const {
+		source,
+		source_stable_id: saved,
+		last_seen_devices: seen = [],
+	} = getConfig();
+	const stableId =
+		saved && source === inputId ? currentStableId(saved) : undefined;
+	const remembered =
+		(stableId && seen.find((d) => d.stableId === stableId)) ||
+		seen.find((d) => d.id === inputId) ||
+		seen.find((d) => d.previousIds?.includes(inputId));
 	return remembered?.kind;
 }
 
@@ -408,24 +420,39 @@ function defaultDeps(): DeviceRegistryDeps {
 }
 
 /**
- * The numbers with a device, for whether the source `selected` is still there: it
- * counts under its own number wherever it is, and another device that has taken
- * that number does not count. Without an identity, the number decides.
+ * The selected source and the listed devices, each by its identity: a lost camera is
+ * the same one under another number, also when the operator has switched away since,
+ * and another camera that takes its number is not. A selected source saved without an
+ * identity goes by its number. For one that has an identity, a device on its number
+ * that has none tells nothing: CeraUI's own scan never knows which camera it sees.
+ * Nor does its absence there when the engine takes it from the kernel (`hidden`).
  */
-function presentSourceIds(
+function videoPresence(
 	devices: readonly CaptureDevice[],
 	selected: string | undefined,
-): string[] {
+	hidden: boolean,
+): Pick<
+	Parameters<typeof reportActiveVideoSource>[0],
+	"activeSourceId" | "presentSourceIds" | "activeSourceUnknown"
+> {
 	const { source, source_stable_id: saved } = getConfig();
 	const wanted =
 		saved && source === selected ? currentStableId(saved) : undefined;
-	return devices.flatMap((device) => {
-		const id =
-			device.media_class === "video" ? deviceStableId(device) : undefined;
-		if (selected === undefined || !wanted || !id) return [device.input_id];
-		if (id === wanted) return [selected];
-		return device.input_id === selected ? [] : [device.input_id];
+	const active = wanted ?? selected;
+	const present = devices.map((device) => {
+		const { input_id: number, media_class } = device;
+		if (wanted === undefined && number === selected) return number;
+		return (media_class === "video" && deviceStableId(device)) || number;
 	});
+	const unknown =
+		active !== undefined &&
+		!present.includes(active) &&
+		(hidden || (selected !== undefined && present.includes(selected)));
+	return {
+		activeSourceId: active,
+		presentSourceIds: present,
+		...(unknown && { activeSourceUnknown: true }),
+	};
 }
 
 export function createDeviceRegistry(
@@ -559,11 +586,16 @@ export function createDeviceRegistry(
 		// Evaluated on every apply (not just a set change) so a re-plug clears it.
 		// Stop closes the camera before discovery lists it again: not a loss.
 		if (getStreamLifecycleState() !== "stopping") {
-			const activeSourceId = activeInput ?? deps.getSelectedVideoInput();
+			// Not `activeInput`: a live switch is saved, and only the saved number
+			// follows the camera.
+			const selected = deps.getSelectedVideoInput();
+			const hidden =
+				!next.engineListed &&
+				selected !== undefined &&
+				releasesV4l2Node(deps.getRememberedDeviceKind(selected));
 			deps.reportActiveVideoSource({
 				isStreaming: deps.isStreaming(),
-				activeSourceId,
-				presentSourceIds: presentSourceIds(devices, activeSourceId),
+				...videoPresence(devices, selected, hidden),
 				engineListed: next.engineListed,
 			});
 		}

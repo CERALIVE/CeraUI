@@ -97,6 +97,9 @@ disappears. A `lost` row or a missing row in a received `sources` snapshot
 confirms removal. A missing snapshot, signal change or error alone does not.
 The selected row must return available with the same stable ID, even if
 `config.source` migrated first. Without a stable ID, require the same source.
+The device adds the USB port to a stable ID (`<id>@<port>`) when it first meets a
+second camera with the same one. The remembered ID takes the port on from the
+selected row, so the camera still counts as itself and its twin does not.
 The local scan can restore `available` and a remembered ID before the engine
 lists the camera. Keep waiting while `signal` is `unknown` or omitted.
 `fromEngineDevice` stamps every engine-listed device, including raw/MJPEG,

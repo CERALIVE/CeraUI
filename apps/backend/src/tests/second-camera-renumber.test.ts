@@ -33,7 +33,11 @@ import {
 } from "../modules/streaming/capture-resilience.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
-import { deriveKind } from "../modules/streaming/devices.ts";
+import {
+	createDeviceRegistry,
+	deriveKind,
+	fromEngineDevice,
+} from "../modules/streaming/devices.ts";
 import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
@@ -41,6 +45,7 @@ import { DEFAULT_START_RETRY_POLICY } from "../modules/streaming/start-failure-t
 import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
 import {
 	getStreamSessionSnapshot,
+	reconcileStreamSession,
 	retireLostStreamSession,
 } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
@@ -145,6 +150,15 @@ const open = (params: Record<string, unknown> | undefined) => {
 	sent.push(layout);
 	return nameOf(layout.secondary_input_id) !== undefined;
 };
+/**
+ * As engine v2026.12.0: a Start that it refuses is gone at once and cannot be cancelled
+ * any more. Its status is free and names that Start as released.
+ */
+function forgetStart({ attempt_id }: Record<string, unknown>): void {
+	const last_end = releasedEnd(String(attempt_id));
+	stream.peer.setFacts({ ...vacantFacts, last_end });
+	stream.peer.useNextStream(crypto.randomUUID());
+}
 const record = (params: Record<string, unknown> | undefined) =>
 	onAir.push(nameOf(second(params)?.secondary_input_id));
 
@@ -161,9 +175,13 @@ async function plugWhileEngineLists(
 	cameras: typeof plugged,
 ): Promise<void> {
 	plugged = cameras;
-	usb.plug(
-		cameras.flatMap((row) => sockets.get(row.physical_group_id ?? "") ?? []),
+	const numbers = new Map(
+		cameras.flatMap((row) => {
+			const path = sockets.get(row.physical_group_id ?? "");
+			return path === undefined ? [] : [[path, row.input_id] as const];
+		}),
 	);
+	usb.plug([...numbers.keys()], numbers);
 	await sources.refreshSourcesForHotplug(
 		cameras.map(({ input_id, device_path, display_name }) => ({
 			input_id,
@@ -215,10 +233,16 @@ beforeEach(async () => {
 	stream = await productionStream({
 		name: "second-camera",
 		caps: CAPS,
+		recorded: true,
 		peer: { receipts: true, features: FEATURES, devices: () => plugged },
 	});
-	stream.peer.handleStart((params, answer, refuse) => {
-		const mainId = params?.input_id;
+	stream.peer.handleStart((params, answer, refused) => {
+		const refuse: typeof refused = (...reason) => {
+			forgetStart(params);
+			refused(...reason);
+		};
+		// A Start that names no camera opens the first one.
+		const mainId = params?.input_id ?? plugged[0]?.input_id;
 		if (nameOf(mainId) === undefined)
 			return refuse("no_signal", {
 				capture_causes: [{ device: String(mainId), cause: "no_signal" }],
@@ -929,6 +953,281 @@ describe("a launch nobody tapped, without the second camera", () => {
 	});
 });
 
+describe("a launch nobody tapped, while the engine does not list the second camera", () => {
+	/** No list names it in time, and the engine is asked as often as CeraUI does. */
+	const listsOnly = (...listed: typeof plugged) => {
+		spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+			devices: listed,
+		} as never);
+		return spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	};
+	/** The second camera of each Start the engine gets, all of which it refuses. */
+	const refuses = (cause: string, device: string, first = () => {}) => {
+		const asked: string[] = [];
+		stream.peer.handleStart((params, _answer, refuse) => {
+			asked.push(second(params)?.secondary_input_id ?? "none");
+			forgetStart(params);
+			first();
+			refuse(cause, { capture_causes: [{ device, cause }] });
+		});
+		return asked;
+	};
+	/** Each up to its launch, which the test then lets go. */
+	const LAUNCHES = {
+		"an automatic start": async () => {
+			await ceraUiRestarts();
+			return { before: 0, launch: autoStartStream };
+		},
+		"a changed profile": async () => {
+			expect(await start()).toMatchObject({ success: true });
+			return {
+				before: 1,
+				launch: async () => expect(await switchProfile()).toBe("applied"),
+			};
+		},
+	};
+
+	describe.each(Object.entries(LAUNCHES))("%s", (_how, prepare) => {
+		const mains = (before: number) => Array(before + 1).fill("MAIN");
+		const firstInset = (before: number) => Array(before).fill("INSET");
+
+		test("has it on air, because it is plugged in", async () => {
+			const { before, launch } = await prepare();
+			listsOnly(main(1));
+			await launch();
+
+			expect([mainOnAir, onAir]).toEqual([
+				mains(before),
+				[...firstInset(before), "INSET"],
+			]);
+			mainIsLive();
+			expect([...shown.values()]).toEqual([]);
+		});
+
+		test("has it on air with a layout that was saved without an identity", async () => {
+			delete getConfig().composition?.secondary_stable_id;
+			const { before, launch } = await prepare();
+			listsOnly(main(1));
+			await launch();
+
+			expect(onAir).toEqual([...firstInset(before), "INSET"]);
+		});
+
+		test("does not send its number when the kernel has it on another USB port", async () => {
+			const { before, launch } = await prepare();
+			const cameras = [main(1), other(2)];
+			await plugWhileEngineLists([main(1)], cameras);
+			listsOnly(main(1));
+			// Only the engine's list is left, and that has nothing under this number.
+			await sources.refreshEngineDeviceCache();
+			await launch();
+
+			expect(sent).toHaveLength(before);
+			expect([mainOnAir, onAir]).toEqual([
+				mains(before),
+				[...firstInset(before), undefined],
+			]);
+			mainIsLive();
+			expect([...shown.values()]).toEqual([LEFT_OUT]);
+		});
+
+		test("goes on without it once the engine refuses it, and does not wait again", async () => {
+			const { before, launch } = await prepare();
+			await plugWhileEngineLists([main(1)], [main(1), inset(2)]);
+			const pauses = listsOnly(main(1));
+			plugged = [main(1)];
+			await launch();
+
+			expect(sent).toHaveLength(before + 1);
+			expect([mainOnAir, onAir]).toEqual([
+				mains(before),
+				[...firstInset(before), undefined],
+			]);
+			expect(pauses.mock.calls.length).toBeLessThanOrEqual(10);
+			expect(startNotices()).toEqual([]);
+			mainIsLive();
+			expect([...shown.values()]).toEqual([LEFT_OUT]);
+		});
+	});
+
+	test("an automatic start keeps its layout when the engine refuses the main camera", async () => {
+		await ceraUiRestarts();
+		const asked = refuses("negotiation_failed", "video1");
+
+		await autoStartStream();
+		expect(asked).toEqual(["video2"]);
+		expect(startNotices()).toHaveLength(1);
+	});
+
+	test("an automatic start gives the second try the whole time of a launch again", async () => {
+		await ceraUiRestarts();
+		const attemptTimeoutMs = 9_321;
+		const retryPolicy = { ...DEFAULT_START_RETRY_POLICY, attemptTimeoutMs };
+		Object.assign(streamSessionProductionDeps, { retryPolicy });
+		const events: string[] = [];
+		const schedule = globalThis.setTimeout;
+		using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+			run: () => void,
+			ms = 0,
+		) => {
+			if (ms > 9_100 && ms <= attemptTimeoutMs) events.push("limit");
+			return schedule(run, ms);
+		}) as typeof setTimeout);
+		refuses("secondary-unavailable", "video2", () => events.push("refused"));
+
+		try {
+			await autoStartStream();
+		} finally {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		}
+		expect(events).toEqual(["limit", "refused", "limit", "refused"]);
+	});
+
+	test("an automatic start does not go on while the engine is still busy", async () => {
+		await ceraUiRestarts();
+		const asked = refuses("secondary-unavailable", "video2", () =>
+			stream.peer.setFacts({
+				state: "streaming",
+				stream_id: STREAM_Y,
+				vacant: false,
+				settled: true,
+			}),
+		);
+
+		await autoStartStream();
+		expect(asked).toEqual(["video2"]);
+		// Start stays locked until the engine is replaced.
+		stream.peer.setFacts(vacantFacts);
+		await reconcileStreamSession();
+		await start();
+		expect(asked).toHaveLength(1);
+		stream.peer.restart(crypto.randomUUID());
+	});
+
+	test("a tapped Start that the engine refuses because of it does not lock the next one", async () => {
+		// Pulled a moment ago, and CeraUI has not heard.
+		plugged = [main(1)];
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(sent).toHaveLength(1);
+
+		// CeraUI reads the engine once more after a failed Start.
+		await reconcileStreamSession();
+		await plug(main(1), inset(2));
+		expect(await start()).toMatchObject({ success: true });
+		expect(onAir).toEqual(["INSET"]);
+	});
+
+	test("a Stop while the engine refuses it ends the start", async () => {
+		await ceraUiRestarts();
+		const stopped = Promise.withResolvers<unknown>();
+		const asked = refuses("secondary-unavailable", "video2", () =>
+			stopped.resolve(stop()),
+		);
+
+		await autoStartStream();
+		await stopped.promise;
+		expect(asked).toEqual(["video2"]);
+		expect(getStreamSessionSnapshot().state).toBe("idle");
+	});
+});
+
+/** It keeps its number while it is in use, so the first check that misses it counts. */
+const card = (name: string, usbPort: string) => (number: number) => ({
+	...camera(name, usbPort)(number),
+	kind: "mjpeg" as const,
+});
+const CARDS = {
+	"with an identity": (row: ReturnType<typeof main>) => row,
+	"without an identity": ({ stable_id: _none, ...row }: (typeof plugged)[0]) =>
+		row as ReturnType<typeof main>,
+};
+
+describe.each(Object.entries(CARDS))(
+	"the chosen capture card %s was away at the first device check of a stream",
+	(_which, as) => {
+		const first = as(card("FIRST", "5-3")(0));
+		const chosen = as(card("CARD", "5-1")(1));
+		beforeEach(async () => {
+			await plug(first, chosen);
+			await save({ composition: null });
+			expect(await save({ source: "video1" })).toMatchObject({ success: true });
+			expect(await start()).toMatchObject({ success: true });
+			const checks = createDeviceRegistry({
+				getEngineDevices: async () => plugged.map(fromEngineDevice),
+				onDevicesChanged: () => undefined,
+				reportActiveVideoSource: () => undefined,
+				broadcast: () => undefined,
+				notify: () => undefined,
+			});
+			await plug(first);
+			await checks.rescan();
+			expect(getConfig().selected_video_input).toBeUndefined();
+			await plug(first, chosen);
+			await checks.rescan();
+		});
+
+		test("a changed profile has it on air", async () => {
+			expect(await switchProfile()).toBe("applied");
+			expect(mainOnAir).toEqual(["CARD", "CARD"]);
+		});
+
+		test("a stream restored after an engine failure has it on air", async () => {
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toEqual(["CARD", "CARD"]);
+		});
+
+		test("an automatic start has it on air, also after a tapped one", async () => {
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			await stop();
+			await ceraUiRestarts();
+
+			await autoStartStream();
+			expect(mainOnAir).toEqual(["CARD", "CARD", "CARD"]);
+		});
+
+		test("an automatic start does not open another one while it is away", async () => {
+			await stop();
+			await ceraUiRestarts();
+			await plug(first);
+
+			const { ended, giveUp } = await automaticStart();
+			giveUp();
+			await ended;
+			expect(mainOnAir).toEqual(["CARD"]);
+		});
+	},
+);
+
+test("a number that several cameras had does not become the first camera", async () => {
+	const one = card("ONE", "5-1");
+	const two = card("TWO", "5-2");
+	for (const cameras of [
+		[one(1)],
+		[one(6)],
+		[two(1), one(6)],
+		[two(4), one(6)],
+	])
+		await plug(...cameras);
+	// As an older CeraUI saved it.
+	const config = getConfig();
+	Object.assign(config, { source: "video1", composition: undefined });
+	delete config.source_stable_id;
+	delete config.selected_video_input;
+
+	await autoStartStream();
+	expect(mainOnAir).toEqual([]);
+});
+
+test("a source that is no camera is still started without a number", async () => {
+	expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+	await save({ composition: null });
+	await autoStartStream();
+
+	expect(stream.peer.starts()).toHaveLength(1);
+	expect(stream.peer.starts()[0]?.params).not.toHaveProperty("input_id");
+});
+
 describe("the cameras change between the decision to start and the launch", () => {
 	const meanwhile = async (
 		cameras: typeof plugged,
@@ -981,6 +1280,18 @@ describe("the cameras change between the decision to start and the launch", () =
 	test("a stream that restarts for a new profile does not run on the one that took the main one's number", async () => {
 		expect(await start()).toMatchObject({ success: true });
 		await meanwhile([other(1), inset(2)]);
+
+		expect(await switchProfile()).toBe("unapplied");
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+
+	test("a stream that restarts for a new profile does not run on that one either while the engine does not list it", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await meanwhile([other(1), inset(2)], [inset(2)]);
+		spyOn(Bun, "sleep").mockResolvedValue(undefined);
+		spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+			devices: [inset(2)],
+		} as never);
 
 		expect(await switchProfile()).toBe("unapplied");
 		expect(mainOnAir).toEqual(["MAIN"]);
