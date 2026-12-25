@@ -62,10 +62,11 @@ the saved size for good. A choice saved without an identity still goes by its nu
   only, so without its format the size from before would be adjusted again.
 - **AT EVERY LAUNCH (`fitToCamera`, from `resolveLaunchSource`)** — a Start, an automatic
   one, a profile restart and a restoration. The camera list can have changed since the save,
-  and a saved format that the camera has lost is never dropped from `config.json`, because
-  the camera can get it back. So what is sent is checked once more, after the engine has said
-  which cameras it has: a lost format gives way to the camera's default, a size it does not
-  have to the closest one. The saved settings stay, and an unknown changes nothing.
+  and a saved format that the camera has lost stays in `config.json` until the next save of
+  a source, size or format, because the camera can get it back. So what is sent is checked
+  once more, after the engine has said which cameras it has: a lost format gives way to the
+  camera's default, a size it does not have to the closest one. The launch saves nothing of
+  that, and an unknown changes nothing.
 
 **Fail-open is deliberate and load-bearing.** A source with no reported ladder, a
 coarse/virtual/network source, and an un-normalizable payload all PASS. Refusing on
