@@ -9,6 +9,7 @@
  * reports, and one is never used in the other's place.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { basename } from "node:path";
 import {
 	captureStatusSchema,
 	type GetCapabilitiesResult,
@@ -166,6 +167,20 @@ function forgetStart({ attempt_id }: Record<string, unknown>): void {
 const record = (params: Record<string, unknown> | undefined) =>
 	onAir.push(nameOf(second(params)?.secondary_input_id));
 
+/** The kernel has a number for each of these cameras, and none for the `open` ones. */
+function kernelHas(cameras: typeof plugged, open: typeof plugged = []): void {
+	const placed = (rows: typeof plugged) =>
+		rows.flatMap(({ physical_group_id, device_path }) => {
+			const path = sockets.get(physical_group_id ?? "");
+			return path === undefined ? [] : [[path, basename(device_path)] as const];
+		});
+	const numbers = placed(cameras);
+	usb.plug(
+		[...numbers, ...placed(open)].map(([path]) => path),
+		numbers,
+	);
+}
+
 /** The cameras plugged in from now on, as a hotplug reports them. */
 async function plug(...cameras: typeof plugged): Promise<void> {
 	await plugWhileEngineLists(cameras, cameras);
@@ -179,13 +194,7 @@ async function plugWhileEngineLists(
 	cameras: typeof plugged,
 ): Promise<void> {
 	plugged = cameras;
-	const numbers = new Map(
-		cameras.flatMap((row) => {
-			const path = sockets.get(row.physical_group_id ?? "");
-			return path === undefined ? [] : [[path, row.input_id] as const];
-		}),
-	);
-	usb.plug([...numbers.keys()], numbers);
+	kernelHas(cameras);
 	await sources.refreshSourcesForHotplug(
 		cameras.map(({ input_id, device_path, display_name }) => ({
 			input_id,
@@ -238,7 +247,15 @@ beforeEach(async () => {
 		name: "second-camera",
 		caps: CAPS,
 		recorded: true,
-		peer: { receipts: true, features: FEATURES, devices: () => plugged },
+		peer: {
+			receipts: true,
+			features: FEATURES,
+			// What the engine lists by itself is what the kernel has.
+			devices: () => {
+				kernelHas(plugged);
+				return plugged;
+			},
+		},
 	});
 	stream.peer.handleStart((params, answer, refused) => {
 		const refuse: typeof refused = (...reason) => {
@@ -2489,6 +2506,198 @@ describe("the cameras get other numbers when a stream ends, and CeraUI has not s
 			expect(await engineDies()).toBe("blocked");
 			expect(await stopping).toMatchObject({ success: true });
 			expect(mainOnAir).toEqual(["MAIN"]);
+		});
+	});
+});
+
+// CeraUI looks again shortly after a camera has its node back, and the engine takes it
+// back a moment later. Until then a camera it has just closed is missing from the list of
+// cerastream v2026.12.0. From cerastream #421 on it is listed under the number it had, and
+// another camera on that number by its identity.
+describe("CeraUI's last list is from just before the engine had its cameras back", () => {
+	const named = (row: ReturnType<typeof main>) => ({
+		...row,
+		input_id: String(row.stable_id),
+	});
+	const PLACES = [
+		{
+			what: "another one has the main one's number",
+			held: () => [main(1), named(other(1)), inset(2)],
+			missing: () => [other(1), inset(2)],
+			now: () => [other(1), inset(2), main(4)],
+		},
+		{
+			what: "another one has the second one's number",
+			held: () => [main(1), inset(2), named(other(2))],
+			missing: () => [main(1), other(2)],
+			now: () => [main(1), other(2), inset(4)],
+		},
+		{
+			what: "the two have traded numbers",
+			held: () => [main(1), inset(2)],
+			missing: () => [],
+			now: () => [inset(1), main(2)],
+		},
+		{
+			what: "the main one has a new number and nobody has the old one",
+			held: () => [main(1), inset(2)],
+			missing: () => [inset(2)],
+			now: () => [inset(2), main(4)],
+		},
+	];
+	const [TAKEN] = PLACES as [(typeof PLACES)[number]];
+	const ENGINES = [
+		["cerastream v2026.12.0", "missing"],
+		["cerastream #421", "held"],
+	] as const;
+	const both = [["MAIN"], ["INSET"]];
+	const streamEnds = async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await stop();
+		[mainOnAir, onAir] = [[], []];
+	};
+	let pauses: { mock: { calls: unknown[][] } };
+	beforeEach(() => {
+		pauses = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	});
+
+	describe.each(ENGINES)("%s", (_engine, listed) => {
+		test.each(PLACES)("after a Stop, $what", async (place) => {
+			await streamEnds();
+			await plugWhileEngineLists(place[listed](), place.now());
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test.each(PLACES)("after a preview, $what", async (place) => {
+			await plugWhileEngineLists(place[listed](), place.now());
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test.each(PLACES)("a Start waits for the engine, $what", async (place) => {
+			await streamEnds();
+			await plugWhileEngineLists(place[listed](), place.now());
+			spyOn(capabilities, "defaultFetchEngineDevices")
+				.mockResolvedValueOnce({ devices: place[listed]() } as never)
+				.mockResolvedValueOnce({ devices: place[listed]() } as never);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(both);
+			expect(pauses.mock.calls).toHaveLength(2);
+		});
+	});
+
+	/** The engine has the chosen ones open or has just closed them, so Linux has no number. */
+	const engineHolds = async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.held());
+		kernelHas([other(1)], [main(1), inset(2)]);
+	};
+
+	test("a Start asks nothing while the engine has the camera open for a preview", async () => {
+		await engineHolds();
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(both);
+		expect(asked).not.toHaveBeenCalled();
+	});
+
+	test("a Start does not open the one that has its number when the chosen one is pulled", async () => {
+		await engineHolds();
+		plugged = TAKEN.missing();
+		kernelHas(plugged);
+
+		expect(await start()).toMatchObject({
+			success: false,
+			error: "source_taken_over",
+		});
+		expect(stream.peer.starts()).toEqual([]);
+	});
+
+	test("a Start goes by the engine's list when that stays the same for 2 s", async () => {
+		await engineHolds();
+		kernelHas(TAKEN.now());
+		const asked = spyOn(
+			capabilities,
+			"defaultFetchEngineDevices",
+		).mockResolvedValue({ devices: TAKEN.held() } as never);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(both);
+		expect(asked.mock.calls.length).toBeLessThan(30);
+	});
+
+	test("a Start asks nothing because of the other input of a USB device", async () => {
+		const input = { ...main(5), stable_id: "usb:2ca3:0023:MAIN-IR" };
+		await plugWhileEngineLists([main(1), inset(2), input], [inset(2), input]);
+		kernelHas([inset(2), input], [main(1)]);
+		plugged = [main(1), inset(2), input];
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual(both);
+		expect(asked).not.toHaveBeenCalled();
+	});
+
+	test("nothing is sent when the engine does not say where the camera is", async () => {
+		await plugWhileEngineLists(TAKEN.held(), TAKEN.now());
+		engineGivesNoList();
+		const retry = { ...DEFAULT_START_RETRY_POLICY, maxAttempts: 1 };
+		Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
+
+		try {
+			expect(await start()).toMatchObject({
+				success: false,
+				failure: { class: "engine_unavailable" },
+			});
+		} finally {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		}
+		expect(stream.peer.starts()).toEqual([]);
+	});
+
+	describe("the engine has them back between the launch's look and its Start", () => {
+		beforeEach(() => {
+			const retryPolicy = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+			Object.assign(streamSessionProductionDeps, { retryPolicy });
+		});
+		afterEach(() => {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		});
+		const changesAtLaunch = (place: (typeof PLACES)[number]) =>
+			spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
+				async () => {
+					plugged = place.now();
+					kernelHas(plugged);
+					return [];
+				},
+			);
+
+		test.each(PLACES)("a tapped Start looks again, $what", async (place) => {
+			await plugWhileEngineLists(place.held(), place.held());
+			kernelHas([], [main(1), inset(2)]);
+			changesAtLaunch(place);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test.each([
+			["restored after an engine failure", engineDies, "recovered"],
+			["restarted for a new profile", switchProfile, "applied"],
+		] as const)("a stream %s looks again", async (_why, relaunch, done) => {
+			expect(await start()).toMatchObject({ success: true });
+			await engineHolds();
+			changesAtLaunch(TAKEN);
+
+			expect(await relaunch()).toBe(done);
+			expect([mainOnAir, onAir]).toEqual([
+				["MAIN", "MAIN"],
+				["INSET", "INSET"],
+			]);
 		});
 	});
 });

@@ -87,6 +87,7 @@ import { streamProfileOf } from "../stream-profile.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
 import { srtlaSendExec } from "./exec-paths.ts";
 import {
+	camerasMoved,
 	resolveLaunchComposition,
 	resolveLaunchConfig,
 	resolveLaunchSource,
@@ -263,6 +264,8 @@ export async function startStream(
 				"startStream: the second camera is away; starting the main camera alone",
 			);
 	}
+	// When the engine has kept to its list all the time the lookup waits, that counts.
+	const camerasFound = !camerasMoved(config);
 	const launchConfig = resolveLaunchConfig(config);
 	const size = launchSize(config);
 	const chosen = launchConfig.asrc;
@@ -484,6 +487,20 @@ export async function startStream(
 				pinVideoInput: snapshot !== undefined || configOverride !== undefined,
 				size,
 				...(relaySelectionCurrent !== undefined && { assertRelaySelection }),
+				assertCamerasStay: () => {
+					// A camera that a stream or a preview had open can get its new number
+					// after the lookup. The start retry looks again.
+					if (camerasFound && camerasMoved(dispatched))
+						throw new StreamStartFailure({
+							...typedStartFailure(
+								attemptId,
+								"start-rpc",
+								"capture_source_unavailable",
+							),
+							captureCause: "source-changed",
+							retriable: true,
+						});
+				},
 				...(profileRestart !== undefined && {
 					latencyAtDispatch: () => {
 						dispatchedProfile =
