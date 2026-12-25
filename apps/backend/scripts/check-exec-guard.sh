@@ -149,7 +149,9 @@ while IFS= read -r f; do
 		helpers/spawn-policy.ts) continue ;; # the managed primitives are DEFINED here
 		tests/*) continue ;;                 # test-only spawns are excluded by design
 	esac
-	if ! printf '%s\n' "$registered_files" | grep -qxF "$rel"; then
+	# Not a pipe: `grep -q` stops at the first hit, and under pipefail a writer
+	# that is cut off there would count a registered file as missing.
+	if ! grep -qxF "$rel" <<<"$registered_files"; then
 		unregistered+="$rel"$'\n'
 	fi
 done < <(grep -rlE 'spawnWatcher\(|superviseWorker\(|Bun\.spawnSync\(' "$SRC_DIR" --include='*.ts' || true)
