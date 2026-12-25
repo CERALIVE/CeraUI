@@ -1012,6 +1012,20 @@ export function isNumberTaken(stableId: string): boolean {
 	return engineRows(stableId).some((row) => takerOfNumber(row) !== undefined);
 }
 
+/** Whether a camera has another number by now than in the engine's list. */
+export function hasNewNumber(stableId: string): boolean {
+	const listed = engineDeviceCache.filter(listedByEngine);
+	return engineRows(stableId).some(({ input_id, physical_group_id: port }) =>
+		hasOtherNumber(
+			input_id,
+			port,
+			listed
+				.filter((other) => other.physical_group_id === port)
+				.map((other) => other.input_id),
+		),
+	);
+}
+
 /**
  * Whether the engine's list is out of date about a camera: it has another number by now,
  * or another camera has its number and the list does not know that one where it is. The
@@ -1020,25 +1034,20 @@ export function isNumberTaken(stableId: string): boolean {
  */
 export function hasMoved(stableId: string): boolean {
 	const listed = engineDeviceCache.filter(listedByEngine);
-	return engineRows(stableId).some((row) => {
-		const { input_id, physical_group_id: port } = row;
-		const taker = takerOfNumber(row);
-		return (
-			hasOtherNumber(
-				input_id,
-				port,
-				listed
-					.filter((other) => other.physical_group_id === port)
-					.map((other) => other.input_id),
-			) ||
-			(taker !== undefined &&
+	return (
+		hasNewNumber(stableId) ||
+		engineRows(stableId).some((row) => {
+			const taker = takerOfNumber(row);
+			return (
+				taker !== undefined &&
 				!listed.some(
 					(other) =>
 						other.physical_group_id === taker &&
 						usbDeviceOfNumber(other.device_path) === taker,
-				))
-		);
-	});
+				)
+			);
+		})
+	);
 }
 
 /**
@@ -1223,6 +1232,9 @@ export function noteSourceSelectionWrite(
 ): void {
 	sourceSelectionToken += 1;
 	if (sourceId === undefined) return;
+	// This identity is the operator's word, known or not. A late one is not to replace it.
+	if (sources !== undefined && "stableId" in sources)
+		latePicks.delete(sourceId);
 	// A selection with no stable identity writes `undefined`, which CLEARS the
 	// previous device's anchor — leaving it would let a retired camera govern the
 	// resolution of a pick it has nothing to do with.
@@ -1247,11 +1259,17 @@ export function resolveSelectionAnchor(
 	return stableId === undefined || stableId === "" ? undefined : stableId;
 }
 
+interface LatePick {
+	/** The USB device that had the number then, by the engine's name for it. */
+	readonly usbDevice: string | undefined;
+	/** The camera's identity, once a list has named it. */
+	stableId?: string;
+}
 /**
  * Numbers the operator picked while the list did not say which camera has them: the
  * engine did not answer, or had not listed the camera yet. See `completePicks`.
  */
-const unidentifiedPicks = new Set<string>();
+const latePicks = new Map<string, LatePick>();
 
 /** The identity to save with a camera the operator picks now. */
 export function identifyPick(
@@ -1259,29 +1277,84 @@ export function identifyPick(
 	sources: readonly StreamSource[],
 ): string | undefined {
 	const stableId = resolveSelectionAnchor(id, sources);
-	if (stableId === undefined) unidentifiedPicks.add(id);
-	else unidentifiedPicks.delete(id);
+	const late = latePicks.get(id);
+	if (stableId === undefined)
+		latePicks.set(id, { usbDevice: usbDeviceOfNumber(id) });
+	else if (late !== undefined) late.stableId = stableId;
 	return stableId;
+}
+
+/**
+ * The identity of a camera that was picked by this number before a list named it. The
+ * saved choice can be another one by now, while a launch still runs that pick.
+ */
+export function lateIdentity(number: string | undefined): string | undefined {
+	return number === undefined ? undefined : latePicks.get(number)?.stableId;
+}
+
+/**
+ * Whether another USB device has the number of a camera that was picked before a list
+ * named it. The picked one is still plugged in, so the next list can tell where it is.
+ */
+export function isPickElsewhere(number: string | undefined): boolean {
+	const pick = number === undefined ? undefined : latePicks.get(number);
+	if (number === undefined || pick === undefined || pick.stableId) return false;
+	const holder = usbDeviceOfNumber(number);
+	return (
+		holder !== undefined &&
+		holder !== pick.usbDevice &&
+		usbPort(pick.usbDevice) !== undefined
+	);
+}
+
+/**
+ * The identity that the engine's list has for a picked camera. It can have another number
+ * by now. Then its USB device tells, when the kernel has the number there as well: the
+ * list can still have the camera that was in that port before. A row that the engine did
+ * not list can have the identity of another camera of the model.
+ */
+function identityOfPick(
+	number: string,
+	{ usbDevice }: LatePick,
+): string | undefined {
+	return engineDeviceCache.find((row) => {
+		if (row.media_class !== "video" || !listedByEngine(row)) return false;
+		const isOnNumber = row.input_id === number;
+		if (usbDevice === undefined) return isOnNumber;
+		const holder = usbDeviceOfNumber(row.input_id);
+		return (
+			(row.physical_group_id ?? holder) === usbDevice &&
+			(isOnNumber || holder === usbDevice)
+		);
+	})?.stable_id;
 }
 
 /**
  * Save the identity of a camera picked without one, from the first list that has it,
  * also for the running stream.
  * Only for picks since CeraUI started whose number was there all the time, or left
- * CeraUI's own scan because the engine uses the camera (`publishHotplug`): any other
- * number may have gone from the chosen camera to another one.
+ * CeraUI's own scan because the engine uses the camera (`refreshSourcesForHotplug`,
+ * `publishHotplug`): any other number may have gone from the chosen camera to another one.
  */
 function completePicks(): void {
-	if (unidentifiedPicks.size === 0 || captureWritePending()) return;
+	if (captureWritePending()) return;
 	const config = getConfig();
 	const { composition } = config;
 	let completed = false;
-	for (const { input_id: id, media_class, stable_id } of engineDeviceCache) {
-		if (media_class !== "video" || !stable_id || !unidentifiedPicks.delete(id))
-			continue;
+	for (const [id, pick] of latePicks) {
+		const stable_id = pick.stableId ? undefined : identityOfPick(id, pick);
+		if (stable_id === undefined) continue;
+		pick.stableId = stable_id;
 		identifyLiveCamera(id, stable_id);
 		if (config.source === id && config.source_stable_id === undefined) {
 			config.source_stable_id = stable_id;
+			completed = true;
+		}
+		if (
+			config.last_streamed_source === id &&
+			config.last_streamed_source_stable_id === undefined
+		) {
+			config.last_streamed_source_stable_id = stable_id;
 			completed = true;
 		}
 		if (
@@ -1361,6 +1434,7 @@ export function locateMainCamera<
 	>,
 >(config: T, sources: readonly StreamSource[]): T | undefined {
 	const { source: saved, source_stable_id: stableId } = config;
+	if (stableId === undefined && isPickElsewhere(saved)) return undefined;
 	if (saved === undefined || (stableId === undefined && !wasCamera(saved)))
 		return config;
 	const id =
@@ -1396,7 +1470,8 @@ export function locateSecondCamera(
 ): SavedComposition | undefined {
 	const { secondary_input_id: saved, secondary_stable_id: stableId } =
 		composition;
-	if (stableId === undefined) return composition;
+	if (stableId === undefined)
+		return isPickElsewhere(saved) ? undefined : composition;
 	const id = locateCamera(saved, stableId, sources);
 	if (id === undefined) return undefined;
 	return id === saved
@@ -1441,7 +1516,8 @@ export function configuredSelectionAnchor(
  */
 export function noteStreamedSourceCommitted({
 	sourceId,
-	stableId,
+	// The list can have named a camera only after the launch took its settings.
+	stableId = lateIdentity(sourceId),
 }: import("./stream-launch-ownership.ts").ConfirmedLaunchSource): boolean {
 	const config = getConfig();
 	if (
@@ -1525,8 +1601,8 @@ function beginVideoObservation(): () => boolean {
 let owedHotplug:
 	| {
 			observed: readonly CaptureDevice[];
-			/** The unidentified picks whose number that scan no longer saw. */
-			unseen: readonly string[];
+			/** The unidentified picks whose camera that scan no longer saw. */
+			unseen: readonly (readonly [number: string, pick: LatePick])[];
 	  }
 	| undefined;
 
@@ -2161,7 +2237,7 @@ export function resetEngineDeviceCache(): void {
 	sessionSeenDeviceSnapshots.clear();
 	lastEngineVideoDevices.clear();
 	listedAt.clear();
-	unidentifiedPicks.clear();
+	latePicks.clear();
 	lastBroadcastSources = undefined;
 	sourceSelectionToken = 0;
 	engineViewSelectionToken = 0;
@@ -2547,10 +2623,17 @@ export async function refreshSourcesForHotplug(
 	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
 	owed.observed = observed;
-	owed.unseen = [...unidentifiedPicks].filter(
-		(id) => !observed.some((device) => device.input_id === id),
+	// The engine takes a camera it uses from the kernel, a preview's for example. While its
+	// USB device is still plugged in, any later answer may name it (`completePicks`).
+	// Another one can have its number by then, or be the next in its USB port.
+	owed.unseen = [...latePicks].filter(
+		([id, pick]) =>
+			pick.stableId === undefined &&
+			(pick.usbDevice === undefined
+				? !observed.some((device) => device.input_id === id)
+				: usbPort(pick.usbDevice) === undefined),
 	);
-	for (const id of owed.unseen) unidentifiedPicks.delete(id);
+	for (const [id] of owed.unseen) latePicks.delete(id);
 	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	publishHotplug(observed, probe);
@@ -2570,16 +2653,18 @@ function publishHotplug(
 		);
 		return;
 	}
-	// The engine takes a camera it uses from the kernel, a preview's for example. So this
-	// answer can still name a picked camera that the scan no longer saw. A later one
-	// cannot: another camera can have the number by then.
-	for (const id of unseen) unidentifiedPicks.add(id);
+	// When its USB device is not known, only this answer can still name a picked camera that
+	// the scan no longer saw. Later another camera can have the number.
+	for (const [id, pick] of unseen)
+		if (!latePicks.has(id)) latePicks.set(id, pick);
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
 		probe,
 		current,
 	);
-	for (const id of unseen) unidentifiedPicks.delete(id);
+	for (const [id, pick] of unseen)
+		if (latePicks.get(id) === pick && pick.stableId === undefined)
+			latePicks.delete(id);
 	broadcastSources();
 }
 

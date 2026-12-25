@@ -710,7 +710,7 @@
 	"live.startFailed.generic": "Échec du démarrage de la diffusion",
 	"live.startFailed.pipeline_stall": "La source d'entrée s'est bloquée au démarrage. Vérifiez la source et réessayez.",
 	"live.startFailed.source_lost": "La source sélectionnée a été déconnectée. Reconnectez-la ou choisissez une autre source, puis réessayez.",
-	"live.startFailed.source_taken_over": "Un autre appareil occupe désormais la connexion de la caméra sélectionnée. Rebranchez cette caméra ou choisissez celle que vous voulez, puis réessayez.",
+	"live.startFailed.source_taken_over": "Un autre appareil occupe désormais la connexion de la caméra sélectionnée. Si l'aperçu de cette caméra est actif, arrêtez-le et attendez quelques secondes. Sinon, rebranchez la caméra ou choisissez celle que vous voulez. Réessayez ensuite.",
 	"live.startFailed.source_unavailable": "La source sélectionnée n'est pas disponible pour le moment. Choisissez une autre source ou vérifiez ses réglages, puis réessayez.",
 	"live.startFailed.srt_connect_failed": "Impossible de joindre le serveur SRT. Vérifiez la destination et votre connexion, puis réessayez.",
 	"live.startFailed.srt_connection_lost": "La connexion SRT a été perdue avant le démarrage. Réessayer peut aider.",

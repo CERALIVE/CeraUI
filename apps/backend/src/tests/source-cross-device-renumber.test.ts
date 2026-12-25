@@ -506,6 +506,65 @@ describe("a camera picked while the engine does not say which one it is", () => 
 		expect(getConfig().source_stable_id).toBe(CHOSEN);
 	});
 
+	test("picking its number again means the camera that has it by then", async () => {
+		await pickNameless();
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		expect(realSources.lateIdentity("/dev/video1")).toBe(CHOSEN);
+
+		await realSources.refreshSourcesForHotplug([], engine([]));
+		await pickNameless();
+		expect(realSources.lateIdentity("/dev/video1")).toBeUndefined();
+		await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
+		expect(getConfig().source_stable_id).toBe(TWIN);
+	});
+
+	test("so does a live change to its number, also when nobody could name that camera", async () => {
+		await pickNameless();
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		realSources.noteSourceSelectionWrite("/dev/video1", { stableId: null });
+
+		expect(realSources.lateIdentity("/dev/video1")).toBeUndefined();
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+
+	describe("and the engine leaves the question about that preview unanswered", () => {
+		const CHOSEN_PORT = "platform/fc880000.usb/usb5/5-1";
+		const TWIN_PORT = "platform/fc880000.usb/usb5/5-4";
+		beforeEach(async () => {
+			ports.plug([CHOSEN_PORT, TWIN_PORT], [[CHOSEN_PORT, "video1"]]);
+			await pickNameless();
+		});
+		const unanswered = (paths: string[]) => {
+			ports.plug(paths);
+			return realSources.refreshSourcesForHotplug([], engine(undefined));
+		};
+
+		test("the next answer completes the choice", async () => {
+			await unanswered([CHOSEN_PORT, TWIN_PORT]);
+			expect(getConfig().source_stable_id).toBeUndefined();
+
+			await realSources.recheckSourceSignals([], engine([chosen(1)]));
+			expect(getConfig().source_stable_id).toBe(CHOSEN);
+		});
+
+		test("a camera pulled then is not mixed up with the next one", async () => {
+			await unanswered([TWIN_PORT]);
+			ports.plug([CHOSEN_PORT, TWIN_PORT], [[TWIN_PORT, "video1"]]);
+
+			await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
+			await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+			expect(getConfig().source_stable_id).toBeUndefined();
+		});
+
+		test("another one that gets its number meanwhile is not taken for it", async () => {
+			await unanswered([CHOSEN_PORT, TWIN_PORT]);
+			ports.plug([CHOSEN_PORT, TWIN_PORT], [[TWIN_PORT, "video1"]]);
+
+			await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
+			expect(getConfig().source_stable_id).toBeUndefined();
+		});
+	});
+
 	test("a camera gone from the kernel that the engine cannot be using is not mixed up with the next one", async () => {
 		await pickNameless();
 		const mjpeg = (row: CaptureDevice) => ({ ...row, kind: "mjpeg" as const });

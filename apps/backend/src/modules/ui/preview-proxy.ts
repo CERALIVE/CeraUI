@@ -88,6 +88,7 @@ import {
 import {
 	configuredSelectionAnchor,
 	getSourcesMessage,
+	isPickElsewhere,
 	resolveSourceIdentity,
 	resolveSourceIdentityDetailed,
 } from "../streaming/sources.ts";
@@ -318,6 +319,8 @@ function defaultResolvePreviewInputId(
 ): string | null | Promise<string | null> {
 	// The saved source can get its new number while the engine is asked.
 	const anchor = configuredSelectionAnchor(inputId);
+	if (!anchor && getConfig().source === inputId && isPickElsewhere(inputId))
+		return null;
 	const asked = anchor && confirmPreviewCamera(inputId, anchor);
 	return asked
 		? asked.then((known) => (known ? locatePreview(inputId, anchor) : null))

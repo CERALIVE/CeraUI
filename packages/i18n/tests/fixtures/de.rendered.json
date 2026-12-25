@@ -710,7 +710,7 @@
 	"live.startFailed.generic": "Stream konnte nicht gestartet werden",
 	"live.startFailed.pipeline_stall": "Die Eingangsquelle blockierte beim Start. Prüfe die Quelle und versuche es erneut.",
 	"live.startFailed.source_lost": "Die ausgewählte Quelle wurde getrennt. Schließe sie wieder an oder wähle eine andere Quelle und versuche es erneut.",
-	"live.startFailed.source_taken_over": "Ein anderes Gerät belegt jetzt den Anschluss deiner ausgewählten Kamera. Schließe diese Kamera wieder an oder wähle die gewünschte aus und versuche es erneut.",
+	"live.startFailed.source_taken_over": "Ein anderes Gerät belegt jetzt den Anschluss deiner ausgewählten Kamera. Wenn die Vorschau dieser Kamera läuft, stoppe sie und warte ein paar Sekunden. Wenn nicht, schließe die Kamera wieder an oder wähle die gewünschte aus. Versuche es dann erneut.",
 	"live.startFailed.source_unavailable": "Die ausgewählte Quelle ist derzeit nicht verfügbar. Wähle eine andere Quelle oder überprüfe ihre Einstellungen und versuche es erneut.",
 	"live.startFailed.srt_connect_failed": "SRT-Server nicht erreichbar. Prüfe das Ziel und deine Verbindung und versuche es erneut.",
 	"live.startFailed.srt_connection_lost": "Die SRT-Verbindung wurde vor dem Start getrennt. Ein erneuter Versuch kann helfen.",
