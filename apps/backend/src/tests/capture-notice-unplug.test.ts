@@ -1002,6 +1002,42 @@ describe("the saved layout is not the one that runs", () => {
 		});
 	}
 
+	for (const [when, restartAt] of [
+		["", undefined],
+		[", also when CeraUI restarts before that one is on air", "applied"],
+		[", also when CeraUI restarts once that one is on air", "on air"],
+		[", also when CeraUI restarts after the save", "saved"],
+	] as const)
+		test(`a missing one that another one has replaced is not lost when it is saved again${when}`, async () => {
+			const reached = (moment: typeof restartAt) => {
+				if (moment === restartAt) restartCeraUi();
+			};
+			getConfig().composition = layout(RODE);
+			await recheck(EMPTY_HDMI, POCKET);
+			pinLaunchedAudio({ ...getConfig(), composition: undefined });
+			noteSecondCameraLeftOut(layout(RODE), POCKET.input_id);
+			armStreamRestoration();
+			await report([POCKET], LINK);
+			expect(names()).toEqual(["RODE HDMI"]);
+
+			getConfig().composition = layout(LINK);
+			followLiveVideo({ composition: layout(LINK) });
+			reached("applied");
+			await report([POCKET, LINK]);
+			reached("on air");
+			getConfig().composition = layout(RODE);
+			await report([POCKET, LINK]);
+			expect([...shown]).toEqual([]);
+			reached("saved");
+			await report([POCKET, LINK]);
+			expect([...shown]).toEqual([]);
+			expect(recorded).toEqual([]);
+
+			await report([POCKET]);
+			expect(names()).toEqual(["Cam Link 4K"]);
+			expect(recorded).toEqual(lostEvent("Cam Link 4K"));
+		});
+
 	test("the second one is named under a number it got during the stream when CeraUI restarts", async () => {
 		const moved = usb("/dev/video11", "RODE HDMI");
 		getConfig().composition = layout(RODE);

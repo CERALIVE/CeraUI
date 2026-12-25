@@ -457,9 +457,15 @@ export function noteCaptureStatus(
 	if (capture === undefined) return;
 	const sources = deps.sources();
 	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
+	const running = runningSize();
 	// A stream that ran before this CeraUI, or that was restored.
-	leftOut ??= runningSize()?.second_camera_left_out;
-	if (leftOut && isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources))
+	leftOut ??= running?.second_camera_left_out;
+	// For good: it is on air by now, or a layout with another one is.
+	if (
+		leftOut &&
+		(running?.composition ||
+			isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources))
+	)
 		setLeftOut(undefined);
 	const layout = layoutOnAir();
 	const { asked } = cameraLists();
