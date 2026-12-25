@@ -10,6 +10,11 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
+import {
+	type ArmedStreamConfig,
+	followLiveAudio,
+	runningSize,
+} from "./armed-stream-marker.ts";
 import { currentStableId, isSameCamera } from "./camera-identity.ts";
 import { cameraLists, getSourcesMessage } from "./sources.ts";
 
@@ -81,9 +86,7 @@ let liveSince = new Map<string, number>();
 /** Every input that has been live in this stream, with the camera it was then. */
 const seenLive = new Map<string, SeenCamera | undefined>();
 /** The saved layout and its second camera's name, when this stream runs without it. */
-let leftOut:
-	| { readonly layout: SavedComposition; readonly name: string }
-	| undefined;
+let leftOut: ArmedStreamConfig["second_camera_left_out"];
 let standbySince: number | undefined;
 let networkReturns = false;
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
@@ -163,29 +166,44 @@ function cameraToRemember(
 	return { ...row, stableId: seen?.stableId };
 }
 
+/** Also in the record of the stream, for a CeraUI that restarts while it runs. */
+function setLeftOut(missing: typeof leftOut): void {
+	leftOut = missing;
+	followLiveAudio({ second_camera_left_out: missing });
+}
+
+/** Whether the saved layout has the second camera of this one. */
+function isSaved({
+	secondary_input_id: number,
+	secondary_stable_id: stableId,
+}: SavedComposition): boolean {
+	const { composition: saved } = getConfig();
+	return stableId && saved?.secondary_stable_id
+		? isSameCamera(stableId, saved.secondary_stable_id)
+		: saved?.secondary_input_id === number;
+}
+
 /**
  * The second camera that this stream runs without, as long as the operator wants it. The
  * saved layout can have another one by now, or be turned off.
  */
 function missingSecondCamera(): typeof leftOut {
-	const { composition } = getConfig();
-	if (leftOut === undefined || composition === undefined) return undefined;
-	const { secondary_input_id: number, secondary_stable_id: away } =
-		leftOut.layout;
-	const wanted = composition.secondary_stable_id;
-	const isWanted =
-		away && wanted
-			? isSameCamera(away, wanted)
-			: composition.secondary_input_id === number;
-	return isWanted ? leftOut : undefined;
+	return leftOut && isSaved(leftOut.layout) ? leftOut : undefined;
 }
 
 /**
- * The saved layout, unless this stream runs without its second camera: only another camera
- * can have that number then.
+ * The layout that this stream runs. The saved one can be for the next stream only, so it
+ * counts when it has the same second camera, with the number that has now, or when CeraUI
+ * has no record of the launch. There is none while the second camera is missing since the
+ * start: only another camera can have its number then.
  */
 export function layoutOnAir(): SavedComposition | undefined {
-	return missingSecondCamera() ? undefined : getConfig().composition;
+	if (missingSecondCamera()) return undefined;
+	const running = runningSize();
+	const layout = running?.composition;
+	return running === undefined || (layout && isSaved(layout))
+		? getConfig().composition
+		: layout;
 }
 
 /** The name a camera had when it was last plugged in. */
@@ -202,11 +220,12 @@ function lastName(stableId: string): string | undefined {
 function unnamedCamera(
 	id: string,
 	sources: readonly StreamSource[],
+	layout: SavedComposition | undefined,
 ): SeenCamera | undefined {
-	const { source, source_stable_id, composition } = getConfig();
+	const { source, source_stable_id } = getConfig();
 	const saved =
-		id === composition?.secondary_input_id
-			? composition.secondary_stable_id
+		id === layout?.secondary_input_id
+			? layout.secondary_stable_id
 			: id === source
 				? source_stable_id
 				: undefined;
@@ -233,11 +252,6 @@ function isListed(
 ): boolean {
 	const row = cameraFor(id, sources);
 	return row?.id === id && isIdentity(stableId, row.stableId);
-}
-
-/** Whether this is the second camera of the layout, by the saved identity. */
-function isSecondCamera({ stableId }: Partial<SeenCamera>): boolean {
-	return isSameCamera(layoutOnAir()?.secondary_stable_id, stableId);
 }
 
 /**
@@ -315,14 +329,14 @@ function isBack(
 function goneSecondCamera(
 	{ live_inputs: live, degraded_inputs: waiting }: CaptureStatus,
 	sources: readonly StreamSource[],
+	layout: SavedComposition | undefined,
 ): SeenCamera | undefined {
-	const layout = layoutOnAir();
 	// Without an identity the layout goes by its number.
 	if (layout?.secondary_stable_id === undefined) return undefined;
 	const { answered } = cameraLists();
 	if ([...liveSince.values()].some((asked) => answered <= asked))
 		return undefined;
-	const number = layout.secondary_input_id;
+	const { secondary_input_id: number, secondary_stable_id: secondId } = layout;
 	// One on air that the list does not name can be the second camera.
 	const isUnknown = (id: string) => {
 		const row = cameraFor(id, sources);
@@ -330,7 +344,9 @@ function goneSecondCamera(
 	};
 	if (live.some(isUnknown)) return undefined;
 	const [only, ...others] = sources.flatMap((row) =>
-		row.origin === "capture" && isSecondCamera(row) ? [row] : [],
+		row.origin === "capture" && isSameCamera(secondId, row.stableId)
+			? [row]
+			: [],
 	);
 	if (only !== undefined) {
 		// One camera is not both of the layout: on the main one's number it is that one,
@@ -341,20 +357,22 @@ function goneSecondCamera(
 		);
 		const isMain =
 			only.id === source && !isMainLost && isSameCamera(main, only.stableId);
-		if (isMain && others.length === 0) return unnamedCamera(number, sources);
+		if (isMain && others.length === 0)
+			return unnamedCamera(number, sources, layout);
 	}
 	const second =
-		[...seenLive.values()].find((camera) => camera && isSecondCamera(camera)) ??
-		unnamedCamera(number, sources);
+		[...seenLive.values()].find((camera) =>
+			isSameCamera(secondId, camera?.stableId),
+		) ?? unnamedCamera(number, sources, layout);
 	if (only === undefined || second === undefined) return second;
 	// Plugged in again. It can be for the next stream only, but the engine does not wait
 	// for a camera that this one never had.
 	const isOnAir = live.some((id) =>
-		isSecondCamera({ stableId: cameraFor(id, sources)?.stableId }),
+		isSameCamera(secondId, cameraFor(id, sources)?.stableId),
 	);
 	const isAwaited =
 		isWaitedFor(second, waiting) ||
-		waiting.some(({ input_id }) => isSecondCamera({ stableId: input_id }));
+		waiting.some(({ input_id }) => isSameCamera(secondId, input_id));
 	return isAwaited && !isOnAir ? second : undefined;
 }
 
@@ -395,18 +413,18 @@ export function noteSecondCameraLeftOut(
 	const seen = getConfig().last_seen_devices ?? [];
 	if (stableId !== undefined) {
 		const name = lastName(currentStableId(stableId));
-		leftOut = name ? { layout, name } : undefined;
+		setLeftOut(name ? { layout, name } : undefined);
 		return;
 	}
 	const others = seen.filter((d) => d.id !== mainId);
 	const had = others.filter((d) => d.previousIds?.includes(id));
 	const camera =
 		others.find((d) => d.id === id) ?? (had.length === 1 ? had[0] : undefined);
-	leftOut = {
+	setLeftOut({
 		// Its identity tells when the operator puts it on air.
 		layout: { ...layout, secondary_stable_id: camera?.stableId },
 		name: camera?.displayName ?? id,
-	};
+	});
 }
 
 /**
@@ -439,8 +457,11 @@ export function noteCaptureStatus(
 	if (capture === undefined) return;
 	const sources = deps.sources();
 	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
+	// A stream that ran before this CeraUI, or that was restored.
+	leftOut ??= runningSize()?.second_camera_left_out;
 	if (leftOut && isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources))
-		leftOut = undefined;
+		setLeftOut(undefined);
+	const layout = layoutOnAir();
 	const { asked } = cameraLists();
 	liveSince = new Map(
 		capture.live_inputs.map((id) => [id, liveSince.get(id) ?? asked]),
@@ -475,7 +496,7 @@ export function noteCaptureStatus(
 		if (capture.live_inputs.includes(id)) return known[0];
 		const away = known.find((camera) => !isLive(camera));
 		if (away !== undefined) return away;
-		const saved = unnamedCamera(id, sources);
+		const saved = unnamedCamera(id, sources, layout);
 		const isBackOnAir = capture.live_inputs.some((live) =>
 			isSameCamera(saved?.stableId, seenLive.get(live)?.stableId),
 		);
@@ -537,7 +558,7 @@ export function noteCaptureStatus(
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });
 			}
 		}
-		const second = goneSecondCamera(capture, sources);
+		const second = goneSecondCamera(capture, sources, layout);
 		if (second?.stableId && !knownLost(second)) {
 			const { name, stableId } = second;
 			lostCameras.set(stableId, {
@@ -552,7 +573,8 @@ export function noteCaptureStatus(
 		for (const [key, camera] of lostCameras) {
 			if (
 				!isListedLive(camera) &&
-				(isSecondCamera(camera) || isWaitedFor(camera, capture.degraded_inputs))
+				(isSameCamera(layout?.secondary_stable_id, camera.stableId) ||
+					isWaitedFor(camera, capture.degraded_inputs))
 			)
 				raiseCamera(key, camera);
 		}

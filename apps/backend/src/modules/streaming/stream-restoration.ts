@@ -146,6 +146,7 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("selected_video_input");
 	copy("input_mode");
 	copy("composition");
+	copy("second_camera_left_out");
 	copy("balancer");
 	copy("failover_rate_policy");
 	copy("picture_shape");

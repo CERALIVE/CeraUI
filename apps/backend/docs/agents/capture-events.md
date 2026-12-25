@@ -16,7 +16,8 @@ shares its serial with another camera counts under any number, because the engin
 the serial. When that other one is the second camera of the layout, one camera never counts
 as both: the only one plugged in that can be the second is the second, and the main one is
 still lost, except on the main one's own number. A stream that started without its second
-camera has only the main one. The choice does not move along, so the next Start needs a new
+camera has only the main one, and so has one whose layout is saved for the next stream. The
+choice does not move along, so the next Start needs a new
 one. When a device without an identity has its number, nothing says which camera that is
 (`activeSourceUnknown`): no loss is reported, and none ends. That is always so in the local
 scan, which CeraUI uses when the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
@@ -49,8 +50,14 @@ in (`no_signal`), for the whole stream. So:
   another one can have its number after such a restart. If that camera is live under
   another number, or CeraUI does not remember its name, nobody is reported. In a stream
   that started without its second camera, that camera does not count, and neither does
-  another one for having its number. One that the operator has chosen in its place since
-  does count, by its saved identity (`layoutOnAir`).
+  another one for having its number. One that the operator has put on air in its place
+  since does count, by its saved identity.
+- The layout is the one that runs (`layoutOnAir`). A layout can be saved for the next
+  stream only, during a stream of one camera or of another layout. So the record of the
+  launch says which second camera this stream has (`runningSize`): the launch pin, or
+  `stream.armed.json` after a restart of CeraUI. Live changes follow both. The saved layout
+  counts when it has the same second camera, because its number follows the camera, or when
+  there is no record.
 - Any other input that never was live gives no warning and no event.
 - The warning uses the name the camera had while live, or when first reported lost.
   Unplugging a USB camera removes it from the source list, before or after the
@@ -59,19 +66,19 @@ in (`no_signal`), for the whole stream. So:
   the lost one by its identity. Or, when it did not have the other camera before, it
   gives it the place, forgets the lost one and reports no loss any more. The warning
   stays all the same while the engine waits. That of the layout's second camera
-  (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
-  or the layout has another one. Plugging it in alone does not end the warning, because
+  (by the saved identity) stays until the list has it on a live number or the layout on air
+  has another one. Plugging it in alone does not end the warning, because
   the engine does not put a camera it has forgotten back on air.
 - The engine does not always report the loss of the layout's second camera under a number
   that CeraUI knows: both cameras can drop out at once and the main one come back on its
   number, a new one can get its place before the loss was reported, or CeraUI can have
   restarted meanwhile. So it is lost too when a list asked for after the last change on air
-  does not have it (`goneSecondCamera`). After a restart of CeraUI the saved layout tells
-  which camera it is. Nor does a list have it when the only one that can be the second is
+  does not have it (`goneSecondCamera`). After a restart of CeraUI the layout tells which
+  camera it is. Nor does a list have it when the only one that can be the second is
   on the main one's number: that is the main one, unless its own warning is on screen.
   One that is plugged in again by then, but not on air, is lost only while the engine waits
-  for it by its identity. Without that the operator can also have saved it for the next
-  stream only.
+  for it by its identity. Without that and without a record of the launch, the operator can
+  also have saved it for the next stream only.
 - The identity of a camera without a serial, or with a twin, has its USB port in it. In
   another port it is still the same camera (`isSameCamera`), unless the two were ever
   plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
@@ -94,7 +101,9 @@ in (`no_signal`), for the whole stream. So:
   by its identity: two of one model can have the same name. In another USB port it counts
   once the layout has it there. After that it is a camera like any other, and a later
   loss gives a warning and an event. Nor is there a warning while the saved layout has
-  another second camera or is turned off (`missingSecondCamera`).
+  another second camera or is turned off (`missingSecondCamera`). The record of the stream
+  has the missing camera too (`second_camera_left_out`), so the warning is there again after
+  a restart of CeraUI, or when an engine failure has restored the stream without it.
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`

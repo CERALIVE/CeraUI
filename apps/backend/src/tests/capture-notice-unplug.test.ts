@@ -3,6 +3,11 @@ import { captureStatusSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
 import { getConfig } from "../modules/config.ts";
 import {
+	clearArmedStreamMarker,
+	followLiveVideo,
+	pinLaunchedAudio,
+} from "../modules/streaming/armed-stream-marker.ts";
+import {
 	clearCapabilitiesCache,
 	getCapabilities,
 } from "../modules/streaming/capabilities.ts";
@@ -18,7 +23,11 @@ import {
 	refreshSourcesForHotplug,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
+import { armStreamRestoration } from "../modules/streaming/stream-restoration.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 import { usbSockets } from "./helpers/usb-sockets.ts";
+
+useScratchWorkingDirectory();
 
 /** The real source list, which drops the row of an unplugged USB camera. */
 
@@ -888,6 +897,126 @@ describe("another camera has the number of the second one before its loss was re
 		await report([POCKET, BRIO]);
 		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
 		expect(recorded).toEqual([]);
+	});
+});
+
+describe("the saved layout is not the one that runs", () => {
+	const LINK = usb("/dev/video9", "Cam Link 4K");
+	const BRIO = usb(RODE.input_id, "Logitech BRIO");
+	const layout = ({ input_id, stable_id }: CaptureDevice) => ({
+		layout: "pip-top-right" as const,
+		secondary_input_id: input_id,
+		secondary_stable_id: stable_id,
+	});
+	const names = () =>
+		[...shown.values()].map((params) => (params as { name: string }).name);
+	const report = async (
+		live: readonly CaptureDevice[],
+		...plugged: CaptureDevice[]
+	) => {
+		for (let i = 0; i < 3; i++) {
+			await recheck(EMPTY_HDMI, ...live, ...plugged);
+			status(live);
+		}
+	};
+	/** A Start that went on air with this layout. */
+	const launch = (composition = getConfig().composition) => {
+		pinLaunchedAudio({ ...getConfig(), composition });
+		armStreamRestoration();
+	};
+	/** The new process has no launch of its own, only the marker of the stream. */
+	const restartCeraUi = () => {
+		pinLaunchedAudio(undefined);
+		restart();
+	};
+	afterEach(() => {
+		pinLaunchedAudio(undefined);
+		clearArmedStreamMarker();
+	});
+
+	for (const [when, between] of [
+		["", () => undefined],
+		[", also when CeraUI restarts in between", restartCeraUi],
+	] as const) {
+		test(`a camera saved during a stream of one camera is not lost${when}`, async () => {
+			launch();
+			await report([POCKET], LINK);
+			getConfig().composition = layout(LINK);
+			await report([POCKET], LINK);
+			between();
+			await report([POCKET]);
+			expect([...shown]).toEqual([]);
+			await report([POCKET], LINK);
+			expect([...shown]).toEqual([]);
+			expect(recorded).toEqual([]);
+		});
+
+		for (const [what, next] of [
+			["another second camera", layout(LINK)],
+			["no layout", undefined],
+		] as const)
+			test(`with ${what} saved, the second one that runs is lost and no other${when}`, async () => {
+				getConfig().composition = layout(RODE);
+				launch();
+				await report([POCKET, RODE], LINK);
+				getConfig().composition = next;
+				await report([POCKET, RODE], LINK);
+				between();
+				await report([POCKET, RODE]);
+				expect([...shown]).toEqual([]);
+				await report([POCKET, BRIO]);
+				expect(names()).toEqual(["RODE HDMI"]);
+				expect(recorded).toEqual(lostEvent("RODE HDMI"));
+			});
+
+		test(`a second one that went on air during the stream is lost${when}`, async () => {
+			launch();
+			await report([POCKET], RODE);
+			getConfig().composition = layout(RODE);
+			followLiveVideo({ composition: layout(RODE) });
+			await report([POCKET, RODE]);
+			between();
+			await report([POCKET, BRIO]);
+			expect(names()).toEqual(["RODE HDMI"]);
+			expect(recorded).toEqual(lostEvent("RODE HDMI"));
+		});
+
+		test(`one that the stream started without has its one warning, and no loss${when}`, async () => {
+			getConfig().composition = layout(RODE);
+			await recheck(EMPTY_HDMI, POCKET);
+			pinLaunchedAudio({ ...getConfig(), composition: undefined });
+			noteSecondCameraLeftOut(layout(RODE), POCKET.input_id);
+			armStreamRestoration();
+			await report([POCKET]);
+			between();
+			await report([POCKET]);
+			expect(names()).toEqual(["RODE HDMI"]);
+			expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+			await report([POCKET, RODE]);
+			expect([...shown]).toEqual([]);
+			expect(recorded).toEqual([]);
+			await recheck(EMPTY_HDMI, POCKET);
+			status([POCKET], [RODE]);
+			expect(names()).toEqual(["RODE HDMI"]);
+			expect(recorded).toEqual(lostEvent("RODE HDMI"));
+		});
+	}
+
+	test("the second one is named under a number it got during the stream when CeraUI restarts", async () => {
+		const moved = usb("/dev/video11", "RODE HDMI");
+		getConfig().composition = layout(RODE);
+		launch();
+		await report([POCKET, RODE]);
+		await report([POCKET, moved]);
+		restartCeraUi();
+		applyObservedEngineDevices([
+			EMPTY_HDMI,
+			POCKET,
+			usb(moved.input_id, "Logitech BRIO"),
+		]);
+		status([POCKET], [moved]);
+		expect(names()).toEqual(["RODE HDMI"]);
+		expect(recorded).toEqual(lostEvent("RODE HDMI"));
 	});
 });
 

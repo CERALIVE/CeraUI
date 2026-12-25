@@ -10,6 +10,7 @@ import {
 
 import { logger } from "../helpers/logger.ts";
 import { getConfig } from "../modules/config.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import {
 	noteSecondCameraLeftOut,
 	setCaptureResilienceDepsForTest,
@@ -23,7 +24,10 @@ import {
 	fromEngineDevice,
 } from "../modules/streaming/devices.ts";
 import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 import { usbSockets } from "./helpers/usb-sockets.ts";
+
+useScratchWorkingDirectory();
 
 function makeDeps(
 	overrides: Partial<DeviceRegistryDeps> = {},
@@ -546,6 +550,13 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 				test("the main one is detected when the stream started without the second one", async () => {
 					noteSecondCameraLeftOut(layout(3), "/dev/video1");
 					await scan(second(1), twin(9, 4));
+					expect(shown).toEqual([...LOST, ...DETECTED]);
+				});
+
+				test("so it is when the second one is saved for the next stream only", async () => {
+					pinLaunchedAudio({ ...getConfig(), composition: undefined });
+					await scan(second(1), twin(9, 4));
+					pinLaunchedAudio(undefined);
 					expect(shown).toEqual([...LOST, ...DETECTED]);
 				});
 
