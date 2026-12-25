@@ -38,6 +38,7 @@ import type {
 } from "@ceraui/rpc/schemas";
 
 import { capabilityTier } from "$lib/components/streaming/capability-tier";
+import { findChosenSource } from "./effective-source";
 
 import type { PipelineAvailability } from "./pipelineAvailability";
 import type { ManagedIngestAccount } from "./receiver-experience";
@@ -343,7 +344,7 @@ export function deriveGoLiveReadiness(
 export function deriveGoLiveGates(
 	input: GoLiveReadinessInput,
 	source = {
-		entry: input.sources?.sources.find(({ id }) => id === input.config?.source),
+		entry: findChosenSource(input.config, input.sources?.sources),
 		rejectedPipeline: false,
 	},
 ): GoLiveGates {

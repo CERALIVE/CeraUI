@@ -786,6 +786,70 @@ describe("SourceSection — source selection (config.source via field-sync)", ()
 	});
 });
 
+// The device refuses a Start for a camera whose number another one has now, and tells the
+// operator to pick the one they want. The number alone must not show it as picked already.
+describe("SourceSection — another camera has the number of the chosen one", () => {
+	const TAKER = { ...DUAL_FORMAT, stableId: "usb:taker" };
+	const AWAY = { source: TAKER.id, source_stable_id: "usb:chosen" };
+	const find = (container: HTMLElement, testId: string) => {
+		const found = container.querySelector<HTMLElement>(
+			`[data-testid="${testId}"]`,
+		);
+		if (!found) throw new Error(`${testId} not rendered`);
+		return found;
+	};
+	const isSelected = (container: HTMLElement) =>
+		find(container, `source-row-${TAKER.id}`).dataset.selected === "true" &&
+		container.querySelector(`[data-testid="source-selected-${TAKER.id}"]`) !==
+			null;
+
+	it("is not shown as selected, and a tap picks it", async () => {
+		const { container } = mount({ sources: sourcesMsg([TAKER]), config: AWAY });
+		expect(isSelected(container)).toBe(false);
+
+		await fireEvent.click(find(container, `source-select-${TAKER.id}`));
+		expect(setConfig.mock.calls).toEqual([[{ source: TAKER.id }]]);
+	});
+
+	it("a tap on one of its formats picks the camera first", async () => {
+		setConfig.mockResolvedValueOnce({
+			success: true,
+			applied: { source: TAKER.id },
+		} as unknown);
+		const { container } = mount({ sources: sourcesMsg([TAKER]), config: AWAY });
+
+		await fireEvent.click(find(container, `source-mode-${TAKER.id}-mjpeg`));
+		await waitFor(() =>
+			expect(setConfig.mock.calls).toEqual([
+				[{ source: TAKER.id }],
+				[{ input_mode: "mjpeg" }],
+			]),
+		);
+	});
+
+	it("the summary does not name it or show what it can do", () => {
+		const { container } = mount({ sources: sourcesMsg([TAKER]), config: AWAY });
+		expect(find(container, "source-active-config").textContent).not.toContain(
+			TAKER.displayName,
+		);
+	});
+
+	it.each([
+		["it is the chosen one", TAKER, "usb:taker"],
+		["the choice was saved without an identity", TAKER, undefined],
+		["the engine has not named it yet", DUAL_FORMAT, "usb:chosen"],
+	])("is selected when %s", async (_why, row, chosen) => {
+		const { container } = mount({
+			sources: sourcesMsg([row]),
+			config: { source: row.id, source_stable_id: chosen },
+		});
+		expect(isSelected(container)).toBe(true);
+
+		await fireEvent.click(find(container, `source-select-${row.id}`));
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+});
+
 describe("SourceSection — network-ingest rows folded into the list (Task 12)", () => {
 	it("renders no network rows when the list carries none", () => {
 		const { container } = mount({ sources: sourcesMsg([RODE]) });

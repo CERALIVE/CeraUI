@@ -63,6 +63,7 @@ import { Switch } from '$lib/components/ui/switch';
 import { getConfigChange, getIsStreaming, getStatus } from '$lib/rpc/subscriptions.svelte';
 import { captureCompositionEdit, compositionRefusal, sendCompositionWrite } from '$lib/streaming/compositionWrites.svelte';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
+import { isAnotherCamera } from '$lib/streaming/effective-source';
 
 import { previewDisclosure } from './previewDisclosure.svelte';
 
@@ -138,10 +139,7 @@ const alpha = $derived(shown?.alpha ?? DEFAULT_ALPHA);
 const secondary = $derived(
 	candidates.find(
 		(s) =>
-			s.id === secondaryId &&
-			(s.stableId === undefined ||
-				shown?.secondary_stable_id === undefined ||
-				s.stableId === shown.secondary_stable_id),
+			s.id === secondaryId && !isAnotherCamera(s.stableId, shown?.secondary_stable_id),
 	),
 );
 const secondaryName = $derived(secondary?.displayName ?? secondaryId);

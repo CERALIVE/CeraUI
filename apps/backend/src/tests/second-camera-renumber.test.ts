@@ -3832,14 +3832,150 @@ describe("a camera goes on air before the engine's list names it", () => {
 				expect(ran()).not.toContain("NEXT");
 			});
 
-			test("once it is unplugged, a Start has the one that the page shows as chosen", async () => {
+			/** The new one, which has the picked one's number, is a choice that can be made. */
+			const canPickTheNewOne = async () => {
+				const { source_stable_id, composition } = getConfig();
+				const { sources: rows } = sources.getSourcesMessage();
+				const row = rows.find(({ id }) => id === "video3");
+				const known = row?.origin === "capture" ? row.stableId : undefined;
+				const chosenNow =
+					which === "main"
+						? source_stable_id
+						: composition?.secondary_stable_id;
+				expect(known).toBeDefined();
+				expect(chosenNow).toBeDefined();
+				expect(chosenNow).not.toBe(known);
+
+				await reconcileStreamSession();
+				expect(await save(pick)).toMatchObject({ success: true });
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["TAKER"]);
+			};
+
+			test("once it is unplugged, a Start is refused until the new one is picked", async () => {
 				await previewUnanswered();
 				const now = [...others, taker(3)];
 				await plugWhileEngineLists(now, now, [chosen(3)]);
 				kernelHas(now);
+				await refused();
+
+				await plug(...now);
+				await canPickTheNewOne();
+			});
+
+			test.each([
+				["answers", () => [...others, taker(3)]],
+				["does not answer", () => undefined],
+			] as const)(
+				"once CeraUI sees it unplugged and the engine %s, no Start has the new one before it is picked",
+				async (_what, listed) => {
+					await comesBack();
+					await save(pick);
+					const now = [...others, taker(3)];
+					await plugWhileEngineLists(listed(), now);
+					await refused();
+					await reconcileStreamSession();
+
+					await ceraUiRestarts();
+					await plug(...now);
+					await refused();
+					await canPickTheNewOne();
+				},
+			);
+
+			test("a Start never has the new one when it is unplugged during the launch", async () => {
+				await comesBack();
+				await save(pick);
+				const now = [...others, taker(3)];
+				const prepared = await preparation.prepareSrtlaIpAddresses("");
+				spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementationOnce(
+					async () => {
+						await plug(...now);
+						return prepared;
+					},
+				);
+
+				await start();
+				expect(ran()).not.toContain("TAKER");
+			});
+
+			test("a newer scan can overtake the one that saw it unplugged: the next one in its USB port is not taken for it", async () => {
+				const next = camera("NEXT", "5-3");
+				await comesBack();
+				await save(pick);
+				kernelHas(others);
+				const asked = Promise.withResolvers<void>();
+				const answer = Promise.withResolvers<never>();
+				const overtaken = sources.refreshSourcesForHotplug([], {
+					fetchEngineDevices: () => {
+						asked.resolve();
+						return answer.promise;
+					},
+				});
+				await asked.promise;
+				await plugWhileEngineLists(undefined, [...others, next(3)]);
+				answer.resolve({ devices: others } as never);
+				await overtaken;
+				await plug(...others, next(3));
+
+				await refused();
+			});
+
+			test("one that the engine lists without an identity still goes by its number", async () => {
+				await plug(...others, chosen(3), twin(4));
+				await plug(...others, { ...taker(3), stable_id: undefined } as never);
+				expect(await save(pick)).toMatchObject({ success: true });
+				const now = [...others, other(3)];
+				await plug(...now);
 
 				expect(await start()).toMatchObject({ success: true });
-				expect(ran()).toEqual(["TAKER"]);
+				expect(ran()).toEqual(["OTHER"]);
+			});
+
+			test("a stream still says that it is lost when it is unplugged on air", async () => {
+				const { live, lost } = {
+					main: { live: ["video3"], lost: ["video3"] },
+					second: { live: ["video1", "video3"], lost: ["video3"] },
+				}[which];
+				const frame = (on: readonly string[], off: readonly string[]) =>
+					noteCaptureStatus(
+						captureStatusSchema.parse({
+							state: "live",
+							live_inputs: on,
+							degraded_inputs: off.map((input_id) => ({
+								input_id,
+								cause: "device_gone",
+							})),
+							failover_rate_policy: "retime",
+						}),
+						true,
+					);
+				await comesBack();
+				await save(pick);
+				spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+					devices: others,
+				} as never);
+				expect(await start()).toMatchObject({ success: true });
+				frame(live, []);
+
+				await plug(...others);
+				frame(["video1"], lost);
+				expect([...shown.values()]).toEqual([
+					"Camera OSMO lost \u2014 streaming continues on MAIN",
+				]);
+			});
+
+			test("once it is unplugged, it has to be picked again itself", async () => {
+				await comesBack();
+				await save(pick);
+				await plug(...others);
+				await plug(...others, chosen(3));
+				await refused();
+				await reconcileStreamSession();
+
+				expect(await save(pick)).toMatchObject({ success: true });
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["OSMO"]);
 			});
 		},
 	);
