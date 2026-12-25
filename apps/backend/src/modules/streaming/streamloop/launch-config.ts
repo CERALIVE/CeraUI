@@ -21,6 +21,7 @@ import {
 	identifySecondCamera,
 	isComingBack,
 	isNumberTaken,
+	isOnOtherPort,
 	lateIdentity,
 	locateCamera,
 	locateMainCamera,
@@ -168,17 +169,28 @@ const isInDoubt = (stableId: string): boolean =>
 
 /**
  * Know from the engine where a camera is, for a preview of it. Nothing when its last list
- * stands. Otherwise it is asked until its list agrees with the kernel, for as long as at a
- * Start. Unlike a Start this does not repeat an overtaken question at once, or the two
- * could go on overtaking each other. Returns whether it is known.
+ * stands, or when only CeraUI's own scan has the number and the USB port fits. Otherwise
+ * the engine is asked until its list agrees with the kernel, for as long as at a Start.
+ * Unlike a Start this does not repeat an overtaken question at once, or the two could go
+ * on overtaking each other. Returns whether it is known.
  */
 export function confirmPreviewCamera(
+	id: string,
 	stableId: string,
 ): Promise<boolean> | undefined {
-	return isInDoubt(stableId) ? askForPreviewCamera(stableId) : undefined;
+	return isInDoubt(stableId) || hasOtherCamera(id, stableId)
+		? askForPreviewCamera(id, stableId)
+		: undefined;
 }
 
-async function askForPreviewCamera(stableId: string): Promise<boolean> {
+/** Whether the kernel has another camera under the number that the engine has not listed. */
+const hasOtherCamera = (id: string, stableId: string): boolean =>
+	isOnOtherPort(id, stableId, getSourcesMessage().sources);
+
+async function askForPreviewCamera(
+	id: string,
+	stableId: string,
+): Promise<boolean> {
 	const until = performance.now() + LISTING_WAIT_MS;
 	let answersAll = true;
 	for (let asked = 1; ; asked++) {
@@ -189,11 +201,21 @@ async function askForPreviewCamera(stableId: string): Promise<boolean> {
 					throw error;
 				}),
 		});
-		if (fresh !== undefined && !hasMoved(stableId)) return true;
+		if (
+			fresh !== undefined &&
+			!hasMoved(stableId) &&
+			!hasOtherCamera(id, stableId)
+		)
+			return true;
 		if (asked === LISTING_ASKS || performance.now() >= until)
 			// The engine had the time to list a camera that is new on this number. It never lists
 			// a device whose formats it cannot read, and then its list stands, as at a Start.
-			return fresh !== undefined && answersAll && !hasNewNumber(stableId);
+			return (
+				fresh !== undefined &&
+				answersAll &&
+				!hasNewNumber(stableId) &&
+				!hasOtherCamera(id, stableId)
+			);
 		await Bun.sleep(LISTING_PAUSE_MS);
 	}
 }

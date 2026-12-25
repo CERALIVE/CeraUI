@@ -2249,6 +2249,79 @@ describe("something else has the main camera's old number and the engine has not
 		expect(opened()).toEqual(["video6"]);
 	});
 
+	describe.each([
+		{
+			what: "its twin",
+			chosen: pocket,
+			inheritor: pocketTwin,
+			// Both plugged in once, so CeraUI knows that there are two.
+			before: () => plug(pocket(1), pocketTwin(2)),
+		},
+		{
+			what: "another capture stick after a restart of CeraUI",
+			chosen: camera("HDMI to U3 capture", "5-6", "LEFT"),
+			inheritor: camera("HDMI to U3 capture", "5-7", "RIGHT"),
+			before: ceraUiRestarts,
+		},
+	])(
+		"$what of the same model, and the engine does not answer the first question",
+		({ chosen, inheritor, before }) => {
+			beforeEach(async () => {
+				await plug(chosen(1));
+				expect(await save({ source: "video1" })).toMatchObject({
+					success: true,
+				});
+				await before();
+			});
+			const engineMissesOne = () =>
+				spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValueOnce(
+					new Error("no answer"),
+				);
+
+			test("a tapped Start opens the chosen one", async () => {
+				await plugWhileEngineLists(undefined, [inheritor(1), chosen(3)]);
+				engineMissesOne();
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(opened()).toEqual(["video3"]);
+			});
+
+			test("a tapped Start is refused while the chosen one is away", async () => {
+				await plugWhileEngineLists(undefined, [inheritor(1)]);
+				engineMissesOne();
+
+				expect(await start()).toMatchObject({ success: false });
+				expect(opened()).toEqual([]);
+				expect(await source()).toBe("video1");
+			});
+
+			test("a preview opens the chosen one", async () => {
+				await plugWhileEngineLists(undefined, [inheritor(1), chosen(3)]);
+				engineMissesOne();
+				spyOn(Bun, "sleep").mockResolvedValue(undefined);
+
+				expect(await previewOf("video1")).toBe("video3");
+			});
+
+			test("a preview opens nothing while the engine does not say where the chosen one is", async () => {
+				await plugWhileEngineLists(undefined, [inheritor(1), chosen(3)]);
+				spyOn(Bun, "sleep").mockResolvedValue(undefined);
+				const asked = engineGivesNoList();
+				expect(await previewOf("video1")).toBeNull();
+				asked.mockResolvedValue({ devices: [] } as never);
+				expect(await previewOf("video1")).toBeNull();
+			});
+		},
+	);
+
+	test("a preview asks nothing while the chosen one has its own number", async () => {
+		await plugWhileEngineLists(undefined, [pocket(1)]);
+		const asked = engineGivesNoList();
+
+		expect(previewOf("video1")).toBe("video1");
+		expect(asked).not.toHaveBeenCalled();
+	});
+
 	test("the chosen one goes on air when it has its own number", async () => {
 		await plugWhileEngineLists(undefined, [pocket(1)]);
 
