@@ -1047,6 +1047,7 @@ describe("a portrait stream restored after an engine failure", () => {
 	const restarted = async (
 		devices: CaptureDevice[],
 		meanwhile: () => void,
+		failures = 1,
 	): Promise<Record<string, unknown> | undefined> => {
 		const features = ENGINES.capable.features;
 		const { peer, close } = await productionStream({
@@ -1079,14 +1080,16 @@ describe("a portrait stream restored after an engine failure", () => {
 			applyObservedEngineDevices(devices);
 			await call(streamingStartProcedure, {}, context);
 			expect(starts[0]?.source_orientation).toBe("portrait");
-			meanwhile();
+			for (let failure = 1; failure <= failures; failure++) {
+				meanwhile();
 
-			peer.restart(crypto.randomUUID());
-			peer.setFacts(vacantFacts, false);
-			peer.useNextStream(STREAM_Y);
-			await retireLostStreamSession();
-			await runStreamRestoration({ publish: () => {} });
-			return starts[1];
+				peer.restart(crypto.randomUUID());
+				peer.setFacts(vacantFacts, false);
+				peer.useNextStream(crypto.randomUUID());
+				await retireLostStreamSession();
+				await runStreamRestoration({ publish: () => {} });
+			}
+			return starts[failures];
 		} finally {
 			await call(streamingStopProcedure, undefined, context);
 			await close();
@@ -1103,6 +1106,31 @@ describe("a portrait stream restored after an engine failure", () => {
 		expect(start).toMatchObject({
 			input_id: "video1",
 			source_orientation: "portrait",
+		});
+	});
+
+	test("is portrait and as large as before when only its portrait size is that large", async () => {
+		const turns = [cap(1280, 720, "30/1", H264), cap(1080, 1920, "30/1", H264)];
+		const camera = engineDevice(
+			"video1",
+			"uvc_h264",
+			[{ media_type: H264, pipeline_kind: "uvc_h264", caps: turns }],
+			"Webcam",
+			OSMO_STABLE,
+		);
+		const second = { ...pocket3("video2"), stable_id: SECOND_STABLE };
+		const start = await restarted(
+			[camera, second],
+			() => {
+				for (const active_input of ["video2", "video1"])
+					applySwitchInputFollow(active_input, { success: true, active_input });
+			},
+			2,
+		);
+		expect(start).toMatchObject({
+			input_id: "video1",
+			source_orientation: "portrait",
+			resolution: "1920x1080",
 		});
 	});
 

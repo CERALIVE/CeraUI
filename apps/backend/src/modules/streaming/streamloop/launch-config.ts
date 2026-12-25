@@ -1,6 +1,7 @@
 import {
 	AUDIO_SOURCE_AUTO,
 	type CaptureStreamSource,
+	type InputMode,
 	type SavedComposition,
 	type StreamSource,
 } from "@ceraui/rpc/schemas";
@@ -271,46 +272,81 @@ type RestorableConfig = RuntimeConfig &
 	Pick<ArmedStreamConfig, "preset_camera">;
 
 /**
- * What a restored stream asks its camera for. The record has the format and size of the
- * launch, and the engine refuses a Start that its camera cannot do. After a live switch they
- * were chosen for another one (`preset_camera`). So this one gets its default format and the
- * closest size it has, as the engine opens it for a switch. The same when another camera has
- * the number now (not `located`), unless that one can do what the record says. The picture on
- * air keeps its size (`locked_size`).
+ * What a launch asks its camera for. The engine refuses a Start that its camera cannot do,
+ * and the format and size can be from another camera, or from before this one changed.
+ *
+ * They are its own when they were chosen for it. Then a format stays while the camera has
+ * it, and the orientation too. After a live switch they were chosen for another one
+ * (`preset_camera`), and this one gets its default format, as the engine opens it for a
+ * switch. The same when another camera has the number now (not `located`), unless that one
+ * can do all of it. The size is the closest one the camera has in that format. Neither the
+ * saved settings nor the picture on air (`locked_size`) change with it.
  */
 function fitToCamera<T extends RestorableConfig>(
 	config: T,
 	located: boolean,
 	sources: readonly StreamSource[],
 ): T {
-	if (located && hasOwnPreset(config)) {
-		// A switch clears the orientation in the record, also one there and back.
-		const { source_orientation = config.preset_camera?.source_orientation } =
-			config;
-		return { ...config, source_orientation };
-	}
+	const own = located && hasOwnPreset(config);
+	const asked = own
+		? {
+				...config,
+				// A switch clears the orientation in the record, also one there and back.
+				source_orientation:
+					config.source_orientation ?? config.preset_camera?.source_orientation,
+			}
+		: config;
 	const listed = sources.find(({ id }) => id === config.source);
-	// Without its formats nothing says that it cannot do what was launched.
-	if (listed?.origin !== "capture" || listed.modes.length === 0) return config;
+	// Without its formats nothing says that it cannot do what was asked.
+	if (listed?.origin !== "capture" || listed.modes.length === 0) return asked;
+	// The engine opens HDMI in the signal it has at that moment, whatever size is asked.
+	if (own && (listed.kind === "hdmi" || !listed.inputModes?.length))
+		return asked;
 	const { selectedInputMode: _forTheNextStart, ...camera } = listed;
-	if (!located && canRun(camera, config)) return config;
+	if (!located && canRun(camera, asked)) return asked;
+	const format = own ? chosenFormat(camera, asked) : undefined;
 	const routing = deriveEngineRouting(camera.id, [camera]);
-	if (routing === undefined) return config;
+	if (routing === undefined) return asked;
+	const source_orientation = own ? asked.source_orientation : undefined;
 	return {
-		...config,
-		pipeline: routing.pipeline,
-		input_mode: undefined,
-		source_orientation: undefined,
+		...asked,
+		...(format === undefined && {
+			pipeline: routing.pipeline,
+			input_mode: undefined,
+		}),
+		source_orientation,
 		...clampPersistedDeviceMode(
 			{
 				sourceId: camera.id,
-				resolution: config.resolution,
-				framerate: config.framerate,
+				inputMode: format,
+				orientation: source_orientation,
+				resolution: asked.resolution,
+				framerate: asked.framerate,
 			},
 			{ sources: [camera] },
 		),
-		preset_camera: { source: camera.id, stable_id: camera.stableId },
+		...(!own && {
+			preset_camera: { source: camera.id, stable_id: camera.stableId },
+		}),
 	};
+}
+
+/**
+ * The format that was chosen for a camera, while it has it. Without a pick, and after an
+ * Apply of one, only the pipeline says which. H.264 and H.265 share theirs.
+ */
+function chosenFormat(
+	{ kind, inputModes }: CaptureStreamSource,
+	{ pipeline, input_mode: picked }: RuntimeConfig,
+): InputMode | undefined {
+	const formats = inputModes
+		?.filter((mode) =>
+			picked === undefined
+				? mode.pipelineId === pipeline
+				: mode.inputMode === picked,
+		)
+		.map(({ inputMode }) => inputMode);
+	return formats?.find((format) => format === kind) ?? formats?.[0];
 }
 
 /** Whether the recorded format and size were chosen for the camera that was on air. */
@@ -397,7 +433,8 @@ export async function resolveLaunchSource<T extends RestorableConfig>(
 		origin !== "set-profile" &&
 		named.source_stable_id !== undefined &&
 		!engineLists({ id: located?.source }, sources);
-	if (located !== undefined && !gone) return located;
+	if (located !== undefined && !gone)
+		return fitToCamera(located, true, sources);
 	throw new StreamStartFailure(
 		typedStartFailure(
 			attemptId,
