@@ -1068,10 +1068,7 @@ export function noteSourceSelectionWrite(
 	getConfig().source_stable_id =
 		sources !== undefined && "stableId" in sources
 			? (sources.stableId ?? undefined)
-			: resolveSelectionAnchor(
-					sourceId,
-					sources ?? getSourcesMessage().sources,
-				);
+			: identifyPick(sourceId, sources ?? getSourcesMessage().sources);
 }
 
 /**
@@ -1090,19 +1087,64 @@ export function resolveSelectionAnchor(
 }
 
 /**
+ * Numbers the operator picked while the list did not say which camera has them: the
+ * engine did not answer, or had not listed the camera yet. See `completePicks`.
+ */
+const unidentifiedPicks = new Set<string>();
+
+/** The identity to save with a camera the operator picks now. */
+export function identifyPick(
+	id: string,
+	sources: readonly StreamSource[],
+): string | undefined {
+	const stableId = resolveSelectionAnchor(id, sources);
+	if (stableId === undefined) unidentifiedPicks.add(id);
+	else unidentifiedPicks.delete(id);
+	return stableId;
+}
+
+/**
+ * Save the identity of a camera picked without one, from the first list that has it.
+ * Only for picks since CeraUI started whose number was there all the time: any other
+ * number may have gone from the chosen camera to another one.
+ */
+function completePicks(): void {
+	if (unidentifiedPicks.size === 0 || captureWritePending()) return;
+	const config = getConfig();
+	const { composition } = config;
+	let completed = false;
+	for (const { input_id: id, media_class, stable_id } of engineDeviceCache) {
+		if (media_class !== "video" || !stable_id || !unidentifiedPicks.delete(id))
+			continue;
+		if (config.source === id && config.source_stable_id === undefined) {
+			config.source_stable_id = stable_id;
+			completed = true;
+		}
+		if (
+			composition?.secondary_input_id === id &&
+			composition.secondary_stable_id === undefined
+		) {
+			composition.secondary_stable_id = stable_id;
+			completed = true;
+		}
+	}
+	if (!completed) return;
+	saveConfig();
+	broadcastConfig(config);
+}
+
+/**
  * A layout with the identity of the camera that has its second input's number
  * now.
  */
 export function identifySecondCamera(
 	composition: CompositionConfig,
 	sources: readonly StreamSource[],
+	identify = resolveSelectionAnchor,
 ): SavedComposition {
 	return {
 		...composition,
-		secondary_stable_id: resolveSelectionAnchor(
-			composition.secondary_input_id,
-			sources,
-		),
+		secondary_stable_id: identify(composition.secondary_input_id, sources),
 	};
 }
 
@@ -1788,6 +1830,7 @@ function commitEngineDevices(
 	if (probe !== undefined) rememberEngineVideoDevices(probe.devices);
 	engineDeviceCache = tellTwinsApart(devices);
 	renameSavedTwins();
+	completePicks();
 	engineViewSelectionToken = probe?.selectionToken ?? sourceSelectionToken;
 	recordObservedDevices(engineDeviceCache);
 	// Deliberately on EVERY commit, not only a changed one: a transient
@@ -1883,6 +1926,7 @@ export function resetEngineDeviceCache(): void {
 	observedAudioCardScan = undefined;
 	sessionSeenDeviceSnapshots.clear();
 	lastEngineVideoDevices.clear();
+	unidentifiedPicks.clear();
 	lastBroadcastSources = undefined;
 	sourceSelectionToken = 0;
 	engineViewSelectionToken = 0;
@@ -2260,6 +2304,9 @@ export async function refreshSourcesForHotplug(
 	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
 	owed.observed = observed;
+	for (const id of unidentifiedPicks)
+		if (!observed.some((device) => device.input_id === id))
+			unidentifiedPicks.delete(id);
 	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	publishHotplug(observed, probe);

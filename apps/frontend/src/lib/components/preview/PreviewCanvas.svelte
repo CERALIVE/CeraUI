@@ -1070,6 +1070,9 @@ $effect(() => {
 	const row = rows.find((entry) => entry.id === source);
 	const capture = row?.origin === 'capture' ? row : undefined;
 	const present = capture && !capture.lost && capture.available;
+	// The device adds the USB port to an identity once a second camera has the same.
+	if (watched?.stableId && capture?.stableId?.startsWith(`${watched.stableId}@`))
+		watched.stableId = capture.stableId;
 	if (watched && source !== watched.source) {
 		// The backend can migrate config before publishing the successor row.
 		if (watched.removed && watched.stableId && !watched.moving && !row) {

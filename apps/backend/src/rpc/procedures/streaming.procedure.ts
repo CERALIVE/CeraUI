@@ -176,6 +176,7 @@ import {
 	configuredSelectionAnchor,
 	getSourceSelectionTokens,
 	getSourcesMessage,
+	identifyPick,
 	identifySecondCamera,
 	locateSecondCamera,
 	noteSourceSelectionWrite,
@@ -1299,7 +1300,11 @@ export const setConfigProcedure = liveWriteProcedure
 				compositionWrite.composition !== null &&
 				(input.composition !== undefined ||
 					input.composition_patch?.secondary_input_id !== undefined)
-					? identifySecondCamera(compositionWrite.composition, sourcesSnapshot)
+					? identifySecondCamera(
+							compositionWrite.composition,
+							sourcesSnapshot,
+							identifyPick,
+						)
 					: compositionWrite.composition;
 		delete input.composition_rect;
 		delete input.composition_patch;
