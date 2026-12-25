@@ -385,11 +385,12 @@ export async function startStopSsh(
 	);
 	try {
 		await queueSshPersistence(async () => {
+			if (action === "stop") operatorStartedSsh = false;
 			await withServiceReservation(() => sshServiceRunner(action), {
 				unit: "ssh.service",
 				decision: getDisruptiveActionDecision,
 			});
-			operatorStartedSsh = action === "start";
+			if (action === "start") operatorStartedSsh = true;
 		});
 	} catch (err) {
 		if (err instanceof DisruptiveActionRefusal) throw err;
@@ -578,8 +579,13 @@ export function reconcileSshPersistence(
 				await sshServiceRunner("start");
 			} else {
 				// No admission check: a restored stream must not keep SSH open.
-				await sshPersistenceRunner("disable");
-				if (!operatorStartedSsh) await sshServiceRunner("stop");
+				try {
+					await sshPersistenceRunner("disable");
+				} finally {
+					// A failed disable may already have removed the link, so no later
+					// backend start would stop SSH.
+					if (!operatorStartedSsh) await sshServiceRunner("stop");
+				}
 			}
 		} catch (err) {
 			logger.error("Failed to reconcile SSH boot persistence", { err });

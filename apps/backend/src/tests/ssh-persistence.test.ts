@@ -62,6 +62,7 @@ import {
 	setSshServiceRunner,
 	startStopSsh,
 } from "../modules/system/ssh.ts";
+import { setStreamLivenessSourceForTest } from "../modules/system/stream-liveness-source.ts";
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -1043,7 +1044,7 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 				reconcileSshPersistence(true, statusDeps({ enabled: !choice })),
 			).resolves.toBeUndefined();
 
-			expect(calls).toEqual([]);
+			expect(calls).toEqual(choice ? [] : ["stop"]);
 			expect(readFileSync(getConfigFilePath(), "utf8")).toBe(before);
 		},
 	);
@@ -1083,6 +1084,33 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 			expect(calls).toEqual(
 				first === "start" ? ["start", "disable"] : ["disable", "stop", "start"],
 			);
+		},
+	);
+
+	test.each(["streaming", "unknown"] as const)(
+		"boot cleanup stops SSH while the stream is %s",
+		async (liveness) => {
+			getConfig().ssh_persistent = false;
+			setStreamLivenessSourceForTest(() => liveness);
+			await boot();
+			setStreamLivenessSourceForTest(null);
+			expect(calls).toEqual(["disable", "stop"]);
+		},
+	);
+
+	test.each([false, true])(
+		"boot cleanup stops SSH after an operator stop (failed=%p)",
+		async (failed) => {
+			getConfig().ssh_persistent = false;
+			await start();
+			setSshServiceRunner(async (action) => {
+				calls.push(action);
+				if (failed && calls.length === 2)
+					throw Object.assign(new Error("failed"), { code: 1 });
+			});
+			await startStopSsh(stubWs(), "stop_ssh", statusDeps());
+			await boot();
+			expect(calls).toEqual(["start", "stop", "disable", "stop"]);
 		},
 	);
 
