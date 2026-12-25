@@ -48,6 +48,14 @@ in (`no_signal`), for the whole stream. So:
 - The warning uses the name the camera had while live, or when first reported lost.
   Unplugging a USB camera removes it from the source list, before or after the
   engine reports the loss, and another camera can take its device path.
+- Another camera can go on air on the number of a lost one. The engine then waits for
+  the lost one by its identity. Or, when it did not have the other camera before, it
+  gives it the place, forgets the lost one and reports no loss any more. The warning
+  stays all the same while the engine waits. That of the layout's second camera
+  (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
+  or the layout has another one. Plugging it in alone does not end the warning, because
+  the engine does not put a camera it has forgotten back on air. The main camera has the
+  notice of `lifecycle-indicators.ts`, which stays until that camera is back.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
 - A stream that started by itself without its layout's second camera, which is
