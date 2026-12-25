@@ -59,6 +59,7 @@ import {
 	retireLostStreamSession,
 } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
+import { getIsStreaming } from "../modules/streaming/streaming.ts";
 import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import * as notifications from "../modules/ui/notifications.ts";
@@ -4806,7 +4807,12 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 				stream.peer.starts().at(-1)?.params ?? {};
 			return [input_id, pipeline, input_mode, resolution];
 		};
+		const withoutMjpeg = sized("LARGE", "5-6", [
+			["uvc_h264", H264],
+			[1080, 720],
+		]);
 		const AS_LAUNCHED = ["usb_mjpeg", "mjpeg", "3840x2160"];
+		const H264_1080 = ["libuvch264", undefined, "1920x1080"];
 		const SMALL = ["libuvch264", undefined, "1280x720"];
 		const HDMI = ["hdmi", undefined, "1920x1080"];
 
@@ -4894,6 +4900,153 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 				expect(asked()).toEqual(["video4", ...own]);
 			},
 		);
+
+		test.each([
+			["size", { resolution: "2160p" }],
+			["frame rate", { framerate: 60 }],
+		] as const)(
+			"after a switch there, an Apply of a %s that only the other one has, and back",
+			async (_what, change) => {
+				const more = (number: number) => {
+					const row = sized("MORE", "5-9", [
+						["uvc_h264", H264],
+						[2160, 1080],
+					])(number);
+					const caps = [
+						...(row.modes?.[0]?.caps ?? []),
+						cap(1920, 1080, "60/1", H264),
+					];
+					return {
+						...row,
+						caps,
+						modes: [{ media_type: H264, pipeline_kind: "uvc_h264", caps }],
+					} as typeof row;
+				};
+				await onAirWith(undefined, "1080p");
+				await plug(main(1), large(3), more(8));
+				switchTo("video8");
+				stream.peer.handleChange((_params, reply) => reply("applied"));
+				expect(await save({ ...change, apply_now: true })).toMatchObject({
+					configChange: { result: "applied" },
+				});
+				switchTo("video3");
+
+				await engineDies();
+				expect(stream.peer.starts().at(-1)?.params).toMatchObject({
+					input_id: "video3",
+					resolution: "1920x1080",
+					framerate: 30,
+				});
+			},
+		);
+
+		test("but HDMI for the size it had, whatever signal it has now", async () => {
+			await onAirWith(undefined, "1080p");
+			await stop();
+			await save({ source: "video7" });
+			await save({ resolution: "1080p", framerate: 30 });
+			expect(await start()).toMatchObject({ success: true });
+			// The real engine opens HDMI in its signal and takes every size.
+			stream.peer.handleStart((_params, answer) => answer());
+			const low = hdmiInput(7);
+			const caps = [cap(1280, 720, "30/1", "video/x-raw")];
+			await plug(main(1), large(3), {
+				...low,
+				caps,
+				modes: [{ media_type: "video/x-raw", pipeline_kind: "hdmi", caps }],
+			} as typeof low);
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video7", ...HDMI]);
+		});
+
+		test("after a switch there and back, when it has lost its format meanwhile", async () => {
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			await plug(main(1), small(4));
+			await plug(main(1), withoutMjpeg(3), small(4));
+			switchTo("video3");
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...H264_1080]);
+		});
+
+		test.each([
+			["a Start", () => start()],
+			["an automatic Start", () => autoStartStream()],
+		] as const)(
+			"and %s does too, when it has lost its format meanwhile",
+			async (_which, again) => {
+				await onAirWith("mjpeg", "2160p");
+				switchTo("video4");
+				await plug(main(1), small(4));
+				await plug(main(1), withoutMjpeg(3), small(4));
+				switchTo("video3");
+				await stop();
+
+				await again();
+				expect(asked()).toEqual(["video3", ...H264_1080]);
+				expect(getIsStreaming()).toBe(true);
+			},
+		);
+
+		test("in its own format, when it lists another one first", async () => {
+			const h265First = sized(
+				"LARGE",
+				"5-6",
+				[
+					["uvc_h265", "video/x-h265"],
+					[2160, 1080],
+				],
+				[["uvc_h264", H264], [1080]],
+			);
+			const huge = sized("HUGE", "5-9", [["uvc_h264", H264], [2160]]);
+			await onAirWith(undefined, "1080p");
+			await plug(main(1), h265First(3), huge(8));
+			switchTo("video8");
+			stream.peer.handleChange((_params, reply) => reply("applied"));
+			expect(
+				await save({ resolution: "2160p", apply_now: true }),
+			).toMatchObject({ configChange: { result: "applied" } });
+			switchTo("video3");
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...H264_1080]);
+		});
+
+		test("as it was launched, when the engine lists its sizes without their formats", async () => {
+			await onAirWith("mjpeg", "2160p");
+			const { modes: _byFormat, ...flat } = large(3);
+			await plug(main(1), flat as (typeof plugged)[number]);
+			stream.peer.handleStart((_params, answer) => answer());
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...AS_LAUNCHED]);
+		});
+
+		test("in the default format it has now, when it has lost the one of its launch", async () => {
+			const mjpegOnly = (number: number) => {
+				const row = sized("LARGE", "5-6", [
+					["mjpeg", MJPEG],
+					[2160, 1080],
+				])(number);
+				return { ...row, kind: "mjpeg" } as typeof row;
+			};
+			await onAirWith(undefined, "1080p");
+			await plug(main(1), mjpegOnly(3));
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", "usb_mjpeg", undefined, "1920x1080"]);
+
+			const both = sized(
+				"LARGE",
+				"5-6",
+				[["uvc_h264", H264], [720]],
+				[["mjpeg", MJPEG], [1080]],
+			);
+			await plug(main(1), both(3));
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", "usb_mjpeg", undefined, "1920x1080"]);
+		});
 
 		test("after a switch and an Apply of a camera", async () => {
 			const both = sized(
