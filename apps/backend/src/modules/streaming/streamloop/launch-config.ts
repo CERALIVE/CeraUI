@@ -16,8 +16,10 @@ import {
 	expectBack,
 	getEngineDeviceCache,
 	getSourcesMessage,
+	hasMoved,
 	identifySecondCamera,
 	isComingBack,
+	locateCamera,
 	locateMainCamera,
 	locateSecondCamera,
 	modelName,
@@ -98,7 +100,8 @@ const chosenCameras = ({
 /**
  * Ask the engine where the chosen cameras are. One that was just closed or plugged in
  * again is there before its discovery lists it, and an idle engine tells nobody when it
- * does. So it is asked again until it lists them, or all that CeraUI had for them.
+ * does. So it is asked again until it lists them, or all that CeraUI had for them, and
+ * none under a number the kernel has given it no more (`hasMoved`).
  * With `insist` also when it does not answer, and then no question goes on longer than
  * that: a restoration has one attempt. Returns whether there is a new list.
  */
@@ -127,9 +130,10 @@ async function askForCameras(
 		if (!answered && !insist) return false;
 		const listed = getSourcesMessage().sources;
 		const settled =
-			chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
-			(there.every(({ input_id: id }) => engineLists({ id }, listed)) &&
-				!chosen.some(({ stableId }) => isComingBack(stableId)));
+			!chosen.some(({ stableId }) => hasMoved(stableId)) &&
+			(chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
+				(there.every(({ input_id: id }) => engineLists({ id }, listed)) &&
+					!chosen.some(({ stableId }) => isComingBack(stableId))));
 		if (answered && settled) return true;
 		if (asked === LISTING_ASKS || performance.now() >= until) {
 			for (const { stableId } of chosen) stopExpecting(stableId);
@@ -157,14 +161,18 @@ async function answeredBy(
 
 /**
  * Know from the engine where the chosen cameras are, for a Start somebody tapped. Its
- * last list usually says so, and then nothing is asked. Returns whether it is known.
+ * last list usually says so and the kernel agrees, and then nothing is asked. Returns
+ * whether it is known.
  */
 export async function confirmChosenCameras(
 	config: ChosenCameras,
 	sources: readonly StreamSource[],
 ): Promise<boolean> {
 	const confirmed = chosenCameras(config).every(
-		(camera) => !isComingBack(camera.stableId) && engineLists(camera, sources),
+		(camera) =>
+			!isComingBack(camera.stableId) &&
+			engineLists(camera, sources) &&
+			!hasMoved(camera.stableId),
 	);
 	return confirmed || askForCameras(config);
 }
@@ -223,6 +231,15 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 			"capture_source_unavailable",
 			located === undefined ? SOURCE_TAKEN_OVER_ERROR : SOURCE_LOST_ERROR,
 		),
+	);
+}
+
+/** Whether a chosen camera has another number by now than `config` has for it. */
+export function camerasMoved(config: ChosenCameras): boolean {
+	const { sources } = getSourcesMessage();
+	return chosenCameras(config).some(
+		({ id, stableId }) =>
+			hasMoved(stableId) || locateCamera(id, stableId, sources) !== id,
 	);
 }
 

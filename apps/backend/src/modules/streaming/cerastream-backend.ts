@@ -1231,6 +1231,7 @@ export class CerastreamBackend implements StreamingBackend {
 								)?.id ?? input.input_id,
 						}));
 						opts.assertRelaySelection?.();
+						opts.assertCamerasStay?.();
 						const bound =
 							attempt && this.boundStream?.id === attempt.attempt_id
 								? this.boundStream
