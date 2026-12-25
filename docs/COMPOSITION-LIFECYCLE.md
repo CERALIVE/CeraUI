@@ -148,7 +148,10 @@ and the restoration marker carry it with no field of their own.
   ([contract](../apps/backend/docs/agents/a-live-node-path-is-not-proof-of-the-operator-s-device.md#two-cameras-with-one-identity-partial--host-tested-no-board)).
 - A layout saved by an older CeraUI has no identity. Its first confirmed Start
   that somebody tapped saves the one it showed (`noteStreamedSecondCamera`). A
-  launch nobody pressed does not: another camera may have the number by then.
+  launch nobody pressed does not: another camera may have the number by then. If
+  the main camera has it, or nobody, the main camera runs alone. The notice then
+  names the camera that had the number, or the number itself when it can have been
+  one of several.
 
 Proof: `second-camera-renumber.test.ts` (real saves, Starts, live edits, hotplug,
 a profile restart and a restoration against a socket engine that knows only the

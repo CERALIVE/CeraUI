@@ -222,9 +222,10 @@ beforeEach(async () => {
 			return refuse("no_signal", {
 				capture_causes: [{ device: String(mainId), cause: "no_signal" }],
 			});
-		if (!open(params)) {
+		const device = second(params)?.secondary_input_id;
+		// One camera cannot be both.
+		if (!open(params) || device === mainId) {
 			const cause = "secondary-unavailable";
-			const device = second(params)?.secondary_input_id;
 			return refuse(cause, { capture_causes: [{ device, cause }] });
 		}
 		mainOnAir.push(nameOf(mainId));
@@ -817,13 +818,17 @@ describe("a profile changed while the main camera is away", () => {
 
 describe("a launch nobody tapped, without the second camera", () => {
 	/** The main camera is on air alone, once, and the operator knows why. */
-	const mainAlone = async (before: string[] = []) => {
+	const mainAlone = async (
+		before: string[] = [],
+		id = "video1",
+		message = LEFT_OUT,
+	) => {
 		expect(mainOnAir).toEqual([...before.map(() => "MAIN"), "MAIN"]);
 		expect(onAir).toEqual([...before, undefined]);
 		expect(startNotices()).toEqual([]);
 		expect(await saved()).toMatchObject(LAYOUT);
-		mainIsLive();
-		expect([...shown.values()]).toEqual([LEFT_OUT]);
+		mainIsLive(id);
+		expect([...shown.values()]).toEqual([message]);
 	};
 	/** As an older CeraUI saved it. */
 	const layoutWithoutIdentity = () =>
@@ -868,6 +873,42 @@ describe("a launch nobody tapped, without the second camera", () => {
 
 		await autoStartStream();
 		await mainAlone();
+	});
+
+	describe("an automatic start with a layout without an identity, whose camera has another number now", () => {
+		const startsWith = async (...cameras: typeof plugged) => {
+			await ceraUiRestarts();
+			plugged = cameras;
+			await autoStartStream();
+		};
+		beforeEach(() => {
+			layoutWithoutIdentity();
+		});
+
+		test("names it, until the operator puts it on air", async () => {
+			await startsWith(main(1), inset(5));
+			await mainAlone();
+
+			mainIsLive("video5");
+			expect([...shown.values()]).toEqual([]);
+		});
+
+		test("does not name the main camera, which had the number before", async () => {
+			await plug(main(2), inset(1));
+			await startsWith(main(1), inset(5));
+			await mainAlone();
+		});
+
+		test("goes ahead when the main camera has the number", async () => {
+			await startsWith(main(2), inset(1));
+			await mainAlone([], "video2");
+		});
+
+		test("names the number when it can have been one of several cameras", async () => {
+			await plug(main(1), other(2));
+			await startsWith(main(1), other(3), inset(5));
+			await mainAlone([], "video1", LEFT_OUT.replace("INSET", "video2"));
+		});
 	});
 
 	test("an automatic start does not leave out a camera only because it has no list yet", async () => {

@@ -487,7 +487,10 @@ async function defaultLaunch(
 						);
 					}
 					if (secondAway && admittedConfig.composition !== undefined)
-						noteSecondCameraLeftOut(admittedConfig.composition);
+						noteSecondCameraLeftOut(
+							admittedConfig.composition,
+							admittedConfig.source,
+						);
 				})(),
 			);
 		},

@@ -120,19 +120,21 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 /**
  * The layout a launch sends, its second camera by the number it has now;
  * `undefined` when that camera is away and another one has its number. The engine
- * refuses a layout whose second camera is not there, so a launch nobody tapped
- * leaves that one out too. A layout without an identity runs the camera at its
- * number, so the launch record names that one.
+ * refuses a layout whose second camera is not there or is the main one, so a launch
+ * nobody tapped leaves that one out too. A layout without an identity runs the
+ * camera at its number, so the launch record names that one.
  */
 export function resolveLaunchComposition(
 	composition: SavedComposition,
+	mainId: string | undefined,
 ): SavedComposition | undefined {
 	const { sources } = getSourcesMessage();
 	const located =
 		composition.secondary_stable_id === undefined
 			? identifySecondCamera(composition, sources)
 			: locateSecondCamera(composition, sources);
-	return nobodyTapped() && !isListed(located?.secondary_input_id, sources)
+	const id = located?.secondary_input_id;
+	return nobodyTapped() && (id === mainId || !isListed(id, sources))
 		? undefined
 		: located;
 }

@@ -256,7 +256,7 @@ export async function startStream(
 	if (second !== undefined) {
 		// A pressed Start was refused at the press. A launch nobody pressed keeps the
 		// main camera, as a restoration does, and never another camera beside it.
-		config.composition = resolveLaunchComposition(second);
+		config.composition = resolveLaunchComposition(second, config.source);
 		if (config.composition === undefined)
 			logger.warn(
 				"startStream: the second camera is away; starting the main camera alone",
@@ -543,7 +543,7 @@ export async function startStream(
 		);
 		noteConfirmedLaunchSource(dispatched);
 		if (second !== undefined && config.composition === undefined)
-			noteSecondCameraLeftOut(second);
+			noteSecondCameraLeftOut(second, config.source);
 		recordAcceptedStreamProfile(dispatchedProfile);
 	} catch (error) {
 		await transaction.rollback();

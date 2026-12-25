@@ -168,15 +168,33 @@ function longStandby(): void {
 /**
  * A stream that started by itself runs without its layout's second camera, which
  * is away. The next status frame tells the operator, by the name the camera had
- * when it was last plugged in. A layout without an identity has only its number.
+ * when it was last plugged in.
+ *
+ * A layout without an identity has only a number, and cameras trade those. It means
+ * the camera that has the number or else the only one that had it, never the main one.
+ * When it can be one of several, the number is all there is to tell.
  */
-export function noteSecondCameraLeftOut(layout: SavedComposition): void {
-	const id =
-		layout.secondary_stable_id && currentStableId(layout.secondary_stable_id);
-	const name = getConfig().last_seen_devices?.find((d) =>
-		id ? d.stableId === id : d.id === layout.secondary_input_id,
-	)?.displayName;
-	leftOut = name ? { layout, name } : undefined;
+export function noteSecondCameraLeftOut(
+	layout: SavedComposition,
+	mainId: string | undefined,
+): void {
+	const { secondary_input_id: id, secondary_stable_id: stableId } = layout;
+	const seen = getConfig().last_seen_devices ?? [];
+	if (stableId !== undefined) {
+		const saved = currentStableId(stableId);
+		const name = seen.find((d) => d.stableId === saved)?.displayName;
+		leftOut = name ? { layout, name } : undefined;
+		return;
+	}
+	const others = seen.filter((d) => d.id !== mainId);
+	const had = others.filter((d) => d.previousIds?.includes(id));
+	const camera =
+		others.find((d) => d.id === id) ?? (had.length === 1 ? had[0] : undefined);
+	leftOut = {
+		// Its identity tells when the operator puts it on air.
+		layout: { ...layout, secondary_stable_id: camera?.stableId },
+		name: camera?.displayName ?? id,
+	};
 }
 
 /** An absent capture block in a live partial frame is not recovery evidence. */
