@@ -83,6 +83,7 @@ import {
 	deviceStableId,
 	hasTwin,
 	usbPort,
+	usbPortOfNumber,
 } from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
@@ -1166,42 +1167,58 @@ export function identifySecondCamera(
 
 /**
  * The number a camera has now; `undefined` when it is away and another one has its
- * number. A camera that is away keeps its number, and the engine refuses it.
+ * number. A camera that is away keeps its number, and the engine refuses it. Until the
+ * engine lists a camera there, only its USB port tells whether it is another one.
  */
 function locateCamera(
 	saved: string,
 	stableId: string,
 	sources: readonly StreamSource[],
 ): string | undefined {
+	const { last_seen_devices: seen } = getConfig();
 	const { id, takenOver } = resolveSourceIdentityDetailed(
 		saved,
 		sources.filter((s) => s.lost !== true),
-		getConfig().last_seen_devices,
+		seen,
 		stableId,
 	);
-	return takenOver ? undefined : id;
+	if (takenOver) return undefined;
+	if (engineLists({ id }, sources)) return id;
+	const known = seen?.find((d) => d.stableId === currentStableId(stableId));
+	const port = usbPortOfNumber(id);
+	return port !== undefined &&
+		known?.usbPort !== undefined &&
+		port !== known.usbPort
+		? undefined
+		: id;
 }
 
-/** A launch's config with its main camera located, see {@link locateCamera}. */
+/**
+ * A launch's config with its main camera located, see {@link locateCamera}. It always
+ * names that camera to the engine, which opens the first one it has when a Start names
+ * none: `selected_video_input` can be empty (`reconcileSelectedInput`) while the
+ * camera is still the chosen source.
+ */
 export function locateMainCamera<
 	T extends Partial<
 		Pick<RuntimeConfig, "source" | "source_stable_id" | "selected_video_input">
 	>,
 >(config: T, sources: readonly StreamSource[]): T | undefined {
 	const { source: saved, source_stable_id: stableId } = config;
-	if (saved === undefined || stableId === undefined) return config;
-	const id = locateCamera(saved, stableId, sources);
-	if (id === undefined) return undefined;
-	return id === saved
-		? config
-		: {
-				...config,
-				source: id,
-				...(config.selected_video_input === saved && {
-					selected_video_input: id,
-				}),
-			};
+	if (saved === undefined || (stableId === undefined && !wasCamera(saved)))
+		return config;
+	const id =
+		stableId === undefined ? saved : locateCamera(saved, stableId, sources);
+	return id === undefined
+		? undefined
+		: { ...config, source: id, selected_video_input: id };
 }
+
+/** Whether a source is a camera, also one that is away or was saved without an identity. */
+const wasCamera = (source: string): boolean =>
+	(getConfig().last_seen_devices ?? []).some((device) =>
+		remembersNodePath(device, source),
+	);
 
 /**
  * Whether the saved main camera is listed now, by its identity: its number alone may

@@ -137,8 +137,18 @@ chosen one, or the launch failed.
   a Start whose camera the engine does not list. A profile restart does
   not: its stream has just closed the camera, and after a Stop the engine lists a
   libuvc camera again only once discovery has it back.
-- **A second camera that is not listed is left out of a launch nobody tapped**, see
+- **Until the engine lists a number, only the kernel tells who has it.** A launch that
+  sends such a number first compares the USB port it is on with the saved one
+  (`usbPortOfNumber`). Another port means another camera. The name is not compared,
+  because the kernel's and the engine's can differ for one camera.
+- **A second camera is left out of a launch nobody tapped only once the engine has
+  refused it**, or when another camera has its number, see
   [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
+- **Every launch names its camera.** The engine opens the first one it lists when a
+  Start names none. `reconcileSelectedInput` clears `selected_video_input` when the
+  first device check of a stream misses the camera, and the source stays. So
+  `locateMainCamera` sets the number from the source, also for a camera that was saved
+  without an identity: `last_seen_devices` knows that a source was a camera.
 - **An automatic start waits for the camera first**, up to 60 s, because it can come up
   after CeraUI. `mainCameraListed` takes only a row with the saved identity: a hotplug
   can show the number before the engine says which camera has it. See

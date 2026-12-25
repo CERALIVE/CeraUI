@@ -17,6 +17,8 @@ import {
 	SOURCE_ORIENTATION_FEATURE,
 	type StartParams,
 } from "@ceraui/cerastream";
+import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";
+import { readEngineStatus } from "./engine-status-snapshot.ts";
 import type { LaunchProof } from "./stream-launch-proof.ts";
 import type { EngineWrite } from "./stream-launch-record.ts";
 
@@ -94,6 +96,23 @@ export async function negotiateStart(
 type Connect = () => Promise<CerastreamClient>;
 type Reservation = Exclude<EngineWrite, { mode: "legacy" }>;
 
+/**
+ * Whether the engine says that this Start has ended and that it holds nothing. One that
+ * it refused is gone by the time it can be cancelled.
+ */
+async function endedAsReleased(
+	client: CerastreamClient,
+	{ attempt_id }: CancelStart,
+): Promise<boolean> {
+	const status = await readEngineStatus(client, ENGINE_STATE_RECONCILE_TIMEOUT);
+	return (
+		status?.state === "idle" &&
+		status.vacant === true &&
+		status.last_end?.stream_id === attempt_id &&
+		status.last_end.outcome === "released"
+	);
+}
+
 async function cancelScopedStart(
 	client: CerastreamClient,
 	attempt: CancelStart,
@@ -113,7 +132,12 @@ async function cancelScopedStart(
 			error.code === RPC_ERROR_NUMERIC[missing] &&
 			error.dataCode === missing
 		)
-			return preDispatch && client.hello.instance_id !== undefined;
+			return (
+				client.hello.instance_id !== undefined &&
+				(preDispatch ||
+					(features.includes(LIFECYCLE_AUTHORITY_FEATURE) &&
+						(await endedAsReleased(client, attempt))))
+			);
 		throw error;
 	}
 }
