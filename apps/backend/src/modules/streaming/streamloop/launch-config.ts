@@ -4,6 +4,7 @@ import {
 	type StreamSource,
 } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
+import { getConfig } from "../../config.ts";
 import {
 	buildAutoLaunchConfig,
 	resolveAutoAsrcFromLiveState,
@@ -11,10 +12,13 @@ import {
 } from "../auto-audio.ts";
 import { defaultFetchEngineDevices } from "../capabilities.ts";
 import {
+	engineLists,
+	getEngineDeviceCache,
 	getSourcesMessage,
 	identifySecondCamera,
 	locateMainCamera,
 	locateSecondCamera,
+	modelName,
 	SOURCE_LOST_ERROR,
 	SOURCE_TAKEN_OVER_ERROR,
 	tryRefreshEngineDeviceCache,
@@ -63,28 +67,90 @@ async function refreshLaunchCameras(): Promise<boolean> {
 	return false;
 }
 
+/** Between two questions, and how many: 2 s, as long as the engine waits at a Start. */
+const LISTING_PAUSE_MS = 200;
+const LISTING_ASKS = 11;
+
+type ChosenCameras = Pick<
+	RuntimeConfig,
+	"source" | "source_stable_id" | "composition"
+>;
+
+/** The chosen cameras that were saved with an identity. */
+const chosenCameras = ({
+	source,
+	source_stable_id,
+	composition,
+}: ChosenCameras): { id: string; stableId: string }[] =>
+	[
+		[source, source_stable_id],
+		[composition?.secondary_input_id, composition?.secondary_stable_id],
+	].flatMap(([id, stableId]) =>
+		id === undefined || stableId === undefined ? [] : [{ id, stableId }],
+	);
+
+/**
+ * Ask the engine where the chosen cameras are. One that was just closed or plugged in
+ * again is there before its discovery lists it, and an idle engine tells nobody when it
+ * does. So it is asked again until it lists them, or all that CeraUI had for them.
+ */
+async function askForCameras(config: ChosenCameras): Promise<boolean> {
+	const chosen = chosenCameras(config);
+	const models = (getConfig().last_seen_devices ?? [])
+		.filter((seen) =>
+			chosen.some((camera) => camera.stableId === seen.stableId),
+		)
+		.map((seen) => modelName(seen.displayName));
+	// Not the source list: that has no row for a camera only the scan has seen so far.
+	// The scan also sees devices that are no cameras, and the engine never lists those.
+	const there = getEngineDeviceCache().filter(
+		(device) =>
+			models.includes(modelName(device.display_name)) ||
+			chosen.some(({ id }) => id === device.input_id),
+	);
+	for (let asked = 1; ; asked++) {
+		if (!(await refreshLaunchCameras())) return false;
+		const listed = getSourcesMessage().sources;
+		const settled =
+			chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
+			there.every(({ input_id: id }) => engineLists({ id }, listed));
+		if (settled || asked === LISTING_ASKS) return true;
+		await Bun.sleep(LISTING_PAUSE_MS);
+	}
+}
+
+/**
+ * Know from the engine where the chosen cameras are, for a Start somebody tapped. Its
+ * last list usually says so, and then nothing is asked. Returns whether it is known.
+ */
+export async function confirmChosenCameras(
+	config: ChosenCameras,
+	sources: readonly StreamSource[],
+): Promise<boolean> {
+	const confirmed = chosenCameras(config).every((camera) =>
+		engineLists(camera, sources),
+	);
+	return confirmed || askForCameras(config);
+}
+
 /** Whether this launch came by itself, so nobody is there to try it again. */
 function nobodyTapped(): boolean {
 	const origin = currentLaunchOrigin();
 	return origin === "autostart" || origin === "set-profile";
 }
 
-const isListed = (
-	inputId: string | undefined,
-	sources: readonly StreamSource[],
-): boolean => sources.some(({ id, lost }) => id === inputId && lost !== true);
-
 /**
  * What a launch runs, its main camera by the number it has now.
  *
  * A launch nobody tapped can come before CeraUI has the camera list, or right after
  * an engine restart, and CeraUI's own scan sees numbers but not cameras. So it asks
- * the engine first. The second camera is looked up later, from the same list.
+ * the engine first, and a tapped one does when the engine has not confirmed the
+ * chosen cameras. The second one is looked up later, from the same list.
  *
- * A Start never runs another camera in the place of the chosen one, and an automatic
- * one does not send a camera that is not listed. A restart does: its stream has just
- * closed that camera, and the engine can take a moment to list it again. A
- * restoration goes on with what is there: its stream was live.
+ * A Start never runs another camera in the place of the chosen one, and does not send
+ * a camera the engine does not list. A restart does: its stream has just closed that
+ * camera, and the engine can take a moment to list it again. A restoration goes on
+ * with what is there: its stream was live.
  */
 export async function resolveLaunchSource<T extends RuntimeConfig>(
 	config: T,
@@ -92,10 +158,15 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 ): Promise<T> {
 	const origin = currentLaunchOrigin();
 	const restoring = origin === "restoration";
-	const asks =
-		(config.source_stable_id ?? config.composition) !== undefined &&
-		(restoring || nobodyTapped());
-	if (asks && !(await refreshLaunchCameras()) && !restoring)
+	const known = getSourcesMessage().sources;
+	const identified =
+		(config.source_stable_id ?? config.composition) !== undefined;
+	let answered = true;
+	if (restoring) answered = !identified || (await refreshLaunchCameras());
+	else if (!nobodyTapped())
+		answered = await confirmChosenCameras(config, known);
+	else if (identified) answered = await askForCameras(config);
+	if (!answered && !restoring)
 		throw new StreamStartFailure(
 			typedStartFailure(attemptId, "connect", "engine_unavailable"),
 		);
@@ -103,9 +174,9 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const located = locateMainCamera(config, sources);
 	if (restoring) return located ?? config;
 	const gone =
-		origin === "autostart" &&
+		origin !== "set-profile" &&
 		config.source_stable_id !== undefined &&
-		!isListed(located?.source, sources);
+		!engineLists({ id: located?.source }, sources);
 	if (located !== undefined && !gone) return located;
 	throw new StreamStartFailure(
 		typedStartFailure(
@@ -134,7 +205,7 @@ export function resolveLaunchComposition(
 			? identifySecondCamera(composition, sources)
 			: locateSecondCamera(composition, sources);
 	const id = located?.secondary_input_id;
-	return nobodyTapped() && (id === mainId || !isListed(id, sources))
+	return nobodyTapped() && (id === mainId || !engineLists({ id }, sources))
 		? undefined
 		: located;
 }
