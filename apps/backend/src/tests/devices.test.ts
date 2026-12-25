@@ -461,6 +461,45 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 			expect(shown).toEqual([...LOST, ...DETECTED]);
 		});
 
+		describe("one with a twin, under another number", () => {
+			beforeEach(async () => {
+				getConfig().twin_cameras = { [twins]: "fc880000.usb-1" };
+				const [first, other] = [1, 3].map((n) => `${twins}@fc880000.usb-${n}`);
+				getConfig().last_seen_devices = [
+					remembered(first ?? "", other ?? ""),
+					remembered(other ?? "", first ?? ""),
+				];
+				await start(twin(1, 1), twins);
+			});
+
+			test("is detected again, and lost again from there", async () => {
+				await scan(second(1), twin(9, 4));
+				await scan(second(1), twin(9, 4));
+				expect(shown).toEqual([...LOST, ...DETECTED]);
+				await scan(second(1));
+				expect(shown).toEqual([...LOST, ...DETECTED, ...LOST]);
+			});
+
+			test("but its twin is not the main one", async () => {
+				await scan(second(1), twin(9, 3));
+				expect(shown).toEqual(LOST);
+			});
+
+			test("still has to be chosen again there", async () => {
+				const clearSelectedVideoInput = mock(() => undefined);
+				const { getEngineDevices: _listed, ...deps } = makeDeps({
+					getSelectedVideoInput: () => "/dev/video1",
+					clearSelectedVideoInput,
+				});
+				const restarted = createDeviceRegistry(deps);
+				listed = null;
+				await restarted.rescan();
+				listed = [second(2), twin(9, 4)];
+				await restarted.rescan();
+				expect(clearSelectedVideoInput).toHaveBeenCalledTimes(1);
+			});
+		});
+
 		test("another one that was plugged in with it is not", async () => {
 			getConfig().last_seen_devices = [
 				remembered(`${model}@${inPort(4)}`, `${model}@${inPort(1)}`),

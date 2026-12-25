@@ -49,6 +49,7 @@ import { getAudioDevices } from "./audio.ts";
 import {
 	currentStableId,
 	deviceStableId,
+	hasTwin,
 	isSameCamera,
 } from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
@@ -368,18 +369,23 @@ function defaultClearSelectedVideoInput(): void {
 	saveConfig();
 }
 
+/** The saved identity of the camera on this number, if that is the chosen one. */
+function chosenIdentity(inputId: string | undefined): string | undefined {
+	const { source, source_stable_id: saved } = getConfig();
+	return saved && source === inputId ? currentStableId(saved) : undefined;
+}
+
+/** The identity of a listed camera. Its microphone has the same one. */
+const videoIdentity = (device: CaptureDevice): string | undefined =>
+	device.media_class === "video" ? deviceStableId(device) : undefined;
+
 /**
  * The selected source by its identity: another camera can have had its number before, or
  * have it now. Without an identity, the last camera seen on the number.
  */
 function defaultRememberedDeviceKind(inputId: string): DeviceKind | undefined {
-	const {
-		source,
-		source_stable_id: saved,
-		last_seen_devices: seen = [],
-	} = getConfig();
-	const stableId =
-		saved && source === inputId ? currentStableId(saved) : undefined;
+	const { last_seen_devices: seen = [] } = getConfig();
+	const stableId = chosenIdentity(inputId);
 	const remembered =
 		(stableId && seen.find((d) => d.stableId === stableId)) ||
 		seen.find((d) => d.id === inputId) ||
@@ -432,8 +438,9 @@ function defaultDeps(): DeviceRegistryDeps {
  * identity goes by its number. For one that has an identity, a device on its number
  * that has none tells nothing: CeraUI's own scan never knows which camera it sees.
  * Nor does its absence there when the engine takes it from the kernel (`hidden`).
- * In another USB port the selected one can have another identity. The engine takes it
- * back under its number only.
+ * In another USB port the selected one can have another identity (`isSameCamera`). The
+ * engine takes one without a serial back there under its old number only, and one that
+ * shares its serial with another camera under any number.
  */
 function videoPresence(
 	devices: readonly CaptureDevice[],
@@ -443,16 +450,14 @@ function videoPresence(
 	Parameters<typeof reportActiveVideoSource>[0],
 	"activeSourceId" | "presentSourceIds" | "activeSourceUnknown"
 > {
-	const { source, source_stable_id: saved } = getConfig();
-	const wanted =
-		saved && source === selected ? currentStableId(saved) : undefined;
+	const wanted = chosenIdentity(selected);
 	const active = wanted ?? selected;
 	const present = devices.map((device) => {
-		const { input_id: number, media_class } = device;
+		const { input_id: number } = device;
 		if (wanted === undefined && number === selected) return number;
-		const id = media_class === "video" ? deviceStableId(device) : undefined;
-		if (wanted && number === selected && isSameCamera(wanted, id))
-			return wanted;
+		const id = videoIdentity(device);
+		const isTakenBack = number === selected || hasTwin(wanted ?? "");
+		if (wanted && isTakenBack && isSameCamera(wanted, id)) return wanted;
 		return id || number;
 	});
 	const unknown =
@@ -516,13 +521,16 @@ export function createDeviceRegistry(
 	//
 	// A camera that is listed under another number is not absent. It can drop out just
 	// after Start and be back by this check, before the source list has moved the number.
+	// In another USB port one with a twin has to be chosen again, so there it is absent.
 	function reconcileSelectedInput(engineDevices: CaptureDevice[]): void {
 		const selected = deps.getSelectedVideoInput();
 		if (!selected || captureWritePending()) return;
-		const camera = videoPresence(engineDevices, selected, false);
+		const chosen = chosenIdentity(selected);
 		if (
-			engineDevices.some((d) => d.input_id === selected) ||
-			camera.presentSourceIds.some((id) => id === camera.activeSourceId)
+			engineDevices.some(
+				(d) =>
+					d.input_id === selected || (chosen && videoIdentity(d) === chosen),
+			)
 		) {
 			unconfirmedAbsentSelection = undefined;
 			return;
