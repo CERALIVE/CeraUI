@@ -95,6 +95,8 @@ export interface DeviceRegistryDeps {
 		duration: number,
 		isPersistent: boolean,
 		isDismissable: boolean,
+		authedOnly: boolean,
+		key: string,
 	) => void;
 	broadcast: (type: string, data: unknown) => void;
 	// Fired on a video-device SET change, carrying the list this scan actually
@@ -483,9 +485,10 @@ export function createDeviceRegistry(
 		return buildDeviceList(named, deps.getAudioSources());
 	}
 
-	// A persisted operator selection that the engine's freshly-reported device
+	// A persisted `selected_video_input` that the engine's freshly-reported device
 	// list no longer contains is stale; clear it (never keep an invalid stale
-	// selection silently) and surface a broadcast + user-facing notification.
+	// number silently) and surface a broadcast + user-facing notification. Only the
+	// number goes: the chosen `source` stays, and names the camera at the next Start.
 	//
 	// EXCEPT for a kind that RELEASES its v4l2 node. This runs on the
 	// unreachable→reachable EDGE, and for a libuvc-driven camera that edge IS the
@@ -527,10 +530,12 @@ export function createDeviceRegistry(
 		deps.notify(
 			"video-input-reset",
 			"warning",
-			"Your selected video input is no longer available and has been cleared.",
+			"The selected source isn't available right now. Choose another source or check its settings, then try again.",
 			5,
 			false,
 			true,
+			true,
+			"live.startFailed.source_unavailable",
 		);
 	}
 

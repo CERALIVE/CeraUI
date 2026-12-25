@@ -1168,13 +1168,19 @@ describe.each(Object.entries(CARDS))(
 				onDevicesChanged: () => undefined,
 				reportActiveVideoSource: () => undefined,
 				broadcast: () => undefined,
-				notify: () => undefined,
 			});
 			await plug(first);
 			await checks.rescan();
 			expect(getConfig().selected_video_input).toBeUndefined();
 			await plug(first, chosen);
 			await checks.rescan();
+		});
+
+		test("the operator hears that it is away, and it stays the chosen one", async () => {
+			expect(stream.raised.get("video-input-reset")).toBe(
+				"live.startFailed.source_unavailable",
+			);
+			expect(await source()).toBe("video1");
 		});
 
 		test("a changed profile has it on air", async () => {
