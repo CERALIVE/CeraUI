@@ -2073,6 +2073,28 @@ for (const [when, between] of [
 		}
 	});
 
+test("a second camera is still missing when another one is on air on the number it just had", async () => {
+	expect(await start()).toMatchObject({ success: true });
+	await plug(main(1), other(3));
+	expect(await engineDies()).toBe("recovered");
+	mainIsLive("video1", "video3");
+	expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+
+	await plug(main(1));
+	mainIsLive();
+	await plug(main(1), inset(3));
+	// Pulled again, and the other one is back before the next list.
+	mainIsLive("video1", "video3");
+	await plug(main(1), other(3));
+	mainIsLive("video1", "video3");
+	expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+
+	noteCaptureStatus(undefined, false);
+	expect(await engineDies()).toBe("recovered");
+	mainIsLive("video1", "video3");
+	expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+});
+
 test("a stream nobody tapped does not decide which camera an older layout means", async () => {
 	expect(await start()).toMatchObject({ success: true });
 	delete getConfig().composition?.secondary_stable_id;

@@ -99,7 +99,9 @@ in (`no_signal`), for the whole stream. So:
   without a saved identity there is no name, and no warning. The warning ends for good
   when that camera is on air (`isLeftOutOnAir`), as the main picture or not. That is told
   by its identity: two of one model can have the same name. In another USB port it counts
-  once the layout has it there. After that it is a camera like any other, and a later
+  once the layout has it there. The list can be from before another camera got its number.
+  So the warning is only hidden until a list asked for after the number went on air has the
+  camera there (`isListedSinceLive`). After that it is a camera like any other, and a later
   loss gives a warning and an event. The warning also ends for good when a layout with
   another second camera goes on air: the missing one is for the next stream if it is saved
   again. Nor is there a warning while the saved layout has another second camera or is
