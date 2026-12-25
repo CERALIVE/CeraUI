@@ -13,7 +13,8 @@
  * device's ladder is the only thing that can judge the pairing. The first moment
  * the ladder is known is the first `sources` build, which is why this hangs off
  * `broadcastSources` beside `reconcileConfiguredSourceIdentity` rather than off
- * the config loader. A pick is the other moment (`fitDeviceModeToPick`).
+ * the config loader. The other moments are a pick (`fitDeviceModeToPick`) and a switch
+ * during a stream (`fitDeviceModeToSwitch`).
  *
  * WHICH CAMERA. Only the chosen one (`findSavedSource`). Another camera that got its
  * number says nothing about the saved size until the operator picks it.
@@ -28,9 +29,15 @@
  * covers the pathological case where a later ladder change re-invalidates it.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { orientationDeliverable, type StreamSource } from "@ceraui/rpc";
+import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { getConfig, saveConfig } from "../config.ts";
-import { notificationBroadcast } from "../ui/notifications.ts";
+import {
+	notificationBroadcast,
+	notificationRemove,
+} from "../ui/notifications.ts";
+import { launchedStreamToken } from "./armed-stream-marker.ts";
 import { clampPersistedDeviceMode } from "./device-mode-guard.ts";
 import { findSavedSource } from "./sources.ts";
 
@@ -62,9 +69,45 @@ export function resetPersistedDeviceModeClamp(): void {
  * The operator has picked a camera. The saved size is still the one for the camera before,
  * so one that this camera cannot do is adjusted now, and said again.
  */
-export function fitDeviceModeToPick(sources: readonly StreamSource[]): void {
+export function fitDeviceModeToPick(sources: readonly StreamSource[]): boolean {
 	notified = false;
-	reconcilePersistedDeviceMode(sources);
+	return reconcilePersistedDeviceMode(sources);
+}
+
+type SavedSize = Pick<RuntimeConfig, "resolution" | "framerate">;
+
+/** The saved size that the last switch adjusted, in the stream it was made in. */
+let adjusted:
+	| {
+			readonly stream: number;
+			readonly from: SavedSize;
+			readonly to: SavedSize;
+	  }
+	| undefined;
+
+/**
+ * The operator has switched to another camera during a stream. That is a pick too, but the
+ * next switch often goes back. So the size is always fitted from the one before the first
+ * switch, unless another one was saved since. The caller saves the config.
+ */
+export function fitDeviceModeToSwitch(sources: readonly StreamSource[]): void {
+	const config = getConfig();
+	const stream = launchedStreamToken();
+	const size = (): SavedSize => ({
+		resolution: config.resolution,
+		framerate: config.framerate,
+	});
+	const before =
+		adjusted?.stream === stream && isDeepStrictEqual(adjusted.to, size())
+			? adjusted
+			: undefined;
+	Object.assign(config, before?.from);
+	const from = size();
+	adjusted = fitDeviceModeToPick(sources)
+		? { stream, from, to: size() }
+		: undefined;
+	if (before !== undefined && adjusted === undefined)
+		notificationRemove(CLAMPED_MODE_NOTIFICATION);
 }
 
 // A reused node (or a scan missing identity) cannot judge the saved camera.

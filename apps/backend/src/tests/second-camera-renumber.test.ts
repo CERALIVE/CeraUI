@@ -22,6 +22,7 @@ import { call } from "@orpc/server";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
 import { AUTOSTART_CAMERA_TIMEOUT } from "../helpers/timing-constants.ts";
 import { getConfig, getConfigFilePath, saveConfig } from "../modules/config.ts";
+import * as configSaves from "../modules/config-save-listeners.ts";
 import {
 	handleSetProfile,
 	resetSetProfile,
@@ -30,6 +31,7 @@ import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts"
 import {
 	followLiveAudio,
 	pinLaunchedAudio,
+	readArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
 import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
@@ -46,6 +48,7 @@ import {
 } from "../modules/streaming/devices.ts";
 import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
 import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
+import { CLAMPED_MODE_NOTIFICATION } from "../modules/streaming/persisted-mode-clamp.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
 import { DEFAULT_START_RETRY_POLICY } from "../modules/streaming/start-failure-taxonomy.ts";
@@ -58,6 +61,7 @@ import {
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
 import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
+import * as notifications from "../modules/ui/notifications.ts";
 import { defaultPreviewProxyDeps } from "../modules/ui/preview-proxy.ts";
 import {
 	applySwitchInputFollow,
@@ -4484,6 +4488,112 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			});
 			expect(getConfig()).toMatchObject({ resolution: "2160p" });
 		}
+	});
+
+	describe("a switch during a stream", () => {
+		const medium = sized("MEDIUM", "5-8", [
+			["uvc_h264", H264],
+			[1080, 720],
+		]);
+		const switchTo = (id: string) =>
+			applySwitchInputFollow(id, { success: true, active_input: id });
+		const isTold = () => stream.raised.has(CLAMPED_MODE_NOTIFICATION);
+		beforeEach(() => {
+			spyOn(notifications, "notificationRemove").mockImplementation(
+				(name) => stream.raised.delete(name) as never,
+			);
+		});
+		const startsAgainWith = async (input_id: string, resolution: string) => {
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect(stream.peer.starts().at(-1)?.params).toMatchObject({
+				input_id,
+				resolution,
+			});
+		};
+		const goLive = async (...format: Parameters<typeof choose>) => {
+			await choose(...format);
+			await plug(main(1), large(3), small(4), medium(5));
+			expect(await start()).toMatchObject({ success: true });
+		};
+
+		test.each(FORMATS)(
+			"to a smaller one fits the size, %s, and the next Start asks for it",
+			async (_case, ...format) => {
+				await goLive(...format);
+
+				switchTo("video4");
+				expect(getConfig()).toMatchObject({
+					source: "video4",
+					resolution: "720p",
+				});
+				expect(isTold()).toBe(true);
+				await startsAgainWith("video4", "1280x720");
+			},
+		);
+
+		test("to a smaller one that took the number of the one on air fits it too", async () => {
+			await goLive("mjpeg", "2160p");
+			await plug(main(1));
+			await plug(main(1), small(3));
+			expect(getConfig()).toMatchObject({ resolution: "2160p" });
+
+			switchTo("video3");
+			await startsAgainWith("video3", "1280x720");
+		});
+
+		test("and back has the size from before again, without the notice", async () => {
+			await goLive(undefined, "1080p");
+			switchTo("video4");
+
+			switchTo("video3");
+			const size = { resolution: "1080p", framerate: 30 };
+			expect(getConfig()).toMatchObject(size);
+			expect(await Bun.file(getConfigFilePath()).json()).toMatchObject(size);
+			expect(isTold()).toBe(false);
+			await startsAgainWith("video3", "1920x1080");
+		});
+
+		test("and on to a larger one has the closest size to the one from before", async () => {
+			await goLive("mjpeg", "2160p");
+			switchTo("video4");
+
+			switchTo("video5");
+			expect(getConfig()).toMatchObject({ resolution: "1080p" });
+			expect(isTold()).toBe(true);
+		});
+
+		test("and back keeps a size that was saved in between", async () => {
+			await goLive("mjpeg", "2160p");
+			switchTo("video5");
+			await save({ resolution: "720p" });
+
+			switchTo("video3");
+			expect(getConfig()).toMatchObject({ resolution: "720p" });
+		});
+
+		test("and back in the next stream keeps the size of that stream", async () => {
+			await goLive(undefined, "1080p");
+			switchTo("video4");
+			await startsAgainWith("video4", "1280x720");
+
+			switchTo("video3");
+			expect(getConfig()).toMatchObject({ resolution: "720p" });
+		});
+
+		test("is in the marker of the stream before it is in the settings file", async () => {
+			await goLive(undefined, "1080p");
+			const marked: (string | undefined)[] = [];
+			using _saves = spyOn(
+				configSaves,
+				"announceConfigSave",
+			).mockImplementation(() => {
+				marked.push(readArmedStreamMarker()?.config.source);
+			});
+
+			switchTo("video4");
+			expect(new Set(marked)).toEqual(new Set(["video4"]));
+		});
 	});
 
 	test("a pick changes no size that the new one can do", async () => {
