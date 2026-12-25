@@ -151,11 +151,12 @@ function resolveDeps(deps: DeviceModeGuardDeps | undefined): {
 /**
  * Whether an encode target is one the SELECTED source can actually deliver.
  *
- * The caller MUST pass the source being saved (`input.source ?? config.source`)
- * and the EFFECTIVE axes (`input.resolution ?? config.resolution`, same for
- * framerate) — a half-save that changes only the framerate is still a full
- * {resolution, framerate} pairing against the device, and checking the axes
- * independently is precisely the cross-product lie the contract forbids.
+ * The caller MUST pass the source being saved (`sourceOfSave`: none while another
+ * camera has the number of the saved one) and the EFFECTIVE axes
+ * (`input.resolution ?? config.resolution`, same for framerate) — a half-save that
+ * changes only the framerate is still a full {resolution, framerate} pairing
+ * against the device, and checking the axes independently is precisely the
+ * cross-product lie the contract forbids.
  */
 export function verifySaveDeviceMode(
 	target: DeviceModeTarget,

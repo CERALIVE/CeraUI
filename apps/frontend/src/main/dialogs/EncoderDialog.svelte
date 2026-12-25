@@ -167,7 +167,7 @@ import {
 	governingInputMode,
 	inputModeLabelKey,
 } from '$lib/streaming/capture-modes';
-import { isNewPick } from '$lib/streaming/effective-source';
+import { findChosenSource, isNewPick } from '$lib/streaming/effective-source';
 import { bitrateAwaitsShapeApply } from '$lib/streaming/encoderConfig';
 import {
 	automaticCodec,
@@ -428,13 +428,12 @@ $effect(() => {
 
 // ── Active source (read-only context) ──────────────────────────────────────────
 // The source is chosen in the Source section; this dialog only reflects it. The
-// active StreamSource (from `getSources()`, keyed by the persisted `config.source`)
+// active StreamSource (from `getSources()`, the one `findChosenSource` names)
 // drives the read-only context line AND the capability axes below. When no source
 // is set (config lacking `source`/`pipeline`, e.g. a federated mount) it is
-// undefined and the axes fall back to the platform-coarse offering — no throw.
-const activeSource = $derived(
-	sourcesMessage?.sources.find((source) => source.id === savedConfig?.source),
-);
+// undefined and the axes fall back to the platform-coarse offering — no throw. So it is
+// while another camera has the number of the chosen one.
+const activeSource = $derived(findChosenSource(savedConfig, sourcesMessage?.sources));
 
 // ── The route line: what the device does with the picture ───────────────────
 // Live it reports the engine's own answer; before start it follows the saved

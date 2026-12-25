@@ -838,6 +838,24 @@ describe("saving the orientation", () => {
 		expect((await fixture.read()).source_orientation).toBe("portrait");
 	});
 
+	test("another camera on its number does not decide what can be saved for it", async () => {
+		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
+		const landscapeOnly = engineDevice(
+			"video1",
+			"mjpeg",
+			POCKET3_MODES.slice(1),
+			"Webcam",
+			"usb:webcam",
+		);
+		fixture.devices.splice(0, 1, landscapeOnly);
+		applyObservedEngineDevices(fixture.devices);
+
+		expect(
+			await fixture.write({ source_orientation: "portrait" }),
+		).toMatchObject({ success: true });
+		expect((await fixture.read()).source_orientation).toBe("portrait");
+	});
+
 	test("selecting another camera clears it; the same camera after a replug keeps it", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "portrait" });
