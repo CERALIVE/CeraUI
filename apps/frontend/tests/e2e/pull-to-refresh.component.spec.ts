@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,7 +20,7 @@ test.beforeAll(async () => {
 		root: frontendRoot,
 		configFile: resolve(frontendRoot, 'vite.config.ts'),
 		cacheDir,
-		server: { host: '127.0.0.1', port: 0, hmr: false },
+		server: { host: '127.0.0.1', hmr: false },
 		plugins: [{
 			name: 'pull-refresh-component-fixture',
 			configureServer(vite) {
@@ -45,8 +46,14 @@ test.beforeAll(async () => {
 			},
 		}],
 	});
-	await server.listen();
-	const address = server.httpServer?.address();
+	// Vite's own listen(0) looks a free port up and binds it later. Another process can take it
+	// in between, so the system picks and binds in one step here.
+	const { httpServer } = server;
+	if (!httpServer) throw new Error('Component HTTP server missing');
+	const listening = once(httpServer, 'listening');
+	httpServer.listen(0, '127.0.0.1');
+	await listening;
+	const address = httpServer.address();
 	if (!address || typeof address === 'string') throw new Error('Component HTTP listener missing');
 	origin = `http://127.0.0.1:${address.port}`;
 });
