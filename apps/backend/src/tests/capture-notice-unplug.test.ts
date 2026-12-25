@@ -932,6 +932,17 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 		list(camera, ...others);
 		status([POCKET, camera]);
 	};
+	/** Three reports of the engine, each after a list that CeraUI asked for then. */
+	const report = async (
+		live: CaptureDevice[],
+		lost: CaptureDevice[] = [],
+		...plugged: CaptureDevice[]
+	) => {
+		for (let i = 0; i < 3; i++) {
+			await recheck(EMPTY_HDMI, ...live, ...plugged);
+			status(live, lost);
+		}
+	};
 	beforeEach(() =>
 		ports.plug([1, 2, 3, 4].map((n) => `platform/fc880000.usb/usb5/5-${n}`)),
 	);
@@ -1258,6 +1269,65 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 		chooseSecond("/dev/video9");
 		status([POCKET]);
 		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+	});
+
+	describe("both of the layout have one serial and drop out", () => {
+		const twin = (number: number, port: number) => stick(number, port, "0001");
+		const BRIO = (number: number) =>
+			usb(`/dev/video${number}`, "Logitech BRIO");
+		beforeEach(async () => {
+			await recheck(EMPTY_HDMI, twin(3, 1), twin(6, 2));
+			getConfig().source_stable_id = identity("/dev/video3");
+			chooseSecond("/dev/video6");
+			status([twin(3, 1), twin(6, 2)]);
+			await recheck(EMPTY_HDMI);
+			status([], [twin(3, 1), twin(6, 2)]);
+		});
+
+		test("one is back in a new port on the main one's number: the second one is lost", async () => {
+			await report([twin(3, 3), BRIO(6)]);
+			expect(names()).toEqual(["USB Video"]);
+			expect(recorded).toEqual(LOST);
+			await report([twin(3, 3), BRIO(6), twin(9, 4)]);
+			expect(names()).toEqual([]);
+			expect(recorded).toEqual(BACK);
+		});
+
+		for (const [what, live] of [
+			["one is back in a new port on its number", [BRIO(3), twin(6, 3)]],
+			["both are back in new ports", [twin(3, 3), twin(6, 4)]],
+		] as const)
+			test(`the second one is not lost: ${what}`, async () => {
+				await report([...live]);
+				expect(names()).toEqual([]);
+				expect(recorded).toEqual([]);
+			});
+
+		test("the second one is not lost when a warning says already that the main one is", async () => {
+			await report([twin(3, 3), twin(6, 2)]);
+			// CeraUI does not see the second one in its new port together with the main one in
+			// the port that it was chosen in.
+			await report([twin(6, 4)], [twin(3, 3)]);
+			await report([twin(9, 3), twin(6, 4)]);
+			await recheck(EMPTY_HDMI);
+			status([], [twin(9, 3), twin(6, 4)]);
+			recorded.length = 0;
+			await report([twin(3, 4)], [twin(9, 3)]);
+			expect(names()).toEqual(["USB Video"]);
+			expect(recorded).toEqual(LOST);
+		});
+
+		test("but it is when the warning about the main one ended without its return", async () => {
+			const [main, second] = [twin(3, 1), twin(6, 2)];
+			await report([second], [main]);
+			status([], [main, second]);
+			// On the main one's number, which the engine then does not name any more.
+			await report([twin(3, 2)], [second]);
+			await recheck(EMPTY_HDMI);
+			status([], [second, twin(3, 2)]);
+			await report([twin(3, 4)], [second]);
+			expect(names()).toEqual(["USB Video"]);
+		});
 	});
 
 	test("of two lost ones, the one that had its number is back", async () => {

@@ -236,7 +236,7 @@ function isListed(
 }
 
 /** Whether this is the second camera of the layout, by the saved identity. */
-function isSecondCamera({ stableId }: SeenCamera): boolean {
+function isSecondCamera({ stableId }: Partial<SeenCamera>): boolean {
 	return isSameCamera(layoutOnAir()?.secondary_stable_id, stableId);
 }
 
@@ -309,7 +309,8 @@ function isBack(
  * The layout's second camera, when a list asked for after the last change on air does not
  * have it. The engine does not always report that loss under a number that CeraUI knows:
  * both cameras can drop out and the main one come back on its number, a new one can get its
- * place before the loss was reported, and CeraUI can have restarted meanwhile.
+ * place before the loss was reported, and CeraUI can have restarted meanwhile. When both
+ * report one serial, the main one in another USB port can look like the second.
  */
 function goneSecondCamera(
 	live: readonly string[],
@@ -327,12 +328,23 @@ function goneSecondCamera(
 		const row = cameraFor(id, sources);
 		return !row || (row.id === number && row.stableId === undefined);
 	};
-	const isListed = sources.some(
-		(row) =>
-			row.origin === "capture" &&
-			isSameCamera(layout.secondary_stable_id, row.stableId),
+	if (live.some(isUnknown)) return undefined;
+	const [only, ...others] = sources.flatMap((row) =>
+		row.origin === "capture" && isSecondCamera(row) ? [row] : [],
 	);
-	if (isListed || live.some(isUnknown)) return undefined;
+	if (only !== undefined) {
+		// One camera is not both of the layout: on the main one's number it is that one,
+		// unless a warning says already that the main one is lost.
+		const { source, source_stable_id: main } = getConfig();
+		const isMainLost = [...lostCameras.values()].some(
+			({ stableId, notice }) => notice && isSameCamera(main, stableId),
+		);
+		const isMain =
+			only.id === source && !isMainLost && isSameCamera(main, only.stableId);
+		return isMain && others.length === 0
+			? unnamedCamera(number, sources)
+			: undefined;
+	}
 	const seen = [...seenLive.values()].find(
 		(camera) => camera && isSecondCamera(camera),
 	);

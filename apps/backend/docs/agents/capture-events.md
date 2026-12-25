@@ -67,8 +67,10 @@ in (`no_signal`), for the whole stream. So:
   number, a new one can get its place before the loss was reported, or CeraUI can have
   restarted meanwhile. So it is lost too when a list asked for after the last change on air
   does not have it (`goneSecondCamera`). After a restart of CeraUI the saved layout tells
-  which camera it is. One that is plugged in again by then is not reported: the operator
-  can also have saved it for the next stream only.
+  which camera it is. Nor does a list have it when the only one that can be the second is
+  on the main one's number: that is the main one, unless its own warning is on screen.
+  One that is plugged in again by then is not reported: the operator can also have saved it
+  for the next stream only.
 - The identity of a camera without a serial, or with a twin, has its USB port in it. In
   another port it is still the same camera (`isSameCamera`), unless the two were ever
   plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
