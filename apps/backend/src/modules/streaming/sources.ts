@@ -1105,7 +1105,8 @@ export function identifyPick(
 
 /**
  * Save the identity of a camera picked without one, from the first list that has it.
- * Only for picks since CeraUI started whose number was there all the time: any other
+ * Only for picks since CeraUI started whose number was there all the time, or left
+ * CeraUI's own scan because the engine uses the camera (`publishHotplug`): any other
  * number may have gone from the chosen camera to another one.
  */
 function completePicks(): void {
@@ -1333,7 +1334,13 @@ function beginVideoObservation(): () => boolean {
 }
 // A hotplug overtaken before it published still owes its transition: the
 // observation that is current when it answers publishes it instead.
-let owedHotplug: { observed: readonly CaptureDevice[] } | undefined;
+let owedHotplug:
+	| {
+			observed: readonly CaptureDevice[];
+			/** The unidentified picks whose number that scan no longer saw. */
+			unseen: readonly string[];
+	  }
+	| undefined;
 
 // The parallel AUDIO cache (T4). The video cache above overlays into
 // `buildSources`; audio devices are DELIBERATELY excluded from that video list,
@@ -2313,13 +2320,14 @@ export async function refreshSourcesForHotplug(
 	// The ticket is taken SYNCHRONOUSLY, before any await, so two transitions
 	// still order by the moment they were RAISED (the fence's whole premise).
 	const latest = beginVideoObservation();
-	const owed = { observed: hostObserved };
+	const owed: typeof owedHotplug = { observed: hostObserved, unseen: [] };
 	owedHotplug = owed;
 	const observed = await observedForSourcesRebuild(hostObserved);
 	owed.observed = observed;
-	for (const id of unidentifiedPicks)
-		if (!observed.some((device) => device.input_id === id))
-			unidentifiedPicks.delete(id);
+	owed.unseen = [...unidentifiedPicks].filter(
+		(id) => !observed.some((device) => device.input_id === id),
+	);
+	for (const id of owed.unseen) unidentifiedPicks.delete(id);
 	const probe = await probeEngineDevices(deps, undefined, latest);
 	if (!latest()) return;
 	publishHotplug(observed, probe);
@@ -2331,6 +2339,7 @@ function publishHotplug(
 	probe: EngineDeviceProbe | undefined,
 	current: () => boolean = () => true,
 ): void {
+	const unseen = owedHotplug?.unseen ?? [];
 	owedHotplug = undefined;
 	if (probe === undefined) {
 		applyObservedDevicesAndBroadcast(
@@ -2338,11 +2347,16 @@ function publishHotplug(
 		);
 		return;
 	}
+	// The engine takes a camera it uses from the kernel, a preview's for example. So this
+	// answer can still name a picked camera that the scan no longer saw. A later one
+	// cannot: another camera can have the number by then.
+	for (const id of unseen) unidentifiedPicks.add(id);
 	commitEngineDevices(
 		mergeObservedWithProbe(observed, probe.devices),
 		probe,
 		current,
 	);
+	for (const id of unseen) unidentifiedPicks.delete(id);
 	broadcastSources();
 }
 

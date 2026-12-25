@@ -1917,7 +1917,7 @@ export function applySwitchInputFollow(
 	// This comparison governs disk only. The running camera can differ.
 	if (!sameCamera) config.source_orientation = undefined;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, { stableId });
+	noteSourceSelectionWrite(inputId, sources);
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())

@@ -53,14 +53,16 @@ import type {
 import { call } from "@orpc/server";
 
 import type { LastSeenDevice } from "../helpers/config-schemas.ts";
-import { getConfig } from "../modules/config.ts";
+import { getConfig, getConfigFilePath } from "../modules/config.ts";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,
 } from "../modules/streaming/capabilities.ts";
+import { duringInputSwitch } from "../modules/streaming/config-change-staging.ts";
 import * as sourcesModule from "../modules/streaming/sources.ts";
 import { resolvePreviewStartFrame } from "../modules/ui/preview-proxy.ts";
 import {
+	applySwitchInputFollow,
 	setConfigProcedure,
 	setStreamingProcedureDepsForTest,
 } from "../rpc/procedures/streaming.procedure.ts";
@@ -459,6 +461,89 @@ describe("a camera picked while the engine does not say which one it is", () => 
 		expect(getConfig()).toMatchObject({
 			source_stable_id: CHOSEN,
 			composition: { secondary_stable_id: TWIN },
+		});
+	});
+
+	const pickNameless = async () => {
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([]));
+		await save({ source: "/dev/video1" });
+		expect(getConfig().source_stable_id).toBeUndefined();
+	};
+
+	test("a preview opened before the next list does not lose the choice", async () => {
+		await pickNameless();
+		// The preview takes the camera from the kernel. Only the engine lists it now.
+		await realSources.refreshSourcesForHotplug([], engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("nor does it when the regular list answers before the one for that change", async () => {
+		await pickNameless();
+		const { promise: asked, resolve: answer } = Promise.withResolvers<void>();
+		const opened = realSources.refreshSourcesForHotplug([], {
+			fetchEngineDevices: async () => {
+				await asked;
+				return { devices: [chosen(1)] };
+			},
+		});
+		await realSources.recheckSourceSignals([], engine([chosen(1)]));
+		answer();
+		await opened;
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("a camera gone from the kernel that the engine cannot be using is not mixed up with the next one", async () => {
+		await pickNameless();
+		const mjpeg = (row: CaptureDevice) => ({ ...row, kind: "mjpeg" as const });
+		await realSources.refreshSourcesForHotplug([], engine([mjpeg(chosen(1))]));
+		await realSources.refreshSourcesForHotplug(
+			scanned(1),
+			engine([mjpeg(twin(1))]),
+		);
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+
+	test("a camera that takes the number while the engine still answers is not mixed up with the chosen one", async () => {
+		await pickNameless();
+		const { promise: asked, resolve: answer } = Promise.withResolvers<void>();
+		const pulled = realSources.refreshSourcesForHotplug([], {
+			fetchEngineDevices: async () => {
+				await asked;
+				return { devices: [chosen(1)] };
+			},
+		});
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([twin(1)]));
+		answer();
+		await pulled;
+		await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
+		expect(getConfig().source_stable_id).toBeUndefined();
+	});
+
+	test("a camera switched to live gets its identity from the next list", async () => {
+		await realSources.refreshSourcesForHotplug(scanned(1), engine([]));
+		applySwitchInputFollow("/dev/video1", {
+			success: true,
+			active_input: "/dev/video1",
+			gap_ms: 1,
+		});
+		expect(getConfig()).toMatchObject({ source: "/dev/video1" });
+		expect(getConfig().source_stable_id).toBeUndefined();
+
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+	});
+
+	test("the identity waits for a settings change that is still being written", async () => {
+		await pickNameless();
+		await duringInputSwitch(async () => {
+			await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+			expect(getConfig().source_stable_id).toBeUndefined();
+		});
+		// The same list again, so nothing but the identity is new in the settings file.
+		await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
+		expect(getConfig().source_stable_id).toBe(CHOSEN);
+		expect(await Bun.file(getConfigFilePath()).json()).toMatchObject({
+			source_stable_id: CHOSEN,
 		});
 	});
 
