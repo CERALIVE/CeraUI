@@ -347,11 +347,12 @@ const MOVE: StreamingSetConfigInput = {
 };
 
 /** The engine dies under the running stream, and CeraUI brings the stream back. */
-async function engineDies(): Promise<string> {
+async function engineDies(meanwhile = async () => {}): Promise<string> {
 	stream.peer.restart(crypto.randomUUID());
 	stream.peer.setFacts(vacantFacts, false);
 	stream.peer.useNextStream(STREAM_Y);
 	await retireLostStreamSession();
+	await meanwhile();
 	return (await runStreamRestoration({ publish: () => {} })).result;
 }
 
@@ -2335,6 +2336,136 @@ describe("the cameras get other numbers when a stream ends, and CeraUI has not s
 		asked.mockClear();
 		expect(await start()).toMatchObject({ success: true });
 		expect(asked).not.toHaveBeenCalled();
+	});
+
+	describe("because the engine failed: the stream that is brought back", () => {
+		const both = [
+			["MAIN", "MAIN"],
+			["INSET", "INSET"],
+		];
+		beforeEach(async () => {
+			expect(await start()).toMatchObject({ success: true });
+			plugged = TRADED();
+		});
+
+		test.each([
+			["nothing", () => []],
+			["only the second one", () => [inset(1)]],
+			["only the main one", () => [main(2)]],
+		])("has both when the engine lists %s at first", async (_what, early) => {
+			lists(early(), early());
+
+			expect(await engineDies()).toBe("recovered");
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test("has its main one when the engine lists only another one with its number at first", async () => {
+			plugged = [other(1), inset(2), main(6)];
+			lists([other(1), inset(2)], [other(1), inset(2)]);
+
+			expect(await engineDies()).toBe("recovered");
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test("has both when the engine does not answer at first", async () => {
+			lists()
+				.mockRejectedValueOnce(new Error("no answer"))
+				.mockRejectedValueOnce(new Error("no answer"));
+
+			expect(await engineDies()).toBe("recovered");
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test("has both when CeraUI has asked in vain before", async () => {
+			lists([], [], []);
+			const refresh = async () =>
+				void (await sources.refreshEngineDeviceCache());
+
+			expect(await engineDies(refresh)).toBe("recovered");
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test("has both when CeraUI has started again as well", async () => {
+			lists([], []);
+
+			expect(await engineDies(ceraUiRestarts)).toBe("recovered");
+			expect([mainOnAir, onAir]).toEqual(both);
+		});
+
+		test("goes on without one that does not come back, and does not wait for it again", async () => {
+			plugged = [other(1), inset(2)];
+			const asked = lists();
+
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
+			expect(pauses.mock.calls.length).toBeGreaterThan(0);
+			expect(asked.mock.calls.length).toBeLessThan(20);
+			const waited = pauses.mock.calls.length;
+			expect(await engineDies()).toBe("recovered");
+			expect(pauses.mock.calls.length).toBe(waited);
+		});
+
+		test("does not wait for one that was pulled during the stream", async () => {
+			await plug(other(1), inset(2));
+
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
+			expect(pauses.mock.calls).toEqual([]);
+		});
+
+		test("goes on after 2 s, also when the engine is slow to answer", async () => {
+			plugged = [other(1), inset(2)];
+			const now = performance.now.bind(performance);
+			let slow = 0;
+			spyOn(performance, "now").mockImplementation(() => now() + slow);
+			const asked = lists().mockImplementation(async () => {
+				slow += 900;
+				return { devices: plugged } as never;
+			});
+
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
+			expect(asked.mock.calls.length).toBeLessThan(5);
+		});
+
+		test("goes on after 2 s when the engine never answers, and a late answer changes nothing", async () => {
+			const answer = Promise.withResolvers<never>();
+			const asked = lists().mockImplementationOnce(() => answer.promise);
+			const now = performance.now.bind(performance);
+			let passed = 0;
+			spyOn(performance, "now").mockImplementation(() => now() + passed);
+			const schedule = globalThis.setTimeout;
+			using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+				run: () => void,
+				ms = 0,
+			) => {
+				if (ms <= 1500 || ms > 2000) return schedule(run, ms);
+				return schedule(() => {
+					passed += ms;
+					run();
+				}, 0);
+			}) as typeof setTimeout);
+
+			expect(await engineDies()).toBe("recovered");
+			expect(mainOnAir).toHaveLength(2);
+			expect(asked).toHaveBeenCalledTimes(1);
+			await stop();
+			answer.reject(new Error("no answer"));
+			await Bun.sleep(0);
+			expect(getStreamSessionSnapshot().state).toBe("idle");
+		});
+
+		test("does not start when the operator taps Stop while it waits", async () => {
+			lists([], []);
+			let stopping: unknown;
+			spyOn(Bun, "sleep").mockImplementationOnce(async () => {
+				stopping = stop();
+			});
+
+			expect(await engineDies()).toBe("blocked");
+			expect(await stopping).toMatchObject({ success: true });
+			expect(mainOnAir).toEqual(["MAIN"]);
+		});
 	});
 });
 

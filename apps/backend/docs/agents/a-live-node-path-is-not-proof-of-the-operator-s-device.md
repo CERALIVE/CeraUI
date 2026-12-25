@@ -112,9 +112,9 @@ chosen one, or the launch failed.
   come before the first list and a restoration before the next one, and while the
   engine is away CeraUI's own scan sees the new numbers but no identities. A list that
   a newer scan overtook is asked for again. Without an answer the launch fails as
-  `engine_unavailable`, which the start retry repeats; a restoration goes by the last
-  known list. Only a launch without a layout, whose source was saved without an
-  identity, does not ask.
+  `engine_unavailable`, which the start retry repeats; a restoration asks on for the
+  2 s below and then goes by the last known list. Only a launch without a layout, whose
+  source was saved without an identity, does not ask.
 - **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
   (`confirmChosenCameras`, at the press and again at the launch): its last list names
   them under their saved numbers, and no stream has ended since. That is the usual case
@@ -125,14 +125,17 @@ chosen one, or the launch failed.
   with a signal, which nothing but an engine answer carries. The settings are taken
   before the engine is asked, so one saved meanwhile is for the next Start.
 - **A chosen camera that the engine does not list yet is asked for again, up to 2 s**
-  (`askForCameras`, every launch but a restoration). After a Stop or a replug the engine
+  (`askForCameras`, every launch). After a Stop or a replug the engine
   lists a libuvc camera only once its discovery has it back, and it tells an idle CeraUI
   nothing. It is asked again while CeraUI has a device under the saved number or with
   the name of a chosen camera that the engine does not list. `getEngineDeviceCache` has
   those, the source list does not: a new number has no kind yet. Other devices do not
   count, because the scan also sees decoders, which the engine never lists.
   The engine waits as long at a Start (`LISTING_WAIT` in cerastream), but takes whatever
-  has the number.
+  has the number. The 2 s are measured, so an engine that answers slowly does not make
+  the wait longer than that and its last answer. A restoration does not wait for that
+  answer either (`answeredBy`): it has one attempt, and a question the engine never
+  answers would use it up.
 - **A list from before the last stream ended does not count** (`noteCamerasClosed`, at
   every end of a run and before a failed attempt is repeated). The engine opens a libuvc
   camera without its number, and at the close it gets the first one that is free. So two
@@ -140,8 +143,7 @@ chosen one, or the launch failed.
   them. During the stream the engine goes on listing each under the number it had first.
   The next Start asks and waits, up to the same 2 s, for the chosen cameras the stream
   had (`isComingBack`), also when it lists something under each saved number already.
-  Only one Start waits for a camera that does not come back. A restoration asks once and
-  does not wait.
+  Only one Start waits for a camera that does not come back.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
   number, the launch fails as `capture_source_unavailable` and nothing is sent. So does
   a Start whose camera the engine does not list. A profile restart does
@@ -163,8 +165,12 @@ chosen one, or the launch failed.
   after CeraUI. `mainCameraListed` takes only a row with the saved identity: a hotplug
   can show the number before the engine says which camera has it. See
   [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
-- **A restoration is not refused then.** Its stream was live, so the camera that has the
-  number may take over. The saved choice does not change.
+- **A restoration waits like that and is never refused.** An engine that failed has closed
+  the cameras too, so they can have traded numbers. After the 2 s it goes on with what is
+  there: its stream was live, so the camera that has the number may take over. The saved
+  choice does not change. It does not wait for a camera the engine no longer listed during
+  the stream. When CeraUI started again as well, it does not know that and waits for each
+  camera in the marker (`expectBack`).
 - **A profile change does not stop a stream whose chosen source is away**
   (`runsWithoutItsSource`), because it could not start again: see
   [Start lifecycle](../../../../docs/START-LIFECYCLE.md).

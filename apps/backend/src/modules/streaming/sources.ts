@@ -978,8 +978,11 @@ export function engineLists(
 	);
 }
 
-/** `cameraClosings` at the engine's last list that had each camera, by its identity. */
-const listedAt = new Map<string, number>();
+/**
+ * `cameraClosings` at the engine's last list that had each camera, by its identity.
+ * Nothing for one that was gone after that.
+ */
+const listedAt = new Map<string, number | undefined>();
 
 function noteListedCameras(
 	devices: readonly CaptureDevice[],
@@ -987,7 +990,7 @@ function noteListedCameras(
 ): void {
 	// Not in this list and closed by no stream since the last one: it was unplugged.
 	for (const [id, closings] of listedAt)
-		if (closings === asked) listedAt.delete(id);
+		if (closings === asked) listedAt.set(id, undefined);
 	for (const device of devices)
 		if (device.stable_id && listedByEngine(device))
 			listedAt.set(device.stable_id, asked);
@@ -1004,7 +1007,14 @@ export function isComingBack(stableId: string): boolean {
 
 /** A camera that did not come back in time: no later Start waits for it. */
 export function stopExpecting(stableId: string): void {
-	if (isComingBack(stableId)) listedAt.delete(currentStableId(stableId));
+	if (isComingBack(stableId))
+		listedAt.set(currentStableId(stableId), undefined);
+}
+
+/** A stream had this camera, but maybe before the engine gave this CeraUI any list. */
+export function expectBack(stableId: string): void {
+	const id = currentStableId(stableId);
+	if (!listedAt.has(id)) listedAt.set(id, -1);
 }
 
 export interface SourceIdentityResolution {
