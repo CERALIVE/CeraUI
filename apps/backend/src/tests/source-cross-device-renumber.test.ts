@@ -42,6 +42,9 @@ import {
 	expect,
 	test,
 } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SCHEMA_VERSION } from "@ceraui/cerastream";
 import type {
 	CaptureDevice,
@@ -53,7 +56,11 @@ import type {
 import { call } from "@orpc/server";
 
 import type { LastSeenDevice } from "../helpers/config-schemas.ts";
-import { getConfig, getConfigFilePath } from "../modules/config.ts";
+import {
+	getConfig,
+	getConfigFilePath,
+	setConfigFilePath,
+} from "../modules/config.ts";
 import {
 	clearCapabilitiesCache,
 	getCapabilities,
@@ -383,8 +390,13 @@ describe("a camera picked while the engine does not say which one it is", () => 
 		call(setConfigProcedure, input, { context: makeContext() });
 
 	let ports: ReturnType<typeof usbSockets>;
+	// Test files that run at the same time share the default settings file.
+	const sharedFile = getConfigFilePath();
+	let directory: string;
 
 	beforeEach(async () => {
+		directory = mkdtempSync(join(tmpdir(), "late-identity-"));
+		setConfigFilePath(join(directory, "config.json"));
 		resetConfig();
 		ports = usbSockets();
 		ports.plug([
@@ -407,6 +419,8 @@ describe("a camera picked while the engine does not say which one it is", () => 
 		getConfig().composition = undefined;
 		setStreamingProcedureDepsForTest(null);
 		ports.close();
+		setConfigFilePath(sharedFile);
+		rmSync(directory, { recursive: true, force: true });
 	});
 
 	for (const [engineState, answer] of [
