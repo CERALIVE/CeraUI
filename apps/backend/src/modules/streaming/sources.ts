@@ -1324,6 +1324,8 @@ export function getSourceSelectionTokens(): {
 let engineDeviceCache: CaptureDevice[] = [];
 // Order by initiation, not completion, across all video observation paths.
 let videoObservationGeneration = 0;
+// The observation behind the engine's last answer that is in use.
+let answeredObservation = 0;
 
 function beginVideoObservation(): () => boolean {
 	const generation = ++videoObservationGeneration;
@@ -1827,7 +1829,10 @@ function commitEngineDevices(
 	// The committing caller's guard, carried into the queued audio re-resolve.
 	current: () => boolean = () => true,
 ): void {
-	if (probe !== undefined) rememberEngineVideoDevices(probe.devices);
+	if (probe !== undefined) {
+		rememberEngineVideoDevices(probe.devices);
+		answeredObservation = videoObservationGeneration;
+	}
 	engineDeviceCache = tellTwinsApart(devices);
 	renameSavedTwins();
 	completePicks();
@@ -1839,6 +1844,14 @@ function commitEngineDevices(
 	clearHdmiSignalErrorOnRecovery(engineDeviceCache);
 	if (probe !== undefined) commitEngineAudioDevices(probe, current);
 	for (const listener of deviceListListeners) listener();
+}
+
+/**
+ * How many camera lists CeraUI has asked for, and which of them the engine has answered
+ * last. Only a list asked for after something happened is sure to show it.
+ */
+export function cameraLists(): { asked: number; answered: number } {
+	return { asked: videoObservationGeneration, answered: answeredObservation };
 }
 
 const deviceListListeners = new Set<() => void>();

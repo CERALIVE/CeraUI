@@ -289,6 +289,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		"source",
 		"source_stable_id",
 		"selected_video_input",
+		"last_seen_devices",
 		"twin_cameras",
 	] as const;
 	const camera = (number: number, serial: string, port: string) =>
@@ -306,6 +307,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	let saved: object;
 	let ports: ReturnType<typeof usbSockets>;
 	let listed: ReturnType<typeof camera>[] | null;
+	let nodes: string[];
 	let registry: ReturnType<typeof createDeviceRegistry>;
 	const shown: string[] = [];
 	const scan = async (...cameras: ReturnType<typeof camera>[]) => {
@@ -323,6 +325,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 			selected_video_input: "/dev/video1",
 			twin_cameras: undefined,
 		});
+		nodes = ["video1"];
 		shown.length = 0;
 		setLifecycleIndicatorDepsForTest({
 			notify: (name) => shown.push(name),
@@ -335,11 +338,12 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		const {
 			getSelectedVideoInput: _selected,
 			getEngineDevices: _listed,
+			getRememberedDeviceKind: _kind,
 			...deps
 		} = makeDeps({
 			isStreaming: () => true,
 			getAudioSources: () => ({}),
-			listVideoCards: async () => ["video1"],
+			listVideoCards: async () => ["video7", ...nodes],
 			readCardName: async () => "SECOND",
 		});
 		registry = createDeviceRegistry(deps);
@@ -394,10 +398,44 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
 
-	test("while the engine is away, the number is all there is to go by", async () => {
+	test("while the engine is away, its number alone neither loses it nor brings it back", async () => {
+		listed = null;
+		await registry.rescan();
+		expect(shown).toEqual([]);
+
 		await scan(second(2));
 		listed = null;
 		await registry.rescan();
+		expect(shown).toEqual(LOST);
+
+		await scan(second(2), main(1));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	test("while the engine is away, a camera it holds is not lost for having no video node", async () => {
+		nodes = [];
+		getConfig().last_seen_devices = [
+			{
+				id: "/dev/video1",
+				displayName: "MAIN",
+				kind: "uvc_h264",
+				pipelineId: "libuvch264",
+				devicePath: "/dev/video1",
+			},
+		];
+		listed = null;
+		await registry.rescan();
+		expect(shown).toEqual([]);
+		await scan(second(2));
+		expect(shown).toEqual(LOST);
+	});
+
+	test("a camera the engine lists without an identity on its number is not its return", async () => {
+		await scan(second(2));
+		const { stable_id: _none, ...nameless } = third(1);
+		await scan(second(2), nameless);
+		expect(shown).toEqual(LOST);
+		await scan(second(2), nameless, main(6));
 		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
 

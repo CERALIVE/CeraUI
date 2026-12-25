@@ -208,11 +208,14 @@ export function evaluateIndicator(
  * source id is set and absent from the reported device set. An empty set is
  * unknown (startup, reconnect, engine unavailable) unless the engine itself
  * listed that source earlier in this stream without an unavailable scan since.
+ * `activeSourceUnknown`: the list cannot tell whether that source is there. That is
+ * neither a loss nor a return.
  */
 export function reportActiveVideoSource(p: {
 	isStreaming: boolean;
 	activeSourceId: string | undefined;
 	presentSourceIds: readonly string[];
+	activeSourceUnknown?: boolean;
 	engineListed?: boolean;
 }): void {
 	const activeSourceId = p.activeSourceId;
@@ -248,6 +251,7 @@ export function reportActiveVideoSource(p: {
 	}
 	if (
 		activeSourceId !== undefined &&
+		!p.activeSourceUnknown &&
 		!p.presentSourceIds.includes(activeSourceId)
 	) {
 		evaluateIndicator("active-source-lost", true, true);

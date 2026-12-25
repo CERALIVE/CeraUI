@@ -11,7 +11,11 @@ import {
 	notificationRemove,
 } from "../ui/notifications.ts";
 import { currentStableId } from "./camera-identity.ts";
-import { getSourcesMessage, locateSecondCamera } from "./sources.ts";
+import {
+	cameraLists,
+	getSourcesMessage,
+	locateSecondCamera,
+} from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
@@ -65,11 +69,17 @@ interface SeenCamera {
 	readonly name: string;
 	readonly stableId: string | undefined;
 }
+interface LostCamera extends SeenCamera {
+	/** The list has had it gone, or under another number, since the loss. */
+	relisted: boolean;
+}
 /**
  * The cameras lost in this stream, by identity, or by number without one: another
  * camera can have the number by now.
  */
-const lostCameras = new Map<string, SeenCamera>();
+const lostCameras = new Map<string, LostCamera>();
+/** The inputs live now, each with how many camera lists had been asked for before. */
+let liveSince = new Map<string, number>();
 /** Every input that has been live in this stream, with the camera it was then. */
 const seenLive = new Map<string, SeenCamera | undefined>();
 /** The saved layout and its second camera's name, when this stream runs without it. */
@@ -107,6 +117,7 @@ function retractAll(): void {
 	clearStandbyTimer();
 	standbySince = undefined;
 	lostCameras.clear();
+	liveSince.clear();
 	seenLive.clear();
 	leftOut = undefined;
 	for (const name of [...standing.keys()]) retract(name);
@@ -134,15 +145,49 @@ function cameraFor(
 		: undefined;
 }
 
-/** Whether a lost camera is the one that has this number now. */
-function isBack(
-	lost: SeenCamera,
+/** Whether the list has this camera under this number. */
+function isListed(
+	{ stableId }: SeenCamera,
 	id: string,
 	sources: readonly StreamSource[],
 ): boolean {
-	return lost.stableId === undefined
-		? lost.id === id
-		: cameraFor(id, sources)?.stableId === currentStableId(lost.stableId);
+	const row = cameraFor(id, sources);
+	return (
+		stableId !== undefined &&
+		row?.id === id &&
+		row.stableId === currentStableId(stableId)
+	);
+}
+
+/**
+ * Whether a lost camera is the one live under this number.
+ *
+ * The list can be from before another camera took the number, and the engine lists a
+ * pulled camera for some seconds. So the list counts when it was asked for after the
+ * number went live. It also counts when it has the camera as plugged in again, unless
+ * the engine still waits for that camera: it does so under the identity once another
+ * camera has the number.
+ */
+function isBack(
+	lost: LostCamera,
+	id: string,
+	sources: readonly StreamSource[],
+	waiting: CaptureStatus["degraded_inputs"],
+): boolean {
+	const { stableId } = lost;
+	if (stableId === undefined) return lost.id === id;
+	if (cameraFor(id, sources)?.stableId !== currentStableId(stableId))
+		return false;
+	const since = liveSince.get(id);
+	if (since !== undefined && cameraLists().answered > since) return true;
+	return (
+		lost.relisted &&
+		isListed(lost, id, sources) &&
+		!waiting.some(
+			({ input_id }) =>
+				input_id === stableId || stableId.startsWith(`${input_id}@`),
+		)
+	);
 }
 
 function longStandby(): void {
@@ -209,6 +254,10 @@ export function noteCaptureStatus(
 	if (capture === undefined) return;
 	const sources = deps.sources();
 	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
+	const { asked } = cameraLists();
+	liveSince = new Map(
+		capture.live_inputs.map((id) => [id, liveSince.get(id) ?? asked]),
+	);
 	for (const id of capture.live_inputs)
 		seenLive.set(id, cameraFor(id, sources) ?? seenLive.get(id));
 	// An unplugged camera leaves the source list and another can take its id, so the
@@ -220,8 +269,9 @@ export function noteCaptureStatus(
 	const activeCamera =
 		activeId === undefined ? undefined : cameraAt(activeId)?.name;
 	for (const [key, camera] of lostCameras) {
+		camera.relisted ||= !isListed(camera, camera.id, sources);
 		const id = capture.live_inputs.find((live) =>
-			isBack(camera, live, sources),
+			isBack(camera, live, sources, capture.degraded_inputs),
 		);
 		if (id === undefined) continue;
 		lostCameras.delete(key);
@@ -262,7 +312,9 @@ export function noteCaptureStatus(
 			raiseLost(`capture-input-lost:${input_id}`, name);
 			const key = stableId ?? input_id;
 			if (!lostCameras.has(key)) {
-				lostCameras.set(key, { id: input_id, name, stableId });
+				const seen = { id: input_id, name, stableId };
+				const relisted = !isListed(seen, input_id, sources);
+				lostCameras.set(key, { ...seen, relisted });
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });
 			}
 		}
