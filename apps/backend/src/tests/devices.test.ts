@@ -398,6 +398,85 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
 
+	describe("in another USB port, which is part of its identity", () => {
+		const model = "usb:534d:2109";
+		const twins = `${model}:0001`;
+		const inPort = (port: number) => `usb-fc880000.usb-${port}`;
+		const stick = (number: number, port: number) => ({
+			...camera(number, "USB Video", `5-${port}`),
+			stable_id: `${model}@${inPort(port)}`,
+		});
+		const twin = (number: number, port: number) => ({
+			...camera(number, "Cam Link 4K", `5-${port}`),
+			stable_id: twins,
+		});
+		const remembered = (id: string, ...pluggedInWith: string[]) => ({
+			id,
+			stableId: id,
+			displayName: "USB Video",
+			kind: "mjpeg" as const,
+			pipelineId: "mjpeg",
+			devicePath: id,
+			...(pluggedInWith.length > 0 && { pluggedInWith }),
+		});
+		const start = async (main: ReturnType<typeof camera>, id: string) => {
+			getConfig().source_stable_id = id;
+			await scan(main, second(2));
+			await scan(second(2));
+			expect(shown).toEqual(LOST);
+		};
+		beforeEach(() => {
+			getConfig().last_seen_devices = [];
+			ports.plug([1, 2, 3, 4].map((n) => `platform/fc880000.usb/usb5/5-${n}`));
+		});
+
+		test("one without a serial is detected again, and lost again from there", async () => {
+			await start(stick(1, 1), `${model}@${inPort(1)}`);
+			await scan(second(2), stick(1, 4));
+			await scan(second(2), stick(1, 4));
+			expect(shown).toEqual([...LOST, ...DETECTED]);
+			await scan(second(2));
+			expect(shown).toEqual([...LOST, ...DETECTED, ...LOST]);
+		});
+
+		test("also in a port it had before", async () => {
+			getConfig().last_seen_devices = [
+				remembered(`${model}@${inPort(1)}`),
+				remembered(`${model}@${inPort(4)}`),
+			];
+			await start(stick(1, 1), `${model}@${inPort(1)}`);
+			await scan(second(2), stick(1, 4));
+			expect(shown).toEqual([...LOST, ...DETECTED]);
+		});
+
+		test("so is one with a twin", async () => {
+			getConfig().twin_cameras = { [twins]: "fc880000.usb-1" };
+			const [first, other] = [1, 3].map((n) => `${twins}@fc880000.usb-${n}`);
+			getConfig().last_seen_devices = [
+				remembered(first ?? "", other ?? ""),
+				remembered(other ?? "", first ?? ""),
+			];
+			await start(twin(1, 1), twins);
+			await scan(second(2), twin(1, 4));
+			expect(shown).toEqual([...LOST, ...DETECTED]);
+		});
+
+		test("another one that was plugged in with it is not", async () => {
+			getConfig().last_seen_devices = [
+				remembered(`${model}@${inPort(4)}`, `${model}@${inPort(1)}`),
+			];
+			await start(stick(1, 1), `${model}@${inPort(1)}`);
+			await scan(second(2), stick(1, 4));
+			expect(shown).toEqual(LOST);
+		});
+
+		test("nor is it under another number, where the engine does not take it back", async () => {
+			await start(stick(1, 1), `${model}@${inPort(1)}`);
+			await scan(second(1), stick(9, 4));
+			expect(shown).toEqual(LOST);
+		});
+	});
+
 	test("while the engine is away, its number alone neither loses it nor brings it back", async () => {
 		listed = null;
 		await registry.rescan();

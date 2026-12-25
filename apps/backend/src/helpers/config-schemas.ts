@@ -197,6 +197,9 @@ export const lastSeenDeviceSchema = z.object({
 	// camera-identity.ts). Says which camera a saved identity means once a second
 	// one reports the same (`twin_cameras`).
 	usbPort: z.string().optional(),
+	// The cameras that differ from it by the USB port only and were plugged in at the
+	// same time, by identity: they are others, not this one moved (`isSameCamera`).
+	pluggedInWith: z.array(z.string()).optional(),
 });
 
 export type LastSeenDevice = z.infer<typeof lastSeenDeviceSchema>;

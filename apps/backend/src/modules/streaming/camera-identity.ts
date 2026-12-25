@@ -76,6 +76,38 @@ export function hasTwin(stableId: string): boolean {
 	);
 }
 
+/** What the identity says about the camera itself, for one that has its USB port in it. */
+export function withoutPort(stableId: string | undefined): string | undefined {
+	return stableId?.match(/^(.+)@.+$/)?.[1];
+}
+
+/**
+ * Whether a camera on air is the one that was lost, also when it is in another USB port
+ * now. The port is part of the identity of a camera without a serial, and of one with a
+ * twin. The two of a layout are two cameras, and so are two that were ever plugged in at
+ * the same time. When CeraUI knows of a twin but not which one it is, nothing tells.
+ */
+export function isSameCamera(
+	lost: string | undefined,
+	live: string | undefined,
+): boolean {
+	if (lost === undefined || live === undefined) return false;
+	const [was, now] = [currentStableId(lost), currentStableId(live)];
+	if (was === now) return true;
+	const camera = withoutPort(was);
+	if (camera === undefined || camera !== withoutPort(now)) return false;
+	const { source_stable_id, composition, last_seen_devices } = getConfig();
+	const chosen = [source_stable_id, composition?.secondary_stable_id].map(
+		(id) => id && currentStableId(id),
+	);
+	if (chosen.includes(was) && chosen.includes(now)) return false;
+	const others = (id: string) =>
+		last_seen_devices?.find(({ stableId }) => stableId === id)?.pluggedInWith ??
+		[];
+	if (others(was).includes(now) || others(now).includes(was)) return false;
+	return !hasTwin(was) || others(was).length + others(now).length > 0;
+}
+
 /**
  * The identity of a listed camera; none for one with a twin on an unknown port. A
  * camera pulled from a stream is still listed for some seconds, on the port it had.

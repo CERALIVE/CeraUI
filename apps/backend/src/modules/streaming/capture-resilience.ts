@@ -10,12 +10,8 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
-import { currentStableId } from "./camera-identity.ts";
-import {
-	cameraLists,
-	getSourcesMessage,
-	locateSecondCamera,
-} from "./sources.ts";
+import { currentStableId, isSameCamera } from "./camera-identity.ts";
+import { cameraLists, getSourcesMessage } from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
@@ -41,10 +37,10 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 		sources: () => getSourcesMessage().sources,
 		networkInput: () => isNetworkSourceSelected(getConfig()),
 		selectedInputs: () => {
-			const { selected_video_input, source, composition } = getConfig();
+			const { selected_video_input, source } = getConfig();
 			return [
 				selected_video_input ?? source,
-				composition?.secondary_input_id,
+				layoutOnAir()?.secondary_input_id,
 			].filter((id) => id !== undefined);
 		},
 		notify: notificationBroadcast,
@@ -70,6 +66,8 @@ interface SeenCamera {
 	readonly stableId: string | undefined;
 }
 interface LostCamera extends SeenCamera {
+	/** Its notice on screen. A camera that got its number later can have one too. */
+	notice: string | undefined;
 	/** The list has had it gone, or under another number, since the loss. */
 	relisted: boolean;
 }
@@ -165,6 +163,60 @@ function cameraToRemember(
 	return { ...row, stableId: seen?.stableId };
 }
 
+/**
+ * The saved layout, unless this stream runs without its second camera: only another camera
+ * can have that number then. The operator can have chosen that other one since.
+ */
+function layoutOnAir(): SavedComposition | undefined {
+	const { composition } = getConfig();
+	const out = leftOut?.layout;
+	if (composition?.secondary_input_id !== out?.secondary_input_id)
+		return composition;
+	const [saved, away] = [composition, out].map(
+		(layout) =>
+			layout?.secondary_stable_id &&
+			currentStableId(layout.secondary_stable_id),
+	);
+	return saved && away && saved !== away ? composition : undefined;
+}
+
+/** The name a camera had when it was last plugged in. */
+function lastName(stableId: string): string | undefined {
+	return getConfig().last_seen_devices?.find((d) => d.stableId === stableId)
+		?.displayName;
+}
+
+/**
+ * The camera a number stands for when CeraUI could not name it while it was live, because
+ * it has been away since before a restart of CeraUI for example. Another camera can have
+ * the number by now, so for one that the operator chose the saved identity tells.
+ */
+function unnamedCamera(
+	id: string,
+	sources: readonly StreamSource[],
+): SeenCamera | undefined {
+	const { source, source_stable_id, composition } = getConfig();
+	const saved =
+		id === composition?.secondary_input_id
+			? composition.secondary_stable_id
+			: id === source
+				? source_stable_id
+				: undefined;
+	if (saved === undefined) return cameraToRemember(id, sources);
+	const stableId = currentStableId(saved);
+	const name = lastName(stableId);
+	return name === undefined ? undefined : { id, name, stableId };
+}
+
+/** Whether both are the identity of one camera, in the same USB port. */
+function isIdentity(a: string | undefined, b: string | undefined): boolean {
+	return (
+		a !== undefined &&
+		b !== undefined &&
+		currentStableId(a) === currentStableId(b)
+	);
+}
+
 /** Whether the list has this camera under this number. */
 function isListed(
 	{ stableId }: SeenCamera,
@@ -172,10 +224,48 @@ function isListed(
 	sources: readonly StreamSource[],
 ): boolean {
 	const row = cameraFor(id, sources);
+	return row?.id === id && isIdentity(stableId, row.stableId);
+}
+
+/** Whether this is the second camera of the layout, by the saved identity. */
+function isSecondCamera({ stableId }: SeenCamera): boolean {
+	return isSameCamera(layoutOnAir()?.secondary_stable_id, stableId);
+}
+
+/**
+ * A camera without a serial has another identity in another USB port. From now on the one
+ * under this number is remembered by the new one: it is the camera that had the number, or
+ * else another one that is lost. In a standby nobody was reported lost.
+ */
+function followToPort(id: string, stableId: string): void {
+	const known = [
+		seenLive.get(id),
+		...lostCameras.values(),
+		...seenLive.values(),
+	].map((camera) => camera?.stableId);
+	if (known.some((before) => isIdentity(before, stableId))) return;
+	const before = known.find((camera) => isSameCamera(camera, stableId));
+	if (before === undefined) return;
+	for (const [number, camera] of seenLive)
+		if (camera?.stableId === before)
+			seenLive.set(number, { ...camera, stableId });
+	const lost = lostCameras.get(before);
+	if (lost === undefined) return;
+	lostCameras.delete(before);
+	lostCameras.set(stableId, { ...lost, stableId });
+}
+
+/** Whether the engine waits for this camera by its identity: another one has its number. */
+function isWaitedFor(
+	{ stableId }: SeenCamera,
+	waiting: CaptureStatus["degraded_inputs"],
+): boolean {
 	return (
 		stableId !== undefined &&
-		row?.id === id &&
-		row.stableId === currentStableId(stableId)
+		waiting.some(
+			({ input_id }) =>
+				input_id === stableId || stableId.startsWith(`${input_id}@`),
+		)
 	);
 }
 
@@ -194,21 +284,16 @@ function isBack(
 	sources: readonly StreamSource[],
 	waiting: CaptureStatus["degraded_inputs"],
 ): boolean {
-	const { stableId } = lost;
-	if (stableId === undefined) return lost.id === id;
-	if (cameraFor(id, sources)?.stableId !== currentStableId(stableId))
+	if (lost.stableId === undefined) return lost.id === id;
+	if (!isIdentity(lost.stableId, cameraFor(id, sources)?.stableId))
 		return false;
 	const since = liveSince.get(id);
 	if (since !== undefined && cameraLists().answered > since) return true;
 	return (
 		lost.relisted &&
 		isListed(lost, id, sources) &&
-		!waiting.some(
-			({ input_id }) =>
-				input_id === lost.id ||
-				input_id === stableId ||
-				stableId.startsWith(`${input_id}@`),
-		)
+		!waiting.some(({ input_id }) => input_id === lost.id) &&
+		!isWaitedFor(lost, waiting)
 	);
 }
 
@@ -248,8 +333,7 @@ export function noteSecondCameraLeftOut(
 	const { secondary_input_id: id, secondary_stable_id: stableId } = layout;
 	const seen = getConfig().last_seen_devices ?? [];
 	if (stableId !== undefined) {
-		const saved = currentStableId(stableId);
-		const name = seen.find((d) => d.stableId === saved)?.displayName;
+		const name = lastName(currentStableId(stableId));
 		leftOut = name ? { layout, name } : undefined;
 		return;
 	}
@@ -264,6 +348,24 @@ export function noteSecondCameraLeftOut(
 	};
 }
 
+/**
+ * Whether the camera that was missing at the start is on air by now. Its name does not
+ * say so: two cameras of one model can have the same. In another USB port it is a spare
+ * only, until the layout has it there.
+ */
+function isLeftOutOnAir(
+	{ secondary_input_id: number, secondary_stable_id: away }: SavedComposition,
+	live: readonly string[],
+	sources: readonly StreamSource[],
+): boolean {
+	const chosen = layoutOnAir()?.secondary_stable_id;
+	const stableId = isSameCamera(away, chosen) ? chosen : away;
+	if (stableId === undefined) return live.includes(number);
+	return live.some(
+		(id) => cameraFor(id, sources)?.stableId === currentStableId(stableId),
+	);
+}
+
 /** An absent capture block in a live partial frame is not recovery evidence. */
 export function noteCaptureStatus(
 	capture: CaptureStatus | undefined,
@@ -276,30 +378,44 @@ export function noteCaptureStatus(
 	if (capture === undefined) return;
 	const sources = deps.sources();
 	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
+	if (leftOut && isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources))
+		leftOut = undefined;
 	const { asked } = cameraLists();
 	liveSince = new Map(
 		capture.live_inputs.map((id) => [id, liveSince.get(id) ?? asked]),
 	);
-	for (const id of capture.live_inputs)
-		seenLive.set(id, cameraToRemember(id, sources));
+	const live = new Map(
+		capture.live_inputs.map((id) => [id, cameraToRemember(id, sources)]),
+	);
+	for (const [id, camera] of live)
+		if (camera?.stableId) followToPort(id, camera.stableId);
+	for (const [id, camera] of live) seenLive.set(id, camera);
 	/** Live under any number now, so not the one that is lost under another. */
-	const isLive = ({ stableId }: SeenCamera) =>
-		stableId !== undefined &&
-		capture.live_inputs.some(
-			(id) => seenLive.get(id)?.stableId === currentStableId(stableId),
+	const isLive = (camera: SeenCamera) =>
+		capture.live_inputs.some((id) =>
+			isIdentity(seenLive.get(id)?.stableId, camera.stableId),
+		);
+	/** The same, but only when the list says so: another camera can be live there by now. */
+	const isListedLive = (camera: SeenCamera) =>
+		capture.live_inputs.some((id) =>
+			isIdentity(cameraFor(id, sources)?.stableId, camera.stableId),
 		);
 	// An unplugged camera leaves the source list and another can take its id, so the
 	// camera that was live there, or was reported lost, comes first.
-	const cameraAt = (id: string) =>
-		[
+	const cameraAt = (id: string) => {
+		const known = [
 			seenLive.get(id),
 			[...lostCameras.values()].find((camera) => camera.id === id),
-			cameraToRemember(id, sources),
-		].find(
-			(camera) =>
-				camera !== undefined &&
-				(capture.live_inputs.includes(id) || !isLive(camera)),
+		].flatMap((camera) => camera ?? []);
+		if (capture.live_inputs.includes(id)) return known[0];
+		const away = known.find((camera) => !isLive(camera));
+		if (away !== undefined) return away;
+		const saved = unnamedCamera(id, sources);
+		const isBackOnAir = capture.live_inputs.some((live) =>
+			isSameCamera(saved?.stableId, seenLive.get(live)?.stableId),
 		);
+		return isBackOnAir ? undefined : saved;
+	};
 	const activeCamera =
 		activeId === undefined ? undefined : cameraAt(activeId)?.name;
 	for (const [key, camera] of lostCameras) {
@@ -325,13 +441,14 @@ export function noteCaptureStatus(
 				{ name, activeCamera },
 			);
 		};
-		// The operator can have put it on air since. Its name does not say so: two
-		// cameras of one model can have the same.
-		if (
-			leftOut !== undefined &&
-			locateSecondCamera(leftOut.layout, sources)?.secondary_input_id !==
-				activeId
-		)
+		const raiseCamera = (key: string, camera: LostCamera) => {
+			const byNumber = `capture-input-lost:${camera.id}`;
+			camera.notice ??= standing.has(byNumber)
+				? `${byNumber}:${key}`
+				: byNumber;
+			raiseLost(camera.notice, camera.name);
+		};
+		if (leftOut !== undefined)
 			raiseLost("capture-input-lost:second-camera", leftOut.name);
 		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
 		const selected = deps.selectedInputs().map(currentId);
@@ -343,19 +460,32 @@ export function noteCaptureStatus(
 			if (!seenLive.has(input_id) && !selected.includes(currentId(input_id)))
 				continue;
 			const { name, stableId } = camera;
-			raiseLost(`capture-input-lost:${input_id}`, name);
 			const key = stableId ?? input_id;
-			if (!lostCameras.has(key)) {
-				const seen = { id: input_id, name, stableId };
-				const relisted = !isListed(seen, input_id, sources);
-				lostCameras.set(key, { ...seen, relisted });
+			const seen = { id: input_id, name, stableId };
+			const known = lostCameras.get(key);
+			const relisted = !isListed(seen, input_id, sources);
+			const now = known ?? { ...seen, notice: undefined, relisted };
+			raiseCamera(key, now);
+			if (known === undefined) {
+				lostCameras.set(key, now);
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });
 			}
+		}
+		// Once another camera has its number, the engine waits for a lost one by its
+		// identity, or gives its place to the new one and forgets it.
+		for (const [key, camera] of lostCameras) {
+			if (
+				!isListedLive(camera) &&
+				(isSecondCamera(camera) || isWaitedFor(camera, capture.degraded_inputs))
+			)
+				raiseCamera(key, camera);
 		}
 	}
 	for (const id of [...standing.keys()]) {
 		if (id.startsWith("capture-input-lost:") && !lost.has(id)) retract(id);
 	}
+	for (const camera of lostCameras.values())
+		if (camera.notice && !lost.has(camera.notice)) camera.notice = undefined;
 
 	if (capture.state === "standby") {
 		networkReturns = capture.network_auto_resume === true;

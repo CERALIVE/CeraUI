@@ -9,9 +9,11 @@ A source is the camera, not its number (`videoPresence` in `devices.ts`): it is
 detected again under any number, and another camera that takes its number neither
 hides the loss nor counts as detected. That holds after the operator has switched
 to another camera too, and when the lost one gets its USB port added to its
-identity meanwhile, because its twin was met. When a device without an identity has
-its number, nothing says which camera that is (`activeSourceUnknown`): no loss is
-reported, and none ends. That is always so in the local scan, which CeraUI uses when
+identity meanwhile, because its twin was met. The selected source can also be in
+another USB port, which gives some cameras another identity (`isSameCamera`). There it
+counts on its own number only, where the engine takes it back. When a device without
+an identity has its number, nothing says which camera that is (`activeSourceUnknown`):
+no loss is reported, and none ends. That is always so in the local scan, which CeraUI uses when
 the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
 the engine takes from the kernel (`releasesV4l2Node`): it has no video node while in
 use. Which kind of camera that is goes by its identity too, because another camera can
@@ -38,19 +40,43 @@ in (`no_signal`), for the whole stream. So:
 - What the operator selected also counts when it never was live: the source
   (`selected_video_input`, else `source`), whose loss CeraUI can miss by restarting
   mid-stream, and the second camera of a composition, which can have no picture from
-  the start.
+  the start. The saved identity says which camera that is (`unnamedCamera`), because
+  another one can have its number after such a restart. If that camera is live under
+  another number, or CeraUI does not remember its name, nobody is reported. In a stream
+  that started without its second camera, that camera does not count, and neither does
+  another one for having its number. One that the operator has chosen in its place since
+  does count, by its saved identity (`layoutOnAir`).
 - Any other input that never was live gives no warning and no event.
 - The warning uses the name the camera had while live, or when first reported lost.
   Unplugging a USB camera removes it from the source list, before or after the
   engine reports the loss, and another camera can take its device path.
+- Another camera can go on air on the number of a lost one. The engine then waits for
+  the lost one by its identity. Or, when it did not have the other camera before, it
+  gives it the place, forgets the lost one and reports no loss any more. The warning
+  stays all the same while the engine waits. That of the layout's second camera
+  (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
+  or the layout has another one. Plugging it in alone does not end the warning, because
+  the engine does not put a camera it has forgotten back on air.
+- The identity of a camera without a serial, or with a twin, has its USB port in it. In
+  another port it is still the same camera (`isSameCamera`), unless the two were ever
+  plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
+  there, the stream remembers it by the new identity (`followToPort`). It is one camera
+  only: the one that had its number, which is where the engine puts it, or else another
+  one that is off air. Two of one model that were never plugged in together cannot be told
+  apart. A saved choice does not move with it: after a new Start the camera has to be
+  chosen again. The main camera has the notice of `lifecycle-indicators.ts`, which stays
+  until that camera is back.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
 - A stream that started by itself without its layout's second camera, which is
   away, gives the same warning from its first status frame
   (`noteSecondCameraLeftOut`). The engine never had that camera, so there is no
   `capture_input_lost` event. The name is the one it was last plugged in with;
-  without a saved identity there is no name, and no warning. Whether that camera is
-  on air by now is told by its identity: two of one model can have the same name.
+  without a saved identity there is no name, and no warning. The warning ends for good
+  when that camera is on air (`isLeftOutOnAir`), as the main picture or not. That is told
+  by its identity: two of one model can have the same name. In another USB port it counts
+  once the layout has it there. After that it is a camera like any other, and a later
+  loss gives a warning and an event.
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`
