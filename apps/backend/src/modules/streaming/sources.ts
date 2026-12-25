@@ -585,6 +585,7 @@ const RETIRED_ID_MEMORY = 8;
  *
  * The USB port stays when the survivor has none: the engine lists a camera for some
  * seconds after it was pulled from a stream, and CeraUI's own scan never knows ports.
+ * Once the camera is seen on another port, the one it was chosen on stays as `chosenPort`.
  */
 function foldIdentity(
 	survivor: LastSeenDevice,
@@ -600,6 +601,7 @@ function foldIdentity(
 		.filter((id) => id !== survivor.id)
 		.slice(0, RETIRED_ID_MEMORY);
 	const usbPort = survivor.usbPort ?? superseded.usbPort;
+	const chosenPort = superseded.chosenPort ?? superseded.usbPort;
 	const pluggedInWith = [
 		...new Set([
 			...(superseded.pluggedInWith ?? []),
@@ -609,6 +611,7 @@ function foldIdentity(
 	return {
 		...survivor,
 		...(usbPort !== undefined && { usbPort }),
+		...(chosenPort !== undefined && chosenPort !== usbPort && { chosenPort }),
 		...(pluggedInWith.length > 0 && { pluggedInWith }),
 		...(previousIds.length > 0 && { previousIds }),
 	};
@@ -1260,7 +1263,10 @@ export function identifyPick(
 ): string | undefined {
 	const stableId = resolveSelectionAnchor(id, sources);
 	if (stableId === undefined) unidentifiedPicks.add(id);
-	else unidentifiedPicks.delete(id);
+	else {
+		unidentifiedPicks.delete(id);
+		noteCameraInUse(stableId, usbPortOfNumber(id));
+	}
 	return stableId;
 }
 
@@ -1276,9 +1282,11 @@ function completePicks(): void {
 	const config = getConfig();
 	const { composition } = config;
 	let completed = false;
-	for (const { input_id: id, media_class, stable_id } of engineDeviceCache) {
+	for (const row of engineDeviceCache) {
+		const { input_id: id, media_class, stable_id } = row;
 		if (media_class !== "video" || !stable_id || !unidentifiedPicks.delete(id))
 			continue;
+		noteCameraInUse(stable_id, usbPort(row.physical_group_id));
 		identifyLiveCamera(id, stable_id);
 		if (config.source === id && config.source_stable_id === undefined) {
 			config.source_stable_id = stable_id;
@@ -1601,7 +1609,8 @@ function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
  * whose port is not known has no identity.
  *
  * Kept for good in `twin_cameras`, with the port of the camera everything saved
- * so far is about: the only one CeraUI knew by that identity.
+ * so far is about: where it was last chosen or on air. The other one can have been
+ * plugged in alone since then and looked like it.
  */
 function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
 	const config = getConfig();
@@ -1616,8 +1625,10 @@ function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
 			ports.set(id, port);
 			continue;
 		}
+		const seen = config.last_seen_devices?.find((d) => d.stableId === id);
 		const known =
-			config.last_seen_devices?.find((d) => d.stableId === id)?.usbPort ??
+			seen?.chosenPort ??
+			seen?.usbPort ??
 			// A settings file from before CeraUI kept the port has the number only.
 			usbPort(
 				devices.find((d) => d.input_id === config.source && d.stable_id === id)
@@ -1634,6 +1645,21 @@ function tellTwinsApart(devices: readonly CaptureDevice[]): CaptureDevice[] {
 		const { stable_id: _shared, ...rest } = device;
 		return id === undefined ? rest : { ...rest, stable_id: id };
 	});
+}
+
+/**
+ * The operator chose the camera that has this identity now, or it is on air as a chosen
+ * one. So what is saved means this one, and no longer the one that had the identity before.
+ * A pick can come before the engine lists the camera, and then the kernel knows the `port`.
+ */
+export function noteCameraInUse(stableId: string, port?: string): void {
+	const seen = getConfig().last_seen_devices?.find(
+		(device) => device.stableId === stableId,
+	);
+	const chosenPort = port === seen?.usbPort ? undefined : port;
+	if (seen === undefined || seen.chosenPort === chosenPort) return;
+	seen.chosenPort = chosenPort;
+	saveConfig();
 }
 
 /** Bring every saved identity up to date with `tellTwinsApart`. */

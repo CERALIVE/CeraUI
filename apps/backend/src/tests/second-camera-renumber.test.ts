@@ -3539,3 +3539,221 @@ describe("a camera goes on air before the engine's list names it", () => {
 		},
 	);
 });
+
+describe("another camera with one serial for both is plugged in alone, on another USB port", () => {
+	const chosen = camera("Osmo Pocket 3", "5-2", "SAME");
+	const twin = camera("Osmo Pocket 3", "5-4", "SAME");
+	const start2 = () => second(stream.peer.starts().at(-1)?.params);
+	const cameras = async (...now: typeof plugged) => {
+		await plug(...now);
+		await plug(...now);
+	};
+	const PICKED = {
+		main: {
+			save: () => save({ source: "video2", composition: null }),
+			sent: () => opened().at(-1),
+		},
+		second: {
+			save: (id = "video2") =>
+				save({ composition_patch: { secondary_input_id: id } }),
+			sent: () => start2()?.secondary_input_id,
+		},
+	};
+
+	describe.each(Object.entries(PICKED))("the %s camera", (_which, picked) => {
+		beforeEach(async () => {
+			await plug(main(1), chosen(2));
+			expect(await picked.save()).toMatchObject({ success: true });
+			await plug(main(1));
+		});
+
+		test.each([
+			["", async () => {}],
+			[", also after a restart of CeraUI", () => ceraUiRestarts()],
+		] as const)(
+			"the choice does not move to it when both are plugged in%s",
+			async (_when, between) => {
+				await cameras(main(1), twin(3));
+				await between();
+				await cameras(main(1), twin(3), chosen(5));
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(picked.sent()).toBe("video5");
+			},
+		);
+
+		test("the choice does not move to it either when it changes its port meanwhile", async () => {
+			await cameras(main(1), twin(3));
+			await cameras(main(1), camera("Osmo Pocket 3", "5-8", "SAME")(3));
+			await cameras(main(1), twin(3), chosen(5));
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(picked.sent()).toBe("video5");
+		});
+
+		test("it is the chosen one once the operator picks it", async () => {
+			await cameras(main(1), twin(2));
+			expect(await picked.save()).toMatchObject({ success: true });
+			await cameras(main(1), twin(2), chosen(5));
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(picked.sent()).toBe("video2");
+		});
+
+		test("it is the chosen one when the operator picks it before the engine lists it", async () => {
+			await plugWhileEngineLists([main(1)], [main(1), twin(2)]);
+			expect(await picked.save()).toMatchObject({ success: true });
+			await cameras(main(1), twin(2));
+			await cameras(main(1), twin(2), chosen(5));
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(picked.sent()).toBe("video2");
+		});
+
+		test("it is the chosen one once it was on air for it, and nobody is called lost", async () => {
+			await cameras(main(1), twin(2));
+			expect(await start()).toMatchObject({ success: true });
+			const live = ["video1", "video2"].filter(
+				(id) => id === opened().at(-1) || id === start2()?.secondary_input_id,
+			);
+			const [first = "", ...others] = live;
+			mainIsLive(first, ...others);
+			await cameras(main(1), twin(2));
+			mainIsLive(first, ...others);
+			await cameras(main(1), twin(2), chosen(5));
+			mainIsLive(first, ...others);
+			mainIsLive(first, ...others);
+
+			expect([...shown.values()]).toEqual([]);
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect(picked.sent()).toBe("video2");
+		});
+	});
+
+	test("it is the chosen second one when it was picked under a number that CeraUI did not know yet", async () => {
+		await plug(main(1), chosen(2));
+		await plug(main(1));
+		await plugWhileEngineLists([main(1)], [main(1), twin(3)]);
+		expect(await PICKED.second.save("video3")).toMatchObject({ success: true });
+		expect(getConfig().composition?.secondary_stable_id).toBeUndefined();
+		await cameras(main(1), twin(3));
+		await cameras(main(1), twin(3), chosen(5));
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(start2()?.secondary_input_id).toBe("video3");
+	});
+
+	test("the choice does not move to it when the chosen one is back on air before a list has that", async () => {
+		await plug(main(1), chosen(2));
+		await PICKED.second.save();
+		expect(await start()).toMatchObject({ success: true });
+		mainIsLive("video1", "video2");
+		await plug(main(1));
+		mainIsLive();
+		await cameras(main(1), twin(2));
+		mainIsLive();
+		mainIsLive("video1", "video2");
+		await cameras(main(1), chosen(2), twin(5));
+
+		await stop();
+		expect(await start()).toMatchObject({ success: true });
+		expect(start2()?.secondary_input_id).toBe("video2");
+	});
+
+	describe("a stream started by itself without its second camera", () => {
+		const standby = () =>
+			noteCaptureStatus(
+				captureStatusSchema.parse({
+					state: "standby",
+					live_inputs: [],
+					degraded_inputs: [{ input_id: "video1", cause: "device_gone" }],
+					failover_rate_policy: "retime",
+				}),
+				true,
+			);
+		beforeEach(async () => {
+			await plug(main(1), chosen(2));
+			await PICKED.second.save();
+			await plug(main(1));
+			await ceraUiRestarts();
+			plugged = [main(1)];
+			await autoStartStream();
+			mainIsLive();
+			expect([...shown.values()]).toEqual([
+				"Camera Osmo Pocket 3 lost \u2014 streaming continues on MAIN",
+			]);
+			await cameras(main(1), twin(2));
+			mainIsLive();
+			await cameras(twin(2));
+			standby();
+		});
+		const goesOnAir = async (...now: typeof plugged) => {
+			for (let i = 0; i < 3; i++) {
+				await plug(...now);
+				mainIsLive();
+			}
+		};
+
+		test("the second camera is not called lost while it is on air in the main one's place", async () => {
+			await goesOnAir(twin(2), chosen(1));
+
+			expect([...shown.values()]).toEqual([]);
+			await stop();
+			await cameras(main(1), twin(2), chosen(3));
+			expect(await start()).toMatchObject({ success: true });
+			expect(start2()?.secondary_input_id).toBe("video3");
+		});
+
+		test("the choice does not move to the other one when that is on air in the main one's place", async () => {
+			await cameras();
+			standby();
+			await goesOnAir(twin(1));
+			await goesOnAir(twin(1), chosen(2));
+
+			await stop();
+			await cameras(main(1), twin(3), chosen(2));
+			expect(await start()).toMatchObject({ success: true });
+			expect(start2()?.secondary_input_id).toBe("video2");
+		});
+	});
+});
+
+describe("the engine lists the chosen camera under a new number, and its old one is a device that the engine never lists", () => {
+	const now = () => [other(5), pocket(3)];
+	beforeEach(async () => {
+		spyOn(Bun, "sleep").mockResolvedValue(undefined);
+		await save({ composition: null });
+		await plug(pocket(1));
+		await save({ source: "video1" });
+	});
+
+	test("a preview opens it at the first answer", async () => {
+		await ceraUiRestarts();
+		await plugWhileEngineLists(undefined, now());
+		kernelHas([...now(), other(1)]);
+		const asked = spyOn(
+			capabilities,
+			"defaultFetchEngineDevices",
+		).mockResolvedValue({ devices: now() } as never);
+
+		expect(await previewOf("video1")).toBe("video3");
+		expect(asked).toHaveBeenCalledTimes(1);
+		expect(await previewOf("video1")).toBe("video3");
+		expect(asked).toHaveBeenCalledTimes(1);
+	});
+
+	test("a preview after a stream opens it", async () => {
+		await ceraUiRestarts();
+		await plugWhileEngineLists(undefined, now());
+		spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+			devices: now(),
+		} as never);
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video3"]);
+		await stop();
+		kernelHas([...now(), other(1)]);
+
+		expect(await previewOf("video1")).toBe("video3");
+	});
+});
