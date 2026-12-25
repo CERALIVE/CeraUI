@@ -203,6 +203,9 @@ The control reply is `applied` only for a confirmed idle save or a committed
 restart on the requested settings, otherwise `{ ok:false, applied:null, error }` with
 `profile_superseded`, `profile_saved_for_next_start`,
 `profile_restart_unconfirmed` or `profile_restart_failed`.
+A running stream whose chosen source is away is not stopped for a profile: it lives
+on standby or on another camera then and could not start again. The answer is
+`profile_saved_for_next_start`. Host-tested, not board-qualified.
 After a lost control socket, local retirement holds a Stop back
 at most `LOSS_HANDOFF_BOUND_MS` (11 s). Status carries `stop_authority: true` for
 such a device. For the whole life of a Stop that saw it, the browser watchdog
@@ -565,6 +568,23 @@ is used for each launch. It waits on a closed launch guard only while the
 orchestrator is `idle` or `reconciling`. If reconciliation adopts a live stream,
 the duplicate returns `busy`. An operator Stop ends these waits without lowering
 recovery.
+
+**An automatic Start waits for the saved main camera** (`waitForMainCamera`), because a
+USB camera can come up after CeraUI at boot and nobody is there to press Start again.
+It listens to every new device list (`onDeviceList`) for at most
+`AUTOSTART_CAMERA_TIMEOUT` (60 s), and checks the links again afterwards. A list that
+names the camera ends the wait, so does one after the operator picked a source that
+is there. When the time is up, the launch goes ahead and is refused as
+`capture_source_unavailable`, with its usual notification and event, or as
+`engine_unavailable` when the engine never gave a list. Another camera is never used.
+A source that was saved without an identity is not waited for. Host-tested, not
+board-qualified.
+
+**The second camera of a layout is not waited for.** When it is not in the engine's
+list at the launch, an automatic Start and a restart for a new profile run the main
+camera alone and say so (`resolveLaunchComposition`), whether its number is free or
+another camera has it. It does not join that stream when it comes later. A Start that
+somebody pressed is refused as `secondary-unavailable` instead.
 
 **`status.automatic_start_pending`** tells clients that an eligible automatic Start
 is waiting. It is an optional boolean, separate from `stream_lifecycle`, and says

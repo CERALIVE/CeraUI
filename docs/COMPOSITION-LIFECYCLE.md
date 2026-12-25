@@ -123,15 +123,22 @@ and the restoration marker carry it with no field of their own.
   cannot send it, and no engine request carries it.
 - `locateSecondCamera` answers with the camera's number now. Every Start (at the
   press, and again in `startStream` for every origin) and every live layout-only
-  edit goes through it. The source refresh also writes the new number into the
-  saved composition, in place, so `composition_revision` stands and an edit
-  already under way is not refused as stale.
+  edit goes through it. A launch nobody pressed asks the engine for its camera list
+  first
+  ([contract](../apps/backend/docs/agents/a-live-node-path-is-not-proof-of-the-operator-s-device.md#every-launch-looks-its-cameras-up-again-partial--host-tested-no-board)).
+  The source refresh also writes the new number into the saved composition, in place,
+  so `composition_revision` stands and an edit already under way is not refused as
+  stale.
 - **Another camera is never sent in its place.** When the camera is away and
   another one has its number, a pressed Start is refused as
   `secondary-unavailable` and a live layout-only edit as `source_taken_over`,
   with nothing sent. A launch nobody pressed (autostart, a profile restart, a
   restoration) runs the main camera alone. The saved choice stays, and the layout
   card shows the camera that has the number as a choice, not as the one selected.
+- **A second camera that is away with its number free** is left to the engine, which
+  refuses it. Autostart and a profile restart leave it out before that
+  (`resolveLaunchComposition`), because nobody is there to press Start again. A
+  restoration drops it after the refusal.
 - Such a launch raises "Camera X lost" once the main camera is live
   (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
   engine refused. The camera does not rejoin that stream when it returns.
@@ -141,7 +148,10 @@ and the restoration marker carry it with no field of their own.
   ([contract](../apps/backend/docs/agents/a-live-node-path-is-not-proof-of-the-operator-s-device.md#two-cameras-with-one-identity-partial--host-tested-no-board)).
 - A layout saved by an older CeraUI has no identity. Its first confirmed Start
   that somebody tapped saves the one it showed (`noteStreamedSecondCamera`). A
-  launch nobody pressed does not: another camera may have the number by then.
+  launch nobody pressed does not: another camera may have the number by then. If
+  the main camera has it, or nobody, the main camera runs alone. The notice then
+  names the camera that had the number, or the number itself when it can have been
+  one of several.
 
 Proof: `second-camera-renumber.test.ts` (real saves, Starts, live edits, hotplug,
 a profile restart and a restoration against a socket engine that knows only the

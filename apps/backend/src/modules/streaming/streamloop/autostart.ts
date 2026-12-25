@@ -22,7 +22,10 @@
 
 import fs from "node:fs";
 import { logger } from "../../../helpers/logger.ts";
-import { AUTOSTART_RETRY_DELAY } from "../../../helpers/timing-constants.ts";
+import {
+	AUTOSTART_CAMERA_TIMEOUT,
+	AUTOSTART_RETRY_DELAY,
+} from "../../../helpers/timing-constants.ts";
 import { broadcastConfig } from "../../../rpc/config-broadcast.ts";
 import { getConfig, saveConfigChoice } from "../../config.ts";
 import { emitEvent } from "../../events/emit.ts";
@@ -38,6 +41,11 @@ import {
 } from "../operator-stop-intent.ts";
 import { sourceOptions } from "../paired-bond.ts";
 import { awaitStartRecovery, isRecoveryPending } from "../recovery-barrier.ts";
+import {
+	mainCameraListed,
+	onDeviceList,
+	refreshAndBroadcastSources,
+} from "../sources.ts";
 import { genSrtlaIpList, resolveSrtla } from "../srtla.ts";
 import { acceptStartAudio } from "../start-audio.ts";
 import { managedSlot } from "../start-config-merge.ts";
@@ -209,6 +217,8 @@ export async function autoStartStream(
 		do {
 			links = await checkLinks(current, signal);
 		} while (current() && isRecoveryPending());
+		if (links && (await waitForMainCamera(current, signal)))
+			links = await checkLinks(current, signal);
 		if (!current() || links === undefined) return;
 		if (links) {
 			await launchAutomatic({
@@ -259,6 +269,32 @@ async function checkLinks(current: () => boolean, signal?: AbortSignal) {
 		if (!isRecoveryPending()) return current() ? ready : undefined;
 	}
 	return undefined;
+}
+
+/**
+ * A USB camera can come up after CeraUI at boot, and nobody is there to tap Start
+ * again. When it does not come in time the launch goes ahead, which refuses to run
+ * without it and tells the operator. Returns whether there was a wait.
+ */
+async function waitForMainCamera(
+	current: () => boolean,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	if (mainCameraListed()) return false;
+	logger.info("autostart: waiting for the main camera");
+	const over = Promise.withResolvers<void>();
+	const removeListener = onDeviceList(() => {
+		if (mainCameraListed()) over.resolve();
+	});
+	const timer = setTimeout(over.resolve, AUTOSTART_CAMERA_TIMEOUT);
+	try {
+		void refreshAndBroadcastSources();
+		await untilOperatorStop(over.promise, current, signal);
+	} finally {
+		removeListener();
+		clearTimeout(timer);
+	}
+	return true;
 }
 
 function reportNoLinks(linkAttempt: number) {

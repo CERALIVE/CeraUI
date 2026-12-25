@@ -89,6 +89,7 @@ import { srtlaSendExec } from "./exec-paths.ts";
 import {
 	resolveLaunchComposition,
 	resolveLaunchConfig,
+	resolveLaunchSource,
 } from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
@@ -240,22 +241,25 @@ export async function startStream(
 		await refreshBluetoothAudioDevices();
 		assertStreamDispatch();
 	}
-	const config: RuntimeConfig & HeldSize = {
-		...(snapshot ?? saved),
-		...(configOverride && {
-			...configOverride,
-			composition: configOverride.composition,
-		}),
-		...startAudio.config,
-	};
+	const config = await resolveLaunchSource<RuntimeConfig & HeldSize>(
+		{
+			...(snapshot ?? saved),
+			...(configOverride && {
+				...configOverride,
+				composition: configOverride.composition,
+			}),
+			...startAudio.config,
+		},
+		attemptId,
+	);
 	const second = config.composition;
 	if (second !== undefined) {
 		// A pressed Start was refused at the press. A launch nobody pressed keeps the
 		// main camera, as a restoration does, and never another camera beside it.
-		config.composition = resolveLaunchComposition(second);
+		config.composition = resolveLaunchComposition(second, config.source);
 		if (config.composition === undefined)
 			logger.warn(
-				"startStream: another camera has the second camera's number; starting the main camera alone",
+				"startStream: the second camera is away; starting the main camera alone",
 			);
 	}
 	const launchConfig = resolveLaunchConfig(config);
@@ -539,7 +543,7 @@ export async function startStream(
 		);
 		noteConfirmedLaunchSource(dispatched);
 		if (second !== undefined && config.composition === undefined)
-			noteSecondCameraLeftOut(second);
+			noteSecondCameraLeftOut(second, config.source);
 		recordAcceptedStreamProfile(dispatchedProfile);
 	} catch (error) {
 		await transaction.rollback();

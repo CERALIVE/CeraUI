@@ -97,21 +97,40 @@ four regression controls: a genuine same-identity renumber, an anchorless legacy
 config, an anchored path still held by its own device, and a live row with no
 `stableId`).
 
-## A RESTORED STREAM FOLLOWS ITS MAIN CAMERA [PARTIAL — host-tested, no board]
+## EVERY LAUNCH LOOKS ITS CAMERAS UP AGAIN [PARTIAL — host-tested, no board]
 
-The marker a restoration launches from holds the number the main camera had at the
-Start. After a renumber that number was free, and the restore failed, or another
-camera had it, went on air and was reported as the restored stream.
+A tapped Start resolved the main camera at the press. Every other launch sent the
+number it had: a restoration the one from its marker, autostart and a profile restart
+the saved one. After a renumber another camera went on air and was reported as the
+chosen one, or the launch failed.
 
-- **`locateRestoredCamera` gives the launch the number the camera has now**
-  (`locateMainCamera`, the rules above). The launch record and the next marker carry it.
-- **It asks the engine for its camera list first**, because a restoration runs before
-  the next refresh, and while the engine is away CeraUI's own scan sees the new
-  numbers but no identities. A list that a newer scan overtook is asked for again.
-  Without an answer the last known list counts.
-- **A main camera that is gone is not refused.** The stream was live, so the camera
-  that has its number may take over. The saved choice does not change. This is unlike
-  a Start, which never swaps the chosen camera.
+- **`resolveLaunchSource` in `startStream` covers every origin.** It gives the launch
+  the number the main camera has now (`locateMainCamera`, the rules above). The launch
+  record and the next marker carry it. A tapped Start goes through it too, because
+  cameras can trade numbers between the press and the launch.
+- **A launch nobody tapped asks the engine for its camera list first.** Autostart can
+  come before the first list and a restoration before the next one, and while the
+  engine is away CeraUI's own scan sees the new numbers but no identities. A list that
+  a newer scan overtook is asked for again. Without an answer the launch fails as
+  `engine_unavailable`, which the start retry repeats; a restoration goes by the last
+  known list. Only a launch without a layout, whose source was saved without an
+  identity, does not ask.
+- **A Start never swaps the chosen camera.** While it is away and another one has its
+  number, the launch fails as `capture_source_unavailable` and nothing is sent. An
+  automatic start fails like that too when the number is free. A profile restart does
+  not: its stream has just closed the camera, and after a Stop the engine lists a
+  libuvc camera again only once discovery has it back.
+- **A second camera that is not listed is left out of a launch nobody tapped**, see
+  [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
+- **An automatic start waits for the camera first**, up to 60 s, because it can come up
+  after CeraUI. `mainCameraListed` takes only a row with the saved identity: a hotplug
+  can show the number before the engine says which camera has it. See
+  [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
+- **A restoration is not refused then.** Its stream was live, so the camera that has the
+  number may take over. The saved choice does not change.
+- **A profile change does not stop a stream whose chosen source is away**
+  (`runsWithoutItsSource`), because it could not start again: see
+  [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
 
 Coverage: `tests/second-camera-renumber.test.ts`.
 

@@ -46,6 +46,10 @@ import {
 	stagedChangeSettled,
 } from "../streaming/config-change-staging.ts";
 import { captureOperatorStopIntent } from "../streaming/operator-stop-intent.ts";
+import {
+	getSourcesMessage,
+	resolveSourceRouting,
+} from "../streaming/sources.ts";
 import { acceptStartAudio, type StartAudio } from "../streaming/start-audio.ts";
 import {
 	classifyStartFailure,
@@ -112,6 +116,26 @@ async function refuseUnsettledChange(
 	return receiptRecoveryPending() ? "restart_failed" : undefined;
 }
 
+/**
+ * Whether a stream runs that could not start again now, because its chosen source is
+ * away. It lives on standby or on another camera then, and a restart would only take
+ * it off the air.
+ */
+function runsWithoutItsSource(): boolean {
+	const { state } = getStreamSessionSnapshot();
+	const { source, source_stable_id, last_seen_devices } = getConfig();
+	if (source === undefined) return false;
+	return (
+		(state === "streaming" || state === "reconfiguring") &&
+		!resolveSourceRouting(
+			source,
+			getSourcesMessage().sources,
+			last_seen_devices,
+			source_stable_id,
+		).ok
+	);
+}
+
 async function reconnect(expected: StreamProfile): Promise<ProfileReconnect> {
 	const turn = ++turns;
 	const latest = () => turn === turns;
@@ -121,6 +145,12 @@ async function reconnect(expected: StreamProfile): Promise<ProfileReconnect> {
 	if (receiptRecoveryPending()) {
 		const refusal = await refuseUnsettledChange(latest);
 		if (refusal !== undefined) return refusal;
+	}
+	if (runsWithoutItsSource()) {
+		logger.warn(
+			"set-profile: the chosen source is away; the stream goes on, and the saved profile applies on next start",
+		);
+		return "saved_for_next_start";
 	}
 	const startAudio = acceptStartAudio();
 	const restart = stopForProfileRestart();

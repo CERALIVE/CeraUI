@@ -24,6 +24,10 @@
 // Retry interval when no interfaces are available or autostart fails
 export const AUTOSTART_RETRY_DELAY = 1000; // ms
 
+// How long an automatic start waits for the engine to list the saved main camera,
+// as long as a start may keep retrying (DEFAULT_START_RETRY_POLICY.totalBudgetMs)
+export const AUTOSTART_CAMERA_TIMEOUT = 60_000; // ms
+
 export const ENGINE_STATE_RECONCILE_TIMEOUT = 2500;
 
 // Audio source polling delay (audio.ts)

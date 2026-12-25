@@ -411,7 +411,10 @@ export const streamingStartProcedure = authedProcedure
 					saved.composition !== undefined &&
 					isCompositionSupported(getLastCapabilities())
 				) {
-					saved.composition = resolveLaunchComposition(saved.composition);
+					saved.composition = resolveLaunchComposition(
+						saved.composition,
+						saved.source,
+					);
 					// As the engine refuses a second camera that is not there.
 					if (saved.composition === undefined)
 						throw new StreamStartFailure({

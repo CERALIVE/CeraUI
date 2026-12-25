@@ -1145,6 +1145,19 @@ export function locateMainCamera<
 			};
 }
 
+/**
+ * Whether the saved main camera is listed now, by its identity: its number alone may
+ * be another camera's by now. Always true for a source that was saved without one,
+ * which cannot be recognized.
+ */
+export function mainCameraListed(): boolean {
+	const { source_stable_id: stableId } = getConfig();
+	return (
+		stableId === undefined ||
+		findByStableId(getSourcesMessage().sources, stableId) !== undefined
+	);
+}
+
 /** A layout with its second camera located, see {@link locateCamera}. */
 export function locateSecondCamera(
 	composition: SavedComposition,
@@ -1782,6 +1795,17 @@ function commitEngineDevices(
 	// own view never varies, so a change-gated hook would never retract it.
 	clearHdmiSignalErrorOnRecovery(engineDeviceCache);
 	if (probe !== undefined) commitEngineAudioDevices(probe, current);
+	for (const listener of deviceListListeners) listener();
+}
+
+const deviceListListeners = new Set<() => void>();
+
+/** Hear of every new device list, changed or not. Returns how to stop that. */
+export function onDeviceList(listener: () => void): () => void {
+	deviceListListeners.add(listener);
+	return () => {
+		deviceListListeners.delete(listener);
+	};
 }
 
 function commitEngineAudioDevices(
