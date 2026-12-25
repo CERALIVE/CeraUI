@@ -1470,6 +1470,29 @@ export function locateMainCamera<
 		: { ...config, source: id, selected_video_input: id };
 }
 
+/**
+ * The row of the saved source, to judge a saved setting by. None while another camera has
+ * its number: what that one can do says nothing about the chosen one.
+ */
+export function findSavedSource(
+	config: Pick<
+		RuntimeConfig,
+		"source" | "source_stable_id" | "last_seen_devices"
+	>,
+	sources: readonly StreamSource[],
+): StreamSource | undefined {
+	const { source, source_stable_id: stableId, last_seen_devices } = config;
+	if (source === undefined) return undefined;
+	if (stableId === undefined && isPickElsewhere(source)) return undefined;
+	const { id, takenOver } = resolveSourceIdentityDetailed(
+		source,
+		sources,
+		last_seen_devices,
+		stableId,
+	);
+	return takenOver ? undefined : sources.find((row) => row.id === id);
+}
+
 /** Whether a source is a camera, also one that is away or was saved without an identity. */
 const wasCamera = (source: string): boolean =>
 	(getConfig().last_seen_devices ?? []).some((device) =>

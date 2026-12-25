@@ -17,9 +17,16 @@ of one rule drift, and the #244 defect was exactly that class one layer up. Do N
 fork a second copy.
 
 **`modules/streaming/device-mode-guard.ts`** is the backend binding of that rule:
-it resolves WHICH ladder governs (through `resolveSourceIdentity`, so a persisted
-id that went stale across a replug still finds its device) and hands it to the
+it takes the source its caller names (through `resolveSourceIdentity`, so a persisted
+id that went stale across a replug still finds its device) and hands its ladder to the
 shared evaluator.
+
+**Another camera on the chosen one's number never counts** (`findSavedSource` in
+`sources.ts`). It says nothing about the chosen one, so while that one is away, no ladder
+governs, as while nobody has the number. The Encoder dialog offers the same then
+(`findChosenSource`). This holds for the save, with the format and the orientation too, and
+for the clamp below. Without it a save was refused, and plugging in a smaller camera lowered
+the saved size for good. A choice saved without an identity still goes by its number.
 
 - **SAVE-TIME (`verifySaveDeviceMode`)** — called from `streaming.setConfig`
   (`rpc/procedures/streaming.procedure.ts`) and returning the typed
@@ -28,7 +35,8 @@ shared evaluator.
   `input.X ?? config.X`, because a half-save is still a full pairing against the
   hardware; and the source checked is the one being SAVED, since validating the
   persisted one waves through exactly the ladder switch that makes the combo
-  illegal. It lives at the PROCEDURE, not the dialog, so a direct RPC call is
+  illegal. A pick that names neither a size nor a format is not refused: see the
+  clamp. It lives at the PROCEDURE, not the dialog, so a direct RPC call is
   covered too.
 - **LOAD-TIME (`modules/streaming/persisted-mode-clamp.ts`)** — for the fleet that
   already has a bad pairing on disk. There is no "config load" moment at which this
@@ -39,6 +47,10 @@ shared evaluator.
   clamping up would hand the operator a mode they never chose — and both axes come
   from ONE real enumerated mode, so the result is never a synthesised pairing. It
   reports once via the keyed `notifications.encoderModeClamped`.
+- **AT A PICK (`fitDeviceModeToPick`)** — the saved size is still the one for the camera
+  before. When the new one cannot do it, the same clamp adjusts it right there, and says
+  so at every such pick. Without it the next Start would send that size, because
+  `broadcastSources` runs only at the next hotplug.
 
 **Fail-open is deliberate and load-bearing.** A source with no reported ladder, a
 coarse/virtual/network source, and an un-normalizable payload all PASS. Refusing on
@@ -54,7 +66,9 @@ unchanged: options are still rendered DISABLED WITH A REASON, never hidden.
 Coverage: `tests/capability-truth-save.test.ts` (the per-`media_type` rejection
 table driven through the REAL procedure, the persistence-untouched guarantee, and
 the fail-open negatives) + `tests/capability-truth-clamp.test.ts` (the Osmo
-1080p60-on-H.264 migration, the one-time notification, and the never-clamp cases).
+1080p60-on-H.264 migration, the one-time notification, and the never-clamp cases) +
+`tests/second-camera-renumber.test.ts` (another camera on the chosen one's number, and
+the pick).
 
 ## …AND AN OVERRIDE THE PIPELINE CANNOT HONOR IS RESIDUE, NOT INTENT [EXISTS]
 

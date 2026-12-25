@@ -13,7 +13,10 @@
  * device's ladder is the only thing that can judge the pairing. The first moment
  * the ladder is known is the first `sources` build, which is why this hangs off
  * `broadcastSources` beside `reconcileConfiguredSourceIdentity` rather than off
- * the config loader.
+ * the config loader. A pick is the other moment (`fitDeviceModeToPick`).
+ *
+ * WHICH CAMERA. Only the chosen one (`findSavedSource`). Another camera that got its
+ * number says nothing about the saved size until the operator picks it.
  *
  * DIRECTION. The clamp is downward-biased (see `nearestDeliverableMode`): it
  * prefers the highest offered rung AT OR BELOW the persisted value. Clamping UP
@@ -29,7 +32,7 @@ import { orientationDeliverable, type StreamSource } from "@ceraui/rpc";
 import { getConfig, saveConfig } from "../config.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { clampPersistedDeviceMode } from "./device-mode-guard.ts";
-import { resolveSourceIdentity } from "./sources.ts";
+import { findSavedSource } from "./sources.ts";
 
 /** Notification name (and persistent key) for the one-time clamp report. */
 export const CLAMPED_MODE_NOTIFICATION = "encoder-mode-clamped";
@@ -55,24 +58,25 @@ export function resetPersistedDeviceModeClamp(): void {
 	notified = false;
 }
 
+/**
+ * The operator has picked a camera. The saved size is still the one for the camera before,
+ * so one that this camera cannot do is adjusted now, and said again.
+ */
+export function fitDeviceModeToPick(sources: readonly StreamSource[]): void {
+	notified = false;
+	reconcilePersistedDeviceMode(sources);
+}
+
 // A reused node (or a scan missing identity) cannot judge the saved camera.
 function orientedSource(
 	sources: readonly StreamSource[],
 ): StreamSource | undefined {
 	const config = getConfig();
-	if (config.source === undefined) return undefined;
-	const id = resolveSourceIdentity(
-		config.source,
-		sources,
-		config.last_seen_devices,
-		config.source_stable_id,
-	);
-	const source = sources.find((entry) => entry.id === id);
-	if (source?.lost === true) return undefined;
+	const source = findSavedSource(config, sources);
+	if (source === undefined || source.lost === true) return undefined;
 	if (
 		config.source_stable_id !== undefined &&
-		(source?.origin !== "capture" ||
-			source.stableId !== config.source_stable_id)
+		(source.origin !== "capture" || source.stableId !== config.source_stable_id)
 	)
 		return undefined;
 	// A carried format without an anchor is not a fresh pick. Neither it nor
@@ -80,7 +84,7 @@ function orientedSource(
 	if (
 		config.source_stable_id === undefined &&
 		config.input_mode !== undefined &&
-		source?.origin === "capture" &&
+		source.origin === "capture" &&
 		config.input_mode !== source.selectedInputMode
 	)
 		return undefined;
@@ -124,7 +128,7 @@ export function reconcilePersistedDeviceMode(
 	}
 	const nearest = clampPersistedDeviceMode(
 		{
-			sourceId: config.source,
+			sourceId: findSavedSource(config, sources)?.id,
 			resolution: config.resolution,
 			framerate: config.framerate,
 		},
