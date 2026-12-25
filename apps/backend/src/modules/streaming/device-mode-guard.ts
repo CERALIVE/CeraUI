@@ -33,7 +33,8 @@ import {
 	type Framerate,
 	type InputMode,
 	nearestDeliverableMode,
-	type OfferedSet,
+	nearestOrientedOutput,
+	type OrientedOutput,
 	orientedOutputCaps,
 	orientedOutputSupport,
 	type Resolution,
@@ -68,7 +69,7 @@ function governingLadder(
 	{ sourceId, inputMode, orientation }: DeviceModeTarget,
 	sources: readonly StreamSource[],
 	lastSeenDevices: readonly LastSeenDevice[] | undefined,
-): GoverningLadder | OfferedSet | undefined {
+): GoverningLadder | OrientedOutput | undefined {
 	if (sourceId === undefined) return undefined;
 	const effectiveId = resolveSourceIdentity(sourceId, sources, lastSeenDevices);
 	const source = sources.find((entry) => entry.id === effectiveId);
@@ -165,7 +166,7 @@ export function verifySaveDeviceMode(
 	const { sources, lastSeenDevices } = resolveDeps(deps);
 	const ladder = governingLadder(target, sources, lastSeenDevices);
 	if (ladder === undefined) return { supported: true };
-	if ("resolutions" in ladder) {
+	if ("turned" in ladder) {
 		const supported = orientedOutputSupport(
 			ladder,
 			target.resolution,
@@ -185,6 +186,16 @@ export function verifySaveDeviceMode(
 	});
 }
 
+/** Whether a Start of the target opens the camera in the orientation it names. */
+export function opensTurned(
+	target: DeviceModeTarget,
+	deps?: DeviceModeGuardDeps,
+): boolean {
+	const { sources, lastSeenDevices } = resolveDeps(deps);
+	const ladder = governingLadder(target, sources, lastSeenDevices);
+	return ladder !== undefined && "turned" in ladder;
+}
+
 /**
  * The nearest mode the selected source CAN deliver, for a persisted target it
  * cannot. `undefined` when the target is already deliverable, when no ladder is
@@ -197,15 +208,13 @@ export function clampPersistedDeviceMode(
 ): SourceModeCeiling | undefined {
 	const { sources, lastSeenDevices } = resolveDeps(deps);
 	const ladder = governingLadder(target, sources, lastSeenDevices);
-	if (ladder === undefined || !("modes" in ladder)) return undefined;
-	const query = {
-		modes: ladder.modes,
-		kind: ladder.kind,
-		resolution: target.resolution,
-		framerate: target.framerate,
-	};
-	if (evaluateDeviceMode(query).supported) return undefined;
-	const nearest = nearestDeliverableMode(query);
+	if (ladder === undefined || verifySaveDeviceMode(target, deps).supported)
+		return undefined;
+	const { resolution, framerate } = target;
+	const nearest =
+		"turned" in ladder
+			? nearestOrientedOutput(ladder, resolution, framerate)
+			: nearestDeliverableMode({ ...ladder, resolution, framerate });
 	if (nearest === undefined) return undefined;
 	// A "clamp" that changes nothing is not a clamp — never notify on a no-op.
 	if (

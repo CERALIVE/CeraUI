@@ -35,3 +35,22 @@ the LOAD-TIME clamp target. Both fail OPEN on an unknown — an absent ladder, a
 un-normalizable rung, or a kind naming no advertised format never subtracts,
 because refusing on an unknown blocks a save the hardware can honour.
 
+### Which tier a camera size serves [EXISTS]
+
+`modesByTier` (`streaming.schema.ts`) is the only answer, for the page, the save, the clamp
+and the launch. Never classify a camera's `WxH` with `normalizeResolutionToRung`: that reads
+the height alone and is for output sizes and platform limits. It counted 1080x1920 as 1440p.
+
+- **H.264, H.265 and MJPEG (`isCommandedMode`)**: the engine asks the camera for exactly the
+  pixels of the tier (`sources/spec.rs`), so only a mode with those pixels serves it. 1920x1200
+  is not 1080p, 640x480 is not 480p, and a portrait size serves none. One size is one size,
+  not a ceiling: nothing makes it smaller.
+- **Raw video (HDMI, Cam Link)**: the engine opens it as it is and scales, so the nearest lower
+  tier counts, and one mode is a ceiling (`singleModeSourceCeiling`).
+- **A camera with none of the exact sizes** (4:3 only): its modes count by their short side,
+  as nothing right can be offered. The engine decides.
+- **With an orientation** (`orientedOutputCaps`): the engine picks the best mode of that
+  orientation within the requested size and rate, so a larger request is fine, and one below
+  every such mode is refused. `nearestOrientedOutput` is the clamp target then. The mode list
+  names no film rates, so 24 and 23.98 are never refused for that.
+

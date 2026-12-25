@@ -8,13 +8,20 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { CaptureInputMode, NetworkStreamSource, StreamSource } from '../schemas';
-import type { DeviceMode } from '../schemas/streaming.schema';
+import {
+	AVAILABLE_FRAMERATES,
+	type DeviceMode,
+	type Resolution,
+} from '../schemas/streaming.schema';
 import {
 	effectiveSourceOrientation,
 	familyOffersOrientation,
 	governingInputMode,
 	modeOrientation,
+	nearestOrientedOutput,
 	offersBothOrientations,
+	orientedOutputCaps,
+	orientedOutputSupport,
 	orientedTier,
 	resolveOrientedCapture,
 } from './picture-shape';
@@ -335,6 +342,57 @@ describe('resolveOrientedCapture: the camera mode an orientation opens', () => {
 			width: 3840,
 			height: 2160,
 			framerate: 30,
+		});
+	});
+});
+
+// The engine turns a camera only into a mode of that orientation within the requested size
+// and rate, and refuses the Start without one (`rank` in cerastream's `orientation.rs`).
+describe('orientedOutputCaps: what a turned camera can be asked for', () => {
+	const portrait = (...rows: [number, number, number[]][]) =>
+		orientedOutputCaps('portrait', {
+			source: camera([
+				family('uvc_h264', H264, modes([1920, 1080, [30, 60]], [1280, 720, [25, 30]], ...rows)),
+			]),
+			takesOrientation: true,
+			platform: { max_resolution: '2160p', supports_h265: true, hardware_accelerated: true },
+			pipelines: undefined,
+		});
+	const rates = (output: ReturnType<typeof portrait>, resolution: Resolution) =>
+		AVAILABLE_FRAMERATES.filter(
+			(rate) => output && orientedOutputSupport(output, resolution, rate).framerate,
+		);
+
+	test('a size below every portrait mode is not offered, a larger one is', () => {
+		const output = portrait([1080, 1920, [30]]);
+		expect(output?.resolutions).toEqual(['1080p', '1440p', '2160p']);
+		expect(output && orientedOutputSupport(output, '720p', 30).resolution).toBe(false);
+		expect(output && orientedOutputSupport(output, '1080p', 30).resolution).toBe(true);
+	});
+
+	test('a rate below every portrait mode of that size is not either', () => {
+		const output = portrait([1080, 1920, [30]], [720, 1280, [50]]);
+		expect(rates(output, '1080p')).toEqual([30, 50, 59.94, 60]);
+		expect(rates(output, '720p')).toEqual([50, 59.94, 60]);
+	});
+
+	test('a rate that the list never names says nothing', () => {
+		const output = portrait([1080, 1920, [30]]);
+		for (const rate of [23.98, 24] as const)
+			expect(output && orientedOutputSupport(output, '1080p', rate).framerate).toBe(true);
+		const unknown = portrait([1080, 1920, []]);
+		expect(rates(unknown, '1080p')).toEqual(AVAILABLE_FRAMERATES);
+	});
+
+	test.each([
+		['720p', 30, '1080p', 30],
+		['1080p', 25, '1080p', 30],
+		['480p', 25, '1080p', 30],
+	] as const)('%s at %s goes up to the closest one', (resolution, framerate, up, rate) => {
+		const output = portrait([1080, 1920, [30]]);
+		expect(output && nearestOrientedOutput(output, resolution, framerate)).toEqual({
+			resolution: up,
+			framerate: rate,
 		});
 	});
 });

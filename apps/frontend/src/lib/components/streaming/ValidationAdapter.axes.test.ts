@@ -1,3 +1,4 @@
+import { orientedOutputCaps } from "@ceraui/rpc";
 import type {
 	CaptureStreamSource,
 	CoarseStreamSource,
@@ -19,6 +20,7 @@ import {
 	OPTION_UNSUPPORTED_ON_PLATFORM,
 	offeredAxes,
 	offeredEncoderCaps,
+	platformCapsForHardware,
 	resolutionOptions,
 	resolveActiveMediaType,
 	resolveDeviceModes,
@@ -1102,5 +1104,89 @@ describe("mode-scoped axes — the SELECTED format governs the ladder (todo 23)"
 			},
 		];
 		expect(resolveDeviceModes(source, "uvc_h264")).toEqual(DUAL_FORMAT_MODES);
+	});
+});
+
+// The save asks the same shared rule, so what is offered here can also be saved.
+describe("offeredAxes: a USB camera is offered with exactly its sizes", () => {
+	it("shows a rate below every mode of a turned camera as disabled at that size", () => {
+		const modes = [
+			{ width: 1920, height: 1080, framerates: [25, 30] },
+			{ width: 1080, height: 1920, framerates: [30] },
+		];
+		const turned = orientedOutputCaps("portrait", {
+			source: {
+				...RODE_CAPTURE_SOURCE,
+				modes,
+				inputModes: [
+					{
+						inputMode: "uvc_h264",
+						mediaType: "video/x-h264",
+						pipelineId: "libuvch264",
+						modes,
+					},
+				],
+				selectedInputMode: "uvc_h264",
+			},
+			takesOrientation: true,
+			platform: platformCapsForHardware("rk3588"),
+			pipelines: undefined,
+		});
+		if (!turned) throw new Error("the camera has a portrait mode");
+		const options = framerateOptionsForResolution(
+			{ offered: turned, deviceModes: undefined, turned },
+			"1080p",
+		);
+		expect(options.filter(({ supported }) => !supported)).toEqual([
+			{ value: 25, supported: false, reason: OPTION_UNSUPPORTED_AT_RESOLUTION },
+			{
+				value: 29.97,
+				supported: false,
+				reason: OPTION_UNSUPPORTED_AT_RESOLUTION,
+			},
+		]);
+	});
+
+	const usbCamera = (
+		...sizes: [number, number, number[]][]
+	): CaptureStreamSource => ({
+		...RODE_CAPTURE_SOURCE,
+		modes: sizes.map(([width, height, framerates]) => ({
+			width,
+			height,
+			framerates,
+			media_type: "video/x-h264",
+		})),
+	});
+
+	it("does not count a portrait size as 1440p", () => {
+		const axes = offeredAxes(
+			"rk3588",
+			usbCamera([1920, 1080, [30]], [3840, 2160, [30]], [1080, 1920, [60]]),
+		);
+		expect(axes.offered.resolutions).toEqual(["1080p", "2160p"]);
+		expect(framerateAvailableAt(axes, 60, "1080p")).toBeUndefined();
+	});
+
+	it("does not count the rates of a size near 1080p", () => {
+		const axes = offeredAxes(
+			"rk3588",
+			usbCamera([1920, 1080, [30]], [1920, 1200, [60]], [1280, 720, [60]]),
+		);
+		expect(
+			framerateOptionsForResolution(axes, "1080p")
+				.filter((option) => option.supported)
+				.map((option) => option.value),
+		).toEqual([30]);
+	});
+
+	it("offers one size as that size, not as a signal to make smaller", () => {
+		const axes = offeredAxes("rk3588", usbCamera([1920, 1080, [30]]));
+		expect(axes.offered.resolutions).toEqual(["1080p"]);
+		expect(
+			framerateOptionsForResolution(axes, "1080p")
+				.filter((option) => option.supported)
+				.map((option) => option.value),
+		).toEqual([30]);
 	});
 });

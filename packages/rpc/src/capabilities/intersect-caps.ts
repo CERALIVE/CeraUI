@@ -20,6 +20,7 @@ import {
 	BITRATE_MAX,
 	BITRATE_MIN,
 	type DeviceMode,
+	modesByTier,
 	normalizeFramerateToRung,
 	normalizeResolutionToRung,
 	type Resolution,
@@ -209,14 +210,7 @@ function platformResolutionLadder(maxResolution: string): string[] {
 
 /** The set of resolution rungs any of the supplied device modes can drive. */
 function deviceModeResolutionRungs(modes: readonly DeviceMode[]): Set<Resolution> {
-	const rungs = new Set<Resolution>();
-	for (const mode of modes) {
-		const rung = normalizeResolutionToRung(`${mode.width}x${mode.height}`);
-		if (rung !== undefined) {
-			rungs.add(rung);
-		}
-	}
-	return rungs;
+	return new Set(modesByTier(modes).map(([, tier]) => tier));
 }
 
 /** The set of framerate rungs any of the supplied device modes can drive. */

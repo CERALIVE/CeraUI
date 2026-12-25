@@ -556,6 +556,37 @@ describe("the camera's mode never changes the saved output", () => {
 		expect(await savedFile()).toEqual(before);
 	});
 
+	describe("a size below every mode of the saved orientation", () => {
+		beforeEach(() =>
+			engine(
+				"capable",
+				{
+					resolution: "720p",
+					framerate: 25,
+					source_orientation: "portrait",
+				},
+				camera([1280, 720, 25], [1080, 1920, 30]),
+			),
+		);
+
+		test("is the closest one that fits, when nobody tapped Start", async () => {
+			const opened = openRankedMode();
+			await autoStartStream();
+			expect(opened).toEqual([{ width: 1080, height: 1920, framerate: 30 }]);
+			expect(starts[0]).toMatchObject({
+				source_orientation: "portrait",
+				resolution: "1920x1080",
+				framerate: 30,
+			});
+		});
+
+		test("is adjusted once the camera is listed", async () => {
+			applyObservedDevicesAndBroadcast([engineCamera]);
+			expect(await output()).toEqual({ resolution: "1080p", framerate: 30 });
+			expect((await savedFile()).source_orientation).toBe("portrait");
+		});
+	});
+
 	test("720p25 stays saved when a camera left with only Portrait 1080p30 is refused, and no picker is offered for it", async () => {
 		await engine(
 			"capable",

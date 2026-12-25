@@ -268,6 +268,17 @@ describe("deriveMatchAction — the offer to adopt the backup camera's mode", ()
 				capture({ active_source: { ...BACKUP_1080P30, framerate: 24 } }),
 			),
 		).toBeUndefined();
+		// A USB camera is asked for exactly the saved size, and none is as narrow as these.
+		for (const [width, height] of [
+			[640, 480],
+			[1440, 1080],
+			[1080, 1920],
+		] as const)
+			expect(
+				deriveMatchAction(
+					capture({ active_source: { ...BACKUP_1080P30, width, height } }),
+				),
+			).toBeUndefined();
 		// A height below the smallest rung cannot be expressed as a resolution token.
 		expect(
 			deriveMatchAction(

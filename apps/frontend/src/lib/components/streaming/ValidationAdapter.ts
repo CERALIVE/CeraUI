@@ -7,6 +7,8 @@ import {
 	MEDIA_TYPE_RAW,
 	mediaTypeToSourceKind,
 	type OfferedSet,
+	type OrientedOutput,
+	orientedOutputSupport,
 	type PlatformCaps,
 	type SourceModeCeiling,
 	scopeModesToMediaType,
@@ -35,6 +37,7 @@ import {
 	HOTSPOT_PASSWORD_MAX,
 	HOTSPOT_PASSWORD_MIN,
 	type InputMode,
+	modesByTier,
 	normalizeFramerateToRung,
 	normalizeResolutionToRung,
 	type Pipeline,
@@ -318,6 +321,8 @@ export interface OfferedAxes {
 	offered: OfferedSet;
 	deviceModes: readonly DeviceMode[] | undefined;
 	activeMediaType?: string;
+	/** For a turned camera, which is told no exact mode (see `orientedOutputCaps`). */
+	turned?: OrientedOutput;
 }
 
 /**
@@ -438,7 +443,7 @@ function axesFromResolvedModes(
 	// that survived would answer `undefined` for a format we positively know.
 	declaredMediaType?: string | undefined,
 ): OfferedAxes {
-	const ceiling = singleModeSourceCeiling(resolvedModes);
+	const ceiling = singleModeSourceCeiling(resolvedModes, activeKind);
 	if (ceiling) {
 		return {
 			offered: capOfferedToSourceCeiling(
@@ -565,19 +570,9 @@ function deviceModeFrameratesAtResolution(
 	mediaType?: string | undefined,
 ): Set<number> {
 	const framerates = new Set<number>();
-	for (const mode of modes) {
-		if (
-			mediaType !== undefined &&
-			mode.media_type !== undefined &&
-			mode.media_type !== mediaType
-		) {
-			continue;
-		}
-		if (
-			normalizeResolutionToRung(`${mode.width}x${mode.height}`) !== resolution
-		) {
-			continue;
-		}
+	const scoped = scopeModesToMediaType(modes, mediaType) ?? modes;
+	for (const [mode, tier] of modesByTier(scoped)) {
+		if (tier !== resolution) continue;
 		for (const framerate of mode.framerates) {
 			const rung = normalizeFramerateToRung(framerate);
 			if (rung !== undefined) framerates.add(rung);
@@ -663,7 +658,19 @@ export function framerateOptionsForResolution(
 	axes: OfferedAxes,
 	resolution: Resolution,
 ): FramerateOption[] {
-	const { offered, deviceModes, activeMediaType } = axes;
+	const { offered, deviceModes, activeMediaType, turned } = axes;
+	if (turned) {
+		return framerateOptions(turned).map((option) =>
+			!option.supported ||
+			orientedOutputSupport(turned, resolution, option.value).framerate
+				? option
+				: {
+						...option,
+						supported: false,
+						reason: OPTION_UNSUPPORTED_AT_RESOLUTION,
+					},
+		);
+	}
 	if (!deviceModes || deviceModes.length === 0) {
 		return framerateOptions(offered);
 	}

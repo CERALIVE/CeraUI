@@ -594,7 +594,7 @@ const orientedOutput = $derived(
 );
 const axes = $derived(
 	orientedOutput
-		? { offered: orientedOutput, deviceModes: undefined }
+		? { offered: orientedOutput, deviceModes: undefined, turned: orientedOutput }
 		: offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode),
 );
 const offered = $derived(axes.offered);

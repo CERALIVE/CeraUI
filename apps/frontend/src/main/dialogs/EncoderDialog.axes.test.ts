@@ -384,6 +384,44 @@ describe("EncoderDialog — pure-encoding source-tolerant axes", () => {
 		},
 	);
 
+	it.each([
+		["1080p", 30, true],
+		["2160p", 60, true],
+		["720p", 30, false],
+		["1080p", 25, false],
+	] as const)(
+		"Portrait with 1080x1920 at 30 fps only, %s at %s: save %s",
+		(resolution, framerate, allowed) => {
+			const modes = [
+				{ width: 1280, height: 720, framerates: [25, 30] },
+				{ width: 1080, height: 1920, framerates: [30] },
+			];
+			state.capabilities = capsWith({ features: ["source-orientation"] });
+			state.sources = sourcesMessage("rk3588", [
+				{
+					...USB_SOURCE,
+					modes,
+					selectedInputMode: "uvc_h264",
+					inputModes: [
+						{
+							inputMode: "uvc_h264",
+							mediaType: "video/x-h264",
+							pipelineId: "libuvch264",
+							modes,
+						},
+					],
+				},
+			]);
+			seedConfig({ source: USB_SOURCE.id, source_orientation: "portrait" });
+			render(EncoderDialog, {
+				props: { open: true, config: encoderConfig({ resolution, framerate }) },
+			});
+			expect(
+				screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+			).toBe(!allowed);
+		},
+	);
+
 	it("caps-full: reaches the 4K/60 ceiling and enables H.265", async () => {
 		state.pipelines = pipelinesMessage("rk3588");
 		state.capabilities = capsWith();
