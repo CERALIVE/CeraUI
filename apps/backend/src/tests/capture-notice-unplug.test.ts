@@ -1038,6 +1038,63 @@ describe("the saved layout is not the one that runs", () => {
 			expect(recorded).toEqual(lostEvent("Cam Link 4K"));
 		});
 
+	const startWithoutRode = async () => {
+		getConfig().composition = layout(RODE);
+		await recheck(EMPTY_HDMI, POCKET);
+		pinLaunchedAudio({ ...getConfig(), composition: undefined });
+		noteSecondCameraLeftOut(layout(RODE), POCKET.input_id);
+		armStreamRestoration();
+	};
+
+	for (const [what, isListed] of [
+		["is on air between two lists is still the missing one", false],
+		["is on air in a later list is a camera like any other", true],
+	] as const)
+		test(`one that ${what} when another one gets its place`, async () => {
+			await startWithoutRode();
+			await recheck(EMPTY_HDMI, POCKET, RODE);
+			status([POCKET]);
+			expect(names()).toEqual(["RODE HDMI"]);
+			status([POCKET, RODE]);
+			if (isListed) await report([POCKET, RODE]);
+			expect([...shown]).toEqual([]);
+			await recheck(EMPTY_HDMI, POCKET);
+			status([POCKET], [RODE]);
+			expect(names()).toEqual(["RODE HDMI"]);
+			// The engine does not wait for it any more.
+			await recheck(EMPTY_HDMI, POCKET, BRIO);
+			status([POCKET, BRIO]);
+			expect(names()).toEqual(isListed ? [] : ["RODE HDMI"]);
+		});
+
+	for (const [who, other, others] of [
+		["a backup camera", LINK, [POCKET]],
+		["the main one, after a black picture,", POCKET, []],
+	] as const)
+		for (const [when, between] of [
+			["", () => undefined],
+			[", also when CeraUI restarts after that", restartCeraUi],
+		] as const)
+			test(`one is still missing when ${who} is on air on the number it just had${when}`, async () => {
+				const rode = usb(other.input_id, "RODE HDMI");
+				await startWithoutRode();
+				await report([...others, other]);
+				expect(names()).toEqual(["RODE HDMI"]);
+
+				// Plugged in while the other one is away, and pulled again.
+				await recheck(EMPTY_HDMI, ...others, rode);
+				status(others, [other]);
+				status([...others, other]);
+				// The list still has it on that number.
+				expect([...shown]).toEqual([]);
+				await report([...others, other]);
+				expect(names()).toEqual(["RODE HDMI"]);
+				between();
+				await report([...others, other]);
+				expect(names()).toEqual(["RODE HDMI"]);
+				expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+			});
+
 	test("the second one is named under a number it got during the stream when CeraUI restarts", async () => {
 		const moved = usb("/dev/video11", "RODE HDMI");
 		getConfig().composition = layout(RODE);
@@ -1113,6 +1170,20 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 	beforeEach(() =>
 		ports.plug([1, 2, 3, 4].map((n) => `platform/fc880000.usb/usb5/5-${n}`)),
 	);
+
+	test("a lost one of the same model has its own warning beside the missing second one", () => {
+		const [second, backup] = [stick(6, 2), stick(9, 3)];
+		list(second);
+		chooseSecond(second.input_id);
+		list();
+		const { composition } = getConfig();
+		if (composition) noteSecondCameraLeftOut(composition, POCKET.input_id);
+		onAir(backup);
+		expect(names()).toEqual(["USB Video"]);
+		list();
+		status([POCKET], [backup]);
+		expect(names()).toEqual(["USB Video", "USB Video"]);
+	});
 
 	test("the second camera is back on air in another port", async () => {
 		loseSecond(stick(6, 2));

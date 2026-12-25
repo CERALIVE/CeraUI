@@ -292,6 +292,15 @@ function isWaitedFor(
 }
 
 /**
+ * Whether the camera list was asked for after this number went on air. An older one can
+ * still have the camera that had the number before.
+ */
+function isListedSinceLive(id: string): boolean {
+	const since = liveSince.get(id);
+	return since !== undefined && cameraLists().answered > since;
+}
+
+/**
  * Whether a lost camera is the one live under this number.
  *
  * The list can be from before another camera took the number, and the engine lists a
@@ -309,8 +318,7 @@ function isBack(
 	if (lost.stableId === undefined) return lost.id === id;
 	if (!isIdentity(lost.stableId, cameraFor(id, sources)?.stableId))
 		return false;
-	const since = liveSince.get(id);
-	if (since !== undefined && cameraLists().answered > since) return true;
+	if (isListedSinceLive(id)) return true;
 	return (
 		lost.relisted &&
 		isListed(lost, id, sources) &&
@@ -333,9 +341,7 @@ function goneSecondCamera(
 ): SeenCamera | undefined {
 	// Without an identity the layout goes by its number.
 	if (layout?.secondary_stable_id === undefined) return undefined;
-	const { answered } = cameraLists();
-	if ([...liveSince.values()].some((asked) => answered <= asked))
-		return undefined;
+	if (!live.every(isListedSinceLive)) return undefined;
 	const { secondary_input_id: number, secondary_stable_id: secondId } = layout;
 	// One on air that the list does not name can be the second camera.
 	const isUnknown = (id: string) => {
@@ -431,18 +437,22 @@ export function noteSecondCameraLeftOut(
  * Whether the camera that was missing at the start is on air by now. Its name does not
  * say so: two cameras of one model can have the same. In another USB port it is a spare
  * only, until the layout has it there.
+ *
+ * Only `"maybe"` while the list is from before its number went on air. Another camera can
+ * have the number since.
  */
 function isLeftOutOnAir(
 	{ secondary_input_id: number, secondary_stable_id: away }: SavedComposition,
 	live: readonly string[],
 	sources: readonly StreamSource[],
-): boolean {
+): boolean | "maybe" {
 	const chosen = getConfig().composition?.secondary_stable_id;
 	const stableId = isSameCamera(away, chosen) ? chosen : away;
 	if (stableId === undefined) return live.includes(number);
-	return live.some(
+	const listed = live.filter(
 		(id) => cameraFor(id, sources)?.stableId === currentStableId(stableId),
 	);
+	return listed.some(isListedSinceLive) || (listed.length > 0 && "maybe");
 }
 
 /** An absent capture block in a live partial frame is not recovery evidence. */
@@ -460,12 +470,10 @@ export function noteCaptureStatus(
 	const running = runningSize();
 	// A stream that ran before this CeraUI, or that was restored.
 	leftOut ??= running?.second_camera_left_out;
+	const isBackOnAir =
+		leftOut && isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources);
 	// For good: it is on air by now, or a layout with another one is.
-	if (
-		leftOut &&
-		(running?.composition ||
-			isLeftOutOnAir(leftOut.layout, capture.live_inputs, sources))
-	)
+	if (leftOut && (running?.composition || isBackOnAir === true))
 		setLeftOut(undefined);
 	const layout = layoutOnAir();
 	const { asked } = cameraLists();
@@ -540,9 +548,6 @@ export function noteCaptureStatus(
 				: byNumber;
 			raiseLost(camera.notice, camera.name);
 		};
-		const missing = missingSecondCamera();
-		if (missing !== undefined)
-			raiseLost("capture-input-lost:second-camera", missing.name);
 		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
 		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {
@@ -584,6 +589,16 @@ export function noteCaptureStatus(
 			)
 				raiseCamera(key, camera);
 		}
+		// It can have been on air between two lists. Then it has a warning already.
+		const missing = missingSecondCamera();
+		const isRaised = [...lostCameras.values()].some(
+			({ stableId, notice }) =>
+				notice &&
+				lost.has(notice) &&
+				isIdentity(getConfig().composition?.secondary_stable_id, stableId),
+		);
+		if (missing !== undefined && !isBackOnAir && !isRaised)
+			raiseLost("capture-input-lost:second-camera", missing.name);
 	}
 	for (const id of [...standing.keys()]) {
 		if (id.startsWith("capture-input-lost:") && !lost.has(id)) retract(id);
