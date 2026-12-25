@@ -197,9 +197,10 @@ async function plug(...cameras: typeof plugged): Promise<void> {
 async function plugWhileEngineLists(
 	listed: typeof plugged | undefined,
 	cameras: typeof plugged,
+	open: typeof plugged = [],
 ): Promise<void> {
 	plugged = cameras;
-	kernelHas(cameras);
+	kernelHas(cameras, open);
 	await sources.refreshSourcesForHotplug(
 		cameras.map(({ input_id, device_path, display_name }) => ({
 			input_id,
@@ -3614,4 +3615,250 @@ describe("a camera goes on air before the engine's list names it", () => {
 			]).toContain("video5");
 		},
 	);
+
+	describe.each([
+		{
+			which: "main",
+			pick: { source: "video3", composition: null },
+			ran: () => mainOnAir,
+		},
+		{ which: "second", pick: { composition: LATE_LAYOUT }, ran: () => onAir },
+	] as const)(
+		"another one gets its number before that, and it is picked as the $which one",
+		({ which, pick, ran }) => {
+			const others = [main(1), inset(2)];
+			const taker = camera("TAKER", "5-7");
+			/** Its preview takes its number from the kernel, and the engine misses that question. */
+			const previewUnanswered = async () => {
+				await comesBack();
+				expect(await save(pick)).toMatchObject({ success: true });
+				await plugWhileEngineLists(undefined, others, [chosen(3)]);
+			};
+			const refused = async () => {
+				const before = opened().length;
+				expect(await start()).toMatchObject({ success: false });
+				expect(opened()).toHaveLength(before);
+			};
+			beforeEach(() => {
+				spyOn(Bun, "sleep").mockResolvedValue(undefined);
+			});
+
+			test.each([
+				["its twin", twin],
+				["another model", taker],
+			] as const)(
+				"a Start opens it under its new number: %s",
+				async (_who, inheritor) => {
+					await previewUnanswered();
+					// The engine lists only the new one while it has the picked one open.
+					const listed = [...others, inheritor(3)];
+					await plugWhileEngineLists(listed, listed, [chosen(3)]);
+					await plug(...listed, chosen(5));
+
+					expect(await start()).toMatchObject({ success: true });
+					expect(ran()).toEqual(["OSMO"]);
+					const sentNow = stream.peer.starts().at(-1)?.params;
+					expect(
+						which === "main"
+							? sentNow?.input_id
+							: second(sentNow)?.secondary_input_id,
+					).toBe("video5");
+				},
+			);
+
+			test("a Start asks the engine for it when no list has it yet", async () => {
+				await previewUnanswered();
+				const listed = [...others, taker(3)];
+				await plugWhileEngineLists(listed, [...listed, chosen(5)]);
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["OSMO"]);
+			});
+
+			test.each([
+				["does not list it", () => ({ devices: [...others, taker(3)] })],
+				["does not answer", undefined],
+			] as const)(
+				"a Start is refused while the engine %s",
+				async (_what, answer) => {
+					await previewUnanswered();
+					const listed = [...others, taker(3)];
+					await plugWhileEngineLists(listed, [...listed, chosen(5)]);
+					const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+					if (answer) asked.mockResolvedValue(answer() as never);
+					else asked.mockRejectedValue(new Error("no answer"));
+
+					await refused();
+				},
+			);
+
+			test("a Start waits for the engine to list it", async () => {
+				await previewUnanswered();
+				const listed = [...others, taker(3)];
+				await plugWhileEngineLists(listed, [...listed, chosen(5)]);
+				spyOn(capabilities, "defaultFetchEngineDevices")
+					.mockResolvedValueOnce({ devices: listed } as never)
+					.mockResolvedValueOnce({ devices: listed } as never);
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["OSMO"]);
+			});
+
+			test("a Start never has the other one when the number changes hands before the launch", async () => {
+				await comesBack();
+				await save(pick);
+				const listed = [...others, taker(3)];
+				const prepared = await preparation.prepareSrtlaIpAddresses("");
+				spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementationOnce(
+					async () => {
+						await plugWhileEngineLists(listed, [...listed, chosen(5)]);
+						return prepared;
+					},
+				);
+				spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+					devices: listed,
+				} as never);
+
+				await start();
+				expect(ran()).not.toContain("TAKER");
+			});
+
+			test.each([
+				["has listed it", true],
+				["has not listed it yet", false],
+			] as const)(
+				"a new profile's launch opens it too when the engine %s",
+				async (_when, isListed) => {
+					await save({ source: "video1", composition: null });
+					expect(await start()).toMatchObject({ success: true });
+					await previewUnanswered();
+					const now = [...others, taker(3), chosen(5)];
+					await plugWhileEngineLists(isListed ? now : now.slice(0, -1), now);
+
+					expect(await switchProfile()).toBe("applied");
+					expect(ran().at(-1)).toBe("OSMO");
+				},
+			);
+
+			test.each([
+				["says so", () => [...others, twin(3), chosen(5)]],
+				["does not answer", () => undefined],
+			] as const)(
+				"a Start opens it when the number changes hands during the launch and the engine %s",
+				async (_what, listed) => {
+					await comesBack();
+					await save(pick);
+					spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
+						async () => {
+							await plugWhileEngineLists(listed(), [
+								...others,
+								twin(3),
+								chosen(5),
+							]);
+							return [];
+						},
+					);
+					const retry = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+					Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
+					try {
+						expect(await start()).toMatchObject({ success: true });
+					} finally {
+						Object.assign(streamSessionProductionDeps, {
+							retryPolicy: undefined,
+						});
+					}
+					const sentNow = stream.peer.starts().at(-1)?.params;
+					expect(
+						which === "main"
+							? sentNow?.input_id
+							: second(sentNow)?.secondary_input_id,
+					).toBe("video5");
+				},
+			);
+
+			test("the camera that was in its USB port before it is not taken for it", async () => {
+				const before = camera("BEFORE", "5-3");
+				await comesBack();
+				await save(pick);
+				// The engine still lists the one that was pulled there.
+				await plugWhileEngineLists(
+					[...others, before(7)],
+					[...others, chosen(3)],
+				);
+				await plug(...others, chosen(3));
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["OSMO"]);
+			});
+
+			test("one of its model that had its new number before is not taken for it", async () => {
+				const sameModel = camera("OSMO", "5-8", "OTHER SERIAL");
+				await plug(...others, chosen(3), twin(4), sameModel(5));
+				await previewUnanswered();
+				// The engine does not answer, and CeraUI remembers that model under this number.
+				await plugWhileEngineLists(undefined, [...others, taker(3), chosen(5)]);
+				await plug(...others, taker(3), chosen(5), sameModel(6));
+
+				expect(await start()).toMatchObject({ success: true });
+				const sentNow = stream.peer.starts().at(-1)?.params;
+				expect(
+					which === "main"
+						? sentNow?.input_id
+						: second(sentNow)?.secondary_input_id,
+				).toBe("video5");
+			});
+
+			test("once it is unplugged, the next one in its USB port is not taken for it", async () => {
+				const next = camera("NEXT", "5-3");
+				await previewUnanswered();
+				await plugWhileEngineLists(
+					[...others, taker(3)],
+					[...others, taker(3)],
+					[chosen(3)],
+				);
+				await plug(...others, taker(3));
+				await plug(...others, taker(3), next(5));
+
+				await start();
+				expect(ran()).not.toContain("NEXT");
+			});
+
+			test("once it is unplugged, a Start has the one that the page shows as chosen", async () => {
+				await previewUnanswered();
+				const now = [...others, taker(3)];
+				await plugWhileEngineLists(now, now, [chosen(3)]);
+				kernelHas(now);
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(ran()).toEqual(["TAKER"]);
+			});
+		},
+	);
+
+	test("a pick that another choice replaced does not refuse a camera that gets its number", async () => {
+		await comesBack();
+		await save({ source: "video3", composition: null });
+		await save({ source: "video1" });
+		await plugWhileEngineLists(undefined, [main(1)], [chosen(3)]);
+		await plugWhileEngineLists([main(3)], [main(3)], [chosen(4)]);
+		expect(await source()).toBe("video3");
+
+		expect(previewOf("video3")).toBe("video3");
+		expect(await start()).toMatchObject({ success: true });
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+
+	test("a preview of a picked one does not show another that has its number by now", async () => {
+		await comesBack();
+		await save({ source: "video3", composition: null });
+		const others = [main(1), inset(2)];
+		await plugWhileEngineLists(undefined, others, [chosen(3)]);
+		const listed = [...others, twin(3)];
+		await plugWhileEngineLists(listed, [...listed, chosen(5)]);
+		expect(await previewOf("video3")).toBeNull();
+
+		await plug(...listed, chosen(5));
+		expect(await source()).toBe("video5");
+		expect(await previewOf("video5")).toBe("video5");
+	});
 });

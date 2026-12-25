@@ -69,7 +69,9 @@ reports the one outcome a bare id cannot express:
   unplugged, because another one can have the number after that. A camera that the engine
   uses is gone from CeraUI's own scan too, for example when its preview opens. So the pick
   remembers which USB device had the number (`LatePick`). While that is plugged in, any
-  later answer of the engine may name the camera, but only with a row for that USB device.
+  later answer of the engine may name the camera, but only with a row for that USB device
+  (`identityOfPick`). The number can be another one by then, when the kernel has it on that
+  USB device too: the list can still have the camera that was in that port before.
   When the USB device is not known, only the answer to that scan may (`publishHotplug`). A
   selection saved earlier without an identity stays without one. If the camera is on
   air already, the running stream's record gets the identity as well
@@ -79,6 +81,12 @@ reports the one outcome a bare id cannot express:
   can be another camera for the next stream by then. The camera streamed last gets it too,
   during the launch or the stream. Without it the source list has no Lost row for that
   camera once another one has its number.
+- **Until it has a name, a picked camera never means another one on its number**
+  (`isPickElsewhere`), as long as it is plugged in. A Start, also one that nobody tapped,
+  asks the engine for up to 2 s and then uses the new number, or is refused as
+  `source_taken_over`. A preview is refused right away: the next list names the camera.
+  Once it is unplugged, its number means the camera that has it, as in the source list,
+  where that one is shown as chosen.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -140,7 +148,8 @@ chosen one, or the launch failed.
   a newer scan overtook is asked for again. Without an answer the launch fails as
   `engine_unavailable`, which the start retry repeats; a restoration asks on for the
   2 s below and then goes by the last known list. Only a launch without a layout, whose
-  source was saved without an identity, does not ask.
+  source was saved without an identity, does not ask, unless another camera has the number
+  of that pick (`isPickElsewhere`).
 - **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
   (`confirmChosenCameras`, at the press and again at the launch): its last list names
   them under their saved numbers, no stream has ended since, and the kernel does not say
