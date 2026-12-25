@@ -261,6 +261,21 @@ describe("deriveMatchAction — the offer to adopt the backup camera's mode", ()
 		expect(deriveMatchAction(undefined)).toBeUndefined();
 	});
 
+	it.each([
+		[4096, 2160, "2160p"],
+		[1440, 1080, "1080p"],
+		[640, 480, "480p"],
+	] as const)(
+		"a backup in %sx%s can be matched at %s, which the save checks for the chosen camera",
+		(width, height, resolution) => {
+			expect(
+				deriveMatchAction(
+					capture({ active_source: { ...BACKUP_1080P30, width, height } }),
+				),
+			).toMatchObject({ resolution, framerate: 30 });
+		},
+	);
+
 	it("offers nothing when the camera's mode cannot be saved as a setting", () => {
 		// 24 fps has no rung on the offered ladder; a save would be refused.
 		expect(
@@ -268,17 +283,14 @@ describe("deriveMatchAction — the offer to adopt the backup camera's mode", ()
 				capture({ active_source: { ...BACKUP_1080P30, framerate: 24 } }),
 			),
 		).toBeUndefined();
-		// A USB camera is asked for exactly the saved size, and none is as narrow as these.
-		for (const [width, height] of [
-			[640, 480],
-			[1440, 1080],
-			[1080, 1920],
-		] as const)
-			expect(
-				deriveMatchAction(
-					capture({ active_source: { ...BACKUP_1080P30, width, height } }),
-				),
-			).toBeUndefined();
+		// A portrait size is no size of a setting.
+		expect(
+			deriveMatchAction(
+				capture({
+					active_source: { ...BACKUP_1080P30, width: 1080, height: 1920 },
+				}),
+			),
+		).toBeUndefined();
 		// A height below the smallest rung cannot be expressed as a resolution token.
 		expect(
 			deriveMatchAction(

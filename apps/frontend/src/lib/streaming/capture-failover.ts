@@ -10,8 +10,9 @@
 import {
 	type ActiveEncode,
 	type Framerate,
-	fromEngineResolution,
 	normalizeFramerateToRung,
+	normalizeResolutionToRung,
+	RESOLUTION_ENGINE_DIMS,
 	type Resolution,
 } from "@ceraui/rpc/schemas";
 
@@ -89,6 +90,15 @@ export function deriveCaptureBands(
 	return bands;
 }
 
+function exactResolutionRung(
+	width: number,
+	height: number,
+): Resolution | undefined {
+	const rung = normalizeResolutionToRung(`${width}x${height}`);
+	if (rung === undefined) return undefined;
+	return RESOLUTION_ENGINE_DIMS[rung].endsWith(`x${height}`) ? rung : undefined;
+}
+
 export function deriveMatchAction(
 	capture: CaptureStatus | undefined,
 ): MatchAction | undefined {
@@ -97,7 +107,7 @@ export function deriveMatchAction(
 	const source = capture.active_source;
 	if (!source || !(source.retimed || source.rescaled)) return undefined;
 	const mode = formatCaptureMode(source.width, source.height, source.framerate);
-	const resolution = fromEngineResolution(`${source.width}x${source.height}`);
+	const resolution = exactResolutionRung(source.width, source.height);
 	const framerate = normalizeFramerateToRung(source.framerate);
 	if (
 		mode === undefined ||
