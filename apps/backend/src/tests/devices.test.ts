@@ -1,6 +1,16 @@
-import { describe, expect, mock, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	mock,
+	spyOn,
+	test,
+} from "bun:test";
 
 import { logger } from "../helpers/logger.ts";
+import { getConfig } from "../modules/config.ts";
+import { cerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import {
 	buildDeviceList,
 	createDeviceRegistry,
@@ -8,6 +18,8 @@ import {
 	deriveKind,
 	fromEngineDevice,
 } from "../modules/streaming/devices.ts";
+import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 function makeDeps(
 	overrides: Partial<DeviceRegistryDeps> = {},
@@ -269,6 +281,124 @@ describe("device registry", () => {
 			presentSourceIds: ["/dev/video0"],
 			engineListed: false,
 		});
+	});
+});
+
+describe("the live warning for the main camera goes by the camera, not its number", () => {
+	const FIELDS = [
+		"source",
+		"source_stable_id",
+		"selected_video_input",
+		"twin_cameras",
+	] as const;
+	const camera = (number: number, serial: string, port: string) =>
+		fromEngineDevice({
+			input_id: `/dev/video${number}`,
+			device_path: `/dev/video${number}`,
+			display_name: serial,
+			media_class: "video",
+			kind: "uvc_h264",
+			stable_id: `usb:${serial}`,
+			physical_group_id: `usb:${port}`,
+		});
+	const main = (number: number) => camera(number, "MAIN", "5-1");
+	const second = (number: number) => camera(number, "SECOND", "5-2");
+	let saved: object;
+	let ports: ReturnType<typeof usbSockets>;
+	let listed: ReturnType<typeof camera>[] | null;
+	let registry: ReturnType<typeof createDeviceRegistry>;
+	const shown: string[] = [];
+	const scan = async (...cameras: ReturnType<typeof camera>[]) => {
+		listed = cameras;
+		await registry.rescan();
+	};
+
+	beforeEach(async () => {
+		ports = usbSockets();
+		const config = getConfig();
+		saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
+		Object.assign(config, {
+			source: "/dev/video1",
+			source_stable_id: "usb:MAIN",
+			selected_video_input: "/dev/video1",
+			twin_cameras: undefined,
+		});
+		shown.length = 0;
+		setLifecycleIndicatorDepsForTest({
+			notify: (name) => shown.push(name),
+			removeNotification: () => ({ remove: [] }),
+			emitEvent: (code) => shown.push(code),
+		});
+		spyOn(cerastreamBackend, "listDevicesIfActive").mockImplementation(
+			async () => (listed === null ? null : ({ devices: listed } as never)),
+		);
+		const {
+			getSelectedVideoInput: _selected,
+			getEngineDevices: _listed,
+			...deps
+		} = makeDeps({
+			isStreaming: () => true,
+			getAudioSources: () => ({}),
+			listVideoCards: async () => ["video1"],
+			readCardName: async () => "SECOND",
+		});
+		registry = createDeviceRegistry(deps);
+		await scan(main(1), second(2));
+		expect(shown).toEqual([]);
+	});
+	afterEach(() => {
+		mock.restore();
+		ports.close();
+		setLifecycleIndicatorDepsForTest(null);
+		Object.assign(getConfig(), saved);
+	});
+	const LOST = ["active-source-lost", "capture_source_lost"];
+	const DETECTED = ["active-source-detected", "capture_source_detected"];
+
+	test("the second camera on its number is not the main one detected again", async () => {
+		await scan(second(2));
+		expect(shown).toEqual(LOST);
+		await scan(second(1));
+		await scan(second(1));
+		expect(shown).toEqual(LOST);
+		await scan(second(1), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	test("the second camera that has its number at once does not hide the loss", async () => {
+		await scan(second(1));
+		expect(shown).toEqual(LOST);
+	});
+
+	test("its microphone being there does not hide the loss", async () => {
+		await scan(second(2), {
+			...main(1),
+			input_id: "hw:1,0",
+			media_class: "audio",
+			kind: "audio",
+		});
+		expect(shown).toEqual(LOST);
+	});
+
+	test("its twin on its number is not the main one detected again", async () => {
+		getConfig().twin_cameras = { "usb:MAIN": "fc880000.usb-1" };
+		ports.plug([
+			"platform/fc880000.usb/usb5/5-1",
+			"platform/fc880000.usb/usb5/5-4",
+		]);
+		const twin = (number: number) => camera(number, "MAIN", "5-4");
+		await scan(twin(3));
+		await scan(twin(1));
+		expect(shown).toEqual(LOST);
+		await scan(twin(1), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	test("while the engine is away, the number is all there is to go by", async () => {
+		await scan(second(2));
+		listed = null;
+		await registry.rescan();
+		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
 });
 

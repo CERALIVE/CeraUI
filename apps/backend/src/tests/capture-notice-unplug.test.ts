@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { captureStatusSchema, SCHEMA_VERSION } from "@ceraui/cerastream";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
 import { getConfig } from "../modules/config.ts";
@@ -15,16 +15,22 @@ import {
 	getSourcesMessage,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 /** The real source list, which drops the row of an unplugged USB camera. */
 
-const usb = (input_id: string, display_name: string): CaptureDevice => ({
+const usb = (
+	input_id: string,
+	display_name: string,
+	usbPort = "5-1",
+): CaptureDevice => ({
 	input_id,
 	device_path: input_id,
 	display_name,
 	media_class: "video",
 	kind: "uvc_h264",
 	stable_id: `usb:${display_name}`,
+	physical_group_id: `usb:${usbPort}`,
 });
 const EMPTY_HDMI: CaptureDevice = {
 	input_id: "/dev/video0",
@@ -74,10 +80,16 @@ const FIELDS = [
 	"last_seen_devices",
 	"last_streamed_source",
 	"last_streamed_source_stable_id",
+	"twin_cameras",
 ] as const;
 let saved: Record<string, unknown>;
+let ports: ReturnType<typeof usbSockets>;
+const POCKET_PORT = "platform/fc880000.usb/usb5/5-1";
+const TWIN_PORT = "platform/fc880000.usb/usb5/5-4";
 
 beforeEach(async () => {
+	ports = usbSockets();
+	ports.plug([POCKET_PORT, TWIN_PORT]);
 	const config = getConfig();
 	saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
 	for (const field of FIELDS) delete config[field];
@@ -137,6 +149,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	ports.close();
 	setCaptureResilienceDepsForTest(null);
 	resetEngineDeviceCache();
 	clearCapabilitiesCache();
@@ -216,4 +229,120 @@ test("a warning stays while the camera carrying the stream is missing from the l
 	expect(listed()).toEqual(["/dev/video0"]);
 	status([POCKET], [RODE]);
 	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+});
+
+test("a pulled camera is not reported as returned when its twin gets its number, also when the engine still listed it", () => {
+	const twin = usb("/dev/video7", "Pocket 3", "5-4");
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE, twin]);
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	status([RODE, POCKET]);
+	ports.plug([]);
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	status([RODE, POCKET]);
+	applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+	status([RODE], [POCKET]);
+	expect(recorded).toEqual(lostEvent("Pocket 3"));
+
+	ports.plug([TWIN_PORT]);
+	const twinInstead = usb(POCKET.input_id, "Pocket 3", "5-4");
+	applyObservedEngineDevices([EMPTY_HDMI, RODE, twinInstead]);
+	status([RODE, twinInstead]);
+	expect(recorded).toEqual(lostEvent("Pocket 3"));
+
+	ports.plug([TWIN_PORT, POCKET_PORT]);
+	const back = usb("/dev/video8", "Pocket 3");
+	applyObservedEngineDevices([EMPTY_HDMI, RODE, twinInstead, back]);
+	status([RODE, twinInstead, back]);
+	expect(recorded).toEqual([
+		...lostEvent("Pocket 3"),
+		["capture_input_returned", { name: "Pocket 3", activeCamera: false }],
+	]);
+});
+
+describe("a camera of the layout comes back under another number", () => {
+	const pocketLost = lostEvent("Pocket 3")[0];
+	const rodeLost = lostEvent("RODE HDMI")[0];
+	const returned = (name: string, activeCamera: boolean) => [
+		"capture_input_returned",
+		{ name, activeCamera },
+	];
+	const BRIO = usb("/dev/video9", "Logitech BRIO");
+	// Both dropped, and the second one got the first one's number.
+	const rodeInstead = usb(POCKET.input_id, "RODE HDMI");
+	const pocketInstead = usb(RODE.input_id, "Pocket 3");
+	beforeEach(() => {
+		pictureInPicture();
+		status([POCKET, RODE]);
+		status([RODE], [POCKET]);
+		expect(recorded).toEqual([pocketLost]);
+		status([], [POCKET, RODE]);
+	});
+
+	test("the second one on the first one's number is not reported as the first", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, rodeInstead]);
+		status([rodeInstead]);
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+
+		applyObservedEngineDevices([EMPTY_HDMI, rodeInstead, pocketInstead]);
+		status([rodeInstead, pocketInstead]);
+		status([rodeInstead, pocketInstead]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", false)]);
+	});
+
+	test("nothing is reported before the camera list says which one it is", () => {
+		applyObservedEngineDevices([EMPTY_HDMI]);
+		status([rodeInstead]);
+		expect(recorded).toEqual([pocketLost]);
+
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
+		status([POCKET]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", true)]);
+	});
+
+	test("the second one is reported lost again although the first one still is", () => {
+		applyObservedEngineDevices([EMPTY_HDMI, rodeInstead, BRIO]);
+		status([BRIO, rodeInstead]);
+		status([BRIO], [rodeInstead]);
+		expect(recorded).toEqual([pocketLost, rodeLost]);
+		expect([...shown]).toEqual([
+			[
+				"capture-input-lost:/dev/video3",
+				{ name: "RODE HDMI", activeCamera: "Logitech BRIO" },
+			],
+		]);
+	});
+
+	test("the first one on a free number is reported as returned", () => {
+		const elsewhere = usb("/dev/video11", "Pocket 3");
+		applyObservedEngineDevices([EMPTY_HDMI, elsewhere]);
+		status([elsewhere]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", true)]);
+
+		status([RODE], [elsewhere]);
+		expect(recorded).toEqual([
+			pocketLost,
+			returned("Pocket 3", true),
+			pocketLost,
+		]);
+	});
+
+	test("its twin on its number is not reported as the first one", () => {
+		// Two cameras of one model with one serial, seen together during the loss.
+		const twin = usb("/dev/video7", "Pocket 3", "5-4");
+		applyObservedEngineDevices([
+			EMPTY_HDMI,
+			usb("/dev/video8", "Pocket 3"),
+			twin,
+		]);
+		const twinInstead = usb(POCKET.input_id, "Pocket 3", "5-4");
+		applyObservedEngineDevices([EMPTY_HDMI, twinInstead]);
+		status([twinInstead]);
+		expect(recorded).toEqual([pocketLost]);
+
+		const back = usb("/dev/video8", "Pocket 3");
+		applyObservedEngineDevices([EMPTY_HDMI, twinInstead, back]);
+		status([twinInstead, back]);
+		expect(recorded).toEqual([pocketLost, returned("Pocket 3", false)]);
+	});
 });

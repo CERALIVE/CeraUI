@@ -193,6 +193,10 @@ export const lastSeenDeviceSchema = z.object({
 	// without it, deduping the list would strand a `config.source` still holding
 	// a retired path. Additive + optional: an older config parses unchanged.
 	previousIds: z.array(z.string()).optional(),
+	// The USB port it was last on, by a name that survives a reboot (`usbPort` in
+	// camera-identity.ts). Says which camera a saved identity means once a second
+	// one reports the same (`twin_cameras`).
+	usbPort: z.string().optional(),
 });
 
 export type LastSeenDevice = z.infer<typeof lastSeenDeviceSchema>;
@@ -349,6 +353,9 @@ export const runtimeConfigSchema = z.object({
 	// an in-session lost row is served by the uncapped in-memory session map, not
 	// this list. Additive-optional; defaults `[]` so old configs parse.
 	last_seen_devices: z.array(lastSeenDeviceSchema).optional(),
+	// The identities two cameras were seen with at once, each with the USB port of
+	// the camera that had it first ("" when not known). See `tellTwinsApart`.
+	twin_cameras: z.record(z.string(), z.string()).optional(),
 	autostart: z.boolean().optional(),
 	autostart_after_update: z.boolean().optional(),
 

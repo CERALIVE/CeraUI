@@ -5,6 +5,10 @@ loss from the existing streaming verdict. Seeing the same missing ID again
 records `capture_source_detected` (info). For the active source, the warning
 asks the operator to check the picture. Empty scans never prove detection.
 Switching away clears the active warning silently, not the missing ID.
+The selected source is the camera, not its number (`presentSourceIds` in
+`devices.ts`): it is detected again under any number, and another camera that takes
+its number neither hides the loss nor counts as detected. The local scan names no
+identity, so while the engine is away the number decides.
 The old `capture_source_recovered` code is for reading history only.
 Stopping a stream clears event state without claiming recovery. Video events
 omit the optional name because this boundary has device IDs rather than
@@ -38,7 +42,8 @@ in (`no_signal`), for the whole stream. So:
   away, gives the same warning from its first status frame
   (`noteSecondCameraLeftOut`). The engine never had that camera, so there is no
   `capture_input_lost` event. The name is the one it was last plugged in with;
-  without a saved identity there is no name, and no warning.
+  without a saved identity there is no name, and no warning. Whether that camera is
+  on air by now is told by its identity: two of one model can have the same name.
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`
@@ -48,7 +53,12 @@ still on its way would raise the notice again. A Stop the engine has not confirm
 keeps it.
 
 It records a return at a positive `live_inputs` observation, and retains the
-product name shown at loss until that same input is live again. Replacing a
+product name shown at loss until that same camera is live again. A lost camera is
+remembered by its identity (`lostCameras`), because the second camera of a layout
+can come back under the number of the first: that is no return of the first one,
+and a camera that comes back under a free number is one. While the source list
+does not say which camera has the number, nothing is recorded. A camera without an
+identity goes by its number. Replacing a
 per-input notice with standby, a missing catalog or a partial status frame leaves
 the loss unresolved and deduplicated. Device paths, persisted IDs and serials never
 enter event params.

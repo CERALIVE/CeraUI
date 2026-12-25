@@ -46,6 +46,7 @@ import { readTextFile } from "../../helpers/text-files.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { getAudioDevices } from "./audio.ts";
+import { currentStableId, deviceStableId } from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import {
 	VIDEO_HOTPLUG_DEBOUNCE_MS,
@@ -342,6 +343,7 @@ async function defaultGetEngineDevices(): Promise<CaptureDevice[] | null> {
 				caps: d.caps,
 				modes: d.modes,
 				stable_id: d.stable_id,
+				physical_group_id: d.physical_group_id,
 			}),
 		);
 	} catch (err) {
@@ -403,6 +405,27 @@ function defaultDeps(): DeviceRegistryDeps {
 		signalRecheckMs: VIDEO_SIGNAL_RECHECK_INTERVAL_MS,
 		logger: defaultLogger,
 	};
+}
+
+/**
+ * The numbers with a device, for whether the source `selected` is still there: it
+ * counts under its own number wherever it is, and another device that has taken
+ * that number does not count. Without an identity, the number decides.
+ */
+function presentSourceIds(
+	devices: readonly CaptureDevice[],
+	selected: string | undefined,
+): string[] {
+	const { source, source_stable_id: saved } = getConfig();
+	const wanted =
+		saved && source === selected ? currentStableId(saved) : undefined;
+	return devices.flatMap((device) => {
+		const id =
+			device.media_class === "video" ? deviceStableId(device) : undefined;
+		if (selected === undefined || !wanted || !id) return [device.input_id];
+		if (id === wanted) return [selected];
+		return device.input_id === selected ? [] : [device.input_id];
+	});
 }
 
 export function createDeviceRegistry(
@@ -536,10 +559,11 @@ export function createDeviceRegistry(
 		// Evaluated on every apply (not just a set change) so a re-plug clears it.
 		// Stop closes the camera before discovery lists it again: not a loss.
 		if (getStreamLifecycleState() !== "stopping") {
+			const activeSourceId = activeInput ?? deps.getSelectedVideoInput();
 			deps.reportActiveVideoSource({
 				isStreaming: deps.isStreaming(),
-				activeSourceId: activeInput ?? deps.getSelectedVideoInput(),
-				presentSourceIds: devices.map((d) => d.input_id),
+				activeSourceId,
+				presentSourceIds: presentSourceIds(devices, activeSourceId),
 				engineListed: next.engineListed,
 			});
 		}

@@ -97,6 +97,50 @@ four regression controls: a genuine same-identity renumber, an anchorless legacy
 config, an anchored path still held by its own device, and a live row with no
 `stableId`).
 
+## TWO CAMERAS WITH ONE IDENTITY [PARTIAL — host-tested, no board]
+
+The engine builds `stable_id` from the USB serial, and some models report one
+serial for every unit (every DJI Osmo Pocket 3 does). The identity alone then named
+whichever twin was plugged in: with the chosen camera away, `config.source` moved
+onto its twin and stayed there.
+
+- **`tellTwinsApart` gives each its own identity**, where CeraUI takes in the device
+  list: once two devices with one `stable_id` are listed together on two different USB
+  ports, each is named `<stable_id>@<port>`. Every rule above, the Lost row, the saved
+  format and orientation and the second camera of a layout then work unchanged.
+- **Never save `physical_group_id`.** Its `usb:5-1` starts with a bus number, and the
+  kernel hands those out in the order the USB controllers start. On an Orange Pi 5
+  Plus two of them traded places between two boots, so the saved name moved to the
+  other camera. `usbPort` in `camera-identity.ts` turns it into the controller's
+  address and the ports behind it (`fc880000.usb-1`), read from where
+  `/sys/bus/usb/devices/5-1` points. It leaves out `xhci-hcd.9.auto`, whose number
+  changes too. Comparing two rows of one list by `physical_group_id` is fine.
+- **A saved port is never replaced by none** (`foldIdentity`). The engine lists a
+  camera for some seconds after it was pulled from a stream, when the kernel has no
+  port for it any more, and CeraUI's own scan never knows ports. Without the saved one
+  a twin seen later could be taken for the chosen camera. In a listed row
+  `deviceStableId` goes on with the port last read under the same engine name.
+- One camera listed under its old and its new number has one port, so it is not
+  taken for two.
+- `twin_cameras` in `config.json` keeps this for good, with the port of the camera
+  that had the identity to itself before. `renameSavedTwins` brings the saved
+  identities up to date, and `resolveSourceIdentityDetailed` reads an older one, in a
+  running stream's launch record for example, through `currentStableId`.
+- A row of such a model without a port has no identity. Two rows with one identity
+  that are not known to share a port are not chosen between. Both last until the
+  next answer of the engine.
+- A libuvc camera gets a new number every time it is closed. That is why a twin is
+  followed on its port instead of being held to the number it was chosen by, which
+  would lose the selection after every preview.
+- **What cannot be told:** a twin CeraUI never saw together with the chosen camera
+  looks like that camera, and so does one plugged into the USB port of the chosen
+  camera. Both are used. A camera that has a twin and moves to another USB port has
+  to be chosen again.
+
+Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,
+previews, a restart, reboots with other bus numbers, hotplug and a restoration, for
+both cameras of a layout) and `tests/usb-port.test.ts` (places recorded on boards).
+
 The second camera of a layout follows the same rules, with its anchor inside the
 saved composition: [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
 
