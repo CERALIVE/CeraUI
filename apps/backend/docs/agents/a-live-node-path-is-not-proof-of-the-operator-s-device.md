@@ -82,7 +82,9 @@ reports the one outcome a bare id cannot express:
   `{"type":"preview-error","reason":"source-unavailable"}` frame CeraUI already
   bands. When the kernel speaks against the engine's last list (`hasMoved`,
   `isNumberTaken`), the start waits while the engine is asked, up to 2 s
-  (`confirmPreviewCamera`), and is refused if that does not settle it. It is not refused
+  (`confirmPreviewCamera`), and is refused if that does not settle it. The same goes for a
+  number that only CeraUI's own scan has, on another USB port than the chosen camera's
+  (`isOnOtherPort`): the scan cannot tell two cameras of one model. It is not refused
   right away: the page does not dial again by itself for a camera that was never lost.
   The "resolves, never rejects" contract is otherwise unchanged — a true
   unplug still passes through so the ENGINE authors the reason.
@@ -139,7 +141,9 @@ chosen one, or the launch failed.
   there has no identity, and a second camera of one model gets the identity the first
   one had under that number (`withKnownEngineMetadata`). `engineLists` takes only rows
   with a signal, which nothing but an engine answer carries. The settings are taken
-  before the engine is asked, so one saved meanwhile is for the next Start.
+  before the engine is asked, so one saved meanwhile is for the next Start. The engine can
+  leave the question at the press unanswered and be back at the launch. So the press keeps
+  the saved identity when the scan's row has none, and the launch asks which camera it is.
 - **A chosen camera that the engine does not list yet is asked for again, up to 2 s**
   (`askForCameras`, every launch). After a Stop or a replug the engine
   lists a libuvc camera only once its discovery has it back, and it tells an idle CeraUI
