@@ -3862,3 +3862,35 @@ describe("a camera goes on air before the engine's list names it", () => {
 		expect(await previewOf("video5")).toBe("video5");
 	});
 });
+
+test.each([
+	["is turned off", { composition: null }, []],
+	[
+		"gets another second camera",
+		{ composition_patch: { secondary_input_id: "video3" } },
+		["video3"],
+	],
+] as const)(
+	"no camera is reported lost when the layout %s during a stream",
+	async (_how, change, others) => {
+		await plug(main(1), inset(2), other(3));
+		expect(await start()).toMatchObject({ success: true });
+		mainIsLive("video1", "video2");
+		await plug(main(1), inset(2), other(3));
+		const lost = spyOn(shown, "set");
+		stream.peer.handleChange(async (_params, reply) => {
+			// The engine reports the new stream before it answers the change.
+			mainIsLive("video1", ...others);
+			await plug(main(1), inset(2), other(3));
+			mainIsLive("video1", ...others);
+			reply("applied");
+		});
+
+		expect(await save({ ...change, apply_now: true })).toMatchObject({
+			success: true,
+			configChange: { result: "applied" },
+		});
+		mainIsLive("video1", ...others);
+		expect(lost).not.toHaveBeenCalled();
+	},
+);

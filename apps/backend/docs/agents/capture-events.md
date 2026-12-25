@@ -81,6 +81,8 @@ in (`no_signal`), for the whole stream. So:
   names both cameras of a layout, on air or not, until another one gets the place of one.
   It does not put that one back on air. Without a record and without the engine's word, the
   operator can also have saved the camera for the next stream only, and nothing is reported.
+  During a live change the record does not count: the engine reports the new layout before
+  it answers the change, and the record has the old one until then.
 - The identity of a camera without a serial, or with a twin, has its USB port in it. In
   another port it is still the same camera (`isSameCamera`), unless the two were ever
   plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
