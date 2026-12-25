@@ -137,7 +137,9 @@ chosen one, or the launch failed.
   answer either (`answeredBy`): it has one attempt, and a question the engine never
   answers would use it up.
 - **A list from before the last stream ended does not count** (`noteCamerasClosed`, at
-  every end of a run and before a failed attempt is repeated). The engine opens a libuvc
+  every end of a run, as soon as an engine failure is noticed, and before a failed
+  attempt is repeated). After a failure the reconnect takes in the restarted engine's
+  first list before the run ends, and that list can still miss the cameras. The engine opens a libuvc
   camera without its number, and at the close it gets the first one that is free. So two
   cameras of a layout can trade numbers, or a camera plugged in meanwhile has one of
   them. During the stream the engine goes on listing each under the number it had first.

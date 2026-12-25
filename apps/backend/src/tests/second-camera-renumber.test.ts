@@ -2376,14 +2376,30 @@ describe("the cameras get other numbers when a stream ends, and CeraUI has not s
 			expect([mainOnAir, onAir]).toEqual(both);
 		});
 
-		test("has both when CeraUI has asked in vain before", async () => {
-			lists([], [], []);
-			const refresh = async () =>
-				void (await sources.refreshEngineDeviceCache());
+		// The reconnect takes in the engine's list before the stream is restored.
+		test.each([
+			["nothing", TRADED, () => []],
+			["only the second one", TRADED, () => [inset(1)]],
+			["only the main one", TRADED, () => [main(2)]],
+			[
+				"another one with the main one's number",
+				() => [other(1), inset(2), main(6)],
+				() => [other(1), inset(2)],
+			],
+		])(
+			"has both when CeraUI's reconnect was told of %s",
+			async (_what, cameras, early) => {
+				plugged = cameras();
+				lists(early(), early());
+				const reconnect = async () =>
+					void (await sources.refreshEngineDeviceCache({
+						fetchEngineDevices: async () => ({ devices: early() }) as never,
+					}));
 
-			expect(await engineDies(refresh)).toBe("recovered");
-			expect([mainOnAir, onAir]).toEqual(both);
-		});
+				expect(await engineDies(reconnect)).toBe("recovered");
+				expect([mainOnAir, onAir]).toEqual(both);
+			},
+		);
 
 		test("has both when CeraUI has started again as well", async () => {
 			lists([], []);

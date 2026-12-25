@@ -203,6 +203,9 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	unmarkStreamingForOta: clearOtaStreamingMarker,
 	onStreamStopped: (cause) => {
 		noteStreamStopped(cause);
+		// Its cameras are closed now. The run ends only after the restarted engine has
+		// answered, and CeraUI takes in that engine's first list before.
+		if (cause === "engine_loss") noteCamerasClosed();
 	},
 	// An older stream must not come back once the person chose to start another,
 	// even if that Start fails.
