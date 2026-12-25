@@ -27,6 +27,7 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
 import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
@@ -2000,7 +2001,47 @@ describe("a running stream lost its second camera and its twin is there", () => 
 		mainIsLive();
 		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
 	});
+
+	for (const [what, again] of [
+		["CeraUI restarts", async () => pinLaunchedAudio(undefined)],
+		[
+			"the engine fails once more",
+			async () => expect(await engineDies()).toBe("recovered"),
+		],
+	] as const)
+		test(`and is told again when ${what}`, async () => {
+			expect(await engineDies()).toBe("recovered");
+			mainIsLive();
+			noteCaptureStatus(undefined, false);
+			expect([...shown.keys()]).toEqual([]);
+			await again();
+			await plug(main(1), twin(3));
+			mainIsLive();
+			mainIsLive();
+			expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+		});
 });
+
+for (const [when, between] of [
+	["", () => undefined],
+	[", also after a restart of CeraUI", () => pinLaunchedAudio(undefined)],
+] as const)
+	test(`a second camera saved while the main one runs alone is not lost${when}`, async () => {
+		const composition = await saved();
+		await save({ composition: null });
+		expect(await start()).toMatchObject({ success: true });
+		expect(onAir).toEqual([undefined]);
+		expect(await save({ composition })).toMatchObject({ success: true });
+		expect(await saved()).toMatchObject({ secondary_input_id: "video2" });
+		mainIsLive();
+		between();
+		for (const cameras of [[main(1)], [main(1), inset(2)]]) {
+			await plug(...cameras);
+			mainIsLive();
+			mainIsLive();
+			expect([...shown.keys()]).toEqual([]);
+		}
+	});
 
 test("a stream nobody tapped does not decide which camera an older layout means", async () => {
 	expect(await start()).toMatchObject({ success: true });

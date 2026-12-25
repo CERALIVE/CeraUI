@@ -144,6 +144,10 @@ const armedStreamConfigSchema = z.object({
 	selected_video_input: z.string().optional(),
 	input_mode: inputModeSchema.optional(),
 	composition: savedCompositionSchema.optional(),
+	/** The layout whose second camera is missing since the start, and that camera's name. */
+	second_camera_left_out: z
+		.object({ layout: savedCompositionSchema, name: z.string() })
+		.optional(),
 	balancer: balancerSchema.optional(),
 	failover_rate_policy: failoverRatePolicyInputSchema.optional(),
 	/** The shape on air. The engine locked `locked_size` ("WxH") with it for the stream. */
@@ -231,12 +235,12 @@ export function launchSize(
 
 type RunningSize = Pick<
 	ArmedStreamConfig,
-	"picture_shape" | "composition" | keyof HeldSize
+	"picture_shape" | "composition" | "second_camera_left_out" | keyof HeldSize
 >;
 
 /**
- * The shape and size of the stream that just ran: this process's own launch, or
- * the marker of a stream it adopted. For {@link keepRunningSize}.
+ * The shape, size and layout of the stream that runs, or just ran: this process's own
+ * launch, or the marker of a stream it adopted. Undefined when neither is there.
  */
 export function runningSize(): RunningSize | undefined {
 	if (launchedAudio !== undefined) return launchedAudio;
