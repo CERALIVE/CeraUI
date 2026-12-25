@@ -49,6 +49,8 @@ the saved size for good. A choice saved without an identity still goes by its nu
   reports once via the keyed `notifications.encoderModeClamped`.
   With a saved orientation it judges only while the engine takes that and the camera has it
   (`opensTurned`). Otherwise that one Start runs without it, and the saved size stays.
+  It judges the saved format (`config.input_mode`), as a Start opens it. The row can name
+  another one: it follows a pick only when that was saved with the camera's identity.
 - **AT A PICK (`fitDeviceModeToPick`)**, also of an orientation — the saved size is still
   the one for the camera before. When the new one cannot do it, the same clamp adjusts it
   right there, and says so at every such pick. Without it the next Start would send that

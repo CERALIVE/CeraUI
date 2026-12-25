@@ -1180,6 +1180,19 @@ describe("offeredAxes: a USB camera is offered with exactly its sizes", () => {
 		).toEqual([30]);
 	});
 
+	it("offers what it did before when the exact sizes run at no settable rate", () => {
+		const axes = offeredAxes(
+			"rk3588",
+			usbCamera([1920, 1080, []], [640, 480, [30]]),
+		);
+		expect(axes.offered.resolutions).toEqual(["480p", "1080p"]);
+		expect(
+			framerateOptionsForResolution(axes, "480p").find(
+				({ value }) => value === 30,
+			)?.supported,
+		).toBe(true);
+	});
+
 	it("offers one size as that size, not as a signal to make smaller", () => {
 		const axes = offeredAxes("rk3588", usbCamera([1920, 1080, [30]]));
 		expect(axes.offered.resolutions).toEqual(["1080p"]);

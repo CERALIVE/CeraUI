@@ -230,9 +230,14 @@ export function orientedOutputCaps(
 	};
 }
 
+/** Every rate that the camera lists for a mode, also those that are no setting. */
+function listedRates({ framerates, other_framerates = [] }: DeviceMode): readonly number[] {
+	return [...framerates, ...other_framerates];
+}
+
 /**
- * Whether a turned camera has a mode at or below this rate within the size. The mode list
- * names no film rates, so it says nothing about one, nor about a mode that it lists without.
+ * Whether a turned camera has a mode at or below this rate within the size. A film rate (24,
+ * 23.98) is no rung and is never judged, and a mode without any rate says nothing.
  */
 function opensAtRate(
 	turned: readonly DeviceMode[],
@@ -246,10 +251,10 @@ function opensAtRate(
 	return (
 		ceiling === undefined ||
 		fitting.length === 0 ||
-		fitting.some(
-			({ framerates }) =>
-				framerates.length === 0 || framerates.some((rate) => rate <= ceiling + RATE_TOLERANCE),
-		)
+		fitting.some((mode) => {
+			const rates = listedRates(mode);
+			return rates.length === 0 || rates.some((rate) => rate <= ceiling + RATE_TOLERANCE);
+		})
 	);
 }
 
@@ -314,11 +319,12 @@ export function resolveOrientedCapture(
 ): OrientedCapture | undefined {
 	const { resolution, framerate: ceiling } = request;
 	let best: { readonly rank: readonly number[]; readonly capture: OrientedCapture } | undefined;
-	for (const { width, height, framerates } of modes) {
+	for (const mode of modes) {
+		const { width, height } = mode;
 		const tier = orientedTier(width, height);
 		if (modeOrientation({ width, height }) !== orientation || tier === undefined) continue;
 		if (resolution !== undefined && !fitsTier(width, height, resolution)) continue;
-		for (const framerate of framerates) {
+		for (const framerate of listedRates(mode)) {
 			if (ceiling !== undefined && framerate > ceiling + RATE_TOLERANCE) continue;
 			const rank = [
 				Number(resolution === undefined && tier === request.defaultResolution),

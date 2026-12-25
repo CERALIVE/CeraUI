@@ -45,12 +45,16 @@ the height alone and is for output sizes and platform limits. It counted 1080x19
   pixels of the tier (`sources/spec.rs`), so only a mode with those pixels serves it. 1920x1200
   is not 1080p, 640x480 is not 480p, and a portrait size serves none. One size is one size,
   not a ceiling: nothing makes it smaller.
-- **Raw video (HDMI, Cam Link)**: the engine opens it as it is and scales, so the nearest lower
-  tier counts, and one mode is a ceiling (`singleModeSourceCeiling`).
-- **A camera with none of the exact sizes** (4:3 only): its modes count by their short side,
-  as nothing right can be offered. The engine decides.
+- **Raw video (HDMI, Cam Link)**: the engine opens it as it is and scales, so it never refuses
+  a size. The height alone counts, also for a portrait signal, and one mode is a ceiling
+  (`singleModeSourceCeiling`). Never give a raw size no tier: that disables the whole dialog.
+- **A camera with none of the exact sizes** (4:3 only), or with none at a rate that is a setting
+  (only 15 fps): its modes count by their short side, as nothing right can be offered. The
+  engine decides.
 - **With an orientation** (`orientedOutputCaps`): the engine picks the best mode of that
   orientation within the requested size and rate, so a larger request is fine, and one below
-  every such mode is refused. `nearestOrientedOutput` is the clamp target then. The mode list
-  names no film rates, so 24 and 23.98 are never refused for that.
+  every such mode is refused. `nearestOrientedOutput` is the clamp target then. Any rate that
+  the camera lists counts for that, also one that is no setting: a camera with 30 and 24 fps
+  answers a request for 25 with 24. Those are in `other_framerates`, only in the list of one
+  format (`inputModes`). A saved film rate, 24 or 23.98, is never refused.
 

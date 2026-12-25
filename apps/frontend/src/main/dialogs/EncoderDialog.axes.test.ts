@@ -422,6 +422,71 @@ describe("EncoderDialog — pure-encoding source-tolerant axes", () => {
 		},
 	);
 
+	it.each(["hdmi", "camlink"] as const)(
+		"a portrait %s signal leaves the sizes and Save usable",
+		(kind) => {
+			state.capabilities = capsWith();
+			state.sources = sourcesMessage("rk3588", [
+				{
+					...HDMI_SOURCE,
+					kind,
+					modes: [
+						{
+							width: 1080,
+							height: 1920,
+							framerates: [60],
+							media_type: "video/x-raw",
+						},
+					],
+				},
+			]);
+			seedConfig({ source: HDMI_SOURCE.id });
+			render(EncoderDialog, {
+				props: {
+					open: true,
+					config: encoderConfig({ resolution: "1080p", framerate: 30 }),
+				},
+			});
+			expect(
+				screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+			).toBe(false);
+			expect(summaryText()).toContain("1440p");
+		},
+	);
+
+	it("Portrait at 25 fps can be saved for a camera that lists 24 instead", () => {
+		const modes = [
+			{ width: 1920, height: 1080, framerates: [30], other_framerates: [24] },
+			{ width: 1080, height: 1920, framerates: [30], other_framerates: [24] },
+		];
+		state.capabilities = capsWith({ features: ["source-orientation"] });
+		state.sources = sourcesMessage("rk3588", [
+			{
+				...USB_SOURCE,
+				modes,
+				selectedInputMode: "uvc_h264",
+				inputModes: [
+					{
+						inputMode: "uvc_h264",
+						mediaType: "video/x-h264",
+						pipelineId: "libuvch264",
+						modes,
+					},
+				],
+			},
+		]);
+		seedConfig({ source: USB_SOURCE.id, source_orientation: "portrait" });
+		render(EncoderDialog, {
+			props: {
+				open: true,
+				config: encoderConfig({ resolution: "1080p", framerate: 25 }),
+			},
+		});
+		expect(
+			screen.getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+		).toBe(false);
+	});
+
 	it("caps-full: reaches the 4K/60 ceiling and enables H.265", async () => {
 		state.pipelines = pipelinesMessage("rk3588");
 		state.capabilities = capsWith();

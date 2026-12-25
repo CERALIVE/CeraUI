@@ -376,6 +376,34 @@ describe('orientedOutputCaps: what a turned camera can be asked for', () => {
 		expect(rates(output, '720p')).toEqual([50, 59.94, 60]);
 	});
 
+	test('a rate that CeraUI has no setting for counts too, as the engine opens it', () => {
+		const turned = (...other_framerates: number[]) =>
+			orientedOutputCaps('portrait', {
+				source: camera([
+					family('uvc_h264', H264, [
+						{ width: 1920, height: 1080, framerates: [30] },
+						{ width: 1080, height: 1920, framerates: [30], other_framerates },
+					]),
+				]),
+				takesOrientation: true,
+				platform: { max_resolution: '2160p', supports_h265: true, hardware_accelerated: true },
+				pipelines: undefined,
+			});
+		expect(rates(turned(24), '1080p')).toEqual(AVAILABLE_FRAMERATES);
+		expect(rates(turned(28), '1080p')).toEqual([29.97, 30, 50, 59.94, 60]);
+		const output = turned(24, 15);
+		expect(output && nearestOrientedOutput(output, '720p', 25)).toEqual({
+			resolution: '1080p',
+			framerate: 25,
+		});
+		expect(
+			resolveOrientedCapture(output?.turned ?? [], 'portrait', {
+				resolution: '1080p',
+				framerate: 25,
+			}),
+		).toEqual({ width: 1080, height: 1920, framerate: 24 });
+	});
+
 	test('a rate that the list never names says nothing', () => {
 		const output = portrait([1080, 1920, [30]]);
 		for (const rate of [23.98, 24] as const)

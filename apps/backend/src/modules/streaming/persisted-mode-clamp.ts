@@ -177,6 +177,8 @@ export function reconcilePersistedDeviceMode(
 		sourceId: findSavedSource(config, sources)?.id,
 		resolution: config.resolution,
 		framerate: config.framerate,
+		// As a Start opens it. The row says another one for a pick saved without an identity.
+		inputMode: config.input_mode,
 		orientation,
 	};
 	const known = { sources, lastSeenDevices: config.last_seen_devices };

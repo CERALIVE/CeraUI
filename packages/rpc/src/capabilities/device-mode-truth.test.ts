@@ -450,9 +450,17 @@ describe('a USB camera serves a tier only with exactly its pixels', () => {
 	test('raw video keeps its nearest tier', () => {
 		expect(savable([mode(1920, 1200, [30], RAW)], 'hdmi')).toEqual(['480p', '720p', '1080p']);
 		expect(savable([mode(1920, 1080, [30], RAW), mode(1080, 1920, [30], RAW)], 'camlink')).toEqual([
+			'1080p',
+			'1440p',
+		]);
+	});
+
+	test.each(['hdmi', 'camlink'])('a portrait %s signal is scaled like any other', (kind) => {
+		expect(savable([mode(1080, 1920, [60], RAW)], kind)).toEqual([
 			'480p',
 			'720p',
 			'1080p',
+			'1440p',
 		]);
 	});
 
@@ -460,5 +468,11 @@ describe('a USB camera serves a tier only with exactly its pixels', () => {
 		const feed = [mode(1440, 1080, [30], H264), mode(960, 720, [30], H264)];
 		expect(savable(feed, 'uvc_h264')).toEqual(['720p', '1080p']);
 		expect(savable([...feed, mode(1080, 1920, [30], H264)], 'uvc_h264')).toEqual(['720p', '1080p']);
+	});
+
+	test('nor has one that lists them only at rates which are no setting, such as 15 fps', () => {
+		const slow = [mode(1920, 1080, [], MJPEG), mode(640, 480, [30], MJPEG)];
+		expect(savable(slow, 'mjpeg')).toEqual(['480p']);
+		expect(savable([mode(1920, 1080, [], MJPEG)], 'mjpeg')).toEqual(AVAILABLE_RESOLUTIONS);
 	});
 });

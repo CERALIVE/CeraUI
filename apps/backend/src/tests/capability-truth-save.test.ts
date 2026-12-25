@@ -350,6 +350,29 @@ describe("streaming.setConfig — device-truth validation (todo 11a)", () => {
 		});
 	});
 
+	// The engine opens HDMI without a size and scales, so a turned signal is no reason to refuse.
+	test("a portrait HDMI signal can be saved at every size it could before", async () => {
+		applyObservedEngineDevices([
+			device("video0", "hdmi", [cap(1080, 1920, "60/1", "video/x-raw")]),
+		]);
+		const saved: string[] = [];
+		for (const resolution of [
+			"480p",
+			"720p",
+			"1080p",
+			"1440p",
+			"2160p",
+		] as const) {
+			const { success } = await call(
+				setConfigProcedure,
+				{ source: "video0", resolution, framerate: 30 },
+				{ context: makeContext() },
+			);
+			if (success) saved.push(resolution);
+		}
+		expect(saved).toEqual(["480p", "720p", "1080p", "1440p"]);
+	});
+
 	// ── The persistence guarantee ──────────────────────────────────────────────
 	describe("the persistence write NEVER happens for an invalid combo", () => {
 		test("a refused save leaves resolution/framerate untouched on disk", async () => {
