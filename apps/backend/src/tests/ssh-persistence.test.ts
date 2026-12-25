@@ -1086,14 +1086,15 @@ describe("reconcileSshPersistence - persisted boot choice", () => {
 		},
 	);
 
-	test("a refusal preserves the old link and a failed start still allows cleanup", async () => {
+	test("a refused or failed start still lets boot cleanup stop SSH", async () => {
 		getConfig().ssh_persistent = false;
 		const held = reserveDisruptiveAction({ allowed: true }, "service");
 		if (!held.allowed) throw new Error(held.reason);
 		await expect(start()).rejects.toBeInstanceOf(DisruptiveActionRefusal);
 		await boot();
-		expect(calls).toEqual([]);
+		expect(calls).toEqual(["disable", "stop"]);
 		held.reservation.releaseAfterCompletion();
+		calls = [];
 
 		setSshServiceRunner(async (action) => {
 			calls.push(action);

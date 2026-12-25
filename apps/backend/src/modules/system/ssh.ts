@@ -380,9 +380,15 @@ export async function startStopSsh(
 		if (password === undefined) return false;
 	}
 
+	const { getDisruptiveActionDecision } = await import(
+		"./disruptive-action-runtime.ts"
+	);
 	try {
 		await queueSshPersistence(async () => {
-			await withSshReservation(() => sshServiceRunner(action));
+			await withServiceReservation(() => sshServiceRunner(action), {
+				unit: "ssh.service",
+				decision: getDisruptiveActionDecision,
+			});
 			operatorStartedSsh = action === "start";
 		});
 	} catch (err) {
@@ -396,16 +402,6 @@ export async function startStopSsh(
 	return action === "start"
 		? status?.active === true
 		: status?.active === false;
-}
-
-async function withSshReservation(run: () => Promise<void>) {
-	const { getDisruptiveActionDecision } = await import(
-		"./disruptive-action-runtime.ts"
-	);
-	return withServiceReservation(run, {
-		unit: "ssh.service",
-		decision: getDisruptiveActionDecision,
-	});
 }
 
 let sshPersistenceTail: Promise<unknown> = Promise.resolve();
@@ -581,10 +577,9 @@ export function reconcileSshPersistence(
 				await sshPersistenceRunner("enable");
 				await sshServiceRunner("start");
 			} else {
-				await withSshReservation(async () => {
-					await sshPersistenceRunner("disable");
-					if (!operatorStartedSsh) await sshServiceRunner("stop");
-				});
+				// No admission check: a restored stream must not keep SSH open.
+				await sshPersistenceRunner("disable");
+				if (!operatorStartedSsh) await sshServiceRunner("stop");
 			}
 		} catch (err) {
 			logger.error("Failed to reconcile SSH boot persistence", { err });
