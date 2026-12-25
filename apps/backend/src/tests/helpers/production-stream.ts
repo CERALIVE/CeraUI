@@ -24,6 +24,8 @@ import { CerastreamBackend } from "../../modules/streaming/cerastream-backend.ts
 import * as runtime from "../../modules/streaming/engine-runtime-state.ts";
 import { initPipelines } from "../../modules/streaming/pipelines.ts";
 import * as srtla from "../../modules/streaming/srtla.ts";
+import { bindLaunchProof } from "../../modules/streaming/stream-launch-guard.ts";
+import { LaunchProof } from "../../modules/streaming/stream-launch-proof.ts";
 import { armStreamRestoration } from "../../modules/streaming/stream-restoration.ts";
 import {
 	noteStreamSessionConfigChangePhase,
@@ -33,7 +35,7 @@ import {
 import { streamSessionProductionDeps } from "../../modules/streaming/stream-session-production.ts";
 import { updateStatus } from "../../modules/streaming/streaming.ts";
 import * as registry from "../../modules/streaming/streaming-engine.ts";
-import type { StreamingProcess } from "../../modules/streaming/streamloop/process-runner.ts";
+import * as senders from "../../modules/streaming/streamloop/process-runner.ts";
 import * as preparation from "../../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import { setStartStreamDepsForTest } from "../../modules/streaming/streamloop/start-stream.ts";
 import * as notifications from "../../modules/ui/notifications.ts";
@@ -57,6 +59,49 @@ const BASE_CONFIG = {
 } as const satisfies Partial<RuntimeConfig>;
 
 /**
+ * The launch record a device keeps, which locks Start until a failed one is proven to be
+ * gone, and senders that run until they are stopped.
+ */
+function recordLaunches() {
+	const boot = crypto.randomUUID();
+	const running: senders.StreamingProcess[] = [];
+	let pid = 100;
+	const proof = new LaunchProof({
+		boot: () => boot,
+		namespace: () => "pid:[1]/time:[2]",
+		process: (asked) =>
+			running.some(({ proc }) => proc.pid === asked)
+				? { pid: asked, parent: process.pid, birth: String(asked) }
+				: undefined,
+	});
+	proof.restore(() => true);
+	spyOn(senders, "getStreamingProcesses").mockReturnValue(running);
+	const stop = async (sender: senders.StreamingProcess) => {
+		const at = running.indexOf(sender);
+		if (at >= 0) running.splice(at, 1);
+		(sender.proc.exited as unknown as { end: () => void }).end();
+	};
+	spyOn(senders, "stopProcessAndWait").mockImplementation(stop);
+	return {
+		unbind: bindLaunchProof(proof),
+		stop,
+		spawn: () => {
+			const { promise, resolve } = Promise.withResolvers<number>();
+			const sender = {
+				proc: {
+					pid: ++pid,
+					exited: Object.assign(promise, { end: () => resolve(0) }),
+				},
+				spawnfile: "srtla_send",
+				exitListeners: [],
+			} as unknown as senders.StreamingProcess;
+			running.push(sender);
+			return sender;
+		},
+	};
+}
+
+/**
  * The production Start, autostart, restoration, profile switch and live Apply
  * against an engine on a real socket, so what each of them sends is read from the
  * wire. Only what a test host has no part of is replaced: the sender process, the
@@ -71,6 +116,8 @@ export async function productionStream(options: {
 	readonly peer: Parameters<typeof authorityEnginePeer>[0];
 	readonly config?: Partial<RuntimeConfig>;
 	readonly onChangePhase?: (phase: string) => void;
+	/** Keep the launch record of a device, see `recordLaunches`. */
+	readonly recorded?: boolean;
 }) {
 	const env = { ...process.env };
 	delete process.env.MOCK_MODE;
@@ -137,17 +184,20 @@ export async function productionStream(options: {
 	spyOn(runtime, "queryEngineRuntimeStreaming").mockImplementation(() =>
 		backend.reconcileRuntimeState(),
 	);
+	const record = options.recorded ? recordLaunches() : undefined;
 	setStartStreamDepsForTest({
 		getStreamingBackend: () => backend,
-		spawnStreamingLoop: () =>
-			({
-				proc: { exited: Promise.resolve(0) },
-				spawnfile: "srtla_send",
-				exitListeners: [],
-			}) as unknown as StreamingProcess,
+		spawnStreamingLoop:
+			record?.spawn ??
+			(() =>
+				({
+					proc: { exited: Promise.resolve(0) },
+					spawnfile: "srtla_send",
+					exitListeners: [],
+				}) as unknown as senders.StreamingProcess),
 		startLinkTelemetry: ignored,
 		stopLinkTelemetry: ignored,
-		stopProcessAndWait: async () => undefined,
+		stopProcessAndWait: record?.stop ?? (async () => undefined),
 	});
 	spyOn(streamSessionProductionDeps, "admitUpdate").mockImplementation(
 		async () => ({ allowed: true }),
@@ -188,6 +238,7 @@ export async function productionStream(options: {
 			peer.setFacts(vacantFacts);
 			const state = await reconcileStreamSession();
 			await backend.settle();
+			record?.unbind();
 			jest.restoreAllMocks();
 			setStartStreamDepsForTest(null);
 			pinLaunchedAudio(undefined);

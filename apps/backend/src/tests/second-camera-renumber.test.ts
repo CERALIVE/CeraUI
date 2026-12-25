@@ -45,6 +45,7 @@ import { DEFAULT_START_RETRY_POLICY } from "../modules/streaming/start-failure-t
 import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
 import {
 	getStreamSessionSnapshot,
+	reconcileStreamSession,
 	retireLostStreamSession,
 } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
@@ -149,6 +150,15 @@ const open = (params: Record<string, unknown> | undefined) => {
 	sent.push(layout);
 	return nameOf(layout.secondary_input_id) !== undefined;
 };
+/**
+ * As engine v2026.12.0: a Start that it refuses is gone at once and cannot be cancelled
+ * any more. Its status is free and names that Start as released.
+ */
+function forgetStart({ attempt_id }: Record<string, unknown>): void {
+	const last_end = releasedEnd(String(attempt_id));
+	stream.peer.setFacts({ ...vacantFacts, last_end });
+	stream.peer.useNextStream(crypto.randomUUID());
+}
 const record = (params: Record<string, unknown> | undefined) =>
 	onAir.push(nameOf(second(params)?.secondary_input_id));
 
@@ -223,9 +233,14 @@ beforeEach(async () => {
 	stream = await productionStream({
 		name: "second-camera",
 		caps: CAPS,
+		recorded: true,
 		peer: { receipts: true, features: FEATURES, devices: () => plugged },
 	});
-	stream.peer.handleStart((params, answer, refuse) => {
+	stream.peer.handleStart((params, answer, refused) => {
+		const refuse: typeof refused = (...reason) => {
+			forgetStart(params);
+			refused(...reason);
+		};
 		// A Start that names no camera opens the first one.
 		const mainId = params?.input_id ?? plugged[0]?.input_id;
 		if (nameOf(mainId) === undefined)
@@ -951,6 +966,7 @@ describe("a launch nobody tapped, while the engine does not list the second came
 		const asked: string[] = [];
 		stream.peer.handleStart((params, _answer, refuse) => {
 			asked.push(second(params)?.secondary_input_id ?? "none");
+			forgetStart(params);
 			first();
 			refuse(cause, { capture_causes: [{ device, cause }] });
 		});
@@ -1080,6 +1096,25 @@ describe("a launch nobody tapped, while the engine does not list the second came
 
 		await autoStartStream();
 		expect(asked).toEqual(["video2"]);
+		// Start stays locked until the engine is replaced.
+		stream.peer.setFacts(vacantFacts);
+		await reconcileStreamSession();
+		await start();
+		expect(asked).toHaveLength(1);
+		stream.peer.restart(crypto.randomUUID());
+	});
+
+	test("a tapped Start that the engine refuses because of it does not lock the next one", async () => {
+		// Pulled a moment ago, and CeraUI has not heard.
+		plugged = [main(1)];
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(sent).toHaveLength(1);
+
+		// CeraUI reads the engine once more after a failed Start.
+		await reconcileStreamSession();
+		await plug(main(1), inset(2));
+		expect(await start()).toMatchObject({ success: true });
+		expect(onAir).toEqual(["INSET"]);
 	});
 
 	test("a Stop while the engine refuses it ends the start", async () => {

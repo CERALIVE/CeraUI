@@ -678,3 +678,54 @@ for (const release of releases) {
 		},
 	);
 }
+
+/** What an engine says that does not know the refused Start any more. */
+const refusedStart: Facts = { ...vacantFacts, last_end: releasedEnd(attempt) };
+test.each([
+	["is free and names it as released", refusedStart, true],
+	["is free and names no Start", vacantFacts, false],
+	[
+		"is free and names another Start",
+		{ ...vacantFacts, last_end: releasedEnd(INSTANCE_B) },
+		false,
+	],
+	["is free and does not vouch for its end", lateReleased, false],
+	["names it, but is not free", { ...refusedStart, vacant: false }, false],
+	[
+		"names it, but runs something",
+		{ ...refusedStart, state: "streaming", stream_id: INSTANCE_B },
+		false,
+	],
+] as const)(
+	"a refused Start that cannot be cancelled, and the engine %s",
+	async (_what, facts, released) => {
+		const exited = Promise.withResolvers<number>();
+		const { proof } = newProof(() => exited.resolve(0));
+		const engine = await authorityEnginePeer({ instance });
+		const { session, backend } = recordedSession(proof, engine, "idle");
+		engine.handleStart((_params, _answer, refuse) => {
+			engine.setFacts(facts, false);
+			refuse("secondary-unavailable");
+		});
+
+		const refused = await session.start({
+			origin: "ui",
+			launch: async () => {
+				beginSenderLaunch()?.observe({ pid: 123, exited: exited.promise });
+				try {
+					await backend.start(engineConfig, run);
+				} finally {
+					exited.resolve(0);
+					await exited.promise;
+				}
+			},
+		});
+		expect(refused.result).toBe("failed");
+		expect(proof.evidence?.reservationReleased ?? true).toBe(released);
+
+		await session.reconcileLostSession(() => true);
+		const next = await session.start({ origin: "ui", launch: async () => {} });
+		expect(next.result).toBe(released ? "started" : "busy");
+		expect(engine.stops()).toEqual([]);
+	},
+);
