@@ -184,7 +184,7 @@ function missingSecondCamera(): typeof leftOut {
  * The saved layout, unless this stream runs without its second camera: only another camera
  * can have that number then.
  */
-function layoutOnAir(): SavedComposition | undefined {
+export function layoutOnAir(): SavedComposition | undefined {
 	return missingSecondCamera() ? undefined : getConfig().composition;
 }
 

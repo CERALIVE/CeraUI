@@ -10,6 +10,10 @@ import {
 
 import { logger } from "../helpers/logger.ts";
 import { getConfig } from "../modules/config.ts";
+import {
+	noteSecondCameraLeftOut,
+	setCaptureResilienceDepsForTest,
+} from "../modules/streaming/capture-resilience.ts";
 import { cerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import {
 	buildDeviceList,
@@ -289,6 +293,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		"source",
 		"source_stable_id",
 		"selected_video_input",
+		"composition",
 		"last_seen_devices",
 		"twin_cameras",
 	] as const;
@@ -497,6 +502,58 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 				listed = [second(2), twin(9, 4)];
 				await restarted.rescan();
 				expect(clearSelectedVideoInput).toHaveBeenCalledTimes(1);
+			});
+
+			describe("with that twin as the second camera of the layout", () => {
+				const layout = (port: number) => ({
+					layout: "pip-top-right" as const,
+					secondary_input_id: "/dev/video2",
+					secondary_stable_id: `${twins}@fc880000.usb-${port}`,
+				});
+				beforeEach(() => {
+					getConfig().composition = layout(3);
+				});
+				afterEach(() => setCaptureResilienceDepsForTest(null));
+
+				for (const [where, other] of [
+					["and another camera has the main one's number", second(1)],
+					["and nothing has the main one's number", second(5)],
+				] as const)
+					test(`the second one in a new port is not the main one too, ${where}`, async () => {
+						await scan(other, twin(2, 4));
+						await scan(other, twin(2, 4));
+						expect(shown).toEqual(LOST);
+						await scan(other, twin(2, 4), twin(9, 1));
+						expect(shown).toEqual([...LOST, ...DETECTED]);
+					});
+
+				test("nor while the engine still lists it in its old port", async () => {
+					await scan(second(1), twin(2, 3));
+					ports.plug(["platform/fc880000.usb/usb5/5-4"]);
+					await scan(second(1), twin(2, 3), twin(6, 4));
+					expect(shown).toEqual(LOST);
+				});
+
+				for (const [what, port] of [
+					["the main one in a new port is detected", 3],
+					["both in new ports are detected", 2],
+				] as const)
+					test(what, async () => {
+						await scan(second(1), twin(9, 4), twin(2, port));
+						expect(shown).toEqual([...LOST, ...DETECTED]);
+					});
+
+				test("the main one is detected when the stream started without the second one", async () => {
+					noteSecondCameraLeftOut(layout(3), "/dev/video1");
+					await scan(second(1), twin(9, 4));
+					expect(shown).toEqual([...LOST, ...DETECTED]);
+				});
+
+				test("one that the operator has switched to is the main one", async () => {
+					getConfig().composition = layout(1);
+					await scan(second(1), twin(9, 4));
+					expect(shown).toEqual([...LOST, ...DETECTED]);
+				});
 			});
 		});
 

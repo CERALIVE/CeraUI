@@ -51,7 +51,9 @@ import {
 	deviceStableId,
 	hasTwin,
 	isSameCamera,
+	usbPort,
 } from "./camera-identity.ts";
+import { layoutOnAir } from "./capture-resilience.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import {
 	VIDEO_HOTPLUG_DEBOUNCE_MS,
@@ -440,7 +442,8 @@ function defaultDeps(): DeviceRegistryDeps {
  * Nor does its absence there when the engine takes it from the kernel (`hidden`).
  * In another USB port the selected one can have another identity (`isSameCamera`). The
  * engine takes one without a serial back there under its old number only, and one that
- * shares its serial with another camera under any number.
+ * shares its serial with another camera under any number. With that other one in the
+ * layout, one camera is not both: the only one that can be the second is the second.
  */
 function videoPresence(
 	devices: readonly CaptureDevice[],
@@ -452,11 +455,21 @@ function videoPresence(
 > {
 	const wanted = chosenIdentity(selected);
 	const active = wanted ?? selected;
+	const second = layoutOnAir()?.secondary_stable_id;
+	// The engine lists a pulled camera for some seconds, but its USB port is empty.
+	const [only, ...others] = devices.filter(
+		(device) =>
+			isSameCamera(second, videoIdentity(device)) &&
+			usbPort(device.physical_group_id) !== undefined,
+	);
+	const isSecond = (device: CaptureDevice) =>
+		device === only && others.length === 0 && !isSameCamera(second, wanted);
 	const present = devices.map((device) => {
 		const { input_id: number } = device;
 		if (wanted === undefined && number === selected) return number;
 		const id = videoIdentity(device);
-		const isTakenBack = number === selected || hasTwin(wanted ?? "");
+		const isTakenBack =
+			number === selected || (hasTwin(wanted ?? "") && !isSecond(device));
 		if (wanted && isTakenBack && isSameCamera(wanted, id)) return wanted;
 		return id || number;
 	});
