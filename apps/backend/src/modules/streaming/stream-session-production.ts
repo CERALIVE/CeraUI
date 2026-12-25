@@ -23,6 +23,7 @@ import {
 import { requestEngineReachabilityCheck } from "./engine-control-loss.ts";
 import { queryEngineRuntimeStreaming } from "./engine-runtime-state.ts";
 import { broadcastHealthIfChanged, reportStreamProcessExit } from "./health.ts";
+import { noteCamerasClosed } from "./held-devices.ts";
 import {
 	streamingBlockingMutation,
 	tryAcquireLifecycle,
@@ -141,7 +142,10 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 			recordEvent(() => emitEvent("stream_reconfigured", { outcome: state }));
 		// Every run ends here. A clear at the Stop press is too early: a frame still
 		// on its way would raise the notice again.
-		if (state === "idle") clearCaptureNotices();
+		if (state === "idle") {
+			clearCaptureNotices();
+			noteCamerasClosed();
+		}
 		// Settled again: a hub that reconnected meanwhile hears the profile now.
 		if (state === "idle" || state === "streaming")
 			recordEvent(() => reportActiveProfile());
@@ -159,7 +163,11 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	},
 	pendingGateRemainingMs: () => asrcProbeRemainingMs(),
 	suppressionContext: getStartSuppressionContext,
-	reportRetry: reportStartRetry,
+	reportRetry: (diagnostic) => {
+		// The engine can have opened the cameras before that attempt failed.
+		noteCamerasClosed();
+		reportStartRetry(diagnostic);
+	},
 	reportTerminalFailure: reportStartTerminalFailure,
 	changeRuntimeConfig: changeEngineRuntimeConfig,
 	publishConfigChangePhase: broadcastConfigChangePhase,
@@ -195,6 +203,9 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	unmarkStreamingForOta: clearOtaStreamingMarker,
 	onStreamStopped: (cause) => {
 		noteStreamStopped(cause);
+		// Its cameras are closed now. The run ends only after the restarted engine has
+		// answered, and CeraUI takes in that engine's first list before.
+		if (cause === "engine_loss") noteCamerasClosed();
 	},
 	// An older stream must not come back once the person chose to start another,
 	// even if that Start fails.

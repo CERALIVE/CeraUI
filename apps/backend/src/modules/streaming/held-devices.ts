@@ -61,3 +61,17 @@ const V4L2_NODE_RELEASING_KINDS: ReadonlySet<DeviceKind> = new Set<DeviceKind>([
 export function releasesV4l2Node(kind: DeviceKind | undefined): boolean {
 	return kind !== undefined && V4L2_NODE_RELEASING_KINDS.has(kind);
 }
+
+let closings = 0;
+
+/**
+ * The engine has closed the cameras of a stream. One it had open through libuvc gets
+ * the first number that is free, so two of them can have traded numbers. Nothing the
+ * engine was asked for before says which one has which number now.
+ */
+export function noteCamerasClosed(): void {
+	closings += 1;
+}
+
+/** How often that has happened. */
+export const cameraClosings = (): number => closings;

@@ -96,7 +96,7 @@ import {
 } from "./capture-degraded.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
-import { releasesV4l2Node } from "./held-devices.ts";
+import { cameraClosings, releasesV4l2Node } from "./held-devices.ts";
 import { applyOnboardVideoDisplayRule } from "./onboard-display-names.ts";
 import {
 	reconcilePersistedDeviceMode,
@@ -934,7 +934,7 @@ function findByStableId(
 }
 
 /** Only an answer of the engine carries a signal, see `fromEngineDevice`. */
-const listedByEngine = (row: CaptureStreamSource): boolean =>
+const listedByEngine = (row: Pick<CaptureDevice, "signal">): boolean =>
 	(row.signal ?? "unknown") !== "unknown";
 
 /** The engine numbers two cameras of one name while both are plugged in. */
@@ -976,6 +976,45 @@ export function engineLists(
 			(id === undefined || row.id === id) &&
 			(stableId === undefined || row.stableId === currentStableId(stableId)),
 	);
+}
+
+/**
+ * `cameraClosings` at the engine's last list that had each camera, by its identity.
+ * Nothing for one that was gone after that.
+ */
+const listedAt = new Map<string, number | undefined>();
+
+function noteListedCameras(
+	devices: readonly CaptureDevice[],
+	asked: number,
+): void {
+	// Not in this list and closed by no stream since the last one: it was unplugged.
+	for (const [id, closings] of listedAt)
+		if (closings === asked) listedAt.set(id, undefined);
+	for (const device of devices)
+		if (device.stable_id && listedByEngine(device))
+			listedAt.set(device.stable_id, asked);
+}
+
+/**
+ * Whether a stream had this camera when it ended, and the engine has not listed it
+ * since. It is about to come back, under a number nobody can know yet.
+ */
+export function isComingBack(stableId: string): boolean {
+	const closings = listedAt.get(currentStableId(stableId));
+	return closings !== undefined && closings !== cameraClosings();
+}
+
+/** A camera that did not come back in time: no later Start waits for it. */
+export function stopExpecting(stableId: string): void {
+	if (isComingBack(stableId))
+		listedAt.set(currentStableId(stableId), undefined);
+}
+
+/** A stream had this camera, but maybe before the engine gave this CeraUI any list. */
+export function expectBack(stableId: string): void {
+	const id = currentStableId(stableId);
+	if (!listedAt.has(id)) listedAt.set(id, -1);
 }
 
 export interface SourceIdentityResolution {
@@ -1745,6 +1784,7 @@ interface EngineDeviceProbe {
 	// round-trip that was already in flight when a selection was saved commits a
 	// view that is correctly marked older than that selection.
 	selectionToken: number;
+	closings: number;
 }
 
 /**
@@ -1760,6 +1800,7 @@ async function probeEngineDevices(
 	ownsDiagnostic: () => boolean = current,
 ): Promise<EngineDeviceProbe | undefined> {
 	const selectionToken = sourceSelectionToken;
+	const closings = cameraClosings();
 	const audioScan = audioCardScan?.complete ? audioCardScan : undefined;
 	const audioSequence = ++audioProbeSequence;
 	try {
@@ -1783,6 +1824,7 @@ async function probeEngineDevices(
 		return {
 			devices,
 			selectionToken,
+			closings,
 			audioScan,
 			audioSequence,
 			// Parallel AUDIO cache (T4): an EXPLICIT field copy of the audio entries
@@ -1931,6 +1973,7 @@ function commitEngineDevices(
 	renameSavedTwins();
 	completePicks();
 	engineViewSelectionToken = probe?.selectionToken ?? sourceSelectionToken;
+	if (probe !== undefined) noteListedCameras(engineDeviceCache, probe.closings);
 	recordObservedDevices(engineDeviceCache);
 	// Deliberately on EVERY commit, not only a changed one: a transient
 	// `timing is invalid` dmesg line raises the notification while the engine's
@@ -2033,6 +2076,7 @@ export function resetEngineDeviceCache(): void {
 	observedAudioCardScan = undefined;
 	sessionSeenDeviceSnapshots.clear();
 	lastEngineVideoDevices.clear();
+	listedAt.clear();
 	unidentifiedPicks.clear();
 	lastBroadcastSources = undefined;
 	sourceSelectionToken = 0;
