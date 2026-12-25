@@ -71,7 +71,9 @@ reports the one outcome a bare id cannot express:
   opens. So the engine's answer to that scan may still name it (`publishHotplug`). A
   selection saved earlier without an identity stays without one. If the camera is on
   air already, the running stream's record gets the identity as well
-  (`identifyLiveCamera`), so a restoration does not open what has its number by then.
+  (`identifyLiveCamera`), so a restoration does not open what has its number by then. A
+  launch that is under way when the list comes has no record yet. It takes the identity
+  from the saved choice when it makes one (`withLateIdentities`).
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).

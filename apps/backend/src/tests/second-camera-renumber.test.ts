@@ -26,6 +26,7 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
 	noteCaptureStatus,
@@ -2577,6 +2578,16 @@ describe("a camera goes on air before the engine's list names it", () => {
 			[main(1), inset(2), chosen(3)],
 		);
 	};
+	/** Its list comes in the last step of a launch before the stream's record is made. */
+	const listedDuringLaunch = (andThen = async () => {}) => {
+		spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
+			async () => {
+				await plug(main(1), inset(2), chosen(3));
+				await andThen();
+				return [];
+			},
+		);
+	};
 	const live = { configChange: { result: "applied" } };
 	const WAYS = {
 		"as the main one of a Start": async () => {
@@ -2613,6 +2624,28 @@ describe("a camera goes on air before the engine's list names it", () => {
 			});
 			expect(await start()).toMatchObject({ success: true });
 		},
+		"as the main one of a Start that is still launching when it comes":
+			async () => {
+				await comesBack();
+				await save({ source: "video3", composition: null });
+				listedDuringLaunch();
+				expect(await start()).toMatchObject({ success: true });
+			},
+		"as the main one of a new profile's launch that is under way when it comes":
+			async () => {
+				expect(await start()).toMatchObject({ success: true });
+				await comesBack();
+				await save({ source: "video3", composition: null });
+				listedDuringLaunch();
+				expect(await switchProfile()).toBe("applied");
+			},
+		"as the second one of a Start that is still launching when it comes":
+			async () => {
+				await comesBack();
+				await save({ composition: LATE_LAYOUT });
+				listedDuringLaunch();
+				expect(await start()).toMatchObject({ success: true });
+			},
 		"as the second one of a Start": async () => {
 			await comesBack();
 			await save({ composition: LATE_LAYOUT });
@@ -2633,6 +2666,53 @@ describe("a camera goes on air before the engine's list names it", () => {
 		async (_way, goesOnAir) => {
 			await goesOnAir();
 			await plug(main(1), inset(2), chosen(3));
+
+			await plug(main(1), inset(2), twin(3), chosen(5));
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video5");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }, { source: "video1" }],
+		["second", { composition: LATE_LAYOUT }, { composition: LAYOUT }],
+	] as const)(
+		"when another one is picked during the launch, a restored stream keeps its own %s camera",
+		async (_which, pick, other) => {
+			await comesBack();
+			await save(pick);
+			listedDuringLaunch(async () => {
+				expect(await save(other)).toMatchObject({ success: true });
+			});
+			expect(await start()).toMatchObject({ success: true });
+
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video3");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }],
+		["second", { composition: LATE_LAYOUT }],
+	] as const)(
+		"when it is picked again during the launch and not listed then, a restored stream still has it as the %s one",
+		async (_which, pick) => {
+			await plug(main(1), inset(2), chosen(3), twin(4));
+			await save(pick);
+			listedDuringLaunch(async () => {
+				await comesBack();
+				await save(pick);
+			});
+			expect(await start()).toMatchObject({ success: true });
+			await plug(main(1), inset(2));
 
 			await plug(main(1), inset(2), twin(3), chosen(5));
 			expect(await engineDies()).toBe("recovered");
