@@ -84,13 +84,12 @@ const FIELDS = [
 ] as const;
 let saved: Record<string, unknown>;
 let ports: ReturnType<typeof usbSockets>;
+const POCKET_PORT = "platform/fc880000.usb/usb5/5-1";
+const TWIN_PORT = "platform/fc880000.usb/usb5/5-4";
 
 beforeEach(async () => {
 	ports = usbSockets();
-	ports.plug([
-		"platform/fc880000.usb/usb5/5-1",
-		"platform/fc880000.usb/usb5/5-4",
-	]);
+	ports.plug([POCKET_PORT, TWIN_PORT]);
 	const config = getConfig();
 	saved = Object.fromEntries(FIELDS.map((field) => [field, config[field]]));
 	for (const field of FIELDS) delete config[field];
@@ -230,6 +229,34 @@ test("a warning stays while the camera carrying the stream is missing from the l
 	expect(listed()).toEqual(["/dev/video0"]);
 	status([POCKET], [RODE]);
 	expect([...shown]).toEqual(lostNotice("RODE HDMI"));
+});
+
+test("a pulled camera is not reported as returned when its twin gets its number, also when the engine still listed it", () => {
+	const twin = usb("/dev/video7", "Pocket 3", "5-4");
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE, twin]);
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	status([RODE, POCKET]);
+	ports.plug([]);
+	applyObservedEngineDevices([EMPTY_HDMI, POCKET, RODE]);
+	status([RODE, POCKET]);
+	applyObservedEngineDevices([EMPTY_HDMI, RODE]);
+	status([RODE], [POCKET]);
+	expect(recorded).toEqual(lostEvent("Pocket 3"));
+
+	ports.plug([TWIN_PORT]);
+	const twinInstead = usb(POCKET.input_id, "Pocket 3", "5-4");
+	applyObservedEngineDevices([EMPTY_HDMI, RODE, twinInstead]);
+	status([RODE, twinInstead]);
+	expect(recorded).toEqual(lostEvent("Pocket 3"));
+
+	ports.plug([TWIN_PORT, POCKET_PORT]);
+	const back = usb("/dev/video8", "Pocket 3");
+	applyObservedEngineDevices([EMPTY_HDMI, RODE, twinInstead, back]);
+	status([RODE, twinInstead, back]);
+	expect(recorded).toEqual([
+		...lostEvent("Pocket 3"),
+		["capture_input_returned", { name: "Pocket 3", activeCamera: false }],
+	]);
 });
 
 describe("a camera of the layout comes back under another number", () => {

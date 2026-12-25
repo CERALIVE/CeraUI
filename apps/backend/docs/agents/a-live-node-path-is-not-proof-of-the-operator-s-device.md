@@ -115,6 +115,11 @@ onto its twin and stayed there.
   address and the ports behind it (`fc880000.usb-1`), read from where
   `/sys/bus/usb/devices/5-1` points. It leaves out `xhci-hcd.9.auto`, whose number
   changes too. Comparing two rows of one list by `physical_group_id` is fine.
+- **A saved port is never replaced by none** (`foldIdentity`). The engine lists a
+  camera for some seconds after it was pulled from a stream, when the kernel has no
+  port for it any more, and CeraUI's own scan never knows ports. Without the saved one
+  a twin seen later could be taken for the chosen camera. In a listed row
+  `deviceStableId` goes on with the port last read under the same engine name.
 - One camera listed under its old and its new number has one port, so it is not
   taken for two.
 - `twin_cameras` in `config.json` keeps this for good, with the port of the camera

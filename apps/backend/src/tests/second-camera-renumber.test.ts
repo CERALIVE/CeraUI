@@ -646,10 +646,12 @@ describe.each([
 	};
 	const chosen = [["MAIN"], ["INSET"]];
 
-	test.each([
+	const NUMBERS = [
 		["with the numbers they had", 1, 2, 3, 4],
 		["with the numbers of their twins", 4, 3, 2, 1],
-	])(
+	] as const;
+
+	test.each(NUMBERS)(
 		"the chosen cameras go on air, %s",
 		async (_which, mainAt, insetAt, twinAt, mainTwinAt) => {
 			await plug(main(1), inset(2), farTwin(3), farMainTwin(4));
@@ -677,6 +679,39 @@ describe.each([
 		expect(await start()).toMatchObject({ success: true });
 		expect([mainOnAir, onAir]).toEqual(chosen);
 	});
+
+	/** Their twins are first seen now, in the same list as they are. */
+	const allPluggedIn = (at: (typeof NUMBERS)[number]) =>
+		plug(farMainTwin(at[4]), farTwin(at[3]), main(at[1]), inset(at[2]));
+
+	test.each(NUMBERS)(
+		"they go on air after they were pulled during a stream, %s",
+		async (...at) => {
+			expect(await start()).toMatchObject({ success: true });
+			// The engine holds them, and lists them for some seconds after the pull.
+			await plugWhileEngineLists([main(1), inset(2)], []);
+			await plug();
+			await stop();
+			[mainOnAir, onAir] = [[], []];
+			await reboot();
+			await allPluggedIn(at);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(chosen);
+		},
+	);
+
+	test.each(NUMBERS)(
+		"they go on air after a scan while the engine was away, %s",
+		async (...at) => {
+			await plugWhileEngineLists(undefined, [main(1), inset(2)]);
+			await reboot();
+			await allPluggedIn(at);
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir, onAir]).toEqual(chosen);
+		},
+	);
 
 	test("they go on air when their twins were added while the device was off", async () => {
 		await reboot();

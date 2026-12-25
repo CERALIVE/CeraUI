@@ -568,6 +568,9 @@ const RETIRED_ID_MEMORY = 8;
  * current identity wins, and the retired node path is remembered so a consumer
  * still holding it (a persisted `config.source`, the engine's `active_input`)
  * can still resolve this device instead of failing closed.
+ *
+ * The USB port stays when the survivor has none: the engine lists a camera for some
+ * seconds after it was pulled from a stream, and CeraUI's own scan never knows ports.
  */
 function foldIdentity(
 	survivor: LastSeenDevice,
@@ -582,7 +585,12 @@ function foldIdentity(
 	]
 		.filter((id) => id !== survivor.id)
 		.slice(0, RETIRED_ID_MEMORY);
-	return previousIds.length > 0 ? { ...survivor, previousIds } : survivor;
+	const usbPort = survivor.usbPort ?? superseded.usbPort;
+	return {
+		...survivor,
+		...(usbPort !== undefined && { usbPort }),
+		...(previousIds.length > 0 && { previousIds }),
+	};
 }
 
 /**

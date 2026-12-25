@@ -6,9 +6,13 @@ import { getConfig } from "../config.ts";
 const USB_DEVICES = "/sys/bus/usb/devices";
 let usbDevices = USB_DEVICES;
 
+/** The last port read under each of the engine's names, see `deviceStableId`. */
+const portsRead = new Map<string, string>();
+
 /** Test seam: another directory laid out like the kernel's (`null` restores). */
 export function setUsbDevicesForTest(directory: string | null): void {
 	usbDevices = directory ?? USB_DEVICES;
+	portsRead.clear();
 }
 
 /**
@@ -19,8 +23,8 @@ export function setUsbDevicesForTest(directory: string | null): void {
  * a device that is not plugged in any more.
  */
 export function usbPort(groupId: string | undefined): string | undefined {
-	const [, name, ports] = groupId?.match(/^usb:(\d+-([\d.]+))$/) ?? [];
-	if (name === undefined) return undefined;
+	const [key, name, ports] = groupId?.match(/^usb:(\d+-([\d.]+))$/) ?? [];
+	if (key === undefined || name === undefined) return undefined;
 	let path: string[];
 	try {
 		path = realpathSync(`${usbDevices}/${name}`).split("/");
@@ -31,7 +35,10 @@ export function usbPort(groupId: string | undefined): string | undefined {
 		.slice(0, Math.max(0, path.indexOf(`usb${name.split("-")[0]}`)))
 		.filter((directory) => !directory.endsWith(".auto"))
 		.at(-1);
-	return controller ? `${controller}-${ports}` : undefined;
+	if (!controller) return undefined;
+	const port = `${controller}-${ports}`;
+	portsRead.set(key, port);
+	return port;
 }
 
 /**
@@ -43,12 +50,15 @@ export function currentStableId(stableId: string): string {
 	return port === undefined ? stableId : `${stableId}@${port}`;
 }
 
-/** The identity of a listed camera; none for one with a twin on an unknown port. */
+/**
+ * The identity of a listed camera; none for one with a twin on an unknown port. A
+ * camera pulled from a stream is still listed for some seconds, on the port it had.
+ */
 export function deviceStableId({
 	stable_id: id,
 	physical_group_id: groupId,
 }: CaptureDevice): string | undefined {
 	if (!id || getConfig().twin_cameras?.[id] === undefined) return id;
-	const port = usbPort(groupId);
+	const port = usbPort(groupId) ?? (groupId && portsRead.get(groupId));
 	return port && `${id}@${port}`;
 }
