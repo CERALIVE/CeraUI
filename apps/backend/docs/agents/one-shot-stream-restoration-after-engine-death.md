@@ -49,8 +49,9 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   was locked; a profile restart compares them with what is saved then.
 - **It notes a second camera that is missing since the start.** A launch nobody pressed can
   go on with the main camera alone. The snapshot then has no `composition`, and
-  `second_camera_left_out` has the layout and the camera's name, until that camera is on
-  air. It is for the warning only ([capture events](capture-events.md)): no launch sends it.
+  `second_camera_left_out` has the layout and the camera's name, until that camera or
+  another second one is on air. It is for the warning only
+  ([capture events](capture-events.md)): no launch sends it.
 - **Its audio is the running audio.** The marker is written once, so a live audio
   change the engine acknowledged is written into it and into the launch pin that a
   later arming reads (`followLiveAudio`): gain, mute and delay of the mix

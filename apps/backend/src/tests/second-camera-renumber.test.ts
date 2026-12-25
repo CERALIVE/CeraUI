@@ -482,11 +482,11 @@ async function switchProfile(): Promise<string> {
 }
 
 /** The engine's next status frame, with only the main input live. */
-const mainIsLive = (id = "video1") =>
+const mainIsLive = (id = "video1", ...others: string[]) =>
 	noteCaptureStatus(
 		captureStatusSchema.parse({
 			state: "live",
-			live_inputs: [id],
+			live_inputs: [id, ...others],
 			degraded_inputs: [],
 			failover_rate_policy: "retime",
 		}),
@@ -2039,6 +2039,36 @@ for (const [when, between] of [
 			await plug(...cameras);
 			mainIsLive();
 			mainIsLive();
+			expect([...shown.keys()]).toEqual([]);
+		}
+	});
+
+for (const [when, between] of [
+	["", () => undefined],
+	[", also after a restart of CeraUI", () => pinLaunchedAudio(undefined)],
+] as const)
+	test(`a missing second camera that another one has replaced is not lost when it is saved again${when}`, async () => {
+		const composition = await saved();
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1), other(3));
+		expect(await engineDies()).toBe("recovered");
+		mainIsLive();
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+
+		expect(
+			await save({
+				composition_patch: { secondary_input_id: "video3" },
+				apply_now: true,
+			}),
+		).toMatchObject({ success: true, configChange: { result: "applied" } });
+		mainIsLive("video1", "video3");
+		expect([...shown.keys()]).toEqual([]);
+		await plug(main(1), inset(2), other(3));
+		expect(await save({ composition })).toMatchObject({ success: true });
+		between();
+		for (const cameras of [[main(1), other(3)], plugged]) {
+			await plug(...cameras);
+			mainIsLive("video1", "video3");
 			expect([...shown.keys()]).toEqual([]);
 		}
 	});
