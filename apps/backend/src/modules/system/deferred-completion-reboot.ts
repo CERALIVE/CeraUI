@@ -16,7 +16,10 @@ let cancelDeferred: (() => void) | undefined;
 let sharedDecision:
 	| typeof import("./disruptive-action-runtime.ts").getDisruptiveActionDecision
 	| undefined;
-void import("./disruptive-action-runtime.ts").then(
+/** Settles once the gate is bound. A test that expects a reboot waits for it first. */
+export const completionRebootGateForTest = import(
+	"./disruptive-action-runtime.ts"
+).then(
 	(module) => {
 		sharedDecision = module.getDisruptiveActionDecision;
 	},

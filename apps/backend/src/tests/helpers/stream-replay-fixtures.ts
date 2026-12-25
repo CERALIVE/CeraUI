@@ -17,6 +17,9 @@ async function loadReplayFixtures() {
 		import("../../modules/modems/five-g-apply.ts"),
 		import("../../modules/network/router-subnet-rollback.ts"),
 		import("../../modules/modems/mutation-acknowledge.ts"),
+		// Binds its own liveness reader when it loads. The rest reaches it only through an
+		// import nobody awaits, which on a slow machine ends after a test bound its own.
+		import("../../modules/streaming/stream-session-orchestrator.ts"),
 	]);
 }
 

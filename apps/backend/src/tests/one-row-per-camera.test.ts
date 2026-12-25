@@ -76,6 +76,9 @@ import {
 	OSMO_STABLE,
 	osmo,
 } from "./helpers/dual-mode-camera.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
+
+useScratchWorkingDirectory();
 
 type SourceCap = GetCapabilitiesResult["sources"][number];
 

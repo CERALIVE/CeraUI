@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
+	completionRebootGateForTest,
 	requestCompletionReboot,
 	resetCompletionRebootForTest,
 } from "../modules/system/deferred-completion-reboot.ts";
@@ -12,6 +13,7 @@ import * as runtime from "../modules/system/update-orchestrator/runtime.ts";
 import { useSessionOwnerForFile } from "./helpers/bind-session-owner.ts";
 import { sysextFixture } from "./sysext-action-fixture.ts";
 
+await completionRebootGateForTest;
 useSessionOwnerForFile();
 let fixture: ReturnType<typeof sysextFixture>;
 let wakeups: Array<() => Promise<void>>;

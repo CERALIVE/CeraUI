@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -8,29 +9,46 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runTestCommand } from "./helpers/run-test-command.ts";
+import { useImportReadyChild } from "./helpers/import-ready-child.ts";
 
-let dir: string;
-beforeEach(() => {
-	dir = mkdtempSync(join(tmpdir(), "authority-process-"));
-});
-afterEach(() => {
-	rmSync(dir, { recursive: true, force: true });
-});
+const root = mkdtempSync(join(tmpdir(), "authority-process-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** The real module in a process and a folder of its own, `run` once its file is stored. */
+async function child(module: "setup" | "auth", name: string) {
+	const dir = join(root, name);
+	mkdirSync(dir);
+	if (module === "setup")
+		writeFileSync(join(dir, "setup.json"), '{"hw":"rk3588"}');
+	const script = new URL("./helpers/stored-authority-child.ts", import.meta.url)
+		.pathname;
+	return {
+		dir,
+		run: await useImportReadyChild([script, module], { cwd: dir }),
+	};
+}
+
+const [twice, wrongType, login] = await Promise.all([
+	child("setup", "twice"),
+	child("setup", "wrong-type"),
+	child("auth", "login"),
+]);
 
 test.each([
-	'{"hw":"rk3588","apt_update_enabled":false,"apt_update_enabled":true}',
-	'{"hw":"rk3588","apt_update_enabled":"bad"}',
-])(
+	[
+		'{"hw":"rk3588","apt_update_enabled":false,"apt_update_enabled":true}',
+		twice,
+	],
+	['{"hw":"rk3588","apt_update_enabled":"bad"}', wrongType],
+] as const)(
 	"packaged setup ambiguity grants zero update permission: %s",
-	async (bytes) => {
+	async (bytes, { dir, run }) => {
 		// Given the real packaged setup module, isolated by child CWD rather than reader mocks.
 		writeFileSync(join(dir, "setup.json"), bytes);
-		const module = new URL("../modules/setup.ts", import.meta.url).pathname;
-		const script = `const {setup}=await import(${JSON.stringify(module)}); if(setup.apt_update_enabled) await Bun.write('grant','yes');`;
 		// When that module determines whether the child can submit an update.
-		await runTestCommand([process.execPath, "-e", script], { cwd: dir });
+		const result = await run("");
 		// Then ambiguous presence does not acquire the safe-absence default.
+		expect(result.exitCode).toBe(1);
 		expect(existsSync(join(dir, "grant"))).toBe(false);
 		expect(readFileSync(join(dir, "setup.json"), "utf8")).toBe(bytes);
 	},
@@ -38,20 +56,15 @@ test.each([
 
 test("contradictory stored token grants zero authenticated sessions", async () => {
 	// Given a known token digest with contradictory membership.
+	const { dir, run } = login;
 	const token = "private-test-token";
 	const digest = new Bun.CryptoHasher("sha256").update(token).digest("hex");
 	const bytes = `{"${digest}":false,"${digest}":true}`;
 	writeFileSync(join(dir, "auth_tokens.json"), bytes);
-	const module = new URL("../rpc/procedures/auth.procedure.ts", import.meta.url)
-		.pathname;
-	const orpc = import.meta.resolve("@orpc/server");
-	const script = `const {writeFileSync}=await import('node:fs'); const {call}=await import(${JSON.stringify(orpc)}); const p=await import(${JSON.stringify(module)}); p.setPasswordHash('test-hash'); await call(p.loginProcedure,{token:${JSON.stringify(token)}},{context:{authenticate(){writeFileSync('grant','yes');}}});`;
 	// When the actual login procedure evaluates membership in a fresh process.
-	const result = await runTestCommand([process.execPath, "-e", script], {
-		cwd: dir,
-	});
+	const result = await run(token);
 	// Then the loader must deny instead of selecting the final duplicate.
-	expect(result.code).toBe(0);
+	expect(result.exitCode).toBe(0);
 	expect(existsSync(join(dir, "grant"))).toBe(false);
 	expect(readFileSync(join(dir, "auth_tokens.json"), "utf8")).toBe(bytes);
 });
