@@ -514,6 +514,52 @@ describe("a camera the operator chose is away when CeraUI restarts during the st
 		expect([...shown]).toEqual([]);
 	});
 
+	for (const [what, choose] of [
+		[
+			"takes another camera for the layout",
+			(other: CaptureDevice) => ({
+				...savedLayout(),
+				secondary_input_id: other.input_id,
+				secondary_stable_id: other.stable_id,
+			}),
+		],
+		["turns the layout off", () => undefined],
+	] as const)
+		for (const [where, other] of [
+			["", BRIO],
+			[" under another number", usb("/dev/video9", "Logitech BRIO")],
+		] as const)
+			test(`nor once the operator ${what}, with that camera on air${where}`, () => {
+				applyObservedEngineDevices([EMPTY_HDMI, POCKET, other]);
+				noteSecondCameraLeftOut(savedLayout(), POCKET.input_id);
+				status([POCKET, other]);
+				expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+				getConfig().composition = choose(other);
+				status([POCKET, other]);
+				expect([...shown]).toEqual([]);
+				expect(recorded).toEqual([]);
+
+				// Wanted again, and still away.
+				getConfig().composition = savedLayout();
+				status([POCKET, other]);
+				expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+			});
+
+	test("a layout without an identity means another camera under another number", () => {
+		const { secondary_stable_id: _none, ...byNumber } = savedLayout();
+		getConfig().composition = byNumber;
+		applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
+		noteSecondCameraLeftOut(byNumber, POCKET.input_id);
+		status([POCKET]);
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+		getConfig().composition = {
+			...byNumber,
+			secondary_input_id: "/dev/video9",
+		};
+		status([POCKET]);
+		expect([...shown]).toEqual([]);
+	});
+
 	test("but a camera on its number that the operator picks instead is reported without a picture", () => {
 		applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
 		noteSecondCameraLeftOut(savedLayout(), POCKET.input_id);
@@ -1201,6 +1247,17 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 		expect(recorded.filter((event) => `${event}`.includes("lost"))).toEqual(
 			LOST,
 		);
+	});
+
+	test("one that was missing at the start is still missing when the layout has it in a new port", () => {
+		list(stick(6, 2));
+		chooseSecond("/dev/video6");
+		const { composition } = getConfig();
+		list(stick(9, 3));
+		if (composition) noteSecondCameraLeftOut(composition, POCKET.input_id);
+		chooseSecond("/dev/video9");
+		status([POCKET]);
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
 	});
 
 	test("of two lost ones, the one that had its number is back", async () => {

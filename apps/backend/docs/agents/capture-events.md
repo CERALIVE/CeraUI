@@ -86,7 +86,8 @@ in (`no_signal`), for the whole stream. So:
   when that camera is on air (`isLeftOutOnAir`), as the main picture or not. That is told
   by its identity: two of one model can have the same name. In another USB port it counts
   once the layout has it there. After that it is a camera like any other, and a later
-  loss gives a warning and an event.
+  loss gives a warning and an event. Nor is there a warning while the saved layout has
+  another second camera or is turned off (`missingSecondCamera`).
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`

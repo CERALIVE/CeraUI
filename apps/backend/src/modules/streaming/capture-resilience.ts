@@ -164,20 +164,28 @@ function cameraToRemember(
 }
 
 /**
+ * The second camera that this stream runs without, as long as the operator wants it. The
+ * saved layout can have another one by now, or be turned off.
+ */
+function missingSecondCamera(): typeof leftOut {
+	const { composition } = getConfig();
+	if (leftOut === undefined || composition === undefined) return undefined;
+	const { secondary_input_id: number, secondary_stable_id: away } =
+		leftOut.layout;
+	const wanted = composition.secondary_stable_id;
+	const isWanted =
+		away && wanted
+			? isSameCamera(away, wanted)
+			: composition.secondary_input_id === number;
+	return isWanted ? leftOut : undefined;
+}
+
+/**
  * The saved layout, unless this stream runs without its second camera: only another camera
- * can have that number then. The operator can have chosen that other one since.
+ * can have that number then.
  */
 function layoutOnAir(): SavedComposition | undefined {
-	const { composition } = getConfig();
-	const out = leftOut?.layout;
-	if (composition?.secondary_input_id !== out?.secondary_input_id)
-		return composition;
-	const [saved, away] = [composition, out].map(
-		(layout) =>
-			layout?.secondary_stable_id &&
-			currentStableId(layout.secondary_stable_id),
-	);
-	return saved && away && saved !== away ? composition : undefined;
+	return missingSecondCamera() ? undefined : getConfig().composition;
 }
 
 /** The name a camera had when it was last plugged in. */
@@ -392,7 +400,7 @@ function isLeftOutOnAir(
 	live: readonly string[],
 	sources: readonly StreamSource[],
 ): boolean {
-	const chosen = layoutOnAir()?.secondary_stable_id;
+	const chosen = getConfig().composition?.secondary_stable_id;
 	const stableId = isSameCamera(away, chosen) ? chosen : away;
 	if (stableId === undefined) return live.includes(number);
 	return live.some(
@@ -486,8 +494,9 @@ export function noteCaptureStatus(
 				: byNumber;
 			raiseLost(camera.notice, camera.name);
 		};
-		if (leftOut !== undefined)
-			raiseLost("capture-input-lost:second-camera", leftOut.name);
+		const missing = missingSecondCamera();
+		if (missing !== undefined)
+			raiseLost("capture-input-lost:second-camera", missing.name);
 		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
 		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {
