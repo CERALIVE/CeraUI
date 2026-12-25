@@ -72,8 +72,11 @@ in (`no_signal`), for the whole stream. So:
   away, gives the same warning from its first status frame
   (`noteSecondCameraLeftOut`). The engine never had that camera, so there is no
   `capture_input_lost` event. The name is the one it was last plugged in with;
-  without a saved identity there is no name, and no warning. Whether that camera is
-  on air by now is told by its identity: two of one model can have the same name.
+  without a saved identity there is no name, and no warning. The warning ends for good
+  when that camera is on air (`isLeftOutOnAir`), as the main picture or not. That is told
+  by its identity: two of one model can have the same name. In another USB port it counts
+  once the layout has it there. After that it is a camera like any other, and a later
+  loss gives a warning and an event.
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`
