@@ -39,6 +39,7 @@ import {
 	deriveKind,
 	fromEngineDevice,
 } from "../modules/streaming/devices.ts";
+import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
 import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
@@ -1217,6 +1218,128 @@ describe.each(Object.entries(CARDS))(
 		});
 	},
 );
+
+describe("CeraUI's own device check", () => {
+	let engineAnswers: boolean;
+	let checks: ReturnType<typeof createDeviceRegistry>;
+	beforeEach(() => {
+		engineAnswers = true;
+		// With the notices of this stream.
+		setLifecycleIndicatorDepsForTest({});
+		checks = createDeviceRegistry({
+			getEngineDevices: async () =>
+				engineAnswers ? plugged.map(fromEngineDevice) : null,
+			listVideoCards: async () => [],
+			onDevicesChanged: () => undefined,
+			broadcast: () => undefined,
+		});
+	});
+	afterEach(() => setLifecycleIndicatorDepsForTest(null));
+	const warnings = () =>
+		stream.notices.flatMap(([name]) =>
+			name.startsWith("active-source") ? [name] : [],
+		);
+	const saysUnavailable = () => stream.raised.has("video-input-reset");
+	const chooses = async (...cameras: typeof plugged) => {
+		await plug(...cameras);
+		await save({ composition: null });
+		expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	};
+
+	describe.each(Object.entries(CARDS))(
+		"the first check of a stream misses the chosen capture card %s",
+		(_which, as) => {
+			const first = as(card("FIRST", "5-3")(0));
+			const chosen = as(card("CARD", "5-1")(1));
+			beforeEach(async () => {
+				await chooses(first, chosen);
+				expect(await start()).toMatchObject({ success: true });
+				await plug(first);
+				await checks.rescan();
+			});
+
+			test("the lasting warning says so until it is back", async () => {
+				await checks.rescan();
+				expect(warnings()).toEqual(["active-source-lost"]);
+				await plug(first, chosen);
+				await checks.rescan();
+				expect(warnings()).toEqual([
+					"active-source-lost",
+					"active-source-detected",
+				]);
+			});
+
+			test("the next stream still has that warning", async () => {
+				await plug(first, chosen);
+				await checks.rescan();
+				await stop();
+				await checks.rescan();
+				expect(await start()).toMatchObject({ success: true });
+				await checks.rescan();
+				const before = warnings().length;
+				await plug(first);
+				await checks.rescan();
+				expect(warnings().slice(before)).toEqual(["active-source-lost"]);
+			});
+		},
+	);
+
+	test("does not warn of a source that is no camera", async () => {
+		await chooses(main(0), other(1));
+		expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+		expect(await start()).toMatchObject({ success: true });
+		await checks.rescan();
+		await plug(main(0));
+		await checks.rescan();
+		expect(warnings()).toEqual([]);
+	});
+
+	/**
+	 * The chosen camera dropped out just after Start, and these are plugged in at the first
+	 * check. The restart only stands in for a source list that does not know it yet.
+	 */
+	const rebootsWith = async (...cameras: typeof plugged) => {
+		await ceraUiRestarts();
+		plugged = cameras;
+		// A camera the engine takes from the kernel has to be missed twice.
+		for (const answers of [false, true, false, true]) {
+			engineAnswers = answers;
+			await checks.rescan();
+		}
+	};
+	test.each([
+		["capture card", card("CHOSEN", "5-1")],
+		["camera the engine takes from the kernel", camera("CHOSEN", "5-1")],
+	])(
+		"does not call a %s unavailable that is back under another number",
+		async (_which, chosen) => {
+			await chooses(other(0), chosen(1));
+			await rebootsWith(other(0), chosen(7));
+			expect(saysUnavailable()).toBe(false);
+
+			await plug(other(0), chosen(7));
+			expect(getConfig()).toMatchObject({
+				source: "video7",
+				selected_video_input: "video7",
+			});
+		},
+	);
+
+	test("says that it is unavailable when only its twin is back", async () => {
+		const twin = camera("CHOSEN", "5-4", "SAME");
+		const chosen = camera("CHOSEN", "5-1", "SAME");
+		await chooses(other(0), chosen(1), twin(2));
+		await rebootsWith(other(0), twin(7));
+		expect(saysUnavailable()).toBe(true);
+	});
+
+	test("says that it is unavailable when a camera without an identity is there instead", async () => {
+		const chosen = CARDS["without an identity"](card("CHOSEN", "5-1")(1));
+		await chooses(other(0), chosen);
+		await rebootsWith(other(0), { ...chosen, input_id: "video7" });
+		expect(saysUnavailable()).toBe(true);
+	});
+});
 
 test("a number that several cameras had does not become the first camera", async () => {
 	const one = card("ONE", "5-1");

@@ -504,10 +504,17 @@ export function createDeviceRegistry(
 	// SECOND consecutive engine-authored observation to become one. Every other
 	// kind keeps the byte-identical clear-on-first-absence behaviour, because for
 	// them a missing node genuinely is a disconnect.
+	//
+	// A camera that is listed under another number is not absent. It can drop out just
+	// after Start and be back by this check, before the source list has moved the number.
 	function reconcileSelectedInput(engineDevices: CaptureDevice[]): void {
 		const selected = deps.getSelectedVideoInput();
 		if (!selected || captureWritePending()) return;
-		if (engineDevices.some((d) => d.input_id === selected)) {
+		const camera = videoPresence(engineDevices, selected, false);
+		if (
+			engineDevices.some((d) => d.input_id === selected) ||
+			camera.presentSourceIds.some((id) => id === camera.activeSourceId)
+		) {
 			unconfirmedAbsentSelection = undefined;
 			return;
 		}
@@ -537,6 +544,15 @@ export function createDeviceRegistry(
 			true,
 			"live.startFailed.source_unavailable",
 		);
+	}
+
+	/** The chosen source, if it is a camera. */
+	function chosenCamera(): string | undefined {
+		const { source } = getConfig();
+		return source !== undefined &&
+			deps.getRememberedDeviceKind(source) !== undefined
+			? source
+			: undefined;
 	}
 
 	async function observe(): Promise<DeviceScan> {
@@ -592,8 +608,9 @@ export function createDeviceRegistry(
 		// Stop closes the camera before discovery lists it again: not a loss.
 		if (getStreamLifecycleState() !== "stopping") {
 			// Not `activeInput`: a live switch is saved, and only the saved number
-			// follows the camera.
-			const selected = deps.getSelectedVideoInput();
+			// follows the camera. `reconcileSelectedInput` can have emptied that number,
+			// in an earlier stream too, but the camera is still the chosen one.
+			const selected = deps.getSelectedVideoInput() ?? chosenCamera();
 			const hidden =
 				!next.engineListed &&
 				selected !== undefined &&
