@@ -2295,9 +2295,12 @@ export async function refreshAndBroadcastSources(
  * to what the engine last said about it (`known`) before it falls back to the
  * scan's guess.
  *
- * The join key is `input_id` alone: `buildDeviceList()` keys the fallback scan
+ * The join key is the device node: `buildDeviceList()` keys the fallback scan
  * `/dev/<card>`, byte-identical to the engine's own path-preferred id (verified
- * on a real Rock 5B+), so the two lists share one id namespace.
+ * on a real Rock 5B+). Only `device_path` is always that node, though. A camera
+ * plugged in while another is held can get the held one's free number. From
+ * cerastream #421 on, that number stays the held camera's `input_id`, and the new
+ * camera is listed as `usb:…`, with the number as its `device_path`.
  *
  * ONE kind of device is exempt from the membership rule, and the exemption is
  * what the rule's own premise requires. `observed` is authoritative because the
@@ -2326,17 +2329,22 @@ export function mergeObservedWithProbe(
 	const observedVideoIds = new Set(
 		observed.filter((d) => d.media_class === "video").map((d) => d.input_id),
 	);
-	const probedVideoIds = new Set(
-		probed.filter((d) => d.media_class === "video").map((d) => d.input_id),
+	const probedVideoNodes = new Set(
+		probed
+			.filter((d) => d.media_class === "video")
+			.flatMap((d) => [d.input_id, d.device_path]),
 	);
 	const confirmed = probed.filter(
 		(d) =>
 			d.media_class !== "video" ||
 			observedVideoIds.has(d.input_id) ||
+			observedVideoIds.has(d.device_path) ||
 			releasesV4l2Node(d.kind),
 	);
 	const unprobed = observed
-		.filter((d) => d.media_class === "video" && !probedVideoIds.has(d.input_id))
+		.filter(
+			(d) => d.media_class === "video" && !probedVideoNodes.has(d.input_id),
+		)
 		.map((d) => withKnownEngineMetadata(d, known));
 	return [...confirmed, ...unprobed];
 }

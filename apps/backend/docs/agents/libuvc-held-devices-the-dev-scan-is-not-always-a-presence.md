@@ -37,6 +37,13 @@ a camera whose preview was live on screen at that moment.
   cases that rule exists for (a failing probe must not mask a removal; a stale
   probe must not mask a replug) — this only ever ADDS a device the engine
   positively vouches for.
+- **The held camera's number can belong to another camera.** Its node is free, so
+  the kernel gives the number to the next camera plugged in. From cerastream #421
+  on, the number stays the held camera's `input_id`, and the new camera is listed
+  as `usb:…` with that number as its `device_path`. `mergeObservedWithProbe`
+  therefore looks for both in the scan. This is not part of the exemption: the
+  scan does see that camera's node, and the camera goes once the node does.
+  Earlier engines list only the new camera, under the number.
 - **A real unplug still reports lost.** An unplugged camera is in neither the
   engine's v4l2 registry nor its held set, so it is absent from the probe too.
   The exemption cannot manufacture a device the engine did not name.

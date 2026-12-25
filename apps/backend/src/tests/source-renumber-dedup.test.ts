@@ -78,6 +78,14 @@ function engineDevice(
 	} as ListDevicesResult["devices"][number];
 }
 
+/** An MJPEG camera on `/dev/video2`, listed as `input_id`. */
+function secondCamera(input_id: string) {
+	return {
+		...engineDevice(input_id, "mjpeg", RODE_STABLE_ID),
+		device_path: "/dev/video2",
+	};
+}
+
 function captureDevice(
 	input_id: string,
 	kind: DeviceKind,
@@ -502,6 +510,57 @@ describe("held devices — the /dev scan is not a presence oracle for a libuvc c
 			],
 		);
 		expect(merged.map((d) => d.input_id)).toEqual(["/dev/video0"]);
+	});
+
+	// The kernel gives a held camera's free number to the next camera plugged in. From
+	// cerastream #421 on, the number stays the held camera's id and the other one is
+	// named after itself, with the number as its path. Before, only the other was listed.
+	it.each([
+		{
+			engine: "that names the second camera after itself",
+			listed: [
+				engineDevice("/dev/video2", "uvc_h264", OSMO_STABLE_ID),
+				secondCamera(RODE_STABLE_ID),
+			],
+			shown: ["/dev/video2", RODE_STABLE_ID],
+		},
+		{
+			engine: "that lists only the second camera on the number",
+			listed: [secondCamera("/dev/video2")],
+			shown: ["/dev/video2"],
+		},
+	])(
+		"shows a camera plugged in during a preview, with an engine $engine",
+		async ({ listed, shown }) => {
+			await observe([engineDevice("/dev/video2", "uvc_h264", OSMO_STABLE_ID)]);
+
+			await refreshSourcesForHotplug([captureDevice("/dev/video2", "usb")], {
+				fetchEngineDevices: async () => ({ devices: listed }),
+			});
+
+			const sources = buildSources({
+				sources: capSources(),
+				devices: getEngineDeviceCache(),
+				networkIngest: NO_INGEST,
+			});
+			const captures = sources.filter((s) => s.origin === "capture");
+			expect(captures.map((s) => s.id).sort()).toEqual(shown);
+			expect(captures.every((s) => s.available)).toBe(true);
+			expect(captures.find((s) => s.stableId === RODE_STABLE_ID)?.kind).toBe(
+				"mjpeg",
+			);
+		},
+	);
+
+	it("a camera listed under its own name is there once, and only while the scan sees its node", () => {
+		const second = {
+			...captureDevice(RODE_STABLE_ID, "mjpeg", RODE_STABLE_ID),
+			device_path: "/dev/video2",
+		};
+		expect(
+			mergeObservedWithProbe([captureDevice("/dev/video2", "usb")], [second]),
+		).toEqual([second]);
+		expect(mergeObservedWithProbe([], [second])).toEqual([]);
 	});
 
 	it("a camera the engine is holding open renders LIVE, not lost, on a hotplug rebuild", async () => {
