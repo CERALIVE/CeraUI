@@ -4257,3 +4257,83 @@ test.each([
 		expect(lost).not.toHaveBeenCalled();
 	},
 );
+
+describe("a stream started by itself without its second camera, which CeraUI saw only before it met another one with that serial", () => {
+	const chosen = camera("Osmo Pocket 3", "5-2", "SAME");
+	const twin = camera("Osmo Pocket 3", "5-4", "SAME");
+	const third = camera("Osmo Pocket 3", "5-8", "SAME");
+	const LOST = "Camera Osmo Pocket 3 lost \u2014 streaming continues on MAIN";
+	const startsAlone = async (...now: typeof plugged) => {
+		await ceraUiRestarts();
+		plugged = now;
+		await autoStartStream();
+		mainIsLive();
+		expect(second(stream.peer.starts().at(-1)?.params)).toBeUndefined();
+	};
+	beforeEach(async () => {
+		await plug(main(1), chosen(2));
+		await save({ composition_patch: { secondary_input_id: "video2" } });
+		await plug(main(1));
+	});
+
+	test("it is back on a third USB port: the operator is told", async () => {
+		await plug(main(1), twin(3));
+		await plug(main(1), twin(3), third(5));
+
+		await startsAlone(main(1), twin(3), third(5));
+		expect([...shown.values()]).toEqual([LOST]);
+
+		// Until the operator picks it there.
+		expect(
+			await save({ composition_patch: { secondary_input_id: "video5" } }),
+		).toMatchObject({ success: true });
+		mainIsLive("video1", "video5");
+		await plug(main(1), twin(3), third(5));
+		mainIsLive("video1", "video5");
+		expect([...shown.values()]).toEqual([]);
+	});
+
+	test("it is away and two others were seen together: the operator is told", async () => {
+		await plug(main(1), twin(3), third(5));
+
+		await startsAlone(main(1), twin(3), third(5));
+		expect([...shown.values()]).toEqual([LOST]);
+	});
+
+	test("the operator is told also when CeraUI has seen many other cameras since", async () => {
+		await plug(main(1), twin(3));
+		// The engine numbers cameras of one name while they are plugged in together.
+		const numbered = { ...twin(3), display_name: "Osmo Pocket 3 #2" };
+		const now = [main(1), numbered, third(5)];
+		const more = Array.from({ length: 10 }, (_, i) =>
+			camera(`CAMERA ${i}`, `6-${i + 1}`)(i + 10),
+		);
+		await plug(...now, ...more);
+		expect(
+			getConfig().last_seen_devices?.some(({ stableId }) =>
+				stableId?.endsWith(":SAME"),
+			),
+		).toBe(false);
+
+		await startsAlone(...now);
+		expect([...shown.values()]).toEqual([LOST]);
+	});
+});
+
+test("a stream started by itself tells that its second camera is missing when no list ever named that one", async () => {
+	const early = camera("OSMO", "5-6");
+	await plugWhileEngineLists([main(1)], [main(1), early(3)]);
+	expect(
+		await save({ composition_patch: { secondary_input_id: "video3" } }),
+	).toMatchObject({ success: true });
+	await plug(main(1), other(3));
+	await ceraUiRestarts();
+	plugged = [main(1), other(3)];
+
+	await autoStartStream();
+	mainIsLive();
+	expect(second(stream.peer.starts().at(-1)?.params)).toBeUndefined();
+	expect([...shown.values()]).toEqual([
+		"Camera video3 lost \u2014 streaming continues on MAIN",
+	]);
+});

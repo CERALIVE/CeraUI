@@ -292,8 +292,11 @@ onto its twin and stayed there.
 - **What cannot be told:** a twin CeraUI never saw together with the chosen camera
   looks like that camera, and so does one plugged into the USB port of the chosen
   camera. Both are used. So when the chosen one was moved to another port, was not chosen
-  or on air there, and its twin is plugged into the first port, the twin is the chosen one. A camera that has a twin and moves to another USB port has
-  to be chosen again.
+  or on air there, and its twin is plugged into the first port, the twin is the chosen one.
+  On air there counts only after some seconds, once CeraUI has a status report of the stream
+  and a camera list from after it. A shorter Start, or only a preview there, does not count.
+  Choosing the camera again settles it. A camera that has a twin and moves to another USB
+  port has to be chosen again.
 
 Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,
 previews, a restart, reboots with other bus numbers, hotplug and a restoration, for

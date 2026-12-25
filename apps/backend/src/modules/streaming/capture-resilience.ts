@@ -15,9 +15,18 @@ import {
 	followLiveAudio,
 	runningSize,
 } from "./armed-stream-marker.ts";
-import { currentStableId, isSameCamera } from "./camera-identity.ts";
+import {
+	currentStableId,
+	isSameCamera,
+	withoutPort,
+} from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
-import { cameraLists, getSourcesMessage, noteCameraInUse } from "./sources.ts";
+import {
+	cameraLists,
+	getSourcesMessage,
+	modelName,
+	noteCameraInUse,
+} from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
@@ -207,10 +216,19 @@ export function layoutOnAir(): SavedComposition | undefined {
 		: layout;
 }
 
-/** The name a camera had when it was last plugged in. */
+/**
+ * The name a camera had when it was last plugged in. CeraUI can have seen it only before it
+ * met another one with that serial, and then nothing is remembered under its identity of
+ * today. All with one serial are of one model, so any of them has the name, but its `#2` is
+ * its own.
+ */
 function lastName(stableId: string): string | undefined {
-	return getConfig().last_seen_devices?.find((d) => d.stableId === stableId)
-		?.displayName;
+	const seen = getConfig().last_seen_devices ?? [];
+	const itself = seen.find((d) => d.stableId === stableId);
+	if (itself !== undefined) return itself.displayName;
+	const serial = (id: string | undefined) => withoutPort(id) ?? id;
+	const twin = seen.find((d) => serial(d.stableId) === serial(stableId));
+	return twin && modelName(twin.displayName);
 }
 
 /**
@@ -414,7 +432,8 @@ function longStandby(): void {
  *
  * A layout without an identity has only a number, and cameras trade those. It means
  * the camera that has the number or else the only one that had it, never the main one.
- * When it can be one of several, the number is all there is to tell.
+ * When it can be one of several, the number is all there is to tell. So it is for one
+ * that was unplugged before a list named it.
  */
 export function noteSecondCameraLeftOut(
 	layout: SavedComposition,
@@ -423,8 +442,7 @@ export function noteSecondCameraLeftOut(
 	const { secondary_input_id: id, secondary_stable_id: stableId } = layout;
 	const seen = getConfig().last_seen_devices ?? [];
 	if (stableId !== undefined) {
-		const name = lastName(currentStableId(stableId));
-		setLeftOut(name ? { layout, name } : undefined);
+		setLeftOut({ layout, name: lastName(currentStableId(stableId)) ?? id });
 		return;
 	}
 	const others = seen.filter((d) => d.id !== mainId);
