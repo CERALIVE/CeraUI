@@ -3243,6 +3243,15 @@ describe("another camera gets a chosen one's number, and that one has none", () 
 		},
 	);
 
+	test("a Start asks again when the new one is only listed where it was before", async () => {
+		const list = [main(1), inset(2), other(5)];
+		await pluggedIn(MAIN_TAKEN, list);
+		engineSays(list, list, MAIN_TAKEN.taken());
+
+		expect(await start()).toMatchObject(MAIN_TAKEN.refused);
+		expect(stream.peer.starts()).toEqual([]);
+	});
+
 	test("nothing waits when the new one is listed and only its second node has the number", async () => {
 		const list = [main(1), inset(2), other(5)];
 		await plugWhileEngineLists(list, list);

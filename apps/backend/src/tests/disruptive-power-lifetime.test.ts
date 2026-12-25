@@ -15,6 +15,7 @@ import {
 	getIsStreaming,
 	updateStatus,
 } from "../modules/streaming/streaming.ts";
+import { completionRebootGateForTest } from "../modules/system/deferred-completion-reboot.ts";
 import { getDisruptiveActionDecision } from "../modules/system/disruptive-action-runtime.ts";
 import {
 	markBootDegraded,
@@ -41,6 +42,7 @@ import {
 	setPowerCommandRunner,
 } from "../rpc/procedures/system.procedure.ts";
 
+await completionRebootGateForTest;
 const context = buildControlContext();
 const env = { ...process.env };
 let dir = "";

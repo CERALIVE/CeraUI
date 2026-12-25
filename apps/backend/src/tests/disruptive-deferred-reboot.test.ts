@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { updateStreamLifecycleState } from "../modules/streaming/stream-lifecycle-status.ts";
 import { updateStatus } from "../modules/streaming/streaming.ts";
+import { completionRebootGateForTest } from "../modules/system/deferred-completion-reboot.ts";
 import {
 	cancelDisruptiveRetries,
 	setDisruptiveRetryClockForTest,
@@ -20,6 +21,7 @@ import * as notifications from "../modules/ui/notifications.ts";
 import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 const env = process.env.NODE_ENV;
+await completionRebootGateForTest;
 useScratchWorkingDirectory();
 beforeEach(() => {
 	process.env.NODE_ENV = "production";

@@ -69,8 +69,10 @@ data_candidates=("$listing_dir"/data.tar.*)
 [[ ${#data_candidates[@]} -gt 0 ]] || fail "no data.tar.* member in the built .deb"
 data_tar="${data_candidates[0]}"
 
-# GNU tar auto-detects the compression on read.
-if ! tar tf "$data_tar" | grep -Eq "(^|\\./)etc/systemd/system/${unit_basename}\$"; then
+# GNU tar auto-detects the compression on read. Not piped: grep -q stops at the
+# first hit, and a tar that is still writing would count as a miss.
+payload="$(tar tf "$data_tar")"
+if ! grep -Eq "(^|\\./)etc/systemd/system/${unit_basename}\$" <<<"$payload"; then
   fail "reconciler unit is NOT present in the scratch .deb payload"
 fi
 
