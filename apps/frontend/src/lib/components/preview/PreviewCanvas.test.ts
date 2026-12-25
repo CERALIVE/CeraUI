@@ -265,6 +265,33 @@ describe("idle camera return", () => {
 		expect(mintMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("resumes for the camera picked under the number of another one, not for that one", async () => {
+		const picked = { id: camera.id, stableId: "usb:B" };
+		const choose = async ({ id, stableId }: typeof camera) => {
+			handleMessageForTest("config", {
+				source: id,
+				source_stable_id: stableId,
+			});
+			await flush();
+		};
+		await watch();
+		await choose(camera);
+		setCameras(picked);
+		await flush();
+		await choose(picked);
+		expect(mintMock).toHaveBeenCalledTimes(2);
+		goLive(FakeWebSocket.instances[1]);
+		await fail();
+		setCameras(lost);
+		await flush();
+		setCameras(camera);
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+		setCameras(picked);
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(3);
+	});
+
 	it.each([true, false])("return before error: %s", async (quick) => {
 		const legacy = { id: camera.id };
 		await watch(legacy);
@@ -1045,6 +1072,91 @@ describe("PreviewCanvas", () => {
 		expect(open).toHaveLength(1);
 		expect(FakeWebSocket.instances).toHaveLength(2);
 		expect(mintMock).toHaveBeenCalledTimes(2);
+	});
+
+	describe("the camera behind the applied number", () => {
+		const CHOSEN = "usb:2ca3:0023:SERIAL";
+		/** What the device says after a save: all it has now, then the keys that are gone. */
+		const deviceHas = async (
+			config: Record<string, string>,
+			...cleared: string[]
+		) => {
+			handleMessageForTest("config", config);
+			await flush();
+			if (cleared.length === 0) return;
+			handleMessageForTest("config_clear", { keys: cleared });
+			await flush();
+		};
+		const previewWith = async (config: Record<string, string>) => {
+			vi.stubGlobal("VideoDecoder", DecoderStub);
+			vi.stubGlobal("WebSocket", FakeWebSocket);
+			await deviceHas(config);
+			const { getByTestId } = render(PreviewCanvas);
+			await turnOn(getByTestId);
+			goLive(FakeWebSocket.instances[0]);
+			await flush();
+		};
+
+		it.each([
+			[
+				"another camera that has its number now",
+				{},
+				{ source: "video1", source_stable_id: "usb:other" },
+				[],
+			],
+			[
+				"another camera that has its number now, after Portrait",
+				{ source_orientation: "portrait" },
+				{ source: "video1", source_stable_id: "usb:other" },
+				["source_orientation"],
+			],
+			[
+				"a camera on its number that is not named yet",
+				{},
+				{ source: "video1" },
+				["source_stable_id"],
+			],
+			[
+				"a source without an identity",
+				{},
+				{ source: "test" },
+				["source_stable_id"],
+			],
+		])(
+			"redials once when the operator picks %s",
+			async (_what, saved, picked, cleared) => {
+				await previewWith({
+					source: "video1",
+					source_stable_id: CHOSEN,
+					...saved,
+				});
+
+				await deviceHas(picked, ...cleared);
+
+				expect(FakeWebSocket.instances).toHaveLength(2);
+				expect(FakeWebSocket.instances[0]?.readyState).toBe(3);
+				expect(FakeWebSocket.instances[1]?.readyState).not.toBe(3);
+			},
+		);
+
+		it.each([
+			["is named by the engine later", undefined, CHOSEN],
+			[
+				"gets its USB port added to its identity",
+				CHOSEN,
+				`${CHOSEN}@fc880000.usb-1`,
+			],
+		])("keeps the socket when the camera %s", async (_what, before, after) => {
+			await previewWith({
+				source: "video1",
+				...(before && { source_stable_id: before }),
+			});
+
+			await deviceHas({ source: "video1", source_stable_id: after });
+
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(FakeWebSocket.instances[0]?.readyState).not.toBe(3);
+		});
 	});
 
 	it("does not dial when the applied source changes while the preview is disabled", async () => {

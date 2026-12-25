@@ -17,6 +17,7 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
 import {
+	type ConfigMessage,
 	PREVIEW_CLOSE_UNAUTHORIZED,
 	PREVIEW_CLOSE_UPSTREAM_DOWN,
 	PREVIEW_CLOSE_UPSTREAM_UNAVAILABLE,
@@ -54,6 +55,7 @@ import { Button } from '$lib/components/ui/button';
 import { getPreviewSocketUrl } from '$lib/env';
 import { rpc } from '$lib/rpc';
 import { getCapabilities, getConfig, getIsStreaming, getSources } from '$lib/rpc/subscriptions.svelte';
+import { isNewPick } from '$lib/streaming/effective-source';
 import { cn } from '$lib/utils';
 
 interface Props {
@@ -997,24 +999,30 @@ function isSessionActive(s: PreviewStatus): boolean {
 // Baseline for the applied-source follow effect: only a genuine CHANGE to what the
 // broadcast-confirmed config opens (never the initial value) restarts the dial.
 let applied:
-	| { source: string | undefined; request: string; orientation: SourceOrientation | undefined }
+	| (Pick<ConfigMessage, 'source' | 'source_stable_id'> & {
+			request: string;
+			orientation: SourceOrientation | undefined;
+	  })
 	| undefined;
 
-// Follow only the APPLIED (broadcast-confirmed) config.source and its camera
-// orientation, not a pending pick. Restart an active dial, or unblock an enabled
+// Follow only the APPLIED (broadcast-confirmed) config.source, the camera behind it
+// and its orientation, not a pending pick. Restart an active dial, or unblock an enabled
 // preview that was waiting for a source or for a mode in the saved orientation.
 $effect(() => {
 	const config = getConfig();
 	const source = config?.source;
+	const source_stable_id = config?.source_stable_id;
 	const orientation = config?.source_orientation;
 	// What the backend asks the camera for with an orientation: a change to any of it
 	// can answer the engine's "no mode in this orientation".
 	const request = [orientation, config?.input_mode, config?.resolution, config?.framerate].join();
 	untrack(() => {
 		const before = applied;
-		applied = { source, request, orientation };
+		applied = { source, source_stable_id, request, orientation };
 		if (before === undefined || !enabled) return;
-		const sourceChanged = source !== before.source;
+		const sourceChanged = source !== before.source || isNewPick(before, applied);
+		// Picked under the number of the camera watched below: that one's return is no matter now.
+		if (sourceChanged && source === before.source) watched = undefined;
 		if (sourceChanged && recovering) {
 			closeReason = recovering;
 			recovering = null;
