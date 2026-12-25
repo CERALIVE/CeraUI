@@ -57,6 +57,13 @@ in (`no_signal`), for the whole stream. So:
   (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
   or the layout has another one. Plugging it in alone does not end the warning, because
   the engine does not put a camera it has forgotten back on air.
+- The engine does not always report the loss of the layout's second camera under a number
+  that CeraUI knows: both cameras can drop out at once and the main one come back on its
+  number, a new one can get its place before the loss was reported, or CeraUI can have
+  restarted meanwhile. So it is lost too when a list asked for after the last change on air
+  does not have it (`goneSecondCamera`). After a restart of CeraUI the saved layout tells
+  which camera it is. One that is plugged in again by then is not reported: the operator
+  can also have saved it for the next stream only.
 - The identity of a camera without a serial, or with a twin, has its USB port in it. In
   another port it is still the same camera (`isSameCamera`), unless the two were ever
   plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air

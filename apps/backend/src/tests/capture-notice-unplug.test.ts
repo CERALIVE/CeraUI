@@ -15,6 +15,7 @@ import {
 	applyObservedEngineDevices,
 	getSourcesMessage,
 	recheckSourceSignals,
+	refreshSourcesForHotplug,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { usbSockets } from "./helpers/usb-sockets.ts";
@@ -170,6 +171,12 @@ afterEach(() => {
 	clearCapabilitiesCache();
 	Object.assign(getConfig(), saved);
 });
+
+/** The engine answers with a list that CeraUI asked for now. */
+const recheck = (...devices: CaptureDevice[]) =>
+	recheckSourceSignals(devices, {
+		fetchEngineDevices: async () => ({ devices }),
+	});
 
 const unplugFromList = () => applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
 const pictureInPicture = () => {
@@ -700,6 +707,142 @@ describe("another camera goes on air on the number of an unplugged one", () => {
 	});
 });
 
+describe("another camera has the number of the second one before its loss was reported", () => {
+	const BRIO = usb(RODE.input_id, "Logitech BRIO");
+	const rodeBack = usb("/dev/video11", "RODE HDMI");
+	const pocketInstead = usb(RODE.input_id, "Pocket 3");
+	const rodeWaits = { ...RODE, input_id: "usb:RODE HDMI" };
+	const names = () =>
+		[...shown.values()].map((params) => (params as { name: string }).name);
+	const aboutRode = () =>
+		recorded.filter((event) => JSON.stringify(event).includes("RODE HDMI"));
+	const RODE_LOST = lostEvent("RODE HDMI");
+	const report = async (
+		live: readonly CaptureDevice[],
+		lost: CaptureDevice[] = [],
+	) => {
+		for (let i = 0; i < 3; i++) {
+			await recheck(EMPTY_HDMI, ...live);
+			status(live, lost);
+		}
+	};
+	const restart = () => {
+		noteCaptureStatus(undefined, false);
+		resetEngineDeviceCache();
+		shown.clear();
+		recorded.length = 0;
+	};
+	beforeEach(() => {
+		getConfig().composition = {
+			layout: "pip-top-right",
+			secondary_input_id: RODE.input_id,
+			secondary_stable_id: RODE.stable_id,
+		};
+		status([POCKET, RODE]);
+	});
+
+	for (const [what, isStandby, ...then] of [
+		["only the main one is back", true, [[pocketInstead], [rodeWaits]]],
+		["a new camera is there first", true, [[BRIO], [POCKET]], [[POCKET, BRIO]]],
+		["a new camera is there with the main one", true, [[POCKET, BRIO]]],
+		["it was swapped between two reports", false, [[POCKET, BRIO]]],
+	] as [string, boolean, ...[CaptureDevice[], CaptureDevice[]?][]][])
+		for (const [when, between] of [
+			["", () => undefined],
+			[", also when CeraUI restarts in between", restart],
+		] as const)
+			test(`it is lost: ${what}${when}`, async () => {
+				if (isStandby) {
+					await recheck(EMPTY_HDMI);
+					status([], [POCKET, RODE]);
+				}
+				between();
+				for (const [live, lost] of then) await report(live, lost);
+				expect(names()).toEqual(["RODE HDMI"]);
+				expect(aboutRode()).toEqual(RODE_LOST);
+
+				const [live] = then.at(-1) ?? [[]];
+				restart();
+				await report(live);
+				expect(names()).toEqual(["RODE HDMI"]);
+				expect(aboutRode()).toEqual(RODE_LOST);
+
+				await report([...live, rodeBack]);
+				expect(names()).toEqual([]);
+				expect(aboutRode()).toEqual([
+					...RODE_LOST,
+					[
+						"capture_input_returned",
+						{ name: "RODE HDMI", activeCamera: false },
+					],
+				]);
+			});
+
+	test("it is not lost when it traded numbers with the main one", async () => {
+		await report([usb(POCKET.input_id, "RODE HDMI"), pocketInstead]);
+		expect(names()).toEqual([]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("nor when it is on air under a number that the list does not have yet", async () => {
+		await recheck(EMPTY_HDMI, POCKET);
+		status([POCKET, rodeBack]);
+		await recheck(EMPTY_HDMI, POCKET);
+		status([POCKET, rodeBack]);
+		expect(recorded).toEqual([]);
+		await report([POCKET, rodeBack]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("nor when the engine's list has a camera without an identity on its number", async () => {
+		const { stable_id: _none, ...nameless } = RODE;
+		await report([POCKET, nameless]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("nor when it is back in a standby and the list still has another camera there", async () => {
+		await recheck(EMPTY_HDMI);
+		status([], [POCKET, RODE]);
+		await recheck(EMPTY_HDMI, BRIO);
+		status([RODE], [POCKET]);
+		await report([RODE], [POCKET]);
+		expect(aboutRode()).toEqual([]);
+	});
+
+	test("one that is plugged in and only saved for the next stream is not lost", async () => {
+		await recheck(EMPTY_HDMI, POCKET, RODE, rodeBack);
+		const next = usb("/dev/video9", "Cam Link 4K");
+		await recheck(EMPTY_HDMI, POCKET, RODE, next);
+		getConfig().composition = {
+			layout: "pip-top-right",
+			secondary_input_id: next.input_id,
+			secondary_stable_id: next.stable_id,
+		};
+		for (let i = 0; i < 3; i++) {
+			await recheck(EMPTY_HDMI, POCKET, RODE, next);
+			status([POCKET, RODE]);
+		}
+		expect(recorded).toEqual([]);
+	});
+
+	test("a backup that is not in the layout is not lost", async () => {
+		delete getConfig().composition;
+		await report([POCKET, BRIO]);
+		expect(names()).toEqual([]);
+		expect(recorded).toEqual([]);
+	});
+
+	test("one that the stream started without has its one warning, and no loss", async () => {
+		restart();
+		const { composition } = getConfig();
+		await recheck(EMPTY_HDMI, POCKET);
+		if (composition) noteSecondCameraLeftOut(composition, POCKET.input_id);
+		await report([POCKET, BRIO]);
+		expect([...shown.keys()]).toEqual(["capture-input-lost:second-camera"]);
+		expect(recorded).toEqual([]);
+	});
+});
+
 describe("the USB port is part of the identity of a camera without a serial", () => {
 	const stick = (number: number, port: number, serial = ""): CaptureDevice => ({
 		...usb(`/dev/video${number}`, "USB Video", `5-${port}`),
@@ -720,11 +863,6 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 			secondary_stable_id: identity(id),
 		};
 	};
-	/** The engine answers with a list that CeraUI asked for now. */
-	const recheck = (...devices: CaptureDevice[]) =>
-		recheckSourceSignals(devices, {
-			fetchEngineDevices: async () => ({ devices }),
-		});
 	const names = () =>
 		[...shown.values()].map((params) => (params as { name: string }).name);
 	const LOST = lostEvent("USB Video");
@@ -993,6 +1131,76 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 		chooseSecond("/dev/video6");
 		status([POCKET, stick(6, 3)]);
 		expect([...shown]).toEqual([]);
+	});
+
+	test("one that has moved is not lost again by CeraUI's own scan", async () => {
+		const second = (number: number, port: number) =>
+			stick(number, port, "0001");
+		list(second(6, 2), second(7, 3));
+		loseSecond(second(6, 2));
+		// Its number is not that of the layout any more.
+		for (let i = 0; i < 2; i++) {
+			await recheck(POCKET, second(9, 4));
+			status([POCKET, second(9, 4)]);
+		}
+		expect(recorded).toEqual(BACK);
+		const nameless = [POCKET, second(9, 4)].map(
+			({ stable_id: _none, ...row }) => row,
+		);
+		await refreshSourcesForHotplug(nameless, {
+			fetchEngineDevices: async () => null,
+		});
+		status([POCKET, second(9, 4)]);
+		expect(recorded).toEqual(BACK);
+	});
+
+	test("one that has moved is reported lost and returned when another camera got its place", async () => {
+		const BRIO = usb(RODE.input_id, "Logitech BRIO");
+		const report = async (...live: CaptureDevice[]) => {
+			for (let i = 0; i < 3; i++) {
+				await recheck(POCKET, ...live);
+				status([POCKET, ...live]);
+			}
+		};
+		list(stick(6, 2));
+		chooseSecond("/dev/video6");
+		for (const camera of [stick(6, 2), stick(6, 3), stick(7, 3), stick(6, 3)])
+			await report(camera);
+		recorded.length = 0;
+		await report(BRIO);
+		expect(names()).toEqual(["USB Video"]);
+		expect(recorded).toEqual(LOST);
+		await report(BRIO, stick(9, 3));
+		expect(names()).toEqual([]);
+		expect(recorded).toEqual(BACK);
+	});
+
+	test("it is lost once when the main one has had both numbers and other ports by then", async () => {
+		const main = (number: number, port: number): CaptureDevice => ({
+			...usb(`/dev/video${number}`, "Main", `5-${port}`),
+			stable_id: `usb:1111:0001@usb-fc880000.usb-${port}`,
+		});
+		const report = async (live: CaptureDevice[], lost: CaptureDevice[]) => {
+			await recheck(EMPTY_HDMI, ...live);
+			status(live, lost);
+			await recheck(EMPTY_HDMI, ...live);
+			status(live, lost);
+		};
+		await recheck(EMPTY_HDMI, main(3, 1), stick(6, 2));
+		getConfig().source_stable_id = main(3, 1).stable_id;
+		chooseSecond("/dev/video6");
+		status([main(3, 1), stick(6, 2)]);
+		await report([], [main(3, 1), stick(6, 2)]);
+		await report([stick(3, 3)], [stick(6, 2)]);
+		await report([main(6, 4), stick(3, 3)], []);
+		recorded.length = 0;
+		await report([main(6, 4)], [stick(3, 3)]);
+		await report([], [stick(3, 3), main(6, 4)]);
+		await report([main(3, 1)], [main(6, 4)]);
+		expect(names()).toEqual(["USB Video"]);
+		expect(recorded.filter((event) => `${event}`.includes("lost"))).toEqual(
+			LOST,
+		);
 	});
 
 	test("of two lost ones, the one that had its number is back", async () => {
