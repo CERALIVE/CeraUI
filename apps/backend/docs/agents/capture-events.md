@@ -9,9 +9,11 @@ A source is the camera, not its number (`videoPresence` in `devices.ts`): it is
 detected again under any number, and another camera that takes its number neither
 hides the loss nor counts as detected. That holds after the operator has switched
 to another camera too, and when the lost one gets its USB port added to its
-identity meanwhile, because its twin was met. When a device without an identity has
-its number, nothing says which camera that is (`activeSourceUnknown`): no loss is
-reported, and none ends. That is always so in the local scan, which CeraUI uses when
+identity meanwhile, because its twin was met. The selected source can also be in
+another USB port, which gives some cameras another identity (`isSameCamera`). There it
+counts on its own number only, where the engine takes it back. When a device without
+an identity has its number, nothing says which camera that is (`activeSourceUnknown`):
+no loss is reported, and none ends. That is always so in the local scan, which CeraUI uses when
 the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
 the engine takes from the kernel (`releasesV4l2Node`): it has no video node while in
 use. Which kind of camera that is goes by its identity too, because another camera can

@@ -46,7 +46,11 @@ import { readTextFile } from "../../helpers/text-files.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { notificationBroadcast } from "../ui/notifications.ts";
 import { getAudioDevices } from "./audio.ts";
-import { currentStableId, deviceStableId } from "./camera-identity.ts";
+import {
+	currentStableId,
+	deviceStableId,
+	isSameCamera,
+} from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import {
 	VIDEO_HOTPLUG_DEBOUNCE_MS,
@@ -426,6 +430,8 @@ function defaultDeps(): DeviceRegistryDeps {
  * identity goes by its number. For one that has an identity, a device on its number
  * that has none tells nothing: CeraUI's own scan never knows which camera it sees.
  * Nor does its absence there when the engine takes it from the kernel (`hidden`).
+ * In another USB port the selected one can have another identity. The engine takes it
+ * back under its number only.
  */
 function videoPresence(
 	devices: readonly CaptureDevice[],
@@ -442,7 +448,10 @@ function videoPresence(
 	const present = devices.map((device) => {
 		const { input_id: number, media_class } = device;
 		if (wanted === undefined && number === selected) return number;
-		return (media_class === "video" && deviceStableId(device)) || number;
+		const id = media_class === "video" ? deviceStableId(device) : undefined;
+		if (wanted && number === selected && isSameCamera(wanted, id))
+			return wanted;
+		return id || number;
 	});
 	const unknown =
 		active !== undefined &&
