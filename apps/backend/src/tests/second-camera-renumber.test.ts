@@ -25,6 +25,7 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
 	noteCaptureStatus,
 	setCaptureResilienceDepsForTest,
@@ -505,6 +506,90 @@ describe("two cameras of one model, with the main one alone after an engine fail
 		mainIsLive("video5");
 		expect([...shown.values()]).toEqual([]);
 	});
+});
+
+describe("a stream restored after an engine failure", () => {
+	const RENUMBERED_MAIN = {
+		"its number is free": () => [inset(2), main(6)],
+		"another camera has its number": () => [other(1), inset(2), main(6)],
+		"the second camera has its number": () => [inset(1), main(2)],
+	};
+	const both = [
+		["MAIN", "MAIN"],
+		["INSET", "INSET"],
+	];
+	beforeEach(async () => {
+		expect(await start()).toMatchObject({ success: true });
+	});
+
+	describe.each(Object.entries(RENUMBERED_MAIN))(
+		"has the main camera that came back, and %s",
+		(_who, cameras) => {
+			test("before the engine failed", async () => {
+				await plug(...cameras());
+
+				expect(await engineDies()).toBe("recovered");
+				expect([mainOnAir, onAir]).toEqual(both);
+			});
+
+			test("while the engine was away", async () => {
+				await plugWhileEngineLists(undefined, cameras());
+
+				expect(await engineDies()).toBe("recovered");
+				expect([mainOnAir, onAir]).toEqual(both);
+			});
+		},
+	);
+
+	test("has it again after the next failure", async () => {
+		await plug(other(1), inset(2), main(6));
+		expect(await engineDies()).toBe("recovered");
+		await plug(other(6), inset(2), main(8));
+
+		expect(await engineDies()).toBe("recovered");
+		expect(mainOnAir).toEqual(["MAIN", "MAIN", "MAIN"]);
+	});
+
+	test("goes on with the camera that took the number of a main one that is gone", async () => {
+		await plug(other(1), inset(2));
+
+		expect(await engineDies()).toBe("recovered");
+		expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
+		expect(await source()).toBe("video1");
+	});
+
+	test("has it when a newer scan overtook the engine's camera list", async () => {
+		const before = { devices: plugged } as never;
+		spyOn(capabilities, "defaultFetchEngineDevices").mockImplementationOnce(
+			async () => {
+				await plugWhileEngineLists(undefined, [other(1), inset(2), main(6)]);
+				return before;
+			},
+		);
+
+		expect(await engineDies()).toBe("recovered");
+		expect(mainOnAir).toEqual(["MAIN", "MAIN"]);
+	});
+
+	test("does not need the engine's camera list", async () => {
+		spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValue(
+			new Error("no answer"),
+		);
+
+		expect(await engineDies()).toBe("recovered");
+		expect([mainOnAir, onAir]).toEqual(both);
+	});
+});
+
+test("a restored layout has its second camera, also beside a main camera without an identity", async () => {
+	const plain = { ...main(1), stable_id: undefined } as never;
+	await plug(plain, inset(2));
+	expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	expect(await start()).toMatchObject({ success: true });
+	await plugWhileEngineLists(undefined, [plain, other(2), inset(5)]);
+
+	expect(await engineDies()).toBe("recovered");
+	expect(onAir).toEqual(["INSET", "INSET"]);
 });
 
 test("a recovery the engine refuses the second camera of says that the camera is lost", async () => {

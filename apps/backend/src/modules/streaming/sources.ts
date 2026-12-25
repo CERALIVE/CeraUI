@@ -66,7 +66,10 @@ import type {
 	StreamSourceBase,
 } from "@ceraui/rpc/schemas";
 import { framerateSchema, resolutionSchema } from "@ceraui/rpc/schemas";
-import type { LastSeenDevice } from "../../helpers/config-schemas.ts";
+import type {
+	LastSeenDevice,
+	RuntimeConfig,
+} from "../../helpers/config-schemas.ts";
 import { logger } from "../../helpers/logger.ts";
 import { broadcastMsg } from "../../rpc/compat.ts";
 import { broadcastConfig } from "../../rpc/config-broadcast.ts";
@@ -1104,10 +1107,45 @@ export function identifySecondCamera(
 }
 
 /**
- * A layout with the number its second camera has now, by the rules the main
- * source follows; `undefined` when that camera is away and another one has its
+ * The number a camera has now; `undefined` when it is away and another one has its
  * number. A camera that is away keeps its number, and the engine refuses it.
  */
+function locateCamera(
+	saved: string,
+	stableId: string,
+	sources: readonly StreamSource[],
+): string | undefined {
+	const { id, takenOver } = resolveSourceIdentityDetailed(
+		saved,
+		sources.filter((s) => s.lost !== true),
+		undefined,
+		stableId,
+	);
+	return takenOver ? undefined : id;
+}
+
+/** A launch's config with its main camera located, see {@link locateCamera}. */
+export function locateMainCamera<
+	T extends Partial<
+		Pick<RuntimeConfig, "source" | "source_stable_id" | "selected_video_input">
+	>,
+>(config: T, sources: readonly StreamSource[]): T | undefined {
+	const { source: saved, source_stable_id: stableId } = config;
+	if (saved === undefined || stableId === undefined) return config;
+	const id = locateCamera(saved, stableId, sources);
+	if (id === undefined) return undefined;
+	return id === saved
+		? config
+		: {
+				...config,
+				source: id,
+				...(config.selected_video_input === saved && {
+					selected_video_input: id,
+				}),
+			};
+}
+
+/** A layout with its second camera located, see {@link locateCamera}. */
 export function locateSecondCamera(
 	composition: SavedComposition,
 	sources: readonly StreamSource[],
@@ -1115,13 +1153,8 @@ export function locateSecondCamera(
 	const { secondary_input_id: saved, secondary_stable_id: stableId } =
 		composition;
 	if (stableId === undefined) return composition;
-	const { id, takenOver } = resolveSourceIdentityDetailed(
-		saved,
-		sources.filter((s) => s.lost !== true),
-		undefined,
-		stableId,
-	);
-	if (takenOver) return undefined;
+	const id = locateCamera(saved, stableId, sources);
+	if (id === undefined) return undefined;
 	return id === saved
 		? composition
 		: { ...composition, secondary_input_id: id };

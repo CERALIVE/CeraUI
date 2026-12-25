@@ -97,6 +97,24 @@ four regression controls: a genuine same-identity renumber, an anchorless legacy
 config, an anchored path still held by its own device, and a live row with no
 `stableId`).
 
+## A RESTORED STREAM FOLLOWS ITS MAIN CAMERA [PARTIAL — host-tested, no board]
+
+The marker a restoration launches from holds the number the main camera had at the
+Start. After a renumber that number was free, and the restore failed, or another
+camera had it, went on air and was reported as the restored stream.
+
+- **`locateRestoredCamera` gives the launch the number the camera has now**
+  (`locateMainCamera`, the rules above). The launch record and the next marker carry it.
+- **It asks the engine for its camera list first**, because a restoration runs before
+  the next refresh, and while the engine is away CeraUI's own scan sees the new
+  numbers but no identities. A list that a newer scan overtook is asked for again.
+  Without an answer the last known list counts.
+- **A main camera that is gone is not refused.** The stream was live, so the camera
+  that has its number may take over. The saved choice does not change. This is unlike
+  a Start, which never swaps the chosen camera.
+
+Coverage: `tests/second-camera-renumber.test.ts`.
+
 ## TWO CAMERAS WITH ONE IDENTITY [PARTIAL — host-tested, no board]
 
 The engine builds `stable_id` from the USB serial, and some models report one
