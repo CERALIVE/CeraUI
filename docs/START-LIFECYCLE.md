@@ -1176,6 +1176,9 @@ stream and current-update recheck. Live/unknown streams and OS/package fences
 still refuse. A failed retry restores the prior possibly accepted shutdown hold;
 it cannot disprove the first submission. No stream is automatically stopped.
 
+Applying the saved SSH boot choice at backend startup does not use this gate: a
+stream being restored must not keep SSH open when that choice is Off.
+
 SSH service/persistence and eligible stale-service restarts hold a transient
 reservation until positive blocking command completion. Stale restarts no longer
 use `--no-block`; their own settled `restarting-services` owner is exempt from
