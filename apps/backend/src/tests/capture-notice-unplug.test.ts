@@ -178,6 +178,14 @@ const recheck = (...devices: CaptureDevice[]) =>
 		fetchEngineDevices: async () => ({ devices }),
 	});
 
+/** CeraUI starts again during the stream. */
+const restart = () => {
+	noteCaptureStatus(undefined, false);
+	resetEngineDeviceCache();
+	shown.clear();
+	recorded.length = 0;
+};
+
 const unplugFromList = () => applyObservedEngineDevices([EMPTY_HDMI, POCKET]);
 const pictureInPicture = () => {
 	getConfig().composition = {
@@ -772,12 +780,6 @@ describe("another camera has the number of the second one before its loss was re
 			status(live, lost);
 		}
 	};
-	const restart = () => {
-		noteCaptureStatus(undefined, false);
-		resetEngineDeviceCache();
-		shown.clear();
-		recorded.length = 0;
-	};
 	beforeEach(() => {
 		getConfig().composition = {
 			layout: "pip-top-right",
@@ -1327,6 +1329,68 @@ describe("the USB port is part of the identity of a camera without a serial", ()
 			status([], [second, twin(3, 2)]);
 			await report([twin(3, 4)], [second]);
 			expect(names()).toEqual(["USB Video"]);
+		});
+
+		describe("while the engine waits for the other one by that serial", () => {
+			const waits = { ...twin(6, 2), input_id: "usb:534d:2109:0001" };
+
+			test("the second one is lost without a picture, also when it is plugged in", async () => {
+				await report([twin(6, 1)], [waits], twin(9, 2));
+				expect(names()).toEqual(["USB Video"]);
+				expect(recorded).toEqual(LOST);
+			});
+
+			test("the second one is not lost when it is the one on air", async () => {
+				await report([twin(3, 2)], [waits]);
+				expect(recorded).toEqual([]);
+			});
+		});
+	});
+
+	describe("the second one is plugged in elsewhere before its loss was reported", () => {
+		const pocketInstead = usb("/dev/video6", "Pocket 3");
+		const waits = (port: number) => ({
+			...stick(6, port),
+			input_id: stick(6, port).stable_id ?? "",
+		});
+		beforeEach(async () => {
+			await recheck(EMPTY_HDMI, POCKET, stick(6, 2));
+			chooseSecond("/dev/video6");
+			await report([POCKET, stick(6, 2)]);
+		});
+
+		for (const [when, between] of [
+			["", () => undefined],
+			[", also when CeraUI restarts in between", restart],
+		] as const) {
+			test(`it is lost while the engine waits for it${when}`, async () => {
+				await recheck(EMPTY_HDMI);
+				status([], [POCKET, stick(6, 2)]);
+				between();
+				await report([pocketInstead], [waits(2)], stick(9, 3));
+				expect(names()).toEqual(["USB Video"]);
+				expect(recorded).toEqual(LOST);
+				await report([pocketInstead, stick(9, 2)]);
+				expect(names()).toEqual([]);
+				expect(recorded).toEqual(BACK);
+			});
+
+			test(`also when it was on air in another port before${when}`, async () => {
+				await report([POCKET, stick(6, 3)]);
+				await recheck(EMPTY_HDMI);
+				status([], [POCKET, stick(6, 3)]);
+				recorded.length = 0;
+				between();
+				await report([pocketInstead], [waits(3)], stick(9, 4));
+				expect(names()).toEqual(["USB Video"]);
+				expect(recorded).toEqual(LOST);
+			});
+		}
+
+		test("it is not lost when the engine does not wait for it: it can be for the next stream only", async () => {
+			restart();
+			await report([POCKET], [], stick(9, 3));
+			expect(recorded).toEqual([]);
 		});
 	});
 

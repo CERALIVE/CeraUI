@@ -313,7 +313,7 @@ function isBack(
  * report one serial, the main one in another USB port can look like the second.
  */
 function goneSecondCamera(
-	live: readonly string[],
+	{ live_inputs: live, degraded_inputs: waiting }: CaptureStatus,
 	sources: readonly StreamSource[],
 ): SeenCamera | undefined {
 	const layout = layoutOnAir();
@@ -341,14 +341,21 @@ function goneSecondCamera(
 		);
 		const isMain =
 			only.id === source && !isMainLost && isSameCamera(main, only.stableId);
-		return isMain && others.length === 0
-			? unnamedCamera(number, sources)
-			: undefined;
+		if (isMain && others.length === 0) return unnamedCamera(number, sources);
 	}
-	const seen = [...seenLive.values()].find(
-		(camera) => camera && isSecondCamera(camera),
+	const second =
+		[...seenLive.values()].find((camera) => camera && isSecondCamera(camera)) ??
+		unnamedCamera(number, sources);
+	if (only === undefined || second === undefined) return second;
+	// Plugged in again. It can be for the next stream only, but the engine does not wait
+	// for a camera that this one never had.
+	const isOnAir = live.some((id) =>
+		isSecondCamera({ stableId: cameraFor(id, sources)?.stableId }),
 	);
-	return seen ?? unnamedCamera(number, sources);
+	const isAwaited =
+		isWaitedFor(second, waiting) ||
+		waiting.some(({ input_id }) => isSecondCamera({ stableId: input_id }));
+	return isAwaited && !isOnAir ? second : undefined;
 }
 
 function longStandby(): void {
@@ -530,7 +537,7 @@ export function noteCaptureStatus(
 				deps.emitEvent("capture_input_lost", { name, activeCamera: false });
 			}
 		}
-		const second = goneSecondCamera(capture.live_inputs, sources);
+		const second = goneSecondCamera(capture, sources);
 		if (second?.stableId && !knownLost(second)) {
 			const { name, stableId } = second;
 			lostCameras.set(stableId, {
