@@ -580,12 +580,15 @@ is there. When the time is up, the launch goes ahead and is refused as
 A source that was saved without an identity is not waited for. Host-tested, not
 board-qualified.
 
-**The second camera of a layout is not waited for like that.** When the engine does
-not list it at the launch, or 2 s later if CeraUI's own scan sees it, an automatic
-Start and a restart for a new profile run the main camera alone and say so
-(`resolveLaunchComposition`), whether its number is free or another camera has it. It
-does not join that stream when it comes later. A Start that somebody pressed is
-refused as `secondary-unavailable` instead.
+**The second camera of a layout is not waited for like that.** An automatic Start and
+a restart for a new profile send the layout also when the engine does not list that
+camera yet, because it can be plugged in all the same. The engine waits up to 2 s for a
+camera the kernel already has. Only when it refuses the Start as
+`secondary-unavailable` does the same attempt start the main camera alone and say so
+(`goesOnWithoutSecondCamera`). That camera does not join the stream when it comes
+later. It is left out without asking only when another camera has its number: one the
+engine lists, one the kernel has on another USB port (`usbPortOfNumber`), or the main
+one. A Start that somebody pressed is refused as `secondary-unavailable` instead.
 
 **`status.automatic_start_pending`** tells clients that an eligible automatic Start
 is waiting. It is an optional boolean, separate from `stream_lifecycle`, and says

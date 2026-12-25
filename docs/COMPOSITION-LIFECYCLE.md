@@ -136,9 +136,12 @@ and the restoration marker carry it with no field of their own.
   restoration) runs the main camera alone. The saved choice stays, and the layout
   card shows the camera that has the number as a choice, not as the one selected.
 - **A second camera that is away with its number free** is left to the engine, which
-  refuses it. Autostart and a profile restart leave it out before that
-  (`resolveLaunchComposition`), because nobody is there to press Start again. A
-  restoration drops it after the refusal.
+  refuses it. Nobody is there to press Start again after an autostart, a profile
+  restart or a restoration, so these go on with the main camera alone, but only after
+  that refusal. Not being listed is no reason to leave a camera out: the engine lists
+  one some time after it was closed or plugged in, and waits for it at a Start.
+- **A number the engine does not list can already be another camera's.** Its USB port
+  tells (`usbPortOfNumber`), and then it is not sent.
 - Such a launch raises "Camera X lost" once the main camera is live
   (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
   engine refused. The camera does not rejoin that stream when it returns.

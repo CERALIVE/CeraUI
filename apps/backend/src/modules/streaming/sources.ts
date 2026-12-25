@@ -83,6 +83,7 @@ import {
 	deviceStableId,
 	hasTwin,
 	usbPort,
+	usbPortOfNumber,
 } from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
@@ -1166,20 +1167,30 @@ export function identifySecondCamera(
 
 /**
  * The number a camera has now; `undefined` when it is away and another one has its
- * number. A camera that is away keeps its number, and the engine refuses it.
+ * number. A camera that is away keeps its number, and the engine refuses it. Until the
+ * engine lists a camera there, only its USB port tells whether it is another one.
  */
 function locateCamera(
 	saved: string,
 	stableId: string,
 	sources: readonly StreamSource[],
 ): string | undefined {
+	const { last_seen_devices: seen } = getConfig();
 	const { id, takenOver } = resolveSourceIdentityDetailed(
 		saved,
 		sources.filter((s) => s.lost !== true),
-		getConfig().last_seen_devices,
+		seen,
 		stableId,
 	);
-	return takenOver ? undefined : id;
+	if (takenOver) return undefined;
+	if (engineLists({ id }, sources)) return id;
+	const known = seen?.find((d) => d.stableId === currentStableId(stableId));
+	const port = usbPortOfNumber(id);
+	return port !== undefined &&
+		known?.usbPort !== undefined &&
+		port !== known.usbPort
+		? undefined
+		: id;
 }
 
 /** A launch's config with its main camera located, see {@link locateCamera}. */

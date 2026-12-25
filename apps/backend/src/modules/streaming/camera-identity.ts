@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
 import { getConfig } from "../config.ts";
 
@@ -39,6 +39,25 @@ export function usbPort(groupId: string | undefined): string | undefined {
 	const port = `${controller}-${ports}`;
 	portsRead.set(key, port);
 	return port;
+}
+
+/**
+ * The USB port of the camera behind a `/dev/video` number, from the kernel, which has
+ * a camera before the engine lists it. None for a number that no USB device has.
+ */
+export function usbPortOfNumber(id: string): string | undefined {
+	const number = id.slice(id.lastIndexOf("/") + 1);
+	let interfaces: string[];
+	try {
+		interfaces = readdirSync(usbDevices).filter((name) => name.includes(":"));
+	} catch {
+		return undefined;
+	}
+	const [device] =
+		interfaces
+			.find((name) => existsSync(`${usbDevices}/${name}/video4linux/${number}`))
+			?.split(":") ?? [];
+	return usbPort(device && `usb:${device}`);
 }
 
 /**

@@ -66,6 +66,7 @@ import {
 	updateStatus,
 } from "../streaming.ts";
 import { getStreamingBackend } from "../streaming-engine.ts";
+import { goesOnWithoutSecondCamera } from "./launch-config.ts";
 import { getStreamingProcesses, stopProcessAndWait } from "./process-runner.ts";
 import { reportSessionInvariant } from "./resource-invariant.ts";
 import { prepareSrtlaIpAddresses } from "./srtla-ip-preparation.ts";
@@ -210,9 +211,22 @@ export function stopFollowingNetworkChanges(generation: number): void {
 
 /**
  * Publish the links, follow network changes and launch the sender on them. A
- * launch that fails releases everything it took, unless a newer one owns it.
+ * launch that fails releases everything it took, unless a newer one owns it. One
+ * nobody tapped is launched again without its second camera if the engine refuses
+ * only that.
  */
 export async function launchOnBond(
+	...launch: Parameters<typeof launchOnce>
+): Promise<StartStreamResult> {
+	try {
+		return await launchOnce(...launch);
+	} catch (error) {
+		if (!(await goesOnWithoutSecondCamera(error))) throw error;
+		return launchOnce(...launch);
+	}
+}
+
+async function launchOnce(
 	srtlaAddr: string,
 	generation: number,
 	attemptId: string,
