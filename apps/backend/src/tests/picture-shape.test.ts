@@ -43,6 +43,9 @@ import {
 } from "../modules/streaming/streaming.ts";
 import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
 import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
+
+useScratchWorkingDirectory();
 
 // Engines a device can meet. `cached` is what the capability cache was last told;
 // the starting connection's own `get-capabilities` is what decides.

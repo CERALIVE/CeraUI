@@ -49,6 +49,9 @@ import {
 } from "../modules/streaming/sources.ts";
 import { addClient, removeClient } from "../rpc/events.ts";
 import type { AppWebSocket } from "../rpc/types.ts";
+import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
+
+useScratchWorkingDirectory();
 
 const HDMI_RX_ID = "/dev/video0";
 
