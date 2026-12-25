@@ -5,11 +5,24 @@ import {
 	resolveAutoAsrcFromLiveState,
 	setResolvedAsrcFromStart,
 } from "../auto-audio.ts";
+import { defaultFetchEngineDevices } from "../capabilities.ts";
 import {
 	getSourcesMessage,
 	identifySecondCamera,
+	locateMainCamera,
 	locateSecondCamera,
+	SOURCE_TAKEN_OVER_ERROR,
+	tryRefreshEngineDeviceCache,
 } from "../sources.ts";
+import {
+	StreamStartFailure,
+	typedStartFailure,
+} from "../start-failure-taxonomy.ts";
+import {
+	assertStreamDispatch,
+	currentLaunchOrigin,
+	currentStreamLaunchOwner,
+} from "../stream-launch-ownership.ts";
 
 // "Auto" resolves at launch in a shallow copy; persisted config keeps its sentinel.
 export function resolveLaunchConfig(config: RuntimeConfig): RuntimeConfig {
@@ -21,6 +34,68 @@ export function resolveLaunchConfig(config: RuntimeConfig): RuntimeConfig {
 		resolution.candidates,
 	);
 	return buildAutoLaunchConfig(config, resolution);
+}
+
+/** Ask the engine which camera has which number now. Whether it said so. */
+async function refreshLaunchCameras(): Promise<boolean> {
+	let overtaken: boolean;
+	do {
+		overtaken = false;
+		const fresh = await tryRefreshEngineDeviceCache(
+			{
+				fetchEngineDevices: async (current) => {
+					const devices = await defaultFetchEngineDevices(current);
+					overtaken = true;
+					return devices;
+				},
+			},
+			currentStreamLaunchOwner(),
+		);
+		assertStreamDispatch();
+		if (fresh) return true;
+		// The engine answered, but a newer scan began meanwhile: ask again.
+	} while (overtaken);
+	return false;
+}
+
+/**
+ * What a launch runs, its main camera by the number it has now.
+ *
+ * A launch nobody tapped can come before CeraUI has the camera list, or right after
+ * an engine restart, and CeraUI's own scan sees numbers but not cameras. So it asks
+ * the engine first. The second camera is looked up later, from the same list.
+ *
+ * A Start never runs another camera in the place of the chosen one. A restoration
+ * may: its stream was live, so it goes on with what is there.
+ */
+export async function resolveLaunchSource<T extends RuntimeConfig>(
+	config: T,
+	attemptId: string,
+): Promise<T> {
+	const origin = currentLaunchOrigin();
+	const restoring = origin === "restoration";
+	const identified =
+		config.source_stable_id ?? config.composition?.secondary_stable_id;
+	if (
+		identified !== undefined &&
+		(restoring || origin === "autostart" || origin === "set-profile") &&
+		!(await refreshLaunchCameras()) &&
+		!restoring
+	)
+		throw new StreamStartFailure(
+			typedStartFailure(attemptId, "connect", "engine_unavailable"),
+		);
+	const located = locateMainCamera(config, getSourcesMessage().sources);
+	if (located !== undefined) return located;
+	if (restoring) return config;
+	throw new StreamStartFailure(
+		typedStartFailure(
+			attemptId,
+			"params",
+			"capture_source_unavailable",
+			SOURCE_TAKEN_OVER_ERROR,
+		),
+	);
 }
 
 /**

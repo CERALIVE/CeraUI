@@ -146,6 +146,13 @@ export function registerLaunchRollback(rollback: LaunchRollback): void {
 	launches.getStore()?.registerRollback?.(rollback);
 }
 
+/** Who asked for this launch; `undefined` for one outside a session. */
+export function currentLaunchOrigin():
+	| StreamLaunchContext["origin"]
+	| undefined {
+	return launches.getStore()?.origin;
+}
+
 export type ConfirmedLaunchSource = {
 	readonly sourceId: string;
 	readonly stableId?: string | undefined;

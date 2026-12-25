@@ -33,9 +33,14 @@ import {
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
 import * as sources from "../modules/streaming/sources.ts";
+import { DEFAULT_START_RETRY_POLICY } from "../modules/streaming/start-failure-taxonomy.ts";
 import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
-import { retireLostStreamSession } from "../modules/streaming/stream-session-orchestrator.ts";
+import {
+	getStreamSessionSnapshot,
+	retireLostStreamSession,
+} from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
+import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import { defaultPreviewProxyDeps } from "../modules/ui/preview-proxy.ts";
 import {
@@ -590,6 +595,149 @@ test("a restored layout has its second camera, also beside a main camera without
 
 	expect(await engineDies()).toBe("recovered");
 	expect(onAir).toEqual(["INSET", "INSET"]);
+});
+
+describe("an automatic start that comes before CeraUI has the camera list", () => {
+	const engineGivesNoList = () =>
+		spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValue(
+			new Error("no answer"),
+		);
+	const REFUSED = "notifications.streamStartCaptureSourceUnavailableFailed";
+	beforeEach(ceraUiRestarts);
+
+	test("opens the chosen cameras under the numbers they have now", async () => {
+		plugged = [other(1), main(2), inset(6)];
+
+		await autoStartStream();
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("does not open the camera that has the main one's number while that is away", async () => {
+		plugged = [other(1), inset(2)];
+
+		await autoStartStream();
+		expect(mainOnAir).toEqual([]);
+		expect(await source()).toBe("video1");
+		expect(stream.notices.map(([, key]) => key)).toContain(REFUSED);
+	});
+
+	test("sends nothing while the engine does not say which camera is where, and asks again", async () => {
+		plugged = [other(1), main(2), inset(6)];
+		const asked = engineGivesNoList();
+		const retry = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+		Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
+
+		try {
+			asked.mockRejectedValueOnce(new Error("no answer"));
+			asked.mockResolvedValue({ devices: plugged } as never);
+			await autoStartStream();
+		} finally {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		}
+		expect(asked).toHaveBeenCalledTimes(2);
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("does not need the list when no camera was saved with an identity", async () => {
+		const config = getConfig();
+		delete config.source_stable_id;
+		delete config.composition;
+		engineGivesNoList();
+
+		await autoStartStream();
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+});
+
+describe("a profile changed while the main camera is away", () => {
+	const AWAY = {
+		"its number is free": () => [inset(2)],
+		"another camera has its number": () => [other(1), inset(2)],
+	};
+
+	test.each(Object.entries(AWAY))(
+		"leaves the running stream alone and waits for the next Start: %s",
+		async (_who, cameras) => {
+			expect(await start()).toMatchObject({ success: true });
+			await plug(...cameras());
+
+			expect(await switchProfile()).toBe("unapplied");
+			expect(getStreamSessionSnapshot().state).toBe("streaming");
+			expect(mainOnAir).toEqual(["MAIN"]);
+			expect(getConfig().srt_latency).toBe(2500);
+
+			await plug(main(6), inset(2));
+			expect(await switchProfile()).toBe("applied");
+			expect(mainOnAir).toEqual(["MAIN", "MAIN"]);
+		},
+	);
+
+	test("applies at once when nothing is streaming", async () => {
+		await plug(other(1), inset(2));
+
+		expect(await switchProfile()).toBe("applied");
+		expect(mainOnAir).toEqual([]);
+	});
+});
+
+describe("the cameras change between the decision to start and the launch", () => {
+	const meanwhile = async (
+		cameras: typeof plugged,
+		listed: typeof plugged | undefined = cameras,
+	) => {
+		const prepared = await preparation.prepareSrtlaIpAddresses("");
+		spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementationOnce(
+			async () => {
+				await plugWhileEngineLists(listed, cameras);
+				return prepared;
+			},
+		);
+	};
+
+	test("a tapped Start opens the chosen ones when they trade numbers", async () => {
+		await meanwhile([inset(1), main(2)]);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("a tapped Start is refused when another one takes the main one's number", async () => {
+		await meanwhile([other(1), inset(2)]);
+
+		expect(await start()).toMatchObject({
+			success: false,
+			failure: { class: "capture_source_unavailable" },
+		});
+		expect(mainOnAir).toEqual([]);
+		expect(await source()).toBe("video1");
+	});
+
+	test("a stream that restarts for a new profile does not run on the one that took the main one's number", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await meanwhile([other(1), inset(2)]);
+
+		expect(await switchProfile()).toBe("unapplied");
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+
+	test("a stream that restarts for a new profile has its camera under the number that got when it closed", async () => {
+		const before = [main(1), inset(2)];
+		expect(await start()).toMatchObject({ success: true });
+		await meanwhile([other(1), inset(2), main(6)], before);
+
+		expect(await switchProfile()).toBe("applied");
+		expect([mainOnAir, onAir]).toEqual([
+			["MAIN", "MAIN"],
+			["INSET", "INSET"],
+		]);
+	});
+
+	test("a tapped Start does not wait for the engine's camera list", async () => {
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(asked).not.toHaveBeenCalled();
+	});
 });
 
 test("a recovery the engine refuses the second camera of says that the camera is lost", async () => {

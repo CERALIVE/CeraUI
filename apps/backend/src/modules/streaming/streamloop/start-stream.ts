@@ -89,6 +89,7 @@ import { srtlaSendExec } from "./exec-paths.ts";
 import {
 	resolveLaunchComposition,
 	resolveLaunchConfig,
+	resolveLaunchSource,
 } from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
@@ -240,14 +241,17 @@ export async function startStream(
 		await refreshBluetoothAudioDevices();
 		assertStreamDispatch();
 	}
-	const config: RuntimeConfig & HeldSize = {
-		...(snapshot ?? saved),
-		...(configOverride && {
-			...configOverride,
-			composition: configOverride.composition,
-		}),
-		...startAudio.config,
-	};
+	const config = await resolveLaunchSource<RuntimeConfig & HeldSize>(
+		{
+			...(snapshot ?? saved),
+			...(configOverride && {
+				...configOverride,
+				composition: configOverride.composition,
+			}),
+			...startAudio.config,
+		},
+		attemptId,
+	);
 	const second = config.composition;
 	if (second !== undefined) {
 		// A pressed Start was refused at the press. A launch nobody pressed keeps the
