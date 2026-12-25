@@ -372,7 +372,8 @@ export async function updateConfig(
 	}
 	if (writtenLatency === undefined && config.srt_latency === saved.srt_latency)
 		config.srt_latency = params.srt_latency;
-	config.bitrate_overlay = params.bitrate_overlay;
+	if (config.bitrate_overlay === saved.bitrate_overlay)
+		config.bitrate_overlay = params.bitrate_overlay;
 
 	// Anything saved since the press is the next Start's and stays.
 	const { asrc, acodec, ...audio } = startAudio.unsaved();
@@ -380,35 +381,37 @@ export async function updateConfig(
 	if (pipeline.supportsAudio && acodec) config.acodec = acodec;
 	if (pipeline.supportsAudio && asrc) config.asrc = asrc;
 
-	if (params.relay_server) {
-		config.relay_server = params.relay_server;
-		config.srtla_addr = undefined;
-		config.srtla_port = undefined;
-	} else {
-		if (params.srtla_addr && params.srtla_port) {
-			config.srtla_addr = params.srtla_addr;
-			config.srtla_port = params.srtla_port;
-		}
-		config.relay_server = undefined;
-	}
-
-	if (params.relay_account) {
-		config.relay_account = params.relay_account;
-		config.srt_streamid = undefined;
-	} else {
-		if (params.srt_streamid) {
-			config.srt_streamid = params.srt_streamid;
-		}
-		config.relay_account = undefined;
-	}
-
-	// The slot is saved with its destination, so it changes with it.
+	// The slot is saved with its destination, so the two change and stay together.
 	if (
-		!sameDestination(params, saved) &&
+		sameDestination(config, saved) &&
 		config.selected_ingest_endpoint === saved.selected_ingest_endpoint
-	)
-		config.selected_ingest_endpoint =
-			params.selected_ingest_endpoint || undefined;
+	) {
+		if (params.relay_server) {
+			config.relay_server = params.relay_server;
+			config.srtla_addr = undefined;
+			config.srtla_port = undefined;
+		} else {
+			if (params.srtla_addr && params.srtla_port) {
+				config.srtla_addr = params.srtla_addr;
+				config.srtla_port = params.srtla_port;
+			}
+			config.relay_server = undefined;
+		}
+
+		if (params.relay_account) {
+			config.relay_account = params.relay_account;
+			config.srt_streamid = undefined;
+		} else {
+			if (params.srt_streamid) {
+				config.srt_streamid = params.srt_streamid;
+			}
+			config.relay_account = undefined;
+		}
+
+		if (!sameDestination(params, saved))
+			config.selected_ingest_endpoint =
+				params.selected_ingest_endpoint || undefined;
+	}
 
 	if (
 		!currentManagedLaunch() &&

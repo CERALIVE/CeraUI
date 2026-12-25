@@ -1762,6 +1762,42 @@ describe("the engine lists the chosen camera a moment later", () => {
 		},
 	);
 
+	/** What the page sends with a Start: the settings it has. */
+	const fromPage = () => {
+		const { max_br, srt_latency, bitrate_overlay } = getConfig();
+		const { srtla_addr, srtla_port, srt_streamid } = getConfig();
+		return {
+			...{ max_br, srt_latency, bitrate_overlay },
+			...{ srtla_addr, srtla_port, srt_streamid },
+		};
+	};
+	describe.each([
+		["a Start from the page", fromPage],
+		["a Start that names no settings", () => ({})],
+	])("%s leaves for the next one", (_how, input) => {
+		test.each([
+			["a receiver", { srtla_addr: "127.0.0.2", srtla_port: 6000 }],
+			["a stream ID", { srt_streamid: "another-stream" }],
+			["the bitrate overlay", { bitrate_overlay: true }],
+			["the bitrate limit", { max_br: 4000 }],
+			["the latency", { srt_latency: 3000 }],
+		])("%s saved meanwhile", async (_what, choice) => {
+			await plugWhileEngineLists([], [pocket(1)]);
+			lists([], []);
+			spyOn(Bun, "sleep").mockImplementationOnce(async () => {
+				expect(await save(choice)).toMatchObject({ success: true });
+			});
+			const receiver = spyOn(srtla, "resolveSrtla");
+
+			expect(
+				await call(streamingStartProcedure, input(), context()),
+			).toMatchObject({ success: true });
+			expect(receiver.mock.lastCall?.[0]).toBe("127.0.0.1");
+			expect(getConfig()).toMatchObject(choice);
+			expect(await Bun.file(getConfigFilePath()).json()).toMatchObject(choice);
+		});
+	});
+
 	test("a tapped Start is refused when that does not happen, and nothing opens", async () => {
 		await plugWhileEngineLists([], [otherPocket(1)]);
 		const asked = spyOn(
