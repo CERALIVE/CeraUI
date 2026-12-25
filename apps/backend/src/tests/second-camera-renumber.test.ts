@@ -1742,6 +1742,26 @@ describe("the engine lists the chosen camera a moment later", () => {
 		expect(opened()).toEqual(["video1"]);
 	});
 
+	test.each([
+		["a resolution", { resolution: "720p" }],
+		["another camera", { source: "video4" }],
+	] as const)(
+		"%s saved meanwhile is for the next Start",
+		async (_what, choice) => {
+			await save({ resolution: "1080p" });
+			await plugWhileEngineLists([other(4)], [pocket(1), other(4)]);
+			lists([other(4)], [other(4)]);
+			spyOn(Bun, "sleep").mockImplementationOnce(async () => {
+				expect(await save(choice)).toMatchObject({ success: true });
+			});
+
+			expect(await start()).toMatchObject({ success: true });
+			expect(opened()).toEqual(["video1"]);
+			expect(stream.peer.starts()[0]?.params?.resolution).toBe("1920x1080");
+			expect(getConfig()).toMatchObject(choice);
+		},
+	);
+
 	test("a tapped Start is refused when that does not happen, and nothing opens", async () => {
 		await plugWhileEngineLists([], [otherPocket(1)]);
 		const asked = spyOn(

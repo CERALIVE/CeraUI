@@ -121,7 +121,8 @@ chosen one, or the launch failed.
   can show CeraUI's own scan first, which knows a number and a name. An HDMI input
   there has no identity, and a second camera of one model gets the identity the first
   one had under that number (`withKnownEngineMetadata`). `engineLists` takes only rows
-  with a signal, which nothing but an engine answer carries.
+  with a signal, which nothing but an engine answer carries. The settings are taken
+  before the engine is asked, so one saved meanwhile is for the next Start.
 - **A chosen camera that the engine does not list yet is asked for again, up to 2 s**
   (`askForCameras`, every launch but a restoration). After a Stop or a replug the engine
   lists a libuvc camera only once its discovery has it back, and it tells an idle CeraUI
