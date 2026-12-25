@@ -51,6 +51,12 @@ the saved size for good. A choice saved without an identity still goes by its nu
   before. When the new one cannot do it, the same clamp adjusts it right there, and says
   so at every such pick. Without it the next Start would send that size, because
   `broadcastSources` runs only at the next hotplug.
+- **AT A SWITCH DURING A STREAM (`fitDeviceModeToSwitch`, from `applySwitchInputFollow`)** —
+  the same, for the same reason. But an operator often switches back, so each further switch
+  of the stream is fitted from the size before the first one, not from the adjusted one, and
+  the notice is taken back when nothing is adjusted any more. A size saved in between counts
+  as the new start, and so does the size of the next stream. The stream on air keeps its size.
+  It runs after `followLiveVideo`, because the clamp writes `config.json`.
 
 **Fail-open is deliberate and load-bearing.** A source with no reported ladder, a
 coarse/virtual/network source, and an un-normalizable payload all PASS. Refusing on
@@ -67,8 +73,8 @@ Coverage: `tests/capability-truth-save.test.ts` (the per-`media_type` rejection
 table driven through the REAL procedure, the persistence-untouched guarantee, and
 the fail-open negatives) + `tests/capability-truth-clamp.test.ts` (the Osmo
 1080p60-on-H.264 migration, the one-time notification, and the never-clamp cases) +
-`tests/second-camera-renumber.test.ts` (another camera on the chosen one's number, and
-the pick).
+`tests/second-camera-renumber.test.ts` (another camera on the chosen one's number, the
+pick, and the switch during a stream).
 
 ## …AND AN OVERRIDE THE PIPELINE CANNOT HONOR IS RESIDUE, NOT INTENT [EXISTS]
 

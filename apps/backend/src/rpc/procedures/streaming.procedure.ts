@@ -157,7 +157,10 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
-import { fitDeviceModeToPick } from "../../modules/streaming/persisted-mode-clamp.ts";
+import {
+	fitDeviceModeToPick,
+	fitDeviceModeToSwitch,
+} from "../../modules/streaming/persisted-mode-clamp.ts";
 import { AUDIO_CODECS } from "../../modules/streaming/pipeline-sources.ts";
 import {
 	getEffectiveHardware,
@@ -1936,6 +1939,7 @@ export function applySwitchInputFollow(
 			{ selected_video_input: inputId },
 			{ source: inputId, stableId },
 		);
+	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
 	saveConfig();
 	broadcastConfig(config);
 
