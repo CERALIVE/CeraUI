@@ -135,6 +135,10 @@ and the restoration marker carry it with no field of their own.
   with nothing sent. A launch nobody pressed (autostart, a profile restart, a
   restoration) runs the main camera alone. The saved choice stays, and the layout
   card shows the camera that has the number as a choice, not as the one selected.
+- **A second camera that is away with its number free** is left to the engine, which
+  refuses it. Autostart and a profile restart leave it out before that
+  (`resolveLaunchComposition`), because nobody is there to press Start again. A
+  restoration drops it after the refusal.
 - Such a launch raises "Camera X lost" once the main camera is live
   (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
   engine refused. The camera does not rejoin that stream when it returns.

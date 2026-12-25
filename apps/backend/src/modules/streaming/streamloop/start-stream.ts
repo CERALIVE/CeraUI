@@ -259,7 +259,7 @@ export async function startStream(
 		config.composition = resolveLaunchComposition(second);
 		if (config.composition === undefined)
 			logger.warn(
-				"startStream: another camera has the second camera's number; starting the main camera alone",
+				"startStream: the second camera is away; starting the main camera alone",
 			);
 	}
 	const launchConfig = resolveLaunchConfig(config);

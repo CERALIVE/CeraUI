@@ -113,10 +113,15 @@ chosen one, or the launch failed.
   engine is away CeraUI's own scan sees the new numbers but no identities. A list that
   a newer scan overtook is asked for again. Without an answer the launch fails as
   `engine_unavailable`, which the start retry repeats; a restoration goes by the last
-  known list. A launch without a saved identity does not ask.
+  known list. Only a launch without a layout, whose source was saved without an
+  identity, does not ask.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
-  number, the launch fails as `capture_source_unavailable` and nothing is sent. A
-  launch that has the engine's list fails like that too when the number is free.
+  number, the launch fails as `capture_source_unavailable` and nothing is sent. An
+  automatic start fails like that too when the number is free. A profile restart does
+  not: its stream has just closed the camera, and after a Stop the engine lists a
+  libuvc camera again only once discovery has it back.
+- **A second camera that is not listed is left out of a launch nobody tapped**, see
+  [Composition lifecycle](../../../../docs/COMPOSITION-LIFECYCLE.md#the-second-camera-keeps-its-identity-partial--host-tested-no-board).
 - **An automatic start waits for the camera first**, up to 60 s, because it can come up
   after CeraUI. `mainCameraListed` takes only a row with the saved identity: a hotplug
   can show the number before the engine says which camera has it. See

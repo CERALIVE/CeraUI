@@ -815,6 +815,78 @@ describe("a profile changed while the main camera is away", () => {
 	});
 });
 
+describe("a launch nobody tapped, without the second camera", () => {
+	/** The main camera is on air alone, once, and the operator knows why. */
+	const mainAlone = async (before: string[] = []) => {
+		expect(mainOnAir).toEqual([...before.map(() => "MAIN"), "MAIN"]);
+		expect(onAir).toEqual([...before, undefined]);
+		expect(startNotices()).toEqual([]);
+		expect(await saved()).toMatchObject(LAYOUT);
+		mainIsLive();
+		expect([...shown.values()]).toEqual([LEFT_OUT]);
+	};
+	/** As an older CeraUI saved it. */
+	const layoutWithoutIdentity = () =>
+		delete getConfig().composition?.secondary_stable_id;
+	// It was on air as the main camera before, so CeraUI lists it as lost.
+	beforeEach(() => {
+		const { stable_id: stableId } = inset(2);
+		sources.noteStreamedSourceCommitted({ sourceId: "video2", stableId });
+	});
+
+	test("an automatic start goes ahead", async () => {
+		await ceraUiRestarts();
+		plugged = [main(1)];
+
+		await autoStartStream();
+		await mainAlone();
+	});
+
+	test("an automatic start goes ahead when both are late and the main one is first", async () => {
+		await ceraUiRestarts();
+		await plug();
+		const { ended } = await automaticStart();
+		await plug(main(1));
+		await ended;
+		await plug(main(1), inset(2));
+
+		await mainAlone();
+	});
+
+	test("a changed profile keeps the stream on air", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1));
+
+		expect(await switchProfile()).toBe("applied");
+		await mainAlone(["INSET"]);
+	});
+
+	test("an automatic start goes ahead with a layout that was saved without an identity", async () => {
+		layoutWithoutIdentity();
+		await ceraUiRestarts();
+		plugged = [main(1)];
+
+		await autoStartStream();
+		await mainAlone();
+	});
+
+	test("an automatic start does not leave out a camera only because it has no list yet", async () => {
+		layoutWithoutIdentity();
+		delete getConfig().source_stable_id;
+		await ceraUiRestarts();
+
+		await autoStartStream();
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+
+	test("a tapped Start is refused, because somebody is there to decide", async () => {
+		await plug(main(1));
+
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(mainOnAir).toEqual([]);
+	});
+});
+
 describe("the cameras change between the decision to start and the launch", () => {
 	const meanwhile = async (
 		cameras: typeof plugged,
@@ -845,6 +917,23 @@ describe("the cameras change between the decision to start and the launch", () =
 		});
 		expect(mainOnAir).toEqual([]);
 		expect(await source()).toBe("video1");
+	});
+
+	test("a tapped Start is refused when the second one is pulled", async () => {
+		await meanwhile([main(1)]);
+
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(mainOnAir).toEqual([]);
+	});
+
+	test("a stream that restarts for a new profile has the camera that the engine does not list yet after it was closed", async () => {
+		expect(await start()).toMatchObject({ success: true });
+		spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValueOnce({
+			devices: [inset(2)],
+		} as never);
+
+		expect(await switchProfile()).toBe("applied");
+		expect(mainOnAir).toEqual(["MAIN", "MAIN"]);
 	});
 
 	test("a stream that restarts for a new profile does not run on the one that took the main one's number", async () => {

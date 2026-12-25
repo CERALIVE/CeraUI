@@ -1,4 +1,8 @@
-import { AUDIO_SOURCE_AUTO, type SavedComposition } from "@ceraui/rpc/schemas";
+import {
+	AUDIO_SOURCE_AUTO,
+	type SavedComposition,
+	type StreamSource,
+} from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
 import {
 	buildAutoLaunchConfig,
@@ -59,6 +63,17 @@ async function refreshLaunchCameras(): Promise<boolean> {
 	return false;
 }
 
+/** Whether this launch came by itself, so nobody is there to try it again. */
+function nobodyTapped(): boolean {
+	const origin = currentLaunchOrigin();
+	return origin === "autostart" || origin === "set-profile";
+}
+
+const isListed = (
+	inputId: string | undefined,
+	sources: readonly StreamSource[],
+): boolean => sources.some(({ id, lost }) => id === inputId && lost !== true);
+
 /**
  * What a launch runs, its main camera by the number it has now.
  *
@@ -66,9 +81,10 @@ async function refreshLaunchCameras(): Promise<boolean> {
  * an engine restart, and CeraUI's own scan sees numbers but not cameras. So it asks
  * the engine first. The second camera is looked up later, from the same list.
  *
- * A Start never runs another camera in the place of the chosen one, and one that has
- * the engine's list does not send a camera that is not on it. A restoration goes on
- * with what is there: its stream was live.
+ * A Start never runs another camera in the place of the chosen one, and an automatic
+ * one does not send a camera that is not listed. A restart does: its stream has just
+ * closed that camera, and the engine can take a moment to list it again. A
+ * restoration goes on with what is there: its stream was live.
  */
 export async function resolveLaunchSource<T extends RuntimeConfig>(
 	config: T,
@@ -76,11 +92,9 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 ): Promise<T> {
 	const origin = currentLaunchOrigin();
 	const restoring = origin === "restoration";
-	const identified =
-		config.source_stable_id ?? config.composition?.secondary_stable_id;
 	const asks =
-		identified !== undefined &&
-		(restoring || origin === "autostart" || origin === "set-profile");
+		(config.source_stable_id ?? config.composition) !== undefined &&
+		(restoring || nobodyTapped());
 	if (asks && !(await refreshLaunchCameras()) && !restoring)
 		throw new StreamStartFailure(
 			typedStartFailure(attemptId, "connect", "engine_unavailable"),
@@ -89,9 +103,9 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const located = locateMainCamera(config, sources);
 	if (restoring) return located ?? config;
 	const gone =
-		asks &&
+		origin === "autostart" &&
 		config.source_stable_id !== undefined &&
-		!sources.some(({ id, lost }) => id === located?.source && lost !== true);
+		!isListed(located?.source, sources);
 	if (located !== undefined && !gone) return located;
 	throw new StreamStartFailure(
 		typedStartFailure(
@@ -105,15 +119,20 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 
 /**
  * The layout a launch sends, its second camera by the number it has now;
- * `undefined` when that camera is away and another one has its number. A layout
- * without an identity runs the camera at its number, so the launch record names
- * that one.
+ * `undefined` when that camera is away and another one has its number. The engine
+ * refuses a layout whose second camera is not there, so a launch nobody tapped
+ * leaves that one out too. A layout without an identity runs the camera at its
+ * number, so the launch record names that one.
  */
 export function resolveLaunchComposition(
 	composition: SavedComposition,
 ): SavedComposition | undefined {
 	const { sources } = getSourcesMessage();
-	return composition.secondary_stable_id === undefined
-		? identifySecondCamera(composition, sources)
-		: locateSecondCamera(composition, sources);
+	const located =
+		composition.secondary_stable_id === undefined
+			? identifySecondCamera(composition, sources)
+			: locateSecondCamera(composition, sources);
+	return nobodyTapped() && !isListed(located?.secondary_input_id, sources)
+		? undefined
+		: located;
 }

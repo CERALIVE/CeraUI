@@ -168,14 +168,14 @@ function longStandby(): void {
 /**
  * A stream that started by itself runs without its layout's second camera, which
  * is away. The next status frame tells the operator, by the name the camera had
- * when it was last plugged in.
+ * when it was last plugged in. A layout without an identity has only its number.
  */
 export function noteSecondCameraLeftOut(layout: SavedComposition): void {
 	const id =
 		layout.secondary_stable_id && currentStableId(layout.secondary_stable_id);
-	const name =
-		id &&
-		getConfig().last_seen_devices?.find((d) => d.stableId === id)?.displayName;
+	const name = getConfig().last_seen_devices?.find((d) =>
+		id ? d.stableId === id : d.id === layout.secondary_input_id,
+	)?.displayName;
 	leftOut = name ? { layout, name } : undefined;
 }
 
