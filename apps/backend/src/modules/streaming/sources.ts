@@ -50,6 +50,7 @@ import type {
 import { deviceKindToPipelineId } from "@ceraui/rpc";
 import type {
 	CaptureDevice,
+	CaptureStreamSource,
 	CompositionConfig,
 	DevicesMessage,
 	Framerate,
@@ -77,7 +78,12 @@ import { getConfig, saveConfig } from "../config.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { clearHdmiSignalErrorOnRecovery } from "../system/hdmi-signal-notification.ts";
 import type { EngineAudioDevice } from "./audio-naming.ts";
-import { currentStableId, deviceStableId, usbPort } from "./camera-identity.ts";
+import {
+	currentStableId,
+	deviceStableId,
+	hasTwin,
+	usbPort,
+} from "./camera-identity.ts";
 import {
 	defaultFetchEngineDevices,
 	getLastCapabilities,
@@ -926,6 +932,51 @@ function findByStableId(
 		: undefined;
 }
 
+/** Only an answer of the engine carries a signal, see `fromEngineDevice`. */
+const listedByEngine = (row: CaptureStreamSource): boolean =>
+	(row.signal ?? "unknown") !== "unknown";
+
+/** The engine numbers two cameras of one name while both are plugged in. */
+export const modelName = (displayName: string): string =>
+	displayName.replace(/ #\d+$/, "");
+
+/**
+ * Whether a row without an identity can be the camera with this one: the same model
+ * on the same USB port, as far as both are known. When it has a twin, only the port
+ * tells the two apart, once the engine has listed the row.
+ */
+function canBeCamera(
+	row: CaptureStreamSource,
+	stableId: string,
+	lastSeenDevices: readonly LastSeenDevice[] = [],
+): boolean {
+	const known = lastSeenDevices.find((d) => d.stableId === stableId);
+	if (known && modelName(known.displayName) !== modelName(row.displayName))
+		return false;
+	const port = usbPort(row.physicalGroupId);
+	return port !== undefined && known?.usbPort !== undefined
+		? port === known.usbPort
+		: !(hasTwin(stableId) && listedByEngine(row));
+}
+
+/**
+ * Whether the engine itself lists a camera with this number, this identity, or both.
+ * CeraUI's own scan can be ahead of it, but sees only a number and a name, and takes
+ * one camera of a model for another.
+ */
+export function engineLists(
+	{ id, stableId }: { id?: string | undefined; stableId?: string },
+	sources: readonly StreamSource[],
+): boolean {
+	return sources.some(
+		(row) =>
+			row.origin === "capture" &&
+			listedByEngine(row) &&
+			(id === undefined || row.id === id) &&
+			(stableId === undefined || row.stableId === currentStableId(stableId)),
+	);
+}
+
 export interface SourceIdentityResolution {
 	id: string;
 	/**
@@ -949,9 +1000,10 @@ export interface SourceIdentityResolution {
  * that survives the fold (afterwards several remembered devices legitimately
  * claim the same path, so `unambiguousStableId` refuses — correctly — to guess).
  *
- * Suppression is impossible without positive proof: an absent anchor, a
- * non-capture row, and a live row the engine gave no `stableId` for all resolve
- * exactly as they did before this parameter existed.
+ * An absent anchor and a non-capture row resolve exactly as they did before this
+ * parameter existed. A live row without a `stableId` is not proof of a takeover, so
+ * the anchored device is looked for first, and then the row is judged by the rest of
+ * what is known about both (`canBeCamera`).
  */
 export function resolveSourceIdentityDetailed(
 	sourceId: string,
@@ -962,14 +1014,20 @@ export function resolveSourceIdentityDetailed(
 	const anchorStableId = savedStableId && currentStableId(savedStableId);
 	const live = sources.find((s) => s.id === sourceId);
 	if (live !== undefined) {
-		if (anchorStableId === undefined) return { id: sourceId, takenOver: false };
-		const liveStableId = live.origin === "capture" ? live.stableId : undefined;
-		if (liveStableId === undefined || liveStableId === anchorStableId) {
+		if (
+			anchorStableId === undefined ||
+			live.origin !== "capture" ||
+			live.stableId === anchorStableId
+		)
 			return { id: sourceId, takenOver: false };
-		}
 		const anchored = findByStableId(sources, anchorStableId);
 		if (anchored !== undefined) return { id: anchored.id, takenOver: false };
-		return { id: sourceId, takenOver: true };
+		return {
+			id: sourceId,
+			takenOver:
+				live.stableId !== undefined ||
+				!canBeCamera(live, anchorStableId, lastSeenDevices),
+		};
 	}
 	// The anchor is the operator's own word, so it outranks the retroactive
 	// `last_seen_devices` inference — which is also the only thing that still
@@ -1118,7 +1176,7 @@ function locateCamera(
 	const { id, takenOver } = resolveSourceIdentityDetailed(
 		saved,
 		sources.filter((s) => s.lost !== true),
-		undefined,
+		getConfig().last_seen_devices,
 		stableId,
 	);
 	return takenOver ? undefined : id;
@@ -1532,6 +1590,18 @@ function recordObservedDevices(devices: readonly CaptureDevice[]): void {
 	for (const device of devices) {
 		const snapshot = snapshotFromDevice(device);
 		if (snapshot === undefined) continue;
+		// Two rows with one identity can be two cameras, the other one not listed by the
+		// engine yet. Then this port may not be the one of the camera everything saved is about.
+		if (
+			device.stable_id !== undefined &&
+			devices.some(
+				(other) =>
+					other.media_class === "video" &&
+					other.stable_id === device.stable_id &&
+					other.physical_group_id !== device.physical_group_id,
+			)
+		)
+			delete snapshot.usbPort;
 		sessionSeenDeviceSnapshots.set(snapshot.id, snapshot);
 		snapshots.push(snapshot);
 	}

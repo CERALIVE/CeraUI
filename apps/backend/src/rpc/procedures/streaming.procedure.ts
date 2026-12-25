@@ -215,7 +215,10 @@ import {
 	getConfiguredEngine,
 	getStreamingBackend,
 } from "../../modules/streaming/streaming-engine.ts";
-import { resolveLaunchComposition } from "../../modules/streaming/streamloop/launch-config.ts";
+import {
+	confirmChosenCameras,
+	resolveLaunchComposition,
+} from "../../modules/streaming/streamloop/launch-config.ts";
 import { AUDIO_SOURCE_PROBE_FAILED } from "../../modules/streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../../modules/streaming/streamloop.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
@@ -381,8 +384,13 @@ export const streamingStartProcedure = authedProcedure
 
 				for (const field of STAGED_INPUT_FIELDS) delete applied[field];
 				delete applied.video_passthrough;
+				// Before the wait, so a setting saved meanwhile is for the next Start.
 				const saved = structuredClone(getConfig());
 				const selection = getSourceSelectionTokens().selection;
+				await confirmChosenCameras(
+					saved,
+					streamingProcedureDeps.getSourcesMessage().sources,
+				);
 				const bootstrap = routingUnset(saved) ? soleCapture() : undefined;
 				const effectiveSource = saved.source ?? bootstrap?.id;
 				let routing: StartVideo["routing"];
@@ -391,7 +399,7 @@ export const streamingStartProcedure = authedProcedure
 					const routed = resolveSourceRouting(
 						effectiveSource,
 						sources,
-						saved.last_seen_devices,
+						getConfig().last_seen_devices,
 						saved.source_stable_id ?? bootstrap?.stableId,
 					);
 					if (!routed.ok) {

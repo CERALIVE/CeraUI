@@ -43,16 +43,16 @@ reports the one outcome a bare id cannot express:
 
 | Live row at the persisted path | Resolution |
 |---|---|
-| no anchor / not a capture row / no `stableId` | the id, unchanged (pre-anchor behaviour, byte-identical) |
+| no anchor / not a capture row | the id, unchanged (pre-anchor behaviour, byte-identical) |
 | `stableId` === the anchor | the id, unchanged |
-| a DIFFERENT `stableId`, anchored device live elsewhere | **migrate** to the anchored device's current node |
+| a DIFFERENT `stableId` or none, anchored device live elsewhere | **migrate** to the anchored device's current node |
+| no `stableId`, anchored device gone | the id, unchanged, when the row can be that device: the same model on the same USB port, as far as known (`canBeCamera`). Otherwise `takenOver` |
 | a DIFFERENT `stableId`, anchored device gone | `takenOver` → `SOURCE_TAKEN_OVER_ERROR` |
 
-- **It is suppression-only in the same sense #263 is.** Three of the four rows
-  above resolve exactly as they did before the field existed, so a legacy config,
-  a coarse source, and an engine that cannot vouch for a device's identity are all
-  unaffected. Only positive, engine-authored proof of a DIFFERENT device changes
-  anything.
+- **It is suppression-only in the same sense #263 is.** A legacy config and a coarse
+  source resolve exactly as they did before the field existed, and so does a row
+  without an identity that nothing speaks against. Only evidence of a DIFFERENT
+  device changes anything.
 - **The anchor OUTRANKS `unambiguousStableId` when the path is dead**, because it
   is the operator's own word rather than a retroactive inference — and it is the
   only thing that still works once a recycled path has several claimants.
@@ -115,9 +115,26 @@ chosen one, or the launch failed.
   `engine_unavailable`, which the start retry repeats; a restoration goes by the last
   known list. Only a launch without a layout, whose source was saved without an
   identity, does not ask.
+- **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
+  (`confirmChosenCameras`, at the press and again at the launch): its last list names
+  them under their saved numbers. That is the usual case and costs nothing. A hotplug
+  can show CeraUI's own scan first, which knows a number and a name. An HDMI input
+  there has no identity, and a second camera of one model gets the identity the first
+  one had under that number (`withKnownEngineMetadata`). `engineLists` takes only rows
+  with a signal, which nothing but an engine answer carries. The settings are taken
+  before the engine is asked, so one saved meanwhile is for the next Start.
+- **A chosen camera that the engine does not list yet is asked for again, up to 2 s**
+  (`askForCameras`, every launch but a restoration). After a Stop or a replug the engine
+  lists a libuvc camera only once its discovery has it back, and it tells an idle CeraUI
+  nothing. It is asked again while CeraUI has a device under the saved number or with
+  the name of a chosen camera that the engine does not list. `getEngineDeviceCache` has
+  those, the source list does not: a new number has no kind yet. Other devices do not
+  count, because the scan also sees decoders, which the engine never lists.
+  The engine waits as long at a Start (`LISTING_WAIT` in cerastream), but takes whatever
+  has the number.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
-  number, the launch fails as `capture_source_unavailable` and nothing is sent. An
-  automatic start fails like that too when the number is free. A profile restart does
+  number, the launch fails as `capture_source_unavailable` and nothing is sent. So does
+  a Start whose camera the engine does not list. A profile restart does
   not: its stream has just closed the camera, and after a Stop the engine lists a
   libuvc camera again only once discovery has it back.
 - **A second camera that is not listed is left out of a launch nobody tapped**, see
@@ -155,8 +172,10 @@ onto its twin and stayed there.
 - **A saved port is never replaced by none** (`foldIdentity`). The engine lists a
   camera for some seconds after it was pulled from a stream, when the kernel has no
   port for it any more, and CeraUI's own scan never knows ports. Without the saved one
-  a twin seen later could be taken for the chosen camera. In a listed row
-  `deviceStableId` goes on with the port last read under the same engine name.
+  a twin seen later could be taken for the chosen camera. Nor by the port of one of two
+  rows with one identity (`recordObservedDevices`): the engine can list the twin first.
+  In a listed row `deviceStableId` goes on with the port last read under the same engine
+  name.
 - One camera listed under its old and its new number has one port, so it is not
   taken for two.
 - `twin_cameras` in `config.json` keeps this for good, with the port of the camera

@@ -3288,6 +3288,19 @@ test.each(["relay address lookup", "bond preparation"] as const)(
 	},
 );
 
+/** The cameras as the engine last listed them, for the tap and for the launch. */
+function engineListed(...cameras: CaptureStreamSource[]) {
+	const message = () => ({
+		hardware: "rk3588" as const,
+		sources: cameras.map((camera) => ({
+			...camera,
+			signal: "present" as const,
+		})),
+	});
+	spyOn(sourceDiscovery, "getSourcesMessage").mockImplementation(message);
+	return message;
+}
+
 test("a recycled source echo cannot replace the configured camera's anchor", async () => {
 	const original = { ...HDMI, id: "camera-new", stableId: "camera-original" };
 	const recycled = { ...HDMI, stableId: "camera-replacement" };
@@ -3298,10 +3311,7 @@ test("a recycled source echo cannot replace the configured camera's anchor", asy
 	});
 	saveConfig();
 	setStreamingProcedureDepsForTest({
-		getSourcesMessage: () => ({
-			hardware: "rk3588",
-			sources: [recycled, original],
-		}),
+		getSourcesMessage: engineListed(recycled, original),
 	});
 	try {
 		expect(await start({ source: recycled.id })).toMatchObject({
@@ -3328,7 +3338,7 @@ test("a source migration during relay lookup survives the current Start", async 
 	});
 	saveConfig();
 	setStreamingProcedureDepsForTest({
-		getSourcesMessage: () => ({ hardware: "rk3588", sources: [previous] }),
+		getSourcesMessage: engineListed(previous),
 	});
 	GATES["relay address lookup"]?.();
 	const starting = start();
@@ -3361,7 +3371,7 @@ test.each([{}, { pipeline: "test" }] as const)(
 		delete getConfig().pipeline;
 		saveConfig();
 		setStreamingProcedureDepsForTest({
-			getSourcesMessage: () => ({ hardware: "rk3588", sources: [camera] }),
+			getSourcesMessage: engineListed(camera),
 			refreshDevices: async () => () => true,
 		});
 		try {

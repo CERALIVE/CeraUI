@@ -359,3 +359,95 @@ test("recovery goes back to the slot a Start named, not to the saved address", a
 		srt_streamid: "persisted-stream",
 	});
 });
+
+/** A Start took its settings, then somebody saved `choice` while it waited. */
+async function startsWhileSaving(
+	requested: Parameters<typeof updateConfig>[0],
+	choice: Partial<ReturnType<typeof getConfig>>,
+) {
+	const saved = structuredClone(getConfig());
+	Object.assign(getConfig(), choice);
+	return updateConfig(requested, undefined, { saved });
+}
+const ON_RELAY = {
+	relay_server: "managed",
+	relay_account: "account",
+	srtla_addr: undefined,
+	srtla_port: undefined,
+	srt_streamid: undefined,
+};
+const BY_HAND = {
+	relay_server: undefined,
+	relay_account: undefined,
+	srtla_addr: "127.0.0.4",
+	srtla_port: 8000,
+	srt_streamid: "newer-stream",
+};
+const destination = () => {
+	const { relay_server, relay_account, selected_ingest_endpoint } = getConfig();
+	const { srtla_addr, srtla_port, srt_streamid } = getConfig();
+	return {
+		...{ relay_server, relay_account, selected_ingest_endpoint },
+		...{ srtla_addr, srtla_port, srt_streamid },
+	};
+};
+
+test("a relay saved while a Start to an address waits is for the next one", async () => {
+	expect(await startsWhileSaving({}, ON_RELAY)).toMatchObject({
+		srtlaAddr: "127.0.0.1",
+		streamid: "persisted-stream",
+	});
+	expect(destination()).toEqual({
+		...ON_RELAY,
+		selected_ingest_endpoint: undefined,
+	});
+});
+
+test("an address saved while a Start to a relay waits is for the next one", async () => {
+	Object.assign(getConfig(), ON_RELAY);
+
+	expect(await startsWhileSaving({}, BY_HAND)).toMatchObject({
+		srtlaAddr: "127.0.0.3",
+		streamid: "managed-stream",
+	});
+	expect(destination()).toEqual({
+		...BY_HAND,
+		selected_ingest_endpoint: undefined,
+	});
+});
+
+const TO_A_SLOT = {
+	srtla_addr: "127.0.0.2",
+	srtla_port: 6000,
+	srt_streamid: "slot-stream",
+	selected_ingest_endpoint: "slot-a",
+};
+
+test("an address saved while a Start to a platform slot waits does not get that slot", async () => {
+	expect(await startsWhileSaving(TO_A_SLOT, BY_HAND)).toMatchObject({
+		srtlaAddr: "127.0.0.2",
+	});
+	expect(destination()).toEqual({
+		...BY_HAND,
+		selected_ingest_endpoint: undefined,
+	});
+});
+
+test("a platform slot saved while a Start waits keeps the address it was saved with", async () => {
+	const before = destination();
+
+	await startsWhileSaving(TO_A_SLOT, { selected_ingest_endpoint: "slot-b" });
+	expect(destination()).toEqual({
+		...before,
+		selected_ingest_endpoint: "slot-b",
+	});
+});
+
+test("a Start saves the destination it names when nobody saved another one", async () => {
+	await startsWhileSaving(TO_A_SLOT, { max_br: 4000, bitrate_overlay: false });
+	expect(getConfig()).toMatchObject({
+		...TO_A_SLOT,
+		max_br: 4000,
+		bitrate_overlay: false,
+	});
+});
