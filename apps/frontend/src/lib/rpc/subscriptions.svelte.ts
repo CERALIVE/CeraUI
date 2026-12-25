@@ -82,6 +82,7 @@ import {
 	type ConfigChangeView,
 	reduceConfigChange,
 } from "$lib/streaming/configChangePhase";
+import { isNewPick } from "$lib/streaming/effective-source";
 import {
 	type ManagedIngestAccount,
 	parseIngestSlots,
@@ -1507,14 +1508,19 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 		merged[field] = value;
 		reconcileReactive(field, value);
 	}
-	// Orientation belongs to one camera. Don't carry it into a new source
+	// Identity and orientation belong to one camera. Don't carry them into a new pick
 	// while waiting for config_clear, but keep an explicitly repeated choice.
-	if (
-		by === "push" &&
-		merged.source !== configState?.source &&
-		incoming.source_orientation === undefined
-	)
-		delete merged.source_orientation;
+	if (by === "push") {
+		const before = configState ?? {};
+		const sourceChanged = merged.source !== before.source;
+		if (sourceChanged && incoming.source_stable_id === undefined)
+			delete merged.source_stable_id;
+		if (
+			(sourceChanged || isNewPick(before, merged)) &&
+			incoming.source_orientation === undefined
+		)
+			delete merged.source_orientation;
+	}
 	if (changed) startConfigGeneration += 1;
 	configState = merged as ConfigMessage;
 	startEvidenceLink.config = link;
