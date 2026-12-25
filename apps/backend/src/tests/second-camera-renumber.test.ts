@@ -26,6 +26,7 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
 	noteCaptureStatus,
@@ -53,6 +54,7 @@ import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
 import * as preparation from "../modules/streaming/streamloop/srtla-ip-preparation.ts";
 import { defaultPreviewProxyDeps } from "../modules/ui/preview-proxy.ts";
 import {
+	applySwitchInputFollow,
 	setConfigProcedure,
 	streamingStartProcedure,
 	streamingStopProcedure,
@@ -1168,13 +1170,19 @@ describe.each(Object.entries(CARDS))(
 				onDevicesChanged: () => undefined,
 				reportActiveVideoSource: () => undefined,
 				broadcast: () => undefined,
-				notify: () => undefined,
 			});
 			await plug(first);
 			await checks.rescan();
 			expect(getConfig().selected_video_input).toBeUndefined();
 			await plug(first, chosen);
 			await checks.rescan();
+		});
+
+		test("the operator hears that it is away, and it stays the chosen one", async () => {
+			expect(stream.raised.get("video-input-reset")).toBe(
+				"live.startFailed.source_unavailable",
+			);
+			expect(await source()).toBe("video1");
 		});
 
 		test("a changed profile has it on air", async () => {
@@ -2555,4 +2563,191 @@ describe("the engine lists a camera without an identity on the main one's old nu
 			expect(opened()).toEqual(["video6"]);
 		});
 	});
+});
+
+describe("a camera goes on air before the engine's list names it", () => {
+	const chosen = camera("OSMO", "5-3", "SAME");
+	const twin = camera("OSMO", "5-4", "SAME");
+	const LATE_LAYOUT = { ...LAYOUT, secondary_input_id: "video3" };
+	/** CeraUI knows the two apart. One is back, and the engine has not listed it yet. */
+	const comesBack = async () => {
+		await plug(main(1), inset(2), chosen(3), twin(4));
+		await plug(main(1), inset(2));
+		await plugWhileEngineLists(
+			[main(1), inset(2)],
+			[main(1), inset(2), chosen(3)],
+		);
+	};
+	/** Its list comes in the last step of a launch before the stream's record is made. */
+	const listedDuringLaunch = (andThen = async () => {}) => {
+		spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
+			async () => {
+				await plug(main(1), inset(2), chosen(3));
+				await andThen();
+				return [];
+			},
+		);
+	};
+	const live = { configChange: { result: "applied" } };
+	const WAYS = {
+		"as the main one of a Start": async () => {
+			await comesBack();
+			await save({ source: "video3", composition: null });
+			expect(getConfig().source_stable_id).toBeUndefined();
+			expect(await start()).toMatchObject({ success: true });
+		},
+		"as the main one of a running stream": async () => {
+			await save({ composition: null });
+			expect(await start()).toMatchObject({ success: true });
+			await comesBack();
+			const switched = { success: true, active_input: "video3", gap_ms: 1 };
+			applySwitchInputFollow("video3", switched);
+			expect(getConfig().source_stable_id).toBeUndefined();
+		},
+		"as the main one of a Start that waits for the second one": async () => {
+			await plug(main(1), inset(2), chosen(3), twin(4));
+			await plug(main(1));
+			await plugWhileEngineLists([main(1)], [main(1), inset(2), chosen(3)]);
+			await save({ source: "video3" });
+			expect(getConfig().source_stable_id).toBeUndefined();
+			expect(await start()).toMatchObject({ success: true });
+			expect(getConfig().source_stable_id).toBeDefined();
+		},
+		"as the main one of a Start that the engine answers after it": async () => {
+			await comesBack();
+			await save({ source: "video3", composition: null });
+			let listed = false;
+			stream.peer.handleStart(async (_params, answer) => {
+				if (!listed) await plug(main(1), inset(2), chosen(3));
+				listed = true;
+				answer();
+			});
+			expect(await start()).toMatchObject({ success: true });
+		},
+		"as the main one of a Start that is still launching when it comes":
+			async () => {
+				await comesBack();
+				await save({ source: "video3", composition: null });
+				listedDuringLaunch();
+				expect(await start()).toMatchObject({ success: true });
+			},
+		"as the main one of a new profile's launch that is under way when it comes":
+			async () => {
+				expect(await start()).toMatchObject({ success: true });
+				await comesBack();
+				await save({ source: "video3", composition: null });
+				listedDuringLaunch();
+				expect(await switchProfile()).toBe("applied");
+			},
+		"as the second one of a Start that is still launching when it comes":
+			async () => {
+				await comesBack();
+				await save({ composition: LATE_LAYOUT });
+				listedDuringLaunch();
+				expect(await start()).toMatchObject({ success: true });
+			},
+		"as the second one of a Start": async () => {
+			await comesBack();
+			await save({ composition: LATE_LAYOUT });
+			expect(getConfig().composition?.secondary_stable_id).toBeUndefined();
+			expect(await start()).toMatchObject({ success: true });
+		},
+		"as the second one of a running stream": async () => {
+			expect(await start()).toMatchObject({ success: true });
+			await comesBack();
+			const change = await save({ composition: LATE_LAYOUT, apply_now: true });
+			expect(change).toMatchObject(live);
+			expect(getConfig().composition?.secondary_stable_id).toBeUndefined();
+		},
+	};
+
+	test.each(Object.entries(WAYS))(
+		"%s: a restored stream has it, not the twin on its number",
+		async (_way, goesOnAir) => {
+			await goesOnAir();
+			await plug(main(1), inset(2), chosen(3));
+
+			await plug(main(1), inset(2), twin(3), chosen(5));
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video5");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }, { source: "video1" }],
+		["second", { composition: LATE_LAYOUT }, { composition: LAYOUT }],
+	] as const)(
+		"when another one is picked during the launch, a restored stream keeps its own %s camera",
+		async (_which, pick, other) => {
+			await comesBack();
+			await save(pick);
+			listedDuringLaunch(async () => {
+				expect(await save(other)).toMatchObject({ success: true });
+			});
+			expect(await start()).toMatchObject({ success: true });
+
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video3");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }],
+		["second", { composition: LATE_LAYOUT }],
+	] as const)(
+		"when it is picked again during the launch and not listed then, a restored stream still has it as the %s one",
+		async (_which, pick) => {
+			await plug(main(1), inset(2), chosen(3), twin(4));
+			await save(pick);
+			listedDuringLaunch(async () => {
+				await comesBack();
+				await save(pick);
+			});
+			expect(await start()).toMatchObject({ success: true });
+			await plug(main(1), inset(2));
+
+			await plug(main(1), inset(2), twin(3), chosen(5));
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video5");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }],
+		["second", { composition: LATE_LAYOUT }],
+	] as const)(
+		"when it is picked for the next stream, a restored one keeps its own %s camera",
+		async (_which, pick) => {
+			await plug(main(1), inset(2), chosen(3), twin(4));
+			await save(pick);
+			expect(await start()).toMatchObject({ success: true });
+			await plug(main(1), inset(2));
+			await plugWhileEngineLists(
+				[main(1), inset(2)],
+				[main(1), inset(2), twin(3)],
+			);
+			await save(pick);
+			await plug(main(1), inset(2), twin(3));
+
+			await plug(main(1), inset(2), twin(3), chosen(5));
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video5");
+		},
+	);
 });

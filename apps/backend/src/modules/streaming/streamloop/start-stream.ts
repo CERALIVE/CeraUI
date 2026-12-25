@@ -90,6 +90,7 @@ import {
 	resolveLaunchComposition,
 	resolveLaunchConfig,
 	resolveLaunchSource,
+	withLateIdentities,
 } from "./launch-config.ts";
 import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
@@ -522,7 +523,7 @@ export async function startStream(
 						);
 					// The request actually sent, never a value saved since.
 					pinLaunchedAudio({
-						...dispatched,
+						...withLateIdentities(dispatched),
 						...size,
 						...(profileRestart !== undefined && {
 							srt_latency: dispatchedProfile.latencyMs,

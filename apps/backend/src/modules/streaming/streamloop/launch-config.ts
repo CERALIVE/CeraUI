@@ -250,6 +250,30 @@ export function resolveLaunchComposition(
 }
 
 /**
+ * What a launch runs, for the stream's record. A camera picked before a list named it
+ * can have got its identity since the launch took its settings (`completePicks`). The
+ * saved choice has it then, and counts while it still means the camera on that number.
+ */
+export function withLateIdentities<T extends ChosenCameras>(running: T): T {
+	const { source, source_stable_id, composition: saved } = getConfig();
+	const { composition } = running;
+	return {
+		...running,
+		...(running.source === source && {
+			source_stable_id: running.source_stable_id ?? source_stable_id,
+		}),
+		...(composition !== undefined &&
+			composition.secondary_input_id === saved?.secondary_input_id && {
+				composition: {
+					...composition,
+					secondary_stable_id:
+						composition.secondary_stable_id ?? saved.secondary_stable_id,
+				},
+			}),
+	};
+}
+
+/**
  * Whether a launch that failed goes on with the main camera alone: nobody tapped it,
  * and the engine refused only its second camera.
  */
