@@ -92,6 +92,7 @@ import {
 	resolveValidationEndpoint,
 } from '$lib/streaming/destination-validation.svelte';
 import { dispatchStart } from '$lib/streaming/dispatch-start';
+import { findChosenSource } from '$lib/streaming/effective-source';
 import { bitrateAwaitsShapeApply, buildEncoderSetConfig } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
@@ -1243,9 +1244,7 @@ const encoderSummary = $derived.by(() => {
 	// hardware `displayName`; else fall back to the pipeline display name /
 	// reconfigure-required copy. (Todo 12: no generic pipeline name for a
 	// concrete capture device.)
-	const activeSource = config?.source
-		? getSources()?.sources.find((s) => s.id === config.source)
-		: undefined;
+	const activeSource = findChosenSource(config, getSources()?.sources);
 	if (activeSource?.origin === 'capture') {
 		parts.push(activeSource.displayName);
 	} else if (pipeline) {
@@ -1267,7 +1266,7 @@ const encoderBitrate = $derived(encoderBitrateKbps ? formatBitrate(encoderBitrat
 // from the saved settings and the configured source (the Output card is idle-only).
 const encoderRoute = $derived.by(() => {
 	const sources = getSources();
-	const source = config?.source ? sources?.sources.find((s) => s.id === config.source) : undefined;
+	const source = findChosenSource(config, sources?.sources);
 	if (!source) return undefined;
 	const caps = getCapabilities();
 	const pictureShape = effectivePictureShape(config?.picture_shape, {
@@ -1350,9 +1349,7 @@ const summaryAudio = $derived.by(() => {
 	const pickedOff = effectiveAudioSource === AUDIO_SOURCE_NO_AUDIO;
 	if (runningOff ?? pickedOff)
 		return { current: t('audio.sources.noAudio'), pending: resolved.pending, embedded: false };
-	const activeSrc = config?.source
-		? getSources()?.sources.find((s) => s.id === config.source)
-		: undefined;
+	const activeSrc = findChosenSource(config, getSources()?.sources);
 	const embeddedActive =
 		activeSrc?.audioKind === 'embedded' && getCapabilities()?.network_embedded_audio === true;
 	let current: string | undefined;

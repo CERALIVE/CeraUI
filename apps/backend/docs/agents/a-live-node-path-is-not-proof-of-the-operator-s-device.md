@@ -85,8 +85,16 @@ reports the one outcome a bare id cannot express:
   (`isPickElsewhere`), as long as it is plugged in. A Start, also one that nobody tapped,
   asks the engine for up to 2 s and then uses the new number, or is refused as
   `source_taken_over`. A preview is refused right away: the next list names the camera.
-  Once it is unplugged, its number means the camera that has it, as in the source list,
-  where that one is shown as chosen.
+  Once it is unplugged, no list can name it any more. The choice then gets an identity that
+  no camera has (`unplugged:<number>`, `completePicks`), so it is away for good, also after a
+  restart of CeraUI. A Start is refused until the operator picks a camera, that one or
+  another. Only for a camera that the engine had not listed. One that it lists without an
+  identity goes by its number, and so does one whose USB device is not known.
+- **The page shows a camera as chosen by its identity too** (`isChosenSource` in the
+  frontend's `effective-source.ts`, from `source_stable_id` in the config message). The
+  Start above says to pick the camera you want. If the number alone marked the new one as
+  chosen, a tap on it would send nothing and a format for it would be refused. A row that
+  the engine has not named yet, and a choice without an identity, still go by the number.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -284,8 +292,11 @@ onto its twin and stayed there.
 - **What cannot be told:** a twin CeraUI never saw together with the chosen camera
   looks like that camera, and so does one plugged into the USB port of the chosen
   camera. Both are used. So when the chosen one was moved to another port, was not chosen
-  or on air there, and its twin is plugged into the first port, the twin is the chosen one. A camera that has a twin and moves to another USB port has
-  to be chosen again.
+  or on air there, and its twin is plugged into the first port, the twin is the chosen one.
+  On air there counts only after some seconds, once CeraUI has a status report of the stream
+  and a camera list from after it. A shorter Start, or only a preview there, does not count.
+  Choosing the camera again settles it. A camera that has a twin and moves to another USB
+  port has to be chosen again.
 
 Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,
 previews, a restart, reboots with other bus numbers, hotplug and a restoration, for

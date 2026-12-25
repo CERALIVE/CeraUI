@@ -31,6 +31,7 @@ import {
 } from "$lib/components/streaming/ValidationAdapter";
 
 import { captureRate, isCaptureStandby } from "./capture-failover";
+import { isChosenSource } from "./effective-source";
 
 /**
  * How the audio-source control should render:
@@ -415,6 +416,16 @@ export interface CapabilitySummary {
  * then the configured pipeline. Returns `undefined` when neither resolves to a
  * reported source — the summary then falls back to platform maxima.
  */
+/** The rows without another camera that has the number of the chosen one. */
+function withoutOtherCamera(
+	rows: readonly StreamSource[] | undefined,
+	config: ConfigMessage | undefined,
+): readonly StreamSource[] | undefined {
+	return rows?.filter(
+		(row) => row.id !== config?.source || isChosenSource(row, config),
+	);
+}
+
 /**
  * The ACTIVE row in the unified `sources` broadcast — the one that owns the mode
  * ladder the summary may read. Resolution order mirrors
@@ -423,10 +434,10 @@ export interface CapabilitySummary {
  * caller falls back to the platform ceiling instead of inventing one.
  */
 function resolveActiveStreamSource(
-	streamSources: readonly StreamSource[] | undefined,
+	rows: readonly StreamSource[] | undefined,
 	config: ConfigMessage | undefined,
 ): StreamSource | undefined {
-	if (!streamSources) return undefined;
+	const streamSources = withoutOtherCamera(rows, config);
 	return (
 		findSourceById(config?.source, streamSources) ??
 		findSourceById(config?.selected_video_input, streamSources) ??
@@ -745,7 +756,10 @@ export function deriveActiveSummary(
 
 	return {
 		live,
-		source: resolveSourceName(sourceId || undefined, sources),
+		source: resolveSourceName(
+			sourceId || undefined,
+			live ? sources : withoutOtherCamera(sources, config),
+		),
 		...(sessionTarget?.kind === "synthetic"
 			? { sourceLabelKey: "settings.sources.test" }
 			: {}),

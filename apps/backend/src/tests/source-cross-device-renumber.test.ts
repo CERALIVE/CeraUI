@@ -553,7 +553,7 @@ describe("a camera picked while the engine does not say which one it is", () => 
 
 			await realSources.recheckSourceSignals(scanned(1), engine([twin(1)]));
 			await realSources.recheckSourceSignals(scanned(1), engine([chosen(1)]));
-			expect(getConfig().source_stable_id).toBeUndefined();
+			expect(getConfig().source_stable_id).toBe("unplugged:/dev/video1");
 		});
 
 		test("another one that gets its number meanwhile is not taken for it", async () => {

@@ -1125,6 +1125,9 @@ export const configMessageSchema = z.object({
 	// Device-first operator source selection, echoed back so the UI reflects the
 	// saved source on reload (T3/T13). Additive-optional.
 	source: z.string().optional(),
+	// READ-ONLY echo of the identity of the camera that `source` was saved for: another
+	// camera can have that number by now. Absent = saved without one.
+	source_stable_id: z.string().optional(),
 	// The capture format the selected device is opened under, echoed so the
 	// picker reflects the saved mode on reload. Additive-optional.
 	input_mode: inputModeSchema.optional(),
@@ -1210,6 +1213,7 @@ export const GET_CONFIG_KEYS = [
 	'source_orientation',
 	'selected_video_input',
 	'source',
+	'source_stable_id',
 	'input_mode',
 	'previewEncode',
 	'composition',

@@ -203,6 +203,20 @@ describe("start-gate coherence — readiness and buildStartConfig agree", () => 
 		expect(start.ok).toBe(false);
 	});
 
+	it.each([
+		["another camera", "usb:other", true],
+		["the chosen camera", "usb:chosen", false],
+		["one that the engine has not named yet", undefined, false],
+	])("%s at the chosen number: both gates agree", (_who, stableId, blocked) => {
+		const row = { ...capture("cam0"), stableId } as StreamSource;
+		const { sourceBlocked, start } = verdicts(
+			cfg({ ...server, source: "cam0", source_stable_id: "usb:chosen" }),
+			sources([row]),
+		);
+		expect(sourceBlocked).toBe(blocked);
+		expect(start.ok).toBe(!blocked);
+	});
+
 	it("no source and no sole camera to imply one blocks BOTH gates", () => {
 		const { sourceBlocked, start } = verdicts(
 			cfg({ ...server }),

@@ -145,7 +145,9 @@ and the restoration marker carry it with no field of their own.
 - Such a launch raises "Camera X lost" once the main camera is live
   (`noteSecondCameraLeftOut`), also when a restoration drops a second camera the
   engine refused. The stream's record has it, so the warning outlasts a restart of CeraUI.
-  The camera does not rejoin that stream when it returns.
+  The camera does not rejoin that stream when it returns. It is never left unsaid: when
+  nothing is remembered under the camera's identity, the name is that of any with its serial
+  (`lastName`), or else its number.
 - **Two cameras can report one identity**, as two of a model with one serial do.
   The main source and the second camera tell such twins apart by the USB port, and
   are never moved onto the other one

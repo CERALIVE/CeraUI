@@ -23,6 +23,41 @@ import type {
 	StreamSource,
 } from "@ceraui/rpc/schemas";
 
+/**
+ * Whether two known identities are of two cameras. A `/dev/video` number can go from one
+ * camera to another, so for a saved camera the number alone does not tell.
+ */
+export function isAnotherCamera(
+	stableId: string | undefined,
+	saved: string | undefined,
+): boolean {
+	return stableId !== undefined && saved !== undefined && stableId !== saved;
+}
+
+/**
+ * Whether a row is the source the operator chose. Not a camera that has the number of the
+ * chosen one while that is away: the device refuses to start it until it is picked.
+ */
+export function isChosenSource(
+	source: StreamSource,
+	config: ConfigMessage | undefined,
+): boolean {
+	return (
+		source.id === config?.source &&
+		!(
+			source.origin === "capture" &&
+			isAnotherCamera(source.stableId, config.source_stable_id)
+		)
+	);
+}
+
+export function findChosenSource(
+	config: ConfigMessage | undefined,
+	sources: readonly StreamSource[] | undefined,
+): StreamSource | undefined {
+	return sources?.find((source) => isChosenSource(source, config));
+}
+
 /** The resolved effective-source view. All fields absent-safe. */
 export interface EffectiveSource {
 	/** Every capture-origin source, in broadcast order. */
@@ -103,9 +138,8 @@ export function reconcileStartSource(
 	config: ConfigMessage | undefined;
 } {
 	const effective = deriveEffectiveSource(config, sources);
-	const entry = sources?.sources.find(
-		({ id }) => id === effective.effectiveSourceId,
-	);
+	const entry =
+		effective.soleCamera ?? findChosenSource(config, sources?.sources);
 	if (config === undefined || sources === undefined)
 		return { effective, entry, config };
 	if (entry === undefined) {
