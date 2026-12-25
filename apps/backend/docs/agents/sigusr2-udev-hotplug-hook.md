@@ -135,10 +135,11 @@ row simply wins) and the registry only re-pokes on a device-SET *change*, the ro
 stayed stuck rather than self-correcting. This is the mirror of the probe-FAILURE
 case above and needed its own fix: `mergeObservedWithProbe(observed, probed)`
 (`sources.ts`) now takes video membership from `observed` and metadata from
-`probed` — a probe entry matching an observed `input_id` wins outright (typed
-kind, caps, `stable_id` all survive), a video device the probe never mentions
-keeps its observed row instead of vanishing, and a video device the probe still
-lists but the scan no longer sees is dropped. NON-video entries follow the probe
+`probed` — a probe entry on an observed node, by its `input_id` or its
+`device_path`, wins outright (typed kind, caps, `stable_id` all survive), a video
+device the probe never mentions keeps its observed row instead of vanishing, and a
+video device the probe still lists but the scan no longer sees is dropped. NON-video
+entries follow the probe
 verbatim: the observed list's audio rows are in CeraUI's own `audio:<id>`
 namespace, not the engine's, and `buildSources` overlays video only. The
 `engineAudioDeviceCache` is still refreshed from the probe on this path — it is

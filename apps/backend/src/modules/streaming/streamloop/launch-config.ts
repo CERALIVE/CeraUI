@@ -13,14 +13,17 @@ import {
 import { defaultFetchEngineDevices } from "../capabilities.ts";
 import {
 	engineLists,
+	expectBack,
 	getEngineDeviceCache,
 	getSourcesMessage,
 	identifySecondCamera,
+	isComingBack,
 	locateMainCamera,
 	locateSecondCamera,
 	modelName,
 	SOURCE_LOST_ERROR,
 	SOURCE_TAKEN_OVER_ERROR,
+	stopExpecting,
 	tryRefreshEngineDeviceCache,
 } from "../sources.ts";
 import {
@@ -69,9 +72,10 @@ async function refreshLaunchCameras(): Promise<boolean> {
 	return false;
 }
 
-/** Between two questions, and how many: 2 s, as long as the engine waits at a Start. */
+/** As long as the engine waits at a Start, with a pause between two questions. */
+const LISTING_WAIT_MS = 2000;
 const LISTING_PAUSE_MS = 200;
-const LISTING_ASKS = 11;
+const LISTING_ASKS = 1 + LISTING_WAIT_MS / LISTING_PAUSE_MS;
 
 type ChosenCameras = Pick<
 	RuntimeConfig,
@@ -95,8 +99,13 @@ const chosenCameras = ({
  * Ask the engine where the chosen cameras are. One that was just closed or plugged in
  * again is there before its discovery lists it, and an idle engine tells nobody when it
  * does. So it is asked again until it lists them, or all that CeraUI had for them.
+ * With `insist` also when it does not answer, and then no question goes on longer than
+ * that: a restoration has one attempt. Returns whether there is a new list.
  */
-async function askForCameras(config: ChosenCameras): Promise<boolean> {
+async function askForCameras(
+	config: ChosenCameras,
+	insist = false,
+): Promise<boolean> {
 	const chosen = chosenCameras(config);
 	const models = (getConfig().last_seen_devices ?? [])
 		.filter((seen) =>
@@ -110,14 +119,39 @@ async function askForCameras(config: ChosenCameras): Promise<boolean> {
 			models.includes(modelName(device.display_name)) ||
 			chosen.some(({ id }) => id === device.input_id),
 	);
+	const until = performance.now() + LISTING_WAIT_MS;
 	for (let asked = 1; ; asked++) {
-		if (!(await refreshLaunchCameras())) return false;
+		const answered = await (insist
+			? answeredBy(until, refreshLaunchCameras())
+			: refreshLaunchCameras());
+		if (!answered && !insist) return false;
 		const listed = getSourcesMessage().sources;
 		const settled =
 			chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
-			there.every(({ input_id: id }) => engineLists({ id }, listed));
-		if (settled || asked === LISTING_ASKS) return true;
+			(there.every(({ input_id: id }) => engineLists({ id }, listed)) &&
+				!chosen.some(({ stableId }) => isComingBack(stableId)));
+		if (answered && settled) return true;
+		if (asked === LISTING_ASKS || performance.now() >= until) {
+			for (const { stableId } of chosen) stopExpecting(stableId);
+			return answered;
+		}
 		await Bun.sleep(LISTING_PAUSE_MS);
+	}
+}
+
+async function answeredBy(
+	until: number,
+	asked: Promise<boolean>,
+): Promise<boolean> {
+	const late = Promise.withResolvers<boolean>();
+	const timer = setTimeout(
+		() => late.resolve(false),
+		until - performance.now(),
+	);
+	try {
+		return await Promise.race([asked, late.promise]);
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -129,8 +163,8 @@ export async function confirmChosenCameras(
 	config: ChosenCameras,
 	sources: readonly StreamSource[],
 ): Promise<boolean> {
-	const confirmed = chosenCameras(config).every((camera) =>
-		engineLists(camera, sources),
+	const confirmed = chosenCameras(config).every(
+		(camera) => !isComingBack(camera.stableId) && engineLists(camera, sources),
 	);
 	return confirmed || askForCameras(config);
 }
@@ -151,8 +185,9 @@ function nobodyTapped(): boolean {
  *
  * A Start never runs another camera in the place of the chosen one, and does not send
  * a camera the engine does not list. A restart does: its stream has just closed that
- * camera, and the engine can take a moment to list it again. A restoration goes on
- * with what is there: its stream was live.
+ * camera, and the engine can take a moment to list it again. A restoration is never
+ * refused, because its stream was live: it waits for its cameras like any other launch
+ * and then goes on with what is there.
  */
 export async function resolveLaunchSource<T extends RuntimeConfig>(
 	config: T,
@@ -164,10 +199,11 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const identified =
 		(config.source_stable_id ?? config.composition) !== undefined;
 	let answered = true;
-	if (restoring) answered = !identified || (await refreshLaunchCameras());
-	else if (!nobodyTapped())
+	if (restoring)
+		for (const { stableId } of chosenCameras(config)) expectBack(stableId);
+	if (!restoring && !nobodyTapped())
 		answered = await confirmChosenCameras(config, known);
-	else if (identified) answered = await askForCameras(config);
+	else if (identified) answered = await askForCameras(config, restoring);
 	if (!answered && !restoring)
 		throw new StreamStartFailure(
 			typedStartFailure(attemptId, "connect", "engine_unavailable"),
