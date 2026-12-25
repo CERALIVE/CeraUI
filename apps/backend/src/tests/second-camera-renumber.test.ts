@@ -27,7 +27,10 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
-import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
+import {
+	followLiveAudio,
+	pinLaunchedAudio,
+} from "../modules/streaming/armed-stream-marker.ts";
 import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
@@ -622,6 +625,16 @@ describe("a stream restored after an engine failure", () => {
 		expect(await engineDies()).toBe("recovered");
 		expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
 		expect(await source()).toBe("video1");
+	});
+
+	test("names that number also when an older CeraUI started it without one", async () => {
+		followLiveAudio({ selected_video_input: undefined });
+		pinLaunchedAudio(undefined);
+		await plug(inset(2), other(1));
+
+		expect(await engineDies()).toBe("recovered");
+		expect(stream.peer.starts().at(-1)?.params?.input_id).toBe("video1");
+		expect(mainOnAir).toEqual(["MAIN", "OTHER"]);
 	});
 
 	test("has it when a newer scan overtook the engine's camera list", async () => {
@@ -3285,9 +3298,13 @@ describe("a camera goes on air before the engine's list names it", () => {
 		);
 	};
 	/** Its list comes in the last step of a launch before the stream's record is made. */
-	const listedDuringLaunch = (andThen = async () => {}) => {
+	const listedDuringLaunch = (
+		andThen = async () => {},
+		before = async () => {},
+	) => {
 		spyOn(bindMapSpawn, "resolveBindMapArgs").mockImplementationOnce(
 			async () => {
+				await before();
 				await plug(main(1), inset(2), chosen(3));
 				await andThen();
 				return [];
@@ -3402,6 +3419,30 @@ describe("a camera goes on air before the engine's list names it", () => {
 				restored?.input_id,
 				second(restored)?.secondary_input_id,
 			]).toContain("video3");
+		},
+	);
+
+	test.each([
+		["main", { source: "video3", composition: null }, { source: "video1" }],
+		["second", { composition: LATE_LAYOUT }, { composition: LAYOUT }],
+		["second", { composition: LATE_LAYOUT }, { composition: null }],
+	] as const)(
+		"when the next stream gets another choice during the launch before the list comes, a restored one has its own %s camera: %p, then %p",
+		async (_which, pick, next) => {
+			await comesBack();
+			await save(pick);
+			listedDuringLaunch(undefined, async () => {
+				expect(await save(next)).toMatchObject({ success: true });
+			});
+			expect(await start()).toMatchObject({ success: true });
+
+			await plug(main(1), inset(2), twin(3), chosen(5));
+			expect(await engineDies()).toBe("recovered");
+			const restored = stream.peer.starts().at(-1)?.params;
+			expect([
+				restored?.input_id,
+				second(restored)?.secondary_input_id,
+			]).toContain("video5");
 		},
 	);
 

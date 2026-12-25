@@ -65,15 +65,18 @@ reports the one outcome a bare id cannot express:
 - **A pick the list cannot name yet gets its identity from the next one that can**
   (`identifyPick`, `completePicks`): the engine did not answer, or had not listed the
   camera. This covers the source, also by a live switch, and the second camera of a
-  layout. It holds only for picks since CeraUI started, and it ends when a hotplug
-  shows the number gone, because another camera can have it after that. A camera that
-  the engine uses is gone from CeraUI's own scan too, for example when its preview
-  opens. So the engine's answer to that scan may still name it (`publishHotplug`). A
+  layout. It holds only for picks since CeraUI started, and it ends when the camera is
+  unplugged, because another one can have the number after that. A camera that the engine
+  uses is gone from CeraUI's own scan too, for example when its preview opens. So the pick
+  remembers which USB device had the number (`LatePick`). While that is plugged in, any
+  later answer of the engine may name the camera, but only with a row for that USB device.
+  When the USB device is not known, only the answer to that scan may (`publishHotplug`). A
   selection saved earlier without an identity stays without one. If the camera is on
   air already, the running stream's record gets the identity as well
   (`identifyLiveCamera`), so a restoration does not open what has its number by then. A
   launch that is under way when the list comes has no record yet. It takes the identity
-  from the saved choice when it makes one (`withLateIdentities`).
+  from the pick when it makes one (`withLateIdentities`), not from the saved choice: that
+  can be another camera for the next stream by then.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -206,8 +209,9 @@ chosen one, or the launch failed.
   [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
 - **A restoration waits like that and is never refused.** An engine that failed has closed
   the cameras too, so they can have traded numbers. After the 2 s it goes on with what is
-  there: its stream was live, so the camera that has the number may take over. The saved
-  choice does not change. It does not wait for a camera the engine no longer listed during
+  there: its stream was live, so the camera that has the number may take over. It names
+  that number also when an older CeraUI started the stream without one, or the engine would
+  open the first camera it has. The saved choice does not change. It does not wait for a camera the engine no longer listed during
   the stream. When CeraUI started again as well, it does not know that and waits for each
   camera in the marker (`expectBack`).
 - **A profile change does not stop a stream whose chosen source is away**

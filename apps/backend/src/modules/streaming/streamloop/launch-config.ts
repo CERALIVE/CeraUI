@@ -20,6 +20,7 @@ import {
 	identifySecondCamera,
 	isComingBack,
 	isNumberTaken,
+	lateIdentity,
 	locateCamera,
 	locateMainCamera,
 	locateSecondCamera,
@@ -247,7 +248,9 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 		);
 	const { sources } = getSourcesMessage();
 	const located = locateMainCamera(config, sources);
-	if (restoring) return located ?? config;
+	if (restoring)
+		// Its number can be another camera's by now, but never the engine's choice.
+		return located ?? { ...config, selected_video_input: config.source };
 	const gone =
 		origin !== "set-profile" &&
 		config.source_stable_id !== undefined &&
@@ -297,25 +300,22 @@ export function resolveLaunchComposition(
 
 /**
  * What a launch runs, for the stream's record. A camera picked before a list named it
- * can have got its identity since the launch took its settings (`completePicks`). The
- * saved choice has it then, and counts while it still means the camera on that number.
+ * can have got its identity since the launch took its settings (`completePicks`), also
+ * when the operator has chosen another one for the next stream meanwhile.
  */
 export function withLateIdentities<T extends ChosenCameras>(running: T): T {
-	const { source, source_stable_id, composition: saved } = getConfig();
-	const { composition } = running;
+	const { source, source_stable_id, composition } = running;
 	return {
 		...running,
-		...(running.source === source && {
-			source_stable_id: running.source_stable_id ?? source_stable_id,
+		source_stable_id: source_stable_id ?? lateIdentity(source),
+		...(composition && {
+			composition: {
+				...composition,
+				secondary_stable_id:
+					composition.secondary_stable_id ??
+					lateIdentity(composition.secondary_input_id),
+			},
 		}),
-		...(composition !== undefined &&
-			composition.secondary_input_id === saved?.secondary_input_id && {
-				composition: {
-					...composition,
-					secondary_stable_id:
-						composition.secondary_stable_id ?? saved.secondary_stable_id,
-				},
-			}),
 	};
 }
 
