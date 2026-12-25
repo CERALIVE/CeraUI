@@ -4384,6 +4384,12 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			[2160, 1080, 720],
 		],
 	);
+	const spare = sized(
+		"SPARE",
+		"5-8",
+		[["uvc_h264", H264], [1080]],
+		[["mjpeg", MJPEG], [2160]],
+	);
 	const small = sized(
 		"SMALL",
 		"5-7",
@@ -4640,6 +4646,258 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 		expect(await save({ resolution: "1080p" })).toMatchObject({
 			success: false,
 			error: "device_mode_unsupported",
+		});
+	});
+
+	describe("a stream restored after an engine failure asks its camera only for what it can do", () => {
+		const hdmiInput = (number: number) =>
+			engineDevice(
+				`video${number}`,
+				"hdmi",
+				[
+					{
+						media_type: "video/x-raw",
+						pipeline_kind: "hdmi",
+						caps: [cap(1920, 1080, "30/1", "video/x-raw")],
+					},
+				],
+				"HDMI",
+				"port:platform:fdee0000.hdmi-controller",
+			);
+		const KINDS: Record<string, string> = {
+			libuvch264: "uvc_h264",
+			usb_mjpeg: "mjpeg",
+			hdmi: "hdmi",
+		};
+		const canDo = (params: Record<string, unknown> | undefined) => {
+			const { input_id, input_mode, pipeline, resolution } = params ?? {};
+			const kind = input_mode ?? KINDS[String(pipeline)];
+			return plugged
+				.find((row) => row.input_id === input_id)
+				?.modes?.find((mode) => mode.pipeline_kind === kind)
+				?.caps.some((row) => `${row.width}x${row.height}` === resolution);
+		};
+		const onAirWith = async (
+			input_mode: "mjpeg" | undefined,
+			resolution: "2160p" | "1080p",
+		) => {
+			await choose(input_mode, resolution);
+			await plug(main(1), large(3), small(4), hdmiInput(7));
+			// As the real engine: a Start is refused when its camera cannot do what it asks for.
+			stream.peer.handleStart((params, answer, refused) => {
+				if (canDo(params)) return answer();
+				forgetStart(params);
+				refused("capture_source_unavailable", {
+					capture_causes: [
+						{ device: String(params?.input_id), cause: "negotiation-failed" },
+					],
+				});
+			});
+			expect(await start()).toMatchObject({ success: true });
+		};
+		const switchTo = (id: string) =>
+			applySwitchInputFollow(id, {
+				success: true,
+				active_input: id,
+				gap_ms: 1,
+			});
+		const asked = () => {
+			const { input_id, input_mode, pipeline, resolution } =
+				stream.peer.starts().at(-1)?.params ?? {};
+			return [input_id, pipeline, input_mode, resolution];
+		};
+		const AS_LAUNCHED = ["usb_mjpeg", "mjpeg", "3840x2160"];
+		const SMALL = ["libuvch264", undefined, "1280x720"];
+		const HDMI = ["hdmi", undefined, "1920x1080"];
+
+		test.each([
+			["with another format", "mjpeg", "2160p", "video4", SMALL],
+			["with smaller sizes only", undefined, "1080p", "video4", SMALL],
+			["that is an HDMI input", undefined, "1080p", "video7", HDMI],
+		] as const)(
+			"after a switch to one %s",
+			async (_which, input_mode, resolution, id, own) => {
+				await onAirWith(input_mode, resolution);
+				switchTo(id);
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual([id, ...own]);
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual([id, ...own]);
+			},
+		);
+
+		test("after a switch, also under a new number", async () => {
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			await plug(main(1), large(3), small(5));
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video5", ...SMALL]);
+		});
+
+		test("after a switch there and back, also when it has a new number meanwhile", async () => {
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			await plug(main(1), large(5), small(4));
+			switchTo("video5");
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video5", ...AS_LAUNCHED]);
+		});
+
+		test("after a switch, whatever format is saved for the next Start", async () => {
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			expect(
+				await save({ input_mode: "uvc_h265", resolution: "720p" }),
+			).toMatchObject({
+				success: true,
+			});
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video4", ...SMALL]);
+		});
+
+		test.each([
+			["", ["video3"]],
+			[", over a third one", ["video7", "video3"]],
+		])(
+			"after a switch there and back%s, as it was launched",
+			async (_way, ids) => {
+				await onAirWith("mjpeg", "2160p");
+				for (const id of ["video4", ...ids]) switchTo(id);
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual(["video3", ...AS_LAUNCHED]);
+			},
+		);
+
+		test.each([
+			["a size", { resolution: "720p" }, SMALL],
+			[
+				"a format",
+				{ input_mode: "uvc_h265", resolution: "720p" },
+				["usb_mjpeg", "uvc_h265", "1280x720"],
+			],
+		] as const)(
+			"after a switch and an Apply of %s",
+			async (_what, change, own) => {
+				await onAirWith("mjpeg", "2160p");
+				switchTo("video4");
+				stream.peer.handleChange((_params, reply) => reply("applied"));
+				expect(await save({ ...change, apply_now: true })).toMatchObject({
+					configChange: { result: "applied" },
+				});
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual(["video4", ...own]);
+			},
+		);
+
+		test("after a switch and an Apply of a camera", async () => {
+			const both = sized(
+				"BOTH",
+				"5-9",
+				[["uvc_h264", H264], [1080]],
+				[["mjpeg", MJPEG], [1080]],
+			);
+			await onAirWith(undefined, "1080p");
+			await plug(main(1), large(3), small(4), both(8));
+			switchTo("video4");
+			for (const next of [
+				{ source: "video8" },
+				{ input_mode: "mjpeg", resolution: "1080p" },
+			] as const)
+				expect(await save(next)).toMatchObject({ success: true });
+			stream.peer.handleChange((_params, reply) => reply("applied"));
+			expect(await save({ source: "video8", apply_now: true })).toMatchObject({
+				configChange: { result: "applied" },
+			});
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video8", "usb_mjpeg", undefined, "1920x1080"]);
+		});
+
+		describe("with cameras that have no identity", () => {
+			const nameless = (row: (typeof plugged)[number]) =>
+				({ ...row, stable_id: undefined }) as typeof row;
+
+			test.each([
+				["there", ["video4"], ["video4", ...SMALL]],
+				["there and back", ["video4", "video3"], undefined],
+			] as const)("after a switch %s", async (_way, ids, own) => {
+				await onAirWith("mjpeg", "2160p");
+				await stop();
+				await plug(main(1), nameless(large(3)), nameless(small(4)));
+				await save({ source: "video3" });
+				await save({ input_mode: "mjpeg", resolution: "2160p" });
+				expect(await start()).toMatchObject({ success: true });
+				const launched = asked();
+				for (const id of ids) switchTo(id);
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual(own ? [...own] : launched);
+			});
+		});
+
+		test("after a switch there and back, with a second one of its serial plugged in between", async () => {
+			const twin = sized("LARGE", "5-8", [["uvc_h264", H264], [1080]]);
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			await plug(main(1), large(3), small(4), twin(5));
+			switchTo("video3");
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...AS_LAUNCHED]);
+		});
+
+		test("after a switch to one whose formats the engine does not say, as it was launched", async () => {
+			await onAirWith("mjpeg", "2160p");
+			switchTo("video4");
+			await plug(main(1), large(3), { ...small(4), modes: [], caps: [] });
+
+			await engineDies();
+			expect(asked()).toEqual(["video4", ...AS_LAUNCHED]);
+		});
+
+		test.each([
+			["format", "video4", "uvc_h265", "720p"],
+			["size", "video3", "uvc_h264", "1080p"],
+		] as const)(
+			"when one without the %s of the lost one has its number",
+			async (_what, source, input_mode, resolution) => {
+				const plain = sized("PLAIN", "5-8", [["uvc_h264", H264], [720]]);
+				await onAirWith(undefined, "1080p");
+				await stop();
+				await save({ source });
+				await save({ input_mode, resolution });
+				expect(await start()).toMatchObject({ success: true });
+				await plug(main(1), plain(source === "video3" ? 3 : 4));
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual([source, ...SMALL]);
+			},
+		);
+
+		test("when one that can do the same has the number of the lost one, as it was launched", async () => {
+			await onAirWith("mjpeg", "2160p");
+			await plug(main(1), spare(3));
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...AS_LAUNCHED]);
+		});
+
+		test("when another one has the number of the lost one, and again when that is back", async () => {
+			await onAirWith("mjpeg", "2160p");
+			await plug(main(1), hdmiInput(3));
+
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video3", ...HDMI]);
+
+			await plug(main(1), hdmiInput(3), large(5));
+			expect(await engineDies()).toBe("recovered");
+			expect(asked()).toEqual(["video5", "libuvch264", undefined, "1920x1080"]);
 		});
 	});
 });

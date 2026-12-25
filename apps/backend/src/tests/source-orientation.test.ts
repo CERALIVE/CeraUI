@@ -1030,6 +1030,74 @@ describe("restoration after saving a different next-start camera", () => {
 	}
 });
 
+test("a restored stream does not turn another camera that has the number now", async () => {
+	const features = ENGINES.capable.features;
+	const devices = [pocket3()];
+	const stream = await productionStream({
+		name: "orientation-taken",
+		caps: caps(features),
+		peer: { features, devices: () => devices },
+		config: {
+			pipeline: "libuvch264",
+			source: "video1",
+			selected_video_input: "video1",
+			source_stable_id: OSMO_STABLE,
+			source_orientation: "portrait",
+			framerate: 30,
+		},
+	});
+	const { peer } = stream;
+	const starts: Record<string, unknown>[] = [];
+	peer.handleStart((params, answer) => {
+		starts.push(params);
+		answer();
+	});
+	peer.handleStop((params, reply) => {
+		peer.setFacts({
+			...vacantFacts,
+			last_end: releasedEnd(String(params?.attempt_id)),
+		});
+		reply("released");
+	});
+	const context = { context: makeRpcContext() };
+	try {
+		applyObservedEngineDevices(devices);
+		await call(streamingStartProcedure, {}, context);
+		expect(starts[0]?.source_orientation).toBe("portrait");
+		const turns = [
+			cap(1920, 1080, "30/1", MJPEG),
+			cap(1080, 1920, "30/1", MJPEG),
+		];
+		devices.splice(
+			0,
+			1,
+			engineDevice(
+				"video1",
+				"mjpeg",
+				[{ media_type: MJPEG, pipeline_kind: "mjpeg", caps: turns }],
+				"Webcam",
+				SECOND_STABLE,
+			),
+		);
+		applyObservedEngineDevices(devices);
+
+		peer.restart(crypto.randomUUID());
+		peer.setFacts(vacantFacts, false);
+		peer.useNextStream(STREAM_Y);
+		await retireLostStreamSession();
+		await runStreamRestoration({ publish: () => {} });
+		expect(starts[1]).toMatchObject({
+			input_id: "video1",
+			pipeline: "usb_mjpeg",
+		});
+		expect(starts[1]).not.toHaveProperty("source_orientation");
+	} finally {
+		await call(streamingStopProcedure, undefined, context);
+		await stream.close();
+		resetEngineDeviceCache();
+	}
+});
+
 describe("the persisted orientation follows the camera", () => {
 	beforeEach(() => {
 		previousConfig = structuredClone(getConfig());

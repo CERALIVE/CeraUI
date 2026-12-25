@@ -1,17 +1,25 @@
 import {
 	AUDIO_SOURCE_AUTO,
+	type CaptureStreamSource,
 	type SavedComposition,
 	type StreamSource,
 } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
 import { getConfig } from "../../config.ts";
+import type { ArmedStreamConfig } from "../armed-stream-marker.ts";
 import {
 	buildAutoLaunchConfig,
 	resolveAutoAsrcFromLiveState,
 	setResolvedAsrcFromStart,
 } from "../auto-audio.ts";
+import { currentStableId } from "../camera-identity.ts";
 import { defaultFetchEngineDevices } from "../capabilities.ts";
 import {
+	clampPersistedDeviceMode,
+	verifySaveDeviceMode,
+} from "../device-mode-guard.ts";
+import {
+	deriveEngineRouting,
 	engineLists,
 	expectBack,
 	getEngineDeviceCache,
@@ -259,6 +267,75 @@ export async function confirmChosenCameras(
 	return confirmed || askForCameras(config);
 }
 
+type RestorableConfig = RuntimeConfig &
+	Pick<ArmedStreamConfig, "preset_camera">;
+
+/**
+ * What a restored stream asks its camera for. The record has the format and size of the
+ * launch, and the engine refuses a Start that its camera cannot do. After a live switch they
+ * were chosen for another one (`preset_camera`). So this one gets its default format and the
+ * closest size it has, as the engine opens it for a switch. The same when another camera has
+ * the number now (not `located`), unless that one can do what the record says. The picture on
+ * air keeps its size (`locked_size`).
+ */
+function fitToCamera<T extends RestorableConfig>(
+	config: T,
+	located: boolean,
+	sources: readonly StreamSource[],
+): T {
+	const listed = sources.find(({ id }) => id === config.source);
+	// Without its formats nothing says that it cannot do what was launched.
+	if (listed?.origin !== "capture" || listed.modes.length === 0) return config;
+	const { selectedInputMode: _forTheNextStart, ...camera } = listed;
+	if (located ? hasOwnPreset(config) : canRun(camera, config)) return config;
+	const routing = deriveEngineRouting(camera.id, [camera]);
+	if (routing === undefined) return config;
+	return {
+		...config,
+		pipeline: routing.pipeline,
+		input_mode: undefined,
+		source_orientation: undefined,
+		...clampPersistedDeviceMode(
+			{
+				sourceId: camera.id,
+				resolution: config.resolution,
+				framerate: config.framerate,
+			},
+			{ sources: [camera] },
+		),
+		preset_camera: { source: camera.id, stable_id: camera.stableId },
+	};
+}
+
+/** Whether the recorded format and size were chosen for the camera that was on air. */
+function hasOwnPreset({
+	preset_camera: chosenFor,
+	source,
+	source_stable_id: stableId,
+}: RestorableConfig): boolean {
+	if (chosenFor === undefined) return true;
+	return chosenFor.stable_id === undefined || stableId === undefined
+		? chosenFor.source === source
+		: currentStableId(chosenFor.stable_id) === currentStableId(stableId);
+}
+
+function canRun(
+	camera: CaptureStreamSource,
+	{ pipeline, input_mode: inputMode, resolution, framerate }: RuntimeConfig,
+): boolean {
+	return (
+		(inputMode === undefined ||
+			camera.inputModes?.some((mode) => mode.inputMode === inputMode) ===
+				true) &&
+		deriveEngineRouting(camera.id, [camera], inputMode)?.pipeline ===
+			pipeline &&
+		verifySaveDeviceMode(
+			{ sourceId: camera.id, inputMode, resolution, framerate },
+			{ sources: [camera] },
+		).supported
+	);
+}
+
 /** Whether this launch came by itself, so nobody is there to try it again. */
 function nobodyTapped(): boolean {
 	const origin = currentLaunchOrigin();
@@ -279,7 +356,7 @@ function nobodyTapped(): boolean {
  * refused, because its stream was live: it waits for its cameras like any other launch
  * and then goes on with what is there.
  */
-export async function resolveLaunchSource<T extends RuntimeConfig>(
+export async function resolveLaunchSource<T extends RestorableConfig>(
 	config: T,
 	attemptId: string,
 ): Promise<T> {
@@ -304,8 +381,12 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const named = withLateIdentities(config);
 	const located = locateMainCamera(named, sources);
 	if (restoring)
-		// Its number can be another camera's by now, but never the engine's choice.
-		return located ?? { ...named, selected_video_input: named.source };
+		return fitToCamera(
+			// Its number can be another camera's by now, but never the engine's choice.
+			located ?? { ...named, selected_video_input: named.source },
+			located !== undefined,
+			sources,
+		);
 	const gone =
 		origin !== "set-profile" &&
 		named.source_stable_id !== undefined &&

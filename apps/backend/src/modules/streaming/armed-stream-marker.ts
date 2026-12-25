@@ -157,6 +157,13 @@ const armedStreamConfigSchema = z.object({
 	saved_picture_shape: pictureShapeSchema.optional(),
 	saved_resolution: resolutionSchema.optional(),
 	source_orientation: sourceOrientationSchema.optional(),
+	/**
+	 * The camera that the pipeline, format, size and rate above were chosen for, once a
+	 * live switch has put another one on air. A restoration fits them (`fitToCamera`).
+	 */
+	preset_camera: z
+		.object({ source: z.string(), stable_id: z.string().optional() })
+		.optional(),
 });
 export type ArmedStreamConfig = z.infer<typeof armedStreamConfigSchema>;
 
@@ -449,18 +456,28 @@ export function writeArmedStreamMarker(
 
 // A next-start save can already name another camera. Compare the acknowledged
 // selection with each running snapshot, never with the saved config.
-function mergeLiveChange<T extends Pick<ArmedStreamConfig, "source_stable_id">>(
-	snapshot: T,
-	change: Partial<LaunchedAudio>,
-) {
+function mergeLiveChange<
+	T extends Pick<
+		ArmedStreamConfig,
+		"source" | "source_stable_id" | "preset_camera"
+	>,
+>(snapshot: T, change: Partial<LaunchedAudio>) {
 	const changedCamera =
 		change.source !== undefined &&
 		(change.source_stable_id === undefined ||
 			change.source_stable_id !== snapshot.source_stable_id);
+	const { source, source_stable_id: stable_id } = snapshot;
 	return {
 		...snapshot,
 		...change,
 		...(changedCamera ? { source_orientation: undefined } : {}),
+		// An Apply that names a camera or a format chose them for the one on air. A switch
+		// changes the camera alone, as in the engine.
+		...("pipeline" in change || "input_mode" in change
+			? { preset_camera: undefined }
+			: changedCamera && source !== undefined
+				? { preset_camera: snapshot.preset_camera ?? { source, stable_id } }
+				: {}),
 	};
 }
 

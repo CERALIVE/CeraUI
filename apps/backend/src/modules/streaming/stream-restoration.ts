@@ -154,6 +154,7 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	copy("saved_picture_shape");
 	copy("saved_resolution");
 	copy("source_orientation");
+	copy("preset_camera");
 	return snapshot as ArmedStreamConfig;
 }
 
