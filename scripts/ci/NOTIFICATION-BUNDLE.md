@@ -5,11 +5,14 @@ optional argument selects another **trusted** built assets directory. The guard
 executes emitted JavaScript; do not point it at an untrusted bundle.
 
 Rolldown's parser collects complete `notifications.*` literals from backend
-production source, including constants and event/reason tables. It also covers
-the existing out-of-namespace notification `network.os.deviceBusy`. Tests and
-mocks do not define the production requirement. Computed notification template
-or concatenation families are refused: enumerate their complete keys instead.
-New non-notification-namespace emissions need an explicit scanner extension.
+production source, including constants and event/reason tables. Notices also use
+texts from `live`, `network` and `settings`, so every literal there with three or
+more segments counts too, such as `live.startFailed.source_unavailable`. That
+includes the few source-list reasons with such a key. The scan goes by the shape
+and not by the catalog, so a renamed text fails the build. Tests and mocks do not
+define the production requirement. Computed `notifications.*` template or
+concatenation families are refused: enumerate their complete keys instead. A
+notice from any other namespace needs an explicit scanner extension.
 
 For every locale in the inlang settings, the guard imports the real emitted
 namespace chunk and calls each required message with distinct placeholder values

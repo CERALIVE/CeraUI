@@ -25,6 +25,20 @@ describe('backend notification key extraction', () => {
 		]);
 	});
 
+	it('includes a notice text from another namespace, and no other dotted name', () => {
+		const source = `
+			deps.notify("video-input-reset", "live.startFailed.source_unavailable");
+			const staged = { key: "settings.updates.phase.kernelStaged" };
+			const body = "network.collision.bindMapLegacyBody";
+			const policy = ["network.nft", "connection.id", "live.", "settings.json"];
+		`;
+		expect(notificationKeys(source)).toEqual([
+			'live.startFailed.source_unavailable',
+			'network.collision.bindMapLegacyBody',
+			'settings.updates.phase.kernelStaged',
+		]);
+	});
+
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: parser fixture must contain an unevaluated template expression.
 	it.each(['const key = `notifications.${kind}`;', 'const key = "notifications." + kind;'])(
 		'refuses an unenumerable key family when source uses %s',

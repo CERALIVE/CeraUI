@@ -11,15 +11,19 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * Notices also borrow texts from other namespaces. Go by the shape, never by the catalog:
+ * a renamed text is gone from there. Two segments are not enough outside `notifications`,
+ * where `network.nft` and the like name other things.
+ */
+const NOTIFICATION_KEY =
+	/^(?:notifications\.[A-Za-z][A-Za-z0-9]*|(?:live|network|settings)(?:\.[A-Za-z]\w*){2,})$/;
+
 /** Tables and constants count too: notification keys need not occur in a call. */
 export function notificationKeys(source: string): readonly string[] {
 	const keys = new Set<string>();
 	function add(text: unknown) {
-		if (
-			typeof text === 'string' &&
-			(/^notifications\.[A-Za-z][A-Za-z0-9]*$/.test(text) || text === 'network.os.deviceBusy')
-		)
-			keys.add(text);
+		if (typeof text === 'string' && NOTIFICATION_KEY.test(text)) keys.add(text);
 	}
 	new Visitor({
 		Literal(node) {

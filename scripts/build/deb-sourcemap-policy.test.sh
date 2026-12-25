@@ -18,7 +18,8 @@ sourcemap_module="apps/frontend/vite.sourcemaps.ts"
 
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 
-# Lists a .deb payload without requiring dpkg (ar + tar are enough).
+# Lists a .deb payload without requiring dpkg (ar + tar are enough). Never pipe it
+# into a grep that stops at the first hit: a listing cut off there is an error.
 deb_payload() {
   local deb work
   deb="$(readlink -f "$1")"
@@ -27,7 +28,7 @@ deb_payload() {
   local data
   data="$(ls "$work"/data.tar.* 2>/dev/null | head -1)"
   [[ -n "$data" ]] || fail "no data.tar.* member in $deb"
-  tar tf "$data"
+  tar tf "$data" || fail "cannot list the payload of $deb"
   rm -rf "$work"
 }
 
@@ -64,7 +65,8 @@ fi
 
 shopt -s nullglob
 for deb in dist/debian/*.deb; do
-  stray="$(deb_payload "$deb" | grep -E '\.map$' | head -1 || true)"
+  payload="$(deb_payload "$deb")"
+  stray="$(grep -m1 -E '\.map$' <<<"$payload" || true)"
   [[ -z "$stray" ]] || fail "packaged .deb ships a sourcemap: $stray ($deb)"
   checked_artifact=1
 done
@@ -95,7 +97,8 @@ printf 'x' > "$work/temp/var/www/ceralive/assets/live-abc.js.map"
 
 planted=("$work"/*.deb)
 [[ ${#planted[@]} -gt 0 ]] || fail "fpm did not emit the planted-violation .deb"
-deb_payload "${planted[0]}" | grep -Eq '\.map$' \
+payload="$(deb_payload "${planted[0]}")"
+grep -Eq '\.map$' <<<"$payload" \
   || fail "the payload check failed to detect a planted .map — the gate has no teeth"
 
 if [[ "$checked_artifact" -eq 1 ]]; then

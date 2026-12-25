@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { call } from "@orpc/server";
 
+import { completionRebootGateForTest } from "../modules/system/deferred-completion-reboot.ts";
 import {
 	rebootAfterUpdate,
 	resetRebootRunner,
@@ -26,6 +27,8 @@ import {
 	setPowerCommandRunner,
 } from "../rpc/procedures/system.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
+
+await completionRebootGateForTest;
 
 function makeContext(): RPCContext {
 	const ws = {
