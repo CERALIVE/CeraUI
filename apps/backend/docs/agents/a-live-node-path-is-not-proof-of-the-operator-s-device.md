@@ -129,8 +129,8 @@ chosen one, or the launch failed.
   source was saved without an identity, does not ask.
 - **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
   (`confirmChosenCameras`, at the press and again at the launch): its last list names
-  them under their saved numbers, and no stream has ended since. That is the usual case
-  and costs nothing. A hotplug
+  them under their saved numbers, no stream has ended since, and the kernel does not say
+  otherwise. That is the usual case and costs a look at `/sys`. A hotplug
   can show CeraUI's own scan first, which knows a number and a name. An HDMI input
   there has no identity, and a second camera of one model gets the identity the first
   one had under that number (`withKnownEngineMetadata`). `engineLists` takes only rows
@@ -158,6 +158,19 @@ chosen one, or the launch failed.
   The next Start asks and waits, up to the same 2 s, for the chosen cameras the stream
   had (`isComingBack`), also when it lists something under each saved number already.
   Only one Start waits for a camera that does not come back.
+- **A listed number counts only as long as the kernel agrees** (`hasMoved`). CeraUI reads
+  the list 200 ms after a camera has its node back, and the engine takes the camera back
+  after 250 ms at the earliest. The next look is up to 5 s away. From cerastream #421 on
+  the list has a camera that a stream or a preview has just closed under the number it had
+  until then, and after that the number means the camera that took it. So when the USB port
+  of a chosen camera has a `/dev/video` number that is not the listed one, or no device any
+  more, the engine is asked, up to the same 2 s. After that its list counts.
+  - No number at the port is no contradiction: the engine has the camera open, for a
+    preview for example, or closed it a moment ago. Its list is right then, and nothing is
+    asked. Nor is the number of another input that the engine lists at that port.
+  - The camera can get its number between the lookup and the Start. `assertCamerasStay`
+    looks once more right before the Start is sent and refuses it as `source-changed`. The
+    start retry then looks the cameras up again.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
   number, the launch fails as `capture_source_unavailable` and nothing is sent. So does
   a Start whose camera the engine does not list. A profile restart does

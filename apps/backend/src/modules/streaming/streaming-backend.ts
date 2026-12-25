@@ -57,6 +57,8 @@ export interface StreamRunOptions {
 	/** The size this launch keeps, if any, and the saved choice it answers. */
 	readonly size?: HeldSize;
 	readonly assertRelaySelection?: () => void;
+	/** Refuse the Start if a camera it names has got another number since. */
+	readonly assertCamerasStay?: () => void;
 	/** Refresh only the accepted audio selection at the engine request boundary. */
 	readonly audioAtDispatch?: () => Pick<RuntimeConfig, "asrc" | "audio_inputs">;
 	/** Set-profile can change the SRT latency until the engine request is sent. */

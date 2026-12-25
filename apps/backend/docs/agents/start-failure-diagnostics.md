@@ -108,7 +108,9 @@ Six rules are load-bearing:
   attempt and observe idle first. Unknown state, another stream or operator
   Stop prevents the retry. A second change ends the attempt. The Live toast
   uses `notifications.streamStartCaptureSourceChangedFailed` directly so it
-  never claims a retry happened when the guard prevented it.
+  never claims a retry happened when the guard prevented it. CeraUI gives this cause
+  itself, before it sends the Start, when a chosen camera has got another number since the
+  launch looked it up (`assertCamerasStay`).
   Boot autostart reuses its validated settings. If the camera returns under
   another device number, the retry still requests the original input and
   may fail with `start_invalid`. It does not choose a different camera.

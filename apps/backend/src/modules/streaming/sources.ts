@@ -82,6 +82,7 @@ import type { EngineAudioDevice } from "./audio-naming.ts";
 import {
 	currentStableId,
 	deviceStableId,
+	hasOtherNumber,
 	hasTwin,
 	usbPort,
 	usbPortOfNumber,
@@ -988,6 +989,26 @@ export function engineLists(
 }
 
 /**
+ * Whether a camera has another number by now than the engine's list says. The engine can
+ * list one it has closed under the old number until its discovery has it back. From then
+ * on that number means whatever camera is on it.
+ */
+export function hasMoved(stableId: string): boolean {
+	const listed = engineDeviceCache.filter(listedByEngine);
+	return listed.some(
+		({ input_id, stable_id, physical_group_id: port }) =>
+			stable_id === currentStableId(stableId) &&
+			hasOtherNumber(
+				input_id,
+				port,
+				listed
+					.filter((other) => other.physical_group_id === port)
+					.map((other) => other.input_id),
+			),
+	);
+}
+
+/**
  * `cameraClosings` at the engine's last list that had each camera, by its identity.
  * Nothing for one that was gone after that.
  */
@@ -1263,7 +1284,7 @@ export function identifySecondCamera(
  * number. A camera that is away keeps its number, and the engine refuses it. Until the
  * engine lists a camera there, only its USB port tells whether it is another one.
  */
-function locateCamera(
+export function locateCamera(
 	saved: string,
 	stableId: string,
 	sources: readonly StreamSource[],

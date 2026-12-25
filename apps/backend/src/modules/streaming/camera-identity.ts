@@ -61,6 +61,39 @@ export function usbPortOfNumber(id: string): string | undefined {
 }
 
 /**
+ * Whether the kernel has a listed camera under another number than `id`, or no longer at
+ * all. One that the engine has open, or closed a moment ago, has no number, which says
+ * nothing against `id`. Nor does an unknown port, or one of the numbers the engine has
+ * `listed` there: a USB device can have a second input.
+ */
+export function hasOtherNumber(
+	id: string,
+	groupId: string | undefined,
+	listed: readonly string[],
+): boolean {
+	const device = groupId?.match(/^usb:(\d+-[\d.]+)$/)?.[1];
+	const number = id.slice(id.lastIndexOf("/") + 1);
+	if (device === undefined || !/^video\d+$/.test(number)) return false;
+	let names: string[];
+	try {
+		names = readdirSync(usbDevices);
+	} catch {
+		return false;
+	}
+	if (!names.includes(device)) return true;
+	const inputs = names
+		.filter((name) => name.startsWith(`${device}:`))
+		.map((name) => `${usbDevices}/${name}/video4linux`)
+		.filter((input) => existsSync(input));
+	const has = (input: string, other: string) =>
+		existsSync(`${input}/${other.slice(other.lastIndexOf("/") + 1)}`);
+	return (
+		!inputs.some((input) => has(input, number)) &&
+		inputs.some((input) => !listed.some((other) => has(input, other)))
+	);
+}
+
+/**
  * The identity a camera has now that was saved as `stableId`, possibly before
  * CeraUI met another camera with the same one (see `tellTwinsApart`).
  */
