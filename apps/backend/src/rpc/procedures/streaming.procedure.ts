@@ -158,6 +158,7 @@ import {
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
 import {
+	choiceAfterSwitch,
 	fitDeviceModeToPick,
 	fitDeviceModeToSwitch,
 } from "../../modules/streaming/persisted-mode-clamp.ts";
@@ -1908,14 +1909,13 @@ export function applySwitchInputFollow(
 	const { sources } = streamingProcedureDeps.getSourcesMessage();
 	const config = getConfig();
 	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
-	const sameCamera = stableId !== null && stableId === config.source_stable_id;
-	const inputMode = sameCamera ? config.input_mode : undefined;
+	const chosen = choiceAfterSwitch(stableId ?? undefined);
 	const routed = resolveSourceRouting(
 		inputId,
 		sources,
 		undefined,
 		undefined,
-		inputMode,
+		chosen.input_mode,
 	);
 	if (!routed.ok) {
 		logger.debug(
@@ -1927,9 +1927,9 @@ export function applySwitchInputFollow(
 
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
-	config.input_mode = inputMode;
-	// This comparison governs disk only. The running camera can differ.
-	if (!sameCamera) config.source_orientation = undefined;
+	config.input_mode = chosen.input_mode;
+	// This governs disk only. The running camera can differ.
+	config.source_orientation = chosen.source_orientation;
 	config.selected_video_input = routed.selected_video_input;
 	noteSourceSelectionWrite(inputId, sources);
 	// The engine acknowledged this input and nothing else of the switch: the pipeline

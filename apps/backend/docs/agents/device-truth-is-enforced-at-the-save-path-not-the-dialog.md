@@ -57,6 +57,9 @@ the saved size for good. A choice saved without an identity still goes by its nu
   the notice is taken back when nothing is adjusted any more. A size saved in between counts
   as the new start, and so does the size of the next stream. The stream on air keeps its size.
   It runs after `followLiveVideo`, because the clamp writes `config.json`.
+  The format goes with it: `choiceAfterSwitch` clears it for another camera and restores it
+  for one that the same stream was switched away from. A 4K camera often has 4K in MJPEG
+  only, so without its format the size from before would be adjusted again.
 
 **Fail-open is deliberate and load-bearing.** A source with no reported ladder, a
 coarse/virtual/network source, and an un-normalizable payload all PASS. Refusing on

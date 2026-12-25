@@ -4578,6 +4578,106 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			expect(getConfig()).toMatchObject({ resolution: "720p" });
 		});
 
+		describe("and back has the format from before again", () => {
+			const MJPEG_4K = { input_mode: "mjpeg", resolution: "2160p" } as const;
+			const startsAgainIn4K = async (input_id: string) => {
+				expect(getConfig()).toMatchObject({
+					...MJPEG_4K,
+					pipeline: "usb_mjpeg",
+				});
+				expect(isTold()).toBe(false);
+				await startsAgainWith(input_id, "3840x2160");
+				expect(stream.peer.starts().at(-1)?.params).toMatchObject({
+					pipeline: "usb_mjpeg",
+					input_mode: "mjpeg",
+				});
+			};
+			beforeEach(() => goLive("mjpeg", "2160p"));
+
+			test("and the other camera never gets it", async () => {
+				switchTo("video5");
+				expect(getConfig().input_mode).toBeUndefined();
+
+				switchTo("video3");
+				await startsAgainIn4K("video3");
+			});
+
+			test("over a third one", async () => {
+				for (const id of ["video4", "video5", "video3"]) switchTo(id);
+				await startsAgainIn4K("video3");
+			});
+
+			test("also under a new number", async () => {
+				switchTo("video4");
+				await plug(main(1), small(4), medium(5), large(6));
+				switchTo("video6");
+				await startsAgainIn4K("video6");
+			});
+
+			test("also with a second one of its serial, which does not get it", async () => {
+				const twin = sized(
+					"LARGE",
+					"5-9",
+					[["uvc_h264", H264], [1080]],
+					[["mjpeg", MJPEG], [2160]],
+				);
+				switchTo("video4");
+				await plug(main(1), large(3), small(4), twin(6));
+				switchTo("video6");
+				expect(getConfig().input_mode).toBeUndefined();
+
+				switchTo("video3");
+				expect(getConfig()).toMatchObject(MJPEG_4K);
+				await save({ input_mode: "uvc_h264", resolution: "1080p" });
+				switchTo("video4");
+				switchTo("video3");
+				expect(getConfig()).toMatchObject({ input_mode: "uvc_h264" });
+			});
+
+			test("but not one without an identity, which its number does not tell apart", async () => {
+				const nameless = (row: ReturnType<typeof large>) =>
+					({ ...row, stable_id: undefined }) as typeof row;
+				await stop();
+				await plug(main(1), nameless(large(3)), small(4));
+				await save({ source: "video3" });
+				await save(MJPEG_4K);
+				expect(await start()).toMatchObject({ success: true });
+				switchTo("video4");
+				await plug(main(1), nameless(medium(3)), small(4));
+
+				switchTo("video3");
+				expect(getConfig().input_mode).toBeUndefined();
+				await startsAgainWith("video3", "1920x1080");
+			});
+
+			test("each camera its own", async () => {
+				switchTo("video4");
+				await save({ input_mode: "uvc_h265" });
+				switchTo("video3");
+				expect(getConfig()).toMatchObject(MJPEG_4K);
+
+				switchTo("video4");
+				expect(getConfig()).toMatchObject({ input_mode: "uvc_h265" });
+			});
+
+			test("but not one that a pick has dropped since", async () => {
+				switchTo("video4");
+				await save({ source: "video3" });
+				switchTo("video4");
+
+				switchTo("video3");
+				expect(getConfig().input_mode).toBeUndefined();
+			});
+
+			test("but not in the next stream", async () => {
+				switchTo("video4");
+				await startsAgainWith("video4", "1280x720");
+
+				switchTo("video3");
+				expect(getConfig().input_mode).toBeUndefined();
+			});
+		});
+
 		test("and back in the next stream keeps the size of that stream", async () => {
 			await goLive(undefined, "1080p");
 			switchTo("video4");

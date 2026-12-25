@@ -926,6 +926,19 @@ describe("saving the orientation", () => {
 	}
 });
 
+test("a live switch there and back keeps the saved choice, and the other camera does not get it", async () => {
+	const second = { ...pocket3("video2"), stable_id: SECOND_STABLE };
+	const fixture = await sourceSelectionFixture(undefined, [pocket3(), second]);
+	await fixture.write({ source_orientation: "portrait" });
+	const switchTo = (active_input: string) =>
+		applySwitchInputFollow(active_input, { success: true, active_input });
+	switchTo("video2");
+	expect(getConfig().source_orientation).toBeUndefined();
+
+	switchTo("video1");
+	expect((await fixture.read()).source_orientation).toBe("portrait");
+});
+
 describe("restoration after saving a different next-start camera", () => {
 	for (const [action, target] of [
 		["switch", "video2"],
