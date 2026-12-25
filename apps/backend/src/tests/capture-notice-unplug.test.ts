@@ -969,6 +969,24 @@ describe("the saved layout is not the one that runs", () => {
 				expect(recorded).toEqual(lostEvent("RODE HDMI"));
 			});
 
+		test(`the second one that runs is lost while the engine has given its place away, also when it is plugged in again${when}`, async () => {
+			const rodeBack = usb("/dev/video11", "RODE HDMI");
+			getConfig().composition = layout(RODE);
+			launch();
+			await report([POCKET, RODE]);
+			between();
+			await report([POCKET, BRIO], rodeBack);
+			expect(names()).toEqual(["RODE HDMI"]);
+			expect(recorded).toEqual(lostEvent("RODE HDMI"));
+
+			await report([POCKET, BRIO, rodeBack]);
+			expect([...shown]).toEqual([]);
+			expect(recorded).toEqual([
+				...lostEvent("RODE HDMI"),
+				["capture_input_returned", { name: "RODE HDMI", activeCamera: false }],
+			]);
+		});
+
 		test(`a second one that went on air during the stream is lost${when}`, async () => {
 			launch();
 			await report([POCKET], RODE);

@@ -710,7 +710,7 @@
 	"live.startFailed.generic": "Failed to start stream",
 	"live.startFailed.pipeline_stall": "The input source stalled while starting. Check the source and try again.",
 	"live.startFailed.source_lost": "The selected source was disconnected. Reconnect it or choose another source, then try again.",
-	"live.startFailed.source_taken_over": "Another device is now using the connection your selected camera had. Reconnect that camera or pick the one you want, then try again.",
+	"live.startFailed.source_taken_over": "Another device is now using the connection your selected camera had. If that camera's preview is on, stop it and wait a few seconds. If not, reconnect the camera or pick the one you want. Then try again.",
 	"live.startFailed.source_unavailable": "The selected source isn't available right now. Choose another source or check its settings, then try again.",
 	"live.startFailed.srt_connect_failed": "Couldn't reach the SRT server. Check the destination and your connection, then try again.",
 	"live.startFailed.srt_connection_lost": "The SRT connection dropped before the stream could start. Trying again may help.",

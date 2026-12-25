@@ -801,7 +801,7 @@
 	"live.startFailed.generic": "启动直播失败",
 	"live.startFailed.pipeline_stall": "启动时输入源停滞。请检查输入源后重试。",
 	"live.startFailed.source_lost": "所选源已断开连接。请重新连接或选择其他源后重试。",
-	"live.startFailed.source_taken_over": "另一台设备正在占用所选摄像头原先的连接。请重新连接该摄像头或选择你想用的摄像头后重试。",
+	"live.startFailed.source_taken_over": "另一台设备正在占用所选摄像头原先的连接。如果该摄像头的预览已开启，请停止预览并等待几秒。否则，请重新连接该摄像头或选择你想用的摄像头。然后重试。",
 	"live.startFailed.source_unavailable": "所选源当前不可用。请选择其他源或检查其设置后重试。",
 	"live.startFailed.srt_connect_failed": "无法连接到 SRT 服务器。请检查目标地址和网络连接后重试。",
 	"live.startFailed.srt_connection_lost": "直播开始前 SRT 连接已断开。重试可能会有帮助。",

@@ -17,10 +17,13 @@ import {
 	getEngineDeviceCache,
 	getSourcesMessage,
 	hasMoved,
+	hasNewNumber,
 	identifySecondCamera,
 	isComingBack,
 	isNumberTaken,
 	isOnOtherPort,
+	isPickElsewhere,
+	lateIdentity,
 	locateCamera,
 	locateMainCamera,
 	locateSecondCamera,
@@ -99,6 +102,16 @@ const chosenCameras = ({
 		id === undefined || stableId === undefined ? [] : [{ id, stableId }],
 	);
 
+/** Whether another camera has the number of a chosen one that no list has named yet. */
+const isUnnamedElsewhere = ({
+	source,
+	source_stable_id,
+	composition,
+}: ChosenCameras): boolean =>
+	(source_stable_id === undefined && isPickElsewhere(source)) ||
+	(composition?.secondary_stable_id === undefined &&
+		isPickElsewhere(composition?.secondary_input_id));
+
 /**
  * Ask the engine where the chosen cameras are. One that was just closed or plugged in
  * again is there before its discovery lists it, and an idle engine tells nobody when it
@@ -132,6 +145,7 @@ async function askForCameras(
 		if (!answered && !insist) return false;
 		const listed = getSourcesMessage().sources;
 		const settled =
+			!isUnnamedElsewhere(config) &&
 			!chosen.some(({ stableId }) => hasMoved(stableId)) &&
 			(chosen.every(({ stableId }) => engineLists({ stableId }, listed)) ||
 				(there.every(({ input_id: id }) => engineLists({ id }, listed)) &&
@@ -197,9 +211,14 @@ async function askForPreviewCamera(
 	stableId: string,
 ): Promise<boolean> {
 	const until = performance.now() + LISTING_WAIT_MS;
+	let answersAll = true;
 	for (let asked = 1; ; asked++) {
 		const fresh = await tryRefreshEngineDeviceCache({
-			fetchEngineDevices: defaultFetchEngineDevices,
+			fetchEngineDevices: (current) =>
+				defaultFetchEngineDevices(current).catch((error) => {
+					answersAll = false;
+					throw error;
+				}),
 		});
 		if (
 			fresh !== undefined &&
@@ -207,7 +226,15 @@ async function askForPreviewCamera(
 			!hasOtherCamera(id, stableId)
 		)
 			return true;
-		if (asked === LISTING_ASKS || performance.now() >= until) return false;
+		if (asked === LISTING_ASKS || performance.now() >= until)
+			// The engine had the time to list a camera that is new on this number. It never lists
+			// a device whose formats it cannot read, and then its list stands, as at a Start.
+			return (
+				fresh !== undefined &&
+				answersAll &&
+				!hasNewNumber(stableId) &&
+				!hasOtherCamera(id, stableId)
+			);
 		await Bun.sleep(LISTING_PAUSE_MS);
 	}
 }
@@ -221,12 +248,14 @@ export async function confirmChosenCameras(
 	config: ChosenCameras,
 	sources: readonly StreamSource[],
 ): Promise<boolean> {
-	const confirmed = chosenCameras(config).every(
-		(camera) =>
-			!isComingBack(camera.stableId) &&
-			engineLists(camera, sources) &&
-			!isInDoubt(camera.stableId),
-	);
+	const confirmed =
+		!isUnnamedElsewhere(config) &&
+		chosenCameras(config).every(
+			(camera) =>
+				!isComingBack(camera.stableId) &&
+				engineLists(camera, sources) &&
+				!isInDoubt(camera.stableId),
+		);
 	return confirmed || askForCameras(config);
 }
 
@@ -258,7 +287,8 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const restoring = origin === "restoration";
 	const known = getSourcesMessage().sources;
 	const identified =
-		(config.source_stable_id ?? config.composition) !== undefined;
+		(config.source_stable_id ?? config.composition) !== undefined ||
+		isUnnamedElsewhere(config);
 	let answered = true;
 	if (restoring)
 		for (const { stableId } of chosenCameras(config)) expectBack(stableId);
@@ -270,11 +300,15 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 			typedStartFailure(attemptId, "connect", "engine_unavailable"),
 		);
 	const { sources } = getSourcesMessage();
-	const located = locateMainCamera(config, sources);
-	if (restoring) return located ?? config;
+	// The answer can have named a camera that was picked before a list had it.
+	const named = withLateIdentities(config);
+	const located = locateMainCamera(named, sources);
+	if (restoring)
+		// Its number can be another camera's by now, but never the engine's choice.
+		return located ?? { ...named, selected_video_input: named.source };
 	const gone =
 		origin !== "set-profile" &&
-		config.source_stable_id !== undefined &&
+		named.source_stable_id !== undefined &&
 		!engineLists({ id: located?.source }, sources);
 	if (located !== undefined && !gone) return located;
 	throw new StreamStartFailure(
@@ -290,9 +324,12 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 /** Whether a chosen camera has another number by now than `config` has for it. */
 export function camerasMoved(config: ChosenCameras): boolean {
 	const { sources } = getSourcesMessage();
-	return chosenCameras(config).some(
-		({ id, stableId }) =>
-			hasMoved(stableId) || locateCamera(id, stableId, sources) !== id,
+	return (
+		isUnnamedElsewhere(config) ||
+		chosenCameras(withLateIdentities(config)).some(
+			({ id, stableId }) =>
+				hasMoved(stableId) || locateCamera(id, stableId, sources) !== id,
+		)
 	);
 }
 
@@ -309,10 +346,11 @@ export function resolveLaunchComposition(
 	mainId: string | undefined,
 ): SavedComposition | undefined {
 	const { sources } = getSourcesMessage();
+	const found = locateSecondCamera(composition, sources);
 	const located =
-		composition.secondary_stable_id === undefined
-			? identifySecondCamera(composition, sources)
-			: locateSecondCamera(composition, sources);
+		found && found.secondary_stable_id === undefined
+			? identifySecondCamera(found, sources)
+			: found;
 	const id = located?.secondary_input_id;
 	return nobodyTapped() && (id === mainId || secondCameraRefused())
 		? undefined
@@ -321,25 +359,22 @@ export function resolveLaunchComposition(
 
 /**
  * What a launch runs, for the stream's record. A camera picked before a list named it
- * can have got its identity since the launch took its settings (`completePicks`). The
- * saved choice has it then, and counts while it still means the camera on that number.
+ * can have got its identity since the launch took its settings (`completePicks`), also
+ * when the operator has chosen another one for the next stream meanwhile.
  */
 export function withLateIdentities<T extends ChosenCameras>(running: T): T {
-	const { source, source_stable_id, composition: saved } = getConfig();
-	const { composition } = running;
+	const { source, source_stable_id, composition } = running;
 	return {
 		...running,
-		...(running.source === source && {
-			source_stable_id: running.source_stable_id ?? source_stable_id,
+		source_stable_id: source_stable_id ?? lateIdentity(source),
+		...(composition && {
+			composition: {
+				...composition,
+				secondary_stable_id:
+					composition.secondary_stable_id ??
+					lateIdentity(composition.secondary_input_id),
+			},
 		}),
-		...(composition !== undefined &&
-			composition.secondary_input_id === saved?.secondary_input_id && {
-				composition: {
-					...composition,
-					secondary_stable_id:
-						composition.secondary_stable_id ?? saved.secondary_stable_id,
-				},
-			}),
 	};
 }
 

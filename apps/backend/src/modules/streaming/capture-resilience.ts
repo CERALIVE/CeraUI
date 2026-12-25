@@ -16,6 +16,7 @@ import {
 	runningSize,
 } from "./armed-stream-marker.ts";
 import { currentStableId, isSameCamera } from "./camera-identity.ts";
+import { captureWritePending } from "./config-change-staging.ts";
 import { cameraLists, getSourcesMessage, noteCameraInUse } from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
@@ -371,15 +372,19 @@ function goneSecondCamera(
 			isSameCamera(secondId, camera?.stableId),
 		) ?? unnamedCamera(number, sources, layout);
 	if (only === undefined || second === undefined) return second;
-	// Plugged in again. It can be for the next stream only, but the engine does not wait
-	// for a camera that this one never had.
+	// Plugged in again. It can be for the next stream only. Then the record of the launch
+	// does not have it, and the engine does not wait for it. The engine names each camera of
+	// a layout, on air or not, until another one gets its place. After that it does not put
+	// this one back on air.
 	const isOnAir = live.some((id) =>
 		isSameCamera(secondId, cameraFor(id, sources)?.stableId),
 	);
-	const isAwaited =
+	// During a live change it can already run the new layout, and the record has the old one.
+	const wasOnAir =
+		(runningSize()?.composition !== undefined && !captureWritePending()) ||
 		isWaitedFor(second, waiting) ||
 		waiting.some(({ input_id }) => isSameCamera(secondId, input_id));
-	return isAwaited && !isOnAir ? second : undefined;
+	return wasOnAir && !isOnAir ? second : undefined;
 }
 
 function longStandby(): void {

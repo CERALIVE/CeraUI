@@ -801,7 +801,7 @@
 	"live.startFailed.generic": "ストリームの開始に失敗しました",
 	"live.startFailed.pipeline_stall": "開始時に入力ソースが停止しました。ソースを確認してもう一度お試しください。",
 	"live.startFailed.source_lost": "選択したソースが切断されました。再接続するか、別のソースを選択してから、もう一度お試しください。",
-	"live.startFailed.source_taken_over": "選択したカメラが使っていた接続を、別の機器が使用しています。そのカメラを接続し直すか、使いたいカメラを選んでから、もう一度お試しください。",
+	"live.startFailed.source_taken_over": "選択したカメラが使っていた接続を、別の機器が使用しています。そのカメラのプレビューがオンの場合は、停止して数秒待ってください。オフの場合は、カメラを接続し直すか、使いたいカメラを選んでください。その後、もう一度お試しください。",
 	"live.startFailed.source_unavailable": "選択したソースは現在利用できません。別のソースを選択するか、設定を確認してから、もう一度お試しください。",
 	"live.startFailed.srt_connect_failed": "SRTサーバーに接続できませんでした。宛先と接続を確認して、もう一度お試しください。",
 	"live.startFailed.srt_connection_lost": "開始前にSRT接続が切断されました。再試行すると解決する場合があります。",

@@ -65,15 +65,28 @@ reports the one outcome a bare id cannot express:
 - **A pick the list cannot name yet gets its identity from the next one that can**
   (`identifyPick`, `completePicks`): the engine did not answer, or had not listed the
   camera. This covers the source, also by a live switch, and the second camera of a
-  layout. It holds only for picks since CeraUI started, and it ends when a hotplug
-  shows the number gone, because another camera can have it after that. A camera that
-  the engine uses is gone from CeraUI's own scan too, for example when its preview
-  opens. So the engine's answer to that scan may still name it (`publishHotplug`). A
+  layout. It holds only for picks since CeraUI started, and it ends when the camera is
+  unplugged, because another one can have the number after that. A camera that the engine
+  uses is gone from CeraUI's own scan too, for example when its preview opens. So the pick
+  remembers which USB device had the number (`LatePick`). While that is plugged in, any
+  later answer of the engine may name the camera, but only with a row for that USB device
+  (`identityOfPick`). The number can be another one by then, when the kernel has it on that
+  USB device too: the list can still have the camera that was in that port before.
+  When the USB device is not known, only the answer to that scan may (`publishHotplug`). A
   selection saved earlier without an identity stays without one. If the camera is on
   air already, the running stream's record gets the identity as well
   (`identifyLiveCamera`), so a restoration does not open what has its number by then. A
   launch that is under way when the list comes has no record yet. It takes the identity
-  from the saved choice when it makes one (`withLateIdentities`).
+  from the pick when it makes one (`withLateIdentities`), not from the saved choice: that
+  can be another camera for the next stream by then. The camera streamed last gets it too,
+  during the launch or the stream. Without it the source list has no Lost row for that
+  camera once another one has its number.
+- **Until it has a name, a picked camera never means another one on its number**
+  (`isPickElsewhere`), as long as it is plugged in. A Start, also one that nobody tapped,
+  asks the engine for up to 2 s and then uses the new number, or is refused as
+  `source_taken_over`. A preview is refused right away: the next list names the camera.
+  Once it is unplugged, its number means the camera that has it, as in the source list,
+  where that one is shown as chosen.
 - **`SOURCE_TAKEN_OVER_ERROR` is distinct from `SOURCE_LOST_ERROR`** — the path
   resolves fine, it just no longer names the operator's camera. Keyed operator
   copy: `live.startFailed.source_taken_over` (10 locales).
@@ -87,6 +100,9 @@ reports the one outcome a bare id cannot express:
   (`isOnOtherPort`): the scan cannot tell two cameras of one model. Once the engine lists
   the chosen one, under whatever number, the preview opens there. It is not refused
   right away: the page does not dial again by itself for a camera that was never lost.
+  Some USB devices are never in the engine's list, because it cannot read their formats.
+  When one of them has the number, the engine's list stands after those 2 s, as at a Start:
+  it has answered every question and still has the camera there.
   The "resolves, never rejects" contract is otherwise unchanged — a true
   unplug still passes through so the ENGINE authors the reason.
 - **The periodic signal recheck reconciles too**, and that is load-bearing rather
@@ -133,7 +149,8 @@ chosen one, or the launch failed.
   a newer scan overtook is asked for again. Without an answer the launch fails as
   `engine_unavailable`, which the start retry repeats; a restoration asks on for the
   2 s below and then goes by the last known list. Only a launch without a layout, whose
-  source was saved without an identity, does not ask.
+  source was saved without an identity, does not ask, unless another camera has the number
+  of that pick (`isPickElsewhere`).
 - **A tapped Start asks too, unless the engine has confirmed the chosen cameras**
   (`confirmChosenCameras`, at the press and again at the launch): its last list names
   them under their saved numbers, no stream has ended since, and the kernel does not say
@@ -211,8 +228,9 @@ chosen one, or the launch failed.
   [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
 - **A restoration waits like that and is never refused.** An engine that failed has closed
   the cameras too, so they can have traded numbers. After the 2 s it goes on with what is
-  there: its stream was live, so the camera that has the number may take over. The saved
-  choice does not change. It does not wait for a camera the engine no longer listed during
+  there: its stream was live, so the camera that has the number may take over. It names
+  that number also when an older CeraUI started the stream without one, or the engine would
+  open the first camera it has. The saved choice does not change. It does not wait for a camera the engine no longer listed during
   the stream. When CeraUI started again as well, it does not know that and waits for each
   camera in the marker (`expectBack`).
 - **A profile change does not stop a stream whose chosen source is away**
