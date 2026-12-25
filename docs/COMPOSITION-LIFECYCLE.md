@@ -124,7 +124,7 @@ and the restoration marker carry it with no field of their own.
 - `locateSecondCamera` answers with the camera's number now. Every Start (at the
   press, and again in `startStream` for every origin) and every live layout-only
   edit goes through it. A launch nobody pressed asks the engine for its camera list
-  first
+  first, and a pressed one does when the engine has not confirmed the cameras
   ([contract](../apps/backend/docs/agents/a-live-node-path-is-not-proof-of-the-operator-s-device.md#every-launch-looks-its-cameras-up-again-partial--host-tested-no-board)).
   The source refresh also writes the new number into the saved composition, in place,
   so `composition_revision` stands and an edit already under way is not refused as

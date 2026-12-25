@@ -50,6 +50,13 @@ export function currentStableId(stableId: string): string {
 	return port === undefined ? stableId : `${stableId}@${port}`;
 }
 
+/** Whether CeraUI has met two cameras that report the identity behind this one. */
+export function hasTwin(stableId: string): boolean {
+	return Object.keys(getConfig().twin_cameras ?? {}).some((id) =>
+		stableId.startsWith(`${id}@`),
+	);
+}
+
 /**
  * The identity of a listed camera; none for one with a twin on an unknown port. A
  * camera pulled from a stream is still listed for some seconds, on the port it had.

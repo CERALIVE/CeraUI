@@ -33,6 +33,7 @@ import {
 } from "../modules/streaming/capture-resilience.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
+import { deriveKind } from "../modules/streaming/devices.ts";
 import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import * as sources from "../modules/streaming/sources.ts";
 import * as srtla from "../modules/streaming/srtla.ts";
@@ -169,7 +170,7 @@ async function plugWhileEngineLists(
 			device_path,
 			display_name,
 			media_class: "video",
-			kind: "usb",
+			kind: deriveKind(display_name),
 		})),
 		{
 			fetchEngineDevices: async () => {
@@ -1423,10 +1424,15 @@ test("without the engine's word on two cameras with one identity, neither is pic
 	await plug(main(1), inset(2));
 	expect(await save({ source: "video1" })).toMatchObject({ success: true });
 	await plugWhileEngineLists(undefined, [mainTwin(3), inset(2), main(6)]);
+	const asked = engineGivesNoList();
 
 	expect(await start()).toMatchObject({ success: false });
 	expect(mainOnAir).toEqual([]);
 	expect(await source()).toBe("video1");
+
+	asked.mockRestore();
+	expect(await start()).toMatchObject({ success: true });
+	expect(mainOnAir).toEqual(["MAIN"]);
 });
 
 test("cameras seen since do not make CeraUI forget a twin", async () => {
@@ -1550,4 +1556,342 @@ test("a layout saved by an older CeraUI follows its camera once a stream has sho
 	await stop();
 	expect(await start()).toMatchObject({ success: true });
 	expect(onAir).toEqual(["INSET", "INSET", "INSET"]);
+});
+
+/** The numbers the engine was asked to open as the main camera. */
+const opened = () => stream.peer.starts().map(({ params }) => params?.input_id);
+const hdmi = (number: number) =>
+	engineDevice(
+		`video${number}`,
+		"hdmi",
+		OSMO_MODES,
+		"HDMI Input",
+		"port:platform:fdee0000.hdmi-controller",
+	);
+const pocket = camera("Osmo Pocket 3", "5-6", "LEFT");
+const otherPocket = camera("Osmo Pocket 3", "5-7", "RIGHT");
+/** Some models report one serial for every unit. */
+const pocketTwin = camera("Osmo Pocket 3", "5-8", "LEFT");
+
+// CeraUI's own scan sees a number and a name, and can be ahead of the engine.
+describe("something else has the main camera's old number and the engine has not said so", () => {
+	const INHERITORS = {
+		"an HDMI input": hdmi,
+		"a camera of the same model": otherPocket,
+		"a camera of another model": other,
+	};
+	const BEFORE: Record<
+		string,
+		(inheritor: typeof hdmi) => typeof plugged | undefined
+	> = {
+		"the engine was away": () => undefined,
+		"the engine listed nothing yet": () => [],
+		"the engine listed the chosen one first": () => [pocket(6)],
+		"the engine listed the other one first": (inheritor) => [inheritor(1)],
+	};
+	beforeEach(async () => {
+		await save({ composition: null });
+		await plug(pocket(1));
+		expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	});
+
+	describe.each(Object.entries(INHERITORS))("%s", (_who, inheritor) => {
+		test.each(Object.entries(BEFORE))(
+			"a tapped Start opens the chosen one under its new number: %s",
+			async (_when, listed) => {
+				await plugWhileEngineLists(listed(inheritor), [
+					inheritor(1),
+					pocket(6),
+				]);
+
+				expect(await start()).toMatchObject({ success: true });
+				expect(opened()).toEqual(["video6"]);
+			},
+		);
+
+		test("a tapped Start is refused while the chosen one is away", async () => {
+			await plugWhileEngineLists(undefined, [inheritor(1)]);
+
+			expect(await start()).toMatchObject({ success: false });
+			expect(opened()).toEqual([]);
+			expect(await source()).toBe("video1");
+		});
+
+		test("a tapped Start is refused when that happens before the launch and the engine lists neither", async () => {
+			const prepared = await preparation.prepareSrtlaIpAddresses("");
+			spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementationOnce(
+				async () => {
+					await plugWhileEngineLists([], [inheritor(1)]);
+					return prepared;
+				},
+			);
+			spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+				devices: [],
+			} as never);
+			spyOn(Bun, "sleep").mockResolvedValue(undefined);
+
+			expect(await start()).toMatchObject({
+				success: false,
+				failure: { class: "capture_source_unavailable" },
+			});
+			expect(opened()).toEqual([]);
+		});
+
+		test("a tapped Start is refused when that happens before the launch", async () => {
+			const prepared = await preparation.prepareSrtlaIpAddresses("");
+			spyOn(preparation, "prepareSrtlaIpAddresses").mockImplementationOnce(
+				async () => {
+					await plugWhileEngineLists(undefined, [inheritor(1)]);
+					return prepared;
+				},
+			);
+
+			expect(await start()).toMatchObject({
+				success: false,
+				failure: { class: "capture_source_unavailable" },
+			});
+			expect(opened()).toEqual([]);
+		});
+	});
+
+	test("nothing is sent while the engine does not say which camera it is, and CeraUI asks again", async () => {
+		await plugWhileEngineLists(undefined, [otherPocket(1), pocket(6)]);
+		const asked = engineGivesNoList();
+		// At the tap and at the launch. Then the retry asks.
+		asked.mockRejectedValueOnce(new Error("no answer"));
+		asked.mockRejectedValueOnce(new Error("no answer"));
+		asked.mockResolvedValue({ devices: plugged } as never);
+		const retry = { ...DEFAULT_START_RETRY_POLICY, baseDelayMs: 1 };
+		Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
+
+		try {
+			expect(await start()).toMatchObject({ success: true });
+		} finally {
+			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
+		}
+		expect(asked).toHaveBeenCalledTimes(3);
+		expect(opened()).toEqual(["video6"]);
+	});
+
+	test("the chosen one goes on air when it has its own number", async () => {
+		await plugWhileEngineLists(undefined, [pocket(1)]);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video1"]);
+	});
+
+	test("a twin the engine lists first does not become the chosen one", async () => {
+		await plugWhileEngineLists([pocketTwin(3)], [pocketTwin(3), pocket(1)]);
+
+		expect(previewOf("video1")).toBe("video1");
+		expect(await source()).toBe("video1");
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video1"]);
+		await stop();
+		await plug(pocketTwin(3), pocket(1));
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video1", "video1"]);
+	});
+});
+
+// A camera that was just closed or plugged in again is in CeraUI's scan before it is
+// in the engine's list.
+describe("the engine lists the chosen camera a moment later", () => {
+	const lists = (...answers: (typeof plugged)[]) => {
+		const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+		for (const devices of answers)
+			asked.mockResolvedValueOnce({ devices } as never);
+		return asked;
+	};
+	/** The time between two questions, which the tests do not wait for. */
+	let pauses: { mock: { calls: unknown[][] } };
+	beforeEach(async () => {
+		await save({ composition: null });
+		await plug(pocket(6));
+		await plug(pocket(1));
+		expect(await save({ source: "video1" })).toMatchObject({ success: true });
+		pauses = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	});
+
+	test.each([
+		["under its number", 1],
+		["under a number it had before", 6],
+		["under a new number", 3],
+	])("a tapped Start opens it %s", async (_where, number) => {
+		await plugWhileEngineLists([], [pocket(number)]);
+		lists([], []);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual([`video${number}`]);
+	});
+
+	test("a tapped Start opens it under a new number while another one has the old one", async () => {
+		const early = [otherPocket(1)];
+		await plugWhileEngineLists(early, [otherPocket(1), pocket(3)]);
+		lists(early, early);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video3"]);
+	});
+
+	test("an automatic start opens it", async () => {
+		await plugWhileEngineLists([], [pocket(1)]);
+		lists([], []);
+
+		await autoStartStream();
+		expect(opened()).toEqual(["video1"]);
+	});
+
+	test("a tapped Start is refused when that does not happen, and nothing opens", async () => {
+		await plugWhileEngineLists([], [otherPocket(1)]);
+		const asked = spyOn(
+			capabilities,
+			"defaultFetchEngineDevices",
+		).mockResolvedValue({ devices: [] } as never);
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(opened()).toEqual([]);
+		expect(asked.mock.calls.length).toBeLessThan(20);
+	});
+
+	test.each([
+		["it is not plugged in", () => []],
+		["another one is there", () => [otherPocket(1)]],
+	])("a tapped Start does not wait when %s", async (_what, cameras) => {
+		await plugWhileEngineLists([], cameras());
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(opened()).toEqual([]);
+		expect(pauses.mock.calls).toEqual([]);
+	});
+
+	test("a tapped Start opens it also when CeraUI's own scan has another name for it", async () => {
+		const scanned = camera("Osmo Pocket 3: Osmo Pocket 3", "5-6", "LEFT");
+		await plugWhileEngineLists([], [scanned(1)]);
+		lists([], []);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video1"]);
+	});
+
+	test("a tapped Start does not wait for the second device of the chosen camera, which the engine never lists", async () => {
+		await plugWhileEngineLists([], [pocket(3), pocket(4)]);
+		lists([pocket(3)]);
+
+		expect(await start()).toMatchObject({ success: true });
+		expect(opened()).toEqual(["video3"]);
+		expect(pauses.mock.calls).toEqual([]);
+	});
+
+	test("a tapped Start does not wait for a device that the engine never lists", async () => {
+		await plugWhileEngineLists([], [camera("video decoder", "none")(9)]);
+		lists([]);
+
+		expect(await start()).toMatchObject({ success: false });
+		expect(pauses.mock.calls).toEqual([]);
+	});
+});
+
+test("a stream that restarts for a new profile has the second camera that the engine does not list yet after it was closed", async () => {
+	expect(await start()).toMatchObject({ success: true });
+	spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValueOnce({
+		devices: [main(1)],
+	} as never);
+
+	expect(await switchProfile()).toBe("applied");
+	expect(onAir).toEqual(["INSET", "INSET"]);
+	mainIsLive();
+	expect([...shown.values()]).toEqual([]);
+});
+
+test("a tapped Start has the second camera that the engine lists a moment later under another number", async () => {
+	await plug(main(1), inset(5));
+	await plug(main(1), inset(2));
+	await plugWhileEngineLists([main(1)], [main(1), inset(5)]);
+	spyOn(Bun, "sleep").mockResolvedValue(undefined);
+	const asked = spyOn(capabilities, "defaultFetchEngineDevices");
+	const early = { devices: [main(1)] } as never;
+	asked.mockResolvedValueOnce(early).mockResolvedValueOnce(early);
+
+	expect(await start()).toMatchObject({ success: true });
+	expect(onAir).toEqual(["INSET"]);
+});
+
+test("a tapped Start asks the engine about the second camera too", async () => {
+	await plugWhileEngineLists([main(1)], [main(1), hdmi(2), inset(5)]);
+
+	expect(await start()).toMatchObject({ success: true });
+	expect(onAir).toEqual(["INSET"]);
+});
+
+describe("the engine lists a camera without an identity on the main one's old number", () => {
+	const nameless = (row: ReturnType<typeof main>) => {
+		const { stable_id: _none, ...rest } = row;
+		return rest as typeof row;
+	};
+	const portless = (row: ReturnType<typeof main>) => {
+		const { physical_group_id: _none, ...rest } = row;
+		return rest as typeof row;
+	};
+	const starts = {
+		"a tapped Start": async () => void (await start()),
+		"an automatic start": async () => {
+			const { ended, giveUp } = await automaticStart();
+			giveUp();
+			await ended;
+		},
+	};
+	beforeEach(async () => {
+		await save({ composition: null });
+		await plug(pocket(1));
+		expect(await save({ source: "video1" })).toMatchObject({ success: true });
+	});
+
+	describe.each(Object.entries(starts))("%s", (_how, begin) => {
+		test("opens the chosen one where it is", async () => {
+			await plug(nameless(other(1)), pocket(6));
+			await begin();
+			expect(opened()).toEqual(["video6"]);
+		});
+
+		test.each([
+			["another model", () => [nameless(other(1))]],
+			[
+				"another model on the same USB port",
+				() => [nameless(camera("OTHER", "5-6")(1))],
+			],
+			["the same model on another USB port", () => [nameless(otherPocket(1))]],
+		])("does not open %s", async (_what, cameras) => {
+			await plug(...cameras());
+			await begin();
+			expect(opened()).toEqual([]);
+		});
+
+		test("opens the chosen one that lost its identity", async () => {
+			await plug(nameless(pocket(1)));
+			await begin();
+			expect(opened()).toEqual(["video1"]);
+		});
+
+		test("opens it also when the engine numbers two of one model", async () => {
+			const numbered = camera("Osmo Pocket 3 #1", "5-6", "LEFT");
+			await plug(nameless(numbered(1)), otherPocket(3));
+			await begin();
+			expect(opened()).toEqual(["video1"]);
+		});
+
+		test("does not open one of two with one serial whose USB port is not known", async () => {
+			await plug(pocket(1), pocketTwin(3));
+			await plug(portless(pocketTwin(1)));
+			await begin();
+			expect(opened()).toEqual([]);
+		});
+
+		test("opens the chosen one beside such a twin", async () => {
+			await plug(pocket(1), pocketTwin(3));
+			await plug(portless(pocketTwin(1)), pocket(6));
+			await begin();
+			expect(opened()).toEqual(["video6"]);
+		});
+	});
 });

@@ -215,7 +215,10 @@ import {
 	getConfiguredEngine,
 	getStreamingBackend,
 } from "../../modules/streaming/streaming-engine.ts";
-import { resolveLaunchComposition } from "../../modules/streaming/streamloop/launch-config.ts";
+import {
+	confirmChosenCameras,
+	resolveLaunchComposition,
+} from "../../modules/streaming/streamloop/launch-config.ts";
 import { AUDIO_SOURCE_PROBE_FAILED } from "../../modules/streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../../modules/streaming/streamloop.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
@@ -381,6 +384,10 @@ export const streamingStartProcedure = authedProcedure
 
 				for (const field of STAGED_INPUT_FIELDS) delete applied[field];
 				delete applied.video_passthrough;
+				await confirmChosenCameras(
+					getConfig(),
+					streamingProcedureDeps.getSourcesMessage().sources,
+				);
 				const saved = structuredClone(getConfig());
 				const selection = getSourceSelectionTokens().selection;
 				const bootstrap = routingUnset(saved) ? soleCapture() : undefined;
