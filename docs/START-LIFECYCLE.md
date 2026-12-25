@@ -569,6 +569,18 @@ orchestrator is `idle` or `reconciling`. If reconciliation adopts a live stream,
 the duplicate returns `busy`. An operator Stop ends these waits without lowering
 recovery.
 
+**An automatic Start waits for the saved main camera** (`waitForMainCamera`), because a
+USB camera can come up after CeraUI at boot and nobody is there to press Start again.
+It listens to every new device list (`onDeviceList`) for at most
+`AUTOSTART_CAMERA_TIMEOUT` (60 s), and checks the links again afterwards. A list that
+names the camera ends the wait, so does one after the operator picked a source that
+is there. When the time is up, the launch goes ahead and is refused as
+`capture_source_unavailable`, with its usual notification and event, or as
+`engine_unavailable` when the engine never gave a list. Another camera is never used.
+A source that was saved without an identity is not waited for, and neither is the
+second camera of a layout: the stream starts without it and says so. Host-tested, not
+board-qualified.
+
 **`status.automatic_start_pending`** tells clients that an eligible automatic Start
 is waiting. It is an optional boolean, separate from `stream_lifecycle`, and says
 nothing about engine state. Full status snapshots carry the current value, and later

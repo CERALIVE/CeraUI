@@ -19,6 +19,7 @@ import type {
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
+import { AUTOSTART_CAMERA_TIMEOUT } from "../helpers/timing-constants.ts";
 import { getConfig, getConfigFilePath, saveConfig } from "../modules/config.ts";
 import {
 	handleSetProfile,
@@ -32,7 +33,9 @@ import {
 } from "../modules/streaming/capture-resilience.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { readInflightMarker } from "../modules/streaming/config-change-staging.ts";
+import { automaticStartPending } from "../modules/streaming/operator-stop-intent.ts";
 import * as sources from "../modules/streaming/sources.ts";
+import * as srtla from "../modules/streaming/srtla.ts";
 import { DEFAULT_START_RETRY_POLICY } from "../modules/streaming/start-failure-taxonomy.ts";
 import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
 import {
@@ -597,12 +600,36 @@ test("a restored layout has its second camera, also beside a main camera without
 	expect(onAir).toEqual(["INSET", "INSET"]);
 });
 
+/**
+ * An automatic start, up to its end or to where it waits for the main camera. Then
+ * `giveUp` lets the time for that run out.
+ */
+async function automaticStart() {
+	const waits = Promise.withResolvers<() => void>();
+	const schedule = globalThis.setTimeout;
+	using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+		run: () => void,
+		ms?: number,
+	) => {
+		if (ms === AUTOSTART_CAMERA_TIMEOUT) waits.resolve(run);
+		return schedule(run, ms);
+	}) as typeof setTimeout);
+	const ended = autoStartStream();
+	const giveUp = await Promise.race([waits.promise, ended]);
+	return { ended, giveUp: () => giveUp?.() };
+}
+const engineGivesNoList = () =>
+	spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValue(
+		new Error("no answer"),
+	);
+const REFUSED = "notifications.streamStartCaptureSourceUnavailableFailed";
+/** What the operator was told about a start, without the notices about links. */
+const startNotices = () =>
+	stream.notices.flatMap(([, key]) =>
+		key?.startsWith("notifications.stream") ? [key] : [],
+	);
+
 describe("an automatic start that comes before CeraUI has the camera list", () => {
-	const engineGivesNoList = () =>
-		spyOn(capabilities, "defaultFetchEngineDevices").mockRejectedValue(
-			new Error("no answer"),
-		);
-	const REFUSED = "notifications.streamStartCaptureSourceUnavailableFailed";
 	beforeEach(ceraUiRestarts);
 
 	test("opens the chosen cameras under the numbers they have now", async () => {
@@ -612,15 +639,6 @@ describe("an automatic start that comes before CeraUI has the camera list", () =
 		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
 	});
 
-	test("does not open the camera that has the main one's number while that is away", async () => {
-		plugged = [other(1), inset(2)];
-
-		await autoStartStream();
-		expect(mainOnAir).toEqual([]);
-		expect(await source()).toBe("video1");
-		expect(stream.notices.map(([, key]) => key)).toContain(REFUSED);
-	});
-
 	test("sends nothing while the engine does not say which camera is where, and asks again", async () => {
 		plugged = [other(1), main(2), inset(6)];
 		const asked = engineGivesNoList();
@@ -628,13 +646,14 @@ describe("an automatic start that comes before CeraUI has the camera list", () =
 		Object.assign(streamSessionProductionDeps, { retryPolicy: retry });
 
 		try {
+			const { ended, giveUp } = await automaticStart();
 			asked.mockRejectedValueOnce(new Error("no answer"));
 			asked.mockResolvedValue({ devices: plugged } as never);
-			await autoStartStream();
+			giveUp();
+			await ended;
 		} finally {
 			Object.assign(streamSessionProductionDeps, { retryPolicy: undefined });
 		}
-		expect(asked).toHaveBeenCalledTimes(2);
 		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
 	});
 
@@ -649,12 +668,128 @@ describe("an automatic start that comes before CeraUI has the camera list", () =
 	});
 });
 
-describe("a profile changed while the main camera is away", () => {
-	const AWAY = {
-		"its number is free": () => [inset(2)],
-		"another camera has its number": () => [other(1), inset(2)],
-	};
+const AWAY = {
+	"its number is free": () => [inset(2)],
+	"another camera has its number": () => [other(1), inset(2)],
+};
 
+describe("an automatic start that comes before the main camera", () => {
+	// It was on air before, so CeraUI lists it as lost while it is away.
+	beforeEach(async () => {
+		const { stable_id: stableId } = main(1);
+		sources.noteStreamedSourceCommitted({ sourceId: "video1", stableId });
+		await ceraUiRestarts();
+	});
+
+	describe.each(Object.entries(AWAY))("%s", (_who, cameras) => {
+		beforeEach(() => plug(...cameras()));
+
+		test("waits, and starts when the camera is there", async () => {
+			const { ended } = await automaticStart();
+			expect(automaticStartPending()).toBe(true);
+			await plug(...cameras());
+			expect(stream.peer.starts()).toEqual([]);
+
+			await plug(...cameras(), main(6));
+			await ended;
+			expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+			expect(startNotices()).toEqual([]);
+			expect(automaticStartPending()).toBe(false);
+		});
+
+		test("gives up after a while, sends nothing and says so", async () => {
+			const { ended, giveUp } = await automaticStart();
+			giveUp();
+			await ended;
+
+			expect(stream.peer.starts()).toEqual([]);
+			expect(startNotices()).toEqual([REFUSED]);
+			expect(await source()).toBe("video1");
+			expect(automaticStartPending()).toBe(false);
+			await plug(...cameras(), main(6));
+			expect(mainOnAir).toEqual([]);
+		});
+
+		test("does not start after a Stop", async () => {
+			const { ended } = await automaticStart();
+			await stop();
+			await ended;
+			await plug(...cameras(), main(6));
+
+			expect(stream.peer.starts()).toEqual([]);
+			expect(startNotices()).toEqual([]);
+		});
+	});
+
+	test("leaves a camera that was saved without an identity to the engine", async () => {
+		await plug({ ...main(1), stable_id: undefined } as never, inset(2));
+		await save({ source: "video1" });
+		await plug(inset(2));
+
+		await autoStartStream();
+		expect(stream.peer.starts()).toHaveLength(1);
+	});
+
+	test("waits while a camera that looks the same has its number", async () => {
+		await plug(main(1), inset(2), mainTwin(3));
+		await ceraUiRestarts();
+		await plug(mainTwin(1), inset(2));
+
+		const { ended } = await automaticStart();
+		await plug(mainTwin(1), inset(2), main(6));
+		await ended;
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+
+	test("waits for the engine, whose list names the camera", async () => {
+		engineGivesNoList();
+		const { ended } = await automaticStart();
+		await plugWhileEngineLists(undefined, [main(1), inset(2)]);
+		expect(stream.peer.starts()).toEqual([]);
+
+		spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+			devices: plugged,
+		} as never);
+		await plug(main(1), inset(2));
+		await ended;
+		expect(mainOnAir).toEqual(["MAIN"]);
+	});
+
+	test("looks for a connection again when the last one was lost meanwhile", async () => {
+		await plug(inset(2));
+		const { ended } = await automaticStart();
+		spyOn(srtla, "genSrtlaIpList").mockReturnValueOnce([]);
+		await plug(main(1), inset(2));
+
+		await ended;
+		expect(stream.peer.starts()).toEqual([]);
+		expect(automaticStartPending()).toBe(true);
+	});
+
+	test("starts with the camera the operator chooses meanwhile", async () => {
+		await plug(other(4), inset(2));
+		const { ended } = await automaticStart();
+		await save({ source: "video4" });
+		await plug(other(4), inset(2));
+
+		await ended;
+		expect(mainOnAir).toEqual(["OTHER"]);
+	});
+
+	test("leaves a stream alone that the operator started meanwhile", async () => {
+		await plug(other(4), inset(2));
+		const { ended } = await automaticStart();
+		await save({ source: "video4" });
+		expect(await start()).toMatchObject({ success: true });
+		await plug(other(4), inset(2), main(6));
+
+		await ended;
+		expect(mainOnAir).toEqual(["OTHER"]);
+		expect(startNotices()).toEqual([]);
+	});
+});
+
+describe("a profile changed while the main camera is away", () => {
 	test.each(Object.entries(AWAY))(
 		"leaves the running stream alone and waits for the next Start: %s",
 		async (_who, cameras) => {

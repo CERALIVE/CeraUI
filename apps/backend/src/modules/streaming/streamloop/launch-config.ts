@@ -11,6 +11,7 @@ import {
 	identifySecondCamera,
 	locateMainCamera,
 	locateSecondCamera,
+	SOURCE_LOST_ERROR,
 	SOURCE_TAKEN_OVER_ERROR,
 	tryRefreshEngineDeviceCache,
 } from "../sources.ts";
@@ -65,8 +66,9 @@ async function refreshLaunchCameras(): Promise<boolean> {
  * an engine restart, and CeraUI's own scan sees numbers but not cameras. So it asks
  * the engine first. The second camera is looked up later, from the same list.
  *
- * A Start never runs another camera in the place of the chosen one. A restoration
- * may: its stream was live, so it goes on with what is there.
+ * A Start never runs another camera in the place of the chosen one, and one that has
+ * the engine's list does not send a camera that is not on it. A restoration goes on
+ * with what is there: its stream was live.
  */
 export async function resolveLaunchSource<T extends RuntimeConfig>(
 	config: T,
@@ -76,24 +78,27 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 	const restoring = origin === "restoration";
 	const identified =
 		config.source_stable_id ?? config.composition?.secondary_stable_id;
-	if (
+	const asks =
 		identified !== undefined &&
-		(restoring || origin === "autostart" || origin === "set-profile") &&
-		!(await refreshLaunchCameras()) &&
-		!restoring
-	)
+		(restoring || origin === "autostart" || origin === "set-profile");
+	if (asks && !(await refreshLaunchCameras()) && !restoring)
 		throw new StreamStartFailure(
 			typedStartFailure(attemptId, "connect", "engine_unavailable"),
 		);
-	const located = locateMainCamera(config, getSourcesMessage().sources);
-	if (located !== undefined) return located;
-	if (restoring) return config;
+	const { sources } = getSourcesMessage();
+	const located = locateMainCamera(config, sources);
+	if (restoring) return located ?? config;
+	const gone =
+		asks &&
+		config.source_stable_id !== undefined &&
+		!sources.some(({ id, lost }) => id === located?.source && lost !== true);
+	if (located !== undefined && !gone) return located;
 	throw new StreamStartFailure(
 		typedStartFailure(
 			attemptId,
 			"params",
 			"capture_source_unavailable",
-			SOURCE_TAKEN_OVER_ERROR,
+			located === undefined ? SOURCE_TAKEN_OVER_ERROR : SOURCE_LOST_ERROR,
 		),
 	);
 }

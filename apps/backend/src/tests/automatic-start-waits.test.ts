@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import { call } from "@orpc/server";
+import { AUTOSTART_CAMERA_TIMEOUT } from "../helpers/timing-constants.ts";
 import { getConfig, setConfigFilePath } from "../modules/config.ts";
 import { defaultArmedStreamMarkerDeps } from "../modules/streaming/armed-stream-marker.ts";
+import * as capabilities from "../modules/streaming/capabilities.ts";
 import * as intent from "../modules/streaming/operator-stop-intent.ts";
 import {
 	awaitRecoveryBarrier,
@@ -665,6 +667,36 @@ test.each([
 		expect(intent.automaticStartPending()).toBe(false);
 	},
 );
+
+test("disabling autostart ends the wait for the main camera", async () => {
+	using f = bootFixture();
+	using _list = spyOn(
+		capabilities,
+		"defaultFetchEngineDevices",
+	).mockRejectedValue(new Error("no answer"));
+	using timers = spyOn(globalThis, "setTimeout");
+	using cleared = spyOn(globalThis, "clearTimeout");
+	const config = getConfig();
+	config.source_stable_id = "usb:away";
+	try {
+		await f.trigger();
+		const wait = timers.mock.calls.findIndex(
+			([, ms]) => ms === AUTOSTART_CAMERA_TIMEOUT,
+		);
+		const timer = timers.mock.results[wait]?.value;
+		expect(timer).toBeDefined();
+		expect(intent.automaticStartPending()).toBe(true);
+		await change(false);
+		await turn();
+		await change(true);
+
+		expect(cleared).toHaveBeenCalledWith(timer);
+		expect(intent.automaticStartPending()).toBe(false);
+		expect(f.start).not.toHaveBeenCalled();
+	} finally {
+		delete config.source_stable_id;
+	}
+});
 
 test("a link retry keeps Stop available and Stop retracts its timer", async () => {
 	using _links = spyOn(srtla, "genSrtlaIpList").mockReturnValue([]);

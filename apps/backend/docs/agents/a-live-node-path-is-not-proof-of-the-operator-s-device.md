@@ -115,7 +115,12 @@ chosen one, or the launch failed.
   `engine_unavailable`, which the start retry repeats; a restoration goes by the last
   known list. A launch without a saved identity does not ask.
 - **A Start never swaps the chosen camera.** While it is away and another one has its
-  number, the launch fails as `capture_source_unavailable` and nothing is sent.
+  number, the launch fails as `capture_source_unavailable` and nothing is sent. A
+  launch that has the engine's list fails like that too when the number is free.
+- **An automatic start waits for the camera first**, up to 60 s, because it can come up
+  after CeraUI. `mainCameraListed` takes only a row with the saved identity: a hotplug
+  can show the number before the engine says which camera has it. See
+  [Start lifecycle](../../../../docs/START-LIFECYCLE.md).
 - **A restoration is not refused then.** Its stream was live, so the camera that has the
   number may take over. The saved choice does not change.
 - **A profile change does not stop a stream whose chosen source is away**
