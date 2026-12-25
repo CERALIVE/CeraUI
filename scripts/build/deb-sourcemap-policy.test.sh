@@ -25,11 +25,14 @@ deb_payload() {
   deb="$(readlink -f "$1")"
   work="$(mktemp -d)"
   ( cd "$work" && ar x "$deb" )
-  local data
+  local data listing status=0
   data="$(ls "$work"/data.tar.* 2>/dev/null | head -1)"
-  [[ -n "$data" ]] || fail "no data.tar.* member in $deb"
-  tar tf "$data" || fail "cannot list the payload of $deb"
+  [[ -n "$data" ]] || { rm -rf "$work"; fail "no data.tar.* member in $deb"; }
+  listing="$(tar tf "$data")" || status=$?
   rm -rf "$work"
+  [[ "$status" -eq 0 ]] || fail "cannot list the payload of $deb"
+  [[ -n "$listing" ]] || fail "empty payload listing for $deb"
+  printf '%s\n' "$listing"
 }
 
 # --- Part A: the policy is configured, not merely absent by accident ------------
@@ -100,6 +103,17 @@ planted=("$work"/*.deb)
 payload="$(deb_payload "${planted[0]}")"
 grep -Eq '\.map$' <<<"$payload" \
   || fail "the payload check failed to detect a planted .map — the gate has no teeth"
+
+# tar exits 0 on a few stray bytes and lists nothing; that is not "no maps".
+mkdir "$work/stray"
+printf '2.0\n' > "$work/stray/debian-binary"
+printf 'xx\n' | gzip > "$work/stray/data.tar.gz"
+( cd "$work/stray" && ar rc ../stray.ar debian-binary data.tar.gz )
+if refusal="$(deb_payload "$work/stray.ar" 2>&1)"; then
+  fail "the payload check accepted a package with an empty payload listing"
+fi
+grep -Fq 'empty payload listing' <<<"$refusal" \
+  || fail "the stray-byte package was refused for another reason: $refusal"
 
 if [[ "$checked_artifact" -eq 1 ]]; then
   printf 'PASS: SPA sourcemaps are hidden + relocated; no .map in the built SPA or any .deb\n'
