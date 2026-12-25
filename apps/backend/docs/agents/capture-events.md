@@ -10,11 +10,16 @@ detected again under any number, and another camera that takes its number neithe
 hides the loss nor counts as detected. That holds after the operator has switched
 to another camera too, and when the lost one gets its USB port added to its
 identity meanwhile, because its twin was met. The selected source can also be in
-another USB port, which gives some cameras another identity (`isSameCamera`). There it
-counts on its own number only, where the engine takes it back. When a device without
-an identity has its number, nothing says which camera that is (`activeSourceUnknown`):
-no loss is reported, and none ends. That is always so in the local scan, which CeraUI uses when
-the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
+another USB port, which gives some cameras another identity (`isSameCamera`). One without
+a serial counts there on its own number only, where the engine takes it back. One that
+shares its serial with another camera counts under any number, because the engine goes by
+the serial. When that other one is the second camera of the layout, one camera never counts
+as both: the only one plugged in that can be the second is the second, and the main one is
+still lost, except on the main one's own number. A stream that started without its second
+camera has only the main one. The choice does not move along, so the next Start needs a new
+one. When a device without an identity has its number, nothing says which camera that is
+(`activeSourceUnknown`): no loss is reported, and none ends. That is always so in the local
+scan, which CeraUI uses when the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
 the engine takes from the kernel (`releasesV4l2Node`): it has no video node while in
 use. Which kind of camera that is goes by its identity too, because another camera can
 have had its number. A source saved without an identity goes by its number.
@@ -57,15 +62,27 @@ in (`no_signal`), for the whole stream. So:
   (`isSecondCamera`, by the saved identity) stays until the list has it on a live number
   or the layout has another one. Plugging it in alone does not end the warning, because
   the engine does not put a camera it has forgotten back on air.
+- The engine does not always report the loss of the layout's second camera under a number
+  that CeraUI knows: both cameras can drop out at once and the main one come back on its
+  number, a new one can get its place before the loss was reported, or CeraUI can have
+  restarted meanwhile. So it is lost too when a list asked for after the last change on air
+  does not have it (`goneSecondCamera`). After a restart of CeraUI the saved layout tells
+  which camera it is. Nor does a list have it when the only one that can be the second is
+  on the main one's number: that is the main one, unless its own warning is on screen.
+  One that is plugged in again by then, but not on air, is lost only while the engine waits
+  for it by its identity. Without that the operator can also have saved it for the next
+  stream only.
 - The identity of a camera without a serial, or with a twin, has its USB port in it. In
   another port it is still the same camera (`isSameCamera`), unless the two were ever
   plugged in at the same time (`last_seen_devices[].pluggedInWith`). Once it is on air
   there, the stream remembers it by the new identity (`followToPort`). It is one camera
   only: the one that had its number, which is where the engine puts it, or else another
-  one that is off air. Two of one model that were never plugged in together cannot be told
-  apart. A saved choice does not move with it: after a new Start the camera has to be
-  chosen again. The main camera has the notice of `lifecycle-indicators.ts`, which stays
-  until that camera is back.
+  one that is off air. Two of one model cannot be told apart when they were never plugged
+  in together. When they were, one in a port that is new to CeraUI can be either of them.
+  With both in the layout and only one plugged in, the other one is lost for certain, and
+  which one that is goes by the number. A saved choice does not move with it: after a new
+  Start the camera has to be chosen again. The main camera has the notice of
+  `lifecycle-indicators.ts`, which stays until that camera is back.
 - The warning is replaced when another camera takes over the stream, so it always
   names the one in use.
 - A stream that started by itself without its layout's second camera, which is
@@ -76,7 +93,8 @@ in (`no_signal`), for the whole stream. So:
   when that camera is on air (`isLeftOutOnAir`), as the main picture or not. That is told
   by its identity: two of one model can have the same name. In another USB port it counts
   once the layout has it there. After that it is a camera like any other, and a later
-  loss gives a warning and an event.
+  loss gives a warning and an event. Nor is there a warning while the saved layout has
+  another second camera or is turned off (`missingSecondCamera`).
 
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`
