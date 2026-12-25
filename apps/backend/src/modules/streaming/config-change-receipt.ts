@@ -33,6 +33,7 @@ import {
 	releaseStagedConfigChange,
 	retireUnknowableReceipt,
 } from "./config-change-staging.ts";
+import { readEngineStatus } from "./engine-status-snapshot.ts";
 
 const NOTICE = "apply_receipt_unconfirmed";
 const RETRY_NOTICE = "apply_receipt_unconfirmed_retry";
@@ -149,36 +150,20 @@ function lookup(key: ChangeReceiptKey): Promise<ReceiptEvidence | undefined> {
 
 		// A lookup on a new connection can overtake a queued Apply on the old
 		// one. Require exact-stream retirement BEFORE the conclusive lookup.
-		const snapshot = Promise.withResolvers<boolean>();
-		const subscription = await peer.subscribeEvents(
-			{ topics: ["status"], snapshot: true, authority: true },
-			(frame) => {
-				if (frame.type === "status" && frame.snapshot === true)
-					snapshot.resolve(
-						frame.vacant === true ||
-							(frame.last_end?.stream_id === key.stream_id &&
-								frame.last_end.outcome === "released") ||
-							(frame.state === "streaming" &&
-								frame.stream_id !== undefined &&
-								frame.stream_id !== key.stream_id),
-					);
-			},
-		);
-		const timer = setTimeout(
-			() => snapshot.resolve(false),
-			RECEIPT_RPC_TIMEOUT_MS,
-		);
-		try {
-			if (!(await snapshot.promise)) return receipt;
-			const after = await peer.getChangeReceipt?.(key);
-			return after?.status === "not_found" ||
-				after?.status === "instance_mismatch"
-				? { status: "unrecoverable" }
-				: after;
-		} finally {
-			clearTimeout(timer);
-			subscription.close();
-		}
+		const status = await readEngineStatus(peer, RECEIPT_RPC_TIMEOUT_MS);
+		const retired =
+			status?.vacant === true ||
+			(status?.last_end?.stream_id === key.stream_id &&
+				status.last_end.outcome === "released") ||
+			(status?.state === "streaming" &&
+				status.stream_id !== undefined &&
+				status.stream_id !== key.stream_id);
+		if (!retired) return receipt;
+		const after = await peer.getChangeReceipt?.(key);
+		return after?.status === "not_found" ||
+			after?.status === "instance_mismatch"
+			? { status: "unrecoverable" }
+			: after;
 	});
 }
 

@@ -76,6 +76,24 @@ export function currentLaunchLimit(): LaunchLimit | undefined {
 	return launches.getStore()?.limit;
 }
 
+export function secondCameraRefused(): boolean {
+	return launches.getStore()?.secondCameraRefused === true;
+}
+
+/**
+ * Free what this launch holds after the engine refused its second camera, so that it
+ * can go on without that one. Returns whether it can.
+ */
+export async function releaseRefusedSecondCamera(): Promise<boolean> {
+	const context = launches.getStore();
+	if (context === undefined) return false;
+	context.limit?.renew();
+	const release = context.releaseBeforeRetry?.();
+	if (release && !(await release)) return false;
+	context.secondCameraRefused = true;
+	return true;
+}
+
 /** A lost Start reply is not a failed preparation. Never turn it into a replay. */
 export function noteStartSubmitted(): void {
 	const context = launches.getStore();

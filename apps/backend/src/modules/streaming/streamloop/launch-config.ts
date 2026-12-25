@@ -31,6 +31,8 @@ import {
 	assertStreamDispatch,
 	currentLaunchOrigin,
 	currentStreamLaunchOwner,
+	releaseRefusedSecondCamera,
+	secondCameraRefused,
 } from "../stream-launch-ownership.ts";
 
 // "Auto" resolves at launch in a shallow copy; persisted config keeps its sentinel.
@@ -190,10 +192,11 @@ export async function resolveLaunchSource<T extends RuntimeConfig>(
 
 /**
  * The layout a launch sends, its second camera by the number it has now;
- * `undefined` when that camera is away and another one has its number. The engine
- * refuses a layout whose second camera is not there or is the main one, so a launch
- * nobody tapped leaves that one out too. A layout without an identity runs the
- * camera at its number, so the launch record names that one.
+ * `undefined` when that camera is away and another one has its number, or when a
+ * launch nobody tapped has to leave it out. That is when it is the main camera, or when
+ * the engine has refused it: the engine can still be about to list a camera that is
+ * plugged in, so not being listed is no reason. A layout without an identity runs
+ * the camera at its number, so the launch record names that one.
  */
 export function resolveLaunchComposition(
 	composition: SavedComposition,
@@ -205,7 +208,22 @@ export function resolveLaunchComposition(
 			? identifySecondCamera(composition, sources)
 			: locateSecondCamera(composition, sources);
 	const id = located?.secondary_input_id;
-	return nobodyTapped() && (id === mainId || !engineLists({ id }, sources))
+	return nobodyTapped() && (id === mainId || secondCameraRefused())
 		? undefined
 		: located;
+}
+
+/**
+ * Whether a launch that failed goes on with the main camera alone: nobody tapped it,
+ * and the engine refused only its second camera.
+ */
+export async function goesOnWithoutSecondCamera(
+	error: unknown,
+): Promise<boolean> {
+	return (
+		nobodyTapped() &&
+		error instanceof StreamStartFailure &&
+		error.failure.captureCause === "secondary-unavailable" &&
+		(await releaseRefusedSecondCamera())
+	);
 }
