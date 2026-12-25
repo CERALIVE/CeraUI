@@ -1030,6 +1030,92 @@ describe("restoration after saving a different next-start camera", () => {
 	}
 });
 
+describe("a portrait stream restored after an engine failure", () => {
+	const restarted = async (
+		devices: CaptureDevice[],
+		meanwhile: () => void,
+	): Promise<Record<string, unknown> | undefined> => {
+		const features = ENGINES.capable.features;
+		const { peer, close } = await productionStream({
+			name: "orientation-restart",
+			caps: caps(features),
+			peer: { features, devices: () => devices },
+			config: {
+				pipeline: "libuvch264",
+				source: "video1",
+				selected_video_input: "video1",
+				source_stable_id: OSMO_STABLE,
+				source_orientation: "portrait",
+				framerate: 30,
+			},
+		});
+		const starts: Record<string, unknown>[] = [];
+		peer.handleStart((params, answer) => {
+			starts.push(params);
+			answer();
+		});
+		peer.handleStop((params, reply) => {
+			peer.setFacts({
+				...vacantFacts,
+				last_end: releasedEnd(String(params?.attempt_id)),
+			});
+			reply("released");
+		});
+		const context = { context: makeRpcContext() };
+		try {
+			applyObservedEngineDevices(devices);
+			await call(streamingStartProcedure, {}, context);
+			expect(starts[0]?.source_orientation).toBe("portrait");
+			meanwhile();
+
+			peer.restart(crypto.randomUUID());
+			peer.setFacts(vacantFacts, false);
+			peer.useNextStream(STREAM_Y);
+			await retireLostStreamSession();
+			await runStreamRestoration({ publish: () => {} });
+			return starts[1];
+		} finally {
+			await call(streamingStopProcedure, undefined, context);
+			await close();
+			resetEngineDeviceCache();
+		}
+	};
+
+	test("is portrait again after a switch there and back", async () => {
+		const second = { ...pocket3("video2"), stable_id: SECOND_STABLE };
+		const start = await restarted([pocket3(), second], () => {
+			for (const active_input of ["video2", "video1"])
+				applySwitchInputFollow(active_input, { success: true, active_input });
+		});
+		expect(start).toMatchObject({
+			input_id: "video1",
+			source_orientation: "portrait",
+		});
+	});
+
+	test("does not turn another camera that has the number now", async () => {
+		const devices = [pocket3()];
+		const start = await restarted(devices, () => {
+			const turns = [
+				cap(1920, 1080, "30/1", MJPEG),
+				cap(1080, 1920, "30/1", MJPEG),
+			];
+			devices[0] = engineDevice(
+				"video1",
+				"mjpeg",
+				[{ media_type: MJPEG, pipeline_kind: "mjpeg", caps: turns }],
+				"Webcam",
+				SECOND_STABLE,
+			);
+			applyObservedEngineDevices(devices);
+			// The restart looks for the lost one for a while.
+			spyOn(Bun, "sleep").mockResolvedValue(undefined);
+		});
+		expect(start).toMatchObject({ input_id: "video1", pipeline: "usb_mjpeg" });
+		expect(start).not.toHaveProperty("source_orientation");
+	});
+});
+
 describe("the persisted orientation follows the camera", () => {
 	beforeEach(() => {
 		previousConfig = structuredClone(getConfig());

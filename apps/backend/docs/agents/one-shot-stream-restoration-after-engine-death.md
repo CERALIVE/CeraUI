@@ -108,6 +108,18 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   whose reconciliation writes both again. Limit: if the backend dies between an
   acknowledgement and the marker write, the marker keeps the previous acknowledged
   value; closing that needs an acknowledgement journal per live writer.
+- **It asks a camera only for what that camera can do.** A live switch changes the camera
+  alone, so the recorded pipeline, format and size are the ones for the camera before, and
+  the engine refuses a Start that its camera cannot do. `preset_camera` names the camera
+  they were chosen for. It is written at the first switch and removed by an Apply that names
+  a camera or a format, which is the engine's own rule (`mode_owner`). For any other camera
+  the restoration takes its default format and the closest size it has (`fitToCamera` in
+  `streamloop/launch-config.ts`), never a format saved for the next Start, and names it as
+  the new `preset_camera`. After a switch there and back everything is sent as launched. A
+  switch clears the orientation in the record, so `preset_camera` keeps that as well. What
+  was launched is also sent for a camera that has the number of a lost one, when it can do
+  it, and while the engine does not say what the camera can do. `locked_size` stays in
+  every case, so viewers get the same picture size.
 - **A marker that cannot be kept true is retired.** A failed marker write (arming,
   a follow, the attempt stamp, the shutdown stamp) clears it rather than leaving an
   older stream to restore. Clearing deletes the file; an undeletable one is emptied
