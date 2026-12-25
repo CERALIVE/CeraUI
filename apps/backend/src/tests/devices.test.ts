@@ -400,6 +400,93 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		await registry.rescan();
 		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
+
+	// What a save, a live switch or a renumber leaves in the settings.
+	const choose = (chosen: ReturnType<typeof camera>) =>
+		Object.assign(getConfig(), {
+			source: chosen.input_id,
+			source_stable_id: chosen.stable_id,
+			selected_video_input: chosen.input_id,
+		});
+	const third = (number: number) => camera(number, "THIRD", "5-3");
+
+	describe("after the operator switched away from the lost one", () => {
+		const BACK = "capture_source_detected";
+		beforeEach(async () => {
+			await scan(main(1), second(2), third(3));
+			await scan(second(2), third(3));
+			choose(third(3));
+			await scan(second(2), third(3));
+			expect(shown).toEqual(LOST);
+		});
+
+		test("another camera on its number is not the lost one detected again", async () => {
+			await scan(third(3));
+			await scan(second(1), third(3));
+			expect(shown).toEqual(LOST);
+			await scan(second(1), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+		});
+
+		test("the lost one is detected again under a new number, once", async () => {
+			await scan(second(2), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+			await scan(second(1), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+		});
+	});
+
+	test("choosing the camera that took its number is not its return", async () => {
+		await scan(second(2));
+		await scan(second(2), third(1));
+		choose(third(1));
+		await scan(second(2), third(1));
+		expect(shown).toEqual(LOST);
+	});
+
+	test("its return is reported when the settings have its new number first", async () => {
+		await scan(second(2));
+		choose(main(6));
+		await scan(second(2), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+		await scan(second(1), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	describe("when its twin is met", () => {
+		// What the camera list saves then.
+		const meetTwin = (number: number) => {
+			getConfig().twin_cameras = { "usb:MAIN": "fc880000.usb-1" };
+			ports.plug([
+				"platform/fc880000.usb/usb5/5-1",
+				"platform/fc880000.usb/usb5/5-4",
+			]);
+			choose({ ...main(number), stable_id: "usb:MAIN@fc880000.usb-1" });
+		};
+
+		test("its return in the same moment is reported", async () => {
+			await scan(second(2));
+			meetTwin(6);
+			await scan(second(2), camera(1, "MAIN", "5-4"), main(6));
+			expect(shown).toEqual([...LOST, ...DETECTED]);
+		});
+
+		test("its loss right after is reported, also when no camera is left", async () => {
+			meetTwin(1);
+			await scan();
+			expect(shown).toEqual(LOST);
+		});
+	});
+
+	test("a live switch on an older engine does not pin the warning to a number", async () => {
+		expect(await registry.switchInput("/dev/video1")).toMatchObject({
+			success: true,
+		});
+		choose(main(6));
+		await scan(second(2), main(6));
+		await scan(second(1), main(6));
+		expect(shown).toEqual([]);
+	});
 });
 
 describe("reconcileSelectedInput — the libuvc release gap is not a disconnect", () => {

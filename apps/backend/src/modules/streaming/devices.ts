@@ -408,24 +408,28 @@ function defaultDeps(): DeviceRegistryDeps {
 }
 
 /**
- * The numbers with a device, for whether the source `selected` is still there: it
- * counts under its own number wherever it is, and another device that has taken
- * that number does not count. Without an identity, the number decides.
+ * The selected source and the listed devices, each by its identity: a lost camera is
+ * the same one under another number, also when the operator has switched away since,
+ * and another camera that takes its number is not. The number decides for a device
+ * without an identity, and for a selected source that has none saved.
  */
-function presentSourceIds(
+function videoPresence(
 	devices: readonly CaptureDevice[],
 	selected: string | undefined,
-): string[] {
+): { activeSourceId: string | undefined; presentSourceIds: string[] } {
 	const { source, source_stable_id: saved } = getConfig();
 	const wanted =
 		saved && source === selected ? currentStableId(saved) : undefined;
-	return devices.flatMap((device) => {
-		const id =
-			device.media_class === "video" ? deviceStableId(device) : undefined;
-		if (selected === undefined || !wanted || !id) return [device.input_id];
-		if (id === wanted) return [selected];
-		return device.input_id === selected ? [] : [device.input_id];
-	});
+	return {
+		activeSourceId: wanted ?? selected,
+		presentSourceIds: devices.map((device) => {
+			const id =
+				device.media_class === "video" ? deviceStableId(device) : undefined;
+			if (device.input_id === selected && !(wanted && id))
+				return wanted ?? selected;
+			return id ?? device.input_id;
+		}),
+	};
 }
 
 export function createDeviceRegistry(
@@ -559,11 +563,11 @@ export function createDeviceRegistry(
 		// Evaluated on every apply (not just a set change) so a re-plug clears it.
 		// Stop closes the camera before discovery lists it again: not a loss.
 		if (getStreamLifecycleState() !== "stopping") {
-			const activeSourceId = activeInput ?? deps.getSelectedVideoInput();
 			deps.reportActiveVideoSource({
 				isStreaming: deps.isStreaming(),
-				activeSourceId,
-				presentSourceIds: presentSourceIds(devices, activeSourceId),
+				// Not `activeInput`: a live switch is saved, and only the saved number
+				// follows the camera.
+				...videoPresence(devices, deps.getSelectedVideoInput()),
 				engineListed: next.engineListed,
 			});
 		}

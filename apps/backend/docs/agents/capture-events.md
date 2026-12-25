@@ -5,10 +5,12 @@ loss from the existing streaming verdict. Seeing the same missing ID again
 records `capture_source_detected` (info). For the active source, the warning
 asks the operator to check the picture. Empty scans never prove detection.
 Switching away clears the active warning silently, not the missing ID.
-The selected source is the camera, not its number (`presentSourceIds` in
-`devices.ts`): it is detected again under any number, and another camera that takes
-its number neither hides the loss nor counts as detected. The local scan names no
-identity, so while the engine is away the number decides.
+A source is the camera, not its number (`videoPresence` in `devices.ts`): it is
+detected again under any number, and another camera that takes its number neither
+hides the loss nor counts as detected. That holds after the operator has switched
+to another camera too, and when the lost one gets its USB port added to its
+identity meanwhile, because its twin was met. The local scan names no identity, so
+while the engine is away the number decides for the selected source.
 The old `capture_source_recovered` code is for reading history only.
 Stopping a stream clears event state without claiming recovery. Video events
 omit the optional name because this boundary has device IDs rather than

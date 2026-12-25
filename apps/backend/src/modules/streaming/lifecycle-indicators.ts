@@ -42,6 +42,7 @@ import {
 	notificationBroadcast,
 	notificationRemove,
 } from "../ui/notifications.ts";
+import { currentStableId } from "./camera-identity.ts";
 
 /** The four indicator identities. Notification NAME == the persistent key. */
 export type LifecycleIndicator =
@@ -135,7 +136,7 @@ type IndicatorState = "ok" | "bad";
 // Process-wide transition state. Absent == "ok" (never emitted). Only an EDGE
 // (ok→bad or bad→ok) emits, which is exactly the dedupe contract.
 const indicatorStates = new Map<LifecycleIndicator, IndicatorState>();
-const lostVideoSources = new Set<string>();
+let lostVideoSources = new Set<string>();
 let engineListedSource: string | undefined;
 
 /**
@@ -221,6 +222,11 @@ export function reportActiveVideoSource(p: {
 		evaluateIndicator("active-source-lost", false, false);
 		return;
 	}
+	// A camera has another identity once CeraUI has met its twin.
+	lostVideoSources = new Set(
+		[...lostVideoSources].map((id) => currentStableId(id)),
+	);
+	engineListedSource &&= currentStableId(engineListedSource);
 	// Switching away retracts the warning silently. An empty scan is unknown.
 	if (activeSourceId === undefined || !lostVideoSources.has(activeSourceId))
 		evaluateIndicator("active-source-lost", false, false);
