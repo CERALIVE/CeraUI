@@ -52,7 +52,7 @@ export default class Reporter {
 		// A runtime test.fail() changes this attempt, not its declaration.
 		timing.expectedStatus = test.expectedStatus;
 		// Replay offsets even workerIndex -1. The verifier checks the original
-		// ZIP for a workerless serial deferral or a reasoned runtime skip.
+		// ZIP for a workerless deferral or a reasoned runtime skip.
 		const runtime = result.status === 'skipped' && row.expectedStatus !== 'skipped';
 		const reason = runtime
 			? (result.annotations.find((a) => a.type === 'skip' || a.type === 'fixme')?.description ??

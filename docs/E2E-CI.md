@@ -45,6 +45,22 @@ Build Check contract tests.
 `run-e2e-lane.mjs` checks for `CI=true`, and `list` and `run` also check for
 `CERAUI_E2E_ISOLATED=1`; see its `import.meta.main` block.
 
+### Tests put off by a failure
+
+When a test fails, Playwright can put off others and run them again on the
+retry. The blob records such a test as skipped, without a worker or a reason.
+`checkBlob()` in `e2e-receipts.mjs` accepts that only with one of these causes
+in the same archive:
+
+- An earlier member of the same serial group failed on the same retry.
+- A `beforeAll` hook failed in an earlier test of the same file, in any mode.
+  The blob does not name the suite of a hook. The hook step itself must have
+  failed, and its place in the file must show that it covers both tests.
+
+Anything else is rejected, and so is a test that was put off and never ran.
+For a failed setup to be recognized, declare `beforeAll` in the spec file
+itself, above the describes it covers, and without a title of its own.
+
 ## Recovery
 
 Incomplete or mixed evidence cannot pass. `verify` needs setup's census and
