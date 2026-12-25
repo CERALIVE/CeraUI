@@ -275,3 +275,80 @@ describe("EncoderDialog — source-change re-seed (C7)", () => {
 		expect(q("axis-current")?.textContent).toContain("720p");
 	});
 });
+
+// The device refuses a Start then, and says to pick the camera you want.
+describe("EncoderDialog — another camera has the number of the chosen one", () => {
+	const chosen: CaptureStreamSource = {
+		...HDMI_SOURCE,
+		id: "/dev/video1",
+		stableId: "usb:chosen",
+		displayName: "Chosen camera",
+	};
+	const replacement: CaptureStreamSource = {
+		...USB_SOURCE,
+		id: "/dev/video1",
+		stableId: "usb:replacement",
+		displayName: "Replacement camera",
+	};
+	const choose = (stableId?: string) => {
+		reactiveConfig.value = {
+			source: "/dev/video1",
+			...(stableId && { source_stable_id: stableId }),
+		} as never;
+	};
+	const list = (...sources: CaptureStreamSource[]) => {
+		reactiveSources.value = sourcesMessage(sources);
+	};
+	const open = (resolution: string, onSave = vi.fn()) => {
+		render(EncoderDialog, {
+			props: { open: true, config: encoderConfig({ resolution }), onSave },
+		});
+		flushSync();
+		return onSave;
+	};
+
+	it("does not name the new one as the source until it is picked", () => {
+		list(chosen);
+		choose("usb:chosen");
+		open("1080p");
+		expect(q("encoder-active-source")?.textContent).toContain("Chosen camera");
+
+		list(replacement);
+		flushSync();
+		expect(q("encoder-active-source")).toBeNull();
+
+		choose("usb:replacement");
+		flushSync();
+		expect(q("encoder-active-source")?.textContent).toContain(
+			"Replacement camera",
+		);
+	});
+
+	it("offers and saves the same sizes as while no camera has the number", async () => {
+		choose("usb:chosen");
+		list();
+		const onSave = open("2160p");
+		const max = q("axis-device-max")?.textContent;
+		expect(max).toContain("4K");
+
+		list(replacement);
+		flushSync();
+		expect(q("axis-device-max")?.textContent).toBe(max);
+		expect(q("encoder-save-blocked")).toBeNull();
+		await fireEvent.click(saveButton() as HTMLButtonElement);
+		expect(onSave).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["the engine has not named the camera yet", undefined, "usb:chosen"],
+		["the choice was saved without an identity", "usb:replacement", undefined],
+	])("goes by the number while %s", (_when, stableId, saved) => {
+		list({ ...replacement, stableId });
+		choose(saved);
+		open("1080p");
+
+		expect(q("encoder-active-source")?.textContent).toContain(
+			"Replacement camera",
+		);
+	});
+});
