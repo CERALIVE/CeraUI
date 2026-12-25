@@ -17,7 +17,7 @@ import {
 } from "./armed-stream-marker.ts";
 import { currentStableId, isSameCamera } from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
-import { cameraLists, getSourcesMessage } from "./sources.ts";
+import { cameraLists, getSourcesMessage, noteCameraInUse } from "./sources.ts";
 
 export const CAPTURE_STANDBY_LONG_NOTICE_MS = 600_000;
 
@@ -491,6 +491,13 @@ export function noteCaptureStatus(
 	for (const [id, camera] of live)
 		if (camera?.stableId) followToPort(id, camera.stableId);
 	for (const [id, camera] of live) seenLive.set(id, camera);
+	// Not one that only stands in for the main camera while this one is missing.
+	const chosen = [layout?.secondary_stable_id, getConfig().source_stable_id];
+	for (const id of capture.live_inputs) {
+		const stableId = cameraFor(id, sources)?.stableId;
+		if (stableId && chosen.includes(stableId) && isListedSinceLive(id))
+			noteCameraInUse(stableId);
+	}
 	const knownLost = (camera: SeenCamera | undefined) =>
 		[...lostCameras.values()].find(({ stableId }) =>
 			isSameCamera(camera?.stableId, stableId),

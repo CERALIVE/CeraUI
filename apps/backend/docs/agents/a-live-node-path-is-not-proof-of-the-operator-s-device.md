@@ -97,7 +97,8 @@ reports the one outcome a bare id cannot express:
   `isNumberTaken`), the start waits while the engine is asked, up to 2 s
   (`confirmPreviewCamera`), and is refused if that does not settle it. The same goes for a
   number that only CeraUI's own scan has, on another USB port than the chosen camera's
-  (`isOnOtherPort`): the scan cannot tell two cameras of one model. It is not refused
+  (`isOnOtherPort`): the scan cannot tell two cameras of one model. Once the engine lists
+  the chosen one, under whatever number, the preview opens there. It is not refused
   right away: the page does not dial again by itself for a camera that was never lost.
   Some USB devices are never in the engine's list, because it cannot read their formats.
   When one of them has the number, the engine's list stands after those 2 s, as at a Start:
@@ -265,8 +266,13 @@ onto its twin and stayed there.
   name.
 - One camera listed under its old and its new number has one port, so it is not
   taken for two.
-- `twin_cameras` in `config.json` keeps this for good, with the port of the camera
-  that had the identity to itself before. `renameSavedTwins` brings the saved
+- `twin_cameras` in `config.json` keeps this for good, with the port of the camera that
+  everything saved is about. That is the port where it was last chosen or on air as a
+  chosen one, not the one where the identity was seen last: the twin can have been
+  plugged in alone since then. `last_seen_devices[].chosenPort` has it as soon as the
+  identity is seen on another port. A pick (`identifyPick`) or the camera on air there
+  (`noteCaptureStatus`) ends that, but not a twin that only stands in for the main camera
+  while the second one is missing. `renameSavedTwins` brings the saved
   identities up to date, and `resolveSourceIdentityDetailed` reads an older one, in a
   running stream's launch record for example, through `currentStableId`.
 - A row of such a model without a port has no identity. Two rows with one identity
@@ -277,7 +283,8 @@ onto its twin and stayed there.
   would lose the selection after every preview.
 - **What cannot be told:** a twin CeraUI never saw together with the chosen camera
   looks like that camera, and so does one plugged into the USB port of the chosen
-  camera. Both are used. A camera that has a twin and moves to another USB port has
+  camera. Both are used. So when the chosen one was moved to another port, was not chosen
+  or on air there, and its twin is plugged into the first port, the twin is the chosen one. A camera that has a twin and moves to another USB port has
   to be chosen again.
 
 Coverage: `tests/second-camera-renumber.test.ts` (saves, Starts, live edits,

@@ -195,9 +195,16 @@ export function confirmPreviewCamera(
 		: undefined;
 }
 
-/** Whether the kernel has another camera under the number that the engine has not listed. */
-const hasOtherCamera = (id: string, stableId: string): boolean =>
-	isOnOtherPort(id, stableId, getSourcesMessage().sources);
+/**
+ * Whether the kernel has another camera under the number that the engine has not listed,
+ * and the engine does not list the chosen one either, for example under a new number.
+ */
+function hasOtherCamera(id: string, stableId: string): boolean {
+	const { sources } = getSourcesMessage();
+	return (
+		!engineLists({ stableId }, sources) && isOnOtherPort(id, stableId, sources)
+	);
+}
 
 async function askForPreviewCamera(
 	id: string,
