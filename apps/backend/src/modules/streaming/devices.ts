@@ -362,10 +362,22 @@ function defaultClearSelectedVideoInput(): void {
 	saveConfig();
 }
 
+/**
+ * The selected source by its identity: another camera can have had its number before, or
+ * have it now. Without an identity, the last camera seen on the number.
+ */
 function defaultRememberedDeviceKind(inputId: string): DeviceKind | undefined {
-	const remembered = getConfig().last_seen_devices?.find(
-		(d) => d.id === inputId || d.previousIds?.includes(inputId),
-	);
+	const {
+		source,
+		source_stable_id: saved,
+		last_seen_devices: seen = [],
+	} = getConfig();
+	const stableId =
+		saved && source === inputId ? currentStableId(saved) : undefined;
+	const remembered =
+		(stableId && seen.find((d) => d.stableId === stableId)) ||
+		seen.find((d) => d.id === inputId) ||
+		seen.find((d) => d.previousIds?.includes(inputId));
 	return remembered?.kind;
 }
 

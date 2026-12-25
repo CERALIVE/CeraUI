@@ -145,6 +145,26 @@ function cameraFor(
 		: undefined;
 }
 
+/**
+ * The camera to remember for a number. The list can have it without an identity: the row
+ * of the pulled main camera has none, and CeraUI's own scan cannot tell a camera with a
+ * twin. Such a row never replaces a camera of that name whose identity is known.
+ */
+function cameraToRemember(
+	id: string,
+	sources: readonly StreamSource[],
+): SeenCamera | undefined {
+	const known = seenLive.get(id);
+	const row = cameraFor(id, sources);
+	if (row === undefined) return known;
+	if (row.stableId !== undefined) return row;
+	if (row.name === known?.name) return known;
+	// Not seen live yet, for example because CeraUI restarted during the stream. The row of
+	// a pulled camera is made from the remembered device, which has the identity.
+	const seen = getConfig().last_seen_devices?.find(({ id }) => id === row.id);
+	return { ...row, stableId: seen?.stableId };
+}
+
 /** Whether the list has this camera under this number. */
 function isListed(
 	{ stableId }: SeenCamera,
@@ -165,8 +185,8 @@ function isListed(
  * The list can be from before another camera took the number, and the engine lists a
  * pulled camera for some seconds. So the list counts when it was asked for after the
  * number went live. It also counts when it has the camera as plugged in again, unless
- * the engine still waits for that camera: it does so under the identity once another
- * camera has the number.
+ * the engine still waits for that camera: under its old number, or under the identity
+ * once another camera has that.
  */
 function isBack(
 	lost: LostCamera,
@@ -185,7 +205,9 @@ function isBack(
 		isListed(lost, id, sources) &&
 		!waiting.some(
 			({ input_id }) =>
-				input_id === stableId || stableId.startsWith(`${input_id}@`),
+				input_id === lost.id ||
+				input_id === stableId ||
+				stableId.startsWith(`${input_id}@`),
 		)
 	);
 }
@@ -259,13 +281,25 @@ export function noteCaptureStatus(
 		capture.live_inputs.map((id) => [id, liveSince.get(id) ?? asked]),
 	);
 	for (const id of capture.live_inputs)
-		seenLive.set(id, cameraFor(id, sources) ?? seenLive.get(id));
+		seenLive.set(id, cameraToRemember(id, sources));
+	/** Live under any number now, so not the one that is lost under another. */
+	const isLive = ({ stableId }: SeenCamera) =>
+		stableId !== undefined &&
+		capture.live_inputs.some(
+			(id) => seenLive.get(id)?.stableId === currentStableId(stableId),
+		);
 	// An unplugged camera leaves the source list and another can take its id, so the
 	// camera that was live there, or was reported lost, comes first.
 	const cameraAt = (id: string) =>
-		seenLive.get(id) ??
-		[...lostCameras.values()].find((camera) => camera.id === id) ??
-		cameraFor(id, sources);
+		[
+			seenLive.get(id),
+			[...lostCameras.values()].find((camera) => camera.id === id),
+			cameraToRemember(id, sources),
+		].find(
+			(camera) =>
+				camera !== undefined &&
+				(capture.live_inputs.includes(id) || !isLive(camera)),
+		);
 	const activeCamera =
 		activeId === undefined ? undefined : cameraAt(activeId)?.name;
 	for (const [key, camera] of lostCameras) {

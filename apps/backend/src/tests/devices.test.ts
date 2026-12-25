@@ -430,6 +430,66 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		expect(shown).toEqual(LOST);
 	});
 
+	const remembered = (
+		id: string,
+		displayName: string,
+		kind: "uvc_h264" | "mjpeg",
+		more: { stableId?: string; previousIds?: string[] } = {},
+	) => ({
+		id,
+		displayName,
+		kind,
+		pipelineId: kind === "mjpeg" ? "v4l_mjpeg" : "libuvch264",
+		devicePath: "/dev/video1",
+		...more,
+	});
+	const HAD_IT = { previousIds: ["/dev/video1"] };
+	const MAIN = { stableId: "usb:MAIN" };
+	for (const [when, saved, seen] of [
+		[
+			"when an MJPEG camera had its number before",
+			"usb:MAIN",
+			[
+				remembered("/dev/video7", "SECOND", "mjpeg", HAD_IT),
+				remembered("/dev/video1", "MAIN", "uvc_h264", MAIN),
+			],
+		],
+		[
+			"when an MJPEG camera had its number before and the choice has no identity",
+			undefined,
+			[
+				remembered("/dev/video7", "SECOND", "mjpeg", HAD_IT),
+				remembered("/dev/video1", "MAIN", "uvc_h264"),
+			],
+		],
+		[
+			// The kernel gives away the number of a camera that the engine holds.
+			"when an MJPEG camera had its number since",
+			"usb:MAIN",
+			[
+				remembered("/dev/video1", "SECOND", "mjpeg"),
+				remembered("usb:MAIN", "MAIN", "uvc_h264", { ...MAIN, ...HAD_IT }),
+			],
+		],
+		[
+			"when it was seen on another number since",
+			undefined,
+			[remembered("/dev/video6", "MAIN", "uvc_h264", HAD_IT)],
+		],
+	] as const)
+		test(`while the engine is away, a camera it holds is not lost ${when}`, async () => {
+			nodes = [];
+			Object.assign(getConfig(), {
+				source_stable_id: saved,
+				last_seen_devices: seen,
+			});
+			listed = null;
+			await registry.rescan();
+			expect(shown).toEqual([]);
+			await scan(main(1), second(7));
+			expect(shown).toEqual([]);
+		});
+
 	test("a camera the engine lists without an identity on its number is not its return", async () => {
 		await scan(second(2));
 		const { stable_id: _none, ...nameless } = third(1);
@@ -566,6 +626,43 @@ describe("reconcileSelectedInput — the libuvc release gap is not a disconnect"
 
 		expect(clearSelectedVideoInput).not.toHaveBeenCalled();
 		expect(notify).not.toHaveBeenCalled();
+	});
+
+	test("nor when an MJPEG camera had its number before", async () => {
+		const config = getConfig();
+		const { source, source_stable_id, last_seen_devices } = config;
+		const seen = {
+			displayName: "Cam Link",
+			pipelineId: "v4l_mjpeg",
+			devicePath: "/dev/video5",
+		};
+		Object.assign(config, {
+			source: "/dev/video1",
+			source_stable_id: "usb:OSMO",
+			last_seen_devices: [
+				{
+					...seen,
+					id: "/dev/video5",
+					kind: "mjpeg",
+					previousIds: ["/dev/video1"],
+				},
+				{ ...seen, id: "/dev/video1", kind: "uvc_h264", stableId: "usb:OSMO" },
+			],
+		});
+		try {
+			const clearSelectedVideoInput = mock(() => undefined);
+			const { getRememberedDeviceKind: _kind, ...deps } = makeDeps({
+				getEngineDevices: engineSequence([null, []]),
+				getSelectedVideoInput: () => "/dev/video1",
+				clearSelectedVideoInput,
+			});
+			const registry = createDeviceRegistry(deps);
+			await registry.rescan();
+			await registry.rescan();
+			expect(clearSelectedVideoInput).not.toHaveBeenCalled();
+		} finally {
+			Object.assign(config, { source, source_stable_id, last_seen_devices });
+		}
 	});
 
 	test("a uvc_h264 selection that comes BACK clears the pending absence", async () => {
