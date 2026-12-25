@@ -5,10 +5,17 @@ loss from the existing streaming verdict. Seeing the same missing ID again
 records `capture_source_detected` (info). For the active source, the warning
 asks the operator to check the picture. Empty scans never prove detection.
 Switching away clears the active warning silently, not the missing ID.
-The selected source is the camera, not its number (`presentSourceIds` in
-`devices.ts`): it is detected again under any number, and another camera that takes
-its number neither hides the loss nor counts as detected. The local scan names no
-identity, so while the engine is away the number decides.
+A source is the camera, not its number (`videoPresence` in `devices.ts`): it is
+detected again under any number, and another camera that takes its number neither
+hides the loss nor counts as detected. That holds after the operator has switched
+to another camera too, and when the lost one gets its USB port added to its
+identity meanwhile, because its twin was met. When a device without an identity has
+its number, nothing says which camera that is (`activeSourceUnknown`): no loss is
+reported, and none ends. That is always so in the local scan, which CeraUI uses when
+the engine leaves a list unanswered. Nor does that scan prove a loss of a camera that
+the engine takes from the kernel (`releasesV4l2Node`): it has no video node while in
+use. Which kind of camera that is goes by its identity too, because another camera can
+have had its number. A source saved without an identity goes by its number.
 The old `capture_source_recovered` code is for reading history only.
 Stopping a stream clears event state without claiming recovery. Video events
 omit the optional name because this boundary has device IDs rather than
@@ -56,9 +63,19 @@ It records a return at a positive `live_inputs` observation, and retains the
 product name shown at loss until that same camera is live again. A lost camera is
 remembered by its identity (`lostCameras`), because the second camera of a layout
 can come back under the number of the first: that is no return of the first one,
-and a camera that comes back under a free number is one. While the source list
-does not say which camera has the number, nothing is recorded. A camera without an
-identity goes by its number. Replacing a
+and a camera that comes back under a free number is one. The list can have a camera
+without its identity: the row of the pulled main camera has none, and CeraUI's own scan
+cannot tell a camera with a twin. Such a row never replaces the known camera of that
+name, and one that CeraUI has not seen live, for example after its own restart, gets its
+identity from `last_seen_devices` (`cameraToRemember`). A camera that is live under
+another number is not the one lost under its old one. While the source list
+does not say which camera has the number, nothing is recorded. The list can also be
+older than the change, and the engine lists a pulled camera for some seconds. So the
+list counts (`isBack`) when CeraUI asked for it after the number went live
+(`cameraLists`), or when it has the camera as plugged in again and the engine no
+longer waits for it. A camera that comes back without a new list, such as an HDMI
+input whose signal returns, is therefore recorded with the next list and status, up to
+about 7 seconds later. A camera without an identity goes by its number. Replacing a
 per-input notice with standby, a missing catalog or a partial status frame leaves
 the loss unresolved and deduplicated. Device paths, persisted IDs and serials never
 enter event params.

@@ -235,6 +235,36 @@ describe("idle camera return", () => {
 		expect(mintMock).toHaveBeenCalledTimes(2);
 	});
 
+	// Once two cameras report one identity, the device adds the USB port to it.
+	const named = { ...camera, stableId: "usb:A@fc880000.usb-1" };
+
+	it("resumes for the same camera when its twin was met during the preview", async () => {
+		await watch();
+		setCameras(named);
+		await flush();
+		await fail();
+		setCameras(lost);
+		await flush();
+		setCameras({ ...camera, stableId: "usb:A@fc880000.usb-4" });
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(1);
+		setCameras(named);
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("resumes under a new number when the camera returns together with its twin", async () => {
+		await watch();
+		await fail();
+		setCameras(lost);
+		await flush();
+		setHarnessSource("video2");
+		await flush();
+		setCameras({ ...named, id: "video2" });
+		await flush();
+		expect(mintMock).toHaveBeenCalledTimes(2);
+	});
+
 	it.each([true, false])("return before error: %s", async (quick) => {
 		const legacy = { id: camera.id };
 		await watch(legacy);

@@ -289,6 +289,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		"source",
 		"source_stable_id",
 		"selected_video_input",
+		"last_seen_devices",
 		"twin_cameras",
 	] as const;
 	const camera = (number: number, serial: string, port: string) =>
@@ -306,6 +307,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 	let saved: object;
 	let ports: ReturnType<typeof usbSockets>;
 	let listed: ReturnType<typeof camera>[] | null;
+	let nodes: string[];
 	let registry: ReturnType<typeof createDeviceRegistry>;
 	const shown: string[] = [];
 	const scan = async (...cameras: ReturnType<typeof camera>[]) => {
@@ -323,6 +325,7 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 			selected_video_input: "/dev/video1",
 			twin_cameras: undefined,
 		});
+		nodes = ["video1"];
 		shown.length = 0;
 		setLifecycleIndicatorDepsForTest({
 			notify: (name) => shown.push(name),
@@ -335,11 +338,12 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		const {
 			getSelectedVideoInput: _selected,
 			getEngineDevices: _listed,
+			getRememberedDeviceKind: _kind,
 			...deps
 		} = makeDeps({
 			isStreaming: () => true,
 			getAudioSources: () => ({}),
-			listVideoCards: async () => ["video1"],
+			listVideoCards: async () => ["video7", ...nodes],
 			readCardName: async () => "SECOND",
 		});
 		registry = createDeviceRegistry(deps);
@@ -394,11 +398,192 @@ describe("the live warning for the main camera goes by the camera, not its numbe
 		expect(shown).toEqual([...LOST, ...DETECTED]);
 	});
 
-	test("while the engine is away, the number is all there is to go by", async () => {
+	test("while the engine is away, its number alone neither loses it nor brings it back", async () => {
+		listed = null;
+		await registry.rescan();
+		expect(shown).toEqual([]);
+
 		await scan(second(2));
 		listed = null;
 		await registry.rescan();
+		expect(shown).toEqual(LOST);
+
+		await scan(second(2), main(1));
 		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	test("while the engine is away, a camera it holds is not lost for having no video node", async () => {
+		nodes = [];
+		getConfig().last_seen_devices = [
+			{
+				id: "/dev/video1",
+				displayName: "MAIN",
+				kind: "uvc_h264",
+				pipelineId: "libuvch264",
+				devicePath: "/dev/video1",
+			},
+		];
+		listed = null;
+		await registry.rescan();
+		expect(shown).toEqual([]);
+		await scan(second(2));
+		expect(shown).toEqual(LOST);
+	});
+
+	const remembered = (
+		id: string,
+		displayName: string,
+		kind: "uvc_h264" | "mjpeg",
+		more: { stableId?: string; previousIds?: string[] } = {},
+	) => ({
+		id,
+		displayName,
+		kind,
+		pipelineId: kind === "mjpeg" ? "v4l_mjpeg" : "libuvch264",
+		devicePath: "/dev/video1",
+		...more,
+	});
+	const HAD_IT = { previousIds: ["/dev/video1"] };
+	const MAIN = { stableId: "usb:MAIN" };
+	for (const [when, saved, seen] of [
+		[
+			"when an MJPEG camera had its number before",
+			"usb:MAIN",
+			[
+				remembered("/dev/video7", "SECOND", "mjpeg", HAD_IT),
+				remembered("/dev/video1", "MAIN", "uvc_h264", MAIN),
+			],
+		],
+		[
+			"when an MJPEG camera had its number before and the choice has no identity",
+			undefined,
+			[
+				remembered("/dev/video7", "SECOND", "mjpeg", HAD_IT),
+				remembered("/dev/video1", "MAIN", "uvc_h264"),
+			],
+		],
+		[
+			// The kernel gives away the number of a camera that the engine holds.
+			"when an MJPEG camera had its number since",
+			"usb:MAIN",
+			[
+				remembered("/dev/video1", "SECOND", "mjpeg"),
+				remembered("usb:MAIN", "MAIN", "uvc_h264", { ...MAIN, ...HAD_IT }),
+			],
+		],
+		[
+			"when it was seen on another number since",
+			undefined,
+			[remembered("/dev/video6", "MAIN", "uvc_h264", HAD_IT)],
+		],
+	] as const)
+		test(`while the engine is away, a camera it holds is not lost ${when}`, async () => {
+			nodes = [];
+			Object.assign(getConfig(), {
+				source_stable_id: saved,
+				last_seen_devices: seen,
+			});
+			listed = null;
+			await registry.rescan();
+			expect(shown).toEqual([]);
+			await scan(main(1), second(7));
+			expect(shown).toEqual([]);
+		});
+
+	test("a camera the engine lists without an identity on its number is not its return", async () => {
+		await scan(second(2));
+		const { stable_id: _none, ...nameless } = third(1);
+		await scan(second(2), nameless);
+		expect(shown).toEqual(LOST);
+		await scan(second(2), nameless, main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	// What a save, a live switch or a renumber leaves in the settings.
+	const choose = (chosen: ReturnType<typeof camera>) =>
+		Object.assign(getConfig(), {
+			source: chosen.input_id,
+			source_stable_id: chosen.stable_id,
+			selected_video_input: chosen.input_id,
+		});
+	const third = (number: number) => camera(number, "THIRD", "5-3");
+
+	describe("after the operator switched away from the lost one", () => {
+		const BACK = "capture_source_detected";
+		beforeEach(async () => {
+			await scan(main(1), second(2), third(3));
+			await scan(second(2), third(3));
+			choose(third(3));
+			await scan(second(2), third(3));
+			expect(shown).toEqual(LOST);
+		});
+
+		test("another camera on its number is not the lost one detected again", async () => {
+			await scan(third(3));
+			await scan(second(1), third(3));
+			expect(shown).toEqual(LOST);
+			await scan(second(1), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+		});
+
+		test("the lost one is detected again under a new number, once", async () => {
+			await scan(second(2), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+			await scan(second(1), third(3), main(6));
+			expect(shown).toEqual([...LOST, BACK]);
+		});
+	});
+
+	test("choosing the camera that took its number is not its return", async () => {
+		await scan(second(2));
+		await scan(second(2), third(1));
+		choose(third(1));
+		await scan(second(2), third(1));
+		expect(shown).toEqual(LOST);
+	});
+
+	test("its return is reported when the settings have its new number first", async () => {
+		await scan(second(2));
+		choose(main(6));
+		await scan(second(2), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+		await scan(second(1), main(6));
+		expect(shown).toEqual([...LOST, ...DETECTED]);
+	});
+
+	describe("when its twin is met", () => {
+		// What the camera list saves then.
+		const meetTwin = (number: number) => {
+			getConfig().twin_cameras = { "usb:MAIN": "fc880000.usb-1" };
+			ports.plug([
+				"platform/fc880000.usb/usb5/5-1",
+				"platform/fc880000.usb/usb5/5-4",
+			]);
+			choose({ ...main(number), stable_id: "usb:MAIN@fc880000.usb-1" });
+		};
+
+		test("its return in the same moment is reported", async () => {
+			await scan(second(2));
+			meetTwin(6);
+			await scan(second(2), camera(1, "MAIN", "5-4"), main(6));
+			expect(shown).toEqual([...LOST, ...DETECTED]);
+		});
+
+		test("its loss right after is reported, also when no camera is left", async () => {
+			meetTwin(1);
+			await scan();
+			expect(shown).toEqual(LOST);
+		});
+	});
+
+	test("a live switch on an older engine does not pin the warning to a number", async () => {
+		expect(await registry.switchInput("/dev/video1")).toMatchObject({
+			success: true,
+		});
+		choose(main(6));
+		await scan(second(2), main(6));
+		await scan(second(1), main(6));
+		expect(shown).toEqual([]);
 	});
 });
 
@@ -441,6 +626,43 @@ describe("reconcileSelectedInput — the libuvc release gap is not a disconnect"
 
 		expect(clearSelectedVideoInput).not.toHaveBeenCalled();
 		expect(notify).not.toHaveBeenCalled();
+	});
+
+	test("nor when an MJPEG camera had its number before", async () => {
+		const config = getConfig();
+		const { source, source_stable_id, last_seen_devices } = config;
+		const seen = {
+			displayName: "Cam Link",
+			pipelineId: "v4l_mjpeg",
+			devicePath: "/dev/video5",
+		};
+		Object.assign(config, {
+			source: "/dev/video1",
+			source_stable_id: "usb:OSMO",
+			last_seen_devices: [
+				{
+					...seen,
+					id: "/dev/video5",
+					kind: "mjpeg",
+					previousIds: ["/dev/video1"],
+				},
+				{ ...seen, id: "/dev/video1", kind: "uvc_h264", stableId: "usb:OSMO" },
+			],
+		});
+		try {
+			const clearSelectedVideoInput = mock(() => undefined);
+			const { getRememberedDeviceKind: _kind, ...deps } = makeDeps({
+				getEngineDevices: engineSequence([null, []]),
+				getSelectedVideoInput: () => "/dev/video1",
+				clearSelectedVideoInput,
+			});
+			const registry = createDeviceRegistry(deps);
+			await registry.rescan();
+			await registry.rescan();
+			expect(clearSelectedVideoInput).not.toHaveBeenCalled();
+		} finally {
+			Object.assign(config, { source, source_stable_id, last_seen_devices });
+		}
 	});
 
 	test("a uvc_h264 selection that comes BACK clears the pending absence", async () => {

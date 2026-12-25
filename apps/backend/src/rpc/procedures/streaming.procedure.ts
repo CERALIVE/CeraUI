@@ -176,6 +176,7 @@ import {
 	configuredSelectionAnchor,
 	getSourceSelectionTokens,
 	getSourcesMessage,
+	identifyPick,
 	identifySecondCamera,
 	locateSecondCamera,
 	noteSourceSelectionWrite,
@@ -1307,7 +1308,11 @@ export const setConfigProcedure = liveWriteProcedure
 				compositionWrite.composition !== null &&
 				(input.composition !== undefined ||
 					input.composition_patch?.secondary_input_id !== undefined)
-					? identifySecondCamera(compositionWrite.composition, sourcesSnapshot)
+					? identifySecondCamera(
+							compositionWrite.composition,
+							sourcesSnapshot,
+							identifyPick,
+						)
 					: compositionWrite.composition;
 		delete input.composition_rect;
 		delete input.composition_patch;
@@ -1920,7 +1925,7 @@ export function applySwitchInputFollow(
 	// This comparison governs disk only. The running camera can differ.
 	if (!sameCamera) config.source_orientation = undefined;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, { stableId });
+	noteSourceSelectionWrite(inputId, sources);
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
