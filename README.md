@@ -762,7 +762,7 @@ original entry; any repair/restore error warns without failing configure. See
 [retention and mount limits](docs/BUILD_PIPELINE.md#frontend-link-repair-exists-host-tested-board-proof-owed).
 To check a device: `readlink /opt/ceralive/public` must print `/var/www/ceralive`.
 
-The Debian package requires [cerastream 2026.12.0 or newer and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
+The Debian package requires [a cerastream newer than 2026.12.0 and a matching IPC major](docs/APT_VERSION_CONTROL.md#upgrade-requirement).
 The engine version is independent of the workspace client.
 
 CeraUI uses the in-repo `@ceraui/cerastream` (IPC schema `0.36.0`)

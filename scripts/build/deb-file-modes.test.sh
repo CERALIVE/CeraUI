@@ -68,7 +68,7 @@ for mask in 077 022; do
     deb=dist/debian/ceralive-device-modes_0.0.0-test_arm64.deb
     depends="$(dpkg-deb --field "$deb" Depends)"
     printf 'Depends: %s\n' "$depends"
-    for required in 'systemd (>= 257)' 'cerastream (>= 2026.12.0)' "$IPC_VPKG"; do
+    for required in 'systemd (>= 257)' 'cerastream (>> 2026.12.0)' "$IPC_VPKG"; do
       printf '%s\n' "$depends" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -Fx "$required" >/dev/null \
         || fail "built Debian package must depend on $required"
     done

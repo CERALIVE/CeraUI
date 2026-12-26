@@ -67,12 +67,15 @@ This means a rebuild of the same tagged version still wins over an older build, 
 
 ## Upgrade Requirement
 
-`ceralive-device` requires cerastream 2026.12.0 or newer **and** the IPC major
+`ceralive-device` requires a cerastream newer than 2026.12.0 **and** the IPC major
 from `PROTOCOL_VERSION` in `packages/cerastream/src/constants.ts`. The build
 requires exactly one declaration and checks the finished package's `Depends`
 for the exact `cerastream-ipc-<major>` entry. APT can upgrade both packages together.
-To roll back below that engine version, restore a compatible `ceralive-device`
+To roll back to engine 2026.12.0 or older, restore a compatible `ceralive-device`
 first or in the same transaction. Package updates have no automatic slot rollback.
+
+Engine 2026.12.0 itself is refused: with it, the wrong one of two cameras with the
+same serial number can go on air. Publish the newer engine before this package.
 
 The systemd minimum remains 257. Both stable and beta release builds check
 that floor in the arm64 and amd64 `Depends` fields before artifact upload
