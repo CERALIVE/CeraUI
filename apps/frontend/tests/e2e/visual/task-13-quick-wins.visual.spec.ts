@@ -237,6 +237,7 @@ test.describe("@visual Task 13 quick wins", () => {
 		// the clamp notice — the number input and slider can never diverge.
 		const input = page.locator("#encoder-bitrate");
 		await input.fill("50000");
+		await input.blur();
 		await expect(input).toHaveValue("6000");
 		await expect(page.getByTestId("bitrate-clamped")).toBeVisible();
 		await expect(page.getByTestId("bitrate-range-hint")).toBeVisible();

@@ -300,6 +300,46 @@ describe("EncoderDialog — Save sends exactly what the operator changed", () =>
 		expect(updateMaxBitrate).toHaveBeenCalledTimes(1);
 	});
 
+	it("a bitrate typed digit by digit is saved as typed", async () => {
+		const onSave = mount();
+		const input = document.body.querySelector(
+			"#encoder-bitrate",
+		) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: "7" } });
+		for (const digit of "250") {
+			await fireEvent.input(input, {
+				target: { value: input.value + digit },
+			});
+		}
+		await fireEvent.change(input);
+		expect(await saveRequest(onSave)).toEqual({ max_br: 7250 });
+	});
+
+	it("a valid correction enables Save before the field loses focus", async () => {
+		reactiveConfig.value = { ...SAVED, max_br: 25000 } as never;
+		const onSave = mount();
+		expect(saveButton().disabled).toBe(true);
+		const input = document.body.querySelector(
+			"#encoder-bitrate",
+		) as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: "5000" } });
+		expect(saveButton().disabled).toBe(false);
+		expect(await saveRequest(onSave)).toEqual({ max_br: 5000 });
+	});
+
+	it("a bitrate above the range shows the highest one, also the second time", async () => {
+		mount();
+		const input = document.body.querySelector(
+			"#encoder-bitrate",
+		) as HTMLInputElement;
+		for (let round = 0; round < 2; round++) {
+			await fireEvent.input(input, { target: { value: "25000" } });
+			await fireEvent.change(input);
+			expect(input.value).toBe("20000");
+			expect(q("bitrate-clamped")).toBeTruthy();
+		}
+	});
+
 	it("turning only the bitrate overlay on sends only the overlay", async () => {
 		const onSave = mount();
 		const overlay = document.body.querySelector(

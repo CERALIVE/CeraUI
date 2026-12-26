@@ -217,7 +217,13 @@ test.describe("encoder capability wiring", () => {
 
 		// Bitrate control is now always visible (no Advanced expander after todo 9 flattening).
 		const input = page.locator("#encoder-bitrate");
+		await input.selectText();
+		await input.pressSequentially("7250");
+		await input.blur();
+		await expect(input).toHaveValue("7250");
+
 		await input.fill("50000");
+		await input.blur();
 		await expect(input).toHaveValue("15000");
 	});
 

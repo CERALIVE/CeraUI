@@ -9,7 +9,7 @@ import {
 // The EncoderDialog slider and number input share ONE clamp + ONE board window,
 // so a given raw value MUST commit identically regardless of which control it
 // came from. These tests pin that parity at the function level (the slider's
-// onValueChange and the number input's oninput both call clampBitrateToBounds
+// onValueChange and the number input's onchange both call clampBitrateToBounds
 // against the same bounds object).
 
 function commitFromSlider(raw: number, bounds = streamingConstraints.bitrate) {
