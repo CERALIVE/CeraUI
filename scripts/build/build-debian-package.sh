@@ -377,8 +377,9 @@ chmod +x dist/debian/{postinst,prerm,postrm}
 
 log_step "Building Debian package with FPM"
 
-# Older engines can provide the same IPC major without the required features.
-CERASTREAM_DEPENDS="cerastream (>= 2026.12.0)"
+# Older engines can provide the same IPC major without the required features. With
+# 2026.12.0 itself, the wrong one of two cameras with the same serial number can go on air.
+CERASTREAM_DEPENDS="cerastream (>> 2026.12.0)"
 
 # Build the package
 cd dist/debian
