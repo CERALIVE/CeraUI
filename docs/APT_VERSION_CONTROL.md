@@ -76,6 +76,8 @@ first or in the same transaction. Package updates have no automatic slot rollbac
 
 Engine 2026.12.0 itself is refused: with it, the wrong one of two cameras with the
 same serial number can go on air. Publish the newer engine before this package.
+On a device, use `apt install ./file.deb` or install the new engine first, because
+`dpkg -i` reports the error only after replacing the old CeraUI files.
 
 The systemd minimum remains 257. Both stable and beta release builds check
 that floor in the arm64 and amd64 `Depends` fields before artifact upload
