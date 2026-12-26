@@ -509,7 +509,7 @@
 	"live.modes.preview": "معاينة",
 	"live.modes.streaming": "البث",
 	"live.networkIngest.active": "الخدمة تعمل",
-	"live.networkIngest.codecEducation.rtmp": "يبثّ RTMP فيديو H.264 (مع صوت AAC) فقط. تتم دائمًا إعادة ترميزه إلى برنامج ترميز الإخراج المُهيّأ.",
+	"live.networkIngest.codecEducation.rtmp": "يبثّ RTMP فيديو H.264 أو H.265 مع صوت AAC. تتم دائمًا إعادة ترميزه إلى برنامج ترميز الإخراج المُهيّأ.",
 	"live.networkIngest.codecEducation.srt": "يبثّ SRT فيديو H.264 أو H.265. تتم دائمًا إعادة ترميزه إلى برنامج ترميز الإخراج المُهيّأ.",
 	"live.networkIngest.copied": "تم نسخ العنوان",
 	"live.networkIngest.copy": "نسخ العنوان",

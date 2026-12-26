@@ -625,7 +625,7 @@
 	"live.modes.preview": "Preview",
 	"live.modes.streaming": "Streaming",
 	"live.networkIngest.active": "Service running",
-	"live.networkIngest.codecEducation.rtmp": "RTMP publishes H.264 video (with AAC audio) only. It's always re-encoded to your configured output codec.",
+	"live.networkIngest.codecEducation.rtmp": "RTMP publishes H.264 or H.265 video with AAC audio. It's always re-encoded to your configured output codec.",
 	"live.networkIngest.codecEducation.srt": "SRT publishes H.264 or H.265 video. It's always re-encoded to your configured output codec.",
 	"live.networkIngest.copied": "Address copied",
 	"live.networkIngest.copy": "Copy address",

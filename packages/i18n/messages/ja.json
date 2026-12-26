@@ -580,7 +580,7 @@
 	"live.modes.preview": "プレビュー",
 	"live.modes.streaming": "ストリーミング",
 	"live.networkIngest.active": "サービス稼働中",
-	"live.networkIngest.codecEducation.rtmp": "RTMP は H.264 映像（AAC 音声付き）のみを配信します。常に設定した出力コーデックに再エンコードされます。",
+	"live.networkIngest.codecEducation.rtmp": "RTMP は H.264 または H.265 映像（AAC 音声付き）を配信します。常に設定した出力コーデックに再エンコードされます。",
 	"live.networkIngest.codecEducation.srt": "SRT は H.264 または H.265 映像を配信します。常に設定した出力コーデックに再エンコードされます。",
 	"live.networkIngest.copied": "アドレスをコピーしました",
 	"live.networkIngest.copy": "アドレスをコピー",

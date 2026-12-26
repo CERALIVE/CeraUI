@@ -580,7 +580,7 @@
 	"live.modes.preview": "预览",
 	"live.modes.streaming": "直播",
 	"live.networkIngest.active": "服务运行中",
-	"live.networkIngest.codecEducation.rtmp": "RTMP 仅推送 H.264 视频（含 AAC 音频）。它始终会重新编码为你配置的输出编解码器。",
+	"live.networkIngest.codecEducation.rtmp": "RTMP 推送 H.264 或 H.265 视频（含 AAC 音频）。它始终会重新编码为你配置的输出编解码器。",
 	"live.networkIngest.codecEducation.srt": "SRT 推送 H.264 或 H.265 视频。它始终会重新编码为你配置的输出编解码器。",
 	"live.networkIngest.copied": "地址已复制",
 	"live.networkIngest.copy": "复制地址",
