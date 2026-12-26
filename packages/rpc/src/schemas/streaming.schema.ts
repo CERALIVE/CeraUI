@@ -748,6 +748,9 @@ export const deviceModeSchema = z.object({
 	height: z.number().int().positive(),
 	framerates: z.array(z.number()),
 	media_type: z.string().optional(),
+	// The rates that the camera lists too and that are no rung, for example 24 and 15. Only in
+	// the list of one format (`inputModes`): a turned camera can be opened at one of them.
+	other_framerates: z.array(z.number()).optional(),
 });
 export type DeviceMode = z.infer<typeof deviceModeSchema>;
 
@@ -932,7 +935,7 @@ export const AVAILABLE_FRAMERATES: Framerate[] = [25, 29.97, 30, 50, 59.94, 60];
 const FRAMERATE_MATCH_TOLERANCE = 0.01;
 
 /** Parse a "num/den" fraction (or a plain numeric string) to a decimal, else undefined. */
-function parseFramerateFraction(value: string): number | undefined {
+export function parseFramerateFraction(value: string): number | undefined {
 	const trimmed = value.trim();
 	if (trimmed === '') {
 		return undefined;
@@ -1018,6 +1021,43 @@ export function normalizeResolutionToRung(value: string): Resolution | undefined
 		}
 	}
 	return snapped;
+}
+
+/**
+ * Whether a camera is told this mode pixel by pixel, as a USB camera is in H.264, H.265 or
+ * MJPEG. Raw video (HDMI) comes as it is and the engine scales it. A mode without a media
+ * type says neither, and counts as raw.
+ */
+export function isCommandedMode({ media_type }: Pick<DeviceMode, 'media_type'>): boolean {
+	return media_type !== undefined && media_type !== 'video/x-raw';
+}
+
+/**
+ * The modes of a camera format that serve a tier, each with that tier, for a Start without
+ * an orientation. The ONE place that says so, for the page, the save and the launch.
+ *
+ * The engine asks a USB camera for exactly the pixels of the tier, so only a mode with those
+ * serves it: 1920x1200 is not 1080p, 640x480 is not 480p, and a portrait size is none at all.
+ * Raw video is scaled, so its height alone counts and the nearest lower tier is right, also for
+ * a portrait signal. A USB camera without a single one of the sizes, or with none at a rate that
+ * can be set, has nothing right to offer: its modes count by their short side, and the engine
+ * decides.
+ */
+export function modesByTier(modes: readonly DeviceMode[]): [DeviceMode, Resolution][] {
+	const exact = ({ width, height }: DeviceMode) => fromEngineResolution(`${width}x${height}`);
+	const near = (long: number, short: number) => normalizeResolutionToRung(`${long}x${short}`);
+	const hasExact = modes.some(
+		(mode) => isCommandedMode(mode) && mode.framerates.length > 0 && exact(mode) !== undefined,
+	);
+	const tierOf = (mode: DeviceMode): Resolution | undefined => {
+		const { width, height } = mode;
+		if (!isCommandedMode(mode)) return near(width, height);
+		return hasExact ? exact(mode) : near(Math.max(width, height), Math.min(width, height));
+	};
+	return modes.flatMap((mode): [DeviceMode, Resolution][] => {
+		const tier = tierOf(mode);
+		return tier === undefined ? [] : [[mode, tier]];
+	});
 }
 
 /**

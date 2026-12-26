@@ -285,6 +285,52 @@ describe("streaming.setConfig — device-truth validation (todo 11a)", () => {
 			expect(accepted.success).toBe(true);
 		});
 
+		// The engine opens a USB camera at exactly the pixels of the saved size.
+		test.each([
+			[
+				"that also has portrait sizes",
+				[
+					[1280, 720],
+					[1920, 1080],
+					[3840, 2160],
+					[720, 1280],
+					[1080, 1920],
+				],
+				["720p", "1080p", "2160p"],
+			],
+			["with one size", [[1920, 1080]], ["1080p"]],
+		] as const)(
+			"a USB camera %s can be saved with its own sizes only",
+			async (_which, sizes, own) => {
+				applyObservedEngineDevices([
+					device(
+						"video1",
+						"uvc_h264",
+						sizes.map(([width, height]) =>
+							cap(width, height, "30/1", "video/x-h264"),
+						),
+					),
+				]);
+				for (const resolution of [
+					"480p",
+					"720p",
+					"1080p",
+					"1440p",
+					"2160p",
+				] as const) {
+					const { success } = await call(
+						setConfigProcedure,
+						{ source: "video1", resolution, framerate: 30 },
+						{ context: makeContext() },
+					);
+					expect([resolution, success]).toEqual([
+						resolution,
+						(own as readonly string[]).includes(resolution),
+					]);
+				}
+			},
+		);
+
 		test("a single-signal HDMI receiver still allows DOWNSCALE (ceiling, not menu)", async () => {
 			applyObservedEngineDevices([HDMI_RX]);
 			const down = await call(
@@ -302,6 +348,29 @@ describe("streaming.setConfig — device-truth validation (todo 11a)", () => {
 			expect(up.success).toBe(false);
 			expect(up.error).toBe("device_mode_unsupported");
 		});
+	});
+
+	// The engine opens HDMI without a size and scales, so a turned signal is no reason to refuse.
+	test("a portrait HDMI signal can be saved at every size it could before", async () => {
+		applyObservedEngineDevices([
+			device("video0", "hdmi", [cap(1080, 1920, "60/1", "video/x-raw")]),
+		]);
+		const saved: string[] = [];
+		for (const resolution of [
+			"480p",
+			"720p",
+			"1080p",
+			"1440p",
+			"2160p",
+		] as const) {
+			const { success } = await call(
+				setConfigProcedure,
+				{ source: "video0", resolution, framerate: 30 },
+				{ context: makeContext() },
+			);
+			if (success) saved.push(resolution);
+		}
+		expect(saved).toEqual(["480p", "720p", "1080p", "1440p"]);
 	});
 
 	// ── The persistence guarantee ──────────────────────────────────────────────

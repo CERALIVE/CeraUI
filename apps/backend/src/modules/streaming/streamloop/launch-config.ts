@@ -17,6 +17,7 @@ import { currentStableId } from "../camera-identity.ts";
 import { defaultFetchEngineDevices } from "../capabilities.ts";
 import {
 	clampPersistedDeviceMode,
+	opensTurned,
 	verifySaveDeviceMode,
 } from "../device-mode-guard.ts";
 import {
@@ -308,6 +309,19 @@ function fitToCamera<T extends RestorableConfig>(
 	const routing = deriveEngineRouting(camera.id, [camera]);
 	if (routing === undefined) return asked;
 	const source_orientation = own ? asked.source_orientation : undefined;
+	const target = {
+		sourceId: camera.id,
+		inputMode: format,
+		orientation: source_orientation,
+		resolution: asked.resolution,
+		framerate: asked.framerate,
+	};
+	const known = { sources: [camera] };
+	// Who tapped Start is told that the camera cannot do it in that orientation.
+	const refuses =
+		currentLaunchOrigin() !== "restoration" &&
+		!nobodyTapped() &&
+		opensTurned(target, known);
 	return {
 		...asked,
 		...(format === undefined && {
@@ -315,16 +329,7 @@ function fitToCamera<T extends RestorableConfig>(
 			input_mode: undefined,
 		}),
 		source_orientation,
-		...clampPersistedDeviceMode(
-			{
-				sourceId: camera.id,
-				inputMode: format,
-				orientation: source_orientation,
-				resolution: asked.resolution,
-				framerate: asked.framerate,
-			},
-			{ sources: [camera] },
-		),
+		...(!refuses && clampPersistedDeviceMode(target, known)),
 		...(!own && {
 			preset_camera: { source: camera.id, stable_id: camera.stableId },
 		}),

@@ -47,10 +47,14 @@ the saved size for good. A choice saved without an identity still goes by its nu
   clamping up would hand the operator a mode they never chose — and both axes come
   from ONE real enumerated mode, so the result is never a synthesised pairing. It
   reports once via the keyed `notifications.encoderModeClamped`.
-- **AT A PICK (`fitDeviceModeToPick`)** — the saved size is still the one for the camera
-  before. When the new one cannot do it, the same clamp adjusts it right there, and says
-  so at every such pick. Without it the next Start would send that size, because
-  `broadcastSources` runs only at the next hotplug.
+  With a saved orientation it judges only while the engine takes that and the camera has it
+  (`opensTurned`). Otherwise that one Start runs without it, and the saved size stays.
+  It judges the saved format (`config.input_mode`), as a Start opens it. The row can name
+  another one: it follows a pick only when that was saved with the camera's identity.
+- **AT A PICK (`fitDeviceModeToPick`)**, also of an orientation — the saved size is still
+  the one for the camera before. When the new one cannot do it, the same clamp adjusts it
+  right there, and says so at every such pick. Without it the next Start would send that
+  size, because `broadcastSources` runs only at the next hotplug.
 - **AT A SWITCH DURING A STREAM (`fitDeviceModeToSwitch`, from `applySwitchInputFollow`)** —
   the same, for the same reason. But an operator often switches back, so each further switch
   of the stream is fitted from the size before the first one, not from the adjusted one, and
@@ -66,7 +70,8 @@ the saved size for good. A choice saved without an identity still goes by its nu
   a source, size or format, because the camera can get it back. So what is sent is checked
   once more, after the engine has said which cameras it has: a lost format gives way to the
   camera's default, a size it does not have to the closest one. The launch saves nothing of
-  that, and an unknown changes nothing.
+  that, and an unknown changes nothing. With an orientation, a Start somebody tapped is sent
+  as saved, and the engine's refusal says that the camera cannot do it. The others are fitted.
 
 **Fail-open is deliberate and load-bearing.** A source with no reported ladder, a
 coarse/virtual/network source, and an un-normalizable payload all PASS. Refusing on

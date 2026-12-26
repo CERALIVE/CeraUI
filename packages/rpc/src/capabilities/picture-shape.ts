@@ -11,15 +11,19 @@ import type {
 	StreamSource,
 } from '../schemas/sources.schema';
 import {
+	AVAILABLE_FRAMERATES,
+	AVAILABLE_RESOLUTIONS,
 	type DeviceMode,
 	type Framerate,
 	type InputMode,
+	normalizeFramerateToRung,
 	normalizeResolutionToRung,
 	type PictureShape,
 	type Resolution,
 	type SourceOrientation,
 	toEngineResolution,
 } from '../schemas/streaming.schema';
+import { closestPair, type SourceModeCeiling } from './device-mode-truth';
 import {
 	intersectCaps,
 	type OfferedSet,
@@ -187,26 +191,76 @@ export function effectiveSourceOrientation(
 	return offersBothOrientations(source, inputMode) ? saved : undefined;
 }
 
-/** Oriented capture ranks camera modes under the output ceilings at open time.
- * Only the platform and pipeline constrain the output itself. */
+/** What a turned camera can be asked for, and the modes of that orientation behind it. */
+export interface OrientedOutput extends OfferedSet {
+	readonly turned: readonly DeviceMode[];
+}
+
+/**
+ * Oriented capture ranks camera modes under the output ceilings at open time, so a larger
+ * output than any of them is fine, within what the platform and pipeline can encode. But the
+ * engine refuses a Start with no mode of that orientation at or below the request.
+ */
 export function orientedOutputCaps(
 	saved: SourceOrientation | undefined,
 	context: SourceOrientationContext & {
 		readonly platform: PlatformCaps;
 		readonly pipelines: readonly VideoSourceCap[] | undefined;
 	},
-): OfferedSet | undefined {
+): OrientedOutput | undefined {
 	const { source, platform } = context;
-	if (!source || effectiveSourceOrientation(saved, context) === undefined) return undefined;
+	const orientation = effectiveSourceOrientation(saved, context);
+	if (!source || orientation === undefined) return undefined;
 	// The row inherits the scalar kind's limits, not necessarily the picked format's.
-	const pipelineId = governingFamily(source, context.inputMode)?.pipelineId;
-	const pipeline = context.pipelines?.find((entry) => entry.id === pipelineId);
-	return intersectCaps(platform, pipeline ?? videoSourceCapFromStreamSource(source), 'streaming');
+	const family = governingFamily(source, context.inputMode);
+	const pipeline = context.pipelines?.find((entry) => entry.id === family?.pipelineId);
+	const caps = intersectCaps(
+		platform,
+		pipeline ?? videoSourceCapFromStreamSource(source),
+		'streaming',
+	);
+	const turned = (family?.modes ?? []).filter((mode) => modeOrientation(mode) === orientation);
+	return {
+		...caps,
+		resolutions: caps.resolutions.filter((value) => {
+			const tier = normalizeResolutionToRung(value);
+			return tier !== undefined && turned.some((mode) => fitsTier(mode.width, mode.height, tier));
+		}),
+		turned,
+	};
+}
+
+/** Every rate that the camera lists for a mode, also those that are no setting. */
+function listedRates({ framerates, other_framerates = [] }: DeviceMode): readonly number[] {
+	return [...framerates, ...other_framerates];
+}
+
+/**
+ * Whether a turned camera has a mode at or below this rate within the size. A film rate (24,
+ * 23.98) is no rung and is never judged, and a mode without any rate says nothing.
+ */
+function opensAtRate(
+	turned: readonly DeviceMode[],
+	resolution: Resolution | undefined,
+	framerate: Framerate,
+): boolean {
+	const ceiling = normalizeFramerateToRung(framerate);
+	const fitting = turned.filter(
+		({ width, height }) => resolution === undefined || fitsTier(width, height, resolution),
+	);
+	return (
+		ceiling === undefined ||
+		fitting.length === 0 ||
+		fitting.some((mode) => {
+			const rates = listedRates(mode);
+			return rates.length === 0 || rates.some((rate) => rate <= ceiling + RATE_TOLERANCE);
+		})
+	);
 }
 
 /** The RPC accepts 4k and film rates even though they are not separate menu choices. */
 export function orientedOutputSupport(
-	output: OfferedSet,
+	output: OrientedOutput,
 	resolution: Resolution | undefined,
 	framerate: Framerate | undefined,
 ) {
@@ -217,9 +271,24 @@ export function orientedOutputSupport(
 			output.resolutions.some((value) => normalizeResolutionToRung(value) === tier),
 		framerate:
 			framerate === undefined ||
-			output.supportsFramerateOverride ||
-			output.framerates.includes(framerate),
+			((output.supportsFramerateOverride || output.framerates.includes(framerate)) &&
+				opensAtRate(output.turned, resolution, framerate)),
 	};
+}
+
+/** The closest size and rate that a turned camera can be asked for, see {@link closestPair}. */
+export function nearestOrientedOutput(
+	output: OrientedOutput,
+	resolution: Resolution | undefined,
+	framerate: Framerate | undefined,
+): SourceModeCeiling | undefined {
+	const pairs = AVAILABLE_RESOLUTIONS.flatMap((tier) =>
+		AVAILABLE_FRAMERATES.map((rate) => ({ resolution: tier, framerate: rate })),
+	).filter((pair) => {
+		const support = orientedOutputSupport(output, pair.resolution, pair.framerate);
+		return support.resolution && support.framerate;
+	});
+	return closestPair(pairs, resolution, framerate);
 }
 
 export interface OrientedCapture {
@@ -250,11 +319,12 @@ export function resolveOrientedCapture(
 ): OrientedCapture | undefined {
 	const { resolution, framerate: ceiling } = request;
 	let best: { readonly rank: readonly number[]; readonly capture: OrientedCapture } | undefined;
-	for (const { width, height, framerates } of modes) {
+	for (const mode of modes) {
+		const { width, height } = mode;
 		const tier = orientedTier(width, height);
 		if (modeOrientation({ width, height }) !== orientation || tier === undefined) continue;
 		if (resolution !== undefined && !fitsTier(width, height, resolution)) continue;
-		for (const framerate of framerates) {
+		for (const framerate of listedRates(mode)) {
 			if (ceiling !== undefined && framerate > ceiling + RATE_TOLERANCE) continue;
 			const rank = [
 				Number(resolution === undefined && tier === request.defaultResolution),

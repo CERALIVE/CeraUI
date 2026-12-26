@@ -1664,7 +1664,7 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 
 		saveConfig();
-		if (sourceRouting !== undefined)
+		if (sourceRouting !== undefined || orientationAsked)
 			fitDeviceModeToPick(streamingProcedureDeps.getSourcesMessage().sources);
 		if (input.composition !== undefined)
 			noteCompositionWrite(config, compositionGrant);

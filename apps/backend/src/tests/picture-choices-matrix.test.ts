@@ -556,6 +556,137 @@ describe("the camera's mode never changes the saved output", () => {
 		expect(await savedFile()).toEqual(before);
 	});
 
+	describe("a size below every mode of the saved orientation", () => {
+		beforeEach(() =>
+			engine(
+				"capable",
+				{
+					resolution: "720p",
+					framerate: 25,
+					source_orientation: "portrait",
+				},
+				camera([1280, 720, 25], [1080, 1920, 30]),
+			),
+		);
+
+		test("is the closest one that fits, when nobody tapped Start", async () => {
+			const opened = openRankedMode();
+			await autoStartStream();
+			expect(opened).toEqual([{ width: 1080, height: 1920, framerate: 30 }]);
+			expect(starts[0]).toMatchObject({
+				source_orientation: "portrait",
+				resolution: "1920x1080",
+				framerate: 30,
+			});
+		});
+
+		test("is adjusted once the camera is listed", async () => {
+			applyObservedDevicesAndBroadcast([engineCamera]);
+			expect(await output()).toEqual({ resolution: "1080p", framerate: 30 });
+			expect((await savedFile()).source_orientation).toBe("portrait");
+		});
+	});
+
+	describe.each([
+		["30 and 24", [30, 24]],
+		["30, 24, 20, 15 and 10", [30, 24, 20, 15, 10]],
+	] as const)("a turned camera with %s fps, but no 25", (_rates, rates) => {
+		// The engine takes any listed rate at or below the one asked for, here 24.
+		test.each(["portrait", "landscape"] as const)(
+			"keeps 25 fps in %s, and an automatic Start asks for it",
+			async (source_orientation) => {
+				const want = { resolution: "1080p", framerate: 25 } as const;
+				await engine(
+					"capable",
+					{ ...want, source_orientation },
+					camera(
+						...rates.flatMap((rate): Tuple[] => [
+							[1920, 1080, rate],
+							[1080, 1920, rate],
+						]),
+					),
+				);
+				for (const framerate of [29.97, 25] as const)
+					expect(
+						await call(setConfigProcedure, { ...want, framerate }, context()),
+					).toMatchObject({ success: true });
+				applyObservedDevicesAndBroadcast([engineCamera]);
+				expect(await output()).toEqual(want);
+
+				await autoStartStream();
+				expect(starts[0]).toMatchObject({
+					source_orientation,
+					resolution: "1920x1080",
+					framerate: 25,
+				});
+			},
+		);
+	});
+
+	describe("a format picked before CeraUI saved which camera it is for", () => {
+		const picked = (modes: [number, number][], jpeg: [number, number][]) =>
+			engineDevice(
+				"video1",
+				"uvc_h264",
+				[
+					{
+						media_type: H264,
+						pipeline_kind: "uvc_h264",
+						caps: modes.map(([w, h]) => cap(w, h, "30/1", H264)),
+					},
+					{
+						media_type: MJPEG,
+						pipeline_kind: "mjpeg",
+						caps: jpeg.map(([w, h]) => cap(w, h, "30/1", MJPEG)),
+					},
+				],
+				"Dual format camera",
+				OSMO_STABLE,
+			);
+
+		test("a size that this format has stays when Portrait is picked", async () => {
+			await engine(
+				"capable",
+				{ pipeline: "usb_mjpeg", input_mode: "mjpeg", resolution: "720p" },
+				picked(
+					[
+						[1920, 1080],
+						[1080, 1920],
+					],
+					[
+						[1280, 720],
+						[720, 1280],
+					],
+				),
+			);
+			expect(
+				await call(
+					setConfigProcedure,
+					{ source_orientation: "portrait" },
+					context(),
+				),
+			).toMatchObject({ success: true });
+			expect(await output()).toEqual({ resolution: "720p", framerate: 30 });
+			applyObservedDevicesAndBroadcast([engineCamera]);
+			expect(await output()).toEqual({ resolution: "720p", framerate: 30 });
+		});
+
+		test("so does one without an orientation", async () => {
+			await engine(
+				"capable",
+				{ pipeline: "usb_mjpeg", input_mode: "mjpeg", resolution: "2160p" },
+				picked([[1920, 1080]], [[3840, 2160]]),
+			);
+			applyObservedDevicesAndBroadcast([engineCamera]);
+			expect(await output()).toEqual({ resolution: "2160p", framerate: 30 });
+			expect(await start()).toMatchObject({ success: true });
+			expect(starts[0]).toMatchObject({
+				input_mode: "mjpeg",
+				resolution: "3840x2160",
+			});
+		});
+	});
+
 	test("720p25 stays saved when a camera left with only Portrait 1080p30 is refused, and no picker is offered for it", async () => {
 		await engine(
 			"capable",

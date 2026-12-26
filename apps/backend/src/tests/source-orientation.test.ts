@@ -13,7 +13,11 @@ import {
 	SCHEMA_VERSION,
 	startParamsSchema,
 } from "@ceraui/cerastream";
-import { sourcesMessageSchema } from "@ceraui/rpc/schemas";
+import {
+	type Framerate,
+	type Resolution,
+	sourcesMessageSchema,
+} from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import {
 	type RuntimeConfig,
@@ -736,6 +740,47 @@ describe("saving the orientation", () => {
 		expect((await fixture.read()).source_orientation).toBeUndefined();
 	});
 
+	test("in Portrait only a size and rate can be saved that a portrait mode fits in", async () => {
+		const fixture = await sourceSelectionFixture(undefined, [pocket3()]);
+		await fixture.write({ source_orientation: "portrait" });
+		const savable = async (resolution: Resolution, framerate: Framerate) =>
+			(await fixture.write({ resolution, framerate })).success;
+		expect(await savable("1080p", 30)).toBe(true);
+		expect(await savable("2160p", 60)).toBe(true);
+		expect(await savable("720p", 30)).toBe(false);
+		expect(await savable("1080p", 25)).toBe(false);
+		expect(await fixture.read()).toMatchObject({
+			resolution: "2160p",
+			framerate: 60,
+		});
+	});
+
+	test("picking Portrait fits the saved size when no portrait mode is that small", async () => {
+		const camera = engineDevice(
+			"video1",
+			"uvc_h264",
+			[
+				{
+					media_type: H264,
+					pipeline_kind: "uvc_h264",
+					caps: [cap(1280, 720, "30/1", H264), cap(1080, 1920, "30/1", H264)],
+				},
+			],
+			"Webcam",
+			OSMO_STABLE,
+		);
+		const fixture = await sourceSelectionFixture(undefined, [camera]);
+		await fixture.write({ resolution: "720p", framerate: 30 });
+		expect(
+			await fixture.write({ source_orientation: "portrait" }),
+		).toMatchObject({ success: true });
+		expect(await fixture.read()).toMatchObject({
+			source_orientation: "portrait",
+			resolution: "1080p",
+			framerate: 30,
+		});
+	});
+
 	test("while streaming an orientation write is refused and nothing is saved; other saves still go through", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "landscape" });
@@ -1046,7 +1091,9 @@ describe("restoration after saving a different next-start camera", () => {
 describe("a portrait stream restored after an engine failure", () => {
 	const restarted = async (
 		devices: CaptureDevice[],
-		meanwhile: () => void,
+		meanwhile: (
+			peer: Awaited<ReturnType<typeof productionStream>>["peer"],
+		) => void | Promise<void>,
 		failures = 1,
 	): Promise<Record<string, unknown> | undefined> => {
 		const features = ENGINES.capable.features;
@@ -1081,7 +1128,7 @@ describe("a portrait stream restored after an engine failure", () => {
 			await call(streamingStartProcedure, {}, context);
 			expect(starts[0]?.source_orientation).toBe("portrait");
 			for (let failure = 1; failure <= failures; failure++) {
-				meanwhile();
+				await meanwhile(peer);
 
 				peer.restart(crypto.randomUUID());
 				peer.setFacts(vacantFacts, false);
@@ -1133,6 +1180,52 @@ describe("a portrait stream restored after an engine failure", () => {
 			resolution: "1920x1080",
 		});
 	});
+
+	test.each([
+		["size", { resolution: "720p" }],
+		["rate", { framerate: 25 }],
+	] as const)(
+		"at its own size and rate after a switch there, an Apply of a lower %s, and back",
+		async (_what, change) => {
+			const lower = [
+				cap(1280, 720, "30/1", H264),
+				cap(1920, 1080, "30/1", H264),
+				cap(1920, 1080, "25/1", H264),
+			];
+			const second = engineDevice(
+				"video2",
+				"uvc_h264",
+				[{ media_type: H264, pipeline_kind: "uvc_h264", caps: lower }],
+				"Webcam",
+				SECOND_STABLE,
+			);
+			const switchTo = (active_input: string) =>
+				applySwitchInputFollow(active_input, { success: true, active_input });
+			const start = await restarted([pocket3(), second], async (peer) => {
+				switchTo("video2");
+				peer.handleChange((_params, reply) => reply("applied"));
+				expect(
+					await call(
+						setConfigProcedure,
+						{ resolution: "1080p", framerate: 30, ...change, apply_now: true },
+						{ context: makeRpcContext() },
+					),
+				).toMatchObject({ configChange: { result: "applied" } });
+				switchTo("video1");
+				expect(getConfig()).toMatchObject({
+					source_orientation: "portrait",
+					resolution: "1080p",
+					framerate: 30,
+				});
+			});
+			expect(start).toMatchObject({
+				input_id: "video1",
+				source_orientation: "portrait",
+				resolution: "1920x1080",
+				framerate: 30,
+			});
+		},
+	);
 
 	test("does not turn another camera that has the number now", async () => {
 		const devices = [pocket3()];

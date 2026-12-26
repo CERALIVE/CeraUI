@@ -4940,6 +4940,48 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			},
 		);
 
+		test.each([
+			[
+				"2160p",
+				"has a portrait size",
+				[
+					[1920, 1080],
+					[1080, 1920],
+				],
+			],
+			["720p", "has one size", [[1920, 1080]]],
+		] as const)(
+			"after a switch there, an Apply of %s, and back to one that %s",
+			async (resolution, _which, sizes) => {
+				const own = (number: number) => {
+					const caps = sizes.map(([width, height]) =>
+						cap(width, height, "30/1", H264),
+					);
+					return {
+						...large(number),
+						caps,
+						modes: [{ media_type: H264, pipeline_kind: "uvc_h264", caps }],
+					} as ReturnType<typeof large>;
+				};
+				const other = sized("OTHER", "5-9", [
+					["uvc_h264", H264],
+					[2160, 1080, 720],
+				]);
+				await onAirWith(undefined, "1080p");
+				await plug(main(1), own(3), other(8));
+				switchTo("video8");
+				stream.peer.handleChange((_params, reply) => reply("applied"));
+				expect(await save({ resolution, apply_now: true })).toMatchObject({
+					configChange: { result: "applied" },
+				});
+				switchTo("video3");
+				expect(getConfig()).toMatchObject({ resolution: "1080p" });
+
+				expect(await engineDies()).toBe("recovered");
+				expect(asked()).toEqual(["video3", ...H264_1080]);
+			},
+		);
+
 		test("but HDMI for the size it had, whatever signal it has now", async () => {
 			await onAirWith(undefined, "1080p");
 			await stop();

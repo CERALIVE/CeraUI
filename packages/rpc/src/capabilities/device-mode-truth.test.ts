@@ -14,7 +14,11 @@
 
 import { describe, expect, test } from 'bun:test';
 
-import type { DeviceMode } from '../schemas/streaming.schema';
+import {
+	AVAILABLE_RESOLUTIONS,
+	type DeviceMode,
+	type Framerate,
+} from '../schemas/streaming.schema';
 import {
 	activeMediaTypeForModes,
 	evaluateDeviceMode,
@@ -376,5 +380,99 @@ describe('nearestDeliverableMode — the load-time clamp target', () => {
 		expect(
 			nearestDeliverableMode({ modes: [mode(64, 48, [7])], resolution: '1080p', framerate: 60 }),
 		).toBeUndefined();
+	});
+});
+
+// The engine opens a USB camera at exactly the pixels of the requested tier
+// (`,width=1920,height=1080` in cerastream's `sources/spec.rs`). Raw video is scaled.
+describe('a USB camera serves a tier only with exactly its pixels', () => {
+	const POCKET3 = [
+		mode(1280, 720, [30, 25], H264),
+		mode(1920, 1080, [30, 25], H264),
+		mode(3840, 2160, [30, 25], H264),
+		mode(720, 1280, [30, 25], H264),
+		mode(1080, 1920, [30, 25], H264),
+	];
+	const savable = (modes: DeviceMode[], kind: string, framerate: Framerate = 30) =>
+		AVAILABLE_RESOLUTIONS.filter(
+			(resolution) => evaluateDeviceMode({ modes, kind, resolution, framerate }).supported,
+		);
+
+	test('a portrait size is no landscape one: a Pocket 3 has no 1440p', () => {
+		expect(savable(POCKET3, 'uvc_h264')).toEqual(['720p', '1080p', '2160p']);
+		expect(
+			nearestDeliverableMode({
+				modes: POCKET3,
+				kind: 'uvc_h264',
+				resolution: '1440p',
+				framerate: 30,
+			}),
+		).toEqual({ resolution: '1080p', framerate: 30 });
+	});
+
+	test('1080x1920 is not 1080p either', () => {
+		const modes = [mode(1280, 720, [30], H264), mode(1080, 1920, [30], H264)];
+		expect(savable(modes, 'uvc_h264')).toEqual(['720p']);
+	});
+
+	test('a size near a tier is not that tier', () => {
+		const stick = [
+			mode(1920, 1080, [30], MJPEG),
+			mode(1600, 1200, [60], MJPEG),
+			mode(1280, 1024, [60], MJPEG),
+			mode(1280, 720, [50], MJPEG),
+			mode(640, 480, [60], MJPEG),
+		];
+		expect(savable(stick, 'mjpeg', 60)).toEqual([]);
+		expect(savable(stick, 'mjpeg')).toEqual(['1080p']);
+	});
+
+	test.each(['uvc_h264', 'uvc_h265', 'mjpeg'])(
+		'%s with one size has only that one, nothing makes it smaller',
+		(kind) => {
+			const media = { uvc_h264: H264, uvc_h265: H265, mjpeg: MJPEG }[kind];
+			const modes = [mode(1920, 1080, [30], media)];
+			expect(savable(modes, kind)).toEqual(['1080p']);
+			expect(savable(modes, kind, 25)).toEqual([]);
+			expect(nearestDeliverableMode({ modes, kind, resolution: '720p', framerate: 25 })).toEqual({
+				resolution: '1080p',
+				framerate: 30,
+			});
+		},
+	);
+
+	test('one signal in several formats is a ceiling for raw video only', () => {
+		const modes = [mode(1920, 1080, [30], RAW), mode(1920, 1080, [30], H264)];
+		expect(savable(modes, 'hdmi')).toEqual(['480p', '720p', '1080p']);
+		expect(savable(modes, 'uvc_h264')).toEqual(['1080p']);
+	});
+
+	test('raw video keeps its nearest tier', () => {
+		expect(savable([mode(1920, 1200, [30], RAW)], 'hdmi')).toEqual(['480p', '720p', '1080p']);
+		expect(savable([mode(1920, 1080, [30], RAW), mode(1080, 1920, [30], RAW)], 'camlink')).toEqual([
+			'1080p',
+			'1440p',
+		]);
+	});
+
+	test.each(['hdmi', 'camlink'])('a portrait %s signal is scaled like any other', (kind) => {
+		expect(savable([mode(1080, 1920, [60], RAW)], kind)).toEqual([
+			'480p',
+			'720p',
+			'1080p',
+			'1440p',
+		]);
+	});
+
+	test('a camera with none of the sizes has nothing better to offer than before', () => {
+		const feed = [mode(1440, 1080, [30], H264), mode(960, 720, [30], H264)];
+		expect(savable(feed, 'uvc_h264')).toEqual(['720p', '1080p']);
+		expect(savable([...feed, mode(1080, 1920, [30], H264)], 'uvc_h264')).toEqual(['720p', '1080p']);
+	});
+
+	test('nor has one that lists them only at rates which are no setting, such as 15 fps', () => {
+		const slow = [mode(1920, 1080, [], MJPEG), mode(640, 480, [30], MJPEG)];
+		expect(savable(slow, 'mjpeg')).toEqual(['480p']);
+		expect(savable([mode(1920, 1080, [], MJPEG)], 'mjpeg')).toEqual(AVAILABLE_RESOLUTIONS);
 	});
 });

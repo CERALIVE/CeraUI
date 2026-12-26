@@ -21,6 +21,7 @@ import {
 } from "../modules/device-logs/export.ts";
 import { queryLogs } from "../modules/device-logs/query.ts";
 import * as pages from "../modules/device-logs/scan-page.ts";
+import { resetEventEmitterForTest } from "../modules/events/emit.ts";
 import { readEvents, resolveEventsDir } from "../modules/events/store.ts";
 import { notifyUpdate } from "../modules/system/update-orchestrator/notifications.ts";
 import { scheduledPackageNoticeIdentity } from "../modules/system/update-orchestrator/package-notice-retirement.ts";
@@ -252,6 +253,7 @@ test("dotted versions and a numeric digest run do not block compact-offer suppor
 	);
 	const id = scheduledPackageNoticeIdentity(offer);
 	try {
+		resetEventEmitterForTest({ bootId: () => bootId });
 		notifyUpdate({ kind: "updates-available", id });
 		collect.mockImplementation(async () => ({
 			...source,
@@ -273,6 +275,7 @@ test("dotted versions and a numeric digest run do not block compact-offer suppor
 		expect(readEvents().map((event) => event.params)).toEqual([{ id }]);
 		expect(text).not.toContain("1.2.3.4");
 	} finally {
+		resetEventEmitterForTest();
 		notificationWithdraw(`update:updates-available:${id}`);
 		setOrchestratorStateFilePathForTest(null);
 	}

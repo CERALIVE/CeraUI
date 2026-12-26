@@ -39,7 +39,7 @@ import {
 } from "../ui/notifications.ts";
 import { launchedStreamToken } from "./armed-stream-marker.ts";
 import { currentStableId } from "./camera-identity.ts";
-import { clampPersistedDeviceMode } from "./device-mode-guard.ts";
+import { clampPersistedDeviceMode, opensTurned } from "./device-mode-guard.ts";
 import { findSavedSource } from "./sources.ts";
 
 /** Notification name (and persistent key) for the one-time clamp report. */
@@ -172,10 +172,19 @@ export function reconcilePersistedDeviceMode(
 		return false;
 	}
 
+	const { source_orientation: orientation, oriented_output: saved } = config;
+	const target = {
+		sourceId: findSavedSource(config, sources)?.id,
+		resolution: config.resolution,
+		framerate: config.framerate,
+		// As a Start opens it. The row says another one for a pick saved without an identity.
+		inputMode: config.input_mode,
+		orientation,
+	};
+	const known = { sources, lastSeenDevices: config.last_seen_devices };
 	// A missing engine token or camera mode affects this open only. Even after
 	// discovery drops an impossible orientation, its output is not a legacy mode.
-	const saved = config.oriented_output;
-	if (config.source_orientation !== undefined) return false;
+	if (orientation !== undefined && !opensTurned(target, known)) return false;
 	if (
 		saved !== undefined &&
 		saved.input_mode === config.input_mode &&
@@ -194,14 +203,7 @@ export function reconcilePersistedDeviceMode(
 				: saved.camera === (config.source_stable_id ?? config.source);
 		if (sameCamera) return false;
 	}
-	const nearest = clampPersistedDeviceMode(
-		{
-			sourceId: findSavedSource(config, sources)?.id,
-			resolution: config.resolution,
-			framerate: config.framerate,
-		},
-		{ sources, lastSeenDevices: config.last_seen_devices },
-	);
+	const nearest = clampPersistedDeviceMode(target, known);
 	if (nearest === undefined) return false;
 
 	const previousResolution = config.resolution;

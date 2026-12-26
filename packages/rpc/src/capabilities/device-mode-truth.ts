@@ -35,8 +35,9 @@ import {
 	AVAILABLE_RESOLUTIONS,
 	type DeviceMode,
 	type Framerate,
+	isCommandedMode,
+	modesByTier,
 	normalizeFramerateToRung,
-	normalizeResolutionToRung,
 	type Resolution,
 } from '../schemas/streaming.schema';
 import { mediaTypeToSourceKind } from './intersect-caps';
@@ -133,6 +134,14 @@ export function scopeModesToMediaType(
 	return scoped;
 }
 
+/** The modes of the one format that a source of `kind` is opened in. */
+function governingModes(
+	modes: readonly DeviceMode[],
+	kind: string | undefined,
+): readonly DeviceMode[] {
+	return scopeModesToMediaType(modes, activeMediaTypeForModes(modes, kind)) ?? modes;
+}
+
 /**
  * The ceiling a source reporting a SINGLE capture mode imposes on the encode
  * target, or `undefined` for a source that enumerates a mode menu.
@@ -143,19 +152,22 @@ export function scopeModesToMediaType(
  * wired in both the generic capture-leg builder and the RK3588 template) — so
  * that one mode BOUNDS the encode target from above rather than enumerating it.
  *
+ * That is so for raw video only. A USB camera with one size in H.264, H.265 or MJPEG has
+ * that size and nothing else: the engine asks the camera itself for the requested pixels.
+ *
  * Fail-closed: a modeless source, and a mode list whose rungs do not normalize
  * onto the ladder, both yield no ceiling — a noisy payload can never WIDEN the
  * offering by being mistaken for a single clean signal.
  */
 export function singleModeSourceCeiling(
 	modes: readonly DeviceMode[] | undefined,
+	kind?: string | undefined,
 ): SourceModeCeiling | undefined {
 	if (!modes || modes.length === 0) return undefined;
-	const resolutions = new Set<Resolution>();
+	if (governingModes(modes, kind).every(isCommandedMode)) return undefined;
+	const resolutions = new Set(modesByTier(modes).map(([, tier]) => tier));
 	const framerates = new Set<Framerate>();
 	for (const mode of modes) {
-		const rung = normalizeResolutionToRung(`${mode.width}x${mode.height}`);
-		if (rung !== undefined) resolutions.add(rung);
 		for (const framerate of mode.framerates) {
 			const rate = normalizeFramerateToRung(framerate);
 			if (rate !== undefined) framerates.add(rate);
@@ -186,8 +198,8 @@ export interface DeviceModeQuery {
  *
  * Two models, and the split is load-bearing:
  *
- *   - a SINGLE-mode source is a CEILING — everything at or below it on both axes
- *     is reachable through the capture leg's scaler/rate-converter;
+ *   - a SINGLE-mode raw source is a CEILING — everything at or below it on both
+ *     axes is reachable through the capture leg's scaler/rate-converter;
  *   - an ENUMERATED menu is exact — for a UVC negotiation there is no
  *     `videoscale`/`videorate` safety net in front of the device, so an encode
  *     target the device does not enumerate has no mode to negotiate at all.
@@ -201,7 +213,7 @@ export function evaluateDeviceMode(query: DeviceModeQuery): DeviceModeVerdict {
 	if (!modes || modes.length === 0) return SUPPORTED;
 	if (resolution === undefined && framerate === undefined) return SUPPORTED;
 
-	const ceiling = singleModeSourceCeiling(modes);
+	const ceiling = singleModeSourceCeiling(modes, kind);
 	if (ceiling) {
 		if (resolution !== undefined) {
 			const requested = AVAILABLE_RESOLUTIONS.indexOf(resolution);
@@ -218,16 +230,13 @@ export function evaluateDeviceMode(query: DeviceModeQuery): DeviceModeVerdict {
 		return SUPPORTED;
 	}
 
-	const scoped = scopeModesToMediaType(modes, activeMediaTypeForModes(modes, kind)) ?? modes;
+	const served = modesByTier(governingModes(modes, kind));
 
 	// One mode must pair BOTH axes. Checking them independently is precisely the
 	// cross-product lie this contract forbids — 1080p and 60fps can each be real
 	// on a device that cannot drive them together.
-	for (const mode of scoped) {
-		if (resolution !== undefined) {
-			const rung = normalizeResolutionToRung(`${mode.width}x${mode.height}`);
-			if (rung !== resolution) continue;
-		}
+	for (const [mode, tier] of served) {
+		if (resolution !== undefined && tier !== resolution) continue;
 		if (framerate !== undefined) {
 			const drivesRate = mode.framerates.some(
 				(rate) => normalizeFramerateToRung(rate) === framerate,
@@ -240,10 +249,8 @@ export function evaluateDeviceMode(query: DeviceModeQuery): DeviceModeVerdict {
 	// Fail open when the ladder carries NO placeable rung at all: the engine
 	// reported modes we cannot normalize, which is an absence of truth, not
 	// evidence against the request.
-	const anyPlaceable = scoped.some(
-		(mode) =>
-			normalizeResolutionToRung(`${mode.width}x${mode.height}`) !== undefined &&
-			mode.framerates.some((rate) => normalizeFramerateToRung(rate) !== undefined),
+	const anyPlaceable = served.some(([mode]) =>
+		mode.framerates.some((rate) => normalizeFramerateToRung(rate) !== undefined),
 	);
 	if (!anyPlaceable) return SUPPORTED;
 
@@ -268,7 +275,7 @@ export function nearestDeliverableMode(query: DeviceModeQuery): SourceModeCeilin
 	const { modes, kind, resolution, framerate } = query;
 	if (!modes || modes.length === 0) return undefined;
 
-	const ceiling = singleModeSourceCeiling(modes);
+	const ceiling = singleModeSourceCeiling(modes, kind);
 	if (ceiling) {
 		const requested = resolution ? AVAILABLE_RESOLUTIONS.indexOf(resolution) : -1;
 		const limit = AVAILABLE_RESOLUTIONS.indexOf(ceiling.resolution);
@@ -280,20 +287,23 @@ export function nearestDeliverableMode(query: DeviceModeQuery): SourceModeCeilin
 		};
 	}
 
-	const scoped = scopeModesToMediaType(modes, activeMediaTypeForModes(modes, kind)) ?? modes;
-
 	// Every enumerated {rung, rate} pairing, so the chosen pair is always real.
 	const pairs: SourceModeCeiling[] = [];
-	for (const mode of scoped) {
-		const rung = normalizeResolutionToRung(`${mode.width}x${mode.height}`);
-		if (rung === undefined) continue;
+	for (const [mode, tier] of modesByTier(governingModes(modes, kind))) {
 		for (const rate of mode.framerates) {
 			const normalized = normalizeFramerateToRung(rate);
-			if (normalized !== undefined) pairs.push({ resolution: rung, framerate: normalized });
+			if (normalized !== undefined) pairs.push({ resolution: tier, framerate: normalized });
 		}
 	}
-	if (pairs.length === 0) return undefined;
+	return closestPair(pairs, resolution, framerate);
+}
 
+/** The closest of the pairs that a source can deliver, at or below the request if there is one. */
+export function closestPair(
+	pairs: readonly SourceModeCeiling[],
+	resolution: Resolution | undefined,
+	framerate: Framerate | undefined,
+): SourceModeCeiling | undefined {
 	const wantResolution = resolution ? AVAILABLE_RESOLUTIONS.indexOf(resolution) : -1;
 	const wantFramerate = framerate;
 
@@ -316,9 +326,9 @@ export function nearestDeliverableMode(query: DeviceModeQuery): SourceModeCeilin
 		return [resolutionDelta, framerateDelta];
 	};
 
-	let best = pairs[0] as SourceModeCeiling;
-	let bestCost = cost(best);
-	for (const pair of pairs.slice(1)) {
+	let best: SourceModeCeiling | undefined;
+	let bestCost: [number, number] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+	for (const pair of pairs) {
 		const pairCost = cost(pair);
 		if (pairCost[0] < bestCost[0] || (pairCost[0] === bestCost[0] && pairCost[1] < bestCost[1])) {
 			best = pair;
