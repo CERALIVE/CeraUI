@@ -406,6 +406,7 @@ fpm -s dir -t deb \
     --depends "debian-archive-keyring" \
     --depends "network-manager" \
     --depends "modemmanager" \
+    --depends "mobile-broadband-provider-info" \
     --depends "$CERASTREAM_DEPENDS" \
     --depends "$IPC_VPKG" \
     --conflicts "belaui" \
@@ -463,6 +464,7 @@ cat > "dist/debian/package-info-${ARCHITECTURE}.json" << EOF
     "debian-archive-keyring",
     "network-manager",
     "modemmanager",
+    "mobile-broadband-provider-info",
     "$CERASTREAM_DEPENDS",
     "$IPC_VPKG"
   ],
