@@ -580,7 +580,7 @@
 	"live.modes.preview": "미리보기",
 	"live.modes.streaming": "스트리밍",
 	"live.networkIngest.active": "서비스 실행 중",
-	"live.networkIngest.codecEducation.rtmp": "RTMP는 H.264 영상(AAC 오디오 포함)만 게시합니다. 항상 구성된 출력 코덱으로 다시 인코딩됩니다.",
+	"live.networkIngest.codecEducation.rtmp": "RTMP는 H.264 또는 H.265 영상(AAC 오디오 포함)을 게시합니다. 항상 구성된 출력 코덱으로 다시 인코딩됩니다.",
 	"live.networkIngest.codecEducation.srt": "SRT는 H.264 또는 H.265 영상을 게시합니다. 항상 구성된 출력 코덱으로 다시 인코딩됩니다.",
 	"live.networkIngest.copied": "주소가 복사됨",
 	"live.networkIngest.copy": "주소 복사",

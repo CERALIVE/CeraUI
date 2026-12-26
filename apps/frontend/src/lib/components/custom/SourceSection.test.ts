@@ -985,7 +985,7 @@ describe("SourceSection — network-ingest rows folded into the list (Task 12)",
 			'[data-testid="source-network-ingest-codec-education-rtmp"]',
 		);
 		expect(rtmp?.textContent).toContain("H.264");
-		expect(rtmp?.textContent).not.toContain("H.265");
+		expect(rtmp?.textContent).toContain("H.265");
 		expect(rtmp?.textContent).toContain("re-encoded");
 		expect(
 			rtmpSelected.container.querySelector(

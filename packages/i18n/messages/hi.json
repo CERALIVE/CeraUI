@@ -625,7 +625,7 @@
 	"live.modes.preview": "पूर्वावलोकन",
 	"live.modes.streaming": "स्ट्रीमिंग",
 	"live.networkIngest.active": "सेवा चल रही है",
-	"live.networkIngest.codecEducation.rtmp": "RTMP केवल H.264 वीडियो (AAC ऑडियो के साथ) प्रकाशित करता है। इसे हमेशा आपके कॉन्फ़िगर किए गए आउटपुट कोडेक में फिर से एन्कोड किया जाता है।",
+	"live.networkIngest.codecEducation.rtmp": "RTMP, AAC ऑडियो के साथ H.264 या H.265 वीडियो प्रकाशित करता है। इसे हमेशा आपके कॉन्फ़िगर किए गए आउटपुट कोडेक में फिर से एन्कोड किया जाता है।",
 	"live.networkIngest.codecEducation.srt": "SRT, H.264 या H.265 वीडियो प्रकाशित करता है। इसे हमेशा आपके कॉन्फ़िगर किए गए आउटपुट कोडेक में फिर से एन्कोड किया जाता है।",
 	"live.networkIngest.copied": "पता कॉपी हो गया",
 	"live.networkIngest.copy": "पता कॉपी करें",

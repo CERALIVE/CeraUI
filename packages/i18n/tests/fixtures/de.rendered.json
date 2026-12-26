@@ -509,7 +509,7 @@
 	"live.modes.preview": "Vorschau",
 	"live.modes.streaming": "Streaming",
 	"live.networkIngest.active": "Dienst läuft",
-	"live.networkIngest.codecEducation.rtmp": "RTMP überträgt nur H.264-Video (mit AAC-Audio). Es wird immer in den konfigurierten Ausgabe-Codec umkodiert.",
+	"live.networkIngest.codecEducation.rtmp": "RTMP überträgt H.264- oder H.265-Video mit AAC-Audio. Es wird immer in den konfigurierten Ausgabe-Codec umkodiert.",
 	"live.networkIngest.codecEducation.srt": "SRT überträgt H.264- oder H.265-Video. Es wird immer in den konfigurierten Ausgabe-Codec umkodiert.",
 	"live.networkIngest.copied": "Adresse kopiert",
 	"live.networkIngest.copy": "Adresse kopieren",
