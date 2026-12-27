@@ -143,7 +143,11 @@ function collectCandidates(namespaces: Set<string>): Candidate[] {
 				const head = key.split(".")[0];
 				if (!head || !namespaces.has(head)) continue;
 				if (NOT_I18N_KEYS.has(key)) continue;
-				found.push({ key, file: relative(BACKEND_SRC, file), line: index + 1 });
+				found.push({
+					key,
+					file: relative(BACKEND_SRC, file).replaceAll("\\", "/"),
+					line: index + 1,
+				});
 			}
 		});
 	}
