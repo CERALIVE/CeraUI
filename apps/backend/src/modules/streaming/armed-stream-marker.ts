@@ -76,6 +76,7 @@ import {
 	type LifecycleState,
 	type PictureShape,
 	pictureShapeSchema,
+	resolvedAsrcReasonSchema,
 	savedCompositionSchema,
 	sourceOrientationSchema,
 } from "@ceraui/rpc/schemas";
@@ -117,6 +118,13 @@ const armedStreamConfigSchema = z.object({
 	pipeline: z.string().optional(),
 	acodec: audioCodecSchema.optional(),
 	asrc: z.string().optional(),
+	/** Launch provenance, independent of the saved pick and intentional off. */
+	auto_audio: z
+		.object({
+			reason: resolvedAsrcReasonSchema,
+			candidates: z.array(z.string()).optional(),
+		})
+		.optional(),
 	/** `null` says the stream runs without a mix; absent, nothing was recorded. */
 	audio_inputs: z.array(audioInputSettingSchema).nullable().optional(),
 	audio_backend: audioBackendSchema.optional(),

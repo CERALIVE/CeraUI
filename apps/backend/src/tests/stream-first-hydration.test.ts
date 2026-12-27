@@ -96,10 +96,12 @@ test("first reconciliation publishes the seeded protected state once", async () 
 		const observing = harness.session.reconcile();
 		expect(broadcast).toHaveBeenCalledWith("status", {
 			stream_lifecycle: "reconciling",
+			active_audio: null,
 		});
 		await harness.expireProbe();
 		await observing;
 		// Then protected hydration remains honest without automatic Stop.
+		expect(broadcast).toHaveBeenCalledTimes(1);
 		expect(getStreamLifecycleState()).toBe("reconciling");
 		expect(existsSync(sentinel)).toBe(true);
 		expect(harness.calls().filter((call) => call === "stop")).toEqual([]);

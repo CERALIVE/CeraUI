@@ -108,6 +108,8 @@ import {
 	expireReactive,
 	holdsValueReactive,
 	isPending,
+	markPending,
+	onRpcResolved,
 	reconcileClearReactive,
 	reconcileReactive,
 	shouldIgnoreEchoReactive,
@@ -193,9 +195,21 @@ let configHeard:
 // What the device last said about a key its field lock kept out of the store
 // (`undefined`: absent). Nothing repeats it, so it is applied when the lock lets go.
 let deferredConfig: Record<string, unknown> = {};
+let audioPick: { asrc: string; echoed: boolean } | undefined;
 let startConfigGeneration = 0;
 
 // Status state (aggregated)
+// A replacement stream or link must not inherit an earlier launch's Auto result.
+const unknownLaunchAudio = {
+	active_audio: undefined,
+	audio_off_active: undefined,
+	audio_mix_active: undefined,
+	resolved_asrc: undefined,
+	resolved_asrc_reason: undefined,
+	resolved_asrc_candidates: undefined,
+	pending_audio_follow_asrc: undefined,
+} satisfies StatusResponse;
+
 let statusState = $state.raw<
 	| (StatusResponse & {
 			is_streaming: boolean;
@@ -834,9 +848,13 @@ function handleMessage(
 			// Update aggregated status
 			const nextStatus = {
 				...statusState,
-				// The engine's audio/encode status is a full sample of these facts.
-				...(streamingChanged ||
-				("active_encode" in statusData && "audio_mix_active" in statusData)
+				// A new attempt can replace the previous one without an intervening
+				// idle flag. Ordinary telemetry omits the launch snapshot.
+				...(streamingChanged || lifecycle === "starting" || lifecycle === "idle"
+					? unknownLaunchAudio
+					: {}),
+				// The engine's audio/encode sample always reports a known off mode.
+				...("active_encode" in statusData && "audio_mix_active" in statusData
 					? { audio_off_active: undefined }
 					: {}),
 				...statusData,
@@ -1504,6 +1522,8 @@ function mergeConfig(incoming: ConfigMessage, by: "pull" | "push"): void {
 			continue;
 		}
 		delete deferredConfig[field];
+		if (field === "asrc" && audioPick && value === audioPick.asrc)
+			audioPick.echoed = true;
 		if (!Object.is(merged[field], value)) changed = true;
 		merged[field] = value;
 		reconcileReactive(field, value);
@@ -1543,6 +1563,23 @@ function settleDeferredConfig(): void {
 			startConfigGeneration += 1;
 		}
 	}
+}
+
+// The picker echo can precede its reply. Once both have arrived (or the
+// device refused the pick), a later save must not wait for the lock timeout.
+export function beginAudioPick(asrc: string) {
+	const pick = { asrc, echoed: false };
+	audioPick = pick;
+	markPending("asrc", asrc);
+	return (accepted: boolean) => {
+		if (audioPick !== pick) return;
+		audioPick = undefined;
+		onRpcResolved("asrc");
+		if (!accepted || pick.echoed) {
+			reconcileReactive("asrc", configState?.asrc);
+			settleDeferredConfig();
+		}
+	};
 }
 
 /**
@@ -1603,7 +1640,7 @@ export function ingestPulledStatus(status: unknown, receipt?: Receipt): void {
 		typeof status === "object" && status !== null
 			? {
 					stream_lifecycle: undefined,
-					audio_off_active: undefined,
+					...unknownLaunchAudio,
 					automatic_start_pending: undefined,
 					stop_restart_required: undefined,
 					stop_restart_recovered: undefined,
@@ -1707,13 +1744,10 @@ function handleConnectionChange(state: ConnectionState): void {
 		if (statusState?.automatic_start_pending === true) endAutomaticWait();
 		// An unseen replacement must not inherit the previous link's audio fact or
 		// automatic wait; its first frame omits a wait that is over.
-		if (
-			statusState?.audio_off_active !== undefined ||
-			statusState?.automatic_start_pending !== undefined
-		)
+		if (statusState)
 			statusState = {
 				...statusState,
-				audio_off_active: undefined,
+				...unknownLaunchAudio,
 				automatic_start_pending: undefined,
 			};
 	}
@@ -1781,6 +1815,7 @@ export function resetState(): void {
 	configState = undefined;
 	noteCompositionRevision(undefined);
 	configHeard = undefined;
+	audioPick = undefined;
 	deferredConfig = {};
 	startConfigGeneration += 1;
 	statusState = undefined;

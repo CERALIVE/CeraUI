@@ -33,3 +33,5 @@ export const ENGINE_STATE_RECONCILE_TIMEOUT = 2500;
 // Audio source polling delay (audio.ts)
 // Retry interval when selected audio input is unavailable
 export const AUDIO_SOURCE_POLL_DELAY = 1000; // ms
+
+export const AUTO_CAMERA_AUDIO_WAIT_MS = 4_000;

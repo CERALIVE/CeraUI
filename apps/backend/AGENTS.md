@@ -39,10 +39,9 @@ Full PR gate: `bun run test`, `bun run test:e2e`, `bun run check:tech-debt`,
 | Apply-now candidates, negotiated capture clears and applied-only persistence | [Staged persistence](docs/agents/apply-now-config-change-transaction-staged-persistence.md) |
 | Saved capture modes and automatic defaults | [Per-device modes](docs/agents/one-row-per-physical-camera-per-device-mode-selection.md) |
 | Live capture and audio visibility | [Contract](docs/agents/a-live-capture-device-is-never-silently-dropped.md) |
-| Audio identity and naming | [Contract](docs/agents/audio-device-naming.md) |
-| Audio backend override | [Contract](docs/agents/the-audio-backend-is-an-override-and-absent-is-not-a-defa.md) |
+| Audio | [Identity/names](docs/agents/audio-device-naming.md), [Auto](docs/agents/auto-audio-same-physical-device-only.md), [backend override](docs/agents/the-audio-backend-is-an-override-and-absent-is-not-a-defa.md) |
 | Preview origin and auth | [preview-websocket-proxy-single-origin-task-20.md](docs/agents/preview-websocket-proxy-single-origin-task-20.md) |
-| Engine IPC ownership | [streaming-engine-seam.md](docs/agents/streaming-engine-seam.md) |
+| Engine IPC ownership | [Seam](docs/agents/streaming-engine-seam.md) |
 | Hotplug and cleanup | [sigusr2-udev-hotplug-hook.md](docs/agents/sigusr2-udev-hotplug-hook.md) |
 | Wi-Fi mutation locking, credentials | [every-wifi-mutation-shares-one-adapter-lock.md](docs/agents/every-wifi-mutation-shares-one-adapter-lock.md) |
 | Wi-Fi identity, logical-owner reconciliation, bounded restore, lifetime tokens and captured frame correlation | [wifi-adapter-identity-is-the-permanent-mac.md](docs/agents/wifi-adapter-identity-is-the-permanent-mac.md); [additive protocol](../../docs/WIFI-INCARNATION-PROTOCOL.md) |

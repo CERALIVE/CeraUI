@@ -2,6 +2,13 @@
 
 ## AUDIO-DEVICE NAMING [EXISTS]
 
+Embedded RTMP and SRT mix inputs use the gateway ID, not a microphone
+row. Only a confirmed launch that selected the admitted embedded input
+as Main supplies `active_audio.embedded_primary_id`. A missing manual mic
+can leave the same input first on Track 1 without making it Main. Later
+picker changes do not change that role. See `tests/audio-inputs.test.ts`
+and `tests/no-audio-mock-start.test.ts`.
+
 Stream launch and restoration do not treat the display cache as device proof.
 A new ALSA scan invalidates the previous roster for launch, including rows
 whose addresses still exist. Launch checks that a physical token was unique
@@ -207,4 +214,12 @@ resolves from the sysfs card map. Keyed on the serialized list, so the 5 s reche
 steady state costs one string compare and broadcasts nothing.
 `setEngineAudioChangeHandler()` is the test seam. Coverage:
 `tests/lost-device-retention.test.ts`.
+
+**Start can observe a list before its display refresh finishes.** The camera
+lookup stops accepting answers when it ends. Dispatch joins any accepted
+roster not yet displayed against the current card scan, synchronously, before
+publishing its choice. The next identical answer need not trigger a refresh.
+Only the kernel longnames for that scan are reused. Neither display metadata
+nor the name of an ALSA card grants permission to use it. See
+`tests/auto-audio-start.test.ts` for a reused key and a delayed join.
 

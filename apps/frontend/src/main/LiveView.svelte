@@ -39,7 +39,7 @@ import {
 	markFieldFailed,
 } from '$lib/rpc/field-sync-state.svelte';
 import { reconcileSwitchingInput, resolveAppliedBitrate } from '$lib/rpc/live-apply-reconcile';
-import { getLinkEpoch, getStreamActivity } from '$lib/rpc/session-epoch.svelte';
+import { getLinkEpoch, getStreamActivity, getStreamSessionEpoch } from '$lib/rpc/session-epoch.svelte';
 import { statusFieldIsCurrent } from '$lib/rpc/status-field-order';
 import {
 	getStopRetryBusy,
@@ -54,6 +54,7 @@ import {
 	supersedeStartingOptimism,
 } from '$lib/rpc/streaming-optimism.svelte';
 import {
+	beginAudioPick,
 	getActiveInput,
 	getCapabilities,
 	getConfig,
@@ -120,6 +121,8 @@ import {
 	resolveAudioSelection,
 	resolveAudioSourceList,
 	resolvedAudioLabel,
+	runningAudioLabel,
+	runningAudioPresence,
 } from '$lib/streaming/sourceSummary';
 import { pipelinesFromSources } from '$lib/streaming/sources-view-model';
 import { startFailureMessage } from '$lib/streaming/start-failure-copy';
@@ -165,9 +168,6 @@ const sensors = $derived(getSensors());
 // Per-link srtla ingest telemetry (RTT/NAK/weight) — already broadcast via
 // status.linkTelemetry; surfaced here as a read-only panel, no new collector.
 const linkTelemetry = $derived(getIsConnected() ? getLinkTelemetry(true) : undefined);
-// Mid-stream audio-device-lost banner: the selected real audio device dropped
-// from the available list (backend also raises a silence-failover notification).
-const audioSourceLost = $derived(isSelectedAudioLost(config?.asrc, getStatus()?.asrcs));
 // Mid-stream video-signal loss. The backend health rollup already names this
 // exactly ({component:"frames"}), but its only surfaces were the HUD dot — whose
 // reason text is `hidden` below the `sm` breakpoint — and a 5 s transition toast,
@@ -852,11 +852,9 @@ let pendingAudioPick:
 $effect(() => {
 	if (!isStreaming) return;
 	const draft = untrack(() => audioOverride);
-	// Later Starts must use the saved delay, not the idle draft this stream used.
-	if (draft?.delay !== undefined) {
-		const { delay: _delay, ...otherAudio } = draft;
-		audioOverride = otherAudio;
-	}
+	// Another tab can start before our pick settles. Detach even that draft:
+	// its late refusal must not restore a source or delay from before this run.
+	if (draft) audioOverride = { acodec: draft.acodec };
 });
 let audioPickRefusalCount = 0;
 let startWaitingForAudioPick = $state(false);
@@ -1084,29 +1082,30 @@ function handleSelectAudioSource(selection: string) {
 }
 
 async function saveAudioPick(asrc: string): Promise<boolean> {
-	markPending('asrc', asrc);
+	const finishPick = beginAudioPick(asrc);
+	let accepted = false;
 	try {
 		// The backend adds the pick to the saved mix against its own current state.
 		const result = await rpc.streaming.setConfig({ asrc, audio_pick: true });
-		if (result.success) return true;
-		if (result.error === 'audio_source_unavailable' || result.error === 'audio_inputs_too_many') {
+		if (result.success) {
+			accepted = true;
+		} else if (result.error === 'audio_source_unavailable' || result.error === 'audio_inputs_too_many') {
 			toast.error(
 				result.error === 'audio_inputs_too_many'
 					? m['live.audioMixer.error.audio_inputs_too_many']()
 					: m['live.startFailure.class.audio_source_unavailable'](),
 			);
-			return false;
+		} else {
+			// A mix refusal is separate from admission of the selected input.
+			accepted = (await rpc.streaming.setConfig({ asrc })).success;
+			if (!accepted) toast.error(m['notifications.saveFailed']());
 		}
-		// A mix refusal is separate from admission of the selected input.
-		if ((await rpc.streaming.setConfig({ asrc })).success) return true;
 	} catch {
 		toast.error(m['notifications.saveFailed']());
-		return false;
 	} finally {
-		onRpcResolved('asrc');
+		finishPick(accepted);
 	}
-	toast.error(m['notifications.saveFailed']());
-	return false;
+	return accepted;
 }
 
 // A source switch can retire (or restore) the device audio pick in its own
@@ -1331,20 +1330,36 @@ const liveSummary = $derived(
 		getSources()?.sources,
 	),
 );
-// The CURRENT audio for the strip's second line — routed through the single
-// resolvedAudioLabel owner: an active Auto pick shows "Auto → device", an explicit
-// pick shows its own label, and a deferred follow (T7) rides the pending pill. This
-// shows what the stream is USING, never the future target as if it were live.
+// The local request can rule out a conflicting preference, not certify which
+// microphone is live. Only the device can supply that positive evidence.
+let requestedMic = $state<string>();
+$effect(() => {
+	if (!optimisticIsStreaming) requestedMic = undefined;
+});
+const runningAudio = $derived.by(() => {
+	if (!isStreaming) return undefined;
+	const label = runningAudioLabel(getStatus(), t);
+	if (label !== undefined) return label;
+	if (requestedMic !== undefined && requestedMic !== effectiveAudioSource)
+		return m['settings.audioDelayLive.unconfirmedSource']();
+	return undefined;
+});
+// A missing next-Start pick is not a disconnected live microphone.
+const audioSourceLost = $derived.by(() => {
+	const single = runningAudioPresence(getStatus(), audioEntries);
+	if (single) return single.lost;
+	return runningAudio === undefined && isSelectedAudioLost(config?.asrc, getStatus()?.asrcs);
+});
 const summaryAudio = $derived.by(() => {
-	const entries = resolveAudioSourceList(audioSourceList, audioSources);
 	const resolved = resolvedAudioLabel(
 		{ ...config, asrc: effectiveAudioSource },
 		getStatus(),
-		entries,
+		audioEntries,
 		t,
 	);
-	// A running stream says itself whether it is silent; the saved pick is the next
-	// Start's. One that does not say (older device, adopted stream) is read by the pick.
+	if (runningAudio !== undefined)
+		return { current: runningAudio, pending: resolved.pending, embedded: false };
+	// Legacy devices may only supply a preference. Mark it as next-start only.
 	const runningOff = isStreaming ? getStatus()?.audio_off_active : undefined;
 	const pickedOff = effectiveAudioSource === AUDIO_SOURCE_NO_AUDIO;
 	if (runningOff ?? pickedOff)
@@ -1356,7 +1371,7 @@ const summaryAudio = $derived.by(() => {
 	if (resolved.current) {
 		current = resolved.current;
 	} else if (effectiveAudioSource && !pickedOff) {
-		const entry = entries.find((e) => e.id === effectiveAudioSource);
+		const entry = audioEntries.find((e) => e.id === effectiveAudioSource);
 		current = entry ? audioSourceLabel(entry, t) : effectiveAudioSource;
 	}
 	return {
@@ -1379,6 +1394,9 @@ function currentDestinationFingerprint() {
 
 let sentStart: StartIntent | undefined;
 function rememberStartIntent() {
+	requestedMic = audioEntries.find(
+		(entry) => entry.kind === 'device' && entry.id === effectiveAudioSource,
+	)?.id;
 	sentStart = {
 		configGeneration: getStartConfigGeneration(),
 		audio: audioOverride,
@@ -1396,6 +1414,7 @@ async function handleStart() {
 	let pick = pendingAudioPick;
 	if (pick) {
 		const link = getLinkEpoch();
+		const session = getStreamSessionEpoch();
 		const attempt = getStreamingAttemptGeneration();
 		// A newer pending pick can hide an intermediate settlement, but not its refusal.
 		const refusalsAtStart = audioPickRefusalCount;
@@ -1411,6 +1430,7 @@ async function handleStart() {
 			audioPickRefusalCount !== refusalsAtStart ||
 			!viewMounted ||
 			getLinkEpoch() !== link ||
+			getStreamSessionEpoch() !== session ||
 			getStreamingAttemptGeneration() !== attempt ||
 			showLiveCockpit ||
 			startAssessment.decision.state !== 'ready'
@@ -1580,6 +1600,7 @@ const configRows = $derived<ConfigRow[]>([
 			{liveSummary}
 			destination={serverSummary}
 			audioCurrent={summaryAudio.current}
+			audioPreferenceOnly={isStreaming && runningAudio === undefined}
 			audioPending={summaryAudio.pending}
 			audioEmbedded={summaryAudio.embedded}
 			onOpenAudioSettings={liveAudioSettingsReady ? () => (audioDialogOpen = true) : undefined}
@@ -1704,6 +1725,7 @@ const configRows = $derived<ConfigRow[]>([
 	audioCodec={effectiveAudioCodec}
 	audioDelay={effectiveAudioDelay}
 	audioSource={effectiveAudioSource}
+	liveSourceLabel={runningAudio}
 	effectivePipeline={isStreaming ? liveAudioPipeline : effectivePipeline}
 	liveReady={liveAudioSettingsReady}
 	onOpenEncoder={() => (encoderOpen = true)}

@@ -8,10 +8,11 @@ import {
 import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
 import { getConfig } from "../../config.ts";
 import type { ArmedStreamConfig } from "../armed-stream-marker.ts";
+import { liveAudioIdentityEvidence } from "../audio.ts";
 import {
+	type AutoAsrcResolution,
 	buildAutoLaunchConfig,
 	resolveAutoAsrcFromLiveState,
-	setResolvedAsrcFromStart,
 } from "../auto-audio.ts";
 import { currentStableId } from "../camera-identity.ts";
 import { defaultFetchEngineDevices } from "../capabilities.ts";
@@ -20,11 +21,13 @@ import {
 	opensTurned,
 	verifySaveDeviceMode,
 } from "../device-mode-guard.ts";
+import { onOperatorStop } from "../operator-stop-intent.ts";
 import {
 	deriveEngineRouting,
 	engineLists,
 	expectBack,
 	getEngineDeviceCache,
+	getObservedEngineAudioDevices,
 	getSourcesMessage,
 	hasMoved,
 	hasNewNumber,
@@ -38,6 +41,7 @@ import {
 	locateMainCamera,
 	locateSecondCamera,
 	modelName,
+	onDeviceList,
 	SOURCE_LOST_ERROR,
 	SOURCE_TAKEN_OVER_ERROR,
 	stopExpecting,
@@ -55,16 +59,150 @@ import {
 	secondCameraRefused,
 } from "../stream-launch-ownership.ts";
 
-// "Auto" resolves at launch in a shallow copy; persisted config keeps its sentinel.
-export function resolveLaunchConfig(config: RuntimeConfig): RuntimeConfig {
-	if (config.asrc !== AUDIO_SOURCE_AUTO) return config;
-	const resolution = resolveAutoAsrcFromLiveState(config.source);
-	setResolvedAsrcFromStart(
-		resolution.asrcKey,
-		resolution.reason,
-		resolution.candidates,
+function listedCamera(id: string) {
+	const rows = getEngineDeviceCache().filter(
+		(row) => row.media_class === "video",
 	);
-	return buildAutoLaunchConfig(config, resolution);
+	const camera = rows.find((row) => row.input_id === id);
+	if (
+		!camera ||
+		rows.some(
+			(row) =>
+				row !== camera &&
+				(row.input_id === id ||
+					(camera.stable_id &&
+						row.stable_id === camera.stable_id &&
+						(!camera.physical_group_id ||
+							row.physical_group_id !== camera.physical_group_id))),
+		)
+	)
+		return undefined;
+	return camera;
+}
+
+function unresolvedCameraAudio({ reason }: Pick<AutoAsrcResolution, "reason">) {
+	return (
+		reason === "no-same-device-audio" ||
+		reason === "ambiguous-same-device-audio"
+	);
+}
+
+async function waitForCameraAudio(
+	id: string,
+	initial: AutoAsrcResolution,
+	until: number,
+) {
+	const camera = listedCamera(id);
+	let group = camera?.physical_group_id;
+	const owner = currentStreamLaunchOwner();
+	let active = true;
+	const current = () => active && owner() && performance.now() < until;
+	let unresolved = initial;
+	let probing = false;
+	let nextProbe = 0;
+	try {
+		while (current() && camera) {
+			const wake = Promise.withResolvers<void>();
+			const remove = onDeviceList(wake.resolve);
+			const cancel = onOperatorStop(wake.resolve);
+			const timer = setTimeout(
+				wake.resolve,
+				Math.max(0, Math.min(LISTING_PAUSE_MS, until - performance.now())),
+			);
+			try {
+				// The normal idle scan can be farther away than the entire wait.
+				// A stalled listing must not delay Stop or open parallel probes.
+				if (!probing && performance.now() >= nextProbe) {
+					probing = true;
+					nextProbe = performance.now() + LISTING_PAUSE_MS;
+					void tryRefreshEngineDeviceCache(undefined, current).then(() => {
+						probing = false;
+					}, wake.reject);
+				}
+				await wake.promise;
+			} finally {
+				clearTimeout(timer);
+				remove();
+				cancel();
+			}
+			assertStreamDispatch();
+			if (!current()) break;
+			const live = listedCamera(id);
+			if (!live || (camera.stable_id && camera.stable_id !== live.stable_id))
+				break;
+			// A stable camera may temporarily lose its group. Keep the deadline
+			// and the port constraint, but never join on the remembered group.
+			if (!live.physical_group_id) {
+				if (!camera.stable_id) break;
+				continue;
+			}
+			if (!group && camera.stable_id) group = live.physical_group_id;
+			if (group !== live.physical_group_id) break;
+			if (!getObservedEngineAudioDevices()) continue;
+			const next = resolveAutoAsrcFromLiveState(id, "launch");
+			if (unresolvedCameraAudio(next)) unresolved = next;
+			if (
+				next.reason === "usb-same-device" &&
+				next.asrcKey !== null &&
+				liveAudioIdentityEvidence().get(next.asrcKey)?.kind !== "unavailable"
+			)
+				return {
+					resolution: next,
+					// A card-only identity cannot detect address reuse by itself.
+					stillMatches: (key: string | undefined) => {
+						const row = listedCamera(id);
+						return (
+							row !== undefined &&
+							row.physical_group_id === live.physical_group_id &&
+							row.stable_id === live.stable_id &&
+							getObservedEngineAudioDevices() !== undefined &&
+							key !== undefined &&
+							resolveAutoAsrcFromLiveState(id, "launch").asrcKey === key &&
+							liveAudioIdentityEvidence().get(key)?.kind !== "unavailable"
+						);
+					},
+				};
+		}
+		return { resolution: unresolved };
+	} finally {
+		active = false;
+	}
+}
+
+// "Auto" resolves at launch in a shallow copy; persisted config keeps its sentinel.
+export async function resolveLaunchConfig(
+	config: RuntimeConfig,
+	deadline?: () => number,
+	recorded?: ArmedStreamConfig["auto_audio"],
+) {
+	if (config.asrc !== AUDIO_SOURCE_AUTO)
+		return {
+			launchConfig: config,
+			resolution: recorded && { ...recorded, asrcKey: config.asrc ?? null },
+		};
+	const initial: AutoAsrcResolution =
+		recorded && unresolvedCameraAudio(recorded)
+			? {
+					reason: recorded.reason,
+					asrcKey: null,
+					cardId: null,
+					...(recorded.candidates && { candidates: recorded.candidates }),
+				}
+			: resolveAutoAsrcFromLiveState(config.source, "launch");
+	const lookup =
+		deadline &&
+		config.source &&
+		!config.audio_inputs?.length &&
+		unresolvedCameraAudio(initial)
+			? await waitForCameraAudio(config.source, initial, deadline())
+			: undefined;
+	assertStreamDispatch();
+	const resolution = lookup?.resolution ?? initial;
+	return {
+		launchConfig: buildAutoLaunchConfig(config, resolution),
+		resolution,
+		lookup,
+	};
 }
 
 /** Ask the engine which camera has which number now. Whether it said so. */

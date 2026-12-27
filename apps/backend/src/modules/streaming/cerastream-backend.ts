@@ -144,9 +144,11 @@ import {
 } from "./armed-stream-marker.ts";
 import { NO_AUDIO_ID } from "./audio.ts";
 import {
-	audioInputEngineId,
-	effectiveAudioInputs,
+	bindMixSave,
+	type LaunchedAudioSources,
 	launchAudioPlan,
+	launchedAudioSources,
+	publicMixInputs,
 } from "./audio-inputs.ts";
 import {
 	type AuthorityIo,
@@ -166,6 +168,7 @@ import {
 	speaksAuthority,
 	watchSenderLoss,
 } from "./authority-stop.ts";
+import { setResolvedAsrcFromStart } from "./auto-audio.ts";
 import {
 	beginCapabilitiesEpoch,
 	getCurrentCapabilities,
@@ -370,7 +373,7 @@ function defaultBridge(): CerastreamBridge {
 						{ broadcastMsg },
 						{ getIsStreaming },
 						{ getActiveEncodeStatus },
-						{ getAudioOffActive },
+						{ getActiveAudio, getAudioMixActive, getAudioOffActive },
 						{ getEngineBitrateStatus },
 						{ getPreviewEncoderRealizedStatus },
 					] = await Promise.all([
@@ -393,9 +396,9 @@ function defaultBridge(): CerastreamBridge {
 					// on screen once the session it described is over.
 					broadcastMsg("status", {
 						is_streaming: getIsStreaming(),
-						audio_mix_active:
-							cerastreamBackend.getAudioMixInputs() !== undefined,
+						audio_mix_active: getAudioMixActive(),
 						audio_off_active: getAudioOffActive(),
+						active_audio: getActiveAudio(),
 						active_encode: getActiveEncodeStatus(),
 						engine_bitrate: getEngineBitrateStatus(),
 						preview_encoder_realized: getPreviewEncoderRealizedStatus(),
@@ -851,6 +854,11 @@ function endsProfileRun(
 	);
 }
 
+type RunningMixInput = AudioInputConfig & {
+	id: string;
+	canSave: () => boolean;
+};
+
 export class CerastreamBackend implements StreamingBackend {
 	private readonly deps: CerastreamBackendDeps;
 	private readonly errorListeners: Array<BackendErrorListener> = [];
@@ -872,7 +880,8 @@ export class CerastreamBackend implements StreamingBackend {
 		| { client: CerastreamClient; loss: NonNullable<StopFacts["senderLoss"]> }
 		| undefined;
 	private active = false;
-	private audioMixInputs: Array<AudioInputConfig & { id: string }> | undefined;
+	private audioMixInputs: RunningMixInput[] | undefined;
+	private launchedSources: LaunchedAudioSources;
 	/** The delay the session runs with: one saved since is the next Start's. */
 	private runningDelay: number | undefined;
 	private delaySession:
@@ -981,6 +990,7 @@ export class CerastreamBackend implements StreamingBackend {
 	): Promise<void> {
 		this.runtimeEvidence = undefined;
 		this.audioMixInputs = undefined;
+		this.launchedSources = undefined;
 		this.runningDelay = config.delay;
 		this.delaySession = undefined;
 		this.active = true;
@@ -1005,6 +1015,7 @@ export class CerastreamBackend implements StreamingBackend {
 		try {
 			let params = this.buildStartParams(config, opts);
 			let audioMixInputs: CerastreamBackend["audioMixInputs"];
+			let launchedSources: CerastreamBackend["launchedSources"];
 			await this.enqueue(async () => {
 				assertStreamDispatch();
 				let confirmStreaming: (() => void) | undefined;
@@ -1102,7 +1113,13 @@ export class CerastreamBackend implements StreamingBackend {
 					() =>
 						client.subscribeEvents({}, onEvent, {
 							onDisconnect: (error) => {
-								if (ownsClient()) delete this.profileOwner;
+								if (ownsClient()) {
+									delete this.profileOwner;
+									// Disconnect can follow the reply in the same read,
+									// before the confirmation continuation installs it.
+									launchedSources = undefined;
+									this.withdrawLaunchedSources();
+								}
 								if (ownsClient() && this.active)
 									noteEngineSchemaLoss(client, error);
 							},
@@ -1217,21 +1234,16 @@ export class CerastreamBackend implements StreamingBackend {
 							const { audio: _previous, ...rest } = params;
 							params = audio === undefined ? rest : { ...rest, audio };
 						}
-						const effective =
-							params.audio?.inputs === undefined
-								? undefined
-								: effectiveAudioInputs(launchConfig);
-						audioMixInputs = params.audio?.inputs?.map((input) => ({
-							...structuredClone(input),
-							id:
-								effective?.find(
-									(saved) =>
-										audioInputEngineId(saved.id, launchConfig) ===
-										input.input_id,
-								)?.id ?? input.input_id,
-						}));
 						opts.assertRelaySelection?.();
 						opts.assertCamerasStay?.();
+						launchedSources = launchedAudioSources(launchConfig, params.audio);
+						audioMixInputs = publicMixInputs(
+							structuredClone(params.audio?.inputs),
+							launchedSources,
+						)?.map((input) => ({
+							...input,
+							canSave: bindMixSave(input.id, input.input_id),
+						}));
 						const bound =
 							attempt && this.boundStream?.id === attempt.attempt_id
 								? this.boundStream
@@ -1346,6 +1358,7 @@ export class CerastreamBackend implements StreamingBackend {
 						confirmedStart: true,
 					};
 					this.audioMixInputs = audioMixInputs;
+					this.launchedSources = launchedSources;
 					this.runtimeEvidence = undefined;
 				}
 			}, "start").catch(rejectStreamPreparation);
@@ -1981,6 +1994,7 @@ export class CerastreamBackend implements StreamingBackend {
 	// stream that is no longer running.
 	private clearSessionScopedTelemetry(): void {
 		this.audioMixInputs = undefined;
+		this.launchedSources = undefined;
 		this.runtimeEvidence = undefined;
 		const previous = this.telemetry;
 		if (previous === null) return;
@@ -2202,7 +2216,10 @@ export class CerastreamBackend implements StreamingBackend {
 						observe,
 						{
 							onDisconnect: (error) => {
-								if (adopted && ownsSession()) delete this.profileOwner;
+								if (adopted && ownsSession()) {
+									delete this.profileOwner;
+									this.withdrawLaunchedSources();
+								}
 								if (
 									(adopted && ownsSession() && this.active) ||
 									(!adopted && acceptingEvents && ownsProbe())
@@ -2395,6 +2412,13 @@ export class CerastreamBackend implements StreamingBackend {
 				).delay;
 				adopted = true;
 				retirePrevious();
+				// An idle preview or another stream's pick is not evidence for
+				// an adopted run. Rotating the same live socket keeps its follow.
+				if (!sameEngine || !attemptId || target?.id !== attemptId) {
+					this.launchedSources = undefined;
+					this.audioMixInputs = undefined;
+					setResolvedAsrcFromStart(null, null);
+				}
 				this.boundStream = undefined;
 				if (authority && status.stream_id !== undefined) {
 					this.bindStream(client, status.stream_id, true);
@@ -2771,16 +2795,33 @@ export class CerastreamBackend implements StreamingBackend {
 			),
 		);
 		const result = switchAudioResultSchema.parse(raw);
-		if (this.client === client)
+		if (this.client === client) {
+			this.withdrawLaunchedSources();
 			followLiveAudio({
 				audio_silenced: result.active_audio_input === AUDIO_SILENCE_LEG_ID,
+				auto_audio: undefined,
 			});
+			setResolvedAsrcFromStart(null, null);
+		}
 		return result;
 	}
 
-	getAudioMixInputs():
-		| readonly (AudioInputConfig & { id: string })[]
-		| undefined {
+	private withdrawLaunchedSources(): void {
+		if (!this.launchedSources) return;
+		this.launchedSources = undefined;
+		this.deps.bridge.broadcastStatus();
+	}
+
+	getLaunchedAudioSources() {
+		return this.active &&
+			this.client &&
+			!this.boundStream?.superseded &&
+			this.telemetry?.streaming !== false
+			? this.launchedSources
+			: undefined;
+	}
+
+	getAudioMixInputs(): readonly RunningMixInput[] | undefined {
 		return this.active && this.client && this.telemetry?.streaming !== false
 			? this.audioMixInputs
 			: undefined;
@@ -2935,6 +2976,12 @@ export class CerastreamBackend implements StreamingBackend {
 				this.deps.bridge.broadcastStatus();
 				break;
 			case "status": {
+				if (
+					this.launchedSources &&
+					current() &&
+					endsProfileRun(event, this.boundStream?.id ?? this.profileOwner?.id)
+				)
+					this.launchedSources = undefined;
 				// Revoke synchronously, before the async lifecycle bridge. A later
 				// heartbeat cannot revive an ended or superseded profile owner.
 				if (
@@ -3294,6 +3341,7 @@ export class CerastreamBackend implements StreamingBackend {
 		this.client = undefined;
 		this.clientEpoch++;
 		this.audioMixInputs = undefined;
+		this.launchedSources = undefined;
 		this.runtimeEvidence = undefined;
 		this.telemetry = null;
 		subscription?.close();

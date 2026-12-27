@@ -18,10 +18,9 @@
   of the other inputs. Each control shows its own pending choice, then the
   applied value or the device's saved config.
   Live on a mix session (`status.audio_mix_active`), level, mute and delay go to
-  `streaming.setAudioMix` and the device's applied values win until a config
-  broadcast changes that input after the change was sent (another tab's write,
-  or the change's own echo with the same values); membership and tracks wait
-  for the next start. Live without a mix, every control waits.
+  `streaming.setAudioMix`. The admitted inputs and their acknowledged values
+  are independent of next-start settings. Older producers supply only config.
+  Live without a mix, every control waits.
 
   A refusal is shown beside its strip as the copy of the backend token that
   names it. The UI refuses a track change the backend would refuse with the same
@@ -31,6 +30,7 @@
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import type {
 	AudioInputSetting,
+	AudioMixExcludedInput,
 	CapabilitiesMessage,
 	ConfigMessage,
 	SetAudioMixInput,
@@ -38,7 +38,9 @@ import type {
 import {
 	AUDIO_SOURCE_AUTO,
 	audioMixWithPrimary,
+	audioRemovalRevisionSchema,
 	defaultAudioInput as defaults,
+	requiresGatewaySchema,
 } from '@ceraui/rpc/schemas';
 import { Activity, RotateCcw, Volume2, VolumeX } from '@lucide/svelte';
 import { untrack } from 'svelte';
@@ -58,7 +60,7 @@ import {
 	getSources,
 	getStatus,
 } from '$lib/rpc/subscriptions.svelte';
-import { audioSourceLabel, resolveAudioSourceList } from '$lib/streaming/sourceSummary';
+import { audioSourceLabel, resolveAudioSourceList, runningAudioPresence } from '$lib/streaming/sourceSummary';
 import { pipelinesFromSources } from '$lib/streaming/sources-view-model';
 
 interface Props {
@@ -86,12 +88,38 @@ type Delta = Omit<SetAudioMixInput, 'id'>;
 
 const mix = $derived(capabilities?.audio_mix);
 const status = $derived(getStatus());
+const launch = $derived(isStreaming ? status?.active_audio : undefined);
+const mixLive = $derived.by(() => {
+	if (!isStreaming || !status?.audio_mix_active || status.audio_off_active) return false;
+	if (launch === undefined) return true;
+	return launch?.inputs != null && status.is_streaming === true &&
+		(!status.stream_lifecycle || status.stream_lifecycle === 'streaming');
+});
+// Only omission permits legacy projection. An explicit retraction or a
+// confirmed launch without a mix cannot borrow the next Start's controls.
+const admitted = $derived.by(() => {
+	if (launch === undefined) return undefined;
+	if (!mixLive || !Array.isArray(launch?.inputs)) return [];
+	// Raw pushes can repeat an ID. Neither a keyed strip nor an edit can distinguish those legs.
+	const ids = launch.inputs.map(({ id }) => id);
+	return launch.inputs.filter(({ id }) => ids.indexOf(id) === ids.lastIndexOf(id));
+});
+const roster = $derived(resolveAudioSourceList(status?.audio_sources, status?.asrcs ?? []));
+// A single input owns the main switch, not a writable mix leg.
+const single = $derived(isStreaming ? runningAudioPresence(status, roster) : undefined);
 const excluded = $derived(status?.audio_mix_excluded?.filter(
-	(row) => config?.audio_inputs?.some(({ id }) => id === row.id),
+	(row) => row.id !== single?.id && !admitted?.some(({ id }) => id === row.id) &&
+		config?.audio_inputs?.some(({ id }) => id === row.id),
 ) ?? []);
 const isExcluded = (id: string) => excluded.some((row) => row.id === id);
-const mixLive = $derived(isStreaming && status?.audio_mix_active === true);
-const liveEpoch = $derived(mixLive ? getStreamSessionEpoch() : undefined);
+function isExcludedStrip(strip: { id: string; label: string }): strip is AudioMixExcludedInput {
+	return 'reason' in strip;
+}
+// Never apply an older leg's answer to a replacement with the same picker key.
+const liveEpoch = $derived(mixLive ? JSON.stringify([
+	getStreamSessionEpoch(),
+	admitted?.map(({ id, source }) => [id, source?.stable_id]),
+]) : undefined);
 // Live without a mix, level, mute and delay wait for the next start too.
 const valuesLocked = $derived(isStreaming && !mixLive);
 
@@ -106,9 +134,26 @@ const embeddedId = $derived.by(() => {
 	return embedded ? (config?.source ?? pipeline) : undefined;
 });
 
-// The backend's `primaryAudioInputId`: the picker's input, Auto's resolution,
-// or the embedded audio when the picker defers to the source.
+// The launch owns the live role. A rowless gateway can also be a secondary.
 const primaryId = $derived.by(() => {
+	if (single) return single.id;
+	if (admitted) {
+		const primary = launch?.source;
+		if (primary) {
+			const leg = admitted.find(({ id }) => id === primary.id);
+			if (requiresGatewaySchema.safeParse(primary.id).success && leg?.source?.id !== primary.id)
+				return undefined;
+			return leg?.id;
+		}
+		const role = launch?.embedded_primary_id;
+		if (primary !== null || status?.audio_off_active !== false || role === undefined ||
+			admitted.length !== launch?.inputs?.length) return undefined;
+		const gateways = admitted.filter(({ id }) => requiresGatewaySchema.safeParse(id).success);
+		const [gateway] = gateways;
+		return gateways.length === 1 && gateway?.source === null && gateway.id === role
+			? role
+			: undefined;
+	}
 	const asrc = config?.asrc;
 	if (
 		embeddedId !== undefined &&
@@ -118,11 +163,31 @@ const primaryId = $derived.by(() => {
 	if (asrc !== AUDIO_SOURCE_AUTO) return asrc;
 	return status?.resolved_asrc ?? undefined;
 });
+// Legacy config still drives the controls, but cannot prove an embedded Main.
+const mainBadgeId = $derived(
+	isStreaming && launch === undefined && requiresGatewaySchema.safeParse(primaryId).success
+		? undefined
+		: primaryId,
+);
 
 const strips = $derived.by(() => {
-	const devices = resolveAudioSourceList(status?.audio_sources, status?.asrcs ?? [])
+	const devices = roster
 		.filter((source) => source.kind === 'device' && source.unavailable_reason === undefined && !isExcluded(source.id))
-		.map((source) => ({ id: source.id, label: audioSourceLabel(source, t) }));
+		.map((source) => ({
+			id: source.id,
+			label: audioSourceLabel(source.id === single?.id ? single.source : source, t),
+		}));
+	if (admitted) {
+		const live = admitted.map(({ id, source }) => ({
+			id,
+			label: source
+				? audioSourceLabel(source, t)
+				: requiresGatewaySchema.safeParse(id).success
+					? m['live.source.audioEmbedded']()
+					: m['settings.audioDelayLive.unconfirmedSource'](),
+		}));
+		return [...live, ...devices.filter((device) => !live.some(({ id }) => device.id === id))];
+	}
 	return embeddedId === undefined || isExcluded(embeddedId)
 		? devices
 		: [{ id: embeddedId, label: m['live.source.audioEmbedded']() }, ...devices];
@@ -133,17 +198,32 @@ interface Intent {
 	readonly id: string;
 	readonly delta: Delta;
 	readonly generation: number;
-	readonly epoch: number | undefined;
+	readonly epoch: typeof liveEpoch;
 }
 
 const fieldKey = (id: string, field: Field) => JSON.stringify([id, field]);
 const intents = new SvelteMap<string, Intent>();
-const appliedValues = new SvelteMap<string, { values: Partial<Values>; epoch: number | undefined }>();
+const appliedValues = new SvelteMap<string, { values: Partial<Values>; epoch: typeof liveEpoch }>();
 const errors = new SvelteMap<
 	string,
-	{ id: string; field: Field; token: string; epoch: number | undefined }
+	{ id: string; field: Field; token: string; epoch: typeof liveEpoch }
 >();
 let generation = 0;
+
+// A picker key can be reused while Remove is in flight. Retire just that
+// membership's optimism and reply ownership, not unrelated edits or refreshes.
+let previousExclusions = new Map<string, string | undefined>();
+$effect.pre(() => {
+	const next = new Map(excluded.map((row) => [row.id, row.removal_revision]));
+	for (const id of new Set([...previousExclusions.keys(), ...next.keys()])) {
+		if (previousExclusions.has(id) === next.has(id) && previousExclusions.get(id) === next.get(id))
+			continue;
+		const key = fieldKey(id, 'include');
+		intents.delete(key);
+		errors.delete(key);
+	}
+	previousExclusions = next;
+});
 
 function withTrack(entry: AudioInputSetting, number: number, on: boolean): AudioInputSetting {
 	const tracks = entry.tracks.filter((track) => track !== number);
@@ -152,6 +232,7 @@ function withTrack(entry: AudioInputSetting, number: number, on: boolean): Audio
 }
 
 const inputs = $derived.by(() => {
+	if (admitted) return admitted;
 	let entries =
 		audioMixWithPrimary(
 			config?.audio_inputs?.filter(({ id }) => !isExcluded(id)),
@@ -192,7 +273,7 @@ const broadcasts = new SvelteMap<string, number>();
 let lastSaved = new Map<string, AudioInputSetting>();
 const defaultValues = defaults('');
 $effect.pre(() => {
-	const saved = new Map(config?.audio_inputs?.map((input) => [input.id, input]));
+	const saved = new Map((admitted ?? config?.audio_inputs)?.map((input) => [input.id, input]));
 	untrack(() => {
 		for (const id of new Set([...lastSaved.keys(), ...saved.keys()])) {
 			const before = lastSaved.get(id) ?? defaultValues;
@@ -338,6 +419,17 @@ async function edit(id: string, field: Field, delta: Delta): Promise<void> {
 			if (field === 'gain_db' && !dragging[id]) dropDraft(id);
 		}
 	}
+}
+
+function removeAction(id: string, revision: string | undefined) {
+	if (revision !== undefined && !audioRemovalRevisionSchema.safeParse(revision).success)
+		return undefined;
+	return () => {
+		if (!excluded.some((row) => row.id === id && row.removal_revision === revision)) return;
+		void edit(id, 'include', revision === undefined
+			? { include: false }
+			: { include: false, removal_revision: revision });
+	};
 }
 
 function toggleInput(id: string, on: boolean): void {
@@ -500,14 +592,14 @@ const headingId = `${uid}-heading`;
 
 		<ul aria-labelledby={headingId} class="divide-y border-y">
 			{#each [...strips, ...excluded] as strip, index (strip.id)}
-				{const unavailable = $derived('reason' in strip ? strip.reason : undefined)}
+				{const unavailable = $derived(isExcludedStrip(strip) ? strip.reason : undefined)}
 				{const isPrimary = $derived(strip.id === primaryId)}
 				{const enabled = $derived(isEnabled(strip.id))}
 				{const reasonId = $derived(`${uid}-reason-${index}`)}
 				{const reason = $derived.by(() => {
 					if (unavailable === 'unplugged') return m['live.audioMixer.unplugged']();
 					if (unavailable) return m['live.audioMixer.otherSource']({ source: strip.label });
-					if (isPrimary) return m['live.audioMixer.primary']();
+					if (strip.id === mainBadgeId) return m['live.audioMixer.primary']();
 					if (enabled || isStreaming) return undefined;
 					if (!hasPrimary) return m['live.audioMixer.needsPrimary']();
 					return full ? errorCopy('audio_inputs_too_many') : undefined;
@@ -542,19 +634,22 @@ const headingId = `${uid}-heading`;
 								</p>
 							{/if}
 						</div>
-						{#if unavailable}
+						{#if isExcludedStrip(strip)}
 							{const removeLabel = $derived(m['live.audioMixer.remove']())}
-							<Button
-								aria-describedby={includeDescription}
-								aria-label={`${removeLabel} ${strip.label}`}
-								class="min-h-(--touch-target-min) min-w-(--touch-target-min)"
-								disabled={pendingDelta(strip.id, 'include') !== undefined}
-								onclick={() => void edit(strip.id, 'include', { include: false })}
-								size="sm"
-								variant="outline"
-							>
-								{removeLabel}
-							</Button>
+							{#key strip.removal_revision}
+								{const remove = $derived(removeAction(strip.id, strip.removal_revision))}
+								<Button
+									aria-describedby={includeDescription}
+									aria-label={`${removeLabel} ${strip.label}`}
+									class="min-h-(--touch-target-min) min-w-(--touch-target-min)"
+									disabled={!remove || pendingDelta(strip.id, 'include') !== undefined}
+									onclick={remove}
+									size="sm"
+									variant="outline"
+								>
+									{removeLabel}
+								</Button>
+							{/key}
 						{:else}
 							<Switch
 								aria-describedby={includeDescription}

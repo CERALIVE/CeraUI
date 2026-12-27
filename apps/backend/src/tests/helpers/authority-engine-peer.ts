@@ -16,8 +16,11 @@ import {
 	type RpcErrorCode,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
+	type SetAudioMixParams,
+	type SetAudioMixResult,
 	STATUS_SNAPSHOT_FEATURE,
 	type StreamEnd,
+	setAudioMixParamsSchema,
 	type TargetedStopOutcome,
 } from "@ceraui/cerastream";
 
@@ -125,6 +128,8 @@ export async function authorityEnginePeer(
 		/** Capture legs a live `switch-input` may select; each switch succeeds. */
 		readonly captureTargets?: readonly string[];
 		readonly onSwitch?: (reply: () => void) => void;
+		readonly switchAudio?: boolean;
+		readonly onMix?: (params: SetAudioMixParams) => SetAudioMixResult;
 		/** Further advertised features, e.g. the nullable capture-selection clear. */
 		readonly features?: readonly string[];
 		/** Absent on a pre-authority (0.26) engine's hello. */
@@ -546,6 +551,19 @@ export async function authorityEnginePeer(
 							else options.onSwitch(switched);
 							break;
 						}
+						case "set-audio-mix":
+							if (options.onMix)
+								reply(options.onMix(setAudioMixParamsSchema.parse(params)));
+							else refuse("cerastream.internal");
+							break;
+						case "switch-audio":
+							if (options.switchAudio)
+								reply({
+									active_audio_input: params?.audio_input_id,
+									mode: "manual",
+								});
+							else refuse("cerastream.internal");
+							break;
 						case "list-devices":
 							if (options.devices) reply({ devices: options.devices() });
 							else refuse("cerastream.internal");

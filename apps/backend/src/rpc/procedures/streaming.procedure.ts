@@ -77,6 +77,7 @@ import {
 	isMockGatewayActive,
 	setMockDeviceAttached,
 	startMockStreaming,
+	switchMockAudio,
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
@@ -85,7 +86,10 @@ import {
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
 } from "../../modules/streaming/armed-stream-marker.ts";
-import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
+import {
+	getAudioDevices,
+	refreshBluetoothAudioDevices,
+} from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
 	isAudioBackendSupported,
@@ -93,7 +97,9 @@ import {
 import {
 	canPickAudioInput,
 	launchAudioPlan,
+	launchPickerInputs,
 	pickedAudioInputs,
+	pickerAudioInputs,
 	storedAudioInputs,
 	validateAudioInputs,
 } from "../../modules/streaming/audio-inputs.ts";
@@ -198,6 +204,7 @@ import {
 import {
 	acceptStartAudio,
 	noteAudioSaved,
+	noteMixRoutingSaved,
 } from "../../modules/streaming/start-audio.ts";
 import {
 	classifyStartFailure,
@@ -587,7 +594,10 @@ export const streamingStartProcedure = authedProcedure
 						broadcastConfig(getConfig());
 					}
 					setMockEncoderConfig(config);
-					const audio = launchAudioPlan(config, { attemptId });
+					const audio = launchAudioPlan(config, {
+						attemptId,
+						devices: getAudioDevices(),
+					});
 					// What the engine adapter hands over at a real start, after
 					// `validateConfig` drops a composition the engine does not advertise.
 					const composition =
@@ -661,7 +671,7 @@ export const streamingStartProcedure = authedProcedure
 					};
 					assertStreamDispatch();
 					try {
-						startMockStreaming(params);
+						startMockStreaming(params, config);
 					} catch (error) {
 						// The mock engine refuses before it starts anything.
 						if (!hasStartRpcCode(error, "cerastream.audio.device_not_found"))
@@ -830,7 +840,7 @@ export const getConfigProcedure = authedProcedure
 
 		return {
 			asrc: config.asrc,
-			audio_inputs: config.audio_inputs,
+			audio_inputs: pickerAudioInputs(config.audio_inputs),
 			max_br,
 			balancer: config.balancer,
 			acodec: config.acodec,
@@ -1370,16 +1380,20 @@ export const setConfigProcedure = liveWriteProcedure
 			};
 
 		// Read and written in this synchronous stretch, so picks serialize.
+		const mixBefore = {
+			...config,
+			audio_inputs: launchPickerInputs(config.audio_inputs),
+		};
 		const audioInputs =
 			input.audio_inputs !== undefined
 				? input.audio_inputs
 				: input.audio_pick === true && input.asrc !== undefined
-					? pickedAudioInputs(input.asrc, config)
+					? pickedAudioInputs(input.asrc, mixBefore)
 					: undefined;
 		const audioConfig = {
 			...config,
 			...input,
-			audio_inputs: config.audio_inputs,
+			audio_inputs: mixBefore.audio_inputs,
 			composition: config.composition,
 			video_codec: config.video_codec,
 			source_orientation: config.source_orientation,
@@ -1469,7 +1483,8 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 		if (audioInputs !== undefined) {
 			config.audio_inputs = storedAudioInputs(audioInputs, audioConfig);
-			noteAudioSaved("audio_inputs");
+			if (input.audio_inputs !== undefined) noteAudioSaved("audio_inputs");
+			else noteMixRoutingSaved(mixBefore, config);
 		}
 		// Never staged behind `apply_now`: the engine fixes its audio backend when
 		// it builds the graph and answers a live reload with `applies:
@@ -2007,7 +2022,7 @@ export const switchAudioProcedure = liveWriteProcedure
 		if (shouldUseMocks()) {
 			return {
 				success: true,
-				active_audio_input: input.audio_input_id,
+				...switchMockAudio(input.audio_input_id),
 				gap_ms: 0,
 			};
 		}

@@ -30,6 +30,7 @@ import {
 } from "../../modules/streaming/audio.ts";
 import { excludedAudioInputs } from "../../modules/streaming/audio-inputs.ts";
 import {
+	getActiveAudio,
 	getAudioMixActive,
 	getAudioOffActive,
 } from "../../modules/streaming/audio-mix-status.ts";
@@ -96,6 +97,7 @@ export const getStatusProcedure = authedProcedure
 			audio_mix_active: getAudioMixActive(),
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
+			active_audio: getActiveAudio(),
 			stream_lifecycle: getStreamLifecycleState(),
 			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),
@@ -152,6 +154,7 @@ export function buildInitialStatus() {
 			audio_mix_active: getAudioMixActive(),
 			audio_mix_excluded: excludedAudioInputs(config),
 			audio_off_active: getAudioOffActive(),
+			active_audio: getActiveAudio(),
 			stream_lifecycle: getStreamLifecycleState(),
 			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),

@@ -338,6 +338,8 @@ describe("the first frame after a sign-in", () => {
 			},
 		});
 		const snapshot = JSON.parse(JSON.stringify(buildInitialStatus()));
+		expect(first?.status).not.toHaveProperty("active_audio");
+		expect(snapshot.status.active_audio).toBeNull();
 		expect(hydration.map((frame) => Object.keys(frame)[0])).toEqual([
 			"config",
 			"pipelines",

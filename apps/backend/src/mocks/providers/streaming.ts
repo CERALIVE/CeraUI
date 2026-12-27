@@ -53,11 +53,17 @@ import type {
 import { fromEngineResolution, inputModeSchema } from "@ceraui/rpc/schemas";
 import { getConfig } from "../../modules/config.ts";
 import { readIngestDesired } from "../../modules/network/network-ingest-control.ts";
+import { followLiveAudio } from "../../modules/streaming/armed-stream-marker.ts";
 import {
 	deriveAudioSources,
 	getAudioDevices,
 } from "../../modules/streaming/audio.ts";
-import { excludedAudioInputs } from "../../modules/streaming/audio-inputs.ts";
+import {
+	excludedAudioInputs,
+	type LaunchedAudioSources,
+	launchedAudioSources,
+} from "../../modules/streaming/audio-inputs.ts";
+import { clearAutoAudioStatus } from "../../modules/streaming/auto-audio.ts";
 import {
 	type EngineCapabilitiesSnapshot,
 	getCapabilities,
@@ -801,18 +807,32 @@ export function getMockBcrpStatus() {
  * Start mock streaming (for testing). The request is recorded first, so a
  * refused start is readable too (getMockLastStartParams).
  */
-export function startMockStreaming(params?: StartParams): void {
+export function startMockStreaming(
+	params?: StartParams,
+	selection?: Parameters<typeof launchedAudioSources>[0],
+): void {
 	if (!shouldUseMocks()) {
 		return;
 	}
 	updateMockState({
 		lastStartParams: params === undefined ? null : structuredClone(params),
 	});
-	admitMockStart(params);
+	admitMockStart(params, (admitted) => {
+		const sources = launchedAudioSources(
+			selection ?? { pipeline: admitted.pipeline },
+			admitted.audio,
+		);
+		// Wire-only fixtures identify the gateway, not the operator's pick.
+		if (!selection && sources) delete sources.embeddedPrimaryId;
+		return sources;
+	});
 }
 
 /** The engine's admission of a start; a composition rebuild re-enters it without being a start request. */
-function admitMockStart(params?: StartParams): void {
+function admitMockStart(
+	params: StartParams | undefined,
+	sources: (admitted: StartParams) => LaunchedAudioSources,
+): void {
 	if (params !== undefined) {
 		validateMockAudioMix(
 			params.audio,
@@ -864,6 +884,7 @@ function admitMockStart(params?: StartParams): void {
 		const healthOverride = getMockState().mockHealthOverride;
 		updateMockState({
 			engineStart: admitted,
+			engineAudioSources: sources(admitted),
 			engineCompositionPrimaryInputId: compositionPrimary,
 			engineKnownGoodCandidate: structuredClone(admitted),
 			...(healthOverride === null
@@ -873,6 +894,7 @@ function admitMockStart(params?: StartParams): void {
 	} else {
 		updateMockState({
 			engineStart: null,
+			engineAudioSources: undefined,
 			engineCompositionPrimaryInputId: null,
 			engineKnownGoodCandidate: null,
 		});
@@ -1056,10 +1078,8 @@ export function getMockLastStartParams(): StartParams | null {
 export function switchMockAudio(inputId: string): {
 	active_audio_input: string;
 } {
-	if (
-		getStreamingStats().isActive &&
-		getMockState().engineStart?.audio?.inputs
-	) {
+	const { streaming, engineStart } = getMockState();
+	if (streaming.isActive && engineStart?.audio?.inputs) {
 		throw new CerastreamRpcError(
 			-32602,
 			"invalid params: audio-mix-active: switch-audio is unavailable while mixing inputs",
@@ -1067,6 +1087,15 @@ export function switchMockAudio(inputId: string): {
 			null,
 			{ code: "cerastream.params.invalid" },
 		);
+	}
+	if (streaming.isActive && engineStart) {
+		// A switch invalidates the picker binding, not the launch-time off flag.
+		updateMockState({ engineAudioSources: undefined });
+		followLiveAudio({
+			audio_silenced: inputId === "silence",
+			auto_audio: undefined,
+		});
+		broadcastMsg("status", { active_audio: null, ...clearAutoAudioStatus() });
 	}
 	return { active_audio_input: inputId };
 }
@@ -1099,6 +1128,7 @@ export function changeMockComposition(
 		// With no egress counter, only the native links-down gate is provable.
 		updateMockState({
 			engineKnownGood: structuredClone(state.engineKnownGoodCandidate),
+			engineKnownGoodAudioSources: state.engineAudioSources,
 			engineKnownGoodCandidate: null,
 		});
 	}
@@ -1124,11 +1154,13 @@ export function changeMockComposition(
 		return { attempt_id: attemptId, phase: "applied", state: "streaming" };
 	}
 	const good = state.engineKnownGood;
+	const currentSources = state.engineAudioSources;
 	setStreamingState(false);
 	try {
-		admitMockStart(next);
+		admitMockStart(next, () => currentSources);
 		updateMockState({
 			engineKnownGood: structuredClone(next),
+			engineKnownGoodAudioSources: currentSources,
 			engineKnownGoodCandidate: null,
 		});
 		return { attempt_id: attemptId, phase: "applied", state: "streaming" };
@@ -1144,7 +1176,7 @@ export function changeMockComposition(
 			};
 		}
 		try {
-			admitMockStart(good);
+			admitMockStart(good, () => state.engineKnownGoodAudioSources);
 		} catch (rollbackError) {
 			if (!(rollbackError instanceof CerastreamRpcError)) throw rollbackError;
 			return {

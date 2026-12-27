@@ -42,7 +42,6 @@ export interface LiveAudioDelay {
 	readonly status: string | undefined;
 	readonly error: string | undefined;
 	sourceLabel(activeAudioSource: string | undefined): string | undefined;
-	hidesSource(activeAudioSource: string | undefined): boolean;
 	onOpen(): void;
 	edit(value: number): void;
 	save(): Promise<void>;
@@ -205,12 +204,6 @@ export function createLiveAudioDelay(
 			if (audioOff === undefined || activeAudioSource === AUDIO_SOURCE_NO_AUDIO)
 				return m["settings.audioDelayLive.unconfirmedSource"]();
 			return undefined;
-		},
-		hidesSource(activeAudioSource) {
-			return (
-				nextStartOnly ||
-				(enabled && activeAudioSource === AUDIO_SOURCE_NO_AUDIO)
-			);
 		},
 		onOpen() {
 			openedLive = streaming && !dialog.hosted;

@@ -25,6 +25,7 @@ import type {
 	NetworkIngest,
 	PreviewEncoderRealized,
 	ResolvedAsrcReason,
+	StatusResponse,
 	UnclaimedAdapter,
 } from "@ceraui/rpc/schemas";
 import type WebSocket from "ws";
@@ -47,6 +48,7 @@ import { getActiveEncodeStatus } from "../streaming/active-encode-status.ts";
 import { deriveAudioSources, getAudioDevices } from "../streaming/audio.ts";
 import { excludedAudioInputs } from "../streaming/audio-inputs.ts";
 import {
+	getActiveAudio,
 	getAudioMixActive,
 	getAudioOffActive,
 } from "../streaming/audio-mix-status.ts";
@@ -94,6 +96,7 @@ export type StatusResponseMessage = {
 	audio_mix_active?: boolean;
 	audio_mix_excluded?: AudioMixExcludedInput[];
 	audio_off_active?: boolean | undefined;
+	active_audio?: StatusResponse["active_audio"];
 	stream_lifecycle?: ReturnType<typeof getStreamLifecycleState>;
 	automatic_start_pending?: boolean;
 	stop_authority?: boolean;
@@ -139,6 +142,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			audio_mix_active: getAudioMixActive(),
 			audio_mix_excluded: excludedAudioInputs(getConfig()),
 			audio_off_active: getAudioOffActive(),
+			active_audio: getActiveAudio(),
 			stream_lifecycle: getStreamLifecycleState(),
 			automatic_start_pending: automaticStartPending(),
 			...(getStreamStopAuthority() ? { stop_authority: true } : {}),

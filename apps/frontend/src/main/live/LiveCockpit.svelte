@@ -81,6 +81,7 @@ interface Props {
 	liveSummary: ActiveSummary;
 	destination?: string | undefined;
 	audioCurrent?: string | undefined;
+	audioPreferenceOnly?: boolean;
 	audioPending?: string | undefined;
 	audioEmbedded?: boolean;
 	/** The session is open but its sender is dead, so nothing is being sent. */
@@ -167,6 +168,7 @@ const {
 	liveSummary,
 	destination = undefined,
 	audioCurrent = undefined,
+	audioPreferenceOnly = false,
 	audioPending = undefined,
 	audioEmbedded = false,
 	streamDead = false,
@@ -493,6 +495,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				summary={liveSummary}
 				{destination}
 				{audioCurrent}
+				{audioPreferenceOnly}
 				{audioPending}
 				{audioEmbedded}
 				dead={streamDead || unconfirmed}

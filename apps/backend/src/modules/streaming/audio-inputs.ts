@@ -1,4 +1,4 @@
-import type { AudioInputConfig } from "@ceraui/cerastream";
+import type { AudioConfig, AudioInputConfig } from "@ceraui/cerastream";
 import {
 	AUDIO_SOURCE_AUTO,
 	type AudioInputSetting,
@@ -6,14 +6,19 @@ import {
 	type AudioSource,
 	audioMixWithPrimary,
 	defaultAudioInput,
+	type RequiresGateway,
+	requiresGatewaySchema,
 } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import {
 	type AudioModeSelection,
+	audioAddressForEvidence,
+	audioSourcesAtDispatch,
 	DEFAULT_AUDIO_ID,
 	deriveAudioSources,
 	getAudioCaptureCardIds,
 	getAudioDevices,
+	liveAudioIdentityEvidence,
 	NO_AUDIO_ID,
 	resolveAudioMode,
 } from "./audio.ts";
@@ -26,6 +31,7 @@ import {
 	StreamStartFailure,
 	typedStartFailure,
 } from "./start-failure-taxonomy.ts";
+import { getStreamingBackend } from "./streaming-engine.ts";
 
 function requiresAudioInput(id: string | undefined): boolean {
 	return (
@@ -40,7 +46,11 @@ export function canPickAudioInput(config: RuntimeConfig, id: string): boolean {
 	return !requiresAudioInput(id) || availableAudioInputIds(config).has(id);
 }
 
-export function primaryAudioInputId(config: RuntimeConfig): string | undefined {
+type AudioSelection = Pick<RuntimeConfig, "asrc" | "pipeline" | "source">;
+
+export function primaryAudioInputId(
+	config: AudioSelection,
+): string | undefined {
 	if (
 		isEmbeddedAudioPipeline(config.pipeline) &&
 		(config.asrc === undefined ||
@@ -75,6 +85,138 @@ export function audioInputEngineId(
 	return resolveAudioMode(id, false, getAudioDevices()).device ?? id;
 }
 
+// Invert the actual device mapping, not the spelling of an ALSA or PipeWire
+// address. A shared address is not evidence for either picker row.
+export function audioPickerRoutes(rows = deriveAudioSources()) {
+	const devices = getAudioDevices();
+	const routes = new Map<string, AudioSource | null>();
+	for (const row of rows) {
+		if (row.kind !== "device" || row.unavailable_reason !== undefined) continue;
+		const selector = resolveAudioMode(row.id, false, devices).device;
+		if (selector) routes.set(selector, routes.has(selector) ? null : row);
+	}
+	return routes;
+}
+
+/** A stored selector and its unique picker key name one strip. Project only
+ * the spelling, never the implicit primary or a change in membership. */
+export function launchPickerInputs(inputs: RuntimeConfig["audio_inputs"]) {
+	return projectPickerInputs(inputs);
+}
+
+// Remember a spelling only for the lifetime of this saved member. A new
+// preference, even with the same selector, is a different object.
+const savedNames = new WeakMap<AudioInputSetting, string>();
+
+export function pickerAudioInputs(
+	inputs: RuntimeConfig["audio_inputs"],
+	sources?: AudioSource[],
+) {
+	return projectPickerInputs(inputs, savedNames, sources);
+}
+
+function projectPickerInputs(
+	inputs: RuntimeConfig["audio_inputs"],
+	names?: WeakMap<AudioInputSetting, string>,
+	sources?: AudioSource[],
+) {
+	if (!inputs?.length) return inputs;
+	const devices = getAudioDevices();
+	let routes: ReturnType<typeof audioPickerRoutes> | undefined;
+	const projected = inputs.map((input) => {
+		if (Object.hasOwn(devices, input.id) || isNetworkIngestPipeline(input.id))
+			return input;
+		routes ??= audioPickerRoutes(sources);
+		const row = routes.get(input.id);
+		let id = row?.id;
+		if (row === undefined && names) {
+			id =
+				names.get(input) ??
+				getStreamingBackend().getLaunchedAudioSources()?.ids.get(input.id);
+			// Never attach a missing selector to another route using its old key.
+			if (id && Object.hasOwn(devices, id)) return input;
+		}
+		if (!id || inputs.some((other) => other.id === id)) return input;
+		names?.set(input, id);
+		return { ...input, id };
+	});
+	return projected.map((input, index) =>
+		projected.some((other) => other !== input && other.id === input.id)
+			? (inputs[index] ?? input)
+			: input,
+	);
+}
+
+/** Freeze the public names of exactly the routes in this request. */
+export function launchedAudioSources(
+	config: AudioSelection,
+	audio: AudioConfig | undefined,
+) {
+	const byId = new Map<string, AudioSource>();
+	const ids = new Map<string, string>();
+	let embeddedPrimaryId: RequiresGateway | undefined;
+	if (audio?.device || audio?.inputs) {
+		const routes = audioPickerRoutes(audioSourcesAtDispatch());
+		for (const { input_id } of audio.inputs ?? []) {
+			if (input_id === "embedded" && isEmbeddedAudioPipeline(config.pipeline)) {
+				const source = config.source ?? config.pipeline;
+				if (!source) return undefined;
+				ids.set(input_id, source);
+				// A missing manual pick can also leave embedded first in the mix.
+				if (
+					source === config.pipeline &&
+					source === primaryAudioInputId(config)
+				)
+					embeddedPrimaryId = requiresGatewaySchema.safeParse(source).data;
+				continue;
+			}
+			const row = routes.get(input_id);
+			if (!row) return undefined;
+			ids.set(input_id, row.id);
+			byId.set(row.id, row);
+		}
+		if (audio.device) {
+			const row = routes.get(audio.device);
+			if (!row) return undefined;
+			byId.set(row.id, row);
+			return { primary: row, byId, ids };
+		}
+	}
+	return {
+		primary: config.asrc ? byId.get(config.asrc) : undefined,
+		...(embeddedPrimaryId && { embeddedPrimaryId }),
+		byId,
+		ids,
+	};
+}
+
+export type LaunchedAudioSources = ReturnType<typeof launchedAudioSources>;
+
+/** A running control still targets its launched leg after a picker key is
+ * reused. Only the original device may also receive the edit on next Start. */
+export function bindMixSave(id: string, selector: string) {
+	const evidence = liveAudioIdentityEvidence().get(id);
+	return () => {
+		if (selector === "embedded") return true;
+		if (evidence) return audioAddressForEvidence(id, evidence) === id;
+		return (
+			!liveAudioIdentityEvidence().has(id) &&
+			audioPickerRoutes().get(selector)?.id === id
+		);
+	};
+}
+
+export function publicMixInputs(
+	inputs: readonly AudioInputConfig[] | undefined,
+	sources: LaunchedAudioSources,
+) {
+	// Retain the active-mix flag but offer no controls for an unproven route.
+	return inputs?.flatMap((input) => {
+		const id = sources?.ids.get(input.input_id);
+		return id === undefined ? [] : [{ ...input, id }];
+	});
+}
+
 function availableAudioInputIds(
 	config: RuntimeConfig,
 	sources = deriveAudioSources(),
@@ -96,25 +238,39 @@ function availableAudioInputIds(
 	return available;
 }
 
+// The saved object survives edits to siblings. Replacing the mix (even
+// with equal values) creates new members. Projected rows are ephemeral.
+const removalRevisions = new WeakMap<
+	AudioInputSetting,
+	{ id: string; reason: AudioMixExcludedInput["reason"]; revision: string }
+>();
+
 export function excludedAudioInputs(
 	config: RuntimeConfig,
 	sources: AudioSource[] = deriveAudioSources(),
 ): AudioMixExcludedInput[] {
+	const saved = config.audio_inputs;
+	if (!saved?.length) return [];
 	const available = availableAudioInputIds(config, sources);
-	return (config.audio_inputs ?? []).flatMap<AudioMixExcludedInput>(
-		({ id }) => {
-			if (available.has(id)) return [];
-			return isNetworkIngestPipeline(id)
-				? [{ id, reason: "other_source", label: id.toUpperCase() }]
-				: [
-						{
-							id,
-							reason: "unplugged",
-							label: sources.find((source) => source.id === id)?.label ?? id,
-						},
-					];
-		},
-	);
+	const visible = pickerAudioInputs(saved, sources);
+	return saved.flatMap<AudioMixExcludedInput>((member, index) => {
+		const id = visible?.[index]?.id ?? member.id;
+		if (available.has(id)) {
+			removalRevisions.delete(member);
+			return [];
+		}
+		const reason = isNetworkIngestPipeline(id) ? "other_source" : "unplugged";
+		let binding = removalRevisions.get(member);
+		if (binding?.id !== id || binding.reason !== reason) {
+			binding = { id, reason, revision: crypto.randomUUID() };
+			removalRevisions.set(member, binding);
+		}
+		const label =
+			reason === "other_source"
+				? id.toUpperCase()
+				: (sources.find((source) => source.id === id)?.label ?? id);
+		return [{ id, reason, label, removal_revision: binding.revision }];
+	});
 }
 
 export function validateAudioInputs(
@@ -311,10 +467,16 @@ export function changedAudioInputs(
 	const saved = config.audio_inputs;
 	if (
 		change.include === false &&
-		saved?.some((input) => input.id === id) &&
+		saved &&
 		!availableAudioInputIds(config).has(id)
-	)
-		return { inputs: saved.filter((input) => input.id !== id) };
+	) {
+		// Only Remove may use the public spelling of an absent row. Keep
+		// every other unavailable selector intact for a future launch.
+		const visible = pickerAudioInputs(saved) ?? [];
+		const matches = visible.filter((input) => input.id === id);
+		if (matches.length !== 1) return { error: "audio_input_unknown" };
+		return { inputs: saved.filter((_, index) => visible[index]?.id !== id) };
+	}
 	const primary = primaryAudioInputId(config);
 	if (change.include === false && id === primary)
 		return { error: "audio_input_primary" };
@@ -323,7 +485,11 @@ export function changedAudioInputs(
 		(primary === undefined ? [] : [defaultAudioInput(primary)]);
 	if (change.include === true && !next.some((input) => input.id === id))
 		next = [...next, defaultAudioInput(id)];
-	if (change.include === false) next = next.filter((input) => input.id !== id);
+	if (change.include === false) {
+		if (next.filter((input) => input.id === id).length !== 1)
+			return { error: "audio_input_unknown" };
+		next = next.filter((input) => input.id !== id);
+	}
 	const { track } = change;
 	if (track !== undefined) {
 		if (!next.some((input) => input.id === id))
@@ -423,10 +589,12 @@ export function launchAudioPlan(
 		audioOff = config.asrc === NO_AUDIO_ID,
 		embeddedAudioActive = isEmbeddedAudioPipeline(config.pipeline),
 		attemptId = "backend-start",
+		devices,
 	}: {
 		audioOff?: boolean | undefined;
 		embeddedAudioActive?: boolean;
 		attemptId?: string;
+		devices?: Record<string, string>;
 	} = {},
 ): LaunchAudioPlan | undefined {
 	if (audioOff) return { mode: "none" };
@@ -434,5 +602,5 @@ export function launchAudioPlan(
 	if (inputs !== undefined) return { mode: "default", inputs };
 	return config.asrc === undefined
 		? undefined
-		: resolveAudioMode(config.asrc, embeddedAudioActive);
+		: resolveAudioMode(config.asrc, embeddedAudioActive, devices);
 }

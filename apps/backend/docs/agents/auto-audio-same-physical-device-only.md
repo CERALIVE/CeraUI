@@ -140,9 +140,50 @@ A bare `a === b` would pair every group-less card with every group-less camera. 
 itself enumerates that card — a card the engine lists but this device cannot open is
 not selectable, so it is not offered.
 
-**Auto re-resolution stays launch-only.** `refreshResolvedAsrcPreview` still returns
-early while streaming, so an ambiguous or absent verdict can never disturb a running
-stream; it is computed at start and on idle preview.
+**Auto at Start [EXISTS, host tested].** A USB camera can appear before the
+engine identifies its microphone. For a missing or ambiguous rule 5 match,
+`streamloop/launch-config.ts` listens for new lists and asks again at the camera
+listing cadence, one probe at a time. The first unresolved lookup starts one
+four-second budget per `StartAudio`, shared across retries. Stop wakes the
+wait. A late answer cannot choose audio for another attempt. A saved mix,
+explicit pick, existing match, restoration or non-camera source does not wait.
+
+Only a unique match on the same attachment with current scan evidence can
+end the wait with a microphone. A video number alone is not identity. If
+the chosen card no longer matches at dispatch, refuse it rather than borrow
+another. A known physical identity still follows the verified route. A card
+name alone is not saved as a physical microphone for restoration. If the
+same identified camera loses its group temporarily, keep waiting within
+the original budget. Neither an idle preview's remembered group nor a
+duplicate identity can authorize a match. A conflicting port ends the wait.
+
+Without a mix, unresolved Auto sends no device or mode, retaining the codec and delay. For
+local capture this means silence, not the operator's explicit `No audio`.
+The [restoration marker](one-shot-stream-restoration-after-engine-death.md)
+keeps the original outcome instead of asking Auto again.
+
+**Current status [EXISTS].** Start clears the previous resolution and pending
+follow. Dispatch publishes the final picker key after identity migration.
+The streaming edge repeats this decision alongside the mix and off flags.
+Full status and sign-in hydration read the same fields. Only for a confirmed
+live stream with both `audio_mix_active` and `audio_off_active` false does
+`resolved_asrc: null` with `no-same-device-audio` or
+`ambiguous-same-device-audio` mean Auto launched in silence. The reason
+does not prove a timer expired or the camera lacks a mic. An ambiguous
+result includes the candidates at launch.
+
+Manual, off and unmatched mixed launches clear the Auto key, reason and
+candidates with explicit nulls. A matched Auto primary admitted to a mix
+keeps its dispatched key and reason, even if it displaced a saved input.
+The mix flag still describes the complete route. Do not persist an implicit
+primary by copying the launched mix back into the saved list.
+An unrelated adoption or acknowledged audio switch
+also invalidates the Auto claim. A null reason does not name a manual route.
+A saved preference is not evidence of what is running. On return to idle,
+the preview follows the current saved selection again.
+`refreshResolvedAsrcPreview` can publish only at idle, not between dispatch
+and PLAYING. A new Start gets its own decision. See
+`src/tests/auto-audio-start.test.ts` for socket payloads and status snapshots.
 
 **Manual selections are untouched.** A concrete `config.asrc` short-circuits every
 Auto path (`resolveLaunchConfig`, `refreshResolvedAsrcPreview`, `applySwitchInputFollow`),

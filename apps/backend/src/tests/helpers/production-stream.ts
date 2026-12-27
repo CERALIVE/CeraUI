@@ -116,6 +116,7 @@ export async function productionStream(options: {
 	readonly peer: Parameters<typeof authorityEnginePeer>[0];
 	readonly config?: Partial<RuntimeConfig>;
 	readonly onChangePhase?: (phase: string) => void;
+	readonly useDefaultBridge?: boolean;
 	/** Keep the launch record of a device, see `recordLaunches`. */
 	readonly recorded?: boolean;
 }) {
@@ -170,14 +171,16 @@ export async function productionStream(options: {
 			noteStreamSessionConfigChangePhase(event);
 			options.onChangePhase?.(event.phase);
 		},
-		bridge: {
-			notify: (...args: unknown[]) =>
-				raise(String(args[0]), args[7] as string | undefined),
-			notificationExists: (name: string) => raised.has(name),
-			removeNotification: (name: string) => raised.delete(name),
-			broadcastStatus: ignored,
-			broadcastBuffering: ignored,
-		} as never,
+		...(!options.useDefaultBridge && {
+			bridge: {
+				notify: (...args: unknown[]) =>
+					raise(String(args[0]), args[7] as string | undefined),
+				notificationExists: (name: string) => raised.has(name),
+				removeNotification: (name: string) => raised.delete(name),
+				broadcastStatus: ignored,
+				broadcastBuffering: ignored,
+			},
+		}),
 		logger: { debug: ignored, info: ignored, warn: ignored, error: ignored },
 	});
 	spyOn(registry, "getStreamingBackend").mockImplementation(() => backend);

@@ -12,7 +12,13 @@ export type { SessionSwitchTarget } from '@ceraui/cerastream/session-switch';
 
 import { modemListSchema } from './modems.schema';
 import { uplinkKindSchema } from './network.schema';
-import { audioSourceSchema, previewEncodeModeSchema } from './streaming.schema';
+import {
+	audioInputSettingSchema,
+	audioRemovalRevisionSchema,
+	audioSourceSchema,
+	previewEncodeModeSchema,
+	requiresGatewaySchema,
+} from './streaming.schema';
 import { lifecycleStateSchema } from './streaming-lifecycle.schema';
 import {
 	availableUpdatesSchema,
@@ -70,6 +76,7 @@ const audioMixExcludedInputSchema = z.object({
 	id: z.string(),
 	label: z.string(),
 	reason: z.enum(['unplugged', 'other_source']),
+	removal_revision: audioRemovalRevisionSchema.exactOptional(),
 });
 export type AudioMixExcludedInput = z.infer<typeof audioMixExcludedInputSchema>;
 
@@ -103,6 +110,17 @@ export const statusMessageSchema = z.object({
 	// Typed audio-source model (Task 4/6). Additive + optional beside the legacy
 	// `asrcs: string[]`, which REMAINS for back-compat.
 	audio_sources: z.array(audioSourceSchema).optional(),
+	// Launch rows stay independent of picker keys that another device can reuse.
+	active_audio: z
+		.object({
+			source: audioSourceSchema.nullable(),
+			embedded_primary_id: requiresGatewaySchema.optional(),
+			inputs: z
+				.array(audioInputSettingSchema.extend({ source: audioSourceSchema.nullable() }))
+				.nullable(),
+		})
+		.nullable()
+		.optional(),
 	// Currently-applied / idle-preview resolution of an "Auto" audio selection
 	// (T5): the concrete device id chosen, its `reason` discriminator, and the
 	// target a deferred live follow will apply at next start. All additive +
@@ -509,6 +527,7 @@ export const statusResponseSchema = z.object({
 	// Typed audio-source model (Task 4/6). Additive + optional beside the legacy
 	// `asrcs: string[]`, which REMAINS for back-compat.
 	audio_sources: z.array(audioSourceSchema).optional(),
+	active_audio: statusMessageSchema.shape.active_audio,
 	// "Auto" audio resolution mirror (T5) — same additive/nullable/optional
 	// contract as on statusMessageSchema above.
 	resolved_asrc: z.string().nullable().optional(),

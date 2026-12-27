@@ -3,6 +3,44 @@
 Shared browser-safe RPC contracts and Zod schemas for the device backend and
 frontend.
 
+### Live audio status [EXISTS]
+
+`StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.
+Use `StatusResponse['active_audio']` from `@ceraui/rpc/schemas`. The primary
+`source` and each admitted input's `source` are launch-time `AudioSource`
+rows or `null` when unproven. Do not look them up in today's `audio_sources`.
+`inputs` carries `AudioInputSetting` rows with that extra `source`, or `null`
+for no mix. Send only public picker rows and acknowledged settings.
+
+`{ source: null, inputs: null }` can describe a confirmed device-less launch.
+The field itself set to `null` withdraws proof. Omission on a full snapshot
+means unconfirmed, while omission on a same-stream partial update keeps the
+previous value. Auto reason, mix and off flags remain separate.
+
+Send `active_audio.embedded_primary_id` (`rtmp` or `srt`) only when the
+confirmed mix uses that embedded input as Main. Otherwise omit it, never
+send `null`. Replace `active_audio` as a whole. A new object without the ID
+does not carry forward an earlier role.
+
+The schema checks the gateway ID. The UI must also check that the primary
+`source` is `null` and the ID matches exactly one admitted input whose
+`source` is `null`. Neither input order nor a saved preference proves Main.
+
+### Removing an excluded audio input [EXISTS]
+
+In full status, patches and reconnect responses, each `audio_mix_excluded`
+row (`unplugged` or `other_source`) may carry a `removal_revision`. Treat it
+as opaque: 1 to 128 ASCII letters, digits, `_` or `-`.
+
+For Remove, send the displayed row's `id` and revision together:
+`streaming.setAudioMix({ id: 'Pocket', include: false, removal_revision: 'r1' })`.
+Do not include `track`, `gain_db`, `mute` or `delay_ms`. The device checks
+that the revision still matches the excluded row. Never retry a stale Remove
+with a newer revision or without one. Legacy rows and ordinary controls,
+including switch-off, still work without a revision but have no stale-row guard.
+
+### Device events
+
 Device events have two entry points:
 
 - `@ceraui/rpc/schemas` exports the lenient `deviceEventSchema`, `EVENT_PUSH`,

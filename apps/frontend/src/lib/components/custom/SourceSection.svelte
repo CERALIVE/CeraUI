@@ -803,7 +803,7 @@ const notAvailableAudioSource = $derived(
 		: undefined,
 );
 // Resolved-audio display (single owner): "Auto → device", pending, embedded.
-const audioIsAuto = $derived(config?.asrc === AUDIO_SOURCE_AUTO);
+const audioIsAuto = $derived((selectedAudioSource ?? config?.asrc) === AUDIO_SOURCE_AUTO);
 const resolvedAudio = $derived(
 	resolvedAudioLabel(config, audioStatus, audioSourceEntries, t),
 );
@@ -1784,15 +1784,15 @@ const showEmbedded = $derived(
 									? m["live.source.audioAmbiguousTitle"]()
 									: resolvedAudio.sameDeviceState === 'no-capture'
 										? m["live.source.audioNoCaptureTitle"]()
-										: m["live.source.audioNoSameDeviceTitle"]()}
+										: m["settings.audioDelayLive.unconfirmedSource"]()}
 							</p>
-							<p class="text-muted-foreground text-xs">
-								{resolvedAudio.sameDeviceState === 'ambiguous'
-									? m["live.source.audioAmbiguousBody"]()
-									: resolvedAudio.sameDeviceState === 'no-capture'
-										? m["live.source.audioNoCaptureBody"]()
-										: m["live.source.audioNoSameDeviceBody"]()}
-							</p>
+							{#if resolvedAudio.sameDeviceState !== 'none'}
+								<p class="text-muted-foreground text-xs">
+									{resolvedAudio.sameDeviceState === 'ambiguous'
+										? m["live.source.audioAmbiguousBody"]()
+										: m["live.source.audioNoCaptureBody"]()}
+								</p>
+							{/if}
 							{#if resolvedAudio.sameDeviceCandidates.length > 0}
 								<ul class="flex flex-wrap gap-1.5" data-testid="audio-same-device-candidates">
 									{#each resolvedAudio.sameDeviceCandidates as candidate (candidate)}

@@ -19,6 +19,7 @@ import {
 	type AudioInputSetting,
 	configMessageSchema,
 	setAudioMixInputSchema,
+	statusResponseSchema,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import type { Socket } from "bun";
@@ -54,6 +55,10 @@ import {
 	refreshEngineDeviceCache,
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
+import {
+	preserveStreamLifecycleForTest,
+	seedStreamLifecycleState,
+} from "../modules/streaming/stream-lifecycle-status.ts";
 import {
 	getIsStreaming,
 	updateStatus,
@@ -98,6 +103,11 @@ const devices: Record<string, string> = {
 	Fourth: "hw:CARD=fourth",
 	Fifth: "hw:CARD=fifth",
 };
+function fixtureSelector(id: string) {
+	const selector = devices[id];
+	if (!selector) throw new Error(`Missing fixture selector: ${id}`);
+	return selector;
+}
 const entry = (id: string, tracks = [1]) => ({
 	id,
 	tracks,
@@ -574,7 +584,10 @@ for (const row of validInputs) {
 	test(`start accepts ${row.name}`, async () => {
 		expect(await save(row.inputs)).toMatchObject({ success: true });
 		expect((await start()).audio?.inputs).toEqual(
-			row.inputs.map(({ id, ...rest }) => ({ input_id: devices[id], ...rest })),
+			row.inputs.map(({ id, ...rest }) => ({
+				input_id: fixtureSelector(id),
+				...rest,
+			})),
 		);
 	});
 }
@@ -606,6 +619,45 @@ test("network source id maps only its embedded input, not a microphone", async (
 		],
 	});
 });
+
+test.each([
+	["rtmp", undefined, "rtmp"], // Auto after launch resolution
+	["srt", "Pipeline default", "srt"],
+	["rtmp", "rtmp", "rtmp"],
+	["rtmp", "Gone", undefined],
+	["srt", "Second", undefined],
+] as const)(
+	"confirmed %s mix keeps the launch role for %s after a later pick",
+	async (gateway, asrc, expected) => {
+		using _lifecycle = preserveStreamLifecycleForTest();
+		Object.assign(getConfig(), { pipeline: gateway, source: gateway, asrc });
+		expect((await save([entry(gateway), entry("Second", [2])])).success).toBe(
+			true,
+		);
+		await start();
+		liveSpies.push(
+			spyOn(cerastreamBackend, "getLaunchedAudioSources").mockImplementation(
+				() => backend.getLaunchedAudioSources(),
+			),
+		);
+		seedStreamLifecycleState("streaming");
+		routeLiveProcedure();
+		getConfig().asrc = expected ? "Second" : "Auto";
+		const raw = buildInitialStatus().status;
+		for (const active of [
+			raw.active_audio,
+			statusResponseSchema.parse(raw).active_audio,
+		]) {
+			expect(active?.inputs).toContainEqual({
+				...entry(gateway),
+				source: null,
+			});
+			expect(active?.source?.id).toBe(asrc === "Second" ? "Second" : undefined);
+			if (expected) expect(active?.embedded_primary_id).toBe(expected);
+			else expect(active).not.toHaveProperty("embedded_primary_id");
+		}
+	},
+);
 
 async function unplugSecond(tracks = [1]) {
 	const saved = [entry("Primary"), entry("Second", tracks)];
@@ -657,7 +709,10 @@ test("an unplugged input keeps its saved slot so reconnect cannot strand the mix
 	const muted = [{ ...entry("Primary"), mute: true }, ...saved.slice(1)];
 	expect((await disk()).audio_inputs).toEqual(muted);
 	expect((await start()).audio?.inputs).toEqual(
-		muted.map(({ id, ...values }) => ({ input_id: devices[id], ...values })),
+		muted.map(({ id, ...values }) => ({
+			input_id: fixtureSelector(id),
+			...values,
+		})),
 	);
 });
 
@@ -695,6 +750,100 @@ test("Start omits an unplugged input when another input covers its tracks", asyn
 	expect((await disk()).audio_inputs).toEqual(saved);
 });
 
+test("guarded Remove belongs to one missing input across a sibling edit and failed save", async () => {
+	const saved = [entry("Primary"), entry("Second"), entry("Third")];
+	expect((await save(saved)).success).toBe(true);
+	setMockAudioDevicesProvider(() => ({ Primary: fixtureSelector("Primary") }));
+	const excluded = () => buildInitialStatus().status.audio_mix_excluded;
+	const [second, third] = excluded();
+	if (!second?.removal_revision || !third?.removal_revision)
+		throw new Error("Missing removal revisions");
+	expect(second.removal_revision).not.toBe(third.removal_revision);
+	const remove = {
+		id: "Second",
+		include: false,
+		removal_revision: second.removal_revision,
+	};
+	expect(await change({ ...remove, id: "Third" })).toEqual({
+		success: false,
+		error: "audio_input_stale",
+	});
+	expect((await disk()).audio_inputs).toEqual(saved);
+	expect((await save(saved)).success).toBe(false);
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	expect(excluded()).toEqual([second, third]);
+	expect(await change(remove)).toEqual({
+		success: true,
+		applies_next_start: true,
+	});
+	expect(excluded()).toEqual([third]);
+	expect(await change(remove)).toEqual({
+		success: false,
+		error: "audio_input_stale",
+	});
+	expect((await disk()).audio_inputs).toEqual([
+		{ ...entry("Primary"), mute: true },
+		entry("Third"),
+	]);
+});
+
+test("an equal explicit save starts a new removal revision even without an intervening status", async () => {
+	const saved = await unplugSecond();
+	const old = buildInitialStatus().status.audio_mix_excluded[0];
+	if (!old?.removal_revision) throw new Error("Missing removal revision");
+	setMockAudioDevicesProvider(() => devices);
+	expect((await save(saved)).success).toBe(true);
+	setMockAudioDevicesProvider(() => ({ Primary: fixtureSelector("Primary") }));
+	const current = buildInitialStatus().status.audio_mix_excluded[0];
+	if (!current?.removal_revision)
+		throw new Error("Missing replacement revision");
+	expect(current.removal_revision).not.toBe(old.removal_revision);
+	const remove = (removal_revision: string) =>
+		change({ id: "Second", include: false, removal_revision });
+	expect(await remove(old.removal_revision)).toEqual({
+		success: false,
+		error: "audio_input_stale",
+	});
+	expect((await disk()).audio_inputs).toEqual(saved);
+	expect(await remove(current.removal_revision)).toEqual({
+		success: true,
+		applies_next_start: true,
+	});
+	expect(await disk()).not.toHaveProperty("audio_inputs");
+});
+
+test("a missing selector cannot borrow an occupied key or survive a new preference", async () => {
+	const legacy = entry(fixtureSelector("Second"));
+	getConfig().audio_inputs = [legacy];
+	saveConfig();
+	const excluded = () => buildInitialStatus().status.audio_mix_excluded;
+	expect(excluded()).toEqual([]);
+	setMockAudioDevicesProvider(() => ({ Primary: fixtureSelector("Primary") }));
+	expect(excluded()).toMatchObject([{ id: "Second" }]);
+	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
+	const saved = [{ ...entry("Primary"), mute: true }, legacy];
+	expect((await disk()).audio_inputs).toEqual(saved);
+	setMockAudioDevicesProvider(() => ({
+		Primary: fixtureSelector("Primary"),
+		Second: "hw:CARD=replacement",
+	}));
+	expect(excluded()).toMatchObject([{ id: legacy.id }]);
+	expect(await change({ id: "Second", include: false })).toEqual({
+		success: false,
+		error: "audio_input_unknown",
+	});
+	expect((await disk()).audio_inputs).toEqual(saved);
+	expect((await save([entry("Primary"), entry("Second")])).success).toBe(true);
+	expect(await change({ id: legacy.id, include: false })).toEqual({
+		success: false,
+		error: "audio_input_unknown",
+	});
+	expect((await disk()).audio_inputs).toEqual([
+		entry("Primary"),
+		entry("Second"),
+	]);
+});
+
 test("an unplugged saved input can be removed without reassigning tracks", async () => {
 	await unplugSecond([2]);
 	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
@@ -707,7 +856,7 @@ test("an unplugged saved input can be removed without reassigning tracks", async
 test("removing the unplugged Track 1 input leaves Track 2 editable without changing routing", async () => {
 	const primary = entry("Primary", [2]);
 	expect((await save([primary, entry("Second")])).success).toBe(true);
-	setMockAudioDevicesProvider(() => ({ Primary: devices.Primary }));
+	setMockAudioDevicesProvider(() => ({ Primary: fixtureSelector("Primary") }));
 	expect((await change({ id: "Second", include: false })).success).toBe(true);
 	expect((await disk()).audio_inputs).toEqual([primary]);
 
@@ -737,9 +886,17 @@ test("a saved RTMP embedded input stays visible but is not sent to a USB Start",
 		asrc: "Primary",
 	});
 	expect((await change({ id: "Primary", mute: true })).success).toBe(true);
-	expect(buildInitialStatus().status).toMatchObject({
-		audio_mix_excluded: [{ id: "rtmp", reason: "other_source" }],
-	});
+	const revision =
+		buildInitialStatus().status.audio_mix_excluded[0]?.removal_revision;
+	if (!revision) throw new Error("Missing embedded input removal revision");
+	expect(buildInitialStatus().status.audio_mix_excluded).toEqual([
+		{
+			id: "rtmp",
+			reason: "other_source",
+			label: "RTMP",
+			removal_revision: revision,
+		},
+	]);
 	expect((await start()).audio?.inputs).toEqual([
 		{
 			input_id: "hw:CARD=primary",
@@ -1155,6 +1312,46 @@ test("capability loss leaves a saved mix untouched and sends the legacy path", a
 	expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
 });
 
+test.each(["remove", "replace"] as const)(
+	"a newer %s save wins while the peer answers a live gain edit",
+	async (action) => {
+		const primary = { ...entry("Primary"), mute: true };
+		await save([primary, entry("Second", [2])]);
+		await start();
+		routeLiveProcedure();
+		const answered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const original = backend.setAudioMix.bind(backend);
+		liveSpies.push(
+			spyOn(backend, "setAudioMix").mockImplementation(async (params) => {
+				const result = await original(params);
+				answered.resolve();
+				await release.promise;
+				return result;
+			}),
+		);
+		engineAppliedGain = -11;
+		const editing = change({ id: "Second", gain_db: -20 });
+		const next =
+			action === "remove"
+				? [primary]
+				: [primary, { ...entry("Second", [2]), gain_db: -3 }];
+		try {
+			await answered.promise;
+			expect(await save(next)).toMatchObject({ success: true });
+		} finally {
+			release.resolve();
+		}
+		expect(await editing).toMatchObject({
+			success: true,
+			applies_next_start: false,
+			applied: { id: "Second", gain_db: -11 },
+		});
+		expect((await disk()).audio_inputs).toEqual(next);
+		expect(getConfig().audio_inputs).toEqual(next);
+	},
+);
+
 test("a config save during Start cannot erase the admitted CeraUI input identities", async () => {
 	await save([entry("Primary"), entry("Second")]);
 	holdStart = true;
@@ -1250,7 +1447,7 @@ test("streaming mix levels survive a deferred No audio selection", async () => {
 });
 
 const twoInputs = [entry("Primary"), entry("Second", [2])];
-const twoInputsOnTheWire = [
+const twoInputsOnTheWire: [AudioInputConfig, AudioInputConfig] = [
 	{
 		input_id: "hw:CARD=primary",
 		tracks: [1],
@@ -1593,9 +1790,8 @@ test("full mix, chained: a secondary picked as main keeps the mix, then a new in
 });
 
 test("full mix with Auto resolved to a same-device input: a new pick replaces that input, keeps the other and takes its track", async () => {
-	const uvc = (
-		caps.sources as NonNullable<GetCapabilitiesResult["sources"]>
-	)[0];
+	const uvc = caps.sources?.[0];
+	if (!uvc) throw new Error("Missing fixture camera");
 	await maxInputs(2, {
 		sources: [...(caps.sources ?? []), { ...uvc, id: "libuvch264" }],
 	});
