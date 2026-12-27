@@ -142,9 +142,12 @@ function reachesComponent(testPath, frontendRoot, analysisCache) {
 }
 
 export function classifyVitestFiles(frontendRoot = defaultFrontendRoot) {
+	// POSIX separators on every host: Vitest matches these entries as glob
+	// patterns, where a Windows backslash is an escape and matches nothing.
 	const tests = globSync('src/**/*.test.ts', {
 		cwd: frontendRoot,
 		nodir: true,
+		posix: true,
 	}).sort();
 	const pure = [];
 	const components = [];

@@ -43,6 +43,7 @@ describe('frontend Vitest classifier', () => {
 		const sourceTests = globSync('src/**/*.test.ts', {
 			cwd: frontendRoot,
 			nodir: true,
+			posix: true,
 		}).sort();
 
 		// When the import graph is classified
@@ -51,6 +52,20 @@ describe('frontend Vitest classifier', () => {
 		// Then the projects are disjoint and their union is the source glob
 		expect(pure.filter((file) => components.includes(file))).toEqual([]);
 		expect([...pure, ...components].sort()).toEqual(sourceTests);
+	});
+
+	test('returns POSIX paths that Vitest can match as include patterns on any host', () => {
+		// Given the current frontend graph on Linux, macOS or Windows
+		const { pure, components } = classifyVitestFiles(frontendRoot);
+
+		// When the projects hand their include entries to Vitest
+		const entries = [...pure, ...components];
+
+		// Then every entry is a POSIX path: a Windows backslash would be read as
+		// an escape and the whole run would find no test files
+		expect(entries.length).toBeGreaterThan(0);
+		expect(entries.filter((file) => file.includes('\\'))).toEqual([]);
+		expect(entries).toContain('src/lib/stores/hud.test.ts');
 	});
 
 	test('routes a test that reaches a Svelte store to components', () => {
