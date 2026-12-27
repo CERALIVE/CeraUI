@@ -520,8 +520,13 @@ export function parseUpgradeDownloadSize(text: string): ParseResult<string> {
 
 export { ceralivePackageList } from "./package-layer.ts";
 
-// Reboot instead of just restarting CeraUI if we've updated packages matching this list
-const rebootPackageList = ["l4t", "ceralive-linux-", "ceralive-network-config"];
+// Reboot instead of just restarting CeraUI if we've updated packages matching this list.
+// The whole prefix of the Jetson packages: "l4t" alone is also in Debian's libcurl4t64.
+const rebootPackageList = [
+	"nvidia-l4t-",
+	"ceralive-linux-",
+	"ceralive-network-config",
+];
 
 export function parseHeldBackPackages(packages: string): string[] {
 	const names = packages
