@@ -39,6 +39,10 @@ per-input level schema and passes through `audio-meter-bridge.ts` unchanged.
 Free geometry consumers import the producer's `compositionRectSchema` and
 `COMPOSITION_RECT_MIN` through RPC.
 
+**Encoder bitrate [EXISTS].** The device and federated `EncoderDialog` keep
+partial input separate from the slider. Field change and Save commit through
+the same board bounds as the slider. Save still normalizes to 50 Kbps steps.
+
 **The output format is automatic [EXISTS].** `EncoderDialog` shows no codec choice
 by default: it names `encoder.default_codec` ("Automatic (H.265)") or says just
 "Automatic". Only after the operator turns on "Choose the format" does it offer

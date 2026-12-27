@@ -234,9 +234,10 @@ test.describe("@visual Task 13 quick wins", () => {
 		await expect(page.getByTestId("encoder-format-h265")).toBeVisible();
 
 		// An over-max entry snaps to the shared board ceiling (6000) and surfaces
-		// the clamp notice — the number input and slider can never diverge.
+		// the clamp notice when the edit is committed.
 		const input = page.locator("#encoder-bitrate");
 		await input.fill("50000");
+		await input.blur();
 		await expect(input).toHaveValue("6000");
 		await expect(page.getByTestId("bitrate-clamped")).toBeVisible();
 		await expect(page.getByTestId("bitrate-range-hint")).toBeVisible();

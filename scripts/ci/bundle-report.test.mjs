@@ -28,7 +28,7 @@ async function runReport({ build = true, asset, payload, omit } = {}) {
 			}
 			writeFileSync(join(dir, 'federation-build.json'), JSON.stringify(graph));
 		}
-		const child = spawn([process.execPath, report, '--federation-only'], {
+		const child = spawn([process.execPath, report, '--federation-only', '--exact'], {
 			cwd: root,
 			env: process.env,
 			stdin: 'ignore',
@@ -75,6 +75,21 @@ test('publication rejects an executable with no budget baseline', async () => {
 	expect(exit).toBe(1);
 	expect(stderr).toContain('no baseline for stem new-feature.js');
 });
+
+// These fit the revised allowances but exceeded the previous absolute ceilings.
+for (const [asset, bytes, ceiling] of [
+	['toast-host-a_bCdE1-.js', 690_000, 692_639],
+	['audio.js', 7_920, 8_009],
+]) {
+	test(`publication allows modest ${asset} growth within its absolute cap`, async () => {
+		const payload = createHash('shake256', { outputLength: bytes })
+			.update('budget fixture')
+			.digest();
+		const { exit, stdout, stderr } = await runReport({ asset, payload });
+		expect(exit, stderr).toBe(0);
+		expect(stdout).toContain(` / ${ceiling}\n`);
+	});
+}
 
 // Each payload exceeds its absolute allowance while staying below the 10% ratio.
 for (const [asset, bytes] of [

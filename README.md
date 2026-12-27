@@ -548,6 +548,9 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
 
 ### Other Highlights
 
+- **Encoder bitrate**: finish typing before leaving the field. The slider follows
+  the completed edit, and Save applies the device limits to the typed value.
+
 - **Live session source switching**: the cockpit can offer engine-reported
   synthetic fallback legs alongside capture legs without adding devices to discovery.
   It retains the legacy two-capture gate when the engine lacks the contract.

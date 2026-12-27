@@ -147,6 +147,12 @@ function q(testid: string): HTMLElement {
 	return el;
 }
 
+function bitrateInput(): HTMLInputElement {
+	const input = document.querySelector<HTMLInputElement>("#encoder-bitrate");
+	if (!input) throw new Error("bitrate input not rendered");
+	return input;
+}
+
 function saveButton(): HTMLButtonElement {
 	const button = [...document.body.querySelectorAll("button")].find(
 		(b) => b.textContent?.trim() === m["dialogs.save"](),
@@ -292,12 +298,55 @@ describe("EncoderDialog — Save sends exactly what the operator changed", () =>
 
 	it("changing only the bitrate sends only the bitrate and applies it live", async () => {
 		const onSave = mount();
-		const input = document.body.querySelector(
-			"#encoder-bitrate",
-		) as HTMLInputElement;
+		const input = bitrateInput();
 		await fireEvent.input(input, { target: { value: "7000" } });
 		expect(await saveRequest(onSave)).toEqual({ max_br: 7000 });
 		expect(updateMaxBitrate).toHaveBeenCalledTimes(1);
+	});
+
+	it("a bitrate typed digit by digit is saved as typed", async () => {
+		const onSave = mount();
+		const input = bitrateInput();
+		await fireEvent.input(input, { target: { value: "7" } });
+		for (const digit of "250") {
+			await fireEvent.input(input, {
+				target: { value: input.value + digit },
+			});
+		}
+		await fireEvent.change(input);
+		expect(await saveRequest(onSave)).toEqual({ max_br: 7250 });
+	});
+
+	it("a valid correction enables Save before the field loses focus", async () => {
+		const saved = reactiveConfig.value;
+		if (!saved) throw new Error("missing saved config");
+		reactiveConfig.value = { ...saved, max_br: 25000 };
+		const onSave = mount();
+		expect(saveButton().disabled).toBe(true);
+		const input = bitrateInput();
+		await fireEvent.input(input, { target: { value: "5000" } });
+		expect(saveButton().disabled).toBe(false);
+		expect(await saveRequest(onSave)).toEqual({ max_br: 5000 });
+	});
+
+	it("a bitrate above the range shows the highest one, also the second time", async () => {
+		mount();
+		const input = bitrateInput();
+		for (let round = 0; round < 2; round++) {
+			await fireEvent.input(input, { target: { value: "25000" } });
+			await fireEvent.change(input);
+			expect(input.value).toBe("20000");
+			expect(q("bitrate-clamped")).toBeTruthy();
+		}
+	});
+
+	it("clearing the field restores the current bitrate without writing it", async () => {
+		const onSave = mount();
+		const input = bitrateInput();
+		await fireEvent.input(input, { target: { value: "" } });
+		await fireEvent.change(input);
+		expect(input.value).toBe(String(SAVED.max_br));
+		expect(await saveRequest(onSave)).toEqual({});
 	});
 
 	it("turning only the bitrate overlay on sends only the overlay", async () => {

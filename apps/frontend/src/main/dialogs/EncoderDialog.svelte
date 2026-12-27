@@ -293,6 +293,8 @@ function framerateOptionTitle(option: FramerateOption): string | undefined {
 let localResolution = $state<Resolution>('1080p');
 let localFramerate = $state<Framerate>(30);
 let localBitrate = $state<number>(BITRATE_DEFAULT_MIN);
+// Keep partial numbers out of the slider until the edit is committed.
+let bitrateDraft = $state<number | undefined>(BITRATE_DEFAULT_MIN);
 let localOverlay = $state(false);
 // Output format: `undefined` = the engine's automatic format, a codec = the
 // operator's own pick (the manual switch is on exactly then). Written only when it
@@ -389,6 +391,7 @@ function seedDraft(fromSaved: boolean): void {
 	seededResolution = localResolution;
 	seededFramerate = localFramerate;
 	seededBitrate = localBitrate;
+	bitrateDraft = localBitrate;
 	seededOverlay = localOverlay;
 	seededFailoverPolicy = localFailoverPolicy;
 	bitrateClamped = false;
@@ -622,11 +625,9 @@ const sliderValue = $derived(clampBitrateToBounds(localBitrate, BITRATE));
 // ── Inline validation (schema-derived bounds, no duplicated literals) ──────────
 const errors = $derived.by(() => {
 	const e: Record<string, string> = {};
-	if (
-		!Number.isFinite(localBitrate) ||
-		localBitrate < BITRATE.min ||
-		localBitrate > BITRATE.max
-	) {
+	// A correction can enable Save before the field loses focus.
+	const bitrate = bitrateDraft ?? localBitrate;
+	if (!Number.isFinite(bitrate) || bitrate < BITRATE.min || bitrate > BITRATE.max) {
 		e.bitrate = m["validation.bitrateRange"]();
 	}
 	return e;
@@ -664,17 +665,21 @@ const axisSaveError = $derived.by<string | undefined>(() => {
 // Save is gated on bitrate validity AND the axis/codec re-validation.
 const canSave = $derived(isValid && axisSaveError === undefined);
 
-function commitBitrate(raw: number) {
-	// Keep the current value while the field is mid-edit (empty input → NaN).
-	if (!Number.isFinite(raw)) return;
+function commitBitrate(raw: number | undefined) {
+	if (raw == null || !Number.isFinite(raw)) {
+		bitrateDraft = localBitrate;
+		return;
+	}
 	// One clamp shared by the slider and the number input so both snap an
 	// out-of-band entry (e.g. 50000 on a 15000-cap board) to the same board window.
 	const clamped = clampBitrateToBounds(raw, BITRATE);
 	bitrateClamped = clamped !== raw;
 	localBitrate = clamped;
+	bitrateDraft = clamped;
 }
 
 function handleSave() {
+	if (bitrateDraft !== localBitrate) commitBitrate(bitrateDraft);
 	// Re-validate the draft against the CURRENT offered axes/codec set at save
 	// time (defence-in-depth beside the disabled primary button): an axis the
 	// hardware no longer offers blocks save and surfaces the inline reason.
@@ -1025,10 +1030,9 @@ function handleSave() {
 		{/if}
 
 		<!-- Bitrate LEADS (first-class, out of Advanced): slider + number input share
-		     ONE board window (BITRATE.min‥max) and ONE clamp, so the two controls can
-		     never diverge. While passthrough is the resolved mode the camera fixes the
-		     bitrate, so both controls disable with a visible reason (never a silent
-		     no-op). -->
+		     ONE board window (BITRATE.min‥max) and ONE clamp. The controls agree
+		     after each commit. In passthrough the camera fixes the bitrate, so
+		     both controls disable with a visible reason. -->
 		<div class="bg-muted/40 space-y-3 rounded-lg border p-4" data-testid="encoder-bitrate-control">
 			<div class="flex items-center justify-between gap-2">
 				<Label class="text-sm font-medium" for="encoder-bitrate">{m["settings.bitrate"]()}</Label>
@@ -1053,10 +1057,10 @@ function handleSave() {
 				disabled={passthroughActive}
 				max={BITRATE.max}
 				min={BITRATE.min}
-				oninput={(e) => commitBitrate(parseInt(e.currentTarget.value, 10))}
+				bind:value={bitrateDraft}
+				onchange={() => commitBitrate(bitrateDraft)}
 				step={BITRATE_STEP}
 				type="number"
-				value={Number.isFinite(localBitrate) ? localBitrate : BITRATE.defaultMin}
 			/>
 			{#if passthroughActive}
 				<p
