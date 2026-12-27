@@ -269,6 +269,40 @@ describe("federation additive options — the BUILT audio bundle", () => {
 });
 
 describe("federation encoder bundle — the host's saved format settings", () => {
+	it("sends only the completed bitrate to the host on Save", async () => {
+		const module = await loadEntry("encoder");
+		const writes: unknown[] = [];
+		const { handle } = await mountInto(module, {
+			locale: "en",
+			capabilities: BASE_CAPABILITIES,
+			host: hostAdapter({
+				setConfig: async (input) => {
+					writes.push(input);
+					return { success: true };
+				},
+			}),
+		});
+		try {
+			const input = document.querySelector<HTMLInputElement>("#encoder-bitrate");
+			if (!input) throw new Error("missing bitrate input");
+			input.value = "";
+			for (const digit of "4250") {
+				input.value += digit;
+				input.dispatchEvent(new Event("input", { bubbles: true }));
+				await settle();
+			}
+			expect(writes).toEqual([]);
+			const save = [...document.querySelectorAll("button")].find(
+				(button) => button.textContent?.trim() === "Save",
+			);
+			if (!save) throw new Error("missing Save button");
+			save.click();
+			expect(writes).toEqual([{ max_br: 4250 }]);
+		} finally {
+			await handle.destroy();
+		}
+	});
+
 	it("reads the host's balancer and passthrough, and resets passthrough through the host", async () => {
 		const module = await loadEntry("encoder");
 		const writes: unknown[] = [];

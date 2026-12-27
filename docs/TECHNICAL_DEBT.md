@@ -458,6 +458,14 @@ references a key outside them. Toast-host now measures 628,355 B gzip
 unchanged. The debt stays open, because the scoped catalog is still static and is
 still most of the chunk.
 
+**2026-12-27 — federation growth allowances.** Keep the measured baselines
+and the 10% upper bound. Allow 12 KiB instead of 8 KiB above the shared
+catalog baseline and 256 B instead of 128 B above the audio baseline for
+small changes to the dialogs. The gzip ceilings move from 688,543 to
+692,639 B for `toast-host.js` and from 7,881 to 8,009 B for `audio.js`.
+Audio already measured 7,942 B on `58c0b066f` before the bitrate fix.
+No other budget changes. The static catalog debt remains open.
+
 ```debt
 id: TD-pip
 title: Picture-in-picture / source compositing

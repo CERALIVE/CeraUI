@@ -197,11 +197,7 @@ test.describe("encoder capability wiring", () => {
 	);
 	test.skip(!TOKEN, "requires a backend persistent auth token");
 
-	test.beforeEach(async ({ page }, testInfo) => {
-		test.skip(
-			testInfo.project.name !== "desktop",
-			"desktop layout drives the encoder dialog",
-		);
+	test.beforeEach(async ({ page }) => {
 		await page.addInitScript(installWsHarness, TOKEN as string);
 	});
 
@@ -217,14 +213,30 @@ test.describe("encoder capability wiring", () => {
 
 		// Bitrate control is now always visible (no Advanced expander after todo 9 flattening).
 		const input = page.locator("#encoder-bitrate");
+		const slider = page.getByTestId("encoder-bitrate-control").getByRole("slider");
+		await expect(input).toHaveValue("6000");
 		await input.selectText();
 		await input.pressSequentially("7250");
+		await expect(input).toHaveValue("7250");
+		await expect(slider).toHaveAttribute("aria-valuenow", "6000");
 		await input.blur();
 		await expect(input).toHaveValue("7250");
+		await expect(slider).toHaveAttribute("aria-valuenow", "7250");
 
 		await input.fill("50000");
 		await input.blur();
 		await expect(input).toHaveValue("15000");
+		await expect(slider).toHaveAttribute("aria-valuenow", "15000");
+	});
+
+	test("Save sends the typed bitrate without a separate blur", async ({ page }) => {
+		await openEncoder(page);
+		const dialog = page.getByRole("dialog", { name: "Encoder Settings" });
+		const input = dialog.locator("#encoder-bitrate");
+		await input.selectText();
+		await input.pressSequentially("7250");
+		await dialog.getByRole("button", { name: "Save" }).click();
+		await expect.poll(() => setConfigInputs(page)).toEqual([{ max_br: 7250 }]);
 	});
 
 	test("surfaces a UVC H.265 source when a device advertises video/x-h265", async ({

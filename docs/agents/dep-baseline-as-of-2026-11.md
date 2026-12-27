@@ -218,9 +218,9 @@ catalog keys across ten locales, revises update copy and extends the RPC schema;
 that intermediate `b7403580` tree measured 680,713 B / 7,752 B with lite.
 The final constants above also include `85d2b20a`'s notice and Spanish fixes.
 
-Both still retain the smaller of the 10% ratio and the stated absolute allowance.
-The toast allowance is about 1.2%, audio about 1.7%; each covers small build/hash
-variation without restoring a fresh 10% growth allowance. Every other SPA and
+The table records the November limits. The [December allowance change](../TECHNICAL_DEBT.md)
+keeps those measured baselines and caps growth at the smaller of 10% or
+12 KiB for toast-host and 256 B for audio. Every other SPA and
 federation budget remains unchanged. The report prints the displaced 2026-08-15
 baselines and the original 223,579 B toast-host measurement on every applicable run.
 

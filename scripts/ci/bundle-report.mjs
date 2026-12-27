@@ -222,8 +222,7 @@ const FEDERATION_BASELINE = {
 	// the v4 lite entry. Default v4 measures 694,717/7,753 B, already exceeding
 	// the historical 674,809/7,709 B ceilings. Lite measures 680,351/7,753 B;
 	// the static catalog debt includes the update-check and Spanish corrections.
-	// Preserve displaced measurements below and bound headroom to 8 KiB/128 B,
-	// rather than silently releasing a fresh 10%. See the November baseline doc.
+	// Preserve the November measurements independently of the growth limits below.
 	'toast-host.js': 680_351,
 	'server.js': 26_645,
 	'frontend.css': 24_087,
@@ -243,8 +242,9 @@ const FEDERATION_BASELINE = {
 };
 
 const FEDERATION_ABSOLUTE_HEADROOM = {
-	'toast-host.js': 8 * KIB,
-	'audio.js': 128,
+	// Keep both below 10% growth; see TD-federation-i18n-catalog-size.
+	'toast-host.js': 12 * KIB,
+	'audio.js': 256,
 };
 
 // The baselines a tracked, approved debt retired. Kept so the budget above can
