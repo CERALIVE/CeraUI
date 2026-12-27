@@ -19,6 +19,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
 	modemConfigRefusalSchema,
 	modemCredentialsRefusalSchema,
@@ -37,7 +38,9 @@ import {
 	refusalCopyKey,
 } from "./refusal-taxonomy";
 
-const SOURCE_PATH = new URL("./refusal-taxonomy.ts", import.meta.url).pathname;
+const SOURCE_PATH = fileURLToPath(
+	new URL("./refusal-taxonomy.ts", import.meta.url),
+);
 
 /** Every token the four in-scope wire enums can produce, de-duplicated. */
 const WIRE_TOKENS: readonly string[] = [

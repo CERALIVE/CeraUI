@@ -65,7 +65,11 @@ async function buildVariant(
 	const entryFile = path.join(entryDir, "entry.js");
 	const callSite = CALL_SITE_SOURCE.replace(
 		"REGISTRY_SPECIFIER",
-		path.relative(entryDir, path.join(registryDir, "registry.js")),
+		// An ESM import specifier is always POSIX, even when path.relative returns
+		// backslashes on Windows.
+		path
+			.relative(entryDir, path.join(registryDir, "registry.js"))
+			.replaceAll("\\", "/"),
 	);
 	writeFileSync(entryFile, callSite, { flag: "w" });
 
