@@ -30,6 +30,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
 	UPDATE_CHECK_FAILURE_REASONS,
 	type UpdateCheckFailureReason,
@@ -84,10 +85,9 @@ const NEW_KEYS: readonly string[] = REQUIRED_KEYS.filter(
 
 // The legacy Packages section moved out of UpdatesDialog (FIX-16-C); the
 // reason table travelled with it.
-const DIALOG_SOURCE = new URL(
-	"../main/dialogs/updates/PackagesSummary.svelte",
-	import.meta.url,
-).pathname;
+const DIALOG_SOURCE = fileURLToPath(
+	new URL("../main/dialogs/updates/PackagesSummary.svelte", import.meta.url),
+);
 
 /**
  * Pure so the falsifiability proof below can hand it a damaged clone instead of

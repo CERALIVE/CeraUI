@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -467,7 +468,7 @@ describe("rollup export — JSON and CSV", () => {
 describe("device-local guarantee — no cloud/platform calls", () => {
 	// The summary + export path must never transmit. Static-scan the rollup module
 	// and the IngestStats consumer for any network surface.
-	const here = path.dirname(new URL(import.meta.url).pathname);
+	const here = path.dirname(fileURLToPath(import.meta.url));
 	const files = [
 		path.resolve(here, "session-rollup.ts"),
 		path.resolve(here, "../components/custom/IngestStats.svelte"),

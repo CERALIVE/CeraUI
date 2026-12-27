@@ -42,6 +42,11 @@ const spaConfig = fileURLToPath(
 );
 const sharedRuntime = "\0ceraui:plain-message";
 
+/** Vite reports module ids with POSIX separators on every host. */
+function viteId(file: string): string {
+	return file.replaceAll("\\", "/");
+}
+
 async function withScratch<T>(
 	run: (dir: string) => Promise<T> | T,
 ): Promise<T> {
@@ -181,8 +186,8 @@ it("delivers the shared production runtime and preserves every compacted catalog
 		const before = await bundle(join(dir, "original"), paths);
 		const after = await bundle(join(dir, "production"), paths, [plugin]);
 		expect(after.emitted.has(sharedRuntime)).toBe(true);
-		expect(after.compacted.has(literal)).toBe(true);
-		expect(after.compacted.has(interpolated)).toBe(true);
+		expect(after.compacted.has(viteId(literal))).toBe(true);
+		expect(after.compacted.has(viteId(interpolated))).toBe(true);
 		let checked = 0;
 		const mismatches: string[] = [];
 		const namedInputs = new Proxy(
@@ -194,7 +199,7 @@ it("delivers the shared production runtime and preserves every compacted catalog
 			},
 		);
 		for (const [index, path] of paths.entries()) {
-			if (!after.compacted.has(path)) continue;
+			if (!after.compacted.has(viteId(path))) continue;
 			const original: unknown = before.modules[index];
 			const rewritten: unknown = after.modules[index];
 			if (typeof original !== "object" || original === null)
@@ -232,8 +237,8 @@ it("preserves every namespace key and locale when grouping literal translations"
 		const after = await bundle(join(dir, "production"), paths, [
 			await productionPlugin(),
 		]);
-		expect(after.compacted.has(join(barrels, "live.js"))).toBe(true);
-		expect(after.emitted.has(literal)).toBe(false);
+		expect(after.compacted.has(viteId(join(barrels, "live.js")))).toBe(true);
+		expect(after.emitted.has(viteId(literal))).toBe(false);
 		for (const [index, module] of before.modules.entries()) {
 			const original = binding(module, "messages");
 			const packed = binding(after.modules[index], "messages");
@@ -322,7 +327,7 @@ it("preserves real Paraglide dollar literals and locale precedence in executable
 				[plugin],
 				runtime,
 			);
-			expect(after.compacted.has(path)).toBe(true);
+			expect(after.compacted.has(viteId(path))).toBe(true);
 			expect(compactPlainMessages().load(path)).toContain(
 				[en, de, ja].some((text) => text.includes("|"))
 					? "plainMessage(["
@@ -356,7 +361,7 @@ it("preserves real Paraglide dollar literals and locale precedence in executable
 			[plugin],
 			runtime,
 		);
-		expect(after.compacted).toEqual(new Set(staticPaths));
+		expect(after.compacted).toEqual(new Set(staticPaths.map(viteId)));
 		for (const [index, { key, ja }] of dollars.entries()) {
 			for (const locale of [undefined, "en"]) {
 				expect(render(before.modules[index], key, locale)).toBe(ja);
@@ -428,7 +433,7 @@ it("packs newline, backslash, \\u and U+2028 escapes in every locale in executab
 			[await productionPlugin()],
 			runtime,
 		);
-		expect(after.compacted.has(path)).toBe(true);
+		expect(after.compacted.has(viteId(path))).toBe(true);
 		for (const locale of locales) {
 			const expected = `${locale === "unknown" ? "en" : locale}:\n\\ \u0007\u2028end`;
 			expect(render(before.modules[0], "escapes", locale)).toBe(expected);
@@ -466,7 +471,7 @@ it("preserves escaped text, fallback order, getter order and native interpolatio
 			[await productionPlugin()],
 			runtime,
 		);
-		expect(after.compacted.has(path)).toBe(true);
+		expect(after.compacted.has(viteId(path))).toBe(true);
 		const visible = `"[\\] \` \${literal} $$ $& $1`;
 		for (const output of [before, after]) {
 			const module = output.modules[0];
