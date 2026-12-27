@@ -4,6 +4,11 @@
 		"locales": ["ar", "de", "es", "fr", "hi", "ja", "ko", "pt-BR", "zh"],
 		"reason": "Literal example DNS hostname for the provider-host input; no prose to translate."
 	},
+	"devtools.browser": {
+		"value": "Browser",
+		"locales": ["de"],
+		"reason": "Browser is the standard German word for a web browser (Duden); the de catalog already uses it in devtools.browserLanguages (\"Browser-Sprachen\"), live.preview.unsupported and systemLogs.sharing.browserSaves."
+	},
 	"devtools.cookies": {
 		"value": "Cookies",
 		"locales": ["de", "es", "fr", "pt-BR"],
