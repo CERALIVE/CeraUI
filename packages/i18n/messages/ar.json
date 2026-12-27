@@ -273,7 +273,7 @@
 	"dialogs.close": "إغلاق",
 	"dialogs.save": "حفظ",
 	"errorBoundary.description": "واجهت الواجهة خطأً غير متوقع. لم يتأثر جهازك ولا البث. أعد المحاولة لإعادة تحميل هذا العرض.",
-	"errorBoundary.retry": "Try again",
+	"errorBoundary.retry": "إعادة المحاولة",
 	"errorBoundary.title": "حدث خطأ ما",
 	"general.areYouSure": "هل أنت متأكد تماماً؟",
 	"general.audioCodec": "ترميز الصوت",

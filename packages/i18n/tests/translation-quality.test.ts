@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { LocaleCode } from "../src/locale-lifecycle.js";
 import type { CatalogValue } from "./helpers/catalog.js";
 import { NON_BASE_LOCALES, readCatalog } from "./helpers/catalog.js";
-import translationDebt from "./translation-debt-baseline.json";
+import translationDebtBaseline from "./translation-debt-baseline.json";
 import identicalExceptions from "./translation-identical-exceptions.json";
 
 interface IdenticalException {
@@ -17,6 +17,10 @@ interface IdenticalException {
 
 const LOCALE_EXCEPTIONS: Readonly<Record<string, IdenticalException>> =
 	identicalExceptions;
+
+// Typed so the empty `{}` baseline keeps its shape for Object.keys/values.
+const translationDebt: Readonly<Record<string, readonly string[]>> =
+	translationDebtBaseline;
 
 function translationIssues(
 	locale: LocaleCode,
@@ -290,11 +294,15 @@ describe("catalog-wide English-copy ratchet", () => {
 		},
 	);
 
-	it("keeps recorded German word debt scoped to German", () => {
+	it("keeps the reviewed German Browser exception scoped to German", () => {
 		const fixture = { "devtools.browser": "Browser" };
-		const debt = { "devtools.browser": translationDebt["devtools.browser"] };
-		expect(translationIssues("de", fixture, fixture, debt, {})).toEqual([]);
-		expect(translationIssues("zh", fixture, fixture, debt, {})).toEqual([
+		const exceptions = {
+			"devtools.browser": LOCALE_EXCEPTIONS["devtools.browser"],
+		};
+		expect(translationIssues("de", fixture, fixture, {}, exceptions)).toEqual(
+			[],
+		);
+		expect(translationIssues("zh", fixture, fixture, {}, exceptions)).toEqual([
 			"zh: devtools.browser is identical to English; translate it or review an exact exception.",
 		]);
 	});
@@ -309,40 +317,28 @@ describe("catalog-wide English-copy ratchet", () => {
 		]);
 	});
 
+	it("has no untranslated-message debt left to record", () => {
+		expect(Object.keys(translationDebt)).toEqual([]);
+	});
+
 	it("accepts an explicitly recorded untranslated debt pair", () => {
-		const key = "errorBoundary.retry";
-		const fixture = { [key]: readCatalog("en")[key] };
+		const key = "probe.untranslatedDebt";
+		const fixture = { [key]: "New English message" };
 		expect(
-			translationIssues(
-				"ar",
-				fixture,
-				fixture,
-				{
-					[key]: translationDebt[key],
-				},
-				{},
-			),
+			translationIssues("ar", fixture, fixture, { [key]: ["ar"] }, {}),
 		).toEqual([]);
 	});
 
 	it.each(["translated", "removed"])(
 		"requires removal of a %s pair from the debt baseline",
 		(state) => {
-			const key = "errorBoundary.retry";
+			const key = "probe.untranslatedDebt";
 			const english: Readonly<Record<string, CatalogValue>> =
-				state === "removed" ? {} : { [key]: readCatalog("en")[key] };
+				state === "removed" ? {} : { [key]: "New English message" };
 			const localized: Readonly<Record<string, CatalogValue>> =
 				state === "removed" ? {} : { [key]: "Translated fixture" };
 			expect(
-				translationIssues(
-					"ar",
-					english,
-					localized,
-					{
-						[key]: translationDebt[key],
-					},
-					{},
-				),
+				translationIssues("ar", english, localized, { [key]: ["ar"] }, {}),
 			).toEqual([
 				`ar: ${key} is no longer English-identical; remove ar from translation-debt-baseline.json for this key.`,
 			]);
