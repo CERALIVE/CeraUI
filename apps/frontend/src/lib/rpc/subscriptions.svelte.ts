@@ -1749,6 +1749,9 @@ function handleConnectionChange(state: ConnectionState): void {
 				...statusState,
 				...unknownLaunchAudio,
 				automatic_start_pending: undefined,
+				// A replacement backend may not have finished its first USB scan.
+				usb_devices: undefined,
+				usb_events: undefined,
 			};
 	}
 	reconcileOperationsOnReconnect(previous, state);

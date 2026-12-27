@@ -17,6 +17,7 @@ import {
 	COMPOSITION_FEATURE,
 	type LinkTelemetryMessage,
 	type ModemList,
+	type StatusResponse,
 	streamingSetConfigInputSchema,
 	type UplinksMessage,
 } from "@ceraui/rpc/schemas";
@@ -6211,6 +6212,43 @@ describe("F5 F4-R1: a pulled answer keeps the moment it was received", () => {
 	});
 });
 
+const usbUpdate = {
+	usb_devices: { status: "ok", board: "generic", nodes: [] },
+	usb_events: [
+		{ seq: 1, at: 1000, reason: "left", kind: "capture", socketName: "USB 1" },
+	],
+} satisfies StatusResponse;
+
+it("a USB push preserves both stream facts from an in-flight read", async () => {
+	const pending = pullStatusEvidence(undefined, { retryOnSupersession: false });
+	expect(outstanding("status.getStatus")).toHaveLength(1);
+	deliverStatus(usbUpdate);
+	const live = { is_streaming: true, stream_lifecycle: "streaming" };
+	answer("status.getStatus", { ...live, usb_events: [] });
+	const reply = await pending;
+	if (reply) ingestPulledStatus(reply.status, reply.receipt);
+	expect(getStatus()).toMatchObject({ ...live, ...usbUpdate });
+});
+
+it("a replacement socket without USB drops the old tree until a fresh push", async () => {
+	deliverStatus(usbUpdate);
+	deliverStatus({ audio_off_active: true });
+	expect(getStatus()).toMatchObject(usbUpdate);
+	await reconnectAwaitingHydrate();
+	answer("streaming.getConfig", {});
+	answer("status.getStatus", { is_streaming: false, stream_lifecycle: "idle" });
+	await settle();
+	expect(getStatus(true)?.stream_lifecycle).toBe("idle");
+	expect(getStatus()?.usb_devices).toBeUndefined();
+	expect(getStatus()?.usb_events).toBeUndefined();
+	const fresh = {
+		usb_devices: { status: "unavailable", board: "generic", nodes: [] },
+		usb_events: [],
+	} satisfies StatusResponse;
+	deliverStatus(fresh);
+	expect(getStatus()).toMatchObject(fresh);
+});
+
 /** The stop watchdog's pull is consumed in receipt order with the pushes. */
 describe("F5 sweep: the stop watchdog's pull keeps receipt order", () => {
 	async function stopUntilTheWatchdogPulls(
@@ -6224,6 +6262,27 @@ describe("F5 sweep: the stop watchdog's pull keeps receipt order", () => {
 		flushSync();
 		expect(outstanding("status.getStatus")).toHaveLength(1);
 	}
+
+	it("one idle watchdog reply settles Stop despite USB updates", async () => {
+		const { container } = render(LiveView);
+		await stopUntilTheWatchdogPulls(container);
+		const idle = { is_streaming: false, stream_lifecycle: "idle" };
+		deliverStatus(usbUpdate);
+		answer("status.getStatus", idle);
+		await settle();
+		// Exercise exhaustion too if USB incorrectly triggered a replacement read.
+		if (outstanding("status.getStatus").length) {
+			deliverStatus({ ...usbUpdate, usb_events: [] });
+			answer("status.getStatus", idle);
+			await settle();
+		}
+		expect(queryByTestId(container, "stop-stuck-banner")).toBeNull();
+		expect(getStatus()).toMatchObject({ ...idle, ...usbUpdate });
+		expect(getStreamingOptimismState()).toBe("idle");
+		expect(header(container)).toContain("Not streaming");
+		expect(sentCount("status.getStatus")).toBe(1);
+		expect(sentCount("streaming.stop")).toBe(1);
+	});
 
 	it("a pull answered after a newer push is the newer answer", async () => {
 		const { container } = render(LiveView);
