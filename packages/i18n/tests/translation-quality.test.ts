@@ -321,12 +321,14 @@ describe("catalog-wide English-copy ratchet", () => {
 		expect(Object.keys(translationDebt)).toEqual([]);
 	});
 
-	it("accepts an explicitly recorded untranslated debt pair", () => {
+	it("accepts untranslated debt only for the recorded locale", () => {
 		const key = "probe.untranslatedDebt";
 		const fixture = { [key]: "New English message" };
-		expect(
-			translationIssues("ar", fixture, fixture, { [key]: ["ar"] }, {}),
-		).toEqual([]);
+		const debt = { [key]: ["ar"] };
+		expect(translationIssues("ar", fixture, fixture, debt, {})).toEqual([]);
+		expect(translationIssues("zh", fixture, fixture, debt, {})).toEqual([
+			`zh: ${key} is identical to English; translate it or review an exact exception.`,
+		]);
 	});
 
 	it.each(["translated", "removed"])(
