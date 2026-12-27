@@ -36,7 +36,7 @@ vi.mock("$lib/rpc/subscriptions.svelte", () => ({
 }));
 
 import CompositionCard from "./CompositionCard.svelte";
-import { previewDisclosure } from "./previewDisclosure.svelte";
+import { previewDisclosure } from "./previewDisclosureState.svelte";
 
 beforeAll(() => {
 	if (!("ResizeObserver" in window)) {

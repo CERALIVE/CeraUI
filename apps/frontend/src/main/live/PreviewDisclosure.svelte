@@ -37,7 +37,7 @@ import PreviewCanvas from '$lib/components/preview/PreviewCanvas.svelte';
 
 import LayoutDesigner from './LayoutDesigner.svelte';
 import PreviewEncodeNotice from './PreviewEncodeNotice.svelte';
-import { previewDisclosure } from './previewDisclosure.svelte';
+import { previewDisclosure } from './previewDisclosureState.svelte';
 
 interface Props {
 	/** Marks the mid-stream mount so tests and CSS can tell the two apart. */

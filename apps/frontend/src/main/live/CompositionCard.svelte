@@ -65,7 +65,7 @@ import { captureCompositionEdit, compositionRefusal, sendCompositionWrite } from
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
 import { isAnotherCamera } from '$lib/streaming/effective-source';
 
-import { previewDisclosure } from './previewDisclosure.svelte';
+import { previewDisclosure } from './previewDisclosureState.svelte';
 
 interface Props {
 	sources: SourcesMessage | undefined;
