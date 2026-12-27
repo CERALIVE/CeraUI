@@ -615,6 +615,15 @@ stated codec is registry-validated.
 The merge occurs in the shared streamloop update seam, so UI starts and control-channel
 reconnects have the same semantics.
 
+When Auto cannot yet identify one microphone on the selected USB camera,
+Start allows up to four seconds for the device list to settle. Stop cancels
+the wait. With no mix and no unique match, the stream starts in silence.
+An engine restart preserves that silence. A late device listing or a save
+for next time cannot change the running route or its label. See the
+[Auto audio contract](docs/agents/auto-audio-same-physical-device-only.md).
+Live mixer controls use the public input IDs from the admitted session,
+including in mock mode. See [confirmed audio](docs/agents/streaming-rpc-procedures.md).
+
 All start origins share `stream-session-orchestrator.ts`; UI, autostart, remote
 control, and set-profile cannot launch parallel engine sessions. The backend
 publishes additive `status.stream_lifecycle` transitions and keeps legacy

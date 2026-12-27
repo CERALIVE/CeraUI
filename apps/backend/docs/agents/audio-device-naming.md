@@ -208,3 +208,11 @@ steady state costs one string compare and broadcasts nothing.
 `setEngineAudioChangeHandler()` is the test seam. Coverage:
 `tests/lost-device-retention.test.ts`.
 
+**Start can observe a list before its display refresh finishes.** The camera
+lookup stops accepting answers when it ends. Dispatch joins any accepted
+roster not yet displayed against the current card scan, synchronously, before
+publishing its choice. The next identical answer need not trigger a refresh.
+Only the kernel longnames for that scan are reused. Neither display metadata
+nor the name of an ALSA card grants permission to use it. See
+`tests/auto-audio-start.test.ts` for a reused key and a delayed join.
+

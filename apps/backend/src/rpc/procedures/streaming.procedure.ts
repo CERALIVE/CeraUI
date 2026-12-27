@@ -85,7 +85,10 @@ import {
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
 } from "../../modules/streaming/armed-stream-marker.ts";
-import { refreshBluetoothAudioDevices } from "../../modules/streaming/audio.ts";
+import {
+	getAudioDevices,
+	refreshBluetoothAudioDevices,
+} from "../../modules/streaming/audio.ts";
 import {
 	AUDIO_BACKEND_UNSUPPORTED_ERROR,
 	isAudioBackendSupported,
@@ -587,7 +590,10 @@ export const streamingStartProcedure = authedProcedure
 						broadcastConfig(getConfig());
 					}
 					setMockEncoderConfig(config);
-					const audio = launchAudioPlan(config, { attemptId });
+					const audio = launchAudioPlan(config, {
+						attemptId,
+						devices: getAudioDevices(),
+					});
 					// What the engine adapter hands over at a real start, after
 					// `validateConfig` drops a composition the engine does not advertise.
 					const composition =
@@ -661,7 +667,7 @@ export const streamingStartProcedure = authedProcedure
 					};
 					assertStreamDispatch();
 					try {
-						startMockStreaming(params);
+						startMockStreaming(params, config);
 					} catch (error) {
 						// The mock engine refuses before it starts anything.
 						if (!hasStartRpcCode(error, "cerastream.audio.device_not_found"))

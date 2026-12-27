@@ -25,6 +25,7 @@ interface Props {
 	onOpenEncoder?: () => void;
 	audioEmbeddedComingSoon: boolean;
 	activeAudioSourceLabel: string;
+	audioPreferenceOnly?: boolean;
 	/** Raw hardware descriptor behind the active source — bus path, speed, full name. */
 	activeAudioSourceDetail?: string;
 	/** The active source is a pluggable external accessory (read-only marker). */
@@ -58,7 +59,7 @@ interface Props {
 
 let {
 	gateState, isStreaming, onOpenEncoder, audioEmbeddedComingSoon,
-	activeAudioSourceLabel, activeAudioSourceDetail, activeAudioSourceExternal = false,
+	activeAudioSourceLabel, activeAudioSourceDetail, activeAudioSourceExternal = false, audioPreferenceOnly = false,
 	draftCodec, codecOptions, codecHasSource,
 	codecDisabledReason, codecTriggerLabel, isCodecAllowed, onCodecChange,
 	draftDelay, delayMin, delayMax, delayStep, live, onDelayChange,
@@ -93,7 +94,9 @@ const backendDisabledReason = $derived(
 		{/if}
 		<div class="space-y-2">
 			<div class="flex items-center gap-1">
-				<Label class="text-sm font-medium">{m["settings.activeAudioSource"]()}</Label>
+				<Label class="text-sm font-medium">
+					{audioPreferenceOnly ? m["live.encoder.appliesNextStart"]() : m["settings.activeAudioSource"]()}
+				</Label>
 				<InfoPopover body={m["live.education.field.audio.body"]()} testId="info-audio-source" title={m["live.education.field.audio.title"]()} />
 				{#if audioEmbeddedComingSoon}<ComingSoon debtId="TD-embedded-audio" label={m["live.comingSoon.embeddedAudio"]()} />{/if}
 			</div>
@@ -111,7 +114,9 @@ const backendDisabledReason = $derived(
 						/>
 					{/if}
 				</span>
-				<span class="text-muted-foreground shrink-0 text-xs">{m["settings.changeAudioSourceHint"]()}</span>
+				{#if !isStreaming}
+					<span class="text-muted-foreground shrink-0 text-xs">{m["settings.changeAudioSourceHint"]()}</span>
+				{/if}
 			</div>
 		</div>
 		<div class="space-y-2">

@@ -47,7 +47,11 @@
  * is what makes a repeatedly-firing reconnect hook harmless.
  */
 
-import type { LifecycleState, StopResult } from "@ceraui/rpc/schemas";
+import {
+	AUDIO_SOURCE_AUTO,
+	type LifecycleState,
+	type StopResult,
+} from "@ceraui/rpc/schemas";
 import { isLocalIp } from "../../helpers/ip-addresses.ts";
 import { logger as defaultLogger } from "../../helpers/logger.ts";
 import { getConfig } from "../config.ts";
@@ -121,6 +125,11 @@ export function captureArmedStreamConfig(): ArmedStreamConfig {
 	for (const key of ["delay", "acodec", "asrc", "audio_backend"] as const)
 		copy(key);
 	snapshot.audio_inputs = config.audio_inputs ?? null;
+	if (launched?.auto_audio) {
+		// A device-less Auto launch still needs a valid pick for admission.
+		snapshot.asrc = launched.asrc ?? AUDIO_SOURCE_AUTO;
+		snapshot.auto_audio = launched.auto_audio;
+	}
 	if (launched?.audio_physical_ids !== undefined)
 		snapshot.audio_physical_ids = launched.audio_physical_ids;
 	if (launched?.audio_unverified_ids !== undefined)

@@ -340,6 +340,30 @@ Stop, engine idle or connection loss withdraw it. Only an active mix refuses
 `switchAudio` with `audio_mix_active`. A legacy session retains live source
 switching even after a mix is saved.
 
+**Confirmed audio [EXISTS, host tested].** `active_audio` is independent
+of saved `asrc`, saved `audio_inputs` and the replaceable `audio_sources`
+inventory. The backend captures the picker rows at dispatch and publishes
+them only for the confirmed session. `source` is the primary row or null.
+`inputs` is the ordered admitted mix or null. Each leg carries the picker
+ID, tracks, gain, mute, delay and its own row or null. A live edit publishes
+the acknowledged values, not the requested ones. No engine selectors,
+diagnostic detail or raw adapter objects belong in this projection.
+For a legacy mix with a device selector, Start uses the unique picker row
+that resolves to that exact engine address. It checks the row's identity
+again at dispatch. Live controls use the frozen public ID, not the selector.
+If a leg cannot be mapped uniquely, the mix remains active but the backend
+withholds the snapshot and live controls rather than guessing.
+
+The minimal login frame omits it. Full hydration, the status RPC, legacy
+status, engine updates and stream edges use the same projection. An absent
+field on a full replacement is unknown; on a patch it is unchanged.
+Outer null retracts proof, including on Stop, loss, unrelated adoption or
+an unproven switch. A confirmed device-less launch has both members null;
+use the separate off and Auto flags to distinguish intentional off from
+unresolved Auto. Restoration publishes the new confirmed request, not a
+guess from the current roster. In mock mode only an admitted fixture
+session supplies proof. A refused request or a streaming flag alone cannot.
+
 Status snapshots, the start and stop updates and the first post-sign-in status also carry
 `audio_off_active`: whether the running session was launched without audio by the
 operator's choice, whatever pick is saved now. The early frame does not depend

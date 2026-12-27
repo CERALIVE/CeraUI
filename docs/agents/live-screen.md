@@ -563,7 +563,7 @@ must keep that ABI.
   the live screen has no `audio-card`. Idle, it sits in `audio-card` under
   `source-audio`; live, in the `audio-card` that `LiveCockpit` renders after
   `program-desk`, in the cards column, never in the post-stream summary window.
-- One strip per selectable audio device in `status.audio_sources` (no
+- Idle, one strip per selectable audio device in `status.audio_sources` (no
   pseudo-source, no row with an `unavailable_reason`), plus the embedded audio
   of a network source when the engine routes it, saved under the source id.
   Each available strip, `audio-strip-<id>`, holds the switch `audio-strip-enable-<id>`;
@@ -577,7 +577,7 @@ must keep that ABI.
   An unavailable saved row, including the main input, shows Remove instead of
   a switch. Under the strips, `audio-mixer-track-hint` says most receivers play
   Track 1.
-- The main input is the backend's: the picker's input, Auto's resolution, or
+- Idle, the main input is the picker's input, Auto's resolution, or
   the embedded audio when the picker defers to the source. When available, its
   strip is on with its switch disabled and the reason beside it. Without a
   main input, no other strip can be turned on. The UI disables more switches
@@ -589,15 +589,50 @@ must keep that ABI.
   RTMP or SRT ingest the Source card keeps `audio-source-select` (live,
   `audio-source-readonly`) reading "No audio" instead of
   `audio-source-embedded`, and the Audio dialog and the live summary say "No
-  audio" too. While a stream runs, the summary says it from the session's own
-  `audio_off_active`, not from the pick saved for the next Start; a session that
-  does not report it is read by the saved pick.
+  audio" too. The live summary uses `audio_off_active` for explicit off.
+  A saved pick alone is a next-start preference, not a live source.
+- `active_audio` is optional. An ordinary status update that omits it keeps
+  the last snapshot. A full status pull, new Start or link loss clears the
+  old snapshot. Only omission allows the legacy fallback to saved settings.
+  `active_audio: null` withdraws the live source and mix controls, not the
+  separate mix or off flags. `{source: null, inputs: null}` reports no
+  device or mix inputs. By itself it proves neither off nor silent Auto.
+- While the USB camera mic lookup is pending, a missing match is not a
+  live result. Without a mix, the summary and Audio dialog report silent
+  Auto only for a confirmed live stream with
+  `audio_mix_active` and `audio_off_active` both false, `resolved_asrc` null
+  and `resolved_asrc_reason` equal to `no-same-device-audio` or
+  `ambiguous-same-device-audio`. In that case Start sends neither an audio
+  device nor a mode.
+  This does not prove the wait expired or the camera lacks a microphone.
+  A running mix shows as a mix even if Auto found no main input.
+- A later device listing, saved pick or pending follow does not change the
+  launch decision. Recovery keeps recorded Auto silence or a mix without
+  its missing main input. After Stop, the next Start uses the saved source
+  and delay, not the previous draft.
+- For a confirmed single mic (manual or Auto), the summary and Audio dialog
+  keep the label from `active_audio.source` (`inputs: null`). A matching
+  selectable row is checked as Main input.
+  Its mixer controls are locked defaults, not measured settings. Match by
+  launch `stable_id` when present, otherwise by picker ID. With only a
+  picker ID, a replacement at the same key can look identical.
+  `active-audio-lost-banner` warns when the roster shows the launched mic
+  is missing, not when only a future pick disappears. A different stable ID
+  at the same key leaves the warning up and the replacement unchecked.
+  The original mic's return clears the warning. An empty roster or a same-key
+  row with no stable ID cannot establish loss.
 - When Start uses a saved mix, the backend's `effectiveAudioInputs` adds an
   available main input outside that mix first at its defaults on Track 1, or
   gives it the first available entry's place and tracks if the active mix is
   full. It does not insert an unavailable main input that is outside the saved
   mix. This projection does not write to disk; opening Live and starting a
   stream do not save the projection.
+- The backend binds the submitted inputs at dispatch. Once confirmed,
+  `active_audio.inputs` lists the admitted mix in order, even if the roster
+  changes. For a bound device, status, meters and edits use the picker ID (`Pocket`),
+  not the engine selector (`hw:CARD=Pocket`). Embedded audio uses the source
+  ID. If a device selector has no unique picker row, `audio_mix_active` can
+  still be true but `active_audio` is null. Show the mix without live edits.
 - An audio picker change first sends `setConfig({ asrc, audio_pick: true })`.
   The backend decides the membership in the same synchronous write, against its
   own current saved mix and current main input (Auto's resolution included):
@@ -631,12 +666,13 @@ must keep that ABI.
   latest reply for the control settles it: a success shows the applied value
   unless a newer broadcast changed or cleared that field, and a refusal
   restores the confirmed value and describes the affected control.
-- Live on a session whose status says `audio_mix_active`, level, mute and
+- Live on a confirmed mix, only admitted inputs allow edits. Level, mute and
   delay call `streaming.setAudioMix` with only the changed field (the level
-  at most every 100 ms while dragging and once on release), and the values the
-  device applied win until a newer config value for that control arrives. Stop
-  or a replacement session discards pending live choices and ignores their late
-  replies. A level still queued when the mix session ends or the mixer unmounts
+  at most every 100 ms while dragging and once on release). Use the value
+  the engine acknowledged unless newer live status changed that field.
+  A saved preference cannot override it. On Stop, withdrawal or session
+  replacement, discard pending live choices and ignore their late replies.
+  A level still queued when the mix session ends or the mixer unmounts
   is dropped, never sent. The switches and chips are disabled and described by
   `audio-mixer-next-start` ("Applies on next start"). Live on a session started
   without the mix, every strip control is disabled with that text. While a mix

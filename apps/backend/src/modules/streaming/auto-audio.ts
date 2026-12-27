@@ -37,10 +37,8 @@
  * `addAudioCardById`), so this module joins the two spaces by looking a key up by
  * its card-id VALUE — it must never treat one space as the other.
  *
- * The resolved value is MODULE STATE with a two-function emitter API. `is_streaming`
- * flips true BEFORE `startStream()` runs (session.ts), so a naive `getIsStreaming()`
- * guard would block the required start-time update while no guard would let a live
- * hotplug re-enumeration rewrite the frozen live value:
+ * Start owns the decision before the engine confirms PLAYING. The legacy
+ * streaming flag alone leaves that interval open to hotplug previews.
  *   - `setResolvedAsrcFromStart` force-updates current regardless of the flag
  *     (the start-time site);
  *   - `refreshResolvedAsrcPreview` updates current ONLY while idle (the
@@ -62,6 +60,7 @@ import {
 	resolveSelectedSourceWithGrace,
 } from "./capture-presence.ts";
 import { getEngineAudioDevices, getSourcesMessage } from "./sources.ts";
+import { getStreamLifecycleState } from "./stream-lifecycle-status.ts";
 import { getIsStreaming } from "./streaming.ts";
 
 // ─── Resolver contract ───────────────────────────────────────────────────────
@@ -444,9 +443,15 @@ export function buildAutoLaunchConfig(
  */
 export function resolveAutoAsrcFromLiveState(
 	sourceId = getConfig().source,
+	purpose: "preview" | "launch" = "preview",
 ): AutoAsrcResolution {
 	const sources = getSourcesMessage().sources;
-	const source = resolveSelectedSourceWithGrace(sourceId, sources);
+	// A preview can hold its label across a rebind. It cannot authorize a
+	// microphone for a new launch using a remembered attachment.
+	const source =
+		purpose === "launch"
+			? sources.find((row) => row.id === sourceId)
+			: resolveSelectedSourceWithGrace(sourceId, sources);
 	return resolveAutoAsrc({
 		source,
 		audioDevices: getAudioDevices(),
@@ -535,37 +540,46 @@ export function getPendingAudioFollowAsrc(): string | null {
 	return pendingAudioFollowAsrc;
 }
 
+export function autoAudioStatus() {
+	return {
+		resolved_asrc: resolvedAsrc,
+		resolved_asrc_reason: resolvedAsrcReason,
+		resolved_asrc_candidates: resolvedAsrcCandidates,
+		pending_audio_follow_asrc: pendingAudioFollowAsrc,
+	};
+}
+
+export function clearAutoAudioStatus() {
+	resolvedAsrc = null;
+	resolvedAsrcReason = null;
+	resolvedAsrcCandidates = null;
+	pendingAudioFollowAsrc = null;
+	return autoAudioStatus();
+}
+
 /**
- * (A) The START-TIME emitter. Force-updates the current resolution (regardless of
- * the `is_streaming` flag — it has already flipped true by now), clears any pending
- * follow, and broadcasts all three fields together. Called ONLY from `startStream`.
+ * (A) The START-TIME emitter. Publish the launch decision before PLAYING
+ * and clear any pending follow in the same frame.
  */
 export function setResolvedAsrcFromStart(
 	asrcKey: string | null,
-	reason: ResolvedAsrcReason,
+	reason: ResolvedAsrcReason | null,
 	candidates?: readonly string[],
 ): void {
 	resolvedAsrc = asrcKey;
 	resolvedAsrcReason = reason;
 	resolvedAsrcCandidates = candidates === undefined ? null : [...candidates];
 	pendingAudioFollowAsrc = null;
-	broadcaster({
-		resolved_asrc: resolvedAsrc,
-		resolved_asrc_reason: resolvedAsrcReason,
-		resolved_asrc_candidates: resolvedAsrcCandidates,
-		pending_audio_follow_asrc: null,
-	});
+	broadcaster(autoAudioStatus());
 }
 
 /**
- * (B) The PREVIEW emitter. Resolve-if-Auto → update current → broadcast, but ONLY
- * while NOT streaming (while streaming the current value stays frozen at the
- * start-time resolution — a live re-enumeration must never rewrite it). NEVER
+ * (B) The PREVIEW emitter. Only idle inventory can update the preview. NEVER
  * touches `pending_audio_follow_asrc` (that is T7's live-switch site alone). Called
  * from `setConfig` after a source/asrc change and from `updateAudioDevices`.
  */
 export function refreshResolvedAsrcPreview(): void {
-	if (getIsStreaming()) return; // frozen live value — no current, no pending write
+	if (getIsStreaming() || getStreamLifecycleState() !== "idle") return;
 	if (getConfig().asrc !== AUDIO_SOURCE_AUTO) return; // resolve-if-Auto only
 	const resolution = resolveAutoAsrcFromLiveState();
 	resolvedAsrc = resolution.asrcKey;
@@ -590,9 +604,6 @@ export function setPendingAudioFollowAsrc(value: string | null): void {
 
 /** Reset all module state — test isolation only. */
 export function resetAutoAudioState(): void {
-	resolvedAsrc = null;
-	resolvedAsrcReason = null;
-	resolvedAsrcCandidates = null;
-	pendingAudioFollowAsrc = null;
+	clearAutoAudioStatus();
 	resetCapturePresence();
 }

@@ -57,7 +57,11 @@ import {
 	deriveAudioSources,
 	getAudioDevices,
 } from "../../modules/streaming/audio.ts";
-import { excludedAudioInputs } from "../../modules/streaming/audio-inputs.ts";
+import {
+	excludedAudioInputs,
+	type LaunchedAudioSources,
+	launchedAudioSources,
+} from "../../modules/streaming/audio-inputs.ts";
 import {
 	type EngineCapabilitiesSnapshot,
 	getCapabilities,
@@ -801,18 +805,29 @@ export function getMockBcrpStatus() {
  * Start mock streaming (for testing). The request is recorded first, so a
  * refused start is readable too (getMockLastStartParams).
  */
-export function startMockStreaming(params?: StartParams): void {
+export function startMockStreaming(
+	params?: StartParams,
+	selection?: Parameters<typeof launchedAudioSources>[0],
+): void {
 	if (!shouldUseMocks()) {
 		return;
 	}
 	updateMockState({
 		lastStartParams: params === undefined ? null : structuredClone(params),
 	});
-	admitMockStart(params);
+	admitMockStart(params, (admitted) =>
+		launchedAudioSources(
+			selection ?? { pipeline: admitted.pipeline },
+			admitted.audio,
+		),
+	);
 }
 
 /** The engine's admission of a start; a composition rebuild re-enters it without being a start request. */
-function admitMockStart(params?: StartParams): void {
+function admitMockStart(
+	params: StartParams | undefined,
+	sources: (admitted: StartParams) => LaunchedAudioSources,
+): void {
 	if (params !== undefined) {
 		validateMockAudioMix(
 			params.audio,
@@ -864,6 +879,7 @@ function admitMockStart(params?: StartParams): void {
 		const healthOverride = getMockState().mockHealthOverride;
 		updateMockState({
 			engineStart: admitted,
+			engineAudioSources: sources(admitted),
 			engineCompositionPrimaryInputId: compositionPrimary,
 			engineKnownGoodCandidate: structuredClone(admitted),
 			...(healthOverride === null
@@ -873,6 +889,7 @@ function admitMockStart(params?: StartParams): void {
 	} else {
 		updateMockState({
 			engineStart: null,
+			engineAudioSources: undefined,
 			engineCompositionPrimaryInputId: null,
 			engineKnownGoodCandidate: null,
 		});
@@ -1099,6 +1116,7 @@ export function changeMockComposition(
 		// With no egress counter, only the native links-down gate is provable.
 		updateMockState({
 			engineKnownGood: structuredClone(state.engineKnownGoodCandidate),
+			engineKnownGoodAudioSources: state.engineAudioSources,
 			engineKnownGoodCandidate: null,
 		});
 	}
@@ -1124,11 +1142,13 @@ export function changeMockComposition(
 		return { attempt_id: attemptId, phase: "applied", state: "streaming" };
 	}
 	const good = state.engineKnownGood;
+	const currentSources = state.engineAudioSources;
 	setStreamingState(false);
 	try {
-		admitMockStart(next);
+		admitMockStart(next, () => currentSources);
 		updateMockState({
 			engineKnownGood: structuredClone(next),
+			engineKnownGoodAudioSources: currentSources,
 			engineKnownGoodCandidate: null,
 		});
 		return { attempt_id: attemptId, phase: "applied", state: "streaming" };
@@ -1144,7 +1164,7 @@ export function changeMockComposition(
 			};
 		}
 		try {
-			admitMockStart(good);
+			admitMockStart(good, () => state.engineKnownGoodAudioSources);
 		} catch (rollbackError) {
 			if (!(rollbackError instanceof CerastreamRpcError)) throw rollbackError;
 			return {

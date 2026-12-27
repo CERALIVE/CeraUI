@@ -3,6 +3,22 @@
 Shared browser-safe RPC contracts and Zod schemas for the device backend and
 frontend.
 
+### Live audio status [EXISTS]
+
+`StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.
+Use `StatusResponse['active_audio']` from `@ceraui/rpc/schemas`. The primary
+`source` and each admitted input's `source` are launch-time `AudioSource`
+rows or `null` when unproven. Do not look them up in today's `audio_sources`.
+`inputs` carries `AudioInputSetting` rows with that extra `source`, or `null`
+for no mix. Send only public picker rows and acknowledged settings.
+
+`{ source: null, inputs: null }` can describe a confirmed device-less launch.
+The field itself set to `null` withdraws proof. Omission on a full snapshot
+means unconfirmed, while omission on a same-stream partial update keeps the
+previous value. Auto reason, mix and off flags remain separate.
+
+### Device events
+
 Device events have two entry points:
 
 - `@ceraui/rpc/schemas` exports the lenient `deviceEventSchema`, `EVENT_PUSH`,

@@ -13,7 +13,7 @@ import type {
 	AudioSource,
 	CapabilitiesMessage,
 	ConfigMessage,
-	ResolvedAsrcReason,
+	StatusResponse,
 	StreamSource,
 } from "@ceraui/rpc/schemas";
 import {
@@ -268,12 +268,103 @@ export function withAutoAudioEntry(
  * passes `getStatus()` verbatim. All nullable/optional: null/absent = no Auto
  * resolution yet, or an old backend that never broadcasts these fields.
  */
-export interface ResolvedAudioStatus {
-	resolved_asrc?: string | null;
-	resolved_asrc_reason?: ResolvedAsrcReason | null;
-	resolved_asrc_candidates?: string[] | null;
-	pending_audio_follow_asrc?: string | null;
-	audio_mix_active?: boolean;
+export type ResolvedAudioStatus = Pick<
+	StatusResponse,
+	| "resolved_asrc"
+	| "resolved_asrc_reason"
+	| "resolved_asrc_candidates"
+	| "pending_audio_follow_asrc"
+	| "audio_mix_active"
+>;
+
+function autoLabel(label: string, t: (key: string) => string): string {
+	return `${t("live.summary.autoPrefix")} ${t("live.summary.autoResolvedSep")} ${label}`;
+}
+
+/** A picker key can be reused. Only a row from this launch can supply metadata. */
+export function runningAudioSource(
+	status: StatusResponse | undefined,
+): AudioSource | undefined {
+	const source = status?.active_audio?.source;
+	if (
+		!status?.is_streaming ||
+		(status.stream_lifecycle && status.stream_lifecycle !== "streaming") ||
+		status.audio_off_active !== false ||
+		status.audio_mix_active !== false ||
+		status.active_audio?.inputs !== null ||
+		source?.kind !== "device"
+	)
+		return undefined;
+	if (!status.resolved_asrc_reason) return source;
+	return status.resolved_asrc === source.id &&
+		(status.resolved_asrc_reason === "usb-same-device" ||
+			status.resolved_asrc_reason === "hdmi" ||
+			status.resolved_asrc_reason === "camlink")
+		? source
+		: undefined;
+}
+
+/** A reused picker key cannot establish that the launched microphone returned. */
+export function runningAudioPresence(
+	status: StatusResponse | undefined,
+	entries: readonly AudioSource[],
+) {
+	const source = runningAudioSource(status);
+	if (!source) return undefined;
+	const listed = entries.find(
+		(entry) =>
+			entry.kind === "device" &&
+			(source.stable_id
+				? entry.stable_id === source.stable_id
+				: entry.id === source.id),
+	);
+	// A key-only roster cannot confirm or disprove the identity at that key.
+	const unknown =
+		entries.length === 0 ||
+		entries.some((entry) => entry.id === source.id && !entry.stable_id);
+	return { source, id: listed?.id, lost: !listed && !unknown };
+}
+
+/** The running launch owns these facts. A later save only changes the next Start. */
+export function runningAudioLabel(
+	status: StatusResponse | undefined,
+	t: (key: string) => string,
+): string | undefined {
+	if (!status?.is_streaming) return undefined;
+	const {
+		audio_off_active: off,
+		audio_mix_active: mix,
+		resolved_asrc: id,
+		resolved_asrc_reason: reason,
+	} = status;
+	const unknown = () => t("settings.audioDelayLive.unconfirmedSource");
+	if (status.stream_lifecycle && status.stream_lifecycle !== "streaming")
+		return unknown();
+	const active = status.active_audio;
+	if (mix) return off ? unknown() : t("live.audioMixer.error.audio_mix_active");
+	if (off) return t("audio.sources.noAudio");
+	if (active === null) return unknown();
+	const source = runningAudioSource(status);
+	if (source) {
+		const label = audioSourceLabel(source, t);
+		return reason ? autoLabel(label, t) : label;
+	}
+	if (active?.source || active?.inputs) return unknown();
+	if (!reason) return active === undefined ? undefined : unknown();
+	if (off !== false || mix !== false) return unknown();
+	if (reason === "embedded") return t("live.source.audioEmbedded");
+	if (
+		reason === "no-same-device-audio" ||
+		reason === "ambiguous-same-device-audio"
+	)
+		return id === null ? autoLabel(t("audio.sources.noAudio"), t) : unknown();
+	if (!id) return unknown();
+	if (reason === "no-capture-audio")
+		return autoLabel(t("audio.sources.noAudio"), t);
+	if (reason === "pipeline-default")
+		return autoLabel(t("audio.sources.pipelineDefault"), t);
+	// A legacy Auto result proves the picker key, not its current occupant.
+	return active === undefined ? autoLabel(id, t) : unknown();
 }
 
 /**
@@ -379,9 +470,7 @@ export function resolvedAudioLabel(
 			: [];
 
 	const resolved = status?.resolved_asrc;
-	const current = resolved
-		? `${t("live.summary.autoPrefix")} ${t("live.summary.autoResolvedSep")} ${labelFor(resolved)}`
-		: undefined;
+	const current = resolved ? autoLabel(labelFor(resolved), t) : undefined;
 	return {
 		current,
 		pending,

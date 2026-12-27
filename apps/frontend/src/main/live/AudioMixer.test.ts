@@ -430,11 +430,7 @@ describe("AudioMixer — idle", () => {
 			const subscriptions = await vi.importActual<
 				typeof import("$lib/rpc/subscriptions.svelte")
 			>("$lib/rpc/subscriptions.svelte");
-			const rpc = heldRpc();
-			setAudioMix.mockImplementation(
-				(update) =>
-					rpc.streaming.setAudioMix(update) as Promise<SetAudioMixOutput>,
-			);
+			const rpc = holdMixerRpc();
 			try {
 				ingest("config", {
 					asrc: "usb-a",
@@ -637,6 +633,16 @@ describe("AudioMixer — which input is the main one", () => {
 	});
 });
 
+function holdMixerRpc() {
+	const rpc = heldRpc();
+	const send = rpc.streaming.setAudioMix;
+	if (!send) throw new Error("Missing setAudioMix transport");
+	setAudioMix.mockImplementation(
+		(update) => send(update) as Promise<SetAudioMixOutput>,
+	);
+	return rpc;
+}
+
 describe("AudioMixer — latest intent", () => {
 	const saved = {
 		asrc: "usb-a",
@@ -648,11 +654,7 @@ describe("AudioMixer — latest intent", () => {
 	});
 
 	function heldMixer(isStreaming: boolean) {
-		const rpc = heldRpc();
-		setAudioMix.mockImplementation(
-			(update) =>
-				rpc.streaming.setAudioMix(update) as Promise<SetAudioMixOutput>,
-		);
+		const rpc = holdMixerRpc();
 		ingest("status", { is_streaming: isStreaming });
 		ingest("config", saved);
 		const view = mixer({
@@ -845,6 +847,232 @@ describe("AudioMixer — live on a mix session", () => {
 		}
 		return release;
 	}
+
+	const third = {
+		id: "Third",
+		kind: "device",
+		stable_id: "usb:camera:X",
+		product_name: "Camera Mic",
+		transport: "usb",
+	};
+	const reused = {
+		...third,
+		product_name: "Desk Mic",
+		stable_id: "usb:desk:Y",
+	};
+	const leg = (id: string, track: number) => ({
+		...input(id, { tracks: [track] }),
+		source: id === "Third" ? third : { id, kind: "device", label: id },
+	});
+	const liveThird = {
+		is_streaming: true,
+		audio_off_active: false,
+		resolved_asrc: "Third",
+		resolved_asrc_reason: "usb-same-device",
+		audio_sources: [reused, { id: "Primary", kind: "device" }],
+		active_audio: {
+			source: third,
+			inputs: [leg("Third", 1), leg("Primary", 1), leg("Second", 2)],
+		},
+	};
+
+	it("uses admitted Third for live meters and edits despite later saves and key reuse", async () => {
+		const view = mixer({
+			isStreaming: true,
+			mixActive: true,
+			config: {
+				asrc: "Second",
+				audio_inputs: [input("Primary"), input("Second")],
+			},
+			status: liveThird,
+		});
+		expect(strip("Third").dataset.enabled).toBe("true");
+		expect(strip("Third").textContent).toContain("Camera Mic · USB");
+		expect(strip("Third").textContent).not.toContain("Desk Mic");
+		expect(reasonOf("Third").textContent).toContain("Main input");
+		expectDisabled(enable("Third"));
+		expectDisabled(chip("Third", 1));
+		feed.level = {
+			inputs: [
+				{ input_id: "Third", channels: 1, rms_db: [-20], peak_db: [-10] },
+			],
+		};
+		await view.rerender({ config: { asrc: "No audio" } });
+		expect(
+			within(strip("Third")).getByTestId("audio-level-meter").dataset
+				.unavailable,
+		).toBe("false");
+		expect(chip("Second", 2).getAttribute("aria-pressed")).toBe("true");
+		setAudioMix
+			.mockResolvedValueOnce(applied("Third", { mute: true }))
+			.mockResolvedValueOnce(applied("Third", { gain_db: -3 }))
+			.mockResolvedValueOnce(applied("Third", { delay_ms: 120 }));
+		await fireEvent.click(mute("Third"));
+		await fireEvent.keyDown(gainThumb("Third"), { key: "ArrowLeft" });
+		await fireEvent.change(delay("Third"), { target: { value: "130" } });
+		expect(setAudioMix.mock.calls.map(([call]) => call)).toEqual([
+			{ id: "Third", mute: true },
+			{ id: "Third", gain_db: -1 },
+			{ id: "Third", delay_ms: 130 },
+		]);
+		expect(mute("Third").getAttribute("aria-pressed")).toBe("true");
+		expect(gainThumb("Third").getAttribute("aria-valuenow")).toBe("-3");
+		expect(delay("Third").value).toBe("120");
+		await view.rerender({
+			config: { asrc: "Other", audio_inputs: [input("Third", { gain_db: 8 })] },
+		});
+		expect(gainThumb("Third").getAttribute("aria-valuenow")).toBe("-3");
+		feed.status = {
+			...feed.status,
+			active_audio: {
+				source: third,
+				inputs: [
+					{ ...leg("Third", 1), gain_db: -5, delay_ms: 200, mute: true },
+				],
+			},
+		};
+		await tick();
+		expect(gainThumb("Third").getAttribute("aria-valuenow")).toBe("-5");
+		expect(delay("Third").value).toBe("200");
+		expect(screen.queryByTestId("audio-strip-mute-Second")).toBeNull();
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+
+	it("keeps full-mix tracks and never enables the displaced Primary", () => {
+		const inputs = ["Third", "Second", "Fourth", "Fifth"].map((id, index) =>
+			leg(id, index + 1),
+		);
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			config: {
+				asrc: "Primary",
+				audio_inputs: ["Primary", "Second", "Fourth", "Fifth"].map((id) =>
+					input(id),
+				),
+			},
+			status: {
+				...liveThird,
+				audio_mix_excluded: [
+					{ id: "Second", reason: "unplugged", label: "Second" },
+				],
+				active_audio: { source: third, inputs },
+			},
+		});
+		expect(screen.queryByTestId("audio-strip-mute-Primary")).toBeNull();
+		expect(strip("Primary").dataset.enabled).toBe("false");
+		expectDisabled(enable("Primary"));
+		for (const [index, entry] of inputs.entries()) {
+			expectEnabled(mute(entry.id));
+			expect(chip(entry.id, index + 1).getAttribute("aria-pressed")).toBe(
+				"true",
+			);
+		}
+		expect(setAudioMix).not.toHaveBeenCalled();
+		expect(setConfig).not.toHaveBeenCalled();
+	});
+
+	it("withdraws live edits on clear and retains only disabled next-start choices", async () => {
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			config: {
+				asrc: "Primary",
+				audio_inputs: [input("Primary"), input("offline")],
+			},
+			status: {
+				...liveThird,
+				audio_mix_excluded: [
+					{ id: "offline", reason: "unplugged", label: "Absent mic" },
+				],
+			},
+		});
+		expect(reasonOf("offline").textContent).toContain("Unplugged");
+		expectEnabled(mute("Primary"));
+		feed.status = { ...feed.status, active_audio: null };
+		await tick();
+		expectDisabled(enable("Primary"));
+		expect(screen.queryByTestId("audio-strip-mute-Primary")).toBeNull();
+		expect(setAudioMix).not.toHaveBeenCalled();
+	});
+
+	it("does not borrow a roster label for a null leg or let a late receipt outlive a clear", async () => {
+		const [answer] = holdAnswers(1);
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			config: { asrc: "Third", audio_inputs: [input("Third")] },
+			status: {
+				...liveThird,
+				active_audio: {
+					source: null,
+					inputs: [{ ...leg("Third", 1), source: null }],
+				},
+			},
+		});
+		expect
+			.soft(strip("Third").textContent)
+			.toContain("Current audio source unconfirmed");
+		await fireEvent.click(mute("Third"));
+		feed.status = { ...feed.status, active_audio: null };
+		await tick();
+		expect.soft(screen.queryByTestId("audio-strip-mute-Third")).toBeNull();
+		feed.status = { ...feed.status, active_audio: liveThird.active_audio };
+		await tick();
+		answer?.(applied("Third", { mute: true }));
+		await setAudioMix.mock.results[0]?.value;
+		await tick();
+		expect(mute("Third").getAttribute("aria-pressed")).toBe("false");
+		expect(setAudioMix).toHaveBeenCalledExactlyOnceWith({
+			id: "Third",
+			mute: true,
+		});
+	});
+
+	it("edits the hydrated live values and yields to newer acknowledged leg settings", async () => {
+		const [muteAnswer, gainAnswer, delayAnswer] = holdAnswers(3);
+		const sample = {
+			...leg("Third", 1),
+			mute: true,
+			gain_db: -4,
+			delay_ms: 80,
+		};
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			config: { asrc: "Third", audio_inputs: [input("Third")] },
+			status: {
+				...liveThird,
+				active_audio: { source: third, inputs: [sample] },
+			},
+		});
+		expect.soft(delay("Third").value).toBe("80");
+		await fireEvent.click(mute("Third"));
+		await fireEvent.keyDown(gainThumb("Third"), { key: "ArrowLeft" });
+		await fireEvent.change(delay("Third"), { target: { value: "100" } });
+		expect.soft(setAudioMix.mock.calls.map(([call]) => call)).toEqual([
+			{ id: "Third", mute: false },
+			{ id: "Third", gain_db: -5 },
+			{ id: "Third", delay_ms: 100 },
+		]);
+		feed.status = {
+			...feed.status,
+			active_audio: {
+				source: third,
+				inputs: [{ ...sample, gain_db: -8, delay_ms: 160 }],
+			},
+		};
+		await tick();
+		muteAnswer?.(applied("Third", { mute: false }));
+		gainAnswer?.(applied("Third", { gain_db: -5 }));
+		delayAnswer?.(applied("Third", { delay_ms: 100 }));
+		await Promise.all(setAudioMix.mock.results.map((result) => result.value));
+		await tick();
+		expect(mute("Third").getAttribute("aria-pressed")).toBe("false");
+		expect(gainThumb("Third").getAttribute("aria-valuenow")).toBe("-8");
+		expect(delay("Third").value).toBe("160");
+		expect(setConfig).not.toHaveBeenCalled();
+	});
 
 	it("a level change calls setAudioMix and never setConfig", async () => {
 		setAudioMix.mockResolvedValue(applied("usb-b", { gain_db: -1 }));

@@ -1,4 +1,4 @@
-import type { AudioInputConfig } from "@ceraui/cerastream";
+import type { AudioConfig, AudioInputConfig } from "@ceraui/cerastream";
 import {
 	AUDIO_SOURCE_AUTO,
 	type AudioInputSetting,
@@ -10,6 +10,7 @@ import {
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import {
 	type AudioModeSelection,
+	audioSourcesAtDispatch,
 	DEFAULT_AUDIO_ID,
 	deriveAudioSources,
 	getAudioCaptureCardIds,
@@ -73,6 +74,67 @@ export function audioInputEngineId(
 		return "embedded";
 	if (isNetworkIngestPipeline(id)) return undefined;
 	return resolveAudioMode(id, false, getAudioDevices()).device ?? id;
+}
+
+// Invert the actual device mapping, not the spelling of an ALSA or PipeWire
+// address. A shared address is not evidence for either picker row.
+export function audioPickerRoutes(rows = deriveAudioSources()) {
+	const devices = getAudioDevices();
+	const routes = new Map<string, AudioSource | null>();
+	for (const row of rows) {
+		if (row.kind !== "device" || row.unavailable_reason !== undefined) continue;
+		const selector = resolveAudioMode(row.id, false, devices).device;
+		if (selector) routes.set(selector, routes.has(selector) ? null : row);
+	}
+	return routes;
+}
+
+/** Freeze the public names of exactly the routes in this request. */
+export function launchedAudioSources(
+	config: Pick<RuntimeConfig, "asrc" | "pipeline" | "source">,
+	audio: AudioConfig | undefined,
+) {
+	const byId = new Map<string, AudioSource>();
+	const ids = new Map<string, string>();
+	if (audio?.device || audio?.inputs) {
+		const routes = audioPickerRoutes(audioSourcesAtDispatch());
+		for (const { input_id } of audio.inputs ?? []) {
+			if (input_id === "embedded" && isEmbeddedAudioPipeline(config.pipeline)) {
+				const source = config.source ?? config.pipeline;
+				if (!source) return undefined;
+				ids.set(input_id, source);
+				continue;
+			}
+			const row = routes.get(input_id);
+			if (!row) return undefined;
+			ids.set(input_id, row.id);
+			byId.set(row.id, row);
+		}
+		if (audio.device) {
+			const row = routes.get(audio.device);
+			if (!row) return undefined;
+			byId.set(row.id, row);
+			return { primary: row, byId, ids };
+		}
+	}
+	return {
+		primary: config.asrc ? byId.get(config.asrc) : undefined,
+		byId,
+		ids,
+	};
+}
+
+export type LaunchedAudioSources = ReturnType<typeof launchedAudioSources>;
+
+export function publicMixInputs(
+	inputs: readonly AudioInputConfig[] | undefined,
+	sources: LaunchedAudioSources,
+) {
+	// Retain the active-mix flag but offer no controls for an unproven route.
+	return inputs?.flatMap((input) => {
+		const id = sources?.ids.get(input.input_id);
+		return id === undefined ? [] : [{ ...input, id }];
+	});
 }
 
 function availableAudioInputIds(
@@ -423,10 +485,12 @@ export function launchAudioPlan(
 		audioOff = config.asrc === NO_AUDIO_ID,
 		embeddedAudioActive = isEmbeddedAudioPipeline(config.pipeline),
 		attemptId = "backend-start",
+		devices,
 	}: {
 		audioOff?: boolean | undefined;
 		embeddedAudioActive?: boolean;
 		attemptId?: string;
+		devices?: Record<string, string>;
 	} = {},
 ): LaunchAudioPlan | undefined {
 	if (audioOff) return { mode: "none" };
@@ -434,5 +498,5 @@ export function launchAudioPlan(
 	if (inputs !== undefined) return { mode: "default", inputs };
 	return config.asrc === undefined
 		? undefined
-		: resolveAudioMode(config.asrc, embeddedAudioActive);
+		: resolveAudioMode(config.asrc, embeddedAudioActive, devices);
 }

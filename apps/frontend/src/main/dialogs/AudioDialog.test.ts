@@ -40,6 +40,10 @@ const status = writable<
 	Pick<
 		StatusResponse,
 		| "asrcs"
+		| "audio_sources"
+		| "is_streaming"
+		| "stream_lifecycle"
+		| "audio_mix_active"
 		| "audio_off_active"
 		| "resolved_asrc"
 		| "resolved_asrc_reason"
@@ -296,6 +300,9 @@ describe("Audio Settings while live", () => {
 			},
 		});
 
+		expect(screen.getByTestId("audio-source-active").textContent?.trim()).toBe(
+			"No audio",
+		);
 		expect(screen.queryByRole("button", { name: "Apply and save" })).toBeNull();
 		await fireEvent.input(
 			screen.getByRole("slider", { name: /audio delay/i }),
@@ -592,6 +599,64 @@ describe("AudioDialog — resolved Auto preview in the read-only line (T6)", () 
 				?.textContent?.trim() ?? ""
 		);
 	}
+
+	const silent = "Auto \u2014 currently: No audio";
+	const matched = "Auto \u2014 currently: Pocket";
+	const mixing =
+		"This stream is mixing inputs. Stop it to change the main input.";
+	it("does not replace a lost live session with the saved microphone", async () => {
+		seed({ config: { asrc: "Other" }, isStreaming: true });
+		status.set({
+			is_streaming: true,
+			audio_off_active: false,
+			audio_mix_active: false,
+			resolved_asrc: null,
+			resolved_asrc_reason: "no-same-device-audio",
+		});
+		render(AudioDialog, { props: { open: true, audioSource: "Other" } });
+		expect(activeText()).toBe(silent);
+		noteStreamSessionBoundary();
+		await tick();
+		expect(activeText()).toBe("Current audio source unconfirmed");
+	});
+
+	it.each([
+		["Other", false, null, "no-same-device-audio", silent],
+		["No audio", false, null, "ambiguous-same-device-audio", silent],
+		["Other", false, "Pocket", "usb-same-device", matched],
+		["Other", true, null, "no-same-device-audio", mixing],
+		["Other", true, null, null, mixing],
+	] as const)(
+		"shows the launched route, not saved %s (mix %s, input %s, reason %s)",
+		(audioSource, mix, id, reason, label) => {
+			seed({ config: { asrc: audioSource }, isStreaming: true });
+			status.set({
+				is_streaming: true,
+				stream_lifecycle: "streaming",
+				audio_off_active: false,
+				audio_mix_active: mix,
+				resolved_asrc: id,
+				resolved_asrc_reason: reason,
+				audio_sources: [
+					{
+						id: "Other",
+						kind: "device",
+						transport: "usb",
+						detail: "Other mic",
+					},
+				],
+				stop_authority: true,
+			});
+			render(AudioDialog, { props: { open: true, audioSource } });
+			expect(activeText()).toBe(label);
+			expect(
+				screen.getByTestId("audio-source-active").hasAttribute("title"),
+			).toBe(false);
+			expect(screen.queryByTestId("audio-device-external")).toBeNull();
+			expect(screen.queryByText("Change it in the Source section")).toBeNull();
+			expect(setConfig).not.toHaveBeenCalled();
+		},
+	);
 
 	it("shows 'Auto — currently: device' when Auto is active and status carries resolved_asrc", () => {
 		seed({ config: { asrc: AUDIO_SOURCE_AUTO } });

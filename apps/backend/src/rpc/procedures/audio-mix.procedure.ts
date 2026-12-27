@@ -17,12 +17,14 @@ import {
 	validateAudioInputValues,
 } from "../../modules/streaming/audio-inputs.ts";
 import {
+	getActiveAudio,
 	getAudioMixActive,
 	getAudioMixInputs,
 } from "../../modules/streaming/audio-mix-status.ts";
 import { cerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";
 import { noteAudioSaved } from "../../modules/streaming/start-audio.ts";
 import { captureLiveWriteFence } from "../../modules/streaming/stream-session-orchestrator.ts";
+import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
 import { broadcastConfig } from "../config-broadcast.ts";
 import { authMiddleware } from "../middleware/auth.middleware.ts";
 import { uiBuildMiddleware } from "../middleware/ui-build.middleware.ts";
@@ -109,6 +111,7 @@ export const setAudioMixProcedure = os
 					mute: state.mute,
 					delay_ms: state.delay_ms,
 				};
+				broadcastMsg("status", { active_audio: getActiveAudio() });
 			} catch (error) {
 				if (!(error instanceof CerastreamRpcError)) throw error;
 				return {

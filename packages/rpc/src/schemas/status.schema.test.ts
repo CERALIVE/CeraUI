@@ -24,6 +24,65 @@ for (const [name, schema, base] of [
 	['status patch', statusUpdateSchema, {}],
 	['reconnect response', statusResponseSchema, { is_streaming: false }],
 ] as const) {
+	const source = {
+		id: 'Pocket',
+		kind: 'device',
+		product_name: 'Camera Mic',
+		transport: 'usb',
+		stable_id: 'usb:2ca3:0023:CameraMic',
+	} as const;
+	const leg = { id: 'Pocket', tracks: [1, 2], gain_db: -3, mute: true, delay_ms: 120 };
+
+	test(`${name} preserves active audio separately from a reused picker key`, () => {
+		const current = { ...source, product_name: 'Desk Mic', stable_id: 'usb:desk' };
+		const inputs = [
+			{ ...leg, source },
+			{ ...leg, id: 'Second', tracks: [2], mute: false, source: null },
+		];
+		const message = {
+			...base,
+			is_streaming: true,
+			audio_sources: [current],
+			active_audio: { source, inputs },
+		};
+		expect(schema.parse(JSON.parse(JSON.stringify(message)))).toStrictEqual(message);
+	});
+
+	test(`${name} distinguishes omitted, cleared, device-less and single active audio`, () => {
+		expect(schema.parse(base)).not.toHaveProperty('active_audio');
+		for (const active_audio of [
+			null,
+			{ source: null, inputs: null },
+			{ source: null, inputs: [] },
+			{ source, inputs: null },
+		]) {
+			const message = { ...base, is_streaming: true, active_audio };
+			expect(schema.parse(message)).toStrictEqual(message);
+		}
+	});
+
+	test(`${name} strips internal fields from active audio and its inputs`, () => {
+		const row = { ...source, internal_path: '/private' };
+		const active_audio = { source: row, inputs: [{ ...leg, input_id: 'internal', source: row }] };
+		expect(schema.parse({ ...base, active_audio })).toStrictEqual({
+			...base,
+			active_audio: { source, inputs: [{ ...leg, source }] },
+		});
+	});
+
+	test(`${name} rejects incomplete or malformed active audio`, () => {
+		for (const active_audio of [
+			{ source },
+			{ inputs: null },
+			{ source: { ...source, kind: 'invalid' }, inputs: null },
+			{ source, inputs: [leg] },
+			{ source, inputs: [{ ...leg, source: { id: 'Second' } }] },
+			{ source, inputs: [{ ...leg, source, tracks: ['1'] }] },
+		]) {
+			expect(schema.safeParse({ ...base, active_audio }).success).toBe(false);
+		}
+	});
+
 	test(`${name} preserves legacy omission and both automatic wait transitions`, () => {
 		expect(schema.parse(base)).toStrictEqual(base);
 		for (const automatic_start_pending of [true, false]) {

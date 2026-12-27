@@ -35,6 +35,7 @@ import {
 	resetActivePassthrough,
 } from "../active-passthrough.ts";
 import {
+	type ArmedStreamConfig,
 	type HeldSize,
 	launchSize,
 	pinLaunchedAudio,
@@ -48,6 +49,7 @@ import {
 	NO_AUDIO_ID,
 	refreshBluetoothAudioDevices,
 } from "../audio.ts";
+import { setResolvedAsrcFromStart } from "../auto-audio.ts";
 import {
 	defaultBindMapSpawnDeps,
 	resolveBindMapArgs,
@@ -204,7 +206,11 @@ export async function startStream(
 	streamid: string,
 	audioDeps: AudioProbeDeps = {},
 	attemptId = "legacy-start",
-	configOverride: (Partial<RuntimeConfig> & HeldSize) | undefined,
+	configOverride:
+		| (Partial<RuntimeConfig> &
+				HeldSize &
+				Pick<ArmedStreamConfig, "auto_audio">)
+		| undefined,
 	startAudio: StartAudio,
 	snapshot?: RuntimeConfig & HeldSize,
 	relaySelectionCurrent?: () => boolean,
@@ -254,6 +260,7 @@ export async function startStream(
 		},
 		attemptId,
 	);
+	assertStreamDispatch();
 	const second = config.composition;
 	if (second !== undefined) {
 		// A pressed Start was refused at the press. A launch nobody pressed keeps the
@@ -266,7 +273,14 @@ export async function startStream(
 	}
 	// When the engine has kept to its list all the time the lookup waits, that counts.
 	const camerasFound = !camerasMoved(config);
-	const launchConfig = resolveLaunchConfig(config);
+	const { launchConfig, lookup, resolution } = await resolveLaunchConfig(
+		config,
+		pipeline.supportsAudio && configOverride === undefined
+			? startAudio.cameraAudioDeadline
+			: undefined,
+		configOverride?.auto_audio,
+	);
+	assertStreamDispatch();
 	const size = launchSize(config);
 	const chosen = launchConfig.asrc;
 	const wasAuto = config.asrc === AUDIO_SOURCE_AUTO;
@@ -529,7 +543,7 @@ export async function startStream(
 							),
 						},
 					);
-					if (!resolved.ok)
+					if (!resolved.ok || lookup?.stillMatches?.(resolved.asrc) === false)
 						throw new StreamStartFailure(
 							typedStartFailure(
 								attemptId,
@@ -538,7 +552,23 @@ export async function startStream(
 								AUDIO_SOURCE_PROBE_FAILED,
 							),
 						);
-					// The request actually sent, never a value saved since.
+					// Auto can add a primary outside the saved mix. Report it only
+					// if it survived projection, using its final dispatch address.
+					const mix = getLastCapabilities()?.audio_mix && resolved.audio_inputs;
+					const auto =
+						audioOff ||
+						(mix?.length && !mix.some(({ id }) => id === resolved.asrc))
+							? undefined
+							: resolution;
+					// Remember an absent primary even for a mix: re-running Auto
+					// on restore would add a newly listed microphone to its legs.
+					const cameraAudio =
+						resolution?.reason === "usb-same-device" ||
+						resolution?.reason === "no-same-device-audio" ||
+						resolution?.reason === "ambiguous-same-device-audio"
+							? { reason: resolution.reason, candidates: resolution.candidates }
+							: undefined;
+					const absentPrimary = cameraAudio && resolved.asrc === undefined;
 					pinLaunchedAudio({
 						...withLateIdentities(dispatched),
 						...size,
@@ -546,14 +576,20 @@ export async function startStream(
 							srt_latency: dispatchedProfile.latencyMs,
 						}),
 						...audio,
+						auto_audio: cameraAudio,
 						asrc:
-							wasAuto && autoEvidence === undefined
+							wasAuto && !absentPrimary && autoEvidence === undefined
 								? audio.asrc
 								: resolved.asrc,
 						audio_inputs: resolved.audio_inputs,
 						audio_physical_ids: resolved.audio_physical_ids,
 						audio_unverified_ids: resolved.audio_unverified_ids,
 					});
+					setResolvedAsrcFromStart(
+						auto ? (resolved.asrc ?? auto.asrcKey) : null,
+						auto?.reason ?? null,
+						auto?.candidates,
+					);
 					return { asrc: resolved.asrc, audio_inputs: resolved.audio_inputs };
 				},
 			},

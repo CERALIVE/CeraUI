@@ -33,6 +33,7 @@ interface Props {
 	destination?: string | undefined;
 	/** The CURRENT audio label — "Auto → device" or the explicit pick; else omitted. */
 	audioCurrent?: string | undefined;
+	audioPreferenceOnly?: boolean;
 	/** The deferred audio-follow target label (T7 `pending_audio_follow_asrc`). */
 	audioPending?: string | undefined;
 	/** Show the read-only "Embedded audio" copy instead of a device label. */
@@ -46,6 +47,7 @@ const {
 	summary,
 	destination = undefined,
 	audioCurrent = undefined,
+	audioPreferenceOnly = false,
 	audioPending = undefined,
 	audioEmbedded = false,
 	dead = false,
@@ -166,6 +168,9 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 			{#if audioEmbedded}
 				<span data-live-value="audio">{m["live.source.audioEmbedded"]()}</span>
 			{:else if audioCurrent}
+				{#if audioPreferenceOnly}
+					<span>{m["live.encoder.appliesNextStart"]()}</span>
+				{/if}
 				<span class="font-mono" data-live-value="audio">{audioCurrent}</span>
 			{/if}
 			{#if audioPending}

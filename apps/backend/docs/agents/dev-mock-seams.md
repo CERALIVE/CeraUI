@@ -216,6 +216,11 @@ production route, contract or procedure changes:
   arrival order, so no call hangs.
 - `getMockLastStartParams()` returns the params of the last `start` request the
   engine received, admitted or refused. A composition rebuild is not a start.
+- `active_audio` uses the picker identities frozen at mock admission and the
+  actual inputs in `engineStart`, including applied level changes. Layout
+  rebuilds and rollback keep the identities of the request they restore.
+  Stop clears the current snapshot. Device lists and saved settings are
+  not evidence of a running mix.
 - The `pocket3` scenario is `caps-full` plus a DJI Osmo Pocket 3 (`pocket3`)
   whose H.264 format offers Landscape and Portrait and whose MJPEG format is
   landscape only. A Start with `source_orientation` opens the mode the engine

@@ -53,7 +53,12 @@ import {
 } from "../ui/websocket-server.ts";
 import { notifyWifiAdapterModeEdge } from "../wifi/wifi-adapter-mode-events.ts";
 import { getAudioDevices } from "./audio.ts";
-import { getAudioMixActive, getAudioOffActive } from "./audio-mix-status.ts";
+import {
+	getActiveAudio,
+	getAudioMixActive,
+	getAudioOffActive,
+} from "./audio-mix-status.ts";
+import { autoAudioStatus } from "./auto-audio.ts";
 import { getLastCapabilities, getSupportedTransports } from "./capabilities.ts";
 import { isCompositionSupported } from "./composition.ts";
 import { noteBitratePreferenceWrite, validateBitrate } from "./encoder.ts";
@@ -120,6 +125,8 @@ export function updateStatus(status: boolean) {
 			is_streaming: isStreaming,
 			audio_mix_active: getAudioMixActive(),
 			audio_off_active: getAudioOffActive(),
+			active_audio: getActiveAudio(),
+			...autoAudioStatus(),
 		});
 
 		return true;

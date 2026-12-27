@@ -73,9 +73,21 @@ local cleanup finishes. An old Stop never targets the new stream. See
 **Audio input backend [EXISTS; hardware qualification owed].** Capable engines
 can receive saved inputs and tracks, with gain, mute and delay updates while a
 mix session runs. The single-source default retains its existing engine path.
-The Audio card shows a strip per input on such engines. See the
+Live uses the inputs the engine accepted and the values it confirmed,
+not later choices saved for the next Start. See the
 [audio input contract](apps/backend/docs/agents/streaming-rpc-procedures.md#audio-inputs-exists)
 and the [mixer contract](docs/agents/live-screen.md#the-audio-cards-mixer-exists).
+
+**USB camera audio [EXISTS].** On a pipeline that supports audio, a new
+Start with Auto and no mix inputs can wait up to four seconds if the listed
+camera has no unique microphone match. Only a current match on the same
+USB device qualifies. Start refuses a late match it can no longer verify
+before dispatch. Retries share that window. Stop cancels the lookup.
+The limit covers the lookup, not the whole Start. Without a match, this
+Start sends neither a device nor an audio mode. That differs from choosing
+**No audio** (`mode: "none"`). A saved mix skips this wait and can run
+without a camera mic. See the
+[Auto audio contract](apps/backend/docs/agents/auto-audio-same-physical-device-only.md).
 
 **Destination navigation [EXISTS].** The desktop rail and mobile dock accept
 successive destinations without a wall-clock throttle, including in e-ink mode.
@@ -524,7 +536,7 @@ CeraUI/
 
 The app is organized into three primary destinations:
 
-- **Live** — a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker, with a single "Codec & delay" affordance owning all audio configuration. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network — no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/unknown/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
+- **Live**: a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker. The Audio card includes "Codec & delay" alongside source selection and, on supported engines, a mixer. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network; no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/unknown/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
 - **Network** — connectivity overview. Bonded link status, WiFi networks (connect/disconnect/forget), cellular modems (APN, roaming, network type), Ethernet interfaces, hotspot configuration, and provider-aware Bluetooth controls. PipeWire images never try to start the retired BlueALSA unit, and a connected Bluetooth microphone is offered only when the installed provider agrees with the selected audio backend. Newly attached cellular hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence retains a non-actionable “Not controllable” row; descriptor-only guesses disappear and stay retired while attached, including across monitor restarts. Bluetooth descriptors never qualify by shape alone: wireless admission requires the full RNDIS triplet `e00103`, and `ID_MM_DEVICE_IGNORE=1` always excludes the device. Successful SIM PIN, PUK, and PIN2 unlocks update the affected modem row immediately over the existing push channel, without a page reload. Calm info/warning bands surface interface-topology issues without ever blocking a connection: a same-subnet notice when two bonded links deliberately share a subnet (normal for policy-routed bonding), and a policy-route warning if a bonded WiFi/modem link is missing its expected routing table.
 - **Settings**: system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. [Software Updates](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) groups system and kernel checks in the footer and keeps package refresh separate. Preflight refusals report their reason and clear the progress overlay. The post-acceptance silent-return gap is recorded in [D8 Known gaps](docs/agents/the-device-update-system.md), item (c).
 

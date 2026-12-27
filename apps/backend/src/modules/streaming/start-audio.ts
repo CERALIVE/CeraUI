@@ -1,16 +1,19 @@
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
+import { AUTO_CAMERA_AUDIO_WAIT_MS } from "../../helpers/timing-constants.ts";
 import { getConfig } from "../config.ts";
 import type { ArmedStreamConfig } from "./armed-stream-marker.ts";
 import {
 	type AudioIdentityEvidence,
 	audioAddressForEvidence,
 	audioIdentitySuccessor,
+	getAudioDevices,
 	liveAudioIdentityEvidence,
 	NO_AUDIO_ID,
 	refreshBluetoothAudioDevices,
 } from "./audio.ts";
 import {
 	audioInputEngineId,
+	audioPickerRoutes,
 	effectiveAudioInputs,
 	projectLaunchAudioInputs,
 } from "./audio-inputs.ts";
@@ -37,6 +40,7 @@ interface StartAudioRequest {
 }
 
 export interface StartAudio {
+	readonly cameraAudioDeadline: () => number;
 	/**
 	 * The audio configuration the Start was pressed with, for every launch of it. A
 	 * known microphone keeps its accepted key until the launch resolves its identity.
@@ -87,6 +91,17 @@ export function acceptStartAudio(
 	});
 	const audioEvidence = new Map<string, AudioIdentityEvidence>();
 	const roster = recordedEvidence ?? liveAudioIdentityEvidence();
+	// A legacy mix can carry an engine selector. Bind it at the press so
+	// readdressing and recovery use the same evidence as a picker-key Start.
+	if (pressed.audio_inputs?.length && !recordedEvidence) {
+		const routes = audioPickerRoutes();
+		const keys = getAudioDevices();
+		for (const input of pressed.audio_inputs) {
+			if (Object.hasOwn(keys, input.id)) continue;
+			const row = routes.get(input.id);
+			if (row) input.id = row.id;
+		}
+	}
 	for (const id of [
 		pressed.asrc,
 		...(pressed.audio_inputs?.map(({ id }) => id) ?? []),
@@ -97,7 +112,11 @@ export function acceptStartAudio(
 	}
 	const legacySuccessor = (id: string) =>
 		audioEvidence.has(id) ? undefined : audioIdentitySuccessor(id);
+	// Physical retries of one press share the first unresolved lookup's deadline.
+	let deadline: number | undefined;
 	const startAudio: StartAudio = {
+		cameraAudioDeadline: () =>
+			(deadline ??= performance.now() + AUTO_CAMERA_AUDIO_WAIT_MS),
 		audioEvidence,
 		get config() {
 			const { asrc, audio_inputs } = pressed;

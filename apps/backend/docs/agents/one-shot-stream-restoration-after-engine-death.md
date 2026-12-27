@@ -65,6 +65,14 @@ config snapshot plus the current `boot_id`, and nothing else that matters.
   the recorded launch audio can be read back when the same boot and the producer's
   reserved Start UUID match the adopted stream. The UUID is separate from the
   diagnostic `session_id` counter and does not change the restore/adopt decision.
+- **An unmatched camera microphone stays unmatched.** The private `auto_audio`
+  record keeps the camera decision and any ambiguous candidates. With no
+  match, the marker carries the valid `Auto` pick for admission, but dispatch
+  omits the primary device again. A later match cannot add a microphone to
+  a silent stream or to its recorded mix. Explicit `No audio` still uses
+  `mode: "none"`. A verified microphone keeps its physical identity and
+  follows its proven address. An acknowledged live switch clears the old
+  Auto decision. Older markers without the field retain their prior meaning.
 - **A restoration is a Start like the others.** `restoredStartAudio` builds its
   snapshot from the marker, `validateConfig` and `startStream` take it, and the launch
   runs inside `whileInFlight`: an absent microphone is waited for, a re-enumerated one

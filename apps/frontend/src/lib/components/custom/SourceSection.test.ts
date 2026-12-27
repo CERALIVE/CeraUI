@@ -1903,11 +1903,30 @@ describe("SourceSection — Auto resolved preview (T6)", () => {
 			container.querySelector('[data-testid="audio-no-same-device"]'),
 		).not.toBeNull();
 		expect(
+			container
+				.querySelector('[data-testid="audio-no-same-device"]')
+				?.textContent?.trim(),
+		).toBe("Current audio source unconfirmed");
+		expect(
 			container.querySelector('[data-testid="audio-source-auto-resolved"]'),
 		).toBeNull();
 		expect(
 			container.querySelector('[data-testid="audio-same-device-candidates"]'),
 		).toBeNull();
+	});
+
+	it("hides the idle Auto warning while the picker shows a manual choice", () => {
+		const { getByTestId, queryByTestId } = mount({
+			config: { asrc: AUDIO_SOURCE_AUTO },
+			selectedAudioSource: "Other",
+			audioSources: ["Other", "No audio"],
+			audioStatus: {
+				resolved_asrc: null,
+				resolved_asrc_reason: "no-same-device-audio",
+			},
+		});
+		expect(getByTestId("audio-source-select").textContent).toContain("Other");
+		expect(queryByTestId("audio-no-same-device")).toBeNull();
 	});
 
 	// W4A4-F1: the HDMI-RX audio card enumerates but owns no capture PCM, so Auto

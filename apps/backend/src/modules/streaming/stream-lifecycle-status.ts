@@ -1,5 +1,7 @@
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { broadcastMsg } from "../ui/websocket-server.ts";
+import { getActiveAudio } from "./audio-mix-status.ts";
+import { clearAutoAudioStatus } from "./auto-audio.ts";
 import * as intent from "./operator-stop-intent.ts";
 import { currentLaunchProof } from "./stream-launch-guard.ts";
 import type { StreamProfile } from "./stream-profile.ts";
@@ -136,6 +138,8 @@ export function updateStreamLifecycleState(
 	// A device that never speaks lifecycle authority never sends the field.
 	broadcastMsg("status", {
 		stream_lifecycle: getStreamLifecycleState(),
+		active_audio: getActiveAudio(),
+		...((state === "starting" || state === "idle") && clearAutoAudioStatus()),
 		...(authority || changed ? { stop_authority: authority } : {}),
 	});
 }

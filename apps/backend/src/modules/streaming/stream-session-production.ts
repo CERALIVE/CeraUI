@@ -16,6 +16,7 @@ import {
 	noteStreamStopped,
 } from "./armed-stream-marker.ts";
 import { asrcProbeRemainingMs } from "./audio.ts";
+import { refreshResolvedAsrcPreview } from "./auto-audio.ts";
 import {
 	broadcastConfigChangePhase,
 	changeEngineRuntimeConfig,
@@ -100,6 +101,7 @@ export const streamSessionProductionDeps: StreamSessionOrchestratorDeps = {
 	createAttemptId: newAttemptId,
 	setStreamingStatus: (streaming) => {
 		if (updateStatus(streaming) && !streaming) broadcastHealthIfChanged();
+		if (!streaming) refreshResolvedAsrcPreview();
 	},
 	noteStopHandback: noteStreamStopHandback,
 	clearStopOutcome: clearStreamStopOutcome,

@@ -58,6 +58,8 @@ import {
 	isExternalAudioSource,
 	resolveAudioSourceList,
 	resolvedAudioLabel,
+	runningAudioLabel,
+	runningAudioSource,
 } from '$lib/streaming/sourceSummary';
 import { pipelinesFromSources } from '$lib/streaming/sources-view-model';
 import AudioDialogContent from './audio/AudioDialogContent.svelte';
@@ -78,6 +80,7 @@ interface Props {
 	open?: boolean;
 	/** Effective current values (override-or-config) seeded into the draft on open. */
 	audioSource?: string;
+	liveSourceLabel?: string;
 	audioCodec?: AudioCodec;
 	audioDelay?: number;
 	/**
@@ -117,6 +120,7 @@ interface Props {
 let {
 	open = $bindable(false),
 	audioSource,
+	liveSourceLabel,
 	audioCodec,
 	audioDelay,
 	effectivePipeline,
@@ -323,14 +327,20 @@ const t = resolveMessageKey;
 const resolvedAudio = $derived(
 	resolvedAudioLabel({ asrc: activeAudioSource }, getStatus(), audioSourceEntries, t),
 );
+const runningAudio = $derived.by(() => {
+	if (!live?.streaming || hostAdapter) return undefined;
+	if (!live.enabled) return m['settings.audioDelayLive.unconfirmedSource']();
+	return liveSourceLabel ?? runningAudioLabel(getStatus(), t);
+});
 
 // READ-ONLY label for the active audio source: the embedded-stream state, the
 // resolved "Auto → device" preview, an em-dash for an unresolved Auto (old
 // backend), the resolved device/pseudo-source label, or a calm "none" fallback
 // when `asrc` is absent (federation tolerance).
 const activeAudioSourceLabel = $derived.by(() => {
-	const liveSourceLabel = live?.sourceLabel(activeAudioSource);
-	if (liveSourceLabel !== undefined) return liveSourceLabel;
+	if (runningAudio !== undefined) return runningAudio;
+	const fallback = live?.sourceLabel(activeAudioSource);
+	if (fallback !== undefined) return fallback;
 	// An explicit "No audio" sends nothing, so it outranks the source's own sound.
 	if (
 		activeAudioSource !== AUDIO_SOURCE_NO_AUDIO &&
@@ -350,11 +360,11 @@ const codecTriggerLabel = $derived(
 
 // The active entry backs the read-only detail tooltip and the External badge.
 // Both are informational: there is NO rename affordance anywhere in this dialog.
-const activeAudioEntry = $derived(
-	live?.hidesSource(activeAudioSource)
-		? undefined
-		: audioSourceEntries.find((entry) => entry.id === activeAudioSource),
-);
+const activeAudioEntry = $derived.by(() => {
+	if (live?.streaming && !hostAdapter)
+		return live.enabled ? runningAudioSource(getStatus()) : undefined;
+	return audioSourceEntries.find((entry) => entry.id === activeAudioSource);
+});
 const activeAudioSourceDetail = $derived(activeAudioEntry?.detail);
 const activeAudioSourceExternal = $derived(
 	!audioEmbeddedActive &&
@@ -422,6 +432,8 @@ function updateDelay(value: number): void {
 				}
 			: undefined}
 		{audioEmbeddedComingSoon}
+		audioPreferenceOnly={live?.enabled && runningAudio === undefined &&
+			live.sourceLabel(activeAudioSource) === undefined && !audioEmbeddedActive}
 		{activeAudioSourceLabel}
 		{activeAudioSourceDetail}
 		{activeAudioSourceExternal}

@@ -523,6 +523,8 @@ export function warnIfConfiguredAudioSourceUnavailable(
 // broadcast instead of falling back to the bare asrc key.
 let lastAudioDisplays = new Map<string, AudioDeviceDisplay>();
 let lastAudioIdentities = new Map<string, AudioDeviceIdentity>();
+let displayedRoster: ReturnType<typeof getEngineAudioDevices> | undefined;
+let cardLongnames = new Map<string, string>();
 
 // asrc wire key → stable hardware identity, for every card seen this process
 // lifetime. MONOTONIC on purpose (the mirror of `lastEngineVideoDevices` in
@@ -809,34 +811,47 @@ function addAudioCardById(list: Record<string, string>, id: string) {
 // The `/proc/asound/cards` read is isRealDevice()-gated and degrades to an empty
 // longname map — `readTextFile` swallows read errors and `parseAsoundCards` never
 // throws, so a garbled/absent/unreadable file never breaks the audio broadcast.
-async function resolveAudioDisplaysForTick(
-	devices: Record<string, string>,
-): Promise<Map<string, AudioDeviceDisplay>> {
+async function readCardLongnames(): Promise<Map<string, string>> {
 	let longnames = new Map<string, string>();
 	if (await isRealDevice()) {
 		const text = await readTextFile(PROC_ASOUND_CARDS);
 		if (text !== undefined) longnames = parseAsoundCards(text);
 	}
-	return resolveAudioDisplays(
-		devices,
-		getEngineAudioDevices(),
-		longnames,
-		cardAliases,
-	);
+	return longnames;
 }
 
 /** Re-resolve every audio label/detail and push the `status` audio surface. */
 export async function broadcastAudioSources(
 	current: () => boolean = () => true,
 ): Promise<void> {
-	const displays = await resolveAudioDisplaysForTick(getAudioDevices());
-	// A caller torn down while the displays resolved commits and sends nothing.
-	if (!current()) return;
+	const scan = scannedAudioCards;
+	const longnames = await readCardLongnames();
+	if (!current() || scan !== scannedAudioCards) return;
+	cardLongnames = longnames;
+	publishAudioSources();
+}
+
+// A successful list wakes Start before its asynchronous display refresh.
+// Join the accepted rows synchronously while dispatch still owns them. Never
+// extend the lookup's permission to accept late replies past Stop or expiry.
+export function audioSourcesAtDispatch(): AudioSource[] {
+	const roster = getObservedEngineAudioDevices();
+	if (roster && roster !== displayedRoster) return publishAudioSources();
+	return deriveAudioSources();
+}
+
+function publishAudioSources(): AudioSource[] {
 	const devices = getAudioDevices();
-	lastAudioDisplays = displays;
+	displayedRoster = getEngineAudioDevices();
+	lastAudioDisplays = resolveAudioDisplays(
+		devices,
+		displayedRoster,
+		cardLongnames,
+		cardAliases,
+	);
 	lastAudioIdentities = resolveAudioIdentities(
 		devices,
-		getEngineAudioDevices(),
+		displayedRoster,
 		cardAliases,
 	);
 	if (getObservedEngineAudioDevices() !== undefined) rememberAudioIdentities();
@@ -850,6 +865,7 @@ export async function broadcastAudioSources(
 		audio_sources,
 		audio_mix_excluded: excludedAudioInputs(getConfig(), audio_sources),
 	});
+	return audio_sources;
 }
 
 /**
@@ -962,6 +978,8 @@ export async function updateAudioDevices(dir?: string) {
 	cardAliases = aliases;
 
 	scannedAudioCards = sortedList;
+	cardLongnames = new Map();
+	displayedRoster = undefined;
 	scannedCaptureCardIds = captureCards;
 	scannedUsbModels = usbModels;
 	composeAudioDevices();

@@ -29,6 +29,7 @@ import {
 	getRelays,
 	setRelaysCacheMock,
 } from "../modules/remote/remote-relays.ts";
+import type { LaunchedAudioSources } from "../modules/streaming/audio-inputs.ts";
 import { resetAudioNamingDiagnostics } from "../modules/streaming/audio-naming.ts";
 import { broadcastMsg } from "../modules/ui/websocket-server.ts";
 import type { EngineAudioToken } from "./engine-audio-tokens.ts";
@@ -97,6 +98,8 @@ export type {
 export interface MockState {
 	initialized: boolean;
 	engineStart: StartParams | null;
+	engineAudioSources: LaunchedAudioSources;
+	engineKnownGoodAudioSources: LaunchedAudioSources;
 	engineCompositionPrimaryInputId: string | null;
 	engineKnownGood: StartParams | null;
 	engineKnownGoodCandidate: StartParams | null;
@@ -174,6 +177,8 @@ export interface MockState {
 const mockState: MockState = {
 	initialized: false,
 	engineStart: null,
+	engineAudioSources: undefined,
+	engineKnownGoodAudioSources: undefined,
 	engineCompositionPrimaryInputId: null,
 	engineKnownGood: null,
 	engineKnownGoodCandidate: null,
@@ -282,6 +287,8 @@ export function initMockService(scenarioName?: string): void {
 	mockState.relayValidateFault = null;
 	mockState.capabilityOverride = null;
 	mockState.engineStart = null;
+	mockState.engineAudioSources = undefined;
+	mockState.engineKnownGoodAudioSources = undefined;
 	mockState.engineCompositionPrimaryInputId = null;
 	mockState.engineKnownGood = null;
 	mockState.engineKnownGoodCandidate = null;
@@ -657,6 +664,7 @@ export function setStreamingState(isActive: boolean): void {
 	} else {
 		mockState.streaming.connectedRelays = 0;
 		mockState.engineStart = null;
+		mockState.engineAudioSources = undefined;
 		mockState.engineCompositionPrimaryInputId = null;
 		mockState.engineKnownGoodCandidate = null;
 	}
@@ -724,6 +732,8 @@ function clearMockTimers(): void {
 export function stopMockService(): void {
 	clearMockTimers();
 	mockState.engineStart = null;
+	mockState.engineAudioSources = undefined;
+	mockState.engineKnownGoodAudioSources = undefined;
 	mockState.engineCompositionPrimaryInputId = null;
 	mockState.engineKnownGood = null;
 	mockState.engineKnownGoodCandidate = null;
