@@ -558,6 +558,16 @@ must keep that ABI.
   audio recovery. Proactive routing-loss checks and new recovery actions
   belong to row 9 of the Live audio plan.
 
+- For both `unplugged` and `other_source`, Remove sends the public `id`,
+  `include: false` and the `removal_revision` from the displayed exclusion.
+  The device checks that the same saved membership still owns that revision.
+  A new revision replaces the button. An unrelated refresh keeps it pending.
+  If the exclusion changes or disappears, its pending choice and refusal no
+  longer apply to the next input using that ID. Never retry without the
+  revision. A malformed revision disables Remove. Older rows that omit it
+  keep the legacy `{id, include: false}` request, as does switching off an
+  available input. Those bare requests do not carry a membership check.
+
 - `AudioMixer` (`audio-mixer`) renders only when the capabilities carry
   `audio_mix`; without it the idle `audio-card` is today's picker and meter and
   the live screen has no `audio-card`. Idle, it sits in `audio-card` under
@@ -633,6 +643,16 @@ must keep that ABI.
   not the engine selector (`hw:CARD=Pocket`). Embedded audio uses the source
   ID. If a device selector has no unique picker row, `audio_mix_active` can
   still be true but `active_audio` is null. Show the mix without live edits.
+- In a confirmed live mix, a supplied device row names its input. A rowless
+  `rtmp` or `srt` input is **Embedded audio**. Other rowless inputs stay
+  unconfirmed. The embedded label alone does not mean **Main input**.
+  Show that badge for embedded audio only when `active_audio.source` is
+  null, `audio_off_active` is false and `active_audio.embedded_primary_id`
+  names the sole admitted gateway input, whose `source` must also be null.
+  A matching device primary takes precedence. Conflicting or duplicate
+  inputs cannot prove an embedded Main. Do not offer edits for a repeated ID.
+  A replacement `active_audio` object without the field clears the badge.
+  Never infer the role from order, track, idle preview or a later saved pick.
 - An audio picker change first sends `setConfig({ asrc, audio_pick: true })`.
   The backend decides the membership in the same synchronous write, against its
   own current saved mix and current main input (Auto's resolution included):
@@ -660,8 +680,8 @@ must keep that ABI.
   out (`include`). The client never sends a whole `audio_inputs` array: the
   device composes each delta on its own current saved mix in one synchronous
   write (main input first, `audio_inputs` cleared once only the main input is
-  left at its defaults), so edits and picks from several tabs never drop one
-  another. An unanswered edit shows as the choice for that input and control.
+  left at its defaults). An unanswered edit shows as the choice for that
+  input and control.
   A subsequent click starts from that choice, even before a reply. Only the
   latest reply for the control settles it: a success shows the applied value
   unless a newer broadcast changed or cleared that field, and a refusal

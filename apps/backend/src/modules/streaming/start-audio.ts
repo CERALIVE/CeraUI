@@ -6,15 +6,14 @@ import {
 	type AudioIdentityEvidence,
 	audioAddressForEvidence,
 	audioIdentitySuccessor,
-	getAudioDevices,
 	liveAudioIdentityEvidence,
 	NO_AUDIO_ID,
 	refreshBluetoothAudioDevices,
 } from "./audio.ts";
 import {
 	audioInputEngineId,
-	audioPickerRoutes,
 	effectiveAudioInputs,
+	launchPickerInputs,
 	projectLaunchAudioInputs,
 } from "./audio-inputs.ts";
 import { getLastCapabilities } from "./capabilities.ts";
@@ -24,9 +23,48 @@ const audioSaves = { asrc: 0, audio_inputs: 0, acodec: 0, delay: 0 };
 type SavedAudioField = keyof typeof audioSaves;
 type StartAudioField = SavedAudioField | "audio_backend";
 
+const pendingMixValues = new Set<{ id: string; current: boolean }>();
+
+/** Removal ends this membership even if the same key is added back before
+ * the live reply. Only outstanding writes need to remember that boundary. */
+export function captureMixPreference(id: string) {
+	const pending = { id, current: true };
+	pendingMixValues.add(pending);
+	return {
+		current: () => pending.current,
+		[Symbol.dispose]() {
+			pendingMixValues.delete(pending);
+		},
+	};
+}
+
+/** Membership and tracks are next-start routing, not edits to the gain,
+ * mute or delay of surviving inputs. */
+export function noteMixRoutingSaved(
+	previous: RuntimeConfig,
+	next: RuntimeConfig,
+): void {
+	audioSaves.audio_inputs++;
+	if (!pendingMixValues.size) return;
+	// A routing delta may materialize a primary that already belonged to the mix.
+	const before = effectiveAudioInputs(previous);
+	const after = effectiveAudioInputs(next);
+	for (const pending of pendingMixValues) {
+		const member = (input: { id: string }) => input.id === pending.id;
+		if (!!before?.some(member) !== !!after?.some(member))
+			pending.current = false;
+	}
+}
+
 /** The operator saved an audio choice; repeating the saved value counts too. */
-export function noteAudioSaved(field: SavedAudioField): void {
+export function noteAudioSaved(
+	field: SavedAudioField,
+	origin: "preference" | "live" = "preference",
+): void {
 	audioSaves[field] += 1;
+	// A live echo supersedes a pending Start's save, not sibling live edits.
+	if (field === "audio_inputs" && origin === "preference")
+		for (const pending of pendingMixValues) pending.current = false;
 }
 
 type StartAudioConfig = {
@@ -78,12 +116,15 @@ export function acceptStartAudio(
 ): StartAudio {
 	const savedAsrc = saved.asrc;
 	const saves = { ...audioSaves };
+	const requestedMix =
+		request.audio_inputs === undefined
+			? saved.audio_inputs
+			: (request.audio_inputs ?? undefined);
 	const pressed: StartAudioConfig = structuredClone({
 		asrc: request.asrc ?? savedAsrc,
-		audio_inputs:
-			request.audio_inputs === undefined
-				? saved.audio_inputs
-				: (request.audio_inputs ?? undefined),
+		audio_inputs: recordedEvidence
+			? requestedMix
+			: launchPickerInputs(requestedMix),
 		// `validateConfig` refuses a codec outside the enum.
 		acodec: (request.acodec ?? saved.acodec) as RuntimeConfig["acodec"],
 		delay: request.delay ?? saved.delay,
@@ -91,17 +132,6 @@ export function acceptStartAudio(
 	});
 	const audioEvidence = new Map<string, AudioIdentityEvidence>();
 	const roster = recordedEvidence ?? liveAudioIdentityEvidence();
-	// A legacy mix can carry an engine selector. Bind it at the press so
-	// readdressing and recovery use the same evidence as a picker-key Start.
-	if (pressed.audio_inputs?.length && !recordedEvidence) {
-		const routes = audioPickerRoutes();
-		const keys = getAudioDevices();
-		for (const input of pressed.audio_inputs) {
-			if (Object.hasOwn(keys, input.id)) continue;
-			const row = routes.get(input.id);
-			if (row) input.id = row.id;
-		}
-	}
 	for (const id of [
 		pressed.asrc,
 		...(pressed.audio_inputs?.map(({ id }) => id) ?? []),

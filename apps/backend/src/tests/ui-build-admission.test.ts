@@ -138,6 +138,10 @@ const GATED: ReadonlyArray<readonly [path: string, input: unknown]> = [
 	["streaming.setConfig", { video_codec: null }],
 	["streaming.setSourceVisibility", { hide_test_pattern: true }],
 	["streaming.setAudioMix", { id: "usb-a", mute: true }],
+	[
+		"streaming.setAudioMix",
+		{ id: "usb-a", include: false, removal_revision: "prior" },
+	],
 	["streaming.switchInput", { input_id: "/dev/video0" }],
 	["streaming.switchAudio", { audio_input_id: "audio:usb-a" }],
 	["streaming.reloadAudioDelay", { delay_ms: 100 }],

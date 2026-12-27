@@ -297,14 +297,33 @@ export function audioMixWithPrimary(
 	];
 }
 
-export const setAudioMixInputSchema = audioMixUpdateSchema.omit({ input_id: true }).extend({
-	id: z.string(),
-	delay_ms: z.number().optional(),
-	// One strip's membership or track edit; the device composes it on its own saved
-	// mix, and it applies at the next start.
-	include: z.boolean().optional(),
-	track: z.object({ number: z.number().int(), on: z.boolean() }).optional(),
-});
+export const audioRemovalRevisionSchema = z
+	.string()
+	.min(1)
+	.max(128)
+	.regex(/^[A-Za-z0-9_-]+$/);
+
+export const setAudioMixInputSchema = audioMixUpdateSchema
+	.omit({ input_id: true })
+	.extend({
+		id: z.string(),
+		delay_ms: z.number().optional(),
+		// One strip's membership or track edit; the device composes it on its own saved
+		// mix, and it applies at the next start.
+		include: z.boolean().optional(),
+		track: z.object({ number: z.number().int(), on: z.boolean() }).optional(),
+		removal_revision: audioRemovalRevisionSchema.exactOptional(),
+	})
+	.refine(
+		(input) =>
+			input.removal_revision === undefined ||
+			(input.include === false &&
+				!Object.hasOwn(input, 'track') &&
+				!Object.hasOwn(input, 'gain_db') &&
+				!Object.hasOwn(input, 'mute') &&
+				!Object.hasOwn(input, 'delay_ms')),
+		{ path: ['removal_revision'], message: 'A removal revision requires include:false alone' },
+	);
 export const setAudioMixOutputSchema = z.object({
 	success: z.boolean(),
 	applied: audioMixStateSchema.omit({ input_id: true }).extend({ id: z.string() }).optional(),

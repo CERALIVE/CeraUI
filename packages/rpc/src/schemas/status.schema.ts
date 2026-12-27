@@ -14,8 +14,10 @@ import { modemListSchema } from './modems.schema';
 import { uplinkKindSchema } from './network.schema';
 import {
 	audioInputSettingSchema,
+	audioRemovalRevisionSchema,
 	audioSourceSchema,
 	previewEncodeModeSchema,
+	requiresGatewaySchema,
 } from './streaming.schema';
 import { lifecycleStateSchema } from './streaming-lifecycle.schema';
 import {
@@ -74,6 +76,7 @@ const audioMixExcludedInputSchema = z.object({
 	id: z.string(),
 	label: z.string(),
 	reason: z.enum(['unplugged', 'other_source']),
+	removal_revision: audioRemovalRevisionSchema.exactOptional(),
 });
 export type AudioMixExcludedInput = z.infer<typeof audioMixExcludedInputSchema>;
 
@@ -111,6 +114,7 @@ export const statusMessageSchema = z.object({
 	active_audio: z
 		.object({
 			source: audioSourceSchema.nullable(),
+			embedded_primary_id: requiresGatewaySchema.optional(),
 			inputs: z
 				.array(audioInputSettingSchema.extend({ source: audioSourceSchema.nullable() }))
 				.nullable(),

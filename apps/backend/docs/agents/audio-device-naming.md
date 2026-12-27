@@ -2,6 +2,13 @@
 
 ## AUDIO-DEVICE NAMING [EXISTS]
 
+Embedded RTMP and SRT mix inputs use the gateway ID, not a microphone
+row. Only a confirmed launch that selected the admitted embedded input
+as Main supplies `active_audio.embedded_primary_id`. A missing manual mic
+can leave the same input first on Track 1 without making it Main. Later
+picker changes do not change that role. See `tests/audio-inputs.test.ts`
+and `tests/no-audio-mock-start.test.ts`.
+
 Stream launch and restoration do not treat the display cache as device proof.
 A new ALSA scan invalidates the previous roster for launch, including rows
 whose addresses still exist. Launch checks that a physical token was unique

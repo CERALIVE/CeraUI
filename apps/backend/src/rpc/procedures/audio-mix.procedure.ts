@@ -11,6 +11,8 @@ import { getConfig, saveConfig } from "../../modules/config.ts";
 import {
 	changedAudioInputs,
 	effectiveAudioInputs,
+	excludedAudioInputs,
+	launchPickerInputs,
 	primaryAudioInputId,
 	storedAudioInputs,
 	validateAudioInputs,
@@ -22,7 +24,11 @@ import {
 	getAudioMixInputs,
 } from "../../modules/streaming/audio-mix-status.ts";
 import { cerastreamBackend } from "../../modules/streaming/cerastream-backend.ts";
-import { noteAudioSaved } from "../../modules/streaming/start-audio.ts";
+import {
+	captureMixPreference,
+	noteAudioSaved,
+	noteMixRoutingSaved,
+} from "../../modules/streaming/start-audio.ts";
 import { captureLiveWriteFence } from "../../modules/streaming/stream-session-orchestrator.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
 import { broadcastConfig } from "../config-broadcast.ts";
@@ -36,14 +42,31 @@ export const setAudioMixProcedure = os
 	.use(uiBuildMiddleware)
 	.input(setAudioMixInputSchema)
 	.output(setAudioMixOutputSchema)
-	.handler(async ({ input: { id, include, track, ...update } }) => {
+	.handler(async ({ input }) => {
+		const { id, include, track, removal_revision, ...update } = input;
 		const config = getConfig();
+		// A queued Remove must still name the excluded saved member, not
+		// a new switch that happens to have the same public key.
+		if (removal_revision !== undefined) {
+			const matches = excludedAudioInputs(config).filter(
+				(row) => row.id === id,
+			);
+			if (
+				matches.length !== 1 ||
+				matches[0]?.removal_revision !== removal_revision
+			)
+				return { success: false, error: "audio_input_stale" };
+		}
+		const selection = {
+			...config,
+			audio_inputs: launchPickerInputs(config.audio_inputs),
+		};
 		// Composed and written in this synchronous stretch, so edits serialize.
 		if (include !== undefined || track !== undefined) {
-			const changed = changedAudioInputs(config, id, { include, track });
+			const changed = changedAudioInputs(selection, id, { include, track });
 			if ("error" in changed) return { success: false, error: changed.error };
 			config.audio_inputs = storedAudioInputs(changed.inputs, config);
-			noteAudioSaved("audio_inputs");
+			noteMixRoutingSaved(selection, config);
 			saveConfig();
 			broadcastConfig(config);
 			const entry = changed.inputs.find((input) => input.id === id);
@@ -66,7 +89,7 @@ export const setAudioMixProcedure = os
 		const running = getAudioMixInputs()?.find((input) => input.id === id);
 		const primary = primaryAudioInputId(config);
 		const saved =
-			effectiveAudioInputs(config) ??
+			effectiveAudioInputs(selection) ??
 			(primary === undefined
 				? []
 				: [
@@ -90,6 +113,7 @@ export const setAudioMixProcedure = os
 		if (error !== undefined) return { success: false, error };
 		if (live && running) {
 			const ownsWrite = captureLiveWriteFence();
+			using preference = captureMixPreference(id);
 			const params = { inputs: [{ input_id: running.input_id, ...update }] };
 			try {
 				const result = shouldUseMocks()
@@ -112,6 +136,19 @@ export const setAudioMixProcedure = os
 					delay_ms: state.delay_ms,
 				};
 				broadcastMsg("status", { active_audio: getActiveAudio() });
+				// A reply can reach this handler after another application. Save
+				// only the state still owned by this leg and next-start choice.
+				const current = getAudioMixInputs()?.find((input) => input.id === id);
+				if (
+					config !== getConfig() ||
+					!preference.current() ||
+					current?.input_id !== state.input_id ||
+					(current.gain_db ?? 0) !== state.gain_db ||
+					(current.mute ?? false) !== state.mute ||
+					(current.delay_ms ?? 0) !== state.delay_ms ||
+					("canSave" in running && !running.canSave())
+				)
+					return { success: true, applied, applies_next_start: false };
 			} catch (error) {
 				if (!(error instanceof CerastreamRpcError)) throw error;
 				return {
@@ -125,17 +162,28 @@ export const setAudioMixProcedure = os
 				};
 			}
 		}
-		const next = (live ? (effectiveAudioInputs(getConfig()) ?? []) : saved).map(
-			(input) => (input.id === id ? { ...input, ...applied } : input),
+		const latest = live
+			? (effectiveAudioInputs({
+					...config,
+					audio_inputs: launchPickerInputs(config.audio_inputs),
+				}) ?? [])
+			: saved;
+		if (live && !latest.some((input) => input.id === id))
+			return { success: true, applied, applies_next_start: false };
+		const next = latest.map((input) =>
+			input.id === id ? { ...input, ...applied } : input,
 		);
 		if (!live) {
-			const error = validateAudioInputs(next, config, { id, valuesOnly: true });
+			const error = validateAudioInputs(next, selection, {
+				id,
+				valuesOnly: true,
+			});
 			if (error !== undefined) return { success: false, error };
 		}
 		// A pending membership/track edit stays pending; a live write changes values only.
 		if (!live || config.audio_inputs !== undefined) {
 			config.audio_inputs = storedAudioInputs(next, config);
-			noteAudioSaved("audio_inputs");
+			noteAudioSaved("audio_inputs", live ? "live" : "preference");
 			saveConfig();
 			broadcastConfig(config);
 		}

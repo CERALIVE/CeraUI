@@ -221,6 +221,10 @@ production route, contract or procedure changes:
   rebuilds and rollback keep the identities of the request they restore.
   Stop clears the current snapshot. Device lists and saved settings are
   not evidence of a running mix.
+- An acknowledged live `switchAudio` withdraws the launch microphone and
+  Auto fields together. Clients receive `active_audio: null` until a new
+  admission supplies proof. Switching to silence updates recovery, not the
+  launch-time `audio_off_active` flag. A refused switch keeps the proof.
 - The `pocket3` scenario is `caps-full` plus a DJI Osmo Pocket 3 (`pocket3`)
   whose H.264 format offers Landscape and Portrait and whose MJPEG format is
   landscape only. A Start with `source_orientation` opens the mode the engine

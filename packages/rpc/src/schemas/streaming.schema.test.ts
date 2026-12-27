@@ -30,6 +30,7 @@ import {
 	pipelineSchema,
 	previewEncodeModeSchema,
 	type Resolution,
+	setAudioMixInputSchema,
 	streamingConfigInputSchema,
 	switchInputOutputSchema,
 	TRANSPORT_AUDIO_CODECS,
@@ -561,6 +562,59 @@ describe('pipelineSchema audio_kind + audioSourceSchema (Task 4)', () => {
 
 	test('audioSourceSchema rejects an unknown kind', () => {
 		expect(audioSourceSchema.safeParse({ id: 'x', kind: 'analog' }).success).toBe(false);
+	});
+});
+
+describe('streaming.setAudioMix exclusion removal', () => {
+	const id = 'Pocket';
+	const remove = { id, include: false };
+	const deltas = [
+		{ track: { number: 2, on: false } },
+		{ gain_db: 0 },
+		{ mute: false },
+		{ delay_ms: 0 },
+	];
+
+	test('preserves guarded Remove and ordinary controls without a revision', () => {
+		for (const input of [
+			remove,
+			{ id, include: true },
+			...deltas.map((delta) => ({ id, ...delta })),
+			{ ...remove, removal_revision: 'x' },
+			{ ...remove, removal_revision: 'Az_9-'.padEnd(128, '0') },
+		]) {
+			expect(setAudioMixInputSchema.parse(JSON.parse(JSON.stringify(input)))).toStrictEqual(input);
+		}
+	});
+
+	test('rejects malformed revisions rather than falling back to switch-off', () => {
+		const invalid = [null, false, 1, [], {}, '', ' r', 'r\n', 'r.', 'é', 'a'.repeat(129)];
+		for (const removal_revision of [undefined, ...invalid]) {
+			expect(setAudioMixInputSchema.safeParse({ ...remove, removal_revision }).success).toBe(false);
+		}
+	});
+
+	test.each(['track', 'gain_db', 'mute', 'delay_ms'])(
+		'rejects a present undefined %s on guarded Remove only',
+		(key) => {
+			const input = { ...remove, [key]: undefined };
+			expect(setAudioMixInputSchema.parse(input)).toStrictEqual(input);
+			const guarded = { ...input, removal_revision: 'r1' };
+			expect(setAudioMixInputSchema.safeParse(guarded).success).toBe(false);
+		},
+	);
+
+	test('requires id and include:false alone with a revision', () => {
+		for (const edit of [
+			{ id },
+			{ include: false },
+			{ id, include: true },
+			{ id, include: 'false' },
+			...deltas.map((delta) => ({ ...remove, ...delta })),
+		]) {
+			const input = { ...edit, removal_revision: 'r1' };
+			expect(setAudioMixInputSchema.safeParse(input).success).toBe(false);
+		}
 	});
 });
 

@@ -13,18 +13,53 @@
  * Every config save is followed by a check here, so a write that cleared a key
  * clients hold is published even when its writer broadcasts nothing.
  */
-import { CONFIG_CLEAR_EVENT } from "@ceraui/rpc/schemas";
+import {
+	type AudioInputSetting,
+	CONFIG_CLEAR_EVENT,
+} from "@ceraui/rpc/schemas";
 
 import type { RuntimeConfig } from "../helpers/config-schemas.ts";
 import { onConfigSave } from "../modules/config-save-listeners.ts";
-import { excludedAudioInputs } from "../modules/streaming/audio-inputs.ts";
+import {
+	excludedAudioInputs,
+	pickerAudioInputs,
+} from "../modules/streaming/audio-inputs.ts";
 import { compositionRevision } from "../modules/streaming/composition-revision.ts";
 import { broadcastMsg } from "./compat.ts";
 
 let sent = new Set<string>();
+const sentMixIds = new WeakMap<AudioInputSetting[], string[]>();
+
+// A previously unresolved selector can acquire a picker key on hotplug.
+// Existing tabs merge roster patches without fetching config again.
+export function refreshMixIds(config: RuntimeConfig): void {
+	const saved = config.audio_inputs;
+	if (!saved) return;
+	const previous = sentMixIds.get(saved);
+	if (!previous) return;
+	const current = pickerAudioInputs(saved);
+	if (current?.some(({ id }, index) => previous[index] !== id)) {
+		sentMixIds.set(
+			saved,
+			current.map(({ id }) => id),
+		);
+		broadcastConfig(config);
+	}
+}
 
 export function configMessage(config: RuntimeConfig) {
-	return { ...config, composition_revision: compositionRevision(config) };
+	const saved = config.audio_inputs;
+	const audio_inputs = pickerAudioInputs(saved);
+	if (saved && audio_inputs && !sentMixIds.has(saved))
+		sentMixIds.set(
+			saved,
+			audio_inputs.map(({ id }) => id),
+		);
+	return {
+		...config,
+		...(audio_inputs && { audio_inputs }),
+		composition_revision: compositionRevision(config),
+	};
 }
 
 function carried(config: object): Set<string> {

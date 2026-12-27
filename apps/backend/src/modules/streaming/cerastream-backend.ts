@@ -144,6 +144,7 @@ import {
 } from "./armed-stream-marker.ts";
 import { NO_AUDIO_ID } from "./audio.ts";
 import {
+	bindMixSave,
 	type LaunchedAudioSources,
 	launchAudioPlan,
 	launchedAudioSources,
@@ -853,6 +854,11 @@ function endsProfileRun(
 	);
 }
 
+type RunningMixInput = AudioInputConfig & {
+	id: string;
+	canSave: () => boolean;
+};
+
 export class CerastreamBackend implements StreamingBackend {
 	private readonly deps: CerastreamBackendDeps;
 	private readonly errorListeners: Array<BackendErrorListener> = [];
@@ -874,7 +880,7 @@ export class CerastreamBackend implements StreamingBackend {
 		| { client: CerastreamClient; loss: NonNullable<StopFacts["senderLoss"]> }
 		| undefined;
 	private active = false;
-	private audioMixInputs: Array<AudioInputConfig & { id: string }> | undefined;
+	private audioMixInputs: RunningMixInput[] | undefined;
 	private launchedSources: LaunchedAudioSources;
 	/** The delay the session runs with: one saved since is the next Start's. */
 	private runningDelay: number | undefined;
@@ -1234,7 +1240,10 @@ export class CerastreamBackend implements StreamingBackend {
 						audioMixInputs = publicMixInputs(
 							structuredClone(params.audio?.inputs),
 							launchedSources,
-						);
+						)?.map((input) => ({
+							...input,
+							canSave: bindMixSave(input.id, input.input_id),
+						}));
 						const bound =
 							attempt && this.boundStream?.id === attempt.attempt_id
 								? this.boundStream
@@ -2812,9 +2821,7 @@ export class CerastreamBackend implements StreamingBackend {
 			: undefined;
 	}
 
-	getAudioMixInputs():
-		| readonly (AudioInputConfig & { id: string })[]
-		| undefined {
+	getAudioMixInputs(): readonly RunningMixInput[] | undefined {
 		return this.active && this.client && this.telemetry?.streaming !== false
 			? this.audioMixInputs
 			: undefined;

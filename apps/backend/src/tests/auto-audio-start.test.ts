@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import type { SetAudioMixParams } from "@ceraui/cerastream";
-import { type StatusResponse, statusResponseSchema } from "@ceraui/rpc/schemas";
+import {
+	configMessageSchema,
+	type StatusResponse,
+	setAudioMixOutputSchema,
+	statusResponseSchema,
+} from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
-import { getConfig } from "../modules/config.ts";
+import { getConfig, getConfigFilePath, saveConfig } from "../modules/config.ts";
+import {
+	handleSetProfile,
+	resetSetProfile,
+} from "../modules/remote-control/set-profile.ts";
+import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
 import {
 	pinnedLaunchedAudio,
 	readArmedStreamMarker,
@@ -23,15 +33,19 @@ import {
 	retireLostStreamSession,
 } from "../modules/streaming/stream-session-orchestrator.ts";
 import { streamSessionProductionDeps } from "../modules/streaming/stream-session-production.ts";
+import { autoStartStream } from "../modules/streaming/streamloop/autostart.ts";
 import { sendStatus } from "../modules/ui/status.ts";
 import * as ws from "../modules/ui/websocket-server.ts";
+import { createWebSocketHandler } from "../rpc/adapter.ts";
 import { wrapSocket } from "../rpc/compat.ts";
+import { initUiBuildIdentity } from "../rpc/middleware/ui-build.middleware.ts";
 import { setAudioMixProcedure } from "../rpc/procedures/audio-mix.procedure.ts";
 import {
 	buildInitialStatus,
 	getStatusProcedure,
 } from "../rpc/procedures/status.procedure.ts";
 import {
+	getConfigProcedure,
 	setConfigProcedure,
 	streamingStartProcedure,
 	streamingStopProcedure,
@@ -41,6 +55,7 @@ import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 import { osmo } from "./helpers/dual-mode-camera.ts";
 import { productionStream } from "./helpers/production-stream.ts";
 import { statusClient } from "./helpers/status-client.ts";
+import { usbSockets } from "./helpers/usb-sockets.ts";
 
 const group = "usb:9-1";
 const camera = { ...osmo(), physical_group_id: group };
@@ -54,6 +69,7 @@ const mic = (id: string, port: string) => ({
 	physical_group_id: port,
 });
 let stream: Awaited<ReturnType<typeof productionStream>>;
+let usb: ReturnType<typeof usbSockets>;
 let devices: object[];
 const context = () => ({ context: makeRpcContext() });
 const start = () => call(streamingStartProcedure, {}, context());
@@ -93,6 +109,8 @@ async function list(port = group, other = "usb:9-2") {
 }
 
 beforeEach(async () => {
+	usb = usbSockets();
+	usb.plug(["platform/test.usb/usb9/9-1", "platform/test.usb/usb9/9-2"]);
 	resetEngineDeviceCache();
 	stream = await productionStream({
 		name: "auto-start",
@@ -179,13 +197,20 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	setEngineAudioChangeHandler(undefined);
-	await stop();
-	auto.setAutoAudioBroadcaster(undefined);
-	auto.resetAutoAudioState();
-	resetEngineDeviceCache();
-	await inputs.updateAudioDevices("missing");
-	await stream.close();
+	try {
+		setEngineAudioChangeHandler(undefined);
+		await stop();
+		auto.setAutoAudioBroadcaster(undefined);
+		auto.resetAutoAudioState();
+		resetEngineDeviceCache();
+		await inputs.updateAudioDevices("missing");
+	} finally {
+		try {
+			await stream.close();
+		} finally {
+			usb.close();
+		}
+	}
 });
 
 function firstDecision() {
@@ -920,6 +945,10 @@ test.each(["Pocket", "hw:CARD=Pocket"])(
 			{ active_audio: active(-5) },
 		]);
 		await snapshots(-5);
+		expect(await Bun.file(getConfigFilePath()).json()).toMatchObject({
+			asrc: "No audio",
+			audio_inputs: [pocketLeg("Pocket", -5)],
+		});
 		await restore(true, 2);
 		await snapshots(-5);
 		expect(sentAudio()).toStrictEqual([
@@ -930,6 +959,909 @@ test.each(["Pocket", "hw:CARD=Pocket"])(
 			},
 		]);
 		expect(getConfig().asrc).toBe("No audio");
+		await stop();
+		expect(await start()).toMatchObject({ success: true });
+		expect(sentAudio().at(-1)).toMatchObject({ mode: "none" });
+		await stop();
+		await pick("Other");
+		expect(await start()).toMatchObject({ success: true });
+		await snapshots(-5);
+		expect(sentAudio().at(-1)).toStrictEqual({
+			...wire,
+			inputs: [wire.inputs[0], { ...wire.inputs[1], gain_db: -5 }],
+		});
+	},
+);
+
+async function mixerSignIn() {
+	const frames: Array<Record<string, unknown>> = [];
+	const client = statusClient((frame) => frames.push(JSON.parse(frame)));
+	const handler = createWebSocketHandler();
+	try {
+		await handler.open?.(client);
+		const config = configMessageSchema.parse(
+			frames.find((frame) => frame.config)?.config,
+		);
+		const full = frames.find(
+			({ status }) =>
+				status && typeof status === "object" && "audio_sources" in status,
+		);
+		return { config, status: statusResponseSchema.parse(full?.status) };
+	} finally {
+		await handler.close?.(client, 1000, "done");
+	}
+}
+
+const pocketLeg = (id: string, gain_db = 0) => ({
+	id,
+	tracks: [2],
+	gain_db,
+	mute: false,
+	delay_ms: 0,
+});
+
+function unplugged(id: string) {
+	const removal_revision = buildInitialStatus().status.audio_mix_excluded.find(
+		(row) => row.id === id,
+	)?.removal_revision;
+	if (!removal_revision) throw new Error("Missing removal revision");
+	return { id, label: id, reason: "unplugged", removal_revision } as const;
+}
+
+test("malformed Remove cannot fall back to an unguarded edit", async () => {
+	await pick("Other");
+	const saved = [pocketLeg("Gone")];
+	getConfig().audio_inputs = saved;
+	saveConfig();
+	const tab = mixTab();
+	await initUiBuildIdentity(async () => "current");
+	try {
+		await tab.open();
+		const row = unplugged("Gone");
+		expect(tab.view().excluded).toEqual([row]);
+		const request = {
+			id: row.id,
+			include: false,
+			removal_revision: row.removal_revision,
+		};
+		for (const invalid of [{ removal_revision: "" }, { mute: true }]) {
+			expect(
+				await tab.send("setAudioMix", { ...request, ...invalid }),
+			).toMatchObject({ code: "VALIDATION_ERROR" });
+			expect((await Bun.file(getConfigFilePath()).json()).audio_inputs).toEqual(
+				saved,
+			);
+		}
+		expect(await tab.send("setAudioMix", request)).toEqual({
+			success: true,
+			applies_next_start: true,
+		});
+		expect(await Bun.file(getConfigFilePath()).json()).not.toHaveProperty(
+			"audio_inputs",
+		);
+	} finally {
+		await tab.close();
+		await initUiBuildIdentity(async () => undefined);
+	}
+});
+
+function mixTab() {
+	const handler = createWebSocketHandler();
+	const replies = new Map<string, unknown>();
+	let rows: ReturnType<typeof configMessageSchema.parse>["audio_inputs"];
+	let excluded: StatusResponse["audio_mix_excluded"];
+	const client = statusClient((raw) => {
+		const frame = JSON.parse(raw);
+		if (frame.config?.audio_inputs)
+			rows = configMessageSchema.parse(frame.config).audio_inputs;
+		if (frame.config_clear?.keys.includes("audio_inputs")) rows = undefined;
+		if (frame.status?.audio_mix_excluded)
+			excluded = statusResponseSchema.parse(frame.status).audio_mix_excluded;
+		if (frame.id) replies.set(frame.id, frame.result ?? frame.error);
+	});
+	client.data.lastActive = Date.now();
+	client.data.uiBuild = "current";
+	return {
+		open: () => handler.open?.(client),
+		close: () => handler.close?.(client, 1000, "done"),
+		view: () => ({ rows, excluded }),
+		async send(op: string, input: object, wait?: Promise<void>) {
+			const id = crypto.randomUUID();
+			const payload = JSON.stringify({ id, path: ["streaming", op], input });
+			if (wait) await wait;
+			await handler.message?.(client, payload);
+			return replies.get(id);
+		},
+	};
+}
+
+for (const key of ["Pocket", "hw:CARD=Pocket"]) {
+	test.each(["available", "absent", "clear and re-add", "equal", "return"])(
+		`queued Remove for ${key} cannot delete a later %s membership`,
+		async (mode) => {
+			await pick("Other");
+			const otherMic = mic("Other", "usb:9-2");
+			const original = namedMic("Pocket", group, "Camera Mic");
+			const replacement = namedMic("Pocket", "usb:9-3", "Desk Mic");
+			await mkdir("second/card0/pcmC0D0c", { recursive: true });
+			await Bun.write("second/card0/id", "Other\n");
+			const scan = async (device?: typeof original) => {
+				devices = device ? [camera, device, otherMic] : [camera, otherMic];
+				await inputs.updateAudioDevices(device ? "sound" : "second");
+				await refreshEngineDeviceCache();
+				await inputs.broadcastAudioSources();
+			};
+			await scan(original);
+			const main = { ...pocketLeg("Other"), tracks: [1] };
+			const initial = [main, pocketLeg(key)];
+			getConfig().audio_inputs = initial;
+			saveConfig();
+			await initUiBuildIdentity(async () => "current");
+			const a = mixTab();
+			const b = mixTab();
+			const release = Promise.withResolvers<void>();
+			let pending: Promise<unknown> | undefined;
+			try {
+				await a.open();
+				await b.open();
+				await scan();
+				const row = unplugged("Pocket");
+				expect(a.view().excluded).toEqual([row]);
+				expect(b.view().excluded).toEqual([row]);
+				pending = a.send(
+					"setAudioMix",
+					{
+						id: row.id,
+						include: false,
+						removal_revision: row.removal_revision,
+					},
+					release.promise,
+				);
+				const device = mode === "return" ? original : replacement;
+				await scan(device);
+				if (mode === "clear and re-add")
+					expect(
+						await b.send("setConfig", { audio_inputs: null }),
+					).toMatchObject({ success: true });
+				const gain = mode === "equal" || mode === "return" ? 0 : -11;
+				const choice = [main, pocketLeg("Pocket", gain)];
+				if (mode !== "return")
+					expect(
+						await b.send("setConfig", { audio_inputs: choice }),
+					).toMatchObject({ success: true });
+				if (mode !== "available") {
+					await scan();
+					const fresh = unplugged("Pocket");
+					expect(fresh.removal_revision).not.toBe(row.removal_revision);
+					expect(b.view().excluded).toEqual([fresh]);
+				}
+				const saved = mode === "return" ? initial : choice;
+				expect(
+					(await Bun.file(getConfigFilePath()).json()).audio_inputs,
+				).toEqual(saved);
+				release.resolve();
+				expect(await pending).toEqual({
+					success: false,
+					error: "audio_input_stale",
+				});
+				for (const tab of [a, b]) expect(tab.view().rows).toEqual(choice);
+				expect(
+					(await Bun.file(getConfigFilePath()).json()).audio_inputs,
+				).toEqual(saved);
+				expect(mixWrites).toEqual([]);
+				await scan(device);
+				expect(await a.send("start", {})).toMatchObject({ success: true });
+				expect(sentAudio()).toMatchObject([
+					{
+						inputs: [
+							{ input_id: other.device, tracks: [1] },
+							{ input_id: matched.device, tracks: [2], gain_db: gain },
+						],
+					},
+				]);
+				expect(readArmedStreamMarker()?.config.audio_inputs).toEqual(choice);
+			} finally {
+				release.resolve();
+				await pending;
+				await a.close();
+				await b.close();
+				await initUiBuildIdentity(async () => undefined);
+			}
+		},
+	);
+}
+
+for (const mode of ["idle", "Stop", "Stop and refresh", "initially absent"]) {
+	test.each(["legacy", "guarded"])(
+		`Remove follows the same open tab through ${mode} and replug (%s)`,
+		async (action) => {
+			await pick("Other");
+			const saved = [pocketLeg(matched.device)];
+			if (mode === "Stop and refresh")
+				saved.unshift({ ...pocketLeg("Other"), tracks: [1] });
+			await mkdir("second/card0/pcmC0D0c", { recursive: true });
+			await Bun.write("second/card0/id", "Other\n");
+			const unplug = async () => {
+				devices = [camera, mic("Other", "usb:9-2")];
+				await refreshEngineDeviceCache();
+				await inputs.updateAudioDevices("second");
+			};
+			const replug = async () => {
+				await inputs.updateAudioDevices("sound");
+				await list("");
+			};
+			if (mode === "initially absent") await unplug();
+			getConfig().audio_inputs = saved;
+			saveConfig();
+			const handler = createWebSocketHandler();
+			let ids: string[] | undefined;
+			let excluded: StatusResponse["audio_mix_excluded"];
+			let result: unknown;
+			const client = statusClient((raw) => {
+				const frame = JSON.parse(raw);
+				if (frame.config?.audio_inputs)
+					ids = configMessageSchema
+						.parse(frame.config)
+						.audio_inputs?.map((leg) => leg.id);
+				if (frame.config_clear?.keys.includes("audio_inputs")) ids = undefined;
+				if (frame.status?.audio_mix_excluded)
+					excluded = statusResponseSchema.parse(
+						frame.status,
+					).audio_mix_excluded;
+				if (frame.id === "remove") result = frame.result;
+			});
+			client.data.lastActive = Date.now();
+			try {
+				await handler.open?.(client);
+				if (mode === "initially absent") {
+					expect(ids).toEqual([matched.device]);
+					await replug();
+				}
+				const live = mode.startsWith("Stop");
+				if (live) expect((await start()).success).toBe(true);
+				await unplug();
+				const missing = unplugged("Pocket");
+				expect(excluded).toEqual([missing]);
+				if (live) expect((await stop()).success).toBe(true);
+				if (mode === "Stop and refresh") await inputs.broadcastAudioSources();
+				expect(ids).toEqual(
+					mode === "Stop and refresh" ? ["Other", "Pocket"] : ["Pocket"],
+				);
+				expect(excluded).toEqual([missing]);
+				expect((await status()).audio_mix_excluded).toEqual([missing]);
+				const request = JSON.stringify({
+					id: "remove",
+					path: ["streaming", "setAudioMix"],
+					input: {
+						id: "Pocket",
+						include: false,
+						...(action === "guarded" && {
+							removal_revision: missing.removal_revision,
+						}),
+					},
+				});
+				await handler.message?.(client, request);
+				expect(result).toEqual({ success: true, applies_next_start: true });
+				expect(await Bun.file(getConfigFilePath()).json()).not.toHaveProperty(
+					"audio_inputs",
+				);
+				expect(ids).toBeUndefined();
+				expect(excluded).toEqual([]);
+				await handler.message?.(client, request);
+				expect(result).toEqual({
+					success: false,
+					error:
+						action === "guarded" ? "audio_input_stale" : "audio_input_unknown",
+				});
+				await replug();
+				expect((await start()).success).toBe(true);
+				expect(sentAudio()).toHaveLength(live ? 2 : 1);
+				expect(sentAudio().at(-1)).toEqual(other);
+			} finally {
+				await handler.close?.(client, 1000, "done");
+			}
+		},
+	);
+}
+
+async function openLiveMix(key: string, gone = false) {
+	await pick("Other");
+	getConfig().audio_inputs = [
+		pocketLeg(key),
+		...(gone ? [pocketLeg("Gone")] : []),
+	];
+	saveConfig();
+	expect(await start()).toMatchObject({ success: true });
+	const handler = createWebSocketHandler();
+	const replies = new Map<number, unknown>();
+	const client = statusClient((raw) => {
+		const frame = JSON.parse(raw);
+		if (frame.id !== undefined) replies.set(frame.id, frame.result);
+	});
+	client.data.lastActive = Date.now();
+	await handler.open?.(client);
+	let sequence = 0;
+	return {
+		async send(input: object) {
+			const id = ++sequence;
+			if (!handler.message) throw new Error("Missing RPC message handler");
+			await handler.message(
+				client,
+				JSON.stringify({
+					id,
+					path: ["streaming", "setAudioMix"],
+					input: { id: "Pocket", ...input },
+				}),
+			);
+			return setAudioMixOutputSchema.parse(replies.get(id));
+		},
+		close: () => handler.close?.(client, 1000, "done"),
+	};
+}
+
+async function checkMixRestart(
+	live: ReturnType<typeof pocketLeg>,
+	saved = live,
+	otherTracks = [1],
+) {
+	const edited = await mixerSignIn();
+	expect(edited.status.audio_mix_excluded).toEqual([]);
+	expect(edited.status.active_audio?.inputs?.[1]).toMatchObject(live);
+	expect(readArmedStreamMarker()?.config.audio_inputs?.[1]).toEqual(live);
+	const disk = await Bun.file(getConfigFilePath()).json();
+	await stop();
+	expect((await status()).active_audio).toBeNull();
+	expect(await start()).toMatchObject({ success: true });
+	const restarted = await mixerSignIn();
+	const { id: _id, ...values } = saved;
+	expect({
+		config: edited.config.audio_inputs?.find((leg) => leg.id === "Pocket"),
+		disk: disk.audio_inputs.find((leg: { id: string }) => leg.id === "Pocket"),
+		wire: sentAudio(),
+	}).toMatchObject({
+		config: saved,
+		disk: saved,
+		wire: [
+			{
+				inputs: [
+					{ input_id: other.device },
+					{ input_id: matched.device, gain_db: 0 },
+				],
+			},
+			{
+				inputs: [
+					{ input_id: other.device, tracks: otherTracks },
+					{ input_id: matched.device, ...values },
+				],
+			},
+		],
+	});
+	expect(restarted.status.active_audio?.inputs?.[1]).toMatchObject(saved);
+	expect(restarted.status.audio_mix_excluded).toEqual([]);
+}
+
+function holdMixReply() {
+	const reached = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const original = stream.backend.setAudioMix.bind(stream.backend);
+	spyOn(stream.backend, "setAudioMix").mockImplementationOnce(
+		async (params) => {
+			const reply = await original(params);
+			reached.resolve();
+			await release.promise;
+			return reply;
+		},
+	);
+	return { reached, release };
+}
+
+const pickOther = () =>
+	call(setConfigProcedure, { asrc: "Other", audio_pick: true }, context());
+
+for (const key of ["Pocket", "hw:CARD=Pocket"]) {
+	test.each(["track", "mute", "Stop"])(
+		`held implicit main gain across %s on the ${key} mix`,
+		async (action) => {
+			const page = await openLiveMix(key);
+			const { reached, release } = holdMixReply();
+			const gain = page.send({ id: "Other", gain_db: -4 });
+			try {
+				await reached.promise;
+				if (action === "Stop") await stop();
+				else
+					expect(
+						await page.send(
+							action === "track"
+								? { track: { number: 1, on: true } }
+								: { mute: true },
+						),
+					).toMatchObject({ success: true });
+			} finally {
+				release.resolve();
+				await gain;
+				await page.close();
+			}
+			const disk = await Bun.file(getConfigFilePath()).json();
+			if (action === "Stop") {
+				expect(await gain).toEqual({
+					success: false,
+					error: "stream_ended_before_audio_saved",
+				});
+				expect(disk.audio_inputs).toEqual([pocketLeg(key)]);
+				expect((await status()).active_audio).toBeNull();
+			} else {
+				expect(await gain).toMatchObject({
+					success: true,
+					applied: { id: "Other", gain_db: -5 },
+				});
+				const live = [
+					{ ...pocketLeg("Other", -5), tracks: [1] },
+					{ ...pocketLeg("Pocket"), mute: action === "mute" },
+				];
+				expect((await mixerSignIn()).status.active_audio?.inputs).toMatchObject(
+					live,
+				);
+				expect(readArmedStreamMarker()?.config.audio_inputs).toEqual(live);
+				expect(disk.audio_inputs).toEqual([
+					live[0],
+					{ ...live[1], tracks: action === "track" ? [1, 2] : [2] },
+				]);
+				await stop();
+			}
+			expect(await start()).toMatchObject({ success: true });
+			expect(sentAudio().at(-1)).toMatchObject({
+				inputs: [
+					{ input_id: other.device, gain_db: action === "Stop" ? 0 : -5 },
+					{
+						input_id: matched.device,
+						tracks: action === "track" ? [1, 2] : [2],
+						mute: action === "mute",
+					},
+				],
+			});
+		},
+	);
+
+	test(`confirmed ${key} strip keeps its public ID after unplug`, async () => {
+		const page = await openLiveMix(key);
+		await page.close();
+		await mkdir("second/card0/pcmC0D0c", { recursive: true });
+		await Bun.write("second/card0/id", "Other\n");
+		devices = [camera, mic("Other", "usb:9-2")];
+		await refreshEngineDeviceCache();
+		await inputs.updateAudioDevices("second");
+		const signed = await mixerSignIn();
+		expect(signed.config.audio_inputs).toEqual([pocketLeg("Pocket")]);
+		expect(signed.status.audio_mix_excluded).toEqual([unplugged("Pocket")]);
+		expect(signed.status.active_audio?.inputs?.[1]?.id).toBe("Pocket");
+	});
+
+	test(`removing unplugged Gone keeps an overlapping ${key} gain`, async () => {
+		const page = await openLiveMix(key, true);
+		try {
+			expect((await mixerSignIn()).status.audio_mix_excluded).toEqual([
+				unplugged("Gone"),
+			]);
+			const [gain, removed] = await Promise.all([
+				page.send({ gain_db: -4 }),
+				page.send({ id: "Gone", include: false }),
+			]);
+			expect(gain).toMatchObject({
+				success: true,
+				applied: { id: "Pocket", gain_db: -5 },
+			});
+			expect(removed).toMatchObject({
+				success: true,
+				applies_next_start: true,
+			});
+			expect(mixWrites).toEqual([
+				{ inputs: [{ input_id: matched.device, gain_db: -4 }] },
+			]);
+			expect(
+				(await mixerSignIn()).config.audio_inputs?.map(({ id }) => id),
+			).toEqual(["Other", "Pocket"]);
+		} finally {
+			await page.close();
+		}
+		await checkMixRestart(pocketLeg("Pocket", -5));
+	});
+
+	test.each([
+		"picker",
+		"include",
+		"other tracks",
+		"own tracks",
+		"snapshot",
+		"remove and re-add",
+	])(`pending ${key} gain respects a later %s`, async (action) => {
+		const page = await openLiveMix(key);
+		const { reached, release } = holdMixReply();
+		const gain = page.send({ gain_db: -4 });
+		try {
+			await reached.promise;
+			if (action === "picker") {
+				expect(await pickOther()).toMatchObject({ success: true });
+			} else if (action === "snapshot") {
+				expect(
+					await call(
+						setConfigProcedure,
+						{
+							audio_inputs: [
+								{ ...pocketLeg("Other"), tracks: [1] },
+								pocketLeg("Pocket"),
+							],
+						},
+						context(),
+					),
+				).toMatchObject({ success: true });
+			} else if (action === "remove and re-add") {
+				for (const include of [false, true])
+					expect(await page.send({ include })).toMatchObject({ success: true });
+			} else {
+				const delta =
+					action === "include"
+						? { id: "Other", include: true }
+						: action === "own tracks"
+							? { track: { number: 1, on: true } }
+							: { id: "Other", track: { number: 2, on: true } };
+				expect(await page.send(delta)).toMatchObject({
+					success: true,
+					applies_next_start: true,
+				});
+			}
+		} finally {
+			release.resolve();
+			await gain;
+			await page.close();
+		}
+		expect(await gain).toMatchObject({
+			success: true,
+			applied: { gain_db: -5 },
+		});
+		const live = pocketLeg("Pocket", -5);
+		const saved =
+			action === "remove and re-add"
+				? { ...pocketLeg("Pocket"), tracks: [1] }
+				: action === "snapshot"
+					? pocketLeg("Pocket")
+					: action === "own tracks"
+						? { ...live, tracks: [1, 2] }
+						: live;
+		await checkMixRestart(
+			live,
+			saved,
+			action === "other tracks" ? [1, 2] : [1],
+		);
+	});
+
+	test.each(["automatic", "manual"])(
+		`a picker save during %s admission keeps ${key} public`,
+		async (origin) => {
+			await pick("Other");
+			getConfig().audio_inputs = [pocketLeg(key)];
+			saveConfig();
+			const entered = Promise.withResolvers<void>();
+			const resume = Promise.withResolvers<void>();
+			spyOn(streamSessionProductionDeps, "admitUpdate").mockImplementationOnce(
+				async () => {
+					entered.resolve();
+					await resume.promise;
+					return { allowed: true };
+				},
+			);
+			const starting = origin === "automatic" ? autoStartStream() : start();
+			try {
+				await entered.promise;
+				expect(await pickOther()).toMatchObject({ success: true });
+			} finally {
+				resume.resolve();
+				await starting;
+			}
+			expect(sentAudio()).toHaveLength(1);
+			const snapshot = await mixerSignIn();
+			expect(snapshot.config.audio_inputs?.map(({ id }) => id)).toEqual([
+				"Other",
+				"Pocket",
+			]);
+			expect(snapshot.status.audio_mix_excluded).toEqual([]);
+			expect(
+				await call(
+					setAudioMixProcedure,
+					{ id: "Pocket", gain_db: -4 },
+					context(),
+				),
+			).toMatchObject({ success: true });
+			await checkMixRestart(pocketLeg("Pocket", -5));
+		},
+	);
+
+	test(`automatic launch projects ${key} without saving a new preference`, async () => {
+		await pick("Other");
+		getConfig().audio_inputs = [pocketLeg(key)];
+		saveConfig();
+		const before = await Bun.file(getConfigFilePath()).text();
+		await autoStartStream();
+		expect(sentAudio()).toHaveLength(1);
+		expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
+		const first = await mixerSignIn();
+		expect(first.config.audio_inputs).toEqual([pocketLeg("Pocket")]);
+		expect(first.status.audio_mix_excluded).toEqual([]);
+		expect(
+			(await call(getConfigProcedure, undefined, context())).audio_inputs,
+		).toEqual(first.config.audio_inputs);
+		expect(
+			await call(
+				setAudioMixProcedure,
+				{ id: "Pocket", gain_db: -4 },
+				context(),
+			),
+		).toMatchObject({
+			success: true,
+			applied: { id: "Pocket", gain_db: -5 },
+		});
+		await checkMixRestart(pocketLeg("Pocket", -5));
+	});
+
+	for (const { name, edits, final } of [
+		{
+			name: "delay and gain",
+			edits: [{ delay_ms: 110 }, { delay_ms: 110, gain_db: -4 }],
+			final: { delay_ms: 110, gain_db: -5 },
+		},
+		{
+			name: "mute then unmute",
+			edits: [{ mute: true }, { mute: false }],
+			final: { mute: false },
+		},
+		{
+			name: "four delays",
+			edits: [110, 220, 330, 440].map((delay_ms) => ({ delay_ms })),
+			final: { delay_ms: 440 },
+		},
+	]) {
+		test(`overlapping ${name} for ${key} keeps the last application`, async () => {
+			const page = await openLiveMix(key);
+			try {
+				const answers = await Promise.all(edits.map(page.send));
+				expect(answers).toHaveLength(edits.length);
+				for (const answer of answers)
+					expect(answer).toMatchObject({
+						success: true,
+						applies_next_start: false,
+					});
+				expect(answers.at(-1)?.applied).toMatchObject({
+					id: "Pocket",
+					...final,
+				});
+				expect(mixWrites).toEqual(
+					edits.map((edit) => ({
+						inputs: [{ input_id: matched.device, ...edit }],
+					})),
+				);
+				expect(await page.send({ id: "Absent", mute: true })).toMatchObject({
+					success: false,
+					error: "audio_input_unknown",
+				});
+				expect(mixWrites).toHaveLength(edits.length);
+			} finally {
+				await page.close();
+			}
+			await checkMixRestart({ ...pocketLeg("Pocket"), ...final });
+		});
+	}
+
+	test.each(["save", "repeat", "live"])(
+		`a delayed ${key} reply cannot overwrite a later %s value`,
+		async (later) => {
+			const page = await openLiveMix(key);
+			const saveDelay = (delay_ms: number) =>
+				call(
+					setConfigProcedure,
+					{
+						audio_inputs: [
+							{ ...pocketLeg("Other"), tracks: [1] },
+							{ ...pocketLeg("Pocket"), delay_ms },
+						],
+					},
+					context(),
+				);
+			if (later === "repeat")
+				expect(await saveDelay(220)).toMatchObject({ success: true });
+			const { reached, release } = holdMixReply();
+			const early = page.send({ delay_ms: 110 });
+			const newer = { ...pocketLeg("Pocket"), delay_ms: 220 };
+			try {
+				await reached.promise;
+				if (later !== "live") {
+					expect(await saveDelay(220)).toMatchObject({ success: true });
+				} else {
+					expect(await page.send({ delay_ms: 220 })).toMatchObject({
+						success: true,
+						applied: { delay_ms: 220 },
+					});
+				}
+			} finally {
+				release.resolve();
+				await early;
+				await page.close();
+			}
+			expect(await early).toMatchObject({
+				success: true,
+				applied: { delay_ms: 110 },
+			});
+			await checkMixRestart(
+				later === "live" ? newer : { ...newer, delay_ms: 110 },
+				newer,
+			);
+		},
+	);
+}
+
+test("profile restart and marker recovery never copy a projected mix into preferences", async () => {
+	await pick("Other");
+	const original = [pocketLeg(matched.device)];
+	getConfig().audio_inputs = structuredClone(original);
+	saveConfig();
+	await autoStartStream();
+	wireSetProfile();
+	try {
+		expect(
+			await handleSetProfile({
+				commandId: crypto.randomUUID(),
+				config: {
+					presetId: "balanced",
+					latencyMs: 2000,
+					fecEnabled: false,
+					recoveryMode: "standard",
+				},
+			}),
+		).toMatchObject({ status: "applied" });
+	} finally {
+		resetSetProfile();
+	}
+	expect(sentAudio()).toHaveLength(2);
+	expect((await mixerSignIn()).config.audio_inputs).toEqual([
+		pocketLeg("Pocket"),
+	]);
+	expect((await Bun.file(getConfigFilePath()).json()).audio_inputs).toEqual(
+		original,
+	);
+	await restore(true, 2);
+	expect(sentAudio()).toEqual(Array(3).fill(sentAudio()[0]));
+	expect((await mixerSignIn()).status.audio_mix_excluded).toEqual([]);
+	expect((await Bun.file(getConfigFilePath()).json()).audio_inputs).toEqual(
+		original,
+	);
+});
+
+test.each(["Pocket", "hw:CARD=Pocket"])(
+	"ordinary Stop and Start keeps the applied mix value for %s",
+	async (key) => {
+		await pick("Other");
+		getConfig().audio_inputs = [pocketLeg(key)];
+		saveConfig();
+		expect(await start()).toMatchObject({ success: true });
+		const first = await mixerSignIn();
+		expect(
+			await call(
+				setAudioMixProcedure,
+				{ id: "Pocket", gain_db: -4 },
+				context(),
+			),
+		).toMatchObject({
+			success: true,
+			applies_next_start: false,
+			applied: { id: "Pocket", gain_db: -5 },
+		});
+		const edited = await mixerSignIn();
+		const disk = await Bun.file(getConfigFilePath()).json();
+		await stop();
+		expect((await status()).active_audio).toBeNull();
+		expect(await start()).toMatchObject({ success: true });
+		const second = await mixerSignIn();
+		const pull = await call(getConfigProcedure, undefined, context());
+		const saved = (snapshot: typeof first) => ({
+			keys: snapshot.config.audio_inputs?.map(({ id }) => id),
+			excluded: snapshot.status.audio_mix_excluded,
+			live: snapshot.status.active_audio?.inputs?.[1]?.gain_db,
+		});
+		expect({
+			first: saved(first),
+			edited: saved(edited),
+			disk: disk.audio_inputs,
+			second: saved(second),
+			pull: pull.audio_inputs,
+			requests: sentAudio(),
+		}).toStrictEqual({
+			first: { keys: ["Pocket"], excluded: [], live: 0 },
+			edited: { keys: ["Other", "Pocket"], excluded: [], live: -5 },
+			disk: [{ ...pocketLeg("Other"), tracks: [1] }, pocketLeg("Pocket", -5)],
+			second: { keys: ["Other", "Pocket"], excluded: [], live: -5 },
+			pull: [{ ...pocketLeg("Other"), tracks: [1] }, pocketLeg("Pocket", -5)],
+			requests: [0, -5].map((gain_db) => ({
+				...audio,
+				mode: "default",
+				inputs: [
+					{
+						input_id: other.device,
+						tracks: [1],
+						gain_db: 0,
+						mute: false,
+						delay_ms: 0,
+					},
+					{
+						input_id: matched.device,
+						tracks: [2],
+						gain_db,
+						mute: false,
+						delay_ms: 0,
+					},
+				],
+			})),
+		});
+	},
+);
+
+test.each(["Pocket", "hw:CARD=Pocket"])(
+	"an edit to the launched %s cannot change a replacement saved under the same key",
+	async (key) => {
+		await pick("Other");
+		const otherMic = mic("Other", "usb:9-2");
+		devices = [camera, namedMic("Pocket", group, "Camera Mic"), otherMic];
+		await refreshEngineDeviceCache();
+		getConfig().audio_inputs = [pocketLeg(key)];
+		expect(await start()).toMatchObject({ success: true });
+		devices = [camera, namedMic("Pocket", "usb:9-3", "Desk Mic"), otherMic];
+		await refreshEngineDeviceCache();
+		await inputs.broadcastAudioSources();
+		const future = [
+			{ ...pocketLeg("Other"), tracks: [1] },
+			pocketLeg("Pocket", -11),
+		];
+		expect(
+			await call(setConfigProcedure, { audio_inputs: future }, context()),
+		).toMatchObject({ success: true });
+		expect(
+			await call(
+				setAudioMixProcedure,
+				{ id: "Pocket", gain_db: -4 },
+				context(),
+			),
+		).toMatchObject({
+			success: true,
+			applied: { id: "Pocket", gain_db: -5 },
+		});
+		const current = await mixerSignIn();
+		expect(current.status.active_audio?.inputs?.[1]).toMatchObject({
+			id: "Pocket",
+			gain_db: -5,
+			source: { product_name: "Camera Mic" },
+		});
+		expect(current.config.audio_inputs).toEqual(future);
+		expect((await Bun.file(getConfigFilePath()).json()).audio_inputs).toEqual(
+			future,
+		);
+		await stop();
+		expect(await start()).toMatchObject({ success: true });
+		expect((await status()).active_audio?.inputs?.[1]).toMatchObject({
+			id: "Pocket",
+			gain_db: -11,
+			source: { product_name: "Desk Mic" },
+		});
+		expect(sentAudio()).toMatchObject([
+			{
+				inputs: [
+					{ input_id: other.device },
+					{ input_id: matched.device, gain_db: 0 },
+				],
+			},
+			{
+				inputs: [
+					{ input_id: other.device },
+					{ input_id: matched.device, gain_db: -11 },
+				],
+			},
+		]);
 	},
 );
 

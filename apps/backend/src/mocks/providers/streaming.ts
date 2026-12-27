@@ -53,6 +53,7 @@ import type {
 import { fromEngineResolution, inputModeSchema } from "@ceraui/rpc/schemas";
 import { getConfig } from "../../modules/config.ts";
 import { readIngestDesired } from "../../modules/network/network-ingest-control.ts";
+import { followLiveAudio } from "../../modules/streaming/armed-stream-marker.ts";
 import {
 	deriveAudioSources,
 	getAudioDevices,
@@ -62,6 +63,7 @@ import {
 	type LaunchedAudioSources,
 	launchedAudioSources,
 } from "../../modules/streaming/audio-inputs.ts";
+import { clearAutoAudioStatus } from "../../modules/streaming/auto-audio.ts";
 import {
 	type EngineCapabilitiesSnapshot,
 	getCapabilities,
@@ -815,12 +817,15 @@ export function startMockStreaming(
 	updateMockState({
 		lastStartParams: params === undefined ? null : structuredClone(params),
 	});
-	admitMockStart(params, (admitted) =>
-		launchedAudioSources(
+	admitMockStart(params, (admitted) => {
+		const sources = launchedAudioSources(
 			selection ?? { pipeline: admitted.pipeline },
 			admitted.audio,
-		),
-	);
+		);
+		// Wire-only fixtures identify the gateway, not the operator's pick.
+		if (!selection && sources) delete sources.embeddedPrimaryId;
+		return sources;
+	});
 }
 
 /** The engine's admission of a start; a composition rebuild re-enters it without being a start request. */
@@ -1073,10 +1078,8 @@ export function getMockLastStartParams(): StartParams | null {
 export function switchMockAudio(inputId: string): {
 	active_audio_input: string;
 } {
-	if (
-		getStreamingStats().isActive &&
-		getMockState().engineStart?.audio?.inputs
-	) {
+	const { streaming, engineStart } = getMockState();
+	if (streaming.isActive && engineStart?.audio?.inputs) {
 		throw new CerastreamRpcError(
 			-32602,
 			"invalid params: audio-mix-active: switch-audio is unavailable while mixing inputs",
@@ -1084,6 +1087,15 @@ export function switchMockAudio(inputId: string): {
 			null,
 			{ code: "cerastream.params.invalid" },
 		);
+	}
+	if (streaming.isActive && engineStart) {
+		// A switch invalidates the picker binding, not the launch-time off flag.
+		updateMockState({ engineAudioSources: undefined });
+		followLiveAudio({
+			audio_silenced: inputId === "silence",
+			auto_audio: undefined,
+		});
+		broadcastMsg("status", { active_audio: null, ...clearAutoAudioStatus() });
 	}
 	return { active_audio_input: inputId };
 }

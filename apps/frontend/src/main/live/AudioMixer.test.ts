@@ -21,6 +21,10 @@ import type {
 	StreamingSetConfigOutput,
 } from "@ceraui/rpc/schemas";
 import {
+	setAudioMixInputSchema,
+	statusResponseSchema,
+} from "@ceraui/rpc/schemas";
+import {
 	cleanup,
 	fireEvent,
 	render,
@@ -671,6 +675,103 @@ describe("AudioMixer — latest intent", () => {
 
 	afterEach(resetState);
 
+	it("binds Remove to one missing membership even when its ID and label repeat", async () => {
+		const rpc = holdMixerRpc();
+		const status = (revision: string) => ({
+			audio_sources: AUDIO_SOURCES.filter(({ id }) => id !== "usb-b"),
+			audio_mix_excluded: [
+				{
+					id: "usb-b",
+					label: "Wave",
+					reason: "unplugged",
+					removal_revision: revision,
+				},
+			],
+		});
+		const view = mixer({ config: saved, status: status("first") });
+		const remove = () => screen.getByRole("button", { name: "Remove Wave" });
+		const old = remove();
+		await fireEvent.pointerDown(old, { button: 0 });
+		feed.status = status("second");
+		await tick();
+		await fireEvent.pointerUp(old, { button: 0 });
+		old.click();
+		await tick();
+		expect(rpc.calls).toHaveLength(0);
+
+		await fireEvent.click(remove());
+		expectDisabled(remove());
+		feed.status = status("third");
+		await tick();
+		expectEnabled(remove());
+		await fireEvent.click(remove());
+		expect(rpc.calls.map(({ input }) => input)).toStrictEqual([
+			{ id: "usb-b", include: false, removal_revision: "second" },
+			{ id: "usb-b", include: false, removal_revision: "third" },
+		]);
+		rpc.calls[0]?.resolve({ success: false, error: "audio_input_stale" });
+		await tick();
+		expectDisabled(remove());
+		expect(errorOf("usb-b").textContent?.trim()).toBe("");
+		rpc.calls[1]?.resolve(EDIT_OK);
+		await tick();
+		await view.rerender({ config: { asrc: "usb-a" } });
+		expect(screen.queryByTestId("audio-strip-usb-b")).toBeNull();
+	});
+
+	it("keeps a current Remove refusal until that exclusion is replaced", async () => {
+		const row = { id: "rtmp", label: "RTMP", reason: "other_source" };
+		const excluded = (removal_revision: string) =>
+			statusResponseSchema.parse({
+				audio_mix_excluded: [{ ...row, removal_revision }],
+			});
+		mixer({
+			config: { asrc: "usb-a", audio_inputs: [input("rtmp")] },
+			status: excluded("first"),
+		});
+		setAudioMix.mockResolvedValueOnce({
+			success: false,
+			error: "audio_input_stale",
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Remove RTMP" }));
+		expect(setAudioMix).toHaveBeenCalledExactlyOnceWith({
+			id: "rtmp",
+			include: false,
+			removal_revision: "first",
+		});
+		const sent = setAudioMix.mock.calls[0]?.[0];
+		expect(setAudioMixInputSchema.parse(sent)).toStrictEqual(sent);
+		feed.status = { ...feed.status, ...excluded("first") };
+		await tick();
+		expect(errorOf("rtmp").textContent).toContain(
+			"The device refused this change, so nothing changed.",
+		);
+		feed.status = { ...feed.status, ...excluded("second") };
+		await tick();
+		expect(errorOf("rtmp").textContent?.trim()).toBe("");
+		expect(setAudioMix).toHaveBeenCalledTimes(1);
+	});
+
+	it("never downgrades a malformed removal revision to legacy Remove", () => {
+		mixer({
+			config: saved,
+			status: {
+				audio_mix_excluded: [
+					{
+						id: "usb-b",
+						label: "Wave",
+						reason: "unplugged",
+						removal_revision: null,
+					},
+				],
+			},
+		});
+		const remove = screen.getByRole("button", { name: "Remove Wave" });
+		expectDisabled(remove);
+		remove.click();
+		expect(setAudioMix).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		["live", [0, 1]],
 		["live", [1, 0]],
@@ -875,6 +976,242 @@ describe("AudioMixer — live on a mix session", () => {
 			inputs: [leg("Third", 1), leg("Primary", 1), leg("Second", 2)],
 		},
 	};
+
+	it.each(["rtmp", "srt"])(
+		"labels an admitted %s leg as embedded without guessing the main input",
+		async (id) => {
+			const label = "Embedded audio (from the incoming stream)";
+			const embedded = { ...input(id), source: null };
+			const mic = leg("Second", 2);
+			const view = mixer({
+				isStreaming: true,
+				mixActive: true,
+				config: { pipeline: id, source: id, asrc: "Auto" },
+				status: {
+					is_streaming: true,
+					audio_off_active: false,
+					active_audio: { source: null, inputs: [embedded, mic] },
+				},
+			});
+			expect.soft(strip(id).textContent).toContain(label);
+			expect(screen.queryByTestId(`audio-strip-reason-${id}`)).toBeNull();
+			await view.rerender({
+				config: { pipeline: "hdmi", source: "camera", asrc: "Second" },
+			});
+			expect.soft(strip(id).textContent).toContain(label);
+			expect(screen.queryByTestId("audio-strip-reason-Second")).toBeNull();
+
+			feed.status = {
+				...feed.status,
+				active_audio: { source: mic.source, inputs: [mic, embedded] },
+			};
+			await tick();
+			expect(reasonOf("Second").textContent).toContain("Main input");
+			expect(screen.queryByTestId(`audio-strip-reason-${id}`)).toBeNull();
+			expect.soft(strip(id).textContent).toContain(label);
+			expectDisabled(chip(id, 1));
+			setAudioMix.mockResolvedValueOnce(applied(id, { mute: true }));
+			await fireEvent.click(mute(id));
+			expect(setAudioMix).toHaveBeenCalledExactlyOnceWith({ id, mute: true });
+
+			feed.status = { ...feed.status, active_audio: null };
+			await tick();
+			expect(screen.queryByTestId(`audio-strip-${id}`)).toBeNull();
+			expect(setConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it("prefers a supplied device row and leaves gateway lookalikes unconfirmed", () => {
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			status: {
+				is_streaming: true,
+				audio_off_active: false,
+				active_audio: {
+					source: null,
+					inputs: [
+						{ ...input("rtmp"), source: { ...third, id: "rtmp" } },
+						{ ...input("srt-usb"), source: null },
+					],
+				},
+			},
+		});
+		expect(strip("rtmp").textContent).toContain("Camera Mic · USB");
+		expect(strip("srt-usb").textContent).toContain(
+			"Current audio source unconfirmed",
+		);
+	});
+
+	it.each(["rtmp", "srt"])(
+		"shows Main only while the launch identifies the admitted %s input",
+		async (id) => {
+			const mic = leg("Second", 1);
+			const gateway = { ...input(id, { tracks: [2] }), source: null };
+			const mix = { source: null, inputs: [mic, gateway] };
+			const confirmed = { ...mix, embedded_primary_id: id };
+			const view = mixer({
+				isStreaming: true,
+				mixActive: true,
+				config: { asrc: "Second" },
+				status: {
+					is_streaming: true,
+					audio_off_active: false,
+					active_audio: confirmed,
+				},
+			});
+			const main = () =>
+				screen.queryByTestId(`audio-strip-reason-${id}`)?.textContent?.trim();
+			const label = "Embedded audio (from the incoming stream)";
+			expect.soft(main()).toBe("Main input · always in the mix");
+			expect(strip(id).querySelector("p[title]")?.textContent?.trim()).toBe(
+				label,
+			);
+			expect(screen.queryByTestId("audio-strip-reason-Second")).toBeNull();
+			expectDisabled(chip(id, 2));
+			await view.rerender({ config: { asrc: "No audio", pipeline: "hdmi" } });
+			expect.soft(main()).toBe("Main input · always in the mix");
+			setAudioMix.mockResolvedValueOnce(applied(id, { mute: true }));
+			await fireEvent.click(
+				within(strip(id)).getByRole("button", { name: `Mute ${label}` }),
+			);
+			expect(setAudioMix).toHaveBeenCalledExactlyOnceWith({ id, mute: true });
+
+			feed.status = { ...feed.status, active_audio: mix };
+			await tick();
+			expect(main()).toBeUndefined();
+			expectEnabled(mute(id));
+			feed.status = { ...feed.status, active_audio: confirmed };
+			await tick();
+			expect.soft(main()).toBe("Main input · always in the mix");
+			feed.status = { ...feed.status, active_audio: null };
+			await tick();
+			expect(screen.queryByTestId(`audio-strip-${id}`)).toBeNull();
+			expect(setConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["rtmp", "srt"])(
+		"rejects conflicting or missing %s launch evidence without promoting a secondary",
+		async (id) => {
+			const mic = leg("Second", 2);
+			const gateway = { ...input(id), source: null };
+			const mix = {
+				source: null,
+				inputs: [gateway, mic],
+				embedded_primary_id: id,
+			};
+			const live = {
+				is_streaming: true,
+				audio_mix_active: true,
+				audio_off_active: false,
+			};
+			mixer({
+				isStreaming: true,
+				config: { asrc: "Auto", source: id, pipeline: id },
+				status: { ...live, active_audio: { ...mix, source: mic.source } },
+			});
+			expect(reasonOf("Second").textContent).toContain("Main input");
+			expect(screen.queryByTestId(`audio-strip-reason-${id}`)).toBeNull();
+			expectEnabled(mute(id));
+			for (const active_audio of [
+				{ ...mix, embedded_primary_id: id === "rtmp" ? "srt" : "rtmp" },
+				{ ...mix, embedded_primary_id: null },
+				{ ...mix, embedded_primary_id: id.toUpperCase() },
+				{ ...mix, source: undefined },
+				{ ...mix, source: third },
+				{ ...mix, source: leg(id, 1).source },
+				{ ...mix, inputs: [input(id), mic] },
+				{ ...mix, inputs: [leg(id, 1), mic] },
+				{
+					...mix,
+					inputs: [
+						gateway,
+						{ ...input(id === "rtmp" ? "srt" : "rtmp"), source: null },
+					],
+				},
+				{ ...mix, inputs: null },
+				{
+					...mix,
+					inputs: [{ ...input("unknown"), source: null }],
+					embedded_primary_id: "unknown",
+				},
+			]) {
+				feed.status = { ...live, active_audio };
+				await tick();
+				expect
+					.soft(screen.queryByText("Main input · always in the mix"))
+					.toBeNull();
+			}
+			for (const flags of [
+				{ audio_off_active: true },
+				{ audio_off_active: undefined },
+				{ audio_mix_active: false },
+				{ stream_lifecycle: "stopping" },
+				{ is_streaming: false },
+			]) {
+				feed.status = { ...live, ...flags, active_audio: mix };
+				await tick();
+				expect(screen.queryByText("Main input · always in the mix")).toBeNull();
+			}
+			expect(setAudioMix).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not carry an idle embedded Main into a live legacy mix", async () => {
+		feed.sources = {
+			hardware: "rk3588",
+			sources: [
+				{
+					id: "rtmp",
+					pipelineId: "rtmp",
+					origin: "network",
+					audioKind: "embedded",
+					supportsAudio: true,
+					available: true,
+					modes: [],
+				},
+			],
+		};
+		const view = mixer({
+			config: {
+				pipeline: "rtmp",
+				asrc: "Auto",
+				audio_inputs: [input("rtmp"), input("usb-a")],
+			},
+			capabilities: { ...caps(), network_embedded_audio: true },
+			status: { resolved_asrc_reason: "embedded" },
+		});
+		expect(reasonOf("rtmp").textContent).toContain("Main input");
+		feed.status = {
+			...feed.status,
+			is_streaming: true,
+			audio_mix_active: true,
+		};
+		await view.rerender({ isStreaming: true });
+		expect(screen.queryByTestId("audio-strip-reason-rtmp")).toBeNull();
+		expectEnabled(mute("rtmp"));
+	});
+
+	it("never claims Main or edits an ambiguous duplicate gateway ID", () => {
+		const gateway = { ...input("rtmp"), source: null };
+		mixer({
+			isStreaming: true,
+			mixActive: true,
+			status: {
+				is_streaming: true,
+				audio_off_active: false,
+				active_audio: {
+					source: null,
+					embedded_primary_id: "rtmp",
+					inputs: [gateway, leg("Second", 2), { ...gateway, tracks: [2] }],
+				},
+			},
+		});
+		expect(screen.queryByText("Main input · always in the mix")).toBeNull();
+		expect(screen.queryByTestId("audio-strip-mute-rtmp")).toBeNull();
+		expectEnabled(mute("Second"));
+	});
 
 	it("uses admitted Third for live meters and edits despite later saves and key reuse", async () => {
 		const view = mixer({

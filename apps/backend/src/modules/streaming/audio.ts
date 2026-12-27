@@ -21,7 +21,7 @@ import { AUDIO_SOURCE_AUTO } from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { readTextFile } from "../../helpers/text-files.ts";
 import { AUDIO_SOURCE_POLL_DELAY } from "../../helpers/timing-constants.ts";
-import { broadcastConfig } from "../../rpc/config-broadcast.ts";
+import { broadcastConfig, refreshMixIds } from "../../rpc/config-broadcast.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { setup } from "../setup.ts";
 import { isRealDevice } from "../system/device-detection.ts";
@@ -860,6 +860,7 @@ function publishAudioSources(): AudioSource[] {
 		lastAudioDisplays,
 		lastAudioIdentities,
 	);
+	refreshMixIds(getConfig());
 	broadcastMsg("status", {
 		asrcs: Object.keys(devices),
 		audio_sources,

@@ -5,6 +5,10 @@
  */
 import type { AudioSource, StatusResponse } from "@ceraui/rpc/schemas";
 import {
+	setAudioMixInputSchema,
+	statusUpdateSchema,
+} from "@ceraui/rpc/schemas";
+import {
 	cleanup,
 	fireEvent,
 	render,
@@ -460,6 +464,86 @@ describe("audio preferences across Start and Stop", () => {
 		source: cameraMic,
 		inputs: null,
 	} satisfies StatusResponse["active_audio"];
+
+	it("keeps a queued Remove and its refusal off the new mic using the same key", async () => {
+		mountIdle();
+		deliver("capabilities", mixCapabilities);
+		const main = {
+			id: "Other",
+			tracks: [1],
+			gain_db: 0,
+			mute: false,
+			delay_ms: 0,
+		};
+		const old = { ...main, id: "Pocket", tracks: [2] };
+		const other = launchedMic("Other", "Main");
+		deliver("config", { asrc: "Other", audio_inputs: [old] });
+		deliver("status", { audio_sources: [other, cameraMic] });
+		const missing = {
+			id: "Pocket",
+			label: "Camera Mic",
+			reason: "unplugged",
+			removal_revision: "camera_1",
+		};
+		const loss = statusUpdateSchema.parse({
+			audio_sources: [other],
+			audio_mix_excluded: [missing],
+		});
+		deliver("status", loss);
+
+		// Freeze A's bytes before B's save, but deliver them only afterwards.
+		const queue: string[] = [];
+		const reply = Promise.withResolvers<Reply>();
+		setAudioMix.mockImplementationOnce((input) => {
+			queue.push(JSON.stringify(input));
+			return reply.promise;
+		});
+		const remove = screen.getByRole("button", { name: "Remove Camera Mic" });
+		await fireEvent.click(remove);
+		deliver("config", { max_br: 5100 });
+		deliver("status", loss);
+		expect(remove.hasAttribute("disabled")).toBe(true);
+		remove.click();
+		expect(queue).toHaveLength(1);
+
+		deliver("status", {
+			audio_sources: [other, deskMic],
+			audio_mix_excluded: [],
+		});
+		const choice = [main, { ...old, gain_db: -11 }];
+		deliver("config", { audio_inputs: choice });
+		expect(getConfig()?.audio_inputs).toEqual(choice);
+		const desk = within(screen.getByTestId("audio-strip-Pocket"));
+		expect(desk.getByText("Desk Mic · USB")).toBeDefined();
+		const toggle = desk.getByRole("switch");
+		expect.soft(toggle.getAttribute("aria-checked")).toBe("true");
+		expect.soft(desk.queryByText("-11 dB")).not.toBeNull();
+		const sent = JSON.parse(queue.shift() ?? "null");
+		expect.soft(sent).toStrictEqual({
+			id: "Pocket",
+			include: false,
+			removal_revision: "camera_1",
+		});
+		expect(setAudioMixInputSchema.parse(sent)).toStrictEqual(sent);
+		reply.resolve({ success: false, error: "audio_input_stale" });
+		await reply.promise;
+		await tick();
+		expect(desk.getByRole("alert").textContent?.trim()).toBe("");
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		expect(setAudioMix).toHaveBeenCalledTimes(1);
+
+		setAudioMix.mockResolvedValueOnce({
+			success: true,
+			applies_next_start: true,
+		});
+		await fireEvent.click(toggle);
+		expect(setAudioMix).toHaveBeenCalledTimes(2);
+		expect(setAudioMix).toHaveBeenLastCalledWith({
+			id: "Pocket",
+			include: false,
+		});
+		expect(setConfig).not.toHaveBeenCalled();
+	});
 
 	it("does not infer a microphone or silence from null launch members", () => {
 		const container = mountIdle();

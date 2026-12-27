@@ -56,7 +56,15 @@ export function getActiveAudio(): Exclude<
 			source: displaySource(sources.byId.get(id)),
 		}),
 	);
-	return { source: displaySource(sources.primary), inputs: inputs ?? null };
+	const { embeddedPrimaryId } = sources;
+	return {
+		source: displaySource(sources.primary),
+		...(embeddedPrimaryId &&
+			inputs?.some(({ id }) => id === embeddedPrimaryId) && {
+				embedded_primary_id: embeddedPrimaryId,
+			}),
+		inputs: inputs ?? null,
+	};
 }
 
 /**

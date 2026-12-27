@@ -281,8 +281,27 @@ only if it omits no primary leg from that mix and the surviving legs cover
 every assigned track. Otherwise Start keeps the routing for normal admission
 or refuses an input that cannot be safely resolved. The engine adapter puts the primary
 first, maps the projected IDs to engine selectors, and sends producer-owned
-`audio.inputs` instead of `audio.device`. Projection does not rewrite the
-saved mix. Live value edits target inputs admitted to the running session;
+`audio.inputs` instead of `audio.device`. Projection does not save implicit
+or displaced legs. Launch, config delivery, exclusions and edits use the
+same unique selector-to-picker mapping. Reading or starting a saved mix
+does not migrate the file. Once uniquely resolved, a saved row keeps its
+public key for display and Remove while unplugged, including after Stop.
+A roster change that changes the public key also updates config on open
+tabs. A remembered key cannot claim an occupied key, authorize a live edit
+or select hardware for another launch. Edits preserve unavailable selectors
+on disk. Remove must identify one member or it fails without saving.
+Each excluded input carries an opaque `removal_revision`. Remove sends
+`{id, include: false, removal_revision}` from that row. The revision stays
+with the saved member across status updates, Stop and edits to other rows.
+An observed return, changed exclusion, replacement (even an equal full
+save), removal and re-add, or backend restart invalidates it. A mismatch
+returns `audio_input_stale` without saving. Never retry without the revision.
+The revision is not a credential and is never saved or sent to the engine.
+Ordinary switch-off and legacy clients still send `{id, include: false}`.
+That form acts on the current choice and cannot protect a queued old Remove.
+The usual page build and authentication checks apply to both forms.
+
+Live value edits target inputs admitted to the running session;
 idle edits target the effective saved mix for the next start.
 
 `setConfig({ asrc, audio_pick: true })` is the picker's explicit pick.
@@ -386,7 +405,14 @@ after a pending clear of the mix; see
 [the restoration contract](one-shot-stream-restoration-after-engine-death.md)).
 Pending membership and track
 edits remain pending; updating an input removed from next-start settings does
-not re-enable it. Idle or on a legacy session, the procedure only saves an
+not re-enable it. A live acknowledgement still updates the running mix and
+its recovery marker. Only the currently applied values can be saved for the
+same device and membership. Track edits and changes to other members compose
+with those values, including when a picker makes the implicit main explicit.
+Removing then re-adding a member starts a new choice. A full mix save, even
+one repeating the same values, supersedes all pending live saves. Live
+acknowledgements do not supersede sibling edits.
+Idle or on a legacy session, the procedure only saves an
 already-enabled input (or the default primary), returning
 `applies_next_start: true`. Unknown inputs and invalid values leave disk and
 the engine untouched. Native RPC refusals retain their complete numeric code,

@@ -33,6 +33,24 @@ for (const [name, schema, base] of [
 	} as const;
 	const leg = { id: 'Pocket', tracks: [1, 2], gain_db: -3, mute: true, delay_ms: 120 };
 
+	test(`${name} preserves exclusion revisions without adding them to legacy rows`, () => {
+		for (const reason of ['unplugged', 'other_source'] as const) {
+			const row = { id: 'Pocket', label: 'Camera Mic', reason };
+			for (const exclusion of [row, { ...row, removal_revision: 'Az_9-' }]) {
+				const frame = { ...base, audio_mix_excluded: [exclusion] };
+				expect(schema.parse(JSON.parse(JSON.stringify(frame)))).toStrictEqual(frame);
+			}
+		}
+	});
+
+	test(`${name} rejects malformed exclusion revisions`, () => {
+		const row = { id: 'Pocket', label: 'Camera Mic', reason: 'unplugged' };
+		for (const removal_revision of [undefined, null, 1, '', 'r 1', 'é', 'a'.repeat(129)]) {
+			const frame = { ...base, audio_mix_excluded: [{ ...row, removal_revision }] };
+			expect(schema.safeParse(frame).success).toBe(false);
+		}
+	});
+
 	test(`${name} preserves active audio separately from a reused picker key`, () => {
 		const current = { ...source, product_name: 'Desk Mic', stable_id: 'usb:desk' };
 		const inputs = [
@@ -58,6 +76,28 @@ for (const [name, schema, base] of [
 		]) {
 			const message = { ...base, is_streaming: true, active_audio };
 			expect(schema.parse(message)).toStrictEqual(message);
+		}
+	});
+
+	test(`${name} preserves an embedded primary without inferring it from mix order`, () => {
+		for (const id of ['rtmp', 'srt'] as const) {
+			const inputs = [
+				{ ...leg, id, tracks: [1], source: null },
+				{ ...leg, tracks: [2], source },
+			];
+			const mix = { source: null, inputs };
+			for (const active_audio of [mix, { ...mix, embedded_primary_id: id }]) {
+				const frame = { ...base, is_streaming: true, audio_mix_active: true, active_audio };
+				expect(schema.parse(JSON.parse(JSON.stringify(frame)))).toStrictEqual(frame);
+			}
+		}
+	});
+
+	test(`${name} rejects malformed embedded primary IDs`, () => {
+		const inputs = [{ ...leg, id: 'rtmp', source: null }];
+		for (const embedded_primary_id of [null, false, 'rist', 'RTMP', 'embedded', 'srt ']) {
+			const active_audio = { source: null, inputs, embedded_primary_id };
+			expect(schema.safeParse({ ...base, active_audio }).success).toBe(false);
 		}
 	});
 
