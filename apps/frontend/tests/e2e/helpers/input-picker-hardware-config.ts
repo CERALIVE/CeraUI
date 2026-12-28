@@ -9,7 +9,7 @@ export const hardwareInputPickerEnabled =
 	process.env[HARDWARE_ENABLE_ENV] === '1';
 
 export const HARDWARE_INPUT_PICKER_PREREQUISITE =
-	'NOT EXECUTED: the real Rock 5B+ gate requires CERAUI_INPUT_HARDWARE=1, a device URL/password, primary + target input ids, and the physical attach/unplug protocol in INPUT_PICKER_HARDWARE_QA.md. Mock results do not satisfy this gate.';
+	'NOT EXECUTED: the input-picker hardware gate requires CERAUI_INPUT_HARDWARE=1, a device URL/password, primary + target input ids, and the physical attach/unplug protocol in INPUT_PICKER_HARDWARE_QA.md. Mock results do not satisfy this gate.';
 
 export class HardwareInputPrerequisiteError extends Error {
 	constructor(message: string) {

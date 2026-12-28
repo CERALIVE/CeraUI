@@ -14,7 +14,7 @@ import {
 	HARDWARE_INPUT_PICKER_PREREQUISITE,
 	hardwareInputPickerEnabled,
 } from "./helpers/input-picker-hardware-config.js";
-import { runRock5bInputPickerGate } from "./helpers/input-picker-hardware.js";
+import { runHardwareInputPickerGate } from "./helpers/input-picker-hardware.js";
 
 declare global {
 	interface Window {
@@ -42,7 +42,7 @@ declare global {
  * dev-only attach/detach seam. Nothing fakes switchInput; success and SOURCE_LOST
  * both come from the dev backend.
  * The successful switch/hotplug/latency contract is exercised separately by the
- * receive-only Rock 5B+ @hardware gate at the bottom of this file.
+ * @hardware gate at the bottom of this file with passive socket observation.
  */
 
 function readMockToken(): string {
@@ -255,7 +255,7 @@ test.describe("input picker mock negative coverage (Task 34)", () => {
 	});
 });
 
-hardwareTest.describe("Rock 5B+ input picker live-switch gate @hardware", () => {
+hardwareTest.describe("Input picker live-switch gate @hardware", () => {
 	hardwareTest.describe.configure({ mode: "serial" });
 	hardwareTest.skip(
 		!hardwareInputPickerEnabled,
@@ -263,18 +263,18 @@ hardwareTest.describe("Rock 5B+ input picker live-switch gate @hardware", () => 
 	);
 	hardwareTest.skip(
 		({ browserName }) => browserName !== "chromium",
-		"Rock 5B+ hardware gate requires Chromium",
+		"Hardware gate requires Chromium",
 	);
 
 	hardwareTest.beforeEach(({}, testInfo) => {
 		hardwareTest.skip(
 			testInfo.project.name !== "desktop",
-			"Rock 5B+ hardware gate uses the desktop live cockpit",
+			"Hardware gate uses the desktop live cockpit",
 		);
 	});
 
 	hardwareTest(
 		"real attach → successful <=67ms switch → active state → real detach",
-		runRock5bInputPickerGate,
+		runHardwareInputPickerGate,
 	);
 });

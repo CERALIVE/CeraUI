@@ -1,7 +1,8 @@
+import { hardwareTypeSchema } from "@ceraui/rpc/schemas";
 import { expect, it } from "vitest";
 import {
 	detachUi,
-	RockSwitchProof,
+	InputSwitchProof,
 } from "../../tests/e2e/helpers/input-picker-hardware";
 
 const primary = "/dev/video0";
@@ -75,33 +76,282 @@ function status(seq: number, active: string, ...ids: string[]) {
 	};
 }
 
-function baseline() {
-	const proof = new RockSwitchProof(config);
+function inventory(hardware: string, seq: number, ...ids: string[]) {
+	const frame = sources(seq, ...ids);
+	frame.sources.hardware = hardware;
+	return frame;
+}
+
+function baseline(hardware = "rk3588") {
+	const proof = new InputSwitchProof(config);
 	proof.open(socket);
 	proof.receive(devices(1, primary));
-	proof.receive(sources(1, primary));
+	proof.receive(inventory(hardware, 1, primary));
 	proof.receive(status(1, primary, primary));
 	proof.beginAttach();
 	return proof;
 }
 
-function attached() {
-	const proof = baseline();
+function attached(hardware = "rk3588") {
+	const proof = baseline(hardware);
 	proof.receive(devices(2, primary, target));
-	proof.receive(sources(2, primary, target));
+	proof.receive(inventory(hardware, 2, primary, target));
 	proof.receive(status(2, primary, primary, target));
 	proof.beginSwitch();
 	return proof;
 }
 
-function active() {
-	const proof = attached();
+function active(hardware = "rk3588") {
+	const proof = attached(hardware);
 	proof.send(request);
 	proof.receive(reply);
 	proof.receive(status(3, target, primary, target));
 	proof.beginDetach();
 	return proof;
 }
+
+it.each(hardwareTypeSchema.options)(
+	"records the reported %s class after a complete physical switch",
+	(hardware) => {
+		const proof = active(hardware);
+		proof.receive(devices(3, primary));
+		proof.receive(inventory(hardware, 3, primary));
+		proof.receive(status(4, primary, primary));
+		expect(proof.detach()?.continuedInput).toBe(primary);
+		expect(proof.gap()).toBe(67);
+		expect(proof.deviceClass).toBe(hardware);
+	},
+);
+
+it.each([undefined, "mock", "n100"])(
+	"rejects a missing, invalid or changed class %s even after recovery",
+	(hardware) => {
+		const proof = active();
+		proof.receive(devices(3, primary));
+		proof.receive(sources(3, primary));
+		proof.receive(status(4, primary, primary));
+		expect(proof.detach()?.continuedInput).toBe(primary);
+		const next = sources(4, primary);
+		if (hardware === undefined)
+			Reflect.deleteProperty(next.sources, "hardware");
+		else next.sources.hardware = hardware;
+		proof.receive(next);
+		proof.receive(sources(5, primary));
+		expect(() => proof.detach()).toThrow(/inventory/);
+	},
+);
+
+it.each([
+	["dev", "emit"],
+	["streaming", "setMockDeviceAttached"],
+	["streaming", "setMockHardware"],
+])("rejects simulated evidence from %s.%s", (group, method) => {
+	const proof = baseline("generic");
+	proof.send({ id: "mock", path: [group, method] });
+	expect(() => proof.attached()).toThrow(/mock/i);
+});
+
+it.each(["test", "network", "audio"])(
+	"refuses device kind %s disguised as a video capture",
+	(kind) => {
+		const proof = baseline();
+		const next = devices(2, primary, target);
+		for (const row of next.devices.devices) {
+			if (row.input_id === target) row.kind = kind;
+		}
+		proof.receive(next);
+		expect(() => proof.attached()).toThrow(/inventory/);
+	},
+);
+
+it.each(["stableId", "physicalGroupId"])(
+	"rejects a target sharing the primary device's %s across inventories",
+	(field) => {
+		const proof = baseline();
+		const next = devices(2, primary, target);
+		for (const row of next.devices.devices) {
+			if (row.input_id === primary)
+				Object.assign(row, { stable_id: "same", physical_group_id: "same" });
+		}
+		proof.receive(next);
+		const snapshot = sources(2, primary, target);
+		for (const row of snapshot.sources.sources) {
+			if (row.id === target) Object.assign(row, { [field]: "same" });
+		}
+		proof.receive(snapshot);
+		expect(() => proof.attached()).toThrow(/inventory/);
+	},
+);
+
+it("rejects an absent signal on the active primary", () => {
+	const proof = baseline();
+	const next = sources(2, primary);
+	for (const row of next.sources.sources)
+		Object.assign(row, { signal: "absent" });
+	proof.receive(next);
+	expect(() => proof.attached()).toThrow(/inventory/);
+});
+
+it("rejects a detached camera still present under its physical group", () => {
+	const proof = attached();
+	const next = devices(3, primary, target);
+	for (const row of next.devices.devices) {
+		if (row.input_id === target)
+			Object.assign(row, { physical_group_id: "usb:1-2" });
+	}
+	proof.receive(next);
+	proof.send(request);
+	proof.receive(reply);
+	proof.receive(status(3, target, primary, target));
+	proof.beginDetach();
+	const after = devices(4, primary, "/dev/video7");
+	for (const row of after.devices.devices) {
+		if (row.input_id !== primary)
+			Object.assign(row, { physical_group_id: "usb:1-2" });
+	}
+	proof.receive(after);
+	proof.receive(sources(3, primary));
+	proof.receive(status(4, primary, primary));
+	expect(() => proof.detach()).toThrow(/inventory/);
+});
+
+const identities = [
+	{ device: "physical_group_id", source: "physicalGroupId", value: "usb:1-2" },
+	{ device: "stable_id", source: "stableId", value: "serial-1" },
+];
+const alias = "/dev/video7";
+
+for (const { device, source, value } of identities) {
+	for (const side of ["devices", "sources"]) {
+		it.each(["alias", "identity"])(
+			`rejects ${device} alias in ${side} with %s first`,
+			(first) => {
+				const proof = active();
+				const inDevices = side === "devices";
+				const video = devices(3, primary, inDevices ? alias : target);
+				const capture = sources(3, primary, inDevices ? target : alias);
+				for (const row of video.devices.devices) {
+					if (row.input_id !== primary) Object.assign(row, { [device]: value });
+				}
+				for (const row of capture.sources.sources) {
+					if (row.id !== primary) Object.assign(row, { [source]: value });
+				}
+				const videoFirst = inDevices === (first === "alias");
+				proof.receive(videoFirst ? video : capture);
+				proof.receive(videoFirst ? capture : video);
+				proof.receive(inDevices ? sources(4, primary) : devices(4, primary));
+				proof.receive(status(4, primary, primary));
+				expect(() => proof.detach()).toThrow(/inventory/);
+			},
+		);
+	}
+
+	it(`revokes provisional removal when a lost row reveals ${device}`, () => {
+		const proof = active();
+		const video = devices(3, primary, alias);
+		for (const row of video.devices.devices) {
+			if (row.input_id === alias) Object.assign(row, { [device]: value });
+		}
+		proof.receive(video);
+		proof.receive(sources(3, primary));
+		proof.receive(status(4, primary, primary));
+		expect(proof.detach()?.realDetachRemoved).toBe(true);
+		const lost = sources(4, primary, target);
+		for (const row of lost.sources.sources) {
+			if (row.id === target)
+				Object.assign(row, { lost: true, available: false, [source]: value });
+		}
+		proof.receive(lost);
+		proof.receive(status(5, primary, primary));
+		expect(() => proof.detach()).toThrow(/inventory/);
+	});
+}
+
+it("uses only the latest inventory when a late identity confirms clean removal", () => {
+	const proof = active();
+	const video = devices(3, primary, alias);
+	for (const row of video.devices.devices) {
+		if (row.input_id === alias)
+			Object.assign(row, { physical_group_id: "usb:1-2" });
+	}
+	proof.receive(video);
+	proof.receive(devices(4, primary));
+	const capture = sources(3, primary, target);
+	for (const row of capture.sources.sources) {
+		if (row.id === target) Object.assign(row, { physicalGroupId: "usb:1-2" });
+	}
+	proof.receive(capture);
+	proof.receive(sources(4, primary));
+	proof.receive(status(4, primary, primary));
+	expect(proof.detach()?.realDetachRemoved).toBe(true);
+});
+
+it.each([
+	["raw_video", ""],
+	["unknown", "usb_mjpeg"],
+	["usb", "usb_mjpeg"],
+	["other", "usb_mjpeg"],
+	["test", "test"],
+	["mjpeg", "libuvch264"],
+])("rejects impossible available source %s on %s", (kind, pipelineId) => {
+	const proof = baseline();
+	const next = sources(2, primary, target);
+	for (const row of next.sources.sources) {
+		if (row.id === target) Object.assign(row, { kind, pipelineId });
+	}
+	proof.receive(next);
+	expect(() => proof.attached()).toThrow(/inventory/);
+});
+
+it.each(["raw_video", "unknown", "uvc_h264"])(
+	"rejects device kind %s contradicting the available MJPEG camera",
+	(kind) => {
+		const proof = baseline();
+		const next = devices(2, primary, target);
+		for (const row of next.devices.devices) {
+			if (row.input_id === target) row.kind = kind;
+		}
+		proof.receive(sources(2, primary, target));
+		proof.receive(next);
+		proof.receive(status(2, primary, primary, target));
+		expect(() => proof.attached()).toThrow(/inventory/);
+	},
+);
+
+it.each([
+	["hdmi", "hdmi", "hdmi"],
+	["camlink", "camlink", "camlink"],
+	["uvc_h264", "uvc_h264", "libuvch264"],
+	["uvc_h265", "uvc_h265", "libuvch264"],
+	["usb", "mjpeg", "usb_mjpeg"],
+	["other", "uvc_h264", "libuvch264"],
+])("routes %s to %s capture", (deviceKind, kind, pipelineId) => {
+	const proof = baseline();
+	const video = devices(2, primary, target);
+	for (const row of video.devices.devices) {
+		if (row.input_id === target) row.kind = deviceKind;
+	}
+	const capture = sources(2, primary, target);
+	for (const row of capture.sources.sources) {
+		if (row.id === target) Object.assign(row, { kind, pipelineId });
+	}
+	proof.receive(video);
+	proof.receive(capture);
+	proof.receive(status(2, primary, primary, target));
+	expect(proof.attached()).toBe(true);
+});
+
+it("does not admit an unavailable target on a supported class", () => {
+	const proof = baseline("n100");
+	proof.receive(devices(2, primary, target));
+	const next = inventory("n100", 2, primary, target);
+	for (const row of next.sources.sources) {
+		if (row.id === target) row.available = false;
+	}
+	proof.receive(next);
+	proof.receive(status(2, primary, primary, target));
+	expect(proof.attached()).toBe(false);
+});
 
 it("requires both fresh inventories and a real capture leg", () => {
 	const proof = baseline();
@@ -331,7 +581,7 @@ it.each([
 	"ws://rock.test/ws",
 	"wss://rock.test/preview",
 ])("does not use a socket at %s", (url) => {
-	const proof = new RockSwitchProof(config);
+	const proof = new InputSwitchProof(config);
 	expect(proof.open(url)).toBe(false);
 	expect(() => proof.beginAttach()).toThrow();
 });
@@ -358,7 +608,7 @@ it.each(["close", "replace", "stale", "stop", "missing roster"])(
 );
 
 it("accepts login snapshots but requires sequenced changes on the same socket", () => {
-	const proof = new RockSwitchProof(config);
+	const proof = new InputSwitchProof(config);
 	proof.open(socket);
 	proof.receive({ status: { is_streaming: true } });
 	proof.receive({ status: status(1, primary, primary).status });
@@ -371,7 +621,7 @@ it("accepts login snapshots but requires sequenced changes on the same socket", 
 });
 
 it("rejects a pre-existing target before the operator is asked to attach", () => {
-	const proof = new RockSwitchProof(config);
+	const proof = new InputSwitchProof(config);
 	proof.open(socket);
 	proof.receive(devices(1, primary, target));
 	proof.receive(sources(1, primary, target));

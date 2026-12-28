@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { deviceKindToPipelineId } from '@ceraui/rpc';
 import {
 	type ActiveEncode,
+	type CaptureDevice,
 	type CaptureStreamSource,
 	devicesMessageSchema,
+	type HardwareType,
 	sourcesMessageSchema,
 	statusResponseSchema,
 	switchInputInputSchema,
@@ -17,7 +20,7 @@ import type { HardwareInputConfig } from './input-picker-hardware-config.js';
 
 const OPERATOR_ACTION_TIMEOUT_MS = 120_000;
 const HARDWARE_TEST_TIMEOUT_MS = 420_000;
-const PASS_ARTIFACT_NAME = 'input-picker-rock5b-hardware.json';
+const PASS_ARTIFACT_NAME = 'input-picker-hardware.json';
 
 function expectedSocketOrigin(deviceUrl: string): string {
 	const expected = new URL(deviceUrl);
@@ -39,7 +42,8 @@ function nodeKey(id: string) {
 
 // Only the login snapshots are unsequenced. Each subsequent topic has its
 // own counter. Never let a late event repair a failed or interrupted trial.
-export class RockSwitchProof {
+export class InputSwitchProof {
+	private hardware?: HardwareType;
 	private connected = false;
 	private failure?: string;
 	private phase: 'initial' | 'attach' | 'click' | 'sent' | 'accepted' | 'detach' = 'initial';
@@ -52,13 +56,87 @@ export class RockSwitchProof {
 	private encode: ActiveEncode | undefined;
 	private deviceGone = false;
 	private sourceGone?: 'lost' | 'removed';
-	private identity: string | undefined;
+	private readonly stableIds = new Map<string, string>();
+	private readonly groups = new Map<string, string>();
+	private videoDevices: readonly CaptureDevice[] = [];
+	private captures: readonly CaptureStreamSource[] = [];
 	private selectedPath: string | undefined;
 	private primaryPath: string | undefined;
 	private sourcePrimaryPath: string | undefined;
-	private primaryIdentity: string | undefined;
 
 	constructor(private readonly inputs: Inputs) {}
+
+	// The device reports a platform class, not the operator's board model.
+	get deviceClass() {
+		this.check();
+		if (!this.hardware) throw new Error('Missing device class');
+		return this.hardware;
+	}
+
+	// Either inventory can be first to report the optional physical identifiers.
+	private physical(row: CaptureDevice | CaptureStreamSource) {
+		if (row.kind === 'test' || row.kind === 'network' || row.kind === 'audio') return false;
+		if (
+			'available' in row &&
+			row.available &&
+			(row.lost || row.unavailableReason || deviceKindToPipelineId(row.kind) !== row.pipelineId)
+		)
+			return false;
+		const [id, stable, group] =
+			'input_id' in row
+				? [row.input_id, row.stable_id, row.physical_group_id]
+				: [row.id, row.stableId, row.physicalGroupId];
+		const { primaryInputId, targetInputId } = this.inputs;
+		const other = id === primaryInputId ? targetInputId : primaryInputId;
+		for (const [values, value] of [
+			[this.stableIds, stable],
+			[this.groups, group],
+		] as const) {
+			if (!value) continue;
+			if (values.get(other) === value || (values.has(id) && values.get(id) !== value)) return false;
+			values.set(id, value);
+		}
+		return true;
+	}
+
+	// Identity can first arrive on either topic after the other already reported a new node.
+	private reconcileInventories() {
+		const { primaryInputId: primary, targetInputId: target } = this.inputs;
+		const stable = this.stableIds.get(target);
+		const group = this.groups.get(target);
+		if (
+			this.videoDevices.some(
+				(d) =>
+					d.input_id !== target &&
+					((stable && d.stable_id === stable) ||
+						(group && !this.videoPath && d.physical_group_id === group)),
+			) ||
+			this.captures.some(
+				(s) =>
+					s.id !== target &&
+					((stable && s.stableId === stable) ||
+						(group && !this.target?.available && s.physicalGroupId === group)),
+			)
+		) {
+			this.failure = 'Target alias in camera inventory';
+			return;
+		}
+		for (const id of [primary, target]) {
+			const device = this.videoDevices.find((d) => d.input_id === id);
+			const source = this.captures.find((s) => s.id === id);
+			// A fallback scan can group a camera as usb/other before engine metadata arrives.
+			if (
+				device &&
+				source?.available &&
+				device.kind !== 'usb' &&
+				device.kind !== 'other' &&
+				device.kind !== source.kind
+			) {
+				this.failure = 'Contradictory capture kind in camera inventory';
+				return;
+			}
+		}
+	}
 
 	open(url: string) {
 		const endpoint = new URL(url);
@@ -94,6 +172,14 @@ export class RockSwitchProof {
 		}
 		if (id) this.ids.add(id);
 		const [group, method] = frame.path;
+		if (
+			group === 'dev' ||
+			(group === 'streaming' &&
+				(method === 'setMockDeviceAttached' || method === 'setMockHardware'))
+		) {
+			this.failure = 'Mock RPC invalidates physical capture evidence';
+			return;
+		}
 		if (group !== 'streaming') return;
 		if (method === 'start' || method === 'stop') this.failure = 'Stream restarted or stopped';
 		if (method !== 'switchInput') return;
@@ -166,31 +252,28 @@ export class RockSwitchProof {
 			const running = devices?.find((d) => d.input_id === primary);
 			if (
 				!devices ||
-				!running?.device_path ||
+				!running?.device_path.trim() ||
+				!this.physical(running) ||
+				running.signal === 'absent' ||
 				running.lost ||
+				(camera && (!camera.device_path.trim() || !this.physical(camera))) ||
+				(camera?.signal === 'absent' && this.phase !== 'detach') ||
 				camera?.lost ||
 				(this.primaryPath && running.device_path !== this.primaryPath) ||
-				(this.primaryIdentity && running.stable_id && running.stable_id !== this.primaryIdentity) ||
 				(camera && this.selectedPath && camera.device_path !== this.selectedPath) ||
-				(camera?.stable_id && this.identity && camera.stable_id !== this.identity) ||
-				(camera?.physical_group_id && camera.physical_group_id === running.physical_group_id) ||
-				(camera?.stable_id && camera.stable_id === running.stable_id) ||
 				new Set(devices.map((d) => d.device_path)).size !== devices.length ||
 				new Set(devices.map((d) => d.input_id)).size !== devices.length ||
 				devices.some(
 					(d) =>
 						d.input_id !== target &&
-						(nodeKey(d.input_id) === nodeKey(target) ||
-							d.device_path === this.selectedPath ||
-							(this.identity && d.stable_id === this.identity)),
+						(nodeKey(d.input_id) === nodeKey(target) || d.device_path === this.selectedPath),
 				)
 			) {
 				this.failure = 'Invalid physical camera inventory';
 				return;
 			}
+			this.videoDevices = devices;
 			this.primaryPath = running.device_path;
-			this.primaryIdentity ??= running.stable_id;
-			if (camera?.stable_id) this.identity = camera.stable_id;
 			if (this.phase === 'attach' && this.videoPath !== camera?.device_path)
 				this.encode = undefined;
 			this.videoPath = camera?.device_path;
@@ -204,30 +287,37 @@ export class RockSwitchProof {
 			const camera = snapshot?.sources.find((s) => s.id === target);
 			const running = snapshot?.sources.find((s) => s.id === primary);
 			if (
-				snapshot?.hardware !== 'rk3588' ||
+				!snapshot ||
+				(this.hardware !== undefined && snapshot.hardware !== this.hardware) ||
 				running?.origin !== 'capture' ||
+				!this.physical(running) ||
+				running.signal === 'absent' ||
 				!running.available ||
 				running.lost ||
-				!running.devicePath ||
+				!running.devicePath.trim() ||
 				(this.sourcePrimaryPath && running.devicePath !== this.sourcePrimaryPath) ||
 				new Set(snapshot.sources.map((s) => s.id)).size !== snapshot.sources.length ||
 				(camera &&
 					(camera.origin !== 'capture' ||
-						(this.selectedPath && camera.devicePath !== this.selectedPath) ||
-						(this.identity && camera.stableId && camera.stableId !== this.identity))) ||
+						!this.physical(camera) ||
+						camera.devicePath === running.devicePath ||
+						camera.previousIds?.some((id) => nodeKey(id) === nodeKey(primary)) ||
+						(this.switching() && camera.signal === 'absent') ||
+						(this.selectedPath && camera.devicePath !== this.selectedPath))) ||
 				snapshot.sources.some(
 					(s) =>
 						s.origin === 'capture' &&
 						s.id !== target &&
 						(nodeKey(s.id) === nodeKey(target) ||
 							s.previousIds?.some((id) => nodeKey(id) === nodeKey(target)) ||
-							s.devicePath === this.selectedPath ||
-							(this.identity && s.stableId === this.identity)),
+							s.devicePath === this.selectedPath),
 				)
 			) {
-				this.failure = 'Invalid RK3588 source inventory';
+				this.failure = 'Invalid source inventory or changed device class';
 				return;
 			}
+			this.captures = snapshot.sources.filter((s) => s.origin === 'capture');
+			this.hardware = snapshot.hardware;
 			this.sourcePrimaryPath = running.devicePath;
 			if (this.phase === 'attach' && this.target?.available !== camera?.available)
 				this.encode = undefined;
@@ -261,7 +351,9 @@ export class RockSwitchProof {
 				return;
 			}
 			this.encode = status.active_encode;
+			return;
 		}
+		this.reconcileInventories();
 	}
 
 	private switching() {
@@ -312,7 +404,6 @@ export class RockSwitchProof {
 				this.target.available &&
 				!this.target.lost &&
 				this.target.signal !== 'absent' &&
-				(!this.identity || !this.target.stableId || this.identity === this.target.stableId) &&
 				this.onAir(this.inputs.primaryInputId) &&
 				this.encode?.switch_targets?.some(
 					(r) => r.input_id === this.inputs.targetInputId && r.kind === 'capture',
@@ -327,7 +418,6 @@ export class RockSwitchProof {
 
 	beginSwitch() {
 		if (!this.attached()) throw new Error('Target not attached');
-		this.identity ??= this.target?.stableId;
 		this.selectedPath = this.videoPath;
 		this.phase = 'click';
 	}
@@ -349,6 +439,7 @@ export class RockSwitchProof {
 	}
 
 	detach() {
+		this.reconcileInventories();
 		this.check();
 		if (!this.deviceGone || !this.sourceGone || !this.encode) return;
 		const { active_input: active, switch_targets: roster, capture } = this.encode;
@@ -388,7 +479,7 @@ export function detachUi(
 }
 
 function observeSwitch(page: Page, config: Inputs) {
-	const proof = new RockSwitchProof(config);
+	const proof = new InputSwitchProof(config);
 	page.on('websocket', (socket) => {
 		if (!proof.open(socket.url())) return;
 		socket.on('close', () => proof.disconnect());
@@ -415,7 +506,7 @@ async function authenticateExistingHardware(page: Page, password: string): Promi
 	if (await page.locator('#confirm-password').isVisible()) {
 		const { HardwareInputPrerequisiteError } = await import('./input-picker-hardware-config.js');
 		throw new HardwareInputPrerequisiteError(
-			'The Rock 5B+ is in first-run password setup. Provision it before QA; this gate refuses to mutate device credentials.',
+			'The device is in first-run password setup. Provision it before QA; this gate refuses to mutate device credentials.',
 		);
 	}
 
@@ -437,7 +528,8 @@ function writePassArtifact(
 	result: {
 		readonly switchGapMs: number;
 		readonly detachUi: 'lost-disabled' | 'removed';
-		readonly detached: NonNullable<ReturnType<RockSwitchProof['detach']>>;
+		readonly deviceClass: HardwareType;
+		readonly detached: NonNullable<ReturnType<InputSwitchProof['detach']>>;
 	},
 ): string {
 	const artifactPath = evidencePath(PASS_ARTIFACT_NAME);
@@ -448,7 +540,7 @@ function writePassArtifact(
 			{
 				schemaVersion: 1,
 				status: 'passed',
-				deviceClass: 'rk3588',
+				deviceClass: result.deviceClass,
 				uiOrigin: new URL(config.deviceUrl).origin,
 				rpcWebSocketOrigin: expectedSocketOrigin(config.deviceUrl),
 				primaryInputId: config.primaryInputId,
@@ -473,7 +565,7 @@ function writePassArtifact(
 	return artifactPath;
 }
 
-export async function runRock5bInputPickerGate(
+export async function runHardwareInputPickerGate(
 	{ page }: { readonly page: Page },
 	testInfo: TestInfo,
 ): Promise<void> {
@@ -495,7 +587,7 @@ export async function runRock5bInputPickerGate(
 	await expect
 		.poll(() => proof.ready(), {
 			timeout: 15_000,
-			message: 'Expected RK3588 camera inventories and live primary on the device RPC socket',
+			message: 'Expected camera inventories and live primary on the device RPC socket',
 		})
 		.toBe(true);
 	const cockpit = page.getByTestId('live-cockpit');
@@ -560,9 +652,14 @@ export async function runRock5bInputPickerGate(
 	if (!ui || ui !== (await readUi())) throw new Error('Unstable target after detach');
 	const detached = proof.detach();
 	if (!detached) throw new Error('Lost stream continuity before evidence write');
-	const artifactPath = writePassArtifact(config, { switchGapMs, detachUi: ui, detached });
+	const artifactPath = writePassArtifact(config, {
+		deviceClass: proof.deviceClass,
+		switchGapMs,
+		detachUi: ui,
+		detached,
+	});
 	try {
-		await testInfo.attach('input-picker-rock5b-hardware', {
+		await testInfo.attach('input-picker-hardware', {
 			path: artifactPath,
 			contentType: 'application/json',
 		});

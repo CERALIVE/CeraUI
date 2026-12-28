@@ -1,26 +1,33 @@
-# Rock 5B+ input-picker hardware gate
+# Input-picker hardware gate
 
 This is the required real-hardware proof for the input-picker live-switch
 contract. The normal PR E2E run keeps the `@hardware` case visible as an
 annotated skip with an exact prerequisite; its deterministic mock-negative cases
 remain useful, but they are not a hardware pass.
 
-Real proof is pending until the automated case exits zero on a Radxa ROCK 5B+
-and the operator verifies every observation and non-empty artifact below.
+Use this procedure on any compatible physical device. A pass covers only
+the tested model, build, capture implementations, inputs and modes. Run the
+full procedure separately for each distinct capture path, even on the same
+model. Do not extend a result to another board that shares a chipset.
+Proof is pending until the dedicated case passes once without a skip or
+retry and the operator verifies every observation and non-empty artifact below.
 Never infer a hardware pass from the mock suite, a skipped test, source
 inspection, or a prior run.
 The dedicated command fails nonzero when any required environment value is
 absent or malformed; only the ordinary PR project represents missing hardware
-as an annotated skip. Both routes remove stale pass/report JSON before deciding.
+as an annotated skip. Both routes remove stale pass/report JSON, including
+the previous filenames, before deciding. The renamed case requires a fresh
+[CI census and lane receipts](../../../../docs/E2E-CI.md) for the reviewed
+revision. Neither a previous test ID nor discovery with `--list` is proof.
 
 ## Preconditions
 
-- A Rock 5B+ is running the exact CeraUI commit under review from its
+- The streaming device is running the exact CeraUI commit under review from its
   device-hosted production build. `ceralive.service` and `cerastream.service`
   are active.
 - The CeraUI process has `NODE_ENV=production`; `MOCK_MODE`, `MOCK_SCENARIO`, and
   dev server overrides are unset.
-- Use an authorized, idle lab board with two physical capture inputs showing
+- Use an authorized, idle lab device with two physical capture inputs showing
   distinguishable moving pictures. Keep an independent receiver watching the
   outgoing stream throughout. Never interrupt an existing broadcast.
 - The device already has a password. The test refuses the first-run password
@@ -31,26 +38,37 @@ as an annotated skip. Both routes remove stale pass/report JSON before deciding.
 ## Preflight and original settings
 
 From the CeraUI checkout root, use a private Bash session. Replace the example
-host with the authorized board. Keep the bundle in the ignored `f3-qa/`
+host with the authorized device. Keep the bundle in the ignored `f3-qa/`
 directory, **outside `apps/frontend/test-results/`**. Playwright cleans that
 output directory at startup. Do not use a symlink into it or run another
-Playwright command until both generated files have been collected.
+Playwright command until both generated files have been collected. Preserve
+any previous results in their own private bundle before preflight. Never
+reuse restored files or rename an old report to qualify a new run.
 
 ```bash
 set -euo pipefail
 set +x
 umask 077
-ROCK_HOST='rock-5b-plus.example'
+DEVICE_HOST='capture-device.example'
 RUN_STARTED_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_STARTED_JOURNAL="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 mkdir -p f3-qa
 test ! -L f3-qa
-RUN_DIR="$(mktemp -d "f3-qa/input-picker-rock5b-$RUN_STARTED_UTC.XXXXXXXX")"
+RUN_DIR="$(mktemp -d "f3-qa/input-picker-hardware-$RUN_STARTED_UTC.XXXXXXXX")"
 printf '%s\n' "$RUN_DIR"
 GIT_MASTER=1 git rev-parse HEAD >"$RUN_DIR/ceraui-commit.txt"
-ssh "root@$ROCK_HOST" '
+ssh "root@$DEVICE_HOST" '
   set -eu
-  tr -d "\0" </proc/device-tree/model; echo
+  date -u
+  cat /proc/sys/kernel/random/boot_id
+  uname -r
+  for field in /proc/device-tree/model /proc/device-tree/compatible \
+    /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name; do
+    if test -r "$field"; then
+      printf "%s: " "$field"
+      tr "\0" "\n" <"$field"
+    fi
+  done
   systemctl is-active ceralive.service
   systemctl is-active cerastream.service
   pid=$(systemctl show ceralive.service -p MainPID --value)
@@ -61,9 +79,16 @@ ssh "root@$ROCK_HOST" '
 ' >"$RUN_DIR/preflight.txt"
 ```
 
-`preflight.txt` must identify
-`Radxa ROCK 5B Plus Board based on Rockchip RK3588`, show both services active,
-show `NODE_ENV=production`, and contain no `MOCK_MODE` or `MOCK_SCENARIO` line.
+Verify the **actual model** of this lab asset on its current boot. Use the
+device-tree model and compatible entries where available, or equivalent
+platform inventory such as specific DMI product and board records. If those
+fields are absent or generic, include independent current platform evidence
+in `preflight.txt`. Match it against the physical asset and the booted image.
+A chipset, hostname, configured hardware value or `CERALIVE_DEVICE_TYPE=real`
+does not identify the board. Unknown stays unknown and blocks signoff.
+
+`preflight.txt` must show both services active, `NODE_ENV=production`, and
+no `MOCK_MODE` or `MOCK_SCENARIO` line. Reject emulation and dev overrides.
 Match the installed revision and build ID to the reviewed full commit using
 the package build record. A short revision, version or local HEAD alone is
 not proof. Stop on any mismatch, unknown build, emulation or missing evidence.
@@ -90,9 +115,16 @@ engine input IDs from the live switch rows in DevTools:
 }))
 ```
 
-Match each capture row to its physical device and port. Full `/dev/videoN`
-IDs such as `/dev/video0` and `/dev/video12` are valid when reported by the
-engine. Use `0` or a positive decimal number without leading zeros. A bare
+For each input, match the row to its physical device and port. Record the
+actual capture implementation, driver or plugin version, source format and
+negotiated mode in `signoff.md`. Cite the running engine's capture diagnostics
+and installed build records for this boot. Verify the path again while each
+input is on air. A capability list or an installed package alone does not
+show which path ran. Stop if the path is unknown or changes unexpectedly.
+
+Full `/dev/videoN` IDs such as `/dev/video0` and `/dev/video12` are valid
+when reported by the engine. Use `0` or a positive decimal number without
+leading zeros. A bare
 `videoN` is valid if that is the actual ID, but `video7` and `/dev/video7`
 do not identify two inputs. Use the IDs verbatim, not labels, other paths
 or values with whitespace. A node number can change or be reused. If the
@@ -126,7 +158,7 @@ attachment cannot be established at every stage, use a compatible setup
 for a new run. A timestamp alone, a UI change or a tool error is not proof.
 
 ```bash
-ssh "root@$ROCK_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-before.txt"
+ssh "root@$DEVICE_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-before.txt"
 ```
 
 ## Invocation and physical actions
@@ -137,7 +169,7 @@ Use the same host and the exact path printed by the first shell:
 ```bash
 set -euo pipefail
 umask 077
-ROCK_HOST='rock-5b-plus.example'
+DEVICE_HOST='capture-device.example'
 RUN_DIR='<paste the exact path printed by the first shell>'
 test -s "$RUN_DIR/preflight.txt"
 ```
@@ -145,13 +177,13 @@ test -s "$RUN_DIR/preflight.txt"
 In the first shell, substitute the two recorded IDs. Set `UI_ORIGIN` to
 the authorized device page's exact `location.origin` (HTTP or HTTPS,
 including any nondefault port, no path, trailing slash or credentials).
-Check it against the board, not the report. The RPC origin must use the
+Check it against the device, not the report. The RPC origin must use the
 same host and port, with `ws` for HTTP or `wss` for HTTPS. Check both
 clocks against UTC. Enter the existing device password at the hidden prompt,
 never in command history, the URL or output.
 
 ```bash
-UI_ORIGIN="http://$ROCK_HOST"
+UI_ORIGIN="http://$DEVICE_HOST"
 case "$UI_ORIGIN" in
   http://*|https://*) RPC_ORIGIN="ws${UI_ORIGIN#http}" ;;
   *) printf 'Invalid device origin\n' >&2; exit 1 ;;
@@ -164,7 +196,7 @@ printf '\n'
 export CERAUI_INPUT_HARDWARE_PASSWORD
 export CERAUI_INPUT_HARDWARE=1
 CASE_START="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
-if PLAYWRIGHT_JSON_OUTPUT_NAME=input-picker-rock5b-report.json \
+if PLAYWRIGHT_JSON_OUTPUT_NAME=input-picker-hardware-report.json \
   bun run --filter frontend test:e2e -- \
     --config=tests/e2e/playwright.hardware.config.ts \
     --headed --reporter=line,json; then
@@ -182,7 +214,14 @@ Require one device-origin `/ws` RPC connection for the entire sequence.
 Observe it passively, without interception, injection or mock calls. Do not
 combine evidence across reconnects or count preview traffic as RPC evidence.
 After the initial snapshots, require increasing sequence numbers within
-each topic. Do not compare counters across topics.
+each topic. Do not compare counters across topics. In `signoff.md`, record
+the exact `sources.hardware` family, not the raw source snapshots.
+Require the same value before attach, while attached and after detach.
+Compare it with the verified platform and capture evidence. Never derive the
+model or capture implementation from this field or substitute a guessed family.
+Use only a value accepted by the reviewed `hardwareTypeSchema`. A `generic`
+report is not a model and cannot fill gaps in the platform evidence. Never
+use mock, test, network or synthetic inputs as the two physical cameras.
 
 1. **Attach.** Wait for the live cockpit on the device origin. Confirm the
    primary picture is on air. Both `devices` and `sources` must show the
@@ -193,7 +232,7 @@ each topic. Do not compare counters across topics.
    the attached state in the second shell before unplugging:
 
    ```bash
-   ssh "root@$ROCK_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-attached.txt"
+   ssh "root@$DEVICE_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-attached.txt"
    ```
 
 2. **Switch.** Do not touch the UI. Require fresh `devices` and `sources`
@@ -217,7 +256,7 @@ each topic. Do not compare counters across topics.
    target, leaving the primary connected. Immediately capture:
 
    ```bash
-   ssh "root@$ROCK_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-detached.txt"
+   ssh "root@$DEVICE_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-detached.txt"
    ```
 
 4. **Prove physical detach.** After activation and unplug, require a fresh
@@ -248,7 +287,7 @@ If the automated gate cannot verify the sequence, retain the evidence and
 report the gate as incomplete. Never substitute a manual pass, inject a frame,
 recreate a row or change a receipt.
 
-## Restore the board on every outcome
+## Restore the device on every outcome
 
 After the observations, or immediately on failure or interruption, follow
 these steps even if a shell exited early or no report exists. Recovery during
@@ -268,9 +307,9 @@ the stream and restoring the saved choices afterward are separate checks.
    pending follow (`pending_audio_follow_asrc: null`) and, if originally
    selected, Auto resolves as before with the original inputs. A missing
    field is not confirmation. The previous live microphone is not proof of what the
-   next Start will use. Confirm the board remains idle. Record the operator,
+   next Start will use. Confirm the device remains idle. Record the operator,
    UTC time, before/after comparison and restoration outcome in `signoff.md`.
-   If the board is unreachable, a choice cannot be restored or verified, or
+   If the device is unreachable, a choice cannot be restored or verified, or
    another operator changed it, stop and report the discrepancy to the owner.
    Do not guess, overwrite their changes or sign off.
 
@@ -288,9 +327,11 @@ secrets. Keep any physical setup photos free of screens and credentials.
    independently correlated physical evidence for all three stages.
 4. `playwright-exit-code.txt`, containing exactly `0`, and `case-window.txt`
    with the host's UTC millisecond bounds for this Playwright invocation.
-5. `input-picker-rock5b-report.json`, the Playwright JSON reporter output.
-6. `input-picker-rock5b-hardware.json`, emitted only after every automated
-   assertion passes. It records the device UI/RPC origin, RK3588 source class,
+5. `input-picker-hardware-report.json`, the Playwright JSON reporter output.
+   Verify one successful desktop execution in `input-picker.spec.ts` under
+   `Input picker live-switch gate @hardware`, not just the summary counts.
+6. `input-picker-hardware.json`, the automated receipt. It records both
+   origins, the stable source hardware family (`deviceClass`, not a model),
    input IDs, switch command duration, active state and attach/detach evidence.
    Match both origins and IDs exactly. `generatedAt` must be a valid UTC
    timestamp within this case's recorded start and end, not the wider
@@ -307,12 +348,15 @@ secrets. Keep any physical setup photos free of screens and credentials.
 
    ```bash
    RUN_ENDED_JOURNAL="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-   ssh "root@$ROCK_HOST" \
+   ssh "root@$DEVICE_HOST" 'cat /proc/sys/kernel/random/boot_id'
+   ssh "root@$DEVICE_HOST" \
      "journalctl -u ceralive.service -u cerastream.service --since '$RUN_STARTED_JOURNAL' --until '$RUN_ENDED_JOURNAL' --utc --no-pager"
    ```
 
 8. `signoff.md`: full CeraUI commit and build match, deployed package versions,
-   expected UI and RPC origins, board serial or lab asset ID, operator
+   actual model, lab asset ID, booted image, kernel and matching boot IDs
+   before and after, observed source family and evidence for both capture paths,
+   expected UI and RPC origins, operator
    names and roles, UTC start/end and
    action times, exact primary/target devices, ports and IDs, command exit
    code and explicit backend duration in ms. Give a pass/fail line for
@@ -322,11 +366,12 @@ secrets. Keep any physical setup photos free of screens and credentials.
    the supporting logs and photos where applicable.
 
 Copy the generated JSON files into `RUN_DIR`, then verify the bundle before
-claiming a pass:
+claiming a pass. Enter the source family from your independent notes, not
+the receipt. This local comparison does not configure the hardware test.
 
 ```bash
-cp apps/frontend/input-picker-rock5b-report.json "$RUN_DIR/"
-cp apps/frontend/test-results/input-picker-rock5b-hardware.json "$RUN_DIR/"
+cp apps/frontend/input-picker-hardware-report.json "$RUN_DIR/"
+cp apps/frontend/test-results/input-picker-hardware.json "$RUN_DIR/"
 test -s "$RUN_DIR/ceraui-commit.txt"
 test -s "$RUN_DIR/preflight.txt"
 test -s "$RUN_DIR/v4l2-before.txt"
@@ -336,13 +381,15 @@ test -s "$RUN_DIR/playwright-exit-code.txt"
 test "$(cat "$RUN_DIR/playwright-exit-code.txt")" = 0
 test -s "$RUN_DIR/case-window.txt"
 test "$(cat "$RUN_DIR/case-window.txt")" = "$(printf '%s\n' "$CASE_START" "$CASE_END")"
-test -s "$RUN_DIR/input-picker-rock5b-report.json"
-test -s "$RUN_DIR/input-picker-rock5b-hardware.json"
+test -s "$RUN_DIR/input-picker-hardware-report.json"
+test -s "$RUN_DIR/input-picker-hardware.json"
 test -s "$RUN_DIR/journals.txt"
 test -s "$RUN_DIR/signoff.md"
 jq -e '.stats.expected == 1 and .stats.skipped == 0 and .stats.unexpected == 0 and .stats.flaky == 0' \
-  "$RUN_DIR/input-picker-rock5b-report.json" >/dev/null
+  "$RUN_DIR/input-picker-hardware-report.json" >/dev/null
+IFS= read -r -p 'Observed sources.hardware: ' source_family
 jq -e --arg primary "$CERAUI_INPUT_PRIMARY_ID" --arg target "$CERAUI_INPUT_TARGET_ID" \
+  --arg family "$source_family" \
   --arg ui "$UI_ORIGIN" --arg rpc "$RPC_ORIGIN" \
   --arg first "$CASE_START" --arg last "$CASE_END" '
   def utc_ms:
@@ -352,7 +399,8 @@ jq -e --arg primary "$CERAUI_INPUT_PRIMARY_ID" --arg target "$CERAUI_INPUT_TARGE
     (.[0:19] + "Z" | . == (fromdateiso8601 | todateiso8601));
   .schemaVersion == 1 and
   .status == "passed" and
-  .deviceClass == "rk3588" and
+  ($family | length > 0 and (test("\\s") | not) and
+    . != "unknown" and . != "mock") and .deviceClass == $family and
   .uiOrigin == $ui and .rpcWebSocketOrigin == $rpc and
   ($first | utc_ms) and ($last | utc_ms) and (.generatedAt | utc_ms) and
   $first <= .generatedAt and .generatedAt <= $last and
@@ -369,7 +417,7 @@ jq -e --arg primary "$CERAUI_INPUT_PRIMARY_ID" --arg target "$CERAUI_INPUT_TARGE
    (.observed.realDetachLostBroadcast == true and .observed.detachUi == "lost-disabled")) and
   .observed.continuedStreaming == true and
   (.observed.continuedInput == $primary or .observed.continuedInput == "standby")
-' "$RUN_DIR/input-picker-rock5b-hardware.json" >/dev/null
+' "$RUN_DIR/input-picker-hardware.json" >/dev/null
 ```
 
 **Passing jq alone is not proof.** Verify the build, physical sequence,
