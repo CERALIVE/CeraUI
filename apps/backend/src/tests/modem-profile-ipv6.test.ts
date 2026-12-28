@@ -155,11 +155,13 @@ test.each([
 				}),
 			);
 		const primary = select(false);
-		expect(primary.status === "selected" && primary.selected.candidate).toEqual({
-			ifname,
-			kind,
-			metered: false,
-		});
+		expect(primary.status === "selected" && primary.selected.candidate).toEqual(
+			{
+				ifname,
+				kind,
+				metered: false,
+			},
+		);
 		const fallback = select(true);
 		expect(fallback.status === "selected" && fallback.selected).toMatchObject({
 			candidate: { ifname: "wwan0", kind: "cellular", metered: true },
