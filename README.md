@@ -13,6 +13,11 @@ Sign-in success, session retirement, mode changes and page exit clear the fields
 a reload starts blank. Nothing stores the draft. See the
 [auth lifecycle contract](docs/agents/auth-state-connection-store-consolidation.md#sign-in-interaction-lifetime-exists).
 
+**Modem IPv6 [PARTIAL; fixture-tested].** CeraUI requests automatic IPv6 only
+when creating a GSM profile. It does not migrate saved profiles or reconnect a
+modem to enable IPv6. Normal network selection still applies, so cellular data
+may be used. See [profile behavior and board checks](apps/backend/docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md#new-gsm-profiles-and-ipv6-partial).
+
 **Modem configuration acknowledgement [EXISTS; host-tested].** Automatic APN,
 credentials and operator selection are normalized before NetworkManager writes.
 `modems.configure.applied` reports the saved values, including automatic APN

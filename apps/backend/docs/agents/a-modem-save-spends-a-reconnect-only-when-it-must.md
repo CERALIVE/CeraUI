@@ -77,6 +77,30 @@ Coverage: `@ceraui/rpc` `modem-apply-scope.test.ts` (the decision table),
 REAL `applyModemConfig`). Frontend half:
 `apps/frontend/src/main/dialogs/ModemConfigDialog.reconnect.test.ts`.
 
+## New GSM profiles and IPv6 [PARTIAL]
+
+`modem-registration.ts` requests `ipv6.method auto` when creating a GSM
+profile. NetworkManager and the carrier determine whether the modem gets a
+usable IPv6 address. IPv4 defaults, APN and roaming behavior stay the same.
+There is no extra activation or reconnect.
+
+A device and SIM match does not tell us who created a saved profile. Registration
+does not migrate its IPv6 setting, including `ignore`, `disabled`, `manual` and
+`auto`. An older profile with `ignore` therefore keeps that setting after an
+upgrade. Existing duplicate handling and explicit modem saves are unchanged.
+
+This is normal device connectivity, not a stream-only path. CeraUI adds no
+modem routing rules and changes neither DNS nor sender behavior. The
+[ranked update selector](../../../../docs/HOST-UPLINK-ELECTION.md) still prefers
+healthy unmetered Ethernet or Wi-Fi over faster cellular IPv6. Cellular remains
+a fallback under the existing consent rules. Host gateway election is separate:
+DNS, unpinned transfers, legacy updates and remote control reconnects can use
+cellular data.
+
+`src/tests/modem-profile-ipv6.test.ts` checks registration commands and synthetic
+update rankings. Keep the change unmerged until board tests check carrier
+connectivity, IPv4 continuity, routes, DNS, updates and remote control.
+
 ## Applied configuration receipts [EXISTS]
 
 `modules/modems/modem-nm-config.ts` owns the shared NM normalization used for

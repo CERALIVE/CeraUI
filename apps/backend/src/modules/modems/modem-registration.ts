@@ -291,7 +291,7 @@ async function addConnectionForModem(
 		ifname: "", // Can be empty for GSM connections - matches by device-id and sim-id
 		autoconnect: "yes",
 		"connection.autoconnect-retries": 2,
-		"ipv6.method": "ignore",
+		"ipv6.method": "auto",
 		"gsm.device-id": modemId,
 		"gsm.sim-id": simId,
 		...sanitizeModemConfigForNetworkManager(config),
