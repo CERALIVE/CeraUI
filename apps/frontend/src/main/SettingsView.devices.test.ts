@@ -56,9 +56,9 @@ describe("Settings › Devices", () => {
 	it("opens the Device group's read-only dialog without replacing the index", async () => {
 		render(SettingsView);
 		const entry = screen.getByTestId("settings-entry-devices");
-		expect(entry.textContent).toContain("Devices");
+		expect(entry.textContent).toContain("USB devices");
 		expect(entry.textContent).toContain(
-			"What is plugged into the box, port by port.",
+			"USB devices your CeraLive device detects",
 		);
 		expect(entry.closest("section")?.querySelector("h2")?.textContent).toBe(
 			"Device",
@@ -67,7 +67,7 @@ describe("Settings › Devices", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 		entry.focus();
 		await fireEvent.click(entry);
-		const dialog = await screen.findByRole("dialog", { name: "Devices" });
+		const dialog = await screen.findByRole("dialog", { name: "USB devices" });
 		expect(screen.getByTestId("settings-entry-devices")).toBe(entry);
 		expect(dialog.contains(screen.getByTestId("devices-checking"))).toBe(true);
 		await vi.waitFor(() =>

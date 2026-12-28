@@ -7,6 +7,11 @@
  */
 import { z } from 'zod';
 
+/** Keep literal local names, including identifier-like text, but not control characters. */
+export function cleanUsbName(raw: string): string {
+	return raw.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+}
+
 export const USB_DEVICE_KINDS = ['modem', 'wifi', 'capture', 'hub', 'other'] as const;
 export const usbDeviceKindSchema = z.enum(USB_DEVICE_KINDS);
 

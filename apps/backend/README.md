@@ -264,7 +264,7 @@ Clients receive a snapshot after authentication. See [event sources and interval
 
 <a id="usb-devices"></a>
 
-**USB devices [EXISTS].** The Settings > Devices dialog reads the local `usb_devices` status field
+**USB devices [EXISTS].** The Settings > USB devices dialog reads the local `usb_devices` status field
 (`src/modules/devices/`). The backend requests a walk of `/sys/bus/usb/devices`
 at startup, every 30 s and when the USB network scan commits a change.
 Requests during a walk share one follow-up. If two consecutive polls find
@@ -299,8 +299,10 @@ or modem driver remains `other`. No scan or modem state changes here.
 Only a complete binary `bos_descriptors` record can establish SuperSpeed
 support. A missing or malformed record means unknown, regardless of USB
 version. The reader never opens a separate serial or MAC attribute. It
-keeps identifier-like text in the product name after stripping controls
-and trimming whitespace. Empty names and names over 80 code units are omitted.
+keeps identifier-like text in the product name. `cleanUsbName` strips
+controls and trims whitespace. Empty products and products over 80 code
+units are omitted. The browser matches carriers from its current modem
+roster. The USB reader does not collect them.
 
 ### Shared-client uplink steering
 

@@ -1170,33 +1170,84 @@
 	"network.devices.cardTitle": "Portas",
 	"network.devices.checkingReason": "Ainda não informado.",
 	"network.devices.checkingTitle": "Verificando…",
-	"network.devices.unavailable": "A caixa não conseguiu ler seus dispositivos USB.",
+	"network.devices.unavailable": "O CeraLive não conseguiu ler os dispositivos USB.",
 	"network.devices.detail.port": "Porta",
 	"network.devices.detail.speed": "Velocidade do link",
 	"network.devices.detail.usbId": "ID USB",
 	"network.devices.controllers": "Controladores USB na caixa",
-	"network.devices.details": "Detalhes",
-	"network.devices.empty": "Vazio.",
+	"network.devices.details": "Detalhes: {device}",
+	"network.devices.empty": "Nada detectado",
 	"network.devices.hint.captureUsb2": "Esta placa de captura é compatível com USB 3, mas a conexão está mais lenta que o USB 3.",
-	"network.devices.kind.capture": "Placa de captura HDMI",
+	"network.devices.kind.capture": "Câmera ou placa de captura",
 	"network.devices.kind.hub": "Hub USB",
 	"network.devices.kind.modem": "Modem celular",
-	"network.devices.kind.other": "Dispositivo desconhecido",
+	"network.devices.kind.other": "Outro dispositivo USB",
 	"network.devices.kind.wifi": "Adaptador Wi-Fi",
-	"network.devices.lede": "O que está ligado na caixa, porta por porta.",
-	"network.devices.open": "Dispositivos",
-	"network.devices.reason.hub": "Alimenta o que está ligado nele.",
-	"network.devices.reason.on": "Conectado.",
-	"network.devices.state.on": "Ligado",
-	"network.devices.title": "Dispositivos",
-	"network.devices.summary.deviceOne": "1 dispositivo",
-	"network.devices.summary.deviceMany": "{count} dispositivos",
-	"network.devices.summary.hubOne": "um hub",
-	"network.devices.summary.hubMany": "{count} concentradores",
-	"network.devices.summary.onPortsOne": "em 1 porta.",
-	"network.devices.summary.onPortsMany": "em {count} portas.",
-	"network.devices.summary.and": " e ",
-	"network.devices.summary.none": "Não há nada conectado.",
+	"network.devices.lede": "Dispositivos USB que o seu CeraLive detecta",
+	"network.devices.open": "Dispositivos USB",
+	"network.devices.state.on": "Detectado",
+	"network.devices.title": "Dispositivos USB",
+	"network.devices.refresh": "Atualização a cada 30 segundos",
+	"network.devices.connected.usb1": "Na velocidade do USB 1",
+	"network.devices.connected.usb2": "Na velocidade do USB 2",
+	"network.devices.connected.usb3": "Na velocidade do USB 3",
+	"network.devices.connected.unknown": "Velocidade desconhecida",
+	"network.devices.speed.usb1": "Velocidade do USB 1",
+	"network.devices.speed.usb2": "Velocidade do USB 2",
+	"network.devices.speed.usb3": "Velocidade do USB 3",
+	"network.devices.speed.unknown": "Desconhecida",
+	"network.devices.summary.devices": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} dispositivo detectado.",
+				"countPlural=many": "{count} dispositivos detectados.",
+				"countPlural=other": "{count} dispositivos detectados.",
+				"countPlural=*": "{count} dispositivos detectados."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} hub detectado.",
+				"countPlural=many": "{count} hubs detectados.",
+				"countPlural=other": "{count} hubs detectados.",
+				"countPlural=*": "{count} hubs detectados."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} porta em uso.",
+				"countPlural=many": "{count} portas em uso.",
+				"countPlural=other": "{count} portas em uso.",
+				"countPlural=*": "{count} portas em uso."
+			}
+		}
+	],
+	"network.devices.summary.none": "Nenhum dispositivo USB detectado",
 	"network.devices.detail.linux": "Caminho no Linux",
 	"network.devices.notOnAPort": "não está numa porta",
 	"network.dialog.close": "Fechar",

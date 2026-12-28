@@ -21,7 +21,7 @@ For other modem, WiFi and network policies read the relevant index row and its f
 
 | Task | Contract |
 |---|---|
-| Settings > Devices: local USB reader, interface classification and BOS evidence | [USB contract](README.md#usb-devices) |
+| Settings > USB devices: local reader, interface classification and BOS evidence | [USB contract](README.md#usb-devices) |
 | Before changes, read the owning contract | [Index](docs/agents/README.md) |
 | Versions | [Contract](docs/agents/a-version-an-operator-reads-must-be-a-live-read.md) |
 | Events | [Registry](docs/agents/device-events.md), [capture](docs/agents/capture-events.md) |

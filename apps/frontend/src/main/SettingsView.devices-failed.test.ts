@@ -100,7 +100,7 @@ describe("Settings › Devices, chunk failure", () => {
 						action.focus();
 						await fireEvent.click(action);
 						const dialog = await screen.findByRole("dialog", {
-							name: "Devices",
+							name: "USB devices",
 						});
 						expect(attempts).toHaveBeenCalledTimes(2);
 						expect(

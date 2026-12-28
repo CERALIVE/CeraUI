@@ -1162,33 +1162,66 @@
 	"network.devices.cardTitle": "पोर्ट",
 	"network.devices.checkingReason": "अभी रिपोर्ट नहीं हुआ।",
 	"network.devices.checkingTitle": "जाँच हो रही है…",
-	"network.devices.unavailable": "बॉक्स अपने USB डिवाइस नहीं पढ़ सका।",
+	"network.devices.unavailable": "CeraLive अपने USB डिवाइस की जानकारी नहीं पढ़ सका।",
 	"network.devices.detail.port": "पोर्ट",
 	"network.devices.detail.speed": "लिंक गति",
 	"network.devices.detail.usbId": "USB पहचान",
 	"network.devices.controllers": "बॉक्स के USB नियंत्रक",
-	"network.devices.details": "विवरण",
-	"network.devices.empty": "खाली।",
+	"network.devices.details": "{device} का विवरण",
+	"network.devices.empty": "कुछ नहीं मिला",
 	"network.devices.hint.captureUsb2": "यह कैप्चर कार्ड USB 3 का इस्तेमाल कर सकता है, लेकिन कनेक्शन की गति USB 3 से कम है।",
-	"network.devices.kind.capture": "HDMI कैप्चर कार्ड",
+	"network.devices.kind.capture": "कैमरा या कैप्चर कार्ड",
 	"network.devices.kind.hub": "USB हब",
 	"network.devices.kind.modem": "मॉडेम",
-	"network.devices.kind.other": "अज्ञात उपकरण",
+	"network.devices.kind.other": "अन्य USB डिवाइस",
 	"network.devices.kind.wifi": "वाई-फाई स्टिक",
-	"network.devices.lede": "बॉक्स में क्या लगा है, पोर्ट दर पोर्ट।",
-	"network.devices.open": "उपकरण",
-	"network.devices.reason.hub": "इसमें लगे उपकरण को खिलाता है।",
-	"network.devices.reason.on": "लगा हुआ है।",
-	"network.devices.state.on": "चालू",
-	"network.devices.title": "उपकरण",
-	"network.devices.summary.deviceOne": "1 उपकरण",
-	"network.devices.summary.deviceMany": "{count} उपकरण",
-	"network.devices.summary.hubOne": "एक हब",
-	"network.devices.summary.hubMany": "{count} हब",
-	"network.devices.summary.onPortsOne": "1 पोर्ट पर।",
-	"network.devices.summary.onPortsMany": "{count} पोर्ट पर।",
-	"network.devices.summary.and": " और ",
-	"network.devices.summary.none": "कुछ लगा नहीं है।",
+	"network.devices.lede": "आपके CeraLive को मिले USB डिवाइस",
+	"network.devices.open": "USB डिवाइस",
+	"network.devices.state.on": "मिला",
+	"network.devices.title": "USB डिवाइस",
+	"network.devices.refresh": "सूची हर 30 सेकंड में अपडेट होती है।",
+	"network.devices.connected.usb1": "USB 1 की गति पर कनेक्ट है",
+	"network.devices.connected.usb2": "USB 2 की गति पर कनेक्ट है",
+	"network.devices.connected.usb3": "USB 3 की गति पर कनेक्ट है",
+	"network.devices.connected.unknown": "गति अज्ञात है",
+	"network.devices.speed.usb1": "USB 1 की गति",
+	"network.devices.speed.usb2": "USB 2 की गति",
+	"network.devices.speed.usb3": "USB 3 की गति",
+	"network.devices.speed.unknown": "अज्ञात",
+	"network.devices.summary.devices": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} डिवाइस मिला।",
+				"countPlural=other": "{count} डिवाइस मिले।",
+				"countPlural=*": "{count} डिवाइस मिले।"
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} हब मिला।",
+				"countPlural=other": "{count} हब मिले।",
+				"countPlural=*": "{count} हब मिले।"
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} पोर्ट इस्तेमाल में है।",
+				"countPlural=other": "{count} पोर्ट इस्तेमाल में हैं।",
+				"countPlural=*": "{count} पोर्ट इस्तेमाल में हैं।"
+			}
+		}
+	],
+	"network.devices.summary.none": "कोई USB डिवाइस नहीं मिला",
 	"network.devices.detail.linux": "लिनक्स पथ",
 	"network.devices.notOnAPort": "किसी पोर्ट पर नहीं",
 	"network.dialog.close": "बंद करें",

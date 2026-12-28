@@ -14,7 +14,7 @@ async function tabTo(page: Page, target: Locator) {
 async function openByKeyboard(page: Page) {
 	await navigateTo(page, "settings");
 	const entry = page.getByTestId("settings-entry-devices");
-	await expect(entry).toContainText("Devices");
+	await expect(entry).toContainText("USB devices");
 	await tabTo(page, entry);
 	await page.keyboard.press("Enter");
 	return entry;
@@ -27,7 +27,7 @@ async function useDetails(page: Page, dialog: Locator) {
 	await page.keyboard.press("Shift+Tab");
 	await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 	const row = dialog.getByTestId("device-row").filter({ hasText: "RM520N-GL" });
-	const toggle = row.getByRole("button", { name: "Details", exact: true });
+	const toggle = row.getByRole("button", { name: "Details for \u2068RM520N-GL\u2069", exact: true });
 	const panel = row.getByTestId("device-details");
 	await tabTo(page, toggle);
 	await expect(toggle).toBeInViewport();
@@ -60,19 +60,26 @@ test.describe("Settings devices dialog", () => {
 		await navigateTo(page, "settings");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		const entry = page.getByTestId("settings-entry-devices");
-		await expect(entry).toContainText("What is plugged into the box, port by port.");
+		await expect(entry).toContainText("USB devices your CeraLive device detects");
 		await entry.click();
-		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
 		const ports = dialog.getByTestId("devices-ports");
-		await expect(dialog.getByRole("heading", { name: "Devices", exact: true })).toBeVisible();
+		await expect(dialog.getByRole("heading", { name: "USB devices", exact: true })).toBeVisible();
+		await expect(dialog.getByTestId("devices-summary")).toHaveText("5 devices detected. 2 hubs detected.");
+		await expect(dialog.getByText("Updates every 30 seconds")).toBeVisible();
 		await expect(ports.getByRole("heading", { name: "USB 0-1 (fc400000.usb)", exact: true })).toBeVisible();
 		await expect(ports.getByRole("heading", { name: "USB 0-1 (fcd00000.usb)", exact: true })).toBeVisible();
 		await expect(dialog.getByText("The ports on this board are not mapped yet. Built-in devices may also appear here.")).toBeVisible();
 		await expect(ports.getByTestId("device-empty")).toHaveCount(0);
 		await expect(ports).not.toContainText("Empty.");
+		await expect(ports).not.toContainText("Nothing detected");
+		await expect(ports).not.toContainText("Plugged in.");
 		await expect(ports).not.toContainText("Unknown");
 		const modem = ports.getByTestId("device-row").filter({ hasText: "RM520N-GL" });
 		await expect(modem).toBeVisible();
+		await expect(modem.getByTestId("device-title").getByText("USB 0-1.1", { exact: true })).toBeVisible();
+		await expect(modem.getByText("Connected at USB 2", { exact: true })).toBeVisible();
+		await expect(ports.getByText("Camera or capture card", { exact: true })).toHaveCount(2);
 		await expect(modem.getByTestId("device-hint")).toHaveCount(0);
 		await expect(ports.getByTestId("device-hint")).toContainText("This capture card can use USB 3");
 		await expect(dialog.getByText("No serial numbers or addresses.")).toHaveCount(0);
@@ -108,7 +115,7 @@ test.describe("Settings devices dialog", () => {
 			await page.keyboard.press("Enter");
 			await expect.poll(() => chunks.length).toBe(2);
 			await expect(failure).toBeHidden();
-			await useDetails(page, page.getByRole("dialog", { name: "Devices", exact: true }));
+			await useDetails(page, page.getByRole("dialog", { name: "USB devices", exact: true }));
 			await escapeToEntry(page, entry);
 			expect(documents).toHaveLength(1);
 		});
@@ -122,7 +129,7 @@ test.describe("Settings devices dialog", () => {
 			await expect(page.getByTestId("settings-entry-devices")).toBeVisible();
 			expect(fetches).toBe(0);
 			const entry = await openByKeyboard(page);
-			const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+			const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
 			await useDetails(page, dialog);
 			expect(fetches).toBe(1);
 			await escapeToEntry(page, entry);
@@ -140,9 +147,13 @@ test.describe("Settings devices dialog", () => {
 	test("offers no demo or power action from a detected device", async ({ authedPage: page }) => {
 		await navigateTo(page, "settings");
 		await page.getByTestId("settings-entry-devices").click();
-		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
 		const ports = dialog.getByTestId("devices-ports");
 		await expect(ports.getByText("DW5821e")).toBeVisible();
+		const modem = ports.getByTestId("device-row").filter({ hasText: "DW5821e" });
+		await modem.getByRole("button", { name: "Details for \u2068DW5821e\u2069", exact: true }).click();
+		await expect(modem.locator("dt")).toHaveText(["Port", "Linux path", "Link speed"]);
+		await expect(modem.locator("dd")).toHaveText(["USB 0-1.4", "fc800000.usb · 1.4", "USB 2 speed"]);
 		await expect(dialog.getByTestId("device-open-network")).toHaveCount(0);
 		await expect(dialog.getByTestId("devices-where")).toHaveCount(0);
 		await expect(dialog.getByTestId("device-events")).toHaveCount(0);
@@ -152,7 +163,7 @@ test.describe("Settings devices dialog", () => {
 	test("indents one step per level and keeps wrapped lines at their start", async ({ authedPage: page }) => {
 		await navigateTo(page, "settings");
 		await page.getByTestId("settings-entry-devices").click();
-		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
 		await expect(dialog.getByTestId("devices-ports")).toBeVisible();
 		await page.evaluate(() => document.fonts.ready.then(() => undefined));
 		const scroll = await page.evaluate(() => window.scrollY);

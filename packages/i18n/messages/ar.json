@@ -1194,33 +1194,93 @@
 	"network.devices.cardTitle": "المنافذ",
 	"network.devices.checkingReason": "لم يُبلَّغ بعد.",
 	"network.devices.checkingTitle": "جارٍ التحقق…",
-	"network.devices.unavailable": "تعذّر على الصندوق قراءة أجهزة USB الخاصة به.",
+	"network.devices.unavailable": "تعذّر على CeraLive قراءة بيانات أجهزة USB.",
 	"network.devices.detail.port": "المنفذ",
 	"network.devices.detail.speed": "سرعة الرابط",
 	"network.devices.detail.usbId": "معرّف USB",
 	"network.devices.controllers": "متحكمات USB في الصندوق",
-	"network.devices.details": "التفاصيل",
-	"network.devices.empty": "فارغ.",
+	"network.devices.details": "تفاصيل {device}",
+	"network.devices.empty": "لم يُرصد أي جهاز",
 	"network.devices.hint.captureUsb2": "تدعم بطاقة الالتقاط هذه USB 3، لكن سرعة الاتصال أقل من سرعة USB 3.",
-	"network.devices.kind.capture": "بطاقة التقاط HDMI",
+	"network.devices.kind.capture": "كاميرا أو بطاقة التقاط",
 	"network.devices.kind.hub": "موزّع USB",
 	"network.devices.kind.modem": "مودم",
-	"network.devices.kind.other": "جهاز غير معروف",
+	"network.devices.kind.other": "جهاز USB آخر",
 	"network.devices.kind.wifi": "عصا واي فاي",
-	"network.devices.lede": "ما الموصول بالصندوق، منفذًا منفذًا.",
-	"network.devices.open": "الأجهزة",
-	"network.devices.reason.hub": "يغذّي ما هو موصول به.",
-	"network.devices.reason.on": "موصول.",
-	"network.devices.state.on": "يعمل",
-	"network.devices.title": "الأجهزة",
-	"network.devices.summary.deviceOne": "جهاز واحد",
-	"network.devices.summary.deviceMany": "{count} أجهزة",
-	"network.devices.summary.hubOne": "موزع",
-	"network.devices.summary.hubMany": "{count} موزعات",
-	"network.devices.summary.onPortsOne": "على منفذ واحد.",
-	"network.devices.summary.onPortsMany": "على {count} منافذ.",
-	"network.devices.summary.and": " و",
-	"network.devices.summary.none": "لا شيء موصول.",
+	"network.devices.lede": "أجهزة USB التي يرصدها جهاز CeraLive لديك",
+	"network.devices.open": "أجهزة USB",
+	"network.devices.state.on": "تم الرصد",
+	"network.devices.title": "أجهزة USB",
+	"network.devices.refresh": "تُحدَّث القائمة كل 30 ثانية",
+	"network.devices.connected.usb1": "متصل بسرعة USB 1",
+	"network.devices.connected.usb2": "متصل بسرعة USB 2",
+	"network.devices.connected.usb3": "متصل بسرعة USB 3",
+	"network.devices.connected.unknown": "السرعة غير معروفة",
+	"network.devices.speed.usb1": "سرعة USB 1",
+	"network.devices.speed.usb2": "سرعة USB 2",
+	"network.devices.speed.usb3": "سرعة USB 3",
+	"network.devices.speed.unknown": "غير معروفة",
+	"network.devices.summary.devices": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=zero": "عدد الأجهزة المرصودة هو {count}.",
+				"countPlural=one": "رُصد جهاز واحد ({count}).",
+				"countPlural=two": "رُصد جهازان ({count}).",
+				"countPlural=few": "رُصدت {count} أجهزة.",
+				"countPlural=many": "رُصد {count} جهازًا.",
+				"countPlural=other": "رُصد {count} جهاز.",
+				"countPlural=*": "رُصد {count} جهاز."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=zero": "عدد الموزّعات المرصودة هو {count}.",
+				"countPlural=one": "رُصد موزّع واحد ({count}).",
+				"countPlural=two": "رُصد موزّعان ({count}).",
+				"countPlural=few": "رُصدت {count} موزّعات.",
+				"countPlural=many": "رُصد {count} موزّعًا.",
+				"countPlural=other": "رُصد {count} موزّع.",
+				"countPlural=*": "رُصد {count} موزّع."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=zero": "عدد المنافذ المستخدمة هو {count}.",
+				"countPlural=one": "يُستخدم منفذ واحد ({count}).",
+				"countPlural=two": "يُستخدم منفذان ({count}).",
+				"countPlural=few": "تُستخدم {count} منافذ.",
+				"countPlural=many": "يُستخدم {count} منفذًا.",
+				"countPlural=other": "يُستخدم {count} منفذ.",
+				"countPlural=*": "يُستخدم {count} منفذ."
+			}
+		}
+	],
+	"network.devices.summary.none": "لم يُرصد أي جهاز USB",
 	"network.devices.detail.linux": "مسار لينكس",
 	"network.devices.notOnAPort": "ليس على منفذ",
 	"network.dialog.close": "إغلاق",

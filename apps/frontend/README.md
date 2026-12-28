@@ -146,20 +146,31 @@ ceralive/
 
 <a id="usb-devices"></a>
 
-**USB devices [EXISTS].** Settings > Devices shows the controller address
+**USB devices [EXISTS].** Settings > USB devices shows the controller address
 beside the basic port name. Details uses the device's own USB path, even
 when the heading uses a companion path. It shows the USB vendor and product
-IDs when known, not an ID from the streaming bond. Without a board map, the dialog
-warns that built-in parts may appear. Only named sockets can appear empty.
+IDs only as a complete pair, never an ID from the streaming bond. Without
+a board map, the dialog counts devices and hubs but not ports, and warns
+that built-in parts may appear. Only named sockets can appear empty.
 Unlisted devices behind a built-in hub keep their own groups and children.
 Two hubs share one row only when the profile or reciprocal kernel peers
 identify one socket on opposite USB 2 and USB 3 roots. Both branches
-retain their own speeds. Only a capture device with proven USB 3 support
+retain their own speeds. A speed describes the device's connection, not
+the port's capacity. Only a capture device with proven USB 3 support
 and a known slower link (480, 12 or 1.5 Mb/s) gets a warning.
 
-Signed-in local users and their screenshots can see the full product
-name, including any serial-like text or MAC address in it. Render it as
-text. The USB tree stays off both remote transports.
+For a detected modem, match its nonblank `path` exactly to `stable_key`
+in `getModems(true)`. Require one modem node and one current row with a
+nonblank interface name before checking `no_sim` and `modemCarrier`.
+Use the current network, then the SIM network. Never infer a device kind
+or substitute the row name, model, link ID or interface. This works
+without a stream. After reconnect, a status-only update cannot confirm
+an old path. Wait for that modem's descriptor on the new connection.
+Other views keep the existing `getModems()` behavior.
+
+Signed-in local users and their screenshots can see full product and
+carrier names, including serial-like text or MAC addresses in them.
+Render names as isolated text. The USB tree stays off both remote transports.
 
 **System Logs Storage [EXISTS, unreleased].** The Storage region owns its RPC
 reads, explicit retention Save, and confirmed raw-log/event cleanup. Unknown

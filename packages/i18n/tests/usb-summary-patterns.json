@@ -1,0 +1,154 @@
+{
+	"en": {
+		"network.devices.summary.devices": {
+			"one": "{count} device detected.",
+			"other": "{count} devices detected."
+		},
+		"network.devices.summary.hubs": {
+			"one": "{count} hub detected.",
+			"other": "{count} hubs detected."
+		},
+		"network.devices.summary.ports": {
+			"one": "{count} port in use.",
+			"other": "{count} ports in use."
+		}
+	},
+	"ar": {
+		"network.devices.summary.devices": {
+			"zero": "عدد الأجهزة المرصودة هو {count}.",
+			"one": "رُصد جهاز واحد ({count}).",
+			"two": "رُصد جهازان ({count}).",
+			"few": "رُصدت {count} أجهزة.",
+			"many": "رُصد {count} جهازًا.",
+			"other": "رُصد {count} جهاز."
+		},
+		"network.devices.summary.hubs": {
+			"zero": "عدد الموزّعات المرصودة هو {count}.",
+			"one": "رُصد موزّع واحد ({count}).",
+			"two": "رُصد موزّعان ({count}).",
+			"few": "رُصدت {count} موزّعات.",
+			"many": "رُصد {count} موزّعًا.",
+			"other": "رُصد {count} موزّع."
+		},
+		"network.devices.summary.ports": {
+			"zero": "عدد المنافذ المستخدمة هو {count}.",
+			"one": "يُستخدم منفذ واحد ({count}).",
+			"two": "يُستخدم منفذان ({count}).",
+			"few": "تُستخدم {count} منافذ.",
+			"many": "يُستخدم {count} منفذًا.",
+			"other": "يُستخدم {count} منفذ."
+		}
+	},
+	"de": {
+		"network.devices.summary.devices": {
+			"one": "{count} Gerät wurde erkannt.",
+			"other": "{count} Geräte wurden erkannt."
+		},
+		"network.devices.summary.hubs": {
+			"one": "{count} Hub wurde erkannt.",
+			"other": "{count} Hubs wurden erkannt."
+		},
+		"network.devices.summary.ports": {
+			"one": "{count} Anschluss ist belegt.",
+			"other": "{count} Anschlüsse sind belegt."
+		}
+	},
+	"es": {
+		"network.devices.summary.devices": {
+			"one": "Se detectó {count} dispositivo.",
+			"many": "Se detectaron {count} dispositivos.",
+			"other": "Se detectaron {count} dispositivos."
+		},
+		"network.devices.summary.hubs": {
+			"one": "Se detectó {count} concentrador.",
+			"many": "Se detectaron {count} concentradores.",
+			"other": "Se detectaron {count} concentradores."
+		},
+		"network.devices.summary.ports": {
+			"one": "Hay {count} puerto en uso.",
+			"many": "Hay {count} puertos en uso.",
+			"other": "Hay {count} puertos en uso."
+		}
+	},
+	"fr": {
+		"network.devices.summary.devices": {
+			"one": "{count} appareil détecté.",
+			"many": "{count} appareils détectés.",
+			"other": "{count} appareils détectés."
+		},
+		"network.devices.summary.hubs": {
+			"one": "{count} concentrateur détecté.",
+			"many": "{count} concentrateurs détectés.",
+			"other": "{count} concentrateurs détectés."
+		},
+		"network.devices.summary.ports": {
+			"one": "{count} port utilisé.",
+			"many": "{count} ports utilisés.",
+			"other": "{count} ports utilisés."
+		}
+	},
+	"hi": {
+		"network.devices.summary.devices": {
+			"one": "{count} डिवाइस मिला।",
+			"other": "{count} डिवाइस मिले।"
+		},
+		"network.devices.summary.hubs": {
+			"one": "{count} हब मिला।",
+			"other": "{count} हब मिले।"
+		},
+		"network.devices.summary.ports": {
+			"one": "{count} पोर्ट इस्तेमाल में है।",
+			"other": "{count} पोर्ट इस्तेमाल में हैं।"
+		}
+	},
+	"ja": {
+		"network.devices.summary.devices": {
+			"other": "デバイスを {count} 台検出しました。"
+		},
+		"network.devices.summary.hubs": {
+			"other": "ハブを {count} 台検出しました。"
+		},
+		"network.devices.summary.ports": {
+			"other": "{count} ポートを使用中です。"
+		}
+	},
+	"ko": {
+		"network.devices.summary.devices": {
+			"other": "장치 {count}대가 감지되었습니다."
+		},
+		"network.devices.summary.hubs": {
+			"other": "허브 {count}개가 감지되었습니다."
+		},
+		"network.devices.summary.ports": {
+			"other": "포트 {count}개를 사용 중입니다."
+		}
+	},
+	"pt-BR": {
+		"network.devices.summary.devices": {
+			"one": "{count} dispositivo detectado.",
+			"many": "{count} dispositivos detectados.",
+			"other": "{count} dispositivos detectados."
+		},
+		"network.devices.summary.hubs": {
+			"one": "{count} hub detectado.",
+			"many": "{count} hubs detectados.",
+			"other": "{count} hubs detectados."
+		},
+		"network.devices.summary.ports": {
+			"one": "{count} porta em uso.",
+			"many": "{count} portas em uso.",
+			"other": "{count} portas em uso."
+		}
+	},
+	"zh": {
+		"network.devices.summary.devices": {
+			"other": "检测到 {count} 台设备。"
+		},
+		"network.devices.summary.hubs": {
+			"other": "检测到 {count} 个集线器。"
+		},
+		"network.devices.summary.ports": {
+			"other": "有 {count} 个端口正在使用。"
+		}
+	}
+}

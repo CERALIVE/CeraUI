@@ -1170,33 +1170,69 @@
 	"network.devices.cardTitle": "Puertos",
 	"network.devices.checkingReason": "Aún no hay datos.",
 	"network.devices.checkingTitle": "Comprobando…",
-	"network.devices.unavailable": "La caja no pudo leer sus dispositivos USB.",
+	"network.devices.unavailable": "CeraLive no pudo leer la lista de dispositivos USB.",
 	"network.devices.detail.port": "Puerto",
 	"network.devices.detail.speed": "Velocidad del enlace",
 	"network.devices.detail.usbId": "ID USB",
 	"network.devices.controllers": "Controladores USB en la caja",
-	"network.devices.details": "Detalles",
-	"network.devices.empty": "Vacío.",
+	"network.devices.details": "Detalles de {device}",
+	"network.devices.empty": "No se detectó nada",
 	"network.devices.hint.captureUsb2": "Esta capturadora admite USB 3, pero la conexión es más lenta que USB 3.",
-	"network.devices.kind.capture": "Capturadora HDMI",
+	"network.devices.kind.capture": "Cámara o capturadora",
 	"network.devices.kind.hub": "Concentrador USB",
 	"network.devices.kind.modem": "Módem",
-	"network.devices.kind.other": "Dispositivo desconocido",
+	"network.devices.kind.other": "Otro dispositivo USB",
 	"network.devices.kind.wifi": "Adaptador Wi-Fi",
-	"network.devices.lede": "Qué está conectado a la caja, puerto por puerto.",
-	"network.devices.open": "Dispositivos",
-	"network.devices.reason.hub": "Alimenta lo que está conectado.",
-	"network.devices.reason.on": "Conectado.",
-	"network.devices.state.on": "Activo",
-	"network.devices.title": "Dispositivos",
-	"network.devices.summary.deviceOne": "1 dispositivo",
-	"network.devices.summary.deviceMany": "{count} dispositivos",
-	"network.devices.summary.hubOne": "un concentrador",
-	"network.devices.summary.hubMany": "{count} concentradores",
-	"network.devices.summary.onPortsOne": "en 1 puerto.",
-	"network.devices.summary.onPortsMany": "en {count} puertos.",
-	"network.devices.summary.and": " y ",
-	"network.devices.summary.none": "No hay nada conectado.",
+	"network.devices.lede": "Dispositivos USB que detecta tu equipo CeraLive",
+	"network.devices.open": "Dispositivos USB",
+	"network.devices.state.on": "Detectado",
+	"network.devices.title": "Dispositivos USB",
+	"network.devices.refresh": "Se actualiza cada 30 segundos",
+	"network.devices.connected.usb1": "Conexión a velocidad USB 1",
+	"network.devices.connected.usb2": "Conexión a velocidad USB 2",
+	"network.devices.connected.usb3": "Conexión a velocidad USB 3",
+	"network.devices.connected.unknown": "Velocidad desconocida",
+	"network.devices.speed.usb1": "Velocidad USB 1",
+	"network.devices.speed.usb2": "Velocidad USB 2",
+	"network.devices.speed.usb3": "Velocidad USB 3",
+	"network.devices.speed.unknown": "Desconocida",
+	"network.devices.summary.devices": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Se detectó {count} dispositivo.",
+				"countPlural=many": "Se detectaron {count} dispositivos.",
+				"countPlural=other": "Se detectaron {count} dispositivos.",
+				"countPlural=*": "Se detectaron {count} dispositivos."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Se detectó {count} concentrador.",
+				"countPlural=many": "Se detectaron {count} concentradores.",
+				"countPlural=other": "Se detectaron {count} concentradores.",
+				"countPlural=*": "Se detectaron {count} concentradores."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "Hay {count} puerto en uso.",
+				"countPlural=many": "Hay {count} puertos en uso.",
+				"countPlural=other": "Hay {count} puertos en uso.",
+				"countPlural=*": "Hay {count} puertos en uso."
+			}
+		}
+	],
+	"network.devices.summary.none": "No se detectaron dispositivos USB",
 	"network.devices.detail.linux": "Ruta de Linux",
 	"network.devices.notOnAPort": "no está en un puerto",
 	"network.dialog.close": "Cerrar",

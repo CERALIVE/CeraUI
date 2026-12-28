@@ -53,7 +53,78 @@ const WIRE: UsbDevicesWire = {
 	],
 };
 
+const modemDetails = "Details for \u2068RM520N-GL\u2069";
+
 describe("Devices page", () => {
+	it.each([
+		["2c7c", null],
+		[null, "0801"],
+		[null, null],
+	])("omits both USB ID cells for %s and %s", async (vendorId, productId) => {
+		const nodes = WIRE.nodes.map((node) => ({ ...node, vendorId, productId }));
+		const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
+		await fireEvent.click(view.getByTestId("device-details-toggle"));
+		const panel = view.getByTestId("device-details");
+		expect(
+			Array.from(panel.querySelectorAll("dt"), (el) => el.textContent),
+		).toEqual(["Port", "Linux path", "Link speed"]);
+		expect(
+			Array.from(panel.querySelectorAll("dd"), (el) => el.textContent?.trim()),
+		).toEqual(["USB 0-1.1", "fc400000.usb · 1.1", "USB 2 speed"]);
+	});
+
+	it("counts only what the board can report, including hubs without children", async () => {
+		const modem = WIRE.nodes[1];
+		if (!modem) throw new Error("missing modem");
+		const hub = { ...modem, kind: "hub" as const, product: null };
+		const view = render(DevicesPage, { props: { wire: WIRE } });
+		const counts = () =>
+			view
+				.getByTestId("devices-summary")
+				.textContent?.replace(/\s+/g, " ")
+				.trim();
+		expect(counts()).toBe("1 device detected. 1 port in use.");
+		expect(
+			view.getByTestId("devices-summary").querySelector("bdi")?.textContent,
+		).toBe("1 device detected. 1 port in use.");
+		expect(view.getByText("Updates every 30 seconds")).toBeTruthy();
+		const more = { ...hub, key: "second", socketKey: "second" };
+		await view.rerender({ wire: { ...WIRE, nodes: [hub, more] } });
+		expect(counts()).toBe("2 hubs detected. 2 ports in use.");
+		await view.rerender({ wire: { status: "ok", board: null, nodes: [hub] } });
+		expect(counts()).toBe("1 hub detected.");
+		await view.rerender({
+			wire: { ...WIRE, board: null, nodes: [modem, more] },
+		});
+		expect(counts()).toBe("1 device detected. 1 hub detected.");
+		await view.rerender({ wire: { ...WIRE, board: null, nodes: [] } });
+		expect(counts()).toBe("No USB devices detected");
+	});
+
+	it.each([
+		["usb2", "Connected at USB 2", "USB 2 speed"],
+		["usb3", "Connected at USB 3", "USB 3 speed"],
+		["full", "Connected at USB 1 speed", "USB 1 speed"],
+		["low", "Connected at USB 1 speed", "USB 1 speed"],
+		["unknown", "Speed unknown", "Unknown"],
+	] as const)(
+		"shows %s only on the measured device",
+		(speedClass, caption, detail) => {
+			const nodes = WIRE.nodes.map((node) => ({ ...node, speedClass }));
+			const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
+			const row = view.getByTestId("device-row");
+			expect(row.textContent).toContain("Detected");
+			expect(row.textContent).toContain(caption);
+			expect(row.querySelectorAll("dd")[2]?.textContent?.trim()).toBe(detail);
+			expect(view.getByTestId("device-empty").textContent).not.toContain(
+				caption,
+			);
+			expect(
+				row.closest("[data-socket]")?.querySelector("h3")?.textContent,
+			).not.toContain(caption);
+		},
+	);
+
 	it("shows the entire local product as text, never markup", () => {
 		const product = "<b>Camera SN 123456789012</b> AA:BB:CC:DD:EE:01";
 		const nodes = WIRE.nodes.map((node) =>
@@ -133,13 +204,13 @@ describe("Devices page", () => {
 			linkId: "lnk_0123456789abcdef",
 		}));
 		const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
-		await fireEvent.click(view.getByRole("button", { name: "Details" }));
+		await fireEvent.click(view.getByRole("button", { name: modemDetails }));
 		const panel = view.getByTestId("device-details");
 		expect(panel.textContent).toContain("2c7c:0801");
 		expect(panel.textContent).toContain("USB 0-1.1");
 		expect(
 			Array.from(panel.querySelectorAll("dd"), (el) => el.textContent?.trim()),
-		).toEqual(["USB 0-1.1", "fc400000.usb · 1.1", "USB 2", "2c7c:0801"]);
+		).toEqual(["USB 0-1.1", "fc400000.usb · 1.1", "USB 2 speed", "2c7c:0801"]);
 		expect(panel.textContent).not.toContain("Link id");
 		expect(panel.textContent).not.toContain("modem mode");
 		expect(view.queryByTestId("devices-where")).toBeNull();
@@ -154,7 +225,8 @@ describe("Devices page", () => {
 			props: { wire: WIRE },
 		});
 		const empty = view.getByTestId("device-empty");
-		expect(empty.textContent).toContain("Empty.");
+		expect(empty.textContent).toContain("Nothing detected");
+		expect(empty.textContent).not.toContain("Other USB device");
 		expect(empty.textContent).not.toContain("Unknown device");
 		expect(
 			view.getAllByText("USB 0-1.1 (fc400000.usb)").length,
@@ -205,7 +277,7 @@ describe("Devices page", () => {
 		const view = render(DevicesPage, {
 			props: { wire: atUsb3 },
 		});
-		for (const toggle of view.getAllByRole("button", { name: "Details" })) {
+		for (const toggle of view.getAllByRole("button", { name: modemDetails })) {
 			await fireEvent.click(toggle);
 		}
 		const names = view
@@ -214,7 +286,7 @@ describe("Devices page", () => {
 				(button) =>
 					button.getAttribute("aria-label") ?? button.textContent?.trim(),
 			);
-		expect(names).toEqual(["Details"]);
+		expect(names).toEqual([modemDetails]);
 	});
 
 	it("keeps host controllers behind the Built in disclosure", () => {
@@ -278,7 +350,7 @@ describe("Devices page", () => {
 		expect(controllerCaption).toContain("USB controllers in the box");
 		expect(controllerCaption).not.toContain("Details");
 		expect(
-			view.getAllByRole("button", { name: "Details" }).length,
+			view.getAllByRole("button", { name: modemDetails }).length,
 		).toBeGreaterThan(0);
 		expect(internals.textContent).toContain("EHCI Host Controller");
 		expect(internals.textContent).toContain("fc880000.usb");
@@ -289,13 +361,13 @@ describe("Devices page", () => {
 		const view = render(DevicesPage, {
 			props: { wire: WIRE },
 		});
-		const toggles = view.getAllByRole("button", { name: "Details" });
+		const toggles = view.getAllByRole("button", { name: modemDetails });
 		// The named empty row has no details here; the modem row has one.
 		expect(toggles).toHaveLength(1);
 		const toggle = toggles[0] as HTMLButtonElement;
 		// Icon only: the name comes from the label, not from visible text.
 		expect(toggle.textContent?.trim()).toBe("");
-		expect(toggle.getAttribute("aria-label")).toBe("Details");
+		expect(toggle.getAttribute("aria-label")).toBe(modemDetails);
 		expect(toggle.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
 		);
@@ -380,7 +452,7 @@ describe("Devices page", () => {
 		const view = render(DevicesPage, {
 			props: { wire: { ...WIRE, nodes: [modem, second] } },
 		});
-		const buttons = view.getAllByRole("button", { name: "Details" });
+		const buttons = view.getAllByRole("button", { name: modemDetails });
 		expect(buttons).toHaveLength(2);
 		const [first, other] = buttons;
 		if (!first || !other) throw new Error("both toggles must exist");

@@ -39,7 +39,11 @@ import {
 	boardProfiles,
 	type PortPath,
 } from "@ceraui/rpc/boards";
-import { canonicalModemIdPath, portLabelFromIdPath } from "@ceraui/rpc/schemas";
+import {
+	canonicalModemIdPath,
+	cleanUsbName,
+	portLabelFromIdPath,
+} from "@ceraui/rpc/schemas";
 import { getRouterCellularMarkers } from "../network/usb-net-scan-state.ts";
 import { readRaucCompatible } from "../system/update-orchestrator/os-identity.ts";
 
@@ -157,10 +161,7 @@ export type ReadUsbTreeOptions = {
 
 export function sanitizeUsbProduct(raw: string | null): string | null {
 	if (raw === null) return null;
-	const text = raw
-		.replaceAll("\0", "")
-		.replace(/[\p{Cc}\p{Cf}]/gu, "")
-		.trim();
+	const text = cleanUsbName(raw);
 	if (text.length === 0 || text.length > 80) return null;
 	return text;
 }

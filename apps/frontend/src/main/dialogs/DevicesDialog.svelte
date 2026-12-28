@@ -12,7 +12,7 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 
 <AppDialog
 	bind:open
-	contentClass="sm:max-w-2xl"
+	contentClass="sm:max-w-2xl [&_[data-app-dialog-header]_button]:size-11 [&_[data-app-dialog-footer]_button]:min-h-11"
 	description={m['network.devices.lede']()}
 	icon={Usb}
 	title={m['network.devices.title']()}

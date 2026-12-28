@@ -16,7 +16,7 @@ test("@visual Devices dialog and last detected port", { tag: "@visual" }, async 
 	await ensureAuthenticated(page);
 	await navigateTo(page, "settings");
 	await page.getByTestId("settings-entry-devices").click();
-	const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+	const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
 	const ports = dialog.getByTestId("devices-ports");
 	const firstPort = ports.getByRole("heading", { name: "USB 0-1 (fc400000.usb)" });
 	const lastPort = ports.getByRole("heading", { name: "USB 0-1 (fcd00000.usb)" });

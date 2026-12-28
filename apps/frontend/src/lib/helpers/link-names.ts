@@ -50,7 +50,7 @@ export function interfaceLabel(
 	}
 }
 
-function modemCarrier(modem: Modem): string | undefined {
+export function modemCarrier(modem: Modem): string | undefined {
 	return (
 		modem.status?.network?.trim() || modem.sim_network?.trim() || undefined
 	);

@@ -26,6 +26,12 @@ port. A shared generic key alone is not proof of pairing. Keep both raw
 nodes. `superspeedCapable` is true or false for a valid BOS descriptor
 and null when the evidence is unavailable or malformed.
 
+`cleanUsbName` in `@ceraui/rpc/schemas` strips control and format
+characters and trims whitespace for local product and carrier names.
+It does not filter identifier-like text. The 80-code-unit limit applies
+to the USB product field. Carriers come from the modem roster, not the
+USB snapshot.
+
 ### Live audio status [EXISTS]
 
 `StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.

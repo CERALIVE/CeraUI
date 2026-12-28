@@ -1162,33 +1162,66 @@
 	"network.devices.cardTitle": "Ports",
 	"network.devices.checkingReason": "Not reported yet.",
 	"network.devices.checkingTitle": "Checking…",
-	"network.devices.unavailable": "The box could not read its USB devices.",
+	"network.devices.unavailable": "CeraLive could not read its USB devices.",
 	"network.devices.detail.port": "Port",
 	"network.devices.detail.speed": "Link speed",
 	"network.devices.detail.usbId": "USB ID",
 	"network.devices.controllers": "USB controllers in the box",
-	"network.devices.details": "Details",
-	"network.devices.empty": "Empty.",
+	"network.devices.details": "Details for {device}",
+	"network.devices.empty": "Nothing detected",
 	"network.devices.hint.captureUsb2": "This capture card can use USB 3, but it is connected below USB 3 speed.",
-	"network.devices.kind.capture": "HDMI capture card",
+	"network.devices.kind.capture": "Camera or capture card",
 	"network.devices.kind.hub": "USB hub",
 	"network.devices.kind.modem": "Modem",
-	"network.devices.kind.other": "Unknown device",
+	"network.devices.kind.other": "Other USB device",
 	"network.devices.kind.wifi": "Wi-Fi stick",
-	"network.devices.lede": "What is plugged into the box, port by port.",
-	"network.devices.open": "Devices",
-	"network.devices.reason.hub": "Feeds what is plugged into it.",
-	"network.devices.reason.on": "Plugged in.",
-	"network.devices.state.on": "On",
-	"network.devices.title": "Devices",
-	"network.devices.summary.deviceOne": "1 device",
-	"network.devices.summary.deviceMany": "{count} devices",
-	"network.devices.summary.hubOne": "a hub",
-	"network.devices.summary.hubMany": "{count} hubs",
-	"network.devices.summary.onPortsOne": "on 1 port.",
-	"network.devices.summary.onPortsMany": "on {count} ports.",
-	"network.devices.summary.and": " and ",
-	"network.devices.summary.none": "Nothing is plugged in.",
+	"network.devices.lede": "USB devices your CeraLive device detects",
+	"network.devices.open": "USB devices",
+	"network.devices.state.on": "Detected",
+	"network.devices.title": "USB devices",
+	"network.devices.refresh": "Updates every 30 seconds",
+	"network.devices.connected.usb1": "Connected at USB 1 speed",
+	"network.devices.connected.usb2": "Connected at USB 2",
+	"network.devices.connected.usb3": "Connected at USB 3",
+	"network.devices.connected.unknown": "Speed unknown",
+	"network.devices.speed.usb1": "USB 1 speed",
+	"network.devices.speed.usb2": "USB 2 speed",
+	"network.devices.speed.usb3": "USB 3 speed",
+	"network.devices.speed.unknown": "Unknown",
+	"network.devices.summary.devices": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} device detected.",
+				"countPlural=other": "{count} devices detected.",
+				"countPlural=*": "{count} devices detected."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} hub detected.",
+				"countPlural=other": "{count} hubs detected.",
+				"countPlural=*": "{count} hubs detected."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} port in use.",
+				"countPlural=other": "{count} ports in use.",
+				"countPlural=*": "{count} ports in use."
+			}
+		}
+	],
+	"network.devices.summary.none": "No USB devices detected",
 	"network.devices.detail.linux": "Linux path",
 	"network.devices.notOnAPort": "not on a port",
 	"network.dialog.close": "Close",
