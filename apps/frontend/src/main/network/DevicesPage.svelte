@@ -30,7 +30,7 @@ function lineAt(level: number): string {
 }
 
 function kindLabel(row: DeviceRow): string {
-	if (row.title) return row.title;
+	if (row.title) return resolveMessageKey(row.title);
 	if (row.kind === null) return '';
 	return resolveMessageKey(`network.devices.kind.${row.kind}`);
 }
@@ -61,6 +61,11 @@ function speedText(row: DeviceRow): string {
 			<Info aria-hidden="true" class="text-status-info mt-0.5 size-4 shrink-0" />
 			<p class="text-sm">{deviceCountSentence(page.summary)}</p>
 		</div>
+		{#if page.board === null}
+			<p class="text-muted-foreground text-sm">{m['network.devices.unmapped']()}</p>
+		{:else}
+			<p class="text-sm">{page.board}</p>
+		{/if}
 		<section
 			class="bg-card overflow-hidden rounded-xl border"
 			style:--devices-step="1.25rem"
@@ -76,17 +81,16 @@ function speedText(row: DeviceRow): string {
 			{#each page.groups as group (group.id)}
 				<div class="border-t" data-testid="device-port" data-socket={group.id}>
 					<div class="flex flex-wrap items-baseline gap-2 px-4 pt-3">
-						<h3 class="text-sm font-semibold">
-							{group.builtIn ? m['network.devices.builtIn']() : group.name}
+						<h3 class="text-sm font-semibold [overflow-wrap:anywhere]">
+							{#if group.builtIn}
+								{m['network.devices.builtIn']()}
+							{:else}
+								{#if group.nameKey}{resolveMessageKey(group.nameKey)} {/if}
+								<bdi dir="ltr">{group.basicName}</bdi>
+								{#if group.side === 'usb2'} {m['network.devices.usb2Side']()}
+								{:else if group.side === 'usb3'} {m['network.devices.usb3Side']()}{/if}
+							{/if}
 						</h3>
-						{#if group.portClass === 'usb3'}
-							<span class="text-status-info border-status-info/40 rounded border px-1 font-mono text-[11px] leading-5">USB 3</span>
-						{:else if group.portClass === 'usb2'}
-							<span class="text-muted-foreground rounded border px-1 font-mono text-[11px] leading-5">USB 2</span>
-						{/if}
-						{#if group.label}
-							<span class="text-muted-foreground rounded border px-1 font-mono text-[11px] leading-5">{group.label}</span>
-						{/if}
 						{#if group.builtIn}
 							<span class="text-muted-foreground text-xs">{m['network.devices.notOnAPort']()}</span>
 						{/if}
@@ -227,7 +231,7 @@ function speedText(row: DeviceRow): string {
 									</p>
 									<span class="pt-0.5 text-xs font-semibold text-status-success">{m['network.devices.state.on']()}</span>
 									<p class="text-muted-foreground col-span-2 col-start-2 font-mono text-xs" dir="ltr">
-										{row.controller ?? ''}{row.portPath ? ` · ${row.portPath}` : ''}
+										{row.controller ?? ''}{row.portPath ? ` · ${row.portPath}` : ''}{row.place ? ` · ${row.place}` : ''}
 										{#if row.vendorId && row.productId}
 											· {row.vendorId}:{row.productId}
 										{/if}

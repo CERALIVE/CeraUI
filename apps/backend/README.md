@@ -262,7 +262,9 @@ A dispatch acknowledgement is not an installation result. See [capability and id
 
 Clients receive a snapshot after authentication. See [event sources and intervals](docs/DEVICE-RPC.md#broadcast-events) and the [wire protocol](../../docs/RPC_COMMUNICATION.md).
 
-The Settings > Devices dialog reads the local `usb_devices` status field
+<a id="usb-devices"></a>
+
+**USB devices [EXISTS].** The Settings > Devices dialog reads the local `usb_devices` status field
 (`src/modules/devices/`). The backend walks `/sys/bus/usb/devices` at startup
 and every 30 s. It reads only `USB_DEVICE_ATTRIBUTE_ALLOWLIST` and sends
 changed snapshots to local clients. `projectRemoteStatus` removes the tree
@@ -271,8 +273,15 @@ the last finished walk. Until then, the dialog shows that it is checking.
 The mock backend uses a synthetic tree, not the host USB bus. To exercise
 the reader with a synthetic sysfs fixture instead,
 `CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
-writes a ROCK 5B+ fixture tree, and `CERAUI_USB_SYSFS=<that path>` points the
-mock-mode backend at it.
+writes a synthetic USB tree, and `CERAUI_USB_SYSFS=<that path>` points the
+mock-mode backend at it. Neither mock infers a board.
+
+`readUsbTree` matches the exact RAUC compatible value to a registered
+profile. No boards have verified idle captures yet. Without a match, a
+kernel peer link can join USB 2 and USB 3 paths using the USB 2 address.
+Unpaired sides stay distinct. A missing root leaves the root speed unknown,
+regardless of the speed negotiated by a device. The device path uses the
+same canonical form as modem identity and never includes the fixture root.
 
 ### Shared-client uplink steering
 

@@ -23,7 +23,11 @@
  * wire, and rendering the kind would call an empty USB-C port an unknown
  * device.
  */
-import type { UsbDevicesWire, UsbDeviceWireNode } from "@ceraui/rpc/schemas";
+import {
+	portLabelFromIdPath,
+	type UsbDevicesWire,
+	type UsbDeviceWireNode,
+} from "@ceraui/rpc/schemas";
 
 export type DeviceRowState = "on" | "empty";
 
@@ -45,7 +49,6 @@ export type DeviceRow = {
 	readonly product: string | null;
 	readonly hint: "capture-usb2" | null;
 	readonly speedClass: UsbDeviceWireNode["speedClass"];
-	readonly portClass: UsbDeviceWireNode["portClass"];
 	readonly controller: string | null;
 	readonly portPath: string | null;
 	readonly place: string | null;
@@ -59,9 +62,9 @@ export type DeviceRow = {
 
 export type DevicePortGroup = {
 	readonly id: string;
-	readonly name: string;
-	readonly label: string | null;
-	readonly portClass: UsbDeviceWireNode["portClass"];
+	readonly basicName: string;
+	readonly nameKey: string | null;
+	readonly side: UsbDeviceWireNode["side"];
 	readonly builtIn: boolean;
 	readonly rows: readonly DeviceRow[];
 	/**
@@ -75,6 +78,7 @@ export type DevicesPageModel =
 	| { readonly status: "unavailable" }
 	| {
 			readonly status: "ok";
+			readonly board: string | null;
 			readonly groups: readonly DevicePortGroup[];
 			readonly summary: DevicesSummary;
 	  };
@@ -84,16 +88,6 @@ export type DevicesSummary = {
 	readonly hubs: number;
 	readonly ports: number;
 };
-
-const ROCK_LABEL_ORDER = [
-	"A3-top",
-	"A3-bot",
-	"A2-top",
-	"A2-bot",
-	"C",
-	"M2B",
-	"BT",
-] as const;
 
 /**
  * A USB root hub, an xHCI/EHCI/OHCI controller, or the onboard hub that
@@ -132,23 +126,17 @@ export function devicesPageModel(
 		if (anchor === undefined) continue;
 		const builtIn = anchor.scope === "built-in" || id === "built-in";
 		const rows = treeOrder(nodes, anchor, byKey).map((entry) => ({
-			...toRow(
-				entry.node,
-				byKey,
-				anchor.key,
-				builtIn ? null : socketLabel(anchor),
-				entry.lastChild,
-			),
+			...toRow(entry.node),
+			lastChild: entry.lastChild,
 			depth: entry.depth,
 			hasChildren: entry.hasChildren,
 			guides: entry.guides,
 		}));
 		built.push({
 			id,
-			name: builtIn ? "" : anchor.name,
-			label: builtIn ? null : socketLabel(anchor),
-			// A built-in group is not a socket and has no single speed.
-			portClass: builtIn ? null : anchor.portClass,
+			basicName: builtIn ? "" : anchor.basicName,
+			nameKey: builtIn ? null : anchor.nameKey,
+			side: builtIn ? null : anchor.side,
 			builtIn,
 			rows,
 			internals: [],
@@ -159,7 +147,7 @@ export function devicesPageModel(
 			.slice()
 			.sort((a, b) => compareInternal(a, b))
 			.map((node) => ({
-				...toRow(node, byKey, node.key, null, false),
+				...toRow(node),
 				depth: 0,
 				lastChild: false,
 				hasChildren: false,
@@ -169,9 +157,9 @@ export function devicesPageModel(
 		if (index === -1) {
 			built.push({
 				id: "built-in",
-				name: "",
-				label: null,
-				portClass: null,
+				basicName: "",
+				nameKey: null,
+				side: null,
 				builtIn: true,
 				rows: [],
 				internals,
@@ -184,10 +172,12 @@ export function devicesPageModel(
 		}
 	}
 	built.sort(
-		(a, b) => groupRank(a) - groupRank(b) || a.id.localeCompare(b.id, "en"),
+		(a, b) =>
+			Number(a.builtIn) - Number(b.builtIn) || a.id.localeCompare(b.id, "en"),
 	);
 	return {
 		status: "ok",
+		board: wire.board,
 		groups: built,
 		summary: summarize(built),
 	};
@@ -211,25 +201,14 @@ function summarize(groups: readonly DevicePortGroup[]): DevicesSummary {
 	return { devices, hubs, ports };
 }
 
-/** A board socket such as A2-top or M2B. A hub port and a generic port are not. */
-function isMappedPhysicalSocket(node: UsbDeviceWireNode): boolean {
-	return (
-		node.scope === "socket" &&
-		node.label !== null &&
-		!node.label.startsWith(">")
-	);
-}
-
 function groupId(
 	node: UsbDeviceWireNode,
 	byKey: Map<string, UsbDeviceWireNode>,
 ): string {
 	let current = node;
 	const seen = new Set<string>();
-	// A mapped socket is its own heading. Climbing through it put A2-top and
-	// M2B under the onboard hub. Generic hubs have no such label, so their
-	// children still walk up to the root port.
-	while (!isMappedPhysicalSocket(current)) {
+	// Even unnamed sockets downstream of a built-in hub are separate groups.
+	while (current.scope !== "socket" && current.scope !== "built-in") {
 		if (current.parentKey === null || seen.has(current.parentKey)) break;
 		const parent = byKey.get(current.parentKey);
 		if (parent === undefined) break;
@@ -238,22 +217,7 @@ function groupId(
 		current = parent;
 	}
 	if (current.scope === "built-in") return "built-in";
-	const cut = current.socketKey.indexOf(">");
-	return cut === -1 ? current.socketKey : current.socketKey.slice(0, cut);
-}
-
-function socketLabel(node: UsbDeviceWireNode): string | null {
-	if (node.label === null || node.label.startsWith(">hub.")) return null;
-	return node.label;
-}
-
-function groupRank(group: DevicePortGroup): number {
-	if (group.builtIn) return 1000;
-	const label = group.label ?? group.id;
-	const index = ROCK_LABEL_ORDER.indexOf(
-		label as (typeof ROCK_LABEL_ORDER)[number],
-	);
-	return index === -1 ? 500 : index;
+	return current.socketKey;
 }
 
 function compareInternal(a: UsbDeviceWireNode, b: UsbDeviceWireNode): number {
@@ -349,25 +313,11 @@ function depthOf(
 	return depth;
 }
 
-function toRow(
-	node: UsbDeviceWireNode,
-	byKey: Map<string, UsbDeviceWireNode>,
-	anchorKey: string,
-	groupLabel: string | null,
-	last: boolean,
-): DeviceRow {
+function toRow(node: UsbDeviceWireNode) {
 	const empty = node.presence === "nothing-detected";
-	const hubLabel = node.label?.startsWith(">") ? node.label.slice(1) : null;
-	const place =
-		hubLabel !== null && groupLabel !== null
-			? `${groupLabel} › ${hubLabel}`
-			: groupLabel;
+	const place = portLabelFromIdPath(node.path ?? undefined) ?? null;
 	return {
 		key: node.key,
-		depth: depthInGroup(node, anchorKey, byKey),
-		lastChild: last && node.key !== anchorKey,
-		hasChildren: false,
-		guides: [],
 		state: empty ? "empty" : "on",
 		kind: empty ? null : node.kind,
 		product: empty ? null : node.product,
@@ -379,33 +329,14 @@ function toRow(
 				? "capture-usb2"
 				: null,
 		speedClass: node.speedClass,
-		portClass: node.portClass,
 		controller: node.controller,
 		portPath: node.portPath,
 		place,
 		vendorId: node.vendorId,
 		productId: node.productId,
 		linkId: node.linkId,
-		slot: node.scope === "hub-port" ? node.name : null,
+		slot: node.scope === "hub-port" ? place : null,
 		scope: node.scope,
-		title: node.scope === "built-in" ? node.name : null,
-	};
-}
-
-function depthInGroup(
-	node: UsbDeviceWireNode,
-	anchorKey: string,
-	byKey: Map<string, UsbDeviceWireNode>,
-): number {
-	if (node.key === anchorKey) return 0;
-	let depth = 0;
-	const seen = new Set<string>();
-	let parentKey = node.parentKey;
-	while (parentKey !== null && !seen.has(parentKey)) {
-		seen.add(parentKey);
-		depth += 1;
-		if (parentKey === anchorKey) return depth;
-		parentKey = byKey.get(parentKey)?.parentKey ?? null;
-	}
-	return depth;
+		title: node.scope === "built-in" ? node.nameKey : null,
+	} as const;
 }

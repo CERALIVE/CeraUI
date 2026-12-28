@@ -144,6 +144,13 @@ ceralive/
 
 ## Operator surfaces
 
+<a id="usb-devices"></a>
+
+**USB devices [EXISTS].** Settings > Devices shows the controller address
+beside the basic port name. Details uses the device's own USB path, even
+when the heading uses a companion path. Without a board map, the dialog
+warns that built-in parts may appear. Only named sockets can appear empty.
+
 **System Logs Storage [EXISTS, unreleased].** The Storage region owns its RPC
 reads, explicit retention Save, and confirmed raw-log/event cleanup. Unknown
 usage and device ceilings remain unknown; cleanup reports observed results.

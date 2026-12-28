@@ -13,14 +13,19 @@ import {
 	setControlChannel,
 } from "../remote-control/status-relay.ts";
 import {
-	deliverUsbDevicesWire,
 	mockUsbDevicesWire,
 	projectUsbDevices,
-	replayAuthenticatedUsbDevices,
 	usbLinkRefFromIdPath,
 	usbLinkRefFromIdPathResolved,
 } from "./usb-devices-wire.ts";
 import { readUsbTree, type UsbTree, type UsbTreeNode } from "./usb-tree.ts";
+
+// Snapshot deduplication is module-local. Never share a previous test's publication.
+function freshWire(
+	scenario: string,
+): Promise<typeof import("./usb-devices-wire.ts")> {
+	return import(`./usb-devices-wire.ts?${scenario}`);
+}
 
 const MAC = "aa:bb:cc:dd:ee:ff";
 const IMEI = "490154203237518";
@@ -49,14 +54,12 @@ function node(overrides: Partial<UsbTreeNode> = {}): UsbTreeNode {
 		drivers: ["rtl88x2bu"],
 		netNames: ["net0", WLX],
 		videoNames: [],
+		path: "platform-fc400000.usb-usb-0:1",
 		port: {
-			label: "A3-bot",
-			name: "Lower blue port",
+			basicName: "USB 0-1 (fc400000.usb)",
+			nameKey: "network.devices.detail.port",
 			scope: "socket",
-			socketLabel: "A3-bot",
-			socketName: "Lower blue port",
-			hubPort: null,
-			portClass: "usb3",
+			side: null,
 		},
 		socketKey: "A3-bot",
 		presence: "present",
@@ -66,19 +69,21 @@ function node(overrides: Partial<UsbTreeNode> = {}): UsbTreeNode {
 }
 
 const readerFields = [
+	"basicName",
 	"controller",
 	"key",
 	"kind",
-	"label",
 	"linkId",
-	"name",
+	"nameKey",
 	"parentKey",
-	"portClass",
+	"path",
 	"portPath",
 	"presence",
 	"product",
 	"productId",
+	"rootSpeedClass",
 	"scope",
+	"side",
 	"socketKey",
 	"speedClass",
 	"superspeedCapable",
@@ -86,10 +91,33 @@ const readerFields = [
 ];
 
 describe("usb device status payload", () => {
+	it("makes no board or position claims in the default mock", () => {
+		const wire = mockUsbDevicesWire();
+		expect(wire.board).toBeNull();
+		const roots = wire.nodes.filter((n) => n.scope === "root");
+		expect(roots.map((n) => [n.controller, n.path])).toEqual([
+			["fc400000.usb", null],
+			["fc800000.usb", null],
+			["fcd00000.usb", null],
+		]);
+		for (const item of wire.nodes.filter((n) => n.scope !== "root")) {
+			expect(item.rootSpeedClass).toBe(
+				roots.find((root) => root.controller === item.controller)?.speedClass ??
+					"unknown",
+			);
+		}
+		expect(
+			wire.nodes.every((n) => n.nameKey === null && n.presence === "present"),
+		).toBe(true);
+		expect(
+			wire.nodes.some((n) => n.scope === "socket" || n.scope === "built-in"),
+		).toBe(false);
+	});
+
 	it("sends the link id and never a planted identifier or a net placeholder", () => {
 		const tree: UsbTree = {
 			status: "ok",
-			board: "rock-5b-plus",
+			board: "Synthetic board",
 			roots: [node()],
 		};
 		const wire = projectUsbDevices(tree, [
@@ -133,7 +161,7 @@ describe("usb device status payload", () => {
 
 	it("rejects a payload that tries to add an interface name", () => {
 		const wire = projectUsbDevices(
-			{ status: "ok", board: "generic", roots: [node({ product: "C920" })] },
+			{ status: "ok", board: null, roots: [node({ product: "C920" })] },
 			[],
 		);
 		expect(
@@ -143,6 +171,13 @@ describe("usb device status payload", () => {
 			}).success,
 		).toBe(false);
 		expect(wire.nodes[0]?.product).toBe("C920");
+		for (const field of ["portClass", "name", "label"])
+			expect(
+				usbDevicesWireSchema.safeParse({
+					...wire,
+					nodes: [{ ...wire.nodes[0], [field]: "obsolete" }],
+				}).success,
+			).toBe(false);
 	});
 
 	it("accepts a minted link id and the real port paths", () => {
@@ -215,10 +250,11 @@ describe("usb device status payload", () => {
 		}
 	});
 
-	it("broadcasts only when the tree changes and drops an oversized tree", () => {
+	it("broadcasts only when the tree changes and drops an oversized tree", async () => {
+		const { deliverUsbDevicesWire } = await freshWire("broadcast");
 		const calls: unknown[] = [];
 		const wire = projectUsbDevices(
-			{ status: "ok", board: "generic", roots: [node({ product: "C920" })] },
+			{ status: "ok", board: null, roots: [node({ product: "C920" })] },
 			[],
 		);
 		expect(deliverUsbDevicesWire(wire, (next) => calls.push(next))).toBe(true);
@@ -233,23 +269,27 @@ describe("usb device status payload", () => {
 			}),
 		);
 		const overflow = projectUsbDevices(
-			{ status: "ok", board: "rock-5b-plus", roots: many },
+			{ status: "ok", board: "Synthetic board", roots: many },
 			[],
 		);
 		expect(overflow).toEqual({
 			status: "unavailable",
-			board: "rock-5b-plus",
+			board: "Synthetic board",
 			nodes: [],
 		});
 	});
 
-	it("replays only the latest snapshot after a hub and its children leave", () => {
+	it("replays only the latest snapshot after a hub and its children leave", async () => {
+		const { deliverUsbDevicesWire, replayAuthenticatedUsbDevices } =
+			await freshWire("hub-removal");
 		const full = mockUsbDevicesWire();
 		const remaining = {
 			...full,
-			nodes: full.nodes.filter((item) => item.controller !== "fc400000.usb"),
+			nodes: full.nodes.filter(
+				(item) => item.controller !== "fc400000.usb" || item.scope === "root",
+			),
 		};
-		expect(remaining.nodes.length).toBeLessThan(full.nodes.length);
+		expect(full.nodes.length - remaining.nodes.length).toBe(3);
 		const updates: unknown[] = [];
 		deliverUsbDevicesWire(full, (next) => updates.push(next));
 		deliverUsbDevicesWire(remaining, (next) => updates.push(next));
@@ -267,19 +307,16 @@ describe("usb device status payload", () => {
 				socketKey: controller,
 				port: {
 					...node().port,
-					name: "USB port 1",
-					label: null,
+					basicName: "USB 0-1 (fc400000.usb)",
+					nameKey: null,
 					scope: "generic",
 				},
 			}),
 		);
-		const wire = projectUsbDevices(
-			{ status: "ok", board: "generic", roots },
-			[],
-		);
-		expect(wire.nodes.map((item) => item.name)).toEqual([
-			"USB port 1",
-			"USB port 1",
+		const wire = projectUsbDevices({ status: "ok", board: null, roots }, []);
+		expect(wire.nodes.map((item) => item.basicName)).toEqual([
+			"USB 0-1 (fc400000.usb)",
+			"USB 0-1 (fc400000.usb)",
 		]);
 		expect(wire.nodes.map((item) => item.socketKey)).toEqual([
 			"fc400000.usb",
@@ -291,7 +328,7 @@ describe("usb device status payload", () => {
 		const local = {
 			usb_devices: {
 				status: "ok",
-				board: "rock-5b-plus",
+				board: "Synthetic board",
 				nodes: [
 					{
 						controller: "fc000000.usb",
@@ -309,9 +346,7 @@ describe("usb device status payload", () => {
 	});
 
 	it("sends no tree to a browser that signs in before the first walk", async () => {
-		const fresh = (await import(
-			"./usb-devices-wire.ts?before-first-walk"
-		)) as typeof import("./usb-devices-wire.ts");
+		const fresh = await freshWire("before-first-walk");
 		expect(fresh.getUsbDevicesWire()).toBeUndefined();
 		const hydrated = fresh.replayAuthenticatedUsbDevices({
 			is_streaming: false,
@@ -321,9 +356,11 @@ describe("usb device status payload", () => {
 	});
 
 	it("replays a cached tree for a browser that connects after publication", async () => {
+		const { deliverUsbDevicesWire, replayAuthenticatedUsbDevices } =
+			await freshWire("after-publication");
 		const wire = mockUsbDevicesWire();
 		expect(
-			wire.nodes.find((node) => node.socketKey === "A2-top"),
+			wire.nodes.find((node) => node.socketKey === "fc800000.usb:1.2"),
 		).toMatchObject({
 			controller: "fc800000.usb",
 			portPath: "1.2",
@@ -364,21 +401,54 @@ describe("usb device status payload", () => {
 		expect(getStatus).not.toContain("replayAuthenticatedUsbDevices");
 	});
 
-	it("publishes a fixture tree for mock mode, including an empty USB-C port", () => {
+	it("refuses an unnamed or unmapped empty socket and a fabricated placeholder path", () => {
+		const empty = {
+			...node(),
+			presence: "nothing-detected" as const,
+			path: null,
+			kind: "other" as const,
+			product: null,
+		};
+		const mapped = projectUsbDevices(
+			{ status: "ok", board: "Synthetic", roots: [empty] },
+			[],
+		);
+		expect(mapped.nodes[0]).toMatchObject({
+			presence: "nothing-detected",
+			nameKey: "network.devices.detail.port",
+			path: null,
+		});
+		expect(
+			usbDevicesWireSchema.safeParse({ ...mapped, board: null }).success,
+		).toBe(false);
+		for (const invalid of [
+			{ nameKey: null },
+			{ scope: "generic" },
+			{ path: "platform-fc400000.usb-usb-0:1" },
+		]) {
+			expect(
+				usbDevicesWireSchema.safeParse({
+					...mapped,
+					nodes: [{ ...mapped.nodes[0], ...invalid }],
+				}).success,
+			).toBe(false);
+		}
+	});
+	it("publishes a strict fixture tree without empty inventions", () => {
 		const wire = mockUsbDevicesWire();
-		expect(wire.board).toBe("rock-5b-plus");
 		expect(wire.status).toBe("ok");
 		for (const item of wire.nodes)
 			expect(Object.keys(item).sort()).toEqual(readerFields);
-		const empty = wire.nodes.find((item) => item.socketKey === "C");
-		expect(empty).toMatchObject({
-			presence: "nothing-detected",
-			kind: "other",
-			name: "USB-C data port",
+		expect(
+			wire.nodes.find((item) => item.socketKey === "fc800000.usb:1.4"),
+		).toMatchObject({
+			presence: "present",
+			kind: "modem",
+			basicName: "USB 0-1.4 (fc800000.usb)",
 		});
 		expect(wire.nodes.some((item) => item.product === "RM520N-GL")).toBe(true);
 		expect(
-			wire.nodes.find((item) => item.socketKey === "A3-bot>hub.2"),
+			wire.nodes.find((item) => item.socketKey === "fc400000.usb:1.2"),
 		).toMatchObject({
 			kind: "capture",
 			speedClass: "usb2",
@@ -400,7 +470,7 @@ describe("usb device status payload", () => {
 			const flat = join(root, "sys/bus/usb/devices");
 			await mkdir(flat, { recursive: true });
 			await symlink(device, join(flat, "1-1"));
-			const tree = await readUsbTree({ sysfsRoot: root, board: "generic" });
+			const tree = await readUsbTree({ sysfsRoot: root });
 			const wire = projectUsbDevices(tree, []);
 			expect(wire.status).toBe("ok");
 			expect(wire.nodes.length).toBeGreaterThan(0);

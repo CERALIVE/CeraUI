@@ -23,7 +23,11 @@
  * controller and port path, and only that link id is sent.
  */
 
-import { type UsbDevicesWire, usbDevicesWireSchema } from "@ceraui/rpc/schemas";
+import {
+	type UsbDevicesWire,
+	type UsbDeviceWireNode,
+	usbDevicesWireSchema,
+} from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { isMintedLinkId } from "../modems/physical-identity.ts";
 import {
@@ -138,123 +142,75 @@ export function projectUsbDevices(
 /** Synthetic local snapshot. Never enumerate the development host. */
 export function mockUsbDevicesWire(): UsbDevicesWire {
 	const hub = "fc400000.usb:usb2:1";
+	const secondHub = "fc800000.usb:usb2:1";
 	return usbDevicesWireSchema.parse({
 		status: "ok",
-		board: "rock-5b-plus",
+		board: null,
 		nodes: [
-			mockNode({
-				key: "fcd00000.usb:usb3:1",
-				controller: "fcd00000.usb",
-				portPath: "1",
-				socketKey: "A3-top",
-				speedClass: "usb3",
-				portClass: "usb3",
-				label: "A3-top",
-				name: "Upper blue port",
-				kind: "capture",
-				product: "USB capture",
-				vendorId: "345f",
-				productId: "2130",
-				superspeedCapable: true,
-			}),
-			mockNode({
-				key: hub,
-				controller: "fc400000.usb",
-				portPath: "1",
-				socketKey: "A3-bot",
-				speedClass: "usb2",
-				portClass: "usb3",
-				label: "A3-bot",
-				name: "Lower blue port",
-				kind: "hub",
-			}),
-			mockNode({
-				key: "fc400000.usb:usb2:1.1",
+			mockNode("fc400000.usb", "usb2", null, "hub", null),
+			mockNode("fc400000.usb", "usb2", "1", "hub", null),
+			mockNode("fc400000.usb", "usb2", "1.1", "modem", "RM520N-GL", {
 				parentKey: hub,
-				controller: "fc400000.usb",
-				portPath: "1.1",
-				socketKey: "A3-bot>hub.1",
-				speedClass: "usb2",
-				portClass: "usb3",
-				scope: "hub-port",
-				label: ">hub.1",
-				name: "Hub port 1",
-				kind: "modem",
-				product: "RM520N-GL",
 				vendorId: "2c7c",
 				productId: "0801",
 			}),
-			mockNode({
-				key: "fc400000.usb:usb2:1.2",
-				parentKey: hub,
-				controller: "fc400000.usb",
-				portPath: "1.2",
-				socketKey: "A3-bot>hub.2",
-				speedClass: "usb2",
-				portClass: "usb3",
-				scope: "hub-port",
-				label: ">hub.2",
-				name: "Hub port 2",
-				kind: "capture",
-				product: "Studio USB capture card",
+			mockNode(
+				"fc400000.usb",
+				"usb2",
+				"1.2",
+				"capture",
+				"Studio USB capture card",
+				{
+					parentKey: hub,
+					superspeedCapable: true,
+				},
+			),
+			mockNode("fc800000.usb", "usb2", null, "hub", null),
+			mockNode("fc800000.usb", "usb2", "1", "hub", null),
+			mockNode("fc800000.usb", "usb2", "1.2", "wifi", "Archer T2U Nano", {
+				parentKey: secondHub,
+			}),
+			mockNode("fc800000.usb", "usb2", "1.4", "modem", "DW5821e", {
+				parentKey: secondHub,
+			}),
+			mockNode("fcd00000.usb", "usb3", null, "hub", null),
+			mockNode("fcd00000.usb", "usb3", "1", "capture", "USB capture", {
+				vendorId: "345f",
+				productId: "2130",
 				superspeedCapable: true,
-			}),
-			mockNode({
-				key: "fc800000.usb:usb2:1.2",
-				controller: "fc800000.usb",
-				portPath: "1.2",
-				socketKey: "A2-top",
-				speedClass: "usb2",
-				portClass: "usb2",
-				label: "A2-top",
-				name: "Upper black port",
-				kind: "wifi",
-				product: "Archer T2U Nano",
-			}),
-			mockNode({
-				key: "fc000000.usb:nothing-detected:1",
-				controller: "fc000000.usb",
-				portPath: "1",
-				socketKey: "C",
-				speedClass: "unknown",
-				portClass: "usb3",
-				label: "C",
-				name: "USB-C data port",
-				kind: "other",
-				presence: "nothing-detected",
-			}),
-			mockNode({
-				key: "fc800000.usb:usb2:1.4",
-				controller: "fc800000.usb",
-				portPath: "1.4",
-				socketKey: "M2B",
-				speedClass: "usb2",
-				portClass: "usb2",
-				label: "M2B",
-				name: "Modem slot inside",
-				kind: "modem",
-				product: "DW5821e",
 			}),
 		],
 	});
 }
 
 function mockNode(
-	overrides: Partial<UsbDevicesWire["nodes"][number]> &
-		Pick<
-			UsbDevicesWire["nodes"][number],
-			"key" | "socketKey" | "name" | "kind"
-		>,
-): UsbDevicesWire["nodes"][number] {
+	controller: string,
+	rootSpeedClass: "usb2" | "usb3",
+	portPath: string | null,
+	kind: UsbDeviceWireNode["kind"],
+	product: string | null,
+	overrides: Partial<UsbDeviceWireNode> = {},
+): UsbDeviceWireNode {
+	const rootKey = `${controller}:${rootSpeedClass}:root`;
 	return {
-		parentKey: null,
-		controller: null,
-		portPath: null,
-		speedClass: "unknown",
-		portClass: null,
-		scope: "socket",
-		label: null,
-		product: null,
+		key:
+			portPath === null
+				? rootKey
+				: `${controller}:${rootSpeedClass}:${portPath}`,
+		controller,
+		portPath,
+		parentKey: portPath === null ? null : rootKey,
+		kind,
+		product,
+		socketKey: `${controller}:${portPath ?? "root"}`,
+		path: portPath === null ? null : `platform-${controller}-usb-0:${portPath}`,
+		speedClass: rootSpeedClass,
+		rootSpeedClass,
+		scope: portPath === null ? "root" : "generic",
+		nameKey: null,
+		side: null,
+		basicName:
+			portPath === null ? controller : `USB 0-${portPath} (${controller})`,
 		vendorId: null,
 		productId: null,
 		presence: "present",
@@ -276,7 +232,7 @@ export async function publishUsbDevices(): Promise<void> {
 		if (sysfs) {
 			const tree = await readUsbTree({
 				sysfsRoot: sysfs,
-				board: "rock-5b-plus",
+				profiles: [],
 			});
 			deliverUsbDevicesWire(projectUsbDevices(tree, []), (next) => {
 				broadcastMsgLocal("status", { usb_devices: next });
@@ -314,7 +270,7 @@ export async function publishUsbDevices(): Promise<void> {
 		deliverUsbDevicesWire(
 			{
 				status: "unavailable",
-				board: cached?.board ?? "generic",
+				board: cached?.board ?? null,
 				nodes: [],
 			},
 			(next) => {
@@ -350,10 +306,12 @@ function toWireNode(node: UsbTreeNode, links: readonly UsbLinkRef[]) {
 		portPath: node.portPath,
 		socketKey: node.socketKey,
 		speedClass: node.speedClass,
-		portClass: node.port.portClass,
+		rootSpeedClass: node.rootSpeedClass,
+		path: node.path,
+		side: node.port.side,
 		scope: node.port.scope,
-		label: node.port.label,
-		name: node.port.name,
+		nameKey: node.port.nameKey,
+		basicName: node.port.basicName,
 		kind: node.kind,
 		product: sanitizeUsbProduct(node.product),
 		vendorId: node.vendorId,

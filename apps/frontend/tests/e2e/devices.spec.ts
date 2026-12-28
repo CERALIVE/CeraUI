@@ -38,6 +38,7 @@ async function useDetails(page: Page, dialog: Locator) {
 	await expect(panel).toBeVisible();
 	await expect(panel).toHaveAttribute("id", (await toggle.getAttribute("aria-controls")) ?? "");
 	await expect(panel).toContainText("2c7c:0801");
+	await expect(panel).toContainText("USB 0-1.1");
 	await expect(panel).not.toContainText("modem mode");
 	await page.keyboard.press("Enter");
 	await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -64,12 +65,12 @@ test.describe("Settings devices dialog", () => {
 		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
 		const ports = dialog.getByTestId("devices-ports");
 		await expect(dialog.getByRole("heading", { name: "Devices", exact: true })).toBeVisible();
-		await expect(ports.getByRole("heading", { name: "Upper blue port" })).toBeVisible();
-		await expect(ports.getByRole("heading", { name: "Lower blue port" })).toBeVisible();
-		const empty = ports.getByTestId("device-empty");
-		await expect(empty).toBeVisible();
-		await expect(empty).toContainText("Empty.");
-		await expect(empty).not.toContainText("Unknown");
+		await expect(ports.getByRole("heading", { name: "USB 0-1 (fc400000.usb)", exact: true })).toBeVisible();
+		await expect(ports.getByRole("heading", { name: "USB 0-1 (fcd00000.usb)", exact: true })).toBeVisible();
+		await expect(dialog.getByText("The ports on this board are not mapped yet. Built-in devices may also appear here.")).toBeVisible();
+		await expect(ports.getByTestId("device-empty")).toHaveCount(0);
+		await expect(ports).not.toContainText("Empty.");
+		await expect(ports).not.toContainText("Unknown");
 		const modem = ports.getByTestId("device-row").filter({ hasText: "RM520N-GL" });
 		await expect(modem).toBeVisible();
 		await expect(modem.getByTestId("device-hint")).toHaveCount(0);
@@ -156,7 +157,7 @@ test.describe("Settings devices dialog", () => {
 		await page.evaluate(() => document.fonts.ready.then(() => undefined));
 		const scroll = await page.evaluate(() => window.scrollY);
 		const hub = dialog.locator(
-			'[data-testid="device-port"][data-socket="A3-bot"]',
+			'[data-testid="device-port"][data-socket="fc400000.usb:1"]',
 		);
 		await expect(hub.getByTestId("device-row").first()).toBeVisible();
 		const layout = await hub.evaluate((group) => {

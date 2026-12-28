@@ -3,6 +3,24 @@
 Shared browser-safe RPC contracts and Zod schemas for the device backend and
 frontend.
 
+<a id="usb-devices"></a>
+
+### USB devices [EXISTS]
+
+`@ceraui/rpc/boards` exports the USB profile types and an empty registry.
+For a verified board, default-export one data-only `BoardProfile` from
+`src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
+unique port IDs and non-overlapping controller and port pairs. Put the
+stable display path first. Add a JSON array of captured `controller:port` strings under
+`apps/backend/src/tests/fixtures/usb-captures/<compatible>.json`. Check each socket
+before assigning a translated `nameKey`. Synthetic test profiles do not
+establish hardware mappings.
+
+The strict local snapshot carries a nullable board title. Each device has
+its own `path`; root hubs and empty placeholders have none. `socketKey`
+groups paths, `basicName` labels the group and `side` distinguishes
+unpaired paths on a dual-root controller. Never join on display text.
+
 ### Live audio status [EXISTS]
 
 `StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.

@@ -5,16 +5,21 @@ import { devicesPageModel, isBoardInternal } from "./devices-model";
 
 function node(
 	overrides: Partial<UsbDeviceWireNode> &
-		Pick<UsbDeviceWireNode, "key" | "socketKey" | "name" | "kind">,
+		Pick<UsbDeviceWireNode, "key" | "socketKey" | "basicName" | "kind">,
 ): UsbDeviceWireNode {
 	return {
 		parentKey: null,
+		path:
+			overrides.portPath === null || overrides.presence === "nothing-detected"
+				? null
+				: `platform-${overrides.controller ?? "fc400000.usb"}-usb-0:${overrides.portPath ?? "1"}`,
+		side: null,
+		rootSpeedClass: "unknown",
 		controller: "fc400000.usb",
 		portPath: "1",
 		speedClass: "usb2",
-		portClass: "usb3",
 		scope: "socket",
-		label: "A3-bot",
+		nameKey: null,
 		product: null,
 		vendorId: null,
 		productId: null,
@@ -26,7 +31,7 @@ function node(
 }
 
 function wire(nodes: UsbDeviceWireNode[]): UsbDevicesWire {
-	return { status: "ok", board: "rock-5b-plus", nodes };
+	return { status: "ok", board: "Synthetic board", nodes };
 }
 
 describe("devices page model", () => {
@@ -36,8 +41,8 @@ describe("devices page model", () => {
 				node({
 					key: "c",
 					socketKey: "C",
-					name: "USB-C data port",
-					label: "C",
+					basicName: "USB 0-1 (fc000000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "other",
 					presence: "nothing-detected",
 					controller: "fc000000.usb",
@@ -60,10 +65,9 @@ describe("devices page model", () => {
 				node({
 					key: "disk",
 					socketKey: "A2-bot",
-					name: "Lower black port",
-					label: "A2-bot",
+					basicName: "USB 0-1.1 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "other",
-					portClass: "usb2",
 				}),
 			]),
 		);
@@ -78,7 +82,7 @@ describe("devices page model", () => {
 				node({
 					key: "disk",
 					socketKey: "A2-bot",
-					name: "Lower black port",
+					basicName: "USB 0-1.1 (fc800000.usb)",
 					kind: "other",
 					product: null,
 				}),
@@ -99,20 +103,19 @@ describe("devices page model", () => {
 				node({
 					key: "modem",
 					socketKey: "A3-bot",
-					name: "Lower blue port",
+					basicName: "USB 0-1 (fc400000.usb)",
 					kind: "modem",
 					product: "RM520N-GL",
 					speedClass: "usb2",
-					portClass: "usb3",
 				}),
 				node({
 					key: "fast",
 					socketKey: "A3-top",
-					name: "Upper blue port",
-					label: "A3-top",
+					basicName: "USB 0-1 (fc880000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "capture",
 					speedClass: "usb3",
-					portClass: "usb3",
+
 					superspeedCapable: true,
 				}),
 			]),
@@ -129,44 +132,40 @@ describe("devices page model", () => {
 				node({
 					key: "modem",
 					socketKey: "A3-bot>hub.1",
-					name: "Hub port 1",
+					basicName: "USB 0-1.1 (fc400000.usb)",
 					scope: "hub-port",
-					label: ">hub.1",
+					nameKey: null,
 					kind: "modem",
 					product: "RM520N-GL",
 					speedClass: "usb2",
-					portClass: "usb3",
 				}),
 				node({
 					key: "slot",
 					socketKey: "M2B",
-					name: "Modem slot inside",
-					label: "M2B",
+					basicName: "USB 0-1.4 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "modem",
 					product: "RM520N-GL",
 					speedClass: "usb2",
-					portClass: "usb2",
 				}),
 				node({
 					key: "cam",
 					socketKey: "A3-top",
-					name: "Upper blue port",
-					label: "A3-top",
+					basicName: "USB 0-1 (fc880000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "capture",
 					product: "USB capture",
 					speedClass: "usb2",
-					portClass: "usb3",
 					superspeedCapable: true,
 				}),
 				node({
 					key: "usb2cam",
 					socketKey: "A2-top",
-					name: "Upper black port",
-					label: "A2-top",
+					basicName: "USB 0-1.2 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "capture",
 					product: "USB2 camera",
 					speedClass: "usb2",
-					portClass: "usb2",
 					superspeedCapable: false,
 				}),
 			]),
@@ -185,8 +184,8 @@ describe("devices page model", () => {
 				node({
 					key: "hub",
 					socketKey: "fc800000.usb:1",
-					name: "Onboard hub",
-					label: null,
+					basicName: "USB 0-1 (fc800000.usb)",
+					nameKey: null,
 					scope: "built-in",
 					portPath: "1",
 					kind: "hub",
@@ -196,8 +195,8 @@ describe("devices page model", () => {
 					key: "a2",
 					parentKey: "hub",
 					socketKey: "A2-top",
-					name: "Upper black port",
-					label: "A2-top",
+					basicName: "USB 0-1.2 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					scope: "socket",
 					portPath: "1.2",
 					kind: "modem",
@@ -207,8 +206,8 @@ describe("devices page model", () => {
 					key: "m2",
 					parentKey: "hub",
 					socketKey: "M2B",
-					name: "Modem slot inside",
-					label: "M2B",
+					basicName: "USB 0-1.4 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					scope: "socket",
 					portPath: "1.4",
 					kind: "modem",
@@ -218,8 +217,8 @@ describe("devices page model", () => {
 					key: "bt",
 					parentKey: "hub",
 					socketKey: "BT",
-					name: "Bluetooth",
-					label: "BT",
+					basicName: "USB 0-1.3 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					scope: "built-in",
 					portPath: "1.3",
 					kind: "other",
@@ -230,16 +229,16 @@ describe("devices page model", () => {
 		if (page.status !== "ok") throw new Error("expected a tree");
 		expect(page.groups.find((group) => group.id === "A2-top")).toMatchObject({
 			builtIn: false,
-			name: "Upper black port",
+			basicName: "USB 0-1.2 (fc800000.usb)",
 		});
 		expect(page.groups.find((group) => group.id === "M2B")).toMatchObject({
 			builtIn: false,
-			name: "Modem slot inside",
+			basicName: "USB 0-1.4 (fc800000.usb)",
 		});
 		const builtIn = page.groups.find((group) => group.builtIn);
 		expect(builtIn?.rows.map((row) => row.key)).toEqual(["bt"]);
 		expect(builtIn?.internals.map((row) => row.key)).toEqual(["hub"]);
-		expect(builtIn?.portClass).toBeNull();
+		expect(builtIn?.side).toBeNull();
 	});
 
 	it("folds root hubs into Built in and leaves a port hub where it is plugged in", () => {
@@ -248,8 +247,8 @@ describe("devices page model", () => {
 				node({
 					key: "root-usb3",
 					socketKey: "fc000000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					scope: "root",
 					kind: "hub",
 					portPath: null,
@@ -259,8 +258,8 @@ describe("devices page model", () => {
 				node({
 					key: "root-usb2",
 					socketKey: "fc000000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					scope: "root",
 					kind: "hub",
 					portPath: null,
@@ -271,58 +270,54 @@ describe("devices page model", () => {
 				node({
 					key: "ehci",
 					socketKey: "fc880000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					scope: "root",
 					kind: "hub",
 					portPath: null,
 					product: "EHCI Host Controller",
 					controller: "fc880000.usb",
-					portClass: "usb2",
 				}),
 				node({
 					key: "ohci",
 					socketKey: "fc840000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					scope: "root",
 					kind: "hub",
 					portPath: null,
 					product: "Generic Platform OHCI controller",
 					controller: "fc840000.usb",
 					speedClass: "full",
-					portClass: null,
 				}),
 				node({
 					key: "onboard",
 					socketKey: "fc800000.usb:1",
-					name: "Onboard hub",
-					label: null,
+					basicName: "USB 0-1 (fc800000.usb)",
+					nameKey: null,
 					scope: "built-in",
 					kind: "hub",
 					portPath: "1",
 					product: "USB 2.0 Hub",
 					controller: "fc800000.usb",
-					portClass: "usb2",
 				}),
 				node({
 					key: "bt",
 					parentKey: "onboard",
 					socketKey: "BT",
-					name: "Bluetooth",
-					label: "BT",
+					basicName: "USB 0-1.3 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					scope: "built-in",
 					kind: "other",
 					portPath: "1.3",
-					product: "Bluetooth Radio",
+					product: "USB 0-1.3 (fc800000.usb) Radio",
 					controller: "fc800000.usb",
-					portClass: "usb2",
 				}),
 				node({
 					key: "ext",
 					socketKey: "A3-bot",
-					name: "Lower blue port",
-					label: "A3-bot",
+					basicName: "USB 0-1 (fc400000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "hub",
 					product: "USB2.0 HUB",
 				}),
@@ -330,8 +325,8 @@ describe("devices page model", () => {
 					key: "stick",
 					parentKey: "ext",
 					socketKey: "A3-bot>hub.2",
-					name: "Hub port 2",
-					label: ">hub.2",
+					basicName: "USB 0-1.2 (fc400000.usb)",
+					nameKey: null,
 					scope: "hub-port",
 					kind: "wifi",
 					portPath: "1.2",
@@ -339,13 +334,13 @@ describe("devices page model", () => {
 			]),
 		);
 		if (page.status !== "ok") throw new Error("expected a tree");
-		expect(page.groups.map((group) => group.name)).toEqual([
-			"Lower blue port",
+		expect(page.groups.map((group) => group.basicName)).toEqual([
+			"USB 0-1 (fc400000.usb)",
 			"",
 		]);
-		expect(page.groups.some((group) => group.name === "USB root hub")).toBe(
-			false,
-		);
+		expect(
+			page.groups.some((group) => group.basicName === "USB root hub"),
+		).toBe(false);
 		const builtIn = page.groups.find((group) => group.builtIn);
 		expect(builtIn?.rows.map((row) => row.key)).toEqual(["bt"]);
 		expect(builtIn?.internals.map((row) => row.key)).toEqual([
@@ -377,8 +372,8 @@ describe("devices page model", () => {
 				node({
 					key: "hub",
 					socketKey: "0000:00:14.0:1",
-					name: "USB port 1",
-					label: null,
+					basicName: "USB 0-1 (0000:00:14.0)",
+					nameKey: null,
 					controller: "0000:00:14.0",
 					portPath: "1",
 					kind: "hub",
@@ -388,8 +383,8 @@ describe("devices page model", () => {
 					key: "child",
 					parentKey: "hub",
 					socketKey: "0000:00:14.0:1.2",
-					name: "USB port 1.2",
-					label: null,
+					basicName: "USB 0-1.2 (0000:00:14.0)",
+					nameKey: null,
 					controller: "0000:00:14.0",
 					portPath: "1.2",
 					kind: "wifi",
@@ -400,7 +395,7 @@ describe("devices page model", () => {
 		if (page.status !== "ok") throw new Error("expected a tree");
 		expect(page.groups).toHaveLength(1);
 		expect(page.groups[0]?.id).toBe("0000:00:14.0:1");
-		expect(page.groups[0]?.name).toBe("USB port 1");
+		expect(page.groups[0]?.basicName).toBe("USB 0-1 (0000:00:14.0)");
 		expect(page.groups[0]?.rows.map((row) => row.key)).toEqual([
 			"hub",
 			"child",
@@ -418,8 +413,8 @@ describe("devices page model", () => {
 				key,
 				parentKey,
 				socketKey: `0000:00:14.0:${portPath}`,
-				name: `USB port ${portPath}`,
-				label: null,
+				basicName: `USB 0-${portPath} (0000:00:14.0)`,
+				nameKey: null,
 				controller: "0000:00:14.0",
 				portPath,
 				kind,
@@ -454,8 +449,8 @@ describe("devices page model", () => {
 				node({
 					key: "root2",
 					socketKey: "fc400000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					portPath: null,
 					kind: "hub",
 					scope: "root",
@@ -463,8 +458,8 @@ describe("devices page model", () => {
 				node({
 					key: "root3",
 					socketKey: "fcd00000.usb:root",
-					name: "USB root hub",
-					label: null,
+					basicName: "USB root hub",
+					nameKey: null,
 					controller: "fcd00000.usb",
 					portPath: null,
 					speedClass: "usb3",
@@ -475,14 +470,14 @@ describe("devices page model", () => {
 					key: "hub2",
 					parentKey: "root2",
 					socketKey: "A3-bot",
-					name: "Lower blue port",
+					basicName: "USB 0-1 (fc400000.usb)",
 					kind: "hub",
 				}),
 				node({
 					key: "hub3",
 					parentKey: "root3",
 					socketKey: "A3-bot",
-					name: "Lower blue port",
+					basicName: "USB 0-1 (fc400000.usb)",
 					controller: "fcd00000.usb",
 					speedClass: "usb3",
 					kind: "hub",
@@ -491,8 +486,8 @@ describe("devices page model", () => {
 					key: "modem",
 					parentKey: "hub2",
 					socketKey: "A3-bot>hub.1",
-					name: "Hub port 1",
-					label: ">hub.1",
+					basicName: "USB 0-1.1 (fc400000.usb)",
+					nameKey: null,
 					scope: "hub-port",
 					portPath: "1.1",
 					kind: "modem",
@@ -501,8 +496,8 @@ describe("devices page model", () => {
 					key: "capture",
 					parentKey: "hub3",
 					socketKey: "A3-bot>hub.2",
-					name: "Hub port 2",
-					label: ">hub.2",
+					basicName: "USB 0-1.2 (fc400000.usb)",
+					nameKey: null,
 					scope: "hub-port",
 					controller: "fcd00000.usb",
 					portPath: "1.2",
@@ -529,24 +524,24 @@ describe("devices page model", () => {
 				node({
 					key: "hub",
 					socketKey: "A3-bot",
-					name: "Lower blue port",
-					label: "A3-bot",
+					basicName: "USB 0-1 (fc400000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "hub",
 				}),
 				node({
 					key: "bad",
 					parentKey: "hub",
 					socketKey: "A3-bot>hub.2",
-					name: "Hub port 2",
-					label: ">hub.2",
+					basicName: "USB 0-1.2 (fc400000.usb)",
+					nameKey: null,
 					scope: "hub-port",
 					kind: "modem",
 				}),
 				node({
 					key: "gone",
 					socketKey: "A2-bot",
-					name: "Lower black port",
-					label: "A2-bot",
+					basicName: "USB 0-1.1 (fc800000.usb)",
+					nameKey: "network.devices.detail.port",
 					kind: "wifi",
 					presence: "nothing-detected",
 				}),
@@ -563,8 +558,8 @@ describe("devices page model", () => {
 				node({
 					key: "root",
 					socketKey: "fc400000.usb:1",
-					name: "USB root",
-					label: null,
+					basicName: "USB root",
+					nameKey: null,
 					scope: "root",
 					kind: "hub",
 					portPath: null,
@@ -577,14 +572,14 @@ describe("devices page model", () => {
 		expect(rooted.groups[0]?.internals.map((row) => row.key)).toEqual(["root"]);
 		expect(rooted.groups[0]?.rows).toEqual([]);
 		expect(
-			page.groups.find((group) => group.label === "A2-bot")?.rows[0]?.state,
+			page.groups.find((group) => group.id === "A2-bot")?.rows[0]?.state,
 		).toBe("empty");
 	});
 
 	it("says checking before the reader answers, and unavailable when it failed", () => {
 		expect(devicesPageModel(undefined).status).toBe("checking");
 		expect(
-			devicesPageModel({ status: "unavailable", board: "generic", nodes: [] })
+			devicesPageModel({ status: "unavailable", board: null, nodes: [] })
 				.status,
 		).toBe("unavailable");
 	});

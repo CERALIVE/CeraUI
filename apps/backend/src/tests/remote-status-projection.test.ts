@@ -144,7 +144,7 @@ test("the USB tree never reaches either remote path", async () => {
 	const local = {
 		usb_devices: {
 			status: "ok",
-			board: "rock-5b-plus",
+			board: null,
 			nodes: [{ controller: "fc000000.usb", product: "Modem", portPath: "1" }],
 		},
 		is_streaming: true,

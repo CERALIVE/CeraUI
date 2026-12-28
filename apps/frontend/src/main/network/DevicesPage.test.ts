@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getLocale, setLocale } from "@ceraui/i18n/svelte";
 import type { UsbDevicesWire } from "@ceraui/rpc/schemas";
 import { fireEvent, render } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
@@ -7,7 +8,7 @@ import DevicesPage from "./DevicesPage.svelte";
 
 const WIRE: UsbDevicesWire = {
 	status: "ok",
-	board: "rock-5b-plus",
+	board: "Synthetic board",
 	nodes: [
 		{
 			key: "c",
@@ -16,10 +17,12 @@ const WIRE: UsbDevicesWire = {
 			portPath: "1",
 			socketKey: "C",
 			speedClass: "unknown",
-			portClass: "usb3",
+			side: null,
+			rootSpeedClass: "unknown",
+			path: null,
 			scope: "socket",
-			label: "C",
-			name: "USB-C data port",
+			nameKey: "network.unclaimedAdapters.bus.usb",
+			basicName: "USB 0-1 (fc000000.usb)",
 			kind: "other",
 			product: null,
 			vendorId: null,
@@ -35,10 +38,12 @@ const WIRE: UsbDevicesWire = {
 			portPath: "1.1",
 			socketKey: "A3-bot",
 			speedClass: "usb2",
-			portClass: "usb3",
+			side: null,
+			rootSpeedClass: "usb2",
+			path: "platform-fc400000.usb-usb-0:1.1",
 			scope: "socket",
-			label: "A3-bot",
-			name: "Lower blue port",
+			nameKey: "network.devices.detail.port",
+			basicName: "USB 0-1.1 (fc400000.usb)",
 			kind: "modem",
 			product: "RM520N-GL",
 			vendorId: "2c7c",
@@ -51,11 +56,66 @@ const WIRE: UsbDevicesWire = {
 };
 
 describe("Devices page", () => {
+	it("distinguishes both unpaired sides and explains an unmapped board", async () => {
+		const modem = WIRE.nodes[1];
+		if (!modem) throw new Error("missing modem");
+		const nodes = (["usb2", "usb3"] as const).map((side) => ({
+			...modem,
+			key: side,
+			socketKey: side,
+			side,
+			rootSpeedClass: side,
+			scope: "generic" as const,
+			basicName: "USB 0-1 (fc400000.usb)",
+			nameKey: null,
+		}));
+		const view = render(DevicesPage, {
+			props: { wire: { status: "ok", board: null, nodes } },
+		});
+		expect(
+			view.getByText(
+				"The ports on this board are not mapped yet. Built-in devices may also appear here.",
+			),
+		).toBeTruthy();
+		for (const label of ["USB 2 side", "USB 3 side"])
+			expect(
+				view.getByRole("heading", { name: `USB 0-1 (fc400000.usb) ${label}` }),
+			).toBeTruthy();
+		expect(view.queryByTestId("device-empty")).toBeNull();
+		const previous = getLocale();
+		try {
+			setLocale("es");
+			expect(
+				await view.findByText(
+					"Aún no se han identificado los puertos de esta placa. Es posible que también veas dispositivos integrados.",
+				),
+			).toBeTruthy();
+			for (const side of ["Lado USB 2", "Lado USB 3"])
+				expect(
+					view.getByRole("heading", { name: `USB 0-1 (fc400000.usb) ${side}` }),
+				).toBeTruthy();
+		} finally {
+			setLocale(previous);
+		}
+
+		await view.rerender({ wire: WIRE });
+		expect(
+			view.queryByText(
+				"The ports on this board are not mapped yet. Built-in devices may also appear here.",
+			),
+		).toBeNull();
+		expect(view.getByText("Synthetic board")).toBeTruthy();
+		expect(
+			view.getByRole("heading", { name: "Port USB 0-1.1 (fc400000.usb)" }),
+		).toBeTruthy();
+	});
+
 	it("shows only measured modem details and no demo panels or actions", async () => {
 		const view = render(DevicesPage, { props: { wire: WIRE } });
 		await fireEvent.click(view.getByRole("button", { name: "Details" }));
 		const panel = view.getByTestId("device-details");
 		expect(panel.textContent).toContain("2c7c:0801");
+		expect(panel.textContent).toContain("USB 0-1.1");
 		expect(panel.textContent).not.toContain("modem mode");
 		expect(view.queryByTestId("devices-where")).toBeNull();
 		expect(view.queryByTestId("device-events")).toBeNull();
@@ -64,14 +124,16 @@ describe("Devices page", () => {
 		expect(view.queryByText("No serial numbers or addresses.")).toBeNull();
 	});
 
-	it("shows empty USB-C, not an unknown device or an invented speed claim", () => {
+	it("shows a named empty socket, not an unknown device or an invented speed claim", () => {
 		const view = render(DevicesPage, {
 			props: { wire: WIRE },
 		});
 		const empty = view.getByTestId("device-empty");
 		expect(empty.textContent).toContain("Empty.");
 		expect(empty.textContent).not.toContain("Unknown device");
-		expect(view.getAllByText("Lower blue port").length).toBeGreaterThan(0);
+		expect(
+			view.getAllByText("USB 0-1.1 (fc400000.usb)").length,
+		).toBeGreaterThan(0);
 		expect(view.queryByText("Kept at USB 2 on purpose")).toBeNull();
 		expect(view.queryByText(/14 dB/)).toBeNull();
 		expect(view.queryByText(/set by the box/)).toBeNull();
@@ -132,7 +194,7 @@ describe("Devices page", () => {
 			props: {
 				wire: {
 					status: "ok",
-					board: "rock-5b-plus",
+					board: "Synthetic board",
 					nodes: [
 						...WIRE.nodes,
 						{
@@ -142,10 +204,12 @@ describe("Devices page", () => {
 							portPath: null,
 							socketKey: "fc880000.usb:root",
 							speedClass: "usb2",
-							portClass: null,
+							side: null,
+							rootSpeedClass: "unknown",
+							path: null,
 							scope: "root",
-							label: null,
-							name: "USB root hub",
+							nameKey: null,
+							basicName: "USB root hub",
 							kind: "hub",
 							product: "EHCI Host Controller",
 							vendorId: "1d6b",
@@ -161,10 +225,12 @@ describe("Devices page", () => {
 							portPath: "1.3",
 							socketKey: "BT",
 							speedClass: "full",
-							portClass: "usb2",
+							side: null,
+							rootSpeedClass: "usb2",
+							path: "platform-fc800000.usb-usb-0:1.3",
 							scope: "built-in",
-							label: "BT",
-							name: "Bluetooth",
+							nameKey: "network.bluetooth.title",
+							basicName: "USB 0-1.3 (fc800000.usb)",
 							kind: "other",
 							product: "Bluetooth Radio",
 							vendorId: "13d3",
@@ -190,7 +256,7 @@ describe("Devices page", () => {
 		).toBeGreaterThan(0);
 		expect(internals.textContent).toContain("EHCI Host Controller");
 		expect(internals.textContent).toContain("fc880000.usb");
-		expect(view.getByText("Lower blue port")).toBeTruthy();
+		expect(view.getByText("USB 0-1.1 (fc400000.usb)")).toBeTruthy();
 	});
 
 	it("names each Details toggle and exposes whether its row is open", async () => {
@@ -198,7 +264,7 @@ describe("Devices page", () => {
 			props: { wire: WIRE },
 		});
 		const toggles = view.getAllByRole("button", { name: "Details" });
-		// The empty USB-C row has no details here; the modem row has one.
+		// The named empty row has no details here; the modem row has one.
 		expect(toggles).toHaveLength(1);
 		const toggle = toggles[0] as HTMLButtonElement;
 		// Icon only: the name comes from the label, not from visible text.
@@ -228,7 +294,7 @@ describe("Devices page", () => {
 	it("indents one step per level and keeps follow-on lines in the text column", () => {
 		const hubWire: UsbDevicesWire = {
 			status: "ok",
-			board: "rock-5b-plus",
+			board: "Synthetic board",
 			nodes: [
 				{
 					...(WIRE.nodes[1] as UsbDevicesWire["nodes"][number]),
@@ -244,8 +310,8 @@ describe("Devices page", () => {
 					portPath: "1.1",
 					socketKey: "A3-bot>hub.1",
 					scope: "hub-port",
-					label: ">hub.1",
-					name: "Hub port 1",
+					nameKey: null,
+					basicName: "USB 0-1.1 (fc400000.usb)",
 				},
 			],
 		};
@@ -282,8 +348,8 @@ describe("Devices page", () => {
 			key: "second",
 			controller: "fc880000.usb",
 			socketKey: "A3-top",
-			label: "A3-top",
-			name: "Upper blue port",
+			nameKey: null,
+			basicName: "USB 0-1 (fc880000.usb)",
 		};
 		const view = render(DevicesPage, {
 			props: { wire: { ...WIRE, nodes: [modem, second] } },
@@ -299,7 +365,7 @@ describe("Devices page", () => {
 		expect(other.getAttribute("aria-expanded")).toBe("false");
 		await view.rerender({ wire: WIRE });
 		expect(view.getAllByText("RM520N-GL")).toHaveLength(1);
-		expect(view.queryByText("Upper blue port")).toBeNull();
+		expect(view.queryByText("USB 0-1 (fc880000.usb)")).toBeNull();
 		expect(view.queryByTestId("device-events")).toBeNull();
 	});
 
@@ -312,7 +378,7 @@ describe("Devices page", () => {
 		);
 		expect(view.queryByTestId("devices-ports")).toBeNull();
 		await view.rerender({
-			wire: { status: "unavailable", board: "generic", nodes: [] },
+			wire: { status: "unavailable", board: null, nodes: [] },
 		});
 		expect(view.getByTestId("devices-unavailable")).toBeTruthy();
 		expect(view.queryByTestId("devices-ports")).toBeNull();
@@ -321,7 +387,7 @@ describe("Devices page", () => {
 	it("says when the box could not read its USB devices", () => {
 		const view = render(DevicesPage, {
 			props: {
-				wire: { status: "unavailable", board: "generic", nodes: [] },
+				wire: { status: "unavailable", board: null, nodes: [] },
 			},
 		});
 		expect(view.getByTestId("devices-unavailable").textContent).toContain(
