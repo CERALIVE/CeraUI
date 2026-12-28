@@ -3,7 +3,7 @@ const HARDWARE_URL_ENV = 'CERAUI_INPUT_HARDWARE_URL';
 const HARDWARE_PASSWORD_ENV = 'CERAUI_INPUT_HARDWARE_PASSWORD';
 const PRIMARY_INPUT_ENV = 'CERAUI_INPUT_PRIMARY_ID';
 const TARGET_INPUT_ENV = 'CERAUI_INPUT_TARGET_ID';
-const INPUT_ID_RE = /^[A-Za-z0-9._:-]+$/;
+const INPUT_ID_RE = /^(?:[A-Za-z0-9._:-]+|\/dev\/video\d+)$/;
 
 export const hardwareInputPickerEnabled =
 	process.env[HARDWARE_ENABLE_ENV] === '1';
@@ -35,11 +35,20 @@ function requiredEnv(name: string): string {
 	return value;
 }
 
+// Compare videoN and /dev/videoN as one node, but keep the engine's spelling
+// for exact switch-row and sources-broadcast matches.
+function inputKey(id: string): string {
+	return id.replace(/^\/dev\//, '');
+}
+
 function parseInputId(name: string): string {
-	const value = requiredEnv(name).trim();
-	if (!INPUT_ID_RE.test(value)) {
+	const value = requiredEnv(name);
+	if (
+		!INPUT_ID_RE.test(value) ||
+		/^(?:\.{1,2}|video0\d+)$/.test(inputKey(value))
+	) {
 		throw new HardwareInputPrerequisiteError(
-			`${name} must match ${INPUT_ID_RE.source}; received ${JSON.stringify(value)}`,
+			`${name} must be an exact input id or a canonical /dev/videoN node`,
 		);
 	}
 	return value;
@@ -72,7 +81,7 @@ export function readHardwareInputConfig(): HardwareInputConfig {
 
 	const primaryInputId = parseInputId(PRIMARY_INPUT_ENV);
 	const targetInputId = parseInputId(TARGET_INPUT_ENV);
-	if (primaryInputId === targetInputId) {
+	if (inputKey(primaryInputId) === inputKey(targetInputId)) {
 		throw new HardwareInputPrerequisiteError(
 			`${PRIMARY_INPUT_ENV} and ${TARGET_INPUT_ENV} must name different physical inputs`,
 		);

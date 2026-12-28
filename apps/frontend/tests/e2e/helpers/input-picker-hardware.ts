@@ -1,71 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { sourcesMessageSchema } from '@ceraui/rpc/schemas';
+import {
+	type ActiveEncode,
+	type CaptureStreamSource,
+	devicesMessageSchema,
+	sourcesMessageSchema,
+	statusResponseSchema,
+	switchInputInputSchema,
+	switchInputOutputSchema,
+} from '@ceraui/rpc/schemas';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
 import { evidencePath, navigateTo } from './index.js';
-import {
-	HardwareInputPrerequisiteError,
-	type HardwareInputConfig,
-	readHardwareInputConfig,
-} from './input-picker-hardware-config.js';
+import type { HardwareInputConfig } from './input-picker-hardware-config.js';
 
 const OPERATOR_ACTION_TIMEOUT_MS = 120_000;
 const HARDWARE_TEST_TIMEOUT_MS = 420_000;
 const PASS_ARTIFACT_NAME = 'input-picker-rock5b-hardware.json';
-
-type SourceObserver = {
-	readonly socketUrls: () => readonly string[];
-	readonly hardware: () => string | undefined;
-	readonly sawTargetAvailable: () => boolean;
-	readonly sawTargetLost: () => boolean;
-};
-
-function observeRealSourceFrames(page: Page, targetInputId: string): SourceObserver {
-	const socketUrls: string[] = [];
-	let hardware: string | undefined;
-	let targetAvailable = false;
-	let targetLost = false;
-
-	page.on('websocket', (socket) => {
-		socketUrls.push(socket.url());
-		socket.on('framereceived', ({ payload }) => {
-			if (typeof payload !== 'string') return;
-
-			let frame: unknown;
-			try {
-				frame = JSON.parse(payload);
-			} catch (error) {
-				if (error instanceof SyntaxError) return;
-				throw error;
-			}
-			if (typeof frame !== 'object' || frame === null || !('sources' in frame)) {
-				return;
-			}
-
-			const parsed = sourcesMessageSchema.safeParse(frame.sources);
-			if (!parsed.success) return;
-			hardware = parsed.data.hardware;
-			const target = parsed.data.sources.find(
-				(source) => source.id === targetInputId,
-			);
-			if (target?.available === true && target.lost !== true) {
-				targetAvailable = true;
-			}
-			if (target?.available === false && target.lost === true) {
-				targetLost = true;
-			}
-		});
-	});
-
-	return {
-		socketUrls: () => [...socketUrls],
-		hardware: () => hardware,
-		sawTargetAvailable: () => targetAvailable,
-		sawTargetLost: () => targetLost,
-	};
-}
 
 function expectedSocketOrigin(deviceUrl: string): string {
 	const expected = new URL(deviceUrl);
@@ -73,24 +25,395 @@ function expectedSocketOrigin(deviceUrl: string): string {
 	return expected.origin;
 }
 
-function matchingSocketUrl(
-	socketUrls: readonly string[],
-	deviceUrl: string,
-): string | undefined {
-	const expected = expectedSocketOrigin(deviceUrl);
-	return socketUrls.find((socketUrl) => new URL(socketUrl).origin === expected);
+type Inputs = Pick<HardwareInputConfig, 'deviceUrl' | 'primaryInputId' | 'targetInputId'>;
+const liveStatus = statusResponseSchema.pick({
+	is_streaming: true,
+	active_encode: true,
+	stream_lifecycle: true,
+});
+
+// Require exact IDs to prove presence. Either spelling disqualifies absence.
+function nodeKey(id: string) {
+	return id.replace(/^\/dev\/(?=video\d+$)/, '');
 }
 
-async function authenticateExistingHardware(
-	page: Page,
-	password: string,
-): Promise<void> {
+// Only the login snapshots are unsequenced. Each subsequent topic has its
+// own counter. Never let a late event repair a failed or interrupted trial.
+export class RockSwitchProof {
+	private connected = false;
+	private failure?: string;
+	private phase: 'initial' | 'attach' | 'click' | 'sent' | 'accepted' | 'detach' = 'initial';
+	private readonly seq = new Map<string, number>();
+	private readonly ids = new Set<string>();
+	private request?: string;
+	private duration?: number;
+	private target: CaptureStreamSource | undefined;
+	private videoPath: string | undefined;
+	private encode: ActiveEncode | undefined;
+	private deviceGone = false;
+	private sourceGone?: 'lost' | 'removed';
+	private identity: string | undefined;
+	private selectedPath: string | undefined;
+	private primaryPath: string | undefined;
+	private sourcePrimaryPath: string | undefined;
+	private primaryIdentity: string | undefined;
+
+	constructor(private readonly inputs: Inputs) {}
+
+	open(url: string) {
+		const endpoint = new URL(url);
+		if (
+			endpoint.origin !== expectedSocketOrigin(this.inputs.deviceUrl) ||
+			endpoint.pathname !== '/ws'
+		)
+			return false;
+		if (this.connected || this.failure) {
+			this.disconnect();
+			return false;
+		}
+		this.connected = true;
+		return true;
+	}
+
+	disconnect() {
+		this.failure = 'Device RPC socket disconnected or replaced';
+	}
+
+	private check() {
+		if (this.failure) throw new Error(this.failure);
+		if (!this.connected) throw new Error('Missing device RPC socket');
+	}
+
+	send(frame: unknown) {
+		if (!frame || typeof frame !== 'object' || !('path' in frame) || !Array.isArray(frame.path))
+			return;
+		const id = 'id' in frame && typeof frame.id === 'string' ? frame.id : undefined;
+		if (id && this.ids.has(id)) {
+			this.failure = 'Reused RPC request ID';
+			return;
+		}
+		if (id) this.ids.add(id);
+		const [group, method] = frame.path;
+		if (group !== 'streaming') return;
+		if (method === 'start' || method === 'stop') this.failure = 'Stream restarted or stopped';
+		if (method !== 'switchInput') return;
+		const input = switchInputInputSchema.safeParse('input' in frame && frame.input);
+		if (
+			this.phase !== 'click' ||
+			!this.attachedNow() ||
+			frame.path.length !== 2 ||
+			input.data?.input_id !== this.inputs.targetInputId ||
+			!id?.trim()
+		) {
+			this.failure = 'Unexpected switch request';
+			return;
+		}
+		this.request = id;
+		this.phase = 'sent';
+	}
+
+	receive(frame: unknown) {
+		if (!this.connected || this.failure || !frame || typeof frame !== 'object') return;
+		const topics = ['devices', 'sources', 'status'].filter((key) => key in frame);
+		if (
+			topics.length > 1 ||
+			(topics.length && ('id' in frame || 'result' in frame || 'error' in frame))
+		) {
+			this.failure = 'Ambiguous device broadcast';
+			return;
+		}
+		if ('id' in frame && typeof frame.id === 'string') {
+			this.ids.add(frame.id);
+			if (frame.id !== this.request) return;
+			const result = switchInputOutputSchema.safeParse('result' in frame && frame.result).data;
+			if (
+				this.phase !== 'sent' ||
+				'error' in frame ||
+				!result?.success ||
+				result.error ||
+				result.active_input !== this.inputs.targetInputId ||
+				result.gap_ms === undefined ||
+				result.gap_ms > 67
+			) {
+				this.failure = 'Invalid switch reply or backend command gap';
+				return;
+			}
+			this.duration = result.gap_ms;
+			this.phase = 'accepted';
+			this.encode = undefined;
+			return;
+		}
+		const [topic] = topics;
+		if (!topic) return;
+		const seq = 'seq' in frame ? frame.seq : undefined;
+		if (seq !== undefined || this.phase !== 'initial' || this.seq.has(topic)) {
+			if (
+				typeof seq !== 'number' ||
+				!Number.isSafeInteger(seq) ||
+				seq <= (this.seq.get(topic) ?? 0)
+			) {
+				this.failure = 'Missing or stale device broadcast sequence';
+				return;
+			}
+			this.seq.set(topic, seq);
+		}
+		const { primaryInputId: primary, targetInputId: target } = this.inputs;
+		if ('devices' in frame) {
+			const devices = devicesMessageSchema
+				.safeParse(frame.devices)
+				.data?.devices.filter((d) => d.media_class === 'video');
+			const camera = devices?.find((d) => d.input_id === target);
+			const running = devices?.find((d) => d.input_id === primary);
+			if (
+				!devices ||
+				!running?.device_path ||
+				running.lost ||
+				camera?.lost ||
+				(this.primaryPath && running.device_path !== this.primaryPath) ||
+				(this.primaryIdentity && running.stable_id && running.stable_id !== this.primaryIdentity) ||
+				(camera && this.selectedPath && camera.device_path !== this.selectedPath) ||
+				(camera?.stable_id && this.identity && camera.stable_id !== this.identity) ||
+				(camera?.physical_group_id && camera.physical_group_id === running.physical_group_id) ||
+				(camera?.stable_id && camera.stable_id === running.stable_id) ||
+				new Set(devices.map((d) => d.device_path)).size !== devices.length ||
+				new Set(devices.map((d) => d.input_id)).size !== devices.length ||
+				devices.some(
+					(d) =>
+						d.input_id !== target &&
+						(nodeKey(d.input_id) === nodeKey(target) ||
+							d.device_path === this.selectedPath ||
+							(this.identity && d.stable_id === this.identity)),
+				)
+			) {
+				this.failure = 'Invalid physical camera inventory';
+				return;
+			}
+			this.primaryPath = running.device_path;
+			this.primaryIdentity ??= running.stable_id;
+			if (camera?.stable_id) this.identity = camera.stable_id;
+			if (this.phase === 'attach' && this.videoPath !== camera?.device_path)
+				this.encode = undefined;
+			this.videoPath = camera?.device_path;
+			if (this.phase === 'detach' && !camera) {
+				if (!this.deviceGone) this.encode = undefined;
+				this.deviceGone = true;
+			} else if (this.deviceGone || (!camera && this.switching()))
+				this.failure = 'Unexpected camera transition';
+		} else if ('sources' in frame) {
+			const snapshot = sourcesMessageSchema.safeParse(frame.sources).data;
+			const camera = snapshot?.sources.find((s) => s.id === target);
+			const running = snapshot?.sources.find((s) => s.id === primary);
+			if (
+				snapshot?.hardware !== 'rk3588' ||
+				running?.origin !== 'capture' ||
+				!running.available ||
+				running.lost ||
+				!running.devicePath ||
+				(this.sourcePrimaryPath && running.devicePath !== this.sourcePrimaryPath) ||
+				new Set(snapshot.sources.map((s) => s.id)).size !== snapshot.sources.length ||
+				(camera &&
+					(camera.origin !== 'capture' ||
+						(this.selectedPath && camera.devicePath !== this.selectedPath) ||
+						(this.identity && camera.stableId && camera.stableId !== this.identity))) ||
+				snapshot.sources.some(
+					(s) =>
+						s.origin === 'capture' &&
+						s.id !== target &&
+						(nodeKey(s.id) === nodeKey(target) ||
+							s.previousIds?.some((id) => nodeKey(id) === nodeKey(target)) ||
+							s.devicePath === this.selectedPath ||
+							(this.identity && s.stableId === this.identity)),
+				)
+			) {
+				this.failure = 'Invalid RK3588 source inventory';
+				return;
+			}
+			this.sourcePrimaryPath = running.devicePath;
+			if (this.phase === 'attach' && this.target?.available !== camera?.available)
+				this.encode = undefined;
+			this.target = camera;
+			if (this.phase === 'detach' && (!camera || (!camera.available && camera.lost))) {
+				const outcome = camera ? 'lost' : 'removed';
+				if (this.sourceGone !== outcome) this.encode = undefined;
+				this.sourceGone = outcome;
+			} else if (this.sourceGone || (this.switching() && (!camera?.available || camera.lost))) {
+				this.failure = 'Unexpected source transition';
+			}
+		} else if ('status' in frame) {
+			const status = liveStatus.safeParse(frame.status).data;
+			if (
+				!status ||
+				status.is_streaming === false ||
+				(status.stream_lifecycle && status.stream_lifecycle !== 'streaming')
+			) {
+				this.failure = 'Stream interrupted';
+				return;
+			}
+			if (status.active_encode === undefined) return;
+			const roster = status.active_encode?.switch_targets;
+			if (
+				!status.is_streaming ||
+				!status.active_encode ||
+				!roster ||
+				new Set(roster.map((r) => r.input_id)).size !== roster.length
+			) {
+				this.failure = 'Missing live encode or switch roster';
+				return;
+			}
+			this.encode = status.active_encode;
+		}
+	}
+
+	private switching() {
+		return this.phase === 'click' || this.phase === 'sent' || this.phase === 'accepted';
+	}
+
+	private onAir(id: string) {
+		const capture = this.encode?.capture;
+		return (
+			this.encode?.active_input === id &&
+			this.encode.switch_targets?.some((r) => r.input_id === id && r.kind === 'capture') &&
+			(!capture ||
+				((capture.state === 'normal' || capture.state === 'degraded') &&
+					capture.live_inputs.includes(id) &&
+					(!capture.active_source || capture.active_source.input_id === id)))
+		);
+	}
+
+	ready() {
+		if (this.failure) throw new Error(this.failure);
+		return Boolean(
+			this.connected &&
+				this.primaryPath &&
+				this.primaryPath === this.sourcePrimaryPath &&
+				this.onAir(this.inputs.primaryInputId),
+		);
+	}
+
+	beginAttach() {
+		if (
+			this.phase !== 'initial' ||
+			!this.ready() ||
+			this.target ||
+			this.videoPath !== undefined ||
+			this.encode?.switch_targets?.some(
+				(r) => nodeKey(r.input_id) === nodeKey(this.inputs.targetInputId),
+			)
+		)
+			throw new Error('Missing primary-only baseline');
+		this.phase = 'attach';
+		this.encode = undefined;
+	}
+
+	private attachedNow() {
+		return Boolean(
+			this.videoPath &&
+				this.target?.devicePath === this.videoPath &&
+				this.target.available &&
+				!this.target.lost &&
+				this.target.signal !== 'absent' &&
+				(!this.identity || !this.target.stableId || this.identity === this.target.stableId) &&
+				this.onAir(this.inputs.primaryInputId) &&
+				this.encode?.switch_targets?.some(
+					(r) => r.input_id === this.inputs.targetInputId && r.kind === 'capture',
+				),
+		);
+	}
+
+	attached() {
+		this.check();
+		return this.phase === 'attach' && this.attachedNow();
+	}
+
+	beginSwitch() {
+		if (!this.attached()) throw new Error('Target not attached');
+		this.identity ??= this.target?.stableId;
+		this.selectedPath = this.videoPath;
+		this.phase = 'click';
+	}
+
+	gap() {
+		this.check();
+		return this.duration;
+	}
+
+	active() {
+		this.check();
+		return Boolean(this.phase === 'accepted' && this.onAir(this.inputs.targetInputId));
+	}
+
+	beginDetach() {
+		if (!this.active()) throw new Error('Target never became active');
+		this.phase = 'detach';
+		this.encode = undefined;
+	}
+
+	detach() {
+		this.check();
+		if (!this.deviceGone || !this.sourceGone || !this.encode) return;
+		const { active_input: active, switch_targets: roster, capture } = this.encode;
+		const target = nodeKey(this.inputs.targetInputId);
+		if (
+			!roster ||
+			roster.some((r) => nodeKey(r.input_id) === target) ||
+			capture?.live_inputs.some((id) => nodeKey(id) === target)
+		)
+			return;
+		const standby =
+			active === 'standby' &&
+			(!capture ||
+				(capture.state === 'standby' &&
+					(!capture.active_source || capture.active_source.input_id === 'standby')));
+		if (!standby && !this.onAir(this.inputs.primaryInputId)) return;
+		return {
+			realDetachLostBroadcast: this.sourceGone === 'lost',
+			realDetachRemoved: this.sourceGone === 'removed',
+			continuedInput: standby ? 'standby' : this.inputs.primaryInputId,
+		};
+	}
+}
+
+export function detachUi(
+	lost: boolean,
+	ui: {
+		readonly rows: number;
+		readonly buttons: number;
+		readonly disabled: boolean;
+		readonly active: boolean;
+	},
+) {
+	if (ui.active) return;
+	if (ui.rows === 0 && ui.buttons === 0) return 'removed';
+	if (lost && ui.rows === 1 && ui.buttons === 1 && ui.disabled) return 'lost-disabled';
+}
+
+function observeSwitch(page: Page, config: Inputs) {
+	const proof = new RockSwitchProof(config);
+	page.on('websocket', (socket) => {
+		if (!proof.open(socket.url())) return;
+		socket.on('close', () => proof.disconnect());
+		socket.on('socketerror', () => proof.disconnect());
+		function parse(payload: string | Buffer) {
+			try {
+				return JSON.parse(payload.toString());
+			} catch {
+				proof.disconnect();
+			}
+		}
+		socket.on('framesent', ({ payload }) => proof.send(parse(payload)));
+		socket.on('framereceived', ({ payload }) => proof.receive(parse(payload)));
+	});
+	return proof;
+}
+
+async function authenticateExistingHardware(page: Page, password: string): Promise<void> {
 	const header = page.locator('header').first();
 	const passwordField = page.locator('#password');
 	await expect(header.or(passwordField)).toBeVisible({ timeout: 60_000 });
 	await page.evaluate(() => document.getElementById('js-failed')?.remove());
 	if (await header.isVisible()) return;
 	if (await page.locator('#confirm-password').isVisible()) {
+		const { HardwareInputPrerequisiteError } = await import('./input-picker-hardware-config.js');
 		throw new HardwareInputPrerequisiteError(
 			'The Rock 5B+ is in first-run password setup. Provision it before QA; this gate refuses to mutate device credentials.',
 		);
@@ -112,9 +435,9 @@ function switchButton(page: Page, inputId: string) {
 function writePassArtifact(
 	config: HardwareInputConfig,
 	result: {
-		readonly hardware: string;
-		readonly rpcWebSocketOrigin: string;
 		readonly switchGapMs: number;
+		readonly detachUi: 'lost-disabled' | 'removed';
+		readonly detached: NonNullable<ReturnType<RockSwitchProof['detach']>>;
 	},
 ): string {
 	const artifactPath = evidencePath(PASS_ARTIFACT_NAME);
@@ -125,17 +448,20 @@ function writePassArtifact(
 			{
 				schemaVersion: 1,
 				status: 'passed',
-				deviceClass: result.hardware,
+				deviceClass: 'rk3588',
 				uiOrigin: new URL(config.deviceUrl).origin,
-				rpcWebSocketOrigin: result.rpcWebSocketOrigin,
+				rpcWebSocketOrigin: expectedSocketOrigin(config.deviceUrl),
 				primaryInputId: config.primaryInputId,
 				targetInputId: config.targetInputId,
 				observed: {
 					realAttach: true,
 					switchSuccess: true,
 					switchGapMs: result.switchGapMs,
+					switchGapSource: 'backend-command',
 					targetBecameActive: true,
-					realDetachLostBroadcast: true,
+					...result.detached,
+					detachUi: result.detachUi,
+					continuedStreaming: true,
 				},
 				generatedAt: new Date().toISOString(),
 			},
@@ -153,8 +479,9 @@ export async function runRock5bInputPickerGate(
 ): Promise<void> {
 	testInfo.setTimeout(HARDWARE_TEST_TIMEOUT_MS);
 	fs.rmSync(evidencePath(PASS_ARTIFACT_NAME), { force: true });
+	const { readHardwareInputConfig } = await import('./input-picker-hardware-config.js');
 	const config = readHardwareInputConfig();
-	const observer = observeRealSourceFrames(page, config.targetInputId);
+	const proof = observeSwitch(page, config);
 
 	await page.addInitScript(() => {
 		localStorage.removeItem('auth');
@@ -166,76 +493,82 @@ export async function runRock5bInputPickerGate(
 	await navigateTo(page, 'live');
 
 	await expect
-		.poll(
-			() => matchingSocketUrl(observer.socketUrls(), config.deviceUrl),
-			{
-				timeout: 15_000,
-				message: 'RPC WebSocket must terminate on the Rock 5B+ UI origin',
-			},
-		)
-		.toBeDefined();
-	await expect
-		.poll(observer.hardware, {
+		.poll(() => proof.ready(), {
 			timeout: 15_000,
-			message: 'real sources broadcast must identify the RK3588 device class',
+			message: 'Expected RK3588 camera inventories and live primary on the device RPC socket',
 		})
-		.toBe('rk3588');
-	await expect(page.getByTestId('live-cockpit')).toBeVisible({ timeout: 15_000 });
+		.toBe(true);
+	const cockpit = page.getByTestId('live-cockpit');
+	await expect(cockpit).toBeVisible({ timeout: 15_000 });
 
 	const targetButton = switchButton(page, config.targetInputId);
+	const targetRow = inputRow(page, config.targetInputId);
 	await expect(targetButton).toHaveCount(0);
+	await expect(targetRow).toHaveCount(0);
+	proof.beginAttach();
 
 	await expect(targetButton).toBeVisible({ timeout: OPERATOR_ACTION_TIMEOUT_MS });
 	await expect
-		.poll(observer.sawTargetAvailable, {
+		.poll(() => proof.attached(), {
 			timeout: 15_000,
-			message: 'real sources broadcast must report the hotplugged target available',
+			message: 'Expected the attached camera in devices, sources and the live switch roster',
 		})
 		.toBe(true);
-	await expect(inputRow(page, config.primaryInputId)).toHaveAttribute(
-		'data-active',
-		'true',
-	);
+	await expect(inputRow(page, config.primaryInputId)).toHaveAttribute('data-active', 'true');
 
+	await expect(targetButton).toBeEnabled();
+	proof.beginSwitch();
 	await targetButton.click();
+	await expect.poll(() => proof.gap(), { timeout: 15_000 }).toBeDefined();
+	const switchGapMs = proof.gap();
+	if (switchGapMs === undefined) throw new Error('Missing backend switch timing');
+	expect(switchGapMs).toBeLessThanOrEqual(67);
 	const toast = page.getByText(/Switched in \d+ms/i).last();
 	await expect(toast).toBeVisible({ timeout: 15_000 });
-	const toastText = await toast.textContent();
-	const gapText = toastText?.match(/(\d+)ms/i)?.[1];
-	if (gapText === undefined) {
-		throw new Error(`Switch success toast did not expose gap_ms: ${toastText ?? ''}`);
-	}
-	const switchGapMs = Number.parseInt(gapText, 10);
-	expect(switchGapMs).toBeLessThanOrEqual(67);
-	await expect(inputRow(page, config.targetInputId)).toHaveAttribute(
-		'data-active',
-		'true',
-		{ timeout: 15_000 },
-	);
+	await expect(toast).toHaveText(`Switched in ${switchGapMs}ms`);
+	await expect.poll(() => proof.active(), { timeout: 15_000 }).toBe(true);
+	await expect(targetRow).toBeVisible();
+	await expect(targetRow).toHaveAttribute('data-active', 'true', { timeout: 15_000 });
 
+	proof.beginDetach();
 	await expect
-		.poll(observer.sawTargetLost, {
+		.poll(() => proof.detach(), {
 			timeout: OPERATOR_ACTION_TIMEOUT_MS,
-			message: 'real sources broadcast must mark the unplugged target lost',
+			message: 'Expected physical removal and a fresh streaming roster on primary or standby',
 		})
-		.toBe(true);
-	await expect(inputRow(page, config.targetInputId)).toBeVisible();
-	await expect(switchButton(page, config.targetInputId)).toBeDisabled();
-
-	const rpcWebSocketUrl = matchingSocketUrl(
-		observer.socketUrls(),
-		config.deviceUrl,
-	);
-	if (rpcWebSocketUrl === undefined) {
-		throw new Error('Matching real-device RPC WebSocket disappeared before evidence write');
+		.toBeDefined();
+	const readUi = async () => {
+		const rows = await targetRow.count();
+		const buttons = await targetButton.count();
+		const active = rows === 1 && (await targetRow.getAttribute('data-active')) !== 'false';
+		const disabled = buttons === 1 && (await targetButton.isDisabled());
+		const detached = proof.detach();
+		return (
+			detached && detachUi(detached.realDetachLostBroadcast, { rows, buttons, active, disabled })
+		);
+	};
+	await expect.poll(readUi, { timeout: 15_000 }).toBeDefined();
+	const ui = await readUi();
+	if (ui === 'lost-disabled') {
+		await expect(targetRow).toBeVisible();
+		await expect(targetButton).toBeDisabled();
+	} else {
+		await expect(targetRow).toHaveCount(0);
+		await expect(targetButton).toHaveCount(0);
 	}
-	const artifactPath = writePassArtifact(config, {
-		hardware: 'rk3588',
-		rpcWebSocketOrigin: new URL(rpcWebSocketUrl).origin,
-		switchGapMs,
-	});
-	await testInfo.attach('input-picker-rock5b-hardware', {
-		path: artifactPath,
-		contentType: 'application/json',
-	});
+	await expect(cockpit).toBeVisible();
+	if (!ui || ui !== (await readUi())) throw new Error('Unstable target after detach');
+	const detached = proof.detach();
+	if (!detached) throw new Error('Lost stream continuity before evidence write');
+	const artifactPath = writePassArtifact(config, { switchGapMs, detachUi: ui, detached });
+	try {
+		await testInfo.attach('input-picker-rock5b-hardware', {
+			path: artifactPath,
+			contentType: 'application/json',
+		});
+		expect(proof.detach()).toEqual(detached);
+	} catch (error) {
+		fs.rmSync(artifactPath, { force: true });
+		throw error;
+	}
 }
