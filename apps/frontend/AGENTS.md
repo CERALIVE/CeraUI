@@ -38,7 +38,7 @@ For the tasks listed by name, go straight to the linked contract. For other work
 | Before changing anything else here, open docs/agents/README.md and read the contract for the subsystem you touch | [Contract index](docs/agents/README.md) |
 | Preamble / ROLE | [Contract 1](docs/agents/overview.md); [Contract 2](docs/agents/role.md) |
 | STRUCTURE / CRITICAL: initSubscriptions() must be called at startup | [Contract 3](docs/agents/structure.md); [Contract 4](docs/agents/critical-initsubscriptions-must-be-called-at-startup.md) |
-| Tests | [Projects](README.md#unit-test-projects-exists), [E2E playbook](tests/e2e/PLAYBOOK.md), [visual gates](../../docs/VISUAL-CI.md) |
+| Tests | [Projects](docs/TESTING.md#unit-test-projects-exists), [E2E playbook](tests/e2e/PLAYBOOK.md), [visual gates](../../docs/VISUAL-CI.md) |
 | Connection | [RPC](docs/agents/rpc-pattern.md), [sign-in](../../docs/agents/auth-state-connection-store-consolidation.md), [recovery](docs/agents/connection-reliability.md) |
 | Live and Settings | [Stream recovery](../../docs/START-LIFECYCLE.md), [updates](../../docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists), [kernel](../../docs/DEVICE-UPDATES.md#kernel-update-dialog-exists----browser-tested) |
 | COMMANDS / FEDERATION LIB BUILD (Task 39) | [Contract 7](docs/agents/commands.md); [Contract 8](docs/agents/federation-lib-build-task-39.md) |

@@ -32,6 +32,8 @@ For other modem, WiFi and network policies read the relevant index row and its f
 - Updates: [device eligibility](../../docs/DEVICE-UPDATES.md#d8-stream-admission), [orchestrator and D8](docs/agents/the-update-orchestrator-and-d8-admission.md), [discovery](docs/agents/software-update-check-contract.md), [installation](docs/agents/software-update-start-contract.md).
 - Device changes: [modem leases](docs/agents/the-modem-mutation-safety-contract.md), [WiFi identity](docs/agents/wifi-adapter-identity-is-the-permanent-mac.md), [additive protocol](../../docs/WIFI-INCARNATION-PROTOCOL.md), [test restrictions](docs/agents/anti-patterns.md).
 
+Use the relevant reference alongside the contracts above: [device RPC](docs/DEVICE-RPC.md), [update recovery](docs/UPDATE-DECISIONS.md) or [helper and route ownership](docs/PROCESS-OWNERSHIP.md).
+
 ## HARD RULES
 - Update, recovery, D8, disruptive-action, OS-stage, journal and add-on helper rules are binding: read [the contract](docs/agents/update-orchestrator-hard-rules.md) before touching those paths.
 - Wire projection preserves producer identity and schema. Follow the binding [lifecycle seeding and runtime-evidence rules](docs/agents/lifecycle-projection-hard-rules.md).
