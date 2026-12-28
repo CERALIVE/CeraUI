@@ -223,11 +223,13 @@ export async function handleORPCMessage(
 				error: {
 					// logRedact keeps a secret-shaped message from leaking to the client.
 					message: String(logRedact(rawMessage)),
-					code: updateStartupPending
-						? error.code
-						: isValidation
-							? "VALIDATION_ERROR"
-							: "INTERNAL_ERROR",
+					code:
+						updateStartupPending ||
+						(error instanceof ORPCError && error.code === "UNAUTHORIZED")
+							? error.code
+							: isValidation
+								? "VALIDATION_ERROR"
+								: "INTERNAL_ERROR",
 					...(updateStartupPending ? { retryable: true } : {}),
 					...(fields.length > 0 ? { fields } : {}),
 					...(stage ? { stage } : {}),
