@@ -32,6 +32,7 @@ export const usbDeviceWireNodeSchema = z
 		controller: z.string().min(1).max(40).nullable(),
 		portPath: z.string().min(1).max(32).nullable(),
 		socketKey: z.string().min(1).max(120),
+		peerKey: z.string().min(1).max(120).optional(),
 		speedClass: usbLinkClassSchema,
 		rootSpeedClass: usbLinkClassSchema,
 		side: z.enum(['usb2', 'usb3']).nullable(),
@@ -44,8 +45,8 @@ export const usbDeviceWireNodeSchema = z
 		vendorId: z.string().regex(HEX4).nullable(),
 		productId: z.string().regex(HEX4).nullable(),
 		presence: usbSocketPresenceSchema,
-		/** The device's own bcdUSB is 3 or higher. */
-		superspeedCapable: z.boolean(),
+		/** SuperSpeed supported according to a complete BOS; null when unknown. */
+		superspeedCapable: z.boolean().nullable(),
 		linkId: z.string().regex(LINK_ID).nullable(),
 	})
 	.strict()

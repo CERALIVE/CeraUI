@@ -150,6 +150,15 @@ ceralive/
 beside the basic port name. Details uses the device's own USB path, even
 when the heading uses a companion path. Without a board map, the dialog
 warns that built-in parts may appear. Only named sockets can appear empty.
+Unlisted devices behind a built-in hub keep their own groups and children.
+Two hubs share one row only when the profile or reciprocal kernel peers
+identify one socket on opposite USB 2 and USB 3 roots. Both branches
+retain their own speeds. Only a capture device with proven USB 3 support
+and a known slower link (480, 12 or 1.5 Mb/s) gets a warning.
+
+Signed-in local users and their screenshots can see the full product
+name, including any serial-like text or MAC address in it. Render it as
+text. The USB tree stays off both remote transports.
 
 **System Logs Storage [EXISTS, unreleased].** The Storage region owns its RPC
 reads, explicit retention Save, and confirmed raw-log/event cleanup. Unknown

@@ -44,9 +44,10 @@ function node(overrides: Partial<UsbTreeNode> = {}): UsbTreeNode {
 		speedMbps: 480,
 		speedClass: "usb2",
 		usbVersion: "2.00",
+		superspeedCapable: null,
 		vendorId: "1111",
 		productId: "2222",
-		product: `Cam Link 4K 2C1MX4A01234 ${IMEI}`,
+		product: "Cam Link 4K 2C1MX4A01234 111222333444555",
 		deviceClass: 0,
 		configurationCount: 1,
 		maxPorts: null,
@@ -100,7 +101,17 @@ describe("usb device status payload", () => {
 			["fc800000.usb", null],
 			["fcd00000.usb", null],
 		]);
-		for (const item of wire.nodes.filter((n) => n.scope !== "root")) {
+		const devices = wire.nodes.filter((n) => n.scope !== "root");
+		expect(devices.map((item) => item.path)).toEqual([
+			"platform-xhci-hcd.0.auto-usb-0:1",
+			"platform-xhci-hcd.0.auto-usb-0:1.1",
+			"platform-xhci-hcd.0.auto-usb-0:1.2",
+			"platform-fc800000.usb-usb-0:1",
+			"platform-fc800000.usb-usb-0:1.2",
+			"platform-fc800000.usb-usb-0:1.4",
+			"platform-xhci-hcd.5.auto-usb-0:1",
+		]);
+		for (const item of devices) {
 			expect(item.rootSpeedClass).toBe(
 				roots.find((root) => root.controller === item.controller)?.speedClass ??
 					"unknown",
@@ -139,9 +150,11 @@ describe("usb device status payload", () => {
 		expect(encoded).not.toContain(SERIAL);
 		expect(encoded).not.toContain(WLX);
 		expect(encoded).not.toContain("net0");
-		expect(encoded).not.toContain("2C1MX4A01234");
+		expect(encoded).toContain("2C1MX4A01234");
 		expect(encoded).not.toContain("001122334455");
-		expect(wire.nodes[0]?.product).toBeNull();
+		expect(wire.nodes[0]?.product).toBe(
+			"Cam Link 4K 2C1MX4A01234 111222333444555",
+		);
 		expect(wire.nodes[0]?.linkId).toBe("link-3");
 		expect(Object.keys(wire.nodes[0] ?? {})).not.toContain("netNames");
 	});
@@ -464,7 +477,10 @@ describe("usb device status payload", () => {
 			await writeFile(join(device, "speed"), "480\n");
 			await writeFile(join(device, "idVendor"), "2c7c\n");
 			await writeFile(join(device, "idProduct"), "0801\n");
-			await writeFile(join(device, "product"), `Modem ${IMEI}\n`);
+			const product = "Modem 111222333444555 AA:BB:CC:DD:EE:01";
+			await writeFile(join(device, "product"), `${product}\n`);
+			await writeFile(join(device, "imei"), IMEI);
+			await writeFile(join(device, "iccid"), ICCID);
 			await writeFile(join(device, "serial"), `${SERIAL}\n`);
 			await writeFile(join(device, "manufacturer"), `${MAC}\n`);
 			const flat = join(root, "sys/bus/usb/devices");
@@ -484,24 +500,35 @@ describe("usb device status payload", () => {
 				expect(local).not.toContain(secret);
 			}
 			expect(local).toContain("usb_devices");
+			expect(local).toContain(product);
 			const sent: string[] = [];
 			setControlChannel({
 				isConnected: () => true,
 				sendFrame: (frame) => {
 					sent.push(JSON.stringify(frame));
+					return true;
 				},
 			});
-			await relayStatusToGateway(
-				"status",
-				{ is_streaming: false, usb_devices: wire },
-				1,
-			);
-			resetStatusRelay();
+			try {
+				expect(
+					await relayStatusToGateway(
+						"status",
+						{ is_streaming: false, usb_devices: wire },
+						1,
+					),
+				).toBe(true);
+			} finally {
+				resetStatusRelay();
+			}
+			expect(sent).toHaveLength(1);
 			const remote = sent.join("\n");
+			expect(JSON.parse(remote).payload).toStrictEqual({ is_streaming: false });
 			const socket = JSON.stringify(
 				projectRemoteStatus({ is_streaming: false, usb_devices: wire }),
 			);
+			expect(socket).toBe('{"is_streaming":false}');
 			for (const frame of [remote, socket]) {
+				expect(frame).not.toContain(product);
 				expect(frame).not.toContain("usb_devices");
 				for (const secret of [IMEI, SERIAL, MAC, ICCID, "fc400000"]) {
 					expect(frame).not.toContain(secret);

@@ -1170,7 +1170,7 @@
 	"network.devices.controllers": "USB-Controller in der Box",
 	"network.devices.details": "Details",
 	"network.devices.empty": "Leer.",
-	"network.devices.hint.captureUsb2": "Diese Aufnahmekarte kann USB 3 nutzen und läuft mit USB 2.",
+	"network.devices.hint.captureUsb2": "Diese Aufnahmekarte unterstützt USB 3, aber die Verbindung ist langsamer als USB 3.",
 	"network.devices.kind.capture": "HDMI-Aufnahmegerät",
 	"network.devices.kind.hub": "USB-Hub",
 	"network.devices.kind.modem": "Mobilfunkmodem",

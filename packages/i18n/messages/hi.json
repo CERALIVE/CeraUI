@@ -1170,7 +1170,7 @@
 	"network.devices.controllers": "बॉक्स के USB नियंत्रक",
 	"network.devices.details": "विवरण",
 	"network.devices.empty": "खाली।",
-	"network.devices.hint.captureUsb2": "यह कैप्चर कार्ड USB 3 इस्तेमाल कर सकता है, और USB 2 पर चल रहा है।",
+	"network.devices.hint.captureUsb2": "यह कैप्चर कार्ड USB 3 का इस्तेमाल कर सकता है, लेकिन कनेक्शन की गति USB 3 से कम है।",
 	"network.devices.kind.capture": "HDMI कैप्चर कार्ड",
 	"network.devices.kind.hub": "USB हब",
 	"network.devices.kind.modem": "मॉडेम",

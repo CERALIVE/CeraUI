@@ -1055,7 +1055,7 @@
 	"network.devices.controllers": "盒子里的 USB 控制器",
 	"network.devices.details": "详细信息",
 	"network.devices.empty": "空。",
-	"network.devices.hint.captureUsb2": "这块采集卡可以使用 USB 3，现在以 USB 2 运行。",
+	"network.devices.hint.captureUsb2": "这块采集卡支持 USB 3，但当前连接速度低于 USB 3 的速度。",
 	"network.devices.kind.capture": "HDMI 采集卡",
 	"network.devices.kind.hub": "USB 集线器",
 	"network.devices.kind.modem": "调制解调器",

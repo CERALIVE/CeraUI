@@ -266,7 +266,8 @@ Clients receive a snapshot after authentication. See [event sources and interval
 
 **USB devices [EXISTS].** The Settings > Devices dialog reads the local `usb_devices` status field
 (`src/modules/devices/`). The backend walks `/sys/bus/usb/devices` at startup
-and every 30 s. It reads only `USB_DEVICE_ATTRIBUTE_ALLOWLIST` and sends
+and every 30 s. It reads `USB_DEVICE_ATTRIBUTE_ALLOWLIST` on devices and
+`bInterfaceClass` on interfaces. It sends
 changed snapshots to local clients. `projectRemoteStatus` removes the tree
 for the gateway relay and the legacy remote socket. A signed-in browser gets
 the last finished walk. Until then, the dialog shows that it is checking.
@@ -282,6 +283,17 @@ kernel peer link can join USB 2 and USB 3 paths using the USB 2 address.
 Unpaired sides stay distinct. A missing root leaves the root speed unknown,
 regardless of the speed negotiated by a device. The device path uses the
 same canonical form as modem identity and never includes the fixture root.
+
+Video class `0e` on any interface identifies a camera even under `usbfs`.
+Each walk matches visible network names against the current router markers
+before masking names. An isolated router dongle with no visible interface
+or modem driver remains `other`. No scan or modem state changes here.
+
+Only a complete binary `bos_descriptors` record can establish SuperSpeed
+support. A missing or malformed record means unknown, regardless of USB
+version. The reader never opens a separate serial or MAC attribute. It
+keeps identifier-like text in the product name after stripping controls
+and trimming whitespace. Empty names and names over 80 code units are omitted.
 
 ### Shared-client uplink steering
 

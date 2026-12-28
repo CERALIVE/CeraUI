@@ -20,6 +20,10 @@ The strict local snapshot carries a nullable board title. Each device has
 its own `path`; root hubs and empty placeholders have none. `socketKey`
 groups paths, `basicName` labels the group and `side` distinguishes
 unpaired paths on a dual-root controller. Never join on display text.
+`peerKey` optionally identifies the device at the kernel companion root
+port. A shared generic key alone is not proof of pairing. Keep both raw
+nodes. `superspeedCapable` is true or false for a valid BOS descriptor
+and null when the evidence is unavailable or malformed.
 
 ### Live audio status [EXISTS]
 

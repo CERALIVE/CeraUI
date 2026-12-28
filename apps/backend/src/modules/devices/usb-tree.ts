@@ -27,8 +27,8 @@
  * Without one, only a kernel peer link can pair opposite root hubs.
  *
  * Attributes opened on a device node are USB_DEVICE_ATTRIBUTE_ALLOWLIST and
- * nothing else. The serial attribute is not in that list. Product text that
- * contains a MAC, an IMEI, an ICCID, or a serial-shaped token is dropped.
+ * nothing else. Interfaces expose bInterfaceClass. Never read a separate
+ * serial or address. A product name can itself contain identifiers.
  * This module never writes sysfs and never changes port power or speed.
  */
 
@@ -40,10 +40,10 @@ import {
 	type PortPath,
 } from "@ceraui/rpc/boards";
 import { canonicalModemIdPath, portLabelFromIdPath } from "@ceraui/rpc/schemas";
+import { getRouterCellularMarkers } from "../network/usb-net-scan-state.ts";
 import { readRaucCompatible } from "../system/update-orchestrator/os-identity.ts";
 
-/** Filenames this reader may open on a USB device node. */
-export const USB_DEVICE_ATTRIBUTE_ALLOWLIST = [
+const TEXT_ATTRIBUTES = [
 	"speed",
 	"version",
 	"bDeviceClass",
@@ -54,7 +54,12 @@ export const USB_DEVICE_ATTRIBUTE_ALLOWLIST = [
 	"maxchild",
 ] as const;
 
-type DeviceAttr = (typeof USB_DEVICE_ATTRIBUTE_ALLOWLIST)[number];
+const BOS = "bos_descriptors";
+export const USB_DEVICE_ATTRIBUTE_ALLOWLIST = [
+	...TEXT_ATTRIBUTES,
+	BOS,
+] as const;
+type DeviceAttr = (typeof TEXT_ATTRIBUTES)[number];
 
 /** What the device is, from drivers and class. Bluetooth stays "other". */
 export type UsbDeviceKind = "modem" | "wifi" | "capture" | "hub" | "other";
@@ -69,6 +74,8 @@ export type UsbPortScope =
 	"socket" | "hub-port" | "built-in" | "root" | "generic";
 
 export type UsbPortPlacement = {
+	/** The device on the kernel-paired root port, never an inferred descendant. */
+	readonly peerKey?: string;
 	readonly scope: UsbPortScope;
 	readonly basicName: string;
 	readonly nameKey: string | null;
@@ -81,10 +88,8 @@ const MODEM_DRIVERS: ReadonlySet<string> = new Set([
 	"option",
 ]);
 
-const MAC_ADDRESS = /(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/i;
 const MAC_IFACE = /^(?:en|wl|ww)x[0-9a-f]{12}$/i;
 const HEX_RUN = /[0-9a-f]{12}/i;
-const PRIVATE_WORD = /\b(?:imei|iccid|imeisv)\b/i;
 const INTERFACE_NAME = /:\d+\.\d+$/;
 const DEVICE_NAME = /^usb\d+$|^\d+-\d+(?:\.\d+)*$/;
 const ENDPOINT_NAME = /^[A-Za-z][A-Za-z0-9._-]{0,15}$/;
@@ -109,6 +114,7 @@ export type UsbTreeNode = {
 	readonly speedClass: UsbLinkClass;
 	/** bcdUSB text, for example "2.00" or "3.20". */
 	readonly usbVersion: string | null;
+	readonly superspeedCapable: boolean | null;
 	readonly vendorId: string | null;
 	readonly productId: string | null;
 	readonly product: string | null;
@@ -148,6 +154,7 @@ export type ReadUsbTreeOptions = {
 	readonly profiles?: readonly BoardProfile[];
 	/** Allowlisted device attributes only. */
 	readonly readText?: (path: string) => Promise<string>;
+	readonly readBytes?: (path: string) => Promise<Uint8Array>;
 };
 
 export function sanitizeUsbProduct(raw: string | null): string | null {
@@ -157,27 +164,7 @@ export function sanitizeUsbProduct(raw: string | null): string | null {
 		.replace(/[\p{Cc}\p{Cf}]/gu, "")
 		.trim();
 	if (text.length === 0 || text.length > 80) return null;
-	if (PRIVATE_WORD.test(text)) return null;
-	if (text.split(/\s+/).some((token) => tokenLooksSecret(token))) return null;
 	return text;
-}
-
-/** A whitespace token that is a MAC, a long digit run, a hex serial, or a long mixed serial. */
-function tokenLooksSecret(token: string): boolean {
-	if (MAC_ADDRESS.test(token)) return true;
-	if (/\d{10,}/.test(token)) return true;
-	if (/^[0-9a-f]{10,}$/i.test(token)) {
-		return (token.match(/\d/g)?.length ?? 0) >= 4;
-	}
-	if (/serial/i.test(token) && /\d/.test(token)) return true;
-	const alnum = token.match(/[A-Za-z0-9]/g) ?? [];
-	if (alnum.length < 12) return false;
-	let digits = 0;
-	for (const char of alnum) {
-		if (char >= "0" && char <= "9") digits += 1;
-	}
-	const letters = alnum.length - digits;
-	return digits >= 4 && letters >= 2;
 }
 
 export function usbDevicePath(root: string, device: string): string | null {
@@ -201,7 +188,11 @@ async function detectProfile(root: string, profiles: readonly BoardProfile[]) {
 export async function readUsbTree(
 	options: ReadUsbTreeOptions,
 ): Promise<UsbTree> {
-	const readText = options.readText ?? defaultReadText;
+	const readers = {
+		readText: options.readText ?? defaultReadText,
+		readBytes: options.readBytes ?? readFile,
+		routerNames: new Set(getRouterCellularMarkers().keys()),
+	};
 	const root = await realpath(options.sysfsRoot).catch(() => options.sysfsRoot);
 	const profile = await detectProfile(root, options.profiles ?? boardProfiles);
 	const board = profile?.title ?? null;
@@ -217,7 +208,7 @@ export async function readUsbTree(
 	const drafts: Draft[] = [];
 	for (const name of names) {
 		if (!DEVICE_NAME.test(name)) continue;
-		const draft = await readDevice(root, devicesDir, name, readText);
+		const draft = await readDevice(root, devicesDir, name, readers);
 		if (draft !== null) drafts.push(draft);
 	}
 
@@ -270,6 +261,7 @@ export async function readUsbTree(
 			profile,
 			devicesDir,
 			byName,
+			keyByKernel,
 		);
 		nodes.set(key, {
 			key,
@@ -281,6 +273,7 @@ export async function readUsbTree(
 			speedMbps: item.draft.speedMbps,
 			speedClass: item.draft.speedClass,
 			usbVersion: item.draft.usbVersion,
+			superspeedCapable: item.draft.superspeedCapable,
 			vendorId: item.draft.vendorId,
 			productId: item.draft.productId,
 			product: item.draft.product,
@@ -330,6 +323,7 @@ type Draft = {
 	speedMbps: number | null;
 	speedClass: UsbLinkClass;
 	usbVersion: string | null;
+	superspeedCapable: boolean | null;
 	vendorId: string | null;
 	productId: string | null;
 	product: string | null;
@@ -351,11 +345,47 @@ async function defaultReadText(path: string): Promise<string> {
 	return await readFile(path, "utf8");
 }
 
+/** A valid first capability does not excuse a malformed remainder. */
+function superSpeedFromBos(bytes: Uint8Array): boolean | null {
+	if (bytes.length < 5 || bytes[0] !== 5 || bytes[1] !== 0x0f) return null;
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	if (view.getUint16(2, true) !== bytes.length) return null;
+	const count = view.getUint8(4);
+	let capable = false;
+	let offset = 5;
+	for (let i = 0; i < count; i++) {
+		const size = bytes[offset];
+		if (
+			size === undefined ||
+			size < 3 ||
+			offset + size > bytes.length ||
+			bytes[offset + 1] !== 0x10
+		)
+			return null;
+		if (
+			bytes[offset + 2] === 3 &&
+			size >= 10 &&
+			(view.getUint16(offset + 4, true) & 8) !== 0
+		)
+			capable = true;
+		offset += size;
+	}
+	return offset === bytes.length ? capable : null;
+}
+
 async function readDevice(
 	root: string,
 	devicesDir: string,
 	kernelName: string,
-	readText: (path: string) => Promise<string>,
+	{
+		readText,
+		readBytes,
+		routerNames,
+	}: {
+		readonly readText: (path: string) => Promise<string>;
+		readonly readBytes: (path: string) => Promise<Uint8Array>;
+		readonly routerNames: ReadonlySet<string>;
+	},
 ): Promise<Draft | null> {
 	let devicePath: string;
 	try {
@@ -364,7 +394,8 @@ async function readDevice(
 		return null;
 	}
 	const attrs = await readAllowlisted(devicePath, readText);
-	const endpoints = await readEndpoints(devicePath);
+	const bos = await readBytes(join(devicePath, BOS)).catch(() => null);
+	const endpoints = await readEndpoints(devicePath, readText);
 	const speedMbps = parseSpeed(attrs.speed);
 	const deviceClass = parseHexByte(attrs.bDeviceClass);
 	const maxPorts = parseDecimal(attrs.maxchild);
@@ -379,6 +410,7 @@ async function readDevice(
 		speedMbps,
 		speedClass: linkClass(speedMbps),
 		usbVersion: parseVersion(attrs.version),
+		superspeedCapable: bos === null ? null : superSpeedFromBos(bos),
 		vendorId: parseHexId(attrs.idVendor),
 		productId: parseHexId(attrs.idProduct),
 		product: sanitizeUsbProduct(attrs.product),
@@ -389,6 +421,8 @@ async function readDevice(
 			deviceClass,
 			maxPorts,
 			drivers,
+			hasVideoClass: endpoints.hasVideoClass,
+			router: [...endpoints.nets].some((name) => routerNames.has(name)),
 			hasPhy80211: endpoints.hasPhy80211,
 			hasVideo: endpoints.videos.size > 0,
 		}),
@@ -430,8 +464,12 @@ function classify(args: {
 	drivers: readonly string[];
 	hasPhy80211: boolean;
 	hasVideo: boolean;
+	hasVideoClass: boolean;
+	router: boolean;
 }): UsbDeviceKind {
-	if (args.drivers.some((driver) => MODEM_DRIVERS.has(driver))) return "modem";
+	if (args.hasVideoClass) return "capture";
+	if (args.router || args.drivers.some((driver) => MODEM_DRIVERS.has(driver)))
+		return "modem";
 	if (args.hasPhy80211) return "wifi";
 	if (args.hasVideo || args.drivers.includes("uvcvideo")) return "capture";
 	if (args.deviceClass === 0x09 || args.drivers.includes("hub")) return "hub";
@@ -444,7 +482,7 @@ async function readAllowlisted(
 	readText: (path: string) => Promise<string>,
 ): Promise<Record<DeviceAttr, string | null>> {
 	const entries = await Promise.all(
-		USB_DEVICE_ATTRIBUTE_ALLOWLIST.map(async (name) => [
+		TEXT_ATTRIBUTES.map(async (name) => [
 			name,
 			await readMaybe(join(devicePath, name), readText),
 		]),
@@ -452,15 +490,20 @@ async function readAllowlisted(
 	return Object.fromEntries(entries) as Record<DeviceAttr, string | null>;
 }
 
-async function readEndpoints(devicePath: string): Promise<{
+async function readEndpoints(
+	devicePath: string,
+	readText: (path: string) => Promise<string>,
+): Promise<{
 	drivers: Set<string>;
 	nets: Set<string>;
 	videos: Set<string>;
 	hasPhy80211: boolean;
+	hasVideoClass: boolean;
 }> {
 	const drivers = new Set<string>();
 	const nets = new Set<string>();
 	const videos = new Set<string>();
+	let hasVideoClass = false;
 	let hasPhy80211 = false;
 	const absorb = async (dir: string) => {
 		const found = await readNetAndVideo(dir);
@@ -478,11 +521,14 @@ async function readEndpoints(devicePath: string): Promise<{
 	for (const entry of entries) {
 		if (!INTERFACE_NAME.test(entry)) continue;
 		const iface = join(devicePath, entry);
+		// A userspace camera driver can claim the interface without a video node.
+		const code = await readMaybe(join(iface, "bInterfaceClass"), readText);
+		if (code?.toLowerCase() === "0e") hasVideoClass = true;
 		const driver = await readDriverName(join(iface, "driver"));
 		if (driver !== null) drivers.add(driver);
 		await absorb(iface);
 	}
-	return { drivers, nets, videos, hasPhy80211 };
+	return { drivers, nets, videos, hasPhy80211, hasVideoClass };
 }
 
 async function readNetAndVideo(dir: string): Promise<{
@@ -534,7 +580,7 @@ async function readMaybe(
 ): Promise<string | null> {
 	try {
 		const text = await readText(path);
-		const trimmed = text.replaceAll("\0", "").trim();
+		const trimmed = text.trim();
 		return trimmed.length === 0 ? null : trimmed;
 	} catch {
 		return null;
@@ -590,6 +636,7 @@ function undetectedSockets(
 			speedMbps: null,
 			speedClass: "unknown",
 			usbVersion: null,
+			superspeedCapable: null,
 			vendorId: null,
 			productId: null,
 			product: null,
@@ -629,6 +676,7 @@ async function placement(
 	profile: BoardProfile | undefined,
 	devicesDir: string,
 	byName: Map<string, Draft>,
+	keyByKernel: ReadonlyMap<string, string>,
 ): Promise<{ socketKey: string; port: UsbPortPlacement }> {
 	const controller = controllerIdentity(draft);
 	const number = draft.portPath;
@@ -647,6 +695,8 @@ async function placement(
 		);
 		if (socket) {
 			const suffix = number.slice(ancestor.length);
+			// A built-in hub says nothing about its unlisted downstream ports.
+			if (suffix && socket.place === "built-in") break;
 			const first = socket.paths[0];
 			return {
 				socketKey: socket.id + suffix.replaceAll(".", ">hub."),
@@ -679,9 +729,14 @@ async function placement(
 		const address = speed === "usb2" ? controller : controllerIdentity(other);
 		const port =
 			speed === "usb2" ? number : peer.port + number.slice(rootPort.length);
+		const peerKey =
+			number === rootPort
+				? keyByKernel.get(`${peer.bus}-${peer.port}`)
+				: undefined;
 		return {
 			socketKey: `${address}:${port}`,
 			port: {
+				...(peerKey === undefined ? {} : { peerKey }),
 				scope: "generic",
 				basicName: basicName({ controller: address, port }),
 				nameKey: null,

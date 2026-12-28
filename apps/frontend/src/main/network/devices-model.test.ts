@@ -310,7 +310,7 @@ describe("devices page model", () => {
 					scope: "built-in",
 					kind: "other",
 					portPath: "1.3",
-					product: "USB 0-1.3 (fc800000.usb) Radio",
+					product: "Bluetooth Radio",
 					controller: "fc800000.usb",
 				}),
 				node({
@@ -343,6 +343,10 @@ describe("devices page model", () => {
 		).toBe(false);
 		const builtIn = page.groups.find((group) => group.builtIn);
 		expect(builtIn?.rows.map((row) => row.key)).toEqual(["bt"]);
+		expect(builtIn?.rows[0]).toMatchObject({
+			product: "Bluetooth Radio",
+			place: "USB 0-1.3",
+		});
 		expect(builtIn?.internals.map((row) => row.key)).toEqual([
 			"root-usb2",
 			"root-usb3",
@@ -443,7 +447,7 @@ describe("devices page model", () => {
 		expect(rows.map((row) => row.guides)).toEqual([[], [], [true], []]);
 	});
 
-	it("starts the USB 2 and USB 3 views of one socket each at depth 0", () => {
+	it("keeps both branches when root speed evidence is unknown", () => {
 		const page = devicesPageModel(
 			wire([
 				node({
@@ -516,6 +520,63 @@ describe("devices page model", () => {
 			["hub3", 0, false, []],
 			["capture", 1, true, []],
 		]);
+	});
+
+	it("never infers a pair from generic keys, missing roots, same speeds or non-hubs", () => {
+		const base = {
+			socketKey: "shared",
+			basicName: "USB 0-1",
+			kind: "hub",
+		} as const;
+		const roots = (["usb2", "usb3"] as const).map((speedClass) =>
+			node({
+				...base,
+				key: speedClass,
+				scope: "root",
+				portPath: null,
+				speedClass,
+				rootSpeedClass: speedClass,
+			}),
+		);
+		const slow = node({
+			...base,
+			key: "slow",
+			parentKey: "usb2",
+			rootSpeedClass: "usb2",
+		});
+		const fast = node({
+			...base,
+			key: "fast",
+			parentKey: "usb3",
+			rootSpeedClass: "usb3",
+			speedClass: "usb3",
+		});
+		for (const nodes of [
+			[
+				...roots,
+				{ ...slow, scope: "generic" as const },
+				{ ...fast, scope: "generic" as const },
+			],
+			[slow, fast],
+			[roots[0], slow, fast],
+			[...roots, slow, { ...slow, key: "another" }],
+			[...roots, slow, { ...fast, kind: "capture" as const }],
+			[...roots, { ...slow, kind: "other" as const }, fast],
+		]) {
+			const page = devicesPageModel(wire(nodes.filter((n) => n !== undefined)));
+			if (page.status !== "ok") throw new Error("expected a tree");
+			expect(
+				page.groups
+					.flatMap((g) => g.rows)
+					.map((r) => r.key)
+					.sort(),
+			).toEqual(
+				nodes
+					.filter((n) => n && n.scope !== "root")
+					.map((n) => n?.key)
+					.sort(),
+			);
+		}
 	});
 
 	it("counts a hub and child without treating an empty socket as a device", () => {

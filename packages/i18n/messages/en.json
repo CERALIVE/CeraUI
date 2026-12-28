@@ -1170,7 +1170,7 @@
 	"network.devices.controllers": "USB controllers in the box",
 	"network.devices.details": "Details",
 	"network.devices.empty": "Empty.",
-	"network.devices.hint.captureUsb2": "This capture card can use USB 3, and it is running at USB 2.",
+	"network.devices.hint.captureUsb2": "This capture card can use USB 3, but it is connected below USB 3 speed.",
 	"network.devices.kind.capture": "HDMI capture card",
 	"network.devices.kind.hub": "USB hub",
 	"network.devices.kind.modem": "Modem",

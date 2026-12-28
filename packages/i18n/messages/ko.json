@@ -1055,7 +1055,7 @@
 	"network.devices.controllers": "상자 안의 USB 컨트롤러",
 	"network.devices.details": "세부 정보",
 	"network.devices.empty": "비어 있습니다.",
-	"network.devices.hint.captureUsb2": "이 캡처 카드는 USB 3를 쓸 수 있는데 USB 2로 동작하고 있습니다.",
+	"network.devices.hint.captureUsb2": "이 캡처 카드는 USB 3를 지원하지만 현재 연결 속도는 USB 3보다 느립니다.",
 	"network.devices.kind.capture": "HDMI 캡처 카드",
 	"network.devices.kind.hub": "USB 허브",
 	"network.devices.kind.modem": "모뎀",

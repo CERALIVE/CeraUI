@@ -56,6 +56,16 @@ const WIRE: UsbDevicesWire = {
 };
 
 describe("Devices page", () => {
+	it("shows the entire local product as text, never markup", () => {
+		const product = "<b>Camera SN 123456789012</b> AA:BB:CC:DD:EE:01";
+		const nodes = WIRE.nodes.map((node) =>
+			node.key === "modem" ? { ...node, product } : node,
+		);
+		const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
+		expect(view.getByText(product).textContent).toBe(product);
+		expect(view.getByTestId("device-row").querySelector("b")).toBeNull();
+	});
+
 	it("distinguishes both unpaired sides and explains an unmapped board", async () => {
 		const modem = WIRE.nodes[1];
 		if (!modem) throw new Error("missing modem");
@@ -65,6 +75,9 @@ describe("Devices page", () => {
 			socketKey: side,
 			side,
 			rootSpeedClass: side,
+			speedClass: side,
+			portPath: "1",
+			path: "platform-xhci-hcd.0.auto-usb-0:1",
 			scope: "generic" as const,
 			basicName: "USB 0-1 (fc400000.usb)",
 			nameKey: null,
@@ -82,6 +95,11 @@ describe("Devices page", () => {
 				view.getByRole("heading", { name: `USB 0-1 (fc400000.usb) ${label}` }),
 			).toBeTruthy();
 		expect(view.queryByTestId("device-empty")).toBeNull();
+		for (const panel of view.getAllByTestId("device-details")) {
+			expect(panel.querySelector("dd")?.textContent).toBe("USB 0-1");
+			expect(panel.textContent).toContain("fc400000.usb · 1");
+			expect(panel.textContent).not.toContain("1.1");
+		}
 		const previous = getLocale();
 		try {
 			setLocale("es");
@@ -159,6 +177,9 @@ describe("Devices page", () => {
 		});
 		expect(view.getByTestId("device-hint").textContent).toContain(
 			"This capture card can use USB 3",
+		);
+		expect(view.getByTestId("device-hint").textContent?.trim()).toBe(
+			"This capture card can use USB 3, but it is connected below USB 3 speed.",
 		);
 		expect(view.getByTestId("devices-summary").textContent).toContain(
 			"1 device",

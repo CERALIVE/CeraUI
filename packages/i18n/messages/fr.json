@@ -1178,7 +1178,7 @@
 	"network.devices.controllers": "Contrôleurs USB dans le boîtier",
 	"network.devices.details": "Détails",
 	"network.devices.empty": "Vide.",
-	"network.devices.hint.captureUsb2": "Cette carte de capture peut utiliser l'USB 3, et elle tourne en USB 2.",
+	"network.devices.hint.captureUsb2": "Cette carte de capture prend en charge l’USB 3, mais la connexion est plus lente que l’USB 3.",
 	"network.devices.kind.capture": "Carte de capture HDMI",
 	"network.devices.kind.hub": "Concentrateur USB",
 	"network.devices.kind.modem": "Modem cellulaire",

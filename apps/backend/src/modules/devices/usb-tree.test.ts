@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
 	cp,
 	lstat,
@@ -21,6 +21,7 @@ import { devicesPageModel } from "../../../../frontend/src/main/network/devices-
 import orangeProfile from "../../tests/fixtures/usb-boards/orange.ts";
 import rockProfile from "../../tests/fixtures/usb-boards/rock.ts";
 import thirdProfile from "../../tests/fixtures/usb-boards/third.ts";
+import * as scan from "../network/usb-net-scan-state.ts";
 import { projectUsbDevices } from "./usb-devices-wire.ts";
 import {
 	readUsbTree,
@@ -39,6 +40,7 @@ const ICCID = "89014103211118510720";
 type FixtureNet = { name: string; phy80211?: boolean };
 type FixtureInterface = {
 	suffix: string;
+	interfaceClass?: string;
 	driver?: string;
 	net?: FixtureNet[];
 	video?: string[];
@@ -55,6 +57,7 @@ type FixtureDevice = {
 	busDriver?: "ehci" | "xhci" | "pci";
 	xhciIndex?: string;
 	speed?: string;
+	bos?: string;
 	version?: string;
 	deviceClass?: string;
 	configurations?: string;
@@ -129,6 +132,11 @@ export async function writeFixture(
 		const physical = physicalDir(root, device);
 		await mkdir(physical, { recursive: true });
 		await writeAttrs(physical, device);
+		if (device.bos !== undefined)
+			await writeFile(
+				join(physical, "bos_descriptors"),
+				Buffer.from(device.bos, "hex"),
+			);
 		for (const [name, value] of Object.entries(device.planted ?? {})) {
 			await writeFile(join(physical, name), value);
 		}
@@ -137,6 +145,11 @@ export async function writeFixture(
 			const ifaceDir = join(physical, ifaceName);
 			await mkdir(ifaceDir, { recursive: true });
 			await writeFile(join(ifaceDir, "serial"), SERIAL);
+			if (iface.interfaceClass !== undefined)
+				await writeFile(
+					join(ifaceDir, "bInterfaceClass"),
+					`${iface.interfaceClass}\n`,
+				);
 			if (iface.driver) {
 				const driverDir = join(root, "sys/bus/usb/drivers", iface.driver);
 				await mkdir(driverDir, { recursive: true });
@@ -312,9 +325,15 @@ describe("synthetic ROCK profile", () => {
 		expect(sanitizeUsbProduct("DW5821e Snapdragon X20 LTE")).toBe(
 			"DW5821e Snapdragon X20 LTE",
 		);
-		expect(sanitizeUsbProduct("USB 10/100/1000 LAN 001122334455")).toBeNull();
-		expect(sanitizeUsbProduct("Cam Link 4K 0005D4F2A1B3")).toBeNull();
-		expect(sanitizeUsbProduct("Modem SN 8612345678901")).toBeNull();
+		expect(sanitizeUsbProduct("USB 10/100/1000 LAN 001122334455")).toBe(
+			"USB 10/100/1000 LAN 001122334455",
+		);
+		expect(sanitizeUsbProduct("Cam Link 4K 0005D4F2A1B3")).toBe(
+			"Cam Link 4K 0005D4F2A1B3",
+		);
+		expect(sanitizeUsbProduct("Modem SN 8612345678901")).toBe(
+			"Modem SN 8612345678901",
+		);
 		expect(sanitizeUsbProduct("USB Serial Converter")).toBe(
 			"USB Serial Converter",
 		);
@@ -329,9 +348,13 @@ describe("synthetic ROCK profile", () => {
 		]) {
 			expect(sanitizeUsbProduct(kept)).toBe(kept);
 		}
-		expect(sanitizeUsbProduct("Cam Link 4K 2C1MX4A01234")).toBeNull();
-		expect(sanitizeUsbProduct("Capture A1B2C3D4E5F6G7H8")).toBeNull();
-		expect(sanitizeUsbProduct("A1B2C3D4E5F6G7H8")).toBeNull();
+		expect(sanitizeUsbProduct("Cam Link 4K 2C1MX4A01234")).toBe(
+			"Cam Link 4K 2C1MX4A01234",
+		);
+		expect(sanitizeUsbProduct("Capture A1B2C3D4E5F6G7H8")).toBe(
+			"Capture A1B2C3D4E5F6G7H8",
+		);
+		expect(sanitizeUsbProduct("A1B2C3D4E5F6G7H8")).toBe("A1B2C3D4E5F6G7H8");
 		for (const text of [
 			"Orange Pi 5 Plus",
 			"Radxa ROCK 5B+",
@@ -347,6 +370,138 @@ describe("synthetic ROCK profile", () => {
 });
 
 describe("sysfs fixtures", () => {
+	it("preserves bounded local product names through the page model, including identifier-like text", async () => {
+		const names = [
+			"Camera SN AB123456",
+			"Stick SN12345678",
+			"Camera Serial AB123456",
+			"Cam serial number: AB123456",
+			"Camera Serial Number: 12345",
+			"Camera Serial Number: ABCDEF",
+			"Cam S/N 1234",
+			"Camera SN 12345",
+			"Adapter MAC: AABB.CCDD.EEFF",
+			"AA BB CC DD EE FF",
+			"AABBCCDDEEFF",
+			"AA:BB:CC:DD:EE:FF",
+			"USB Serial Converter",
+			"USB Serial Node",
+			"USB Serial 2303",
+			"USB Serial CP2102",
+			"x".repeat(80),
+		];
+		const products = [
+			...names,
+			"  Cam\0era\u202e\tX  ",
+			"x".repeat(81),
+			"\0\u200b",
+		];
+		const tree = await withTree(
+			products.map((product, i) => ({
+				name: `1-${i + 1}`,
+				controller: "fc400000.usb",
+				product,
+			})),
+			"detect",
+		);
+		const rows = pageFor(tree).groups.flatMap((g) => g.rows);
+		expect(rows).toHaveLength(products.length);
+		expect(
+			products.map(
+				(_, i) => rows.find((r) => r.portPath === String(i + 1))?.product,
+			),
+		).toEqual([...names, "CameraX", null, null]);
+	});
+	it("recognizes a video interface even after usbfs takes the camera", async () => {
+		const controller = "fc400000.usb";
+		const tree = await withTree(
+			[
+				rootHub("usb1", controller, "480"),
+				...["0e", "0E", "0e0", "0\0e", "01"].map((interfaceClass, i) => ({
+					name: `1-${i + 1}`,
+					controller,
+					interfaces: [
+						{ suffix: "1.0", interfaceClass: "01", driver: "snd_usb_audio" },
+						{ suffix: "1.1", interfaceClass, driver: "usbfs" },
+					],
+				})),
+			],
+			"detect",
+		);
+		expect(
+			pageFor(tree).groups.flatMap((g) => g.rows.map((r) => r.kind)),
+		).toEqual(["capture", "capture", "other", "other", "other"]);
+	});
+
+	it("matches current router markers before masking and forgets retired names", async () => {
+		const controller = "fc400000.usb";
+		const name = "enx021234abcde0";
+		const markers = spyOn(scan, "getRouterCellularMarkers").mockReturnValue(
+			new Map([
+				[
+					name,
+					{
+						kind: "router-cellular",
+						vendor: "PrivateVendor",
+						model: "PrivateModel",
+						vid_pid: "abcd:1234",
+						duplicate_model: true,
+						serial: SERIAL,
+					},
+				],
+			]),
+		);
+		const devices = [
+			rootHub("usb1", controller, "480"),
+			{
+				name: "1-1",
+				controller,
+				interfaces: [
+					{
+						suffix: "1.0",
+						driver: "cdc_ether",
+						net: [{ name: "eth0" }, { name }],
+					},
+				],
+			},
+			{
+				name: "1-2",
+				controller,
+				interfaces: [{ suffix: "1.0", driver: "cdc_ether" }],
+			},
+			{
+				name: "1-3",
+				controller,
+				interfaces: [{ suffix: "1.0", net: [{ name: "net0" }] }],
+			},
+		];
+		try {
+			const tree = await withTree(devices, "detect");
+			const wire = projectUsbDevices(tree, []);
+			expect(nodeNamed(tree, "1-1").netNames).toEqual(["eth0", "net0"]);
+			for (const value of [
+				name,
+				"021234abcde0",
+				"net0",
+				"eth0",
+				SERIAL,
+				"PrivateModel",
+				"PrivateVendor",
+			])
+				expect(JSON.stringify(wire)).not.toContain(value);
+			const kinds = (input: UsbTree) =>
+				pageFor(input).groups.flatMap((g) => g.rows.map((r) => r.kind));
+			expect(kinds(tree)).toEqual(["modem", "other", "other"]);
+			markers.mockReturnValue(new Map());
+			expect(kinds(await withTree(devices, "detect"))).toEqual([
+				"other",
+				"other",
+				"other",
+			]);
+		} finally {
+			markers.mockRestore();
+		}
+	});
 	it("labels the USB-C port on J11 (fc000000.usb) as a capture device", async () => {
 		const tree = await withTree(
 			[
@@ -783,7 +938,7 @@ describe("sysfs fixtures", () => {
 		expect(nodeNamed(tree, "usb2").port.basicName).toBe("bus2");
 	});
 
-	it("never returns a planted serial, MAC, IMEI or ICCID", async () => {
+	it("retains complete product text without reading separate identifier fields", async () => {
 		const opened: string[] = [];
 		const tree = await withTree(
 			[
@@ -795,10 +950,11 @@ describe("sysfs fixtures", () => {
 					deviceClass: "00",
 					vendor: "2c7c",
 					productId: "0801",
-					product: `RM520N-GL IMEI ${IMEI}`,
+					product: "RM520N-GL IMEI 111222333444555",
 					planted: {
 						serial: SERIAL,
 						address: MAC,
+						imei: IMEI,
 						iccid: ICCID,
 						manufacturer: "Quectel",
 					},
@@ -815,7 +971,7 @@ describe("sysfs fixtures", () => {
 					name: "1-2",
 					controller: "fc400000.usb",
 					speed: "480",
-					product: `ICCID ${ICCID}`,
+					product: "ICCID 12341234123412341234",
 					planted: { serial: SERIAL },
 				},
 				{
@@ -846,10 +1002,14 @@ describe("sysfs fixtures", () => {
 		expect(encoded).not.toContain(MAC);
 		expect(encoded).not.toContain(IMEI);
 		expect(encoded).not.toContain(ICCID);
-		expect(encoded.toLowerCase()).not.toContain("imei");
-		expect(encoded.toLowerCase()).not.toContain("iccid");
-		expect(nodeNamed(tree, "1-1").product).toBeNull();
-		expect(nodeNamed(tree, "1-2").product).toBeNull();
+		expect(nodeNamed(tree, "1-1").product).toBe(
+			"RM520N-GL IMEI 111222333444555",
+		);
+		expect(nodeNamed(tree, "1-2").product).toBe("ICCID 12341234123412341234");
+		for (const node of flatten(tree.roots)) {
+			expect(Object.keys(node)).not.toContain("imei");
+			expect(Object.keys(node)).not.toContain("iccid");
+		}
 		expect(nodeNamed(tree, "1-3").product).toBe("Archer T3U");
 		expect(nodeNamed(tree, "1-3").kind).toBe("wifi");
 		expect(nodeNamed(tree, "1-3").netNames).toEqual(["net0", "net1"]);
@@ -857,7 +1017,11 @@ describe("sysfs fixtures", () => {
 		expect(encoded).not.toContain("enx001122334466");
 		expect(encoded).not.toContain("001122334455");
 		expect(encoded).not.toContain("001122334466");
-		const allowed = new Set<string>([...USB_DEVICE_ATTRIBUTE_ALLOWLIST]);
+		const allowed = new Set<string>([
+			...USB_DEVICE_ATTRIBUTE_ALLOWLIST,
+			"bInterfaceClass",
+		]);
+		expect(opened).toContain("bInterfaceClass");
 		expect(opened.length).toBeGreaterThan(0);
 		for (const name of opened) {
 			expect(allowed.has(name)).toBe(true);
@@ -867,7 +1031,8 @@ describe("sysfs fixtures", () => {
 		expect(opened).not.toContain("address");
 		expect(opened).not.toContain("macaddress");
 		expect(opened).not.toContain("iccid");
-		expect(sanitizeUsbProduct(SERIAL)).toBeNull();
+		expect(opened).not.toContain("imei");
+		expect(sanitizeUsbProduct(SERIAL)).toBe(SERIAL);
 		expect(sanitizeUsbProduct("USB Serial Converter")).toBe(
 			"USB Serial Converter",
 		);
@@ -1881,7 +2046,214 @@ function pageFor(tree: UsbTree) {
 	return page;
 }
 
+describe("SuperSpeed evidence", () => {
+	const capable =
+		"050f2a0003071002000000000a1003000e00010aff071410040011223344556677889900000000000000";
+	const controller = "fc400000.usb";
+	const camera = {
+		name: "1-1",
+		controller,
+		version: "2.10",
+		speed: "480",
+		interfaces: [{ suffix: "1.0", driver: "uvcvideo" }],
+	};
+	for (const [scenario, bos, expected] of [
+		["complete", capable, true],
+		["USB 2 extension only", "050f0c00010710020e040000", false],
+		["bit 11 instead of bit 3", "050f0f00010a1003000608010aff07", false],
+		["no capabilities", "050f050000", false],
+		["missing", undefined, null],
+		["empty", "", null],
+		["short header", "050f04", null],
+		["wrong header size", "060f050000", null],
+		["wrong descriptor", "050e050000", null],
+		["truncated", capable.slice(0, -2), null],
+		["wrong total high byte", capable.replace("2a00", "2a01"), null],
+		["count too low", capable.replace("000307", "000207"), null],
+		["count too high", capable.replace("000307", "000407"), null],
+		["trailing overrun", capable.replace("141004", "151004"), null],
+		["trailing underrun", capable.replace("141004", "131004"), null],
+		["trailing wrong type", capable.replace("141004", "140f04"), null],
+		["trailing zero size", capable.replace("141004", "001004"), null],
+		["short capability", "050f0700010210", null],
+	] as const) {
+		it(`uses the whole BOS, not bcdUSB: ${scenario}`, async () => {
+			const device = {
+				...camera,
+				version: expected ? "2.10" : "3.20",
+				...(bos === undefined ? {} : { bos }),
+			};
+			const tree = await withTree([device], "detect");
+			expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(
+				expected,
+			);
+			expect(pageFor(tree).groups[0]?.rows[0]?.hint).toBe(
+				expected ? "capture-usb2" : null,
+			);
+		});
+	}
+	for (const [speed, speedClass, warn] of [
+		["480", "usb2", true],
+		["12", "full", true],
+		["1.5", "low", true],
+		["5000", "usb3", false],
+		["10000", "usb3", false],
+		["", "unknown", false],
+		["0", "unknown", false],
+		["fast", "unknown", false],
+		["48\x000", "unknown", false],
+		["1\0.5", "unknown", false],
+		["480\0", "unknown", false],
+		["1e2", "unknown", false],
+		["12 Mbps", "unknown", false],
+	] as const) {
+		it(`checks the negotiated speed ${JSON.stringify(speed)}`, async () => {
+			const tree = await withTree(
+				[{ ...camera, speed, bos: capable }],
+				"detect",
+			);
+			expect(pageFor(tree).groups[0]?.rows[0]).toMatchObject({
+				speedClass,
+				hint: warn ? "capture-usb2" : null,
+			});
+		});
+	}
+	it("never warns for a Bluetooth radio even with SuperSpeed capability", async () => {
+		const tree = await withTree(
+			[
+				{
+					name: "1-1",
+					controller,
+					product: "Bluetooth Radio",
+					speed: "12",
+					bos: capable,
+				},
+			],
+			"detect",
+		);
+		expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(true);
+		expect(pageFor(tree).groups[0]?.rows[0]).toMatchObject({
+			kind: "other",
+			hint: null,
+		});
+	});
+	it("uses only the binary reader for BOS and keeps unreadable capability unknown", async () => {
+		const root = await mkdtemp(join(tmpdir(), "usb-bos-"));
+		try {
+			await writeFixture(root, [camera]);
+			const binary: string[] = [];
+			const text: string[] = [];
+			for (const readable of [true, false]) {
+				const tree = await readUsbTree({
+					sysfsRoot: root,
+					readText: async (path) => {
+						text.push(basename(path));
+						return readFile(path, "utf8");
+					},
+					readBytes: async (path) => {
+						binary.push(basename(path));
+						if (!readable) throw new Error("unavailable");
+						return Buffer.from(capable, "hex");
+					},
+				});
+				expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(
+					readable ? true : null,
+				);
+			}
+			expect(binary).toEqual(["bos_descriptors", "bos_descriptors"]);
+			expect(text).not.toContain("bos_descriptors");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("stable USB paths", () => {
+	for (const pairing of ["kernel", "profile"] as const) {
+		it(`folds only the ${pairing} socket hubs, preserving every raw branch in either order`, async () => {
+			const a = "aaaa0000.usb";
+			const b = pairing === "kernel" ? a : "bbbb0000.usb";
+			const tree = await withTree(
+				[
+					rootHub("usb1", a, "480"),
+					rootHub("usb2", b, "5000"),
+					{ name: "1-4", controller: a, deviceClass: "09", speed: "480" },
+					{ name: "2-7", controller: b, deviceClass: "09", speed: "5000" },
+					{ name: "1-4.1", controller: a, deviceClass: "09", speed: "480" },
+					{ name: "1-4.1.3", controller: a, product: "Keyboard", speed: "12" },
+					{ name: "2-7.1", controller: b, deviceClass: "09", speed: "5000" },
+					{ name: "2-7.1.2", controller: b, product: "Camera", speed: "5000" },
+				],
+				pairing === "kernel" ? "detect" : thirdProfile,
+				pairing === "kernel"
+					? (root) => linkPortPeers(root, "usb1", "usb2", "4", "7")
+					: undefined,
+			);
+			const wire = projectUsbDevices(tree, []);
+			expect(wire.nodes).toHaveLength(8);
+			expect(wire.nodes.filter((n) => n.kind === "hub")).toHaveLength(6);
+			const original = structuredClone(wire);
+			for (const nodes of [wire.nodes, [...wire.nodes].reverse()]) {
+				const page = devicesPageModel({ ...wire, nodes });
+				if (page.status !== "ok") throw new Error("missing page");
+				expect(page.summary).toEqual({ devices: 2, hubs: 3, ports: 1 });
+				const group = page.groups.find((g) => !g.builtIn);
+				expect(group?.basicName).toBe("USB 0-4 (aaaa0000.usb)");
+				expect(
+					group?.rows.map((r) => [
+						r.portPath,
+						r.depth,
+						r.speedClass,
+						r.lastChild,
+						r.guides,
+					]),
+				).toEqual([
+					["7", 0, "usb3", false, []],
+					["4.1", 1, "usb2", false, []],
+					["4.1.3", 2, "full", true, [true]],
+					["7.1", 1, "usb3", true, []],
+					["7.1.2", 2, "usb3", true, [false]],
+				]);
+			}
+			expect(wire).toEqual(original);
+		});
+	}
+	for (const hub of [false, true]) {
+		it(`keeps unlisted 1.2 external behind a built-in hub (hub=${hub})`, async () => {
+			const controller = "fc400000.usb";
+			const tree = await withTree(
+				[
+					rootHub("usb1", controller, "480"),
+					{ name: "1-1", controller, deviceClass: "09" },
+					{ name: "1-1.1", controller, product: "Internal" },
+					{ name: "1-1.2", controller, deviceClass: hub ? "09" : "00" },
+					...(hub ? [{ name: "1-1.2.3", controller, product: "Child" }] : []),
+				],
+				orangeProfile,
+			);
+			const page = pageFor(tree);
+			expect(page.summary).toEqual({ devices: 1, ports: 1, hubs: Number(hub) });
+			expect(
+				page.groups.find((g) => g.builtIn)?.rows.map((r) => r.product),
+			).toEqual(["Internal"]);
+			const external = page.groups.filter((g) => !g.builtIn);
+			expect(external).toHaveLength(1);
+			expect(external[0]).toMatchObject({
+				nameKey: null,
+				basicName: "USB 0-1.2 (fc400000.usb)",
+			});
+			expect(
+				external[0]?.rows.map((r) => [r.scope, r.portPath, r.depth]),
+			).toEqual(
+				hub
+					? [
+							["generic", "1.2", 0],
+							["generic", "1.2.3", 1],
+						]
+					: [["generic", "1.2", 0]],
+			);
+		});
+	}
 	it("does not merge identical paths when one or both roots disappear", async () => {
 		const controller = "fc400000.usb";
 		for (const hubs of [[], [rootHub("usb1", controller, "480")]]) {

@@ -1178,7 +1178,7 @@
 	"network.devices.controllers": "Controladores USB en la caja",
 	"network.devices.details": "Detalles",
 	"network.devices.empty": "Vacío.",
-	"network.devices.hint.captureUsb2": "Esta capturadora puede usar USB 3 y está funcionando en USB 2.",
+	"network.devices.hint.captureUsb2": "Esta capturadora admite USB 3, pero la conexión es más lenta que USB 3.",
 	"network.devices.kind.capture": "Capturadora HDMI",
 	"network.devices.kind.hub": "Concentrador USB",
 	"network.devices.kind.modem": "Módem",

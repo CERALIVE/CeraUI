@@ -1178,7 +1178,7 @@
 	"network.devices.controllers": "Controladores USB na caixa",
 	"network.devices.details": "Detalhes",
 	"network.devices.empty": "Vazio.",
-	"network.devices.hint.captureUsb2": "Esta placa de captura pode usar USB 3 e está funcionando em USB 2.",
+	"network.devices.hint.captureUsb2": "Esta placa de captura é compatível com USB 3, mas a conexão está mais lenta que o USB 3.",
 	"network.devices.kind.capture": "Placa de captura HDMI",
 	"network.devices.kind.hub": "Hub USB",
 	"network.devices.kind.modem": "Modem celular",

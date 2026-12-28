@@ -1055,7 +1055,7 @@
 	"network.devices.controllers": "箱の中のUSBコントローラー",
 	"network.devices.details": "詳細",
 	"network.devices.empty": "空です。",
-	"network.devices.hint.captureUsb2": "このキャプチャは USB 3 に対応していますが、USB 2 で動作しています。",
+	"network.devices.hint.captureUsb2": "このキャプチャカードは USB 3 に対応していますが、現在の接続速度は USB 3 より低速です。",
 	"network.devices.kind.capture": "HDMI キャプチャ",
 	"network.devices.kind.hub": "USB ハブ",
 	"network.devices.kind.modem": "モデム",

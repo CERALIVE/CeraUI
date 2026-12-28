@@ -122,10 +122,11 @@ export function devicesPageModel(
 	}
 	const built: DevicePortGroup[] = [];
 	for (const [id, nodes] of groups) {
-		const anchor = nodes.find((node) => node.socketKey === id) ?? nodes[0];
+		const visible = foldSocketHub(nodes, id, byKey, wire.board !== null);
+		const anchor = visible.find((node) => node.socketKey === id) ?? visible[0];
 		if (anchor === undefined) continue;
 		const builtIn = anchor.scope === "built-in" || id === "built-in";
-		const rows = treeOrder(nodes, anchor, byKey).map((entry) => ({
+		const rows = treeOrder(visible, anchor, byKey).map((entry) => ({
 			...toRow(entry.node),
 			lastChild: entry.lastChild,
 			depth: entry.depth,
@@ -213,11 +214,65 @@ function groupId(
 		const parent = byKey.get(current.parentKey);
 		if (parent === undefined) break;
 		seen.add(current.parentKey);
-		if (parent.scope === "root" || parent.portPath === null) break;
+		if (
+			parent.scope === "root" ||
+			parent.scope === "built-in" ||
+			parent.portPath === null
+		)
+			break;
 		current = parent;
 	}
 	if (current.scope === "built-in") return "built-in";
 	return current.socketKey;
+}
+
+function hasKnownRoot(
+	node: UsbDeviceWireNode,
+	byKey: ReadonlyMap<string, UsbDeviceWireNode>,
+): boolean {
+	let current = node;
+	const seen = new Set<string>();
+	while (current.parentKey !== null) {
+		const parent = byKey.get(current.parentKey);
+		if (!parent || seen.has(parent.key)) return false;
+		seen.add(parent.key);
+		current = parent;
+	}
+	return (
+		current.scope === "root" &&
+		current.speedClass === node.rootSpeedClass &&
+		current.controller === node.controller
+	);
+}
+
+/** Only the socket itself is paired. Matching downstream port numbers prove nothing. */
+function foldSocketHub(
+	nodes: UsbDeviceWireNode[],
+	id: string,
+	byKey: ReadonlyMap<string, UsbDeviceWireNode>,
+	mapped: boolean,
+) {
+	const ends = nodes.filter((n) => n.socketKey === id);
+	if (
+		ends.length !== 2 ||
+		ends.some((n) => n.kind !== "hub" || n.presence !== "present")
+	)
+		return nodes;
+	const slow = ends.find((n) => n.rootSpeedClass === "usb2");
+	const fast = ends.find((n) => n.rootSpeedClass === "usb3");
+	if (
+		!slow ||
+		!fast ||
+		!hasKnownRoot(slow, byKey) ||
+		!hasKnownRoot(fast, byKey)
+	)
+		return nodes;
+	const profile = mapped && slow.scope === "socket" && fast.scope === "socket";
+	const peers = slow.peerKey === fast.key && fast.peerKey === slow.key;
+	if (!profile && !peers) return nodes;
+	return nodes
+		.filter((n) => n !== slow)
+		.map((n) => (n.parentKey === slow.key ? { ...n, parentKey: fast.key } : n));
 }
 
 function compareInternal(a: UsbDeviceWireNode, b: UsbDeviceWireNode): number {
@@ -238,7 +293,10 @@ function compareNodes(
 ): number {
 	const depth = depthOf(a, byKey) - depthOf(b, byKey);
 	if (depth !== 0) return depth;
-	return (a.portPath ?? "").localeCompare(b.portPath ?? "", "en");
+	return (
+		(a.portPath ?? "").localeCompare(b.portPath ?? "", "en") ||
+		a.key.localeCompare(b.key, "en")
+	);
 }
 
 type TreeEntry = {
@@ -324,8 +382,10 @@ function toRow(node: UsbDeviceWireNode) {
 		hint:
 			!empty &&
 			node.kind === "capture" &&
-			node.speedClass === "usb2" &&
-			node.superspeedCapable
+			(node.speedClass === "usb2" ||
+				node.speedClass === "full" ||
+				node.speedClass === "low") &&
+			node.superspeedCapable === true
 				? "capture-usb2"
 				: null,
 		speedClass: node.speedClass,

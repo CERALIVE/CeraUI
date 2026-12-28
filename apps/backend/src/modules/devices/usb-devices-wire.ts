@@ -192,6 +192,12 @@ function mockNode(
 	overrides: Partial<UsbDeviceWireNode> = {},
 ): UsbDeviceWireNode {
 	const rootKey = `${controller}:${rootSpeedClass}:root`;
+	const platform =
+		controller === "fc400000.usb"
+			? "xhci-hcd.0.auto"
+			: controller === "fcd00000.usb"
+				? "xhci-hcd.5.auto"
+				: controller;
 	return {
 		key:
 			portPath === null
@@ -203,7 +209,7 @@ function mockNode(
 		kind,
 		product,
 		socketKey: `${controller}:${portPath ?? "root"}`,
-		path: portPath === null ? null : `platform-${controller}-usb-0:${portPath}`,
+		path: portPath === null ? null : `platform-${platform}-usb-0:${portPath}`,
 		speedClass: rootSpeedClass,
 		rootSpeedClass,
 		scope: portPath === null ? "root" : "generic",
@@ -214,7 +220,7 @@ function mockNode(
 		vendorId: null,
 		productId: null,
 		presence: "present",
-		superspeedCapable: false,
+		superspeedCapable: null,
 		linkId: null,
 		...overrides,
 	};
@@ -291,12 +297,6 @@ export function deliverUsbDevicesWire(
 	return true;
 }
 
-function deviceCanUseSuperSpeed(version: string | null): boolean {
-	if (version === null) return false;
-	const major = Number(version.split(".")[0]);
-	return Number.isInteger(major) && major >= 3;
-}
-
 function toWireNode(node: UsbTreeNode, links: readonly UsbLinkRef[]) {
 	const linkId = chooseLinkId(node, links);
 	return {
@@ -305,6 +305,7 @@ function toWireNode(node: UsbTreeNode, links: readonly UsbLinkRef[]) {
 		controller: node.controller,
 		portPath: node.portPath,
 		socketKey: node.socketKey,
+		...(node.port.peerKey === undefined ? {} : { peerKey: node.port.peerKey }),
 		speedClass: node.speedClass,
 		rootSpeedClass: node.rootSpeedClass,
 		path: node.path,
@@ -317,7 +318,7 @@ function toWireNode(node: UsbTreeNode, links: readonly UsbLinkRef[]) {
 		vendorId: node.vendorId,
 		productId: node.productId,
 		presence: node.presence,
-		superspeedCapable: deviceCanUseSuperSpeed(node.usbVersion),
+		superspeedCapable: node.superspeedCapable,
 		linkId,
 	};
 }

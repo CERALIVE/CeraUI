@@ -1202,7 +1202,7 @@
 	"network.devices.controllers": "متحكمات USB في الصندوق",
 	"network.devices.details": "التفاصيل",
 	"network.devices.empty": "فارغ.",
-	"network.devices.hint.captureUsb2": "بطاقة الالتقاط هذه تستطيع استخدام USB 3، وهي تعمل على USB 2.",
+	"network.devices.hint.captureUsb2": "تدعم بطاقة الالتقاط هذه USB 3، لكن سرعة الاتصال أقل من سرعة USB 3.",
 	"network.devices.kind.capture": "بطاقة التقاط HDMI",
 	"network.devices.kind.hub": "موزّع USB",
 	"network.devices.kind.modem": "مودم",
