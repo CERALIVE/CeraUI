@@ -291,12 +291,13 @@ export function reportAllLinksDown(p: {
 	linkCount: number;
 	activeLinks: number | null;
 }): void {
-	// Loss of observation retracts the alarm; it cannot announce recovery.
-	if (p.activeLinks === null) {
-		evaluateIndicator("all-links-down", false, false);
+	// Neither silence nor an empty roster proves recovery. Only an active
+	// link can clear an outage while the session is running.
+	if (p.activeLinks === null || p.linkCount === 0) {
+		if (!p.isStreaming) evaluateIndicator("all-links-down", false, false);
 		return;
 	}
-	const bad = p.linkCount > 0 && p.activeLinks === 0;
+	const bad = p.activeLinks === 0;
 	const action = evaluateIndicator("all-links-down", p.isStreaming, bad);
 	if (action === "lost") {
 		emitEvent("bond_all_links_down", { linkCount: p.linkCount });

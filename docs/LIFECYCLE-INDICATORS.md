@@ -161,6 +161,11 @@ links down — no data can be sent"); `apps/frontend/src/main/live/LiveCockpit.s
 renders the `all-links-down-banner` from telemetry. A bond whose links are all
 still registering in the first five seconds after the sender starts is not
 counted as down (`link-telemetry.ts`, `SRTLA_REGISTRATION_GRACE_MS`).
+Missing telemetry leaves health unknown and cannot raise or clear a confirmed
+outage. An empty roster cannot announce recovery either. A fresh active link
+clears the notice and reports recovery. Ending the stream clears it silently.
+Sender exit has its own process health reason. Sender logs on either pipe
+are diagnostic only and never trigger these notifications.
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — **logic is
 implemented and covered by unit (`reportAllLinksDown`, distinct HUD reason) and
 render (`all-links-down-banner`) tests, but the LIVE drill was DEFERRED**: the

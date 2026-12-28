@@ -16,7 +16,7 @@ type OutputPipe = ReadableStream<Uint8Array>;
 
 export async function captureSenderOutput(
 	pipes: { readonly stdout: OutputPipe; readonly stderr: OutputPipe },
-	errCallback: (data: string) => void,
+	errCallback?: (data: string) => void,
 ): Promise<void> {
 	let emitted = 0;
 	let dropped = 0;
@@ -90,9 +90,8 @@ export async function captureSenderOutput(
 					clipped = false;
 					start = newline + 1;
 				}
-				// Stdout traces can match the stderr notification rules. Keep
-				// notification inputs on the original stderr chunk boundaries.
-				if (stream === "stderr") errCallback(rawDecoder.decode(chunk));
+				// Observers receive only stderr, on its original chunk boundaries.
+				if (stream === "stderr") errCallback?.(rawDecoder.decode(chunk));
 			}
 			if (used > 0 && !clipped)
 				logSenderLine(decoder.decode(tail.subarray(0, used)), false);

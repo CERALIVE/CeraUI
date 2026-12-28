@@ -1,7 +1,7 @@
 /**
  * Relay Procedures
  *
- * `validate` proves a manual custom-relay endpoint is usable WITHOUT starting a
+ * `validate` checks for a receiver response WITHOUT starting a
  * stream. It walks ordered stages and returns the first failure so the UI can
  * point the operator at the exact problem:
  *
@@ -29,6 +29,10 @@ import { os } from "@orpc/server";
 import { validatePortNo } from "../../helpers/number.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { resolveMockRelayValidate } from "../../mocks/providers/relay-validate.ts";
+import {
+	INVALID_ADDRESS,
+	manualAddress,
+} from "../../modules/streaming/transport/manual-address.ts";
 import { getAdapter } from "../../modules/streaming/transport/registry.ts";
 import {
 	NotImplementedError,
@@ -52,8 +56,12 @@ export const relayValidateProcedure = authedProcedure
 	.input(relayValidateInputSchema)
 	.output(relayValidateOutputSchema)
 	.handler(async ({ input }): Promise<RelayValidateOutput> => {
-		const addr = input.addr.trim();
-		if (addr === "") return fail("input", "Address is required");
+		const addr = manualAddress(input.addr);
+		if (!addr)
+			return fail(
+				"input",
+				input.addr.trim() ? INVALID_ADDRESS : "Address is required",
+			);
 		if (!validatePortNo(input.port))
 			return fail("input", "Port must be between 1 and 65535");
 
@@ -91,7 +99,7 @@ export const relayValidateProcedure = authedProcedure
 		try {
 			resolvedIp = (await lookup(addr)).address;
 		} catch {
-			return fail("dns", `Cannot resolve host '${addr}'`);
+			return fail("dns", "Cannot resolve host");
 		}
 
 		// Post-connection reachability probe (rationale in transport/validate.ts).

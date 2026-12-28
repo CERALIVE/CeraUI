@@ -242,12 +242,44 @@ export function validateRemoteRelays(
 	}
 }
 
+/** Classify the committed selection, never a one-off Start override or a cache hit. */
+export function recordReceiverSelection(config: RuntimeConfig): void {
+	if (config.relay_server || config.selected_ingest_endpoint) {
+		if (config.detectionMethod === "manual")
+			config.detectionMethod = "subscription";
+	} else if (config.srtla_addr && config.srtla_port) {
+		config.detectionMethod = "manual";
+	}
+}
+
 export function convertManualToRemoteRelay() {
 	if (!relaysCache) return false;
 
 	let modified = false;
 	const config = getConfig();
+	// Legacy, unclassified profiles may migrate. An operator's manual destination
+	// stays independent even if a subscription happens to list the same key.
+	if (
+		config.detectionMethod === "manual" &&
+		!config.relay_server &&
+		!config.selected_ingest_endpoint
+	)
+		return false;
+	const accounts = relaysCache.accounts;
+	const matchingAccount =
+		!config.relay_account && config.srt_streamid
+			? Object.keys(accounts).find((id) => {
+					const account = accounts[id];
+					return (
+						account &&
+						!account.disabled &&
+						account.ingest_key === config.srt_streamid
+					);
+				})
+			: undefined;
 	if (!config.relay_server && config.srtla_addr && config.srtla_port) {
+		// A shared host and port alone do not make a manual stream a subscription.
+		if (!matchingAccount) return false;
 		for (const s in relaysCache.servers) {
 			const server = relaysCache.servers[s];
 			if (!server) continue;
@@ -274,18 +306,7 @@ export function convertManualToRemoteRelay() {
 		modified = true;
 	}
 
-	if (!config.relay_account && config.srt_streamid) {
-		for (const a in relaysCache.accounts) {
-			const account = relaysCache.accounts[a];
-			if (!account) continue;
-
-			if (account.ingest_key === config.srt_streamid) {
-				config.relay_account = a;
-				modified = true;
-				break;
-			}
-		}
-	}
+	if (matchingAccount) config.relay_account = matchingAccount;
 
 	if (config.relay_account && config.srt_streamid) {
 		config.srt_streamid = undefined;
@@ -312,6 +333,9 @@ export function computeSubscriptionPreload(
 	relays: RelaysCache,
 	providerId: string,
 ): boolean {
+	// Preload an unconfigured device, not a replacement for a manual receiver.
+	if (!config.relay_server && config.srtla_addr && config.srtla_port)
+		return false;
 	let modified = false;
 
 	if (config.relay_server) {

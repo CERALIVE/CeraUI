@@ -23,11 +23,9 @@
 //     The cerastream engine reports STRUCTURED error codes over IPC;
 //     `cerastream-error-mapping.ts` resolves them against this catalog, so no
 //     stderr scraping exists on the engine path.
-//   * `PROCESS_ERROR_PATTERNS` — stderr regexes for srtla_send, the one
-//     supervised C process whose only signal is free-form stderr text. Keep ALL
-//     srtla stderr regexes here; start-stream.ts must not match stderr inline.
+// Sender traces are logs only. Link telemetry and process exit drive health.
 
-/** Stable, typed error codes shared by the srtla table and the engine mapping. */
+/** Stable error codes from structured events, including legacy SRTLA codes. */
 export const PROCESS_ERROR_CODES = {
 	SRTLA_INITIAL_CONNECT_FAILED: "srtla_initial_connect_failed",
 	SRTLA_NO_CONNECTIONS: "srtla_no_connections",
@@ -41,9 +39,6 @@ export const PROCESS_ERROR_CODES = {
 
 export type ProcessErrorCode =
 	(typeof PROCESS_ERROR_CODES)[keyof typeof PROCESS_ERROR_CODES];
-
-/** Which supervised process produced the stderr (also the notification channel). */
-export type ProcessSource = "srtla";
 
 export interface ProcessErrorMessageEntry {
 	/**
@@ -60,7 +55,7 @@ export interface ProcessErrorMessageEntry {
 	suppressIfSrtlaNotified: boolean;
 }
 
-/** Code → user message catalog (single source of truth for both tables). */
+/** Code → user message catalog. */
 export const PROCESS_ERROR_MESSAGES: Record<
 	ProcessErrorCode,
 	ProcessErrorMessageEntry
@@ -100,59 +95,3 @@ export const PROCESS_ERROR_MESSAGES: Record<
 		suppressIfSrtlaNotified: false,
 	},
 };
-
-export interface ProcessErrorPattern {
-	/** Typed code (shared with the structured engine mapping). */
-	code: ProcessErrorCode;
-	/** Process whose stderr this row matches. */
-	source: ProcessSource;
-	/** stderr matcher. The ONLY place these regexes are allowed to live. */
-	pattern: RegExp;
-}
-
-export interface ResolvedProcessError {
-	code: ProcessErrorCode;
-	message: string;
-	suppressIfSrtlaNotified: boolean;
-}
-
-/**
- * Ordered stderr-pattern table for srtla_send. Matched top-to-bottom; the first
- * hit wins.
- */
-export const PROCESS_ERROR_PATTERNS: ReadonlyArray<ProcessErrorPattern> = [
-	{
-		code: PROCESS_ERROR_CODES.SRTLA_INITIAL_CONNECT_FAILED,
-		source: "srtla",
-		pattern: /Failed to establish any initial connections/,
-	},
-	{
-		code: PROCESS_ERROR_CODES.SRTLA_NO_CONNECTIONS,
-		source: "srtla",
-		pattern: /no available connections/,
-	},
-];
-
-/**
- * Resolve a stderr line from `source` to its typed error + user message, or
- * `undefined` when no pattern matches. Suppression (whether an srtla error is
- * already on screen) is the caller's decision — this stays pure/testable — but
- * the `suppressIfSrtlaNotified` flag tells the caller when to apply it.
- */
-export function resolveProcessError(
-	source: ProcessSource,
-	stderr: string,
-): ResolvedProcessError | undefined {
-	for (const entry of PROCESS_ERROR_PATTERNS) {
-		if (entry.source !== source) continue;
-		if (!entry.pattern.test(stderr)) continue;
-		const catalog = PROCESS_ERROR_MESSAGES[entry.code];
-		if (catalog.message === undefined) continue;
-		return {
-			code: entry.code,
-			message: catalog.message,
-			suppressIfSrtlaNotified: catalog.suppressIfSrtlaNotified,
-		};
-	}
-	return undefined;
-}

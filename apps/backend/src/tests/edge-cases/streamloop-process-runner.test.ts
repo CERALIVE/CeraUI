@@ -3,15 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onLogLine } from "../../helpers/logger.ts";
-import { resolveProcessError } from "../../modules/streaming/streamloop/process-error-patterns.ts";
+import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 
 // Edge-case hardening for the stream subprocess supervisor
 // (streamloop/process-runner.ts). This is the layer that owns every live
 // srtla_send process. The device relies on three invariants here:
 //
 //   1. stderr is drained and every chunk is routed to the per-process error
-//      callback (that callback is how a "Failed to establish any initial
-//      connections" / capture-card error becomes a user-facing notification);
+//      callback, never confused with a structured error;
 //   2. when a supervised process dies it is removed from the supervised list and
 //      NOT respawned (ADR-0005: systemd is the sole restart authority);
 //   3. stopProcess() reports whether the kill is synchronous (already dead) or
@@ -90,9 +89,9 @@ test("captures the sender tracing writer without widening stderr notifications",
 		expect(await sender.proc.exited).toBe(0);
 		await waitUntil(() => seen.size >= lines.length + 1, 750);
 		expect(received.join("")).toBe(stderr);
-		expect(
-			received.map((chunk) => resolveProcessError("srtla", chunk)),
-		).toEqual(received.map(() => undefined));
+		expect(received.map(mapCerastreamError)).toEqual(
+			received.map(() => undefined),
+		);
 		expect(seen).toEqual(
 			new Map(
 				[...lines, [stderr, "error"]].map(([msg, level]) => [
@@ -217,9 +216,7 @@ describe("process-runner: stderr is drained into the error callback", () => {
 			expect(await sender.proc.exited).toBe(0);
 			await waitUntil(() => seen.length >= lines.length, 750);
 			expect(received.join("")).toBe(stderr);
-			expect(resolveProcessError("srtla", received.join(""))?.code).toBe(
-				"srtla_initial_connect_failed",
-			);
+			expect(mapCerastreamError(received.join(""))).toBeUndefined();
 			expect(seen).toEqual(
 				lines.map(([line, level]) => [`srtla_send: ${line}`, level]),
 			);

@@ -361,17 +361,117 @@ const LOST = { connected: false, timed_out: true };
 function watchBondAlarm() {
 	const timeline = networkEventsFixture();
 	const alarms: string[] = [];
+	const removed: string[] = [];
 	setLifecycleIndicatorDepsForTest({
 		notify: (name) => {
 			alarms.push(name);
 		},
-		removeNotification: () => ({ remove: [] }),
+		removeNotification: (name) => {
+			removed.push(name);
+			return { remove: [{ id: name, revision: removed.length }] };
+		},
 	});
 	onTestFinished(() => setLifecycleIndicatorDepsForTest(null));
-	return { alarms, events: () => timeline.events() };
+	return {
+		alarms,
+		removed,
+		events: timeline.events,
+		advance: timeline.advance,
+	};
 }
 
 describe("a bond registering after Start", () => {
+	test.each(["stop", "reconnect"])(
+		"an empty roster cannot recover a stale outage before %s",
+		async (action) => {
+			await withSenderStats(async ({ emit, setOffset }) => {
+				const bond = watchBondAlarm();
+				setOffset(5000);
+				await emit([PENDING, PENDING]);
+				broadcastHealthIfChanged();
+				setOffset(15_000);
+				expect(broadcastHealthIfChanged().state).toBe("unknown");
+				setOffset(16_000);
+				await emit([]);
+				expect(broadcastHealthIfChanged()).toMatchObject({
+					state: "degraded",
+					bond: { linkCount: 0, activeLinks: 0 },
+				});
+				expect(bond.alarms).toEqual(["all-links-down"]);
+				expect(bond.removed).toEqual([]);
+				// Flush the event store's separate 30-second coalescing window.
+				// A false recovery must not be hidden behind the loss event.
+				bond.advance(31_000);
+				const loss = { code: "bond_all_links_down", params: { linkCount: 2 } };
+				expect(bond.events()).toEqual([loss]);
+
+				setOffset(36_000);
+				if (action === "stop") updateStatus(false);
+				else await emit([ACTIVE, LOST]);
+				broadcastHealthIfChanged();
+				expect(bond.removed).toEqual(["all-links-down"]);
+				expect(bond.alarms).toEqual(
+					action === "stop"
+						? ["all-links-down"]
+						: ["all-links-down", "all-links-down-recovered"],
+				);
+				expect(bond.events()).toEqual(
+					action === "stop"
+						? [loss]
+						: [
+								loss,
+								{ code: "bond_links_recovered", params: { linkCount: 2 } },
+							],
+				);
+			});
+		},
+	);
+
+	test.each(["retrying", "silent", "exited"])(
+		"keeps a reason after 15 seconds without a connection: sender %s",
+		async (sender) => {
+			await withSenderStats(async ({ emit, setOffset }) => {
+				const bond = watchBondAlarm();
+				setOffset(SRTLA_REGISTRATION_GRACE_MS);
+				await emit([PENDING, PENDING]);
+				broadcastHealthIfChanged();
+				expect(bond.alarms).toEqual(["all-links-down"]);
+
+				setOffset(15_000);
+				if (sender === "retrying") await emit([PENDING, PENDING]);
+				if (sender === "exited") {
+					stopLinkTelemetry();
+					reportStreamProcessExit();
+				}
+				const health = broadcastHealthIfChanged();
+				if (sender === "exited") {
+					expect(health).toMatchObject({
+						state: "dead",
+						reason: {
+							component: "process",
+							detail: "Streaming process not running",
+						},
+					});
+				} else {
+					expect(health.state).toBe(
+						sender === "silent" ? "unknown" : "degraded",
+					);
+					expect(bond.removed).toEqual([]);
+					expect(bond.alarms).toEqual(["all-links-down"]);
+					await emit([ACTIVE, ACTIVE]);
+					broadcastHealthIfChanged();
+					expect(bond.alarms).toEqual([
+						"all-links-down",
+						"all-links-down-recovered",
+					]);
+				}
+				updateStatus(false);
+				broadcastHealthIfChanged();
+				expect(bond.removed).toEqual(["all-links-down"]);
+			});
+		},
+	);
+
 	// Rock, 2026-12-14: the sender's first stats after Start were taken before
 	// the receiver's REG3, and the alarm fired while 4.5 Mb/s was arriving.
 	test("is not reported down while its links are still registering", async () => {
@@ -844,8 +944,8 @@ describe("a genuine cold start still falls back to process liveness", () => {
 		expect(deriveStreamHealth(sources).state).toBe("dead");
 	});
 
-	const healthSent = (sent: ReturnType<typeof spyOn>) =>
-		sent.mock.calls
+	const healthSent = (calls: Parameters<typeof events.broadcast>[]) =>
+		calls
 			.filter(([type]) => type === HEALTH_EVENT_TYPE)
 			.map(([, health]) => (health as { state: string }).state);
 
@@ -855,7 +955,7 @@ describe("a genuine cold start still falls back to process liveness", () => {
 		const sent = spyOn(events, "broadcast");
 		try {
 			streamSessionProductionDeps.onStreamAdopted?.();
-			expect(healthSent(sent)).toEqual(["dead"]);
+			expect(healthSent(sent.mock.calls)).toEqual(["dead"]);
 		} finally {
 			sent.mockRestore();
 		}
@@ -866,7 +966,7 @@ describe("a genuine cold start still falls back to process liveness", () => {
 		const sent = spyOn(events, "broadcast");
 		try {
 			const retired = streamSessionProductionDeps.retireRuntime?.(0);
-			expect(healthSent(sent)).toEqual(["dead"]);
+			expect(healthSent(sent.mock.calls)).toEqual(["dead"]);
 			await retired;
 		} finally {
 			sent.mockRestore();
@@ -881,8 +981,8 @@ describe("a genuine cold start still falls back to process liveness", () => {
 			// The heartbeat lands before the engine confirms the Stop.
 			broadcastHealthIfChanged();
 			streamSessionProductionDeps.setStreamingStatus(false);
-			expect(healthSent(sent)).not.toContain("dead");
-			expect(healthSent(sent).at(-1)).toBe("idle");
+			expect(healthSent(sent.mock.calls)).not.toContain("dead");
+			expect(healthSent(sent.mock.calls).at(-1)).toBe("idle");
 		} finally {
 			sent.mockRestore();
 		}

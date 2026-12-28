@@ -16,7 +16,7 @@
  * scrubbed through {@link logRedact} first.
  */
 
-import { logger, logRedact } from "../helpers/logger.ts";
+import { logger, logRedact, REDACTED } from "../helpers/logger.ts";
 import {
 	extractValidationDetails,
 	type ValidationDetails,
@@ -45,6 +45,33 @@ const SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
 	"modems.clearCredentials",
 	"modems.verifyCredentials",
 ]);
+
+// Trace input is the original frame, even when validation rejects a pasted URL.
+// Start and Save share the streaming config fields. Only Validate uses the
+// generic "addr" spelling, which remains useful on unrelated calls.
+const STREAM_RECEIVER_FIELDS = [
+	"srtla_addr",
+	"srt_streamid",
+	"relay_streamid_override",
+];
+const VALIDATE_FIELDS = ["addr", "streamid", "passphrase"];
+
+function traceArgs(procedure: string, input: unknown): unknown {
+	const validate = procedure === "relay.validate";
+	if (!validate && !procedure.startsWith("streaming.")) return logRedact(input);
+	if (!input || typeof input !== "object" || Array.isArray(input))
+		return validate ||
+			procedure === "streaming.setConfig" ||
+			procedure === "streaming.start"
+			? REDACTED
+			: logRedact(input);
+	const fields = validate ? VALIDATE_FIELDS : STREAM_RECEIVER_FIELDS;
+	const args: Record<string, unknown> = { ...input };
+	for (const field of fields) {
+		if (Object.hasOwn(args, field)) args[field] = REDACTED;
+	}
+	return logRedact(args);
+}
 
 /** Length of the per-call correlation id (first hex chars of a UUIDv4). */
 const CORRELATION_ID_LENGTH = 8;
@@ -171,7 +198,7 @@ export function logRpcCall(
 	}
 	// Auth procedures: args omitted entirely. Everything else: redacted.
 	if (!isSensitiveProcedure(trace.path) && trace.input !== undefined) {
-		meta.args = logRedact(trace.input);
+		meta.args = traceArgs(procedure, trace.input);
 	}
 
 	deps.sink.debug(`RPC ${procedure} ${trace.ok ? "ok" : "err"}`, meta);

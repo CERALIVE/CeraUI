@@ -40,6 +40,7 @@ import {
 	convertManualToRemoteRelay,
 	getRelayOwnerGeneration,
 	getRelays,
+	recordReceiverSelection,
 } from "../remote/remote-relays.ts";
 import { noteStreamEnded } from "../system/idle-state.ts";
 import { notificationSend } from "../ui/notifications.ts";
@@ -358,6 +359,8 @@ export async function updateConfig(
 		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 	assertStreamDispatch();
+	if (!params.relay_server && params.srtla_addr && !currentManagedLaunch())
+		params.srtla_addr = initialAddr;
 
 	const srtlaAddr = currentManagedLaunch()
 		? initialAddr
@@ -418,13 +421,14 @@ export async function updateConfig(
 		if (!sameDestination(params, saved))
 			config.selected_ingest_endpoint =
 				params.selected_ingest_endpoint || undefined;
-	}
 
-	if (
-		!currentManagedLaunch() &&
-		(!params.relay_server || !params.relay_account)
-	) {
-		convertManualToRemoteRelay();
+		recordReceiverSelection(config);
+		if (
+			!currentManagedLaunch() &&
+			(!params.relay_server || !params.relay_account)
+		) {
+			convertManualToRemoteRelay();
+		}
 	}
 
 	saveConfig();

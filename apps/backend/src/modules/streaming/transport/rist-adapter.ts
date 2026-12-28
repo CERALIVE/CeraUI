@@ -35,6 +35,7 @@
 import { parseNamespacedRelayId } from "../../../helpers/config-schemas.ts";
 import { validatePortNo } from "../../../helpers/number.ts";
 
+import { manualAddress } from "./manual-address.ts";
 import type {
 	ResolvedEndpoint,
 	TransportAdapter,
@@ -64,9 +65,9 @@ export const ristAdapter: TransportAdapter = {
 			addr = relayServer.addr;
 			port = relayServer.port;
 		} else {
-			if (typeof cfg.srtla_addr !== "string")
-				throw new Error("Invalid RIST address");
-			addr = cfg.srtla_addr.trim();
+			const host = manualAddress(cfg.srtla_addr ?? "");
+			if (!host) throw new Error("Invalid RIST address");
+			addr = host;
 
 			const validated = validatePortNo(cfg.srtla_port);
 			if (!validated) throw new Error(`Invalid RIST port '${cfg.srtla_port}'`);

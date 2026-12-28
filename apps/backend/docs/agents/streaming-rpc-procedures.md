@@ -447,7 +447,25 @@ below the RPC layer so every start origin receives identical behavior.
 
 The SRTLA and RIST endpoint resolvers reject a selected managed-relay account
 that is missing or disabled before choosing a stream ID. An explicit stream ID
-override does not bypass that check. Manual endpoints keep their existing rules.
+override does not bypass that check. Save, Validate, Start and autostart trim
+manual hosts and reject schemes, paths, queries, user information and embedded
+whitespace before DNS. A refusal never quotes the address or erases a saved
+profile. This does not change which address family Start uses.
+Debug traces for `relay.validate`, `streaming.setConfig` and `streaming.start`
+redact the original address and stream ID fields even on rejection. Ports
+remain visible.
+
+Save and Start record `detectionMethod: "manual"` with a standalone host and
+port. A subscription refresh cannot claim that destination, even when the
+trimmed host, port and stored key all match. An explicit relay or ingest slot
+takes precedence over the manual marker. Legacy unclassified profiles can
+still migrate on an exact server and enabled account match. Subscription
+preload leaves an existing manual endpoint intact.
+
+`relay.validate` sends one REG2 with a fresh random 256-byte group ID. Only
+REG_NGP or REG_ERR, bare or zero-padded, confirms a receiver. Other replies
+give `unexpected_reply`, a closed port gives `refused` and silence gives
+`timeout`. Neither stream ID nor the legacy passphrase is tested or sent.
 
 A profile push saves its settings even when an operator Stop is pending. Only
 the push that owns and settles its own reconfigure Stop may restart, and only
