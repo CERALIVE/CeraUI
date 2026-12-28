@@ -53,7 +53,7 @@ ORCHESTRATOR. The feature notes, stated at the level a CeraUI change needs:
   as fallback).
   The Kernel section requires capable mode plus `kernel-apt-stage`; mocked RPC
   browser proof and the EN/es-419 label handoff are in the
-  [kernel UI contract](../DEVICE-UPDATES.md#kernel-update-dialog-exists--browser-tested).
+  [kernel UI contract](../DEVICE-UPDATES.md#kernel-update-dialog-exists----browser-tested).
 - **[EXISTS] Recovery.** Quarantine of exact failed candidates
   (`quarantine.json`), restart of stale services after one quiet minute with a
   protected-unit list, and keyed update notifications. Contract:
@@ -86,7 +86,7 @@ ORCHESTRATOR. The feature notes, stated at the level a CeraUI change needs:
   installed both-board proof is still owed.
 - **[PARTIAL] APT all-package scope.** Origin-filtered, exact `name=version`
   installs under one flock. Active only on an image declaring `apt-all-packages`;
-  every shipping image is legacy (`features: []`) and keeps the exact-name
+  legacy images (`features: []`) keep the exact-name
   15-package roster. The repaired package-policy join and flock-wrapped systemd
   identity were exercised on bench-enabled Rock 5B+ and Orange Pi 5+ boards;
   packages installed, but both installs ended in sticky
@@ -195,7 +195,7 @@ Known gaps, recorded rather than smoothed over:
 - **D8 stream/update admission: what it does NOT cover.** This is the one
   canonical statement of D8's limits; the other D8 descriptions point here. D8's
   guarantee (`admitAndPrepareStreamStart`,
-  `update-orchestrator/runtime.ts` l.486-522) covers a package unit the
+  `update-orchestrator/runtime.ts`) covers a package unit the
   orchestrator launched itself, whose systemd unit already exists, without the
   deferral in (b), and is tracking in `downloading`. Before the package-unit
   stop it does a forced-fresh wire read and the commit-stage probe; on a wire
@@ -235,91 +235,74 @@ Known gaps, recorded rather than smoothed over:
   subject to normal capability, admission and cellular gates. This is intended
   **install when idle** behavior; the operator can retry Update when not
   streaming or let the scheduled install run. No cancellation control is claimed.
-  Details: [`Operator actions`](../DEVICE-UPDATES.md#operator-actions). The
-  stop is issued only from the orchestrator's `downloading` phase
-  (`runtime.ts` l.495-511), so in any other phase D8 does not stop such a
-  unit, and admission does not consult it. `isUpdating()`
-  (`streamloop/session.ts` l.80, retriable `engine_restarting` /
-  `stream_start_suppressed_update`) refuses a start only once the launch has
-  set `softUpdateStatus` (`software-updates.ts` l.1201). (b) Launch
-  deferral: while `apt-get update` or discovery runs, `startSoftwareUpdate()`
-  arms a 3 s timer and returns `{started:true}` without setting
-  `softUpdateStatus` (`software-updates.ts` l.1275-1296), so the RPC answers
-  `success:true`, `isUpdating()` is false and no unit exists for D8 to find;
-  neither refuses a start on the pending launch's account. The orchestrator's
-  own launch uses the same function and dispatches `INSTALL_UNIT_STARTED` on
-  that answer (`runtime.ts` l.648-653); a start admitted then issues the stop
-  for a unit that does not exist yet and moves the phase to `available`
-  (`reducer.ts` l.250-251). D8's abort does not cancel the timer (its only
-  `clearTimeout` is the test reset, `software-updates.ts` l.261). When it
-  fires, the re-entered `startSoftwareUpdate()`'s one stream check is
-  now `isStreamConfirmedIdle()` (l.1366, and `doSoftwareUpdate()`'s
-  `prepareSoftwareUpdate()` again at l.1630 before awaited preparation), which withholds idle while the stream
-  owner's published lifecycle is not idle; a starting stream therefore no
-  longer reads as idle, but that synchronous check is not an atomic lease
-  against a Start admitted after it, and the
-  orchestrator does not track that install (except through the adoption in
-  (d)). (c) If idle is unconfirmed or updates are disabled when
-  `prepareSoftwareUpdate()` runs, it clears `softUpdateStatus` and sends
-  `updating: null` with `update_state`, as it does on a stream cancellation
-  before unit launch. This releases the legacy latch without changing
-  orchestrator transitions. (d) Adoption race: `startSoftwareUpdate()` has no
-  orchestrator-phase guard, and the orchestrator learns that its own install
-  ended without success only at its next tick (only a successful
-  capable-image commit has a callback, `onCommitSucceeded`). That tick can be
-  up to `IDLE_TICK_MS` (60 s, `runtime.ts` l.257) after a
-  `system.installUpdatesNow` launch, because `installUpdatesNow()` does not
-  reschedule it. A legacy
-  launch landing in that window is adopted as the orchestrator's
-  `downloading` unit (`pollPackageInstallProgress`, `runtime.ts` l.660-711),
-  and a stream start can then stop it, guarded only by the forced-fresh read
-  and the probe, with the same exposure as above. The same race in
-  `committing` (the orchestrator's own install failed before its next tick
-  saw it): the legacy launch clears `lastUpdateFailure`
-  (`software-updates.ts` l.1270), so the tick keeps `committing` while the
-  wire reads `downloading` (or `checking`/`available` while the legacy launch
-  is still deferred; `runtime.ts` l.661-671), starts stay refused as
-  `update_in_progress`, and the tick then treats the legacy unit's outcome as
-  its own commit: `COMMIT_SUCCEEDED`, or `COMMIT_FAILED`, which records its
-  own pending plan as quarantined with the legacy reason (`runtime.ts`
-  l.684-708). (e) The stage count follows
-  the image, not the RPC: `doSoftwareUpdate()` runs `capable ?
-  runDetachedAptAll : runDetachedAptUpgrade` (`software-updates.ts` l.1508,
-  l.1620-1631) for every caller. (f) Launch into a starting stream: the explicit
-  stream checks in `installUpdatesNow()`, `maybeStartPackageInstall()` and
-  `startSoftwareUpdate()` are live-only (`runtime.ts` l.423, l.628;
-  `software-updates.ts` l.1263). Scheduled launches also await `isIdle`, which
-  treats a held start lease as activity (`runtime.ts` l.629-632;
-  `idle-activity.ts` l.33-36). Their remaining window is after that idle reading
-  and before launch; `installUpdatesNow` bypasses the idle await. The live flag
-  stays false
-  until the stream is live (`streaming.ts` l.88-102;
-  `stream-session-orchestrator.ts` l.558), whereas D8 runs only at
-  start admission. An install launched after admission but before live is not
-  stopped by D8; if the stream is live when `doSoftwareUpdate()` runs, (c)
-  applies. (g) Pre-unit window: even a non-deferred orchestrator launch enters
-  `downloading` before its `apt-get update` callback and preparation finish;
-  the unit is created only later by `runDetachedApt*` (`software-updates.ts`
-  l.1151-1153, l.1504-1633). A start can then probe an absent unit and issue
-  a stop that does not cancel the callback. The phase moves to `available`,
-  while the callback may create an untracked unit. (h) Admitted does not imply
-  launched: after D8 stops a unit, `streamloop/session.ts` can still refuse
-  `stream_start_suppressed_update` while `isUpdating()` stays true until the
-  unit's monitor settles (including `apt-get clean`). This timing is inferred
-  from the code, not separately tested. A failed stop or (g) can exhaust the
-  bounded start retries. The same ordering reaches OS staging: `admittedStart()`
-  runs D8 before `request.launch` (`stream-session-orchestrator.ts` l.465-491),
-  and launch-time `params`/`spawn-sender` validation errors only then classify
-  as `start_invalid` (`start-failure-taxonomy.ts` l.261-267), so in `os-staging`
-  D8 REQUESTS the SIGTERM and restart of `rauc.service`
-  (`killAndRestartRaucForStream`, `update-orchestrator/stream-abort.ts` l.42-61,
-  which propagates submission errors; called from `admitAndPrepareStreamStart` in
-  `update-orchestrator/runtime.ts`) before launch validation runs, and an active
-  OS stage CAN therefore be interrupted by a start that can never stream (for
-  example no SRTLA address) and then fails `start_invalid`. Suggested fix direction, NOT implemented: cancel
-  pending launches when D8 aborts, fence the pre-unit callback/preparation,
-  gate launches on a starting stream rather than only a live one, and reconcile D8 with the later
-  `isUpdating()` guard.
+  Details: [Operator actions](../DEVICE-UPDATES.md#operator-actions). Only
+  `downloading` triggers the package stop. The separate `isUpdating()` check
+  in `streamloop/session.ts` can still refuse a launch after `softUpdateStatus`
+  is set (`engine_restarting` / `stream_start_suppressed_update`, retriable).
+
+  (b) Deferred launch. During `apt-get update` or discovery, `startSoftwareUpdate()`
+  can schedule a three-second retry and return `{started:true}` without setting
+  `softUpdateStatus`. The RPC can report success before any unit exists.
+  `isUpdating()` cannot see that timer. The orchestrator can already dispatch
+  `INSTALL_UNIT_STARTED`; D8 can request a stop for an absent unit and move
+  the phase to `available` without cancelling the timer. On expiry, pending
+  package success prevents the retry. Otherwise the callback re-enters
+  `startSoftwareUpdate()` and checks confirmed idle again. A later install can
+  escape tracking unless adopted as in (d). These checks are not a lease.
+
+  (c) If idle is unconfirmed or updates are disabled on entry to
+  `prepareSoftwareUpdate()`, `clearUnlaunchedUpdate()` clears `softUpdateStatus`
+  and sends `updating: null` with `update_state`. Stream cancellation before
+  unit launch also releases the legacy latch. This does not change orchestrator
+  transitions or prove a completed install.
+
+  (d) Adoption race. `startSoftwareUpdate()` has no orchestrator-phase guard.
+  Only a successful capable-image commit uses `onCommitSucceeded`. The next
+  tick can be up to `IDLE_TICK_MS` (60 seconds) away because `installUpdatesNow()`
+  does not reschedule it. If a legacy launch follows an unsuccessful tracked
+  install before that tick, `pollPackageInstallProgress()` can adopt its wire
+  state in `downloading`. D8 can then try to stop that unit under the same
+  fresh-read and probe limits. In `committing`, a legacy launch can clear
+  `lastUpdateFailure`. A download or deferred discovery does not move the
+  phase back; Start remains refused with `update_in_progress`. The tick may
+  attribute legacy success to the tracked commit (`COMMIT_SUCCEEDED`) or
+  quarantine its own pending plan with the legacy reason (`COMMIT_FAILED`).
+
+  (e) Image capability, not the RPC, selects `runDetachedAptAll` or
+  `runDetachedAptUpgrade` in `prepareSoftwareUpdate()`.
+
+  (f) Package launch requires **confirmed stream idle**. The production
+  `isStreamLive` dependency in `update-orchestrator/runtime.ts` returns
+  `!isStreamConfirmedIdle()`. Both `installUpdatesNow()` and
+  `maybeStartPackageInstall()` refuse when that is true. In
+  `stream-liveness-source.ts`, a false live flag alone is insufficient:
+  reconciliation must be complete, the published lifecycle must be idle,
+  and the stream owner must report idle. Starting or unknown is not idle.
+  `startSoftwareUpdate()` also checks confirmed idle, including on re-entry
+  from the timer. `prepareSoftwareUpdate()` checks it before awaiting work
+  and again after preflight, before stamping shutdown and dispatching.
+  Scheduled installs additionally await `getIdleStatus()` through `isIdle`;
+  a held stream-start lease counts as activity. Manual Install now bypasses
+  that schedule wait, **not** stream protection. No observation holds a lock
+  across check and launch. D8 runs at Start admission, not continuously;
+  it cannot guarantee interruption of a later launch. See (c) and (g).
+
+  (g) Pre-unit window. Even without a timer, `downloading` can precede
+  completion of the update callback and preparation. A probe may see no unit.
+  Requesting a stop and moving to `available` does not by itself cancel that
+  callback. If later checks permit, it can create an untracked unit.
+
+  (h) Admission is not launch. A stop request is not proof of cancellation.
+  `isUpdating()` can still suppress Start while the monitor settles, including
+  `apt-get clean`. This timing is inferred, not separately tested. A failed
+  stop or (g) can exhaust bounded retries. `admittedStart()` runs D8 before
+  `request.launch`. In `os-staging`, `admitAndPrepareStreamStart()` requests
+  termination and restart of `rauc.service` through `killAndRestartRaucForStream`
+  and propagates submission errors. An invalid launch (for example, missing
+  SRTLA address) can thus interrupt staging before `params` or `spawn-sender`
+  validation returns `start_invalid`. Cancelling all pending launches, fencing
+  the pre-unit window atomically and reconciling D8 with the later `isUpdating()`
+  guard are suggestions, not implemented guarantees.
 - **A manual OS install outlives the RPC that started it (separate from the D8
   list above).** For an OS candidate, `installUpdatesNow()`
   (`update-orchestrator/runtime.ts` l.413-426) awaits `maybeStartOsStage(true)`,

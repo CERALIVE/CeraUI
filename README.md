@@ -1,60 +1,90 @@
 # CeraUI
 
-**Visual gates [EXISTS].** `bun run test:e2e:visual` compares host-owned visual
-specs. `bun run test:e2e:visual:container` compares the six container-owned files
-in the workflow's pinned image. Both are needed for complete local visual
-coverage; setup and environment limits are in [Visual CI](docs/VISUAL-CI.md).
+[![CI](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml)
+[![Release](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml)
 
-**Sign-in draft lifetime [EXISTS; host-tested].** An offline takeover keeps the
-same login form in memory, hidden and inert, then returns it masked with its
-remember choice and pending request intact. Auth-owned menus close on takeover.
-Setup fields are cleared on takeover.
-Sign-in success, session retirement, mode changes and page exit clear the fields;
-a reload starts blank. Nothing stores the draft. See the
-[auth lifecycle contract](docs/agents/auth-state-connection-store-consolidation.md#sign-in-interaction-lifetime-exists).
+Web-based control interface for live video streaming with cellular bonding. Built with Svelte 5 (frontend) and Bun (backend).
 
-**Modem configuration acknowledgement [EXISTS; host-tested].** Automatic APN,
-credentials and operator selection are normalized before NetworkManager writes.
-`modems.configure.applied` reports the saved values, including automatic APN
-disabled by the device capability gate. See the
-[modem save contract](apps/backend/docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md#applied-configuration-receipts-exists).
+Use **Live** to choose a source and stream, **Network** to manage links, and **Settings** for logs, updates and device controls. For help, [join the community](#support-the-project).
 
-**Journal reader primitives [EXISTS].** The backend has bounded journal scans,
-record parsing and logger-ring mock scan/follow adapters. These are internal
-building blocks for the planned viewer. See the
-[reader contract](apps/backend/docs/agents/device-journal-reader.md).
+## Quick Start
 
-**Events [EXISTS].** If a gap appears while you browse older events and
-Retry is shown, the new-event count is a lower bound or unknown until
-the missing events are accounted for.
+Use Bun **1.5.0**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
 
-**Full log files [EXISTS].** If the browser cannot start a full log download,
-System Logs offers Retry for that log. Retry fetches it again.
-After a reconnect, the System Logs boot list refreshes so **Running now**
-matches the device's current boot. See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
+Use a disposable checkout on a trusted development network, never a device. Work from the checkout root with Git and Node 26. Installation sets Git hooks. Keep the root `.env` absent and use the tracked `.env.development`. Leave `VITE_DEVICE_HOST` unset: Vite defaults to localhost. The device proxy override binds Vite to `0.0.0.0`. Do not assume the backend is local-only.
+
+**Both paired and backend-only mocks need the external `srtla_send` executable.** The workspace helper is not the binary. After printing the mock banner, the backend checks read access before binding. `apps/backend/setup.json` sets `srtla_path` to `/usr/bin`, so changing `PATH` or relying on the shell fixture will not work. Check that `/usr/bin/srtla_send` is a readable, executable file for this host.
+
+```bash
+bun install --frozen-lockfile
+```
+
+Missing sender on Linux amd64? Use Bash, curl, `sha256sum` and `dpkg-deb` in this disposable checkout to extract the pinned CI package without a system install:
+
+```bash
+set -euo pipefail
+sender_step="$(bun scripts/ci/visual-container.mjs sender)"
+bash -euo pipefail -c "$sender_step"
+runtime="$PWD/dist/ci-runtime/usr/bin"
+chmod +x "$runtime/srtla_send"
+test -f "$runtime/srtla_send"
+test -r "$runtime/srtla_send"
+test -x "$runtime/srtla_send"
+```
+
+The CI step checks the package hash, name, version and architecture before extraction. Set only `srtla_path` in the disposable `apps/backend/setup.json` to the absolute directory printed by `echo "$runtime"`. Do not commit that edit. A full build removes `dist/`. On other hosts supply a verified native sender instead.
+
+Start the pair from the checkout root:
+
+```bash
+bun run dev
+```
+
+Open `http://localhost:6173` by default. Backend development tries `PORT` if set, then 3002, 8080 and 8081. Keep 3002 free for the default socket. The mock starts with three modems and WiFi. See [mock scenarios](#mock-scenarios), [tests](#development), [frontend](apps/frontend/README.md) or [backend](apps/backend/README.md).
+
+## Project Structure
+
+```
+CeraUI/
+├── apps/
+│   ├── frontend/     # Svelte 5 PWA
+│   └── backend/      # Bun/TypeScript server
+├── packages/
+│   ├── cerastream/   # @ceraui/cerastream private workspace IPC client
+│   ├── rpc/          # Shared RPC schemas + validation constants
+│   ├── srtla-send/   # Private sender helper
+│   └── i18n/         # Internationalization (10 languages)
+└── docs/             # Documentation
+```
+
+## Features
+
+### 3-Destination Navigation
+
+The app is organized into three primary destinations:
+
+- **Live**: a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker. The Audio card includes "Codec & delay" alongside source selection and, on supported engines, a mixer. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network; no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/unknown/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
+- **Network** — connectivity overview. Bonded link status, WiFi networks (connect/disconnect/forget), cellular modems (APN, roaming, network type), Ethernet interfaces, hotspot configuration, and provider-aware Bluetooth controls. PipeWire images never try to start the retired BlueALSA unit, and a connected Bluetooth microphone is offered only when the installed provider agrees with the selected audio backend. Newly attached cellular hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence retains a non-actionable “Not controllable” row; descriptor-only guesses disappear and stay retired while attached, including across monitor restarts. Bluetooth descriptors never qualify by shape alone: wireless admission requires the full RNDIS triplet `e00103`, and `ID_MM_DEVICE_IGNORE=1` always excludes the device. Successful SIM PIN, PUK, and PIN2 unlocks update the affected modem row immediately over the existing push channel, without a page reload. The same-subnet notice is informational and never blocks a connection. The policy-route self-check and its warning are retired.
+- **Settings**: system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. [Software Updates](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) groups system and kernel checks in the footer and keeps package refresh separate. Preflight refusals report their reason and clear the progress overlay. For the later latch release after acceptance, see [D8 Known gaps](docs/agents/the-device-update-system.md), item (c).
+
+A dev-only DevTools destination is available in development builds.
+
+The SSH-at-boot choice is stored in the existing device config and restored on
+each OS slot after password sync. Temporary Start/Stop remains independent.
+See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ssh-boot-persistence-is-a-second-axis-not-a-side-effect-exists).
+
+### Stream recovery
+
+[Start and Stop](docs/START-LIFECYCLE.md) distinguish an unanswered request from a refusal. A 75-second timeout does not permit a blind retry. The 90-second watchdog can leave the outcome unknown; use the band’s Stop. [Automatic starts](docs/START-LIFECYCLE.md#dispatch-checks-and-automatic-waits-exists-host-tested) can wait for modem recovery. [Launch protection](docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested) survives restart. On an unscoped engine, rollback after an uncertain dispatch can stop another stream. These are host tests, not board proof.
+
+If the video input changes during Start, CeraUI can try once more after it
+confirms the previous launch has ended and the engine is idle. Stop cancels
+the retry. If the input changes again, check the camera and cable before
+starting again.
 
 **Video source detected again** means a missing source is back in the
 device list. Check for a moving picture at the receiver. The stream can
 still be on black standby. See [capture events](apps/backend/docs/agents/capture-events.md).
-
-**Support bundle backend [EXISTS].** Authenticated local clients can preview a
-manifest and download a bounded, redacted support bundle. Privacy validation
-finishes before a download ticket is issued; a secret colliding with structured
-metadata refuses the operation. This reduces sensitive data without guaranteeing
-an anonymous file. See the
-[bundle contract](apps/backend/docs/agents/device-log-bundle.md).
-
-**Boot version context [EXISTS].** After revisions initialize, the backend records
-one structured `device started` line with the running versions, journal boot ID,
-OS image, active slot and board. Optional unreadable sources remain null; RAUC
-does not block startup. See the
-[version contract](apps/backend/docs/agents/a-version-an-operator-reads-must-be-a-live-read.md#boot-version-context-exists).
-
-**Journal conformance [EXISTS].** `bun run test:journal-conformance` checks
-real systemd 257 journal behavior in disposable Debian trixie containers.
-Docker and a local `debian:trixie` image are required. The Build Check workflow
-runs the suite on code changes and includes its result in the required summary.
-See the [harness contract](apps/backend/test-harness/journal-conformance/README.md).
 
 **Streaming settings RPC [EXISTS].** Settings clients can save the producer's
 balancer selection or clear a saved codec with `video_codec: null` for the next
@@ -89,6 +119,52 @@ Start sends neither a device nor an audio mode. That differs from choosing
 without a camera mic. See the
 [Auto audio contract](apps/backend/docs/agents/auto-audio-same-physical-device-only.md).
 
+### Updates and recovery
+
+Read [update eligibility](docs/DEVICE-UPDATES.md#d8-stream-admission) and [known gaps](docs/agents/the-device-update-system.md) before changing admission. An enabled Start is not permission to interrupt a commit. The legacy Packages path lacks orchestrator admission and cellular gates. A scoped refusal never retries legacy; an older backend can ignore scope. Reload a mismatched tab. Check [kernel staging](docs/DEVICE-UPDATES.md#kernel-contract-partial----backend-host-proof) separately from the [mocked dialog](docs/DEVICE-UPDATES.md#kernel-update-dialog-exists----browser-tested). Neither proves physical rollback.
+
+Wire success does not prove a new backend is running. During pending-success maintenance avoid Check and Install, preserve evidence and repair storage before restarting. See [package and slot recovery](docs/UPDATE-RECOVERY.md), [OS staging limits](docs/UPDATE-RECOVERY.md#os-staging-recovery-partial--fixture-proven-board-re-drill-owed) and [notice limits](docs/DEVICE-UPDATES.md#notifications).
+
+Add-on mutations preserve request-owned process-group evidence even when Bun loses
+the spawn handle: a checked Bash launcher records its identity before helper exec,
+and recovery probes that group before descriptor jobs. Normal handles never read
+the per-request `/run` file; unreadable/invalid identity remains unknown. This is
+host-tested, not installed qualification. See [launcher contract and limits](docs/agents/add-on-subsystem.md).
+
+### Access and diagnostics
+
+See [sign-in draft lifetime](docs/agents/auth-state-connection-store-consolidation.md#sign-in-interaction-lifetime-exists), [device logs](apps/backend/docs/agents/device-logs.md), [journal readers](apps/backend/docs/agents/device-journal-reader.md) and the [System Logs view](apps/frontend/docs/agents/system-logs-view.md#7-code-map-exists).
+
+**Events [EXISTS].** If a gap appears while you browse older events and
+Retry is shown, the new-event count is a lower bound or unknown until
+the missing events are accounted for.
+
+**Full log files [EXISTS].** If the browser cannot start a full log download,
+System Logs offers Retry for that log. Retry fetches it again.
+After a reconnect, the System Logs boot list refreshes so **Running now**
+matches the device's current boot. See the [System Logs contract](apps/frontend/docs/agents/system-logs-view.md).
+
+**Support bundle backend [EXISTS].** Authenticated local clients can preview a
+manifest and download a bounded, redacted support bundle. Privacy validation
+finishes before a download ticket is issued; a secret colliding with structured
+metadata refuses the operation. This reduces sensitive data without guaranteeing
+an anonymous file. See the
+[bundle contract](apps/backend/docs/agents/device-log-bundle.md).
+
+**Boot version context [EXISTS].** After revisions initialize, the backend records
+one structured `device started` line with the running versions, journal boot ID,
+OS image, active slot and board. Optional unreadable sources remain null; RAUC
+does not block startup. See the
+[version contract](apps/backend/docs/agents/a-version-an-operator-reads-must-be-a-live-read.md#boot-version-context-exists).
+
+### Network and navigation
+
+**Modem configuration acknowledgement [EXISTS; host-tested].** Automatic APN,
+credentials and operator selection are normalized before NetworkManager writes.
+`modems.configure.applied` reports the saved values, including automatic APN
+disabled by the device capability gate. See the
+[modem save contract](apps/backend/docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md#applied-configuration-receipts-exists).
+
 **Destination navigation [EXISTS].** The desktop rail and mobile dock accept
 successive destinations without a wall-clock throttle, including in e-ink mode.
 The navigation store still ignores the current destination and blocks active
@@ -117,434 +193,8 @@ See [the additive protocol contract](docs/WIFI-INCARNATION-PROTOCOL.md).
 The [frontend binding contract](docs/HOTSPOT-DRAFT-BINDING.md) includes
 compatibility limits and the EN/es-419 release documentation handoff.
 
-Frontend stream recovery carries status request-dispatch and browser-receipt
-provenance separately. Earlier requests cannot confirm later Stop claims or
-overwrite newer stream-fact observations; a superseded pull allows one bounded
-fresh read. Only `is_streaming`, `stream_lifecycle` and unclassified field names
-advance that horizon. Unrelated snapshot fields merge independently, preserving
-newer pushes carrying the same field instead of discarding the whole answer.
-Both watchdogs are action-lifetime fenced, so a completed cycle cannot stop or
-revert a later session. These are host carrier proofs, not browser or board
-qualification. See [START-LIFECYCLE](docs/START-LIFECYCLE.md).
-
-Backend launch retirement [PARTIAL, host tested]. A cancelled Start can
-return before the sender or its reservation is gone. Until cleanup and a
-fresh engine read prove vacancy, the device keeps Start, modem mutation
-and update admission closed. On an engine that negotiated scoped Start, late
-cleanup targets only its own attempt, so it cannot stop a replacement. An
-unscoped Start with an unclear outcome can trigger a device-wide Stop that
-can end a different stream on the same engine. On a fresh connection,
-automatic rollback requires matching engine instance IDs. If either ID is
-missing or they differ, CeraUI keeps protection and checks the engine's state instead.
-No such Stop is sent if the Start was never dispatched.
-This also covers adapters opened before sender startup, including during
-automatic restoration and its primary-only fallback. The evidence survives a
-CeraUI restart, so restarting CeraUI does not lift the hold. See
-[the restart hold](docs/START-LIFECYCLE.md#launch-record-and-restart-hold-exists-host-tested).
-
-Automatic start waits [EXISTS, host tested]. Autostart and restoration wait
-through modem recovery, then check everything again before launching. The Live
-page offers Stop during that wait. When nothing else blocks a Start, its footer
-shows the waiting title instead of "Ready to go live" and manual Start stays
-enabled; a genuine blocker still wins. A blocked modem still refuses the Start.
-See
-[dispatch checks](docs/START-LIFECYCLE.md#dispatch-checks-and-automatic-waits-exists-host-tested).
-
-If a current Start watchdog exhausts its bounded evidence, the existing
-unconfirmed-state band offers the operator's Stop instead of leaving only
-disabled “Starting…”. Its generation-owned unknown record survives navigation
-and reconnect; only later admissible live/idle facts or that owner's acknowledged
-Stop clear it and matching Start optimism. The latest Stop owner's acknowledgement
-also settles its captured, still-current starting attempt **before** recovery
-exhausts, revoking the pending watchdog; an old owner or Start generation cannot
-settle a newer attempt. Operation confirmation still needs a post-press idle
-lifecycle. No automatic Stop or backend lifecycle
-is invented. Fields classified unrelated here are **unrelated to stream
-settlement**, not every decision (`updating` still gates power; `network_ingest`
-still gates Start configuration). Browser scheduling and incidence of the complete
-lost-confirmation transcript against the integrated backend/engine remain UNKNOWN.
-
-The latest Stop owner's acknowledgement revokes its captured Start whether or not
-an admissible settlement already closed the Stop claim. An idle that confirms the
-Stop operation does not by itself end the acknowledged Start before recovery;
-the explicit acknowledgement does. Failed Stop and pre-record boolean-only false
-do not revoke it; post-record admissible facts still settle UNKNOWN. The band's
-Stop remains the escape. The 36-cell real-socket permutation matrix in
-`LiveView.real-socket-stop.test.ts` owns this contract, with no automatic Stops.
-
-A dispatched Start's 75-second reply timeout no longer grants a blind retry or
-cancels its 90-second recovery watchdog. It follows the existing lost-reply path:
-fresh facts settle the same generation, otherwise bounded recovery exposes UNKNOWN
-with the operator's Stop. Proven non-dispatch and typed negative Start results
-still revert. The real-carrier matrix adds the timeout dimension without changing
-its acknowledged-Start contract; browser/engine incidence remains unqualified.
-
-If the video input changes during Start, CeraUI can try once more after it
-confirms the previous launch has ended and the engine is idle. Stop cancels
-the retry. If the input changes again, check the camera and cable before
-starting again.
-
-**Device updates [EXISTS].** The update orchestrator checks for package and
-system updates on a schedule alongside the older package-update RPC path. It
-automatically installs while idle, and
-allows operator actions to bypass that idle wait. Stream/update admission:
-[D8 detail](docs/DEVICE-UPDATES.md#d8-stream-admission) and
-[D8 Known gaps](docs/agents/the-device-update-system.md).
-Settings → Software Updates shows packages,
-system image, slots, automation (auto toggles, schedule window, channel),
-cellular allowances with per-candidate approval, and the update connection.
-Download consent is stored separately from older check-only preferences, so an
-old UI save after rollback cannot grant OS/kernel downloads over cellular. A
-successful download-consent revocation also holds queued downloads before they
-start, including across asynchronous preparation. A
-busy update shows an app-wide badge, and the Live cockpit warns before Go Live;
-Start stays enabled because the device decides admission. Implementation
-reference: [device updates](docs/DEVICE-UPDATES.md).
-
-**Kernel-only backend [PARTIAL; host-tested, device drill owed].** Images declaring
-`kernel-apt-stage` can discover authenticated CeraLive kernel records independently
-of the running kernel freeze, download exactly bound bytes, and stage through a
-PID-1-owned shared flock into the inactive slot. State files report success or
-rollback; signed OS kernel sidecars prevent a later OS update from downgrading
-the running kernel. On capable images, Software Updates shows a Kernel section
-with versions, progress, idle-restart staging and success/rollback reasons.
-Its scoped install action uses the shared action feedback; devices without
-`kernel-apt-stage` show no kernel item. This UI is browser-tested with mocked
-RPC states, not qualified against device-side producers or physical rollback.
-See the [kernel contract](docs/DEVICE-UPDATES.md#kernel-contract-partial----backend-host-proof).
-
-The Packages **Update** button [EXISTS; host-tested, board proof owed] uses a
-package-only orchestrator scope when the current link confirms a capable image
-with `apt-all-packages` and the phase is `available` or `awaiting-idle`, sharing
-tracked feedback and the installed notice. A scoped refusal never retries the
-older RPC. Installation and its confirmation stay disabled until the current
-capability read answers, and on capable images until a phase is received; a
-failed read uses the existing details Retry. Settings/details reads do not hold
-that authority, and an in-flight re-read retains the section layout without
-retaining install permission. Close or link loss revokes that permission too.
-Explicit legacy mode, capable images in any other known phase (including
-`idle`, `os-available`, `failed` and `quarantined`), and capable declarations
-without the APT feature retain `system.startUpdate` exactly as before. This is
-the documented D8/D478 residual, not tracked admission: the Packages section's
-legacy Check → Update flow still works with automatic package updates off, but
-these legacy calls do not inform the orchestrator or apply its cellular gate.
-An older backend that already has the orchestrator instead ignores
-the scoped input and runs it unscoped, equivalent to **Install now**. A stale
-newer cached tab against that older backend is a mixed-version window; reload so
-the device serves its matching frontend. If a scoped refusal leaves the call's
-own `awaiting-idle` transition in place, intended **install when idle** behavior
-installs packages at the next eligible idle, non-streaming window even with
-`packagesAuto=false`, subject to the normal capability, admission and cellular gates.
-The operator can retry Update when not streaming or let that scheduled install
-run; no cancellation control is claimed. Unscoped **Install now** is unchanged;
-board proof of this routing remains owed. See the same update contract for the
-remaining D8 limits.
-
-**Update notices [EXISTS; host-tested, board qualification owed].** Independent
-observers provide durable public-certificate expiry warnings (90/30/7 days and
-expired) and attempt-keyed download-hold notices for genuine D8 interruptions.
-Settings → Software Updates → Update connection shows the device's credential
-verdict and public expiry date when supplied; older backends omit the row.
-Neither notice family changes update or stream admission. Credential dates do
-not prove mTLS acceptance, and a hold does not prove a stream started or traffic
-stopped. Hold intents retain the documented pre-ledger crash-loss window, not
-exactly-once delivery. See [notice contracts and limits](docs/DEVICE-UPDATES.md#notifications).
-
-**What today's images can use [PARTIAL].** Every image shipping today is a
-legacy image: it keeps the 15-package update roster, and the dialog states which
-sections it cannot back instead of hiding them. Updating every package by origin,
-signed system-image updates and the slot mirror are implemented but need image
-capabilities no released image declares yet. System-image updates additionally
-need an `/etc/ceralive/os-release-version` stamp, so current boards refuse them.
-The origin-classification and detached-unit identity fixes were exercised on
-bench-enabled Rock 5B+ and Orange Pi 5+ boards; packages installed, but both
-successful installs left sticky `failed / commit_unit_absent_on_resume` because
-the backend exited before recording the orchestrator's success transition.
-This branch now persists `restarting-services` before exiting after an
-orchestrator-owned capable install, without guessing success on an uncertain
-resume or changing legacy-image behaviour. The fixed build has **not** been
-re-proven on a board; the OS/slot flows are not qualified by these installs.
-See also [update recovery](docs/UPDATE-RECOVERY.md).
-
-OS-download cancellation retains its nonblocking stream-start path and now
-confirms the same stopping RAUC process before detached NBD socket release at
-T+3 s, with SIGKILL only as a T+8 s last resort. SIGKILL alone did not shorten
-the measured kernel-NBD wedge; the manual socket-release experiments motivate
-this implementation, not qualify it. The packaged automatic path still needs
-the board re-drill; strict update settlement proof is unchanged. See
-[the escalation contract](docs/UPDATE-RECOVERY.md#detached-rauc-termination-escalation-partial).
-
-A matching slot-mirror receipt proves a past copy, not that a later failed OS
-install left it intact. The idle gate now rechecks bounded RAUC target-health
-evidence and restores a bad inactive slot even when the running package hash is
-unchanged. Pending OS installs remain protected. This repair is host-tested;
-the exact-head hardware fallback/restoration drill remains owed.
-
-Interrupted package failures can now return to idle after fresh unit/process/lock/
-dpkg evidence proves consistency and recorded attempt provenance proves a reboot
-or slot change. Package recovery now holds the four standard APT/dpkg fcntl lock
-inodes through evidence collection and recovered-state publication, excluding
-ordinary external writers; any nonempty audit stderr also refuses recovery.
-The pipe-owned holder calls fcntl through inline Perl on Linux little-endian
-x86_64/aarch64 LP64, independently of util-linux locking options. A 30-second
-read-only collection budget refuses late evidence without unlocking underneath
-cleanup/publication; holder loss after pending cleanup still refuses recovery.
-Missing historical provenance remains operator-only. A recorded
-mirror failure needs a later matching receipt, clean unit and both slots good. A
-mirror cut off by a power loss is retried by itself after 15 minutes, doubling to
-6 hours if it keeps being cut off; every mirror safety check still applies, and
-no update is checked for or installed, by the package button either, until the
-spare slot is repaired. **Check for updates** copies again at once.
-Neither recovery path replays old work or calls an uncertain install successful; each
-persists a recovered-notice intent. These are host proofs, not both-board crash
-or power-loss qualification; see the same recovery contract.
-
-Add-on mutations preserve request-owned process-group evidence even when Bun loses
-the spawn handle: a checked Bash launcher records its identity before helper exec,
-and recovery probes that group before descriptor jobs. Normal handles never read
-the per-request `/run` file; unreadable/invalid identity remains unknown. This is
-host-tested, not installed qualification. See [launcher contract and limits](docs/agents/add-on-subsystem.md).
-
-Tracked package recovery reserves exit authority for both committing and
-downloading snapshots. Owned wire `success` precedes restart-permission checking,
-so it does not prove a new backend is running. If durable success cannot be written,
-new packages stay installed while the old backend runs; the error log and latched
-`update-orchestrator-maintenance` health flag identify that condition. A separate
-pending-success fence blocks new scheduler and legacy command/channel submissions,
-including admitted continuations at their post-await boundaries, while ticks
-retry the successful snapshot under CONTROL. Already-submitted work is not cancelled.
-Ticks service independent snapshot and intent/witness recovery before package replay,
-so package priority cannot starve the recovery it needs. Both startup-tail snapshot/
-package-completion observation orders are host-tested, not board-qualified.
-Manual readiness requires valid startup and both OS/package durability; D8 uses its
-existing update-in-progress refusal. A readable renamed success after failed directory
-sync still requires successful re-persistence. Persistent drift escalates to local
-maintenance without clearing the fence. Only authoritative success persistence
-restores normal restart authority; no maintenance clear API is added.
-Avoid Check AND Install, preserve agent/plan/unit/output evidence and repair
-storage/ownership while alive. An accepted legacy Check clears retained wire success
-outside the fence. Terminal startup refusal by itself still leaves legacy RPCs and
-independent periodic callers active. Restart only after a positive safe baseline;
-hardware, power-loss and rendered maintenance feedback remain unqualified. Full
-[owner-decision inventory](docs/UPDATE-RECOVERY.md#owner-decision-pending-package-success-and-the-old-running-backend).
-
-OS receipt publication is not final release success: pending producers cannot
-arm activation, and a matching unsafe release failure stays terminal without
-deleting the receipt. Invalid recovery metadata also stays terminal on startup
-instead of clearing an earlier failure. Manual confirmation is limited to settled,
-typed unsafe OS outcomes with positive proof. These repairs are hermetically
-tested; the updated candidate still needs independent review and a board re-drill.
-
-Admission observation is bounded to a fail-closed 10-second refusal, not a writer
-deadline. Orphan settlement parses systemd absence by property, and a configured
-NBD device cannot lose its recorded ownership merely because its creator PID was
-reused. These safety repairs likewise remain hardware-unqualified.
-An admission refusal now names its first failing predicate and, when observation
-itself stopped, bounded boundary/class/code diagnostics without arbitrary exception
-messages or changing admission. Receipt retirement requires persisted CONTROL
-authority and a new receipt's installed-image binding to the healthy booted rootfs,
-in addition to version equality. Legacy receipts (including HISTORICAL Rock `.64` and
-the CURRENT prior-boot `.70` from bench build `1f6a990e`) stay
-intact. A renamed receipt with failed directory fsync is reported as durability
-pending and its acknowledgement retries. A successful tombstone acknowledgement
-is cached by full file identity for this process only; unchanged ticks avoid
-CONTROL/fsync, changes/failures retry, and a new process acknowledges again.
-Marker read errors never imply absence.
-Judgment carries the read-time inode/metadata/hash identity, while cooperative
-publication, arming and rebinding share CONTROL. Rename is not compare-and-swap
-against privileged writers ignoring that lease. Production publication uses
-`commitStagedManifest` through the leased stage callback, rebinding uses
-`rebindStagedReceipt` through leased runtime reconciliation, and retry uses the
-same leased stage entry. Low-level `saveStagedManifest` itself requires no lease.
-The image's `ceralive-rauc-activate.sh --arm/--stop` takes its own activation
-flock, not CONTROL; privileged/manual or surviving helper effects can bypass
-cooperative exclusion. ExecStop deliberately stays CONTROL-independent.
-New never-launched jobs/witnesses
-record the pre-existing receipt baseline: an unchanged stale receipt is preserved
-without obstructing safe retry, but new/changed receipts still veto. Legacy records
-retain their presence veto; a both-slots-good unsafe failure without a matching
-completed never-launched witness still stays failed (HISTORICAL failed `.68`, not
-the current Rock state). The supplied CURRENT Rock state is booted `2026.10.70`,
-both slots good, agent idle: the unbound legacy receipt is inert and the next
-Check → stage → install → staged → armed flow is unobstructed in the oracle's
-host repro. Accepted D154 residuals are privileged arming bypass and forward-only
-strict schema-1 compatibility: older unreleased intermediates reject
-`receiptBaseline`; bench rollback requires clearing stage job/witness records.
-`2026.9.5`, published on 2026-10-20, is the first orchestrator release. These are host proofs, not
-board qualification. See [OS staging recovery](docs/UPDATE-RECOVERY.md#os-staging-recovery-partial--fixture-proven-board-re-drill-owed).
-
-Idle RAUC status helpers no longer make a single extra-member census a terminal
-stage refusal: admission waits for fresh strict proof within a short prelaunch
-bound or the settled pair's remaining recovery budget. Recovery starts that one
-360-second monotonic budget before restart submission; retry and release cannot
-renew it. No process role is whitelisted, and successful-but-unpublished installs
-cannot restage. Ownership, cancellation, candidate/transport freshness and final
-clocks remain fenced. Startup/orphan post-cleanup proofs use the same bounded
-seam. Captured-stat and killed-process host tests are not a qualification of the
-shipped guardian or either board; both-board failover/status-pressure re-drills
-remain owed. Persisted formats and the D154 residuals above are unchanged.
-Positive CLI exit is retained independently of cancellation/output drainage;
-the matching runtime attempt settles unpublished success unsafe even after D8
-returns to the offer. Final safety observation follows awaited preparation, and
-proof I/O shares the remaining deadline with expired captures invalidated.
-Optional diagnostics precede a final unit/process/resource fence; census drift
-returns no snapshot and permits only bounded fresh re-observation. Command,
-parsing, timeout and unit-identity failures remain terminal unknown; only an
-identical clean census pair can authorize dispatch. Persisted formats are unchanged.
-Simultaneous census drift cannot mask failed/malformed Operation or unavailable
-health/boot/slot evidence: the drift retry marker requires valid non-census
-predicates, and the changed pair still returns no snapshot.
-Positive CLI success dominates transfer failure, with a runner-level replay veto.
-Outer recovery, publication and release ports spend the same remaining deadline;
-late callbacks cannot grant publication or release. No awaited preparation remains
-between final safety observation and dispatch, but synchronous persistence and
-external process changes still leave a non-atomic gap. These are host-tested
-safety repairs, not a new board qualification or a change to D154.
-Retained-pin drainage now uses the reconciler's active budget and CONTROL lease,
-with read-only capture after ownership preparation. OS routing teardown and sweep
-check that lifetime before every new command and bound each wait by its remainder;
-already-submitted I/O cannot be revoked. Ordinary routing policy is unchanged.
-Quiet startup with no job, guardian or private directory uses a single 10-second
-CONTROL-fenced reconciliation budget for orphan inspection and stale-rule sweep.
-The same lifetime is checked immediately before opening admission; timeout or
-lease loss stays unsafe. Real-flock host regressions preserve normal cleanup,
-but do not qualify board routing or a real OS installation.
-
-Stage-refusal summary logs now distinguish the first admission,
-runner or settlement/startup proof failure, retaining bounded stage/errno detail
-and wait counts where known. This is diagnostic context, not a cause proof or
-board qualification; stored formats, wire schemas and safety policy are unchanged.
-See [self-describing refusals](docs/UPDATE-RECOVERY.md#os-staging-recovery-partial--fixture-proven-board-re-drill-owed).
-
-Stored update authority now refuses symlink ancestors, invalid encoding,
-oversize records and duplicate JSON members without replacing the evidence.
-Contradictory unit rows cannot authorize download clearance or D8 stop, and
-optional diagnostic getter faults cannot replace the original refusal. These
-are host boundary proofs, not board qualification; see
-[strict stored authority](docs/UPDATE-RECOVERY.md#strict-stored-authority).
-
-The metadata exception is deliberately narrower than those authority rules:
-slot-sync accepts a regular `/etc/os-release` or its exact standard link to
-`/usr/lib/os-release`, whose target is still read strictly. Present invalid idle
-state remains `awaiting-idle` with `activity-unknown`, never automatic install
-permission. The config, modem, token, add-on and shaper authority sweep is
-host-tested; installed layouts on both boards remain unknown in this fix.
-See [metadata and idle boundaries](docs/UPDATE-RECOVERY.md#metadata-and-idle-boundaries).
-
-A present unreadable capability declaration is an unknown install regime, never
-legacy permission. Package exit status and text identity also require complete,
-unambiguous evidence before success or cleanup; see
-[capability and terminal evidence](docs/UPDATE-RECOVERY.md#capability-regime-and-terminal-package-evidence).
-
-OS-stage reads treat ENOENT/ESRCH on vanished enumerated tasks as absence, never
-cached identity. Other errno and malformed-identity failures remain unknown;
-non-process paths gain no ESRCH exemption. Held-open real-kernel and default-reader
-host tests cover that errno class, not every helper-churn refusal or either board.
-See [unchanged residuals](docs/UPDATE-RECOVERY.md#vanished-task-errno-residuals).
-
-State-side unlaunched OS settlement requires a private completed witness matching
-the persisted attempt, signed candidate and current boot, plus fresh readiness.
-It returns to operator retry without counting an already-counted failure twice.
-Legacy D8 records without attempt provenance remain unsafe. A strict private
-two-phase attempt intent additionally covers pre-effect publication
-rollback: exact publishing authority plus positive no-producer proof restores the
-pre-state across a restart without inventing a failed round. Launching/missing-intent
-staging keeps the existing unsafe policy. See the [intent recovery table](docs/UPDATE-RECOVERY.md#durable-os-attempt-intent-partial--host-crash-point-proof-board-power-loss-proof-owed).
-Guard/state integration
-is implemented and fixture-tested; board qualification is owed.
-Valid stale launching intent cannot hold a cleared or superseding attempt hostage:
-it is retired only under ownership absence. A failed retirement leaves admission
-closed behind logged cleanup retry, without replacing the producer's outcome.
-Settlement and
-new-attempt admission share the control lease and recheck authoritative state;
-that lease is acquired regardless of device detection or development/mock settings;
-pending durability keeps admission closed. Startup restores missing recovery
-notices without replay churn. See [witness recovery](docs/UPDATE-RECOVERY.md#unlaunched-settlement-witness-partial).
-
-A root-only, local `.deb` maintenance executable now implements the narrow
-cross-slot unresolved-commit adjudication. It cannot be invoked through the UI
-or remote control and requires the backend inactive/effectively masked; its plan-
-bearing receipt is durable before clearance. The unprivileged test suite covers
-the decision/crash path; real root/systemd/APT board proof remains owed. See
-[the recovery contract](docs/UPDATE-RECOVERY.md) before any maintenance window.
-
-The OS channel reader now selects the Orange Pi product channel from its exact
-physical RAUC compatible without changing the compatible used for signed-pointer
-validation. The currently published Orange Pi drill pointer still needs its
-publisher-side correction, and the fixed CeraUI binary has not been deployed;
-this is not permission to stage that image. See [device updates](docs/DEVICE-UPDATES.md).
-An unpublished stable/beta channel no longer makes a healthy, TLS-verified link
-look captive or offline: the OS check reports no candidate instead. This
-correction is not yet board-proven on the fixed build.
-
-Recorded OS rollback notices now rehydrate from quarantine on backend startup.
-The existing dismissal store remembers the exact failed version across restarts,
-without ordinary notice churn evicting that acknowledgement. These host-tested
-notice repairs are not a new board qualification; see [update recovery](docs/UPDATE-RECOVERY.md).
-Replayed OS pointers already in exact-version quarantine keep their failed-check
-and installation refusal, but no longer repeat the redundant replay warning.
-Unreadable dismissal preferences now defer keyed notices at the shared publication
-boundary without aborting update transitions or stranding Go Live. The root NBD
-helper has fixed paths and checks the opened block-device identity before release;
-host refusal and helper-only packaging tests do not qualify the hardened bytes on
-a board. See the same recovery contract for scope and remaining drills.
-
 Generic raw capture inputs now have an honest, non-streamable **Raw video** row
 rather than a false Cam Link identity. Both consumers use `@ceraui/cerastream`; see [publication and rollout](docs/RAW-CAPTURE-CLASSIFICATION.md).
-
-[![CI](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/build-check.yml)
-[![Release](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml/badge.svg)](https://github.com/CERALIVE/CeraUI/actions/workflows/publish-release.yml)
-
-Build Check and Publish Release use the same [parallel test jobs](.github/workflows/shared-tests.yml),
-including four frontend shards and a merged report. See [release gates](docs/agents/release-ci-rules.md).
-
-Build Check includes a path-filtered visual subset in a digest-pinned container.
-See [Visual CI](docs/VISUAL-CI.md) for its scope and baseline recording procedure.
-The eight functional E2E lanes verify complete test membership; see
-[E2E CI](docs/E2E-CI.md) for recovery and cost calibration.
-
-Web-based control interface for live video streaming with cellular bonding. Built with Svelte 5 (frontend) and Bun (backend).
-
-## Quick Start
-
-Use Bun **1.5.0**, matching `.bun-version`, `packageManager`, `mise.toml` and CI.
-
-```bash
-bun install
-bun run dev
-```
-
-Opens at `http://localhost:6173`. Backend runs on port 3002.
-
-## Project Structure
-
-```
-CeraUI/
-├── apps/
-│   ├── frontend/     # Svelte 5 PWA
-│   └── backend/      # Bun/TypeScript server
-├── packages/
-│   ├── cerastream/   # @ceraui/cerastream private workspace IPC client
-│   ├── rpc/          # Shared RPC schemas + validation constants
-│   └── i18n/         # Internationalization (10 languages)
-└── docs/             # Documentation
-```
-
-## Features
-
-### 3-Destination Navigation
-
-The app is organized into three primary destinations:
-
-- **Live**: a unified device-first source list leads the destination: every capture device, built-in pipeline, test pattern, and LAN network-ingest (RTMP/SRT) slot renders as one picker. The Audio card includes "Codec & delay" alongside source selection and, on supported engines, a mixer. Below it, a "Stream setup" card shows three always-visible readiness rows (Encoder, Destination, Network; no collapse, no ready bar) each fusing a state dot with its config summary and a one-tap edit/fix affordance, plus the Start control. Pick a source, adjust encoder/server settings, and go live. While streaming, the view switches to a live cockpit: telemetry strip, bitrate hot-adjust, per-link ingest stats, and Stop. A persistent HUD bar shows four at-a-glance facts (live/idle/unknown/offline state, health verdict, bitrate, SoC temperature) across all destinations, with per-link signal detail and full telemetry available in an expanded sheet.
-- **Network** — connectivity overview. Bonded link status, WiFi networks (connect/disconnect/forget), cellular modems (APN, roaming, network type), Ethernet interfaces, hotspot configuration, and provider-aware Bluetooth controls. PipeWire images never try to start the retired BlueALSA unit, and a connected Bluetooth microphone is offered only when the installed provider agrees with the selected audio backend. Newly attached cellular hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence retains a non-actionable “Not controllable” row; descriptor-only guesses disappear and stay retired while attached, including across monitor restarts. Bluetooth descriptors never qualify by shape alone: wireless admission requires the full RNDIS triplet `e00103`, and `ID_MM_DEVICE_IGNORE=1` always excludes the device. Successful SIM PIN, PUK, and PIN2 unlocks update the affected modem row immediately over the existing push channel, without a page reload. Calm info/warning bands surface interface-topology issues without ever blocking a connection: a same-subnet notice when two bonded links deliberately share a subnet (normal for policy-routed bonding), and a policy-route warning if a bonded WiFi/modem link is missing its expected routing table.
-- **Settings**: system and device configuration. All actions open focused dialogs: cloud remote, LAN password, SSH, logs, software updates, power, version info, and per-protocol network-ingest (RTMP/SRT) enable/disable. [Software Updates](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists) groups system and kernel checks in the footer and keeps package refresh separate. Preflight refusals report their reason and clear the progress overlay. The post-acceptance silent-return gap is recorded in [D8 Known gaps](docs/agents/the-device-update-system.md), item (c).
-
-A dev-only DevTools destination is available in development builds.
-
-The SSH-at-boot choice is stored in the existing device config and restored on
-each OS slot after password sync. Temporary Start/Stop remains independent.
-See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ssh-boot-persistence-is-a-second-axis-not-a-side-effect-exists).
 
 ### Other Highlights
 
@@ -655,6 +305,29 @@ See the [SSH persistence contract](apps/backend/docs/agents/dev-mock-seams.md#ss
 
 ## Development
 
+Use a separate disposable checkout without personal backend data. The host visual helper overwrites `apps/backend/setup.json`, `config.json`, `auth_tokens.json` and `.e2e-auth-token` in that directory without restoring them, even when snapshot updates are off.
+
+From the checkout root, `bun run lint` includes type checks. Select `bun run --filter frontend test` for Vitest and hardware preflight or `bun run --filter backend test` for the backend in an isolated full checkout. See [backend test prerequisites](apps/backend/README.md#tests). `bun run test` covers all workspaces. Use `bun run check:tech-debt` for the debt register and `bun run test:e2e` for functional browser tests. Read [Visual CI](docs/VISUAL-CI.md) before comparing or recording screenshots.
+
+**Visual gates [EXISTS].** `bun run test:e2e:visual` compares host-owned visual
+specs. `bun run test:e2e:visual:container` compares the six container-owned files
+in the workflow's pinned image. Both are needed for complete local visual
+coverage; setup and environment limits are in [Visual CI](docs/VISUAL-CI.md).
+
+Build Check and Publish Release use the same [parallel test jobs](.github/workflows/shared-tests.yml),
+including four frontend shards and a merged report. See [release gates](docs/agents/release-ci-rules.md).
+
+Build Check includes a path-filtered visual subset in a digest-pinned container.
+See [Visual CI](docs/VISUAL-CI.md) for its scope and baseline recording procedure.
+The eight functional E2E lanes verify complete test membership; see
+[E2E CI](docs/E2E-CI.md) for recovery and cost calibration.
+
+**Journal conformance [EXISTS].** `bun run test:journal-conformance` checks
+real systemd 257 journal behavior in disposable Debian trixie containers.
+Docker and a local `debian:trixie` image are required. The Build Check workflow
+runs the suite on code changes and includes its result in the required summary.
+See the [harness contract](apps/backend/test-harness/journal-conformance/README.md).
+
 **Hardware-preflight tests [EXISTS].** `bun run --filter frontend test:hardware-preflight`
 checks prerequisite refusals and stale-artifact cleanup without contacting hardware.
 Each Playwright subprocess has a 60-second timeout, with a longer explicit test
@@ -674,8 +347,8 @@ mismatch.
 
 ### Mock Scenarios
 
-Development mode includes hardware mocking. All mock state is Zod-validated at startup
-and can be reset between tests via `resetMockState()`.
+Complete [setup and sender checks](#quick-start) first. Choose one command from the checkout root. The [mock subsystem](docs/agents/mock-subsystem.md) validates fixtures with Zod at startup
+and resets between tests on request via `resetMockState()`.
 
 Mock modems identify their own USB-network interfaces with `usb_modem_net`, so
 Network lists each under Cellular once its roster row claims the interface.
@@ -693,9 +366,10 @@ MOCK_SCENARIO=streaming-active bun run dev  # Override inline
 
 | Scenario | Modems | WiFi | Streaming |
 |----------|--------|------|-----------|
-| `multi-modem-wifi` | 3 (5G/4G/3G) | Yes | Idle — Bluetooth on with nothing paired yet |
+| `multi-modem-wifi` | 3 | Yes | Idle — Bluetooth on with nothing paired yet |
 | `single-modem` | 1 | No | Idle |
-| `streaming-active` | 3 | Yes | Active (with live telemetry) |
+| `wifi-limited` | 0 | Yes | Idle, unidentified radio with an active hotspot |
+| `streaming-active` | 2 | Yes | Active (with live telemetry) |
 | `modem-pin-locked` | 2 | No | Idle — modem 0 SIM PIN-locked (fixture PIN `0000`); exercises the SIM unlock/PUK flow |
 | `bt-mic-paired` | 1 | Yes | Idle — Bluetooth on with an HFP mic already paired, trusted and connected (battery 80%) |
 | `caps-full` | 2 | Yes | Idle — full engine caps: H265 + hw accel, audio-capable source, live audio switch, SRT transport |
@@ -729,7 +403,7 @@ inline). See `.env.example` for the full layout.
 
 | Variable | Scope | Home | Dev Default | Description |
 |----------|-------|------|-------------|-------------|
-| `VITE_SOCKET_ENDPOINT` | dev only | `.env.development` | `ws://<page hostname>` | WebSocket endpoint (scheme + host, no port) |
+| `VITE_SOCKET_ENDPOINT` | dev only | `.env.development` | `ws://localhost` | WebSocket endpoint (scheme + host, no port) |
 | `VITE_SOCKET_PORT` | dev only | `.env.development` | `3002` | Backend dev WebSocket port |
 | `MOCK_SCENARIO` | dev only | `.env.development` | `multi-modem-wifi` | Hardware mock scenario |
 | `LOG_LEVEL` | dev + prod | shell / systemd env | _(per-transport default)_ | Override Winston log level for all transports. Dev console default: `info`; prod console: `debug`; file: `debug`. Set to `debug` to enable per-RPC call trace lines. |
@@ -746,6 +420,8 @@ allowances and displaced budgets are recorded in the
 
 ### Debian Package
 
+Packaging is not installation or publication. Check [local prerequisites](docs/BUILD_PIPELINE.md#prerequisites) and the separate [release jobs](docs/BUILD_PIPELINE.md#jobs) first. Select the target architecture; do not run these commands for mock development.
+
 ```bash
 bun run test:release-package-contracts
 BUILD_ARCH=arm64 ./scripts/build/build-debian-package.sh
@@ -755,8 +431,7 @@ BUILD_ARCH=amd64 ./scripts/build/build-debian-package.sh
 Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
-**Release preparation [PARTIAL; not published].** The root `package.json` prepares
-`2026.12.1` for a dispatch in December 2026; re-predict immediately before dispatch.
+**Release preparation [PARTIAL].** Root `package.json` declares `2026.12.2`. This is not evidence of publication. Re-predict immediately before dispatch.
 If the calculated version changes, update the manifest before dispatch.
 The release page shows Debian filename patterns because each build adds its
 UTC timestamp and short commit ID. The dependency list covers the device package.
@@ -812,9 +487,11 @@ Start `release_notes` with the summary, not the version title GitHub already sho
 
 ## Documentation
 
+Update the authoritative guide for every behavior or structure change in the same PR. Review README.md and AGENTS.md and edit only affected claims, navigation or instructions. See [hard rules](AGENTS.md#hard-rules).
+
 | Document | Description |
 |----------|-------------|
-| [LIVE_DEVELOPMENT.md](../LIVE_DEVELOPMENT.md) | Local dev, deploy to device, image build, debugging |
+| [Local development](#quick-start) | Start both apps here. For debugging see [DevTools](apps/frontend/docs/DEVTOOLS.md); [package preparation](#debian-package) is separate from device deployment or image building. |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System overview and data flow diagrams |
 | [BUILD_PIPELINE.md](docs/BUILD_PIPELINE.md) | Build system and CI/CD |
 | [APT_VERSION_CONTROL.md](docs/APT_VERSION_CONTROL.md) | Debian package versioning |
@@ -827,6 +504,8 @@ Start `release_notes` with the summary, not the version title GitHub already sho
 | [apps/frontend/docs/DEVTOOLS.md](apps/frontend/docs/DEVTOOLS.md) | Development tools |
 
 ## Workspace Commands
+
+These change dependencies or remove build outputs and installed modules. They are not setup steps.
 
 ```bash
 bun add [package] --cwd apps/frontend  # Add dependency to frontend

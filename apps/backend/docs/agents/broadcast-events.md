@@ -115,7 +115,7 @@ naming itself, both twins agreeing, the MM-managed data function named after its
 modem), the plain-Ethernet regression lock, the markers-absent fallback proving
 the pre-existing ladder, the `enx`-never-guesses negative, and the record/wire
 half (stamped, omitted, retracted, `iface` still the key). Frontend half:
-`apps/frontend/AGENTS.md` → AN UPLINK ROW NAMES A DEVICE.
+[an uplink row names a device](../../../frontend/docs/agents/rpc-pattern.md#an-uplink-row-names-a-device-above-the-kernel-name-it-answers-to-exists).
 
 The backend pushes typed events to all connected clients via `rpc/events.ts`. Each event type carries a monotonic `seq` counter (`Map<string, number>`) that resets to 0 on server restart.
 
@@ -341,4 +341,3 @@ reloads stay correlated. Do not change `SRTLA_LISTEN_PORT` (9000) without
 updating both the spawn site and the stats-file path.
 
 See [`docs/RPC_COMMUNICATION.md`](../../../../docs/RPC_COMMUNICATION.md) for the full wire-protocol reference.
-

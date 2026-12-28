@@ -375,8 +375,14 @@ bun run test:build-check-shape
 
 ### Prerequisites
 
+Use Node.js 26 and Bun 1.5.0 from the CeraUI checkout root. Debian packaging
+also needs Ruby, its development headers, a C/C++ toolchain and FPM. Use an
+isolated build environment: gem installation changes it and the full build
+replaces `dist/`. Choose one target architecture. Building is not installation
+on a device or publication. See [release jobs](#jobs) for CI requirements.
+
 ```bash
-# Node.js 24
+# Node.js 26
 node --version
 
 # Bun (package manager + backend compilation)

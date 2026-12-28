@@ -297,7 +297,7 @@ The retired id is ALSO published on the wire as `previousIds` on the successor's
 capture row (`captureSourceSchema`, additive-optional), because the engine keeps
 reporting the node it opened at start: without the alias every consumer holding the
 old id resolves to nothing and reports a live device lost. Frontend half:
-`apps/frontend/AGENTS.md` → "Re-enumeration is MOVED, not GONE".
+[re-enumeration is moved, not gone](../../../frontend/docs/agents/conventions.md#conventions).
 
 The audio twin is `reconcileConfiguredAudioIdentity()` (`audio.ts`) — `config.asrc`
 stores a kernel-assigned ALSA card key and the kernel recycles those identically.
@@ -318,4 +318,3 @@ engine probe never masks a removal` + `refreshSourcesForHotplug — a stale
 successful probe never masks the observed set`, which covers the replug-vs-empty-
 probe case, the removal-vs-pre-removal-probe case, metadata preference, the audio
 cache, and both out-of-order fences).
-

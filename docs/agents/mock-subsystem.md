@@ -2,9 +2,10 @@
 
 ## MOCK SUBSYSTEM [EXISTS]
 
-The mock subsystem provides hardware simulation for development and testing. It is
-activated by `MOCK_SCENARIO` env var and gated behind `shouldUseMocks()` — never
-`isDevelopment()` directly. All mock state is owned by `mock-service.ts`.
+`src/main.ts` initializes mocks in development (`NODE_ENV=development` or `MOCK_MODE=true`). `MOCK_SCENARIO` selects a fixture, not permission.
+Gate providers on `shouldUseMocks()` (development and initialized), never `isDevelopment()` alone.
+Power safety checks `isDevelopment()` even before initialization.
+`mock-service.ts` owns mock state. Never use development flags on a device.
 
 **Zod-validated fixtures (`mocks/mock-schemas.ts`):**
 Every shipped fixture in `mock-config.ts` is validated against a Zod schema at
@@ -106,14 +107,13 @@ via `updateMockState` to exercise the health-alert rendering path.
 
 **Scenario-seeded capability profiles (T5):**
 
-Three scenario-seeded `MOCK_SCENARIO` values drive the engine-capability state that
+These scenario-seeded `MOCK_SCENARIO` values drive the engine-capability state that
 `getCapabilities()` serves to the frontend. The mock fetcher drives the fallback
 ladder by what it returns or throws — no direct flag mutation:
 
 - `caps-full` — full engine profile: H265 + hardware accel, audio-capable HDMI
   source, `audio_live_switch` enabled, `transports: ["srtla","srt"]`. Use this to
-  exercise the full Live destination UI (all controls enabled, RIST/SRT transport
-  selector visible).
+  exercise live audio switching and the SRTLA/SRT choices, not RIST.
 - `engine-starting` — mock fetcher throws `CerastreamConnectionError` with an empty
   cache, so `getCapabilities()` returns the minimal safe floor with
   `engineStarting: true`. Simulates the device booting before cerastream is ready.
@@ -247,9 +247,11 @@ through `streaming.setMockDeviceAttached`; no production route is added. Contrac
 | `multi-modem-wifi` | Default: 3 modems + WiFi (multi-modem-wifi) |
 | `single-modem` | 1 modem, no WiFi |
 | `streaming-active` | Active streaming simulation with live telemetry |
+| `wifi-limited` | No modems, unidentified WiFi radio with active hotspot |
+| `pocket3` | Full profile plus Pocket 3 landscape and portrait H.264 |
+| `feed-4x3` | Full profile plus 4:3-only USB camera |
 | `modem-pin-locked` | 2 modems, WiFi off, modem 0 SIM PIN-locked (fixture PIN `0000`) — drives the SIM unlock/PUK flow end-to-end in dev; the `unlockSim`/`unlockSimPuk` RPCs route to the mock SIM state machine |
 | `bt-mic-paired` | Bluetooth on with an HFP mic already paired/trusted/connected (battery 80%) — the steady state a source surface renders. The default `multi-modem-wifi` is the OTHER half: BT on with an empty registry, so the scan → discover → pair flow is what a developer lands on |
 | `caps-full` | Full engine caps: H265 + hw accel, audio-capable source, live audio switch, SRT transport (idle) |
 | `engine-starting` | Engine still booting — minimal safe floor + `engineStarting` flag |
 | `engine-unavailable` | Engine unreachable — cached/minimal snapshot + `engineUnavailable` flag |
-

@@ -2,7 +2,7 @@
 
 ## ROLE IN THE GROUP
 
-Device control plane. Svelte 5 PWA (frontend) + Bun/TypeScript WebSocket-RPC backend. Drives `cerastream` (active engine) and the `srtla` sender (`srtla_send`) at runtime. Produces the `ceraui` .deb for ARM64 and AMD64 device images.
+Device control plane. Svelte 5 PWA (frontend) + Bun/TypeScript WebSocket-RPC backend. Drives `cerastream` (active engine) and the `srtla` sender (`srtla_send`) at runtime. Produces the `ceralive-device` .deb for ARM64 and AMD64 device images.
 
 **Single engine.** cerastream runs separately. Legacy `engine` values in setup.json
 are coerced to `cerastream` with a warning.
@@ -21,4 +21,3 @@ this monorepo as the private workspace package `packages/srtla-send`
 (`@ceraui/srtla-send`, consumed by the backend as `workspace:*`). It is never
 published. The `srtla_send` BINARY remains an external artifact — only its
 TypeScript helper layer moved here.
-

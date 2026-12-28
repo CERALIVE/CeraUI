@@ -23,7 +23,7 @@ mutation-freedom contract; nothing here goes near it.
   `@ceralive/modem-control@1.0.0`, so while `package.json` pinned the `0.2.0`
   floor this module resolved it through a lazy `import()` plus a structural probe
   and answered a typed `usage_policy_unsupported` refusal when the pinned release
-  did not publish it. The pin is now `1.3.0` EXACTLY, so `tsc` and `bun install`
+  did not publish it. The pin is now `1.4.0` EXACTLY, so `tsc` and `bun install`
   answer that at build and install time — both strictly stronger than a
   `typeof === "function"` check, which can only report the gap after a write has
   been attempted. `isUsagePolicySupported()` is therefore constant, and it stays a
@@ -65,4 +65,3 @@ survived a `systemctl restart`. Coverage: `tests/modem-usage-policy.test.ts` (wh
 drives the REAL pinned package throughout, and asserts that the exact pin
 GUARANTEES the write the wire advertises). Frontend half:
 `apps/frontend/src/main/dialogs/modem-usage-policy.ts`.
-

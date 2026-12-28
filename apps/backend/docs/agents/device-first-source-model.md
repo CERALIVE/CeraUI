@@ -134,7 +134,7 @@ Every row is one of four `origin` variants (`capture`/`coarse`/`virtual`/
   selectable, and `resolveSourceRouting` still routes it (a signal can appear at
   any moment). `capabilities.ts` `foldDeviceModes` is untouched — it still drops
   capless devices from `device_modes` for its own consumers. Frontend half:
-  `apps/frontend/AGENTS.md` → "No-signal capture row". Coverage:
+  [no-signal capture row](../../../frontend/docs/agents/conventions.md#conventions). Coverage:
   `tests/devices.test.ts` ("fromEngineDevice — signal verdict", incl. the
   fallback-scan negative) + `tests/sources.test.ts` ("capture signal state").
 - **`getLinkTelemetry` null-on-stop** is a backend-locked contract:
@@ -143,4 +143,3 @@ Every row is one of four `origin` variants (`capture`/`coarse`/`virtual`/
   once (the dedupe cache is deliberately NOT reset in the stop path, so a
   second consecutive `null` tick is suppressed). See `apps/frontend/AGENTS.md`
   → "Telemetry-clears-on-stop" for the matching frontend-side guarantee.
-

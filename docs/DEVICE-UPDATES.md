@@ -260,7 +260,7 @@ the same shared disruptive-action gate as OS staging. Startup preserves these
 states; open kernel phases withhold OS receipt retirement. The backend now
 implements discovery, guarded staging and state-file reconciliation. Phase labels
 and the capability-gated kernel dialog section exist in all ten locales; see
-[the browser-tested UI contract](#kernel-update-dialog-exists--browser-tested).
+[the browser-tested UI contract](#kernel-update-dialog-exists----browser-tested).
 
 `kernel-packages.ts` reads `apt-get indextargets` with only
 `/etc/apt/sources.list.d/ceralive.sources`, requires authenticated CeraLive
@@ -414,8 +414,8 @@ Feature requirements:
 
 A legacy image keeps the exact-name 15-package roster in `package-layer.ts`, its
 `dist-upgrade --assume-no` discovery and its app-only install argv, unchanged.
-Every image shipping today is a legacy image: the current image carrier declares
-`features: []`. The frontend mirrors the split in `updateCapabilityView()`
+At the original bench milestone the shipping carrier declared `features: []`.
+Use the installed declaration, not release age, to decide eligibility. The frontend mirrors the split in `updateCapabilityView()`
 (`apps/frontend/src/lib/updates/update-view.ts`), which states the limit on a
 legacy image instead of hiding sections silently.
 
@@ -506,7 +506,7 @@ Browser scheduling and integrated backend/engine incidence of the full
 lost-confirmation transcript remain UNKNOWN. This recovery wording likewise
 still owes coordinated English/es-419 user-doc publication.
 
-Starting-stream launch limits: root AGENTS.md D8 Known gaps (f).
+Starting a stream is not confirmed idle. See [D8 launch limits (f)](agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial).
 
 ## Settings
 
@@ -811,7 +811,7 @@ The tick runs every 3 s while a phase is active (`downloading`, `committing`,
 | `BACKOFF_BASE_RATE_LIMITED_MS` | 5 min, used when apt's error text names HTTP 429 or 5xx |
 | `BACKOFF_MAX_MS` | 24 h ceiling for both curves |
 
-Scheduled-launch limits: root AGENTS.md D8 Known gaps (b), (f), (g).
+Scheduled installs require both confirmed stream idle and the scheduling wait. See [D8 deferral, stream and pre-unit limits (b), (f), (g)](agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial).
 
 Idle comes from `getIdleStatus()`: 30 minutes since the latest of stream end,
 preview end, start-lease end, last routed remote command and last UI heartbeat,
@@ -841,14 +841,15 @@ link support and host-proof limits are in
 | RPC | Runtime function | Behaviour |
 |---|---|---|
 | `system.checkUpdatesNow` | `checkUpdatesNow()` | Manual discovery; bypasses due time and D7. |
-| `system.installUpdatesNow` | `installUpdatesNow(input?)` | Manual install; bypasses idle. Optional `{scope: "packages"}` restricts admission to package-owned phases. Starting-stream limits: root AGENTS.md D8 Known gaps (f). |
+| `system.installUpdatesNow` | `installUpdatesNow(input?)` | Manual install skips the scheduling wait, not confirmed stream idle. Scope selects packages or kernel. See [D8 launch limits (f)](agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial). |
 | `system.allowCellularOnce` | `allowCellularOnce()` | Records a one-time cellular approval for the named OS candidate. |
 | `system.getUpdateDetails` | `readUpdateDetails()` | Dialog snapshot. |
 
 **Package-labelled manual install [EXISTS; host-tested, board qualification owed].**
-The optional input is a strict object with only `scope?: "packages"`. Absent input
+The optional input is a strict object with one optional field, `scope`, set to
+`"packages"` or `"kernel"`. The kernel scope requests only kernel installation. Absent input
 and `{}` preserve the existing Install now behavior, including OS staging in
-`os-available`; cellular approval still calls that unscoped path. A scoped request
+`os-available`; cellular approval still calls that unscoped path. A package-scoped request
 accepts only `available` or `awaiting-idle`, rechecking authoritative phase,
 streaming and pending durability after awaited preparation. It cannot stage an
 OS image or change automation settings. It uses the existing package launcher,
@@ -953,6 +954,8 @@ throws if a phase is placed in more than one bucket.
 | `committing`, `restarting-services` | **refused** (`update_in_progress`) | none |
 | `downloading` | **refused** on a fresh wire reading of `installing` or `success`, or a positive/fail-closed commit-stage probe; otherwise allowed once the stop call returns | best-effort `systemctl stop` of the detached apt unit, never issued on a refusal; a nonzero exit is logged, not proof of cancellation |
 | `os-staging` | allowed once termination/restart submission returns, not after daemon recovery | cancel the stable attempt signal and move to `os-available` before termination; queue `systemctl restart --no-block rauc.service`; propagate submission errors, but never await daemon recovery or the detached escalation below. The submission fence and interrupted-stage fence remain independent. New OS work requires positive readiness, and cancellation wins over simultaneous link failure or late producer callbacks. |
+| `kernel-downloading` | allowed | request cancellation with `kernelRuntime.cancelDownload()`; not proof the transfer stopped |
+| `kernel-staging` | allowed | continue local staging without cancelling it |
 | `syncing` | allowed | continue locally |
 | every other phase | allowed | none |
 

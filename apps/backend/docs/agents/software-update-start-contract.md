@@ -5,7 +5,7 @@
 This is the launcher the orchestrator's package step calls
 (`startSoftwareUpdate()`), on legacy and `apt-all-packages` images alike.
 
-Post-acceptance limits: root AGENTS.md D8 Known gaps (c).
+Post-acceptance limits: [D8 known gaps, item (c)](../../../../docs/agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial).
 
 - **`apt_update_enabled` defaults to TRUE** (`SETUP_CONFIG_DEFAULTS`,
   `helpers/config-schemas.ts`). Do not treat an absent optional key as disabled.
@@ -17,7 +17,7 @@ Post-acceptance limits: root AGENTS.md D8 Known gaps (c).
   duplicating them is what let a refusal answer `{success:true}`.
 - Latching a declined pre-check would wedge `isUpdating()`. For later latch gaps,
   see "D8 stream/update admission: what it does NOT cover" under Known gaps in
-  the root [`AGENTS.md`](../../AGENTS.md).
+  the [update-system contract](../../../../docs/agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial).
 - **`resetSoftwareUpdateState()`** is a test seam (mirrors the `reset*Runner`
   seams): it drops the in-flight latch and the last terminal outcome. Never call
   it from production code — it would discard a real in-flight update.
