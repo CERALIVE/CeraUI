@@ -20,37 +20,68 @@ const mimeTypes: Record<string, string> = {
 };
 
 const ASSETS_DIR = path.join("public", "assets") + path.sep;
+const ENCODING_OFFER =
+	/^(gzip|x-gzip|identity|\*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/;
 
-function acceptsGzip(headers: Headers): boolean {
-	// A byte range counts in the plain file.
-	if (headers.has("range")) return false;
-	return /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/i.test(
-		headers.get("accept-encoding") ?? "",
-	);
+function selectEncoding(
+	headers: Headers,
+	hasGzip: boolean,
+): "gzip" | "identity" | null {
+	const offered = headers.get("accept-encoding");
+	if (!offered) return "identity";
+
+	let gzip: number | undefined;
+	let wildcard: number | undefined;
+	let identity: number | undefined;
+	for (const item of offered.toLowerCase().split(",")) {
+		const match = ENCODING_OFFER.exec(item.trim());
+		if (!match) continue;
+		const weight = Number(match[2] ?? 1);
+		if (match[1] === "*") wildcard = weight;
+		else if (match[1] === "identity") identity = weight;
+		else gzip = weight;
+	}
+	// A named coding overrides the wildcard, even when explicitly refused.
+	const quality = gzip ?? wildcard ?? 0;
+	// Ranges count bytes in the plain file only.
+	if (
+		hasGzip &&
+		!headers.has("range") &&
+		quality > 0 &&
+		quality >= (identity ?? 0)
+	) {
+		return "gzip";
+	}
+	return (identity ?? wildcard) === 0 ? null : "identity";
 }
 
 async function fileResponse(
 	filePath: string,
 	request: Headers,
 ): Promise<Response> {
+	const compressed = Bun.file(`${filePath}.gz`);
+	const hasGzip = await compressed.exists();
+	const encoding = selectEncoding(request, hasGzip);
+	if (!encoding) {
+		return new Response(null, {
+			status: 406,
+			headers: { "Cache-Control": "no-store" },
+		});
+	}
+	const hashed =
+		filePath.startsWith(ASSETS_DIR) && /-[\w-]{8}\.\w+$/.test(filePath);
 	const headers: Record<string, string> = {
 		"Content-Type":
 			mimeTypes[path.extname(filePath).toLowerCase()] ||
 			"application/octet-stream",
-		// The build puts a content hash in every name under assets/. All other
-		// files keep their name across versions.
-		"Cache-Control": filePath.startsWith(ASSETS_DIR)
+		"Cache-Control": hashed
 			? "public, max-age=31536000, immutable"
 			: "no-cache",
 	};
-	// Written by the frontend build beside every text file worth it.
-	const compressed = Bun.file(`${filePath}.gz`);
-	if (await compressed.exists()) {
-		headers.Vary = "Accept-Encoding";
-		if (acceptsGzip(request)) {
-			headers["Content-Encoding"] = "gzip";
-			return new Response(compressed, { headers });
-		}
+	if (hasGzip) headers.Vary = "Accept-Encoding";
+	if (encoding === "gzip") {
+		headers["Content-Encoding"] = "gzip";
+		return new Response(compressed, { headers });
 	}
 	return new Response(Bun.file(filePath), { headers });
 }

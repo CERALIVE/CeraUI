@@ -152,13 +152,15 @@ cache before packaging.
 The production frontend build writes a gzip copy (`<file>.gz`) beside every text
 file of 1 KiB or more in `dist/public` (`apps/frontend/vite.compress.ts`), after
 the service worker is generated, so the copies are not in its precache list. The
-backend sends the copy to a browser that accepts gzip and the plain file to
-everyone else, including byte-range requests. It is gzip only because browsers
-do not offer Brotli over plain HTTP.
+backend sends the copy when the client accepts gzip and does not prefer the
+plain file. An explicit gzip refusal takes precedence over a wildcard. Byte
+ranges use the plain file. If the client refuses every available version,
+the backend returns `406 Not Acceptable` with `Cache-Control: no-store`.
+Both versions carry `Vary: Accept-Encoding` when a compressed copy exists.
 
-Files under `assets/` have a content hash in their name and are served as
+Files under `assets/` with Vite's eight-character hash suffix are served as
 immutable for a year. Everything else, `index.html` and `sw.js` included, is
-served with `no-cache`, so a browser asks for it again on every load. The copies
+served with `no-cache`, so the HTTP cache must revalidate before reuse. The copies
 add about 1.2 MB to the installed SPA.
 
 ## Versioning
