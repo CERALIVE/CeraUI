@@ -418,13 +418,23 @@ export async function updateConfig(
 			config.relay_account = undefined;
 		}
 
-		if (!sameDestination(params, saved))
+		const destinationChanged = !sameDestination(params, saved);
+		if (destinationChanged)
 			config.selected_ingest_endpoint =
 				params.selected_ingest_endpoint || undefined;
 
-		recordReceiverSelection(config);
+		// Inheriting an unchanged endpoint is not a receiver selection. A
+		// normalized address, however, must stay manual across cache updates.
+		if (
+			destinationChanged ||
+			requestedParams.srtla_addr !== undefined ||
+			requestedParams.srtla_port !== undefined ||
+			requestedParams.relay_server !== undefined
+		)
+			recordReceiverSelection(config);
 		if (
 			!currentManagedLaunch() &&
+			(config.relay_server || config.selected_ingest_endpoint) &&
 			(!params.relay_server || !params.relay_account)
 		) {
 			convertManualToRemoteRelay();

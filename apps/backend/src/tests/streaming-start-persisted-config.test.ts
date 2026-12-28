@@ -423,6 +423,25 @@ const matchingManual = {
 	srt_streamid: "managed-stream",
 };
 
+test("an inherited clean endpoint stays unclassified until explicitly selected", async () => {
+	using _cwd = scratchWorkingDirectory();
+	const endpoint = { ...matchingManual, srtla_addr: "127.0.0.3" };
+	Object.assign(getConfig(), endpoint);
+	const disk = async () => Bun.file("config.json").json();
+
+	await updateConfig({ max_br: 5000 });
+	const inherited = await disk();
+	expect(inherited).toMatchObject(endpoint);
+	expect(inherited).not.toHaveProperty("detectionMethod");
+	expect(inherited).not.toHaveProperty("relay_server");
+
+	await updateConfig(endpoint);
+	expect(await disk()).toMatchObject({
+		...endpoint,
+		detectionMethod: "manual",
+	});
+});
+
 for (const origin of ["saved", "paired", "Save", "Start"] as const) {
 	test.each(["", "operator-id"])(
 		`${origin}: a matching account does not take over the manual host (override: %s)`,

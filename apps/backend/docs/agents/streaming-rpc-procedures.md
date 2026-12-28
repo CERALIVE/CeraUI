@@ -455,8 +455,10 @@ Debug traces for `relay.validate`, `streaming.setConfig` and `streaming.start`
 redact the original address and stream ID fields even on rejection. Ports
 remain visible.
 
-Save and Start record `detectionMethod: "manual"` with a standalone host and
-port. A subscription refresh cannot claim that destination, even when the
+Save and Start record `detectionMethod: "manual"` when selecting a standalone
+endpoint or normalizing a saved address. A Start that only inherits an unchanged
+endpoint neither adds a marker nor converts it to a relay. A subscription
+refresh cannot claim a marked manual destination, even when the
 trimmed host, port and stored key all match. An explicit relay or ingest slot
 takes precedence over the manual marker. Legacy unclassified profiles can
 still migrate on an exact server and enabled account match. Subscription
