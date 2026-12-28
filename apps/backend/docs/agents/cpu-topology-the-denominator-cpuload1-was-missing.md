@@ -33,8 +33,7 @@ one core.
   class of lie as rendering a busy/idle encoder core as a percentage. Do NOT
   hardcode 8, and do NOT derive it from the board kind.
 
-Frontend half: `apps/frontend/AGENTS.md` → "CPU load is a SHARE OF CAPACITY".
+Frontend half: [CPU load is a share of capacity](../../../frontend/docs/agents/conventions.md#conventions).
 Coverage: `tests/cpu.test.ts` (the read, every unusable-count degradation, the
 never-throws contract, and a no-seam case proving the shipped wiring resolves a
 real count rather than only the injected double).
-

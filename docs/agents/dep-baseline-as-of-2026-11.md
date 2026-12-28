@@ -295,7 +295,7 @@ at module scope, `VITEST_WORKER_ID`, `populateGlobal`, unawaited `.resolves`). *
 That one command now runs TWO Vitest `projects` — `pure` (Node, `isolate:false`) and
 `components` (jsdom, `isolate:true`) — assigned by the import-graph classifier in
 `scripts/ci/vitest-classify.mjs`, so `test.projects` (never the removed `workspace` key) is
-where runner settings are split; see `apps/frontend/README.md` → "Unit-test projects".**
+where runner settings are split; see [unit-test projects](../../apps/frontend/README.md#unit-test-projects-exists).**
 The explicit `--bun` is load-bearing: `node_modules/.bin/vitest` carries a `#!/usr/bin/env node`
 shebang, so a bare `vitest run` under `bun run` still executes on Node — measured, a probe test
 reported `process.execPath` = node and `process.versions.bun` = `undefined` before the flip, and

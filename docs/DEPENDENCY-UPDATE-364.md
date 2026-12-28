@@ -19,8 +19,8 @@ loosening types would not restore the parser.
 Microsoft explicitly states that [TypeScript 7.0 does not ship with an
 API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-6-0).
 Its suggested TypeScript 6 compatibility package is a migration option, not a
-reason to install two compilers in a dependency-refresh PR. CeraUI already
-reserves TypeScript 7 for a separately owned migration in `AGENTS.md`.
+reason to install two compilers in a dependency-refresh PR. At the time, CeraUI reserved
+TypeScript 7 for separate work. See [the current catalog](agents/dep-baseline-as-of-2026-11.md#typescript-one-catalog).
 
 ## Modem-control's exact-version contract follows the release
 

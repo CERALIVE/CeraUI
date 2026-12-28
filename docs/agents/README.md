@@ -1,8 +1,14 @@
-# Archived agent contracts
+<a id="archived-agent-contracts"></a>
+
+# Contract index
+
+Start with [mock hardware](mock-subsystem.md), [sign-in](auth-state-connection-store-consolidation.md), [visual tests](../VISUAL-CI.md), [stream recovery](../START-LIFECYCLE.md) or [update admission](../DEVICE-UPDATES.md#d8-stream-admission).
+
+[Superseded instructions](entry-history.md) are historical only. The applicable rules below remain binding unless explicitly retired. Dated measurements do not qualify a new release.
 
 Retirement (image-building-pipeline PR #115): the dispatcher rules and policy-route self-check are retired; the netif diagnostic and warning are removed, while historical latch examples below remain documentation only.
 
-Read the contract for the subsystem you touch before making changes. Every original section remains here.
+Read the full contract for the subsystem you touch. Original headings and quoted paths identify earlier locations, not extra reading.
 
 | Original heading | Contract | Governed paths / scope |
 |---|---|---|

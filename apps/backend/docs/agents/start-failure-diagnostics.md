@@ -150,8 +150,7 @@ Six rules are load-bearing:
   owns the second leg, so a composition refusal belongs beside the control that
   caused it. Every other cause belongs to the source card, which owns the primary
   leg, and gets the toast alone. Frontend half:
-  `apps/frontend/AGENTS.md` → "Start watchdog + attempt generations + typed
-  failure rendering".
+  [start watchdog + attempt generations + typed failure rendering](../../../frontend/docs/agents/conventions.md#conventions).
 
 Coverage: `apps/backend/src/tests/start-failure-taxonomy.test.ts` (the
 four-cause capture matrix, the cause-aware retry table, the empty-list and

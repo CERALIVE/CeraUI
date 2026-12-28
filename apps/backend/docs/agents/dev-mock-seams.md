@@ -186,7 +186,7 @@ commanding the engine).
 
 ### Scenario-seeded capability profiles (T5)
 
-Three `MOCK_SCENARIO` values seed the engine-capability state:
+`MOCK_SCENARIO` selects fixtures, not permission. The default and `streaming-active` use the full profile; `pocket3` and `feed-4x3` extend `caps-full`. Compare these cases:
 
 | Scenario | Behaviour |
 |----------|-----------|
@@ -502,3 +502,10 @@ persisted — it NEVER regenerates an existing credential (that stays
 `applyPassword` / `persist` / `refreshStatus`) is injected via
 `SshPasswordProvisionDeps` so `tests/ssh-password-provision.test.ts` drives it
 without a real `passwd`/`/etc/shadow` (and without persisting to disk).
+
+### Relay validation in development
+
+`relay.validate` keeps input, protocol and endpoint checks. Only after those
+checks does `relay.procedure.ts` use `shouldUseMocks()` to replace DNS and
+UDP probing with `mocks/providers/relay-validate.ts`. Its default success or
+injected stage failure is not evidence of real reachability or egress.

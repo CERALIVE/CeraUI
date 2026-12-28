@@ -50,6 +50,4 @@ so they cannot drift into two open behaviours for one device. Coverage:
 `CellularSection.adminProxy.test.ts` (one button per dongle keyed on the id, the
 no-address assertion, the mm-managed and no-`router_admin` negatives, the
 gesture-ordering proof, the blocked-popup fallback, and the refusal table).
-Backend half: `apps/backend/AGENTS.md` → …AND ITS OWN WEB UI IS REACHED THROUGH A
-DEVICE-BOUND REVERSE PROXY.
-
+Backend half: [its own web ui is reached through a device-bound reverse proxy](../../../backend/docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md#and-its-own-web-ui-is-reached-through-a-device-bound-reverse-proxy-exists).

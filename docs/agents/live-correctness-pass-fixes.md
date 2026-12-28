@@ -154,7 +154,7 @@ and the "Configured" label are NOT separate code paths: both read
 once at `fromEngineDevice()` (plus the v4l2 fallback scan and pre-rule persisted
 snapshots) and never at a render site. Display-only — `input_id`/`device_path`/
 `stable_id` and the kind heuristic are untouched. Full contract:
-`apps/backend/AGENTS.md` → ONBOARD VIDEO DISPLAY NAMES.
+[onboard video display names](../../apps/backend/docs/agents/onboard-video-display-names.md#onboard-video-display-names-exists).
 
 **And that port's signal is re-checked, not read once.** The `signal` verdict
 (`present`/`absent`/`unknown`, PR #216) was only ever recomputed when the device
@@ -168,8 +168,7 @@ nothing had asked the engine again. The device registry now fires a
 `recheckSourceSignals()`, which re-probes and broadcasts ONLY on change. It is
 device-agnostic by construction — no driver or controller string anywhere in the
 path, just the caps the engine's own `VIDIOC_QUERY_DV_TIMINGS` result projected.
-Full contract: `apps/backend/AGENTS.md` → "A SIGNAL change is invisible to every
-hotplug detector".
+Full contract: [a signal change is invisible to every hotplug detector](../../apps/backend/docs/agents/sigusr2-udev-hotplug-hook.md#and-a-guarded-signal-is-reserved-before-the-boot-ladder-runs-exists).
 
 **A real audio device is never silently absent from the picker.** The card list is
 CeraUI's own `/sys/class/sound` scan, and it reads `setup.sound_device_dir` — a
@@ -184,8 +183,7 @@ reporting it correctly the whole time. `resolveConfiguredAlsaCards` reconciles t
 configured directory against the kernel's own on positive evidence only, and
 `isPlaybackOnlyCard` drops a card the kernel proves is an OUTPUT structurally
 rather than by card id (`rockchiphdmi0` and `hdmi0` are the same block under two
-vocabularies). Full contract: `apps/backend/AGENTS.md` → "…AND NEITHER IS A LIVE
-AUDIO CARD".
+vocabularies). Full contract: [neither is a live audio card](../../apps/backend/docs/agents/a-live-capture-device-is-never-silently-dropped.md#and-neither-is-a-live-audio-card-exists).
 
 **The idle level meter follows the picker.** Selecting an audio source used to change
 nothing about the meter: cerastream chose its own idle card, so an operator who picked
@@ -206,7 +204,7 @@ RØDE USB card's real, moving bars — for an HDMI audio half with NO capture PC
 pick whose own start fails `audio-device-unavailable`. Because the resolved card depends on
 the selected VIDEO source and on the engine's audio list, a `source` change and an
 engine-list change re-push the preference too. Full contract:
-`apps/backend/AGENTS.md` → IDLE AUDIO-METER DEVICE PREFERENCE.
+[idle audio-meter device preference](../../apps/backend/docs/agents/idle-audio-meter-device-preference.md#idle-audio-meter-device-preference-exists).
 
 **A feed that STOPS recovers itself.** The bridge's original recovery path watched frame
 CONTENT (a sustained foreign-card run), so it could only run while frames arrived — and
@@ -215,8 +213,7 @@ silent 2 ms after a changed pick published its `handoff` gap, and the meter read
 `Meter unavailable` (no reason suffix — nothing was reaching the browser) for 14 minutes
 with no operator action. A frame-ABSENCE watchdog now sits beside the content one and
 re-asserts the preference through the SAME `null` escape hatch on the SAME once-per-30 s
-floor. Full contract: `apps/backend/AGENTS.md` → "THE RECOVERY PATH MUST NOT BE GATED ON
-THE SIGNAL WHOSE ABSENCE IS THE FAILURE".
+floor. Full contract: [the recovery path must not be gated on the signal whose absence is the failure](../../apps/backend/docs/agents/idle-audio-meter-device-preference.md#one-card-two-vocabularies--and-only-one-module-relates-them-exists).
 
 **A momentary "No audio device" during a NORMAL libuvc rebind is a derived-state
 artifact, and it is now absorbed.** Opening a UVC-H.264 camera detaches `uvcvideo`
@@ -233,8 +230,8 @@ VERDICT only. Nothing else changes: the `sources` payload, the `lost` row and ro
 are untouched, and a sustained absence still reports honestly. In the same window the
 `hdmi_error` no-signal RAISE is now scoped like its retraction, so a stream-start's
 incidental `/dev/video0` probe no longer shows HDMI text to a USB-camera session.
-Full contracts: `apps/backend/AGENTS.md` → "A DEBOUNCE IS NOT AN ABSENCE GRACE" and
-"…AND ITS RAISE MUST BE SCOPED LIKE ITS RETRACTION".
+Full contracts: [a debounce is not an absence grace](../../apps/backend/docs/agents/a-debounce-is-not-an-absence-grace.md#a-debounce-is-not-an-absence-grace-exists) and
+[its raise must be scoped like its retraction](../../apps/backend/docs/agents/a-persistent-notification-must-be-retractable.md#and-its-raise-must-be-scoped-like-its-retraction-exists).
 
 **There is NO operator rename.** #206 briefly shipped an alias/rename UI backed by
 `config.audio_device_aliases`; #207 removed it in full — UI, `setAudioDeviceAlias`
@@ -244,7 +241,7 @@ accessory carries a read-only **"External"** badge, decided by the engine's
 `transport` field (`usb`/`bluetooth`; corrected in cerastream PR #69) and never
 re-derived from bus-path string matching. Frontend label precedence is
 `product_name · TRANSPORT` → `label` → `labelKey` → `id`. Full contract:
-`apps/backend/AGENTS.md` → AUDIO-DEVICE NAMING.
+[audio-device naming](../../apps/backend/docs/agents/audio-device-naming.md#audio-device-naming-exists).
 
 **And the ladder is UNCHANGED on the engine's PipeWire audio arm — proven, not
 assumed.** cerastream's `[audio] backend = "pipewire"` moved where a row's
@@ -259,8 +256,7 @@ ladder reads. The persisted-config half is the same test's acceptance: a
 `config.asrc` written before any PipeWire work — an alias name, a bare card id,
 or a raw `hw:CARD=`/`plughw:` selector — resolves to the same meter target on
 both arms and to the literal pre-migration answer, so **no `asrc` migration is
-required for the backend flip**. Full contract: `apps/backend/AGENTS.md` →
-"…AND THE LADDER IS THE SAME ON THE PIPEWIRE ARM" and the pre-migration paragraph
+required for the backend flip**. Full contract: [PipeWire naming ladder](../../apps/backend/docs/agents/audio-device-naming.md#and-the-ladder-is-the-same-on-the-pipewire-arm--proven-not-assumed-exists) and the pre-migration paragraph
 under IDLE AUDIO-METER DEVICE PREFERENCE.
 
 **RELEASE SEQUENCING — this CeraUI release ships WITH the image's PipeWire
@@ -275,4 +271,3 @@ no longer has, and the reverse strands a working BlueALSA path behind a token
 that never arrives. Nothing in either repo can detect the mismatch, so it is a
 RELEASE-ORDER obligation, recorded here for the release checklist rather than
 enforced in code.
-

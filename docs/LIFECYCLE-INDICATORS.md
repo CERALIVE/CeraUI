@@ -60,7 +60,7 @@ consuming the source. The passive graying is only calm if it is also PROMPT: the
 rebuild hands the observed device list to `sources.ts` `refreshSourcesForHotplug()`,
 which falls back to that observation when the engine `list-devices` re-probe fails,
 so a removal can no longer sit behind a retained (stale) engine cache until a later
-poll succeeds — see `apps/backend/AGENTS.md` → SIGUSR2 UDEV HOTPLUG HOOK.
+poll succeeds — see [SIGUSR2 udev hotplug hook](../apps/backend/docs/agents/sigusr2-udev-hotplug-hook.md#sigusr2-udev-hotplug-hook-exists).
 **Status: EXISTS**
 
 ### `usb-source-disconnect-streaming`

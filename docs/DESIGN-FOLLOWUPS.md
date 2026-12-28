@@ -140,7 +140,7 @@ Each was surfaced by the owning todo's own work and deliberately left unfixed.
   `HudBar.svelte:642`). `HudBar.test.ts:532` already reaches for
   `previousElementSibling`, so the asymmetry is known to the suite.
 - **Why deferred:** the compact strip is under a hard 4-fact scope
-  (`CeraUI/AGENTS.md` → HUD 4-fact scope); adding a word costs horizontal budget at
+  ([HUD 4-fact scope](agents/device-first-source-model-go-live-card.md#hud-4-fact-scope)); adding a word costs horizontal budget at
   375 px, which is exactly what todo 26 had just reclaimed.
 - **Exit condition:** the limit is comprehensible without the surrounding sheet at
   375 px — either a word label that fits, or an `aria-label` plus a documented
@@ -185,8 +185,8 @@ Each was surfaced by the owning todo's own work and deliberately left unfixed.
   yields a row that renders a second `bond-toggle` for the same physical unit.
 - **Why deferred:** the row is load-bearing for the isolated-dongle surface, and
   suppressing it collides with the marker-plus-roster-claim rule in
-  `apps/backend/AGENTS.md` → "AN ISOLATED DONGLE IS SURFACED WITHOUT ENTERING THE
-  BOND". Todo 25 was explicitly barred from changing that rule.
+  [an isolated dongle is surfaced without entering the bond](../apps/backend/docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md#an-isolated-dongle-is-surfaced-without-entering-the-bond-partial--reader-only-the-producer-is-retired).
+  Todo 25 was explicitly barred from changing that rule.
 - **Exit condition:** one physical unit renders exactly one bond toggle, with the
   frozen 49-testid inventory updated in the same change and the isolated-dongle
   honesty band still present.
@@ -296,8 +296,8 @@ command. Registering them there would mean inventing markers for work that has n
 
 ### DF-14 — SRTLA, the control WebSocket and pairing still pick a family implicitly
 
-- **What:** the per-run address-family verdict (`apps/backend/AGENTS.md` → APT REACHES
-  THE REPOSITORY OVER THE FAMILY THAT WORKS) is scoped to apt, and the gateway family
+- **What:** the per-run address-family verdict ([APT reaches the repository over the family that works](../apps/backend/docs/agents/apt-reaches-the-repository-over-the-family-that-works-per.md#apt-reaches-the-repository-over-the-family-that-works-per-run-exists))
+  is scoped to apt, and the gateway family
   race is scoped to default-route election. Three other outbound paths still take
   whatever the resolver and the routing table hand them: the SRTLA sender's own
   endpoint resolution, the device→hub control WebSocket, and the platform pairing POST.

@@ -215,8 +215,7 @@
   the `cerastreamBackend` singleton.
 - Don't add another bare return to an update path, and don't re-check
   `startSoftwareUpdate()`'s synchronous guards at a call site. Its later
-  `doSoftwareUpdate()` early return is already silent; see root AGENTS.md D8
-  Known gaps (c).
+  preparation refusal clears the latch and broadcasts `updating: null`; see [D8 (c)](../../../../docs/agents/the-device-update-system.md#the-device-update-system-exists-capable-image-paths-partial).
 - Don't let an update CHECK end without publishing something: route every cycle
   through `runUpdateDiscoveryAndReport()`, and don't derive a check failure from
   apt's stderr (benign warnings) or clear one on a stale-list discovery success —
@@ -244,7 +243,7 @@
 - Don't apply `STOP_DEADLINE_MS` to a config-change transaction, and don't "simplify" the queued-stop branch in `stop()` into the normal stop path — a 12 s deadline against a 65 s worst-case change reports healthy hardware as `stop_failed`. Size anything bounding a change from `RECONFIGURE_DEADLINE_MS`.
 - Don't drop `parkStop()`'s deadline or its `warn`, and don't demote that `warn` to `info` — only a settling transaction can release a parked stop, so without the deadline a broken transaction strands the operator's Stop with no ceiling and no journal line, and the production console transport hides `info` (see "But QUEUED is not UNBOUNDED"). Board-measured pre-fix: 4.4 s of an unanswered Stop with a frozen lifecycle and an empty journal.
 - Don't measure a board stop/start cycle with a WebSocket client that stays silent between RPC calls — `pruneStaleClients()` closes any socket with no INBOUND frame for `HEARTBEAT_STALE_THRESHOLD_MS` (15 s, swept every 5 s), and the pending call then resolves as a phantom "the backend hung". Reproduced exactly: 1 apparent hang in 5 cycles with a silent harness, 0 in 10 with the same harness answering `ping` with `pong`, same binary and same trigger. Answer the heartbeat, and assert on `socketClosed` before believing a hang.
-- Don't hardcode `65000` (or `60000`) anywhere — the bound is DERIVED in `@ceraui/rpc` `config-change.schema.ts` from cerastream `docs/adr/schema.md` §11's phase table, so a shrunken engine budget fails a test instead of silently invalidating the number. The in-repo `@ceraui/cerastream` bindings deliberately do NOT ship this constant.
+- Don't hardcode `65000` (or `60000`) anywhere — the bound is DERIVED in `@ceraui/rpc` `config-change.schema.ts` from [cerastream schema §11 phase table](https://github.com/CERALIVE/cerastream/blob/main/docs/adr/schema.md#11-change-config--client--server-requestresponse), so a shrunken engine budget fails a test instead of silently invalidating the number. The in-repo `@ceraui/cerastream` bindings deliberately do NOT ship this constant.
 - Don't delete `handleEvent`'s `config-change` case as a duplicate of the RPC return path — it is the ONLY thing that settles a transaction whose engine escalates and then exits (the RPC then rejects on a dead socket), and dropping it strands the UI in `applying`.
 - Don't send a UI resolution rung on the apply-now path — the engine speaks `WxH` pixels and rejects `'720p'` outright. Route it through `toEngineResolution`, the same map the START path uses, and don't "simplify" the unknown-token branch into dropping the axis.
 - Don't collapse every rejected `change-config` dispatch into `rollback_failed{engine_connection_lost}` — a `CerastreamRpcError` means the transaction never began and the stream is untouched (`reverted{change_rejected}`). Keep `rollback_failed` as the DEFAULT for every other rejection, so an unrecognised failure can never claim a possibly-dead stream is fine.

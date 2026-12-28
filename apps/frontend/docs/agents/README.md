@@ -1,6 +1,12 @@
-# Archived agent contracts
+<a id="archived-agent-contracts"></a>
 
-Read the contract for the subsystem you touch before making changes. Every original section remains here.
+# Contract index
+
+Choose [visual tests](../../../../docs/VISUAL-CI.md), [update and stream evidence](update-and-stream-evidence-hard-rules.md), [System Logs](system-logs-view.md#7-code-map-exists) or [connection recovery](connection-reliability.md).
+
+[Superseded instructions](entry-history.md) are historical only. The applicable rules below remain binding unless explicitly retired. Dated measurements do not qualify a new release.
+
+Read the full contract for the subsystem you touch. Original headings and quoted paths identify earlier locations, not extra reading.
 
 | Original heading | Contract | Governed paths / scope |
 |---|---|---|

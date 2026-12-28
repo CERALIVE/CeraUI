@@ -49,9 +49,8 @@ transport, exactly like a PIN. Both halves are asserted — the render side in t
 frontend suite, the log side by driving the REAL winston transport.
 
 Engine-side half: `modem-stack` `AGENTS.md` → THE SIM'S OWN NUMBER. Frontend
-half: `apps/frontend/AGENTS.md` → THE SIM'S OWN NUMBER IS HIDDEN BY DEFAULT.
+half: [the SIM's own number is hidden by default](../../../frontend/docs/agents/the-sim-s-own-number-is-hidden-by-default.md#the-sims-own-number-is-hidden-by-default-exists).
 Coverage: `tests/modem-own-number.test.ts` (the one-based-index parse, the three
 absences, the multi-number case, the swap-clears-it merge, the additive
 byte-compat diff against the legacy oracle, the D-Bus fold, and the redaction
 matrix incl. the real-logger proof and the no-over-redaction control).
-

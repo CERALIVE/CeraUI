@@ -94,6 +94,4 @@ the wire beside the fold" (the unreadable slot carrying `unknown` AND `no_sim`,
 the re-asserted `isSimlessForBond` verdict on that same fixture, the stated
 `absent`/`present` pair, and the opaque-device negative). Rule-E proof: forcing
 `claimsNoSim` to `true` reddens 4 tests; dropping the explicit `unknown` emission
-reddens 1. Frontend half: `apps/frontend/AGENTS.md` → "…AND THE `unknown`-AS-
-`absent` ASYMMETRY IS NOW CLOSED".
-
+reddens 1. Frontend half: [unknown versus absent SIM](../../../frontend/docs/agents/the-modem-dialog-is-the-advanced-surface-and-every-card-v.md#and-the-sim-identity-group-leads-with-the-shared-presence-block-exists).

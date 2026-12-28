@@ -27,7 +27,7 @@ unchanged: `toAlsaCaptureDevice` passes it through untouched because it already 
 engine half is cerastream's `AlsaPcmSpec::Opaque` seam, gated on the `audio-pcm-spec`
 features token; the gate reads a `z.array(z.string())` wire field and **fails closed**
 on the minimal-safe fallback rung, which carries no `features` at all. See
-`cerastream/AGENTS.md` → OPAQUE ALSA PCM SPECS.
+[opaque ALSA PCM specs](https://github.com/CERALIVE/cerastream/blob/main/docs/agents/opaque-alsa-pcm-specs-2026-08-21.md#opaque-alsa-pcm-specs-2026-08-21-exists--alsa-arm-only).
 
 **The mic hint is gated on CONNECTED, not on paired.** A bonded-but-disconnected mic has
 no PCM behind it — the same rule the `audio_source_unavailable` start class enforces one
@@ -63,4 +63,3 @@ Bluetooth registry/pairing halves are board-proven, but **no physical BT microph
 exists at the bench**, so the picker → meter → stream → power-cycle drill has not run.
 Recorded as a hardware gap, not a code gap, in
 `docs/RELIABILITY-FINDINGS.md` → B4.
-

@@ -76,6 +76,10 @@ tier-3 diagnostic below) and runs a **4-tier** ladder:
 | 2 | the `/proc/asound/cards` longname |
 | 3 | the current generic alias/name (byte-identical fallback) |
 
+At tier 3, `logAliasTierMiss` logs once per card ID per boot only if that ID
+starts with `usbaudio` (case insensitive). Other cards can reach the same
+fallback without logging. This is diagnostic only, not an operator notice.
+
 **There is NO operator rename anywhere in CeraUI.** No text field, no RPC, no
 config field, for any device. Device naming is either the cleaned hardware name
 (tiers 1-2) or a code-level rule (tier 0) reviewed like any other source change.
@@ -175,7 +179,7 @@ whitelist copy and the REAL ladder, and compares. Three properties carry it:
   `/proc/asound/cards`, a kernel file CeraUI reads itself, so the tier a failed
   tier-1 join falls to cannot drift between arms — including for a PipeWire node
   whose provider published no `api.alsa.card.id` at all, which falls to tier 3
-  and still logs the same one-shot diagnostic naming
+  and, for a `usbaudio`-family card only, logs the one-shot diagnostic naming
   `engineEntriesWithoutJoinKey`.
 
 **Honesty boundary: the ladder is proven provider-agnostic; a provider's own
@@ -222,4 +226,3 @@ publishing its choice. The next identical answer need not trigger a refresh.
 Only the kernel longnames for that scan are reused. Neither display metadata
 nor the name of an ALSA card grants permission to use it. See
 `tests/auto-audio-start.test.ts` for a reused key and a delayed join.
-

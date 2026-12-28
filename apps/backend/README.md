@@ -2,117 +2,21 @@
 
 Bun/TypeScript HTTP + WebSocket server for CeraLive streaming hardware. Serves the frontend static bundle and exposes all device control via oRPC over WebSocket.
 
-## Overview
-
-The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the private workspace client `@ceraui/cerastream`, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`).
-
-**Stack**: Bun, TypeScript, oRPC (`@orpc/server`), Zod, WebSocket RPC  
-**Shared contract**: `@ceraui/rpc` (workspace package at `packages/rpc/`)  
-**Engine/bindings**: `@ceraui/cerastream` (private workspace JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
-
-Remote configuration [EXISTS]: config responses and results withhold only the
-internal `pairing_secret`. SSH passwords, APN credentials, media stream IDs and
-the live hotspot password are sent to the authenticated remote again, allowing
-owner control and trusted delegates to read credentials. Local payloads and
-authentication remain unchanged; radio incarnation metadata stays local.
-Previously received copies are NOT erased. Pairing-secret registration through
-`POST /api/device/pairing-secret` is unchanged. See the
-[remote control contract](docs/agents/remote-control-plane.md) for the exact
-boundary and the still-unwired v2 broadcast relay.
-
-### Device log retention [PARTIAL]
-
-The retention service serializes cleanup and closes query, follow and export
-admission during clear. It persists the epoch before cancellation, joins all
-drains for at most 15 seconds and holds admission through the final storage
-readout. A rejected or timed-out drain returns `READ_FAILED` without deletion.
-See the [retention contract](docs/agents/device-log-retention.md) for waiting
-admission, update refusal, full-disk behavior, excluded metadata readers and the
-known reader and follow-stream limitations. Controlled transport tests do not
-claim physical board qualification.
-
-### Modem-control compatibility
-
-The backend pins `@ceralive/modem-control` at `1.3.0` EXACTLY. The SMS port, the
-usage-policy setter and the band certification catalog are static imports: while
-the pin was the published `0.2.0` floor each was resolved through a lazy
-`import()` and a structural probe, because its API had landed in modem-stack
-after the pinned release and a static import would have failed the build rather
-than degrading. With an exact pin that question is settled by `tsc` and by
-`bun install`.
-
-`modems.getSms` follows the committed `modem_backend`: `dbus` uses the
-package's read-only `createDbusSmsPort` with one inbox store per modem and MM
-owner epoch; `mmcli` retains the shipped list/read implementation as the explicit
-rollback. An owner-epoch change stops old subscriptions before resolving the
-same `ID_PATH` on the new roster and rebuilding its immutable-path port, so MM
-renumbering cannot leave a stale path subscribed. USSD remains on mmcli.
-
-Fourteen frozen projection modules still consume additive pure modem logic
-through `src/modules/modem-control-compat.ts`, which is a static namespace import
-rather than a probe. It is permanent: two of its names are exported by no release,
-so the local implementations behind it are the implementation, not a fallback.
-The package-owned `MODEM_OPERATION_IDS` registry is held to set equality with
-CeraUI's disposition manifest by the unskipped frontend tier-2 drift gate.
-
-A fifteenth compatibility consumer lives in `modems/usb-mode-runtime.ts`.
-Version 1.3.0 supplies its read-only `resolveRuntimeCompositionCapability`
-candidate; a boundary test proves the package function is selected and remains
-structurally and behaviorally identical to CeraUI's local fallback. The package's
-write-side composition registry is intentionally not consumed by this bump.
-
-Modem-stack mutation operations receive CeraUI's existing stream-coupled admission
-policy through `src/modules/modems/mutation-admission-port.ts`; transport/session
-ownership and the device wire contract remain in CeraUI. The committed pin and
-boundary gate is `src/tests/modem-control-projections.test.ts`.
-
-USB composition transitions treat the modem's physical reappearance and its
-NetworkManager readiness as separate events. After re-enumeration, the backend
-boundedly resolves the transaction's NM connection id to its replacement interface
-before returning the target snapshot to the transition engine. If that interface
-never appears, the transaction fails and its journal records the failure rather than
-claiming success. Shipping-modem catalog admission remains evidence-gated; the
-RM530N-GL entry is deferred to the hardware-validation Todo 42.
-
-## Structure
-
-```
-src/
-├── main.ts                  # Entry point
-├── modules/                 # Domain logic (no RPC awareness)
-│   ├── streaming/           # cerastream JSON-RPC client + srtla supervision (streamloop)
-│   ├── modems/              # mmcli integration
-│   ├── network/             # Network interfaces, gateways
-│   ├── wifi/                # WiFi scan, connect, disconnect
-│   ├── system/              # Sensors, system info
-│   ├── ui/                  # HTTP + WebSocket servers, auth
-│   ├── ingest/              # Ingest config
-│   ├── remote/              # Cloud remote relay
-│   ├── config.ts            # Config read/write
-│   └── setup.ts             # First-run setup
-├── rpc/                     # oRPC layer
-│   ├── router.ts            # Procedure router
-│   ├── procedures/          # <domain>.procedure.ts files
-│   ├── middleware/          # Auth middleware
-│   └── events.ts            # Typed broadcast events
-├── helpers/                 # Pure utilities
-├── mocks/                   # MOCK_SCENARIO providers
-└── tests/                   # bun:test suites
-```
+Start with [development](#development) for local mocks, [tests](#tests) for isolation or [start-failure diagnostics](#start-failure-diagnostics) for help. For System Logs see [the device contract](docs/agents/device-logs.md).
 
 ## Development
 
 ### Prerequisites
 
-[Bun](https://bun.sh/docs/installation) v1.3.0 or newer. Install dependencies from the workspace root:
+Use [Bun](https://bun.sh/docs/installation) 1.5.0, not just the package minimum of 1.3.0. Use a disposable development checkout on a trusted network, never a device. Follow [shared setup and sender preparation](../../README.md#quick-start) before either launch. Even mocks check the external `srtla_send` before binding; the private helper and frozen install do not supply it. From the checkout root:
 
 ```bash
-bun install
+bun install --frozen-lockfile
 ```
 
 ### Run in development
 
-From the workspace root, `bun run dev` starts both frontend and backend together via mprocs. To run the backend alone:
+Run `bun run dev` from the checkout root for both apps via mprocs. For the server alone, work in `apps/backend` instead. This starts Bun in watch mode with `NODE_ENV=development`; it does not run the root dotenv wrapper. Use matching build IDs for paired Live writes.
 
 ```bash
 bun run dev
@@ -127,6 +31,8 @@ Mock hardware scenarios are available via `MOCK_SCENARIO`:
 | `bun run dev:streaming` | Active streaming simulation |
 | `bun run dev:modem-pin-locked` | 2 modems, modem 0 SIM PIN-locked (fixture PIN `0000`) |
 | `bun run dev:bt-mic-paired` | Bluetooth on with an HFP mic already paired, trusted and connected |
+
+`MOCK_SCENARIO` selects fixtures, not a sandbox. [Development seams](docs/agents/dev-mock-seams.md) require initialized mocks for providers and guard power operations separately. The following Bluetooth rules describe device behavior, not a requirement to install services locally. BlueALSA is a legacy path; current PipeWire images do not ship it.
 
 Bluetooth microphone source identity remains `bt:<upper-case underscored MAC>`.
 The backend detects BlueALSA versus PipeWire Bluetooth packages before governing
@@ -148,6 +54,15 @@ bun run check
 
 ### Tests
 
+Run the complete suite from a full Git checkout. The historical source-routing
+guard needs the commit that introduced `sources.ts` and its parent, so a shallow
+clone cannot run that assertion. Build Check's backend job and the release/package
+contract job both fetch full history; Git failures remain test failures, never an
+empty diff. Local stability runs do not establish PR readiness: every hosted check
+on the current PR revision must succeed before the change is handed off.
+
+Run only in an isolated full checkout with Linux prerequisites for the relevant fixtures. Review [namespace and timing limits](../../docs/BACKEND-CI-STABILITY.md) before the full backend suite from `apps/backend`.
+
 ```bash
 bun run test
 ```
@@ -168,221 +83,12 @@ its polling clock. Bun's GC-sensitive synchronous-loop defect (oven-sh/bun#40078
 is fixed upstream in 1.4.3. Real add-on/GPG and source-routing Git checks retain
 the async test-command helper because it does not block the event loop, with
 real child execution and all existing assertions.
-See `AGENTS.md` → Backend per-file test isolation for these contracts.
-
-Run the complete suite from a full Git checkout. The historical source-routing
-guard needs the commit that introduced `sources.ts` and its parent, so a shallow
-clone cannot run that assertion. Build Check's backend job and the release/package
-contract job both fetch full history; Git failures remain test failures, never an
-empty diff. Local stability runs do not establish PR readiness: every hosted check
-on the current PR revision must succeed before the change is handed off.
+See [Backend per-file test isolation](docs/agents/dev-mock-seams.md#backend-per-file-test-isolation) for these contracts.
 
 Backend hosted-CI stability [EXISTS; host-tested] keeps explicit child deadlines
 separate from test hang budgets, synchronizes transport namespace/listener setup,
 and bounds the package-scope timing sweep at completed calls without removing its
 live-call assertions. See [test boundaries and limitations](../../docs/BACKEND-CI-STABILITY.md).
-
-The real OS-stage runtime fence regression awaits its installation operation,
-not a competing 500 ms wall-clock timer. Its publication, cancellation, stale
-proof and single-dispatch assertions remain the contract; Bun's unchanged
-per-test timeout is only a hang detector. This test repair does not establish
-full-suite load stability or resolve Bun worker crashes.
-
-The four credential, download-hold and rollback dismissal-churn regressions
-[EXISTS; host-tested] retain all 257–300 real ordinary dismissals, atomic writes,
-eviction and restart assertions. A shared named 30-second test hang guard covers
-that bounded persistence workload. Its wall time depends on the host: on a loaded
-development host 300 real writes alone can take longer than Bun's default five
-seconds, and the four cases exceeded it under same-core CPU contention. Write-port time accounted for over 99% of the measured churn cost;
-doubling capped ordinary churn doubled cost rather than squaring it. Only those
-four tests use this budget; no product deadline, retry or persistence policy is
-changed. This is not a storage-latency SLA or board qualification.
-
-The runtime fence matrix also supplies idle through the existing per-test liveness
-seam and restores it after each case. A previous file's surrendered session-owner
-binding must not cancel the attempt before the boundary being exercised. D8 still
-aborts the exact attempt through its real signal; terminal unsafe, single-dispatch,
-publication and stale-observation assertions remain unchanged. This is fixture
-isolation, not a change to production stream admission or a board qualification.
-
-The private no-writer FIFO startup regressions use the shared async test-command
-helper to await child exit and drain both pipes. They retain the default Bun
-test hang guard, rather than killing a valid child after two seconds of import
-or scheduling delay. Removing nonblocking opens must still fail the tests; FIFO
-refusal, CONTROL disposal, closed admission and inode preservation remain required.
-
-The FIFO and transport-setup child graphs are bundled once per file. Fresh FIFO
-children signal import readiness before guarded reads; each case still sends its
-own real no-writer FIFO to an independent startup process. Transport fixture
-preparation and real setup/selector imports similarly precede readiness, with
-exit and strict metadata assertions retained. Cold graph initialization exceeded
-five seconds under amplified CPU contention even after bundling. Readiness moves
-that preparation outside the unchanged per-test hang detector; a blocked FIFO
-reader still fails. This is test scheduling evidence, not a product latency bound.
-
-OS-only stale-intent fixtures explicitly supply absent package-attempt provenance
-through the existing runtime dependency port. Overriding OS slot reads alone does
-not isolate the default package reader, which closes over real RAUC inspection.
-Unknown package provenance remains unknown; OS ownership and admission assertions
-still run against the real private intent and agent files.
-
-The serial, receipt and quarantine policy-reader matrix likewise awaits real
-child completion without the two-second startup kill timer.
-Genuine absence remains the only accepted default: separate negative controls
-must reject both invalid-presence-as-absence and absence-as-unknown regressions.
-The matrix bundles that real reader graph once before registering cases, then
-executes it in a fresh child for each private fixture. Contended source loading
-could consume the unchanged five-second read guard before any reader ran. Bundling
-removes repeated source resolution/parsing, not filesystem reads, process isolation
-or the no-writer FIFO refusal guard; no mocks or cached read answers are used.
-Amplified contention still measured 18.64 seconds of bundled child startup and
-evaluation versus 37 milliseconds for the read. Each independent child now reports
-graph readiness before the matrix is registered and waits for its own test's stdin
-release. Invalid entries are created only in that test; real reads, exit and pipe
-drainage retain the unchanged five-second guard. Readiness never supplies a read
-result, and removing nonblocking opens must still fail the no-writer FIFO cases.
-
-The natural-uplink metadata kernel fixture also awaits child readiness before
-registering its parent assertion. A measured amplified run spent 31.24 seconds
-before the namespace child's module body and 5.69 seconds on namespace setup,
-versus 6.48 seconds executing the actual route/recovery assertions. Both parent
-and child retain their original 20-second guards after readiness. Real `unshare`,
-kernel capability checks, route commands and all five child assertions remain;
-no unsupported-capability skip was added or converted into a success.
-The child had consumed only 497 milliseconds of CPU on reaching its module body;
-the measured elapsed time is not the recovery policy's injected dwell clock.
-
-The setup transient-read matrix awaits dependency readiness in a fresh child for
-each fault before test execution. Closing its input starts the unchanged real
-setup import under the original five-second guard; no metadata read or retry
-occurs before that trigger. A measured starved source import spent 10.57 seconds
-before its first read, and bundling alone did not remove that runtime cost.
-Retry counts, typed refusals, actual values and byte preservation remain asserted.
-
-The protocol-242 kernel attribution fixture starts its namespace child through
-an explicit readiness barrier before the parent test. Measured import/startup
-took 13.81 seconds under amplification, separately from real kernel commands.
-The child and parent retain their 20-second guards and all counter, route and
-rule assertions; protocol 241 keeps its existing launch path. This does not cure
-the separate 200 ms curl-before-packet race observed on protocol 241.
-
-The bootstrap cadence fixture explicitly supplies unavailable package-attempt
-provenance. Its startup retries no longer call host boot/RAUC readers through an
-inherited default; recovery ordering and durable phase assertions stay real.
-This local isolation does not alter other launched-intent fixtures or establish
-their stability under arbitrary host pressure.
-
-The OS-agent dispatch file binds its own session owner for its lifetime. An earlier
-file restoring an unbound liveness leaf cannot turn the seven-day activation
-fixture into an unrelated unknown-stream refusal. Its live-stream veto and exact
-activation-time assertions remain unchanged; production admission stays fail-closed.
-
-The final-diagnostic live-child regression advances its existing injected polling
-clock to the original recovery deadline only after a real child proc read has
-completed. It still observes the live child and refuses a replacement writer,
-without repeating hundreds of physical proc scans merely to spend fake time.
-
-The outer-port deadline regressions freeze the injected clock and test timers
-until admission/revalidation/selection/receipt/release actually reaches its held
-port, then advance the original remaining 40 ms. Expiry must settle while that
-port is still held, and resuming it cannot publish or release. No real 160 ms
-completion race or product-deadline increase is involved.
-
-The startup routing-sweep regression [EXISTS] likewise freezes time until the
-actual rule query is held, then expires its original remaining 40 ms explicitly.
-It joins the abandoned sweep after releasing the query before asserting that no
-deletion or flush escaped surrendered CONTROL. Scheduler delay cannot consume
-that fixture budget before the query starts; production deadlines and all other
-routing cases are unchanged. This is a test-clock repair, not board qualification.
-
-The crash-helper regressions [EXISTS] load each fresh source child VM during
-fixture construction and await its import-ready line. Stdin withholds all stage
-work until that test has acquired its independent flock guardian; no job may
-exist before that release. Actual stage readiness, SIGKILL/reap, lock contention,
-private-record and fresh-startup assertions retain the original 15-second parent
-guard and 60-second child guard. Import preparation is outside the per-test guard
-and depends on the campaign/job outer bound if loading hangs. This isolates the
-measured child-import cost without claiming installed-backend latency or success.
-
-Held guardian/CLI/provenance release proofs use the same controlled 40 ms expiry.
-The production-owner case still prepares and reads real private files and checks
-that a late guardian response writes neither publication nor a release marker.
-
-Acquisition, prelaunch settlement and package-resume fixtures inject idle through
-the existing liveness source seam and restore it after each case; ambient stream
-status cannot replace the fault or completion they intend to exercise. Sentinel
-and stream-admission suites retain their real liveness bindings and assertions.
-
-Pending-package-success continuation fixtures also own an explicit idle input.
-Their held network/capability/pre-clean ports exercise the pending-success fence,
-not stream admission. Ambient live or unbound state must not refuse the initial
-request before that boundary or strand a command-entry promise. The existing
-per-case binding restores the default after each test; command, latch, launch
-and armed-marker assertions and test hang guards are unchanged.
-
-The package-completion ordering regression holds its commit hook independently
-of settlement, then awaits the harness's actual restart event before checking
-persist-before-exit. Settlement alone does not join the detached restart tail;
-the existing test hang guard and real state-file assertions remain unchanged.
-
-The config-reset notice fixture awaits background readiness only when its own
-boot returns `unavailable`. A synchronously completed boot must not join a
-cancelled earlier fixture's readiness promise. The config-boot backoff case
-followed by the one-reload preservation-retry case reproduces that ordering;
-archive bytes, notice count, write count and retry cadence stay asserted.
-
-The OS intent publication-admission restart fixture supplies its own absent
-package-attempt provenance through `readPackageAttempt`. Its synthetic OS slot
-readers do not override the default package reader's closed-over RAUC command;
-calling that host command spends the test guard on unrelated device observation.
-The real intent/agent files, fsync fault, restart refusal and repaired admission
-remain asserted with the unchanged test timeout.
-
-The scripted USB-transition suite injects its synthetic device's presence into
-mutation-block refresh as well as the transition engine. Failed transactions
-still read and retain the real private journal, but do not enumerate the host's
-USB bus through `udevadm`. The existing 5-second test guards and typed failure,
-postcondition and rollback assertions are unchanged.
-
-The held-deadline acquisition fixture spends its original 10,000 ms injected
-budget at the first polling sleep after a real inspection and failed ownership
-observation. It asserts that exact expenditure and one polling sleep instead of
-performing 100 physical polling intervals; real private-file settlement remains
-required, so this does not bound arbitrary storage or host scheduling latency.
-
-The backend test preload isolates default modem USB enumeration through the
-published `createUsbEnumerator({ readUdevDatabase })` seam. Unspecified readers
-receive an empty fixture database, including implicit USB-mode refresh and mutation
-presence reads; explicit fixture readers retain precedence and use the real parser.
-The spy is reinstalled before each test after `mock.restore()` teardown. A test
-deliberately exercising live enumeration must restore that factory spy inside its
-body first. Journal persistence, lifecycle admission and test guards remain real
-and unchanged; this is host test isolation, not hardware qualification.
-
-The add-on zero-TERM process fixture [EXISTS] blocks TERM before publishing
-readiness and consumes it synchronously with `sigwait`. A deferred Python signal
-callback could otherwise arrive inside native FIFO-open preparation, then remain
-unexecuted while the FIFO blocks; the controlled collector grace never advances
-itself. A pending-before-wait regression observes the real kernel signal before
-releasing the fixture. Timeout classification, zero exit, partial output, group
-retirement and the original 15-second guards remain asserted. Other fixture modes
-use default/ignored TERM or natural `_exit`, not the deferred callback. This is a
-host test repair, not a product timeout or process-group policy change.
-
-The config archive-resume regression keeps its existing injected retry events and
-real strict reads, archive preservation and atomic persistence. Its one explicit
-10-second test hang guard covers measured 5.87-second legitimate recovery under
-64 CPU burners; no product retry delay or deadline is changed. Storage-delay and
-lost-notice negative controls still distinguish slow completion from broken
-recovery, and all original byte, archive-count and exactly-one-notice assertions
-remain required.
-
-The selector and UID-pin network-namespace clients share schema-valid setup
-preparation with an explicit RK3588 fixture identity. Plain `bun` children do not
-inherit the test preload's setup mock; partial setup defaults omit required `hw`.
-`update-transport-setup.test.ts` exercises that same preparation and the real
-setup/selector imports without root or network probes. Production setup validation
-and fail-closed completion-reboot admission are unchanged.
 
 Redacted, hardware-derived modem diagnosis inputs live in
 [`src/tests/fixtures/modems/`](src/tests/fixtures/modems/README.md). Their README
@@ -425,7 +131,108 @@ fixture README for normalization and scope. The replay adapter derives the
 kernel device from the captured lock fdinfo and mountinfo before supplying
 device-plus-inode inputs to the guard parser; no capture or assertion is changed.
 
+## Overview
+
+The backend is a single compiled binary (`ceralive`) produced by `bun build --compile`. It drives the `cerastream` Rust streaming engine — the sole engine (ceracoder retired 2026-06-11) — over JSON-RPC on a Unix domain socket via the private workspace client `@ceraui/cerastream`, and supervises `srtla_send` as a separate process (streamloop) through the private workspace package `@ceraui/srtla-send` (`packages/srtla-send`, `workspace:*`).
+
+**Stack**: Bun, TypeScript, oRPC (`@orpc/server`), Zod, WebSocket RPC\
+**Shared contract**: `@ceraui/rpc` (workspace package at `packages/rpc/`)\
+**Engine/bindings**: `@ceraui/cerastream` (private workspace JSON-RPC/UDS client), `@ceraui/srtla-send` (private workspace package at `packages/srtla-send/`)
+
+Remote configuration [EXISTS]: config responses and results withhold only the
+internal `pairing_secret`. SSH passwords, APN credentials, media stream IDs and
+the live hotspot password are sent to the authenticated remote again, allowing
+owner control and trusted delegates to read credentials. Local payloads and
+authentication remain unchanged; radio incarnation metadata stays local.
+Previously received copies are NOT erased. Pairing-secret registration through
+`POST /api/device/pairing-secret` is unchanged. See the
+[remote control contract](docs/agents/remote-control-plane.md) for the exact
+boundary and the still-unwired v2 broadcast relay.
+
+### Device log retention [PARTIAL]
+
+The retention service serializes cleanup and closes query, follow and export
+admission during clear. It persists the epoch before cancellation, joins all
+drains for at most 15 seconds and holds admission through the final storage
+readout. A rejected or timed-out drain returns `READ_FAILED` without deletion.
+See the [retention contract](docs/agents/device-log-retention.md) for waiting
+admission, update refusal, full-disk behavior, excluded metadata readers and the
+known reader and follow-stream limitations. Controlled transport tests do not
+claim physical board qualification.
+
+### Modem-control compatibility
+
+The backend pins `@ceralive/modem-control` at `1.4.0` EXACTLY. The SMS port, the
+usage-policy setter and the band certification catalog are static imports: while
+the pin was the published `0.2.0` floor each was resolved through a lazy
+`import()` and a structural probe, because its API had landed in modem-stack
+after the pinned release and a static import would have failed the build rather
+than degrading. With an exact pin that question is settled by `tsc` and by
+`bun install`.
+
+`modems.getSms` follows the committed `modem_backend`: `dbus` uses the
+package's read-only `createDbusSmsPort` with one inbox store per modem and MM
+owner epoch; `mmcli` retains the shipped list/read implementation as the explicit
+rollback. An owner-epoch change stops old subscriptions before resolving the
+same `ID_PATH` on the new roster and rebuilding its immutable-path port, so MM
+renumbering cannot leave a stale path subscribed. USSD remains on mmcli.
+
+Fourteen frozen projection modules still consume additive pure modem logic
+through `src/modules/modem-control-compat.ts`, which is a static namespace import
+rather than a probe. It is permanent: two of its names are exported by no release,
+so the local implementations behind it are the implementation, not a fallback.
+The package-owned `MODEM_OPERATION_IDS` registry is held to set equality with
+CeraUI's disposition manifest by the unskipped frontend tier-2 drift gate.
+
+A fifteenth compatibility consumer lives in `modems/usb-mode-runtime.ts`.
+The 1.3.0 cutover introduced its read-only `resolveRuntimeCompositionCapability`
+candidate retained in 1.4.0; a boundary test proves the package function is selected and remains
+structurally and behaviorally identical to CeraUI's local fallback. The package's
+write-side composition registry is intentionally not consumed by this bump.
+
+Modem-stack mutation operations receive CeraUI's existing stream-coupled admission
+policy through `src/modules/modems/mutation-admission-port.ts`; transport/session
+ownership and the device wire contract remain in CeraUI. The committed pin and
+boundary gate is `src/tests/modem-control-projections.test.ts`.
+
+USB composition transitions treat the modem's physical reappearance and its
+NetworkManager readiness as separate events. After re-enumeration, the backend
+boundedly resolves the transaction's NM connection id to its replacement interface
+before returning the target snapshot to the transition engine. If that interface
+never appears, the transaction fails and its journal records the failure rather than
+claiming success. Shipping-modem catalog admission remains evidence-gated; the
+RM530N-GL entry is deferred to the hardware-validation Todo 42.
+
+## Structure
+
+```
+src/
+├── main.ts                  # Entry point
+├── modules/                 # Domain logic (no RPC awareness)
+│   ├── streaming/           # cerastream JSON-RPC client + srtla supervision (streamloop)
+│   ├── modems/              # mmcli integration
+│   ├── network/             # Network interfaces, gateways
+│   ├── wifi/                # WiFi scan, connect, disconnect
+│   ├── system/              # Sensors, system info
+│   ├── ui/                  # HTTP + WebSocket servers, auth
+│   ├── ingest/              # Ingest config
+│   ├── remote/              # Cloud remote relay
+│   ├── remote-control/      # Device control channel
+│   ├── config.ts            # Config read/write
+│   └── setup.ts             # First-run setup
+├── rpc/                     # oRPC layer
+│   ├── router.ts            # Procedure router
+│   ├── procedures/          # <domain>.procedure.ts files
+│   ├── middleware/          # Auth middleware
+│   └── events.ts            # Typed broadcast events
+├── helpers/                 # Pure utilities
+├── mocks/                   # MOCK_SCENARIO providers
+└── tests/                   # bun:test suites
+```
+
 ## Build
+
+Check [packaging prerequisites](../../docs/BUILD_PIPELINE.md#prerequisites) first. From `apps/backend`, `build` replaces the checkout’s `dist/` and also builds the frontend. For the binary alone use `bun run build:backend` from the checkout root. Neither installs a device package.
 
 The backend compiles to a single self-contained binary. Architecture is controlled by `BUILD_ARCH`:
 
@@ -465,6 +272,8 @@ package contract covers this path;
 are separate from the backend unit tests.
 
 ## RPC Architecture
+
+For Start and Stop follow the [session lifecycle](../../docs/START-LIFECYCLE.md) and [projection rules](docs/agents/lifecycle-projection-hard-rules.md). For updates read [D8 admission](../../docs/DEVICE-UPDATES.md#d8-stream-admission) and [recovery rules](docs/agents/update-orchestrator-hard-rules.md) before changing the RPCs.
 
 Tick and startup diagnostics [EXISTS; host-tested] use the shared synchronous
 safe-reporting boundary: a throwing logger cannot stop the next tick, startup
@@ -794,7 +603,7 @@ from the permitted Debian Trixie suites or apt.ceralive.tv. Commit installs the
 discovered packages by exact version inside one detached flock-protected service;
 the backend can restart without releasing the lock. Stable APT sources remain
 enabled when beta is selected. Older images keep the original 15-name path.
-No capable device image has been released. The candidate-origin fix was
+At the time of this bench work no capable image had been released. The candidate-origin fix was
 bench-tested with the capability enabled on a Rock 5B+: it identified and
 installed `ceralive-apt-credentials` 1.0.0→1.0.1 through authenticated update
 RPCs. On 2026-09-28 the Rock 5B+ completed apt at 18:06:04Z, yet the backend
@@ -807,7 +616,7 @@ the orchestrator persisted `COMMIT_SUCCEEDED`, and resumed to sticky
 `failed / commit_unit_absent_on_resume` with the pending plan intact. The capable,
 orchestrator-owned path now persists `restarting-services` before its deliberate
 exit; legacy images retain their old restart/reboot behaviour, and a genuinely
-uncertain commit still fails closed. The new build has not yet been board-proven.
+uncertain commit still fails closed. Those installs do not prove the corrected build.
 See [`DEVICE-UPDATES.md`](../../docs/DEVICE-UPDATES.md).
 
 APT simulation parsing [EXISTS; host-tested] now accepts the real temporary-break

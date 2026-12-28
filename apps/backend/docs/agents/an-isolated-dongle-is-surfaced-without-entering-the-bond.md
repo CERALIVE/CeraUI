@@ -203,8 +203,7 @@ the Quectel RM530N-GL, the SIMCom), plus the plain-USB-NIC negative, the
 unlisted-vendor-by-ZeroCD case, the `duplicate_model` pair-vs-lone table, the
 projection, the one-frame retraction, and the name-independence proof (every
 interface renamed to a prefix no rule could have an opinion about; verdicts
-unchanged). Frontend half: `apps/frontend/AGENTS.md` → "A dongle is named
-CELLULAR from its descriptors".
+unchanged). Frontend half: [a dongle is named cellular from its descriptors](../../../frontend/docs/agents/conventions.md#conventions).
 
 ### …AND TWO OVERLAPPING SWEEPS CANNOT COMMIT OUT OF ORDER [EXISTS]
 
@@ -359,8 +358,7 @@ second time as a mystery adapter.
 - **The marker is what makes the claim SAFE to act on.** The frontend rule is
   "claimed by a modem row AND carrying a cellular-device marker", so a modem row
   naming an ordinary NIC can never take the board's management link off the
-  Ethernet list. Frontend half: `apps/frontend/AGENTS.md` → "An MM-managed modem's
-  data function".
+  Ethernet list. Frontend half: [an MM-managed modem's data function](../../../frontend/docs/agents/conventions.md#conventions).
 - **Nothing is hidden.** The row is not suppressed — it is REPRESENTED, by the
   Cellular row for the same device, which carries the modem's state, its bond
   toggle and its whole configuration surface. In the handover window before that
@@ -503,7 +501,7 @@ Coverage: `tests/no-sim-bond-gate.test.ts` — the production path (real
 `processIfconfigOutput` against the real admin cache) asserting `genSrtlaIpList()`
 and the wire's `enabled`/`error`, the self-correction, the no-topology-change
 pass, and the four positive-evidence negatives. Frontend half:
-`apps/frontend/AGENTS.md` → "A SIM-LESS LINK CANNOT BE TOGGLED INTO THE BOND".
+[a SIM-less link cannot be toggled into the bond](../../../frontend/docs/agents/a-sim-less-link-cannot-be-toggled-into-the-bond-on-either.md#a-sim-less-link-cannot-be-toggled-into-the-bond-on-either-modem-class-exists).
 
 ### …AND THE ZTE/UFI READS EXPANDED WITHOUT GAINING A WRITE [EXISTS]
 

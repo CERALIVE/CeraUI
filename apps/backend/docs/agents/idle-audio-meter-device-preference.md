@@ -369,6 +369,8 @@ idle-meter → stream handoff can only be made atomic inside cerastream. Do NOT
 gate because the start still fails — the watchdog re-acquisition is a real,
 separately-proven racer.
 
+#### Video-only picks and program ownership
+
 **A video-only pick is not the same as handing the meter back to the engine.**
 `resolveMeterPreference` returns `null` for either, which lets the engine pick
 another card and leaves the foreign-card gate unarmed. `isMeterSilencedByPick(asrc)`
@@ -441,8 +443,9 @@ card to meter" (the suppressed sidecar level, the streaming passthrough, the
 explicit-`No audio` precedence, the switch-retires-the-level case, the
 never-re-assert case, and a non-vacuity control proving the SAME frame on the SAME
 `null` preference is forwarded for a card-owning source). Frontend half:
-`apps/frontend/AGENTS.md` → "…AND IT HAS NO DEVICE TO PICK, IN ANY CONNECTION
-STATE".
+[it has no device to pick, in any connection state](../../../frontend/docs/agents/conventions.md#conventions).
+
+#### Selection changes and display grace
 
 **A pick change retires the level already on screen, without waiting for a frame.**
 Every gate above acts on the NEXT event the engine sends, and the engine needs a
@@ -493,8 +496,7 @@ already on screen for `METER_UNAVAILABLE_DISPLAY_GRACE_MS` (1 200 ms, defined in
   `AUDIO_METER_FRAME_ABSENCE_MS` (2 500 ms), which is this side's re-assert trigger
   rather than a paint rule — do not couple them.
 
-Frontend half: `apps/frontend/AGENTS.md` → "…AND A TRANSIENT GAP IS HELD FOR ONE
-DISPLAY WINDOW". Coverage there: `LiveAudioMeter.grace.test.ts`.
+Frontend half: [a transient gap is held for one display window](../../../frontend/docs/agents/conventions.md#conventions). Coverage there: `LiveAudioMeter.grace.test.ts`.
 
 Coverage for both: `tests/audio-meter-bridge.test.ts` (the silenced pick vs. Auto at
 the same `null` preference, the engine-reason override, no re-assert while silenced,
@@ -533,4 +535,3 @@ together is still a failure. `"Auto"` is covered separately because it is the ON
 resolution that reads the engine's audio list: rule 5's `physical_group_id` join
 is driven through the pure `resolveAutoAsrc` with each arm's really-crossed rows
 and must answer identically. Do NOT add an `asrc` migration for the backend flip.
-

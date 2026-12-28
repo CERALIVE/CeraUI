@@ -1,7 +1,7 @@
 # E2E Playwright Testing Playbook
 
 > **REQUIRED reading before writing any E2E test in this repo.**
-> Playwright version: 1.60.0. Test runner: `bun run --filter frontend test:e2e`.
+> Use a separate disposable checkout without personal state. Playwright 1.66.1 (lockfile). Test runner: `bun run --filter frontend test:e2e`.
 
 ---
 
@@ -66,7 +66,7 @@ Configured via the `E2E_PASSWORD` environment variable. The default is set in `h
 const password = process.env.E2E_PASSWORD ?? '12345678';
 ```
 
-**Auth reset** (required before deterministic set-password tests):
+**Auth reset** (required before deterministic set-password tests): only in a disposable checkout. This deletes local authentication files.
 
 ```bash
 # Option 1: dedicated script
@@ -185,6 +185,8 @@ tests/e2e/gallery/*.visual.spec.ts    — tag @gallery (docs screenshot gallery)
 ```
 
 `@visual` files use `toHaveScreenshot()` with committed baseline images. `@gallery` files use raw `page.screenshot()` to write documentation PNGs and are NOT a regression gate — they run only via `bun run screenshots` and are grep-inverted out of every functional entrypoint. The fixture screenshot guard permits BOTH tags; every other test gets a throwing screenshot stub.
+
+Use a separate disposable checkout without personal backend data. The host visual helper overwrites `apps/backend/setup.json`, `config.json`, `auth_tokens.json` and `.e2e-auth-token` in that directory without restoring them, even when snapshot updates are off. Follow [Visual CI](../../../../docs/VISUAL-CI.md) for the required preparation.
 
 ```bash
 # Host-owned visual specs, from the repository root
