@@ -7,6 +7,7 @@
 		"preserveSymlinks": false
 	},
 	"files": [
+		"src/tests/precompressed-assets.test.ts",
 		"src/main/LiveView.engine-restart.test.ts",
 		"src/lib/rpc/wifi-mode-attempt.test.ts"
 	],

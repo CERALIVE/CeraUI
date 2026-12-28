@@ -2,6 +2,7 @@
 	"extends": "./tsconfig.json",
 	"include": [
 		"src/tests/helpers/**/*.ts",
+		"src/tests/static-spa.test.ts",
 		"src/tests/auto-audio-start.test.ts",
 		"src/tests/no-audio-mock-start.test.ts",
 		"src/tests/one-row-per-camera.test.ts",

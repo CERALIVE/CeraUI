@@ -147,6 +147,22 @@ also covers its component tree, including component-local TypeScript configs;
 therefore a change to an inherited compiler option invalidates the affected
 cache before packaging.
 
+### Compressed SPA files [EXISTS; host-tested]
+
+The production frontend build writes a gzip copy (`<file>.gz`) beside every text
+file of 1 KiB or more in `dist/public` (`apps/frontend/vite.compress.ts`), after
+the service worker is generated, so the copies are not in its precache list. The
+backend sends the copy when the client accepts gzip and does not prefer the
+plain file. An explicit gzip refusal takes precedence over a wildcard. Byte
+ranges use the plain file. If the client refuses every available version,
+the backend returns `406 Not Acceptable` with `Cache-Control: no-store`.
+Both versions carry `Vary: Accept-Encoding` when a compressed copy exists.
+
+Files under `assets/` with Vite's eight-character hash suffix are served as
+immutable for a year. Everything else, `index.html` and `sw.js` included, is
+served with `no-cache`, so the HTTP cache must revalidate before reuse. The copies
+add about 1.2 MB to the installed SPA.
+
 ## Versioning
 
 CeraUI uses **Calendar Versioning (CalVer)** with automatic version detection.
