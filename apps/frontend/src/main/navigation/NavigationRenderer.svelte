@@ -1,6 +1,5 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
-import { cubicInOut } from 'svelte/easing';
 import { setupHashNavigation, updateHash } from '$lib/helpers/NavigationHelper';
 import {
 	areDestinationNamespacesLoaded,
@@ -12,12 +11,8 @@ import {
 	isNavigationTransitioning,
 	navigationError,
 	navigationStore,
-	transitionDirection,
 } from '$lib/stores/navigation.svelte';
-import { einkGatedFade as fade, einkGatedFly as fly } from '$lib/transitions';
-
-// Navigation transition configuration
-const TRANSITION_DURATION = 300;
+import { einkGatedFade as fade } from '$lib/transitions';
 
 // Start the selected view alongside its namespaces. Late imports only populate
 // their own registration, never the current route or its error state.
@@ -86,20 +81,6 @@ $effect(() => {
 	return cleanup;
 });
 
-// Get transition parameters based on direction with NaN safety
-const transitionParams = $derived.by(() => {
-	const direction = $transitionDirection;
-	const isForward = direction === 'forward';
-
-	// Ensure we always have valid numeric values to prevent NaN in animations
-	const xValue = isForward ? 300 : -300;
-
-	return {
-		x: Number.isFinite(xValue) ? xValue : 0,
-		duration: Number.isFinite(TRANSITION_DURATION) ? TRANSITION_DURATION : 300,
-		easing: cubicInOut,
-	};
-});
 </script>
 
 <div class="relative container pt-4 pb-16 sm:pt-6 sm:pb-24">
@@ -170,21 +151,14 @@ const transitionParams = $derived.by(() => {
 			</div>
 		</div>
 	{:else}
-		<!-- Content with smooth transitions -->
+		<!-- A late view must not push the document sideways as it appears. -->
 		<div class="relative min-h-[400px]">
 			{#if CurrentComponent && namespacesReady}
 				<div
 					data-testid="destination-content"
 					data-destination={destinationKey}
-					in:fly={{
-						...transitionParams,
-						delay: TRANSITION_DURATION / 2,
-					}}
-					out:fly={{
-						x: -transitionParams.x,
-						duration: TRANSITION_DURATION / 2,
-						easing: cubicInOut,
-					}}
+					in:fade={{ duration: 150 }}
+					out:fade={{ duration: 150 }}
 				>
 					<CurrentComponent />
 				</div>

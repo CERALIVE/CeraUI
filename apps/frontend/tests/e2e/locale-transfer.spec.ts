@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Response } from "@playwright/test";
+import type { Response, Route } from "@playwright/test";
 
 import ar from "../../../../packages/i18n/messages/ar.json" with { type: "json" };
 import en from "../../../../packages/i18n/messages/en.json" with { type: "json" };
@@ -209,10 +209,14 @@ for (const asset of ["NetworkView", "advanced", "WifiModeSelector", "NetworkView
 		const script = asset.endsWith(".css")
 			? /\/assets\/NetworkView-[\w-]+\.css$/
 			: new RegExp(`/assets/${asset}-[\\w-]+\\.js$`);
-		await page.route(script, (route) => route.abort("failed"), { times: 1 });
+		// A rejected module preload can be followed by a fresh import.
+		// Keep both unavailable until the operator sees the failure.
+		const interrupt = (route: Route) => route.abort("failed");
+		await page.route(script, interrupt);
 		await page.evaluate(() => { location.hash = "network"; });
 		const retry = page.getByRole("button", { name: en["navigation.tryAgain"], exact: true });
 		await expect(retry).toBeVisible();
+		await page.unroute(script, interrupt);
 		if (asset === "WifiModeSelector") {
 			// Retrying the parent cannot unpoison a cached child module.
 			const address = page.url();
@@ -231,3 +235,27 @@ for (const asset of ["NetworkView", "advanced", "WifiModeSelector", "NetworkView
 		}
 	});
 }
+
+test("a cold secondary screen cannot scroll the document sideways during entry", async ({
+	page, workerBackend,
+}) => {
+	await boot(page, workerBackend.port, "ja");
+	await ensureAuthenticated(page);
+	await navigateTo(page, "live");
+	for (const destination of ["network", "settings"] as const) {
+		await navigateTo(page, destination);
+		const view = page.locator(`[data-testid="destination-content"][data-destination="${destination}"]`);
+		const overflow = await view.evaluate(async element => {
+			const root = document.documentElement;
+			let widest = 0;
+			const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+			await frame();
+			do {
+				widest = Math.max(widest, root.scrollWidth - root.clientWidth);
+				await frame();
+			} while (element.getAnimations().some(animation => animation.playState === "running"));
+			return widest;
+		});
+		expect(overflow, destination).toBe(0);
+	}
+});

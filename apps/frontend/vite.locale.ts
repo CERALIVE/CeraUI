@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizePath, type Plugin } from "vite";
 import { assertInjectiveModuleIds } from "../../packages/i18n/scripts/module-id.ts";
 import { DEV_ONLY_NAMESPACES, PARAGLIDE_PROJECT } from "./vite.i18n.ts";
 
-const frontend = fileURLToPath(new URL(".", import.meta.url));
+const frontend = dirname(fileURLToPath(import.meta.url));
 const generated = normalizePath(resolve(PARAGLIDE_PROJECT, "../generated"));
 const loader = normalizePath(join(frontend, "src/lib/i18n/load-locale.ts"));
 const columns = normalizePath(join(frontend, "src/lib/i18n/locale-column.ts"));
-const lazyModule = JSON.stringify(normalizePath(join(frontend, "src/lib/lazy-module.ts")));
+const lazyModule = JSON.stringify(
+	normalizePath(join(frontend, "src/lib/lazy-module.ts")),
+);
 export const SPA_LOCALE_OUTDIR = normalizePath(
 	join(frontend, "node_modules/.cache/spa-locales"),
 );
@@ -39,44 +41,66 @@ export function spaLocalePlugin(): Plugin {
 				groups.set(namespace, group);
 			}
 			const ordered = [...groups.values()].flat();
-			const schema = createHash("sha256").update(JSON.stringify(ordered)).digest("hex");
+			const schema = createHash("sha256")
+				.update(JSON.stringify(ordered))
+				.digest("hex");
 			const ids = assertInjectiveModuleIds(ordered);
 			const names = ordered.map((key) => ids.get(key)).join(",");
 			const asset = (id: string, name: string) => {
-				const ref = this.emitFile({ type: "chunk", id, name, preserveSignature: "strict" });
+				const ref = this.emitFile({
+					type: "chunk",
+					id,
+					name,
+					preserveSignature: "strict",
+				});
 				return `import.meta.ROLLUP_FILE_URL_${ref}`;
 			};
 			const urls = [];
 			for (const locale of locales) {
 				const id = `${generated}/locale-${locale}.js`;
-				urls.push(`${JSON.stringify(locale)}: ${asset(id, `locale-${locale}`)}`);
-				modules.set(id, `
+				urls.push(
+					`${JSON.stringify(locale)}: ${asset(id, `locale-${locale}`)}`,
+				);
+				modules.set(
+					id,
+					`
 					import { ${names} } from ${JSON.stringify(`${SPA_LOCALE_OUTDIR}/messages/${locale}.js`)};
 					import { registerColumn } from ${JSON.stringify(columns)};
 					registerColumn(${JSON.stringify(locale)}, "${schema}", [${names}]);
-				`);
+				`,
+				);
 			}
-			const views = ["NetworkView", "SettingsView"].map((name) =>
-				`${name}: ${asset(normalizePath(join(frontend, `src/main/${name}.svelte`)), name)}`,
+			const views = ["NetworkView", "SettingsView"].map(
+				(name) =>
+					`${name}: ${asset(normalizePath(join(frontend, `src/main/${name}.svelte`)), name)}`,
 			);
-			modules.set(loader, `
+			modules.set(
+				loader,
+				`
 				import { lazyModule } from ${lazyModule};
 				import { createLoader } from ${JSON.stringify(columns)};
 				export const loadLocale = createLoader({${urls.join(",")}}, "${schema}", ${ordered.length});
 				const views = {${views.join(",")}};
 				export const viewImport = (name, first) => lazyModule(views[name], first);
-			`);
-			const loaders = [...groups.keys(), ...DEV_ONLY_NAMESPACES].map((name) =>
-				`${JSON.stringify(name)}: lazyModule(${asset(`${generated}/namespaces/${name}.js`, name)})`,
+			`,
 			);
-			modules.set(`${generated}/namespace-loaders.js`, `
+			const loaders = [...groups.keys(), ...DEV_ONLY_NAMESPACES].map(
+				(name) =>
+					`${JSON.stringify(name)}: lazyModule(${asset(`${generated}/namespaces/${name}.js`, name)})`,
+			);
+			modules.set(
+				`${generated}/namespace-loaders.js`,
+				`
 				import { lazyModule } from ${lazyModule};
 				export const LAZY_LOADERS = {${loaders.join(",")}};
-			`);
+			`,
+			);
 			modules.set(`${generated}/runtime.js`, `export * from ${runtime};`);
 			let offset = 0;
 			for (const [namespace, group] of groups) {
-				modules.set(`${generated}/namespaces/${namespace}.js`, `
+				modules.set(
+					`${generated}/namespaces/${namespace}.js`,
+					`
 					import { getLocale, experimentalStaticLocale } from ${runtime};
 					import { messageColumn } from ${JSON.stringify(columns)};
 					export const messages = Object.fromEntries(${JSON.stringify(group)}.map((key, index) =>
@@ -84,7 +108,8 @@ export function spaLocalePlugin(): Plugin {
 							experimentalStaticLocale ?? options.locale ?? getLocale(), "${schema}", ${offset} + index
 						)(inputs)]
 					));
-				`);
+				`,
+				);
 				offset += group.length;
 			}
 		},
