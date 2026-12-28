@@ -112,22 +112,6 @@ export function areDestinationNamespacesLoaded(key: string): boolean {
 	return (DESTINATION_NAMESPACES[key] ?? []).every(isNamespaceLoaded);
 }
 
-/**
- * Warm the deferred namespaces AFTER mount, without blocking it.
- *
- * The activation gate is the correctness guarantee; this is the latency one. It
- * turns the common navigation into the synchronous path above while leaving first
- * paint waiting on the shell set alone — a destination reached before its warm-up
- * lands still gates correctly, it just waits for its own chunks.
- */
-export function prefetchDeferredNamespaces(): void {
-	const deferred = NAMESPACES.filter((ns) => !isNamespaceLoaded(ns));
-	void ensureNamespaces(deferred).catch(() => {
-		// A failed warm-up is not an error path: the activation gate re-requests
-		// the namespace when the destination is actually opened.
-	});
-}
-
 /** Namespaces in neither set — always empty; the test gate asserts it. */
 export function orphanNamespaces(): Namespace[] {
 	const covered = new Set<string>(BOOT_NAMESPACES);

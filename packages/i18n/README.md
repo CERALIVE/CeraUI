@@ -71,11 +71,17 @@ An unknown key is returned **as itself**, never thrown and never rendered empty.
 
 ## Switching locale
 
+In the device app, use `initializeLocale()` and `switchLocale(code)` from
+`apps/frontend/src/lib/i18n/locale-coordinator.ts`. They load the required
+language before calling the synchronous API below. Explicit-locale reads in
+the device app require the requested language to be loaded too. Federation
+and the full-catalog test harness already have every language.
+
 ```ts
 import { initLocale, setLocale, getLocale } from "@ceraui/i18n/svelte";
 
 initLocale({ saved: persistedLocale?.code });  // startup
-setLocale("ar");                                // operator switch
+setLocale("ar");                                // already loaded
 getLocale();                                    // reactive read
 ```
 
@@ -138,7 +144,7 @@ empty, so each namespace becomes its own chunk. The app resolves them in two
 phases, owned by `apps/frontend/src/lib/i18n/namespace-activation.ts`:
 
 ```ts
-await ensureBootNamespaces();   // main.ts, before mount(App)
+await Promise.all([initializeLocale(), ensureBootNamespaces()]);
 ```
 
 The boot set is every namespace **first paint can read** — the auth gate, layout
@@ -160,20 +166,20 @@ existing transition spinner until it resolves; already-loaded namespaces resolve
 SYNCHRONOUSLY, so a navigation never pays a promise tick for nothing.
 
 **`ensureAllNamespaces()` is not the boot path** — it remains for harnesses and
-full-catalog consumers. Awaiting it before mount serialises first paint behind all
-31 namespaces, which is what this split removed.
+full-catalog consumers. Awaiting it before mount would delay first paint for
+text that only appears in other views and dialogs.
 
 **No call site changes** in either configuration — components keep the same
 synchronous `m["ns.key"]()` call, proven end to end by
 `apps/frontend/src/tests/i18n-lazy-namespace.test.ts`.
 
-Under Vite 8 / rolldown this is the **only** lever that splits the i18n bundle: a
-`manualChunks` name is advisory, and anything statically reachable from the entry
-is fused into one initial chunk regardless of how it is named. A compiled Paraglide
-message inlines all ten locales, so the all-eager catalog was one ~400 KB gzip blob
-in the entry chunk; splitting it took the entry chunk below its own pre-migration
-size and cut the emitted total too (per-namespace chunks compress better than one
-fused megachunk).
+In production `apps/frontend/vite.locale.ts` uses a separate Paraglide
+`locale-modules` output. A namespace carries its dotted keys once. The language
+file carries the corresponding compiled functions in the same order, including
+plurals and interpolation. A fingerprint binds the two orders. A switch that
+fails or finishes after a newer choice cannot change the saved preference.
+The service worker still precaches all languages. Development and the package
+tests continue to use the multilingual message modules.
 
 The dev-only `devtools` namespace is additionally emptied in PRODUCTION builds
 (`devOnlyI18nNamespacePlugin`, `apps/frontend/vite.i18n.ts`): its only consumers sit

@@ -1,5 +1,6 @@
 // Navigation store using Svelte 5 runes
 import { type NavElements, navElements } from "$lib/config";
+import { clearRequestedDialog } from "$lib/stores/dialog-request.svelte";
 import LiveView from "$main/LiveView.svelte";
 
 // Navigation state interface
@@ -85,13 +86,13 @@ export function getPreviousNavigation(): NavElements | null {
 export function navigateTo(navigation: NavElements): void {
 	const currentKey = Object.keys(navigationState.current)[0];
 	const newKey = Object.keys(navigation)[0];
-	if (!newKey) return;
+	if (!newKey || navigationState.isTransitioning) return;
+
+	// Even reselecting Live supersedes a pending trip to Settings.
+	if (newKey !== "settings") clearRequestedDialog();
 
 	// Prevent navigation to the same component
 	if (currentKey === newKey) return;
-
-	// Prevent navigation while transitioning
-	if (navigationState.isTransitioning) return;
 
 	// Determine transition direction
 	const navKeys = Object.keys(navElements);
@@ -126,6 +127,7 @@ export function goBack(): void {
 		const newHistory = navigationState.history.slice(0, -1);
 		const previous = newHistory[newHistory.length - 1];
 		if (!previous) return;
+		if (!previous.settings) clearRequestedDialog();
 		navigationState = {
 			...navigationState,
 			previous: navigationState.current,
@@ -139,6 +141,7 @@ export function goBack(): void {
 }
 
 export function resetNavigation(): void {
+	clearRequestedDialog();
 	navigationState = { ...initialState };
 	notifyAllSubscribers();
 }

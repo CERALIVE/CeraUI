@@ -12,7 +12,7 @@ import { gsap } from "gsap";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LinkSignal } from "$lib/types/hud";
+import type { LinkSignal } from "../../types/hud";
 
 import BondConstellation from "./BondConstellation.svelte";
 
@@ -30,6 +30,8 @@ function link(id: string, index: number, isConnected = true): LinkSignal {
 		isConnected,
 		isStale: false,
 		throughputKbps: 5000,
+		rateTxKbps: null,
+		rateRxKbps: null,
 		enabled: true,
 		connectionState: isConnected ? "connected" : "disconnected",
 	};
@@ -49,7 +51,11 @@ function root(container: HTMLElement): HTMLElement {
 	return el as HTMLElement;
 }
 
-let fromToSpy: ReturnType<typeof vi.spyOn>;
+function spyOnFromTo() {
+	return vi.spyOn(gsap, "fromTo").mockReturnValue({} as gsap.core.Tween);
+}
+
+let fromToSpy: ReturnType<typeof spyOnFromTo>;
 
 // A pulse tween is `fromTo(el, {scale:0.4}, {scale:3,...})`; a packet tween uses
 // `keyframes`. Counting `scale:3` targets ÷ PULSE_COUNT yields the build count.
@@ -61,7 +67,7 @@ function buildCount(): number {
 }
 
 beforeEach(() => {
-	// gsap.matchMedia reads window.matchMedia(query).matches; force the
+	// Svelte's MediaQuery reads window.matchMedia(query).matches; force the
 	// no-preference branch so the timeline builder runs in jsdom.
 	vi.stubGlobal(
 		"matchMedia",
@@ -77,7 +83,7 @@ beforeEach(() => {
 		})),
 	);
 	// Count builds without spinning gsap's real rAF ticker (repeat:-1 tweens).
-	fromToSpy = vi.spyOn(gsap, "fromTo").mockReturnValue({} as gsap.core.Tween);
+	fromToSpy = spyOnFromTo();
 });
 
 afterEach(() => {
@@ -86,58 +92,64 @@ afterEach(() => {
 });
 
 describe("BondConstellation — stable animation lifecycle (T17)", () => {
-	it("live + frozen → no timeline, data-animated='false'", () => {
+	it("live + frozen → no timeline, data-animated='false'", async () => {
 		const { container } = render(BondConstellation, {
 			props: { links: [link("usb0", 0)], live: true, frozen: true },
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		expect(root(container).getAttribute("data-animated")).toBe("false");
 		expect(fromToSpy).not.toHaveBeenCalled();
 	});
 
-	it("two successive same-topology pushes do NOT rebuild the timeline (no restart)", () => {
+	it("two successive same-topology pushes do NOT rebuild the timeline (no restart)", async () => {
 		const links = [link("usb0", 0)];
 		const { container, rerender } = render(BondConstellation, {
 			props: { links, live: true, frozen: false },
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		expect(root(container).getAttribute("data-animated")).toBe("true");
 		expect(buildCount()).toBe(1);
 
 		// Fresh arrays + fresh element identities, identical topology (signal ticks).
-		rerender({ links: sameTopology(links), live: true, frozen: false });
+		await rerender({ links: sameTopology(links), live: true, frozen: false });
+		await vi.dynamicImportSettled();
 		flushSync();
-		rerender({ links: sameTopology(links), live: true, frozen: false });
+		await rerender({ links: sameTopology(links), live: true, frozen: false });
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		// The fingerprint is unchanged, so the effect never re-runs — still 1 build.
 		expect(buildCount()).toBe(1);
 	});
 
-	it("a topology change triggers exactly one rebuild", () => {
+	it("a topology change triggers exactly one rebuild", async () => {
 		const links = [link("usb0", 0), link("usb1", 1)];
 		const { container, rerender } = render(BondConstellation, {
 			props: { links, live: true, frozen: false },
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		expect(buildCount()).toBe(1);
 
 		// usb1 drops (isConnected flips) → the fingerprint changes → one rebuild.
-		rerender({
+		await rerender({
 			links: [link("usb0", 0), link("usb1", 1, false)],
 			live: true,
 			frozen: false,
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		expect(buildCount()).toBe(2);
 		expect(root(container).getAttribute("data-animated")).toBe("true");
 	});
 
-	it("every pulse fromTo carries transformOrigin '50% 50%' on BOTH from-vars and to-vars (GSAP owns the SVG origin)", () => {
+	it("every pulse fromTo carries transformOrigin '50% 50%' on BOTH from-vars and to-vars (GSAP owns the SVG origin)", async () => {
 		render(BondConstellation, {
 			props: {
 				links: [link("usb0", 0), link("usb1", 1)],
@@ -145,6 +157,7 @@ describe("BondConstellation — stable animation lifecycle (T17)", () => {
 				frozen: false,
 			},
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		// With the CSS origin block deleted, GSAP is the SOLE origin owner; a missing
@@ -161,10 +174,11 @@ describe("BondConstellation — stable animation lifecycle (T17)", () => {
 		}
 	});
 
-	it("idle (!live) hides packets — no parked topology implying an active bond", () => {
+	it("idle (!live) hides packets — no parked topology implying an active bond", async () => {
 		const { container } = render(BondConstellation, {
 			props: { links: [link("usb0", 0)], live: false, frozen: false },
 		});
+		await vi.dynamicImportSettled();
 		flushSync();
 
 		expect(root(container).getAttribute("data-animated")).toBe("false");

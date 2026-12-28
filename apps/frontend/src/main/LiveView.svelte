@@ -7,7 +7,7 @@ let bitrateChoices = 0;
 </script>
 
 <script lang="ts">
-import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
+import { ensureNamespace, m, resolveMessageKey } from '@ceraui/i18n/svelte';
 import { effectivePictureShape, isAudioLiveSwitchEnabled } from '@ceraui/rpc';
 import {
 	type AudioCodec,
@@ -829,11 +829,16 @@ let serverDialogOpen = $state(false);
 let audioDialogOpen = $state(false);
 let encoderOpen = $state(false);
 
-// The three Live config dialogs are their own chunks, fetched on first open.
-const ServerDialog = lazyDialog(() => import('$main/dialogs/ServerDialog.svelte'));
+// Live can open Power and Server (which mounts CloudRemoteDialog) before Settings.
+async function withAdvanced<T>(dialog: Promise<T>) {
+	const [module] = await Promise.all([dialog, ensureNamespace('advanced')]);
+	return module;
+}
+
+const ServerDialog = lazyDialog(() => withAdvanced(import('$main/dialogs/ServerDialog.svelte')));
 // Restart box from a repeated engine refusal: the same reboot sheet as Settings,
 // so the operator still confirms before anything restarts.
-const PowerDialog = lazyDialog(() => import('$main/dialogs/PowerDialog.svelte'));
+const PowerDialog = lazyDialog(() => withAdvanced(import('$main/dialogs/PowerDialog.svelte')));
 const AudioDialog = lazyDialog(() => import('$main/dialogs/AudioDialog.svelte'));
 const EncoderDialog = lazyDialog(() => import('$main/dialogs/EncoderDialog.svelte'));
 

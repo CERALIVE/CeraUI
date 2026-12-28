@@ -206,10 +206,16 @@ export declare const EAGER_NAMESPACES: readonly Namespace[];
 export declare const LAZY_NAMESPACES: readonly Namespace[];
 `;
 
+function namespaceLoaders(lazy: readonly string[]): string {
+	const imports = lazy
+		.map((ns) => `\t[${quote(ns)}]: () => import("./namespaces/${ns}.js"),`)
+		.join("\n");
+	return `${BANNER}export const LAZY_LOADERS = {\n${imports}\n};\n`;
+}
+
 function registrySource(namespaces: string[], lazy: readonly string[]): string {
 	const lazySet = new Set(lazy);
 	const eager = namespaces.filter((ns) => !lazySet.has(ns));
-	const lazyOnly = namespaces.filter((ns) => lazySet.has(ns));
 
 	const eagerImports = eager
 		.map((ns, index) => `import * as _ns${index} from "./namespaces/${ns}.js";`)
@@ -219,14 +225,8 @@ function registrySource(namespaces: string[], lazy: readonly string[]): string {
 			(ns, index) => `registerNamespace(${quote(ns)}, _ns${index}.messages);`,
 		)
 		.join("\n");
-	// A STATIC map of thunks, not `import(\`./namespaces/${ns}.js\`)` — a template
-	// literal specifier makes the bundler emit every namespace as a candidate
-	// chunk of one glob, which is exactly the eager collapse we are avoiding.
-	const lazyLoaders = lazyOnly
-		.map((ns) => `\t[${quote(ns)}]: () => import("./namespaces/${ns}.js"),`)
-		.join("\n");
-
 	return `${BANNER}import { LOADER_CONFIG } from "./loader-config.js";
+import { LAZY_LOADERS } from "./namespace-loaders.js";
 import { NAMESPACE_MAP } from "./namespace-map.js";
 ${eagerImports}
 
@@ -241,10 +241,6 @@ function registerNamespace(namespace, messages) {
 }
 
 ${eagerRegistrations}
-
-const LAZY_LOADERS = {
-${lazyLoaders}
-};
 
 /** Bulk registration for a build that carries the catalog statically. */
 export function registerNamespaces(entries) {
@@ -496,6 +492,7 @@ export function generateRegistry(
 		loaderConfigSource(namespaces, lazy),
 	);
 	writeFileSync(join(outDir, "loader-config.d.ts"), LOADER_CONFIG_DECLARATION);
+	writeFileSync(join(outDir, "namespace-loaders.js"), namespaceLoaders(lazy));
 	writeFileSync(join(outDir, "registry.js"), registrySource(namespaces, lazy));
 	writeFileSync(join(outDir, "registry.d.ts"), REGISTRY_DECLARATION);
 	writeFileSync(join(outDir, "eager.js"), eagerEntrySource(namespaces));
@@ -513,6 +510,7 @@ export function generateRegistry(
 				loading: Object.fromEntries(
 					namespaces.map((ns) => [ns, lazySet.has(ns) ? "lazy" : "eager"]),
 				),
+				keys,
 				moduleNamespaces: Object.fromEntries(
 					keys.map((key) => [toSafeModuleId(key), namespaceOf(key)]),
 				),
