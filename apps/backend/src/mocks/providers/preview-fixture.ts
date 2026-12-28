@@ -13,8 +13,9 @@
  *
  * Wire shape mirrors cerastream's committed preview server (cerastream Todo 15):
  *   • codec-config carries { codec, description(=base64 avcC), coded_width/height }
- *   • each access unit is emitted as its Annex-B bytes behind a 9-byte header
- *     [flags:u8][pts_us:i64 BE] — exactly what PreviewCanvas.svelte parses.
+ *   • after the mock gate, preview.ts replaces each Annex B start code with
+ *     the four-byte big-endian NAL length declared by avcC. Each access unit
+ *     follows a 9-byte header [flags:u8][pts_us:i64 BE].
  *
  * 320x180 baseline, ~2s @ 15fps = 30 access units (2 keyframes),
  * looped forever by the dev server. Total payload ~40 KB.

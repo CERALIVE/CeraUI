@@ -4,22 +4,16 @@ import type { Page, WebSocketRoute } from '@playwright/test';
 
 import { expect, test } from './fixtures/index.js';
 import { ensureAuthenticated, navigateTo } from './helpers/index.js';
+import { decodeReferenceFrame, requireMovingPicture } from './preview-live-decoder.js';
 
 /**
  * Todo 27 — PreviewCanvas honest states + working dev preview.
  *
- * TIER DISCIPLINE (the load-bearing convention here): the preview delivery tier
- * is selected by the harness browser's WebCodecs support, so this spec BRANCHES
- * on it rather than asserting one path unconditionally:
- *
  *   • WebCodecs tier — asserts the canvas reaches `data-status="live"` decoding
  *     the REAL Todo-21 mock preview upstream on :9997 through the backend
  *     `/preview` proxy (real H.264 access units).
- *     Runs ONLY when the harness Chromium can decode `avc1.42c00d` via
- *     `VideoDecoder.isConfigSupported` — otherwise the test is SKIPPED with a
- *     logged reason (open-source Chromium ships without proprietary H.264).
- *     Asserting a real decode unconditionally would flake in exactly those CI
- *     browsers, which is what the branch prevents.
+ *     First prove H.264 decode independently. Neither missing capability nor
+ *     a failed application preview is a reason to skip.
  *   • MSE tier — a SEPARATE test deletes `window.VideoDecoder` in an init-script
  *     (before app boot) so the component selects the `<video>`/MSE fallback, then
  *     asserts the video element + compat badge render and the `tier:"mse"`
@@ -108,47 +102,52 @@ async function openPreviewDisclosure(page: Page): Promise<void> {
 	await expect(page.getByTestId('preview')).toBeVisible();
 }
 
-async function webcodecsH264Advertised(page: Page): Promise<boolean> {
-	return page.evaluate(async (codec) => {
-		const VD = (
-			window as {
-				VideoDecoder?: { isConfigSupported?: (c: unknown) => Promise<{ supported?: boolean }> };
-			}
-		).VideoDecoder;
-		if (!VD || typeof VD.isConfigSupported !== 'function') return false;
+// Changing the worker channel regroups native shards. Override only the test
+// context so the normal page fixture still installs the worker routing cookie.
+const decodeTest = test.extend({
+	context: async ({ context, playwright, baseURL, viewport }, use, info) => {
+		if (process.env.CI !== 'true' || info.project.name !== 'desktop') return use(context);
+		const chrome = await playwright.chromium.launch({ channel: 'chrome' });
 		try {
-			const result = await VD.isConfigSupported({ codec, codedWidth: 320, codedHeight: 240 });
-			return result?.supported === true;
-		} catch {
-			return false;
+			const isolated = await chrome.newContext({ baseURL, viewport });
+			try {
+				await use(isolated);
+			} finally {
+				await isolated.close();
+			}
+		} finally {
+			await chrome.close();
 		}
-	}, FIXTURE_CODEC);
-}
+	},
+});
 
-/**
- * Toggle the preview on and resolve the terminal decode outcome. Open-source
- * Chromium advertises `avc1` via `isConfigSupported` but ships no working H.264
- * decoder, so the real decode raises the component's `error` state — that is the
- * "not truly WebCodecs-capable" branch and is SKIPPED with a logged reason, not
- * failed. Only a browser that actually decodes reaches `live`.
- */
-async function toggleAndReachLiveOrSkip(page: Page): Promise<void> {
+async function toggleAndReachLive(page: Page): Promise<void> {
+	await page.evaluate(decodeReferenceFrame, FIXTURE_CODEC);
 	const preview = page.getByTestId('preview');
 	await expect(preview).toHaveAttribute('data-tier', 'webcodecs');
+	await expect(preview).toHaveAttribute('data-status', 'idle');
 	await page.getByTestId('preview-toggle').click();
 	await expect
-		.poll(() => preview.getAttribute('data-status'), { timeout: 20_000 })
-		.toMatch(/^(live|error)$/);
-	const status = await preview.getAttribute('data-status');
-	test.skip(status === 'error', 'harness Chromium advertises but cannot decode avc1.42c00d');
+		.poll(async () => {
+			const status = await preview.getAttribute('data-status');
+			if (status === 'error') throw new Error('Preview failed after independent H.264 decode');
+			return status;
+		}, { timeout: 20_000 })
+		.toBe('live');
+	await expect(preview).toHaveAttribute('data-status', 'live');
+	const canvas = page.getByTestId('preview-canvas');
+	await expect(canvas).toBeVisible();
+	await canvas.scrollIntoViewIfNeeded();
+	await canvas.evaluate(requireMovingPicture);
+	await expect(canvas).toBeVisible();
+	await expect(preview).toHaveAttribute('data-tier', 'webcodecs');
 	await expect(preview).toHaveAttribute('data-status', 'live');
 }
 
 test.describe('PreviewCanvas — WebCodecs tier + idle copy', () => {
-	test.skip(({ browserName }) => browserName !== 'chromium', 'WebCodecs is a Chromium proof');
-
-	test.beforeEach(async ({ page }, testInfo) => {
+	test.beforeEach(async ({ page, browserName }, testInfo) => {
 		test.skip(testInfo.project.name !== 'desktop', 'desktop layout drives the Live column');
+		expect(browserName).toBe('chromium');
 		pageWs = null;
 		// WebCodecs-tier proof: neutralize RTCPeerConnection before app boot so the
 		// tier ladder (Todo 16) selects WebCodecs (matching the real mock upstream's
@@ -179,21 +178,12 @@ test.describe('PreviewCanvas — WebCodecs tier + idle copy', () => {
 		await expect(page.getByTestId('preview-canvas')).toBeHidden();
 	});
 
-	test('WebCodecs tier decodes the mock preview server to a live canvas', async ({ page }) => {
-		test.skip(
-			!(await webcodecsH264Advertised(page)),
-			'harness Chromium does not advertise WebCodecs avc1.42c00d',
-		);
-		await toggleAndReachLiveOrSkip(page);
-		await expect(page.getByTestId('preview-canvas')).toBeVisible();
+	decodeTest('WebCodecs tier decodes the mock preview server to a live canvas', async ({ page }) => {
+		await toggleAndReachLive(page);
 	});
 
-	test('@visual evidence: live decoded canvas', { tag: '@visual' }, async ({ page }) => {
-		test.skip(
-			!(await webcodecsH264Advertised(page)),
-			'harness Chromium does not advertise WebCodecs avc1.42c00d',
-		);
-		await toggleAndReachLiveOrSkip(page);
+	decodeTest('@visual evidence: live decoded canvas', { tag: '@visual' }, async ({ page }) => {
+		await toggleAndReachLive(page);
 		await page
 			.getByTestId('preview')
 			.screenshot({ path: path.join(EVIDENCE_DIR, 'task-27-webcodecs-live.png') });

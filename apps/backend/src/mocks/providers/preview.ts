@@ -57,17 +57,34 @@ const AUDIO_LEVEL_INTERVAL_MS = 200;
 const AU_HEADER_LEN = 9;
 const FLAG_KEYFRAME = 0x01;
 
-/** Decode the base64 fixture frames ONCE at module load (dev-only cost). */
 interface DecodedFrame {
 	readonly keyframe: boolean;
 	readonly bytes: Uint8Array;
 }
-const DECODED_FRAMES: readonly DecodedFrame[] = PREVIEW_FIXTURE.frames.map(
-	(frame) => ({
-		keyframe: frame.keyframe,
-		bytes: Uint8Array.from(Buffer.from(frame.data, "base64")),
-	}),
-);
+let decodedFrames: readonly DecodedFrame[] = [];
+
+/** The fixture's avcC declares four-byte NAL lengths, not Annex B start codes. */
+function avcAccessUnit(data: string): Uint8Array {
+	const bytes = Buffer.from(data, "base64");
+	const prefix = Buffer.from([0, 0, 1]);
+	const parts: Buffer[] = [];
+	let start = bytes.indexOf(prefix);
+	if (start !== 0 && !(start === 1 && bytes[0] === 0)) {
+		throw new Error("Missing mock preview NAL start code");
+	}
+	while (start >= 0) {
+		const payload = start + prefix.length;
+		start = bytes.indexOf(prefix, payload);
+		let end = start < 0 ? bytes.length : start;
+		// A four-byte start code has one more zero before the matched prefix.
+		if (start >= 0 && bytes[start - 1] === 0) end--;
+		if (end <= payload) throw new Error("Empty mock preview NAL");
+		const length = Buffer.alloc(4);
+		length.writeUInt32BE(end - payload);
+		parts.push(length, bytes.subarray(payload, end));
+	}
+	return Buffer.concat(parts);
+}
 
 /** Per-connection state carried on the socket. All timers are owned here so a
  *  disconnect (`close`) clears them — no leaked intervals. */
@@ -116,11 +133,11 @@ function sendCodecConfig(ws: ServerWebSocket<PreviewConn>): void {
 
 function sendNextFrame(ws: ServerWebSocket<PreviewConn>): void {
 	const conn = ws.data;
-	const frame = DECODED_FRAMES[conn.frameIdx];
+	const frame = decodedFrames[conn.frameIdx];
 	if (!frame) return;
 	ws.send(frameAccessUnit(frame, conn.ptsUs));
 	conn.ptsUs += PREVIEW_FIXTURE.frameDurationUs;
-	conn.frameIdx = (conn.frameIdx + 1) % DECODED_FRAMES.length;
+	conn.frameIdx = (conn.frameIdx + 1) % decodedFrames.length;
 }
 
 /** One preview-channel `audio-level` frame, exported so tests parse exactly what is sent. */
@@ -228,6 +245,12 @@ export function startMockPreviewServer(
 	const port = portOverride ?? configuredPreviewPort();
 
 	try {
+		if (decodedFrames.length === 0) {
+			decodedFrames = PREVIEW_FIXTURE.frames.map(({ keyframe, data }) => ({
+				keyframe,
+				bytes: avcAccessUnit(data),
+			}));
+		}
 		previewServer = Bun.serve<PreviewConn>({
 			port,
 			fetch(req, server) {
@@ -258,7 +281,7 @@ export function startMockPreviewServer(
 		);
 		return previewServer;
 	} catch (error) {
-		logger.warn(`🎭 mock preview server failed to bind on ${port}: ${error}`);
+		logger.warn(`🎭 mock preview server failed to start on ${port}: ${error}`);
 		previewServer = null;
 		return null;
 	}

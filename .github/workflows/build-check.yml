@@ -526,6 +526,18 @@ jobs:
         working-directory: CeraUI
         run: |
           set -euo pipefail
+          # Only the desktop WebCodecs case selects Playwright's chrome channel.
+          if [[ "$PROJECT" == desktop ]]; then
+            if ! command -v google-chrome || [[ ! -x /opt/google/chrome/chrome ]]; then
+              echo "::error::Desktop WebCodecs requires Google Chrome stable at /opt/google/chrome/chrome"
+              exit 1
+            fi
+            if ! version="$(google-chrome --version)" || [[ ! "$version" =~ ^Google\ Chrome\ [0-9]+(\.[0-9]+){3}[[:space:]]*$ ]]; then
+              echo "::error::Could not verify Google Chrome stable version for desktop WebCodecs"
+              exit 1
+            fi
+            echo "$version"
+          fi
           mkdir -p apps/frontend/test-results
           # A fresh events directory per run, so no earlier run's events are listed.
           events_dir="$(mktemp -d)"
