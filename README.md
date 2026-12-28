@@ -7,7 +7,7 @@ CeraUI runs on the streaming device. Use it in a browser to choose a camera, com
 
 The Svelte frontend sends commands to the Bun backend. The backend controls the device and talks to `cerastream`, the engine that processes video and audio.
 
-[Explore the controls](#features) · [Run locally](#quick-start) · [Find the code](#project-structure) · [Get help](#support-the-project)
+[Explore the controls](#features) · [Run locally](#quick-start) · [Find the code](#project-structure) · [Get help](https://discord.gg/Q2bvU49yx2) · [Support CeraLive](#support-the-project)
 
 ## Quick Start
 
@@ -92,6 +92,14 @@ See [modem settings and Wi-Fi identity](docs/DEVICE-CONTROLS.md#network-and-navi
 ### Other Highlights
 
 The interface supports ten languages, right-to-left layouts and a touch mode. Explore [hotspots, hardware preview and link sharing](docs/DEVICE-CONTROLS.md#more-device-controls).
+
+## Support the Project
+
+If CeraUI helps you manage a live stream, you can support independent development and testing with real cameras and modems.
+
+**[Buy me a coffee on Ko-fi](https://ko-fi.com/andrescera)** · [Donate with PayPal](https://www.paypal.com/donate/?business=7KKQS9KBSAMNE&no_recurring=0&item_name=CERALIVE+Development+Support&currency_code=USD)
+
+Sharing your setup or reporting a problem [on Discord](https://discord.gg/Q2bvU49yx2) helps too.
 
 ## Development
 
@@ -327,11 +335,3 @@ bun run clean                          # Clean all build artifacts
 - **Frontend**: Svelte 5, TailwindCSS v4, shadcn-svelte (bits-ui v2), Vite
 - **Backend**: Bun, TypeScript, WebSocket RPC (oRPC)
 - **Build**: Bun workspaces, mprocs
-
-## Support the Project
-
-If you find CeraUI useful, consider supporting CeraLive development:
-
-- 💬 [Join the CeraLive Discord](https://discord.gg/Q2bvU49yx2)
-- ☕ [Ko-fi](https://ko-fi.com/andrescera)
-- 💳 [PayPal](https://www.paypal.com/donate/?business=7KKQS9KBSAMNE&no_recurring=0&item_name=CERALIVE+Development+Support&currency_code=USD)
