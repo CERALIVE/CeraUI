@@ -3156,7 +3156,7 @@ describe("Configure receipt retirement", () => {
 				// The real adapter serializes the auth middleware's error this way.
 				configure.mockRejectedValueOnce(
 					new RpcError({
-						code: "INTERNAL_ERROR",
+						code: "UNAUTHORIZED",
 						message: "Authentication required",
 					}),
 				);
