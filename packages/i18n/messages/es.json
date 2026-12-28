@@ -1171,7 +1171,6 @@
 	"network.devices.checkingReason": "Aún no hay datos.",
 	"network.devices.checkingTitle": "Comprobando…",
 	"network.devices.unavailable": "La caja no pudo leer sus dispositivos USB.",
-	"network.devices.detail.link": "Identificador del enlace",
 	"network.devices.detail.port": "Puerto",
 	"network.devices.detail.speed": "Velocidad del enlace",
 	"network.devices.detail.usbId": "ID USB",

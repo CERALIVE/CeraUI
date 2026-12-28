@@ -477,7 +477,7 @@ describe("sysfs fixtures", () => {
 		];
 		try {
 			const tree = await withTree(devices, "detect");
-			const wire = projectUsbDevices(tree, []);
+			const wire = projectUsbDevices(tree);
 			expect(nodeNamed(tree, "1-1").netNames).toEqual(["eth0", "net0"]);
 			for (const value of [
 				name,
@@ -1049,7 +1049,6 @@ describe("sysfs fixtures", () => {
 				board: null,
 				status: "unavailable",
 				roots: [],
-				xhciControllers: {},
 			});
 		} finally {
 			await rm(emptyRoot, { recursive: true, force: true });
@@ -1279,7 +1278,7 @@ describe("sysfs fixtures", () => {
 
 	it("keeps populated sockets behind the onboard hub under their own headings", async () => {
 		const tree = await withTree(rockNormalTree(), rockProfile);
-		const page = devicesPageModel(projectUsbDevices(tree, []));
+		const page = devicesPageModel(projectUsbDevices(tree));
 		expect(page.status).toBe("ok");
 		if (page.status !== "ok") return;
 		const upper = page.groups.find((group) => group.id === "A2-top");
@@ -1425,7 +1424,7 @@ describe("sysfs fixtures", () => {
 				"Generic Platform OHCI controller",
 			);
 
-			const wire = projectUsbDevices(tree, []);
+			const wire = projectUsbDevices(tree);
 			expect(wire.status).toBe("ok");
 			expect(wire.nodes.length).toBeGreaterThan(0);
 			const page = devicesPageModel(wire);
@@ -2039,7 +2038,7 @@ function expectedStableKey(idPath: string): string {
 	return key;
 }
 function pageFor(tree: UsbTree) {
-	const wire = projectUsbDevices(tree, []);
+	const wire = projectUsbDevices(tree);
 	expect(wire.status).toBe("ok");
 	const page = devicesPageModel(wire);
 	if (page.status !== "ok") throw new Error("missing USB page");
@@ -2084,7 +2083,7 @@ describe("SuperSpeed evidence", () => {
 				...(bos === undefined ? {} : { bos }),
 			};
 			const tree = await withTree([device], "detect");
-			expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(
+			expect(projectUsbDevices(tree).nodes[0]?.superspeedCapable).toBe(
 				expected,
 			);
 			expect(pageFor(tree).groups[0]?.rows[0]?.hint).toBe(
@@ -2131,7 +2130,7 @@ describe("SuperSpeed evidence", () => {
 			],
 			"detect",
 		);
-		expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(true);
+		expect(projectUsbDevices(tree).nodes[0]?.superspeedCapable).toBe(true);
 		expect(pageFor(tree).groups[0]?.rows[0]).toMatchObject({
 			kind: "other",
 			hint: null,
@@ -2156,7 +2155,7 @@ describe("SuperSpeed evidence", () => {
 						return Buffer.from(capable, "hex");
 					},
 				});
-				expect(projectUsbDevices(tree, []).nodes[0]?.superspeedCapable).toBe(
+				expect(projectUsbDevices(tree).nodes[0]?.superspeedCapable).toBe(
 					readable ? true : null,
 				);
 			}
@@ -2169,6 +2168,120 @@ describe("SuperSpeed evidence", () => {
 });
 
 describe("stable USB paths", () => {
+	const controller = "aaaa0000.usb";
+	const peerRoots = [
+		rootHub("usb1", controller, "480"),
+		rootHub("usb2", controller, "5000"),
+	];
+	const peers = (root: string) => linkPortPeers(root, "usb1", "usb2", "4", "7");
+	const partial = (port: string): BoardProfile => ({
+		...thirdProfile,
+		ports: [
+			{
+				id: "external",
+				place: "socket",
+				paths: [{ controller, port }],
+				nameKey: "network.devices.detail.port",
+			},
+		],
+	});
+	for (const [port, opposite] of [
+		["4", "2-7"],
+		["7", "1-4"],
+	] as const) {
+		it(`keeps the mapped ${port} heading when only ${opposite} is occupied`, async () => {
+			const tree = await withTree(
+				[...peerRoots, { name: opposite, controller }],
+				partial(port),
+				peers,
+			);
+			expect(flatten(tree.roots).map((n) => n.presence)).toEqual([
+				"present",
+				"present",
+				"present",
+			]);
+			expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					id: "external",
+					nameKey: "network.devices.detail.port",
+					basicName: `USB 0-${port} (${controller})`,
+					rows: [{ state: "on", place: `USB 0-${opposite.slice(2)}` }],
+				},
+			]);
+		});
+		it(`folds opposite hubs under mapped ${port} without joining their children`, async () => {
+			const tree = await withTree(
+				[
+					...peerRoots,
+					{ name: "1-4", controller, deviceClass: "09" },
+					{ name: "2-7", controller, deviceClass: "09" },
+					{ name: "1-4.1", controller, product: "Keyboard", speed: "12" },
+					{ name: "2-7.1", controller, product: "Disk", speed: "5000" },
+				],
+				partial(port),
+				peers,
+			);
+			expect(
+				["1-4", "2-7"].map((name) => nodeNamed(tree, name).socketKey),
+			).toEqual(["external", "external"]);
+			const page = pageFor(tree);
+			expect(page.summary).toEqual({ ports: 1, hubs: 1, devices: 2 });
+			expect(
+				page.groups
+					.find((g) => g.id === "external")
+					?.rows.map((r) => [r.depth, r.product, r.speedClass]),
+			).toEqual([
+				[0, null, "unknown"],
+				[1, "Keyboard", "full"],
+				[1, "Disk", "usb3"],
+			]);
+		});
+	}
+	it("does not transfer a profile from missing, conflicting or downstream peer evidence", async () => {
+		const device = { controller, name: "2-7" };
+		for (const extra of [
+			undefined,
+			async (root: string) => {
+				await peers(root);
+				const back = join(
+					root,
+					"sys/bus/usb/devices/usb1/1-0:1.0/usb1-port4/peer",
+				);
+				await rm(back);
+				await symlink("../usb2-port8", back);
+			},
+		]) {
+			const tree = await withTree([...peerRoots, device], partial("4"), extra);
+			expect(nodeNamed(tree, device.name).port.side).toBe("usb3");
+			expect(
+				pageFor(tree)
+					.groups.find((g) => g.id === "external")
+					?.rows.map((r) => r.state),
+			).toEqual(["empty"]);
+		}
+		const orphan = await withTree(
+			[...peerRoots, { controller, name: "2-7.1" }],
+			partial("4.1"),
+			peers,
+		);
+		expect(nodeNamed(orphan, "2-7.1").port.scope).toBe("generic");
+		const separate = await withTree(
+			[...peerRoots, device, { controller, name: "1-4" }],
+			{
+				...partial("4"),
+				ports: [
+					...partial("4").ports,
+					{ id: "second", place: "socket", paths: [{ controller, port: "7" }] },
+				],
+			},
+			peers,
+		);
+		expect(
+			pageFor(separate)
+				.groups.filter((g) => !g.builtIn)
+				.map((g) => g.id),
+		).toEqual(["external", "second"]);
+	});
 	for (const pairing of ["kernel", "profile"] as const) {
 		it(`folds only the ${pairing} socket hubs, preserving every raw branch in either order`, async () => {
 			const a = "aaaa0000.usb";
@@ -2189,7 +2302,7 @@ describe("stable USB paths", () => {
 					? (root) => linkPortPeers(root, "usb1", "usb2", "4", "7")
 					: undefined,
 			);
-			const wire = projectUsbDevices(tree, []);
+			const wire = projectUsbDevices(tree);
 			expect(wire.nodes).toHaveLength(8);
 			expect(wire.nodes.filter((n) => n.kind === "hub")).toHaveLength(6);
 			const original = structuredClone(wire);
@@ -2336,7 +2449,7 @@ describe("stable USB paths", () => {
 			"detect",
 		);
 		expect(nodeNamed(tree, "2-1").rootSpeedClass).toBe("unknown");
-		expect(projectUsbDevices(tree, []).nodes[0]).toMatchObject({
+		expect(projectUsbDevices(tree).nodes[0]).toMatchObject({
 			rootSpeedClass: "unknown",
 			speedClass: "usb3",
 			side: null,
@@ -2392,7 +2505,7 @@ describe("stable USB paths", () => {
 			expect(groups[0]?.rows.map((row) => row.place)).toEqual(
 				names.map((n) => `USB 0-${n.slice(2)}`),
 			);
-			const devices = projectUsbDevices(tree, []).nodes.filter(
+			const devices = projectUsbDevices(tree).nodes.filter(
 				(n) => n.scope !== "root",
 			);
 			expect(devices.map((n) => [n.rootSpeedClass, n.side, n.path])).toEqual(
@@ -2486,7 +2599,7 @@ describe("stable USB paths", () => {
 			const expected = expectedStableKey(
 				"platform-xhci-hcd.11.auto-usb-0:1.2:1.1",
 			);
-			expect(projectUsbDevices(tree, []).nodes[0]?.path).toBe(expected);
+			expect(projectUsbDevices(tree).nodes[0]?.path).toBe(expected);
 			expect(
 				usbDevicePath(
 					"/",
@@ -2636,7 +2749,7 @@ describe("profile inventory", () => {
 						],
 						profile,
 					);
-					const wire = projectUsbDevices(tree, []);
+					const wire = projectUsbDevices(tree);
 					expect(wire.board).toBe(profile.title);
 					const device = wire.nodes.find((n) => n.kind === "modem");
 					const expected = expectedStableKey(

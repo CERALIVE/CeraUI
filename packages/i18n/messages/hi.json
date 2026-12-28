@@ -1163,7 +1163,6 @@
 	"network.devices.checkingReason": "अभी रिपोर्ट नहीं हुआ।",
 	"network.devices.checkingTitle": "जाँच हो रही है…",
 	"network.devices.unavailable": "बॉक्स अपने USB डिवाइस नहीं पढ़ सका।",
-	"network.devices.detail.link": "लिंक पहचान",
 	"network.devices.detail.port": "पोर्ट",
 	"network.devices.detail.speed": "लिंक गति",
 	"network.devices.detail.usbId": "USB पहचान",

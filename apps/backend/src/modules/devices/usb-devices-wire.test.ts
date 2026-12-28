@@ -12,12 +12,7 @@ import {
 	resetStatusRelay,
 	setControlChannel,
 } from "../remote-control/status-relay.ts";
-import {
-	mockUsbDevicesWire,
-	projectUsbDevices,
-	usbLinkRefFromIdPath,
-	usbLinkRefFromIdPathResolved,
-} from "./usb-devices-wire.ts";
+import { mockUsbDevicesWire, projectUsbDevices } from "./usb-devices-wire.ts";
 import { readUsbTree, type UsbTree, type UsbTreeNode } from "./usb-tree.ts";
 
 // Snapshot deduplication is module-local. Never share a previous test's publication.
@@ -74,7 +69,6 @@ const readerFields = [
 	"controller",
 	"key",
 	"kind",
-	"linkId",
 	"nameKey",
 	"parentKey",
 	"path",
@@ -125,24 +119,13 @@ describe("usb device status payload", () => {
 		).toBe(false);
 	});
 
-	it("sends the link id and never a planted identifier or a net placeholder", () => {
+	it("sends only the USB path, not a link id, planted identifier or net placeholder", () => {
 		const tree: UsbTree = {
 			status: "ok",
 			board: "Synthetic board",
 			roots: [node()],
 		};
-		const wire = projectUsbDevices(tree, [
-			{
-				controller: "fc400000.usb",
-				portPath: "1",
-				linkId: "link-3",
-			},
-			{
-				controller: "fc400000.usb",
-				portPath: "1",
-				linkId: "001122334455",
-			},
-		]);
+		const wire = projectUsbDevices(tree);
 		const encoded = JSON.stringify(usbDevicesWireSchema.parse(wire));
 		expect(encoded).not.toContain(MAC);
 		expect(encoded).not.toContain(IMEI);
@@ -155,28 +138,35 @@ describe("usb device status payload", () => {
 		expect(wire.nodes[0]?.product).toBe(
 			"Cam Link 4K 2C1MX4A01234 111222333444555",
 		);
-		expect(wire.nodes[0]?.linkId).toBe("link-3");
+		expect(wire.nodes[0]?.path).toBe("platform-fc400000.usb-usb-0:1");
+		expect(wire.nodes[0]).not.toHaveProperty("linkId");
 		expect(Object.keys(wire.nodes[0] ?? {})).not.toContain("netNames");
 	});
 
-	it("joins a published path to the controller and port", () => {
-		expect(
-			usbLinkRefFromIdPath("platform-fc800000.usb-usb-0:1.2:1.0", "link-4"),
-		).toEqual({
-			controller: "fc800000.usb",
-			portPath: "1.2",
-			linkId: "link-4",
-		});
-		expect(
-			usbLinkRefFromIdPath("platform-fc800000.usb-usb-0:1.2:1.0", SERIAL),
-		).toBeNull();
+	it("rejects even nullable and well-formed legacy link fields in a USB frame", () => {
+		const wire = mockUsbDevicesWire();
+		for (const linkId of [
+			null,
+			"link-4",
+			SERIAL,
+			"001122334455",
+			mintLinkId("j11"),
+		]) {
+			expect(
+				usbDevicesWireSchema.safeParse({
+					...wire,
+					nodes: [{ ...wire.nodes[2], linkId }],
+				}).success,
+			).toBe(false);
+		}
 	});
 
 	it("rejects a payload that tries to add an interface name", () => {
-		const wire = projectUsbDevices(
-			{ status: "ok", board: null, roots: [node({ product: "C920" })] },
-			[],
-		);
+		const wire = projectUsbDevices({
+			status: "ok",
+			board: null,
+			roots: [node({ product: "C920" })],
+		});
 		expect(
 			usbDevicesWireSchema.safeParse({
 				...wire,
@@ -193,71 +183,51 @@ describe("usb device status payload", () => {
 			).toBe(false);
 	});
 
-	it("accepts a minted link id and the real port paths", () => {
+	it("keeps platform and PCI paths independent of minted bond identity", () => {
 		const linkId = mintLinkId("j11");
 		expect(linkId).toMatch(/^lnk_[0-9a-f]{16}$/);
-		const map = {
-			"xhci-hcd.10.auto": "fc000000.usb",
-			"xhci-hcd.0.auto": "fc400000.usb",
-			"xhci-hcd.5.auto": "fcd00000.usb",
-		};
-		expect(
-			usbLinkRefFromIdPath(
-				"platform-xhci-hcd.10.auto-usb-0:1:1.0",
-				linkId,
-				map,
-			),
-		).toEqual({ controller: "fc000000.usb", portPath: "1", linkId });
-		expect(
-			usbLinkRefFromIdPath(
-				"platform-xhci-hcd.0.auto-usb-0:1.2:1.0",
-				linkId,
-				map,
-			),
-		).toEqual({ controller: "fc400000.usb", portPath: "1.2", linkId });
-		expect(
-			usbLinkRefFromIdPath("platform-xhci-hcd.5.auto-usb-0:1:1.0", linkId, map)
-				?.controller,
-		).toBe("fcd00000.usb");
-		expect(
-			usbLinkRefFromIdPath("platform-xhci-hcd.0.auto-usb-0:1.4.1", linkId, map)
-				?.portPath,
-		).toBe("1.4.1");
-		expect(
-			usbLinkRefFromIdPath("platform-xhci-hcd.9.auto-usb-0:1.4.4:1.3", linkId, {
-				"xhci-hcd.9.auto": "fcd00000.usb",
-			})?.portPath,
-		).toBe("1.4.4");
-		expect(
-			usbLinkRefFromIdPath("pci-0000:00:14.0-usb-0:3:1.0", linkId),
-		).toEqual({ controller: "0000:00:14.0", portPath: "3", linkId });
-		expect(
-			usbLinkRefFromIdPath("platform-fc880000.usb-usb-0:1:1.0", linkId)
-				?.controller,
-		).toBe("fc880000.usb");
+		for (const path of [
+			"platform-xhci-hcd.10.auto-usb-0:1",
+			"platform-xhci-hcd.0.auto-usb-0:1.2",
+			"platform-xhci-hcd.5.auto-usb-0:1",
+			"platform-xhci-hcd.0.auto-usb-0:1.4.1",
+			"platform-xhci-hcd.9.auto-usb-0:1.4.4",
+			"pci-0000:00:14.0-usb-0:3",
+			"platform-fc880000.usb-usb-0:1",
+		]) {
+			const input = { ...node({ path }), linkId };
+			const wire = projectUsbDevices({
+				status: "ok",
+				board: null,
+				roots: [input],
+			});
+			expect(wire.nodes.map((n) => n.path)).toEqual([path]);
+			expect(Object.keys(wire.nodes[0] ?? {}).sort()).toEqual(readerFields);
+			expect(JSON.stringify(wire)).not.toContain(linkId);
+		}
 	});
 
-	it("resolves an xhci name through the platform device", async () => {
+	it("reads xHCI path and controller without a platform lookup table", async () => {
 		const root = await mkdtemp(join(tmpdir(), "ceraui-xhci-"));
 		try {
 			const target = join(
 				root,
 				"sys/devices/platform/fc400000.usb/xhci-hcd.0.auto",
 			);
-			const link = join(root, "sys/bus/platform/devices/xhci-hcd.0.auto");
-			await mkdir(target, { recursive: true });
-			await mkdir(join(root, "sys/bus/platform/devices"), {
-				recursive: true,
-			});
-			await symlink(target, link);
-			expect(
-				await usbLinkRefFromIdPathResolved(
-					"platform-xhci-hcd.0.auto-usb-0:1:1.0",
-					mintLinkId("a3-bot"),
-					{},
-					root,
-				),
-			).toMatchObject({ controller: "fc400000.usb", portPath: "1" });
+			const device = join(target, "usb1/1-1");
+			const flat = join(root, "sys/bus/usb/devices");
+			await mkdir(device, { recursive: true });
+			await mkdir(flat, { recursive: true });
+			await symlink(device, join(flat, "1-1"));
+			const tree = await readUsbTree({ sysfsRoot: root });
+			expect(tree).not.toHaveProperty("xhciControllers");
+			expect(projectUsbDevices(tree).nodes).toMatchObject([
+				{
+					controller: "fc400000.usb",
+					portPath: "1",
+					path: "platform-xhci-hcd.0.auto-usb-0:1",
+				},
+			]);
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
@@ -266,10 +236,11 @@ describe("usb device status payload", () => {
 	it("broadcasts only when the tree changes and drops an oversized tree", async () => {
 		const { deliverUsbDevicesWire } = await freshWire("broadcast");
 		const calls: unknown[] = [];
-		const wire = projectUsbDevices(
-			{ status: "ok", board: null, roots: [node({ product: "C920" })] },
-			[],
-		);
+		const wire = projectUsbDevices({
+			status: "ok",
+			board: null,
+			roots: [node({ product: "C920" })],
+		});
 		expect(deliverUsbDevicesWire(wire, (next) => calls.push(next))).toBe(true);
 		expect(deliverUsbDevicesWire(wire, (next) => calls.push(next))).toBe(false);
 		expect(calls).toHaveLength(1);
@@ -281,10 +252,11 @@ describe("usb device status payload", () => {
 				product: "C920",
 			}),
 		);
-		const overflow = projectUsbDevices(
-			{ status: "ok", board: "Synthetic board", roots: many },
-			[],
-		);
+		const overflow = projectUsbDevices({
+			status: "ok",
+			board: "Synthetic board",
+			roots: many,
+		});
 		expect(overflow).toEqual({
 			status: "unavailable",
 			board: "Synthetic board",
@@ -326,7 +298,7 @@ describe("usb device status payload", () => {
 				},
 			}),
 		);
-		const wire = projectUsbDevices({ status: "ok", board: null, roots }, []);
+		const wire = projectUsbDevices({ status: "ok", board: null, roots });
 		expect(wire.nodes.map((item) => item.basicName)).toEqual([
 			"USB 0-1 (fc400000.usb)",
 			"USB 0-1 (fc400000.usb)",
@@ -422,10 +394,11 @@ describe("usb device status payload", () => {
 			kind: "other" as const,
 			product: null,
 		};
-		const mapped = projectUsbDevices(
-			{ status: "ok", board: "Synthetic", roots: [empty] },
-			[],
-		);
+		const mapped = projectUsbDevices({
+			status: "ok",
+			board: "Synthetic",
+			roots: [empty],
+		});
 		expect(mapped.nodes[0]).toMatchObject({
 			presence: "nothing-detected",
 			nameKey: "network.devices.detail.port",
@@ -487,7 +460,7 @@ describe("usb device status payload", () => {
 			await mkdir(flat, { recursive: true });
 			await symlink(device, join(flat, "1-1"));
 			const tree = await readUsbTree({ sysfsRoot: root });
-			const wire = projectUsbDevices(tree, []);
+			const wire = projectUsbDevices(tree);
 			expect(wire.status).toBe("ok");
 			expect(wire.nodes.length).toBeGreaterThan(0);
 			for (const item of wire.nodes)

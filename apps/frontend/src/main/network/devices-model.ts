@@ -54,7 +54,6 @@ export type DeviceRow = {
 	readonly place: string | null;
 	readonly vendorId: string | null;
 	readonly productId: string | null;
-	readonly linkId: string | null;
 	readonly slot: string | null;
 	readonly scope: UsbDeviceWireNode["scope"];
 	readonly title: string | null;
@@ -394,7 +393,6 @@ function toRow(node: UsbDeviceWireNode) {
 		place,
 		vendorId: node.vendorId,
 		productId: node.productId,
-		linkId: node.linkId,
 		slot: node.scope === "hub-port" ? place : null,
 		scope: node.scope,
 		title: node.scope === "built-in" ? node.nameKey : null,

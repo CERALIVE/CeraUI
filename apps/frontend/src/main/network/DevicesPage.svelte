@@ -197,10 +197,6 @@ function speedText(row: DeviceRow): string {
 										<dd class="font-mono [overflow-wrap:anywhere]" dir="ltr">
 											{row.vendorId && row.productId ? `${row.vendorId}:${row.productId}` : ''}
 										</dd>
-										{#if row.linkId}
-											<dt class="text-muted-foreground">{m['network.devices.detail.link']()}</dt>
-											<dd class="font-mono break-all" dir="ltr">{row.linkId}</dd>
-										{/if}
 									</dl>
 								</div>
 							{/if}

@@ -1048,7 +1048,6 @@
 	"network.devices.checkingReason": "まだ報告されていません。",
 	"network.devices.checkingTitle": "確認しています…",
 	"network.devices.unavailable": "箱の USB デバイスを読み取れませんでした。",
-	"network.devices.detail.link": "リンク識別子",
 	"network.devices.detail.port": "ポート",
 	"network.devices.detail.speed": "リンク速度",
 	"network.devices.detail.usbId": "USB 識別子",

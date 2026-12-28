@@ -265,12 +265,17 @@ Clients receive a snapshot after authentication. See [event sources and interval
 <a id="usb-devices"></a>
 
 **USB devices [EXISTS].** The Settings > Devices dialog reads the local `usb_devices` status field
-(`src/modules/devices/`). The backend walks `/sys/bus/usb/devices` at startup
-and every 30 s. It reads `USB_DEVICE_ATTRIBUTE_ALLOWLIST` on devices and
+(`src/modules/devices/`). The backend requests a walk of `/sys/bus/usb/devices`
+at startup, every 30 s and when the USB network scan commits a change.
+Requests during a walk share one follow-up. If two consecutive polls find
+the same walk still running, the dialog reports unavailable. Its late
+result is discarded and the follow-up runs once it finishes. The walk
+does not wait for or look up a streaming link.
+It reads `USB_DEVICE_ATTRIBUTE_ALLOWLIST` on devices and
 `bInterfaceClass` on interfaces. It sends
 changed snapshots to local clients. `projectRemoteStatus` removes the tree
 for the gateway relay and the legacy remote socket. A signed-in browser gets
-the last finished walk. Until then, the dialog shows that it is checking.
+the latest published snapshot. Until then, the dialog shows that it is checking.
 The mock backend uses a synthetic tree, not the host USB bus. To exercise
 the reader with a synthetic sysfs fixture instead,
 `CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
@@ -278,8 +283,10 @@ writes a synthetic USB tree, and `CERAUI_USB_SYSFS=<that path>` points the
 mock-mode backend at it. Neither mock infers a board.
 
 `readUsbTree` matches the exact RAUC compatible value to a registered
-profile. No boards have verified idle captures yet. Without a match, a
-kernel peer link can join USB 2 and USB 3 paths using the USB 2 address.
+profile. No boards have verified idle captures yet. Reciprocal kernel
+peers on opposite roots use the mapped socket even if only its unlisted
+half is occupied. Explicit mappings take precedence. Without a mapping,
+reciprocal peers use the USB 2 address.
 Unpaired sides stay distinct. A missing root leaves the root speed unknown,
 regardless of the speed negotiated by a device. The device path uses the
 same canonical form as modem identity and never includes the fixture root.

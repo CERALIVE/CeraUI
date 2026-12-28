@@ -1163,7 +1163,6 @@
 	"network.devices.checkingReason": "Not reported yet.",
 	"network.devices.checkingTitle": "Checking…",
 	"network.devices.unavailable": "The box could not read its USB devices.",
-	"network.devices.detail.link": "Link id",
 	"network.devices.detail.port": "Port",
 	"network.devices.detail.speed": "Link speed",
 	"network.devices.detail.usbId": "USB ID",

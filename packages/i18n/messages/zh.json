@@ -1048,7 +1048,6 @@
 	"network.devices.checkingReason": "尚未上报。",
 	"network.devices.checkingTitle": "正在检查…",
 	"network.devices.unavailable": "盒子无法读取它的 USB 设备。",
-	"network.devices.detail.link": "链路标识",
 	"network.devices.detail.port": "端口",
 	"network.devices.detail.speed": "链路速度",
 	"network.devices.detail.usbId": "USB 标识",

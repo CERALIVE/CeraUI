@@ -29,7 +29,6 @@ const WIRE: UsbDevicesWire = {
 			productId: null,
 			presence: "nothing-detected",
 			superspeedCapable: false,
-			linkId: null,
 		},
 		{
 			key: "modem",
@@ -50,7 +49,6 @@ const WIRE: UsbDevicesWire = {
 			productId: "0801",
 			presence: "present",
 			superspeedCapable: false,
-			linkId: null,
 		},
 	],
 };
@@ -129,11 +127,20 @@ describe("Devices page", () => {
 	});
 
 	it("shows only measured modem details and no demo panels or actions", async () => {
-		const view = render(DevicesPage, { props: { wire: WIRE } });
+		// A stale snapshot from before the upgrade must not expose the old join.
+		const nodes = WIRE.nodes.map((node) => ({
+			...node,
+			linkId: "lnk_0123456789abcdef",
+		}));
+		const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
 		await fireEvent.click(view.getByRole("button", { name: "Details" }));
 		const panel = view.getByTestId("device-details");
 		expect(panel.textContent).toContain("2c7c:0801");
 		expect(panel.textContent).toContain("USB 0-1.1");
+		expect(
+			Array.from(panel.querySelectorAll("dd"), (el) => el.textContent?.trim()),
+		).toEqual(["USB 0-1.1", "fc400000.usb · 1.1", "USB 2", "2c7c:0801"]);
+		expect(panel.textContent).not.toContain("Link id");
 		expect(panel.textContent).not.toContain("modem mode");
 		expect(view.queryByTestId("devices-where")).toBeNull();
 		expect(view.queryByTestId("device-events")).toBeNull();
@@ -237,7 +244,6 @@ describe("Devices page", () => {
 							productId: "0002",
 							presence: "present",
 							superspeedCapable: false,
-							linkId: null,
 						},
 						{
 							key: "bt",
@@ -258,7 +264,6 @@ describe("Devices page", () => {
 							productId: "3572",
 							presence: "present",
 							superspeedCapable: false,
-							linkId: null,
 						},
 					],
 				},

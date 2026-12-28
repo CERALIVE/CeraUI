@@ -148,7 +148,8 @@ ceralive/
 
 **USB devices [EXISTS].** Settings > Devices shows the controller address
 beside the basic port name. Details uses the device's own USB path, even
-when the heading uses a companion path. Without a board map, the dialog
+when the heading uses a companion path. It shows the USB vendor and product
+IDs when known, not an ID from the streaming bond. Without a board map, the dialog
 warns that built-in parts may appear. Only named sockets can appear empty.
 Unlisted devices behind a built-in hub keep their own groups and children.
 Two hubs share one row only when the profile or reciprocal kernel peers

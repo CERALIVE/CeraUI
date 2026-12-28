@@ -16,7 +16,8 @@ stable display path first. Add a JSON array of captured `controller:port` string
 before assigning a translated `nameKey`. Synthetic test profiles do not
 establish hardware mappings.
 
-The strict local snapshot carries a nullable board title. Each device has
+The strict local snapshot carries a nullable board title and excludes
+interface names and streaming link IDs. Each device has
 its own `path`; root hubs and empty placeholders have none. `socketKey`
 groups paths, `basicName` labels the group and `side` distinguishes
 unpaired paths on a dual-root controller. Never join on display text.

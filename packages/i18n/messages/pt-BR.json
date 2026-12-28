@@ -1171,7 +1171,6 @@
 	"network.devices.checkingReason": "Ainda não informado.",
 	"network.devices.checkingTitle": "Verificando…",
 	"network.devices.unavailable": "A caixa não conseguiu ler seus dispositivos USB.",
-	"network.devices.detail.link": "Identificador do link",
 	"network.devices.detail.port": "Porta",
 	"network.devices.detail.speed": "Velocidade do link",
 	"network.devices.detail.usbId": "ID USB",

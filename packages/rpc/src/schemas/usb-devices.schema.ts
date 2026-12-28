@@ -3,7 +3,7 @@
  *
  * The object is an allowlist. Interface names are not on it: a name such as
  * `wlx` plus twelve hex digits is a MAC, and `net0` / `net1` are only local
- * placeholders. The payload carries the link id the server joined, or null.
+ * placeholders. Bond identities do not belong in the USB tree.
  */
 import { z } from 'zod';
 
@@ -23,7 +23,6 @@ export const USB_TREE_STATUSES = ['ok', 'unavailable'] as const;
 export const usbTreeStatusSchema = z.enum(USB_TREE_STATUSES);
 
 const HEX4 = /^[0-9a-f]{4}$/;
-const LINK_ID = /^[A-Za-z0-9:._-]{1,80}$/;
 
 export const usbDeviceWireNodeSchema = z
 	.object({
@@ -47,7 +46,6 @@ export const usbDeviceWireNodeSchema = z
 		presence: usbSocketPresenceSchema,
 		/** SuperSpeed supported according to a complete BOS; null when unknown. */
 		superspeedCapable: z.boolean().nullable(),
-		linkId: z.string().regex(LINK_ID).nullable(),
 	})
 	.strict()
 	.refine((node) => node.scope !== 'root' || node.path === null)

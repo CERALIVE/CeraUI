@@ -1195,7 +1195,6 @@
 	"network.devices.checkingReason": "لم يُبلَّغ بعد.",
 	"network.devices.checkingTitle": "جارٍ التحقق…",
 	"network.devices.unavailable": "تعذّر على الصندوق قراءة أجهزة USB الخاصة به.",
-	"network.devices.detail.link": "معرّف الرابط",
 	"network.devices.detail.port": "المنفذ",
 	"network.devices.detail.speed": "سرعة الرابط",
 	"network.devices.detail.usbId": "معرّف USB",

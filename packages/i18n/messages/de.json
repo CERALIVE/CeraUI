@@ -1163,7 +1163,6 @@
 	"network.devices.checkingReason": "Noch nicht gemeldet.",
 	"network.devices.checkingTitle": "Wird geprüft…",
 	"network.devices.unavailable": "Die Box konnte ihre USB-Geräte nicht lesen.",
-	"network.devices.detail.link": "Link-Kennung",
 	"network.devices.detail.port": "Anschluss",
 	"network.devices.detail.speed": "Verbindungsgeschwindigkeit",
 	"network.devices.detail.usbId": "USB-Kennung",

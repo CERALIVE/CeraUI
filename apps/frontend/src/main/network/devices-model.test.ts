@@ -25,7 +25,6 @@ function node(
 		productId: null,
 		presence: "present",
 		superspeedCapable: false,
-		linkId: null,
 		...overrides,
 	};
 }
@@ -123,6 +122,9 @@ describe("devices page model", () => {
 		if (page.status !== "ok") throw new Error("expected a tree");
 		const rows = page.groups.flatMap((group) => group.rows);
 		expect(rows.find((row) => row.key === "modem")?.hint).toBeNull();
+		expect(rows.find((row) => row.key === "modem")).not.toHaveProperty(
+			"linkId",
+		);
 		expect(rows.find((row) => row.key === "fast")?.hint).toBeNull();
 	});
 

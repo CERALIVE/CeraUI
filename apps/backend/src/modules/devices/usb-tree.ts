@@ -144,8 +144,6 @@ export type UsbTree = {
 	/** `unavailable` when `/sys/bus/usb/devices` could not be read. */
 	readonly status: UsbTreeStatus;
 	readonly roots: readonly UsbTreeNode[];
-	/** `xhci-hcd.N.auto` to the controller address seen on that walk. */
-	readonly xhciControllers?: Readonly<Record<string, string>>;
 };
 
 export type ReadUsbTreeOptions = {
@@ -201,7 +199,7 @@ export async function readUsbTree(
 	try {
 		names = await readdir(devicesDir);
 	} catch {
-		return { board, status: "unavailable", roots: [], xhciControllers: {} };
+		return { board, status: "unavailable", roots: [] };
 	}
 	names.sort((a, b) => a.localeCompare(b, "en"));
 
@@ -303,16 +301,15 @@ export async function readUsbTree(
 		const occupied = new Set(
 			drafts.map((draft) => `${draft.controller}:${draft.portPath}`),
 		);
-		roots.push(...undetectedSockets(profile, occupied));
+		const mapped = new Set(
+			[...nodes.values()]
+				.filter((n) => n.port.scope === "socket")
+				.map((n) => n.socketKey),
+		);
+		roots.push(...undetectedSockets(profile, occupied, mapped));
 	}
 	sortNodes(roots);
-	const xhciControllers: Record<string, string> = {};
-	for (const draft of drafts) {
-		if (draft.xhciName !== null && draft.controller !== null) {
-			xhciControllers[draft.xhciName] = draft.controller;
-		}
-	}
-	return { board, status: "ok", roots, xhciControllers };
+	return { board, status: "ok", roots };
 }
 
 type Draft = {
@@ -334,7 +331,6 @@ type Draft = {
 	drivers: string[];
 	netNames: string[];
 	videoNames: string[];
-	xhciName: string | null;
 };
 
 type MutableNode = Omit<UsbTreeNode, "children"> & {
@@ -431,8 +427,6 @@ async function readDevice(
 		videoNames: [...endpoints.videos]
 			.filter((name) => !nameLooksSecret(name))
 			.sort((a, b) => a.localeCompare(b, "en")),
-		xhciName:
-			devicePath.toLowerCase().match(/xhci-hcd\.\d+\.auto/)?.[0] ?? null,
 	};
 }
 
@@ -443,8 +437,7 @@ function nameLooksSecret(name: string): boolean {
 /**
  * systemd names USB netdevs `wlx<MAC>` and `enx<MAC>`. Those names are
  * replaced with `net0`, `net1` so the MAC never leaves this module.
- * `net0` and `net1` are per-device placeholders, not identities. The
- * status payload joins the node to its link and sends only the link id.
+ * `net0` and `net1` are per-device placeholders, not identities.
  */
 function neutralNetNames(names: Iterable<string>): string[] {
 	const kept: string[] = [];
@@ -610,12 +603,14 @@ function controllerIdentity(draft: {
 function undetectedSockets(
 	profile: BoardProfile,
 	occupied: ReadonlySet<string>,
+	mapped: ReadonlySet<string>,
 ): UsbTreeNode[] {
 	const found: UsbTreeNode[] = [];
 	for (const socket of profile.ports) {
 		if (
 			socket.place !== "socket" ||
 			!socket.nameKey ||
+			mapped.has(socket.id) ||
 			socket.paths.some((path) => socketOccupied(occupied, path))
 		)
 			continue;
@@ -717,7 +712,7 @@ async function placement(
 	const rootPort = number.split(".")[0] ?? number;
 	const peer =
 		rootName && (speed === "usb2" || speed === "usb3")
-			? await readRootPeer(devicesDir, rootName, rootPort)
+			? await reciprocalRootPeer(devicesDir, rootName, rootPort)
 			: null;
 	const other = peer ? byName.get(`usb${peer.bus}`) : undefined;
 	if (
@@ -726,6 +721,28 @@ async function placement(
 		((speed === "usb2" && other.speedClass === "usb3") ||
 			(speed === "usb3" && other.speedClass === "usb2"))
 	) {
+		// A root peer proves the socket, not the wiring of any downstream hub.
+		const companion =
+			number === rootPort &&
+			profile?.ports.find(
+				(entry) =>
+					entry.place === "socket" &&
+					entry.paths.some(
+						(path) =>
+							path.controller === other.controller && path.port === peer.port,
+					),
+			);
+		if (companion) {
+			return {
+				socketKey: companion.id,
+				port: {
+					scope: "socket",
+					side: null,
+					nameKey: companion.nameKey ?? null,
+					basicName: basicName(companion.paths[0]),
+				},
+			};
+		}
 		const address = speed === "usb2" ? controller : controllerIdentity(other);
 		const port =
 			speed === "usb2" ? number : peer.port + number.slice(rootPort.length);
@@ -756,6 +773,17 @@ async function placement(
 			side,
 		},
 	};
+}
+
+async function reciprocalRootPeer(
+	devicesDir: string,
+	root: string,
+	port: string,
+) {
+	const peer = await readRootPeer(devicesDir, root, port);
+	if (!peer) return null;
+	const back = await readRootPeer(devicesDir, `usb${peer.bus}`, peer.port);
+	return back && `usb${back.bus}` === root && back.port === port ? peer : null;
 }
 
 /** `usbN-portM/peer` names the companion port. The link target is not file content. */

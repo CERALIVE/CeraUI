@@ -1171,7 +1171,6 @@
 	"network.devices.checkingReason": "Pas encore signalé.",
 	"network.devices.checkingTitle": "Vérification…",
 	"network.devices.unavailable": "Le boîtier n'a pas pu lire ses appareils USB.",
-	"network.devices.detail.link": "Identifiant du lien",
 	"network.devices.detail.port": "Prise",
 	"network.devices.detail.speed": "Débit du lien",
 	"network.devices.detail.usbId": "Identifiant USB",

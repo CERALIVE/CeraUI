@@ -1048,7 +1048,6 @@
 	"network.devices.checkingReason": "아직 보고되지 않았습니다.",
 	"network.devices.checkingTitle": "확인 중…",
 	"network.devices.unavailable": "상자가 USB 기기를 읽지 못했습니다.",
-	"network.devices.detail.link": "링크 식별자",
 	"network.devices.detail.port": "포트",
 	"network.devices.detail.speed": "링크 속도",
 	"network.devices.detail.usbId": "USB 식별자",
