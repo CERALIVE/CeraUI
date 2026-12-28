@@ -158,53 +158,73 @@ test.describe("device-stats observability — mock parity", () => {
 });
 
 test.describe("decoder cores — the dev fixture's rows", () => {
-	// Keep both functional shard receipts. Only this page moves to Vite;
-	// localhost retains the worker cookie for the CI preview socket proxy.
+	// Keep server ownership separate so a slow mount cannot spend its teardown
+	// budget. The inherited page still routes its socket via the preview cookie.
 	if (process.env.CI === "true") {
 		test.use({
-			baseURL: async ({ baseURL }, use) => {
-				const origin = new URL(baseURL ?? "");
-				if (origin.hostname !== "localhost" || origin.protocol !== "http:") {
-					throw new Error("Expected the localhost CI preview proxy");
-				}
-				const cacheDir = await mkdtemp(join(tmpdir(), "ceraui-decoder-"));
-				try {
-					const server = await createServer({
-						root: resolve(import.meta.dirname, "../.."),
-						cacheDir,
-						server: { host: "localhost", hmr: false },
-					});
-					try {
-						const { httpServer } = server;
-						if (!httpServer) throw new Error("Missing Vite HTTP server");
-						const listening = once(httpServer, "listening");
-						httpServer.listen(0, "localhost");
-						await listening;
-						const address = httpServer.address();
-						if (!address || typeof address === "string") {
-							throw new Error("Missing Vite TCP listener");
-						}
-						origin.port = String(address.port);
-						await use(origin.origin);
-					} finally {
-						await server.close();
+			baseURL: [
+				async ({ baseURL }, use) => {
+					const origin = new URL(baseURL ?? "");
+					if (origin.hostname !== "localhost" || origin.protocol !== "http:") {
+						throw new Error("Expected the localhost CI preview proxy");
 					}
-				} finally {
-					await rm(cacheDir, { recursive: true, force: true });
-				}
-			},
+					const cacheDir = await mkdtemp(join(tmpdir(), "ceraui-decoder-"));
+					try {
+						const server = await createServer({
+							root: resolve(import.meta.dirname, "../.."),
+							cacheDir,
+							server: { host: "localhost", hmr: false },
+						});
+						try {
+							const { httpServer } = server;
+							if (!httpServer) throw new Error("Missing Vite HTTP server");
+							const listening = once(httpServer, "listening");
+							httpServer.listen(0, "localhost");
+							await listening;
+							const address = httpServer.address();
+							if (!address || typeof address === "string") {
+								throw new Error("Missing Vite TCP listener");
+							}
+							origin.port = String(address.port);
+							await use(origin.origin);
+						} finally {
+							await server.close();
+						}
+					} finally {
+						await rm(cacheDir, { recursive: true, force: true });
+					}
+				},
+				{ scope: "test", timeout: 30_000 },
+			],
 		});
 	}
 
-	test.beforeEach(async ({ page, baseURL }) => {
-		// Preview's SPA fallback also returns 200, but serves HTML instead of JS.
-		const client = await page.request.get(`${baseURL}/@vite/client`);
-		expect(client.ok()).toBe(true);
-		expect(client.headers()["content-type"]).toMatch(
-			/^(?:text|application)\/javascript\b/,
-		);
+	// Cold Vite loads thousands of locale modules before the shell mounts.
+	// Hand the page back before authentication so the test keeps its own limit.
+	test.use({
+		page: [
+			async ({ page, baseURL }, use) => {
+				// Preview's SPA fallback also returns 200, but serves HTML instead of JS.
+				const client = await page.request.get(`${baseURL}/@vite/client`);
+				expect(client.ok()).toBe(true);
+				expect(client.headers()["content-type"]).toMatch(
+					/^(?:text|application)\/javascript\b/,
+				);
 
-		await page.goto("/?health-mock=vendor");
+				await page.goto("/?health-mock=vendor");
+				await page.waitForFunction(
+					() =>
+						"__ceraAppMounted" in window && window.__ceraAppMounted === true,
+					undefined,
+					{ timeout: 60_000 },
+				);
+				await use(page);
+			},
+			{ scope: "test", timeout: 120_000 },
+		],
+	});
+
+	test.beforeEach(async ({ page }) => {
 		await ensureAuthenticated(page);
 		await navigateTo(page, "settings");
 	});
