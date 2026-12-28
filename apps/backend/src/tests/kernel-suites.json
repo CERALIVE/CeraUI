@@ -1,4 +1,13 @@
 {
+	"apt-routing-kernel.test.ts": [
+		"kernel K0: APT routing lifetime",
+		"kernel K1: APT routing lifetime",
+		"kernel K2: APT routing lifetime",
+		"kernel K3: APT routing lifetime",
+		"kernel A1: APT routing lifetime",
+		"kernel A2: APT routing lifetime",
+		"kernel A3: APT routing lifetime"
+	],
 	"uplink-steering-route-kernel.test.ts": [
 		"#433 provisions and retires never-created steering tables",
 		"#534 rename rollback restores a cross-device default with metric 100",

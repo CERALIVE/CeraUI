@@ -1,50 +1,25 @@
 import { expect, test } from "bun:test";
 import { readlink } from "node:fs/promises";
-import { aptKernelTestAvailability } from "./helpers/apt-routing-kernel-probe.ts";
+import {
+	checkAptReceipt,
+	checkUidMap,
+	namespaceArgs,
+	probeAptMapping,
+} from "./helpers/apt-routing-kernel-probe.ts";
+import { kernelReceipt } from "./helpers/kernel-namespace.ts";
 import { runTestCommand } from "./helpers/run-test-command.ts";
+import suites from "./kernel-suites.json";
 
-// Probe the id mapping too: plain -Urn support does not grant a subuid range.
-// Children already hold the required namespace and must not probe a nested one.
-const { available, suffix } = aptKernelTestAvailability(
-	process.env.APT_PIN_KERNEL_CHILD
-		? { code: 0, stderr: "" }
-		: await runTestCommand([
-				"unshare",
-				"--map-root-user",
-				"--map-users=1:100000:65536",
-				"-n",
-				"true",
-			]),
-);
-
-test("APT kernel cases skip with the probe reason when id mapping is refused", () => {
-	// Given an unavailable id-map namespace facility.
-	const probe = { code: 1, stderr: "  newuidmap: Operation not permitted\n" };
-	// When test registration interprets the failed probe.
-	const decision = aptKernelTestAvailability(probe);
-	// Then the cases are skipped with a visible, trimmed diagnostic.
-	expect(decision).toEqual({
-		available: false,
-		suffix:
-			" (SKIP: user/network namespace with id maps unavailable: newuidmap: Operation not permitted)",
-	});
-});
-
-test("APT kernel cases run when the exact id-map namespace probe succeeds", () => {
-	// Given a successful probe, even if the tool wrote a warning.
-	const probe = { code: 0, stderr: "namespace warning\n" };
-	// When test registration interprets that probe.
-	const decision = aptKernelTestAvailability(probe);
-	// Then all cases remain runnable under their unchanged titles.
-	expect(decision).toEqual({ available: true, suffix: "" });
-});
+const child = process.env.APT_PIN_KERNEL_CHILD;
+const mapping = child ? undefined : await probeAptMapping();
+const receipts: string[] = [];
 
 const setup = `
 set -eu
 test "$(readlink /proc/self/ns/net)" != "$APT_PIN_HOST_NETNS"
 test "$(id -u)" = 0
 ip link set lo up
-if [ "$APT_PIN_KERNEL_CHILD" = A2 ]; then exec "$@"; fi
+if [ "$APT_PIN_KERNEL_CHILD" = A2 ]; then exit 0; fi
 ip link add eth0 type dummy
 ip link set eth0 up
 ip addr add 192.0.2.2/24 dev eth0
@@ -57,20 +32,27 @@ if [ "$APT_PIN_KERNEL_CHILD" = A3 ]; then
   ip addr add 198.51.100.2/24 dev eth1
   ip route add default via 198.51.100.1 dev eth1 metric 50
 fi
-exec "$@"
 `;
 
-(available ? test : test.skip).each(["K0", "K1", "K2", "K3", "A1", "A2", "A3"])(
-	`kernel %s: APT routing lifetime${suffix}`,
+test.each(["K0", "K1", "K2", "K3", "A1", "A2", "A3"])(
+	"kernel %s: APT routing lifetime",
 	async (name) => {
+		const title = `kernel ${name}: APT routing lifetime`;
+		const receipt = kernelReceipt(import.meta.path, title);
 		// Given one fresh unprivileged user/network namespace per kernel case.
-		if (process.env.APT_PIN_KERNEL_CHILD === name) {
+		if (!mapping) {
+			expect(child).toBe(name);
+			expect(process.env.APT_PIN_HOST_NETNS).toMatch(/^net:\[\d+\]$/);
 			expect(await readlink("/proc/self/ns/net")).not.toBe(
 				process.env.APT_PIN_HOST_NETNS,
 			);
-			expect(await Bun.file("/proc/self/uid_map").text()).toMatch(
-				/^\s*1\s+100000\s+65536\s*$/m,
-			);
+			const outer = Number(process.env.APT_PIN_OUTER);
+			const uid = Number(process.env.APT_PIN_UID);
+			const map = await Bun.file("/proc/self/uid_map").text();
+			checkUidMap(map, { uid, outer });
+			if (outer === 100000) expect(map).toMatch(/^\s*1\s+100000\s+65536\s*$/m);
+			const configured = await runTestCommand(["bash", "-c", setup]);
+			expect(configured.code, configured.stderr).toBe(0);
 			if (name.startsWith("A")) {
 				const { vanishedDeviceCase } = await import(
 					"./helpers/apt-routing-vanished-device-cases.ts"
@@ -82,30 +64,28 @@ exec "$@"
 				);
 				await kernelCase(name);
 			}
+			process.stdout.write(`${receipt} ${process.env.APT_PIN_NONCE}\n`);
 			return;
 		}
 		// When the real adapter runs in that namespace, never on host routing.
-		const child = Bun.spawn(
+		const nonce = crypto.randomUUID();
+		const proc = Bun.spawn(
 			[
-				"unshare",
-				"--map-root-user",
-				"--map-users=1:100000:65536",
-				"-n",
-				"bash",
-				"-c",
-				setup,
-				"apt-kernel",
+				...namespaceArgs(mapping.outer),
 				process.execPath,
 				"test",
 				import.meta.path,
 				"-t",
-				`kernel ${name}:`,
+				`^${title}$`,
 			],
 			{
 				cwd: new URL("../..", import.meta.url).pathname,
 				env: {
 					...process.env,
 					APT_PIN_KERNEL_CHILD: name,
+					APT_PIN_OUTER: String(mapping.outer),
+					APT_PIN_UID: String(mapping.uid),
+					APT_PIN_NONCE: nonce,
 					APT_PIN_HOST_NETNS: await readlink("/proc/self/ns/net"),
 				},
 				stdout: "pipe",
@@ -113,13 +93,23 @@ exec "$@"
 			},
 		);
 		const [stdout, stderr, code] = await Promise.all([
-			new Response(child.stdout).text(),
-			new Response(child.stderr).text(),
-			child.exited,
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
 		]);
 		process.stdout.write(stdout + stderr);
 		// Then the production kernel case succeeds, including its pin/cleanup assertions.
 		expect(code).toBe(0);
+		checkAptReceipt(stdout, `${receipt} ${nonce}`);
+		receipts.push(title);
 	},
 	30_000,
 );
+
+if (!child) {
+	test("kernel scenario receipt set", () => {
+		expect([...receipts].sort()).toEqual(
+			[...suites["apt-routing-kernel.test.ts"]].sort(),
+		);
+	});
+}
