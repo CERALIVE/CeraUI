@@ -68,8 +68,6 @@ export type UsbPortScope =
 /** What the socket can do, not the speed the device negotiated. */
 export type UsbPortClass = "usb2" | "usb3";
 
-export type UsbPortColour = "blue" | "black";
-
 export type UsbPortPlacement = {
 	/** Board label (`A3-bot`, `C`, `>hub.2>hub.3`), or null when the board has no map. */
 	readonly label: string | null;
@@ -83,8 +81,6 @@ export type UsbPortPlacement = {
 	readonly hubPort: number | null;
 	/** USB 2 or USB 3 wires of this socket. Null when the board has no map. */
 	readonly portClass: UsbPortClass | null;
-	/** Blue USB 3 A port or black USB 2 A port. Null for USB-C and internal slots. */
-	readonly colour: UsbPortColour | null;
 };
 
 export type RockPortSpec = {
@@ -94,7 +90,6 @@ export type RockPortSpec = {
 	readonly name: string;
 	readonly scope: "socket" | "built-in";
 	readonly portClass: UsbPortClass;
-	readonly colour: UsbPortColour | null;
 };
 
 /**
@@ -113,7 +108,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Upper blue port",
 		scope: "socket",
 		portClass: "usb3",
-		colour: "blue",
 	},
 	{
 		controller: "fc8c0000.usb",
@@ -122,7 +116,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Upper blue port",
 		scope: "socket",
 		portClass: "usb3",
-		colour: "blue",
 	},
 	{
 		controller: "fcd00000.usb",
@@ -131,7 +124,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Upper blue port",
 		scope: "socket",
 		portClass: "usb3",
-		colour: "blue",
 	},
 	{
 		controller: "fc400000.usb",
@@ -140,7 +132,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Lower blue port",
 		scope: "socket",
 		portClass: "usb3",
-		colour: "blue",
 	},
 	{
 		controller: "fc000000.usb",
@@ -149,7 +140,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "USB-C data port",
 		scope: "socket",
 		portClass: "usb3",
-		colour: null,
 	},
 	{
 		controller: "fc800000.usb",
@@ -158,7 +148,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Onboard hub",
 		scope: "built-in",
 		portClass: "usb2",
-		colour: null,
 	},
 	{
 		controller: "fc800000.usb",
@@ -167,7 +156,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Lower black port",
 		scope: "socket",
 		portClass: "usb2",
-		colour: "black",
 	},
 	{
 		controller: "fc800000.usb",
@@ -176,7 +164,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Upper black port",
 		scope: "socket",
 		portClass: "usb2",
-		colour: "black",
 	},
 	{
 		controller: "fc800000.usb",
@@ -185,7 +172,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Bluetooth",
 		scope: "built-in",
 		portClass: "usb2",
-		colour: null,
 	},
 	{
 		controller: "fc800000.usb",
@@ -194,7 +180,6 @@ export const ROCK_5B_PLUS_PORTS: readonly RockPortSpec[] = [
 		name: "Modem slot inside",
 		scope: "socket",
 		portClass: "usb2",
-		colour: null,
 	},
 ];
 
@@ -345,7 +330,6 @@ export function describeUsbPort(
 			socketName: null,
 			hubPort: null,
 			portClass: null,
-			colour: null,
 		};
 	}
 	if (board !== "rock-5b-plus" || controller === null) {
@@ -364,7 +348,6 @@ export function describeUsbPort(
 			socketName: exact.label === null ? null : exact.name,
 			hubPort: null,
 			portClass: exact.portClass,
-			colour: exact.colour,
 		};
 	}
 	let best: RockPortSpec | null = null;
@@ -391,7 +374,6 @@ export function describeUsbPort(
 		socketName: best.name,
 		hubPort,
 		portClass: best.portClass,
-		colour: best.colour,
 	};
 }
 
@@ -409,7 +391,6 @@ function genericPort(
 		socketName: null,
 		hubPort: null,
 		portClass,
-		colour: null,
 	};
 }
 

@@ -30,7 +30,7 @@ import {
 	SquareTerminal,
 	Usb,
 } from '@lucide/svelte';
-import { type Component, onDestroy, tick } from 'svelte';
+import { type Component, onDestroy } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
 import AsyncSwitch from '$lib/components/custom/async-switch.svelte';
@@ -38,11 +38,9 @@ import LowDiskBanner from '$lib/components/custom/LowDiskBanner.svelte';
 import LocaleSelector from '$lib/components/custom/locale-selector.svelte';
 import ModeToggle from '$lib/components/custom/mode-toggle.svelte';
 import { AppDialog, LazyDialog, lazyDialog } from '$lib/components/dialogs';
-import { Button } from '$lib/components/ui/button';
-import { Skeleton } from '$lib/components/ui/skeleton';
 import { osCommand } from '$lib/rpc/async-operation.svelte';
 import { rpc } from '$lib/rpc/client';
-import { getConfig, getKiosk, getStatus } from '$lib/rpc/subscriptions.svelte';
+import { getConfig, getKiosk } from '$lib/rpc/subscriptions.svelte';
 import {
 	clearRequestedDialog,
 	getRequestedDialog,
@@ -52,14 +50,10 @@ import {
 import { getLinkNames } from '$lib/stores/link-names.svelte';
 import { currentNavigation } from '$lib/stores/navigation.svelte';
 import { cn } from '$lib/utils';
-import { deviceCountSentence } from './network/device-counts';
-import { devicesSummary } from './network/devices-model';
-import { consumeDevicesOpen, type DevicesOrigin } from './network/devices-open.svelte';
 
 import DeviceStatsSection from './settings/DeviceStatsSection.svelte';
 import PreviewEncodeSetting from './settings/PreviewEncodeSetting.svelte';
 import RemoteControlStatus from './settings/RemoteControlStatus.svelte';
-import { reloadApp } from './settings/reload-app';
 
 // Every settings surface below opens as a dialog, so none of them is on the
 // path to first paint — each is its own chunk, fetched on first open.
@@ -71,6 +65,7 @@ const LogsDialog = lazyDialog(() => import('./dialogs/LogsDialog.svelte'));
 const UpdatesDialog = lazyDialog(() => import('./dialogs/UpdatesDialog.svelte'));
 const PowerDialog = lazyDialog(() => import('./dialogs/PowerDialog.svelte'));
 const VersionsDialog = lazyDialog(() => import('./dialogs/VersionsDialog.svelte'));
+const DevicesDialog = lazyDialog(() => import('./dialogs/DevicesDialog.svelte'));
 const DeviceHealthDialog = lazyDialog(() => import('./dialogs/DeviceHealthDialog.svelte'));
 const OnDeviceDisplaySection = lazyDialog(() => import('./settings/OnDeviceDisplaySection.svelte'));
 const AddonsSection = lazyDialog(() => import('./settings/AddonsSection.svelte'));
@@ -78,9 +73,6 @@ const WifiCountryDialog = lazyDialog(() => import('./dialogs/WifiCountryDialog.s
 const ModemCapabilitiesDialog = lazyDialog(
 	() => import('./dialogs/ModemCapabilitiesDialog.svelte'),
 );
-// Devices is a page, not a dialog: it replaces the index while open. The same
-// registry caches its chunk and reports a slow or failed fetch.
-const DevicesSubpage = lazyDialog(() => import('./settings/DevicesSubpage.svelte'));
 
 interface Entry {
 	key: string;
@@ -171,39 +163,6 @@ async function handleAutostartAfterUpdateChange(next: boolean) {
 // Mobile-only (mirrors AppDialog's `(min-width: 1024px)` query / Tailwind `lg`).
 const isDesktop = new MediaQuery('(min-width: 1024px)');
 
-// Settings › Devices. Network's Devices card opens it from elsewhere; the
-// origin decides where its Back leads.
-// The page replaces the index, so it opens at the top and Back returns to the
-// row it was opened from.
-let devicesOrigin = $state<DevicesOrigin | null>(null);
-let indexScroll = 0;
-function openDevices(origin: DevicesOrigin): void {
-	const page = document.scrollingElement;
-	indexScroll = page?.scrollTop ?? 0;
-	DevicesSubpage.request();
-	devicesOrigin = origin;
-	if (page) page.scrollTop = 0;
-}
-// Each row's button, by entry key, so closing Devices can hand focus back.
-const entryButtons: Record<string, HTMLButtonElement | undefined> = $state({});
-// `toIndex` is false when Back leaves Settings: the page it goes to takes focus.
-async function closeDevices(toIndex = true): Promise<void> {
-	devicesOrigin = null;
-	await tick();
-	const page = document.scrollingElement;
-	if (page) page.scrollTop = indexScroll;
-	// Back to the index lands on the Devices row.
-	if (toIndex) entryButtons.devices?.focus();
-}
-$effect(() => {
-	const origin = consumeDevicesOpen();
-	if (origin !== null) openDevices(origin);
-});
-const devicesDesc = $derived.by(() => {
-	const counts = devicesSummary(getStatus()?.usb_devices);
-	return counts === null ? m['network.devices.lede']() : deviceCountSentence(counts);
-});
-
 // Logical grouping (not alphabetical): least-destructive first, power last.
 const groups = $derived<Group[]>([
 	{
@@ -264,7 +223,7 @@ const groups = $derived<Group[]>([
 				desc: m["settings.index.deviceHealthDesc"](),
 				icon: Gauge,
 			},
-			{ key: 'devices', title: m['network.devices.open'](), desc: devicesDesc, icon: Usb },
+			{ key: 'devices', title: m['network.devices.open'](), desc: m['network.devices.lede'](), icon: Usb },
 			{ key: 'power', title: m["settings.index.power"](), desc: m["settings.index.powerDesc"](), icon: Power, destructive: true },
 			{ key: 'versions', title: m["settings.index.versions"](), desc: m["settings.index.versionsDesc"](), icon: Info },
 		],
@@ -289,6 +248,7 @@ let updatesOpen = $state(false);
 let powerOpen = $state(false);
 let versionsOpen = $state(false);
 let deviceHealthOpen = $state(false);
+let devicesOpen = $state(false);
 let displayOpen = $state(false);
 let addonsOpen = $state(false);
 let wifiCountryOpen = $state(false);
@@ -340,7 +300,7 @@ function openEntry(entry: Entry) {
 			modemCapabilitiesOpen = true;
 			return;
 		case 'devices':
-			openDevices('settings');
+			devicesOpen = true;
 			return;
 		default:
 			active = entry;
@@ -389,28 +349,6 @@ $effect(() => {
 	</div>
 {/snippet}
 
-{#if devicesOrigin !== null}
-<div class="mx-auto w-full max-w-5xl space-y-3 p-4 sm:px-6 sm:py-5" data-testid="settings-devices">
-	{#if DevicesSubpage.current}
-		<DevicesSubpage.current origin={devicesOrigin} onClose={closeDevices} />
-	{:else if DevicesSubpage.failed}
-		<section class="bg-card space-y-3 rounded-xl border p-4" role="alert" data-testid="settings-devices-failed">
-			<p class="text-sm font-semibold">{m['errorBoundary.title']()}</p>
-			<p class="text-muted-foreground text-sm">{m['errorBoundary.description']()}</p>
-			<div class="flex flex-wrap gap-2">
-				<Button variant="outline" onclick={reloadApp}>{m['errorBoundary.retry']()}</Button>
-				<Button variant="ghost" onclick={() => closeDevices()}>{m['navigation.settings']()}</Button>
-			</div>
-		</section>
-	{:else if DevicesSubpage.pending}
-		<section class="space-y-3" aria-busy="true" aria-label={m['common.loading']()}>
-			<Skeleton class="h-6 w-40" />
-			<Skeleton class="h-24 w-full rounded-xl" />
-			<Skeleton class="h-48 w-full rounded-xl" />
-		</section>
-	{/if}
-</div>
-{:else}
 <div class="flex-col md:flex">
 	<div class="container mx-auto max-w-3xl flex-1 space-y-8 p-4 pt-6 sm:p-8">
 		<!-- Header -->
@@ -506,7 +444,6 @@ $effect(() => {
 									'hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none',
 								)}
 								data-testid={`settings-entry-${entry.key}`}
-								bind:this={entryButtons[entry.key]}
 								onclick={() => openEntry(entry)}
 							>
 								<span
@@ -542,7 +479,6 @@ $effect(() => {
 		</div>
 	</div>
 </div>
-{/if}
 
 <!-- Shared, reused dialog: title/description/icon driven by the active entry. -->
 <AppDialog
@@ -572,6 +508,7 @@ $effect(() => {
 <LazyDialog dialog={UpdatesDialog} bind:open={updatesOpen} wifiRadioLabel={(ifname: string) => getLinkNames().wifiRadioLabel?.(ifname)} />
 <LazyDialog dialog={PowerDialog} bind:open={powerOpen} />
 <LazyDialog dialog={VersionsDialog} bind:open={versionsOpen} />
+<LazyDialog dialog={DevicesDialog} bind:open={devicesOpen} />
 <LazyDialog dialog={DeviceHealthDialog} bind:open={deviceHealthOpen} />
 <LazyDialog dialog={OnDeviceDisplaySection} bind:open={displayOpen} />
 <LazyDialog dialog={AddonsSection} bind:open={addonsOpen} />

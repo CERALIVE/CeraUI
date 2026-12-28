@@ -17,7 +17,6 @@ const WIRE: UsbDevicesWire = {
 			socketKey: "C",
 			speedClass: "unknown",
 			portClass: "usb3",
-			colour: null,
 			scope: "socket",
 			label: "C",
 			name: "USB-C data port",
@@ -37,7 +36,6 @@ const WIRE: UsbDevicesWire = {
 			socketKey: "A3-bot",
 			speedClass: "usb2",
 			portClass: "usb3",
-			colour: "blue",
 			scope: "socket",
 			label: "A3-bot",
 			name: "Lower blue port",
@@ -53,9 +51,22 @@ const WIRE: UsbDevicesWire = {
 };
 
 describe("Devices page", () => {
-	it("shows an empty USB-C port and the USB 2 hint, and not an unknown device", () => {
+	it("shows only measured modem details and no demo panels or actions", async () => {
+		const view = render(DevicesPage, { props: { wire: WIRE } });
+		await fireEvent.click(view.getByRole("button", { name: "Details" }));
+		const panel = view.getByTestId("device-details");
+		expect(panel.textContent).toContain("2c7c:0801");
+		expect(panel.textContent).not.toContain("modem mode");
+		expect(view.queryByTestId("devices-where")).toBeNull();
+		expect(view.queryByTestId("device-events")).toBeNull();
+		expect(view.queryByTestId("devices-back")).toBeNull();
+		expect(view.queryByTestId("device-open-network")).toBeNull();
+		expect(view.queryByText("No serial numbers or addresses.")).toBeNull();
+	});
+
+	it("shows empty USB-C, not an unknown device or an invented speed claim", () => {
 		const view = render(DevicesPage, {
-			props: { wire: WIRE, onBack: () => undefined },
+			props: { wire: WIRE },
 		});
 		const empty = view.getByTestId("device-empty");
 		expect(empty.textContent).toContain("Empty.");
@@ -64,85 +75,31 @@ describe("Devices page", () => {
 		expect(view.queryByText("Kept at USB 2 on purpose")).toBeNull();
 		expect(view.queryByText(/14 dB/)).toBeNull();
 		expect(view.queryByText(/set by the box/)).toBeNull();
-		const claimed = {
-			...WIRE,
-			nodes: WIRE.nodes.map((node) =>
-				node.key === "modem"
-					? {
-							...node,
-							speedNote: "rm520-held-usb2" as const,
-							exampleDetails: true,
-						}
-					: node,
-			),
-		};
-		view.rerender({ wire: claimed, onBack: () => undefined });
-		expect(view.getByTestId("device-hint").textContent).toContain(
-			"Kept at USB 2 on purpose",
-		);
-		expect(view.getByText(/14 dB/)).toBeTruthy();
-		expect(view.getByText("No serial numbers or addresses.")).toBeTruthy();
-		view.rerender({
-			wire: WIRE,
-			events: [
-				{
-					seq: 1,
-					at: Date.UTC(2026, 10, 19, 12, 40),
-					reason: "left",
-					kind: "wifi",
-					socketName: "USB port 1",
-				},
-				{
-					seq: 2,
-					at: Date.UTC(2026, 10, 19, 12, 40),
-					reason: "left",
-					kind: "wifi",
-					socketName: "USB port 1",
-				},
-			],
-			onBack: () => undefined,
-		});
-		const rows = view.getAllByTestId("device-event");
-		expect(rows).toHaveLength(2);
-		expect(rows[0]?.textContent).toContain("USB port 1");
-		expect(rows[1]?.textContent).toContain("unplugged");
-		expect(rows[0]?.textContent).not.toContain("0000:");
 	});
 
-	it("names a fixture state the reader does not produce yet", () => {
-		const view = render(DevicesPage, {
-			props: {
-				wire: {
-					...WIRE,
-					nodes: [
-						...WIRE.nodes,
-						{
-							...WIRE.nodes[1],
-							key: "bad",
-							socketKey: "A3-bot>hub.2",
-							parentKey: "modem",
-							scope: "hub-port",
-							label: ">hub.2",
-							name: "Hub port 2",
-							displayState: "not-responding",
-							reasonKey: "dropped",
-							clock: "14:06",
-							retry: 2,
-							retryMax: 3,
-							generation: "5g",
-							linkSlot: 4,
-						},
-					],
-				},
-				onBack: () => undefined,
+	it("warns on a capable capture device at USB 2, not a modem", async () => {
+		const view = render(DevicesPage, { props: { wire: WIRE } });
+		expect(view.queryByTestId("device-hint")).toBeNull();
+		await view.rerender({
+			wire: {
+				...WIRE,
+				nodes: WIRE.nodes.map((node) =>
+					node.key === "modem"
+						? {
+								...node,
+								kind: "capture",
+								product: "USB capture",
+								superspeedCapable: true,
+							}
+						: node,
+				),
 			},
 		});
-		expect(view.getByText("Not responding")).toBeTruthy();
-		expect(view.getByText("5G modem")).toBeTruthy();
-		expect(view.getByText("L4")).toBeTruthy();
-		expect(view.getByTestId("devices-where")).toBeTruthy();
+		expect(view.getByTestId("device-hint").textContent).toContain(
+			"This capture card can use USB 3",
+		);
 		expect(view.getByTestId("devices-summary").textContent).toContain(
-			"isn't responding",
+			"1 device",
 		);
 	});
 
@@ -156,7 +113,7 @@ describe("Devices page", () => {
 			),
 		};
 		const view = render(DevicesPage, {
-			props: { wire: atUsb3, onBack: () => undefined },
+			props: { wire: atUsb3 },
 		});
 		for (const toggle of view.getAllByRole("button", { name: "Details" })) {
 			await fireEvent.click(toggle);
@@ -167,15 +124,7 @@ describe("Devices page", () => {
 				(button) =>
 					button.getAttribute("aria-label") ?? button.textContent?.trim(),
 			);
-		expect(
-			names.every(
-				(name) =>
-					name === "Details" ||
-					name === "Settings" ||
-					name === "Copy" ||
-					name === "",
-			),
-		).toBe(true);
+		expect(names).toEqual(["Details"]);
 	});
 
 	it("keeps host controllers behind the Built in disclosure", () => {
@@ -194,7 +143,6 @@ describe("Devices page", () => {
 							socketKey: "fc880000.usb:root",
 							speedClass: "usb2",
 							portClass: null,
-							colour: null,
 							scope: "root",
 							label: null,
 							name: "USB root hub",
@@ -214,7 +162,6 @@ describe("Devices page", () => {
 							socketKey: "BT",
 							speedClass: "full",
 							portClass: "usb2",
-							colour: null,
 							scope: "built-in",
 							label: "BT",
 							name: "Bluetooth",
@@ -228,7 +175,6 @@ describe("Devices page", () => {
 						},
 					],
 				},
-				onBack: () => undefined,
 			},
 		});
 		expect(view.queryByRole("heading", { name: "USB root hub" })).toBeNull();
@@ -249,7 +195,7 @@ describe("Devices page", () => {
 
 	it("names each Details toggle and exposes whether its row is open", async () => {
 		const view = render(DevicesPage, {
-			props: { wire: WIRE, onBack: () => undefined },
+			props: { wire: WIRE },
 		});
 		const toggles = view.getAllByRole("button", { name: "Details" });
 		// The empty USB-C row has no details here; the modem row has one.
@@ -290,7 +236,6 @@ describe("Devices page", () => {
 					kind: "hub",
 					product: null,
 					portPath: "1",
-					hubPorts: 4,
 				},
 				{
 					...(WIRE.nodes[1] as UsbDevicesWire["nodes"][number]),
@@ -305,7 +250,7 @@ describe("Devices page", () => {
 			],
 		};
 		const view = render(DevicesPage, {
-			props: { wire: hubWire, onBack: () => undefined },
+			props: { wire: hubWire },
 		});
 		const rows = view.getAllByTestId("device-row");
 		expect(rows.map((row) => row.dataset.depth)).toEqual(["0", "1"]);
@@ -329,61 +274,54 @@ describe("Devices page", () => {
 		}
 	});
 
-	it("names where Back leads, Settings unless the page was opened elsewhere", async () => {
-		let backs = 0;
-		const view = render(DevicesPage, {
-			props: { wire: WIRE, onBack: () => (backs += 1) },
-		});
-		const back = view.getByTestId("devices-back");
-		expect(back.textContent?.trim()).toBe("Settings");
-		await fireEvent.click(back);
-		expect(backs).toBe(1);
-		await view.rerender({
-			wire: WIRE,
-			backLabel: "Network",
-			onBack: () => undefined,
-		});
-		expect(view.getByTestId("devices-back").textContent?.trim()).toBe(
-			"Network",
-		);
-	});
-
-	it("leads a device turned off by hand to Network, where it is turned on again", async () => {
-		const off: UsbDevicesWire = {
-			...WIRE,
-			nodes: WIRE.nodes.map((node) =>
-				node.key === "modem"
-					? {
-							...node,
-							displayState: "off",
-							reasonKey: "turned-off",
-							clock: "12:40",
-						}
-					: node,
-			),
+	it("keeps same-name devices independent and removes departed rows", async () => {
+		const modem = WIRE.nodes.find((node) => node.key === "modem");
+		if (!modem) throw new Error("expected a modem");
+		const second = {
+			...modem,
+			key: "second",
+			controller: "fc880000.usb",
+			socketKey: "A3-top",
+			label: "A3-top",
+			name: "Upper blue port",
 		};
 		const view = render(DevicesPage, {
-			props: { wire: off, onBack: () => undefined },
+			props: { wire: { ...WIRE, nodes: [modem, second] } },
 		});
-		expect(view.getByText(/You turned it off at 12:40/)).toBeTruthy();
-		expect(view.queryByTestId("device-open-network")).toBeNull();
-		let opened = 0;
+		const buttons = view.getAllByRole("button", { name: "Details" });
+		expect(buttons).toHaveLength(2);
+		const [first, other] = buttons;
+		if (!first || !other) throw new Error("both toggles must exist");
+		expect(first.getAttribute("aria-controls")).not.toBe(
+			other.getAttribute("aria-controls"),
+		);
+		await fireEvent.click(first);
+		expect(other.getAttribute("aria-expanded")).toBe("false");
+		await view.rerender({ wire: WIRE });
+		expect(view.getAllByText("RM520N-GL")).toHaveLength(1);
+		expect(view.queryByText("Upper blue port")).toBeNull();
+		expect(view.queryByTestId("device-events")).toBeNull();
+	});
+
+	it("clears old rows while checking and when the scan fails", async () => {
+		const view = render(DevicesPage, { props: { wire: WIRE } });
+		expect(view.getByTestId("devices-ports")).toBeTruthy();
+		await view.rerender({ wire: undefined });
+		expect(view.getByTestId("devices-checking").getAttribute("aria-busy")).toBe(
+			"true",
+		);
+		expect(view.queryByTestId("devices-ports")).toBeNull();
 		await view.rerender({
-			wire: off,
-			onBack: () => undefined,
-			onOpenNetwork: () => (opened += 1),
+			wire: { status: "unavailable", board: "generic", nodes: [] },
 		});
-		const link = view.getByTestId("device-open-network");
-		expect(link.textContent?.trim()).toBe("Turn it on in Network");
-		await fireEvent.click(link);
-		expect(opened).toBe(1);
+		expect(view.getByTestId("devices-unavailable")).toBeTruthy();
+		expect(view.queryByTestId("devices-ports")).toBeNull();
 	});
 
 	it("says when the box could not read its USB devices", () => {
 		const view = render(DevicesPage, {
 			props: {
 				wire: { status: "unavailable", board: "generic", nodes: [] },
-				onBack: () => undefined,
 			},
 		});
 		expect(view.getByTestId("devices-unavailable").textContent).toContain(
@@ -394,7 +332,7 @@ describe("Devices page", () => {
 
 	it("says the tree is still being read", () => {
 		const view = render(DevicesPage, {
-			props: { wire: undefined, onBack: () => undefined },
+			props: { wire: undefined },
 		});
 		expect(view.getByTestId("devices-checking").textContent).toContain(
 			"Checking",

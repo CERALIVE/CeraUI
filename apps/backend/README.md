@@ -262,15 +262,14 @@ A dispatch acknowledgement is not an installation result. See [capability and id
 
 Clients receive a snapshot after authentication. See [event sources and intervals](docs/DEVICE-RPC.md#broadcast-events) and the [wire protocol](../../docs/RPC_COMMUNICATION.md).
 
-The `usb_devices` and `usb_events` status fields carry the USB tree for the
-Devices page (`src/modules/devices/`). The backend walks `/sys/bus/usb/devices`
-at start and every 30 s, reads only `USB_DEVICE_ATTRIBUTE_ALLOWLIST`, and
-broadcasts on change to local clients only. `projectRemoteStatus` drops both
-fields for the gateway relay and the legacy remote socket. A browser that signs
-in gets the last finished walk; until the first walk finishes the field is
-absent and the page shows its checking state. Ports get names from
-the kernel path, except on boards with a port table (`ROCK_5B_PLUS_PORTS`).
-In mock mode the page shows a design story. To see real reader output instead,
+The Settings > Devices dialog reads the local `usb_devices` status field
+(`src/modules/devices/`). The backend walks `/sys/bus/usb/devices` at startup
+and every 30 s. It reads only `USB_DEVICE_ATTRIBUTE_ALLOWLIST` and sends
+changed snapshots to local clients. `projectRemoteStatus` removes the tree
+for the gateway relay and the legacy remote socket. A signed-in browser gets
+the last finished walk. Until then, the dialog shows that it is checking.
+The mock backend uses a synthetic tree, not the host USB bus. To exercise
+the reader with a synthetic sysfs fixture instead,
 `CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
 writes a ROCK 5B+ fixture tree, and `CERAUI_USB_SYSFS=<that path>` points the
 mock-mode backend at it.

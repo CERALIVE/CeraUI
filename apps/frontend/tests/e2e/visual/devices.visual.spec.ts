@@ -10,41 +10,26 @@ import {
  * spec owns the assertions. The mock backend publishes a fixture tree, so
  * these shots are not the developer machine's USB bus.
  */
-test.describe("@visual Network devices", () => {
-	for (const project of ["desktop", "mobile"] as const) {
-		test(
-			`@visual devices page at ${project}`,
-			{ tag: "@visual" },
-			async ({ page }, testInfo) => {
-				test.skip(
-					testInfo.project.name !== project,
-					"one capture per layout",
-				);
-				await page.goto("/");
-				await ensureAuthenticated(page);
-				await navigateTo(page, "network");
-				await page.getByTestId("open-devices").click();
-				const ports = page.getByTestId("devices-ports");
-				const upper = ports.getByRole("heading", { name: "Upper blue port" });
-				const usbC = ports.getByRole("heading", { name: "USB-C data port" });
-				await expect(upper).toBeVisible();
-				await expect(ports.getByTestId("device-empty")).toBeVisible();
-				await page.evaluate(() => window.scrollTo(0, 0));
-				await page.screenshot({
-					path: evidencePath(`devices-${project}-top.png`),
-				});
-				await usbC.evaluate((element) => {
-					const chrome = document.querySelector("header");
-					const offset = chrome?.getBoundingClientRect().bottom ?? 0;
-					const top =
-						element.getBoundingClientRect().top + window.scrollY - offset - 12;
-					window.scrollTo(0, Math.max(0, top));
-				});
-				await expect(usbC).toBeVisible();
-				await page.screenshot({
-					path: evidencePath(`devices-${project}-usbc.png`),
-				});
-			},
-		);
-	}
+test("@visual Devices dialog and USB-C port", { tag: "@visual" }, async ({ page }, testInfo) => {
+	const project = testInfo.project.name;
+	await page.goto("/");
+	await ensureAuthenticated(page);
+	await navigateTo(page, "settings");
+	await page.getByTestId("settings-entry-devices").click();
+	const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+	const ports = dialog.getByTestId("devices-ports");
+	const upper = ports.getByRole("heading", { name: "Upper blue port" });
+	const usbC = ports.getByRole("heading", { name: "USB-C data port" });
+	await expect(upper).toBeVisible();
+	await expect(ports.getByTestId("device-empty")).toBeVisible();
+	await dialog.evaluate(async (element) => {
+		await document.fonts.ready;
+		await Promise.all(element.getAnimations({ subtree: true }).filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => undefined)));
+	});
+	await expect(upper).toBeInViewport();
+	await page.screenshot({ path: evidencePath(`devices-${project}-top.png`) });
+	await usbC.evaluate((el) => el.scrollIntoView({ block: "center" }));
+	await expect(usbC).toBeInViewport();
+	await expect(ports.getByTestId("device-empty")).toBeInViewport();
+	await page.screenshot({ path: evidencePath(`devices-${project}-usbc.png`) });
 });

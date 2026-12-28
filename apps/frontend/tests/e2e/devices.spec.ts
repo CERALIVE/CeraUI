@@ -1,103 +1,161 @@
-import { expect, test } from "./fixtures/index.js";
+import { expect, type Locator, type Page, test } from "./fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
 
-/**
- * Settings › Devices, against the mock backend's fixture tree.
- * The empty USB-C row is presence, so it must not read as an unknown device.
- * Network's Devices card still leads there, and Back returns to Network.
- */
-test.describe("Settings devices page", () => {
-	test("opens from Network's card and shows the ports", async ({ page }) => {
-		await page.goto("/");
-		await ensureAuthenticated(page);
+const modulePath = /\/(?:src\/main\/dialogs\/DevicesDialog\.svelte|assets\/DevicesDialog-[^/]+\.js)$/;
+
+async function tabTo(page: Page, target: Locator) {
+	for (let i = 0; i < 120; i++) {
+		if (await target.evaluate((el) => el === document.activeElement)) break;
+		await page.keyboard.press("Tab");
+	}
+	await expect(target).toBeFocused();
+}
+
+async function openByKeyboard(page: Page) {
+	await navigateTo(page, "settings");
+	const entry = page.getByTestId("settings-entry-devices");
+	await expect(entry).toContainText("Devices");
+	await tabTo(page, entry);
+	await page.keyboard.press("Enter");
+	return entry;
+}
+
+async function useDetails(page: Page, dialog: Locator) {
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByTestId("devices-ports")).toBeVisible();
+	await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+	await page.keyboard.press("Shift+Tab");
+	await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+	const row = dialog.getByTestId("device-row").filter({ hasText: "RM520N-GL" });
+	const toggle = row.getByRole("button", { name: "Details", exact: true });
+	const panel = row.getByTestId("device-details");
+	await tabTo(page, toggle);
+	await expect(toggle).toBeInViewport();
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(panel).toBeHidden();
+	await page.keyboard.press("Space");
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await expect(panel).toBeVisible();
+	await expect(panel).toHaveAttribute("id", (await toggle.getAttribute("aria-controls")) ?? "");
+	await expect(panel).toContainText("2c7c:0801");
+	await expect(panel).not.toContainText("modem mode");
+	await page.keyboard.press("Enter");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(panel).toBeHidden();
+}
+
+async function escapeToEntry(page: Page, entry: Locator) {
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toBeHidden();
+	await expect(entry).toBeFocused();
+	await expect(entry).toBeInViewport();
+}
+
+test.describe("Settings devices dialog", () => {
+	test("only Settings offers the tree and it shows real ports and speed evidence", async ({ authedPage: page }) => {
 		await navigateTo(page, "network");
-		await page.getByTestId("open-devices").click();
-		const ports = page.getByTestId("devices-ports");
-		await expect(page.getByRole("heading", { name: "Devices" })).toBeVisible();
-		await expect(
-			ports.getByRole("heading", { name: "Upper blue port" }),
-		).toBeVisible();
-		await expect(
-			ports.getByRole("heading", { name: "Lower blue port" }),
-		).toBeVisible();
-		const empty = page.getByTestId("device-empty");
+		await expect(page.getByTestId("open-hotspot-dialog")).toBeVisible();
+		await expect(page.getByTestId("open-devices")).toHaveCount(0);
+		await navigateTo(page, "settings");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		const entry = page.getByTestId("settings-entry-devices");
+		await expect(entry).toContainText("What is plugged into the box, port by port.");
+		await entry.click();
+		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		const ports = dialog.getByTestId("devices-ports");
+		await expect(dialog.getByRole("heading", { name: "Devices", exact: true })).toBeVisible();
+		await expect(ports.getByRole("heading", { name: "Upper blue port" })).toBeVisible();
+		await expect(ports.getByRole("heading", { name: "Lower blue port" })).toBeVisible();
+		const empty = ports.getByTestId("device-empty");
 		await expect(empty).toBeVisible();
+		await expect(empty).toContainText("Empty.");
 		await expect(empty).not.toContainText("Unknown");
-		const rm520 = ports
-			.locator('[data-testid="device-row"]')
-			.filter({ hasText: "RM520N-GL" })
-			.first();
-		await expect(rm520.getByTestId("device-hint")).toContainText(
-			"Kept at USB 2 on purpose",
-		);
-		await expect(page.getByText("No serial numbers or addresses.")).toBeVisible();
-		const back = page.getByTestId("devices-back");
-		await expect(back).toHaveText("Network");
-		await back.click();
-		await expect(page.getByTestId("open-devices")).toBeVisible();
-		await expect(page.locator("#main-content")).toBeFocused();
+		const modem = ports.getByTestId("device-row").filter({ hasText: "RM520N-GL" });
+		await expect(modem).toBeVisible();
+		await expect(modem.getByTestId("device-hint")).toHaveCount(0);
+		await expect(ports.getByTestId("device-hint")).toContainText("This capture card can use USB 3");
+		await expect(dialog.getByText("No serial numbers or addresses.")).toHaveCount(0);
 	});
 
 	test.describe("with service workers blocked", () => {
-		// page.route cannot see a chunk the service worker answers from cache.
 		test.use({ serviceWorkers: "block" });
 
-		test("recovers from a Devices chunk that failed to load by reloading", async ({
-			page,
-		}) => {
+		test("recovers a failed Devices import through Try again without reloading", async ({ page }) => {
+			const documents: string[] = [];
+			const chunks: string[] = [];
+			page.on("request", (request) => {
+				if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url());
+				if (request.resourceType() === "script" && modulePath.test(new URL(request.url()).pathname)) chunks.push(request.url());
+			});
 			await page.goto("/");
 			await ensureAuthenticated(page);
-			// An update can remove the chunk an open tab still points at.
-			const missing = /DevicesSubpage/;
-			await page.route(missing, (route) => route.abort());
-			await navigateTo(page, "settings");
-			await page.getByTestId("settings-entry-devices").click();
-			await expect(page.getByTestId("settings-devices-failed")).toBeVisible();
+			const missing = (url: URL) => modulePath.test(url.pathname);
+			let aborted = 0;
+			await page.route(missing, async (route) => {
+				aborted++;
+				await route.abort("failed");
+			});
+			const entry = await openByKeyboard(page);
+			const failure = page.getByRole("dialog", { name: "Something went wrong" });
+			await expect(failure).toBeVisible();
+			await expect(failure).toContainText("Your device and stream are unaffected");
+			await expect(page.getByTestId("devices-ports")).toHaveCount(0);
+			expect(aborted).toBe(1);
+			expect(chunks).toHaveLength(1);
 			await page.unroute(missing);
-			await Promise.all([
-				page.waitForEvent("load"),
-				page.getByRole("button", { name: "Try again" }).click(),
-			]);
-			await ensureAuthenticated(page);
+			await tabTo(page, failure.getByRole("button", { name: "Try again" }));
+			await page.keyboard.press("Enter");
+			await expect.poll(() => chunks.length).toBe(2);
+			await expect(failure).toBeHidden();
+			await useDetails(page, page.getByRole("dialog", { name: "Devices", exact: true }));
+			await escapeToEntry(page, entry);
+			expect(documents).toHaveLength(1);
+		});
+
+		test("fetches only on first open and returns keyboard focus to the Device group", async ({ authedPage: page }) => {
+			let fetches = 0;
+			page.on("request", (request) => {
+				if (request.resourceType() === "script" && modulePath.test(new URL(request.url()).pathname)) fetches++;
+			});
 			await navigateTo(page, "settings");
-			await page.getByTestId("settings-entry-devices").click();
-			await expect(page.getByTestId("devices-ports")).toBeVisible();
+			await expect(page.getByTestId("settings-entry-devices")).toBeVisible();
+			expect(fetches).toBe(0);
+			const entry = await openByKeyboard(page);
+			const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+			await useDetails(page, dialog);
+			expect(fetches).toBe(1);
+			await escapeToEntry(page, entry);
+			await page.keyboard.press("Space");
+			await expect(dialog.getByTestId("devices-ports")).toBeVisible();
+			expect(fetches).toBe(1);
+			const close = dialog.getByTestId("app-dialog-close");
+			await expect(close).toBeInViewport();
+			await close.click();
+			await expect(dialog).toBeHidden();
+			await expect(entry).toBeFocused();
 		});
 	});
 
-	test("lives in Settings' Device group and returns there", async ({ page }) => {
-		await page.goto("/");
-		await ensureAuthenticated(page);
-		await navigateTo(page, "settings");
-		const entry = page.getByTestId("settings-entry-devices");
-		await expect(entry).toContainText("Devices");
-		await entry.click();
-		await expect(page.getByRole("heading", { name: "Devices" })).toBeVisible();
-		await expect(page.getByTestId("devices-ports")).toBeVisible();
-		const back = page.getByTestId("devices-back");
-		await expect(back).toBeInViewport();
-		await expect(back).toHaveText("Settings");
-		await back.click();
-		await expect(entry).toBeVisible();
-	});
-
-	test("leads a device turned off by hand to Network", async ({ page }) => {
-		await page.goto("/");
-		await ensureAuthenticated(page);
+	test("offers no demo or power action from a detected device", async ({ authedPage: page }) => {
 		await navigateTo(page, "settings");
 		await page.getByTestId("settings-entry-devices").click();
-		await page.getByTestId("device-open-network").first().click();
-		await expect(page.getByTestId("open-devices")).toBeVisible();
+		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		const ports = dialog.getByTestId("devices-ports");
+		await expect(ports.getByText("DW5821e")).toBeVisible();
+		await expect(dialog.getByTestId("device-open-network")).toHaveCount(0);
+		await expect(dialog.getByTestId("devices-where")).toHaveCount(0);
+		await expect(dialog.getByTestId("device-events")).toHaveCount(0);
+		await expect(ports.getByRole("button")).toHaveCount(await ports.getByTestId("device-row").count());
 	});
 
-	test("indents one step per level and keeps wrapped lines at their start", async ({
-		page,
-	}) => {
-		await page.goto("/");
-		await ensureAuthenticated(page);
-		await navigateTo(page, "network");
-		await page.getByTestId("open-devices").click();
-		const hub = page.locator(
+	test("indents one step per level and keeps wrapped lines at their start", async ({ authedPage: page }) => {
+		await navigateTo(page, "settings");
+		await page.getByTestId("settings-entry-devices").click();
+		const dialog = page.getByRole("dialog", { name: "Devices", exact: true });
+		await expect(dialog.getByTestId("devices-ports")).toBeVisible();
+		await page.evaluate(() => document.fonts.ready.then(() => undefined));
+		const scroll = await page.evaluate(() => window.scrollY);
+		const hub = dialog.locator(
 			'[data-testid="device-port"][data-socket="A3-bot"]',
 		);
 		await expect(hub.getByTestId("device-row").first()).toBeVisible();
@@ -145,10 +203,14 @@ test.describe("Settings devices page", () => {
 			.evaluateAll((buttons) =>
 				buttons
 					.map((button) => button.getBoundingClientRect())
-					.map((rect) => ({ top: rect.top, bottom: rect.bottom }))
+					.map((rect) => ({ top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }))
 					.sort((a, b) => a.top - b.top),
 			);
 		expect(bands.length).toBeGreaterThan(1);
+		for (const band of bands) {
+			expect(band.width).toBeGreaterThanOrEqual(44);
+			expect(band.height).toBeGreaterThanOrEqual(44);
+		}
 		for (let index = 1; index < bands.length; index += 1) {
 			expect(bands[index]?.top ?? 0).toBeGreaterThanOrEqual(
 				(bands[index - 1]?.bottom ?? 0) - 0.5,
@@ -177,22 +239,19 @@ test.describe("Settings devices page", () => {
 		const box = await toggle.boundingBox();
 		expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
 		expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-		// The development fixture may open this example; toggle from either state.
 		const details = child.getByTestId("device-details");
-		const initially = await toggle.getAttribute("aria-expanded");
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect(details).toBeHidden();
 		await toggle.click();
-		const flipped = initially === "true" ? "false" : "true";
-		await expect(toggle).toHaveAttribute("aria-expanded", flipped);
-		await expect(details).toBeVisible({ visible: flipped === "true" });
-		if (flipped === "false") {
-			await toggle.click();
-			await expect(toggle).toHaveAttribute("aria-expanded", "true");
-		}
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
 		await expect(details).toBeVisible();
 		const [panelLeft, titleLeft] = await child.evaluate((row) => [
-			row.querySelector('[data-testid="device-details"]')?.getBoundingClientRect().left ?? 0,
-			row.querySelector('[data-testid="device-title"]')?.getBoundingClientRect().left ?? 0,
+			row.querySelector('[data-testid="device-details"]')?.getBoundingClientRect().left ?? Number.NaN,
+			row.querySelector('[data-testid="device-title"]')?.getBoundingClientRect().left ?? Number.NaN,
 		]);
 		expect(Math.abs(panelLeft - titleLeft)).toBeLessThanOrEqual(1);
+		await expect(dialog.getByTestId("app-dialog-close")).toBeInViewport();
+		expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
 	});
 });

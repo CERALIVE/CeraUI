@@ -283,7 +283,6 @@ describe("ROCK 5B+ port map", () => {
 				name: "Lower blue port",
 				scope: "socket",
 				portClass: "usb3",
-				colour: "blue",
 			},
 		]);
 		expect(byLabel("A2-top")[0]?.portPath).toBe("1.2");
@@ -291,9 +290,7 @@ describe("ROCK 5B+ port map", () => {
 		expect(byLabel("M2B")[0]?.name).toBe("Modem slot inside");
 		expect(byLabel("BT")[0]?.name).toBe("Bluetooth");
 		expect(byLabel("A3-top")[0]?.portClass).toBe("usb3");
-		expect(byLabel("A3-top")[0]?.colour).toBe("blue");
 		expect(byLabel("A2-top")[0]?.portClass).toBe("usb2");
-		expect(byLabel("A2-top")[0]?.colour).toBe("black");
 		expect(byLabel("M2B")[0]?.portClass).toBe("usb2");
 		expect(byLabel("M2B")[0]?.scope).toBe("socket");
 		expect(byLabel("C")[0]?.portClass).toBe("usb3");
@@ -314,7 +311,6 @@ describe("ROCK 5B+ port map", () => {
 			socketName: null,
 			hubPort: null,
 			portClass: null,
-			colour: null,
 		});
 		expect(sanitizeUsbProduct("RM520N-GL")).toBe("RM520N-GL");
 		expect(sanitizeUsbProduct("802.11ac NIC")).toBe("802.11ac NIC");
@@ -581,7 +577,6 @@ describe("sysfs fixtures", () => {
 			socketName: "Lower blue port",
 			hubPort: 2,
 			portClass: "usb3",
-			colour: "blue",
 		});
 		expect(modem.socketKey).toBe("A3-bot>hub.2");
 		expect(modem.parentKey).toBe(hub.key);
@@ -1016,7 +1011,6 @@ describe("sysfs fixtures", () => {
 			expect(stick.port).toMatchObject({
 				label: ">hub.2",
 				socketLabel: "A3-bot",
-				colour: "blue",
 				portClass: "usb3",
 			});
 			expect(stick.netNames).toEqual(["net0"]);
@@ -1264,6 +1258,8 @@ describe("sysfs fixtures", () => {
 			);
 
 			const wire = projectUsbDevices(tree, []);
+			expect(wire.status).toBe("ok");
+			expect(wire.nodes.length).toBeGreaterThan(0);
 			const page = devicesPageModel(wire);
 			expect(page.status).toBe("ok");
 			if (page.status !== "ok") return;

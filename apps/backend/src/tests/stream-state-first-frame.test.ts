@@ -19,7 +19,6 @@ import { lifecycleStateSchema } from "@ceraui/rpc/schemas";
 import type { Server } from "bun";
 
 import { getUsbDevicesWire } from "../modules/devices/usb-devices-wire.ts";
-import { getUsbEvents } from "../modules/devices/usb-events.ts";
 import * as modemStatus from "../modules/modems/modem-status.ts";
 import { setup } from "../modules/setup.ts";
 import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
@@ -373,7 +372,6 @@ describe("the first frame after a sign-in", () => {
 			status: {
 				...snapshot.status,
 				usb_devices: getUsbDevicesWire(),
-				usb_events: getUsbEvents(),
 			},
 		});
 	});

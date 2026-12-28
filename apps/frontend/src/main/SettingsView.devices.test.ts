@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
-/**
- * Settings › Devices. The Device group lists Devices; Network's Devices card and
- * Live's calm line open the same page here, and it remembers where they came from.
- */
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import {
-	consumeDevicesOpen,
-	requestDevicesOpen,
-} from "./network/devices-open.svelte";
 import SettingsView from "./SettingsView.svelte";
 
 const noop = vi.hoisted(
@@ -31,16 +23,13 @@ vi.mock("./settings/DeviceStatsSection.svelte", noop);
 vi.mock("./settings/OnDeviceDisplaySection.svelte", noop);
 vi.mock("./settings/PreviewEncodeSetting.svelte", noop);
 vi.mock("./settings/RemoteControlStatus.svelte", noop);
-vi.mock("./settings/DevicesSubpage.svelte", async () => ({
-	default: (await import("../tests/fixtures/DevicesSubpageStub.svelte"))
-		.default,
-}));
 vi.mock("$lib/components/custom/LocaleSelector.svelte", noop);
 vi.mock("$lib/components/custom/LowDiskBanner.svelte", noop);
 vi.mock("$lib/components/custom/mode-toggle.svelte", noop);
 
+const getStatus = vi.hoisted(() => vi.fn(() => undefined));
 vi.mock("$lib/rpc/subscriptions.svelte", () => ({
-	getStatus: () => undefined,
+	getStatus,
 	getUplinks: () => undefined,
 	getConfig: () => ({ autostart: false }),
 	getKiosk: () => undefined,
@@ -63,32 +52,31 @@ beforeAll(() => {
 	}
 });
 
-beforeEach(() => {
-	consumeDevicesOpen();
-});
-
 describe("Settings › Devices", () => {
-	it("lists Devices in the Device group and opens it in place of the index", async () => {
+	it("opens the Device group's read-only dialog without replacing the index", async () => {
 		render(SettingsView);
 		const entry = screen.getByTestId("settings-entry-devices");
 		expect(entry.textContent).toContain("Devices");
+		expect(entry.textContent).toContain(
+			"What is plugged into the box, port by port.",
+		);
 		expect(entry.closest("section")?.querySelector("h2")?.textContent).toBe(
 			"Device",
 		);
+		expect(getStatus).not.toHaveBeenCalled();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		entry.focus();
 		await fireEvent.click(entry);
-		const page = await screen.findByTestId("devices-subpage-stub");
-		expect(page.dataset.origin).toBe("settings");
-		expect(screen.queryByTestId("settings-entry-devices")).toBeNull();
-		await fireEvent.click(screen.getByTestId("devices-subpage-close"));
-		const back = await screen.findByTestId("settings-entry-devices");
-		await vi.waitFor(() => expect(document.activeElement).toBe(back));
-	});
-
-	it("opens Devices straight away when Network asked for it", async () => {
-		requestDevicesOpen("network");
-		render(SettingsView);
-		const page = await screen.findByTestId("devices-subpage-stub");
-		expect(page.dataset.origin).toBe("network");
-		expect(consumeDevicesOpen()).toBeNull();
+		const dialog = await screen.findByRole("dialog", { name: "Devices" });
+		expect(screen.getByTestId("settings-entry-devices")).toBe(entry);
+		expect(dialog.contains(screen.getByTestId("devices-checking"))).toBe(true);
+		await vi.waitFor(() =>
+			expect(dialog.contains(document.activeElement)).toBe(true),
+		);
+		await fireEvent.click(screen.getByTestId("app-dialog-close"));
+		await vi.waitFor(() => {
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(entry);
+		});
 	});
 });

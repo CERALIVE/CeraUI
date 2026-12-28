@@ -140,14 +140,13 @@ test("Live Wi-Fi join evidence leaves remote telemetry byte-identical", () => {
 	expect(local).toStrictEqual(original);
 });
 
-test("the USB tree and its events never reach either remote path", () => {
+test("the USB tree never reaches either remote path", async () => {
 	const local = {
 		usb_devices: {
 			status: "ok",
 			board: "rock-5b-plus",
 			nodes: [{ controller: "fc000000.usb", product: "Modem", portPath: "1" }],
 		},
-		usb_events: [{ at: 1, reason: "left", socketName: "Upper black port" }],
 		is_streaming: true,
 	};
 	const original = structuredClone(local);
@@ -156,13 +155,13 @@ test("the USB tree and its events never reach either remote path", () => {
 		isConnected: () => true,
 		sendFrame: (frame) => frames.push(frame),
 	});
-	relayStatusToGateway("status", local, 4);
+	await relayStatusToGateway("status", local, 4);
+	expect(frames).toHaveLength(1);
 	const socket = JSON.stringify(projectRemoteStatus(local));
 	for (const serialized of [JSON.stringify(frames[0]), socket]) {
 		expect(serialized).not.toContain("usb_devices");
-		expect(serialized).not.toContain("usb_events");
 		expect(serialized).not.toContain("fc000000");
-		expect(serialized).not.toContain("Upper black port");
+		expect(serialized).not.toContain("Modem");
 		expect(serialized).toContain("is_streaming");
 	}
 	expect(local).toStrictEqual(original);

@@ -23,20 +23,13 @@
  * controller and port path, and only that link id is sent.
  */
 
-import {
-	type UsbDevicesWire,
-	type UsbEventWire,
-	usbDevicesWireSchema,
-	usbEventsWireSchema,
-} from "@ceraui/rpc/schemas";
+import { type UsbDevicesWire, usbDevicesWireSchema } from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
-import { isMintedLinkId, mintLinkId } from "../modems/physical-identity.ts";
-import { getUsbEvents, observeUsbDevices } from "./usb-events.ts";
+import { isMintedLinkId } from "../modems/physical-identity.ts";
 import {
 	readUsbTree,
 	sanitizeUsbProduct,
 	type UsbTree,
-	type UsbTreeBoard,
 	type UsbTreeNode,
 } from "./usb-tree.ts";
 
@@ -57,9 +50,6 @@ export type UsbLinkRef = {
 /** Undefined until the first walk finishes, so the page shows "checking". */
 let cached: UsbDevicesWire | undefined;
 
-/** Set only while the development fixture is what the page should show. */
-let mockStory: { events: UsbEventWire[] } | null = null;
-
 export function getUsbDevicesWire(): UsbDevicesWire | undefined {
 	return cached;
 }
@@ -75,12 +65,10 @@ export function replayAuthenticatedUsbDevices<
 	status: T,
 ): T & {
 	usb_devices?: UsbDevicesWire;
-	usb_events: readonly UsbEventWire[];
 } {
 	return {
 		...status,
 		...(cached === undefined ? {} : { usb_devices: cached }),
-		usb_events: mockStory ? mockStory.events : getUsbEvents(),
 	};
 }
 
@@ -147,28 +135,7 @@ export function projectUsbDevices(
 	}
 }
 
-export async function refreshUsbDevices(input?: {
-	readonly sysfsRoot?: string;
-	readonly board?: UsbTreeBoard;
-	readonly links?: readonly UsbLinkRef[];
-}): Promise<UsbDevicesWire> {
-	const tree = await readUsbTree({
-		sysfsRoot: input?.sysfsRoot ?? "/",
-		...(input?.board === undefined ? {} : { board: input.board }),
-	});
-	const wire = projectUsbDevices(tree, input?.links ?? []);
-	cached = wire;
-	return wire;
-}
-
-/**
- * The tree screenshots and the dev UI read. It does not walk the machine
- * that happens to be running the mock backend.
- *
- * displayState, reasonKey, linkSlot, generation, clock, since and drops are
- * not produced by the sysfs reader. They exist so this fixture can show the
- * design until those records exist.
- */
+/** Synthetic local snapshot. Never enumerate the development host. */
 export function mockUsbDevicesWire(): UsbDevicesWire {
 	const hub = "fc400000.usb:usb2:1";
 	return usbDevicesWireSchema.parse({
@@ -182,7 +149,6 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				socketKey: "A3-top",
 				speedClass: "usb3",
 				portClass: "usb3",
-				colour: "blue",
 				label: "A3-top",
 				name: "Upper blue port",
 				kind: "capture",
@@ -190,10 +156,6 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				vendorId: "345f",
 				productId: "2130",
 				superspeedCapable: true,
-				displayState: "on",
-				reasonKey: "video-source",
-				sourceName: "cam-0",
-				speedNote: "capture-needs-usb3",
 			}),
 			mockNode({
 				key: hub,
@@ -202,12 +164,9 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				socketKey: "A3-bot",
 				speedClass: "usb2",
 				portClass: "usb3",
-				colour: "blue",
 				label: "A3-bot",
 				name: "Lower blue port",
 				kind: "hub",
-				reasonKey: "hub-own-power",
-				hubPorts: 4,
 			}),
 			mockNode({
 				key: "fc400000.usb:usb2:1.1",
@@ -217,7 +176,6 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				socketKey: "A3-bot>hub.1",
 				speedClass: "usb2",
 				portClass: "usb3",
-				colour: "blue",
 				scope: "hub-port",
 				label: ">hub.1",
 				name: "Hub port 1",
@@ -225,14 +183,6 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				product: "RM520N-GL",
 				vendorId: "2c7c",
 				productId: "0801",
-				linkId: mintLinkId("mock:rm520:hub.1"),
-				generation: "5g",
-				linkSlot: 3,
-				reasonKey: "in-bond",
-				since: "12:31",
-				drops: 0,
-				speedNote: "rm520-held-usb2",
-				exampleDetails: true,
 			}),
 			mockNode({
 				key: "fc400000.usb:usb2:1.2",
@@ -242,53 +192,12 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				socketKey: "A3-bot>hub.2",
 				speedClass: "usb2",
 				portClass: "usb3",
-				colour: "blue",
 				scope: "hub-port",
 				label: ">hub.2",
 				name: "Hub port 2",
-				kind: "modem",
-				product: "RM520N-GL",
-				vendorId: "2c7c",
-				productId: "0801",
-				generation: "5g",
-				linkSlot: 4,
-				displayState: "not-responding",
-				reasonKey: "dropped",
-				clock: "14:06",
-				retry: 2,
-				retryMax: 3,
-			}),
-			mockNode({
-				key: "fc400000.usb:usb2:1.3",
-				parentKey: hub,
-				controller: "fc400000.usb",
-				portPath: "1.3",
-				socketKey: "A3-bot>hub.3",
-				speedClass: "usb2",
-				portClass: "usb3",
-				colour: "blue",
-				scope: "hub-port",
-				label: ">hub.3",
-				name: "Hub port 3",
-				kind: "wifi",
-				product: "Archer T3U",
-				displayState: "resting",
-				reasonKey: "resting-warm",
-			}),
-			mockNode({
-				key: "fc400000.usb:usb2:1.4",
-				parentKey: hub,
-				controller: "fc400000.usb",
-				portPath: "1.4",
-				socketKey: "A3-bot>hub.4",
-				speedClass: "usb2",
-				portClass: "usb3",
-				colour: "blue",
-				scope: "hub-port",
-				label: ">hub.4",
-				name: "Hub port 4",
-				kind: "other",
-				reasonKey: "unused-heat",
+				kind: "capture",
+				product: "Studio USB capture card",
+				superspeedCapable: true,
 			}),
 			mockNode({
 				key: "fc800000.usb:usb2:1.2",
@@ -297,29 +206,10 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				socketKey: "A2-top",
 				speedClass: "usb2",
 				portClass: "usb2",
-				colour: "black",
 				label: "A2-top",
 				name: "Upper black port",
 				kind: "wifi",
 				product: "Archer T2U Nano",
-				linkSlot: 2,
-				reasonKey: "bond-hotspot",
-			}),
-			mockNode({
-				key: "fc800000.usb:unplugged:1.4",
-				controller: "fc800000.usb",
-				portPath: "1.4",
-				socketKey: "A2-bot",
-				speedClass: "unknown",
-				portClass: "usb2",
-				colour: "black",
-				label: "A2-bot",
-				name: "Lower black port",
-				kind: "wifi",
-				presence: "nothing-detected",
-				displayState: "unplugged",
-				reasonKey: "unplugged-wifi",
-				minutesAgo: 13,
 			}),
 			mockNode({
 				key: "fc000000.usb:nothing-detected:1",
@@ -334,105 +224,19 @@ export function mockUsbDevicesWire(): UsbDevicesWire {
 				presence: "nothing-detected",
 			}),
 			mockNode({
-				key: "fc800000.usb:m2:1.4",
+				key: "fc800000.usb:usb2:1.4",
 				controller: "fc800000.usb",
 				portPath: "1.4",
 				socketKey: "M2B",
 				speedClass: "usb2",
 				portClass: "usb2",
-				colour: "black",
 				label: "M2B",
 				name: "Modem slot inside",
 				kind: "modem",
 				product: "DW5821e",
-				generation: "4g",
-				displayState: "off",
-				reasonKey: "turned-off",
-				clock: "12:40",
-			}),
-			mockNode({
-				key: "builtin:wifi",
-				socketKey: "builtin-wifi",
-				scope: "built-in",
-				name: "Wi-Fi",
-				kind: "wifi",
-				linkSlot: 1,
-				reasonKey: "bond-venue",
-				speedClass: "unknown",
-			}),
-			mockNode({
-				key: "builtin:bt",
-				socketKey: "BT",
-				scope: "built-in",
-				label: "BT",
-				name: "Bluetooth",
-				kind: "other",
-				displayState: "on",
-				reasonKey: "not-used",
-				speedClass: "unknown",
 			}),
 		],
 	});
-}
-
-/** The design's event list. The real ring only records plugged and unplugged. */
-export function mockUsbEvents(): UsbEventWire[] {
-	return usbEventsWireSchema.parse([
-		{
-			seq: 1,
-			at: 0,
-			clock: "14:12",
-			reason: "resting",
-			kind: "wifi",
-			socketName: "Hub port 3",
-			tempC: 71,
-		},
-		{
-			seq: 2,
-			at: 0,
-			clock: "14:08",
-			reason: "retry",
-			kind: "modem",
-			socketName: "Hub port 2",
-			linkSlot: 4,
-			retry: 2,
-		},
-		{
-			seq: 3,
-			at: 0,
-			clock: "14:06",
-			reason: "dropped",
-			kind: "modem",
-			socketName: "Hub port 2",
-			linkSlot: 4,
-		},
-		{
-			seq: 4,
-			at: 0,
-			clock: "14:01",
-			reason: "left",
-			kind: "wifi",
-			socketName: "Lower black port",
-		},
-		{
-			seq: 5,
-			at: 0,
-			clock: "12:40",
-			reason: "turned-off",
-			kind: "modem",
-			socketName: "Modem slot inside",
-			generation: "4g",
-		},
-		{
-			seq: 6,
-			at: 0,
-			clock: "12:31",
-			reason: "usb2",
-			kind: "modem",
-			socketName: "Hub port 1",
-			linkSlot: 3,
-		},
-	]);
 }
 
 function mockNode(
@@ -448,7 +252,6 @@ function mockNode(
 		portPath: null,
 		speedClass: "unknown",
 		portClass: null,
-		colour: null,
 		scope: "socket",
 		label: null,
 		product: null,
@@ -471,25 +274,17 @@ export async function publishUsbDevices(): Promise<void> {
 		const { broadcastMsgLocal } = await import("../../rpc/compat.ts");
 		const sysfs = process.env.CERAUI_USB_SYSFS;
 		if (sysfs) {
-			// A capture points this at a fixture tree. The design story stays
-			// the default, and this path never runs outside mock mode.
-			mockStory = null;
 			const tree = await readUsbTree({
 				sysfsRoot: sysfs,
 				board: "rock-5b-plus",
 			});
-			const wire = projectUsbDevices(tree, []);
-			deliverUsbDevicesWire(wire, (next) => {
-				broadcastMsgLocal("status", { usb_devices: next, usb_events: [] });
+			deliverUsbDevicesWire(projectUsbDevices(tree, []), (next) => {
+				broadcastMsgLocal("status", { usb_devices: next });
 			});
 			return;
 		}
-		mockStory = { events: mockUsbEvents() };
 		deliverUsbDevicesWire(mockUsbDevicesWire(), (next) => {
-			broadcastMsgLocal("status", {
-				usb_devices: next,
-				usb_events: mockUsbEvents(),
-			});
+			broadcastMsgLocal("status", { usb_devices: next });
 		});
 		return;
 	}
@@ -511,10 +306,7 @@ export async function publishUsbDevices(): Promise<void> {
 		const wire = projectUsbDevices(tree, links);
 		const { broadcastMsgLocal } = await import("../../rpc/compat.ts");
 		deliverUsbDevicesWire(wire, (next) => {
-			broadcastMsgLocal("status", {
-				usb_devices: next,
-				usb_events: getUsbEvents(),
-			});
+			broadcastMsgLocal("status", { usb_devices: next });
 		});
 	} catch (err) {
 		logger.warn("usb device tree was not published", { err });
@@ -526,10 +318,7 @@ export async function publishUsbDevices(): Promise<void> {
 				nodes: [],
 			},
 			(next) => {
-				broadcastMsgLocal("status", {
-					usb_devices: next,
-					usb_events: getUsbEvents(),
-				});
+				broadcastMsgLocal("status", { usb_devices: next });
 			},
 		);
 	}
@@ -541,7 +330,6 @@ export function deliverUsbDevicesWire(
 	broadcast: (wire: UsbDevicesWire) => void,
 ): boolean {
 	if (JSON.stringify(next) === JSON.stringify(cached)) return false;
-	observeUsbDevices(next);
 	cached = next;
 	broadcast(next);
 	return true;
@@ -563,7 +351,6 @@ function toWireNode(node: UsbTreeNode, links: readonly UsbLinkRef[]) {
 		socketKey: node.socketKey,
 		speedClass: node.speedClass,
 		portClass: node.port.portClass,
-		colour: node.port.colour,
 		scope: node.port.scope,
 		label: node.port.label,
 		name: node.port.name,

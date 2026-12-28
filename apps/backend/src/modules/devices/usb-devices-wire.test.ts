@@ -15,7 +15,6 @@ import {
 import {
 	deliverUsbDevicesWire,
 	mockUsbDevicesWire,
-	mockUsbEvents,
 	projectUsbDevices,
 	replayAuthenticatedUsbDevices,
 	usbLinkRefFromIdPath,
@@ -58,7 +57,6 @@ function node(overrides: Partial<UsbTreeNode> = {}): UsbTreeNode {
 			socketName: "Lower blue port",
 			hubPort: null,
 			portClass: "usb3",
-			colour: "blue",
 		},
 		socketKey: "A3-bot",
 		presence: "present",
@@ -66,6 +64,26 @@ function node(overrides: Partial<UsbTreeNode> = {}): UsbTreeNode {
 		...overrides,
 	};
 }
+
+const readerFields = [
+	"controller",
+	"key",
+	"kind",
+	"label",
+	"linkId",
+	"name",
+	"parentKey",
+	"portClass",
+	"portPath",
+	"presence",
+	"product",
+	"productId",
+	"scope",
+	"socketKey",
+	"speedClass",
+	"superspeedCapable",
+	"vendorId",
+];
 
 describe("usb device status payload", () => {
 	it("sends the link id and never a planted identifier or a net placeholder", () => {
@@ -225,7 +243,51 @@ describe("usb device status payload", () => {
 		});
 	});
 
-	it("keeps the usb tree off both remote frames", () => {
+	it("replays only the latest snapshot after a hub and its children leave", () => {
+		const full = mockUsbDevicesWire();
+		const remaining = {
+			...full,
+			nodes: full.nodes.filter((item) => item.controller !== "fc400000.usb"),
+		};
+		expect(remaining.nodes.length).toBeLessThan(full.nodes.length);
+		const updates: unknown[] = [];
+		deliverUsbDevicesWire(full, (next) => updates.push(next));
+		deliverUsbDevicesWire(remaining, (next) => updates.push(next));
+		expect(updates).toEqual([full, remaining]);
+		expect(replayAuthenticatedUsbDevices({})).toEqual({
+			usb_devices: remaining,
+		});
+	});
+
+	it("keeps two same-label sockets separate on the local wire", () => {
+		const roots = ["fc400000.usb", "fc800000.usb"].map((controller) =>
+			node({
+				controller,
+				key: controller,
+				socketKey: controller,
+				port: {
+					...node().port,
+					name: "USB port 1",
+					label: null,
+					scope: "generic",
+				},
+			}),
+		);
+		const wire = projectUsbDevices(
+			{ status: "ok", board: "generic", roots },
+			[],
+		);
+		expect(wire.nodes.map((item) => item.name)).toEqual([
+			"USB port 1",
+			"USB port 1",
+		]);
+		expect(wire.nodes.map((item) => item.socketKey)).toEqual([
+			"fc400000.usb",
+			"fc800000.usb",
+		]);
+	});
+
+	it("keeps the usb tree off the remote socket", () => {
 		const local = {
 			usb_devices: {
 				status: "ok",
@@ -239,13 +301,10 @@ describe("usb device status payload", () => {
 				],
 			},
 			is_streaming: true,
-			usb_events: [{ at: 1, reason: "left", socketName: "Upper black port" }],
 		};
 		const socket = JSON.stringify(projectRemoteStatus(local));
 		expect(socket).not.toContain("usb_devices");
-		expect(socket).not.toContain("usb_events");
 		expect(socket).not.toContain("fc000000");
-		expect(socket).not.toContain("Upper black port");
 		expect(socket).toContain("is_streaming");
 	});
 
@@ -258,6 +317,7 @@ describe("usb device status payload", () => {
 			is_streaming: false,
 		});
 		expect("usb_devices" in hydrated).toBe(false);
+		expect(hydrated).toEqual({ is_streaming: false });
 	});
 
 	it("replays a cached tree for a browser that connects after publication", async () => {
@@ -281,11 +341,11 @@ describe("usb device status payload", () => {
 		).toBe(false);
 		const hydrated = replayAuthenticatedUsbDevices({ is_streaming: false });
 		expect(hydrated.usb_devices).toEqual(wire);
+		expect(hydrated).toEqual({ is_streaming: false, usb_devices: wire });
 		expect(hydrated.is_streaming).toBe(false);
 		expect(broadcasts).toBe(1);
 		const remote = JSON.stringify(projectRemoteStatus(hydrated));
 		expect(remote).not.toContain("usb_devices");
-		expect(remote).not.toContain("usb_events");
 		expect(remote).not.toContain("RM520N-GL");
 		const adapter = await Bun.file(
 			new URL("../../rpc/adapter.ts", import.meta.url),
@@ -307,6 +367,9 @@ describe("usb device status payload", () => {
 	it("publishes a fixture tree for mock mode, including an empty USB-C port", () => {
 		const wire = mockUsbDevicesWire();
 		expect(wire.board).toBe("rock-5b-plus");
+		expect(wire.status).toBe("ok");
+		for (const item of wire.nodes)
+			expect(Object.keys(item).sort()).toEqual(readerFields);
 		const empty = wire.nodes.find((item) => item.socketKey === "C");
 		expect(empty).toMatchObject({
 			presence: "nothing-detected",
@@ -315,9 +378,12 @@ describe("usb device status payload", () => {
 		});
 		expect(wire.nodes.some((item) => item.product === "RM520N-GL")).toBe(true);
 		expect(
-			wire.nodes.some((item) => item.displayState === "not-responding"),
-		).toBe(true);
-		expect(mockUsbEvents().map((event) => event.reason)).toContain("usb2");
+			wire.nodes.find((item) => item.socketKey === "A3-bot>hub.2"),
+		).toMatchObject({
+			kind: "capture",
+			speedClass: "usb2",
+			superspeedCapable: true,
+		});
 	});
 
 	it("keeps planted identifiers out of the status bytes and the remote frame", async () => {
@@ -336,14 +402,10 @@ describe("usb device status payload", () => {
 			await symlink(device, join(flat, "1-1"));
 			const tree = await readUsbTree({ sysfsRoot: root, board: "generic" });
 			const wire = projectUsbDevices(tree, []);
-			expect(
-				wire.nodes.every(
-					(node) =>
-						node.displayState === undefined &&
-						node.speedNote === undefined &&
-						node.exampleDetails === undefined,
-				),
-			).toBe(true);
+			expect(wire.status).toBe("ok");
+			expect(wire.nodes.length).toBeGreaterThan(0);
+			for (const item of wire.nodes)
+				expect(Object.keys(item).sort()).toEqual(readerFields);
 			const local = buildMsg("status", {
 				is_streaming: false,
 				usb_devices: wire,
@@ -359,7 +421,7 @@ describe("usb device status payload", () => {
 					sent.push(JSON.stringify(frame));
 				},
 			});
-			relayStatusToGateway(
+			await relayStatusToGateway(
 				"status",
 				{ is_streaming: false, usb_devices: wire },
 				1,

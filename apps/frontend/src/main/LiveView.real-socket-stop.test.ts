@@ -6214,9 +6214,6 @@ describe("F5 F4-R1: a pulled answer keeps the moment it was received", () => {
 
 const usbUpdate = {
 	usb_devices: { status: "ok", board: "generic", nodes: [] },
-	usb_events: [
-		{ seq: 1, at: 1000, reason: "left", kind: "capture", socketName: "USB 1" },
-	],
 } satisfies StatusResponse;
 
 it("a USB push preserves both stream facts from an in-flight read", async () => {
@@ -6224,7 +6221,10 @@ it("a USB push preserves both stream facts from an in-flight read", async () => 
 	expect(outstanding("status.getStatus")).toHaveLength(1);
 	deliverStatus(usbUpdate);
 	const live = { is_streaming: true, stream_lifecycle: "streaming" };
-	answer("status.getStatus", { ...live, usb_events: [] });
+	answer("status.getStatus", {
+		...live,
+		usb_devices: { status: "unavailable", board: "generic", nodes: [] },
+	});
 	const reply = await pending;
 	if (reply) ingestPulledStatus(reply.status, reply.receipt);
 	expect(getStatus()).toMatchObject({ ...live, ...usbUpdate });
@@ -6240,10 +6240,8 @@ it("a replacement socket without USB drops the old tree until a fresh push", asy
 	await settle();
 	expect(getStatus(true)?.stream_lifecycle).toBe("idle");
 	expect(getStatus()?.usb_devices).toBeUndefined();
-	expect(getStatus()?.usb_events).toBeUndefined();
 	const fresh = {
 		usb_devices: { status: "unavailable", board: "generic", nodes: [] },
-		usb_events: [],
 	} satisfies StatusResponse;
 	deliverStatus(fresh);
 	expect(getStatus()).toMatchObject(fresh);
@@ -6272,7 +6270,7 @@ describe("F5 sweep: the stop watchdog's pull keeps receipt order", () => {
 		await settle();
 		// Exercise exhaustion too if USB incorrectly triggered a replacement read.
 		if (outstanding("status.getStatus").length) {
-			deliverStatus({ ...usbUpdate, usb_events: [] });
+			deliverStatus(usbUpdate);
 			answer("status.getStatus", idle);
 			await settle();
 		}

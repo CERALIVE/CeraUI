@@ -25,16 +25,7 @@
  */
 import type { UsbDevicesWire, UsbDeviceWireNode } from "@ceraui/rpc/schemas";
 
-export type DeviceHint = "rm520-usb2" | "capture-usb2" | "capture-usb3";
-export type DeviceRowState =
-	| "on"
-	| "resting"
-	| "off"
-	| "unresponsive"
-	| "unplugged"
-	| "unused"
-	| "empty"
-	| "checking";
+export type DeviceRowState = "on" | "empty";
 
 export type DeviceRow = {
 	readonly key: string;
@@ -52,7 +43,7 @@ export type DeviceRow = {
 	readonly state: DeviceRowState;
 	readonly kind: UsbDeviceWireNode["kind"] | null;
 	readonly product: string | null;
-	readonly hint: DeviceHint | null;
+	readonly hint: "capture-usb2" | null;
 	readonly speedClass: UsbDeviceWireNode["speedClass"];
 	readonly portClass: UsbDeviceWireNode["portClass"];
 	readonly controller: string | null;
@@ -63,19 +54,7 @@ export type DeviceRow = {
 	readonly linkId: string | null;
 	readonly slot: string | null;
 	readonly scope: UsbDeviceWireNode["scope"];
-	readonly exampleDetails: boolean;
 	readonly title: string | null;
-	readonly reasonKey: UsbDeviceWireNode["reasonKey"] | null;
-	readonly linkSlot: number | null;
-	readonly generation: NonNullable<UsbDeviceWireNode["generation"]> | null;
-	readonly sourceName: string | null;
-	readonly clock: string | null;
-	readonly minutesAgo: number | null;
-	readonly retry: number | null;
-	readonly retryMax: number | null;
-	readonly hubPorts: number | null;
-	readonly since: string | null;
-	readonly drops: number | null;
 };
 
 export type DevicePortGroup = {
@@ -86,8 +65,7 @@ export type DevicePortGroup = {
 	readonly builtIn: boolean;
 	readonly rows: readonly DeviceRow[];
 	/**
-	 * Host controllers and the onboard interconnect hub. The mock draws
-	 * neither, so they stay behind the Built in disclosure.
+	 * Host controllers and the onboard hub live in the Built in disclosure.
 	 */
 	readonly internals: readonly DeviceRow[];
 };
@@ -97,7 +75,6 @@ export type DevicesPageModel =
 	| { readonly status: "unavailable" }
 	| {
 			readonly status: "ok";
-			readonly board: UsbDevicesWire["board"];
 			readonly groups: readonly DevicePortGroup[];
 			readonly summary: DevicesSummary;
 	  };
@@ -106,10 +83,6 @@ export type DevicesSummary = {
 	readonly devices: number;
 	readonly hubs: number;
 	readonly ports: number;
-	readonly resting: number;
-	readonly off: number;
-	readonly unresponsive: number;
-	readonly restingWifi: boolean;
 };
 
 const ROCK_LABEL_ORDER = [
@@ -174,8 +147,7 @@ export function devicesPageModel(
 			id,
 			name: builtIn ? "" : anchor.name,
 			label: builtIn ? null : socketLabel(anchor),
-			// The mock's Built in heading has no speed tag. The tag belonged
-			// to the onboard hub, which is not a row.
+			// A built-in group is not a socket and has no single speed.
 			portClass: builtIn ? null : anchor.portClass,
 			builtIn,
 			rows,
@@ -216,19 +188,9 @@ export function devicesPageModel(
 	);
 	return {
 		status: "ok",
-		board: wire.board,
 		groups: built,
 		summary: summarize(built),
 	};
-}
-
-/** Counts for the page summary and the Network card. */
-export function devicesSummary(
-	wire: UsbDevicesWire | undefined,
-): DevicesSummary | null {
-	const page = devicesPageModel(wire);
-	if (page.status !== "ok") return null;
-	return page.summary;
 }
 
 function summarize(groups: readonly DevicePortGroup[]): DevicesSummary {
@@ -236,7 +198,7 @@ function summarize(groups: readonly DevicePortGroup[]): DevicesSummary {
 		group.builtIn ? [] : group.rows.map((row) => row),
 	);
 	const counted = (row: DeviceRow) =>
-		row.scope !== "root" && row.state !== "empty" && row.state !== "unplugged";
+		row.scope !== "root" && row.state !== "empty";
 	const devices = rows.filter(
 		(row) => row.kind !== "hub" && row.kind !== null && counted(row),
 	).length;
@@ -246,16 +208,7 @@ function summarize(groups: readonly DevicePortGroup[]): DevicesSummary {
 	const ports = groups.filter(
 		(group) => !group.builtIn && group.rows.some(counted),
 	).length;
-	const restingRows = rows.filter((row) => row.state === "resting");
-	return {
-		devices,
-		hubs,
-		ports,
-		resting: restingRows.length,
-		off: rows.filter((row) => row.state === "off").length,
-		unresponsive: rows.filter((row) => row.state === "unresponsive").length,
-		restingWifi: restingRows.length === 1 && restingRows[0]?.kind === "wifi",
-	};
+	return { devices, hubs, ports };
 }
 
 /** A board socket such as A2-top or M2B. A hub port and a generic port are not. */
@@ -403,8 +356,7 @@ function toRow(
 	groupLabel: string | null,
 	last: boolean,
 ): DeviceRow {
-	const unplugged = node.displayState === "unplugged";
-	const empty = node.presence === "nothing-detected" && !unplugged;
+	const empty = node.presence === "nothing-detected";
 	const hubLabel = node.label?.startsWith(">") ? node.label.slice(1) : null;
 	const place =
 		hubLabel !== null && groupLabel !== null
@@ -416,10 +368,16 @@ function toRow(
 		lastChild: last && node.key !== anchorKey,
 		hasChildren: false,
 		guides: [],
-		state: rowState(node, empty),
+		state: empty ? "empty" : "on",
 		kind: empty ? null : node.kind,
 		product: empty ? null : node.product,
-		hint: empty ? null : hintFor(node),
+		hint:
+			!empty &&
+			node.kind === "capture" &&
+			node.speedClass === "usb2" &&
+			node.superspeedCapable
+				? "capture-usb2"
+				: null,
 		speedClass: node.speedClass,
 		portClass: node.portClass,
 		controller: node.controller,
@@ -430,30 +388,8 @@ function toRow(
 		linkId: node.linkId,
 		slot: node.scope === "hub-port" ? node.name : null,
 		scope: node.scope,
-		exampleDetails: node.exampleDetails === true,
 		title: node.scope === "built-in" ? node.name : null,
-		reasonKey: node.reasonKey ?? null,
-		linkSlot: node.linkSlot ?? null,
-		generation: node.generation ?? null,
-		sourceName: node.sourceName ?? null,
-		clock: node.clock ?? null,
-		minutesAgo: node.minutesAgo ?? null,
-		retry: node.retry ?? null,
-		retryMax: node.retryMax ?? null,
-		hubPorts: node.hubPorts ?? null,
-		since: node.since ?? null,
-		drops: node.drops ?? null,
 	};
-}
-
-function rowState(node: UsbDeviceWireNode, empty: boolean): DeviceRowState {
-	if (empty) return "empty";
-	if (node.displayState === "not-responding") return "unresponsive";
-	if (node.displayState !== undefined) return node.displayState;
-	// An unclassified device is still enumerated, so it counts as present.
-	// "Not used" needs a record that says so.
-	if (node.reasonKey === "not-used") return "unused";
-	return "on";
 }
 
 function depthInGroup(
@@ -472,19 +408,4 @@ function depthInGroup(
 		parentKey = byKey.get(parentKey)?.parentKey ?? null;
 	}
 	return depth;
-}
-
-function hintFor(node: UsbDeviceWireNode): DeviceHint | null {
-	// The 14 dB line and the 1080p60 claim are records, not guesses from
-	// the product name and the link class.
-	if (node.speedNote === "rm520-held-usb2") return "rm520-usb2";
-	if (node.speedNote === "capture-needs-usb3") return "capture-usb3";
-	if (
-		node.kind === "capture" &&
-		node.speedClass === "usb2" &&
-		node.superspeedCapable
-	) {
-		return "capture-usb2";
-	}
-	return null;
 }

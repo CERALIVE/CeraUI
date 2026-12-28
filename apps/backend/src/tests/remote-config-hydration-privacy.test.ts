@@ -30,11 +30,10 @@ function withoutLocalUsb(
 	frame: Record<string, unknown>,
 ): Record<string, unknown> {
 	if (typeof frame.status !== "object" || frame.status === null) return frame;
-	const {
-		usb_devices: _tree,
-		usb_events: _events,
-		...status
-	} = frame.status as Record<string, unknown>;
+	const { usb_devices: _tree, ...status } = frame.status as Record<
+		string,
+		unknown
+	>;
 	return { ...frame, status };
 }
 beforeEach(() => {

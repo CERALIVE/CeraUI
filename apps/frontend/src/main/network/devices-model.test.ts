@@ -13,7 +13,6 @@ function node(
 		portPath: "1",
 		speedClass: "usb2",
 		portClass: "usb3",
-		colour: "blue",
 		scope: "socket",
 		label: "A3-bot",
 		product: null,
@@ -65,7 +64,6 @@ describe("devices page model", () => {
 					label: "A2-bot",
 					kind: "other",
 					portClass: "usb2",
-					colour: "black",
 				}),
 			]),
 		);
@@ -74,21 +72,25 @@ describe("devices page model", () => {
 		expect(page.groups[0]?.rows[0]?.kind).toBe("other");
 	});
 
-	it("calls a device unused only when a record says so", () => {
+	it("does not invent an unused state for a present device without a product", () => {
 		const page = devicesPageModel(
 			wire([
 				node({
 					key: "disk",
 					socketKey: "A2-bot",
 					name: "Lower black port",
-					label: "A2-bot",
 					kind: "other",
-					reasonKey: "not-used",
+					product: null,
 				}),
 			]),
 		);
 		if (page.status !== "ok") throw new Error("expected a tree");
-		expect(page.groups[0]?.rows[0]?.state).toBe("unused");
+		expect(page.groups[0]?.rows[0]).toMatchObject({
+			state: "on",
+			kind: "other",
+			product: null,
+			hint: null,
+		});
 	});
 
 	it("does not invent an RM520 speed claim from the product and the link class", () => {
@@ -121,7 +123,7 @@ describe("devices page model", () => {
 		expect(rows.find((row) => row.key === "fast")?.hint).toBeNull();
 	});
 
-	it("hints when an RM520 is kept at USB 2, and when a capture card is at USB 2", () => {
+	it("warns only for a capable capture card at USB 2, not for modems", () => {
 		const page = devicesPageModel(
 			wire([
 				node({
@@ -134,7 +136,6 @@ describe("devices page model", () => {
 					product: "RM520N-GL",
 					speedClass: "usb2",
 					portClass: "usb3",
-					speedNote: "rm520-held-usb2",
 				}),
 				node({
 					key: "slot",
@@ -145,7 +146,6 @@ describe("devices page model", () => {
 					product: "RM520N-GL",
 					speedClass: "usb2",
 					portClass: "usb2",
-					colour: "black",
 				}),
 				node({
 					key: "cam",
@@ -167,14 +167,13 @@ describe("devices page model", () => {
 					product: "USB2 camera",
 					speedClass: "usb2",
 					portClass: "usb2",
-					colour: "black",
 					superspeedCapable: false,
 				}),
 			]),
 		);
 		if (page.status !== "ok") throw new Error("expected a tree");
 		const rows = page.groups.flatMap((group) => group.rows);
-		expect(rows.find((row) => row.key === "modem")?.hint).toBe("rm520-usb2");
+		expect(rows.find((row) => row.key === "modem")?.hint).toBeNull();
 		expect(rows.find((row) => row.key === "slot")?.hint).toBeNull();
 		expect(rows.find((row) => row.key === "cam")?.hint).toBe("capture-usb2");
 		expect(rows.find((row) => row.key === "usb2cam")?.hint).toBeNull();
@@ -280,7 +279,6 @@ describe("devices page model", () => {
 					product: "EHCI Host Controller",
 					controller: "fc880000.usb",
 					portClass: "usb2",
-					colour: null,
 				}),
 				node({
 					key: "ohci",
@@ -294,7 +292,6 @@ describe("devices page model", () => {
 					controller: "fc840000.usb",
 					speedClass: "full",
 					portClass: null,
-					colour: null,
 				}),
 				node({
 					key: "onboard",
@@ -307,7 +304,6 @@ describe("devices page model", () => {
 					product: "USB 2.0 Hub",
 					controller: "fc800000.usb",
 					portClass: "usb2",
-					colour: null,
 				}),
 				node({
 					key: "bt",
@@ -321,7 +317,6 @@ describe("devices page model", () => {
 					product: "Bluetooth Radio",
 					controller: "fc800000.usb",
 					portClass: "usb2",
-					colour: null,
 				}),
 				node({
 					key: "ext",
@@ -388,7 +383,6 @@ describe("devices page model", () => {
 					portPath: "1",
 					kind: "hub",
 					scope: "generic",
-					colour: null,
 				}),
 				node({
 					key: "child",
@@ -400,7 +394,6 @@ describe("devices page model", () => {
 					portPath: "1.2",
 					kind: "wifi",
 					scope: "generic",
-					colour: null,
 				}),
 			]),
 		);
@@ -431,7 +424,6 @@ describe("devices page model", () => {
 				portPath,
 				kind,
 				scope: "generic",
-				colour: null,
 			});
 		const page = devicesPageModel(
 			wire([
@@ -531,7 +523,7 @@ describe("devices page model", () => {
 		]);
 	});
 
-	it("counts the design story without treating an empty port as a device", () => {
+	it("counts a hub and child without treating an empty socket as a device", () => {
 		const page = devicesPageModel(
 			wire([
 				node({
@@ -540,7 +532,6 @@ describe("devices page model", () => {
 					name: "Lower blue port",
 					label: "A3-bot",
 					kind: "hub",
-					hubPorts: 4,
 				}),
 				node({
 					key: "bad",
@@ -550,7 +541,6 @@ describe("devices page model", () => {
 					label: ">hub.2",
 					scope: "hub-port",
 					kind: "modem",
-					displayState: "not-responding",
 				}),
 				node({
 					key: "gone",
@@ -559,7 +549,6 @@ describe("devices page model", () => {
 					label: "A2-bot",
 					kind: "wifi",
 					presence: "nothing-detected",
-					displayState: "unplugged",
 				}),
 			]),
 		);
@@ -568,7 +557,6 @@ describe("devices page model", () => {
 			devices: 1,
 			hubs: 1,
 			ports: 1,
-			unresponsive: 1,
 		});
 		const rooted = devicesPageModel(
 			wire([
@@ -590,7 +578,7 @@ describe("devices page model", () => {
 		expect(rooted.groups[0]?.rows).toEqual([]);
 		expect(
 			page.groups.find((group) => group.label === "A2-bot")?.rows[0]?.state,
-		).toBe("unplugged");
+		).toBe("empty");
 	});
 
 	it("says checking before the reader answers, and unavailable when it failed", () => {
