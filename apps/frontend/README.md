@@ -1,10 +1,16 @@
-# frontend
+<a id="frontend"></a>
 
-Svelte 5 PWA for CeraUI, the on-device control plane for CeraLive streaming hardware. Control uses WebSocket RPC (`@ceraui/rpc`); browser-owned log downloads use ticketed HTTP. No direct hardware access.
+# CeraUI Frontend
 
-**Status**: [EXISTS] — active development, part of the `ceralive-workspace` Bun monorepo.
+The CeraUI frontend is a Svelte 5 web app for controlling a streaming device. It never accesses hardware directly.
+It sends commands to the [backend](../backend/README.md) over WebSocket RPC (`@ceraui/rpc`) and downloads logs over HTTP with a ticket.
 
-Use Live for streaming, Network for links and Settings for device controls. Start with [shared mock setup](../../README.md#quick-start). For help see [DevTools](docs/DEVTOOLS.md), [unit tests](#unit-test-projects-exists) or [visual tests](../../docs/VISUAL-CI.md). Use a separate disposable checkout for visual comparisons and recording. The host helper overwrites backend setup and auth files.
+**[EXISTS]** Part of the `ceralive-workspace` Bun monorepo, in active development.
+
+Use [Live, Network and Settings](../../README.md#features) to control streams, connections and device settings.
+
+
+[Run locally](#development) · [Find the code](#structure) · [Debug with DevTools](docs/DEVTOOLS.md) · [Test the UI](#unit-test-projects-exists)
 
 ## Development
 
@@ -30,25 +36,8 @@ From the checkout root, run:
 bun run dev
 ```
 
-Starts the frontend (Vite, port 6173) and ordinary local development backend
-(port 3002) together via mprocs. Functional E2E pages use separate worker-scoped
-31xx backends, re-seeded on each test's backend acquisition so process and disk
-state cannot leak to the next test. The scenario remains worker-scoped.
-The Linux local runner leases available 31xx ports across processes and requires
-readiness from its own child; an unrelated listener is never a ready backend.
-Each acquisition keeps its own state directory and mock-preview listener. Its
-update orchestrator uses a private agent file and the explicit backend test CONTROL
-lease before server boot; IPC readiness follows that real startup completion.
-No production readiness flag or disruptive-action predicate is bypassed, and this
-fake lease is not installed OS-update qualification. See
-[`E2E backend isolation`](tests/e2e/PLAYBOOK.md#per-test-backend-state-exists)
-for lifecycle and deliberate shared-browser sequence rules. Run from the workspace root.
-
-Direct backend concurrency checks [EXISTS] request OS-assigned RPC ports while
-retaining a fixture-owned backend, and verify independent state and listeners.
-The shared E2E configuration seed is published by sibling-file rename with
-exception cleanup. Its regression imports the real bootstrap into private test
-state, leaving local configuration, auth and report files untouched.
+This starts Vite on port 6173 and the local backend on port 3002 via mprocs.
+Functional E2E pages use [worker-specific backends on 31xx ports](docs/TESTING.md#e2e-isolation).
 
 For Vite alone use `bun run dev` in `apps/frontend`, or run this from the checkout root:
 
@@ -83,19 +72,7 @@ bun run --filter frontend build
 
 Vite writes the SPA to `dist/public/`.
 
-Production notification coverage [EXISTS]: every SPA build executes the emitted
-namespace functions for all backend notification keys in all ten locales. The
-notification resolver also has real-facade unit coverage, without an injected
-translation map. Cached packaging builds must pass the same artifact guard.
-See [the guard contract](../../scripts/ci/NOTIFICATION-BUNDLE.md).
-
-The download-hold visual/functional matrix in
-`tests/e2e/visual/download-paused-notice.visual.spec.ts` exercises the actual
-notification panel, Updates action and dismissal with the keyed backend frame in
-all ten locales, light/dark themes and 390/1440 widths. It writes repo-local
-evidence, not regression baselines. This proves rendering over the host mock
-backend; real interruption, durable acknowledgement and replay are owned by the
-backend runtime/ledger tests, and installed-board qualification remains separate.
+Each production build checks notification translations in all ten locales. See [notification coverage and its limits](docs/TESTING.md#notification-coverage).
 
 ### Other Commands
 
@@ -118,46 +95,12 @@ federation run `bun scripts/ci/bundle-report.mjs` to check both size budgets.
 
 ### Unit-test projects [EXISTS]
 
-Unhandled errors fail the run without filtering. Frontend tests enable Biome's
-floating-promise error rule and missing-await warning rule. The bounded suite
-audit, timer regression and mutation receipts are documented in
-[`../../docs/FRONTEND-PHANTOM-GREEN-AUDIT.md`](../../docs/FRONTEND-PHANTOM-GREEN-AUDIT.md).
+`bun run --filter frontend test` runs both projects. Unhandled errors fail the run.
 
-Vitest is pinned exactly to `5.1.2`, with jsdom `^31.3.0`. The test and shard
-scripts retain `bun --bun vitest`: the executable's Node shebang otherwise
-selects Node even when invoked through `bun run`.
+- `pure` uses Vitest’s `node` environment without isolation.
+- `components` runs in isolated jsdom for browser and Svelte code.
 
-`bun run --filter frontend test` runs both Vitest projects. The import-graph
-classifier in `scripts/ci/vitest-classify.mjs` assigns source tests automatically:
-`pure` uses Node with `isolate: false`; `components` uses isolated jsdom. Browser
-globals and transitive Svelte imports select components, except tests explicitly
-requiring the no-window Node fallback. No filename allowlist is maintained.
-
-Both projects load `vitest.storage.setup.ts` for fresh in-memory Web Storage and
-per-test clearing. Only jsdom loads `vitest.components.setup.ts` for catalog
-registration, `matchMedia`, and the retained 50 ms bits-ui teardown wait. The
-separate federation harness explicitly loads both files too. Classifier checks:
-`bun test scripts/ci/vitest-classify.test.mjs` from the repository root.
-
-The ordinary suite lets Bun load the already-compiled i18n ESM natively, keeping
-the catalog registry and its locale runtime in one graph per isolated worker.
-Svelte, the reactive locale facade, application modules and test-generated
-registries still use Vite transforms. Catalog registration is idempotent within
-each module graph; fresh workers still receive the complete catalog. No lazy-key
-scanner, dependency optimizer or filesystem module cache is enabled. The
-measurements and rejected alternatives are in
-[`../../docs/FRONTEND-SETUP-COST.md`](../../docs/FRONTEND-SETUP-COST.md).
-
-Worker concurrency is capped at the runtime's available CPU allocation, up to
-16 workers on larger hosts. This respects CPU affinity and cgroup quotas rather
-than assuming the development workstation's capacity on a hosted runner. CI
-prints the selected CPU/worker budget. Test timeouts and component isolation are
-unchanged; reducing contention must not be replaced by longer timeout allowances.
-
-CI keeps the same two projects and their setup files inside the four-way
-`test:ci-shard` lane (`VITEST_SHARD=1/4` through `4/4`); `test:ci-merge` merges
-their blob reports. The ordinary `test` command still runs the whole suite and
-hardware preflight without a shard environment variable.
+See [test classification and setup](docs/TESTING.md#unit-test-projects-exists) or [CI sharding](docs/TESTING.md#workers-and-ci-shards).
 
 ## Stack
 
@@ -252,28 +195,25 @@ src/
 
 ## Key Conventions
 
-- **Update startup refusal**: the RPC envelope preserves optional retryability;
-  Updates shows translated initialising/retry-shortly copy for the distinct
-  startup code. "Not started" needs positive pre-dispatch evidence (that
-  envelope, a request never sent while disconnected, or a `{ success: false }`
-  reply no start evidence preceded). A lost reply or an error the device raised
-  while handling the request reads "Outcome not confirmed" until a changed
-  phase or a fresh details read settles it, including the read made when a
-  dropped session is restored on the same phase. Each action keeps its own band
-  and stays busy until its whole chain of requests settles. The legacy Packages
-  Update runs through the same machine; settings saves own their controls until
-  they settle and a lost save reply is "not confirmed"; "No newer system image"
-  needs a check the dialog saw complete on its current link (and leaves the
-  screen when that link drops); a restored session re-reads the image's
-  capabilities (a failed read is unknown, never legacy); a terminal install
-  result releases the update takeover at once and is announced once per
-  outcome; a failed add-on
-  list read says so with a retry ([contract](docs/agents/an-update-action-outcome-is-decided-by-evidence.md)).
-  No raw backend message or new OS-stage reason is rendered. A `streaming`
-  refusal says the stream is running OR its state is unconfirmed, through the
-  additive key `general.updateReasonStreamingUnconfirmed`; the frozen
-  `general.updateReasonStreaming` keeps the rendered oracle's text.
-- **Unconfirmed Start or Stop**: require current-link evidence tied to the press and generation. A 75-second timeout preserves the 90-second watchdog. Exhausted recovery offers an explicit Stop, never an automatic one. The latest Stop acknowledgment revokes only its captured Start; confirming Stop needs post-press idle. See [ownership, observation order and host-only matrices](../../docs/START-LIFECYCLE.md#operator-escape-from-an-unconfirmed-state-exists-host-tested-board-drill-owed) and [binding evidence rules](docs/agents/update-and-stream-evidence-hard-rules.md).
+### Updates and streaming
+
+- **Not started** requires proof that dispatch never happened: a startup refusal, an unsent request while disconnected, or `{ success: false }` without prior start evidence. Preserve optional retryability and translate the startup code as initialising or retry shortly.
+- **Outcome not confirmed** covers lost replies and device errors during handling. Wait for a changed phase or a fresh details read, including after reconnecting on the same phase.
+- Keep each action busy until its requests settle. Give each its own message, including legacy Packages Update. Lock settings controls during a save and treat a lost save reply as unconfirmed.
+- Show **No newer system image** only after a check completes on the current connection. Clear it on disconnect. Read capabilities again after reconnecting. A failed read means unknown, not legacy.
+- Release the update screen at a terminal install result and announce each outcome once. Offer retry when the add-on list fails. See the [update evidence contract](docs/agents/an-update-action-outcome-is-decided-by-evidence.md).
+- Never display raw backend messages or new OS-stage reasons. Use `general.updateReasonStreamingUnconfirmed` for a `streaming` refusal: the stream is running or its state is unknown. Keep `general.updateReasonStreaming` unchanged for the rendered oracle.
+
+### Unconfirmed Start or Stop
+
+Use evidence from the current link, press and generation. The 75-second timeout preserves the 90-second watchdog.
+If recovery fails, offer Stop. Never stop automatically.
+
+The latest Stop acknowledgement revokes only the Start it captured. Confirm Stop only after observing idle after the press.
+See [observation order and host-only checks](../../docs/START-LIFECYCLE.md#operator-escape-from-an-unconfirmed-state-exists-host-tested-board-drill-owed) and [binding evidence rules](docs/agents/update-and-stream-evidence-hard-rules.md).
+
+### Network and credentials
+
 - **Dongle login**: a submission makes one verify-before-save RPC. A failed
   password remains only in the mounted dialog, is never written to Web Storage,
   and disappears on close or device change. Portal unreachability and rejected
@@ -286,6 +226,9 @@ src/
   is allowed only with `enabled:true`, which already includes the backend's
   mappability check; unmappable and compound-error links remain excluded.
   Idle eligibility is distinct from a running sender's mapping and telemetry.
+
+### Components and state
+
 - **RPC only**: all backend calls go through `rpc.*` or `rpcClient.onMessage`. No direct hardware access.
 - **Validation bounds**: import from `ValidationAdapter.ts` (which sources from `@ceraui/rpc/schemas`). No inline numeric literals in dialog components.
 - **Stores**: Svelte 5 runes only. Files named `*.svelte.ts`.

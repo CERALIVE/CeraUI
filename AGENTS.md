@@ -29,6 +29,8 @@ docs/ — engineering contracts
 .github/ — CI and review policy
 ```
 Use a disposable checkout on a trusted development host, not a board. Visual setup overwrites backend configuration and auth files. Start here: [mock setup](README.md#quick-start). Use Node 26 for tooling. Choose [tests](README.md#development) or [packaging](README.md#debian-package) separately; the command list is not a startup sequence.
+For screen behavior, see [device controls](docs/DEVICE-CONTROLS.md).
+
 ## COMMANDS
 
 Run from the CeraUI checkout root:
