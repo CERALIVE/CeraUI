@@ -7,10 +7,8 @@ import { registerSW } from "virtual:pwa-register";
 import { mount } from "svelte";
 
 import App from "./App.svelte";
-import {
-	ensureBootNamespaces,
-	prefetchDeferredNamespaces,
-} from "./lib/i18n/namespace-activation";
+import { initializeLocale } from "./lib/i18n/locale-coordinator";
+import { ensureBootNamespaces } from "./lib/i18n/namespace-activation";
 import { initSubscriptions } from "./lib/rpc";
 import { initAsyncOperations } from "./lib/rpc/async-operation.svelte";
 import { initFieldSyncState } from "./lib/rpc/field-sync-state.svelte";
@@ -35,6 +33,15 @@ initAsyncOperations();
 // at the exact moment the operator needs history. Costs ~400 numbers.
 initDeviceHealthHistory();
 
+// Fetch keys and translations concurrently. A failed boot must still discover
+// a replacement service worker, but installation needn't compete with boot.
+await Promise.all([initializeLocale(), ensureBootNamespaces()]).finally(
+	registerOfflineApp,
+);
+
+// Mount only after both the language and every first-paint namespace are ready.
+const app = mount(App, { target: document.getElementById("app") as Element });
+
 // Register the Service Worker for PWA auto-update. There is deliberately NO
 // onNeedRefresh notification (Todo 24): the SW is registerType:"autoUpdate" with
 // skipWaiting+clientsClaim (pwa.config.ts), so a new bundle is applied
@@ -42,34 +49,17 @@ initDeviceHealthHistory();
 // autoUpdate and was a SECOND, frontend-only "update available" source of truth
 // that bypassed the durable dismissal/action system. Device (apt) updates are the
 // ONE unified update state machine now; the browser-bundle refresh is silent.
-registerSW({
-	immediate: true,
-	onOfflineReady() {
-		/* no-op: offline readiness is surfaced via the PWA UI, not logged */
-	},
-	onRegistered(registration) {
-		if (registration) {
-			setStoredVersion(__APP_VERSION__);
-		}
-	},
-	onRegisterError(error: Error) {
-		console.error("PWA: Service worker registration failed", error);
-	},
-});
-
-// Every i18n namespace is a lazily-imported chunk. Only the SHELL set is awaited
-// here — the destinations resolve their own namespaces at the navigation
-// activation point (see lib/i18n/namespace-activation.ts), so first paint no
-// longer waits on the whole catalog while still never rendering a dotted key.
-await ensureBootNamespaces();
-
-// Mount the app
-const app = mount(App, { target: document.getElementById("app") as Element });
-
-// Warm the deferred namespaces now that the shell is on screen. Non-blocking:
-// the destination activation gate is what guarantees correctness, this only
-// keeps the first navigation off the fetch path.
-prefetchDeferredNamespaces();
+function registerOfflineApp() {
+	registerSW({
+		immediate: true,
+		onRegistered(registration) {
+			if (registration) setStoredVersion(__APP_VERSION__);
+		},
+		onRegisterError(error: Error) {
+			console.error("PWA: Service worker registration failed", error);
+		},
+	});
+}
 
 // Signal successful bundle mount to the boot watchdog
 window.__ceraAppMounted = true;

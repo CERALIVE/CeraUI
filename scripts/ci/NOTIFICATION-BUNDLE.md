@@ -4,6 +4,12 @@ Run `bun scripts/ci/notification-bundle.ts` after a production SPA build. An
 optional argument selects another **trusted** built assets directory. The guard
 executes emitted JavaScript; do not point it at an untrusted bundle.
 
+The fresh frontend build also passes `--compare-columns`. It renders each
+production key in every language with six sample counts and compares the
+result with the original Paraglide functions. This catches reordered columns
+even outside the notification set. Restored package caches run the notification
+guard without needing generated source files.
+
 Rolldown's parser collects complete `notifications.*` literals from backend
 production source, including constants and event/reason tables. Notices also use
 texts from `live`, `network` and `settings`, so every literal there with three or
@@ -14,8 +20,9 @@ define the production requirement. Computed `notifications.*` template or
 concatenation families are refused: enumerate their complete keys instead. A
 notice from any other namespace needs an explicit scanner extension.
 
-For every locale in the inlang settings, the guard imports the real emitted
-namespace chunk and calls each required message with distinct placeholder values
+The guard imports the emitted namespace chunks. For each language in the
+inlang settings it requires exactly one `locale-<code>-<hash>.js` file,
+loads it to register its compiled functions, then calls each required message with distinct placeholder values
 and an explicit locale. It compares the result with the corresponding JSON
 catalog pattern. Missing functions, wrong copy, wrong locale dispatch and wrong
 interpolation fail. It never imports the generated source registry, eager test

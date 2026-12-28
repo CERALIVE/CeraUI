@@ -28,7 +28,7 @@ export function generateUniqueVersion(): string {
 	return `${commitHash}-${buildTime}`;
 }
 
-export const pwaConfig: VitePWAOptions = {
+export const pwaConfig: Partial<VitePWAOptions> = {
 	registerType: "autoUpdate",
 	// Disable PWA in development to avoid HMR conflicts
 	devOptions: {

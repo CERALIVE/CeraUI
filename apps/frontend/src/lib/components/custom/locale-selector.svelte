@@ -1,30 +1,21 @@
 <script lang="ts">
-import { LOCALES, m, setLocale } from '@ceraui/i18n/svelte';
+import type { LocaleCode } from '@ceraui/i18n';
+import { getLocale, LOCALES, m } from '@ceraui/i18n/svelte';
 import { Check, ChevronDown, Globe } from '@lucide/svelte';
 
 import { Button } from '$lib/components/ui/button';
 import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-import { getLocale, setLocale as setLocaleStore } from '$lib/stores/locale.svelte';
+import { switchLocale } from '$lib/i18n/locale-coordinator';
 import { cn } from '$lib/utils';
 
-const initialLocale = getLocale();
-
-let selectedLocale: string = $state(initialLocale.code);
+const selectedLocale = $derived(getLocale());
 let isOpen = $state(false);
 
 const localeName = $derived(LOCALES.find((l) => l.code === selectedLocale)?.name ?? 'English');
 const localeFlag = $derived(LOCALES.find((l) => l.code === selectedLocale)?.flag);
 
-const handleLocaleChange = (value: string) => {
-	// The Paraglide store owns the switch: it applies the runtime locale, drives
-	// the re-render, and syncs <html lang>/<html dir>. Persistence stays with the
-	// frontend's $persist store (unchanged key).
-	const applied = setLocale(value);
-	selectedLocale = applied;
-	const foundLocale = LOCALES.find((l) => l.code === applied);
-	if (foundLocale) {
-		setLocaleStore(foundLocale);
-	}
+const handleLocaleChange = (value: LocaleCode) => {
+	void switchLocale(value);
 	isOpen = false;
 };
 </script>

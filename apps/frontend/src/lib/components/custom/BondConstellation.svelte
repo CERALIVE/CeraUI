@@ -1,6 +1,5 @@
 <script lang="ts">
-import { gsap } from 'gsap';
-import { untrack } from 'svelte';
+import { MediaQuery } from 'svelte/reactivity';
 
 import type { LinkSignal } from '$lib/types/hud';
 import { cn } from '$lib/utils';
@@ -15,13 +14,8 @@ import { cn } from '$lib/utils';
  *
  * Motion is GSAP-driven but transform/opacity ONLY (no width/height/x-attr/cx
  * tweens), so it stays on the compositor and holds 60fps on the Jetson SBC.
- * Three guards keep it honest:
- *   - reduced-motion: `gsap.matchMedia('(prefers-reduced-motion: no-preference)')`
- *     — the timeline is never built when the user asks for less motion.
- *   - e-ink (`frozen`): the matchMedia callback bails before creating tweens, so
- *     no rAF loop runs on an e-paper panel (the app.css `data-display=eink`
- *     freeze only kills CSS animation/transition, NOT GSAP's inline transforms).
- *   - not-live: a parked, static topology renders instead of animating.
+ * Only load GSAP for a live, nonempty topology with motion allowed. The e-ink
+ * CSS freeze alone cannot stop GSAP's inline transforms.
  * In every static case the packets sit parked mid-flight via an SVG `transform`
  * attribute (GSAP writes CSS transform, which wins while animating and is
  * cleared on revert — so the parked attribute returns), and `data-animated`
@@ -102,32 +96,15 @@ let pulseEls: (SVGCircleElement | null)[] = [];
 // data-animated for the static-fallback assertions.
 let animated = $state(false);
 
-// The gsap.matchMedia context for the CURRENT build, plus the key it was built
-// for. The effect below re-runs on every status push (Svelte can't skip it on a
-// value-equal derived), so the key guards against a mid-flight rebuild.
-let activeContext: gsap.MatchMedia | undefined;
-let activeKey: string | undefined;
+const motion = new MediaQuery('(prefers-reduced-motion: no-preference)');
+const animationKey = $derived(live && !frozen && motion.current && fingerprint);
 
-function teardownTimeline(): void {
-	// Kill the repeat:-1 tweens FIRST — `revert()` reverts inline styles but does
-	// not stop an infinitely-repeating tween, so without this the packet / pulse
-	// rAF loops survive teardown and the next build stacks a second loop.
+function buildTimeline(gsap: typeof import('gsap').gsap, geo: NodeGeo[]): (() => void) | undefined {
+	// Capture the old targets before a topology replacement rebinds the refs.
 	const targets = [...packetEls, ...pulseEls].filter(
 		(el): el is SVGCircleElement => el != null,
 	);
-	if (targets.length > 0) gsap.killTweensOf(targets);
-	activeContext?.revert();
-	activeContext = undefined;
-	animated = false;
-}
-
-function buildTimeline(isLive: boolean, isFrozen: boolean, geo: NodeGeo[]): void {
-	const mm = gsap.matchMedia();
-	activeContext = mm;
-	mm.add('(prefers-reduced-motion: no-preference)', () => {
-		// E-ink frozen or idle → render the static parked topology, no rAF loop.
-		if (isFrozen || !isLive || geo.length === 0) return;
-
+	function start() {
 		// Packets: link node → bond core. x/y are CSS transforms (translate);
 		// opacity keyframes fade each packet in at the source and out at the core.
 		geo.forEach((node, i) => {
@@ -174,31 +151,50 @@ function buildTimeline(isLive: boolean, isFrozen: boolean, geo: NodeGeo[]): void
 				},
 			);
 		});
+	}
 
-		animated = true;
+	function stop(context: gsap.Context) {
+		gsap.killTweensOf(targets);
+		context.revert();
+	}
+
+	// Handle partial setup inside the callback so GSAP also restores its
+	// previous context when the callback returns.
+	let cleanup: (() => void) | undefined;
+	gsap.context((context) => {
+		try {
+			start();
+			cleanup = () => stop(context);
+		} catch {
+			stop(context);
+		}
 	});
+	return cleanup;
 }
 
 $effect(() => {
-	// Depend ONLY on liveness, freeze, and the topology fingerprint. A per-tick
-	// signal/throughput push churns `links`/`nodes` identity but leaves the key
-	// identical, so the guard early-returns and the in-flight timeline is NEVER
-	// restarted mid-flight (the reported "weird movement"). Geometry is read
-	// untracked. Cleanup is manual (NOT a return callback) because Svelte runs a
-	// return-cleanup before EVERY re-run — which would tear a live timeline down
-	// on an unchanged-topology tick.
-	const isLive = live;
-	const isFrozen = frozen;
-	const key = `${isLive}|${isFrozen}|${fingerprint}`;
-	if (key === activeKey) return;
-	activeKey = key;
+	const key = animationKey;
+	if (!key) return;
 
-	teardownTimeline();
-	buildTimeline(isLive, isFrozen, untrack(() => nodes));
+	// A stop and restart can produce the same key before the import resolves.
+	// Each effect owns only its own load and the tweens it started.
+	let cancelled = false;
+	let stop: (() => void) | undefined;
+	void import('gsap').then(({ gsap }) => {
+		if (cancelled || animationKey !== key || !motion.current) return;
+		stop = buildTimeline(gsap, nodes);
+		animated = stop !== undefined;
+	}, () => {
+		// The parked SVG remains usable if the optional chunk is unavailable.
+		if (!cancelled) animated = false;
+	});
+
+	return () => {
+		cancelled = true;
+		stop?.();
+		animated = false;
+	};
 });
-
-// Unmount-only teardown: no tracked reads, so this cleanup runs solely on destroy.
-$effect(() => () => teardownTimeline());
 
 const activeCount = $derived(links.filter((l) => l.isConnected).length);
 </script>

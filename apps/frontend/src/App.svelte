@@ -1,9 +1,8 @@
 <script lang="ts">
 import './app.css';
 
-import { initLocale } from '@ceraui/i18n/svelte';
 import { ModeWatcher, setTheme as setCustomTheme } from 'mode-watcher';
-import { onMount, untrack } from 'svelte';
+import { untrack } from 'svelte';
 
 import BootShell from '$lib/components/custom/BootShell.svelte';
 import { getConnectionReady } from '$lib/rpc/subscriptions.svelte';
@@ -14,7 +13,6 @@ import {
 	setDisplayProfile,
 } from '$lib/stores/display-profile.svelte';
 import { getLayoutMode, setLayoutMode } from '$lib/stores/layout-mode.svelte';
-import { getLocale } from '$lib/stores/locale.svelte';
 import { getShouldShowOfflinePage } from '$lib/stores/offline-state.svelte';
 import Layout from '$main/Layout.svelte';
 import ErrorBoundary from '$main/layout/ErrorBoundary.svelte';
@@ -57,13 +55,6 @@ $effect(() => {
 	const profile = getDisplayProfile();
 	document.documentElement.dataset.display = profile;
 	untrack(() => setCustomTheme(prefersEinkTheme(profile) ? 'eink' : ''));
-});
-
-onMount(async () => {
-	// Startup priority: saved preference -> navigator.language -> en. Paraglide
-	// is synchronous (every namespace is eager), so there is no dictionary fetch
-	// to await and no flash of the base locale.
-	initLocale({ saved: getLocale()?.code });
 });
 </script>
 

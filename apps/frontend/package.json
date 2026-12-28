@@ -8,7 +8,7 @@
 	"license": "GPL-3.0-or-later",
 	"scripts": {
 		"dev": "vite",
-		"build": "bun run generate:i18n && bun ../../scripts/ci/build-warnings-gate.mjs && bun ../../scripts/ci/notification-bundle.ts",
+		"build": "bun run generate:i18n && bun ../../scripts/ci/build-warnings-gate.mjs && bun ../../scripts/ci/notification-bundle.ts --compare-columns",
 		"build:federation": "bun run generate:i18n && vite build --config vite.federation.config.ts",
 		"preview": "vite preview",
 		"check": "bun run generate:i18n && svelte-check --tsconfig ./tsconfig.app.json --fail-on-warnings && bun run check:tests",
@@ -23,7 +23,7 @@
 		"test:hardware-preflight": "bun test ../../scripts/input-picker-hardware-preflight.test.mjs",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
-		"test:e2e": "playwright test --grep-invert @gallery",
+		"test:e2e": "if [ \"$CI\" != true ]; then bun run build; fi && playwright test --grep-invert @gallery",
 		"test:e2e:gallery": "playwright test --grep @gallery",
 		"test:e2e:install-browser": "playwright install chromium",
 		"test:e2e:install-deps": "playwright install-deps chromium",

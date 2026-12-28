@@ -3,6 +3,11 @@
 > **REQUIRED reading before writing any E2E test in this repo.**
 > Use a separate disposable checkout without personal state. Playwright 1.66.1 (lockfile). Test runner: `bun run --filter frontend test:e2e`.
 
+Local `test:e2e` builds the production frontend before launching the dev
+servers. The language transfer and offline upgrade specs need the same
+`dist/public` files as an installed device. CI uses the frontend artifact
+from the setup job instead. Use the package command, not bare Playwright.
+
 ---
 
 ## Why Screenshots Are Token-Expensive

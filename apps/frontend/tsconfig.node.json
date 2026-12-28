@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "pwa.config.ts", "brand.config.ts"]
+  "include": ["vite.config.ts", "vite.compress.ts", "vite.i18n.ts", "vite.locale.ts", "vite.sourcemaps.ts", "vite.variants.ts", "vite-preview-routing.ts", "pwa.config.ts", "brand.config.ts", "../../packages/i18n/scripts/module-id.ts"]
 }

@@ -550,5 +550,13 @@ executes the built message functions for every shipped locale, comparing against
 the catalogs with deterministic interpolation inputs. Missing keys or mismatched
 text fail the build; source-only registry tests are not a substitute. See the
 [guard's coverage and layout contract](../scripts/ci/NOTIFICATION-BUNDLE.md).
-This does not prove deployed static-file or browser-cache provenance. No labels
-or translations change, so EN/es-419 user documentation is unaffected.
+This does not prove deployed static-file or browser-cache provenance.
+
+The device build uses `apps/frontend/vite.locale.ts` to share the ordered
+message keys across languages. Each language has one hashed JavaScript file.
+The app loads the selected language and shell keys together, then registers
+the service worker for a complete offline installation. Check the generated
+manifest with `bun apps/frontend/scripts/check-precache.mjs`. The initial-route
+budget counts HTML-linked JavaScript, not every file awaited before mount.
+`locale-transfer.spec.ts` checks actual page requests separately from the
+worker installation and update checks in `locale-offline.spec.ts`.

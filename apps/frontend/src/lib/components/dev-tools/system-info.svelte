@@ -1,6 +1,6 @@
 <script lang="ts">
-import { existingLocales, type LocaleCode } from '@ceraui/i18n';
-import { getLocale, m, setLocale } from '@ceraui/i18n/svelte';
+import { existingLocales } from '@ceraui/i18n';
+import { getLocale, m } from '@ceraui/i18n/svelte';
 import { Code } from '@lucide/svelte';
 
 import SystemBrowserPanel from '$lib/components/dev-tools/system-browser-panel.svelte';
@@ -12,7 +12,7 @@ import SystemPreferencesPanel from '$lib/components/dev-tools/system-preferences
 import SystemTimingPanel from '$lib/components/dev-tools/system-timing-panel.svelte';
 import * as Card from '$lib/components/ui/card';
 import { BUILD_INFO, getSocketUrl } from '$lib/env';
-import { setLocale as setLocaleStore } from '$lib/stores/locale.svelte';
+import { switchLocale } from '$lib/i18n/locale-coordinator';
 import { CLIENT_VERSION } from '$lib/stores/version-manager';
 
 // Real environment data using runes
@@ -257,15 +257,6 @@ function formatMs(ms: number): string {
 	if (ms < 1000) return `${ms}ms`;
 	return `${(ms / 1000).toFixed(1)}s`;
 }
-
-// Handle language switching from Dev Tools
-function handleLanguageClick(languageCode: LocaleCode) {
-	const applied = setLocale(languageCode);
-	const foundLocale = existingLocales.find((l) => l.code === applied);
-	if (foundLocale) {
-		setLocaleStore(foundLocale);
-	}
-}
 </script>
 
 <!-- Environment Information Card -->
@@ -288,7 +279,7 @@ function handleLanguageClick(languageCode: LocaleCode) {
 		<SystemBrowserPanel {systemInfo} {windowInfo} />
 
 		<!-- Locale & Language Information -->
-		<SystemLocalePanel {localeInfo} onLanguageClick={handleLanguageClick} />
+		<SystemLocalePanel {localeInfo} onLanguageClick={switchLocale} />
 
 		<!-- Performance Metrics -->
 		<SystemPerformancePanel {performanceData} {windowInfo} {formatMs} />

@@ -4,10 +4,13 @@ import {
 	Settings as SettingsIcon,
 } from "@lucide/svelte";
 import type { Component } from "svelte";
+import {
+	type LazyDialogRegistration,
+	lazyDialog as lazyView,
+} from "$lib/components/dialogs/lazy-dialog.svelte";
 import { deviceName, siteName } from "$lib/config/branding";
+import { viewImport } from "$lib/i18n/load-locale";
 import LiveView from "$main/LiveView.svelte";
-import NetworkView from "$main/NetworkView.svelte";
-import SettingsView from "$main/SettingsView.svelte";
 import DevTools from "$main/tabs/DevTools.svelte";
 import IdentityPreview from "$main/tabs/IdentityPreview.svelte";
 
@@ -19,13 +22,15 @@ export const isDev: boolean = import.meta.env.DEV;
 
 export type NavElement = {
 	label: string;
-	component: Component;
 	/** Lucide icon component rendered in the nav rail / tab bar. */
 	icon?: Component;
 	isDev?: boolean;
 	/** Plain-text label for dev-only routes that have no i18n key. */
 	title?: string;
-};
+} & (
+	| { component: Component; lazy?: never }
+	| { component?: never; lazy: LazyDialogRegistration }
+);
 
 export type NavElements = {
 	[key: string]: NavElement;
@@ -35,8 +40,20 @@ export type NavElements = {
 // Wired to Wave 1 views.
 const baseNavElements = {
 	live: { label: "live", component: LiveView, icon: Radio },
-	network: { label: "network", component: NetworkView, icon: NetworkIcon },
-	settings: { label: "settings", component: SettingsView, icon: SettingsIcon },
+	network: {
+		label: "network",
+		lazy: lazyView(
+			viewImport("NetworkView", () => import("$main/NetworkView.svelte")),
+		),
+		icon: NetworkIcon,
+	},
+	settings: {
+		label: "settings",
+		lazy: lazyView(
+			viewImport("SettingsView", () => import("$main/SettingsView.svelte")),
+		),
+		icon: SettingsIcon,
+	},
 } satisfies NavElements;
 
 export const liveNavElement: NavElement = baseNavElements.live;

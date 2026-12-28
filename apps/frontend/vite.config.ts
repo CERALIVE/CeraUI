@@ -18,6 +18,7 @@ import {
 	PARAGLIDE_PROJECT,
 	PARAGLIDE_STRATEGY,
 } from "./vite.i18n.ts";
+import { SPA_LOCALE_OUTDIR, spaLocalePlugin } from "./vite.locale.ts";
 import {
 	SPA_SOURCEMAP_OUT_DIR,
 	spaSourcemapRelocationPlugin,
@@ -88,13 +89,16 @@ export default defineConfig(({ mode }) => {
 			// instance that wiped the outdir could race the federation build.
 			paraglideVitePlugin({
 				project: PARAGLIDE_PROJECT,
-				outdir: PARAGLIDE_OUTDIR,
-				outputStructure: "message-modules",
+				outdir: mode === "production" ? SPA_LOCALE_OUTDIR : PARAGLIDE_OUTDIR,
+				outputStructure:
+					mode === "production" ? "locale-modules" : "message-modules",
 				cleanOutdir: false,
 				strategy: [...PARAGLIDE_STRATEGY],
 			}),
 			devOnlyI18nNamespacePlugin(mode === "production"),
-			...(mode === "production" ? [compactPlainMessages()] : []),
+			...(mode === "production"
+				? [spaLocalePlugin(), compactPlainMessages()]
+				: []),
 			persistPlugin(),
 			tailwindcss(),
 			svelte({
@@ -142,6 +146,10 @@ export default defineConfig(({ mode }) => {
 			rollupOptions: {
 				output: {
 					manualChunks: (id) => {
+						// A Japanese boot still needs the plural formatter ready for
+						// a later switch. Keep it in the always-loaded core library.
+						if (id === `${SPA_LOCALE_OUTDIR}/registry.js`) return "vendor-core";
+						if (id.startsWith(`${SPA_LOCALE_OUTDIR}/`)) return null;
 						// i18n first: the workspace package resolves to a real path
 						// OUTSIDE node_modules, so it would never reach the vendor
 						// branch below.
@@ -165,8 +173,8 @@ export default defineConfig(({ mode }) => {
 								return "raw-logs-virtualizer";
 							}
 
-							// Only lazily loaded code draws QR codes: keep the library in that chunk, since a vendor chunk is on the initial route.
-							if (/\/node_modules\/(?:qrcode|dijkstrajs)\//.test(id)) {
+							// On-demand animation and QR code libraries must stay off the initial route.
+							if (/\/node_modules\/(?:gsap|qrcode|dijkstrajs)\//.test(id)) {
 								return null;
 							}
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
 import { cubicInOut } from 'svelte/easing';
-import { setupHashNavigation } from '$lib/helpers/NavigationHelper';
+import { setupHashNavigation, updateHash } from '$lib/helpers/NavigationHelper';
 import {
 	areDestinationNamespacesLoaded,
 	ensureDestinationNamespaces,
@@ -18,21 +18,15 @@ import { einkGatedFade as fade, einkGatedFly as fly } from '$lib/transitions';
 
 // Navigation transition configuration
 const TRANSITION_DURATION = 300;
-const _LOADING_DELAY = 150;
 
-// Svelte 5: Use $derived for current component (no side effects)
-const CurrentComponent = $derived.by(() => {
-	const tab = getCurrentNavigation();
-	if (tab) {
-		return Object.values(tab)[0]?.component;
-	}
-	return undefined;
+// Start the selected view alongside its namespaces. Late imports only populate
+// their own registration, never the current route or its error state.
+const destination = $derived(Object.values(getCurrentNavigation())[0]);
+const view = $derived(destination?.lazy);
+const CurrentComponent = $derived(destination?.component ?? view?.current);
+$effect(() => {
+	view?.request();
 });
-
-// Derived, not an `$effect` mirror. The effect this replaced only ever assigned
-// `true` and nothing anywhere cleared it, so the gate was already exactly "a
-// component resolved" — one render behind, for a slot that could not change.
-const showContent = $derived(CurrentComponent !== undefined);
 
 // The destination's i18n namespaces are lazy chunks, so the view must not render
 // until they are in the registry — an unresolved namespace renders every string
@@ -43,6 +37,7 @@ const showContent = $derived(CurrentComponent !== undefined);
 // "the view is on screen", which both the operator and the e2e helpers rely on.
 const destinationKey = $derived(Object.keys(getCurrentNavigation())[0]);
 let fetchedDestination = $state<string | undefined>(undefined);
+let failedDestination = $state<string>();
 
 const namespacesReady = $derived(
 	destinationKey !== undefined &&
@@ -52,15 +47,38 @@ const namespacesReady = $derived(
 
 $effect(() => {
 	const key = destinationKey;
-	if (key === undefined || areDestinationNamespacesLoaded(key)) return;
+	if (key === undefined || areDestinationNamespacesLoaded(key) || failedDestination === key) {
+		return;
+	}
 	let active = true;
-	void ensureDestinationNamespaces(key).then(() => {
-		if (active) fetchedDestination = key;
-	});
+	void ensureDestinationNamespaces(key).then(
+		() => {
+			if (active) fetchedDestination = key;
+		},
+		() => {
+			if (active) failedDestination = key;
+		},
+	);
 	return () => {
 		active = false;
 	};
 });
+
+const loadFailed = $derived(
+	view?.failed || (failedDestination !== undefined && failedDestination === destinationKey && !namespacesReady),
+);
+const loading = $derived(!$navigationError && !loadFailed && (view?.pending || !namespacesReady));
+
+function retry() {
+	if ($navigationError) enhancedNavigationStore.setError(null);
+	if (view?.failed) view.retry();
+	if (failedDestination === destinationKey) failedDestination = undefined;
+}
+
+function refreshView() {
+	updateHash(getCurrentNavigation(), { replaceState: true });
+	window.location.reload();
+}
 
 // Setup hash navigation
 $effect(() => {
@@ -86,7 +104,7 @@ const transitionParams = $derived.by(() => {
 
 <div class="relative container pt-4 pb-16 sm:pt-6 sm:pb-24">
 	<!-- Loading Indicator -->
-	{#if $isNavigationTransitioning}
+	{#if $isNavigationTransitioning || loading}
 		<div
 			class="absolute inset-0 z-10 mt-20 flex items-center justify-center"
 			role="status"
@@ -103,8 +121,8 @@ const transitionParams = $derived.by(() => {
 	{/if}
 
 	<!-- Error State -->
-	{#if $navigationError}
-		<div class="flex min-h-[200px] items-center justify-center" in:fade={{ duration: 300 }}>
+	{#if $navigationError || loadFailed}
+		<div role="alert" class="flex min-h-[200px] items-center justify-center" in:fade={{ duration: 300 }}>
 			<div class="max-w-md space-y-4 text-center">
 				<div
 					class="bg-destructive/10 mx-auto flex h-16 w-16 items-center justify-center rounded-full"
@@ -128,21 +146,33 @@ const transitionParams = $derived.by(() => {
 					<h3 class="text-destructive mb-2 font-semibold">
 						{m["navigation.navigationError"]?.() || 'Navigation Error'}
 					</h3>
-					<p class="text-muted-foreground text-sm">{$navigationError}</p>
+					{#if $navigationError}
+						<p class="text-muted-foreground text-sm">{$navigationError}</p>
+					{/if}
 				</div>
 				<button
 					type="button"
 					class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 transition-colors focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none"
-					onclick={() => enhancedNavigationStore.setError(null)}
+					onclick={retry}
 				>
 					{m["navigation.tryAgain"]()}
 				</button>
+				{#if view?.failed}
+					<!-- A failed dependency can stay in the module map until the document changes. -->
+					<button
+						type="button"
+						class="ms-2 rounded-lg border px-4 py-2 hover:bg-muted focus-visible:ring-ring/50 focus-visible:ring-2"
+						onclick={refreshView}
+					>
+						{m["hud.refresh"]()}
+					</button>
+				{/if}
 			</div>
 		</div>
 	{:else}
 		<!-- Content with smooth transitions -->
 		<div class="relative min-h-[400px]">
-			{#if CurrentComponent && showContent && namespacesReady}
+			{#if CurrentComponent && namespacesReady}
 				<div
 					data-testid="destination-content"
 					data-destination={destinationKey}
