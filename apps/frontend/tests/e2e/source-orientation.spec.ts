@@ -221,7 +221,10 @@ test.describe("camera orientation", () => {
 	}) => {
 		await select(backendRpc, { source_orientation: "portrait" });
 		await openLive(page);
+		// Observe both edges so the original checked radio cannot satisfy the replug check.
+		await expect(orientation(page).getByRole("radio", { name: PORTRAIT })).toBeChecked();
 		await backendRpc.call(["streaming", "setMockDeviceAttached"], { input_id: "pocket3", attached: false });
+		await expect(orientation(page)).toHaveCount(0);
 		await backendRpc.call(["streaming", "setMockDeviceAttached"], { input_id: "pocket3", attached: true });
 		await expect(orientation(page).getByRole("radio", { name: PORTRAIT })).toBeChecked();
 		expect((await saved(backendRpc)).source_orientation).toBe("portrait");
