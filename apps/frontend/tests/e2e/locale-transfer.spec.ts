@@ -6,6 +6,7 @@ import ar from "../../../../packages/i18n/messages/ar.json" with { type: "json" 
 import en from "../../../../packages/i18n/messages/en.json" with { type: "json" };
 import es from "../../../../packages/i18n/messages/es.json" with { type: "json" };
 import ja from "../../../../packages/i18n/messages/ja.json" with { type: "json" };
+import ptBR from "../../../../packages/i18n/messages/pt-BR.json" with { type: "json" };
 import { LOCALES } from "../../../../packages/i18n/src/locale-lifecycle.js";
 import { expect, type Page, test } from "./fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
@@ -13,7 +14,7 @@ import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
 test.use({ serviceWorkers: "block", backendScenario: "caps-full" });
 
 const repo = path.resolve(import.meta.dirname, "../../../..");
-const catalogs = { ar, en, es, ja };
+const catalogs = { ar, en, es, ja, "pt-BR": ptBR };
 type Code = keyof typeof catalogs;
 const languageFile = new RegExp(`^/assets/locale-(${LOCALES.map(({ code }) => code).join("|")})-[\\w-]+\\.js$`);
 
@@ -49,18 +50,18 @@ async function choose(page: Page, code: Code) {
 	await page.getByTestId(`locale-option-${code}`).click();
 }
 
-async function expectLocale(page: Page, code: Code) {
+async function expectLocale(page: Page, code: Code, saved = true) {
 	await expect(page.locator("html")).toHaveAttribute("lang", code);
 	await expect(page.locator("html")).toHaveAttribute("dir", code === "ar" ? "rtl" : "ltr");
 	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("locale") ?? "null")))
-		.toEqual(descriptor(code));
+		.toEqual(saved ? descriptor(code) : null);
 }
 
-async function expectSignIn(page: Page, code: Code) {
+async function expectSignIn(page: Page, code: Code, saved = true) {
 	await expect(page.locator("#password")).toBeVisible({ timeout: 15_000 });
 	await expect(page.locator('label[for="password"]')).toHaveText(catalogs[code]["auth.password"]);
 	await expect(page.getByTestId("locale-selector")).toContainText(descriptor(code).name);
-	await expectLocale(page, code);
+	await expectLocale(page, code, saved);
 }
 
 async function expectCatalogs(scripts: Response[], expected: Code[]) {
@@ -92,7 +93,39 @@ test("a slow language download does not delay fetching the shell keys", async ({
 	} finally {
 		release.resolve();
 	}
-	await expectSignIn(page, "en");
+	await expectSignIn(page, "en", false);
+});
+
+test.describe("browser language on first visit", () => {
+	test.use({ locale: "ar-SA" });
+
+	test("uses the browser language on a first visit and still starts with a damaged saved code", async ({
+		page, workerBackend,
+	}) => {
+		const url = process.env.CI === "true" ? "/" : `http://127.0.0.1:${workerBackend.port}/`;
+		await page.goto(url);
+		await expectSignIn(page, "ar", false);
+
+		await page.evaluate(() => localStorage.setItem("locale", JSON.stringify({ code: null })));
+		await page.reload();
+		await expect(page.locator("#password")).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+		await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+		await expect(page.getByTestId("locale-selector")).toContainText(descriptor("ar").name);
+	});
+});
+
+test.describe("Portuguese browser outside Brazil", () => {
+	test.use({ locale: "pt-PT" });
+
+	test("uses Brazilian Portuguese until the operator saves English", async ({ page, workerBackend }) => {
+		await page.goto(process.env.CI === "true" ? "/" : `http://127.0.0.1:${workerBackend.port}/`);
+		await expectSignIn(page, "pt-BR", false);
+		await choose(page, "en");
+		await expectSignIn(page, "en");
+		await page.reload();
+		await expectSignIn(page, "en");
+	});
 });
 
 test("cold Spanish Live and switching to Arabic transfer only the selected catalogs", async ({
@@ -216,12 +249,13 @@ for (const asset of ["NetworkView", "advanced", "WifiModeSelector", "NetworkView
 		await page.evaluate(() => { location.hash = "network"; });
 		const retry = page.getByRole("button", { name: en["navigation.tryAgain"], exact: true });
 		await expect(retry).toBeVisible();
+		const refresh = page.getByRole("alert").getByRole("button", { name: en["hud.refresh"], exact: true });
+		await expect(refresh).toBeVisible();
 		await page.unroute(script, interrupt);
 		if (asset === "WifiModeSelector") {
 			// Retrying the parent cannot unpoison a cached child module.
 			const address = page.url();
 			expect(new URL(address).hash).toBe("#network");
-			const refresh = page.getByRole("alert").getByRole("button", { name: en["hud.refresh"], exact: true });
 			await Promise.all([page.waitForEvent("domcontentloaded"), refresh.click()]);
 			await ensureAuthenticated(page);
 			expect(page.url()).toBe(address);

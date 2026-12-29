@@ -85,9 +85,10 @@ setLocale("ar");                                // already loaded
 getLocale();                                    // reactive read
 ```
 
-- **Startup priority** is saved preference → `navigator.language` → `en`. A saved
-  value naming no shipped locale falls back with a `console.warn` rather than
-  looking like a first run.
+- **Startup priority** is a valid saved choice, then `navigator.language`, then
+  English. Match the browser tag first, then its language: `es-MX` uses `es`,
+  and `pt-PT` uses `pt-BR`. A nonempty unsupported saved code warns. Missing
+  or malformed settings do not block startup. Only a user selection is saved.
 - **`setLocale` owns the DOM.** Paraglide calls its own
   `setLocale(next, { reload: false })` a "narrow escape hatch": it updates the
   runtime locale and nothing else — no re-render, no `<html lang>`, no

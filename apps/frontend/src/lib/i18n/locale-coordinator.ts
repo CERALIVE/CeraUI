@@ -12,7 +12,8 @@ import { loadLocale } from "./load-locale";
 export async function initializeLocale(): Promise<void> {
 	// Snapshot both inputs so initLocale warns on the original saved code
 	// and activates exactly the language we staged.
-	const saved = getPreference()?.code;
+	const rawSaved = getPreference()?.code;
+	const saved = typeof rawSaved === "string" ? rawSaved : undefined;
 	const navigatorLanguage = navigator.language;
 	const { locale } = resolveInitialLocale(saved, navigatorLanguage);
 	try {
