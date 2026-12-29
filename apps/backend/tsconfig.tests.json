@@ -64,6 +64,7 @@
 		"src/tests/modem-admission-replay.test.ts",
 		"src/tests/free-at-*.test.ts",
 		"src/tests/modem-committed-snapshot.test.ts",
+		"src/tests/modem-scan-honesty.test.ts",
 		"src/tests/radio-health*.test.ts",
 		"src/tests/cellular-boot-integration.test.ts",
 		"src/tests/cellular-dbus-fold.test.ts",
