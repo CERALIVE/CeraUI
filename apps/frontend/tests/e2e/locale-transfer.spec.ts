@@ -6,6 +6,7 @@ import ar from "../../../../packages/i18n/messages/ar.json" with { type: "json" 
 import en from "../../../../packages/i18n/messages/en.json" with { type: "json" };
 import es from "../../../../packages/i18n/messages/es.json" with { type: "json" };
 import ja from "../../../../packages/i18n/messages/ja.json" with { type: "json" };
+import ptBR from "../../../../packages/i18n/messages/pt-BR.json" with { type: "json" };
 import { LOCALES } from "../../../../packages/i18n/src/locale-lifecycle.js";
 import { expect, type Page, test } from "./fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
@@ -13,7 +14,7 @@ import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
 test.use({ serviceWorkers: "block", backendScenario: "caps-full" });
 
 const repo = path.resolve(import.meta.dirname, "../../../..");
-const catalogs = { ar, en, es, ja };
+const catalogs = { ar, en, es, ja, "pt-BR": ptBR };
 type Code = keyof typeof catalogs;
 const languageFile = new RegExp(`^/assets/locale-(${LOCALES.map(({ code }) => code).join("|")})-[\\w-]+\\.js$`);
 
@@ -111,6 +112,19 @@ test.describe("browser language on first visit", () => {
 		await expect(page.locator("html")).toHaveAttribute("lang", "ar");
 		await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 		await expect(page.getByTestId("locale-selector")).toContainText(descriptor("ar").name);
+	});
+});
+
+test.describe("Portuguese browser outside Brazil", () => {
+	test.use({ locale: "pt-PT" });
+
+	test("uses Brazilian Portuguese until the operator saves English", async ({ page, workerBackend }) => {
+		await page.goto(process.env.CI === "true" ? "/" : `http://127.0.0.1:${workerBackend.port}/`);
+		await expectSignIn(page, "pt-BR", false);
+		await choose(page, "en");
+		await expectSignIn(page, "en");
+		await page.reload();
+		await expectSignIn(page, "en");
 	});
 });
 
