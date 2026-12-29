@@ -58,7 +58,11 @@ import {
 const ENV_KEYS = ["MOCK_MODE", "MOCK_SCENARIO", "NODE_ENV"] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
-const silent = { error: () => undefined, warn: () => undefined };
+const silent = {
+	error: () => undefined,
+	warn: () => undefined,
+	info: () => undefined,
+};
 
 interface BootOptions {
 	readonly backend?: "mmcli" | "dbus";
@@ -212,6 +216,14 @@ describe("cellular boot — the additive fields reach the wire", () => {
 		await bootLikeCellular("multi-modem-wifi");
 
 		const partial = buildModemsWireMessage({});
+		const routers = Object.values(partial).filter(
+			(row) => row.device_class === "router-ethernet",
+		);
+		expect(routers).toHaveLength(2);
+		for (const router of routers) {
+			expect(router.radio_health?.registration.value).toBeNull();
+			expect(router.radio_health?.finding.kind).toBe("unknown");
+		}
 		const mmRows = Object.entries(partial).filter(
 			([, row]) => row.device_class !== "router-ethernet",
 		);

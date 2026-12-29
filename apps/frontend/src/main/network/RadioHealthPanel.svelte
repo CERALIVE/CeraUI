@@ -67,10 +67,10 @@ let {
 const headingId = $derived(`radio-health-${id}`);
 let detailsOpen = $state(false);
 
-// A one-second clock, running only while a countdown or the dialog is shown.
+// A broadcast can outlive the connection that brought it here.
 let now = $state(Date.now());
 $effect(() => {
-	if (status !== 'unchecked' && !detailsOpen) return;
+	if (radio.capturedAt === 0) return;
 	now = Date.now();
 	const timer = setInterval(() => {
 		now = Date.now();
@@ -83,14 +83,17 @@ let retained = $state<RadioHealth['timeline']>([]);
 $effect(() => {
 	// An identity change (a SIM or device swap) resets the record to an
 	// explicit unknown; never keep showing the previous identity's history.
-	if (radio.capturedAt === 0) retained = [];
-	if (!detailsOpen) return;
-	void radio.capturedAt;
+	const sample = radio.capturedAt;
+	const modem = id;
+	retained = [];
+	if (!detailsOpen || !sample || noSim) return;
 	let cancelled = false;
 	rpc.modems
 		.getRadioHealth()
 		.then((all) => {
-			if (!cancelled) retained = all[id]?.timeline ?? [];
+			const reply = all[modem];
+			if (!cancelled && reply?.capturedAt === sample)
+				retained = reply.timeline;
 		})
 		.catch(() => {
 			// Keep what the broadcast carries; the history is informational.
@@ -103,7 +106,10 @@ const timeline = $derived(
 	[...new Map([...retained, ...radio.timeline].map((event) => [event.at, event])).values()],
 );
 
-const nextIn = $derived(secondsToNextReading(radio.capturedAt, now));
+const expired = $derived(
+	radio.capturedAt > 0 && now >= (radio.expiresAt ?? radio.capturedAt + 65_000),
+);
+const nextIn = $derived(expired ? null : secondsToNextReading(radio.capturedAt, now));
 const nextText = $derived(
 	nextIn === null
 		? m['network.radio.next.unchecked']()
@@ -111,7 +117,9 @@ const nextText = $derived(
 			? m['network.radio.next.checking']()
 			: m['network.radio.next.countdown']({ seconds: String(nextIn) }),
 );
-const status = $derived<RadioStatusKind>(radioStatus(radio, { noSim, connected }));
+const status = $derived<RadioStatusKind>(
+	expired && !noSim ? 'unchecked' : radioStatus(radio, { noSim, connected }),
+);
 const tone = $derived(RADIO_STATUS_TONE[status]);
 // Solid token pairs: the tinted status pill measures below 4.5:1 for these
 // tones on the panel. Dark red takes the dark page colour for the same reason.
@@ -130,6 +138,7 @@ const STATUS_ICON = {
 	disturbed: TriangleAlert,
 	'no-sim': CircleOff,
 	'not-registered': Search,
+	limited: TriangleAlert,
 	unchecked: CircleHelp,
 } satisfies Record<RadioStatusKind, unknown>;
 const StatusIcon = $derived(STATUS_ICON[status]);
@@ -143,6 +152,7 @@ const chip = $derived(
 		disturbed: m['network.radio.chip.interference'](),
 		'no-sim': m['network.radio.chip.noSim'](),
 		'not-registered': m['network.radio.chip.notRegistered'](),
+		limited: m['network.radio.chip.limited'](),
 		unchecked: m['network.radio.chip.unchecked'](),
 	}[status],
 );
@@ -173,6 +183,8 @@ const line = $derived.by(() => {
 			});
 		case 'no-sim':
 			return m['network.radio.line.noSim']();
+		case 'limited':
+			return reg === 'emergency-only' ? m['network.radio.reg.emergency']() : m['network.radio.reg.restricted']();
 		case 'not-registered':
 			return reg === 'searching'
 				? m['network.radio.line.searching']()
@@ -206,18 +218,20 @@ const REG_LABEL = $derived<Record<string, string>>({
 	roaming: m['network.radio.reg.roaming'](),
 	registered: m['network.radio.reg.registered'](),
 	'sms-only': m['network.radio.reg.smsOnly'](),
+	'emergency-only': m['network.radio.reg.emergency'](),
+	'attached-rlos': m['network.radio.reg.restricted'](),
 	searching: m['network.radio.reg.searching'](),
 	idle: m['network.radio.reg.idle'](),
 	denied: m['network.radio.reg.denied'](),
 });
 const registrationText = $derived(
-	radio.registration.value === null
+	expired || radio.registration.value === null
 		? null
-		: (REG_LABEL[reg] ?? String(radio.registration.value)),
+		: (REG_LABEL[reg] ?? null),
 );
 
 const networkText = $derived(
-	[networkType(radio.layer.value), bandLabel(radio.band.value)]
+	expired ? null : [networkType(radio.layer.value), bandLabel(radio.band.value)]
 		.filter((part): part is string => part !== null && part !== '')
 		.join(' · ') || null,
 );
@@ -313,7 +327,6 @@ const history = $derived<HistoryRow[]>(
 		...timeline.map((event) => ({
 			at: event.at,
 			text: FINDING_CHIP[event.finding.kind] ?? event.finding.kind,
-			// The evidence tokens stay: they are what supported a finding.
 			detail: [
 				...(event.observation
 					? [
@@ -322,7 +335,15 @@ const history = $derived<HistoryRow[]>(
 							formatValue(event.observation.quality),
 						]
 					: []),
-				...event.finding.evidence,
+				...event.finding.evidence.map((key) => {
+					switch (key) {
+						case 'home-network-refused-registration': return m['network.radio.line.simUnnamed']();
+						case 'registered': return m['network.radio.reg.registered']();
+						case 'packet-service-attached': return m['network.radio.packetAttached']();
+						case 'two-failed-path-probes': return m['network.radio.line.data']();
+						default: return null;
+					}
+				}),
 			]
 				.filter(Boolean)
 				.join(' · '),
@@ -377,7 +398,7 @@ const history = $derived<HistoryRow[]>(
 				{#if networkText === null}{unavailable}{:else}<span dir="ltr">{networkText}</span>{/if}
 			</dd>
 
-			{#if radio.usb.available && radio.usb.events.length > 0}
+			{#if !expired && radio.usb.available && radio.usb.events.length > 0}
 				<dt class="text-muted-foreground">{m['network.radio.usb']()}</dt>
 				<dd class="min-w-0 tabular-nums" data-testid="radio-health-usb">{radio.usb.events.length}</dd>
 			{/if}
@@ -438,7 +459,7 @@ const history = $derived<HistoryRow[]>(
 			<h4 class="text-sm font-medium">{m['network.radio.readings']()}</h4>
 			<dl class="divide-y" data-testid="radio-health-raw">
 				{#each readingRows as { key, name, metric } (key)}
-					{const shown = $derived(formatValue(metric))}
+					{const shown = $derived(key === '#registration' ? registrationText : formatValue(metric))}
 					{const at = $derived(time(metric.capturedAt))}
 					{const origin = $derived(splitSourceReason(metric.source))}
 					<div class="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-3 py-1">
@@ -449,7 +470,7 @@ const history = $derived<HistoryRow[]>(
 									>{unavailable}{#if origin.reason}{': '}{reasonText(origin.reason)}{/if}</span
 								>
 							{:else}
-								<span class="font-mono tabular-nums" dir="ltr">{shown}</span>
+								<span class="font-mono tabular-nums" dir="auto">{shown}</span>
 							{/if}
 							{#if shown !== null || metric.source !== 'not-observed'}
 								<span class="text-muted-foreground block break-words text-(length:--text-micro)" dir="ltr">
@@ -476,8 +497,8 @@ const history = $derived<HistoryRow[]>(
 									: m['network.radio.unknownValue']()}{' · '}{#if band === null}<span
 										class="text-muted-foreground">{unavailable}</span
 									>{:else}<span class="font-mono" dir="ltr">{bandLabel(band)}</span>{/if}
-								<span class="text-muted-foreground block break-words text-(length:--text-micro)" dir="ltr">
-									{neighbour.source}{#if at}{' · '}{at}{/if}
+								<span class="text-muted-foreground block break-words text-(length:--text-micro)" dir="auto">
+									{m['network.radio.bytesSent']()}{#if at}{' · '}{at}{/if}
 								</span>
 							</dd>
 						</div>
@@ -495,7 +516,7 @@ const history = $derived<HistoryRow[]>(
 						<li class="grid grid-cols-[auto_1fr] gap-x-3">
 							<span class="text-muted-foreground font-mono tabular-nums" dir="ltr">{time(row.at)}</span>
 							<span class="min-w-0">
-								{row.text}{#if row.detail}<span class="text-muted-foreground block font-mono break-words" dir="ltr"
+								{row.text}{#if row.detail}<span class="text-muted-foreground block break-words" dir="auto"
 										>{row.detail}</span
 									>{/if}
 							</span>

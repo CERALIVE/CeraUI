@@ -14,7 +14,7 @@ test("failed native setup retains the actual fs.close promise on overrun", async
 			close: (_fd, callback) => { finish = callback; } }));
 		mock.module("bun:ffi", () => ({ FFIType: {}, ptr: () => 0,
 			dlopen: () => ({ symbols: { ioctl: () => -1 } }) }));
-		const { openExclusiveRawTty, TtyOpenError } = await import(${JSON.stringify(new URL("../modules/modems/free-at-tty.ts", import.meta.url).pathname)});
+		const { openExclusiveRawTty, TtyOpenError } = await import(${JSON.stringify(new URL("./helpers/free-at-tty.ts", import.meta.url).pathname)});
 		let error;
 		try { await openExclusiveRawTty("/synthetic/tty"); } catch (e) { error = e; }
 		expect(error).toBeInstanceOf(TtyOpenError);

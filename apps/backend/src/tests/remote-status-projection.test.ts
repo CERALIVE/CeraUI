@@ -94,6 +94,27 @@ test("an undefined status payload stays undefined", () => {
 	expect(projectRemoteStatus(undefined)).toBeUndefined();
 });
 
+test("radio readings and their USB history stay local on full and partial modem frames", async () => {
+	const modems = { "1": { name: "Modem" }, "2": { status: { signal: 70 } } };
+	const radio_health = { usb: { events: [{ at: 1000, kind: "reset" }] } };
+	const local = {
+		modems: {
+			"1": { ...modems["1"], radio_health },
+			"2": { ...modems["2"], radio_health },
+		},
+	};
+	const original = structuredClone(local);
+	const frames: unknown[] = [];
+	setControlChannel({
+		isConnected: () => true,
+		sendFrame: (frame) => frames.push(frame),
+	});
+	await relayStatusToGateway("status", local, 7);
+	expect(StatusSchema.parse(frames[0]).payload).toStrictEqual({ modems });
+	expect(projectRemoteStatus(local)).toStrictEqual({ modems });
+	expect(local).toStrictEqual(original);
+});
+
 test("the local display and summary classes never reach remote status, with or without Wi-Fi", () => {
 	const link = { conn_id: "0", link_id: "lnk_a", iface: "wlan0", rtt_ms: 1 };
 	const linkTelemetry = {

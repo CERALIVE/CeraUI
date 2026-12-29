@@ -22,7 +22,6 @@ import {
 } from "../modules/modems/modems-state.ts";
 import {
 	getRadioHealth,
-	refreshRadioHealth,
 	resetRadioHealthForTest,
 } from "../modules/modems/radio-health-runtime.ts";
 import {
@@ -36,11 +35,13 @@ import {
 import { addClient, removeClient } from "../rpc/events.ts";
 import { getAllModemsProcedure } from "../rpc/procedures/modems.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
+import { replayFixture as refreshRadioHealth } from "./helpers/radio-fixture.ts";
 
-function modem(name: string): Modem {
+function modem(name: string): Modem & { status: NonNullable<Modem["status"]> } {
 	return {
 		ifname: `wwan-${name}`,
 		name,
+		sim_network: "",
 		network_type: { supported: {}, active: null },
 		status: {
 			connection: "disconnected",
@@ -48,7 +49,7 @@ function modem(name: string): Modem {
 			signal: 0,
 			roaming: false,
 		},
-	} as unknown as Modem;
+	};
 }
 
 function context(): RPCContext {
@@ -116,7 +117,7 @@ describe("committed modem snapshot", () => {
 		broadcastModems();
 		// A reconciliation is mid-flight: a staged signal change and a removal.
 		const staged = modem("one");
-		staged.status = { ...staged.status, signal: 99 } as Modem["status"];
+		staged.status = { ...staged.status, signal: 99 };
 		setModem(1, staged);
 		removeModem(2);
 		const frames: string[] = [];
@@ -154,7 +155,7 @@ describe("committed modem snapshot", () => {
 			realpath: async () => "/sys/1-1/1-1:1.4",
 			run: async () => "",
 			health: () => undefined,
-			modem: () => before as never,
+			modem: () => before,
 		});
 		setModem(1, { ...before, iccid: "8900000000000000002" } as Modem);
 		const frames: string[] = [];
@@ -186,7 +187,7 @@ describe("committed modem snapshot", () => {
 			realpath: async () => "/sys/1-1/1-1:1.4",
 			run: async () => "",
 			health: () => undefined,
-			modem: () => live as never,
+			modem: () => live,
 		});
 		await refreshRadioHealth(Date.now(), deps(before));
 		const swapped = { ...before, iccid: "8900000000000000002" } as Modem;
@@ -237,7 +238,9 @@ describe("committed modem snapshot", () => {
 	};
 	const neighbourBand = (radio: Radio | undefined, id: string) =>
 		radio?.neighbours.find((n) => n.id === id)?.band.value ?? null;
-	const sampler = (registration = () => undefined as never) => ({
+	const sampler = (
+		registration: typeof getRadioRegistrationObservation = () => undefined,
+	) => ({
 		enabled: async () => true,
 		registration,
 		readNas: async () => ({ signal: "", band: "Active band: 'LTE band 3'" }),
@@ -246,7 +249,7 @@ describe("committed modem snapshot", () => {
 		run: async () => "",
 		health: () => undefined,
 		modem: (id: number) =>
-			getModemIds().includes(id) ? (getModemState(id) as never) : undefined,
+			getModemIds().includes(id) ? getModemState(id) : undefined,
 	});
 	const radioModem = (name: string, iccid: string) =>
 		({ ...modem(name), model: "RM520N-GL", iccid }) as Modem;
@@ -353,7 +356,7 @@ describe("committed modem snapshot", () => {
 			broadcastModems();
 			await refreshRadioHealth(
 				Date.now(),
-				sampler((m?: Modem) => getRadioRegistrationObservation(m)) as never,
+				sampler(getRadioRegistrationObservation),
 			);
 			const next = {
 				...first,
@@ -387,7 +390,7 @@ describe("committed modem snapshot", () => {
 			broadcastModems();
 			await refreshRadioHealth(
 				Date.now(),
-				sampler((m?: Modem) => getRadioRegistrationObservation(m)) as never,
+				sampler(getRadioRegistrationObservation),
 			);
 			const stale = getCommittedState()["1"]?.radio_health as Radio;
 			expect(stale.registration.value).toBeNull();
@@ -414,7 +417,7 @@ describe("committed modem snapshot", () => {
 		try {
 			await refreshModemIdPaths();
 			const roamer = modem("roamer");
-			roamer.status = { ...roamer.status, roaming: true } as Modem["status"];
+			roamer.status = { ...roamer.status, roaming: true };
 			setModem(1, roamer);
 			setModem(2, modem("other"));
 			capture(() => broadcastModems());

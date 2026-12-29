@@ -414,12 +414,10 @@ function readQualityRecent(
 }
 
 function readSignalDetail(
-	tree: DecodedManagedObjects,
-	modemPath: string,
+	signal: ReturnType<typeof findInterface>,
 	modem: ReturnType<typeof findInterface>,
 ): ModemSignalDetail {
 	const quality_recent = readQualityRecent(modem);
-	const signal = findInterface(tree, modemPath, MODEM_SIGNAL_IFACE);
 	if (signal === undefined) {
 		return {
 			quality_recent,
@@ -436,6 +434,20 @@ function readSignalDetail(
 		snr: readLadderMetric(signal, EXTENDED_SIGNAL_LADDER, "snr"),
 		sinr: readLadderMetric(signal, SINR_LADDER, "sinr"),
 	};
+}
+
+function radioReadings(signal: ReturnType<typeof findInterface>) {
+	const readings: Record<string, number> = {};
+	if (signal) {
+		for (const layer of EXTENDED_SIGNAL_LADDER) {
+			for (const name of ["rsrp", "rsrq", "snr"]) {
+				const field = readLadderMetric(signal, [layer], name);
+				if (field.state === "known")
+					readings[`${layer === "Lte" ? "lte" : "nr"}.${name}`] = field.value;
+			}
+		}
+	}
+	return readings;
 }
 
 /**
@@ -550,7 +562,9 @@ function foldOne(
 
 	const mmState = decodeMmState(numberProp(modem, "State"));
 	const modem3gpp = findInterface(tree, modemPath, MODEM3GPP_IFACE);
+	const signalInterface = findInterface(tree, modemPath, MODEM_SIGNAL_IFACE);
 	const registration: DbusRegistrationView = {
+		readings: radioReadings(signalInterface),
 		status: decodeRegistrationState(numberProp(modem3gpp, "RegistrationState")),
 		activeRats: decodeAccessTechnologies(
 			numberProp(modem, "AccessTechnologies"),
@@ -577,7 +591,7 @@ function foldOne(
 		numberProp(modem3gpp, "PacketServiceState"),
 	);
 	const radioPower = decodeRadioPower(numberProp(modem, "PowerState"));
-	const signalDetail = readSignalDetail(tree, modemPath, modem);
+	const signalDetail = readSignalDetail(signalInterface, modem);
 	const registrationContext = readRegistrationContext(
 		tree,
 		modemPath,

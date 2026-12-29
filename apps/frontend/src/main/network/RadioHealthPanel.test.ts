@@ -42,7 +42,7 @@ async function openDetails(view: { getByTestId: (id: string) => HTMLElement }) {
 	return { details, part };
 }
 
-const at = 1_700_000_000_000;
+const at = Date.now();
 const absent: RadioMetric = {
 	value: null,
 	source: "ModemManager",
@@ -150,17 +150,17 @@ describe("status first", () => {
 		expect(summary).toBe("The network refuses this SIM.");
 	});
 
-	test("a broken data path suggests a physical replug with its cost", () => {
+	test("failed checks do not claim all data stopped or advise unplugging a live modem", () => {
 		const { chip, summary, next } = show(
 			radio({
 				...registered,
 				finding: { kind: "data-path", confidence: "likely", evidence: [] },
 			}),
 		);
-		expect(chip).toBe("No data");
-		expect(summary).toBe("Registered, but no data gets through.");
-		expect(next).toContain("Unplug this modem and plug it back in");
-		expect(next).toContain("about a minute");
+		expect(chip).toBe("Checks failed");
+		expect(summary).toBe("This modem failed two internet checks.");
+		expect(next).toContain("Check whether this link is sending data");
+		expect(next).toContain("Keep it plugged in while streaming");
 	});
 
 	test("possible interference names the other modem by its row label", () => {
@@ -256,6 +256,7 @@ test("the card opens every raw reading and the history in a dialog", async () =>
 	).toBeNull();
 	const { part } = await openDetails(view);
 	expect(part("radio-health-raw")?.textContent).toContain("QENG servingcell");
+	expect(part("radio-health-raw")?.textContent).toContain("Home network");
 	expect(part("radio-health-raw")?.textContent).toContain("LTE RSRP");
 	expect(part("radio-health-history")?.textContent).toContain("USB reset");
 });
@@ -376,13 +377,48 @@ test("details keep neighbour band, source and time, and finding evidence", async
 	expect(neighbours).toContain("Modem 2");
 	expect(neighbours).toContain("Sending");
 	expect(neighbours).toContain("B7");
-	expect(neighbours).toContain("tx_bytes");
+	expect(neighbours).toContain("Interface byte counter");
+	expect(neighbours).not.toContain("tx_bytes");
 	expect(part("radio-health-history")?.textContent).toContain(
+		"This modem failed two internet checks.",
+	);
+	expect(part("radio-health-history")?.textContent).not.toContain(
 		"two-failed-path-probes",
 	);
 });
 
 describe("next reading countdown", () => {
+	test("expiry follows the evidence, not the time the card was sent", async () => {
+		vi.useFakeTimers({ now: at });
+		try {
+			const view = show(
+				radio({
+					...registered,
+					expiresAt: at + 5000,
+					finding: { kind: "data-path", confidence: "likely", evidence: [] },
+				}),
+			);
+			expect(view.panel.dataset.status).toBe("data-path");
+			vi.advanceTimersByTime(5000);
+			await tick();
+			expect(view.panel.dataset.status).toBe("unchecked");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+	test("a stalled feed withdraws a healthy verdict even with the dialog closed", async () => {
+		vi.useFakeTimers({ now: at });
+		try {
+			const view = show(radio(registered));
+			expect(view.panel.dataset.status).toBe("ok");
+			vi.advanceTimersByTime(66_000);
+			await tick();
+			expect(view.panel.dataset.status).toBe("unchecked");
+			expect(view.panel.textContent).not.toContain("Checking now");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	const nextFor = (capturedAt: number) => {
 		const view = show(radio({ capturedAt }));
 		const text = view.getByTestId("radio-health-next").textContent?.trim();
@@ -435,6 +471,22 @@ test("signal level cut-offs are inclusive at -90 and -105 dBm", async () => {
 	expect(signalLevel(-105.5)).toBe("low");
 });
 
+test.each([
+	["emergency-only", "Emergency service only"],
+	["attached-rlos", "Restricted local service"],
+])(
+	"the card and dialog identify %s without claiming normal service",
+	async (value, label) => {
+		const view = show(radio({ registration: known(value, "state") }));
+		expect(view.status).not.toBe("ok");
+		expect(view.getByTestId("radio-health-readings").textContent).toContain(
+			label,
+		);
+		const { part } = await openDetails(view);
+		expect(part("radio-health-raw")?.textContent).toContain(label);
+	},
+);
+
 test("limited registrations are named, never OK and never not registered", () => {
 	const smsOnly = show(
 		radio({ registration: known("home-sms-only", "state") }),
@@ -481,6 +533,25 @@ test("the dialog shows the retained history, not only the broadcast sample", asy
 		expect(part("radio-health-history")?.querySelectorAll("li").length).toBe(3),
 	);
 	expect(getRadioHealth).toHaveBeenCalled();
+});
+
+test("a delayed history reply for a different sample never replaces the open modem's history", async () => {
+	getRadioHealth.mockResolvedValue({
+		"1": radio({
+			capturedAt: at + 1,
+			timeline: [
+				{
+					at: at - 1000,
+					finding: { kind: "sim-account", confidence: "likely", evidence: [] },
+				},
+			],
+		}),
+	});
+	const view = show(radio(registered));
+	const { details } = await openDetails(view);
+	await tick();
+	expect(getRadioHealth).toHaveBeenCalledTimes(1);
+	expect(details.textContent).not.toContain("SIM refused");
 });
 
 test("a serving-cell read the lease refused names its reason in words", async () => {

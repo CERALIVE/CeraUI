@@ -24,11 +24,12 @@ import {
 import { invariant } from "../../helpers/invariant.ts";
 import { logger } from "../../helpers/logger.ts";
 
-import { broadcastMsg } from "../ui/websocket-server.ts";
+import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 
 import { resolveGsmAutoconfigSupport } from "./gsm-autoconfig.ts";
 import type { ModemId } from "./mmcli.ts";
 import { buildProjectedModemsMessage } from "./modem-wire-producer.ts";
+import type { WireModemsMessage } from "./modem-wire-projection.ts";
 import {
 	type AvailableNetwork,
 	getAvailableNetworksForModem,
@@ -77,7 +78,7 @@ export type ModemsResponseModemFull = ModemsResponseModemBase & {
 export type ModemsResponseMessageEntry =
 	ModemsResponseModemBase | ModemsResponseModemFull;
 
-type ModemsResponseMessage = Record<string, ModemsResponseMessageEntry>;
+type ModemsResponseMessage = WireModemsMessage;
 
 let committedModemsWireMessage: ModemsResponseMessage = {};
 
@@ -187,7 +188,7 @@ export function buildModemsWireMessage(
 	modemsFullState: Record<number, true> | undefined = undefined,
 ) {
 	const { message, projected } = buildModemsWireRows(modemsFullState);
-	if (projected) attachRadioHealth(message, modemsFullState);
+	if (projected) attachRadioHealth(message);
 	return message;
 }
 
@@ -209,18 +210,17 @@ function buildModemsWireRows(
 }
 
 /** Each full row gets the cached radio record of its committed identity. */
-function attachRadioHealth(
-	message: ModemsResponseMessage,
-	modemsFullState: Record<number, true> | undefined,
-): void {
+function attachRadioHealth(message: ModemsResponseMessage): void {
 	for (const [id, row] of Object.entries(message)) {
-		if (modemsFullState === undefined || modemsFullState[Number(id)] === true)
-			row.radio_health = radioForModem(id, row as never);
+		if (row.ifname !== undefined) row.radio_health = radioForModem(id, row);
 	}
 }
 
 /** Return the last complete modem message published by a settled update. */
 export function getCommittedModemsWireMessage(): ModemsResponseMessage {
+	for (const [id, row] of Object.entries(committedModemsWireMessage)) {
+		if (row.radio_health) row.radio_health = radioForModem(id, row);
+	}
 	return committedModemsWireMessage;
 }
 
@@ -234,7 +234,7 @@ export function broadcastModems(
 	// records are attached only after it, so no row carries a reading of a
 	// neighbour this commit replaced or removed.
 	const change = commitRadioRoster(complete);
-	if (projected) attachRadioHealth(complete, undefined);
+	if (projected) attachRadioHealth(complete);
 	// A modem whose device or SIM changed goes out as a full descriptor: a
 	// status-only row would leave subscribers on the previous ICCID.
 	let fullState = modemsFullState;
@@ -257,10 +257,7 @@ export function broadcastModems(
 				change.registration.includes(id) ||
 				radioNeedsReset(id, committed))
 		)
-			(row as { radio_health?: RadioHealth }).radio_health = radioForModem(
-				id,
-				committed as never,
-			);
+			row.radio_health = radioForModem(id, committed);
 	}
 	broadcastMsg("status", { modems });
 
@@ -302,5 +299,5 @@ export function broadcastRadioHealth(): void {
 				? { radio_health }
 				: { status: committed.status, radio_health };
 	}
-	broadcastMsg("status", { modems });
+	broadcastMsgLocal("status", { modems });
 }

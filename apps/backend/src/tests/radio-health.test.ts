@@ -27,20 +27,19 @@ const sample = (
 });
 describe("passive radio diagnoses", () => {
 	test("own network refusal is distinct from foreign refusal and unknown home network", () => {
+		const refusal = {
+			registration: "denied",
+			granted: false,
+			refused: true,
+			rejectionCause: "imsi-unknown-in-hlr",
+			rejectedNetwork: "00101",
+		};
+		expect(diagnoseRadio(sample(0, refusal), undefined, {}).kind).toBe(
+			"sim-account",
+		);
 		expect(
 			diagnoseRadio(
-				sample(0, {
-					refused: true,
-					rejectionCause: "imsi-unknown-in-hlr",
-					rejectedNetwork: "00101",
-				}),
-				undefined,
-				{},
-			).kind,
-		).toBe("sim-account");
-		expect(
-			diagnoseRadio(
-				sample(0, { refused: true, rejectedNetwork: "00102" }),
+				sample(0, { ...refusal, rejectedNetwork: "00102" }),
 				undefined,
 				{},
 			).kind,
@@ -48,14 +47,19 @@ describe("passive radio diagnoses", () => {
 		expect(
 			diagnoseRadio(
 				sample(0, {
-					refused: true,
-					rejectedNetwork: "00102",
+					...refusal,
 					homeNetwork: undefined,
 				}),
 				undefined,
 				{},
 			).kind,
 		).toBe("unknown");
+		for (const registration of ["unknown", "home", "searching", "connected"]) {
+			expect(
+				diagnoseRadio(sample(0, { ...refusal, registration }), undefined, {})
+					.kind,
+			).toBe("unknown");
+		}
 	});
 	test("blackholed path needs registration, packet grant and two fresh failed probes", () => {
 		for (const at of [30000, 60000]) {
@@ -217,6 +221,8 @@ test("congestion and network failures never imply an account problem", () => {
 		expect(
 			diagnoseRadio(
 				sample(1000, {
+					registration: "denied",
+					granted: false,
 					refused: true,
 					rejectedNetwork: "00101",
 					rejectionCause,
@@ -231,6 +237,8 @@ test("a refused device (illegal-me) is never reported as a SIM or account proble
 	expect(
 		diagnoseRadio(
 			sample(1000, {
+				registration: "denied",
+				granted: false,
 				refused: true,
 				rejectedNetwork: "00101",
 				rejectionCause: "illegal-me",

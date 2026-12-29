@@ -38,6 +38,7 @@
  */
 
 import type { DbusModemView } from "../modems/modem-wire-adapters.ts";
+import { noteBusRead } from "../modems/state/radio-registration.ts";
 
 /** Trailing coalesce window for signal/operator bursts (plan band: 100-250 ms). */
 export const COALESCE_MS = 150;
@@ -190,6 +191,8 @@ export class DbusModemCache {
 	 * back on the next snapshot that reports it.
 	 */
 	applySnapshot(epoch: string, views: readonly DbusModemView[]): void {
+		const capturedAt = this.#now();
+		for (const view of views) noteBusRead(view.registration, capturedAt);
 		const state = this.#state;
 		if (epoch !== state.epoch) {
 			this.#beginEpoch(epoch);
@@ -299,6 +302,10 @@ export class DbusModemCache {
 	#publish(views: readonly DbusModemView[]): void {
 		const previous = this.#state.published;
 		if (sameViews(previous, views)) {
+			// The last committed status still points at the published objects.
+			// Refresh their observation time without emitting a duplicate frame.
+			const capturedAt = this.#now();
+			for (const view of previous) noteBusRead(view.registration, capturedAt);
 			return;
 		}
 		if (isStructuralChange(previous, views)) {

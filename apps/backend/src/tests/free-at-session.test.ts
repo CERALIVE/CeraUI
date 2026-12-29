@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-	FreeAtReadError,
-	READ_ONLY_AT_QUERIES,
-	ReadOnlyAtRefusedError,
-	ReadOnlyAtSession,
-} from "../modules/modems/free-at-session.ts";
-import {
-	openExclusiveRawTty,
-	TtyOpenError,
-	type TtyPort,
-} from "../modules/modems/free-at-tty.ts";
-import {
 	FakeAtModem,
 	QENG_LTE_REPLY,
 	QENG_NSA_REPLY,
 	reply,
 	type Script,
 } from "./helpers/fake-at-modem.ts";
+import {
+	FreeAtReadError,
+	READ_ONLY_AT_QUERIES,
+	ReadOnlyAtRefusedError,
+	ReadOnlyAtSession,
+} from "./helpers/free-at-session.ts";
+import {
+	openExclusiveRawTty,
+	TtyOpenError,
+	type TtyPort,
+} from "./helpers/free-at-tty.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

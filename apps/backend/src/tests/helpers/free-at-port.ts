@@ -48,8 +48,6 @@
 
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { join } from "node:path";
-import { run } from "../../helpers/run.ts";
-import { shouldMockModems } from "../../mocks/providers/modems.ts";
 import {
 	FreeAtReadError,
 	type FreeAtReadFailure,
@@ -64,7 +62,6 @@ import {
 	TtyOpenError,
 	type TtyPort,
 } from "./free-at-tty.ts";
-import { mmcliBinary, mmcliParseSep } from "./mmcli.ts";
 
 export const RM520_VENDOR = "2c7c";
 export const RM520_PRODUCT = "0801";
@@ -235,35 +232,6 @@ export interface FreeAtPortDeps {
 	now(): number;
 }
 
-async function mmFreeAtFacts(
-	modemId: number,
-): Promise<FreeAtFacts | undefined> {
-	if (shouldMockModems() || !Number.isSafeInteger(modemId) || modemId < 0)
-		return undefined;
-	try {
-		const parsed = mmcliParseSep(
-			await run(mmcliBinary, ["-K", "-m", String(modemId)], {
-				timeout: 1500,
-				maxBuffer: 65536,
-			}),
-		);
-		const device = parsed["modem.generic.device"];
-		const ports = parsed["modem.generic.ports"];
-		if (typeof device !== "string") return undefined;
-		return { device, ports: Array.isArray(ports) ? ports : [] };
-	} catch {
-		return undefined;
-	}
-}
-
-export const defaultFreeAtPortDeps: FreeAtPortDeps = {
-	facts: mmFreeAtFacts,
-	open: openExclusiveRawTty,
-	root: "/",
-	pid: process.pid,
-	now: () => Date.now(),
-};
-
 /**
  * The read-only lease. One read at a time across all modems; each read opens,
  * checks, queries and closes, restoring the line settings. An ownership refusal
@@ -290,8 +258,15 @@ export class FreeAtPorts {
 	private readonly portKeys = new Map<number, string>();
 	private queue: Promise<unknown> = Promise.resolve();
 
-	constructor(deps: Partial<FreeAtPortDeps> = {}) {
-		this.deps = { ...defaultFreeAtPortDeps, ...deps };
+	constructor(
+		deps: Partial<FreeAtPortDeps> & Pick<FreeAtPortDeps, "root" | "facts">,
+	) {
+		this.deps = {
+			open: openExclusiveRawTty,
+			now: Date.now,
+			pid: process.pid,
+			...deps,
+		};
 	}
 
 	/** The remembered refusal for a modem, if one is still in force. */
@@ -496,6 +471,3 @@ export class FreeAtPorts {
 		return result;
 	}
 }
-
-/** The backend's one lease owner: every free-port reader goes through it. */
-export const freeAtPorts = new FreeAtPorts();

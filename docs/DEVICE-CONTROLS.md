@@ -20,6 +20,11 @@ The status bar stays visible across destinations. It shows stream state (live, i
 
 ### How modems appear
 
+Open **Details** and select **Radio health** to see the last readings and
+recent history. The panel doesn't change the modem or the bond. Two failed
+checks tell you the test didn't get through, not that the stream stopped.
+Keep the modem connected during a stream. See [radio health](RADIO-HEALTH.md).
+
 New hardware remains visible while modem services probe it. After two authoritative misses, only strong cellular evidence keeps a disabled **Not controllable** row.
 Descriptor-only guesses stay hidden until unplugged, even across monitor restarts.
 Bluetooth descriptors alone never qualify. Wireless admission requires the full RNDIS triplet `e00103`; `ID_MM_DEVICE_IGNORE=1` always excludes the device.

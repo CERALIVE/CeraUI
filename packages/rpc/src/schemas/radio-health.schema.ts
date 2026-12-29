@@ -20,6 +20,7 @@ export const radioFindingSchema = z.object({
 export type RadioFinding = z.infer<typeof radioFindingSchema>;
 export const radioHealthSchema = z.object({
 	capturedAt: z.number(),
+	expiresAt: z.number().optional(),
 	registration: radioMetricSchema,
 	layer: radioMetricSchema,
 	band: radioMetricSchema,

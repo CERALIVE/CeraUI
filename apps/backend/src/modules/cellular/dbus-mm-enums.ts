@@ -150,19 +150,25 @@ export function decodeRegistrationState(state: number | undefined): string {
 		case 0:
 			return "idle";
 		case 1:
-		case 6: // HOME_SMS_ONLY
-		case 7: // HOME_CSFB_NOT_PREFERRED
 			return "home";
 		case 2:
 			return "searching";
 		case 3:
 			return "denied";
 		case 5:
-		case 8: // ROAMING_SMS_ONLY
-		case 9: // ROAMING_CSFB_NOT_PREFERRED
 			return "roaming";
-		case 11:
+		case 6:
+			return "home-sms-only";
+		case 7:
+			return "roaming-sms-only";
+		case 8:
 			return "emergency-only";
+		case 9:
+			return "home-csfb-not-preferred";
+		case 10:
+			return "roaming-csfb-not-preferred";
+		case 11:
+			return "attached-rlos";
 		default:
 			return "unknown";
 	}

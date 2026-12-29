@@ -18,6 +18,7 @@ export type RadioStatusKind =
 	| "disturbed"
 	| "no-sim"
 	| "not-registered"
+	| "limited"
 	| "unchecked";
 
 export type RadioTone = "success" | "warning" | "error" | "neutral";
@@ -30,6 +31,7 @@ export const RADIO_STATUS_TONE: Readonly<Record<RadioStatusKind, RadioTone>> = {
 	disturbed: "warning",
 	"no-sim": "warning",
 	"not-registered": "warning",
+	limited: "warning",
 	unchecked: "neutral",
 };
 
@@ -61,6 +63,8 @@ export type RegistrationWord =
 	| "roaming"
 	| "registered"
 	| "sms-only"
+	| "emergency-only"
+	| "attached-rlos"
 	| "searching"
 	| "idle"
 	| "denied"
@@ -72,6 +76,7 @@ export function registrationWord(
 	if (typeof value !== "string") return "other";
 	if (value === "home") return "home";
 	if (value === "roaming") return "roaming";
+	if (value === "emergency-only" || value === "attached-rlos") return value;
 	if (value.endsWith("-sms-only")) return "sms-only";
 	if (value.endsWith("-csfb-not-preferred")) return "registered";
 	if (value === "registered" || value === "connected") return "registered";
@@ -90,6 +95,7 @@ export function radioStatus(
 	if (kind !== "unknown") return kind;
 	const reg = radio.registration.value;
 	if (reg === null || reg === "unknown") return "unchecked";
+	if (reg === "emergency-only" || reg === "attached-rlos") return "limited";
 	if (isRegistered(reg)) return row.connected ? "ok" : "registered";
 	if (isLimitedRegistration(reg)) return "registered";
 	return "not-registered";

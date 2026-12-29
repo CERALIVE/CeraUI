@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeAtModem, QENG_NSA_REPLY, reply } from "./helpers/fake-at-modem.ts";
 import {
 	FREE_AT_RECHECK_MS,
 	type FreeAtFacts,
@@ -17,14 +18,13 @@ import {
 	FreeAtUnavailableError,
 	findFreeAtPort,
 	heldByOthers,
-} from "../modules/modems/free-at-port.ts";
-import { ReadOnlyAtRefusedError } from "../modules/modems/free-at-session.ts";
+} from "./helpers/free-at-port.ts";
+import { ReadOnlyAtRefusedError } from "./helpers/free-at-session.ts";
 import {
 	openExclusiveRawTty,
 	TtyOpenError,
 	type TtyPort,
-} from "../modules/modems/free-at-tty.ts";
-import { FakeAtModem, QENG_NSA_REPLY, reply } from "./helpers/fake-at-modem.ts";
+} from "./helpers/free-at-tty.ts";
 
 const DEVICE = "/sys/devices/platform/usb/usb2/2-1";
 const PORTS = [

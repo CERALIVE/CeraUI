@@ -69,8 +69,9 @@ export function diagnoseRadio(
 			previous.usb.length > 0
 		)
 			continue;
+		const { activeAt } = other.transmitContrast;
 		const reset = current.usb.filter(
-			(e) => e.at >= other.transmitContrast!.activeAt && e.at <= other.at,
+			(e) => e.at >= activeAt && e.at <= other.at,
 		);
 		const fresh =
 			previous && current.at > previous.at && current.at - previous.at <= 65000;
@@ -105,6 +106,8 @@ export function diagnoseRadio(
 	}
 	if (
 		current.refused &&
+		current.registration === "denied" &&
+		!current.granted &&
 		[
 			"imsi-unknown-in-hlr",
 			"illegal-ms",
@@ -153,7 +156,7 @@ export function parseQmiSignal(
 		const m = line.match(
 			/(RSRP|RSRQ|SNR|SINR):\s*'?(-?\d+(?:\.\d+)?)\s*(dBm|dB)/,
 		);
-		if (m && m[1] && m[2] && m[3])
+		if (m?.[1] && m[2] && m[3])
 			result[`${tech}.${m[1].toLowerCase()}`] = metric(
 				Number(m[2]),
 				`QMI NAS signal-info ${m[1]}`,

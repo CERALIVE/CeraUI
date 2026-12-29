@@ -69,6 +69,7 @@ let activationFails: boolean;
 let realRegistration: boolean;
 let profileAddFails: boolean;
 let simReadFails: boolean;
+let simSlot = 1;
 let profileReadFails: boolean;
 let profileFieldsFailure: "none" | "unreadable" | "incomplete";
 let commands: string[][];
@@ -127,6 +128,7 @@ beforeEach(async () => {
 	realRegistration = false;
 	profileAddFails = false;
 	simReadFails = false;
+	simSlot = 1;
 	profileReadFails = false;
 	profileFieldsFailure = "none";
 	commands = [];
@@ -165,7 +167,7 @@ sim.properties.operator-name : Test`;
 			return `modem.generic.model : MBIM modem
 modem.generic.state : ${mmState}
 modem.generic.device-identifier : ${DEVICE_ID}
-modem.generic.sim : /org/freedesktop/ModemManager1/SIM/1
+modem.generic.sim : ${simSlot === -1 ? "/" : `/org/freedesktop/ModemManager1/SIM/${simSlot}`}
 modem.generic.ports.length : 1
 modem.generic.ports.value[1] : wwan0 (net)`;
 		}
@@ -460,6 +462,45 @@ test("MM connected and NM connected consumes intent before a later disconnect", 
 	nmState = "30 (disconnected)";
 	await runModemStatusPoll();
 	expect(activations()).toEqual([]);
+});
+
+test("the first SIM path after startup keeps the original one-shot activation", async () => {
+	realRegistration = true;
+	simSlot = -1;
+	await discoverModems();
+	expect(getModem(2)?.config).toBeUndefined();
+	simSlot = 1;
+	await runModemStatusPoll();
+	await runModemStatusPoll();
+	expect(getModem(2)?.config?.conn).toBe(UUID);
+	expect(activations()).toEqual([["nmcli", "-w", "45", "conn", "up", UUID]]);
+	expect(profileWrites()).toEqual([]);
+});
+
+test("a replacement SIM after NM success retries an unreadable profile without reconnecting", async () => {
+	mmState = "connected";
+	nmState = "100 (connected)";
+	realRegistration = true;
+	await runModemStatusPoll();
+	const device = getModem(2);
+	expect(device?.config?.conn).toBe(UUID);
+	if (!device?.config) throw new Error("missing profile");
+	setModem(2, {
+		...device,
+		iccid: "89000000000000000002",
+		config: { ...device.config, conn: "old" },
+	});
+	simSlot = 2;
+	simReadFails = true;
+	await runModemStatusPoll();
+	expect(getModem(2)?.iccid).toBeUndefined();
+	expect(getModem(2)?.config).toBeUndefined();
+	simReadFails = false;
+	await runModemStatusPoll();
+	expect(getModem(2)?.iccid).toBe(SIM_ID);
+	expect(getModem(2)?.config?.conn).toBe(UUID);
+	expect(activations()).toEqual([]);
+	expect(profileWrites()).toEqual([]);
 });
 
 test("overlapping polls after a failed activation cannot dispatch again", async () => {

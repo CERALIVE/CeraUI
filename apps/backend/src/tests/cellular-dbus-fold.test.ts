@@ -55,9 +55,22 @@ describe("MM enum decoding", () => {
 		expect([...decodeAccessTechnologies(0)]).toEqual([]);
 	});
 
-	test("Given a registration state, When decoded, Then SMS-only variants fold onto their base token", () => {
-		expect(decodeRegistrationState(6)).toBe("home");
-		expect(decodeRegistrationState(8)).toBe("roaming");
+	test("limited registrations retain service limits and the correct roaming flag", () => {
+		for (const [registrationState, token, roaming] of [
+			[6, "home-sms-only", false],
+			[7, "roaming-sms-only", true],
+			[8, "emergency-only", false],
+			[9, "home-csfb-not-preferred", false],
+			[10, "roaming-csfb-not-preferred", true],
+			[11, "attached-rlos", false],
+		] as const) {
+			const [view] = foldDbusModemViews(
+				modemObjects({ ...QUECTEL, registrationState }),
+			);
+			if (!view) throw new Error("missing modem");
+			expect(view.registration.status).toBe(token);
+			expect(fromDbusView(view).status?.roaming).toBe(roaming);
+		}
 		expect(decodeRegistrationState(999)).toBe("unknown");
 	});
 
@@ -142,7 +155,7 @@ describe("the ObservationList tree -> DbusModemView fold", () => {
 		);
 
 		expect(view?.scanning).toBe(true);
-		expect(view && fromDbusView(view).status.connection).toBe("scanning");
+		expect(view && fromDbusView(view).status?.connection).toBe("scanning");
 	});
 
 	test("Given a folded view, When adapted, Then it produces a routable mm-managed source", () => {
@@ -151,8 +164,8 @@ describe("the ObservationList tree -> DbusModemView fold", () => {
 
 		expect(source?.kind).toBe("mm-managed");
 		expect(source?.ifname).toBe("wwan0");
-		expect(source?.status.network).toBe("Movistar");
-		expect(source?.status.network_type).toBe("4G");
+		expect(source?.status?.network).toBe("Movistar");
+		expect(source?.status?.network_type).toBe("4G");
 		expect(source?.stableKey).toBeDefined();
 	});
 

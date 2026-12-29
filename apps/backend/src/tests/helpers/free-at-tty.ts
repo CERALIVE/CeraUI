@@ -34,7 +34,7 @@ import {
 } from "node:fs";
 
 /**
- * One open tty. `read` answers `null` when nothing is waiting, an empty array
+ * One test tty. `read` answers `null` when nothing is waiting, an empty array
  * when the port has hung up, and throws TtyIoError on any other failure.
  */
 export interface TtyPort {

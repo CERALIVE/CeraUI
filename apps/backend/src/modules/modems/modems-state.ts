@@ -50,6 +50,8 @@ export type Modem = {
 	ifname: string; // e.g. wwan0
 	name: string; // e.g. "QUECTEL Broadband Module - 00000"
 	sim_network: string;
+	sim_object?: string;
+	device_identifier?: string;
 	home_network?: string | undefined;
 	model?: string; // raw mmcli model, e.g. "RM520N-GL" — undefined if mmcli has no data
 	manufacturer?: string; // raw mmcli manufacturer, e.g. "Quectel" — undefined if absent
@@ -90,9 +92,7 @@ export type Modem = {
 	own_numbers?: Array<string>;
 	/**
 	 * The SIM's ICCID, from the SIM object rather than the modem's own `-K`
-	 * payload — so a status refresh cannot re-read it and it is PRESERVED across
-	 * polls (like `config`, its sibling from the same read). A card swap
-	 * re-registers the modem, which is what replaces it.
+	 * payload. Preserve it only while the SIM object is unchanged.
 	 */
 	iccid?: string;
 	sim_lock?: SimLock;

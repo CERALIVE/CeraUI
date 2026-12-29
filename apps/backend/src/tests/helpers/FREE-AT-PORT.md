@@ -1,7 +1,12 @@
-# Read-only AT on the RM520's released port
+# Test fixture: a secondary command port
 
-One modem fact has no ModemManager, QMI or MBIM source: the RM520N-GL's
-serving-cell report with the NR band on NSA (`AT+QENG="servingcell"`).
+This describes the prototype exercised by the pseudoterminal tests only.
+CeraUI does not ship this driver, issue this command or require a released
+port. The tests supply their own root and modem facts. They do not establish
+the USB layout, safe port ownership or serial behavior on real modems.
+
+The fixture simulates a serving-cell report with the NR band on NSA
+(`AT+QENG="servingcell"`).
 `mmcli --command` cannot carry it on a stock device:
 ModemManager answers `Modem.Command` only when the daemon runs with `--debug`,
 and turning that on restarts the daemon (every bearer drops) and opens any AT
@@ -25,7 +30,7 @@ ModemManager then lists the port as `(ignored)`, or omits it, and never
 opens it. It keeps the primary AT port on interface 2, the control port and the
 data port. The property takes effect when the modem is next probed.
 
-## The lease (`apps/backend/src/modules/modems/free-at-port.ts`)
+## The lease (`free-at-port.ts`)
 
 Before every open, all must hold, or nothing is opened:
 

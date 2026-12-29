@@ -70,7 +70,7 @@ CeraUI/
 | Screen | Before and during a stream |
 | --- | --- |
 | [Live](docs/DEVICE-CONTROLS.md#live) | Choose video and audio, check the destination, then start or stop. Adjust bitrate while live. |
-| [Network](docs/DEVICE-CONTROLS.md#network) | Check link health, configure Wi-Fi and modems, or share a connection. |
+| [Network](docs/DEVICE-CONTROLS.md#network) | Check link and [modem radio health](docs/RADIO-HEALTH.md), configure Wi-Fi and modems, or share a connection. |
 | [Settings](docs/DEVICE-CONTROLS.md#settings) | Manage access, updates, logs and network inputs. |
 
 ### Stream recovery

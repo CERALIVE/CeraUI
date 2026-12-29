@@ -336,7 +336,16 @@ function withConnectionConfig(view: DbusModemView): DbusModemView {
  */
 function withSimIdentity(view: DbusModemView): DbusModemView {
 	if (view.iccid !== undefined) return view;
-	const iccid = getModem(view.runtimeId)?.iccid;
+	const modem = getModem(view.runtimeId);
+	if (!modem || modem.ifname !== view.ifname || view.simPresence === "absent")
+		return view;
+	const evidence = view.simPresenceEvidence;
+	if (
+		evidence?.kind === "sim-object-path" &&
+		modem.sim_object !== evidence.value
+	)
+		return view;
+	const iccid = modem.iccid;
 	if (iccid === undefined || iccid.length === 0) return view;
 	return { ...view, iccid };
 }

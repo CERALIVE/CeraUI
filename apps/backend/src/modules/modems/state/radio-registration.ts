@@ -15,7 +15,44 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import type { DbusRegistrationView } from "../modem-wire-adapters.ts";
 import type { Modem } from "../modems-state.ts";
+
+export function isRoamingRegistration(value: string | undefined): boolean {
+	return (
+		value === "roaming" ||
+		value === "roaming-sms-only" ||
+		value === "roaming-csfb-not-preferred"
+	);
+}
+
+// A status object follows the selected adapter through projection. Keep the
+// source reading off the wire and out of the cache's value comparison.
+const busReads = new WeakMap<object, RadioRegistrationObservation>();
+const registrations = new WeakMap<object, DbusRegistrationView>();
+
+export function noteBusRead(
+	registration: { status: string },
+	capturedAt: number,
+) {
+	busReads.set(registration, { value: registration.status, capturedAt });
+}
+
+export function projectBusRead(
+	registration: DbusRegistrationView,
+	status: object,
+) {
+	registrations.set(status, registration);
+}
+
+export function busSignals(status: object | undefined) {
+	return status && registrations.get(status)?.readings;
+}
+
+export function busRead(status: object | undefined) {
+	const registration = status && registrations.get(status);
+	return registration && busReads.get(registration);
+}
 
 /** The registration state from one successful owner read, and when it was read. */
 export type RadioRegistrationObservation = Readonly<{

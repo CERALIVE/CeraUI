@@ -86,7 +86,13 @@ function statusSignature(modem: Modem): string {
  * committed identity (radio diagnostics) otherwise stay on the old SIM.
  */
 function identitySignature(modem: Modem): string {
-	return JSON.stringify([modem.ifname, modem.iccid ?? null]);
+	return JSON.stringify([
+		modem.ifname,
+		modem.iccid,
+		modem.sim_object,
+		modem.device_identifier,
+		modem.home_network,
+	]);
 }
 
 /**

@@ -1,44 +1,42 @@
 import { realpath } from "node:fs/promises";
 import type { RadioHealth } from "@ceraui/rpc/schemas";
 import { run } from "../../helpers/run.ts";
-import { getUplinkHealthEngine } from "../network/uplink-health/state.ts";
-import { type FreeAtResult, freeAtPorts } from "./free-at-port.ts";
+import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import {
-	getRadioRegistrationObservation,
-	readRadioNas,
-} from "./modem-registration.ts";
+	recentFailedChecks,
+	UPLINK_HEALTH_CONFIG,
+} from "../network/uplink-health/model.ts";
+import { getUplinkHealthEngine } from "../network/uplink-health/state.ts";
+import { getRadioRegistrationObservation } from "./modem-registration.ts";
 import type { WireModemEntry } from "./modem-wire-projection.ts";
 import { getModem } from "./modems-state.ts";
 import {
 	diagnoseRadio,
 	emptyRadio,
 	metric,
-	parseQeng,
-	parseQmiSignal,
 	type RadioEvidence,
 } from "./radio-health.ts";
-
-/** The serving-cell read, on the RM520's released AT port only. */
-const readServingCell = (id: number): Promise<FreeAtResult> =>
-	freeAtPorts.read(id, 'AT+QENG="servingcell"');
+import { busRead, busSignals } from "./state/radio-registration.ts";
 
 const defaults: {
 	enabled: () => Promise<boolean>;
-	readNas: typeof readRadioNas;
-	readServing?: (id: number) => Promise<FreeAtResult>;
+	reading?: (
+		id: number,
+		modem: WireModemEntry,
+		record: RadioHealth,
+	) => Promise<void>;
 	registration: typeof getRadioRegistrationObservation;
 	readText: (path: string) => Promise<string>;
-	realpath: typeof realpath;
+	realpath: (path: string) => Promise<string>;
 	run: typeof run;
 	health: (
 		iface: string,
 	) => ReturnType<ReturnType<typeof getUplinkHealthEngine>["get"]>;
-	modem: typeof getModem;
+	modem: (id: number) => ReturnType<typeof getModem> | undefined;
 } = {
-	readServing: readServingCell,
 	enabled: async () =>
+		!shouldUseMocks() &&
 		!(await Bun.file("/run/ceralive/radio-health-disabled").exists()),
-	readNas: readRadioNas,
 	registration: getRadioRegistrationObservation,
 	readText: (path: string) => Bun.file(path).text(),
 	realpath,
@@ -68,6 +66,8 @@ const previous = new Map<
 		generation: number;
 		bytes: number | null;
 		evidence: RadioEvidence;
+		basis: string;
+		probeExpiry: number | undefined;
 		registration: RegistrationBasis;
 	}
 >();
@@ -107,7 +107,10 @@ type RegistrationObservation = Readonly<{
  */
 type CommittedRadio = Readonly<{
 	key: string;
+	incarnation: string;
 	generation: number;
+	since: number;
+	basis: string;
 	row: RadioRow;
 	registration: RegistrationObservation | undefined;
 	homeNetwork: string | undefined;
@@ -147,28 +150,43 @@ export function commitRadioRoster(
 		seen.add(id);
 		const key = radioIdentity(row);
 		const before = committed.get(id);
-		if (before?.key !== key) {
+		const internal = live.modem(Number(id));
+		const incarnation = physicalIdentity(internal);
+		const retained = before?.key === key && before.incarnation === incarnation;
+		if (!retained) {
 			moved.add(id);
 			if (before) identity.push(id);
 		}
-		const internal = live.modem(Number(id));
 		const same = internal !== undefined && sameIdentity(internal, row);
-		const registration = same ? live.registration(internal) : undefined;
-		const shownBefore =
-			before?.key === key ? shownRegistration(id, now) : undefined;
+		const registration =
+			busRead(row.status) ?? (same ? live.registration(internal) : undefined);
+		const homeNetwork = same ? internal.home_network : undefined;
+		const basis = JSON.stringify([
+			row.registration_rejection,
+			row.packet_service_state,
+			homeNetwork,
+			row.availability_reason,
+		]);
+		const shownBefore = retained ? shownRegistration(id, now) : undefined;
 		committed.set(
 			id,
 			Object.freeze({
 				key,
-				generation: before?.key === key ? before.generation : ++generations,
+				incarnation,
+				generation: retained ? before.generation : ++generations,
+				since: retained ? before.since : now,
+				basis,
 				row: pickRadioRow(row),
 				registration,
-				homeNetwork: same ? internal.home_network : undefined,
+				homeNetwork,
 			}),
 		);
 		// What subscribers see changes with the committed registration: a new
 		// value, or a fresh read where the record showed an expired one.
-		if (before?.key === key && shownRegistration(id, now) !== shownBefore)
+		if (
+			retained &&
+			(before.basis !== basis || shownRegistration(id, now) !== shownBefore)
+		)
 			registrationMoved.push(id);
 	}
 	for (const id of committed.keys())
@@ -244,6 +262,13 @@ function pickRadioRow(row: RadioRow): RadioRow {
 	for (const field of RADIO_ROW_FIELDS)
 		if (row[field] !== undefined) out[field] = row[field];
 	return out as RadioRow;
+}
+
+// SIM object paths and device identifiers are private to this sampler.
+function physicalIdentity(
+	modem: ReturnType<typeof getModem> | undefined,
+): string {
+	return JSON.stringify([modem?.device_identifier, modem?.sim_object]);
 }
 
 /** True while the live modem is the device and SIM the committed row names. */
@@ -338,12 +363,35 @@ function currentRecord(
 	const sampled = previous.get(id);
 	if (!record || generation === undefined || sampled?.generation !== generation)
 		return undefined;
-	const latest = committed.get(id)?.registration;
-	if (sameObservation(latest, sampled.registration.observation)) return record;
-	const registration = freshRegistration(latest, now);
-	if (registration?.value === sampled.registration.used) return record;
+	const snapshot = committed.get(id);
+	if (!snapshot || snapshot.row.availability_reason?.startsWith("mm-"))
+		return undefined;
+	const latest = snapshot.registration;
+	const registration = freshRegistration(
+		sameObservation(latest, sampled.registration.observation)
+			? {
+					value: sampled.registration.used,
+					capturedAt: record.registration.capturedAt,
+				}
+			: latest,
+		now,
+	);
+	const current =
+		registration?.value === sampled.registration.used &&
+		snapshot.basis === sampled.basis &&
+		(sampled.probeExpiry === undefined || now < sampled.probeExpiry);
+	const expiresAt = Math.min(
+		record.capturedAt + 65000,
+		(registration?.capturedAt ?? record.capturedAt) + 65000,
+		current &&
+			record.finding.kind === "data-path" &&
+			sampled.probeExpiry !== undefined
+			? sampled.probeExpiry
+			: Infinity,
+	);
 	return {
 		...record,
+		expiresAt,
 		registration: metric(
 			registration?.value ?? null,
 			"ModemManager 3GPP",
@@ -351,7 +399,7 @@ function currentRecord(
 			"unknown",
 			registration?.capturedAt ?? 0,
 		),
-		finding: emptyRadio(record.capturedAt).finding,
+		finding: current ? record.finding : emptyRadio(record.capturedAt).finding,
 	};
 }
 
@@ -370,7 +418,7 @@ export function getRadioHealth(
 		if (!record) continue;
 		out[id] = structuredClone(
 			now < record.capturedAt || now - record.capturedAt > 65000
-				? { ...emptyRadio(now), timeline: record.timeline }
+				? { ...emptyRadio(0), timeline: record.timeline }
 				: record,
 		);
 	}
@@ -401,6 +449,8 @@ export async function refreshRadioHealth(
 			string,
 			{
 				generation: number;
+				basis: string;
+				probeExpiry: number | undefined;
 				bytes: number | null;
 				registration: RegistrationBasis;
 			}
@@ -453,7 +503,10 @@ export async function refreshRadioHealth(
 			// The previous generation stays: it is what makes the next committed
 			// frame carry the reset to subscribers. Its byte baseline and evidence
 			// do not, so a SIM that comes back starts fresh.
-			if (internal && !sameIdentity(internal, modem)) {
+			if (
+				physicalIdentity(internal) !== snapshot.incarnation ||
+				(internal && !sameIdentity(internal, modem))
+			) {
 				forgetBaseline(id);
 				next[id] = record;
 				continue;
@@ -461,7 +514,9 @@ export async function refreshRadioHealth(
 			// Registration is the observation committed with this row's status.
 			// A later live read may only renew its time, when it agrees: a
 			// different staged value waits for its commit.
-			const live = internal ? deps.registration(internal) : undefined;
+			const live =
+				busRead(modem.status) ??
+				(internal ? deps.registration(internal) : undefined);
 			const observed =
 				live &&
 				snapshot.registration &&
@@ -498,75 +553,48 @@ export async function refreshRadioHealth(
 					cell.provenance.observed_at,
 				);
 			}
-			const nas: Awaited<ReturnType<typeof readRadioNas>> =
-				modem.model === "RM520N-GL"
-					? await deps.readNas(Number(id))
-					: { signal: "", band: "" };
-			Object.assign(record.metrics, parseQmiSignal(nas.signal, now));
-			let servingRaw = "";
-			if (nas.listed && deps.readServing) {
-				const result = await deps.readServing(Number(id));
-				if (result.ok) servingRaw = result.raw;
-				// Never a silent unknown: the fixed reason is part of the field.
-				else
-					record.metrics.servingCell = {
-						...metric(
-							null,
-							result.unavailable
-								? `QENG servingcell · not available: ${result.reason}`
-								: `QENG servingcell · no reading: ${result.reason}`,
-							"",
-							"unknown",
-							result.unavailable ? (result.capturedAt ?? now) : now,
-						),
-						...(result.unavailable ? { reason: "not-available" as const } : {}),
-					};
+			if (deps.reading) await deps.reading(Number(id), modem, record);
+			if (
+				!record.layer.value &&
+				modem.status?.network_type &&
+				modem.status.network_type !== "unknown"
+			) {
+				record.layer = metric(
+					modem.status.network_type,
+					"ModemManager",
+					"radio",
+					"unknown",
+					registration?.capturedAt ?? 0,
+				);
 			}
-			const serving = parseQeng(servingRaw, now);
-			if (serving) {
-				record.layer = serving.layer;
-				record.band = serving.band;
-				Object.assign(record.metrics, serving.metrics);
+			const signalRead = freshRegistration(busRead(modem.status), now);
+			const signals = busSignals(modem.status);
+			if (signalRead && signals) {
+				for (const [key, value] of Object.entries(signals)) {
+					const technology = key.startsWith("lte.") ? "lte" : "nr";
+					record.metrics[key] = metric(
+						value,
+						"ModemManager",
+						key.endsWith(".rsrp") ? "dBm" : "dB",
+						technology,
+						signalRead.capturedAt,
+					);
+				}
 			}
-			if (nas.tx !== undefined)
-				record.metrics.lteTxPower = metric(
-					null,
-					"QMI NAS tx-rx-info",
-					"dBm",
-					"lte",
-					now,
-				);
-			const tx = nas.tx?.match(/Tx power:\s*'?(-?\d+(?:\.\d+)?)\s*dBm/i);
-			if (tx?.[1])
-				record.metrics.lteTxPower = metric(
-					Number(tx[1]),
-					"QMI NAS tx-rx-info",
-					"dBm",
-					"lte",
-					now,
-				);
-			const band = nas.band.match(/Active band:\s*'([^']+)'/);
-			if (band?.[1] && !serving)
-				record.band = metric(
-					band[1],
-					"QMI NAS rf-band-info",
-					"band",
-					band[1].includes("LTE") ? "lte" : "unknown",
-					now,
-				);
 			for (const name of ["rsrp", "rsrq", "snr", "sinr"] as const) {
-				const value = modem.signal_detail?.[name];
 				if (
-					value?.state === "known" &&
-					modem.signal_detail?.quality_recent.state === "known" &&
-					modem.signal_detail.quality_recent.value
+					signals?.[`nr.${name}`] !== undefined ||
+					signals?.[`lte.${name}`] !== undefined
 				)
+					continue;
+				const value = modem.signal_detail?.[name];
+				if (value?.state === "known" && signalRead)
 					record.metrics[`mm.${name}`] = metric(
 						value.value,
 						`ModemManager Signal ${name}`,
 						name === "rsrp" ? "dBm" : "dB",
-						cell?.tech ?? "unknown",
-						now,
+						"unknown",
+						signalRead.capturedAt,
 					);
 			}
 			let bytes: number | null = null;
@@ -611,7 +639,7 @@ export async function refreshRadioHealth(
 							? "disconnect"
 							: undefined;
 					const at = Number(line.__REALTIME_TIMESTAMP) / 1000;
-					if (kind && Number.isFinite(at)) events.push({ at, kind });
+					if (kind && at > lastAt && at <= now) events.push({ at, kind });
 				}
 			record.usb = {
 				available: kernel !== undefined && port !== undefined,
@@ -620,20 +648,34 @@ export async function refreshRadioHealth(
 			// The reads above awaited; a swap staged meanwhile must not be stored
 			// under this snapshot's identity. A committed one is dropped below.
 			const after = deps.modem(Number(id));
-			if ((internal && !after) || (after && !sameIdentity(after, modem))) {
+			if (
+				physicalIdentity(after) !== snapshot.incarnation ||
+				(internal && !after) ||
+				(after && !sameIdentity(after, modem))
+			) {
 				forgetBaseline(id);
 				next[id] = emptyRadio(now);
 				continue;
 			}
+			const failures = recentFailedChecks(
+				deps.health(modem.ifname),
+				snapshot.since,
+				now,
+			);
+			const first = failures[0];
 			samples.set(id, {
 				generation: snapshot.generation,
+				basis: snapshot.basis,
+				probeExpiry:
+					failures.length === 2 && first !== undefined
+						? first + UPLINK_HEALTH_CONFIG.telemetryExpiryMs
+						: undefined,
 				bytes,
 				registration: {
 					observation: snapshot.registration,
 					used: registration?.value,
 				},
 			});
-			const health = deps.health(modem.ifname);
 			const numeric = Object.entries(record.metrics);
 			evidence[id] = {
 				at: now,
@@ -644,9 +686,8 @@ export async function refreshRadioHealth(
 				refused: !!modem.registration_rejection,
 				rejectionCause: modem.registration_rejection?.error,
 				granted: modem.packet_service_state === "attached",
-				failedProbes:
-					health?.reason === "probe_failed" ? health.probes.failures : 0,
-				probeAt: health?.signals.activeAt,
+				failedProbes: failures.length,
+				probeAt: failures.at(-1),
 				rsrp:
 					numeric.find(
 						([key, m]) =>
@@ -683,18 +724,23 @@ export async function refreshRadioHealth(
 			const neighbours = Object.fromEntries(
 				Object.entries(evidence).filter(([other]) => other !== id),
 			);
-			record.finding = diagnoseRadio(
-				current,
-				sameGeneration ? before?.evidence : undefined,
-				neighbours,
-			);
+			const latest = committed.get(id);
+			if (
+				latest?.basis === sample.basis &&
+				latest.registration?.value === sample.registration.used
+			)
+				record.finding = diagnoseRadio(
+					current,
+					sameGeneration ? before?.evidence : undefined,
+					neighbours,
+				);
 			record.neighbours = Object.keys(next)
 				.filter((other) => other !== id)
 				.map((other) => ({
 					id: other,
 					band: next[other]?.band ?? emptyRadio(now).band,
 					transmitting: neighbours[other]?.transmitting ?? "unknown",
-					source: "interface tx_bytes delta; zero payload is not radio silence",
+					source: "tx_bytes",
 					capturedAt: now,
 				}));
 			record.timeline = [
@@ -715,6 +761,17 @@ export async function refreshRadioHealth(
 					},
 				},
 			].slice(-120);
+			if (sameGeneration) {
+				// An event can precede the first retained poll that reported it.
+				const previousRecord = records[id];
+				const cutoff =
+					previousRecord?.timeline.length === 120
+						? (previousRecord.timeline[0]?.at ?? 0)
+						: 0;
+				const older =
+					previousRecord?.usb.events.filter((event) => event.at > cutoff) ?? [];
+				record.usb.events = [...older, ...record.usb.events].slice(-128);
+			}
 			previous.set(id, { ...sample, evidence: current });
 		}
 		for (const id of previous.keys()) if (!next[id]) previous.delete(id);
