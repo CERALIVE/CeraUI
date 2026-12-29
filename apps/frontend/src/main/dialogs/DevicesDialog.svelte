@@ -17,5 +17,5 @@ let { open = $bindable(false) }: { open?: boolean } = $props();
 	icon={Usb}
 	title={m['network.devices.title']()}
 >
-	<DevicesPage wire={getStatus()?.usb_devices} />
+	<DevicesPage wire={getStatus()?.usb_devices} events={getStatus()?.usb_events} />
 </AppDialog>

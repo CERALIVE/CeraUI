@@ -1,15 +1,16 @@
 <script lang="ts">
 import { m, resolveMessageKey } from '@ceraui/i18n/svelte';
-import type { UsbDevicesWire } from '@ceraui/rpc/schemas';
+import type { UsbDevicesWire, UsbEventsWire } from '@ceraui/rpc/schemas';
 import { ChevronDown, ChevronRight, Info, Usb } from '@lucide/svelte';
 
 import { Button } from '$lib/components/ui/button';
 import { getModems } from '$lib/rpc/subscriptions.svelte';
+import DeviceHistory from './DeviceHistory.svelte';
 import { deviceCarriers } from './device-carriers';
 import { deviceSummary } from './device-counts';
 import { type DeviceRow, devicesPageModel } from './devices-model';
 
-const { wire }: { wire: UsbDevicesWire | undefined } = $props();
+const { wire, events }: { wire: UsbDevicesWire | undefined; events?: UsbEventsWire | undefined } = $props();
 const uid = $props.id();
 const page = $derived(devicesPageModel(wire));
 const carriers = $derived(wire?.status === 'ok' ? deviceCarriers(wire.nodes, getModems(true)) : undefined);
@@ -254,5 +255,8 @@ function speedText(speed: DeviceRow['speedClass'], context: 'connected' | 'speed
 				</div>
 			{/each}
 		</section>
+	{/if}
+	{#if events}
+		<DeviceHistory {events} />
 	{/if}
 </div>

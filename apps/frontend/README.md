@@ -177,6 +177,12 @@ Signed-in local users and their screenshots can see full product and
 carrier names, including serial-like text or MAC addresses in them.
 Render names as isolated text. The USB tree stays off both remote transports.
 
+Recent changes shows local `usb_events` independently of the current tree.
+It lists the last time and count for each port, device kind and change
+since CeraUI started. The newest group comes first. A warning explains
+when brief dropouts cannot be recorded. Copy history copies the visible
+history, not the device inventory. Older backends omit the panel.
+
 **System Logs Storage [EXISTS, unreleased].** The Storage region owns its RPC
 reads, explicit retention Save, and confirmed raw-log/event cleanup. Unknown
 usage and device ceilings remain unknown; cleanup reports observed results.
