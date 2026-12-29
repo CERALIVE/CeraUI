@@ -56,6 +56,59 @@ const WIRE: UsbDevicesWire = {
 const modemDetails = "Details for \u2068RM520N-GL\u2069";
 
 describe("Devices page", () => {
+	it("distinguishes identical children on opposite sides of a paired hub", () => {
+		const modem = WIRE.nodes[1];
+		if (!modem) throw new Error("missing modem");
+		const nodes = (["usb2", "usb3"] as const).flatMap((side) => {
+			const hub = {
+				...modem,
+				key: `hub-${side}`,
+				parentKey: side,
+				kind: "hub" as const,
+				path: null,
+				portPath: "1",
+				product: null,
+				basicName: "USB 0-1 (fc400000.usb)",
+				rootSpeedClass: side,
+				speedClass: side,
+			};
+			return [
+				{
+					...hub,
+					key: side,
+					parentKey: null,
+					scope: "root" as const,
+					portPath: null,
+				},
+				hub,
+				{
+					...modem,
+					key: `child-${side}`,
+					parentKey: hub.key,
+					socketKey: "A3-bot>hub.2",
+					scope: "hub-port" as const,
+					portPath: "1.2",
+					path: null,
+					basicName: "USB 0-1.2 (fc400000.usb)",
+					side,
+					rootSpeedClass: side,
+					speedClass: "unknown" as const,
+				},
+			];
+		});
+		const view = render(DevicesPage, { props: { wire: { ...WIRE, nodes } } });
+		expect(view.getAllByTestId("device-row")).toHaveLength(3);
+		for (const side of ["USB 2 side", "USB 3 side"]) {
+			const button = view.getByRole("button", {
+				name: `${modemDetails} · ${side}`,
+				description: `Port USB 0-1 (fc400000.usb) USB 0-1.2 ${side} Modem RM520N-GL`,
+			});
+			expect(view.getByText(side).closest("[data-testid=device-row]")).toBe(
+				button.closest("[data-testid=device-row]"),
+			);
+		}
+	});
+
 	it.each([
 		["2c7c", null],
 		[null, "0801"],

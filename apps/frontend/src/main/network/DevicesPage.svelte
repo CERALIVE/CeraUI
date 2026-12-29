@@ -112,7 +112,8 @@ function speedText(speed: DeviceRow['speedClass'], context: 'connected' | 'speed
 						{const toggleable = $derived(row.state !== 'empty')}
 						{const carrier = $derived(carriers?.get(row.key))}
 						{const kind = $derived(kindLabel(row))}
-						{const details = $derived(detailsLabel(row.product ?? kind))}
+						{const side = $derived(row.side === 'usb2' ? m['network.devices.usb2Side']() : row.side === 'usb3' ? m['network.devices.usb3Side']() : '')}
+						{const details = $derived(detailsLabel(row.product ?? kind) + (side ? ` · ${side}` : ''))}
 						<div
 							class="relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 py-2.5 pe-2"
 							style:padding-inline-start={indent(row.depth)}
@@ -160,6 +161,7 @@ function speedText(speed: DeviceRow['speedClass'], context: 'connected' | 'speed
 									{#if row.place && (row.depth > 0 || row.scope === 'hub-port')}
 										<bdi dir="ltr" class="text-muted-foreground font-mono text-xs font-normal">{row.place}</bdi>
 									{/if}
+									{#if side}<bdi class="text-muted-foreground text-xs font-normal">{side}</bdi>{/if}
 									<span>{kind}</span>
 									{#if carrier}
 										<bdi>{carrier}</bdi>
