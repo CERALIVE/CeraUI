@@ -1187,6 +1187,7 @@
 	"network.deviceCount.devices": "أجهزة",
 	"network.deviceCount.modem": "مودم",
 	"network.deviceCount.modems": "مودمات",
+	"network.devices.temporaryPort": "قد تتغير التسمية بعد إعادة التشغيل:",
 	"network.devices.usb2Side": "جانب USB 2",
 	"network.devices.usb3Side": "جانب USB 3",
 	"network.devices.unmapped": "لم تُحدَّد مواقع المنافذ على هذه اللوحة بعد. قد تظهر هنا أيضًا أجهزة مدمجة.",

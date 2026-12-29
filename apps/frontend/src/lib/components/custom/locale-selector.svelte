@@ -47,17 +47,18 @@ const handleLocaleChange = (value: LocaleCode) => {
 	</DropdownMenu.Trigger>
 
 	<DropdownMenu.Content
-		class="bg-card w-60 rounded-xl border p-1.5 shadow-xl"
+		class="bg-card flex max-h-[var(--bits-dropdown-menu-content-available-height)] w-60 flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
 		align="end"
+		collisionPadding={1}
 		strategy="fixed"
 	>
-		<div class="px-2 py-1.5">
+		<div class="shrink-0 px-2 py-1.5">
 			<h4 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 				{m['locale.selectLanguage']()}
 			</h4>
 		</div>
 
-		<div class="max-h-[min(60vh,22rem)] overflow-y-auto pe-0.5">
+		<div class="min-h-0 max-h-[min(60vh,22rem)] overflow-y-auto pe-0.5">
 			{#each LOCALES as localeOption (localeOption.code)}
 				{const isActive = $derived(selectedLocale === localeOption.code)}
 				<DropdownMenu.Item

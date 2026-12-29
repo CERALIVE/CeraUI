@@ -35,6 +35,7 @@
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import {
+	type BoardPort,
 	type BoardProfile,
 	boardProfiles,
 	type PortPath,
@@ -98,8 +99,10 @@ const INTERFACE_NAME = /:\d+\.\d+$/;
 const DEVICE_NAME = /^usb\d+$|^\d+-\d+(?:\.\d+)*$/;
 const ENDPOINT_NAME = /^[A-Za-z][A-Za-z0-9._-]{0,15}$/;
 const DRIVER_NAME = /^[a-z0-9_]+$/;
-const PCI_CONTROLLER =
-	/([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])(?=\/usb\d+(?:\/|$))/;
+const PCI_CONTROLLER = /^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$/i;
+const MMIO_HOST = /^[0-9a-f]{4,10}\.(?:[xeou]hci|dwc[23]|musb)(?:-hcd)?$/i;
+const AUTO_HOST = /^xhci-hcd\.\d{1,6}\.auto$/i;
+const XHCI_WRAPPER = /^xhci-hcd\.\d{1,6}(?:\.auto)?$/i;
 
 export type UsbTreeNode = {
 	/**
@@ -170,7 +173,11 @@ export function usbDevicePath(root: string, device: string): string | null {
 	const path = `/${relative(root, device)}`;
 	if (!path.startsWith("/sys/devices/") && !path.startsWith("/devices/"))
 		return null;
-	return canonicalModemIdPath(path) ?? null;
+	// The modem helper passes unconvertible paths through verbatim.
+	const id = canonicalModemIdPath(path);
+	if (!id) return null;
+	const host = /^(?:platform|pci)-([^/]+)-usb-0:\d+(?:\.\d+)*$/.exec(id)?.[1];
+	return host && (safeHost(host) || AUTO_HOST.test(host)) ? id : null;
 }
 
 function basicName({ controller, port }: PortPath): string {
@@ -216,53 +223,62 @@ export async function readUsbTree(
 		draft,
 		rootSpeedClass: rootSpeedClass(draft, byName),
 	}));
-	const preferred = withSpeed.map((item) => ({
-		...item,
-		key: nodeKey(
-			controllerIdentity(item.draft),
-			item.rootSpeedClass,
-			item.draft.portPath,
-		),
-	}));
-	const seen = new Map<string, number>();
-	for (const item of preferred) {
-		seen.set(item.key, (seen.get(item.key) ?? 0) + 1);
+	// A shortened host label must not collapse two buses on the same side.
+	const buses = new Map<string, string>();
+	const collisions = new Set<string>();
+	for (const { draft, rootSpeedClass } of withSpeed) {
+		const bus = busNumber(draft.kernelName);
+		if (!bus) continue;
+		const side = `${draft.identity}:${rootSpeedClass}`;
+		if (buses.has(side) && buses.get(side) !== bus)
+			collisions.add(draft.identity);
+		buses.set(side, bus);
 	}
-	const keyByKernel = new Map<string, string>();
-	for (const item of preferred) {
-		const unique = (seen.get(item.key) ?? 0) === 1;
-		const key = unique ? item.key : `${item.key}:${item.draft.kernelName}`;
-		keyByKernel.set(item.draft.kernelName, key);
+	for (const draft of drafts) {
+		if (collisions.has(draft.identity))
+			draft.identity = `bus${busNumber(draft.kernelName)}`;
 	}
+	const keyByKernel = new Map<string, string>(
+		withSpeed.map(({ draft, rootSpeedClass }) => [
+			draft.kernelName,
+			nodeKey(draft.identity, rootSpeedClass, draft.portPath),
+		]),
+	);
 	const sides = new Map<string, Set<UsbLinkClass>>();
 	for (const draft of drafts) {
 		if (draft.portPath !== null) continue;
-		const controller = controllerIdentity(draft);
+		const controller = draft.identity;
 		const speeds = sides.get(controller) ?? new Set<UsbLinkClass>();
 		speeds.add(draft.speedClass);
 		sides.set(controller, speeds);
 	}
 
+	const topology = await resolvePorts(devicesDir, byName, profile);
+	for (const socket of profile?.ports ?? []) {
+		if (socket.paths.some((path) => collisions.has(path.controller)))
+			topology.hideEmpty.add(socket.id);
+	}
 	const nodes = new Map<string, MutableNode>();
-	for (const item of preferred) {
+	const detached = new Map<string, MutableNode[]>();
+	for (const item of withSpeed) {
 		const key = keyByKernel.get(item.draft.kernelName);
 		if (key === undefined) continue;
 		const parentKernel = parentKernelName(item.draft.kernelName);
 		const parentKey =
 			parentKernel === null ? null : (keyByKernel.get(parentKernel) ?? null);
-		const speeds = sides.get(controllerIdentity(item.draft));
+		const speeds = sides.get(item.draft.identity);
 		const dual = speeds?.has("usb2") === true && speeds.has("usb3");
-		const { port, socketKey } = await placement(
+		const speed = item.rootSpeedClass;
+		const side = dual && (speed === "usb2" || speed === "usb3") ? speed : null;
+		const { port, socketKey } = placement(
 			item.draft,
 			key,
-			item.rootSpeedClass,
-			dual,
-			profile,
-			devicesDir,
-			byName,
+			speed,
+			side,
+			topology,
 			keyByKernel,
 		);
-		nodes.set(key, {
+		const node: MutableNode = {
 			key,
 			parentKey,
 			kernelName: item.draft.kernelName,
@@ -288,7 +304,24 @@ export async function readUsbTree(
 			socketKey,
 			presence: "present",
 			children: [],
-		});
+		};
+		nodes.set(key, node);
+		const { identity, portPath } = item.draft;
+		if (parentKey === null && port.scope === "hub-port" && portPath) {
+			const branches = detached.get(socketKey) ?? [];
+			branches.push({
+				...node,
+				socketKey: key,
+				port: genericPort(identity, portPath, side),
+			});
+			detached.set(socketKey, branches);
+		}
+	}
+
+	// Keep unique mapped suffixes. Equal suffixes alone cannot pair hub outlets.
+	for (const branches of detached.values()) {
+		if (branches.length < 2) continue;
+		for (const branch of branches) nodes.set(branch.key, branch);
 	}
 
 	const roots: UsbTreeNode[] = [];
@@ -298,22 +331,13 @@ export async function readUsbTree(
 		if (parent) parent.children.push(node);
 		else roots.push(node);
 	}
-	if (profile) {
-		const occupied = new Set(
-			drafts.map((draft) => `${draft.controller}:${draft.portPath}`),
-		);
-		const mapped = new Set(
-			[...nodes.values()]
-				.filter((n) => n.port.scope === "socket")
-				.map((n) => n.socketKey),
-		);
-		roots.push(...undetectedSockets(profile, occupied, mapped));
-	}
+	if (profile) roots.push(...undetectedSockets(profile, topology.hideEmpty));
 	sortNodes(roots);
 	return { board, status: "ok", roots };
 }
 
 type Draft = {
+	identity: string;
 	path: string | null;
 	kernelName: string;
 	controller: string | null;
@@ -402,7 +426,7 @@ async function readDevice(
 	return {
 		kernelName,
 		path: kernelName.startsWith("usb") ? null : usbDevicePath(root, devicePath),
-		controller: controllerOf(relative(root, devicePath)),
+		...controllerOf(relative(root, devicePath), kernelName),
 		portPath: portPathOf(kernelName),
 		speedMbps,
 		speedClass: linkClass(speedMbps),
@@ -581,41 +605,51 @@ async function readMaybe(
 	}
 }
 
-function controllerOf(devicePath: string): string | null {
-	const lower = devicePath.toLowerCase();
-	const platform = lower.match(/(?:^|\/)([0-9a-f]+\.usb)(?=\/|$)/);
-	if (platform?.[1]) return platform[1];
-	return lower.match(PCI_CONTROLLER)?.[1] ?? null;
+function safeHost(host: string): boolean {
+	return (
+		PCI_CONTROLLER.test(host) ||
+		/^[0-9a-f]{1,10}\.usb$/i.test(host) ||
+		MMIO_HOST.test(host)
+	);
 }
 
-/**
- * The controller address, or the bus number when the path names no
- * controller the reader knows, so two such buses never share a socket.
- */
-function controllerIdentity(draft: {
-	readonly controller: string | null;
-	readonly kernelName: string;
-}): string {
-	if (draft.controller !== null) return draft.controller;
-	const bus = busNumber(draft.kernelName);
-	return bus === null ? "unknown" : `bus${bus}`;
+function controllerOf(devicePath: string, kernelName: string) {
+	const lower = devicePath.toLowerCase();
+	const platform = lower.match(/(?:^|\/)([0-9a-f]{1,10}\.usb)(?=\/|$)/)?.[1];
+	const parts = lower.split("/");
+	const root = parts.lastIndexOf(`usb${busNumber(kernelName)}`);
+	const host = parts[root - 1] ?? "";
+	// The numbered xHCI driver is not a persistent host identity.
+	const parent = XHCI_WRAPPER.test(host) ? (parts[root - 2] ?? "") : host;
+	const controller = platform ?? (PCI_CONTROLLER.test(parent) ? parent : null);
+	if (controller) return { controller, identity: controller };
+
+	// Only export a bounded address or instance number, never the driver prefix.
+	const instance = /(?:^|[_-])hcd[._-]?(\d{1,6})$/.exec(parent)?.[1];
+	if (MMIO_HOST.test(parent)) return { controller, identity: parent };
+	if (instance && !XHCI_WRAPPER.test(parent))
+		return { controller, identity: `hcd${instance}` };
+	return { controller, identity: `bus${busNumber(kernelName)}` };
+}
+
+function genericNameKey(identity: string): string | null {
+	return /^bus\d+$/.test(identity) ? "network.devices.temporaryPort" : null;
 }
 
 function undetectedSockets(
 	profile: BoardProfile,
-	occupied: ReadonlySet<string>,
-	mapped: ReadonlySet<string>,
+	hideEmpty: ReadonlySet<string>,
 ): UsbTreeNode[] {
 	const found: UsbTreeNode[] = [];
 	for (const socket of profile.ports) {
 		if (
 			socket.place !== "socket" ||
 			!socket.nameKey ||
-			mapped.has(socket.id) ||
-			socket.paths.some((path) => socketOccupied(occupied, path))
+			hideEmpty.has(socket.id)
 		)
 			continue;
 		const spec = socket.paths[0];
+		const side = spec.rootSide ? `${spec.rootSide}:` : "";
 		const port: UsbPortPlacement = {
 			scope: "socket",
 			nameKey: socket.nameKey,
@@ -623,7 +657,7 @@ function undetectedSockets(
 			side: null,
 		};
 		found.push({
-			key: `${spec.controller}:nothing-detected:${spec.port}`,
+			key: `${spec.controller}:${side}nothing-detected:${spec.port}`,
 			parentKey: null,
 			kernelName: spec.controller,
 			controller: spec.controller,
@@ -653,126 +687,198 @@ function undetectedSockets(
 	return found;
 }
 
-function socketOccupied(
-	occupied: ReadonlySet<string>,
-	spec: PortPath,
-): boolean {
-	const exact = `${spec.controller}:${spec.port}`;
-	for (const key of occupied) {
-		if (key === exact || key.startsWith(`${exact}.`)) return true;
-	}
-	return false;
+type RootPort = {
+	readonly root: Draft;
+	readonly port: string;
+	readonly name: string;
+};
+
+function rootPort(root: Draft, number: string): RootPort {
+	const port = number.split(".")[0] ?? number;
+	return { root, port, name: `${root.kernelName.slice(3)}-${port}` };
 }
 
-async function placement(
+function opposite(a: UsbLinkClass, b: UsbLinkClass): boolean {
+	return (a === "usb2" && b === "usb3") || (a === "usb3" && b === "usb2");
+}
+
+// Probe occupied branches and declared ports, including both vacant roots.
+async function resolvePorts(
+	devicesDir: string,
+	byName: ReadonlyMap<string, Draft>,
+	profile: BoardProfile | undefined,
+) {
+	const candidates = new Map<string, RootPort>();
+	const roots = [...byName.values()].filter((d) => d.portPath === null);
+	const paths = profile?.ports.flatMap((socket) => socket.paths) ?? [];
+	function add(root: Draft, number: string) {
+		const end = rootPort(root, number);
+		candidates.set(end.name, end);
+	}
+	for (const root of roots) {
+		for (const path of paths) {
+			if (path.controller === root.identity) add(root, path.port);
+		}
+	}
+	for (const draft of byName.values()) {
+		if (!draft.portPath) continue;
+		const root = byName.get(`usb${busNumber(draft.kernelName)}`);
+		if (root && root.identity === draft.identity) add(root, draft.portPath);
+	}
+
+	// Reciprocal links can show a conflict even when speeds cannot prove a pair.
+	const links = new Map<string, string>();
+	const peers = new Map<string, RootPort>();
+	for (const end of candidates.values()) {
+		if (links.has(end.name)) continue;
+		const link = await reciprocalRootPeer(
+			devicesDir,
+			end.root.kernelName,
+			end.port,
+		);
+		if (!link) continue;
+		const target = `${link.bus}-${link.port}`;
+		if (links.has(target)) continue;
+		links.set(end.name, target);
+		links.set(target, end.name);
+		const other = byName.get(`usb${link.bus}`);
+		if (!other || !opposite(end.root.speedClass, other.speedClass)) continue;
+		const peer = rootPort(other, link.port);
+		peers.set(end.name, peer);
+		peers.set(peer.name, end);
+	}
+
+	const hideEmpty = new Set<string>();
+	const claims: { socket: BoardPort; path: PortPath; rootName?: string }[] = [];
+	for (const socket of profile?.ports ?? []) {
+		for (const path of socket.paths) {
+			const linked = roots
+				.filter((root) => root.identity === path.controller)
+				.map((root) => rootPort(root, path.port))
+				.filter((end) => links.has(end.name));
+			if (linked.some((end) => !peers.has(end.name))) hideEmpty.add(socket.id);
+			const first = linked[0];
+			if (path.rootSide || !first) {
+				claims.push({ socket, path });
+				continue;
+			}
+			// Two different pairs can both have a port 4 on this controller.
+			const target = links.get(first.name);
+			if (linked.some((end) => end !== first && end.name !== target)) {
+				hideEmpty.add(socket.id);
+				continue;
+			}
+			// A unique link identifies the direct root even without a speed.
+			if (linked.length === 1)
+				claims.push({ socket, path, rootName: first.root.kernelName });
+			else claims.push({ socket, path });
+		}
+	}
+
+	function owner(device: Draft, port: string, speed: UsbLinkClass) {
+		let match: BoardPort | undefined;
+		for (const { socket, path, rootName } of claims) {
+			if (path.controller !== device.identity || path.port !== port) continue;
+			if (rootName && rootName !== rootKernelName(device.kernelName)) continue;
+			if (path.rootSide && speed !== "unknown" && path.rootSide !== speed)
+				continue;
+			hideEmpty.add(socket.id);
+			if (path.rootSide && speed === "unknown") continue;
+			match = socket;
+		}
+		return match;
+	}
+	// A missing hub can still have enumerated children. Their root is occupied,
+	// but its companion cannot tell us where those children are wired.
+	for (const draft of byName.values()) {
+		if (!draft.portPath?.includes(".")) continue;
+		const root = byName.get(`usb${busNumber(draft.kernelName)}`);
+		if (!root || root.identity !== draft.identity) continue;
+		const end = rootPort(root, draft.portPath);
+		if (byName.has(end.name)) continue;
+		const peer = peers.get(end.name);
+		if (peer && !owner(root, end.port, root.speedClass))
+			owner(peer.root, peer.port, peer.root.speedClass);
+	}
+	return { peers, owner, hideEmpty };
+}
+
+function placement(
 	draft: Draft,
 	nodeKey: string,
 	speed: UsbLinkClass,
-	dual: boolean,
-	profile: BoardProfile | undefined,
-	devicesDir: string,
-	byName: Map<string, Draft>,
+	side: UsbPortPlacement["side"],
+	{ peers, owner }: Awaited<ReturnType<typeof resolvePorts>>,
 	keyByKernel: ReadonlyMap<string, string>,
-): Promise<{ socketKey: string; port: UsbPortPlacement }> {
-	const controller = controllerIdentity(draft);
+): { socketKey: string; port: UsbPortPlacement } {
+	const controller = draft.identity;
 	const number = draft.portPath;
 	if (number === null)
 		return {
 			socketKey: `${controller}:root`,
 			port: { scope: "root", basicName: controller, nameKey: null, side: null },
 		};
-	// Search ancestors nearest first so an external socket below an internal hub wins.
+	// Only the root port itself can inherit a peer's address or board mapping.
+	const candidate = peers.get(draft.kernelName);
+	const peer =
+		candidate && opposite(speed, candidate.root.speedClass) ? candidate : null;
 	let ancestor = number;
-	while (profile && ancestor) {
-		const socket = profile.ports.find((entry) =>
-			entry.paths.some(
-				(path) => path.controller === controller && path.port === ancestor,
-			),
-		);
+	while (ancestor) {
+		let socket = owner(draft, ancestor, speed);
+		if (!socket && peer) {
+			const companion = owner(peer.root, peer.port, peer.root.speedClass);
+			if (companion?.place === "socket") socket = companion;
+		}
 		if (socket) {
 			const suffix = number.slice(ancestor.length);
 			// A built-in hub says nothing about its unlisted downstream ports.
 			if (suffix && socket.place === "built-in") break;
-			const first = socket.paths[0];
+			const path = suffix ? { controller, port: number } : socket.paths[0];
 			return {
 				socketKey: socket.id + suffix.replaceAll(".", ">hub."),
 				port: {
 					scope: suffix ? "hub-port" : socket.place,
-					side: null,
+					side: suffix ? side : null,
 					nameKey: suffix ? null : (socket.nameKey ?? null),
-					basicName: basicName({
-						controller: first.controller,
-						port: first.port + suffix,
-					}),
+					basicName: basicName(path),
 				},
 			};
 		}
 		ancestor = ancestor.slice(0, Math.max(0, ancestor.lastIndexOf(".")));
 	}
-	const rootName = rootKernelName(draft.kernelName);
-	const rootPort = number.split(".")[0] ?? number;
-	const peer =
-		rootName && (speed === "usb2" || speed === "usb3")
-			? await reciprocalRootPeer(devicesDir, rootName, rootPort)
-			: null;
-	const other = peer ? byName.get(`usb${peer.bus}`) : undefined;
-	if (
-		peer &&
-		other &&
-		((speed === "usb2" && other.speedClass === "usb3") ||
-			(speed === "usb3" && other.speedClass === "usb2"))
-	) {
-		// A root peer proves the socket, not the wiring of any downstream hub.
-		const companion =
-			number === rootPort &&
-			profile?.ports.find(
-				(entry) =>
-					entry.place === "socket" &&
-					entry.paths.some(
-						(path) =>
-							path.controller === other.controller && path.port === peer.port,
-					),
-			);
-		if (companion) {
-			return {
-				socketKey: companion.id,
-				port: {
-					scope: "socket",
-					side: null,
-					nameKey: companion.nameKey ?? null,
-					basicName: basicName(companion.paths[0]),
-				},
-			};
-		}
-		const address = speed === "usb2" ? controller : controllerIdentity(other);
-		const port =
-			speed === "usb2" ? number : peer.port + number.slice(rootPort.length);
-		const peerKey =
-			number === rootPort
-				? keyByKernel.get(`${peer.bus}-${peer.port}`)
-				: undefined;
+	if (peer) {
+		const address = speed === "usb2" ? controller : peer.root.identity;
+		const port = speed === "usb2" ? number : peer.port;
+		const peerKey = keyByKernel.get(peer.name);
 		return {
 			socketKey: `${address}:${port}`,
 			port: {
 				...(peerKey === undefined ? {} : { peerKey }),
 				scope: "generic",
 				basicName: basicName({ controller: address, port }),
-				nameKey: null,
+				nameKey: genericNameKey(address),
 				side: null,
 			},
 		};
 	}
-	const side = dual && (speed === "usb2" || speed === "usb3") ? speed : null;
 	return {
 		// A missing root cannot prove either a side or a pairing.
 		socketKey:
 			side || speed === "unknown" ? nodeKey : `${controller}:${number}`,
-		port: {
-			scope: "generic",
-			basicName: basicName({ controller, port: number }),
-			nameKey: null,
-			side,
-		},
+		port: genericPort(controller, number, side),
+	};
+}
+
+function genericPort(
+	controller: string,
+	port: string,
+	side: UsbPortPlacement["side"],
+): UsbPortPlacement {
+	return {
+		scope: "generic",
+		basicName: basicName({ controller, port }),
+		nameKey: genericNameKey(controller),
+		side,
 	};
 }
 
@@ -844,9 +950,7 @@ function rootSpeedClass(
 ): UsbLinkClass {
 	const rootName = rootKernelName(draft.kernelName);
 	const root = rootName ? byName.get(rootName) : undefined;
-	return root && root.controller === draft.controller
-		? root.speedClass
-		: "unknown";
+	return root && root.identity === draft.identity ? root.speedClass : "unknown";
 }
 
 function nodeKey(

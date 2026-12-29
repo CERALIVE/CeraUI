@@ -276,6 +276,10 @@ It reads `USB_DEVICE_ATTRIBUTE_ALLOWLIST` on devices and
 changed snapshots to local clients. `projectRemoteStatus` removes the tree
 for the gateway relay and the legacy remote socket. A signed-in browser gets
 the latest published snapshot. Until then, the dialog shows that it is checking.
+After a successful login reply, the backend sends stream state first.
+If it cannot build the initial inventory, it sends only the cached
+`usb_devices` status to that signed-in client, if available. This includes
+an unavailable snapshot. It logs the error without a second login reply.
 The mock backend uses a synthetic tree, not the host USB bus. To exercise
 the reader with a synthetic sysfs fixture instead,
 `CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
@@ -287,9 +291,22 @@ profile. No boards have verified idle captures yet. Reciprocal kernel
 peers on opposite roots use the mapped socket even if only its unlisted
 half is occupied. Explicit mappings take precedence. Without a mapping,
 reciprocal peers use the USB 2 address.
-Unpaired sides stay distinct. A missing root leaves the root speed unknown,
-regardless of the speed negotiated by a device. The device path uses the
-same canonical form as modem identity and never includes the fixture root.
+Without a board mapping or reciprocal peers, same-numbered ports on
+opposite roots stay separate. An explicit board path without `rootSide`
+covers both matching sides unless peer evidence contradicts it.
+
+If the same root port number belongs to different companion pairs, use
+`PortPath.rootSide` to select the pair. Without it, keep ambiguous paths
+generic, including paths behind hubs. Keep the pairs separate and omit
+the ambiguous empty socket. A root peer proves only the socket, not how
+ports behind a hub are wired.
+
+A missing root leaves the root speed unknown,
+regardless of the speed negotiated by a device. The reader derives labels
+from recognized controller addresses or host instance numbers in the
+sysfs ancestry. Unknown or conflicting labels fall back to temporary bus
+numbers. Raw paths stay private. The device path uses the canonical modem
+format only for recognized hosts. Otherwise it is null.
 
 Video class `0e` on any interface identifies a camera even under `usbfs`.
 Each walk matches visible network names against the current router markers

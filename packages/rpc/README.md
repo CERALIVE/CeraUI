@@ -10,15 +10,26 @@ frontend.
 `@ceraui/rpc/boards` exports the USB profile types and an empty registry.
 For a verified board, default-export one data-only `BoardProfile` from
 `src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
-unique port IDs and non-overlapping controller and port pairs. Put the
-stable display path first. Add a JSON array of captured `controller:port` strings under
-`apps/backend/src/tests/fixtures/usb-captures/<compatible>.json`. Check each socket
+unique port IDs and non-overlapping paths. Put the stable display path first.
+An unqualified board path reserves both sides and cannot overlap a
+qualified path. It covers matching port numbers on both roots unless
+peer evidence contradicts it. If the same controller and root port number
+refer to different companion pairs, set `PortPath.rootSide` to `usb2` or
+`usb3` on each affected path, including downstream paths. Otherwise,
+leave ambiguous paths generic. A root peer does not prove hub wiring.
+
+Store a JSON array of capture strings in
+`apps/backend/src/tests/fixtures/usb-captures/<compatible>.json`.
+Use `controller:port` for an unqualified path. Each qualified path needs
+its own `controller:usb2:port` or `controller:usb3:port` record. A bare
+`controller:port` does not prove either side. Check each socket
 before assigning a translated `nameKey`. Synthetic test profiles do not
 establish hardware mappings.
 
 The strict local snapshot carries a nullable board title and excludes
-interface names and streaming link IDs. Each device has
-its own `path`; root hubs and empty placeholders have none. `socketKey`
+interface names and streaming link IDs. A device's `path` is its safe canonical
+modem path or null, never a raw sysfs path. Root hubs and empty placeholders
+have no path. `socketKey`
 groups paths, `basicName` labels the group and `side` distinguishes
 unpaired paths on a dual-root controller. Never join on display text.
 `peerKey` optionally identifies the device at the kernel companion root

@@ -1040,6 +1040,7 @@
 	"network.deviceCount.devices": "장치",
 	"network.deviceCount.modem": "모뎀",
 	"network.deviceCount.modems": "모뎀",
+	"network.devices.temporaryPort": "재시작 후 바뀔 수 있는 표시 이름:",
 	"network.devices.usb2Side": "USB 2 쪽",
 	"network.devices.usb3Side": "USB 3 쪽",
 	"network.devices.unmapped": "이 보드의 포트 위치는 아직 확인되지 않았습니다. 내장 장치도 여기에 표시될 수 있습니다.",

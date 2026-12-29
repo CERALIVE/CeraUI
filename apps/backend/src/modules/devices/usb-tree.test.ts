@@ -907,35 +907,229 @@ describe("sysfs fixtures", () => {
 		expect(nodeNamed(rock, "2-1").kind).toBe("other");
 	});
 
-	it("keeps buses apart when the path names no known controller", async () => {
-		const tree = await withTree(
+	for (const [a, b, firstIndex, secondIndex] of [
+		["1", "2", "0", "0"],
+		["9", "5", "12", "6"],
+	] as const) {
+		it(`keeps unknown controllers distinct and stable on buses ${a} and ${b}`, async () => {
+			const disk = (bus: string, controller: string, xhciIndex: string) => [
+				{ ...rootHub(`usb${bus}`, controller, "480"), xhciIndex },
+				{
+					name: `${bus}-1`,
+					controller,
+					xhciIndex,
+					speed: "480",
+					product: "USB disk",
+				},
+			];
+			const tree = await withTree(
+				[
+					...disk(a, "dummy_hcd.0", firstIndex),
+					...disk(b, "dummy_hcd.1", secondIndex),
+				],
+				"detect",
+			);
+			const first = nodeNamed(tree, `${a}-1`);
+			const second = nodeNamed(tree, `${b}-1`);
+			expect(first.controller).toBeNull();
+			expect(second.controller).toBeNull();
+			expect(first.key).not.toBe(second.key);
+			expect(first.key).toBe("hcd0:usb2:1");
+			expect(second.key).toBe("hcd1:usb2:1");
+			expect(first.socketKey).toBe("hcd0:1");
+			expect(second.socketKey).toBe("hcd1:1");
+			expect(first.port.basicName).toBe("USB 0-1 (hcd0)");
+			expect(second.port.basicName).toBe("USB 0-1 (hcd1)");
+			expect(nodeNamed(tree, `usb${b}`).port.basicName).toBe("hcd1");
+			expect(JSON.stringify(projectUsbDevices(tree))).not.toContain(
+				"dummy_hcd",
+			);
+			expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+				{ id: "hcd0:1", nameKey: null, basicName: "USB 0-1 (hcd0)" },
+				{ id: "hcd1:1", nameKey: null, basicName: "USB 0-1 (hcd1)" },
+			]);
+		});
+	}
+
+	for (const [bus, xhciIndex] of [
+		["1", "12"],
+		["6", "3"],
+	] as const) {
+		it(`uses the mapped xHCI address instead of bus ${bus} or auto index ${xhciIndex}`, async () => {
+			const controller = "ff540000.xhci";
+			const name = `${bus}-1`;
+			const tree = await withTree(
+				[
+					{ ...rootHub(`usb${bus}`, controller, "5000"), xhciIndex },
+					{ name, controller, xhciIndex, speed: "5000" },
+				],
+				"detect",
+			);
+			expect(nodeNamed(tree, name)).toMatchObject({
+				controller: null,
+				key: "ff540000.xhci:usb3:1",
+				socketKey: "ff540000.xhci:1",
+				port: { basicName: "USB 0-1 (ff540000.xhci)", nameKey: null },
+			});
+		});
+
+		it(`uses the persistent address on bus ${bus} behind bare xhci-hcd.${xhciIndex}`, async () => {
+			const controller = `xhci-hcd.${xhciIndex}`;
+			const shape = {
+				busDriver: "ehci",
+				platformPrefix: "ff540000.xhci",
+			} as const;
+			const tree = await withTree(
+				[
+					shapedRoot(`usb${bus}`, controller, "5000", shape),
+					{ name: `${bus}-1`, controller, speed: "5000", ...shape },
+				],
+				"detect",
+			);
+			expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					id: "ff540000.xhci:1",
+					basicName: "USB 0-1 (ff540000.xhci)",
+					nameKey: null,
+					side: null,
+					rows: [{ key: "ff540000.xhci:usb3:1", scope: "generic" }],
+				},
+			]);
+		});
+	}
+
+	const numberedHost = (controller: string, platformPrefix?: string) => {
+		// The driver is already in the fixture path, so omit the auto wrapper.
+		const shape = {
+			busDriver: "ehci",
+			...(platformPrefix ? { platformPrefix } : {}),
+		} as const;
+		return withTree(
 			[
-				rootHub("usb1", "dummy_hcd.0", "480"),
-				{
-					name: "1-1",
-					controller: "dummy_hcd.0",
-					speed: "480",
-					product: "USB disk",
-				},
-				rootHub("usb2", "dummy_hcd.1", "480"),
-				{
-					name: "2-1",
-					controller: "dummy_hcd.1",
-					speed: "480",
-					product: "USB disk",
-				},
+				shapedRoot("usb6", controller, "5000", shape),
+				{ name: "6-1", controller, speed: "5000", ...shape },
 			],
 			"detect",
 		);
-		const first = nodeNamed(tree, "1-1");
-		const second = nodeNamed(tree, "2-1");
-		expect(first.controller).toBeNull();
-		expect(first.key).not.toBe(second.key);
-		expect(first.socketKey).toBe("bus1:1");
-		expect(second.socketKey).toBe("bus2:1");
-		expect(first.port.basicName).toBe("USB 0-1 (bus1)");
-		expect(second.port.basicName).toBe("USB 0-1 (bus2)");
+	};
+	for (const [driver, path] of [
+		["xhci-hcd.3", null],
+		["xhci-hcd.3.auto", "platform-xhci-hcd.3.auto-usb-0:1"],
+	] as const) {
+		it(`prefers the PCI address behind ${driver} without changing the modem path`, async () => {
+			const tree = await numberedHost(driver, "0000:00:14.0");
+			expect(nodeNamed(tree, "6-1").path).toBe(path);
+			expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					id: "0000:00:14.0:1",
+					basicName: "USB 0-1 (0000:00:14.0)",
+					nameKey: null,
+					rows: [{ key: "0000:00:14.0:usb3:1" }],
+				},
+			]);
+		});
+	}
+
+	it("marks bare xhci-hcd.3 without an address as temporary on bus 6", async () => {
+		const tree = await numberedHost("xhci-hcd.3");
+		expect(nodeNamed(tree, "6-1").path).toBeNull();
+		expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "bus6:1",
+				basicName: "USB 0-1 (bus6)",
+				nameKey: "network.devices.temporaryPort",
+				rows: [{ key: "bus6:usb3:1", controller: null }],
+			},
+		]);
+	});
+
+	it("keeps a direct HCD instance without publishing the driver in its path", async () => {
+		const controller = "dummy_hcd.3";
+		const tree = await withTree(
+			[
+				shapedRoot("usb7", controller, "480", { busDriver: "ehci" }),
+				{ name: "7-1", controller, busDriver: "ehci", speed: "480" },
+			],
+			"detect",
+		);
+		const wire = projectUsbDevices(tree);
+		const device = wire.nodes.find((n) => n.key === "hcd3:usb2:1");
+		expect(device?.socketKey).toBe("hcd3:1");
+		expect(device?.path).toBeNull();
+		expect(JSON.stringify(wire)).not.toContain("dummy_hcd");
+	});
+
+	it("marks a bus-only heading as temporary", async () => {
+		const controller = "unidentified-host";
+		const tree = await withTree(
+			[
+				rootHub("usb1", controller, "480"),
+				{ name: "1-1", controller, speed: "480" },
+			],
+			"detect",
+		);
+		expect(nodeNamed(tree, "1-1")).toMatchObject({
+			controller: null,
+			key: "bus1:usb2:1",
+			socketKey: "bus1:1",
+			port: { basicName: "USB 0-1 (bus1)" },
+		});
+		expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "bus1:1",
+				basicName: "USB 0-1 (bus1)",
+				nameKey: "network.devices.temporaryPort",
+			},
+		]);
+	});
+
+	it("keeps matching ports on two unidentified buses under separate temporary headings", async () => {
+		const tree = await withTree(
+			[
+				rootHub("usb1", "unidentified-a", "480"),
+				{ name: "1-1", controller: "unidentified-a", speed: "480" },
+				rootHub("usb2", "unidentified-b", "480"),
+				{ name: "2-1", controller: "unidentified-b", speed: "480" },
+			],
+			"detect",
+		);
+		expect(
+			["1-1", "2-1"].map((name) => {
+				const node = nodeNamed(tree, name);
+				return [node.controller, node.key, node.socketKey];
+			}),
+		).toEqual([
+			[null, "bus1:usb2:1", "bus1:1"],
+			[null, "bus2:usb2:1", "bus2:1"],
+		]);
 		expect(nodeNamed(tree, "usb2").port.basicName).toBe("bus2");
+		expect(
+			pageFor(tree)
+				.groups.filter((g) => !g.builtIn)
+				.map((g) => [g.id, g.basicName, g.nameKey]),
+		).toEqual([
+			["bus1:1", "USB 0-1 (bus1)", "network.devices.temporaryPort"],
+			["bus2:1", "USB 0-1 (bus2)", "network.devices.temporaryPort"],
+		]);
+	});
+
+	it("never publishes arbitrary controller labels, serials or MACs in USB paths", async () => {
+		const controller = `private-host-${SERIAL}-${MAC}`;
+		const tree = await withTree(
+			[
+				shapedRoot("usb1", controller, "480", { busDriver: "ehci" }),
+				{ name: "1-1", controller, busDriver: "ehci", speed: "480" },
+			],
+			"detect",
+		);
+		const wire = projectUsbDevices(tree);
+		expect(wire.status).toBe("ok");
+		expect(wire.nodes.map((n) => n.key)).toEqual([
+			"bus1:usb2:root",
+			"bus1:usb2:1",
+		]);
+		for (const value of ["private-host", SERIAL, MAC])
+			expect(JSON.stringify(wire)).not.toContain(value);
 	});
 
 	it("retains complete product text without reading separate identifier fields", async () => {
@@ -2170,20 +2364,325 @@ describe("SuperSpeed evidence", () => {
 describe("stable USB paths", () => {
 	const controller = "aaaa0000.usb";
 	const peerRoots = [
-		rootHub("usb1", controller, "480"),
-		rootHub("usb2", controller, "5000"),
+		{ ...rootHub("usb1", controller, "480"), maxchild: "8" },
+		{ ...rootHub("usb2", controller, "5000"), maxchild: "8" },
 	];
 	const peers = (root: string) => linkPortPeers(root, "usb1", "usb2", "4", "7");
-	const partial = (port: string): BoardProfile => ({
+	const partial = (port: string, rootSide?: "usb2" | "usb3"): BoardProfile => ({
 		...thirdProfile,
 		ports: [
 			{
 				id: "external",
 				place: "socket",
-				paths: [{ controller, port }],
+				paths: [{ controller, port, ...(rootSide ? { rootSide } : {}) }],
 				nameKey: "network.devices.detail.port",
 			},
 		],
+	});
+	const crossedPeers = async (root: string) => {
+		await peers(root);
+		await linkPortPeers(root, "usb1", "usb2", "8", "4");
+	};
+	const omitRootSpeed = (root: string) =>
+		rm(join(root, "sys/bus/usb/devices/usb2/speed"));
+	it("keeps unsided ROCK internals built in when usb2 has no speed", async () => {
+		const devices = rockNormalTree().filter(
+			(device) =>
+				device.controller === "fc800000.usb" &&
+				["usb2", "2-1", "2-1.3"].includes(device.name),
+		);
+		const tree = await withTree(devices, rockProfile, omitRootSpeed);
+		expect(nodeNamed(tree, "usb2").speedClass).toBe("unknown");
+		expect(nodeNamed(tree, "2-1")).toMatchObject({
+			rootSpeedClass: "unknown",
+			kind: "hub",
+			socketKey: "internal",
+			port: { scope: "built-in" },
+		});
+		expect(nodeNamed(tree, "2-1.3")).toMatchObject({
+			rootSpeedClass: "unknown",
+			product: "Bluetooth adapter",
+			socketKey: "BT",
+			port: { scope: "built-in" },
+		});
+		expect(pageFor(tree).summary).toEqual({ devices: 0, hubs: 0, ports: 0 });
+	});
+	it("leaves a qualified socket generic without a false empty on unknown speed", async () => {
+		const tree = await withTree(
+			[...peerRoots, { name: "2-4", controller, speed: "5000" }],
+			partial("4", "usb3"),
+			omitRootSpeed,
+		);
+		expect(nodeNamed(tree, "2-4")).toMatchObject({
+			rootSpeedClass: "unknown",
+			speedClass: "usb3",
+			port: { scope: "generic" },
+		});
+		expect(
+			flatten(tree.roots).filter((n) => n.presence === "nothing-detected"),
+		).toEqual([]);
+	});
+	it("keeps the direct ROCK socket without folding an unreadable peer", async () => {
+		const host = "fc400000.usb";
+		for (const otherPort of ["1", "2"]) {
+			const other = `4-${otherPort}`;
+			const tree = await withTree(
+				[
+					rootHub("usb1", host, "480"),
+					{ ...rootHub("usb4", host, "5000"), maxchild: "2" },
+					rootHub("1-1", host, "480"),
+					rootHub(other, host, "5000"),
+				],
+				rockProfile,
+				(root) => linkPortPeers(root, "usb1", "usb4", "1", otherPort),
+				async (path) => {
+					if (path.endsWith("/usb4/speed")) throw new Error("unreadable");
+					return readFile(path, "utf8");
+				},
+			);
+			expect(nodeNamed(tree, "1-1")).toMatchObject({
+				rootSpeedClass: "usb2",
+				socketKey: "A3-bot",
+				port: { scope: "socket" },
+			});
+			const peer = nodeNamed(tree, other);
+			expect(peer.rootSpeedClass).toBe("unknown");
+			expect(peer.port.peerKey).toBeUndefined();
+			if (otherPort !== "1") {
+				expect(peer.port.scope).toBe("generic");
+				expect(peer.socketKey).not.toBe("A3-bot");
+			}
+			expect(pageFor(tree).summary.hubs).toBe(2);
+		}
+	});
+	it("keeps both named port 4 sockets distinct when both roots are idle", async () => {
+		const tree = await withTree(peerRoots, splitProfile, crossedPeers);
+		const empty = projectUsbDevices(tree)
+			.nodes.filter((n) => n.presence === "nothing-detected")
+			.sort((a, b) => a.socketKey.localeCompare(b.socketKey, "en"));
+		expect(empty.map((n) => [n.socketKey, n.key, n.path])).toEqual([
+			["slow", "aaaa0000.usb:usb2:nothing-detected:4", null],
+			["super", "aaaa0000.usb:usb3:nothing-detected:4", null],
+		]);
+	});
+	for (const [side, wrong, generic] of [
+		["usb2", "2-4", "8"],
+		["usb3", "1-4", "4"],
+	] as const) {
+		it(`keeps ${side} port 4 empty when only the other root's port 4 is occupied`, async () => {
+			const tree = await withTree(
+				[
+					...peerRoots,
+					{ name: wrong, controller, speed: side === "usb2" ? "5000" : "480" },
+				],
+				partial("4", side),
+				crossedPeers,
+			);
+			expect(nodeNamed(tree, wrong)).toMatchObject({
+				socketKey: `${controller}:${generic}`,
+				port: {
+					scope: "generic",
+					basicName: `USB 0-${generic} (${controller})`,
+				},
+			});
+			expect(
+				tree.roots.filter((n) => n.presence === "nothing-detected"),
+			).toMatchObject([
+				{
+					key: `${controller}:${side}:nothing-detected:4`,
+					path: null,
+					socketKey: "external",
+				},
+			]);
+			expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					id: `${controller}:${generic}`,
+					nameKey: null,
+					rows: [{ state: "on" }],
+				},
+				{
+					id: "external",
+					nameKey: "network.devices.detail.port",
+					basicName: "USB 0-4 (aaaa0000.usb)",
+					rows: [{ state: "empty" }],
+				},
+			]);
+		});
+	}
+	const branches = [
+		...peerRoots,
+		{ ...rootHub("1-4", controller, "480"), maxchild: "4" },
+		{ ...rootHub("2-7", controller, "5000"), maxchild: "4" },
+		{ ...rootHub("2-4", controller, "5000"), maxchild: "4" },
+		{ name: "1-4.1", controller, product: "Keyboard", speed: "12" },
+		{ name: "2-7.1", controller, product: "Disk", speed: "5000" },
+		{ name: "2-4.1", controller, product: "Camera", speed: "5000" },
+	];
+	for (const [port, companion] of [
+		["4", "2-7"],
+		["4.1", "2-7.1"],
+	] as const) {
+		it(`keeps only the direct ${port} claim when either peer root lacks speed`, async () => {
+			for (const missing of ["usb2", "usb1"]) {
+				const tree = await withTree(branches, partial(port), async (root) => {
+					await peers(root);
+					if (missing === "usb2") await omitRootSpeed(root);
+					else await rm(join(root, "sys/bus/usb/devices/usb1/speed"));
+				});
+				const direct = nodeNamed(tree, `1-${port}`);
+				expect(direct.socketKey).toBe("external");
+				expect(direct.port.scope).toBe("socket");
+				expect(direct.rootSpeedClass).toBe(
+					missing === "usb1" ? "unknown" : "usb2",
+				);
+				for (const name of [`2-${port}`, companion]) {
+					const other = nodeNamed(tree, name);
+					expect(other.socketKey).not.toBe("external");
+					expect(other.port.scope).toBe("generic");
+					expect(other.rootSpeedClass).toBe(
+						missing === "usb2" ? "unknown" : "usb3",
+					);
+				}
+				expect(
+					flatten(tree.roots).filter((n) => n.presence === "nothing-detected"),
+				).toEqual([]);
+				expect(pageFor(tree).summary.hubs).toBe(3);
+			}
+		});
+	}
+	it("limits unsided 4.1 to the root with the proven 4-to-7 pair", async () => {
+		const tree = await withTree(branches, partial("4.1"), peers);
+		expect(nodeNamed(tree, "1-4.1")).toMatchObject({
+			socketKey: "external",
+			port: { scope: "socket" },
+		});
+		for (const name of ["2-4.1", "2-7.1"]) {
+			const child = nodeNamed(tree, name);
+			expect(child.port.scope).toBe("generic");
+			expect(child.socketKey).not.toBe("external");
+		}
+	});
+	it("neither assigns nor shows an empty unqualified 4.1 across crossed root pairs", async () => {
+		const profile = partial("4.1");
+		const tree = await withTree(branches, profile, crossedPeers);
+		for (const name of ["1-4.1", "2-4.1"]) {
+			expect(nodeNamed(tree, name).port.scope).toBe("generic");
+		}
+		const idle = await withTree(
+			branches.filter((device) => !device.name.endsWith(".1")),
+			profile,
+			crossedPeers,
+		);
+		for (const snapshot of [tree, idle]) {
+			expect(
+				flatten(snapshot.roots).filter((n) => n.socketKey === "external"),
+			).toEqual([]);
+		}
+	});
+	for (const [side, selected, other] of [
+		["usb2", "1-4.1", "2-4.1"],
+		["usb3", "2-4.1", "1-4.1"],
+	] as const) {
+		it(`assigns only ${side} 4.1 across crossed root pairs`, async () => {
+			const tree = await withTree(branches, partial("4.1", side), crossedPeers);
+			expect(nodeNamed(tree, selected)).toMatchObject({
+				socketKey: "external",
+				port: { scope: "socket" },
+			});
+			expect(nodeNamed(tree, other).port.scope).toBe("generic");
+			expect(nodeNamed(tree, "2-7.1").port.scope).toBe("generic");
+		});
+	}
+	for (const [port, side] of [
+		["4", "usb2"],
+		["7", "usb3"],
+	] as const) {
+		it(`folds only the actual peers of ${side} port ${port} and retains every child`, async () => {
+			const tree = await withTree(branches, partial(port, side), crossedPeers);
+			expect(nodeNamed(tree, "2-4.1").port.scope).toBe("generic");
+			const page = pageFor(tree);
+			expect(page.summary).toEqual({ ports: 2, hubs: 2, devices: 3 });
+			expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					id: "aaaa0000.usb:8",
+					basicName: "USB 0-8 (aaaa0000.usb)",
+					nameKey: null,
+					rows: [
+						{ depth: 0, portPath: "4", kind: "hub" },
+						{ depth: 1, product: "Camera" },
+					],
+				},
+				{
+					id: "external",
+					basicName: `USB 0-${port} (${controller})`,
+					nameKey: "network.devices.detail.port",
+					rows: [
+						{ depth: 0, portPath: "7", kind: "hub" },
+						{ depth: 1, product: "Keyboard" },
+						{ depth: 1, product: "Disk" },
+					],
+				},
+			]);
+		});
+	}
+	it("maps USB 3 port 4 only with USB 2 port 8, not the 4-to-7 pair", async () => {
+		const tree = await withTree(
+			[...branches, { ...rootHub("1-8", controller, "480"), maxchild: "4" }],
+			partial("4", "usb3"),
+			crossedPeers,
+		);
+		expect(
+			["2-4", "1-8", "1-4", "2-7"].map(
+				(name) => nodeNamed(tree, name).socketKey,
+			),
+		).toEqual(["external", "external", "aaaa0000.usb:4", "aaaa0000.usb:4"]);
+		expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "aaaa0000.usb:4",
+				nameKey: null,
+				rows: [
+					{ depth: 0, portPath: "7", kind: "hub" },
+					{ depth: 1, product: "Keyboard" },
+					{ depth: 1, product: "Disk" },
+				],
+			},
+			{
+				id: "external",
+				basicName: "USB 0-4 (aaaa0000.usb)",
+				nameKey: "network.devices.detail.port",
+				rows: [
+					{ depth: 0, portPath: "4", kind: "hub" },
+					{ depth: 1, product: "Camera" },
+				],
+			},
+		]);
+	});
+	it("omits the ambiguous empty socket even when neither pair is occupied", async () => {
+		const tree = await withTree(peerRoots, partial("4"), crossedPeers);
+		expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toEqual([]);
+	});
+	it("does not guess which crossed pair an unqualified port 4 names", async () => {
+		const tree = await withTree(branches, partial("4"), crossedPeers);
+		expect(
+			flatten(tree.roots).filter((n) => n.socketKey === "external"),
+		).toEqual([]);
+		expect(
+			["1-4", "2-7", "2-4"].map((name) => nodeNamed(tree, name).socketKey),
+		).toEqual(["aaaa0000.usb:4", "aaaa0000.usb:4", "aaaa0000.usb:8"]);
+	});
+	it("keeps an unqualified port 4 when both roots prove the same socket", async () => {
+		const tree = await withTree(
+			[
+				...peerRoots,
+				rootHub("1-4", controller, "480"),
+				rootHub("2-4", controller, "5000"),
+			],
+			partial("4"),
+			(root) => linkPortPeers(root, "usb1", "usb2", "4"),
+		);
+		expect(pageFor(tree).groups.filter((g) => !g.builtIn)).toMatchObject([
+			{ id: "external", rows: [{ kind: "hub", speedClass: "usb3" }] },
+		]);
 	});
 	for (const [port, opposite] of [
 		["4", "2-7"],
@@ -2367,6 +2866,237 @@ describe("stable USB paths", () => {
 			);
 		});
 	}
+	for (const [mapped, child, path, side] of [
+		["4", "2-7.1", "7.1", "usb3"],
+		["7", "1-4.1", "4.1", "usb2"],
+	] as const) {
+		it(`omits empty socket ${mapped} without mapping detached peer child ${child}`, async () => {
+			const tree = await withTree(
+				[...peerRoots, { name: child, controller, product: "Disk" }],
+				partial(mapped),
+				peers,
+			);
+			const page = pageFor(tree);
+			expect(
+				flatten(tree.roots).filter((n) => n.presence === "nothing-detected"),
+			).toEqual([]);
+			expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+				{
+					basicName: `USB 0-${path} (${controller})`,
+					nameKey: null,
+					side,
+					rows: [
+						{ product: "Disk", portPath: path, scope: "generic", depth: 0 },
+					],
+				},
+			]);
+		});
+	}
+	it("keeps detached branches distinct when the profile pairs only their roots", async () => {
+		const other = "bbbb0000.usb";
+		const tree = await withTree(
+			[
+				{ ...rootHub("usb1", controller, "480"), maxchild: "8" },
+				{ ...rootHub("usb2", other, "5000"), maxchild: "8" },
+				{ name: "1-4.1", controller, product: "Keyboard", speed: "12" },
+				{ name: "2-7.1", controller: other, product: "Disk", speed: "5000" },
+			],
+			thirdProfile,
+		);
+		const page = pageFor(tree);
+		expect(page.summary).toEqual({ devices: 2, hubs: 0, ports: 2 });
+		const groups = page.groups.filter((g) => !g.builtIn);
+		groups.sort((a, b) => a.basicName.localeCompare(b.basicName, "en"));
+		expect(groups).toMatchObject([
+			{
+				basicName: "USB 0-4.1 (aaaa0000.usb)",
+				rows: [{ product: "Keyboard", portPath: "4.1", depth: 0 }],
+			},
+			{
+				basicName: "USB 0-7.1 (bbbb0000.usb)",
+				rows: [{ product: "Disk", portPath: "7.1", depth: 0 }],
+			},
+		]);
+	});
+	it("keeps detached headings stable across sibling changes and separates paired sides", async () => {
+		const other = "bbbb0000.usb";
+		const buses = [
+			{ ...rootHub("usb1", controller, "480"), maxchild: "8" },
+			{ ...rootHub("usb2", other, "5000"), maxchild: "8" },
+		];
+		const keyboard = {
+			name: "1-4.1",
+			controller,
+			product: "Keyboard",
+			speed: "12",
+		};
+		const disk = {
+			name: "2-7.1",
+			controller: other,
+			product: "Disk",
+			speed: "5000",
+		};
+		const slowHub = rootHub("1-4", controller, "480");
+		const fastHub = rootHub("2-7", other, "5000");
+		const slowHeading = "USB 0-4.1 (aaaa0000.usb)";
+		const fastHeading = "USB 0-7.1 (bbbb0000.usb)";
+		for (const [child, sibling, hub, heading, siblingHeading] of [
+			[disk, keyboard, slowHub, fastHeading, slowHeading],
+			[keyboard, disk, fastHub, slowHeading, fastHeading],
+		] as const) {
+			for (const branch of [[sibling], [hub, sibling], []]) {
+				const tree = await withTree([...buses, child, ...branch], thirdProfile);
+				const external = pageFor(tree).groups.filter((g) => !g.builtIn);
+				expect(external).toHaveLength(branch.length ? 2 : 1);
+				const groups = external.filter((group) =>
+					group.rows.some((row) => row.product === child.product),
+				);
+				expect(groups).toMatchObject([
+					{
+						basicName: heading,
+						nameKey: null,
+						rows: [{ product: child.product, depth: 0 }],
+					},
+				]);
+				if (branch.length === 2) {
+					expect(nodeNamed(tree, sibling.name).port.basicName).toBe(
+						siblingHeading,
+					);
+					expect(external.find((g) => g.id === "test")?.basicName).toBe(
+						"USB 0-4 (aaaa0000.usb)",
+					);
+				}
+			}
+		}
+		const paired = await withTree(
+			[...peerRoots, keyboard, { ...disk, name: "2-4.1", controller }],
+			partial("4"),
+			(root) => linkPortPeers(root, "usb1", "usb2", "4"),
+		);
+		const page = pageFor(paired);
+		expect(page.summary).toEqual({ devices: 2, hubs: 0, ports: 2 });
+		expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				basicName: slowHeading,
+				side: "usb2",
+				rows: [{ product: "Keyboard", depth: 0 }],
+			},
+			{
+				basicName: slowHeading,
+				side: "usb3",
+				rows: [{ product: "Disk", depth: 0 }],
+			},
+		]);
+	});
+	it("keeps detached 4.1 and 7.1 separate when only roots 4 and 7 are peers", async () => {
+		const tree = await withTree(
+			[
+				...peerRoots,
+				{ name: "1-4.1", controller, product: "Keyboard", speed: "12" },
+				{ name: "2-7.1", controller, product: "Disk", speed: "5000" },
+			],
+			"detect",
+			peers,
+		);
+		const page = pageFor(tree);
+		expect(page.summary).toEqual({ devices: 2, hubs: 0, ports: 2 });
+		expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "aaaa0000.usb:usb2:4.1",
+				basicName: "USB 0-4.1 (aaaa0000.usb)",
+				side: "usb2",
+				rows: [{ product: "Keyboard", scope: "generic", depth: 0 }],
+			},
+			{
+				id: "aaaa0000.usb:usb3:7.1",
+				basicName: "USB 0-7.1 (aaaa0000.usb)",
+				side: "usb3",
+				rows: [{ product: "Disk", scope: "generic", depth: 0 }],
+			},
+		]);
+	});
+	const pairedOrangeHubs = (port: "1.2" | "1.3" | "1.2.1") => {
+		const controller = "fc400000.usb";
+		const external =
+			port === "1.2.1"
+				? [
+						rootHub("1-1.2", controller, "480"),
+						rootHub("2-1.2", controller, "5000"),
+					]
+				: [];
+		return withTree(
+			[
+				rootHub("usb1", controller, "480"),
+				rootHub("usb2", controller, "5000"),
+				{ ...rootHub("1-1", controller, "480"), maxchild: "4" },
+				{ ...rootHub("2-1", controller, "5000"), maxchild: "4" },
+				...external,
+				{ name: `1-${port}`, controller, product: "Keyboard", speed: "12" },
+				{ name: `2-${port}`, controller, product: "Disk", speed: "5000" },
+			],
+			orangeProfile,
+			(root) => linkPortPeers(root, "usb1", "usb2", "1"),
+		);
+	};
+	it("keeps unlisted 1.2 ports separate behind root-paired built-in hubs", async () => {
+		const page = pageFor(await pairedOrangeHubs("1.2"));
+		expect(page.summary).toEqual({ devices: 2, hubs: 0, ports: 2 });
+		expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "fc400000.usb:usb2:1.2",
+				basicName: "USB 0-1.2 (fc400000.usb)",
+				nameKey: null,
+				side: "usb2",
+				rows: [{ product: "Keyboard", scope: "generic", depth: 0 }],
+			},
+			{
+				id: "fc400000.usb:usb3:1.2",
+				basicName: "USB 0-1.2 (fc400000.usb)",
+				nameKey: null,
+				side: "usb3",
+				rows: [{ product: "Disk", scope: "generic", depth: 0 }],
+			},
+		]);
+	});
+	it("keeps each unlisted 1.2 hub with its own child behind paired built-in hubs", async () => {
+		const page = pageFor(await pairedOrangeHubs("1.2.1"));
+		expect(page.summary).toEqual({ devices: 2, hubs: 2, ports: 2 });
+		expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "fc400000.usb:usb2:1.2",
+				basicName: "USB 0-1.2 (fc400000.usb)",
+				side: "usb2",
+				rows: [
+					{ kind: "hub", scope: "generic", depth: 0 },
+					{ product: "Keyboard", portPath: "1.2.1", depth: 1 },
+				],
+			},
+			{
+				id: "fc400000.usb:usb3:1.2",
+				basicName: "USB 0-1.2 (fc400000.usb)",
+				side: "usb3",
+				rows: [
+					{ kind: "hub", scope: "generic", depth: 0 },
+					{ product: "Disk", portPath: "1.2.1", depth: 1 },
+				],
+			},
+		]);
+	});
+	it("keeps explicitly mapped 1.3 on one socket behind root-paired built-in hubs", async () => {
+		const page = pageFor(await pairedOrangeHubs("1.3"));
+		expect(page.summary).toEqual({ devices: 2, hubs: 0, ports: 1 });
+		expect(page.groups.filter((g) => !g.builtIn)).toMatchObject([
+			{
+				id: "camera",
+				basicName: "USB 0-1.3 (fc400000.usb)",
+				side: null,
+				rows: [
+					{ product: "Keyboard", scope: "socket" },
+					{ product: "Disk", scope: "socket" },
+				],
+			},
+		]);
+	});
 	it("does not merge identical paths when one or both roots disappear", async () => {
 		const controller = "fc400000.usb";
 		for (const hubs of [[], [rootHub("usb1", controller, "480")]]) {
@@ -2634,6 +3364,15 @@ function checkProfiles(
 		if (compatible.has(profile.compatible))
 			throw new Error("duplicate compatible");
 		compatible.add(profile.compatible);
+		const evidence = captures[profile.compatible] ?? [];
+		for (const item of evidence) {
+			if (
+				!/^(?:[^:\s]+|[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]):(?:usb[23]:)?[1-9]\d*(?:\.[1-9]\d*)*$/.test(
+					item,
+				)
+			)
+				throw new Error(`invalid capture ${item}`);
+		}
 		const ids = new Set<string>();
 		const claimed = new Set<string>();
 		for (const port of profile.ports) {
@@ -2644,11 +3383,18 @@ function checkProfiles(
 			if (port.nameKey && !Object.hasOwn(english, port.nameKey))
 				throw new Error("unknown name");
 			for (const path of port.paths) {
-				const key = `${path.controller}:${path.port}`;
-				if (claimed.has(key)) throw new Error("duplicate path");
-				claimed.add(key);
-				if (!captures[profile.compatible]?.includes(key))
-					throw new Error(`missing capture ${key}`);
+				const { controller, port: number, rootSide } = path;
+				if ("rootSide" in path && rootSide !== "usb2" && rootSide !== "usb3")
+					throw new Error("invalid root side");
+				for (const side of rootSide ? [rootSide] : ["usb2", "usb3"]) {
+					const claim = `${controller}:${side}:${number}`;
+					if (claimed.has(claim)) throw new Error("duplicate path");
+					claimed.add(claim);
+				}
+				const key = rootSide
+					? `${controller}:${rootSide}:${number}`
+					: `${controller}:${number}`;
+				if (!evidence.includes(key)) throw new Error(`missing capture ${key}`);
 			}
 		}
 	}
@@ -2679,7 +3425,82 @@ const syntheticCaptures = {
 	],
 	"test-third": ["aaaa0000.usb:4", "bbbb0000.usb:7"],
 };
+const splitProfile = {
+	...thirdProfile,
+	ports: [
+		{
+			id: "slow",
+			place: "socket",
+			nameKey: "network.devices.detail.port",
+			paths: [{ controller: "aaaa0000.usb", port: "4", rootSide: "usb2" }],
+		},
+		{
+			id: "super",
+			place: "socket",
+			nameKey: "network.devices.cardTitle",
+			paths: [{ controller: "aaaa0000.usb", port: "4", rootSide: "usb3" }],
+		},
+	],
+} as const satisfies BoardProfile;
 describe("profile inventory", () => {
+	it("requires exact side evidence for each qualified path", () => {
+		const check = (paths: string[]) =>
+			checkProfiles([splitProfile], { "test-third": paths });
+		check(["aaaa0000.usb:usb2:4", "aaaa0000.usb:usb3:4"]);
+		expect(() => check(["aaaa0000.usb:4"])).toThrow("missing capture");
+		expect(() => check(["aaaa0000.usb:usb3:4"])).toThrow(
+			"missing capture aaaa0000.usb:usb2:4",
+		);
+		expect(() => check(["aaaa0000.usb:usb2:4"])).toThrow(
+			"missing capture aaaa0000.usb:usb3:4",
+		);
+		for (const side of ["usb4", "", "USB2", "usb2:usb3"]) {
+			expect(() =>
+				check([
+					"aaaa0000.usb:usb2:4",
+					"aaaa0000.usb:usb3:4",
+					`aaaa0000.usb:${side}:4`,
+				]),
+			).toThrow("invalid capture");
+		}
+		const port = splitProfile.ports[0];
+		for (const rootSide of ["usb4", "", null, undefined]) {
+			const path = { ...port.paths[0] };
+			Object.assign(path, { rootSide });
+			expect(() =>
+				checkProfiles(
+					[{ ...splitProfile, ports: [{ ...port, paths: [path] }] }],
+					syntheticCaptures,
+				),
+			).toThrow("invalid root side");
+		}
+	});
+	it("rejects overlapping claims within and across sockets in either order", () => {
+		const [slow, fast] = splitProfile.ports;
+		const anySide = {
+			...slow,
+			id: "either",
+			paths: [{ controller: "aaaa0000.usb", port: "4" }],
+		} as const;
+		const check = (ports: BoardProfile["ports"]) =>
+			checkProfiles([{ ...splitProfile, ports }], {
+				"test-third": [
+					"aaaa0000.usb:4",
+					"aaaa0000.usb:usb2:4",
+					"aaaa0000.usb:usb3:4",
+				],
+			});
+		for (const port of [slow, fast]) {
+			expect(() => check([anySide, port])).toThrow("duplicate path");
+			expect(() => check([port, anySide])).toThrow("duplicate path");
+			expect(() => check([port, { ...port, id: "other" }])).toThrow(
+				"duplicate path",
+			);
+			expect(() =>
+				check([{ ...port, paths: [port.paths[0], port.paths[0]] }]),
+			).toThrow("duplicate path");
+		}
+	});
 	it("detects a real omitted third file", async () => {
 		const dir = join(import.meta.dir, "../../tests/fixtures/usb-boards");
 		await checkRegistry(dir, profiles);
@@ -2733,17 +3554,27 @@ describe("profile inventory", () => {
 		}
 		checkProfiles(boardProfiles, captures);
 	});
-	for (const profile of [...profiles, ...boardProfiles]) {
+	for (const profile of [
+		...profiles,
+		...boardProfiles,
+		{ ...splitProfile, title: "Synthetic split roots" },
+	]) {
 		it(`projects every ${profile.title} path into its own declared group`, async () => {
 			for (const port of profile.ports) {
-				for (const { controller, port: number } of port.paths) {
+				for (const { controller, port: number, rootSide } of port.paths) {
+					const busDriver = rootSide ? "xhci" : "ehci";
+					const speed = rootSide === "usb3" ? "5000" : "480";
 					const tree = await withTree(
 						[
-							shapedRoot("usb7", controller, "480", { busDriver: "ehci" }),
+							{
+								...shapedRoot("usb7", controller, speed, { busDriver }),
+								...(rootSide ? { maxchild: number.split(".")[0] ?? "1" } : {}),
+							},
 							{
 								name: `7-${number}`,
 								controller,
-								busDriver: "ehci",
+								busDriver,
+								...(rootSide ? { speed } : {}),
 								interfaces: [{ suffix: "1.0", driver: "option" }],
 							},
 						],
@@ -2752,8 +3583,9 @@ describe("profile inventory", () => {
 					const wire = projectUsbDevices(tree);
 					expect(wire.board).toBe(profile.title);
 					const device = wire.nodes.find((n) => n.kind === "modem");
+					if (rootSide) expect(device?.rootSpeedClass).toBe(rootSide);
 					const expected = expectedStableKey(
-						`platform-${controller}-usb-0:${number}:1.0`,
+						`platform-${rootSide ? "xhci-hcd.0.auto" : controller}-usb-0:${number}:1.0`,
 					);
 					expect(device).toMatchObject({
 						path: expected,

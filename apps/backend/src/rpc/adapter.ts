@@ -182,7 +182,14 @@ export async function handleORPCMessage(
 
 		// Handle post-login actions
 		if (label === "auth.login" && (result as { success: boolean })?.success) {
-			sendInitialStatusToClient(ws);
+			try {
+				sendInitialStatusToClient(ws);
+			} catch {
+				// Login already replied. A failed push is not an RPC failure.
+				logger.error("rpc: post-login initial hydration failed", {
+					module: "rpc.adapter",
+				});
+			}
 		}
 	} catch (error) {
 		const validation = extractValidationDetails(error);
@@ -254,7 +261,16 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
-	const initialStatus = buildInitialStatus();
+	let initialStatus: ReturnType<typeof buildInitialStatus>;
+	try {
+		initialStatus = buildInitialStatus();
+	} catch (error) {
+		const fallback = replayAuthenticatedUsbDevices({});
+		if (ws.data.isAuthenticated && fallback.usb_devices !== undefined) {
+			sendToClient(ws, "status", fallback);
+		}
+		throw error;
+	}
 
 	sendToClient(ws, "config", configMessage(initialStatus.config));
 	rememberConfigSent(initialStatus.config);

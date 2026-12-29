@@ -1155,6 +1155,7 @@
 	"network.deviceCount.devices": "डिवाइस",
 	"network.deviceCount.modem": "मॉडेम",
 	"network.deviceCount.modems": "मॉडेम",
+	"network.devices.temporaryPort": "रीबूट के बाद लेबल बदल सकता है:",
 	"network.devices.usb2Side": "USB 2 वाला हिस्सा",
 	"network.devices.usb3Side": "USB 3 वाला हिस्सा",
 	"network.devices.unmapped": "इस बोर्ड के पोर्ट की पहचान अभी नहीं हुई है। यहाँ बोर्ड में लगे डिवाइस भी दिख सकते हैं।",

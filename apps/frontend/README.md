@@ -146,12 +146,17 @@ ceralive/
 
 <a id="usb-devices"></a>
 
-**USB devices [EXISTS].** Settings > USB devices shows the controller address
-beside the basic port name. Details uses the device's own USB path, even
-when the heading uses a companion path. It shows the USB vendor and product
+**USB devices [EXISTS].** Settings > USB devices shows a controller label
+beside the basic port name. A bus number is temporary. Its heading warns
+that the label may change after reboot. Details uses the device's own USB
+port path, even when the heading uses a companion path. It shows the USB vendor and product
 IDs only as a complete pair, never an ID from the streaming bond. Without
 a board map, the dialog counts devices and hubs but not ports, and warns
 that built-in parts may appear. Only named sockets can appear empty.
+Matching numbers alone do not join ports. A board map can cover both
+sides unless kernel peers show different pairs. If the map leaves the
+pair ambiguous, keep the pairs separate, use generic labels even behind
+hubs and omit the ambiguous empty socket.
 Unlisted devices behind a built-in hub keep their own groups and children.
 Two hubs share one row only when the profile or reciprocal kernel peers
 identify one socket on opposite USB 2 and USB 3 roots. Both branches

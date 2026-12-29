@@ -1040,6 +1040,7 @@
 	"network.deviceCount.devices": "デバイス",
 	"network.deviceCount.modem": "モデム",
 	"network.deviceCount.modems": "モデム",
+	"network.devices.temporaryPort": "再起動で変わることがあるラベル：",
 	"network.devices.usb2Side": "USB 2 側",
 	"network.devices.usb3Side": "USB 3 側",
 	"network.devices.unmapped": "このボードのポートの位置はまだ特定されていません。内蔵デバイスも表示されることがあります。",

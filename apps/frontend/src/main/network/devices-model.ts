@@ -371,7 +371,16 @@ function depthOf(
 
 function toRow(node: UsbDeviceWireNode) {
 	const empty = node.presence === "nothing-detected";
-	const place = portLabelFromIdPath(node.path ?? undefined) ?? null;
+	// A numeric chain can label this row without identifying the device.
+	const displayPath =
+		node.path === null &&
+		!empty &&
+		node.scope !== "root" &&
+		node.portPath !== null &&
+		/^\d+(?:\.\d+)*$/.test(node.portPath)
+			? `-usb-0:${node.portPath}`
+			: (node.path ?? undefined);
+	const place = portLabelFromIdPath(displayPath) ?? null;
 	return {
 		key: node.key,
 		state: empty ? "empty" : "on",

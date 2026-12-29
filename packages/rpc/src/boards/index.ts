@@ -1,6 +1,7 @@
 export type PortPath = {
 	readonly controller: string;
 	readonly port: string;
+	readonly rootSide?: 'usb2' | 'usb3';
 };
 
 export type BoardPort = {

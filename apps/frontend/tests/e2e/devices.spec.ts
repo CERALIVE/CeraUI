@@ -53,6 +53,35 @@ async function escapeToEntry(page: Page, entry: Locator) {
 }
 
 test.describe("Settings devices dialog", () => {
+	test("translates a temporary port on first Settings open before Network", async ({ pageRpc, authedPage: page }) => {
+		await pageRpc.waitForPushedEvent("status");
+		await pageRpc.call(["dev", "emit"], {
+			type: "status",
+			payload: {
+				usb_devices: {
+					status: "ok",
+					board: null,
+					nodes: [{
+						key: "1-1", parentKey: null, controller: null, portPath: "1", socketKey: "bus1:1",
+						speedClass: "usb2", rootSpeedClass: "usb2", side: null, path: null, scope: "generic",
+						nameKey: "network.devices.temporaryPort", basicName: "USB 0-1 (bus1)",
+						kind: "other", product: "USB disk", vendorId: null, productId: null,
+						presence: "present", superspeedCapable: false,
+					}],
+				},
+			},
+		});
+		const entry = await openByKeyboard(page);
+		const dialog = page.getByRole("dialog", { name: "USB devices", exact: true });
+		const heading = dialog.getByRole("heading", { level: 3 });
+		await expect(heading).toBeVisible();
+		await expect(dialog).not.toContainText("network.devices.");
+		await expect(heading).toHaveText("Label may change after reboot: USB 0-1 (bus1)");
+		await expect(heading.locator("bdi")).toHaveText("USB 0-1 (bus1)");
+		await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+		await escapeToEntry(page, entry);
+	});
+
 	test("only Settings offers the tree and it shows real ports and speed evidence", async ({ authedPage: page }) => {
 		await navigateTo(page, "network");
 		await expect(page.getByTestId("open-hotspot-dialog")).toBeVisible();

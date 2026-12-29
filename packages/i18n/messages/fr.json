@@ -1163,6 +1163,7 @@
 	"network.deviceCount.devices": "appareils",
 	"network.deviceCount.modem": "modem",
 	"network.deviceCount.modems": "modems",
+	"network.devices.temporaryPort": "Le libellé peut changer au redémarrage :",
 	"network.devices.usb2Side": "Côté USB 2",
 	"network.devices.usb3Side": "Côté USB 3",
 	"network.devices.unmapped": "Les ports de cette carte ne sont pas encore identifiés. Des périphériques intégrés peuvent aussi apparaître ici.",

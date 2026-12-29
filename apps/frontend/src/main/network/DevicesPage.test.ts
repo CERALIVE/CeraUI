@@ -197,6 +197,83 @@ describe("Devices page", () => {
 		).toBeTruthy();
 	});
 
+	it("translates a temporary port on locale switch and isolates only its value", async () => {
+		const modem = WIRE.nodes[1];
+		if (!modem) throw new Error("missing modem");
+		const temporary = {
+			...modem,
+			key: "1-1",
+			controller: null,
+			portPath: "1",
+			socketKey: "bus1:1",
+			path: null,
+			scope: "generic" as const,
+			nameKey: "network.devices.temporaryPort",
+			basicName: "USB 0-1 (bus1)",
+		};
+		const view = render(DevicesPage, {
+			props: { wire: { status: "ok", board: null, nodes: [temporary, modem] } },
+		});
+		const checkHeading = async (name: string) => {
+			const heading = await view.findByRole("heading", { name });
+			expect(heading.textContent?.trim()).toBe(name);
+			expect(heading.querySelectorAll("bdi")).toHaveLength(1);
+			expect(heading.querySelector("bdi")?.textContent).toBe(
+				temporary.basicName,
+			);
+			expect(view.container.textContent).not.toContain(temporary.nameKey);
+		};
+		await checkHeading("Label may change after reboot: USB 0-1 (bus1)");
+		expect(
+			view.getByRole("heading", { name: "Port USB 0-1.1 (fc400000.usb)" }),
+		).toBeTruthy();
+		const previous = getLocale();
+		try {
+			setLocale("es");
+			await checkHeading(
+				"La etiqueta puede cambiar al reiniciar: USB 0-1 (bus1)",
+			);
+		} finally {
+			setLocale(previous);
+		}
+	});
+
+	it("shows the modem's own port in Details without a controller or stable path", async () => {
+		const modem = WIRE.nodes[1];
+		if (!modem) throw new Error("missing modem");
+		const child = {
+			...modem,
+			key: "1-1.3",
+			parentKey: "1-1",
+			controller: null,
+			path: null,
+			portPath: "1.3",
+			socketKey: "bus1:1.3",
+			scope: "generic" as const,
+			nameKey: "network.devices.temporaryPort",
+			basicName: "USB 0-1.3 (bus1)",
+		};
+		const hub = {
+			...child,
+			key: "1-1",
+			parentKey: null,
+			kind: "hub" as const,
+			product: null,
+			portPath: "1",
+			socketKey: "bus1:1",
+			basicName: "USB 0-1 (bus1)",
+		};
+		const view = render(DevicesPage, {
+			props: { wire: { status: "ok", board: null, nodes: [hub, child] } },
+		});
+		await fireEvent.click(view.getByRole("button", { name: modemDetails }));
+		const panel = view
+			.getAllByTestId("device-details")
+			.find((el) => !el.hidden);
+		expect(panel?.querySelector("dt")?.textContent).toBe("Port");
+		expect(panel?.querySelector("dd")?.textContent).toBe("USB 0-1.3");
+	});
+
 	it("shows only measured modem details and no demo panels or actions", async () => {
 		// A stale snapshot from before the upgrade must not expose the old join.
 		const nodes = WIRE.nodes.map((node) => ({
