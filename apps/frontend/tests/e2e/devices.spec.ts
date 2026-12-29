@@ -294,5 +294,11 @@ test.describe("Settings devices dialog", () => {
 		await expect(dialog.getByTestId("app-dialog-close")).toBeInViewport();
 		expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 		expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+		if (test.info().project.name === "mobile") {
+			// The second stats sample adds the interface above the open sheet.
+			// Fast runs can finish the Details checks before that first rate arrives.
+			await expect(page.getByTestId("device-stat-network")).toContainText("eth0", { timeout: 10_000 });
+			expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+		}
 	});
 });

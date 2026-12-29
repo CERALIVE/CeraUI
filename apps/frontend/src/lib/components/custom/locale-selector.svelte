@@ -46,8 +46,9 @@ const handleLocaleChange = (value: LocaleCode) => {
 		{/snippet}
 	</DropdownMenu.Trigger>
 
+	<!-- A fractional scrollport can clip the last focused row even at maximum scroll. -->
 	<DropdownMenu.Content
-		class="bg-card flex max-h-[var(--bits-dropdown-menu-content-available-height)] w-60 flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
+		class="bg-card flex max-h-[round(down,var(--bits-dropdown-menu-content-available-height),1px)] w-60 flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
 		align="end"
 		collisionPadding={1}
 		strategy="fixed"
