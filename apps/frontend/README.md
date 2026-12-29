@@ -165,7 +165,9 @@ hubs and omit the ambiguous empty socket.
 Unlisted devices behind a built-in hub keep their own groups and children.
 Two hubs share one row only when the profile or reciprocal kernel peers
 identify one socket on opposite USB 2 and USB 3 roots. Both branches
-retain their own speeds. A speed describes the device's connection, not
+retain their own speeds. When both branches use the same port path,
+the row and its Details button identify the USB 2 or USB 3 side.
+A speed describes the device's connection, not
 the port's capacity. Only a capture device with proven USB 3 support
 and a known slower link (480, 12 or 1.5 Mb/s) gets a warning.
 

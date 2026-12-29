@@ -52,6 +52,7 @@ export type DeviceRow = {
 	readonly controller: string | null;
 	readonly portPath: string | null;
 	readonly place: string | null;
+	readonly side: UsbDeviceWireNode["side"];
 	readonly vendorId: string | null;
 	readonly productId: string | null;
 	readonly scope: UsbDeviceWireNode["scope"];
@@ -124,8 +125,17 @@ export function devicesPageModel(
 		const anchor = visible.find((node) => node.socketKey === id) ?? visible[0];
 		if (anchor === undefined) continue;
 		const builtIn = anchor.scope === "built-in" || id === "built-in";
+		const sharedPaths = new Set<string>();
+		if (visible.length < nodes.length) {
+			const seen = new Set<string>();
+			for (const { portPath } of visible) {
+				if (!portPath) continue;
+				if (seen.has(portPath)) sharedPaths.add(portPath);
+				seen.add(portPath);
+			}
+		}
 		const rows = treeOrder(visible, anchor, byKey).map((entry) => ({
-			...toRow(entry.node),
+			...toRow(entry.node, sharedPaths.has(entry.node.portPath ?? "")),
 			lastChild: entry.lastChild,
 			depth: entry.depth,
 			hasChildren: entry.hasChildren,
@@ -369,7 +379,7 @@ function depthOf(
 	return depth;
 }
 
-function toRow(node: UsbDeviceWireNode) {
+function toRow(node: UsbDeviceWireNode, sharedPath = false) {
 	const empty = node.presence === "nothing-detected";
 	// A numeric chain can label this row without identifying the device.
 	const displayPath =
@@ -399,6 +409,11 @@ function toRow(node: UsbDeviceWireNode) {
 		controller: node.controller,
 		portPath: node.portPath,
 		place,
+		side:
+			sharedPath &&
+			(node.rootSpeedClass === "usb2" || node.rootSpeedClass === "usb3")
+				? node.rootSpeedClass
+				: null,
 		vendorId: node.vendorId,
 		productId: node.productId,
 		scope: node.scope,
