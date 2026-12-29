@@ -1,8 +1,8 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
-import type { UpdateCredentials, UpdateSettings } from '@ceraui/rpc/schemas';
+import type { UpdateCapabilities, UpdateCredentials, UpdateSettings } from '@ceraui/rpc/schemas';
 
-import { expect, test } from './fixtures/index.js';
+import { type BackendRpc, expect, test } from './fixtures/index.js';
 import { ensureAuthenticated, navigateTo } from './helpers/index.js';
 import {
 	CAPABLE_CAPABILITIES,
@@ -282,15 +282,13 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 	});
 
 	test('the schedule and channel choices are keyboard radio groups with touch-sized targets', async ({
-		page,
-		backendRpc,
+		page, backendRpc,
 	}) => {
-		await installUpdateWire(page, {
-			fakes: {
-				'system.getUpdateCapabilities': CAPABLE_CAPABILITIES,
-				'system.getUpdateDetails': capableDetails({ pendingCellular: null }),
-			},
-		});
+		await seedStableChannel(backendRpc);
+		await installUpdateWire(page, { fakes: {
+			'system.getUpdateCapabilities': CAPABLE_CAPABILITIES,
+			'system.getUpdateDetails': capableDetails({ pendingCellular: null }),
+		} });
 		// Touch mode must be on before first paint, or the pre-lift geometry is measured.
 		await page.goto('/?mode=touch');
 		await ensureAuthenticated(page);
@@ -298,13 +296,15 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		const dialog = await openUpdatesDialog(page);
 
 		// One tab stop per group; an arrow key moves focus AND selects (WAI-ARIA radio).
-		await dialog.getByTestId('update-automation-toggle').click();
+		const automation = dialog.getByTestId('update-automation-toggle');
+		await automation.click();
+		await expect(automation).toHaveAttribute('aria-expanded', 'true');
 		const anyIdle = dialog.getByTestId('update-schedule-mode-any-idle');
 		const windowMode = dialog.getByTestId('update-schedule-mode-window');
 		await expect(anyIdle).toHaveAttribute('aria-checked', 'true');
 		await expect(anyIdle).toHaveAttribute('tabindex', '0');
 		await expect(windowMode).toHaveAttribute('tabindex', '-1');
-		await anyIdle.focus();
+		await focusAutomationRadio(anyIdle);
 		await page.keyboard.press('ArrowDown');
 		await expect(windowMode).toBeFocused();
 		await expect(windowMode).toHaveAttribute('aria-checked', 'true');
@@ -313,13 +313,13 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		// The channel is a device write: the selection follows the device's echo.
 		const stable = dialog.getByTestId('update-channel-stable');
 		const beta = dialog.getByTestId('update-channel-beta');
-		await stable.focus();
+		await expect(stable).toHaveAttribute('aria-checked', 'true');
+		await expect(beta).toHaveAttribute('aria-checked', 'false');
+		await focusAutomationRadio(stable);
 		await page.keyboard.press('ArrowDown');
 		await expect(beta).toBeFocused();
 		await expect(beta).toHaveAttribute('aria-checked', 'true');
-		await expect
-			.poll(async () => (await backendRpc.call<UpdateSettings>(['system', 'getUpdateSettings'])).channel)
-			.toBe('beta');
+		await expect.poll(async () => (await readUpdateSettings(backendRpc)).channel).toBe('beta');
 
 		// Touch targets: the time inputs reach 44 px; the midnight checkbox reaches
 		// it through its hit area while its painted box stays small.
@@ -602,3 +602,26 @@ test.describe('device update surfaces (Todo 41)', { tag: '@functional' }, () => 
 		}
 	});
 });
+
+// The disclosure keeps its radios mounted even while hidden and inert.
+async function focusAutomationRadio(radio: Locator): Promise<void> {
+	await expect(radio).toBeVisible();
+	await expect.poll(() => radio.evaluate((node) => node.closest('[inert]') === null)).toBe(true);
+	await radio.focus();
+	await expect(radio).toBeFocused();
+}
+
+function readUpdateSettings(backendRpc: BackendRpc): Promise<UpdateSettings> {
+	return backendRpc.call<UpdateSettings>(['system', 'getUpdateSettings']);
+}
+
+async function seedStableChannel(backendRpc: BackendRpc): Promise<void> {
+	// Only the page fakes a capable image. The isolated worker must not reconcile APT.
+	const capabilities = await backendRpc.call<UpdateCapabilities>(['system', 'getUpdateCapabilities']);
+	expect(capabilities.mode).toBe('legacy');
+	const current = await readUpdateSettings(backendRpc);
+	const stable: UpdateSettings = { ...current, channel: 'stable' };
+	const saved = await backendRpc.call<UpdateSettings>(['system', 'setUpdateSettings'], stable);
+	expect(saved).toEqual(stable);
+	expect(await readUpdateSettings(backendRpc)).toEqual(stable);
+}
