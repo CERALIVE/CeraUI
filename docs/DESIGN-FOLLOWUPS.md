@@ -749,3 +749,26 @@ The full table, evidence and the fixed findings are in
   desktop and mobile projects; on the desktop project they fail against the unchanged todo 38
   components, as do the component tests whose titles begin "hands focus" in
   `RawLogsTab.test.ts` and `EventsTab.test.ts`.
+
+## 8. Left out of the USB devices page (PR #999)
+
+### DF-40: No "Where the ports are" drawing in the USB devices dialog
+
+- **Origin:** Paul Golmann's PR #797 drew the port edge of the ROCK 5B+ and marked which
+  sockets were in use. PR #999 shipped the page without it.
+- **Where the old work is:** commit `42877397`,
+  `apps/frontend/src/main/network/DevicesPortEdge.svelte`, with its
+  `network.devices.where*` messages in all ten catalogs.
+- **Why it was left out:** which Linux port belongs to which physical socket has not been
+  checked on the boards, so the drawing could point at the wrong socket. It was also drawn
+  for one board inside the screen code, while a new board should only need a data file.
+- **Do it better:**
+  1. Confirm the socket of every port on the ROCK 5B+ and the Orange Pi 5 Plus first.
+  2. Keep the layout in each board's port file, so one component draws any board.
+  3. Draw nothing for a board or socket that has not been confirmed.
+  4. Do not rely on colour alone to show which socket is in use, and check the phone width,
+     the small kiosk screen and right-to-left.
+  5. Measure the bundle. The existing limit does not go up for this.
+- **Owner:** the CeraUI maintainer.
+- **Exit condition:** both boards show a drawing that matches a check on the real hardware,
+  an unconfirmed board shows none, and browser tests cover both cases.
