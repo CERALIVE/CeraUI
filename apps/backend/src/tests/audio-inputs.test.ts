@@ -464,7 +464,7 @@ test("unsupported capability refuses saves atomically but permits clearing", asy
 	expect(await save([entry("Primary"), entry("Second")])).toEqual({
 		success: false,
 		error: "audio_mix_unsupported",
-		applied: { relay_protocol: "srtla" },
+		applied: {},
 	});
 	expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
 	expect(await save(null)).toMatchObject({ success: true });
@@ -555,7 +555,7 @@ for (const row of invalidInputs) {
 		expect(await save(row.inputs)).toEqual({
 			success: false,
 			error: row.error,
-			applied: { relay_protocol: "srtla" },
+			applied: {},
 		});
 		expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
 	});
@@ -694,7 +694,7 @@ test("an unplugged input keeps its saved slot so reconnect cannot strand the mix
 	expect(await pick("Fifth")).toEqual({
 		success: false,
 		error: "audio_inputs_too_many",
-		applied: { relay_protocol: "srtla" },
+		applied: {},
 	});
 	expect(await change({ id: "Fifth", include: true })).toEqual({
 		success: false,

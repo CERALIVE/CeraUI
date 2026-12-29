@@ -32,7 +32,12 @@ export interface MatchAction {
 	mode: string;
 	resolution: Resolution;
 	framerate: Framerate;
+	temporaryOutputFor?: string;
 }
+
+// LiveView owns current-link and Switch evidence. Both the confirmation and
+// its dispatch must read the same offer, including when it is withdrawn.
+export const CAMERA_MATCH = Symbol("camera-match");
 
 const SUSPENSION_BANDS: Record<string, CaptureBand["kind"]> = {
 	composition_primary_absent: "composition-suspended",

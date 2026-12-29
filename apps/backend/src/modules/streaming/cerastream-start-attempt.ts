@@ -8,6 +8,7 @@ import {
 	compositionLayoutSchema,
 	type FencePrepareParams,
 	fencePrepareParamsSchema,
+	type GetCapabilitiesResult,
 	LIFECYCLE_AUTHORITY_FEATURE,
 	PICTURE_SHAPE_FEATURE,
 	PREPARE_START_FENCE_FEATURE,
@@ -47,6 +48,10 @@ export async function negotiateStart(
 	readonly scoped: boolean;
 	readonly authority: boolean;
 	readonly changeReceipts: boolean;
+	readonly programCaps?: Pick<
+		GetCapabilitiesResult,
+		"features" | "platform" | "sources" | "encoder" | "encoders"
+	>;
 	readonly fence?: FencePrepareParams;
 	readonly pictureShape: boolean;
 	readonly sourceOrientation: boolean;
@@ -62,13 +67,15 @@ export async function negotiateStart(
 			sourceOrientation: false,
 		};
 	try {
-		const { features, prepare_handle } = await client.getCapabilities();
+		const { features, prepare_handle, platform, sources, encoder, encoders } =
+			await client.getCapabilities();
 		const scoped = features?.includes(ATTEMPT_SCOPED_START_FEATURE) === true;
 		const fenced = features?.includes(PREPARE_START_FENCE_FEATURE) === true;
 		if ((fenced && !scoped) || (!fenced && prepare_handle !== undefined))
 			throw new CerastreamConnectionError("Inconsistent Prepare negotiation");
 		return {
 			scoped,
+			programCaps: { features, platform, sources, encoder, encoders },
 			...(fenced && {
 				fence: fencePrepareParamsSchema.parse({
 					instance_id: client.hello.instance_id,

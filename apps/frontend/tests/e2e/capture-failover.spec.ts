@@ -137,8 +137,14 @@ function networkStandby(autoResume: boolean): Record<string, unknown> {
 	);
 }
 
+// The mock backend stays idle. Its echoes must describe the same live
+// lifecycle as the injected pictures or the cockpit cannot offer Match.
+function liveStatus() {
+	return { is_streaming: true, stream_lifecycle: "streaming", active_encode: activeEncode };
+}
+
 function publishStatus(): void {
-	send({ status: { is_streaming: true, active_encode: activeEncode } });
+	send({ status: liveStatus() });
 }
 
 test.describe("Capture failover (functional)", () => {
@@ -190,8 +196,7 @@ test.describe("Capture failover (functional)", () => {
 					if ("devices" in (frame as object)) return;
 					if ("sources" in (frame as object)) return;
 					if (frame?.status && typeof frame.status === "object") {
-						frame.status.is_streaming = true;
-						frame.status.active_encode = activeEncode;
+						Object.assign(frame.status, liveStatus());
 						ws.send(JSON.stringify(frame));
 						return;
 					}

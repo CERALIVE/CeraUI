@@ -35,6 +35,7 @@ For the tasks listed by name, go straight to the linked contract. For other work
 
 | Task | Contract |
 |---|---|
+| Live Encoder Settings | [Live program output](docs/agents/conventions.md#live-program-output) |
 | Settings > USB devices: local names, carrier freshness, hubs and speeds | [USB contract](README.md#usb-devices) |
 | Before changing anything else here, open docs/agents/README.md and read the contract for the subsystem you touch | [Contract index](docs/agents/README.md) |
 | Preamble / ROLE | [Contract 1](docs/agents/overview.md); [Contract 2](docs/agents/role.md) |

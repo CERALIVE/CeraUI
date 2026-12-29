@@ -33,6 +33,9 @@ the same gates without the tag-push-only CeraUI refresh notification.
 
 ## [Unreleased] - schema 0.36.0
 
+- `LIVE_PROGRAM_OUTPUT_FEATURE` (`live-program-output`) tells CeraUI when
+  the connected engine can change the encoded size or frame rate without
+  switching cameras. Direct passthrough still requires the camera's own mode.
 - `start` takes an optional third argument `timeoutMs`, the limit of that one
   request. Absent keeps `requestTimeoutMs`. A match-feed Start without a
   `locked_size` needs it, because the engine waits for a picture to measure.

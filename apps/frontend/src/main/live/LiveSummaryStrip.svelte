@@ -41,6 +41,7 @@ interface Props {
 	/** Nothing is being sent: keep the settings, drop the "Now streaming" claim. */
 	dead?: boolean;
 	onOpenAudioSettings?: () => void;
+	onOpenEncoderSettings?: () => void;
 }
 
 const {
@@ -52,6 +53,7 @@ const {
 	audioEmbedded = false,
 	dead = false,
 	onOpenAudioSettings,
+	onOpenEncoderSettings,
 }: Props = $props();
 
 // The ordered main-line segments. Each segment carries one or more atomic value
@@ -109,6 +111,11 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 		{#if onOpenAudioSettings}
 			<Button class="ms-auto min-h-11" onclick={onOpenAudioSettings} size="sm" variant="ghost">
 				{m["general.audioSettings"]()}
+			</Button>
+		{/if}
+		{#if onOpenEncoderSettings}
+			<Button class="min-h-11" data-testid="open-encoder-dialog" onclick={onOpenEncoderSettings} size="sm" variant="ghost">
+				{m["settings.encoderSettings"]()}
 			</Button>
 		{/if}
 	</div>

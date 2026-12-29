@@ -1,5 +1,400 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	connect,
+	EVENT_TOPICS,
+	type EventParams,
+	rpcRequestSchema,
+	SCHEMA_VERSION,
+	subscribeEventsParamsSchema,
+} from "@ceraui/cerastream";
 import { evidenceHarness } from "./helpers/stream-engine-evidence.ts";
+
+const stream = crypto.randomUUID();
+const features = [
+	"attempt-scoped-start",
+	"lifecycle-authority",
+	"status-snapshot",
+	"live-program-output",
+	"change-receipt",
+];
+const cut = {
+	type: "switch",
+	mode: "manual",
+	active_input: "B",
+	seq: 1,
+} as const;
+const heartbeat = (active_input: string, seq: number, attempt_id = stream) =>
+	({
+		type: "status",
+		state: "streaming",
+		streaming: true,
+		attempt_id,
+		seq,
+		active_input,
+		active_encode: {
+			active_input,
+			codec: "h264",
+			resolution: "1920x1080",
+			framerate: 30,
+			pipeline_playing: true,
+			passthrough: false,
+		},
+	}) as const;
+
+const snapshot = {
+	type: "status",
+	seq: 1,
+	state: "streaming",
+	streaming: true,
+	vacant: false,
+	snapshot: true,
+	stream_id: stream,
+} as const;
+
+async function adoptWire(...batch: EventParams[]) {
+	const dir = await mkdtemp(join(tmpdir(), "cut-"));
+	const socketPath = join(dir, "engine.sock");
+	const peer = evidenceHarness();
+	const fake = await peer.connect();
+	const caps = { ...(await fake.getCapabilities()), features };
+	const subscribed =
+		Promise.withResolvers<(...events: EventParams[]) => void>();
+	const server = Bun.listen<string>({
+		unix: socketPath,
+		socket: {
+			open(socket) {
+				socket.data = "";
+			},
+			data(socket, bytes) {
+				const lines = (socket.data + bytes.toString()).split("\n");
+				socket.data = lines.pop() ?? "";
+				const send = (body: object) =>
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", ...body })}\n`);
+				for (const line of lines) {
+					const { method, id, params } = rpcRequestSchema.parse(
+						JSON.parse(line),
+					);
+					if (method === "hello")
+						send({
+							id,
+							result: {
+								...fake.hello,
+								schema_version: SCHEMA_VERSION,
+								instance_id: crypto.randomUUID(),
+							},
+						});
+					else if (method === "get-capabilities") send({ id, result: caps });
+					else if (method === "subscribe-events") {
+						const { topics } = subscribeEventsParamsSchema.parse(params);
+						send({ id, result: { subscribed: topics ?? EVENT_TOPICS } });
+						subscribed.resolve((...events) =>
+							socket.write(
+								`${events
+									.map((params) =>
+										JSON.stringify({ jsonrpc: "2.0", method: "event", params }),
+									)
+									.join("\n")}\n`,
+							),
+						);
+					}
+				}
+			},
+		},
+	});
+	onTestFinished(async () => {
+		peer.dispose();
+		server.stop(true);
+		await rm(dir, { recursive: true, force: true });
+	});
+	const client = await connect({ socketPath });
+	const h = evidenceHarness(true, { connectPeer: async () => client });
+	onTestFinished(async () => {
+		h.dispose();
+		await client.close();
+	});
+	const adoption = h.session.reconcile();
+	const emit = await subscribed.promise;
+	emit(...batch);
+	expect(await adoption).toBe("streaming");
+	const deliver = async (event: EventParams) => {
+		emit(event);
+		// The next reply on this socket follows the event even if filtered.
+		await client.getCapabilities();
+	};
+	const instance = client.hello.instance_id;
+	if (!instance) throw new Error("Missing engine instance");
+	return { backend: h.backend, deliver, instance };
+}
+
+test("adoption receives another writer's video Switch through the real client filter", async () => {
+	const { backend, deliver } = await adoptWire({
+		...heartbeat("A", 1),
+		snapshot: true,
+		stream_id: stream,
+	});
+	await deliver(heartbeat("A", 2));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+	await deliver(cut);
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	expect(backend.getTelemetry()?.active_encode).toBeUndefined();
+	await deliver(heartbeat("B", 3, crypto.randomUUID()));
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	await deliver(heartbeat("A", 4));
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	await deliver(heartbeat("B", 5));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("B");
+	expect(backend.getTelemetry()?.active_encode).toMatchObject({
+		active_input: "B",
+	});
+});
+
+const cover = {
+	...heartbeat("A", 3),
+	active_encode: {
+		...heartbeat("A", 3).active_encode,
+		input_codec: "mjpeg",
+		capture: {
+			state: "degraded",
+			live_inputs: ["A"],
+			degraded_inputs: [{ input_id: "B" }],
+			failover_rate_policy: "retime",
+		},
+	},
+};
+
+test.each([false, true])(
+	"one read binds the snapshot and uses the newer attempt heartbeat (cut=%s)",
+	async (switched) => {
+		const input = switched ? "B" : "A";
+		const { backend, instance, deliver } = await adoptWire(
+			snapshot,
+			...(switched ? [cut] : []),
+			heartbeat(input, 2),
+		);
+		expect(backend.stopTarget()?.id).toBe(stream);
+		const attempt = crypto.randomUUID();
+		expect(backend.changeReceiptKey(attempt)).toEqual({
+			instance_id: instance,
+			stream_id: stream,
+			attempt_id: attempt,
+		});
+		expect(backend.liveProgram()?.encode?.active_input).toBe(input);
+		await deliver(heartbeat(input, 3));
+		expect(backend.liveProgram()?.encode?.active_input).toBe(input);
+	},
+);
+
+const foreign = crypto.randomUUID();
+const bare = {
+	type: "status",
+	state: "streaming",
+	streaming: true,
+	seq: 2,
+} as const;
+const unbound: [string, EventParams[]][] = [
+	["attempt alone", [heartbeat("A", 2)]],
+	["foreign attempt", [snapshot, heartbeat("A", 2, foreign)]],
+	[
+		"conflicting snapshot",
+		[{ ...snapshot, attempt_id: foreign }, heartbeat("A", 2)],
+	],
+	["vacant snapshot", [{ ...snapshot, vacant: true }, heartbeat("A", 2)]],
+	["stale heartbeat", [snapshot, heartbeat("A", 1)]],
+	["empty status", [snapshot, bare]],
+	["intervening empty status", [snapshot, bare, heartbeat("A", 3)]],
+	[
+		"intervening foreign attempt",
+		[snapshot, heartbeat("A", 2, foreign), heartbeat("A", 3)],
+	],
+	[
+		"intervening idle",
+		[
+			snapshot,
+			{ ...bare, state: "idle", streaming: false, vacant: true },
+			heartbeat("A", 3),
+		],
+	],
+	[
+		"conflicting final identifiers",
+		[snapshot, { ...heartbeat("A", 2, foreign), stream_id: stream }],
+	],
+];
+test.each(unbound)("no adoption binding from %s", async (_, batch) => {
+	const { backend, deliver } = await adoptWire(...batch);
+	expect(backend.stopTarget()).toBeUndefined();
+	expect(backend.changeReceiptKey(crypto.randomUUID())).toBeUndefined();
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	await deliver(heartbeat("A", 4));
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+});
+
+test("a producing cover supersedes a lost target before its first heartbeat", async () => {
+	const { backend, deliver } = await adoptWire(snapshot);
+	await deliver(heartbeat("A", 2));
+	await deliver(cut);
+	for (const frame of [
+		{ ...cover, seq: 2 },
+		{ ...cover, seq: 3, attempt_id: crypto.randomUUID() },
+		{ ...cover, seq: 4, active_input: "B" },
+		{ ...cover, seq: 5, snapshot: true },
+		{ ...cover, seq: 6, capture_transition_active: true },
+		{
+			...cover,
+			seq: 7,
+			active_encode: { ...cover.active_encode, passthrough: true },
+		},
+		{
+			...cover,
+			seq: 8,
+			active_encode: { ...cover.active_encode, pipeline_playing: false },
+		},
+	]) {
+		await deliver(frame);
+		expect(backend.liveProgram()?.encode).toBeUndefined();
+		expect(backend.getTelemetry()?.active_encode).toBeUndefined();
+	}
+	let seq = 8;
+	for (const patch of [
+		{ state: "standby" },
+		{ live_inputs: [] },
+		{ live_inputs: ["A", "B"] },
+		{ degraded_inputs: [{ input_id: "C" }] },
+		{ degraded_inputs: [{ input_id: "A" }, { input_id: "B" }] },
+		{ transition: { kind: "adapt", since_ms: 1 } },
+	]) {
+		await deliver({
+			...cover,
+			seq: ++seq,
+			active_encode: {
+				...cover.active_encode,
+				capture: { ...cover.active_encode.capture, ...patch },
+			},
+		});
+		expect(backend.liveProgram()?.encode).toBeUndefined();
+		expect(backend.getTelemetry()?.active_encode).toBeUndefined();
+	}
+	await deliver({ ...cover, seq: ++seq });
+	expect(backend.liveProgram()?.encode).toEqual(cover.active_encode);
+	expect(backend.getTelemetry()?.active_encode).toMatchObject({
+		active_input: "A",
+	});
+});
+
+test("a successful local reply cannot pin an already lost camera", async () => {
+	const { backend, emit, reply } = await programSession(false);
+	const pending = backend.switchInput({ input_id: "B", mode: "manual" });
+	emit(cover);
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	reply.resolve(cut);
+	await pending;
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	emit({ ...cover, seq: 4 });
+	expect(backend.liveProgram()?.encode).toEqual(cover.active_encode);
+});
+
+async function programSession(adopt: boolean, cutDuringAdoption = false) {
+	const peer = evidenceHarness(adopt, {
+		instanceId: crypto.randomUUID(),
+		schemaVersion: SCHEMA_VERSION,
+	});
+	const reply = Promise.withResolvers<typeof cut>();
+	const h = evidenceHarness(adopt, {
+		connectPeer: async () => {
+			const client = await peer.connect();
+			return {
+				...client,
+				getCapabilities: async () => ({
+					...(await client.getCapabilities()),
+					features,
+				}),
+				prepareStart: async (beforeWrite) => {
+					beforeWrite?.(undefined);
+					return { attempt_id: stream, expires_in_ms: 30000 };
+				},
+				switchInput: () => reply.promise,
+			};
+		},
+	});
+	onTestFinished(() => {
+		reply.resolve(cut);
+		h.dispose();
+		peer.dispose();
+	});
+	const ready = adopt ? h.session.reconcile() : h.start();
+	await peer.firstSubscription;
+	const client = peer.clients[0];
+	if (!client) throw new Error("Expected a subscribed engine");
+	if (adopt) {
+		client.emit({
+			...heartbeat("A", 1),
+			stream_id: stream,
+			snapshot: !cutDuringAdoption,
+		});
+		if (cutDuringAdoption) client.emit(cut);
+	}
+	if (adopt) expect(await ready).toBe("streaming");
+	else expect(await ready).toMatchObject({ result: "started" });
+	if (!cutDuringAdoption) {
+		client.emit(heartbeat("A", 2));
+		expect(h.backend.liveProgram()?.encode?.active_input).toBe("A");
+	}
+	return { backend: h.backend, emit: client.emit, reply };
+}
+
+test("fresh Start hears external video cuts but audio switches keep video evidence", async () => {
+	const { backend, emit } = await programSession(false);
+	emit({ ...cut, media_class: "audio", active_input: "mic" });
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+	emit(cut);
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	expect(backend.getTelemetry()?.active_encode).toBeUndefined();
+	emit(heartbeat("B", 3));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("B");
+});
+
+test.each([true, false])(
+	"a pre-reply heartbeat cannot authorize a local cut (adopted=%s)",
+	async (adopt) => {
+		const { backend, emit, reply } = await programSession(adopt);
+		const pending = backend.switchInput({ input_id: "B", mode: "manual" });
+		const atDispatch = backend.liveProgram()?.encode;
+		emit(heartbeat("A", 3));
+		const during = backend.liveProgram()?.encode;
+		reply.resolve(cut);
+		await pending;
+		expect([atDispatch, during, backend.liveProgram()?.encode]).toEqual([
+			undefined,
+			undefined,
+			undefined,
+		]);
+		expect(backend.getTelemetry()?.active_encode).toBeUndefined();
+		emit(heartbeat("B", 4));
+		expect(backend.liveProgram()?.encode?.active_input).toBe("B");
+	},
+);
+
+test("a later external cut wins over a pending local reply", async () => {
+	const { backend, emit, reply } = await programSession(true);
+	const pending = backend.switchInput({ input_id: "B", mode: "manual" });
+	emit(cut);
+	emit({ ...cut, active_input: "C", seq: 2 });
+	emit(heartbeat("B", 3));
+	reply.resolve(cut);
+	await pending;
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	emit(heartbeat("C", 4));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("C");
+});
+
+test("Switch following the adoption status in the same read revokes it", async () => {
+	const { backend, emit } = await programSession(true, true);
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	emit(heartbeat("B", 2));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("B");
+});
 
 test.each(["starting", "streaming"] as const)(
 	"a reconnect does not admit Start after Idle followed by %s",

@@ -17,11 +17,12 @@ import type {
 	SourcesMessage,
 } from '@ceraui/rpc/schemas';
 import { Cable, Check, Radio, RefreshCw, Repeat, Usb, Video } from '@lucide/svelte';
+import { getContext } from 'svelte';
 
 import SimpleAlertDialog from '$lib/components/custom/simple-alert-dialog.svelte';
 import { Button, buttonVariants } from '$lib/components/ui/button';
 import * as Card from '$lib/components/ui/card';
-import { deriveMatchAction, type MatchAction } from '$lib/streaming/capture-failover';
+import { CAMERA_MATCH, deriveMatchAction, type MatchAction } from '$lib/streaming/capture-failover';
 import {
 	canOfferLiveSourceSwitch,
 	deriveLiveSourceState,
@@ -101,7 +102,8 @@ const captureActiveSource = $derived(activeEncode?.capture?.active_source);
 const retimedInputId = $derived(
 	captureActiveSource?.retimed === true ? captureActiveSource.input_id : undefined,
 );
-const matchAction = $derived(deriveMatchAction(activeEncode?.capture));
+const currentMatch = getContext<(() => MatchAction | undefined) | undefined>(CAMERA_MATCH);
+const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(activeEncode?.capture));
 
 const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm' });
 
@@ -227,21 +229,28 @@ function kindBadgeClass(kind: DeviceKind): string {
 								</span>
 								{#if matchAction !== undefined && matchAction.inputId === source.id}
 									{const action = $derived(matchAction)}
-									<span data-testid="match-camera-action">
-										<SimpleAlertDialog
-											buttonClasses={matchButtonClasses}
-											buttonText={m["live.capture.matchCamera"]({ mode: action.mode })}
-											confirmButtonText={m["live.capture.matchConfirmAction"]()}
-											onconfirm={() => onMatchCamera?.(action)}
-										>
-											{#snippet dialogTitle()}
-												{m["live.capture.matchConfirmTitle"]()}
-											{/snippet}
-											{#snippet description()}
-												{m["live.capture.matchConfirmBody"]({ mode: action.mode })}
-											{/snippet}
-										</SimpleAlertDialog>
-									</span>
+									{#key `${action.mode}:${action.temporaryOutputFor}`}
+										<span data-testid="match-camera-action">
+											<SimpleAlertDialog
+												buttonClasses={matchButtonClasses}
+												buttonText={m["live.capture.matchCamera"]({ mode: action.mode })}
+												confirmButtonText={m["live.capture.matchConfirmAction"]()}
+												onconfirm={() => onMatchCamera?.(action)}
+											>
+												{#snippet dialogTitle()}
+													{m["live.capture.matchConfirmTitle"]()}
+												{/snippet}
+												{#snippet description()}
+													{#if action.temporaryOutputFor}
+														<span class="block">{m["live.capture.matchCamera"]({ mode: action.mode })}</span>
+														{m["live.encoder.applyChoice.now"]()}
+													{:else}
+														{m["live.capture.matchConfirmBody"]({ mode: action.mode })}
+													{/if}
+												{/snippet}
+											</SimpleAlertDialog>
+										</span>
+									{/key}
 								{/if}
 							</span>
 						{:else}

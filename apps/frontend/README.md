@@ -144,6 +144,11 @@ ceralive/
 
 ## Operator surfaces
 
+**Live Encoder Settings [EXISTS, unreleased].** On a supported live re-encode,
+the operator can change the program size or frame rate without picking another
+camera. Output settings the camera cannot capture require Apply now and do not
+replace the next Start preset. See [the live output contract](docs/agents/conventions.md#live-program-output).
+
 <a id="usb-devices"></a>
 
 **USB devices [EXISTS].** Settings > USB devices shows a controller label

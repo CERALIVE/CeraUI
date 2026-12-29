@@ -1,7 +1,6 @@
 import {
 	AUDIO_SOURCE_AUTO,
 	type CaptureStreamSource,
-	type InputMode,
 	type SavedComposition,
 	type StreamSource,
 } from "@ceraui/rpc/schemas";
@@ -437,19 +436,34 @@ function fitToCamera<T extends RestorableConfig>(
 		: config;
 	const listed = sources.find(({ id }) => id === config.source);
 	// Without its formats nothing says that it cannot do what was asked.
-	if (listed?.origin !== "capture" || listed.modes.length === 0) return asked;
+	if (
+		listed?.origin !== "capture" ||
+		(!listed.modes.length && !listed.inputModes?.length)
+	)
+		return asked;
 	// The engine opens HDMI in the signal it has at that moment, whatever size is asked.
 	if (own && (listed.kind === "hdmi" || !listed.inputModes?.length))
 		return asked;
 	const { selectedInputMode: _forTheNextStart, ...camera } = listed;
 	if (!located && canRun(camera, asked)) return asked;
-	const format = own ? chosenFormat(camera, asked) : undefined;
 	const routing = deriveEngineRouting(camera.id, [camera]);
 	if (routing === undefined) return asked;
+	// Keeping an automatic pipeline must not turn the scalar kind into a pick.
+	const keepFormat =
+		own &&
+		camera.inputModes?.some((mode) =>
+			asked.input_mode === undefined
+				? mode.pipelineId === asked.pipeline
+				: mode.inputMode === asked.input_mode,
+		);
+	const pipeline = keepFormat ? asked.pipeline : routing.pipeline;
+	const inputMode = keepFormat ? asked.input_mode : undefined;
 	const source_orientation = own ? asked.source_orientation : undefined;
 	const target = {
 		sourceId: camera.id,
-		inputMode: format,
+		pipeline,
+		videoCodec: asked.video_codec,
+		inputMode,
 		orientation: source_orientation,
 		resolution: asked.resolution,
 		framerate: asked.framerate,
@@ -462,34 +476,14 @@ function fitToCamera<T extends RestorableConfig>(
 		opensTurned(target, known);
 	return {
 		...asked,
-		...(format === undefined && {
-			pipeline: routing.pipeline,
-			input_mode: undefined,
-		}),
+		pipeline,
+		input_mode: inputMode,
 		source_orientation,
 		...(!refuses && clampPersistedDeviceMode(target, known)),
 		...(!own && {
 			preset_camera: { source: camera.id, stable_id: camera.stableId },
 		}),
 	};
-}
-
-/**
- * The format that was chosen for a camera, while it has it. Without a pick, and after an
- * Apply of one, only the pipeline says which. H.264 and H.265 share theirs.
- */
-function chosenFormat(
-	{ kind, inputModes }: CaptureStreamSource,
-	{ pipeline, input_mode: picked }: RuntimeConfig,
-): InputMode | undefined {
-	const formats = inputModes
-		?.filter((mode) =>
-			picked === undefined
-				? mode.pipelineId === pipeline
-				: mode.inputMode === picked,
-		)
-		.map(({ inputMode }) => inputMode);
-	return formats?.find((format) => format === kind) ?? formats?.[0];
 }
 
 /** Whether the recorded format and size were chosen for the camera that was on air. */
@@ -506,7 +500,13 @@ function hasOwnPreset({
 
 function canRun(
 	camera: CaptureStreamSource,
-	{ pipeline, input_mode: inputMode, resolution, framerate }: RuntimeConfig,
+	{
+		pipeline,
+		video_codec: videoCodec,
+		input_mode: inputMode,
+		resolution,
+		framerate,
+	}: RuntimeConfig,
 ): boolean {
 	return (
 		(inputMode === undefined ||
@@ -515,7 +515,14 @@ function canRun(
 		deriveEngineRouting(camera.id, [camera], inputMode)?.pipeline ===
 			pipeline &&
 		verifySaveDeviceMode(
-			{ sourceId: camera.id, inputMode, resolution, framerate },
+			{
+				sourceId: camera.id,
+				pipeline,
+				videoCodec,
+				inputMode,
+				resolution,
+				framerate,
+			},
 			{ sources: [camera] },
 		).supported
 	);

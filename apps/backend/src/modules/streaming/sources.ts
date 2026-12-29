@@ -109,6 +109,8 @@ import {
 import { getEffectiveHardware } from "./pipelines.ts";
 import {
 	buildInputModes,
+	capturePipeline,
+	offeredCapturePipelines,
 	resolveSelectedInputMode,
 } from "./source-capture-modes.ts";
 import { getConfiguredEngine } from "./streaming-engine.ts";
@@ -140,9 +142,6 @@ const VIRTUAL_SOURCE_ID = "test";
  * They are suppressed in EVERY state, not merely when a device bridges to them —
  * a permanent phantom is exactly what the locked one-row-per-camera decision
  * removes. The no-devices empty state is the picker's single generic message.
- *
- * `v4l_mjpeg` is the starkest case: NO device kind bridges to it at all, so it
- * can never be replaced by a concrete row and is a phantom by construction.
  *
  * HDMI, network ingest and the test pattern are deliberately NOT here: each
  * names a real, always-present port or capability of the board itself, so a
@@ -347,11 +346,16 @@ function buildCaptureEntry(
 	context: CaptureEntryContext,
 ): StreamSource {
 	const inputModes = buildInputModes(device, context.offeredPipelineIds);
-	const selectedInputMode = resolveSelectedInputMode(device, inputModes);
+	// Generic can open the JPEG family but not the scalar H.26x family.
+	const v4l = inputModes.find(
+		(mode) => pipelineId === "v4l_mjpeg" && mode.pipelineId === pipelineId,
+	);
+	const selectedInputMode =
+		v4l?.inputMode ?? resolveSelectedInputMode(device, inputModes);
 	return {
 		id: device.input_id,
 		pipelineId,
-		modes: device.caps !== undefined ? groupDeviceCaps(device.caps) : [],
+		modes: v4l?.modes ?? groupDeviceCaps(device.caps ?? []),
 		...(inputModes.length > 0 ? { inputModes } : {}),
 		...(selectedInputMode !== undefined ? { selectedInputMode } : {}),
 		...(degradedFor(device, context.degraded) ?? {}),
@@ -678,7 +682,7 @@ export function buildSources(input: BuildSourcesInput): StreamSource[] {
 	// still proves the engine offers that pipeline, which is exactly the question
 	// a mode family has to answer to be publishable.
 	const captureContext: CaptureEntryContext = {
-		offeredPipelineIds: new Set(coarseByPipeline.keys()),
+		offeredPipelineIds: offeredCapturePipelines(input.sources),
 		degraded: input.degraded,
 	};
 
@@ -713,8 +717,13 @@ export function buildSources(input: BuildSourcesInput): StreamSource[] {
 			});
 			continue;
 		}
-		const bridged = deviceKindToPipelineId(device.kind);
-		if (bridged === undefined) continue;
+		const bridged = capturePipeline(device, captureContext.offeredPipelineIds);
+		if (bridged === undefined) {
+			const scalar = deviceKindToPipelineId(device.kind);
+			if (scalar !== undefined)
+				unofferedCaptures.push(buildUnofferedCaptureEntry(device, scalar));
+			continue;
+		}
 		const coarse = coarseByPipeline.get(bridged);
 		if (coarse === undefined) {
 			// Dropping an engine-classified capture device here is what made a real,
@@ -839,7 +848,9 @@ export function deriveEngineRouting(
 	if (source === undefined) return undefined;
 	if (
 		source.origin === "capture" &&
-		(source.kind === "raw_video" || source.kind === "unknown")
+		(source.kind === "raw_video" ||
+			source.kind === "unknown" ||
+			(source.kind === "mjpeg" && !source.available))
 	)
 		return undefined;
 	if (source.origin === "capture") {
@@ -1700,9 +1711,13 @@ const sessionSeenDeviceSnapshots = new Map<string, LastSeenDevice>();
 
 /** A bridgeable-video snapshot for a device, or `undefined` for a non-candidate
  *  (audio, or a kind with no pipeline bridge — never a lost-row candidate). */
-function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
+function snapshotFromDevice(
+	device: CaptureDevice,
+	offered: ReadonlySet<string>,
+): LastSeenDevice | undefined {
 	if (device.media_class !== "video") return undefined;
-	const pipelineId = deviceKindToPipelineId(device.kind);
+	const pipelineId =
+		capturePipeline(device, offered) ?? deviceKindToPipelineId(device.kind);
 	if (pipelineId === undefined) return undefined;
 	const port = usbPort(device.physical_group_id);
 	return {
@@ -1911,8 +1926,9 @@ function mergeLastSeenLru(
 // The persisted list is written via the atomic config path only when it changes.
 function recordObservedDevices(devices: readonly CaptureDevice[]): void {
 	const snapshots: LastSeenDevice[] = [];
+	const offered = offeredCapturePipelines(getLastCapabilities()?.sources ?? []);
 	for (const device of devices) {
-		const snapshot = snapshotFromDevice(device);
+		const snapshot = snapshotFromDevice(device, offered);
 		if (snapshot === undefined) continue;
 		// Two rows with one identity can be two cameras, the other one not listed by the
 		// engine yet. Then this port may not be the one of the camera everything saved is about.

@@ -5,6 +5,7 @@ import { getConfig, saveConfig } from "../config.ts";
 import {
 	followLiveVideo,
 	followReceiptedChange,
+	hasTemporaryResolution,
 } from "./armed-stream-marker.ts";
 import {
 	type CompositionGrant,
@@ -84,6 +85,14 @@ function writeFields(
 	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
 	const { receipt } = marker;
+	if (marker.liveOutput) {
+		followReceiptedChange(
+			{},
+			receipt === undefined ? marker.liveOwner : receipt.armed,
+			marker.liveOutput,
+		);
+		return;
+	}
 	const { source_stable_id, saved_composition, ...values } = fields;
 	if (saved_composition !== undefined) values.composition = saved_composition;
 	followLiveVideo(
@@ -104,18 +113,16 @@ function writeFields(
 			...(composition === undefined
 				? {}
 				: { composition: composition ?? undefined }),
-			// The size this very change locked. A change that moved it without naming
-			// the new one leaves none, and a restoration computes it. The saved choice
-			// follows only for what this change sent: a resolution saved for the next
-			// Start stays a difference that a profile restart notices.
-			...(lockedSize !== undefined ||
-			resolution !== undefined ||
-			sent.picture_shape !== undefined
-				? { locked_size: lockedSize }
-				: {}),
-			...(resolution === undefined
-				? {}
-				: { saved_resolution: resolutionSchema.safeParse(resolution).data }),
+			// Only size and shape edits establish a lock. Other replies echo live
+			// pixels, which Match Feed can round differently even at the same tier.
+			...(resolution !== undefined
+				? {
+						locked_size: lockedSize,
+						saved_resolution: resolutionSchema.safeParse(resolution).data,
+					}
+				: sent.picture_shape !== undefined
+					? { locked_size: hasTemporaryResolution() ? undefined : lockedSize }
+					: {}),
 			...(sent.picture_shape === undefined
 				? {}
 				: { saved_picture_shape: sent.picture_shape }),
@@ -168,7 +175,7 @@ export function commitStagedConfigChange(
 		releaseStagedConfigChange();
 	}
 	// Publish in the same turn as the save, before the clear listener can echo it.
-	broadcastConfig(getConfig());
+	if (!marker.liveOutput) broadcastConfig(getConfig());
 	return marker.candidate;
 }
 
@@ -187,7 +194,7 @@ export function settleReceiptedConfigChange(
 ): void {
 	if (outcome.installed) {
 		// Saved when it applied. What was saved or started since is newer.
-		if (marker.receipt?.installed)
+		if (marker.receipt?.installed && !marker.liveOutput)
 			followReceiptedChange(
 				{ locked_size: outcome.lockedSize },
 				marker.receipt.armed,
@@ -201,7 +208,7 @@ export function settleReceiptedConfigChange(
 	}
 	if (outcome.installed && outcome.sizeUnread) keepStageForSize(marker);
 	else clearStagedConfigChange();
-	if (outcome.installed) broadcastConfig(getConfig());
+	if (outcome.installed && !marker.liveOutput) broadcastConfig(getConfig());
 }
 
 export function abandonStagedConfigChange(attemptId: string): void {
@@ -258,7 +265,7 @@ export function reconcileInflightConfigChange(
 	// completed (or deliberately not) on the operator's behalf.
 	if (verdict.action === "persist_candidate") {
 		writeFields(marker, reopenedCompositionCommit(marker));
-		broadcastConfig(getConfig());
+		if (!marker.liveOutput) broadcastConfig(getConfig());
 		logger.warn("config-change marker resolved — candidate persisted", {
 			module: "streaming",
 			attemptId: marker.attemptId,

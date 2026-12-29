@@ -5,7 +5,11 @@ import type {
 	StartParams,
 	StartWriteGate,
 } from "@ceraui/cerastream";
-import { CerastreamRpcError, CerastreamTimeoutError } from "@ceraui/cerastream";
+import {
+	CerastreamRpcError,
+	CerastreamTimeoutError,
+	EVENT_TOPICS,
+} from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";
@@ -185,7 +189,10 @@ export function evidenceHarness(
 			},
 			subscribeEvents: async (params, callback, options) => {
 				calls.push("subscribe");
-				listener = callback;
+				const subscribed = params.topics ?? [...EVENT_TOPICS];
+				listener = (event) => {
+					if (subscribed.includes(event.type)) callback(event);
+				};
 				onDisconnect = options?.onDisconnect;
 				if (index === 0) firstSubscription.resolve();
 				if (index === 0) await subscribeGate;
@@ -208,7 +215,7 @@ export function evidenceHarness(
 					}
 				}
 				return {
-					result: { subscribed: ["status"] },
+					result: { subscribed },
 					close: () => {
 						calls.push("unsubscribe");
 						onDisconnect = undefined;

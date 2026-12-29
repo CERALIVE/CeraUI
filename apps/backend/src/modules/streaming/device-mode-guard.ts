@@ -27,6 +27,7 @@
 
 import { SOURCE_ORIENTATION_FEATURE } from "@ceraui/cerastream";
 import {
+	type CaptureStreamSource,
 	type DeviceMode,
 	type DeviceModeVerdict,
 	evaluateDeviceMode,
@@ -60,13 +61,27 @@ interface GoverningLadder {
 	kind: string | undefined;
 }
 
+/** Match the producer's automatic UVC choice without persisting an explicit pick. */
+export function captureMode(
+	camera: CaptureStreamSource,
+	pipeline: string | undefined,
+	pick: InputMode | undefined,
+	codec: string | undefined,
+) {
+	const modes = camera.inputModes?.filter((row) => row.pipelineId === pipeline);
+	if (pick) return modes?.find((row) => row.inputMode === pick);
+	if (!modes || modes.length < 2) return modes?.[0];
+	const match = codec === "x264" ? "h264" : codec;
+	return modes.find((row) => row.inputMode === `uvc_${match}`);
+}
+
 /**
  * The source whose ladder governs an encode target, resolved through the SAME
  * stable-identity rule the routing seam uses — so a persisted id that went stale
  * across a replug still finds its device instead of silently failing open.
  */
 function governingLadder(
-	{ sourceId, inputMode, orientation }: DeviceModeTarget,
+	{ sourceId, inputMode, orientation, pipeline, videoCodec }: DeviceModeTarget,
 	sources: readonly StreamSource[],
 	lastSeenDevices: readonly LastSeenDevice[] | undefined,
 ): GoverningLadder | OrientedOutput | undefined {
@@ -75,10 +90,19 @@ function governingLadder(
 	const source = sources.find((entry) => entry.id === effectiveId);
 	if (source === undefined) return undefined;
 	const caps = getLastCapabilities();
+	const family =
+		source.origin === "capture"
+			? captureMode(
+					source,
+					pipeline,
+					inputMode,
+					videoCodec ?? caps?.encoder.default_codec,
+				)
+			: undefined;
 	if (caps && orientation !== undefined) {
 		const output = orientedOutputCaps(orientation, {
 			source,
-			inputMode,
+			inputMode: family?.inputMode ?? inputMode,
 			platform: caps.platform,
 			pipelines: caps.sources,
 			takesOrientation:
@@ -86,15 +110,12 @@ function governingLadder(
 		});
 		if (output) return output;
 	}
+	// The flat list can end before the selected family. Only older rows
+	// without a resolved family need the legacy media-type filter.
+	if (family) return { modes: family.modes, kind: family.inputMode };
 	if (source.modes.length === 0) return undefined;
 	return {
 		modes: source.modes,
-		// The shared rule scopes a ladder by the media type the KIND names, so
-		// handing it the SELECTED mode instead of the device's scalar kind is the
-		// whole of mode-awareness: the same evaluator, pointed at the ladder the
-		// leg will actually negotiate. Validating a dual-format camera against its
-		// H.264 ladder while MJPEG is selected refuses a mode the device can
-		// deliver, and permits one it cannot — the union lie in both directions.
 		kind: governingKind(source, inputMode),
 	};
 }
@@ -128,7 +149,9 @@ export interface DeviceModeTarget {
 	sourceId: string | undefined;
 	resolution: Resolution | undefined;
 	framerate: Framerate | undefined;
-	/** The mode being saved. Absent → the source's own selected/scalar mode. */
+	pipeline: string | undefined;
+	videoCodec: string | null | undefined;
+	/** Only an explicit mode overrides the automatic output codec match. */
 	inputMode?: InputMode | undefined;
 	orientation?: SourceOrientation | undefined;
 }

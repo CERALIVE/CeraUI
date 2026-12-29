@@ -6,6 +6,7 @@
 		"src/tests/auto-audio-start.test.ts",
 		"src/tests/no-audio-mock-start.test.ts",
 		"src/tests/one-row-per-camera.test.ts",
+		"src/tests/live-program-output.test.ts",
 		"src/tests/automatic-start-status.test.ts",
 		"src/tests/automatic-start-waits.test.ts",
 		"src/tests/stream-dispatch-admission.test.ts",

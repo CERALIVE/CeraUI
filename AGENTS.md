@@ -62,6 +62,7 @@ Read the full contracts for your task. For other topics use the [contract index]
 
 - Start, Stop, restart holds and automatic waits: [lifecycle](docs/START-LIFECYCLE.md), [indicators](docs/LIFECYCLE-INDICATORS.md).
 - Live changes: [messages](docs/agents/apply-now-config-change-frontend-half.md), [staged persistence](apps/backend/docs/agents/apply-now-config-change-transaction-staged-persistence.md).
+- Live resolution and frame rate versus saved camera presets: [temporary program output](docs/agents/apply-now-config-change-frontend-half.md#temporary-program-output-partial).
 - Eligibility: [D8 limits](docs/agents/the-device-update-system.md), [admission](docs/DEVICE-UPDATES.md#d8-stream-admission), [compact dialog](docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists).
 - Kernel: [staging](docs/DEVICE-UPDATES.md#kernel-contract-partial----backend-host-proof), [dialog](docs/DEVICE-UPDATES.md#kernel-update-dialog-exists----browser-tested).
 

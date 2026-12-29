@@ -2,6 +2,22 @@
 
 ## CONVENTIONS
 
+<a id="live-program-output"></a>
+**Live program output [EXISTS, unreleased].** The native camera rules below
+still govern idle and next Start. `LiveView` opens Encoder Settings from the
+live summary only with current `live-program-output` negotiation and a
+confirmed re-encode. `lib/streaming/liveProgramOutput.ts` checks the working
+camera, pipeline and encoder separately from the native ladder. `EncoderDialog`
+seeds the two controls from the running output. Neither a camera switch nor a
+different output changes what the camera advertises.
+
+For a temporary change, require explicit Apply now and send only the changed
+axes, `apply_now` and `temporary_output_for` from the current `program_session`.
+Discard open Apply and Match choices when that binding changes.
+Never lock the saved settings or infer persistence from
+an applied reply. Reopen from fresh status after reconnect. A new Start,
+including after an engine crash, uses the compatible saved settings.
+
 The [audio meter bridge](../../../backend/docs/agents/idle-audio-meter-device-preference.md)
 attributes program readings to the engine's `source.owner`, not the UI's saved
 source. A live video switch can change the idle meter preference while audio

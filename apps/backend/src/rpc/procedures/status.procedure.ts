@@ -23,7 +23,10 @@ import {
 	buildRelaysMsg,
 	getRelays,
 } from "../../modules/remote/remote-relays.ts";
-import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-status.ts";
+import {
+	getActiveEncodeStatus,
+	getProgramSession,
+} from "../../modules/streaming/active-encode-status.ts";
 import {
 	deriveAudioSources,
 	getAudioDevices,
@@ -119,6 +122,7 @@ export const getStatusProcedure = authedProcedure
 			...linkTelemetryStatus(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
@@ -179,6 +183,7 @@ export function buildInitialStatus() {
 			bond_mapping: buildBondMapping(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
