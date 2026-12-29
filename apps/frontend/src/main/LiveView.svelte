@@ -28,6 +28,7 @@ import {
 	PICTURE_SHAPE_FEATURE,
 	type RelayProtocol,
 	SOURCE_ORIENTATION_FEATURE,
+	type StreamingSetConfigOutput,
 	SWITCH_AUDIO_ERRORS,
 	SWITCH_INPUT_ERRORS,
 } from '@ceraui/rpc/schemas';
@@ -1012,6 +1013,17 @@ const pipelineRecognized = $derived(effectivePipeline ? Boolean(effectivePipelin
 // the live registry — surface "reconfigure required" instead of the raw id.
 const pipelineNeedsReconfigure = $derived(Boolean(effectivePipeline) && !pipelineRecognized);
 
+// A partial status can withdraw the program binding without ending the stream.
+// Hold only the notice, never the request or any follow-up writes.
+let pendingApplyNotice = $state.raw<{ session: number; show: () => void }>();
+$effect(() => {
+	const notice = pendingApplyNotice;
+	if (!notice) return;
+	if (notice.session === getStreamSessionEpoch() && getStatus()?.program_session === null) return;
+	pendingApplyNotice = undefined;
+	untrack(notice.show);
+});
+
 // Persist the encoder draft via setConfig when EncoderDialog saves — mirrors
 // the AudioDialog/ServerDialog persistence pattern. Resolution/framerate are
 // capability-gated against the selected pipeline (buildEncoderSetConfig).
@@ -1054,18 +1066,24 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	const session = getStreamSessionEpoch();
 	const current = () => currentEdit() && (!saved.temporaryOutputFor ||
 		(session === getStreamSessionEpoch() && saved.temporaryOutputFor === getStatus()?.program_session));
+	function notify(show: () => void) {
+		if (current()) show();
+		else if (saved.temporaryOutputFor && currentEdit() && session === getStreamSessionEpoch() &&
+			getStatus()?.program_session === null) {
+			pendingApplyNotice = { session, show: () => { if (current()) show(); } };
+		}
+	}
 	for (const [field, value] of fields) markPending(field, value);
 	try {
 		// A refusal RESOLVES with `{success:false}` — it does not throw. Reporting
 		// success without reading that flag is how a device-rejected combo used to
 		// toast "Saved" over a config the device never accepted.
 		const result = await rpc.streaming.setConfig(input);
-		if (!current()) return;
-		if (saved.temporaryOutputFor && result.configChange?.result === 'applied' &&
-			!confirmsTemporaryOutput(input, result)) {
-			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
+		if (saved.temporaryOutputFor) {
+			notify(() => reportResult(result));
 			return;
 		}
+		if (!current()) return;
 		// Live when the change reached the stream, saved with it when it went in for
 		// the next start; a refused or reverted change keeps the bitrate it had.
 		if (heldBitrate !== undefined && result.success && !newerBitrate()) {
@@ -1079,6 +1097,19 @@ async function handleEncoderSave(saved: EncoderConfig) {
 			} else if (result.configChange.result === 'applied') {
 				await commitBitrate(heldBitrate);
 			}
+		}
+		reportResult(result);
+	} catch {
+		notify(() => toast.error(m['notifications.saveFailed']()));
+	} finally {
+		for (const [field] of fields) onRpcResolved(field);
+	}
+
+	function reportResult(result: StreamingSetConfigOutput) {
+		if (saved.temporaryOutputFor && result.configChange?.result === 'applied' &&
+			!confirmsTemporaryOutput(input, result)) {
+			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
+			return;
 		}
 		// An apply-now save reports the TRANSACTION outcome, not just the save:
 		// a `reverted` change is an accepted save whose stream never changed, so
@@ -1096,10 +1127,6 @@ async function handleEncoderSave(saved: EncoderConfig) {
 			else toast.error(m['live.encoder.applyPhase.reasonRejected']());
 		} else if (result.success) toast.success(m['notifications.saved']());
 		else toast.error(encoderSaveErrorMessage(result.error, m));
-	} catch {
-		if (current()) toast.error(m['notifications.saveFailed']());
-	} finally {
-		for (const [field] of fields) onRpcResolved(field);
 	}
 }
 

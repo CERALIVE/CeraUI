@@ -12,6 +12,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { toast } from "svelte-sonner";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -973,6 +974,37 @@ it("does not promise saved settings for Match Camera on a temporary cover", asyn
 	expect(dialog.textContent).toContain(m["live.encoder.applyChoice.now"]());
 	expect(setConfig).not.toHaveBeenCalled();
 });
+
+it.each(["same", "replacement", "reconnected"])(
+	"reports a Match refusal after missing telemetry only for the original stream (%s)",
+	async (stream) => {
+		const dialog = await openMatch();
+		const reply = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(reply.promise);
+		using error = vi.spyOn(toast, "error");
+		await fireEvent.click(button(dialog, "Match camera"));
+		ingest("status", { active_encode: null, program_session: null });
+		reply.resolve({
+			success: false,
+			configChange: { result: "rejected", attemptId: "refused" },
+		});
+		await reply.promise;
+		await tick();
+		expect(error).not.toHaveBeenCalled();
+
+		if (stream === "reconnected") {
+			connection("disconnected");
+			connection("connected");
+		}
+		if (stream === "replacement") live(cover(), crypto.randomUUID());
+		live(cover());
+		live(cover());
+		expect(error.mock.calls.map(([message]) => message)).toEqual(
+			stream === "same" ? [m["notifications.saveFailed"]()] : [],
+		);
+		expect(setConfig).toHaveBeenCalledOnce();
+	},
+);
 
 it("does not announce an old Match reply after the stream stopped", async () => {
 	const dialog = await openMatch();
