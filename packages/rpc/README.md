@@ -3,6 +3,46 @@
 Shared browser-safe RPC contracts and Zod schemas for the device backend and
 frontend.
 
+<a id="usb-devices"></a>
+
+### USB devices [EXISTS]
+
+`@ceraui/rpc/boards` exports the USB profile types and an empty registry.
+For a verified board, default-export one data-only `BoardProfile` from
+`src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
+unique port IDs and non-overlapping paths. Put the stable display path first.
+An unqualified board path reserves both sides and cannot overlap a
+qualified path. It covers matching port numbers on both roots unless
+peer evidence contradicts it. If the same controller and root port number
+refer to different companion pairs, set `PortPath.rootSide` to `usb2` or
+`usb3` on each affected path, including downstream paths. Otherwise,
+leave ambiguous paths generic. A root peer does not prove hub wiring.
+
+Store a JSON array of capture strings in
+`apps/backend/src/tests/fixtures/usb-captures/<compatible>.json`.
+Use `controller:port` for an unqualified path. Each qualified path needs
+its own `controller:usb2:port` or `controller:usb3:port` record. A bare
+`controller:port` does not prove either side. Check each socket
+before assigning a translated `nameKey`. Synthetic test profiles do not
+establish hardware mappings.
+
+The strict local snapshot carries a nullable board title and excludes
+interface names and streaming link IDs. A device's `path` is its safe canonical
+modem path or null, never a raw sysfs path. Root hubs and empty placeholders
+have no path. `socketKey`
+groups paths, `basicName` labels the group and `side` distinguishes
+unpaired paths on a dual-root controller. Never join on display text.
+`peerKey` optionally identifies the device at the kernel companion root
+port. A shared generic key alone is not proof of pairing. Keep both raw
+nodes. `superspeedCapable` is true or false for a valid BOS descriptor
+and null when the evidence is unavailable or malformed.
+
+`cleanUsbName` in `@ceraui/rpc/schemas` strips control and format
+characters and trims whitespace for local product and carrier names.
+It does not filter identifier-like text. The 80-code-unit limit applies
+to the USB product field. Carriers come from the modem roster, not the
+USB snapshot.
+
 ### Live audio status [EXISTS]
 
 `StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.

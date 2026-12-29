@@ -14,8 +14,11 @@ for (const width of [375, 768, 1280]) {
 		await expect(section.getByTestId('bonded-link-card')).toHaveCount(2);
 		for (const iface of Object.keys(TWIN_NETIF)) {
 			const card = section.locator(`[data-link-id="${iface}"]`);
-			await expect(card.getByTestId('bonded-link-identity')).toHaveText(iface);
-			const label = card.getByText('Huawei E3372', { exact: true });
+			const identity = card.getByTestId('bonded-link-identity');
+			await expect(identity).toBeVisible();
+			await expect(identity).toHaveText(iface);
+			const label = card.getByTestId('link-badge-label');
+			await expect(label).toHaveText(`Huawei E3372 · ${iface}`);
 			await expect(label).toBeVisible();
 			expect(await label.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(100);
 		}

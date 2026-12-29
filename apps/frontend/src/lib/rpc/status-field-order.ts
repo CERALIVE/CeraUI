@@ -36,6 +36,7 @@ const unrelatedFields: ReadonlySet<string> = new Set([
 	"network_ingest",
 	"cellular_initializing",
 	"unclaimed_adapters",
+	"usb_devices",
 ] satisfies readonly (keyof StatusResponse)[]);
 
 function isStreamFact(field: string): boolean {

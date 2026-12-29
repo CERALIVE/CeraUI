@@ -27,6 +27,7 @@ bunx biome check packages/rpc
 
 | Task / code scope | Contract |
 |---|---|
+| Settings > USB devices: profiles, name cleanup, peer keys and nullable capability | [USB contract](README.md#usb-devices) |
 | Before changing anything else here, open docs/agents/README.md and read the contract for the subsystem you touch | [Contract index](docs/agents/README.md) |
 | Preamble | [Contract 1](docs/agents/overview.md) |
 | OVERVIEW | [Contract 2](docs/agents/overview-2.md) |

@@ -1155,6 +1155,91 @@
 	"network.deviceCount.devices": "Geräte",
 	"network.deviceCount.modem": "Modem",
 	"network.deviceCount.modems": "Modems",
+	"network.devices.temporaryPort": "Bezeichnung kann sich nach einem Neustart ändern:",
+	"network.devices.usb2Side": "USB-2-Seite",
+	"network.devices.usb3Side": "USB-3-Seite",
+	"network.devices.unmapped": "Die Anschlüsse dieser Platine sind noch nicht zugeordnet. Auch fest verbaute Geräte können hier erscheinen.",
+	"network.devices.builtIn": "Eingebaut",
+	"network.devices.cardTitle": "Anschlüsse",
+	"network.devices.checkingReason": "Noch nicht gemeldet.",
+	"network.devices.checkingTitle": "Wird geprüft…",
+	"network.devices.unavailable": "CeraLive konnte die USB-Geräte nicht auslesen.",
+	"network.devices.detail.port": "Anschluss",
+	"network.devices.detail.speed": "Verbindungsgeschwindigkeit",
+	"network.devices.detail.usbId": "USB-Kennung",
+	"network.devices.controllers": "USB-Controller in der Box",
+	"network.devices.details": "Details zu {device}",
+	"network.devices.empty": "Nichts erkannt",
+	"network.devices.hint.captureUsb2": "Diese Aufnahmekarte unterstützt USB 3, aber die Verbindung ist langsamer als USB 3.",
+	"network.devices.kind.capture": "Kamera oder Aufnahmekarte",
+	"network.devices.kind.hub": "USB-Hub",
+	"network.devices.kind.modem": "Mobilfunkmodem",
+	"network.devices.kind.other": "Anderes USB-Gerät",
+	"network.devices.kind.wifi": "WLAN-Stick",
+	"network.devices.lede": "Diese USB-Geräte erkennt dein CeraLive-Gerät.",
+	"network.devices.open": "USB-Geräte",
+	"network.devices.state.on": "Erkannt",
+	"network.devices.title": "USB-Geräte",
+	"network.devices.refresh": "Aktualisierung alle 30 Sekunden",
+	"network.devices.connected.usb1": "Mit USB-1-Tempo verbunden",
+	"network.devices.connected.usb2": "Mit USB-2-Tempo verbunden",
+	"network.devices.connected.usb3": "Mit USB-3-Tempo verbunden",
+	"network.devices.connected.unknown": "Geschwindigkeit unbekannt",
+	"network.devices.speed.usb1": "USB-1-Tempo",
+	"network.devices.speed.usb2": "USB-2-Tempo",
+	"network.devices.speed.usb3": "USB-3-Tempo",
+	"network.devices.speed.unknown": "Unbekannt",
+	"network.devices.summary.devices": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} Gerät wurde erkannt.",
+				"countPlural=other": "{count} Geräte wurden erkannt.",
+				"countPlural=*": "{count} Geräte wurden erkannt."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} Hub wurde erkannt.",
+				"countPlural=other": "{count} Hubs wurden erkannt.",
+				"countPlural=*": "{count} Hubs wurden erkannt."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} Anschluss ist belegt.",
+				"countPlural=other": "{count} Anschlüsse sind belegt.",
+				"countPlural=*": "{count} Anschlüsse sind belegt."
+			}
+		}
+	],
+	"network.devices.summary.none": "Keine USB-Geräte erkannt",
+	"network.devices.detail.linux": "Linux-Pfad",
+	"network.devices.notOnAPort": "an keinem Anschluss",
 	"network.dialog.close": "Schließen",
 	"network.dialog.hotspotDetails": "Hotspot-Details",
 	"network.dialog.turnOff": "Ausschalten",

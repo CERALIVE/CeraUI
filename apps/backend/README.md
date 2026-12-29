@@ -262,6 +262,65 @@ A dispatch acknowledgement is not an installation result. See [capability and id
 
 Clients receive a snapshot after authentication. See [event sources and intervals](docs/DEVICE-RPC.md#broadcast-events) and the [wire protocol](../../docs/RPC_COMMUNICATION.md).
 
+<a id="usb-devices"></a>
+
+**USB devices [EXISTS].** The Settings > USB devices dialog reads the local `usb_devices` status field
+(`src/modules/devices/`). The backend requests a walk of `/sys/bus/usb/devices`
+at startup, every 30 s and when the USB network scan commits a change.
+Requests during a walk share one follow-up. If two consecutive polls find
+the same walk still running, the dialog reports unavailable. Its late
+result is discarded and the follow-up runs once it finishes. The walk
+does not wait for or look up a streaming link.
+It reads `USB_DEVICE_ATTRIBUTE_ALLOWLIST` on devices and
+`bInterfaceClass` on interfaces. It sends
+changed snapshots to local clients. `projectRemoteStatus` removes the tree
+for the gateway relay and the legacy remote socket. A signed-in browser gets
+the latest published snapshot. Until then, the dialog shows that it is checking.
+After a successful login reply, the backend sends stream state first.
+If it cannot build the initial inventory, it sends only the cached
+`usb_devices` status to that signed-in client, if available. This includes
+an unavailable snapshot. It logs the error without a second login reply.
+The mock backend uses a synthetic tree, not the host USB bus. To exercise
+the reader with a synthetic sysfs fixture instead,
+`CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
+writes a synthetic USB tree, and `CERAUI_USB_SYSFS=<that path>` points the
+mock-mode backend at it. Neither mock infers a board.
+
+`readUsbTree` matches the exact RAUC compatible value to a registered
+profile. No boards have verified idle captures yet. Reciprocal kernel
+peers on opposite roots use the mapped socket even if only its unlisted
+half is occupied. Explicit mappings take precedence. Without a mapping,
+reciprocal peers use the USB 2 address.
+Without a board mapping or reciprocal peers, same-numbered ports on
+opposite roots stay separate. An explicit board path without `rootSide`
+covers both matching sides unless peer evidence contradicts it.
+
+If the same root port number belongs to different companion pairs, use
+`PortPath.rootSide` to select the pair. Without it, keep ambiguous paths
+generic, including paths behind hubs. Keep the pairs separate and omit
+the ambiguous empty socket. A root peer proves only the socket, not how
+ports behind a hub are wired.
+
+A missing root leaves the root speed unknown,
+regardless of the speed negotiated by a device. The reader derives labels
+from recognized controller addresses or host instance numbers in the
+sysfs ancestry. Unknown or conflicting labels fall back to temporary bus
+numbers. Raw paths stay private. The device path uses the canonical modem
+format only for recognized hosts. Otherwise it is null.
+
+Video class `0e` on any interface identifies a camera even under `usbfs`.
+Each walk matches visible network names against the current router markers
+before masking names. An isolated router dongle with no visible interface
+or modem driver remains `other`. No scan or modem state changes here.
+
+Only a complete binary `bos_descriptors` record can establish SuperSpeed
+support. A missing or malformed record means unknown, regardless of USB
+version. The reader never opens a separate serial or MAC attribute. It
+keeps identifier-like text in the product name. `cleanUsbName` strips
+controls and trims whitespace. Empty products and products over 80 code
+units are omitted. The browser matches carriers from its current modem
+roster. The USB reader does not collect them.
+
 ### Shared-client uplink steering
 
 Only traffic from registered hotspot or shared-LAN clients enters [steering rules](docs/DEVICE-RPC.md#shared-client-uplink-steering).

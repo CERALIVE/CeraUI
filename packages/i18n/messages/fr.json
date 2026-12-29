@@ -1163,6 +1163,94 @@
 	"network.deviceCount.devices": "appareils",
 	"network.deviceCount.modem": "modem",
 	"network.deviceCount.modems": "modems",
+	"network.devices.temporaryPort": "Le libellé peut changer au redémarrage :",
+	"network.devices.usb2Side": "Côté USB 2",
+	"network.devices.usb3Side": "Côté USB 3",
+	"network.devices.unmapped": "Les ports de cette carte ne sont pas encore identifiés. Des périphériques intégrés peuvent aussi apparaître ici.",
+	"network.devices.builtIn": "Intégré",
+	"network.devices.cardTitle": "Ports USB",
+	"network.devices.checkingReason": "Pas encore signalé.",
+	"network.devices.checkingTitle": "Vérification…",
+	"network.devices.unavailable": "CeraLive n’a pas pu lire la liste des appareils USB.",
+	"network.devices.detail.port": "Port USB",
+	"network.devices.detail.speed": "Débit du lien",
+	"network.devices.detail.usbId": "Identifiant USB",
+	"network.devices.controllers": "Contrôleurs USB dans le boîtier",
+	"network.devices.details": "Détails : {device}",
+	"network.devices.empty": "Rien de détecté",
+	"network.devices.hint.captureUsb2": "Cette carte de capture prend en charge l’USB 3, mais la connexion est plus lente que l’USB 3.",
+	"network.devices.kind.capture": "Caméra ou carte de capture",
+	"network.devices.kind.hub": "Concentrateur USB",
+	"network.devices.kind.modem": "Modem cellulaire",
+	"network.devices.kind.other": "Autre appareil USB",
+	"network.devices.kind.wifi": "Clé Wi-Fi",
+	"network.devices.lede": "Appareils USB détectés par votre boîtier CeraLive",
+	"network.devices.open": "Appareils USB",
+	"network.devices.state.on": "Détecté",
+	"network.devices.title": "Appareils USB",
+	"network.devices.refresh": "Actualisation toutes les 30 secondes",
+	"network.devices.connected.usb1": "Connexion au débit USB 1",
+	"network.devices.connected.usb2": "Connexion en USB 2",
+	"network.devices.connected.usb3": "Connexion en USB 3",
+	"network.devices.connected.unknown": "Débit inconnu",
+	"network.devices.speed.usb1": "Débit USB 1",
+	"network.devices.speed.usb2": "Débit USB 2",
+	"network.devices.speed.usb3": "Débit USB 3",
+	"network.devices.speed.unknown": "Inconnu",
+	"network.devices.summary.devices": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} appareil détecté.",
+				"countPlural=many": "{count} appareils détectés.",
+				"countPlural=other": "{count} appareils détectés.",
+				"countPlural=*": "{count} appareils détectés."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} concentrateur détecté.",
+				"countPlural=many": "{count} concentrateurs détectés.",
+				"countPlural=other": "{count} concentrateurs détectés.",
+				"countPlural=*": "{count} concentrateurs détectés."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": [
+				"input count",
+				"local countPlural = count: plural"
+			],
+			"selectors": [
+				"countPlural"
+			],
+			"match": {
+				"countPlural=one": "{count} port utilisé.",
+				"countPlural=many": "{count} ports utilisés.",
+				"countPlural=other": "{count} ports utilisés.",
+				"countPlural=*": "{count} ports utilisés."
+			}
+		}
+	],
+	"network.devices.summary.none": "Aucun appareil USB détecté",
+	"network.devices.detail.linux": "Chemin Linux",
+	"network.devices.notOnAPort": "pas sur un port",
 	"network.dialog.close": "Fermer",
 	"network.dialog.hotspotDetails": "Détails du Point d'Accès",
 	"network.dialog.turnOff": "Éteindre",

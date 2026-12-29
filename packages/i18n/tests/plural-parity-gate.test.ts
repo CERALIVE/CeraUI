@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -163,6 +164,32 @@ describe("plural-parity gate: walker sanity", () => {
 
 const baseKeys = pluralKeys("en");
 const invariantLocales: readonly LocaleCode[] = ["ja", "ko", "zh"];
+const frozenEnglish = readRenderedOracle("en");
+const legacyKeys = Object.keys(frozenEnglish)
+	.filter((key) => typeof frozenEnglish[key] === "object")
+	.sort();
+const usbKeys = [
+	"network.devices.summary.devices",
+	"network.devices.summary.hubs",
+	"network.devices.summary.ports",
+] as const;
+
+// These messages postdate the old renderer. Handwrite one pattern per
+// category independently of both the catalogs and the generated registry.
+type UsbPatterns = Record<(typeof usbKeys)[number], Record<string, string>>;
+const usbPatterns: Record<LocaleCode, UsbPatterns> = JSON.parse(
+	readFileSync(new URL("./usb-summary-patterns.json", import.meta.url), "utf8"),
+);
+const countPattern = /^[^{}]*\{count\}[^{}]*$/;
+
+it("English plurals are exactly the disjoint frozen and USB inventories", () => {
+	expect(legacyKeys).toHaveLength(15);
+	expect(usbKeys).toHaveLength(3);
+	expect(usbKeys.filter((key) => legacyKeys.includes(key))).toEqual([]);
+	expect([...legacyKeys, ...usbKeys].sort()).toEqual(baseKeys);
+	expect(Object.keys(usbPatterns).sort()).toEqual([...ALL_LOCALES].sort());
+	expect(PLURAL_COUNTS).toEqual([0, 1, 2, 5, 11, 100]);
+});
 
 it("the frozen counts reach all six Arabic cardinal categories", () => {
 	const rules = new Intl.PluralRules("ar");
@@ -185,14 +212,16 @@ for (const locale of ALL_LOCALES) {
 
 		it("matches the base plural inventory and the frozen per-count fixtures", () => {
 			expect(keys).toEqual(invariant ? [] : baseKeys);
+			expect(Object.keys(usbPatterns[locale]).sort()).toEqual([...usbKeys]);
+			const expectedLegacy = invariant ? [] : legacyKeys;
 			const frozenKeys = Object.keys(oracle).filter((key) => typeof oracle[key] === "object");
-			expect(frozenKeys.sort()).toEqual(keys);
+			expect(frozenKeys.sort()).toEqual(expectedLegacy);
 			const frozenParams = Object.keys(params.keys).filter((key) => params.keys[key]?.plural);
-			expect(frozenParams.sort()).toEqual(keys);
+			expect(frozenParams.sort()).toEqual(expectedLegacy);
 		});
 
+		const catalog = readCatalog(locale);
 		it("every plural message covers exactly this locale's CLDR categories, catch-all last", () => {
-			const catalog = readCatalog(locale);
 			const defects = keys.flatMap((key) => {
 				const value = catalog[key];
 				if (value === undefined || !isComplex(value)) {
@@ -203,7 +232,46 @@ for (const locale of ALL_LOCALES) {
 			expect(defects).toEqual([]);
 		});
 
-		for (const key of baseKeys) {
+		const usbCounts = ["es", "fr", "pt-BR"].includes(locale)
+			? [...PLURAL_COUNTS, 1_000_000]
+			: PLURAL_COUNTS;
+		for (const key of usbKeys) {
+			const patterns = usbPatterns[locale][key];
+			it(`${key} uses only count and the locale's exact plural shape`, () => {
+				expect(Object.keys(patterns).sort()).toEqual(cldrCategories(locale).sort());
+				const value = catalog[key];
+				if (value === undefined) throw new Error(`Missing ${locale}:${key}`);
+				if (typeof value === "string") {
+					expect(invariant).toBe(true);
+					expect(value).toMatch(countPattern);
+					return;
+				}
+				expect(invariant).toBe(false);
+				expect(value).toHaveLength(1);
+				const { declarations, selectors, match } = variantsOf(value);
+				expect(declarations).toEqual(["input count", "local countPlural = count: plural"]);
+				expect(selectors).toEqual(["countPlural"]);
+				expect(match["countPlural=*"]).toBe(match["countPlural=other"]);
+				for (const pattern of Object.values(match)) {
+					expect(pattern).toMatch(countPattern);
+				}
+			});
+
+			for (const count of usbCounts) {
+				const category = rules.select(count);
+				it(`${key} · count=${count} (${category}) · exact USB render`, () => {
+					const pattern = patterns[category];
+					if (typeof pattern !== "string") throw new Error(`Missing ${locale}:${key}:${category}`);
+					expect(pattern).toMatch(countPattern);
+					const expected = pattern.replace("{count}", String(count));
+					const render = m[key];
+					if (!render) throw new Error(`Missing compiled message ${locale}:${key}`);
+					expect(render({ count }, { locale })).toBe(expected);
+				});
+			}
+		}
+
+		for (const key of legacyKeys) {
 			const frozen = oracle[key];
 			const spec = params.keys[key];
 			// ja/ko/zh use invariant classifier phrases, frozen with one input set.

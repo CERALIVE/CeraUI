@@ -1155,6 +1155,76 @@
 	"network.deviceCount.devices": "devices",
 	"network.deviceCount.modem": "modem",
 	"network.deviceCount.modems": "modems",
+	"network.devices.temporaryPort": "Label may change after reboot:",
+	"network.devices.usb2Side": "USB 2 side",
+	"network.devices.usb3Side": "USB 3 side",
+	"network.devices.unmapped": "The ports on this board are not mapped yet. Built-in devices may also appear here.",
+	"network.devices.builtIn": "Built in",
+	"network.devices.cardTitle": "Ports",
+	"network.devices.checkingReason": "Not reported yet.",
+	"network.devices.checkingTitle": "Checking…",
+	"network.devices.unavailable": "CeraLive could not read its USB devices.",
+	"network.devices.detail.port": "Port",
+	"network.devices.detail.speed": "Link speed",
+	"network.devices.detail.usbId": "USB ID",
+	"network.devices.controllers": "USB controllers in the box",
+	"network.devices.details": "Details for {device}",
+	"network.devices.empty": "Nothing detected",
+	"network.devices.hint.captureUsb2": "This capture card can use USB 3, but it is connected below USB 3 speed.",
+	"network.devices.kind.capture": "Camera or capture card",
+	"network.devices.kind.hub": "USB hub",
+	"network.devices.kind.modem": "Modem",
+	"network.devices.kind.other": "Other USB device",
+	"network.devices.kind.wifi": "Wi-Fi stick",
+	"network.devices.lede": "USB devices your CeraLive device detects",
+	"network.devices.open": "USB devices",
+	"network.devices.state.on": "Detected",
+	"network.devices.title": "USB devices",
+	"network.devices.refresh": "Updates every 30 seconds",
+	"network.devices.connected.usb1": "Connected at USB 1 speed",
+	"network.devices.connected.usb2": "Connected at USB 2",
+	"network.devices.connected.usb3": "Connected at USB 3",
+	"network.devices.connected.unknown": "Speed unknown",
+	"network.devices.speed.usb1": "USB 1 speed",
+	"network.devices.speed.usb2": "USB 2 speed",
+	"network.devices.speed.usb3": "USB 3 speed",
+	"network.devices.speed.unknown": "Unknown",
+	"network.devices.summary.devices": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} device detected.",
+				"countPlural=other": "{count} devices detected.",
+				"countPlural=*": "{count} devices detected."
+			}
+		}
+	],
+	"network.devices.summary.hubs": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} hub detected.",
+				"countPlural=other": "{count} hubs detected.",
+				"countPlural=*": "{count} hubs detected."
+			}
+		}
+	],
+	"network.devices.summary.ports": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} port in use.",
+				"countPlural=other": "{count} ports in use.",
+				"countPlural=*": "{count} ports in use."
+			}
+		}
+	],
+	"network.devices.summary.none": "No USB devices detected",
+	"network.devices.detail.linux": "Linux path",
+	"network.devices.notOnAPort": "not on a port",
 	"network.dialog.close": "Close",
 	"network.dialog.hotspotDetails": "Hotspot Details",
 	"network.dialog.turnOff": "Turn off",

@@ -83,7 +83,11 @@ $effect(() => {
 
 </script>
 
-<div class="relative container pt-4 pb-16 sm:pt-6 sm:pb-24">
+<div
+	class="relative container pt-4 pb-16 sm:pt-6 sm:pb-24 {destinationKey === 'network'
+		? 'lg:[html[data-layout-mode=default][data-display=lcd]_&]:pb-12'
+		: ''}"
+>
 	<!-- Loading Indicator -->
 	{#if $isNavigationTransitioning || loading}
 		<div

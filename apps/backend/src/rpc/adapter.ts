@@ -16,6 +16,7 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { logger, logRedact } from "../helpers/logger.ts";
 import { isRuntimeConfigAvailable } from "../modules/config.ts";
 import { stopFollow } from "../modules/device-logs/follow.ts";
+import { replayAuthenticatedUsbDevices } from "../modules/devices/usb-devices-wire.ts";
 import { SHARING_DIAG_EVENT } from "../modules/network/sharing-diag/status.ts";
 import { getAudioOffActive } from "../modules/streaming/audio-mix-status.ts";
 import {
@@ -181,7 +182,14 @@ export async function handleORPCMessage(
 
 		// Handle post-login actions
 		if (label === "auth.login" && (result as { success: boolean })?.success) {
-			sendInitialStatusToClient(ws);
+			try {
+				sendInitialStatusToClient(ws);
+			} catch {
+				// Login already replied. A failed push is not an RPC failure.
+				logger.error("rpc: post-login initial hydration failed", {
+					module: "rpc.adapter",
+				});
+			}
 		}
 	} catch (error) {
 		const validation = extractValidationDetails(error);
@@ -253,7 +261,16 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
-	const initialStatus = buildInitialStatus();
+	let initialStatus: ReturnType<typeof buildInitialStatus>;
+	try {
+		initialStatus = buildInitialStatus();
+	} catch (error) {
+		const fallback = replayAuthenticatedUsbDevices({});
+		if (ws.data.isAuthenticated && fallback.usb_devices !== undefined) {
+			sendToClient(ws, "status", fallback);
+		}
+		throw error;
+	}
 
 	sendToClient(ws, "config", configMessage(initialStatus.config));
 	rememberConfigSent(initialStatus.config);
@@ -266,7 +283,11 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	if (initialStatus.relays) {
 		sendToClient(ws, "relays", initialStatus.relays);
 	}
-	sendToClient(ws, "status", initialStatus.status);
+	sendToClient(
+		ws,
+		"status",
+		replayAuthenticatedUsbDevices(initialStatus.status),
+	);
 	sendToClient(ws, "netif", initialStatus.netif);
 	sendToClient(ws, "uplinks", initialStatus.uplinks);
 	sendToClient(ws, "uplink-steering", initialStatus.uplinkSteering);

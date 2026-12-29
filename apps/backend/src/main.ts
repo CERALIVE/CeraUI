@@ -582,7 +582,7 @@ void guardNonCritical("update-bootstrap", () =>
 	}),
 );
 
-initNetworkInterfaceMonitoring();
+const stopUsbDevices = initNetworkInterfaceMonitoring();
 initUplinkHealth();
 await guardNonCritical("uplink-steering", initUplinkSteering);
 await guardNonCritical("uplink-shaper", initUplinkShaper);
@@ -758,6 +758,7 @@ void reconcileIngestDesiredState();
 void guardNonCritical("bluetooth", initBluetooth);
 
 function stopRecoveryRetries(): void {
+	stopUsbDevices();
 	disposeAutomaticStartStatus();
 	stopRuntimeConfigRecovery();
 	stopMutationRecovery();

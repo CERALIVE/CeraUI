@@ -11,6 +11,11 @@ the owning Cellular row's mounted Details body (`modem-net-interface`). The
 default mock scenario now supplies the same marker as production. Every disabled
 dongle-control reason remains inline, including on the touch kiosk.
 
+At the wide desktop breakpoint (`lg`, 1024 px and up), `NavigationRenderer.svelte`
+uses 48 px of bottom padding instead of 96 px only on Network in the default
+LCD layout. All seven sections keep their spacing. Touch mode, e-ink, mono,
+the mobile dock and the install banner keep their usual clearance.
+
 The Network destination deliberately separates operator identity from transient
 enumeration detail. `WifiSection.svelte` derives one `modeView` per radio and
 uses it for the row badge, status line, hotspot setup, and mode popover; the

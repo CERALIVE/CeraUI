@@ -27,6 +27,7 @@ import {
 	updatingStatusSchema,
 } from './system.schema';
 import { updateOrchestratorWireStateSchema } from './update-orchestrator.schema';
+import { usbDevicesWireSchema } from './usb-devices.schema';
 import { wifiIncarnationSchema, wifiStatusSchema } from './wifi.schema';
 
 // Audio sources enum
@@ -562,5 +563,7 @@ export const statusResponseSchema = z.object({
 	// "this device never answered" (an older backend, or a boot that has not
 	// reached the first probe). Absence therefore means UNASKED, never all-clear.
 	unclaimed_adapters: z.array(unclaimedAdapterSchema).optional(),
+	// Local pushes only. Absence means no walk yet, not an empty bus.
+	usb_devices: usbDevicesWireSchema.optional(),
 });
 export type StatusResponse = z.infer<typeof statusResponseSchema>;
