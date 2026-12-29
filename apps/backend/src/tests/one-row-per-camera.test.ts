@@ -31,6 +31,8 @@ import {
 	type NetworkIngest,
 	type StreamSource,
 	sourcesMessageSchema,
+	streamingConfigInputSchema,
+	streamingSetConfigInputSchema,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
@@ -52,7 +54,12 @@ import {
 	CerastreamBackend,
 	type CerastreamBackendDeps,
 } from "../modules/streaming/cerastream-backend.ts";
+import {
+	getApplyNowGate,
+	setApplyNowGateForTest,
+} from "../modules/streaming/config-change-bridge.ts";
 import { fromEngineDevice } from "../modules/streaming/devices.ts";
+import { liveProgramChange } from "../modules/streaming/live-program-output.ts";
 import {
 	initPipelines,
 	setMockHardware,
@@ -73,6 +80,8 @@ import {
 	cap,
 	engineDevice,
 	H264,
+	MJPEG,
+	OSMO_MODES,
 	OSMO_STABLE,
 	osmo,
 } from "./helpers/dual-mode-camera.ts";
@@ -222,6 +231,241 @@ describe("(a) the coarse USB-capture placeholder is gone in every state", () => 
 // ── (b) MODES ON THE ROW + ROUTING ──────────────────────────────────────────
 
 describe("(b) the concrete row carries the device's own mode ladders", () => {
+	const jpeg = engineDevice(
+		"video3",
+		"mjpeg",
+		OSMO_MODES.filter((mode) => mode.media_type === MJPEG),
+		"USB camera",
+		"usb:camera",
+	);
+
+	test("Generic routes a listed MJPEG camera through V4L, not locked Cam Link", () => {
+		const sources = buildSources({
+			sources: [
+				source("camlink", {
+					supports_resolution_override: false,
+					supports_framerate_override: false,
+				}),
+				source("v4l_mjpeg"),
+				source("test"),
+			],
+			devices: [jpeg],
+			networkIngest: NO_INGEST,
+		});
+		expect(sources.map((row) => row.id)).toEqual(["video3", "test"]);
+		expect(sources[0]).toMatchObject({
+			available: true,
+			pipelineId: "v4l_mjpeg",
+			selectedInputMode: "mjpeg",
+			supportsResolutionOverride: true,
+			supportsFramerateOverride: true,
+		});
+		expect(deriveEngineRouting("video3", sources)).toEqual({
+			pipeline: "v4l_mjpeg",
+			selected_video_input: "video3",
+		});
+	});
+
+	test("Generic exposes only the routable ladder of a dual-format camera", () => {
+		const sources = buildSources({
+			sources: [source("v4l_mjpeg")],
+			devices: [osmo()],
+			networkIngest: NO_INGEST,
+		});
+		const [row] = sources;
+		if (row?.origin !== "capture") throw new Error("expected capture");
+		expect(row.available).toBe(true);
+		expect(row.inputModes?.map((m) => m.inputMode)).toEqual(["mjpeg"]);
+		expect(row.modes.map((m) => m.width)).toEqual([1920, 3840]);
+		expect(deriveEngineRouting("video1", sources)?.pipeline).toBe("v4l_mjpeg");
+	});
+
+	test("V4L keeps its own override limits and needs a real JPEG ladder", () => {
+		const rows = buildSources({
+			sources: [source("v4l_mjpeg", { supports_framerate_override: false })],
+			devices: [
+				jpeg,
+				{
+					...jpeg,
+					input_id: "partial",
+					modes: [{ pipeline_kind: "mjpeg", media_type: MJPEG, caps: [{}] }],
+				},
+			],
+			networkIngest: NO_INGEST,
+		});
+		expect(rows[0]).toMatchObject({
+			id: "video3",
+			supportsResolutionOverride: true,
+			supportsFramerateOverride: false,
+		});
+		expect(rows[1]).toMatchObject({ id: "partial", available: false });
+	});
+
+	function backup(rate: string) {
+		return engineDevice(
+			"video3",
+			"mjpeg",
+			[
+				{
+					pipeline_kind: "mjpeg",
+					media_type: MJPEG,
+					caps: [cap(1280, 720, rate, MJPEG)],
+				},
+			],
+			"Backup",
+			"usb:backup",
+		);
+	}
+
+	test("a switched 15 fps V4L camera can feed 720p30 and Apply 25 fps only to the program", () => {
+		const caps = {
+			...CAPS,
+			features: ["live-program-output"],
+			sources: [source("libuvch264"), source("v4l_mjpeg")],
+		};
+		const rows = buildSources({
+			sources: caps.sources,
+			devices: [rode(), backup("15/1")],
+			networkIngest: NO_INGEST,
+		});
+		const previous = getApplyNowGate();
+		setApplyNowGateForTest({
+			...previous,
+			isStreamLive: () => true,
+			liveProgram: () => ({
+				caps,
+				encode: {
+					codec: "h264",
+					input_codec: "mjpeg",
+					active_input: "video3",
+					pipeline_playing: true,
+					passthrough: false,
+					resolution: "1280x720",
+					framerate: 30,
+					capture: {
+						state: "normal",
+						live_inputs: ["video2", "video3"],
+						degraded_inputs: [],
+						failover_rate_policy: "retime",
+					},
+				},
+			}),
+		});
+		try {
+			const change = liveProgramChange(
+				{ apply_now: true, framerate: 25 },
+				{
+					...getConfig(),
+					source: "video2",
+					source_stable_id: RODE_STABLE,
+					pipeline: "libuvch264",
+					resolution: "1080p",
+					framerate: 30,
+				},
+				rows,
+				{
+					target: rows.find((row) => row.id === "video2"),
+					inputMode: undefined,
+					orientation: undefined,
+				},
+			);
+			if (!change || typeof change !== "object")
+				throw new Error("expected a temporary program change");
+			expect(change.previous).toEqual({ resolution: "720p", framerate: 30 });
+			expect(change.liveOutput).toEqual({ resolution: "720p", framerate: 25 });
+			expect(change.candidate).toEqual({ framerate: 25 });
+		} finally {
+			setApplyNowGateForTest(previous);
+		}
+	});
+
+	test("V4L keeps 15 fps as capture evidence, never a Start or output preset", () => {
+		const [row] = buildSources({
+			sources: [source("v4l_mjpeg")],
+			devices: [backup("15/1")],
+			networkIngest: NO_INGEST,
+		});
+		if (row?.origin !== "capture") throw new Error("expected capture");
+		expect(row.stableId).toBe("usb:backup");
+		expect(row.inputModes?.[0]?.modes).toEqual([
+			{
+				width: 1280,
+				height: 720,
+				media_type: MJPEG,
+				framerates: [],
+				other_framerates: [15],
+			},
+		]);
+		expect(
+			streamingConfigInputSchema.safeParse({ framerate: 15 }).success,
+		).toBe(false);
+		expect(
+			streamingSetConfigInputSchema.safeParse({
+				apply_now: true,
+				framerate: 15,
+			}).success,
+		).toBe(false);
+	});
+
+	for (const rate of [
+		"0/1",
+		"15/0",
+		"-15",
+		"Infinity",
+		"0xf",
+		"2147483648/1",
+	]) {
+		test(`V4L cannot use ${rate} as evidence of a camera rate`, () => {
+			const [row] = buildSources({
+				sources: [source("v4l_mjpeg")],
+				devices: [backup(rate)],
+				networkIngest: NO_INGEST,
+			});
+			expect(row?.available).toBe(false);
+		});
+	}
+
+	test("N100 and Jetson route only the MJPEG family through V4L", () => {
+		const sources = buildSources({
+			sources: [source("libuvch264"), source("v4l_mjpeg")],
+			devices: [osmo(), rode()],
+			networkIngest: NO_INGEST,
+		});
+		const [row, other] = sources;
+		if (row?.origin !== "capture" || other?.origin !== "capture")
+			throw new Error("expected two capture rows");
+		expect(row.pipelineId).toBe("libuvch264");
+		const family = row.inputModes?.find((m) => m.inputMode === "mjpeg");
+		expect(family?.pipelineId).toBe("v4l_mjpeg");
+		expect(family?.modes.map((m) => m.width)).toEqual([1920, 3840]);
+		expect(other.inputModes?.map((m) => m.inputMode)).toEqual(["uvc_h264"]);
+		expect(deriveEngineRouting("video1", sources, "mjpeg")).toEqual({
+			pipeline: "v4l_mjpeg",
+			selected_video_input: "video1",
+		});
+	});
+
+	for (const ids of [
+		["v4l_mjpeg_extra"],
+		["usb_mjpeg", "v4l_mjpeg"],
+		["v4l_mjpeg", "v4l_mjpeg"],
+	]) {
+		test(`no MJPEG route for ${ids.join(", ")}`, () => {
+			const sources = buildSources({
+				sources: [source("libuvch264"), ...ids.map((id) => source(id))],
+				devices: [osmo(), jpeg],
+				networkIngest: NO_INGEST,
+			});
+			const rows = captureRows(sources);
+			expect(rows.map((row) => row.id)).toEqual(["video1", "video3"]);
+			const [dual, single] = rows;
+			if (dual?.origin !== "capture") throw new Error("expected capture");
+			expect(dual.inputModes?.map((m) => m.inputMode)).toEqual(["uvc_h264"]);
+			expect(single?.available).toBe(false);
+			expect(deriveEngineRouting("video3", sources)).toBeUndefined();
+		});
+	}
+
 	test("a dual-mode camera publishes BOTH families, each with its own ladder", () => {
 		const row = captureRows(build([osmo()]))[0];
 		if (row?.origin !== "capture") throw new Error("expected a capture row");

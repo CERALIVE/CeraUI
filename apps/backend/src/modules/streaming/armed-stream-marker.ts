@@ -329,10 +329,17 @@ const restorationAttemptSchema = z.object({
 });
 export type RestorationAttempt = z.infer<typeof restorationAttemptSchema>;
 
+export const liveOutputSchema = z.object({
+	resolution: resolutionSchema,
+	framerate: framerateSchema,
+});
+
 const armedStreamMarkerSchema = z.object({
 	armedAt: z.number(),
 	bootId: z.string().min(1),
 	config: armedStreamConfigSchema,
+	// Never inside config: a fresh engine always gets the native launch preset.
+	liveOutput: liveOutputSchema.optional(),
 	engineAttemptId: startAttemptIdSchema.optional(),
 	/**
 	 * Recorded because it is useful in a journal, and read by NOTHING. See the
@@ -500,6 +507,36 @@ function mergeLiveChange<
 	};
 }
 
+/** A native edit replaces only the axes it sent, not the entire live pair. */
+function mergeArmedChange(
+	marker: ArmedStreamMarker,
+	change: Partial<LaunchedAudio>,
+	liveOutput?: ArmedStreamMarker["liveOutput"],
+): ArmedStreamMarker {
+	const config = mergeLiveChange(marker.config, change);
+	if (liveOutput || !marker.liveOutput)
+		return { ...marker, config, liveOutput };
+	if (!change.resolution && !change.framerate) return { ...marker, config };
+	const resolution = change.resolution ?? marker.liveOutput.resolution;
+	const framerate = change.framerate ?? marker.liveOutput.framerate;
+	return {
+		...marker,
+		config,
+		liveOutput:
+			resolution === config.resolution && framerate === config.framerate
+				? undefined
+				: { resolution, framerate },
+	};
+}
+
+export function hasTemporaryResolution(): boolean {
+	const marker = readArmedStreamMarker();
+	return (
+		marker?.liveOutput !== undefined &&
+		marker.liveOutput.resolution !== marker.config.resolution
+	);
+}
+
 /**
  * A live change the engine acknowledged is part of the running stream, so a
  * restoration brings it back: the pin carries it into a marker still to be armed,
@@ -515,10 +552,7 @@ export function followLiveAudio(
 		launchedAudio = mergeLiveChange(launchedAudio, change);
 	const marker = readArmedStreamMarker(deps);
 	if (marker === undefined) return;
-	writeArmedStreamMarker(
-		{ ...marker, config: mergeLiveChange(marker.config, change) },
-		deps,
-	);
+	writeArmedStreamMarker(mergeArmedChange(marker, change), deps);
 }
 
 /**
@@ -584,8 +618,13 @@ export function followLiveVideo(
 export function followReceiptedChange(
 	change: Partial<LaunchedAudio>,
 	identity: Pick<ArmedStreamMarker, "armedAt" | "bootId"> | undefined,
+	liveOutput?: ArmedStreamMarker["liveOutput"],
 ): void {
-	if (identity === undefined || Object.keys(change).length === 0) return;
+	if (
+		identity === undefined ||
+		(!liveOutput && Object.keys(change).length === 0)
+	)
+		return;
 	const deps = defaultArmedStreamMarkerDeps;
 	const marker = readArmedForReceipt();
 	if (
@@ -600,10 +639,9 @@ export function followReceiptedChange(
 	deps.writeMarker(
 		deps.markerPath,
 		JSON.stringify(
-			armedStreamMarkerSchema.parse({
-				...marker,
-				config: mergeLiveChange(marker.config, change),
-			}),
+			armedStreamMarkerSchema.parse(
+				mergeArmedChange(marker, change, liveOutput),
+			),
 		),
 	);
 	if (launchedAudio !== undefined)

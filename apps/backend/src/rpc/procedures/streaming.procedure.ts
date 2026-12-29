@@ -125,6 +125,7 @@ import {
 	resolveCompositionWrite,
 } from "../../modules/streaming/composition.ts";
 import {
+	type CompositionGrant,
 	compositionRevision,
 	compositionWriteGrant,
 	noteCompositionWrite,
@@ -149,6 +150,7 @@ import {
 	captureWritePending,
 	duringInputSwitch,
 	getStagedConfigChange,
+	type InflightConfigMarker,
 	stageConfigChange,
 } from "../../modules/streaming/config-change-staging.ts";
 import { validatePersistedPipeline } from "../../modules/streaming/config-migration.ts";
@@ -163,6 +165,7 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
+import { liveProgramChange } from "../../modules/streaming/live-program-output.ts";
 import {
 	choiceAfterSwitch,
 	fitDeviceModeToPick,
@@ -1105,7 +1108,6 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 		const effectiveOrientation = orientationChoice.orientation;
 		const orientationAsked = input.source_orientation !== undefined;
-		delete input.source_orientation;
 
 		// A fresh oriented format pick can identify a legacy selection. Never
 		// infer that identity from a carried format or replace an existing anchor.
@@ -1152,6 +1154,26 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 			input.pipeline = routed.pipeline;
 		}
+
+		const program = liveProgramChange(input, config, sourcesSnapshot, {
+			target: sourceOfSave(input, config, sourcesSnapshot),
+			inputMode: effectiveInputMode,
+			orientation: effectiveOrientation,
+		});
+		// A delayed temporary edit must never enter the native or idle save path.
+		if (
+			program === false ||
+			(input.temporary_output_for !== undefined &&
+				(program === undefined || program === "native"))
+		)
+			return {
+				success: false,
+				error: DEVICE_MODE_UNSUPPORTED_ERROR,
+				applied: {},
+			};
+		if (program && program !== "native")
+			return dispatchStagedChange(program, {});
+		delete input.source_orientation;
 
 		// Validate pipeline overrides at save time (QW-I)
 		const overridePipelineId = input.pipeline ?? config.pipeline;
@@ -1207,13 +1229,19 @@ export const setConfigProcedure = liveWriteProcedure
 		// ladder switch that makes the combo illegal. A pick that only leaves the
 		// format of the camera before asks for no size: the saved one is fitted below.
 		if (
-			input.resolution !== undefined ||
-			input.framerate !== undefined ||
-			(modeChanged && input.input_mode !== undefined)
+			program !== "native" &&
+			(input.resolution !== undefined ||
+				input.framerate !== undefined ||
+				(modeChanged && input.input_mode !== undefined))
 		) {
 			const verdict = verifySaveDeviceMode(
 				{
 					sourceId: sourceOfSave(input, config, sourcesSnapshot)?.id,
+					pipeline: overridePipelineId,
+					videoCodec:
+						input.video_codec === undefined
+							? config.video_codec
+							: input.video_codec,
 					resolution: input.resolution ?? config.resolution,
 					framerate: input.framerate ?? config.framerate,
 					// A mode SWITCH re-validates the persisted axes against the ladder
@@ -1715,71 +1743,94 @@ export const setConfigProcedure = liveWriteProcedure
 
 		if (stagesComposition && compositionRevision(getConfig()) !== expected)
 			return STALE_COMPOSITION;
-		const backend = shouldUseMocks() ? undefined : getStreamingBackend();
-		const receiptKey = backend?.changeReceiptKey(marker.attemptId);
-		if (
-			(backend?.requiresChangeReceipt() && !receiptKey) ||
-			!stageConfigChange(marker, undefined, receiptKey)
-		)
-			return { success: false, applied, configChange: { result: "busy" } };
-		const staged = marker.candidate;
-		let keepSavedComposition = false;
-		const outcome = await finishLiveConfigChange(
-			marker.attemptId,
-			await getApplyNowGate()
-				.dispatch(changeConfigDelta(staged), marker.attemptId)
-				.catch(async (error: unknown) => {
-					const kept = getStagedConfigChange()?.receipt;
-					if (kept === undefined) {
-						await finishLiveConfigChange(marker.attemptId, { result: "busy" });
-						throw error;
-					}
-					return {
-						result: "rollback_failed",
-						attemptId: kept.key.attempt_id,
-						reason: "engine_connection_lost",
-					} as const;
-				}),
-			() => {
-				keepSavedComposition =
-					stagesComposition && compositionRevision(getConfig()) !== expected;
-				return { keepSavedComposition, grant: compositionGrant };
-			},
-		);
-
-		if (outcome.result !== "applied") {
-			// Only Applied can write these fields. A refusal says nothing about
-			// which settings are on air or whether the stream has ended.
-			return {
-				success: outcome.result === "reverted",
-				applied,
-				configChange: outcome,
-			};
-		}
-
-		if (keepSavedComposition) return STALE_COMPOSITION;
-		const persisted = getConfig();
-		if (staged.composition !== undefined)
-			applied.composition = persisted.composition ?? null;
-		// Post-clamp echo for the staged half, same rule as the merge above.
-		if (staged.resolution !== undefined)
-			applied.resolution = persisted.resolution;
-		if (staged.framerate !== undefined) applied.framerate = persisted.framerate;
-		if (staged.picture_shape !== undefined)
-			applied.picture_shape = persisted.picture_shape;
-		if (staged.video_codec !== undefined)
-			applied.video_codec = persisted.video_codec;
-		if (staged.input_mode !== undefined) {
-			applied.input_mode = persisted.input_mode;
-			applied.pipeline = persisted.pipeline;
-		}
-		if (staged.source !== undefined) {
-			applied.source = persisted.source;
-			applied.pipeline = persisted.pipeline;
-			applied.selected_video_input = persisted.selected_video_input;
-		}
-		return { success: true, applied, configChange: outcome };
+		return dispatchStagedChange(marker, applied, {
+			expected,
+			compositionGrant,
+		});
 	});
+
+async function dispatchStagedChange(
+	marker: InflightConfigMarker,
+	applied: NonNullable<StreamingSetConfigOutput["applied"]>,
+	composition?: { expected: string; compositionGrant: CompositionGrant },
+): Promise<StreamingSetConfigOutput> {
+	const stagesComposition = marker.candidate.composition !== undefined;
+	const backend = shouldUseMocks() ? undefined : getStreamingBackend();
+	const receiptKey = backend?.changeReceiptKey(marker.attemptId);
+	if (
+		(backend?.requiresChangeReceipt() && !receiptKey) ||
+		!stageConfigChange(marker, undefined, receiptKey)
+	)
+		return { success: false, applied, configChange: { result: "busy" } };
+	const staged = marker.candidate;
+	let keepSavedComposition = false;
+	const outcome = await finishLiveConfigChange(
+		marker.attemptId,
+		await getApplyNowGate()
+			.dispatch(changeConfigDelta(staged), marker.attemptId)
+			.catch(async (error: unknown) => {
+				const kept = getStagedConfigChange()?.receipt;
+				if (kept === undefined) {
+					await finishLiveConfigChange(marker.attemptId, { result: "busy" });
+					throw error;
+				}
+				return {
+					result: "rollback_failed",
+					attemptId: kept.key.attempt_id,
+					reason: "engine_connection_lost",
+				} as const;
+			}),
+		() => {
+			keepSavedComposition =
+				stagesComposition &&
+				compositionRevision(getConfig()) !== composition?.expected;
+			return {
+				keepSavedComposition,
+				grant: composition?.compositionGrant ?? {},
+			};
+		},
+	);
+
+	if (outcome.result !== "applied") {
+		// Only Applied can write these fields. A refusal says nothing about
+		// which settings are on air or whether the stream has ended.
+		return {
+			success: outcome.result === "reverted",
+			applied,
+			configChange: outcome,
+		};
+	}
+
+	if (keepSavedComposition) return STALE_COMPOSITION;
+	if (marker.liveOutput) {
+		if (staged.resolution !== undefined)
+			applied.resolution = marker.liveOutput.resolution;
+		if (staged.framerate !== undefined)
+			applied.framerate = marker.liveOutput.framerate;
+		return { success: true, applied, configChange: outcome };
+	}
+	const persisted = getConfig();
+	if (staged.composition !== undefined)
+		applied.composition = persisted.composition ?? null;
+	// Post-clamp echo for the staged half, same rule as the merge above.
+	if (staged.resolution !== undefined)
+		applied.resolution = persisted.resolution;
+	if (staged.framerate !== undefined) applied.framerate = persisted.framerate;
+	if (staged.picture_shape !== undefined)
+		applied.picture_shape = persisted.picture_shape;
+	if (staged.video_codec !== undefined)
+		applied.video_codec = persisted.video_codec;
+	if (staged.input_mode !== undefined) {
+		applied.input_mode = persisted.input_mode;
+		applied.pipeline = persisted.pipeline;
+	}
+	if (staged.source !== undefined) {
+		applied.source = persisted.source;
+		applied.pipeline = persisted.pipeline;
+		applied.selected_video_input = persisted.selected_video_input;
+	}
+	return { success: true, applied, configChange: outcome };
+}
 
 /**
  * Persist device-wide source visibility (test-pattern hide) — config-only, no

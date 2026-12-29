@@ -5,10 +5,50 @@
 import { describe, expect, it } from 'bun:test';
 import {
 	bitrateOutputSchema,
+	configMessageSchema,
 	netifConfigOutputSchema,
+	streamingConfigInputSchema,
+	streamingSetConfigInputSchema,
 	streamingSetConfigOutputSchema,
 	streamingStartOutputSchemaExtended,
 } from './schemas';
+
+describe('relay protocol in streaming config', () => {
+	it('does not turn a resize into a relay change', () => {
+		const edit = { apply_now: true, resolution: '720p' } as const;
+		expect(streamingSetConfigInputSchema.parse(edit)).toStrictEqual(edit);
+	});
+
+	it('keeps a refused edit’s applied delta empty', () => {
+		const reply = { success: false, error: 'device_mode_unsupported', applied: {} };
+		expect(streamingSetConfigOutputSchema.parse(reply)).toStrictEqual(reply);
+	});
+
+	it.each(['srtla', 'rist', 'srt'])('preserves an explicit %s in both deltas', (relay_protocol) => {
+		const edit = { relay_protocol };
+		const reply = { success: true, applied: edit };
+		expect(streamingSetConfigInputSchema.parse(edit)).toStrictEqual(edit);
+		expect(streamingSetConfigOutputSchema.parse(reply)).toStrictEqual(reply);
+	});
+
+	it('rejects an unknown protocol in both deltas', () => {
+		const edit = { relay_protocol: 'quic' };
+		expect(streamingSetConfigInputSchema.safeParse(edit).success).toBe(false);
+		expect(streamingSetConfigOutputSchema.safeParse({ success: true, applied: edit }).success).toBe(
+			false,
+		);
+	});
+
+	it('still defaults the full config and Start to srtla', () => {
+		const defaults = { relay_protocol: 'srtla' } as const;
+		expect(configMessageSchema.parse({})).toStrictEqual(defaults);
+		expect(streamingConfigInputSchema.parse({})).toStrictEqual(defaults);
+		expect(streamingStartOutputSchemaExtended.parse({ success: true, applied: {} })).toStrictEqual({
+			success: true,
+			applied: defaults,
+		});
+	});
+});
 
 describe('Applied-state output schemas', () => {
 	describe('streamingSetConfigOutputSchema', () => {

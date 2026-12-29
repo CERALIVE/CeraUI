@@ -16,7 +16,10 @@ import { z } from "zod";
 
 import { writeFileAtomicSync } from "../../helpers/config-loader.ts";
 import { logger } from "../../helpers/logger.ts";
-import { armedStreamReceiptIdentity } from "./armed-stream-marker.ts";
+import {
+	armedStreamReceiptIdentity,
+	liveOutputSchema,
+} from "./armed-stream-marker.ts";
 
 export const INFLIGHT_MARKER_FILE = "config.inflight.json";
 
@@ -65,15 +68,20 @@ const previousFieldsSchema = stagedFieldsSchema
 	});
 export type PreviousConfigFields = z.infer<typeof previousFieldsSchema>;
 
+const armedIdentity = z.object({ armedAt: z.number(), bootId: z.string() });
+
 const inflightMarkerSchema = z.object({
 	attemptId: z.string(),
 	startedAt: z.number(),
+	// Complete program for recovery only. The candidate remains the exact delta.
+	liveOutput: liveOutputSchema.optional(),
+	liveOwner: armedIdentity.optional(),
 	candidate: stagedFieldsSchema,
 	previous: previousFieldsSchema,
 	receipt: z
 		.object({
 			key: changeReceiptKeySchema,
-			armed: z.object({ armedAt: z.number(), bootId: z.string() }).optional(),
+			armed: armedIdentity.optional(),
 			prepared: z.literal(true).optional(),
 			// Applied and saved. Only the size this receipt names is still unread.
 			installed: z.literal(true).optional(),
@@ -167,10 +175,12 @@ export function stageConfigChange(
 ): boolean {
 	if (captureWritePending(deps)) return false;
 	const armed =
-		receiptKey === undefined ? undefined : armedStreamReceiptIdentity();
+		receiptKey || marker.liveOutput ? armedStreamReceiptIdentity() : undefined;
 	const prepared: InflightConfigMarker =
 		receiptKey === undefined
-			? marker
+			? marker.liveOutput
+				? { ...marker, liveOwner: armed }
+				: marker
 			: {
 					...marker,
 					receipt: {

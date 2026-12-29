@@ -547,6 +547,8 @@ export const statusResponseSchema = z.object({
 	bond_mapping: bondMappingSchema.nullable().optional(),
 	buffering: bufferingStatusSchema.nullable().optional(),
 	active_encode: activeEncodeSchema.nullable().optional(),
+	// CeraUI binding for a temporary output edit, not an engine field.
+	program_session: z.uuid().nullable().optional(),
 	engine_bitrate: engineBitrateSchema.nullable().optional(),
 	preview_encoder_realized: previewEncoderRealizedSchema.nullable().optional(),
 	network_ingest: networkIngestSchema.nullable().optional(),

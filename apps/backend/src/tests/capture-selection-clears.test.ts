@@ -115,7 +115,7 @@ for (const target of destinations) {
 
 		expect(result).toEqual({
 			success: false,
-			applied: { relay_protocol: "srtla" },
+			applied: {},
 			configChange: { result: "rejected", reason: "change_config_unsupported" },
 		});
 		expect(f.wire).toEqual([]);

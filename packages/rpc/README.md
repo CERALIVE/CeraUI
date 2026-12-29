@@ -49,6 +49,17 @@ It does not filter identifier-like text. The 80-code-unit limit applies
 to the USB product field. Carriers come from the modem roster, not the
 USB snapshot.
 
+### Streaming config edits [EXISTS]
+
+For a temporary resolution or frame rate change, send `apply_now: true`
+and echo `status.program_session` in `temporary_output_for`. A null or
+missing binding does not authorize an edit. A stale binding cannot change
+the saved preset or another stream. Neither directive belongs in `applied`.
+
+Omitting `relay_protocol` from `streaming.setConfig` leaves the relay protocol
+unchanged. The `applied` reply also omits it unless applied. Full config and
+Start still default to `srtla`.
+
 ### Live audio status [EXISTS]
 
 `StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.

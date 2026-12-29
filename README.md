@@ -73,6 +73,10 @@ CeraUI/
 | [Network](docs/DEVICE-CONTROLS.md#network) | Check link and [modem radio health](docs/RADIO-HEALTH.md), configure Wi-Fi and modems, or share a connection. |
 | [Settings](docs/DEVICE-CONTROLS.md#settings) | Manage access, updates, logs and network inputs. |
 
+### Live program output [PARTIAL]
+
+When the engine negotiates `live-program-output` and re-encodes the camera on air, **Apply now** can change the resolution or frame rate viewers receive without switching cameras. For example, a 1080p60 camera can feed a supported 720p30 output even if it cannot capture 720p30. That change lasts only for this stream. A new Start uses the compatible saved preset. Passthrough refuses the change. See [temporary program output](docs/agents/apply-now-config-change-frontend-half.md#temporary-program-output-partial).
+
 ### Stream recovery
 
 A camera returning to the source list does not mean it is on air. See [source recovery and audio selection](docs/DEVICE-CONTROLS.md#stream-recovery).

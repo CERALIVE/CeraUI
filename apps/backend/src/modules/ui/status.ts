@@ -48,7 +48,10 @@ import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { netIfBuildMsg } from "../network/network-interfaces.ts";
 import { getUnclaimedAdapters } from "../network/unclaimed-adapters.ts";
 import { buildRelaysMsg, getRelays } from "../remote/remote-relays.ts";
-import { getActiveEncodeStatus } from "../streaming/active-encode-status.ts";
+import {
+	getActiveEncodeStatus,
+	getProgramSession,
+} from "../streaming/active-encode-status.ts";
 import { deriveAudioSources, getAudioDevices } from "../streaming/audio.ts";
 import { excludedAudioInputs } from "../streaming/audio-inputs.ts";
 import {
@@ -128,6 +131,7 @@ export type StatusResponseMessage = {
 	buffering?: BufferingStatus | null;
 	network_ingest?: NetworkIngest | null;
 	active_encode?: ActiveEncode | null;
+	program_session?: string | null;
 	engine_bitrate?: EngineBitrate | null;
 	preview_encoder_realized?: PreviewEncoderRealized | null;
 	cellular_initializing?: boolean;
@@ -175,6 +179,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			bond_mapping: buildBondMapping(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
