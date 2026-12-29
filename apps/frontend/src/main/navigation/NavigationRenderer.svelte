@@ -142,8 +142,8 @@ $effect(() => {
 				>
 					{m["navigation.tryAgain"]()}
 				</button>
-				{#if view?.failed}
-					<!-- A failed dependency can stay in the module map until the document changes. -->
+				{#if loadFailed}
+					<!-- A failed dependency or stale chunk hash can stay in the module map until the document changes. -->
 					<button
 						type="button"
 						class="ms-2 rounded-lg border px-4 py-2 hover:bg-muted focus-visible:ring-ring/50 focus-visible:ring-2"

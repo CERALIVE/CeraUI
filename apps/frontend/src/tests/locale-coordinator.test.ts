@@ -2,7 +2,7 @@
 import type { LocaleCode } from "@ceraui/i18n";
 import { afterEach, expect, it, vi } from "vitest";
 
-const defaultPreference = '{"name":"English","code":"en","flag":"🇺🇸"}';
+const savedEnglish = '{"name":"English","code":"en","flag":"🇺🇸"}';
 
 const { loadLocale, error } = vi.hoisted(() => ({
 	loadLocale: vi.fn<(code: LocaleCode) => Promise<void>>(),
@@ -17,6 +17,7 @@ async function openApp(saved?: string) {
 	const coordinator = await import("../lib/i18n/locale-coordinator");
 	const runtime = await import("@ceraui/i18n/svelte");
 	const { flushSync } = await import("svelte");
+	loadLocale.mockReset();
 	loadLocale.mockResolvedValue(undefined);
 	return { ...coordinator, runtime, flushSync };
 }
@@ -27,11 +28,14 @@ afterEach(() => {
 });
 
 it.each([
-	[undefined, "en"],
-	['{"code":"en"}', "en"],
-	['{"code":"pt-BR"}', "pt-BR"],
-	['{"code":"xx"}', "ar"],
-] as const)("stages %s before activation", async (saved, code) => {
+	[undefined, "ar", 0],
+	['{"code":null}', "ar", 0],
+	['{"code":42}', "ar", 0],
+	[savedEnglish, "en", 0],
+	['{"code":"en"}', "en", 0],
+	['{"code":"pt-BR"}', "pt-BR", 0],
+	['{"code":"xx"}', "ar", 1],
+] as const)("stages %s before activation", async (saved, code, warnings) => {
 	vi.spyOn(navigator, "language", "get").mockReturnValue("ar-SA");
 	const { initializeLocale, runtime, flushSync } = await openApp(saved);
 	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -46,8 +50,19 @@ it.each([
 	flushSync();
 	expect(runtime.getLocale()).toBe(code);
 	expect(document.documentElement.lang).toBe(code);
-	expect(warn).toHaveBeenCalledTimes(code === "ar" ? 1 : 0);
-	expect(localStorage.getItem("locale")).toBe(saved ?? defaultPreference);
+	expect(document.documentElement.dir).toBe(code === "ar" ? "rtl" : "ltr");
+	expect(warn).toHaveBeenCalledTimes(warnings);
+	expect(localStorage.getItem("locale")).toBe(saved ?? null);
+});
+
+it("falls back to English on a first visit with an unsupported browser language", async () => {
+	vi.spyOn(navigator, "language", "get").mockReturnValue("sv-SE");
+	const { initializeLocale, runtime, flushSync } = await openApp();
+	await initializeLocale();
+	flushSync();
+	expect(runtime.getLocale()).toBe("en");
+	expect(document.documentElement.lang).toBe("en");
+	expect(localStorage.getItem("locale")).toBeNull();
 });
 
 it("reserves boot recovery and propagates a failed import", async () => {
@@ -78,7 +93,7 @@ it.each([
 	const first = switchLocale("ar");
 	flushSync();
 	expect(runtime.getLocale()).toBe("en");
-	expect(localStorage.getItem("locale")).toBe(defaultPreference);
+	expect(localStorage.getItem("locale")).toBeNull();
 	await switchLocale(next);
 	pending[outcome]();
 	await first;

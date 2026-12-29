@@ -131,7 +131,7 @@ it("shares a pending import across quick returns and keeps a late failure off Li
 	expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("withholds a ready view on copy failure and retries the namespace", async () => {
+it("withholds a ready view on copy failure and offers retry and refresh", async () => {
 	copy.areDestinationNamespacesLoaded.mockImplementation(
 		(key?: string) => key !== "settings",
 	);
@@ -141,6 +141,7 @@ it("withholds a ready view on copy failure and retries the namespace", async () 
 	render(NavigationRenderer);
 	navigateTo({ settings: { label: "settings", component: Noop } });
 	const retry = await screen.findByRole("button", { name: "Try Again" });
+	expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
 	expect(destination()).toBeUndefined();
 	await fireEvent.click(retry);
 	await waitFor(() => expect(destination()).toBe("settings"));
