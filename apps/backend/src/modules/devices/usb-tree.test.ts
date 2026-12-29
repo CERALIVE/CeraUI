@@ -2368,6 +2368,263 @@ describe("stable USB paths", () => {
 		{ ...rootHub("usb2", controller, "5000"), maxchild: "8" },
 	];
 	const peers = (root: string) => linkPortPeers(root, "usb1", "usb2", "4", "7");
+	it("keeps the first plug and a 500 ms companion return on one socket with the speed change", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const history = new UsbHistory();
+		const fast = `/devices/platform/${controller}/usb2/2-7`;
+		const slow = `/devices/platform/${controller}/usb1/1-4`;
+		const vacant = await withTree(peerRoots, "detect", peers);
+		const walk = (name: string, speed: string) =>
+			withTree(
+				[
+					...peerRoots,
+					{
+						controller,
+						name,
+						speed,
+						interfaces: [{ suffix: "1.0", interfaceClass: "0e" }],
+					},
+				],
+				"detect",
+				peers,
+			);
+		const initial = await walk("2-7", "5000");
+		const returned = await walk("1-4", "480");
+		const clock = spyOn(Date, "now").mockReturnValue(1000);
+		try {
+			const touched = history.edge({ action: "add", devpath: fast });
+			if (!touched) throw new Error("missing USB endpoint");
+			history.reconcile(vacant, new Set([touched]));
+			history.reconcile(initial, new Set());
+			clock.mockReturnValue(2000);
+			history.edge({ action: "remove", devpath: fast });
+			clock.mockReturnValue(2500);
+			history.edge({ action: "add", devpath: slow });
+			history.reconcile(returned, new Set());
+			const socket = {
+				socketKey: `${controller}:4`,
+				basicName: `USB 0-4 (${controller})`,
+				kind: "capture",
+			};
+			expect(history.snapshot().rows).toMatchObject([
+				{ ...socket, reason: "speed", count: 1, fromMbps: 5000, toMbps: 480 },
+				{ ...socket, reason: "add", count: 2, at: 2500 },
+				{ ...socket, reason: "remove", count: 1, at: 2000 },
+			]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+	it("a vacant walk cannot replace the binding of a plug that arrived during it", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const history = new UsbHistory();
+		const vacant = await withTree(peerRoots, "detect", peers);
+		const devpath = `/devices/platform/${controller}/usb2/2-7`;
+		const touched = history.edge({ action: "add", devpath });
+		if (!touched) throw new Error("missing USB endpoint");
+		history.reconcile(vacant, new Set([touched]));
+		history.reconcile(
+			await withTree(
+				[...peerRoots, { controller, name: "2-7", deviceClass: "09" }],
+				"detect",
+				peers,
+			),
+			new Set(),
+		);
+		history.edge({ action: "remove", devpath });
+		expect(history.snapshot().rows).toMatchObject([
+			{ reason: "remove", kind: "hub", count: 1 },
+			{ reason: "add", kind: "hub", count: 1 },
+		]);
+	});
+	for (const prior of [false, true]) {
+		it(`reusing a vacant bus on another controller preserves history (destination history: ${prior})`, async () => {
+			const { UsbHistory } = await import("./usb-history.ts");
+			const history = new UsbHistory();
+			const other = "bbbb0000.usb";
+			const vacant = async (host: string, bus: number) =>
+				withTree(
+					[rootHub(`usb${bus}`, host, "480")],
+					"detect",
+					async (root) => {
+						await mkdir(
+							join(
+								root,
+								`sys/bus/usb/devices/usb${bus}/${bus}-0:1.0/usb${bus}-port1`,
+							),
+							{ recursive: true },
+						);
+					},
+				);
+			const cycle = (host: string, bus: number) => {
+				for (const action of ["add", "remove"] as const)
+					history.edge({
+						action,
+						devpath: `/devices/platform/${host}/usb${bus}/${bus}-1`,
+					});
+			};
+			if (prior) {
+				history.reconcile(await vacant(other, 2), new Set());
+				cycle(other, 2);
+			}
+			history.reconcile(await vacant(controller, 1), new Set());
+			cycle(controller, 1);
+			const recorded = history.snapshot();
+			history.reconcile(await vacant(other, 1), new Set());
+			expect(history.snapshot()).toEqual(recorded);
+			cycle(other, 1);
+			expect(
+				history
+					.snapshot()
+					.rows.map((row) => [row.basicName, row.reason, row.count]),
+			).toEqual([
+				[`USB 0-1 (${other})`, "remove", prior ? 2 : 1],
+				[`USB 0-1 (${other})`, "add", prior ? 2 : 1],
+				[`USB 0-1 (${controller})`, "remove", 1],
+				[`USB 0-1 (${controller})`, "add", 1],
+			]);
+		});
+	}
+	it("keeps the occupied half when its vacant companion loses the reciprocal link", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const history = new UsbHistory();
+		const devices = [
+			...peerRoots,
+			{ controller, name: "2-7", speed: "5000", deviceClass: "09" },
+		];
+		const linked = await withTree(devices, "detect", peers);
+		history.reconcile(linked, new Set());
+		const missingBacklink = await withTree(devices, "detect", async (root) => {
+			await peers(root);
+			await rm(join(root, "sys/bus/usb/devices/usb2/2-0:1.0/usb2-port7/peer"));
+		});
+		expect(nodeNamed(missingBacklink, "2-7").port.side).toBe("usb3");
+		history.reconcile(missingBacklink, new Set());
+		expect(history.snapshot().rows).toEqual([]);
+		history.reconcile(linked, new Set());
+		expect(history.snapshot().rows).toEqual([]);
+		history.edge({
+			action: "remove",
+			devpath: `/devices/platform/${controller}/usb2/2-7`,
+		});
+		expect(history.snapshot().rows).toMatchObject([
+			{
+				reason: "remove",
+				kind: "hub",
+				count: 1,
+				basicName: `USB 0-4 (${controller})`,
+			},
+		]);
+	});
+	it("counts one plug when both halves arrive after a vacant first walk", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const history = new UsbHistory();
+		history.reconcile(await withTree(peerRoots, "detect", peers), new Set());
+		const halves = ["1-4", "2-7"].map((name) => ({
+			controller,
+			name,
+			deviceClass: "09",
+			devpath: `/devices/platform/${controller}/usb${name[0]}/${name}`,
+		}));
+		for (const { devpath } of halves) history.edge({ action: "add", devpath });
+		const immediate = history.snapshot().rows;
+		history.reconcile(
+			await withTree([...peerRoots, ...halves], "detect", peers),
+			new Set(),
+		);
+		expect(history.snapshot().rows).toMatchObject([
+			{
+				reason: "add",
+				kind: "hub",
+				count: 1,
+				basicName: `USB 0-4 (${controller})`,
+			},
+		]);
+		expect(immediate).toMatchObject([{ reason: "add", count: 1 }]);
+		for (const { devpath } of halves)
+			history.edge({ action: "remove", devpath });
+		expect(history.snapshot().rows).toMatchObject([
+			{ reason: "remove", kind: "hub", count: 1 },
+			{ reason: "add", kind: "hub", count: 1 },
+		]);
+	});
+	it("keeps a known speed across removal and unknown readings on the other half", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const history = new UsbHistory();
+		const walk = async (name: string, speed: string) => {
+			const tree = await withTree(
+				[...peerRoots, { controller, name, speed }],
+				"detect",
+				peers,
+			);
+			history.reconcile(tree, new Set());
+		};
+		await walk("2-7", "5000");
+		history.edge({
+			action: "remove",
+			devpath: `/devices/platform/${controller}/usb2/2-7`,
+		});
+		history.edge({
+			action: "add",
+			devpath: `/devices/platform/${controller}/usb1/1-4`,
+		});
+		await walk("1-4", "unknown");
+		expect(history.snapshot().rows.map((r) => r.reason)).toEqual([
+			"add",
+			"remove",
+		]);
+		await walk("1-4", "480");
+		expect(history.snapshot().rows).toMatchObject([
+			{ reason: "speed", fromMbps: 5000, toMbps: 480, count: 1 },
+			{ reason: "add", count: 1 },
+			{ reason: "remove", count: 1 },
+		]);
+		expect(new Set(history.snapshot().rows.map((r) => r.basicName))).toEqual(
+			new Set([`USB 0-4 (${controller})`]),
+		);
+	});
+	it("counts mapped halves before a walk and learned kernel halves afterwards once", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		for (const profile of [thirdProfile, undefined]) {
+			const history = new UsbHistory(profile);
+			const second = profile ? "bbbb0000.usb" : controller;
+			const paths = [
+				`/devices/platform/${controller}/usb1/1-4`,
+				`/devices/platform/${second}/usb2/2-7`,
+			];
+			if (!profile) {
+				history.reconcile(
+					await withTree(
+						[
+							...peerRoots,
+							{ controller, name: "2-7" },
+							{ controller, name: "1-4" },
+						],
+						"detect",
+						peers,
+					),
+					new Set(),
+				);
+			}
+			const actions = profile
+				? (["add", "remove"] as const)
+				: (["remove", "add"] as const);
+			for (const action of actions) {
+				for (const devpath of paths) history.edge({ action, devpath });
+			}
+			expect(history.snapshot().rows.map((r) => [r.reason, r.count])).toEqual(
+				profile
+					? [
+							["remove", 1],
+							["add", 1],
+						]
+					: [
+							["add", 1],
+							["remove", 1],
+						],
+			);
+		}
+	});
 	const partial = (port: string, rootSide?: "usb2" | "usb3"): BoardProfile => ({
 		...thirdProfile,
 		ports: [
@@ -2383,6 +2640,21 @@ describe("stable USB paths", () => {
 		await peers(root);
 		await linkPortPeers(root, "usb1", "usb2", "8", "4");
 	};
+	it("uses the board side of a vacant port for a dropout between walks", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const profile = partial("4", "usb3");
+		const history = new UsbHistory(profile);
+		history.reconcile(await withTree(peerRoots, profile), new Set());
+		for (const action of ["add", "remove"] as const)
+			history.edge({
+				action,
+				devpath: `/devices/platform/${controller}/usb2/2-4`,
+			});
+		expect(history.snapshot().rows.map((r) => r.socketKey)).toEqual([
+			"external",
+			"external",
+		]);
+	});
 	const omitRootSpeed = (root: string) =>
 		rm(join(root, "sys/bus/usb/devices/usb2/speed"));
 	it("keeps unsided ROCK internals built in when usb2 has no speed", async () => {

@@ -266,7 +266,8 @@ Clients receive a snapshot after authentication. See [event sources and interval
 
 **USB devices [EXISTS].** The Settings > USB devices dialog reads the local `usb_devices` status field
 (`src/modules/devices/`). The backend requests a walk of `/sys/bus/usb/devices`
-at startup, every 30 s and when the USB network scan commits a change.
+at startup, every 30 s, when the USB network scan commits a change,
+when the udev child starts and on each USB device add or remove.
 Requests during a walk share one follow-up. If two consecutive polls find
 the same walk still running, the dialog reports unavailable. Its late
 result is discarded and the follow-up runs once it finishes. The walk
@@ -278,13 +279,26 @@ for the gateway relay and the legacy remote socket. A signed-in browser gets
 the latest published snapshot. Until then, the dialog shows that it is checking.
 After a successful login reply, the backend sends stream state first.
 If it cannot build the initial inventory, it sends only the cached
-`usb_devices` status to that signed-in client, if available. This includes
+`usb_devices` and `usb_events` fields to that signed-in client, if available. This includes
 an unavailable snapshot. It logs the error without a second login reply.
 The mock backend uses a synthetic tree, not the host USB bus. To exercise
 the reader with a synthetic sysfs fixture instead,
 `CERAUI_USB_KEEP=<new path> bun test src/modules/devices/usb-tree.test.ts`
 writes a synthetic USB tree, and `CERAUI_USB_SYSFS=<that path>` points the
 mock-mode backend at it. Neither mock infers a board.
+
+`usb_events` stays in memory and off both remote transports. The existing
+udev child feeds a synchronous observer after modem handling. It reports
+live coverage only while the child runs. Each walk repairs sockets that
+had no event during the walk. The first walk seeds unknown sockets silently.
+The walk checks vacant root ports for reciprocal peer links. Before the
+first walk, a hub paired only by the kernel can produce two entries.
+An occupied controller, root side and port path keep their socket if a
+peer link becomes unreadable. Reusing a bus number on another controller
+does not move earlier changes. A walk cannot replace a newer event's route.
+History keeps the current root map, live devices and return paths for the
+100 newest groups. When an empty socket loses its last row, its previous
+speed is forgotten. No second watcher or timer runs.
 
 `readUsbTree` matches the exact RAUC compatible value to a registered
 profile. No boards have verified idle captures yet. Reciprocal kernel

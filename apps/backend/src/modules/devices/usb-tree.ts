@@ -114,6 +114,8 @@ export type UsbTreeNode = {
 	readonly parentKey: string | null;
 	/** Kernel device name (`1-1.2`, `usb1`). Not stable across reboots. */
 	readonly kernelName: string;
+	/** Local identity for matching DEVPATH even on a non-PCI host. */
+	readonly hostIdentity?: string;
 	readonly controller: string | null;
 	readonly portPath: string | null;
 	readonly rootSpeedClass: UsbLinkClass;
@@ -147,6 +149,8 @@ export type UsbTreeNode = {
 export type UsbTreeStatus = "ok" | "unavailable";
 
 export type UsbTree = {
+	/** Local only: include vacant companion ports so a return can change buses. */
+	readonly eventPorts?: ReadonlyMap<string, UsbEventPort>;
 	readonly board: string | null;
 	/** `unavailable` when `/sys/bus/usb/devices` could not be read. */
 	readonly status: UsbTreeStatus;
@@ -154,6 +158,7 @@ export type UsbTree = {
 };
 
 export type ReadUsbTreeOptions = {
+	readonly onProfile?: (profile: BoardProfile | undefined) => void;
 	/** Directory that contains `sys/bus/usb/devices`. `/` on a device. */
 	readonly sysfsRoot: string;
 	readonly profiles?: readonly BoardProfile[];
@@ -201,6 +206,7 @@ export async function readUsbTree(
 	};
 	const root = await realpath(options.sysfsRoot).catch(() => options.sysfsRoot);
 	const profile = await detectProfile(root, options.profiles ?? boardProfiles);
+	options.onProfile?.(profile);
 	const board = profile?.title ?? null;
 	const devicesDir = join(root, "sys/bus/usb/devices");
 	let names: string[];
@@ -282,6 +288,7 @@ export async function readUsbTree(
 			key,
 			parentKey,
 			kernelName: item.draft.kernelName,
+			hostIdentity: item.draft.controller ?? item.draft.identity,
 			controller: item.draft.controller,
 			portPath: item.draft.portPath,
 			rootSpeedClass: item.rootSpeedClass,
@@ -333,7 +340,33 @@ export async function readUsbTree(
 	}
 	if (profile) roots.push(...undetectedSockets(profile, topology.hideEmpty));
 	sortNodes(roots);
-	return { board, status: "ok", roots };
+	const eventPorts = new Map<string, UsbEventPort>();
+	const ends = new Map(topology.candidates);
+	for (const end of topology.peers.values()) ends.set(end.name, end);
+	for (const end of ends.values()) {
+		const speed = end.root.speedClass;
+		const dual = sides.get(end.root.identity);
+		const side =
+			dual?.has("usb2") &&
+			dual.has("usb3") &&
+			(speed === "usb2" || speed === "usb3")
+				? speed
+				: null;
+		const location = placement(
+			{ ...end.root, kernelName: end.name, portPath: end.port },
+			nodeKey(end.root.identity, speed, end.port),
+			speed,
+			side,
+			topology,
+			keyByKernel,
+		);
+		eventPorts.set(end.name, {
+			...location,
+			hostIdentity: end.root.controller ?? end.root.identity,
+			endpoint: nodeKey(end.root.identity, speed, end.port),
+		});
+	}
+	return { board, status: "ok", roots, eventPorts };
 }
 
 type Draft = {
@@ -632,6 +665,46 @@ function controllerOf(devicePath: string, kernelName: string) {
 	return { controller, identity: `bus${busNumber(kernelName)}` };
 }
 
+export type UsbEventPort = Pick<
+	UsbTreeNode,
+	"socketKey" | "port" | "hostIdentity"
+> & {
+	readonly endpoint?: string;
+};
+
+/** Kernel names can be reused, so a lookup also needs the DEVPATH host. */
+export function usbEventPort(devpath: string, profile?: BoardProfile) {
+	const name = basename(devpath);
+	const number = portPathOf(name);
+	if (
+		!number ||
+		number.length > 32 ||
+		name.length > 42 ||
+		!devpath.startsWith("/devices/")
+	)
+		return;
+	const { identity } = controllerOf(devpath, name);
+	const mapped = profile?.ports.find((socket) =>
+		socket.paths.some(
+			(path) =>
+				path.controller === identity && path.port === number && !path.rootSide,
+		),
+	);
+	// shortcut: before the first walk only the board can prove two halves share a socket.
+	const location: UsbEventPort = mapped
+		? {
+				socketKey: mapped.id,
+				port: {
+					scope: mapped.place,
+					basicName: basicName(mapped.paths[0]),
+					nameKey: mapped.nameKey ?? null,
+					side: null,
+				},
+			}
+		: { socketKey: name, port: genericPort(identity, number, null) };
+	return { name, location: { ...location, hostIdentity: identity } };
+}
+
 function genericNameKey(identity: string): string | null {
 	return /^bus\d+$/.test(identity) ? "network.devices.temporaryPort" : null;
 }
@@ -702,7 +775,8 @@ function opposite(a: UsbLinkClass, b: UsbLinkClass): boolean {
 	return (a === "usb2" && b === "usb3") || (a === "usb3" && b === "usb2");
 }
 
-// Probe occupied branches and declared ports, including both vacant roots.
+// Resolve companions before either half of a hub arrives. The root interface
+// lists vacant ports too, even if the maxchild attribute couldn't be read.
 async function resolvePorts(
 	devicesDir: string,
 	byName: ReadonlyMap<string, Draft>,
@@ -716,6 +790,13 @@ async function resolvePorts(
 		candidates.set(end.name, end);
 	}
 	for (const root of roots) {
+		const entries = await readdir(
+			rootInterface(devicesDir, root.kernelName),
+		).catch(() => []);
+		for (const entry of entries) {
+			const match = /^(usb\d+)-port([1-9]\d*)$/.exec(entry);
+			if (match?.[1] === root.kernelName && match[2]) add(root, match[2]);
+		}
 		for (const path of paths) {
 			if (path.controller === root.identity) add(root, path.port);
 		}
@@ -800,7 +881,7 @@ async function resolvePorts(
 		if (peer && !owner(root, end.port, root.speedClass))
 			owner(peer.root, peer.port, peer.root.speedClass);
 	}
-	return { peers, owner, hideEmpty };
+	return { candidates, peers, owner, hideEmpty };
 }
 
 function placement(
@@ -893,18 +974,19 @@ async function reciprocalRootPeer(
 	return back && `usb${back.bus}` === root && back.port === port ? peer : null;
 }
 
+function rootInterface(devicesDir: string, root: string) {
+	return join(devicesDir, root, `${root.slice(3)}-0:1.0`);
+}
+
 /** `usbN-portM/peer` names the companion port. The link target is not file content. */
 async function readRootPeer(
 	devicesDir: string,
 	rootKernel: string,
 	rootPort: string,
 ): Promise<{ bus: string; port: string } | null> {
-	const bus = rootKernel.slice(3);
 	const peerPath = join(
-		devicesDir,
-		rootKernel,
-		`${bus}-0:1.0`,
-		`usb${bus}-port${rootPort}`,
+		rootInterface(devicesDir, rootKernel),
+		`${rootKernel}-port${rootPort}`,
 		"peer",
 	);
 	try {

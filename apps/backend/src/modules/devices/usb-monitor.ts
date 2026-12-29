@@ -1,7 +1,13 @@
-import type { UsbDevicesWire } from "@ceraui/rpc/schemas";
+import { boardProfiles } from "@ceraui/rpc/boards";
+import {
+	type UsbDevicesWire,
+	type UsbEventsWire,
+	usbEventsWireSchema,
+} from "@ceraui/rpc/schemas";
 import { logger } from "../../helpers/logger.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 import { broadcastMsgLocal } from "../../rpc/compat.ts";
+import type { UsbObserver } from "../cellular/udev-monitor.ts";
 import { onUsbNetScanCommitted } from "../network/usb-net-scan-state.ts";
 import {
 	clearUsbDevicesWire,
@@ -10,17 +16,36 @@ import {
 	mockUsbDevicesWire,
 	projectUsbDevices,
 } from "./usb-devices-wire.ts";
+import { UsbHistory } from "./usb-history.ts";
 import { readUsbTree } from "./usb-tree.ts";
 
 const USB_DEVICE_POLL_INTERVAL_MS = 30_000;
 let stopMonitoring: (() => void) | undefined;
 
-async function snapshot(): Promise<UsbDevicesWire> {
-	if (!shouldUseMocks())
-		return projectUsbDevices(await readUsbTree({ sysfsRoot: "/" }));
-	const sysfsRoot = process.env.CERAUI_USB_SYSFS;
-	if (!sysfsRoot) return mockUsbDevicesWire();
-	return projectUsbDevices(await readUsbTree({ sysfsRoot, profiles: [] }));
+let observer: UsbObserver | undefined;
+let events: UsbEventsWire | undefined;
+export const observeUsb: UsbObserver = (signal) => observer?.(signal);
+export function usbHistoryStatus() {
+	return events ? { usb_events: events } : {};
+}
+
+async function snapshot(history: UsbHistory) {
+	const mock = shouldUseMocks();
+	const sysfsRoot = mock ? process.env.CERAUI_USB_SYSFS : "/";
+	if (!sysfsRoot) return { wire: mockUsbDevicesWire() };
+	const tree = await readUsbTree({
+		sysfsRoot,
+		...(mock
+			? { profiles: [] }
+			: boardProfiles.length
+				? {
+						onProfile(profile) {
+							history.profile = profile;
+						},
+					}
+				: {}),
+	});
+	return { tree, wire: projectUsbDevices(tree) };
 }
 
 function unavailable(): UsbDevicesWire {
@@ -46,13 +71,49 @@ async function sendLocal(usb_devices: UsbDevicesWire) {
 /** The scan listener must never wait for sysfs or interrupt the other listeners. */
 export function startUsbDeviceMonitoring(): () => void {
 	if (stopMonitoring) return stopMonitoring;
-	type Walk = { pending: boolean; observed: boolean; expired: boolean };
+	type Walk = {
+		pending: boolean;
+		observed: boolean;
+		expired: boolean;
+		touched: Set<string>;
+	};
 	let active: Walk | undefined;
+	const history = new UsbHistory();
+	events = history.snapshot();
+	function publishHistory() {
+		const next = history.snapshot();
+		if (JSON.stringify(next) === JSON.stringify(events)) return;
+		events = usbEventsWireSchema.parse(next);
+		broadcastMsgLocal("status", usbHistoryStatus());
+	}
+
+	observer = (signal) => {
+		if (typeof signal === "boolean") history.live = signal;
+		else {
+			const name = history.edge(signal);
+			if (name) active?.touched.add(name);
+		}
+		try {
+			publishHistory();
+		} finally {
+			if (signal !== false) request();
+		}
+	};
 
 	async function run(walk: Walk) {
 		try {
-			const result = await snapshot();
-			if (active === walk && !walk.expired) publish(result);
+			const { wire, tree } = await snapshot(history);
+			if (active === walk && !walk.expired) {
+				publish(wire);
+				if (tree && wire.status === "ok") {
+					try {
+						history.reconcile(tree, walk.touched);
+						publishHistory();
+					} catch (err) {
+						logger.warn("USB history publication failed", { err });
+					}
+				}
+			}
 		} catch (err) {
 			if (active === walk && !walk.expired) {
 				logger.warn("USB device walk failed", { err });
@@ -72,7 +133,12 @@ export function startUsbDeviceMonitoring(): () => void {
 			active.pending = true;
 			return;
 		}
-		active = { pending: false, observed: false, expired: false };
+		active = {
+			pending: false,
+			observed: false,
+			expired: false,
+			touched: new Set(),
+		};
 		void run(active).catch((err) =>
 			logger.warn("USB status publication failed", { err }),
 		);
@@ -81,6 +147,8 @@ export function startUsbDeviceMonitoring(): () => void {
 	function stop() {
 		if (stopMonitoring !== stop) return;
 		stopMonitoring = undefined;
+		observer = undefined;
+		events = undefined;
 		active = undefined;
 		clearInterval(timer);
 		unsubscribe();

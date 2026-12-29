@@ -630,6 +630,86 @@ class FakeUdevProcess implements UdevMonitorProcess {
 	}
 }
 
+test("USB observation runs after modem changes, isolated from inventory and restart", async () => {
+	const devpath = "/devices/platform/fc800000.usb/usb1/1-1";
+	const stream = [
+		RNDIS_BLOCK,
+		[
+			"ACTION=change",
+			"SUBSYSTEM=usb",
+			"DEVTYPE=usb_device",
+			`DEVPATH=${devpath}`,
+		],
+		[
+			"ACTION=remove",
+			"SUBSYSTEM=usb",
+			"DEVTYPE=usb_interface",
+			`DEVPATH=${devpath}`,
+		],
+		[
+			"ACTION=remove",
+			"SUBSYSTEM=usb",
+			"DEVTYPE=usb_device",
+			`DEVPATH=${devpath}`,
+			`ID_PATH=${PORT_PATH}`,
+		],
+		["ACTION=add", "SUBSYSTEM=usb", "DEVTYPE=usb_device", `DEVPATH=${devpath}`],
+		QMI_BLOCK,
+	]
+		.map((lines) => lines.join("\n"))
+		.join("\n\n");
+	const changes: unknown[][] = [];
+	for (const mode of ["absent", "throw", "present"]) {
+		const cache = new UdevProvisionalCache();
+		const rows = () => cache.readProvisionalSources(new Set());
+		const trace: unknown[] = [];
+		changes.push(trace);
+		cache.subscribe(() => trace.push(structuredClone(rows())));
+		const seen: unknown[] = [];
+		const children: FakeUdevProcess[] = [];
+		const supervisor = new UdevMonitorSupervisor(
+			cache,
+			() => {
+				const child = new FakeUdevProcess();
+				children.push(child);
+				return child;
+			},
+			async () => "",
+			mode === "absent"
+				? undefined
+				: (event) => {
+						seen.push([event, Object.isFrozen(event), rows().length]);
+						if (mode === "throw") throw new Error("observer failure");
+					},
+		);
+		try {
+			supervisor.start();
+			children[0]?.write(`${stream}\n\n`);
+			await until(() => trace.length === 3);
+			children[0]?.die();
+			await until(() => children.length === 2 && rows().length === 0);
+			expect(seen).toStrictEqual(
+				mode === "absent"
+					? []
+					: [
+							[true, true, 0],
+							[{ action: "add", devpath }, true, 1],
+							[{ action: "remove", devpath }, true, 0],
+							[{ action: "add", devpath }, true, 0],
+							[{ action: "add", devpath }, true, 1],
+							[false, true, 1],
+							[true, true, 1],
+						],
+			);
+		} finally {
+			supervisor.stop();
+			cache.reset();
+		}
+	}
+	expect(changes[1]).toEqual(changes[0]);
+	expect(changes[2]).toEqual(changes[0]);
+});
+
 describe("the supervised udevadm monitor child", () => {
 	let cache: UdevProvisionalCache;
 	let spawned: FakeUdevProcess[];

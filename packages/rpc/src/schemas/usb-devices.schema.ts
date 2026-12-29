@@ -70,3 +70,35 @@ export const usbDevicesWireSchema = z
 	.strict()
 	.refine((tree) => tree.board !== null || tree.nodes.every((node) => node.presence === 'present'));
 export type UsbDevicesWire = z.infer<typeof usbDevicesWireSchema>;
+
+const usbChange = z
+	.object({
+		socketKey: usbDeviceWireNodeSchema.shape.socketKey,
+		basicName: usbDeviceWireNodeSchema.shape.basicName,
+		nameKey: usbDeviceWireNodeSchema.shape.nameKey,
+		side: usbDeviceWireNodeSchema.shape.side,
+		kind: usbDeviceKindSchema,
+		at: z.int().nonnegative().max(8640000000000000),
+		count: z.int().positive(),
+	})
+	.strict();
+
+export const USB_HISTORY_LIMIT = 100;
+export const usbEventsWireSchema = z
+	.object({
+		live: z.boolean(),
+		rows: z
+			.array(
+				z.discriminatedUnion('reason', [
+					usbChange.extend({ reason: z.enum(['add', 'remove']) }),
+					usbChange.extend({
+						reason: z.literal('speed'),
+						fromMbps: z.number().positive().max(40000),
+						toMbps: z.number().positive().max(40000),
+					}),
+				]),
+			)
+			.max(USB_HISTORY_LIMIT),
+	})
+	.strict();
+export type UsbEventsWire = z.infer<typeof usbEventsWireSchema>;

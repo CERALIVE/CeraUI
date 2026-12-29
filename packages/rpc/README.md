@@ -37,6 +37,12 @@ port. A shared generic key alone is not proof of pairing. Keep both raw
 nodes. `superspeedCapable` is true or false for a valid BOS descriptor
 and null when the evidence is unavailable or malformed.
 
+The optional local `usb_events` snapshot carries `live` (udev child running)
+and up to 100 rows, newest first. Each socket, change and device kind has
+one count and a last time in Unix milliseconds. Speed changes include the
+previous and current rates in Mb/s. No raw device paths or product names
+are part of history. A missing snapshot does not mean an empty history.
+
 `cleanUsbName` in `@ceraui/rpc/schemas` strips control and format
 characters and trims whitespace for local product and carrier names.
 It does not filter identifier-like text. The 80-code-unit limit applies
