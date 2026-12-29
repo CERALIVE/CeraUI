@@ -17,13 +17,18 @@ import {
 } from "bun:test";
 import { lifecycleStateSchema, type UsbDevicesWire } from "@ceraui/rpc/schemas";
 import type { Server } from "bun";
-
+import * as mocks from "../mocks/mock-service.ts";
 import {
 	clearUsbDevicesWire,
 	deliverUsbDevicesWire,
 	getUsbDevicesWire,
 	mockUsbDevicesWire,
 } from "../modules/devices/usb-devices-wire.ts";
+import {
+	observeUsb,
+	startUsbDeviceMonitoring,
+} from "../modules/devices/usb-monitor.ts";
+import * as usb from "../modules/devices/usb-tree.ts";
 import * as modemStatus from "../modules/modems/modem-status.ts";
 import { setup } from "../modules/setup.ts";
 import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
@@ -152,6 +157,55 @@ afterEach(() => {
 });
 
 describe("the first frame after a sign-in", () => {
+	test.each([false, true])(
+		"replays history before a tree is available (inventory failed: %s)",
+		async (failed) => {
+			seedUsb(undefined);
+			const held = Promise.withResolvers<usb.UsbTree>();
+			const mode = spyOn(mocks, "shouldUseMocks").mockReturnValue(false);
+			const reader = spyOn(usb, "readUsbTree").mockReturnValue(held.promise);
+			const stop = startUsbDeviceMonitoring();
+			mode.mockRestore();
+			const modems = spyOn(modemStatus, "buildModemsWireMessage");
+			try {
+				if (failed)
+					modems.mockImplementation(() => {
+						throw new Error("inventory unavailable");
+					});
+				observeUsb({
+					action: "remove",
+					devpath: "/devices/platform/aaaa0000.usb/usb1/1-1",
+				});
+				const page = await connect();
+				await page.call("login", ["auth", "login"], {
+					password: PASSWORD,
+					persistent_token: false,
+				});
+				await page.drain();
+				expect(page.frames[1]?.status).toHaveProperty("is_streaming");
+				expect(page.frames[1]?.status).not.toHaveProperty("usb_events");
+				expect(
+					page.frames.filter(
+						(f) => f.status && Object.hasOwn(f.status, "usb_events"),
+					),
+				).toMatchObject([
+					{
+						status: {
+							usb_events: {
+								live: false,
+								rows: [{ reason: "remove", kind: "other", count: 1 }],
+							},
+						},
+					},
+				]);
+			} finally {
+				stop();
+				held.resolve({ board: null, status: "ok", roots: [] });
+				reader.mockRestore();
+				modems.mockRestore();
+			}
+		},
+	);
 	for (const [method, credentials] of [
 		["password", () => ({ password: PASSWORD, persistent_token: false })],
 		[

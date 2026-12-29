@@ -28,6 +28,7 @@ import type {
 	StatusResponse,
 	UnclaimedAdapter,
 	UsbDevicesWire,
+	UsbEventsWire,
 } from "@ceraui/rpc/schemas";
 import type WebSocket from "ws";
 import {
@@ -41,6 +42,7 @@ import {
 import { getCellularStack } from "../cellular/cellular-stack.ts";
 import { getConfig } from "../config.ts";
 import { getUsbDevicesWire } from "../devices/usb-devices-wire.ts";
+import { usbHistoryStatus } from "../devices/usb-monitor.ts";
 import { buildModemsWireMessage } from "../modems/modem-status.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { netIfBuildMsg } from "../network/network-interfaces.ts";
@@ -134,6 +136,7 @@ export type StatusResponseMessage = {
 	// `exactOptionalPropertyTypes` that is the only shape that can express it.
 	unclaimed_adapters?: UnclaimedAdapter[] | undefined;
 	usb_devices?: UsbDevicesWire;
+	usb_events?: UsbEventsWire;
 };
 
 function usbDevicesStatusField(): { usb_devices?: UsbDevicesWire } {
@@ -177,6 +180,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			cellular_initializing: !getCellularStack().ready,
 			unclaimed_adapters: getUnclaimedAdapters(),
 			...usbDevicesStatusField(),
+			...usbHistoryStatus(),
 		} satisfies StatusResponseMessage),
 	);
 }

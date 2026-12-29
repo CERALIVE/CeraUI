@@ -27,7 +27,7 @@ import {
 	updatingStatusSchema,
 } from './system.schema';
 import { updateOrchestratorWireStateSchema } from './update-orchestrator.schema';
-import { usbDevicesWireSchema } from './usb-devices.schema';
+import { usbDevicesWireSchema, usbEventsWireSchema } from './usb-devices.schema';
 import { wifiIncarnationSchema, wifiStatusSchema } from './wifi.schema';
 
 // Audio sources enum
@@ -565,5 +565,6 @@ export const statusResponseSchema = z.object({
 	unclaimed_adapters: z.array(unclaimedAdapterSchema).optional(),
 	// Local pushes only. Absence means no walk yet, not an empty bus.
 	usb_devices: usbDevicesWireSchema.optional(),
+	usb_events: usbEventsWireSchema.optional(),
 });
 export type StatusResponse = z.infer<typeof statusResponseSchema>;

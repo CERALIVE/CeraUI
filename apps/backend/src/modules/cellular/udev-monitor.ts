@@ -64,6 +64,7 @@ import {
 	cellularAttachesFromUdevDatabase,
 	cellularAttachFromUdev,
 	detachIdPathFromUdev,
+	isUsbDevice,
 	parseUdevPropertyBlock,
 } from "./udev-cellular-events.ts";
 import {
@@ -100,6 +101,8 @@ export interface UdevMonitorProcess {
 
 export type SpawnUdevMonitor = () => UdevMonitorProcess;
 export type ReadUdevInventory = () => Promise<string>;
+export type UsbEdge = Readonly<{ action: "add" | "remove"; devpath: string }>;
+export type UsbObserver = (signal: boolean | UsbEdge) => void;
 
 function spawnUdevMonitor(): UdevMonitorProcess {
 	return Bun.spawn([UDEVADM, ...UDEVADM_MONITOR_ARGS], {
@@ -119,7 +122,16 @@ export class UdevMonitorSupervisor {
 		private readonly cache: UdevProvisionalCache = getUdevProvisionalCache(),
 		private readonly spawn: SpawnUdevMonitor = spawnUdevMonitor,
 		private readonly readInventory: ReadUdevInventory = readUdevExportDb,
+		private readonly observe?: UsbObserver,
 	) {}
+
+	#notify(signal: boolean | UsbEdge): void {
+		try {
+			this.observe?.(signal);
+		} catch (error) {
+			logger.debug(`USB observer failed: ${String(error)}`);
+		}
+	}
 
 	start(): void {
 		if (this.#running) {
@@ -134,6 +146,7 @@ export class UdevMonitorSupervisor {
 		const proc = this.#proc;
 		this.#proc = null;
 		if (proc) {
+			this.#notify(false);
 			try {
 				proc.kill();
 			} catch (error) {
@@ -190,6 +203,14 @@ export class UdevMonitorSupervisor {
 	async #runOnce(): Promise<void> {
 		const proc = this.spawn();
 		this.#proc = proc;
+		if (this.observe) {
+			this.#notify(true);
+			// Inventory and stdout may still be draining when the child dies.
+			const exited = () => {
+				if (this.#proc === proc) this.#notify(false);
+			};
+			void proc.exited.then(exited, exited);
+		}
 		try {
 			const inventory = await this.readInventory();
 			this.cache.replaceInventory(cellularAttachesFromUdevDatabase(inventory));
@@ -251,11 +272,15 @@ export class UdevMonitorSupervisor {
 					`udev: cellular-class attach at ${attach.idPath} (${attach.evidence})`,
 				);
 				this.cache.noteAttach(attach);
-				return;
+			} else {
+				const detached = detachIdPathFromUdev(event);
+				if (detached !== undefined) this.cache.noteDetach(detached);
 			}
-			const detached = detachIdPathFromUdev(event);
-			if (detached !== undefined) {
-				this.cache.noteDetach(detached);
+			if (this.observe && this.#running && isUsbDevice(event)) {
+				const { action } = event;
+				const devpath = event.properties.get("DEVPATH");
+				if (devpath && (action === "add" || action === "remove"))
+					this.#notify(Object.freeze({ action, devpath }));
 			}
 		} catch (error) {
 			logger.debug(`udev monitor block parse failed: ${String(error)}`);
@@ -275,11 +300,18 @@ let supervisor: UdevMonitorSupervisor | null = null;
  * the optimistic row is a latency improvement, and a failure here must cost that
  * and nothing else.
  */
-export async function initUdevProvisionalMonitor(): Promise<void> {
+export async function initUdevProvisionalMonitor(
+	observe?: UsbObserver,
+): Promise<void> {
 	if (shouldUseMocks() || !(await isRealDevice())) {
 		return;
 	}
-	supervisor ??= new UdevMonitorSupervisor();
+	supervisor ??= new UdevMonitorSupervisor(
+		undefined,
+		undefined,
+		undefined,
+		observe,
+	);
 	supervisor.start();
 }
 

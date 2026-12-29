@@ -6214,6 +6214,7 @@ describe("F5 F4-R1: a pulled answer keeps the moment it was received", () => {
 
 const usbUpdate = {
 	usb_devices: { status: "ok", board: null, nodes: [] },
+	usb_events: { live: true, rows: [] },
 } satisfies StatusResponse;
 
 it("a USB push preserves both stream facts from an in-flight read", async () => {
@@ -6224,6 +6225,7 @@ it("a USB push preserves both stream facts from an in-flight read", async () => 
 	answer("status.getStatus", {
 		...live,
 		usb_devices: { status: "unavailable", board: null, nodes: [] },
+		usb_events: { live: false, rows: [] },
 	});
 	const reply = await pending;
 	if (reply) ingestPulledStatus(reply.status, reply.receipt);
@@ -6240,6 +6242,7 @@ it("a replacement socket without USB drops the old tree until a fresh push", asy
 	await settle();
 	expect(getStatus(true)?.stream_lifecycle).toBe("idle");
 	expect(getStatus()?.usb_devices).toBeUndefined();
+	expect(getStatus()?.usb_events).toBeUndefined();
 	const fresh = {
 		usb_devices: { status: "unavailable", board: null, nodes: [] },
 	} satisfies StatusResponse;

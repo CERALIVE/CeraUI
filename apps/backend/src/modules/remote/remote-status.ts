@@ -99,8 +99,10 @@ function omitLocalLinkClass(payload: object): object {
 
 /** The USB tree names sockets and products, so it stays on the local UI. */
 function omitLocalUsb(payload: object): object {
-	if (!("usb_devices" in payload)) return payload;
-	const { usb_devices: _tree, ...remote } = payload;
+	if (!("usb_devices" in payload) && !("usb_events" in payload)) return payload;
+	const remote = { ...payload };
+	Reflect.deleteProperty(remote, "usb_devices");
+	Reflect.deleteProperty(remote, "usb_events");
 	return remote;
 }
 

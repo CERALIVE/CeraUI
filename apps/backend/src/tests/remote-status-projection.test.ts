@@ -44,7 +44,7 @@ for (const row of remoteStatusCases) {
 		expect(local).toStrictEqual(original);
 	});
 
-	test(`v2 serialized frame preserves credentials and exact shape: ${row.name}`, () => {
+	test(`v2 serialized frame preserves credentials and exact shape: ${row.name}`, async () => {
 		const frames: unknown[] = [];
 		const cid = "00000000-0000-4000-8000-000000000001";
 		const uuid = spyOn(crypto, "randomUUID").mockReturnValue(cid);
@@ -60,7 +60,7 @@ for (const row of remoteStatusCases) {
 			sendFrame: (frame) => frames.push(frame),
 		});
 		try {
-			relayStatusToGateway("status", local, 7);
+			await relayStatusToGateway("status", local, 7);
 		} finally {
 			uuid.mockRestore();
 		}
@@ -140,8 +140,25 @@ test("Live Wi-Fi join evidence leaves remote telemetry byte-identical", () => {
 	expect(local).toStrictEqual(original);
 });
 
+test("history alone never reaches the gateway or legacy socket", async () => {
+	const local = { is_streaming: true, usb_events: { live: true, rows: [] } };
+	const frames: unknown[] = [];
+	setControlChannel({
+		isConnected: () => true,
+		sendFrame: (frame) => frames.push(frame),
+	});
+	await relayStatusToGateway("status", local, 4);
+	expect(frames).toHaveLength(1);
+	expect(StatusSchema.parse(frames[0]).payload).toStrictEqual({
+		is_streaming: true,
+	});
+	expect(projectRemoteStatus(local)).toStrictEqual({ is_streaming: true });
+	expect(local.usb_events.live).toBe(true);
+});
+
 test("the USB tree never reaches either remote path", async () => {
 	const local = {
+		usb_events: { live: false, rows: [] },
 		usb_devices: {
 			status: "ok",
 			board: null,
@@ -160,6 +177,7 @@ test("the USB tree never reaches either remote path", async () => {
 	const socket = JSON.stringify(projectRemoteStatus(local));
 	for (const serialized of [JSON.stringify(frames[0]), socket]) {
 		expect(serialized).not.toContain("usb_devices");
+		expect(serialized).not.toContain("usb_events");
 		expect(serialized).not.toContain("fc000000");
 		expect(serialized).not.toContain("Modem");
 		expect(serialized).toContain("is_streaming");

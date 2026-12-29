@@ -130,7 +130,7 @@ export function cellularAttachesFromUdevDatabase(
 	return attaches;
 }
 
-function isUsbDevice(event: UdevPropertyEvent): boolean {
+export function isUsbDevice(event: UdevPropertyEvent): boolean {
 	return (
 		event.properties.get("SUBSYSTEM") === "usb" &&
 		event.properties.get("DEVTYPE") === "usb_device"

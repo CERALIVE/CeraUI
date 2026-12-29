@@ -17,6 +17,7 @@ import { logger, logRedact } from "../helpers/logger.ts";
 import { isRuntimeConfigAvailable } from "../modules/config.ts";
 import { stopFollow } from "../modules/device-logs/follow.ts";
 import { replayAuthenticatedUsbDevices } from "../modules/devices/usb-devices-wire.ts";
+import { usbHistoryStatus } from "../modules/devices/usb-monitor.ts";
 import { SHARING_DIAG_EVENT } from "../modules/network/sharing-diag/status.ts";
 import { getAudioOffActive } from "../modules/streaming/audio-mix-status.ts";
 import {
@@ -265,8 +266,11 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	try {
 		initialStatus = buildInitialStatus();
 	} catch (error) {
-		const fallback = replayAuthenticatedUsbDevices({});
-		if (ws.data.isAuthenticated && fallback.usb_devices !== undefined) {
+		const fallback = replayAuthenticatedUsbDevices(usbHistoryStatus());
+		if (
+			ws.data.isAuthenticated &&
+			(fallback.usb_devices !== undefined || fallback.usb_events !== undefined)
+		) {
 			sendToClient(ws, "status", fallback);
 		}
 		throw error;
@@ -283,11 +287,10 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	if (initialStatus.relays) {
 		sendToClient(ws, "relays", initialStatus.relays);
 	}
-	sendToClient(
-		ws,
-		"status",
-		replayAuthenticatedUsbDevices(initialStatus.status),
-	);
+	sendToClient(ws, "status", {
+		...replayAuthenticatedUsbDevices(initialStatus.status),
+		...usbHistoryStatus(),
+	});
 	sendToClient(ws, "netif", initialStatus.netif);
 	sendToClient(ws, "uplinks", initialStatus.uplinks);
 	sendToClient(ws, "uplink-steering", initialStatus.uplinkSteering);
