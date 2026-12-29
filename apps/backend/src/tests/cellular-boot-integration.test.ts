@@ -49,7 +49,12 @@ import {
 	resetModemWireProducer,
 	setMockDbusModemViews,
 } from "../modules/modems/modem-wire-producer.ts";
-import { getModemIds, removeModem } from "../modules/modems/modems-state.ts";
+import {
+	getModem,
+	getModemIds,
+	removeModem,
+	setModem,
+} from "../modules/modems/modems-state.ts";
 import {
 	refreshDongleMetadata,
 	resetDongleMetadata,
@@ -58,7 +63,11 @@ import {
 const ENV_KEYS = ["MOCK_MODE", "MOCK_SCENARIO", "NODE_ENV"] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
-const silent = { error: () => undefined, warn: () => undefined };
+const silent = {
+	error: () => undefined,
+	warn: () => undefined,
+	info: () => undefined,
+};
 
 interface BootOptions {
 	readonly backend?: "mmcli" | "dbus";
@@ -212,6 +221,14 @@ describe("cellular boot — the additive fields reach the wire", () => {
 		await bootLikeCellular("multi-modem-wifi");
 
 		const partial = buildModemsWireMessage({});
+		const routers = Object.values(partial).filter(
+			(row) => row.device_class === "router-ethernet",
+		);
+		expect(routers).toHaveLength(2);
+		for (const router of routers) {
+			expect(router.radio_health?.registration.value).toBeNull();
+			expect(router.radio_health?.finding.kind).toBe("unknown");
+		}
 		const mmRows = Object.entries(partial).filter(
 			([, row]) => row.device_class !== "router-ethernet",
 		);
@@ -384,6 +401,33 @@ describe("cellular boot — backend selection is what the wire follows", () => {
 		for (const [id, config] of Object.entries(viaMmcli)) {
 			expect(viaDbus[id]?.config).toEqual(config);
 		}
+	});
+
+	test("a D-Bus row stops borrowing the old SIM's ICCID when the SIM path changes", async () => {
+		await bootLikeCellular("multi-modem-wifi", { backend: "dbus" });
+		const [view] = getMockDbusModemViews();
+		if (!view) throw new Error("missing D-Bus fixture");
+		const modem = getModem(view.runtimeId);
+		if (!modem) throw new Error("missing mmcli fixture");
+		const iccid = "8900000000000000003";
+		let path = "/org/freedesktop/ModemManager1/SIM/1";
+		setModem(view.runtimeId, { ...modem, iccid, sim_object: path });
+		setMockDbusModemViews(() => [
+			{
+				...view,
+				simPresenceEvidence: {
+					kind: "sim-object-path",
+					field: "sim",
+					value: path,
+				},
+			},
+		]);
+		expect(buildModemsWireMessage()[view.runtimeId]?.iccid).toBe(iccid);
+
+		path = "/org/freedesktop/ModemManager1/SIM/2";
+		const row = buildModemsWireMessage()[view.runtimeId];
+		expect(row?.ifname).toBe(view.ifname);
+		expect(row).not.toHaveProperty("iccid");
 	});
 
 	/**

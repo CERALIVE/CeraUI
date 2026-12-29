@@ -94,6 +94,10 @@ import { getAvailableNetworksForModem, type Modem } from "./modems-state.ts";
 import type { PhysicalDeviceRecord } from "./physical-identity.ts";
 import { routerCellularDisplayName } from "./physical-identity.ts";
 import type { SimPresence } from "./sim-presence.ts";
+import {
+	isRoamingRegistration,
+	projectBusRead,
+} from "./state/radio-registration.ts";
 
 // The display-name rule lives with the identity record it titles, so the two
 // cannot drift; re-exported here because this is where its callers already look.
@@ -285,6 +289,8 @@ export function ratsToNetworkTypeDisplay(activeRats: Iterable<string>): string {
 export interface DbusRegistrationView {
 	readonly status: string;
 	readonly activeRats: ReadonlySet<string>;
+	/** Local diagnostics only. The existing wire summary remains newest-first. */
+	readonly readings?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -403,8 +409,9 @@ export function fromDbusView(view: DbusModemView): ProjectedModemSource {
 		// fields that a glance at the wire makes look interchangeable.
 		network_type: ratsToNetworkTypeDisplay(view.registration.activeRats),
 		signal: view.signal,
-		roaming: view.registration.status === "roaming",
+		roaming: isRoamingRegistration(view.registration.status),
 	};
+	projectBusRead(view.registration, status);
 
 	const stableKey = deriveModemStableKey(view.idPath);
 

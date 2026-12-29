@@ -15,6 +15,9 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { broadcastRadioHealth } from "./modem-status.ts";
+import { refreshRadioHealth } from "./radio-health-runtime.ts";
+
 /*
   Modem update loop — event-driven presence + retained status poll (T17).
 
@@ -159,7 +162,7 @@ async function handleModemAdded(id: ModemId): Promise<void> {
 	await withModemUpdateLock(async () => {
 		if (getModem(id)) {
 			// Already present (e.g. discovered at startup) — refresh, don't re-register.
-			await refreshModemStatus(id);
+			await refreshRetained(id, refreshModemStatus);
 		} else {
 			await registerModemSafe(id);
 		}
@@ -191,7 +194,7 @@ async function handleDeviceState(device: string): Promise<void> {
 		if (id === undefined) {
 			return;
 		}
-		await refreshModemStatus(id);
+		await refreshRetained(id, refreshModemStatus);
 		publishModemsSnapshot();
 	});
 }
@@ -258,7 +261,7 @@ async function reconcileModemPresenceLocked(
 
 	if (modemList === undefined) {
 		for (const id of getModemIds()) {
-			await presenceDeps.refreshStatus(id);
+			await refreshRetained(id, presenceDeps.refreshStatus);
 		}
 		publishModemsSnapshot();
 		return;
@@ -278,7 +281,7 @@ async function reconcileModemPresenceLocked(
 
 	for (const id of modemList) {
 		if (getModem(id)) {
-			await presenceDeps.refreshStatus(id);
+			await refreshRetained(id, presenceDeps.refreshStatus);
 		} else {
 			await presenceDeps.registerModem(id);
 			if (getModem(id)) armModemReadyActivation(id);
@@ -296,6 +299,24 @@ async function reconcileModemPresenceLocked(
 
 	noteAuthoritativeModemCycle();
 	publishModemsSnapshot();
+}
+
+async function refreshRetained(
+	id: ModemId,
+	refresh: typeof refreshModemStatus,
+) {
+	const before = getModem(id);
+	await refresh(id);
+	const current = getModem(id);
+	if (!before || !current || current.config) return;
+	if (
+		(before.sim_object !== undefined &&
+			before.sim_object !== current.sim_object) ||
+		(before.device_identifier !== undefined &&
+			before.device_identifier !== current.device_identifier)
+	) {
+		armModemReadyActivation(id, true);
+	}
 }
 
 /**
@@ -342,6 +363,14 @@ export async function runModemStatusPoll(): Promise<void> {
 		for (const id of configured) triggerGsmConnectionsReset(id);
 		broadcastModems(Object.fromEntries(configured.map((id) => [id, true])));
 	}
+	// Diagnostic I/O must not hold the lock needed by hotplug and configuration,
+	// so it samples the committed roster, never mutable state mid-change.
+	try {
+		await refreshRadioHealth();
+	} catch {
+		logger.warn("Radio diagnostics unavailable for this poll");
+	}
+	broadcastRadioHealth();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

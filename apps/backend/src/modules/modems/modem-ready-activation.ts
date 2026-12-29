@@ -16,6 +16,7 @@ import { modemStableKeyForId } from "./mutation-identity.ts";
 import { withModemMutation } from "./mutation-lease.ts";
 
 interface ActivationIntent {
+	readonly profileOnly: boolean;
 	state: "pending" | "consumed";
 	simReadable: boolean;
 	lateConfigPending: boolean;
@@ -63,9 +64,17 @@ export function setModemReadyActivationDepsForTest(
 	lastDispatch.clear();
 }
 
-/** Called only after a genuinely new registry entry has been installed. */
-export function armModemReadyActivation(id: ModemId): void {
+/** A newly readable SIM must not cancel an outstanding first connection.
+ * A modem that has already consumed that opportunity gets a profile only. */
+export function armModemReadyActivation(
+	id: ModemId,
+	replacement = false,
+): void {
+	const previous = intents.get(id);
+	const firstConnection =
+		previous?.state === "pending" && !previous.profileOnly;
 	intents.set(id, {
+		profileOnly: replacement && !firstConnection,
 		state: "pending",
 		simReadable: false,
 		lateConfigPending: false,
@@ -113,6 +122,8 @@ async function resolveMissingConfig(
 		const current = (): boolean =>
 			isPending(id, intent) &&
 			deps.stableKey(id) === key &&
+			getModem(id)?.sim_object === modem.sim_object &&
+			getModem(id)?.device_identifier === modem.device_identifier &&
 			getModem(id)?.config === undefined &&
 			getModem(id)?.inhibit !== true &&
 			getModem(id)?.is_scanning !== true;
@@ -175,6 +186,10 @@ export async function runModemReadyActivations(): Promise<readonly ModemId[]> {
 		if (intent === undefined || !isPending(id, intent)) continue;
 		try {
 			if (await resolveMissingConfig(id, intent)) configured.push(id);
+			if (intent.profileOnly) {
+				if (getModem(id)?.config) intent.state = "consumed";
+				continue;
+			}
 			const uuid = getModem(id)?.config?.conn;
 			if (!uuid) continue;
 			if ((await readReadiness(id, intent, uuid)) !== "ready") continue;

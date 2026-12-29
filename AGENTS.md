@@ -30,6 +30,7 @@ docs/ — engineering contracts
 ```
 Use a disposable checkout on a trusted development host, not a board. Visual setup overwrites backend configuration and auth files. Start here: [mock setup](README.md#quick-start). Use Node 26 for tooling. Choose [tests](README.md#development) or [packaging](README.md#debian-package) separately; the command list is not a startup sequence.
 For screen behavior, see [device controls](docs/DEVICE-CONTROLS.md).
+For the modem panel, evidence lifetime and transport boundary, see [radio health](docs/RADIO-HEALTH.md).
 
 ## COMMANDS
 
