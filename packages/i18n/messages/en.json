@@ -1186,7 +1186,7 @@
 	"network.devices.history.empty": "No USB changes recorded.",
 	"network.devices.history.add": "Plugged in",
 	"network.devices.history.remove": "Unplugged",
-	"network.devices.history.speed": "Speed changed",
+	"network.devices.history.earlier": "Earlier:",
 	"network.devices.history.copy": "Copy history",
 	"network.devices.history.copied": "History copied",
 	"network.devices.history.failed": "Nothing was copied.",

@@ -75,7 +75,7 @@ export function startUsbDeviceMonitoring(): () => void {
 		pending: boolean;
 		observed: boolean;
 		expired: boolean;
-		touched: Set<string>;
+		start: number;
 	};
 	let active: Walk | undefined;
 	const history = new UsbHistory();
@@ -88,11 +88,12 @@ export function startUsbDeviceMonitoring(): () => void {
 	}
 
 	observer = (signal) => {
-		if (typeof signal === "boolean") history.live = signal;
-		else {
-			const name = history.edge(signal);
-			if (name) active?.touched.add(name);
+		if (signal === "drained") {
+			history.retireMatches();
+			return;
 		}
+		if (typeof signal === "boolean") history.live = signal;
+		else history.edge(signal);
 		try {
 			publishHistory();
 		} finally {
@@ -107,7 +108,7 @@ export function startUsbDeviceMonitoring(): () => void {
 				publish(wire);
 				if (tree && wire.status === "ok") {
 					try {
-						history.reconcile(tree, walk.touched);
+						history.reconcile(tree, walk.start);
 						publishHistory();
 					} catch (err) {
 						logger.warn("USB history publication failed", { err });
@@ -137,7 +138,7 @@ export function startUsbDeviceMonitoring(): () => void {
 			pending: false,
 			observed: false,
 			expired: false,
-			touched: new Set(),
+			start: history.sequence,
 		};
 		void run(active).catch((err) =>
 			logger.warn("USB status publication failed", { err }),

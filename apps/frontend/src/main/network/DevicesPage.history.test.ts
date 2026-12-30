@@ -19,13 +19,12 @@ const row = {
 const events: UsbEventsWire = {
 	live: true,
 	rows: [
-		{ ...row, reason: "add", at: row.at + 500 },
-		{ ...row, reason: "remove" },
+		{ ...row, reason: "add", speeds: [480, 5000], at: row.at + 500 },
+		{ ...row, reason: "remove", speeds: [5000] },
 		{
 			...row,
-			reason: "speed",
-			fromMbps: 5000,
-			toMbps: 480,
+			reason: "add",
+			speeds: [],
 			kind: "capture",
 			count: 1,
 			at: row.at - 500,
@@ -70,8 +69,11 @@ it("keeps grouped rows in arrival order when the tree fails and translates port 
 	);
 	for (const text of ["Unplugged", "Modem", "×10", row.basicName, "USB 3 side"])
 		expect(rows[1]?.textContent).toContain(text);
-	expect(rows[2]?.textContent).toContain("Speed changed");
-	expect(rows[2]?.textContent).toContain("5000 → 480 Mb/s");
+	expect(rows[0]?.textContent).toContain("480 Mb/s");
+	expect(rows[0]?.textContent).toContain("Earlier: 5000 Mb/s");
+	expect(rows[1]?.textContent).toContain("5000 Mb/s");
+	expect(rows[2]?.textContent).not.toContain("Mb/s");
+	expect(view.queryByText("Speed changed")).toBeNull();
 	const locale = getLocale();
 	try {
 		setLocale("es");
@@ -98,7 +100,7 @@ it.each([true, false])(
 			expect(text).toContain("Since CeraUI started");
 			expect(text).toContain(row.basicName);
 			expect(text).toMatch(
-				/Plugged in.*×10[\s\S]*Unplugged.*×10[\s\S]*5000 → 480 Mb\/s/,
+				/Plugged in.*×10.*480 Mb\/s.*Earlier: 5000 Mb\/s[\s\S]*Unplugged.*×10.*5000 Mb\/s/,
 			);
 			expect(text).not.toContain(row.socketKey);
 			await view.rerender({

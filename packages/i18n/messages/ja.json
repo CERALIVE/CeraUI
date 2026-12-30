@@ -1071,7 +1071,7 @@
 	"network.devices.history.empty": "USB 接続の変更は記録されていません。",
 	"network.devices.history.add": "接続",
 	"network.devices.history.remove": "取り外し",
-	"network.devices.history.speed": "速度変更",
+	"network.devices.history.earlier": "以前：",
 	"network.devices.history.copy": "履歴をコピー",
 	"network.devices.history.copied": "履歴をコピーしました",
 	"network.devices.history.failed": "何もコピーされませんでした。",

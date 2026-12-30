@@ -1186,7 +1186,7 @@
 	"network.devices.history.empty": "USB कनेक्शन में कोई बदलाव रिकॉर्ड नहीं हुआ।",
 	"network.devices.history.add": "जोड़ा गया",
 	"network.devices.history.remove": "हटाया गया",
-	"network.devices.history.speed": "स्पीड बदली",
+	"network.devices.history.earlier": "पहले:",
 	"network.devices.history.copy": "इतिहास कॉपी करें",
 	"network.devices.history.copied": "इतिहास कॉपी हो गया",
 	"network.devices.history.failed": "कुछ भी कॉपी नहीं हुआ।",

@@ -2,276 +2,340 @@ import type { BoardProfile } from "@ceraui/rpc/boards";
 import { USB_HISTORY_LIMIT, type UsbEventsWire } from "@ceraui/rpc/schemas";
 import type { UsbEdge } from "../cellular/udev-monitor.ts";
 import {
-	type UsbDeviceKind,
+	basicName,
+	genericPort,
 	type UsbEventPort,
 	type UsbTree,
 	type UsbTreeNode,
-	usbEventPort,
+	usbEndpoint,
 } from "./usb-tree.ts";
 
 type Row = UsbEventsWire["rows"][number];
-type Socket = {
-	location: UsbEventPort;
-	lastName: string;
-	present: Map<string, UsbDeviceKind>;
+type Place = { host: string; port: string; side: Row["side"] };
+type Stamp = { at: number; seq: number };
+type Visit = Place & {
+	id: string;
+	name: string;
+	kind: Row["kind"];
 	speed: number | null;
-	pending?: Row;
+	opened: number;
+	seenThrough?: number;
+	add?: Stamp;
+	remove?: Stamp;
+	addSeq?: number;
+	removeSeq?: number;
+	added: boolean;
+	removed: boolean;
+	order: number;
 };
-
-function label({
-	socketKey,
-	port: { basicName, side, nameKey },
-}: UsbEventPort) {
-	return { socketKey, basicName, side, nameKey };
-}
-
-function socket(location: UsbEventPort, lastName: string): Socket {
-	return { location, lastName, present: new Map(), speed: null };
-}
-
-/** Keep a provisional plug separate internally until it is classified or leaves.
- * Grouping it for display must not relabel earlier, unidentified attachments. */
-function grouped(rows: readonly Row[], pending: ReadonlySet<Row>) {
-	const result: Row[] = [];
-	const latest = new Map<string, Row>();
-	const groups = new Set<string>();
-	for (const row of rows) {
-		const key = JSON.stringify([row.socketKey, row.reason, row.kind]);
-		const previous = latest.get(key);
-		if (previous) {
-			previous.count += row.count;
-		} else if (groups.has(key) || groups.size < USB_HISTORY_LIMIT) {
-			groups.add(key);
-			const copy = pending.has(row) ? row : { ...row };
-			result.push(copy);
-			if (!pending.has(row)) latest.set(key, copy);
-		}
+type Total = Place &
+	Stamp &
+	Pick<Row, "reason" | "kind" | "count"> & {
+		rates: { value: number; order: number }[];
+	};
+const KEEP = USB_HISTORY_LIMIT * 2;
+function combine(groups: Map<string, Total>, key: string, item: Total) {
+	const prev = groups.get(key);
+	if (!prev) {
+		groups.set(key, item);
+		return;
 	}
-	return result;
+	const newest = prev.seq > item.seq ? prev : item;
+	const rates = [...prev.rates, ...item.rates]
+		.sort((a, b) => b.order - a.order)
+		.filter((r, i, all) => all.findIndex((x) => x.value === r.value) === i)
+		.slice(0, 8);
+	groups.set(key, { ...newest, count: prev.count + item.count, rates });
+}
+function facts(v: Visit): Total[] {
+	// Only the USB 2 half represents a hub, even on unrelated controllers.
+	if (v.kind === "hub" && v.side === "usb3") return [];
+	const { host, port, side, kind } = v;
+	const rates =
+		v.speed === null || kind === "hub"
+			? []
+			: [{ value: v.speed, order: v.order }];
+	const rows: Total[] = [];
+	for (const reason of ["add", "remove"] as const) {
+		const stamp = v[reason];
+		if (stamp)
+			rows.push({ host, port, side, kind, reason, ...stamp, count: 1, rates });
+	}
+	return rows;
 }
 
 export class UsbHistory {
-	live = false;
+	#live = false;
+	#listeningSince = 0;
+	get live() {
+		return this.#live;
+	}
+	set live(up: boolean) {
+		// A new child cannot deliver adds observed before it started. Exit alone
+		// is not a boundary: buffered notifications can still arrive until drain.
+		if (up && !this.#live) this.#listeningSince = ++this.#seq;
+		this.#live = up;
+	}
+	#seq = 0;
+	#kernel = 0;
 	#seeded = false;
+	#visits: Visit[] = [];
+	#folded = new Map<string, Total>();
 	#ports = new Map<string, UsbEventPort>();
-	#rootPorts = new Set<string>();
-	#sockets = new Map<string, Socket>();
-	#rows: Row[] = [];
 	constructor(public profile?: BoardProfile) {}
-
-	/** In-memory footprint, including sockets without a visible change. */
+	get sequence() {
+		return this.#seq;
+	}
 	get retainedCounts() {
-		return { ports: this.#ports.size, sockets: this.#sockets.size };
-	}
-
-	snapshot(): UsbEventsWire {
-		return { live: this.live, rows: grouped(this.#rows, new Set()) };
-	}
-
-	#compact() {
-		const pending = new Set<Row>();
-		for (const state of this.#sockets.values())
-			if (state.pending) pending.add(state.pending);
-		this.#rows = grouped(this.#rows, pending);
-		const retained = new Set(this.#rows.map((row) => row.socketKey));
-		for (const [key, state] of this.#sockets) {
-			if (!state.present.size && !retained.has(key)) this.#sockets.delete(key);
-			if (state.pending && !this.#rows.includes(state.pending))
-				delete state.pending;
-		}
-		// Keep the current root topology even when vacant. Outside it, only
-		// live paths and one return path per retained socket are needed.
-		for (const [name, location] of this.#ports) {
-			if (this.#rootPorts.has(name)) continue;
-			const state = this.#sockets.get(location.socketKey);
-			if (!state?.present.has(name) && state?.lastName !== name)
-				this.#ports.delete(name);
-		}
-	}
-
-	#record(state: Socket, reason: "add" | "remove", kind: UsbDeviceKind) {
-		const row = {
-			...label(state.location),
-			at: Date.now(),
-			count: 1,
-			kind,
-			reason,
+		return {
+			records: this.#visits.length,
+			folded: this.#folded.size,
+			ports: this.#ports.size,
 		};
-		this.#rows.unshift(row);
-		if (reason === "add" && kind === "other") state.pending = row;
-		else delete state.pending;
 	}
-
-	edge({ action, devpath }: UsbEdge) {
-		const end = usbEventPort(devpath, this.profile);
-		if (!end) return;
-		const { name } = end;
-		const alias = this.#ports.get(name);
-		let location: UsbEventPort =
-			alias &&
-			(!alias.hostIdentity || alias.hostIdentity === end.location.hostIdentity)
-				? alias
-				: end.location;
-		// A temporary key may already label history for a different host.
-		const owner = this.#sockets.get(location.socketKey)?.location.hostIdentity;
+	/** Child exit ends coverage, but its pipe can still contain matching events. */
+	retireMatches() {
+		for (const v of this.#visits) {
+			v.added = true;
+			if (v.remove) v.removed = true;
+		}
+	}
+	#stamp() {
+		return { at: Date.now(), seq: ++this.#seq };
+	}
+	#open(id: string, name: string, place: Place) {
+		const opened = ++this.#seq;
+		const v: Visit = {
+			id,
+			name,
+			...place,
+			opened,
+			kind: "other",
+			speed: null,
+			added: false,
+			removed: false,
+			order: this.#kernel + opened / 2 ** 32,
+		};
+		this.#visits.push(v);
+		return v;
+	}
+	edge(e: UsbEdge): void {
+		const end = usbEndpoint(e.devpath);
 		if (
-			location.socketKey === name &&
-			owner &&
-			owner !== end.location.hostIdentity
+			!end ||
+			!e.devnum ||
+			!e.product ||
+			(e.busnum !== undefined && !end.name.startsWith(`${e.busnum}-`))
 		)
-			location = {
-				...end.location,
-				socketKey: `${end.location.hostIdentity}:${name}`,
-			};
-		this.#ports.set(name, location);
-		const previous = this.#sockets.get(location.socketKey);
-		const state = previous ?? socket(location, name);
-		this.#sockets.set(location.socketKey, state);
-		if (action === "add") {
-			if (!state.present.size) this.#record(state, "add", "other");
-			if (!state.present.has(name)) state.present.set(name, "other");
+			return;
+		const { name, host, port } = end;
+		const id = `${end.connectionHost}/${name}/${e.devnum}/${e.product}`;
+		const same = this.#visits.filter((v) => v.id === id);
+		if (
+			e.seqnum !== undefined &&
+			same.some((v) => v.addSeq === e.seqnum || v.removeSeq === e.seqnum)
+		)
+			return;
+		const hub = e.type?.startsWith("9/");
+		const endpoint = this.#ports.get(name);
+		const root =
+			endpoint?.hostIdentity === host
+				? endpoint.endpoint?.split(":").at(-2)
+				: null;
+		const side = hub
+			? e.type?.endsWith("/3")
+				? "usb3"
+				: "usb2"
+			: (e.side ?? (root === "usb2" || root === "usb3" ? root : null));
+		const open = () => this.#open(id, name, { host, port, side });
+		this.#kernel = Math.max(this.#kernel, e.seqnum ?? 0);
+		// Per-path delivery is FIFO. A walk may have seen multiple uses of the same number.
+		let v: Visit;
+		if (e.action === "add") {
+			// A device can appear in sysfs just before its add gets SEQNUM.
+			// Keep a current, open observation eligible. For older visits use
+			// the kernel window, not when the monitor delivered the event.
+			for (const prior of same) {
+				if (prior.removed) continue;
+				if (!prior.remove && prior.opened >= this.#listeningSince) break;
+				const afterScan =
+					e.seqnum !== undefined && prior.seenThrough !== undefined
+						? e.seqnum > prior.seenThrough
+						: prior.remove && prior.opened < this.#listeningSince;
+				if (!afterScan) break;
+				prior.removed = true;
+			}
+			const last = same.at(-1);
+			if (last?.added && !last.removed && !last.remove) return;
+			v = same.find((r) => !r.added && !r.removed) ?? open();
+			v.added = true;
+			if (e.seqnum !== undefined) v.addSeq = e.seqnum;
+			v.order = e.seqnum ?? v.order;
+			v.add ??= this.#stamp();
 		} else {
-			const kind = state.present.get(name) ?? "other";
-			if ((state.present.delete(name) || !previous) && !state.present.size) {
-				state.lastName = name;
-				this.#record(state, "remove", kind);
-			}
+			const waiting = same.find((r) => !r.removed);
+			if (!waiting && same.length) return;
+			v = waiting ?? open();
+			v.removed = true;
+			if (e.seqnum !== undefined) v.removeSeq = e.seqnum;
+			v.remove ??= this.#stamp();
 		}
+		v.side ??= side;
+		if (hub) v.kind = "hub";
+		else if (/:0e[\da-f]{4}:/i.test(e.interfaces ?? "")) v.kind = "capture";
 		this.#compact();
-		return name;
 	}
-
-	/** Only the still-attached plug can acquire its first measured socket.
-	 * Earlier visits to the provisional address are not evidence of pairing. */
-	#confirmPlug(
-		name: string,
-		provisional: UsbEventPort,
-		location: UsbEventPort,
-	) {
-		const source = this.#sockets.get(provisional.socketKey);
-		if (!source?.present.delete(name)) return;
-		const target =
-			this.#sockets.get(location.socketKey) ?? socket(location, name);
-		target.present.set(name, "other");
-		if (source.pending) {
-			Object.assign(source.pending, label(location));
-			target.pending = source.pending;
-			delete source.pending;
-		}
-		this.#sockets.set(location.socketKey, target);
-	}
-
-	reconcile(tree: UsbTree, touched: ReadonlySet<string>) {
+	reconcile(tree: UsbTree, start: number) {
 		if (tree.status !== "ok") return;
-		// A vacant port is a route for future events, never a reason to move
-		// an attachment or rewrite history. Pin each occupied controller/side/path
-		// through changes in companion evidence, independently of bus numbering.
-		const occupied = new Map<string, UsbEventPort>();
-		for (const [name, location] of this.#ports) {
-			if (!this.#sockets.get(location.socketKey)?.present.has(name)) continue;
-			occupied.set(
-				location.endpoint ?? `${location.hostIdentity}/${name}`,
-				location,
-			);
-		}
-		// A walk that predates an edge cannot change its route either. Protect
-		// both the observed socket and the one suggested by the stale scan.
-		const skip = new Set(
-			[...touched].map((name) => this.#ports.get(name)?.socketKey),
-		);
-		const bind = (name: string, location: UsbEventPort) => {
-			if (touched.has(name)) skip.add(location.socketKey);
-			else this.#ports.set(name, location);
-		};
-		const found = new Map<string, UsbTreeNode[]>();
-		this.#rootPorts = new Set(tree.eventPorts?.keys());
-		for (const [name, location] of tree.eventPorts ?? []) bind(name, location);
-		const visit = (node: UsbTreeNode) => {
-			if (node.portPath && node.presence === "present") {
-				const hostIdentity = node.hostIdentity ?? node.controller ?? node.key;
-				const active = occupied.get(node.key);
-				const provisional = occupied.get(`${hostIdentity}/${node.kernelName}`);
-				// A common mapped ancestor is not proof that hub outlets are paired.
-				const key =
-					active?.socketKey ??
-					(node.port.scope === "hub-port" ? node.key : node.socketKey);
-				const location = {
-					socketKey: key,
-					port: active?.port ?? node.port,
-					hostIdentity,
-					endpoint: node.key,
-				};
-				if (provisional && (skip.has(provisional.socketKey) || skip.has(key))) {
-					// A newer edge on either half also defers the route change.
-					skip.add(provisional.socketKey);
-					skip.add(key);
-					bind(node.kernelName, provisional);
-				} else {
-					if (provisional && provisional.socketKey !== key)
-						this.#confirmPlug(node.kernelName, provisional, location);
-					bind(node.kernelName, location);
-				}
-				const group = found.get(key) ?? [];
-				group.push(node);
-				found.set(key, group);
+		this.#ports = new Map(tree.eventPorts);
+		const unread = new Set(tree.unread);
+		const seen = new Set<string>();
+		const arrivals: Visit[] = [];
+		const visit = (n: UsbTreeNode) => {
+			n.children.forEach(visit);
+			if (!n.portPath || n.presence !== "present") return;
+			const name = n.kernelName;
+			if (!n.devnum || !n.productId || !n.vendorId) {
+				unread.add(name);
+				return;
 			}
-			node.children.forEach(visit);
+			const host = n.hostIdentity ?? n.controller ?? `bus${name.split("-")[0]}`;
+			const id = `${n.connectionHost ?? host}/${name}/${n.devnum}/${n.vendorId}:${n.productId}`;
+			const side =
+				n.speedMbps === null
+					? (n.port.side ??
+						(n.rootSpeedClass === "unknown"
+							? null
+							: n.rootSpeedClass === "usb3"
+								? "usb3"
+								: "usb2"))
+					: n.speedMbps >= 5000
+						? "usb3"
+						: "usb2";
+			const same = this.#visits.filter((r) => r.id === id);
+			let v = same.at(-1);
+			// Number reuse during a walk makes its sample ambiguous. Wait for a clean measurement, never for the events.
+			if (v && same.some((r) => r !== v && r.remove && r.remove.seq > start)) {
+				seen.add(id);
+				return;
+			}
+			// A removal already emitted before enumeration rules out that
+			// incarnation even when its notification arrived during the walk.
+			const goneBeforeRead =
+				v?.removeSeq !== undefined &&
+				tree.uevent &&
+				v.removeSeq <= tree.uevent.start;
+			if (!v || (v.remove && (v.remove.seq <= start || goneBeforeRead))) {
+				v = this.#open(id, name, { host, port: n.portPath, side });
+				if (tree.uevent) v.seenThrough = tree.uevent.end;
+				if (this.#seeded) arrivals.push(v);
+			}
+			seen.add(id);
+			if (n.kind !== "other") v.kind = n.kind;
+			v.side ??= side;
+			v.speed ??= n.speedMbps;
 		};
 		tree.roots.forEach(visit);
-		for (const key of new Set([...found.keys(), ...this.#sockets.keys()])) {
-			if (skip.has(key)) continue;
-			const nodes = found.get(key) ?? [];
-			const first = nodes[0];
-			const old = this.#sockets.get(key);
-			if (!first) {
-				if (old?.present.size) {
-					this.#record(
-						old,
-						"remove",
-						old.present.values().next().value ?? "other",
-					);
-					old.present.clear();
-				}
-				continue;
-			}
-			const state =
-				old ?? socket({ socketKey: key, port: first.port }, first.kernelName);
-			state.lastName = first.kernelName;
-			this.#sockets.set(key, state);
-			const present = new Map<string, UsbDeviceKind>();
-			for (const node of nodes) {
-				present.set(
-					node.kernelName,
-					node.kind === "other"
-						? (state.present.get(node.kernelName) ?? "other")
-						: node.kind,
-				);
-			}
-			const kind = [...present.values()].find((k) => k !== "other") ?? "other";
-			if (!state.present.size && (old || this.#seeded))
-				this.#record(state, "add", kind);
-			state.present = present;
-			if (state.pending && kind !== "other") {
-				state.pending.kind = kind;
-				delete state.pending;
-			}
-			const speed = first.speedMbps;
-			if (nodes.length === 1 && speed !== null) {
-				if (state.speed !== null && state.speed !== speed) {
-					this.#rows.unshift({
-						...label(state.location),
-						at: Date.now(),
-						kind,
-						count: 1,
-						reason: "speed",
-						fromMbps: state.speed,
-						toMbps: speed,
-					});
-				}
-				state.speed = speed;
-			}
-		}
+		// An older walk cannot close a connection first learned during that walk.
+		for (const v of this.#visits)
+			if (
+				!v.remove &&
+				v.opened <= start &&
+				!seen.has(v.id) &&
+				!unread.has(v.name)
+			)
+				v.remove = this.#stamp();
+		for (const v of arrivals) v.add = this.#stamp();
 		this.#seeded = true;
 		this.#compact();
+	}
+	#compact() {
+		if (this.#visits.length <= KEEP) return;
+		// Opening order matters for matching late events, but a long-lived
+		// connection can be the most recent departure. Sort only the finish marks.
+		const finished = this.#visits.flatMap((v) =>
+			v.remove ? [v.remove.seq] : [],
+		);
+		const cutoff =
+			finished.length > KEEP ? finished.sort((a, b) => b - a)[KEEP] : undefined;
+		if (cutoff !== undefined)
+			this.#visits = this.#visits.filter((v) => {
+				if (!v.remove || v.remove.seq > cutoff) return true;
+				for (const f of facts(v))
+					combine(
+						this.#folded,
+						JSON.stringify([f.host, f.side, f.port, f.reason, f.kind]),
+						f,
+					);
+				return false;
+			});
+		// Even a stalled reader cannot retain more unmatched paths than the wire tree allows.
+		if (this.#visits.length > 512) {
+			let overflow = this.#visits.filter((v) => !v.remove).length - 512;
+			if (overflow > 0)
+				this.#visits = this.#visits.filter((v) => v.remove || overflow-- <= 0);
+		}
+		if (this.#folded.size > USB_HISTORY_LIMIT)
+			this.#folded = new Map(
+				[...this.#folded]
+					.sort((a, b) => b[1].seq - a[1].seq)
+					.slice(0, USB_HISTORY_LIMIT),
+			);
+	}
+	#label({ host, side, port }: Place) {
+		const key = `${host}:${side ?? "unknown"}:${port}`;
+		const mapped = [...this.#ports.values()].find((p) => p.endpoint === key);
+		if (mapped && (mapped.paired || mapped.port.scope !== "generic"))
+			return mapped;
+		const board = this.profile?.ports.find((s) =>
+			s.paths.some(
+				(p) =>
+					p.controller === host &&
+					p.port === port &&
+					(!p.rootSide || p.rootSide === side),
+			),
+		);
+		if (board)
+			return {
+				socketKey: board.id,
+				port: {
+					basicName: basicName(board.paths[0]),
+					nameKey: board.nameKey ?? null,
+					side: null,
+				},
+			};
+		return { socketKey: key, port: genericPort(host, port, side) };
+	}
+	snapshot(): UsbEventsWire {
+		const groups = new Map<string, Total>();
+		for (const f of [
+			...this.#folded.values(),
+			...this.#visits.flatMap(facts),
+		]) {
+			const { socketKey } = this.#label(f);
+			combine(groups, JSON.stringify([socketKey, f.reason, f.kind]), f);
+		}
+		const rows = [...groups.values()]
+			.sort((a, b) => b.seq - a.seq)
+			.slice(0, USB_HISTORY_LIMIT)
+			.map((f) => {
+				const {
+					socketKey,
+					port: { basicName, nameKey, side },
+				} = this.#label(f);
+				const { kind, reason, at, count } = f;
+				return {
+					socketKey,
+					basicName,
+					nameKey,
+					side,
+					kind,
+					reason,
+					at,
+					count,
+					speeds: f.rates.map((r) => r.value),
+				};
+			});
+		return { live: this.live, rows };
 	}
 }

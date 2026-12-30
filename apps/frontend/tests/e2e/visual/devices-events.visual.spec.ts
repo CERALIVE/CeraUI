@@ -12,6 +12,7 @@ const unplug = {
 	nameKey: null,
 	side: "usb2",
 	count: 10,
+	speeds: [480],
 } satisfies UsbEventsWire["rows"][number];
 
 test("@visual USB history survives an unavailable tree and a monitor outage", { tag: "@visual" }, async ({ pageRpc, authedPage: page }, testInfo) => {
@@ -30,8 +31,11 @@ test("@visual USB history survives an unavailable tree and a monitor outage", { 
 		type: "status",
 		payload: {usb_events,usb_devices:{status:"unavailable",board:null,nodes:[]}},
 	});
-	const earlier = [unplug, {...unplug,socketKey:"second",count:1}];
-	const rows:UsbEventsWire["rows"]=[{...unplug,reason:"add",at:unplug.at+500},...earlier];
+	const earlier = [unplug, { ...unplug, socketKey: "second", count: 1, speeds: [] }];
+	const rows: UsbEventsWire["rows"] = [
+		{ ...unplug, reason: "add", speeds: [12, 480], at: unplug.at + 500 },
+		...earlier,
+	];
 	await emit({live:true,rows:earlier});
 	await emit({live:true,rows});
 	await expect(dialog.getByTestId("devices-unavailable")).toBeVisible();
@@ -41,6 +45,10 @@ test("@visual USB history survives an unavailable tree and a monitor outage", { 
 	await expect(changes.nth(0)).toContainText("Plugged in");
 	await expect(changes.nth(1)).toContainText("Unplugged");
 	await expect(changes.nth(1)).toContainText("×10");
+	await expect(changes.nth(0)).toContainText("12 Mb/s");
+	await expect(changes.nth(0)).toContainText("Earlier: 480 Mb/s");
+	await expect(changes.nth(1)).toContainText("480 Mb/s");
+	await expect(changes.nth(2)).not.toContainText("Mb/s");
 	for (const index of [1,2]) await expect(changes.nth(index)).toContainText(unplug.basicName);
 	await emit({live:false,rows});
 	await expect(warning).toBeVisible();

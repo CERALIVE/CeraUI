@@ -6,6 +6,8 @@ import {
 	constructedTwinDeps,
 	constructedTwins,
 } from "../../tests/helpers/constructed-usb-twins.ts";
+import { UdevMonitorSupervisor } from "../cellular/udev-monitor.ts";
+import { UdevProvisionalCache } from "../cellular/udev-provisional-cache.ts";
 import * as scanner from "../network/usb-net-scan-state.ts";
 import {
 	onUsbNetScanCommitted,
@@ -59,8 +61,17 @@ function monitor(read: typeof usb.readUsbTree, mock = false) {
 	return { stop, tick, reader, send, intervals };
 }
 
+const identity = {
+	busnum: 1,
+	devnum: 2,
+	product: "0bda:0066",
+	side: "usb2",
+	type: "0/0/0",
+	interfaces: "",
+} as const;
 const edge = (action: "add" | "remove", port = 1) =>
 	monitorApi.observeUsb({
+		...identity,
 		action,
 		devpath: `/devices/platform/fc400000.usb/usb1/1-${port}`,
 	});
@@ -74,6 +85,7 @@ function device(
 	const socketKey = `fc400000.usb:${port}`;
 	return {
 		kernelName: `1-${port}`,
+		devnum: 2,
 		portPath: String(port),
 		socketKey,
 		key: socketKey,
@@ -92,8 +104,8 @@ function device(
 		speedClass: speedMbps === null ? "unknown" : "usb2",
 		presence: "present",
 		product: null,
-		productId: null,
-		vendorId: null,
+		productId: "0066",
+		vendorId: "0bda",
 		superspeedCapable: null,
 		usbVersion: null,
 		deviceClass: null,
@@ -127,7 +139,8 @@ for (const first of ["add", "remove"] as const) {
 		reader.mockResolvedValue(
 			first === "remove" ? snapshot(device("modem")) : snapshot(),
 		);
-		held.resolve(snapshot(device("capture")));
+		// The walk crossed an occupant change; its two devnum reads disagree.
+		held.resolve(snapshot({ ...device("capture"), devnum: null }));
 		await drain();
 		expect(reader.mock.calls).toHaveLength(2);
 		expect(groups()).toEqual([
@@ -223,21 +236,22 @@ it("retires both path and socket state on eviction without forgetting a live dev
 	const removed = Array.from({ length: 250 }, (_, i) =>
 		device("modem", 480, i + 1),
 	);
-	log.reconcile(snapshot(live, ...removed), new Set());
+	log.reconcile(snapshot(live, ...removed), log.sequence);
 	const remove = (port: number) =>
 		log.edge({
+			...identity,
 			action: "remove",
 			devpath: `/devices/platform/fc400000.usb/usb1/1-${port}`,
 		});
 	for (let port = 1; port <= 250; port++) remove(port);
-	expect(log.retainedCounts).toEqual({ ports: 101, sockets: 101 });
-	// A retained empty socket ignores a duplicate removal, but an evicted
-	// socket is unknown again. The live WiFi device still has its own kind.
+	expect(log.retainedCounts).toEqual({ records: 201, folded: 50, ports: 0 });
+	// Recent departures still match duplicates. Folded totals no longer
+	// identify a connection. The live WiFi device still has its own kind.
 	remove(249);
 	expect(log.snapshot().rows[0]?.basicName).toBe("USB 0-250 (fc400000.usb)");
 	remove(1);
 	expect(log.snapshot().rows[0]).toMatchObject({
-		socketKey: "1-1",
+		socketKey: "fc400000.usb:usb2:1",
 		kind: "other",
 	});
 	remove(251);
@@ -245,9 +259,9 @@ it("retires both path and socket state on eviction without forgetting a live dev
 		kind: "wifi",
 		reason: "remove",
 	});
-	expect(log.retainedCounts).toEqual({ ports: 100, sockets: 100 });
-	log.reconcile(snapshot(), new Set());
-	expect(log.retainedCounts).toEqual({ ports: 100, sockets: 100 });
+	expect(log.retainedCounts).toEqual({ records: 200, folded: 52, ports: 0 });
+	log.reconcile(snapshot(), log.sequence);
+	expect(log.retainedCounts).toEqual({ records: 200, folded: 52, ports: 0 });
 });
 
 it("replaces vacant topology and drops obsolete bus aliases for the same socket", () => {
@@ -258,23 +272,23 @@ it("replaces vacant topology and drops obsolete bus aliases for the same socket"
 		const name = `${bus}-1`;
 		log.reconcile(
 			{ ...snapshot(), eventPorts: new Map([[name, location]]) },
-			new Set(),
+			log.sequence,
 		);
 		const devpath = `/devices/platform/fc400000.usb/usb${bus}/${name}`;
-		log.edge({ action: "add", devpath });
-		log.edge({ action: "remove", devpath });
+		log.edge({ ...identity, busnum: bus, action: "add", devpath });
+		log.edge({ ...identity, busnum: bus, action: "remove", devpath });
 	}
-	expect(log.retainedCounts).toEqual({ ports: 1, sockets: 1 });
+	expect(log.retainedCounts).toEqual({ records: 5, folded: 0, ports: 1 });
 	expect(log.snapshot().rows.map((row) => row.count)).toEqual([5, 5]);
 });
 
 it("does not attribute an edge to a stale bus alias before the next walk", () => {
 	const log = new UsbHistory();
-	log.reconcile(snapshot(device("modem")), new Set());
+	log.reconcile(snapshot(device("modem")), log.sequence);
 	const old = "/devices/platform/fc400000.usb/usb1/1-1";
 	const next = "/devices/platform/aaaa0000.usb/usb1/1-1";
-	log.edge({ action: "remove", devpath: old });
-	log.edge({ action: "add", devpath: next });
+	log.edge({ ...identity, action: "remove", devpath: old });
+	log.edge({ ...identity, action: "add", devpath: next });
 	expect(log.snapshot().rows).toMatchObject([
 		{ basicName: "USB 0-1 (aaaa0000.usb)", reason: "add", kind: "other" },
 		{ basicName: "USB 0-1 (fc400000.usb)", reason: "remove", kind: "modem" },
@@ -443,4 +457,148 @@ it("cleans up the listener, timer, pending request and replay even across restar
 	again();
 	expect(subscriptions).toBe(0);
 	expect(replayAuthenticatedUsbDevices({})).toEqual({});
+});
+
+it("marks the child offline before drain but still matches buffered edges to scan repairs", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	const inventory = Promise.withResolvers<string>();
+	const exit = Promise.withResolvers<number>();
+	const data = ["add", "remove"]
+		.map((action, index) =>
+			[
+				`ACTION=${action}`,
+				"DEVPATH=/devices/platform/fc400000.usb/usb1/1-1",
+				"SUBSYSTEM=usb",
+				"DEVTYPE=usb_device",
+				"BUSNUM=001",
+				"DEVNUM=002",
+				"PRODUCT=bda/66/4",
+				"TYPE=0/0/0",
+				`SEQNUM=${30 + index}`,
+				"ID_USB_INTERFACES=:0e0100:",
+				"ID_PATH_WITH_USB_REVISION=platform-fc400000.usb-usbv2-0:1",
+			].join("\n"),
+		)
+		.join("\n\n");
+	const delivered: string[] = [];
+	const child = new UdevMonitorSupervisor(
+		new UdevProvisionalCache(),
+		() => ({
+			stdout: (async function* () {
+				yield new TextEncoder().encode(data);
+			})(),
+			exited: exit.promise,
+			kill() {
+				exit.resolve(0);
+			},
+		}),
+		() => inventory.promise,
+		(signal) => {
+			if (typeof signal === "object") delivered.push(signal.action);
+			monitorApi.observeUsb(signal);
+		},
+	);
+	try {
+		child.start();
+		await drain();
+		expect(history().live).toBe(true);
+		reader.mockResolvedValueOnce(snapshot(device("capture")));
+		tick();
+		await drain();
+		tick();
+		await drain();
+		expect(groups()).toEqual([
+			["remove", "capture", 1],
+			["add", "capture", 1],
+		]);
+		exit.resolve(0);
+		await drain();
+		expect(history().live).toBe(false);
+		expect(delivered).toEqual([]);
+		inventory.resolve("");
+		await drain();
+		expect(delivered).toEqual(["add", "remove"]);
+		expect(groups()).toEqual([
+			["remove", "capture", 1],
+			["add", "capture", 1],
+		]);
+	} finally {
+		inventory.resolve("");
+		child.stop();
+	}
+});
+
+it("publishes fresh counts and times for a short live visit after a scan-only outage visit", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	monitorApi.observeUsb(true);
+	await drain();
+	monitorApi.observeUsb(false);
+	monitorApi.observeUsb("drained");
+	const clock = spyOn(Date, "now").mockReturnValue(1000);
+	try {
+		reader.mockResolvedValueOnce(snapshot(device("capture")));
+		tick();
+		await drain();
+		clock.mockReturnValue(2000);
+		monitorApi.observeUsb(true);
+		await drain();
+		const changes = () =>
+			history().rows.map((r) => [r.reason, r.kind, r.count, r.at]);
+		expect(changes()).toEqual([
+			["remove", "capture", 1, 2000],
+			["add", "capture", 1, 1000],
+		]);
+		const camera = {
+			...identity,
+			devpath: "/devices/platform/fc400000.usb/usb1/1-1",
+			interfaces: ":0e0100:",
+		};
+		clock.mockReturnValue(3000);
+		monitorApi.observeUsb({ ...camera, action: "add", seqnum: 501 });
+		clock.mockReturnValue(3100);
+		monitorApi.observeUsb({ ...camera, action: "remove", seqnum: 502 });
+		const expected = [
+			["remove", "capture", 2, 3100],
+			["add", "capture", 2, 3000],
+		];
+		expect(changes()).toEqual(expected);
+		await drain();
+		expect(changes()).toEqual(expected);
+	} finally {
+		clock.mockRestore();
+	}
+});
+
+it("does not report a dropout when an outage walk sees a post-restart camera before its add", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	monitorApi.observeUsb(true);
+	await drain();
+	monitorApi.observeUsb(false);
+	monitorApi.observeUsb("drained");
+	const held = Promise.withResolvers<usb.UsbTree>();
+	const occupied = snapshot(device("capture"));
+	reader
+		.mockReturnValueOnce(held.promise)
+		.mockResolvedValue({ ...occupied, uevent: { start: 43, end: 44 } });
+	tick();
+	monitorApi.observeUsb(true);
+	held.resolve({ ...occupied, uevent: { start: 40, end: 43 } });
+	await drain();
+	const before = history();
+	expect(before.rows).toMatchObject([
+		{ reason: "add", kind: "capture", count: 1, speeds: [480] },
+	]);
+	monitorApi.observeUsb({
+		...identity,
+		devpath: "/devices/platform/fc400000.usb/usb1/1-1",
+		interfaces: ":0e0100:",
+		action: "add",
+		seqnum: 42,
+	});
+	expect(history()).toEqual(before);
+	await drain();
+	expect(history()).toEqual(before);
 });

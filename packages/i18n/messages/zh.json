@@ -1071,7 +1071,7 @@
 	"network.devices.history.empty": "尚未记录到 USB 连接变化。",
 	"network.devices.history.add": "已插入",
 	"network.devices.history.remove": "已拔出",
-	"network.devices.history.speed": "速度变化",
+	"network.devices.history.earlier": "之前：",
 	"network.devices.history.copy": "复制历史记录",
 	"network.devices.history.copied": "已复制历史记录",
 	"network.devices.history.failed": "未复制任何内容。",
