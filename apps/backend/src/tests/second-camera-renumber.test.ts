@@ -14,9 +14,10 @@ import {
 	captureStatusSchema,
 	type GetCapabilitiesResult,
 } from "@ceraui/cerastream";
-import type {
-	CompositionConfig,
-	StreamingSetConfigInput,
+import {
+	AUDIO_SOURCE_AUTO,
+	type CompositionConfig,
+	type StreamingSetConfigInput,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
@@ -69,6 +70,7 @@ import {
 	setConfigProcedure,
 	streamingStartProcedure,
 	streamingStopProcedure,
+	switchInputProcedure,
 } from "../rpc/procedures/streaming.procedure.ts";
 import {
 	releasedEnd,
@@ -267,6 +269,7 @@ beforeEach(async () => {
 		peer: {
 			receipts: true,
 			features: FEATURES,
+			captureTargets: ["video1", "video2", "video3", "video4", "video5"],
 			// What the engine lists by itself is what the kernel has.
 			devices: () => {
 				kernelHas(plugged);
@@ -5196,5 +5199,189 @@ describe("another camera has the chosen one's number, and cannot do its sizes", 
 			expect(await engineDies()).toBe("recovered");
 			expect(asked()).toEqual(["video5", "libuvch264", undefined, "1920x1080"]);
 		});
+	});
+});
+
+describe("another main camera in a layout, its first one alone on air", () => {
+	const press = (input_id: string) =>
+		call(switchInputProcedure, { input_id }, context());
+	type Pair = Pick<
+		ReturnType<typeof getConfig>,
+		"source" | "source_stable_id" | "composition"
+	>;
+	const identities = ({ source_stable_id, composition }: Pair) => [
+		source_stable_id,
+		composition?.secondary_stable_id,
+	];
+	/** The saved pair by identity, the same in memory and on disk. */
+	const savedPair = async () => {
+		const pair = identities(getConfig());
+		expect(identities(await Bun.file(getConfigFilePath()).json())).toEqual(
+			pair,
+		);
+		return pair;
+	};
+	const running = () => {
+		const record = readArmedStreamMarker()?.config;
+		if (record === undefined) throw new Error("the stream has no record");
+		return record;
+	};
+	const [MAIN, INSET, OTHER] = [main(1), inset(2), other(3)].map(
+		({ stable_id }) => stable_id,
+	);
+	const NAMES = new Map([
+		[MAIN, "MAIN"],
+		[INSET, "INSET"],
+		[OTHER, "OTHER"],
+	]);
+	beforeEach(async () => {
+		expect(await start()).toMatchObject({ success: true });
+		await plug(main(1));
+	});
+
+	test.each<[string, number, string[], (string | undefined)[]]>([
+		["to the second one", 2, ["video2"], [INSET, MAIN]],
+		["to it under a new number", 5, ["video5"], [INSET, MAIN]],
+		["to it, twice", 2, ["video2", "video2"], [INSET, MAIN]],
+		["to it and back", 2, ["video2", "video1"], [MAIN, INSET]],
+		["to the main one", 2, ["video1"], [MAIN, INSET]],
+		["to a third one", 2, ["video3"], [OTHER, INSET]],
+		["to a third one, then it", 2, ["video3", "video2"], [INSET, OTHER]],
+		["to it, then a third one", 2, ["video2", "video3"], [OTHER, MAIN]],
+	])(
+		"Switch %s: saves two cameras, and the next Start has both",
+		async (_case, number, presses, pair) => {
+			await plug(main(1), inset(number), other(3));
+			for (const id of presses) {
+				expect(await press(id)).toMatchObject({ success: true });
+				const now = await savedPair();
+				expect(new Set(now).size).toBe(2);
+				expect(identities(running())).toEqual(now);
+			}
+			expect(await savedPair()).toEqual(pair);
+
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(
+				pair.map((id) => NAMES.get(id)),
+			);
+		},
+	);
+
+	test("a stream restored after an engine failure has both too", async () => {
+		await plug(main(1), inset(2));
+		expect(await press("video2")).toMatchObject({ success: true });
+
+		expect(await engineDies()).toBe("recovered");
+		expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(["INSET", "MAIN"]);
+	});
+
+	/** The engine lists it without an identity, as before it has read one. */
+	const nameless = (row: ReturnType<typeof main>) =>
+		({ ...row, stable_id: undefined }) as typeof row;
+
+	test.each([
+		["the second one", inset, [INSET, MAIN]],
+		["a third one", other, [OTHER, INSET]],
+	] as const)(
+		"Switch to %s before a list names it: the pair stays, and a switch after that is saved",
+		async (_which, cameraOf, pair) => {
+			await plug(main(1), nameless(cameraOf(3)));
+			getConfig().asrc = AUDIO_SOURCE_AUTO;
+			// Nothing about the next Start.
+			expect(await press("video3")).toEqual({
+				success: true,
+				active_input: "video3",
+				gap_ms: expect.any(Number),
+			});
+			expect(await savedPair()).toEqual([MAIN, INSET]);
+			expect(running().source).toBe("video3");
+
+			await plug(main(1), cameraOf(3));
+			expect(await savedPair()).toEqual([MAIN, INSET]);
+			expect(running().source_stable_id).toBe(pair[0]);
+			expect(await press("video3")).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([...pair]);
+		},
+	);
+
+	test("a stream restored after that has the camera that was on air", async () => {
+		await plug(main(1), nameless(inset(3)));
+		expect(await press("video3")).toMatchObject({ success: true });
+		await plug(main(1), inset(3));
+
+		expect(await engineDies()).toBe("recovered");
+		expect(mainOnAir.at(-1)).toBe("INSET");
+	});
+
+	test.each([
+		["for the next Start", false],
+		["applied to the stream", true],
+	])(
+		"the second one picked as the main one, %s: they change places",
+		async (_case, apply_now) => {
+			await plug(main(1), inset(2));
+			const picked = await save({
+				source: "video2",
+				input_mode: "uvc_h264",
+				apply_now,
+			});
+			expect(picked).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([INSET, MAIN]);
+			if (apply_now) expect(identities(running())).toEqual([INSET, MAIN]);
+
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(["INSET", "MAIN"]);
+		},
+	);
+
+	test.each<[string, (saved: Pair) => void]>([
+		[
+			"the second one was saved without an identity",
+			({ composition }) => delete composition?.secondary_stable_id,
+		],
+		[
+			"the second one was unplugged before a list named it",
+			({ composition }) => {
+				if (composition) composition.secondary_stable_id = "unplugged:video2";
+			},
+		],
+		[
+			"the main one was saved without an identity",
+			(saved) => delete saved.source_stable_id,
+		],
+	])(
+		"Switch to the second one, when %s: the pair stays",
+		async (_case, forget) => {
+			await plug(main(1), inset(5));
+			forget(getConfig());
+			saveConfig();
+			const { source, composition } = structuredClone(getConfig());
+			const pair = await savedPair();
+
+			expect(await press("video5")).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual(pair);
+			expect(getConfig()).toMatchObject({ source, composition });
+		},
+	);
+
+	test("a twin of the second one is another camera", async () => {
+		await plug(main(1), inset(2), twin(4));
+		expect(await press("video4")).toMatchObject({ success: true });
+		const [twinId, second] = await savedPair();
+		expect(twinId).not.toBe(second);
+		expect(getConfig().composition?.secondary_input_id).toBe("video2");
+
+		expect(await press("video2")).toMatchObject({ success: true });
+		expect(await savedPair()).toEqual([second, twinId]);
+	});
+
+	test("a source that is no camera is saved as ever", async () => {
+		await plug();
+		await stop();
+		applySwitchInputFollow("hdmi", { success: true, active_input: "hdmi" });
+		expect(getConfig().source).toBe("hdmi");
+		expect(getConfig().composition?.secondary_stable_id).toBe(INSET);
 	});
 });
