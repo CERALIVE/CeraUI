@@ -64,7 +64,17 @@ function facts(v: Visit): Total[] {
 }
 
 export class UsbHistory {
-	live = false;
+	#live = false;
+	#listeningSince = 0;
+	get live() {
+		return this.#live;
+	}
+	set live(up: boolean) {
+		// A new child cannot deliver adds observed before it started. Exit alone
+		// is not a boundary: buffered notifications can still arrive until drain.
+		if (up && !this.#live) this.#listeningSince = ++this.#seq;
+		this.#live = up;
+	}
 	#seq = 0;
 	#kernel = 0;
 	#seeded = false;
@@ -141,6 +151,20 @@ export class UsbHistory {
 		// Per-path delivery is FIFO. A walk may have seen multiple uses of the same number.
 		let v: Visit;
 		if (e.action === "add") {
+			// For this path the new add follows every prior removal. Retire
+			// older matches now, not on restart: a delayed removal alone can
+			// still confirm the departure recorded by the first restart walk.
+			for (const prior of same) {
+				if (prior.opened >= this.#listeningSince) break;
+				if (
+					e.seqnum !== undefined &&
+					prior.addSeq !== undefined &&
+					e.seqnum <= prior.addSeq
+				)
+					return;
+				prior.remove ??= this.#stamp();
+				prior.removed = true;
+			}
 			const last = same.at(-1);
 			if (last?.added && !last.remove) return;
 			v = same.find((r) => !r.added && !r.removed) ?? open();
@@ -197,6 +221,8 @@ export class UsbHistory {
 			}
 			if (!v || (v.remove && v.remove.seq <= start)) {
 				v = this.#open(id, name, { host, port: n.portPath, side });
+				// The walk may have crossed a monitor restart before it completed.
+				v.opened = start;
 				if (this.#seeded) arrivals.push(v);
 			}
 			seen.add(v);

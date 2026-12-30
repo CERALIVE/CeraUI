@@ -153,6 +153,36 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			}
 		}
 		start()();
+
+		if (seed % 5 === 0) {
+			// A scan sees a visit after the old child has drained. Reuse every
+			// identity field for a second visit with both live events observed.
+			log.live = false;
+			log.retireMatches();
+			const n = unit("4-6", 2 + pick(3));
+			active.set(n.kernelName, n);
+			expected.add++;
+			start()();
+			const departure = pick(3);
+			active.delete(n.kernelName);
+			expected.remove++;
+			if (departure === 0) start()();
+			log.live = true;
+			start()();
+			if (departure === 2) log.edge(event(n, "remove", 800));
+			active.set(n.kernelName, n);
+			expected.add++;
+			if (pick(2)) start()();
+			const add = event(n, "add", 801);
+			const late = pick(2);
+			if (!late) log.edge(add);
+			active.delete(n.kernelName);
+			expected.remove++;
+			if (pick(2)) start()();
+			if (late) log.edge(add);
+			log.edge(event(n, "remove", 802));
+			start()();
+		}
 		const actual = { add: 0, remove: 0 };
 		for (const row of log.snapshot().rows) actual[row.reason] += row.count;
 		expect({ seed, ...actual }).toEqual({ seed, ...expected });
@@ -289,8 +319,14 @@ it("keeps exact counts and rates through 1025 edges without a walk, including an
 		{ reason: "remove", count: 513, speeds: [480] },
 		{ reason: "add", count: 513, speeds: [480] },
 	]);
-	h.edge(event(unit("6-1", 3), "remove", 1027));
-	expect(h.snapshot().rows[0]?.basicName).toBe("USB 0-1 (fc880000.usb)");
+	h.edge(event(unit("6-2", 3), "remove", 1027));
+	expect(
+		h.snapshot().rows.map((r) => [r.basicName, r.reason, r.count]),
+	).toEqual([
+		["USB 0-2 (fc880000.usb)", "remove", 1],
+		["USB 0-1 (fc880000.usb)", "remove", 513],
+		["USB 0-1 (fc880000.usb)", "add", 513],
+	]);
 	expect(h.retainedCounts.records).toBe(200);
 });
 it("bounds unmatched names even if the scan never finishes", () => {
@@ -484,6 +520,36 @@ for (const sequence of ["late removal", "stale walk"] as const) {
 			["capture", "remove", 1, [480]],
 			["other", "remove", 200, []],
 			["other", "add", 200, []],
+		]);
+	});
+}
+
+for (const phase of [
+	"outage walk still running",
+	"restart walk still running",
+] as const) {
+	it(`keeps the new visit when a number is reused with the ${phase}`, () => {
+		const h = new UsbHistory();
+		const n = unit("1-4", 2);
+		h.live = true;
+		scan(h);
+		h.live = false;
+		h.retireMatches();
+		const mark = h.sequence;
+		if (phase === "restart walk still running") scan(h, n);
+		h.live = true;
+		if (phase === "outage walk still running") {
+			h.reconcile(tree(n), mark);
+			scan(h);
+		}
+		const restart = h.sequence;
+		h.edge(event(n, "add", 42));
+		h.edge(event(n, "remove", 43));
+		h.reconcile(tree(), restart);
+		scan(h);
+		expect(h.snapshot().rows.map((r) => [r.reason, r.count])).toEqual([
+			["remove", 2],
+			["add", 2],
 		]);
 	});
 }

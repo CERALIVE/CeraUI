@@ -528,3 +528,45 @@ it("marks the child offline before drain but still matches buffered edges to sca
 		child.stop();
 	}
 });
+
+it("publishes fresh counts and times for a short live visit after a scan-only outage visit", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	monitorApi.observeUsb(true);
+	await drain();
+	monitorApi.observeUsb(false);
+	monitorApi.observeUsb("drained");
+	const clock = spyOn(Date, "now").mockReturnValue(1000);
+	try {
+		reader.mockResolvedValueOnce(snapshot(device("capture")));
+		tick();
+		await drain();
+		clock.mockReturnValue(2000);
+		monitorApi.observeUsb(true);
+		await drain();
+		const changes = () =>
+			history().rows.map((r) => [r.reason, r.kind, r.count, r.at]);
+		expect(changes()).toEqual([
+			["remove", "capture", 1, 2000],
+			["add", "capture", 1, 1000],
+		]);
+		const camera = {
+			...identity,
+			devpath: "/devices/platform/fc400000.usb/usb1/1-1",
+			interfaces: ":0e0100:",
+		};
+		clock.mockReturnValue(3000);
+		monitorApi.observeUsb({ ...camera, action: "add", seqnum: 501 });
+		clock.mockReturnValue(3100);
+		monitorApi.observeUsb({ ...camera, action: "remove", seqnum: 502 });
+		const expected = [
+			["remove", "capture", 2, 3100],
+			["add", "capture", 2, 3000],
+		];
+		expect(changes()).toEqual(expected);
+		await drain();
+		expect(changes()).toEqual(expected);
+	} finally {
+		clock.mockRestore();
+	}
+});
