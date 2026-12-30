@@ -50,6 +50,7 @@ import {
 	markFieldFailed,
 } from '$lib/rpc/field-sync-state.svelte';
 import { reconcileSwitchingInput, resolveAppliedBitrate } from '$lib/rpc/live-apply-reconcile';
+import { refreshStatus } from '$lib/rpc/pulled-status';
 import { NotSentError, RpcError } from '$lib/rpc/rpc-error';
 import { getLinkEpoch, getStreamActivity, getStreamSessionEpoch } from '$lib/rpc/session-epoch.svelte';
 import { statusFieldIsCurrent } from '$lib/rpc/status-field-order';
@@ -96,7 +97,7 @@ import { isSelectedAudioLost } from '$lib/streaming/audioLost';
 import { automaticWaitEpoch } from '$lib/streaming/automatic-start-stop.svelte';
 import { CAMERA_MATCH, deriveMatchAction, type MatchAction } from '$lib/streaming/capture-failover';
 import { captureStreamingEdit } from '$lib/streaming/compositionWrites.svelte';
-import { configChangeReport, refusedWhileBusy } from '$lib/streaming/configChangeCopy';
+import { configChangeReport, refusedAsReplaced, refusedUnjudged } from '$lib/streaming/configChangeCopy';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
 import {
 	fingerprintForValidation,
@@ -1088,27 +1089,27 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	} finally {
 		for (const [field] of fields) onRpcResolved(field);
 	}
-	const busy = saved.applyNow && refusedWhileBusy(change);
+	const unjudged = refusedUnjudged(change);
 	const failedLive = change?.result === 'rollback_failed';
-	if (settle) settle(show, busy || failedLive);
+	// The device announces another browser's change before it refuses this one.
+	const anotherRuns = isConfigChangeInFlight(getConfigChange()) ||
+		getStatus()?.stream_lifecycle === 'reconfiguring';
+	if (settle) settle(show, unjudged || failedLive);
 	else show();
+	if (refusedAsReplaced(change)) void refreshStatus();
 
 	function show() {
 		if (!currentEdit()) return;
 		const sameStream = session === getStreamSessionEpoch();
 		const program = getStatus()?.program_session;
 		// A saved edit, and what a change did to its own stream, need no program.
-		if (!temporary || failedLive || (sameStream && (busy || program === temporary))) report();
+		if (!temporary || failedLive || (sameStream && (program === temporary || (unjudged && !program)))) report();
 		// The time limit passed and nothing proves what the program runs.
 		else if (sameStream && program === null)
 			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
 	}
 
 	function reportResult(result: StreamingSetConfigOutput) {
-		if (busy) {
-			toast.error(m['network.os.deviceBusy']());
-			return;
-		}
 		if (saved.temporaryOutputFor && result.configChange?.result === 'applied' &&
 			!confirmsTemporaryOutput(input, result)) {
 			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
@@ -1118,7 +1119,7 @@ async function handleEncoderSave(saved: EncoderConfig) {
 		// a `reverted` change is an accepted save whose stream never changed, so
 		// "Saved" alone would be a lie.
 		if (result.configChange !== undefined) {
-			const report = configChangeReport(result.configChange, m);
+			const report = configChangeReport(result.configChange, m, anotherRuns);
 			// A Stop that cut the change short is the outcome: nothing to report.
 			if (report === undefined) return;
 			if (report.level === 'success') toast.success(report.message);

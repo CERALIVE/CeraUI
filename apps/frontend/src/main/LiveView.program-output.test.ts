@@ -37,13 +37,17 @@ import LiveView from "./LiveView.svelte";
 
 const setConfig = vi.hoisted(() => vi.fn());
 const switchInput = vi.hoisted(() => vi.fn());
+const readStatus = vi.hoisted(() => vi.fn());
 const connection = vi.hoisted(() => vi.fn<(state: string) => void>());
 vi.mock("$lib/config", () => ({
 	navElements: { network: { label: "Network" } },
 }));
 vi.mock("$lib/rpc/client", async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	rpc: { streaming: { setConfig, switchInput } },
+	rpc: {
+		streaming: { setConfig, switchInput },
+		status: { getStatus: readStatus },
+	},
 	rpcClient: {
 		onMessage: vi.fn(),
 		onConnectionChange: (receive: (state: string) => void) => {
@@ -138,6 +142,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
 	switchInput.mockReset();
+	readStatus.mockReset().mockResolvedValue({});
 	setConfig
 		.mockReset()
 		.mockImplementation(({ apply_now, temporary_output_for: _, ...applied }) =>
@@ -1061,6 +1066,12 @@ const answers = {
 		},
 	},
 	busy: { success: false, applied: {}, configChange: { result: "busy" } },
+	live_session_mismatch: {
+		success: false,
+		error: "live_session_mismatch",
+		applied: {},
+		configChange: { result: "rejected", reason: "live_session_mismatch" },
+	},
 	live_program_unconfirmed: {
 		success: false,
 		error: "live_program_unconfirmed",
@@ -1353,24 +1364,82 @@ it("sends one change when Save is pressed twice at once", async () => {
 	expect(setConfig.mock.calls).toEqual([[{ framerate: 30, ...temporary }]]);
 });
 
-// The other browser's change can put these very settings on air.
-it.each(["busy", "live_program_unconfirmed"] as const)(
-	"says at once that the device is busy with another browser's change (%s)",
+const others = {
+	// The device says so before it answers, with the old picture still reported.
+	"has begun": () => ingest("status", { stream_lifecycle: "reconfiguring" }),
+	"is running": () => {
+		ingest(CONFIG_CHANGE_EVENT, {
+			attemptId: "another browser",
+			phase: "applying",
+		});
+		ingest("status", changing);
+	},
+	"is unknown here": () => {},
+};
+const unjudged = [
+	"busy",
+	"live_session_mismatch",
+	"live_program_unconfirmed",
+] as const;
+
+// Another browser's change can put these very settings on air.
+it.each(
+	unjudged.flatMap((refusal) =>
+		(["has begun", "is running", "is unknown here"] as const).map(
+			(other) => [refusal, other] as const,
+		),
+	),
+)(
+	"answers %s at once without calling it a failed save (another change %s)",
+	async (refusal, other) => {
+		using told = results();
+		const reply = await sendMatch();
+		others[other]();
+		await answer(reply, refusal);
+		const shown = [
+			refusal === "busy" || other !== "is unknown here"
+				? m["network.os.deviceBusy"]()
+				: m["live.encoder.applyPhase.unconfirmed"](),
+		];
+		expect(told.shown()).toEqual(shown);
+		ingest(CONFIG_CHANGE_EVENT, {
+			attemptId: "another browser",
+			phase: "applied",
+		});
+		live(matched());
+		live(matched());
+		expect(told.shown()).toEqual(shown);
+		expectNotHeld();
+		expect(readStatus).toHaveBeenCalledTimes(
+			refusal === "live_session_mismatch" ? 1 : 0,
+		);
+	},
+);
+
+it.each(unjudged)(
+	"keeps %s for a replaced program away from the new one",
 	async (refusal) => {
 		using told = results();
 		const reply = await sendMatch();
-		const other = { attemptId: "another browser" };
-		ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applying" });
-		ingest("status", changing);
+		live(cover(), crypto.randomUUID());
 		await answer(reply, refusal);
-		expect(told.shown()).toEqual([m["network.os.deviceBusy"]()]);
-		ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applied" });
-		live(matched());
-		live(matched());
-		expect(told.shown()).toEqual([m["network.os.deviceBusy"]()]);
+		expect(told.shown()).toEqual([]);
 		expectNotHeld();
 	},
 );
+
+it("shows what the device runs now after a mismatch", async () => {
+	readStatus.mockResolvedValueOnce({
+		is_streaming: true,
+		stream_lifecycle: "streaming",
+		active_encode: matched(),
+		program_session: crypto.randomUUID(),
+	});
+	const reply = await sendMatch();
+	expect(matchButton()).not.toBeNull();
+	await answer(reply, "live_session_mismatch");
+	await waitFor(() => expect(matchButton()).toBeNull());
+});
 
 it("another browser's change adds no answer here", async () => {
 	using told = results();

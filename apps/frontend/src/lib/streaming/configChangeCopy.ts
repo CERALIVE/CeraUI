@@ -21,6 +21,7 @@ type Messages = Readonly<
 		| "live.encoder.applyPhase.reverted"
 		| "live.encoder.applyPhase.rollbackFailed"
 		| "live.encoder.applyPhase.unconfirmed"
+		| "network.os.deviceBusy"
 		| "notifications.saveFailed"
 		| "notifications.saved"
 	>
@@ -59,12 +60,22 @@ function reasonKey(reason: string | undefined) {
 	return "live.encoder.applyPhase.reasonUnknown";
 }
 
-/** Refused because another change runs, which can be these very settings. */
-export function refusedWhileBusy(
+/** The program this page meant is not the one the device runs. */
+export function refusedAsReplaced(
+	change: ConfigChangeResult | undefined,
+): boolean {
+	return (
+		change?.result === "rejected" && change.reason === "live_session_mismatch"
+	);
+}
+
+/** Refused before a look at the settings, which another change can have put on air. */
+export function refusedUnjudged(
 	change: ConfigChangeResult | undefined,
 ): boolean {
 	return (
 		change?.result === "busy" ||
+		refusedAsReplaced(change) ||
 		(change?.result === "rejected" &&
 			change.reason === "live_program_unconfirmed")
 	);
@@ -74,6 +85,7 @@ export function refusedWhileBusy(
 export function configChangeReport(
 	change: ConfigChangeResult,
 	msg: Messages,
+	anotherRuns = false,
 ): ConfigChangeReport | undefined {
 	if (
 		change.result === "rollback_failed" &&
@@ -116,6 +128,13 @@ export function configChangeReport(
 			reasonKey: key,
 		};
 	}
-	// `busy` / `rejected` say the save didn't start, not whether a stream is live.
+	if (refusedUnjudged(change))
+		return change.result === "busy" || anotherRuns
+			? { level: "error", message: msg["network.os.deviceBusy"]() }
+			: {
+					level: "warning",
+					message: msg["live.encoder.applyPhase.unconfirmed"](),
+				};
+	// The device looked at the settings and refused them: nothing was applied or saved.
 	return { level: "error", message: msg["notifications.saveFailed"]() };
 }

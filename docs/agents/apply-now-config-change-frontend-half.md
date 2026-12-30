@@ -101,7 +101,15 @@ camera advice, a temporary one says the device couldn't use those settings.
 `live_session_mismatch` means the edit is no longer a temporary change of that
 program: another stream, a Stop, lost support or a pair that is native by now.
 The device keeps the stream and preset unchanged. A displayed size can outlive permission to edit it.
-Use the existing localized save failure, never the raw reason or a retry.
+Never show the raw reason or retry. `configChangeReport` words every refusal:
+
+- `busy`: **Device is busy, try again in a moment**.
+- `live_session_mismatch`, `live_program_unconfirmed`: the device never judged
+  the settings, and another browser can have put the same ones on air. Say the
+  device is busy while another change is known to run, otherwise **Change not
+  confirmed.** After a mismatch the page also reads the status again.
+- Every other reason: the device looked and refused, and nothing was applied or
+  saved. Only these are the localized save failure.
 
 Idle and next Start saves still require a compatible camera preset. Keep
 the native save path only when the camera and pipeline match and the edit
@@ -129,9 +137,9 @@ A saved change still reports its own result. After 95 seconds without an answer
 or a named program, say **Change not confirmed.** and unlock. A lost answer says
 the same, never that the save failed. Never resend the request.
 
-The device can still be busy with another browser's change (`busy`, or
-`live_program_unconfirmed` while its proof is withdrawn). That can be the same
-change, so say **Device is busy, try again in a moment**, not that saving failed.
+The device can still refuse because of another browser's change, which can be the
+same one. It announces that change before it refuses, so the page can name it. A
+refusal for a program that was replaced meanwhile stays silent.
 
 The stream keeps its live resolution and frame rate when a camera rejoins
 or CeraUI adopts that same stream. Read both values again after reconnecting.
