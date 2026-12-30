@@ -1311,11 +1311,12 @@ it("locks Save in a reopened Encoder dialog, then offers it on the new settings"
 	using told = results();
 	const reply = await sendMatch();
 	await openEncoder();
-	const reason = () => screen.queryByTestId("encoder-save-locked-reason");
+	const reason = () => screen.queryByTestId("app-dialog-primary-reason");
 	expect(reason()?.textContent?.trim()).toBe(
 		m["live.encoder.applyPhase.applying"](),
 	);
 	expect(reason()?.getAttribute("role")).toBe("status");
+	expect(save().getAttribute("aria-describedby")).toBe(reason()?.id);
 	expect(save().disabled).toBe(true);
 	ingest("status", changing);
 	await answer(reply, "accepted");

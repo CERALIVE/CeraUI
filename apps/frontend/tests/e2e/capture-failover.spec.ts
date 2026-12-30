@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page, WebSocketRoute } from "@playwright/test";
 
 import { expect, test } from "./fixtures/index.js";
@@ -438,7 +439,15 @@ test.describe("Capture failover (functional)", () => {
 			publishStatus();
 			const match = page.getByRole("button", { name: /Match this camera \(1080p30\)/ });
 			await expect(match).toBeVisible();
-			await expect(page.getByTestId("open-encoder-dialog")).toBeVisible();
+			const encoder = page.getByTestId("open-encoder-dialog");
+			await expect(encoder).toBeVisible();
+			const label = await new AxeBuilder({ page })
+				.include('[data-testid="match-camera-action"]')
+				.withRules("color-contrast")
+				.analyze();
+			// White on white counts as "incomplete" there, not as a violation.
+			expect([...label.violations, ...label.incomplete]).toEqual([]);
+			expect(label.passes).toHaveLength(1);
 			// Each control inside its own card: the card's height, then the control's box.
 			const places = () =>
 				page.evaluate(() =>
@@ -488,6 +497,16 @@ test.describe("Capture failover (functional)", () => {
 			await page.keyboard.press("Enter");
 			await expect(dialog).toHaveCount(0);
 			expect(setConfigCalls).toHaveLength(1);
+
+			// Beside the locked Save, not at the end of what the dialog scrolls.
+			await encoder.click();
+			const save = page.getByRole("dialog").getByRole("button", { name: "Save", exact: true });
+			await expect(save).toBeDisabled();
+			await expect(save).toHaveAccessibleDescription(/^Applying/);
+			await expect(page.getByTestId("app-dialog-primary-reason")).toBeInViewport({ ratio: 1 });
+			await page.keyboard.press("Escape");
+			await expect(page.getByRole("dialog")).toHaveCount(0);
+			await match.focus();
 
 			program = { program_session: session };
 			for (const answer of heldReplies)
