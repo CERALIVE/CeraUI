@@ -1000,6 +1000,16 @@ const awaitingSwitch = $derived.by(() => {
 	);
 });
 const liveProgram = $derived(awaitingSwitch ? undefined : reportedProgram);
+// Only the device knows the pair it runs, so it says which cameras have Switch while a layout
+// waits for its main one, and whether it knows them well enough to save the switch.
+const layoutSwitch = $derived(statusFieldIsCurrent('layout_switch') ? getStatus()?.layout_switch : undefined);
+// The camera on air whose Switch swaps the pair. One press uses that up: the last status can
+// still carry it.
+const layoutSwapInput = $derived.by(() => {
+	const id = getStatus()?.active_encode?.active_input;
+	if (!id || layoutSwitch?.[id] === undefined) return undefined;
+	return switchingInput === id || (currentCameraEncode && !awaitingSwitch) ? id : undefined;
+});
 $effect(() => {
 	if (awaitingCamera && !awaitingSwitch) awaitingCamera = undefined;
 });
@@ -1057,7 +1067,7 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	const currentEdit = captureStreamingEdit();
 	const session = getStreamSessionEpoch();
 	const temporary = saved.temporaryOutputFor;
-	const settle = saved.applyNow ? beginLiveChange(cameraMatch) : undefined;
+	const settle = saved.applyNow ? beginLiveChange(cameraMatch, layoutSwapInput, layoutSwitch) : undefined;
 	let change: StreamingSetConfigOutput['configChange'];
 	let report: () => unknown;
 	for (const [field, value] of fields) markPending(field, value);
@@ -1170,7 +1180,7 @@ const cameraMatch = $derived.by<MatchAction | undefined>(() => {
 	return isNativeProgramEdit(liveProgram, getConfig(true), edit)
 		? action : { ...action, temporaryOutputFor: liveProgram.sessionId };
 });
-// While this browser's change runs, the offer it was sent with stays on screen, held.
+// While this browser's change runs, the offers it was sent with stay on screen, held.
 const liveChange = $derived(getLiveChange());
 setContext(CAMERA_MATCH, () => (liveChange ? liveChange.match : cameraMatch));
 
@@ -1777,6 +1787,9 @@ const configRows = $derived<ConfigRow[]>([
 			activeEncode={getStatus()?.active_encode ?? null}
 			{activeInput}
 			{switchingInput}
+			layoutSwapInput={liveChange ? liveChange.swapInput : layoutSwapInput}
+			layoutSwapHeld={liveChange !== undefined}
+			layoutSwitch={liveChange ? liveChange.layoutSwitch : layoutSwitch}
 			onSwitch={handleSwitchInput}
 			onMatchCamera={handleMatchCamera}
 			capabilities={getCapabilities()}

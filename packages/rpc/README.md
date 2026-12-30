@@ -61,6 +61,15 @@ Omitting `relay_protocol` from `streaming.setConfig` leaves the relay protocol
 unchanged. The `applied` reply also omits it unless applied. Full config and
 Start still default to `srtla`.
 
+### Swapping a waiting layout [PARTIAL]
+
+While a layout waits for its main camera, `status.layout_switch` names each source that has
+Switch, and whether it can be pressed now. False means that the device is still checking which
+camera it is: `streaming.switchInput` refuses it. A camera that it cannot name is left out:
+show no Switch for it. The camera on air is there only if its Switch swaps the pair. Null or
+missing means that no layout waits. See
+[live session switching](../../docs/LIVE-SESSION-SWITCHING.md#swapping-a-waiting-layout-partial).
+
 ### Live audio status [EXISTS]
 
 `StatusMessage`, `StatusUpdate` and `StatusResponse` share `active_audio`.

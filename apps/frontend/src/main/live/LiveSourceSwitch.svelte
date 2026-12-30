@@ -3,7 +3,9 @@
   switchable pair, including one capture plus one synthetic fallback. An empty
   roster must not fall back to discovery. Without the contract, retain the legacy
   two-capture gate and identity-aware re-enumeration behavior. Discovery's virtual
-  rows never become live targets. The active row remains an affirmation, not a button.
+  rows never become live targets. The active row is an affirmation, not a button, but
+  for one case: the camera that covers for a layout's missing main camera also has
+  Switch, which swaps the two and keeps the layout.
   Presentational only; onSwitch is LiveView's existing switch-input handler.
 -->
 <script lang="ts">
@@ -41,6 +43,12 @@ interface Props {
 	activeInput?: string | undefined;
 	/** The capture source with an in-flight live switch (optimistic latch). */
 	switchingInput?: string | undefined;
+	/** The camera on air whose Switch swaps a waiting layout, as long as the device offers it. */
+	layoutSwapInput?: string | undefined;
+	/** That Switch is shown but inert: this browser's live change is still running. */
+	layoutSwapHeld?: boolean;
+	/** While a layout waits: the sources with Switch, false for one that the device still checks. */
+	layoutSwitch?: Readonly<Record<string, boolean>> | null | undefined;
 	/** Dispatch a live input switch (LiveView's handleSwitchInput). */
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings, after the operator confirms. */
@@ -60,6 +68,9 @@ const {
 	activeEncode,
 	activeInput,
 	switchingInput,
+	layoutSwapInput = undefined,
+	layoutSwapHeld = false,
+	layoutSwitch = undefined,
 	onSwitch,
 	onMatchCamera = undefined,
 	sourceLost = false,
@@ -107,10 +118,19 @@ const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(a
 // The dialog's own button is filled, and outline names no text colour to replace its white.
 const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm', class: 'text-foreground' });
 
+/** Why Match or a Switch has to wait. */
+const HELD_REASON_ID = 'match-camera-reason';
+const isUnknown = (id: string) => layoutSwitch?.[id] === false;
+const heldReason = $derived.by(() => {
+	if (matchAction?.held || (layoutSwapHeld && layoutSwapInput !== undefined))
+		return m["network.os.applying"]();
+	return rows.some(({ id }) => isUnknown(id)) ? m["network.devices.checkingTitle"]() : undefined;
+});
+
 const showCard = $derived(
 	sessionTargets === undefined
 		? canOfferLiveSourceSwitch(runningSource, captureSources.length, sourceLost)
-		: new Set(sessionTargets.map((target) => target.input_id)).size >= 2,
+		: layoutSwapInput !== undefined || new Set(sessionTargets.map((target) => target.input_id)).size >= 2,
 );
 
 // The row that IS the running source. `runningSource.id` (not the raw `activeInput`
@@ -157,20 +177,40 @@ function kindBadgeClass(kind: DeviceKind): string {
 }
 </script>
 
+{#snippet switchButton(id: string, displayName: string, lost = false, held = false)}
+	<Button
+		class={held ? 'cursor-not-allowed opacity-50' : undefined}
+		aria-describedby={held ? HELD_REASON_ID : undefined}
+		aria-disabled={held ? 'true' : undefined}
+		aria-label={`${m["live.inputPicker.switch"]()} \u2013 ${displayName}`}
+		data-switch-input={id}
+		disabled={id === switchingInput || lost}
+		onclick={held ? undefined : () => onSwitch?.(id)}
+		size="sm"
+		variant="default"
+	>
+		{#if id === switchingInput}
+			{m["live.inputPicker.switching"]()}
+		{:else}
+			{m["live.inputPicker.switch"]()}
+		{/if}
+	</Button>
+{/snippet}
+
 {#if showCard}
 	<Card.Root data-testid="live-source-switch">
 		<Card.Content class="space-y-3 p-4 sm:p-5">
 			<div class="flex items-center gap-1.5">
 				<RefreshCw aria-hidden={true} class="text-primary size-4 shrink-0" />
 				<span class="text-sm font-semibold">{m["live.summary.switchTitle"]()}</span>
-				{#if matchAction?.held}
+				{#if heldReason}
 					<!-- On this line, so that nothing below it moves. -->
 					<span
 						class="text-muted-foreground ms-auto text-xs"
 						data-testid="match-camera-reason"
-						id="match-camera-reason"
+						id={HELD_REASON_ID}
 					>
-						{m["network.os.applying"]()}
+						{heldReason}
 					</span>
 				{/if}
 			</div>
@@ -186,7 +226,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 					{const affirmActive = $derived(isActive && source.lost !== true)}
 					<li
 						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 {isActive
-							? 'border-primary/40 bg-primary/5'
+							? 'border-primary/40 bg-primary/5 flex-wrap'
 							: 'border-border'}"
 						data-source-switch-row={source.id}
 						data-active={isActive}
@@ -213,14 +253,14 @@ function kindBadgeClass(kind: DeviceKind): string {
 							{/if}
 						</span>
 
-						<!-- The running row states what it IS; it offers no action, because
-						     switching to the source already on air is a no-op dressed as a
-						     control. Same affirmation SourceSection uses for the selected row
-						     (lime Check + label), so one visual language covers both surfaces.
-						     The one action it MAY carry is the failover match: adopting the
-						     backup's mode changes the SETTINGS, not the source on air. -->
+						<!-- The running row states what it IS. Switching to the source already
+						     on air is otherwise a no-op dressed as a control. Same affirmation
+						     SourceSection uses for the selected row (lime Check + label), so one
+						     visual language covers both surfaces. It MAY carry two actions: the
+						     failover match, which changes the SETTINGS, not the source on air,
+						     and the swap of a waiting layout, which changes whose layout it is. -->
 						{#if affirmActive}
-							<span class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+							<span class="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
 								{#if retimedInputId === source.id}
 									<span
 										class="text-status-warning inline-flex items-center gap-1 text-xs font-medium"
@@ -245,7 +285,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 												buttonClasses={matchButtonClasses}
 												buttonText={m["live.capture.matchCamera"]({ mode: action.mode })}
 												confirmButtonText={m["live.capture.matchConfirmAction"]()}
-												heldBy={action.held ? 'match-camera-reason' : undefined}
+												heldBy={action.held ? HELD_REASON_ID : undefined}
 												onconfirm={() => onMatchCamera?.(action)}
 											>
 												{#snippet dialogTitle()}
@@ -263,22 +303,12 @@ function kindBadgeClass(kind: DeviceKind): string {
 										</span>
 									{/key}
 								{/if}
-							</span>
-						{:else}
-							<Button
-								aria-label={`${m["live.inputPicker.switch"]()} \u2013 ${displayName}`}
-								data-switch-input={source.id}
-								disabled={source.id === switchingInput || source.lost === true}
-								onclick={() => onSwitch?.(source.id)}
-								size="sm"
-								variant="default"
-							>
-								{#if source.id === switchingInput}
-									{m["live.inputPicker.switching"]()}
-								{:else}
-									{m["live.inputPicker.switch"]()}
+								{#if source.id === layoutSwapInput}
+									{@render switchButton(source.id, displayName, false, layoutSwapHeld || isUnknown(source.id))}
 								{/if}
-							</Button>
+							</span>
+						{:else if !layoutSwitch || source.id in layoutSwitch}
+							{@render switchButton(source.id, displayName, source.lost, isUnknown(source.id))}
 						{/if}
 					</li>
 				{/each}

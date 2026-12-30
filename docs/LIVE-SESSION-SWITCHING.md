@@ -18,7 +18,8 @@ switch this control needs.
 
 Two distinct roster members form a switchable pair, including one HDMI capture
 plus one synthetic leg. The current leg renders the ordinary Active affirmation,
-not a button. Synthetic labels use the translated Test Pattern name plus the
+not a button, except for [the swap of a waiting layout](#swapping-a-waiting-layout-partial).
+Synthetic labels use the translated Test Pattern name plus the
 session identifier, in both the selector and live summary. Discovery can supply
 capture display names, but cannot add or remove a session target.
 
@@ -51,6 +52,76 @@ Successful capture switches retain durable source selection and deferred Auto-au
 follow. Synthetic/network switches are session-only: they do not overwrite the
 next-start capture configuration or retarget program audio. No new start phase,
 boot-readiness behavior, or `change-config` transaction is introduced.
+
+## Swapping a waiting layout [PARTIAL]
+
+Host and browser tests only. No board has run it.
+
+When the main camera of a two-camera layout is lost, the engine shows the second one
+alone and waits. `switch-input` to that second camera, although it is on air already,
+swaps the two and keeps the layout: it returns with the cameras in their new places once
+the missing one is back. Any other `switch-input` ends the layout, also a second one to
+the camera that has just become the main one.
+
+- **One rule.** While a layout waits, a switch to a camera is offered and made only when it can
+  be saved at once: both cameras of the resulting pair have a proven identity. The engine's
+  status names a camera by its number alone. So `provenCamera` takes the identity from the
+  engine's own list, and only while no plugged in or pulled camera is still to be listed and
+  the kernel has no other camera on that number. The missing main camera is known from the
+  record of the running stream.
+- **Offer.** `status.layout_switch` names each source that has Switch while the layout waits,
+  and whether it can be pressed now. A camera is there with `false` only while a list is due
+  after a plug event (`isListDue`), because only that can still name it. If the list cannot, or
+  CeraUI has no record of the running stream, it is left out, and is back when a later list
+  names it. The camera on air is there only for the swap: not
+  without a proven program, a stable identity of the main camera or a leg that can be switched
+  to, not during a change, and not after one that left a picture the engine could not prove.
+  Nor with an engine without `live-program-output`: that feature and the swap come in the same
+  release. The field is null when no layout waits.
+- **Control.** `LiveSourceSwitch` shows the ordinary Switch beside Active on that row, also
+  when it is the only one. While a list is due, Switch stays in its place, inert, and is
+  described by **Checking…**. A camera that the field leaves out has no Switch. A press uses the
+  swap up until the next status. While Match or an Encoder Apply of this browser runs, the page
+  keeps the field as it was at the press, and the button is inert beside Match, with the same
+  **Applying…**
+  ([one live change at a time](agents/apply-now-config-change-frontend-half.md)).
+- **Press.** `judgeSwitch` judges a press right before the engine is asked, by the same rule,
+  and refuses with `SWITCH_FAILED` without sending anything. With nothing reported of the
+  program, it refuses before anything else, unless the record says that the stream has no layout.
+  Another tab can press the camera on air before it has seen the swap: that is answered with
+  success, and nothing is sent. This needs the identity of the main camera, or its number while
+  the engine reports live that the layout does not wait: another camera can have that number.
+- **Save.** The judged pair goes with the request. When the engine has made the switch,
+  `applySwitchInputFollow` saves exactly that pair, in the settings and in the record of the
+  running stream. Nothing is looked up by number after the press, and nothing is saved later. If
+  the stream has ended meanwhile, the switch counts as failed and nothing is saved.
+- **Place of a lost camera.** The engine gives a camera that is new to the stream the place of a
+  lost one when it gets that one's number. So Switch to such a camera on the number of the second
+  one swaps too, on air or not. While one has the place of the main camera, there is no swap to
+  save. A camera that the stream already had comes back as itself, on any number. Then the
+  engine waits for the lost one by its identity, and `isWaitedFor` reads that.
+
+Without a waiting layout, a switch is made and saved as before.
+
+A is the main camera and missing, B the second one, C a backup of the stream, D a new camera.
+`src/tests/layout-swap.test.ts` runs the table:
+
+| Situation | Switch | Saved after a press |
+|---|---|---|
+| B is on air and listed, under any number, also A's old one | can be pressed | B and A |
+| Any camera, while a list is due after a plug event | Checking… | nothing |
+| Any camera that the last list does not name, or has on another number | none, until a list names it | nothing |
+| B is on air, and D has got A's number and place | none | nothing |
+| B is on air, and A has no stable identity | none | nothing |
+| C covers, B is back and listed, under any number | can be pressed | B and A |
+| C covers, A is back and listed | can be pressed, ends the layout | A and B, as before |
+| C or D is on air, D is listed on B's old number | can be pressed | D and A |
+| C is listed on B's old number | none on air, else can be pressed and ends the layout | C and B |
+| C covers, D is listed on another number | can be pressed, ends the layout | D and B |
+| C covers for both | none on C | nothing |
+| Second press, from any tab, also after a restart of CeraUI | | B and A already, nothing sent |
+| Second press after an answer of the engine that got lost, or nobody knows what the stream runs | none | nothing |
+| Late press while nothing is reported of the program | | nothing |
 
 ## Historical npm dependency boundary (September 2026)
 

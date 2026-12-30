@@ -83,6 +83,7 @@ import { getConfig, saveConfig } from "../../modules/config.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
 import {
 	followLiveVideo,
+	launchedStreamToken,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
 } from "../../modules/streaming/armed-stream-marker.ts";
@@ -165,6 +166,10 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
+import {
+	judgeSwitch,
+	type LayoutSwitch,
+} from "../../modules/streaming/layout-swap.ts";
 import { liveProgramChange } from "../../modules/streaming/live-program-output.ts";
 import {
 	choiceAfterSwitch,
@@ -195,6 +200,7 @@ import {
 	identifySecondCamera,
 	isPickElsewhere,
 	locateSecondCamera,
+	noteCameraInUse,
 	noteSourceSelectionWrite,
 	publishSourcesIfChanged,
 	type ResolveSourceRoutingResult,
@@ -1964,6 +1970,10 @@ export const listDevicesProcedure = authedProcedure
  * selected_video_input}`; an id that is not a known source is skipped with one
  * debug log (the live switch itself already succeeded).
  *
+ * While a layout waits for its main camera, `change` has both cameras of the resulting pair
+ * from before the engine was asked, and exactly those are saved. A stream that has ended or
+ * been replaced since does not save them, and the switch then counts as failed.
+ *
  * (2) Deferred auto-audio follow. cerastream's `switch-audio` drives only the two
  * pre-built graph legs, so a live device-keyed audio follow is not possible today
  * (TD-live-audio-follow) — the follow APPLIES AT NEXT START (T5's launch-time
@@ -1974,13 +1984,17 @@ export const listDevicesProcedure = authedProcedure
 export function applySwitchInputFollow(
 	requestedId: string,
 	result: SwitchInputOutput,
+	change?: LayoutSwitch,
 ): SwitchInputOutput {
 	if (!result.success) return result;
+	if (change !== undefined && change.stream !== launchedStreamToken())
+		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
 
 	const inputId = result.active_input ?? requestedId;
-	const { sources } = streamingProcedureDeps.getSourcesMessage();
+	const { sources } = change ?? streamingProcedureDeps.getSourcesMessage();
 	const config = getConfig();
-	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
+	const stableId =
+		change?.stableId ?? resolveSelectionAnchor(inputId, sources) ?? null;
 	const chosen = choiceAfterSwitch(stableId ?? undefined);
 	const routed = resolveSourceRouting(
 		inputId,
@@ -2003,12 +2017,25 @@ export function applySwitchInputFollow(
 	// This governs disk only. The running camera can differ.
 	config.source_orientation = chosen.source_orientation;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, sources);
+	noteSourceSelectionWrite(inputId, change ? { stableId } : sources);
+	if (change !== undefined) {
+		noteCameraInUse(change.stableId, change.usbPort);
+		const { secondary_input_id, secondary_stable_id } = change.composition;
+		if (config.composition)
+			config.composition = {
+				...config.composition,
+				secondary_input_id,
+				secondary_stable_id,
+			};
+	}
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
-			{ selected_video_input: inputId },
+			{
+				selected_video_input: inputId,
+				...(change && { composition: change.composition }),
+			},
 			{ source: inputId, stableId },
 		);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
@@ -2042,6 +2069,7 @@ export const switchInputProcedure = liveWriteProcedure
 					legacySwitch: async (id) =>
 						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
 					captureFollow: applySwitchInputFollow,
+					judgeSwitch,
 					now: () => performance.now(),
 				}),
 			);

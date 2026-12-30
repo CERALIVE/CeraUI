@@ -48,7 +48,13 @@ import { resolveLaunchSource } from "../modules/streaming/streamloop/launch-conf
 import { handleORPCMessage } from "../rpc/adapter.ts";
 import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
 import { useConfigClient } from "./helpers/config-client.ts";
-import { cap, engineDevice, MJPEG, osmo } from "./helpers/dual-mode-camera.ts";
+import {
+	cap,
+	engineDevice,
+	MJPEG,
+	OSMO_STABLE,
+	osmo,
+} from "./helpers/dual-mode-camera.ts";
 import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 import {
 	bufferingFrame,
@@ -651,6 +657,66 @@ test("an edit waits for the status after a change in the take-over read", async 
 	client.emit({ ...status, attempt_id: stream_id, seq: 4 });
 	expect((await resize()).success).toBe(true);
 	expect(deltas).toEqual([output]);
+});
+
+test("a waiting layout can be swapped only while its program is proven", async () => {
+	pinLaunchedAudio({
+		...acceptStartAudio().config,
+		...native,
+		source: "video1",
+		source_stable_id: "usb:sony",
+		composition: {
+			secondary_input_id: "video2",
+			secondary_stable_id: OSMO_STABLE,
+			layout: "pip-bottom-left",
+		},
+	});
+	encode.active_input = "video2";
+	encode.switch_targets = [{ input_id: "video2", kind: "capture" }];
+	encode.capture = {
+		state: "degraded",
+		live_inputs: ["video2"],
+		degraded_inputs: [{ input_id: "video1", cause: "no_signal" }],
+		failover_rate_policy: "retime",
+		suspension: {
+			kind: "composition_primary_absent",
+			since_ms: 1,
+			resume_attempts: 0,
+		},
+	};
+	const { session, client, frame } = await adoptProgram();
+	using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
+		session.backend,
+	);
+	const offer = () => Reflect.get(buildInitialStatus().status, "layout_switch");
+	const { stream_id, ...status } = frame;
+	const heartbeat = (seq: number) =>
+		client.emit({ ...status, attempt_id: stream_id, seq });
+	const change = (seq: number, phase: "applied" | "rollback_failed") =>
+		client.emit({
+			type: "config-change",
+			attempt_id: `change ${seq}`,
+			phase,
+			...(phase === "applied" ? {} : { reason: "picture_unconfirmed_live" }),
+			seq,
+		});
+	heartbeat(2);
+	expect(offer()).toEqual({ video2: true });
+	client.emit(bufferingFrame(stream_id, 3, true));
+	expect(offer()).toEqual({ video2: true });
+	change(1, "applied");
+	expect(offer()).toBeNull();
+	heartbeat(4);
+	expect(offer()).toEqual({ video2: true });
+	// The engine kept a picture it could not prove. Switch would end the layout then.
+	change(2, "rollback_failed");
+	heartbeat(5);
+	expect(offer()).toEqual({});
+	change(3, "applied");
+	heartbeat(6);
+	expect(offer()).toEqual({ video2: true });
+	client.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
+	expect(offer()).toBeNull();
 });
 
 /** The ROCK's program at its refused upsize: 720p30 on air, an unused input dark. */
