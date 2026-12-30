@@ -294,7 +294,8 @@ and USB vendor and product IDs. The live indicator turns off when the child
 exits. Buffered events can still match scan results until stdout drains.
 The reader samples `/sys/kernel/uevent_seqnum` before listing devices and
 again after reading them. A delayed add can match a device seen during that
-interval, even across a monitor restart. A device can also appear before the
+interval. If the monitor restarts, a short connection seen by a scan before
+exit can still be counted twice. A device can also appear before the
 kernel numbers its add. An add alone never records an unplug.
 If the counter is unavailable, an open connection remains eligible for a match.
 The sequence numbers stay local.

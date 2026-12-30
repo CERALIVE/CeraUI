@@ -781,8 +781,11 @@ The full table, evidence and the fixed findings are in
   in visible roots or an unrecognized host could also be involved.
 - **Where:** `apps/backend/src/modules/devices/usb-history.ts` and
   `apps/backend/src/modules/cellular/udev-monitor.ts`.
-- **Remaining limits:** a controller restart during an outage can reuse the same
-  number, path and model. A scan then cannot prove a replug. Unseen visits and
+- **Rare monitor restarts:** a scan can see a short connection before the
+  monitor exits. A delayed notification after restart can count it twice.
+  Conversely, if a controller reuses the same number, path and model during
+  the gap, a scan can miss a replug.
+- **Remaining limits:** unseen visits and
   unmeasured speeds cannot be reconstructed. The child can report live before
   it starts listening. Verify readiness against the udev startup message.
 - **Owner:** the CeraUI maintainer.
