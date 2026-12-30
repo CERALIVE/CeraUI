@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
 	chmodSync,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import * as Bun from 'bun';
 import { verify } from './verify.ts';
 
 const repo = resolve(import.meta.dir, '../..');
@@ -51,6 +53,25 @@ function fixture() {
 
 test('the reviewed set verifies without a cache or installed device files', async () => {
 	await expect(verify(fixture())).resolves.toBeUndefined();
+});
+
+test('the monthly carrier watch runs only on schedule with at most contents read access', () => {
+	const path = join(repo, '.github/workflows/carrier-catalog-watch.yml');
+	const workflow = Bun.YAML.parse(readFileSync(path, 'utf8'));
+	assert(workflow && typeof workflow === 'object' && 'on' in workflow);
+	expect(workflow.on).toStrictEqual({ schedule: [{ cron: '17 6 1 * *' }] });
+	assert('permissions' in workflow && 'jobs' in workflow);
+	expect(workflow.permissions).toStrictEqual({ contents: 'read' });
+	const { jobs } = workflow;
+	assert(jobs && typeof jobs === 'object' && !Array.isArray(jobs));
+	expect(Object.keys(jobs)).toContain('compare');
+	const allowed: readonly unknown[] = [{}, { contents: 'none' }, { contents: 'read' }];
+	const definitions: unknown[] = Object.values(jobs);
+	for (const job of definitions) {
+		assert(job && typeof job === 'object' && !Array.isArray(job));
+		const effective = 'permissions' in job ? job.permissions : workflow.permissions;
+		expect(allowed).toContainEqual(effective);
+	}
 });
 
 for (const name of [
