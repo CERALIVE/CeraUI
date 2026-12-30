@@ -284,9 +284,15 @@ running output, not the capture pad. The connection that launched or adopted
 the stream must advertise `live-program-output`. A fresh producing status for
 that stream must identify a live camera and explicitly rule out passthrough.
 During a degraded layout's brief loss of its main, the sole surviving input
-can supply the pipeline limits without becoming a new pick. A switch, partial
-frame or change invalidates the previous evidence. The engine checks its
-graph at admission. Older engines keep native validation.
+can supply the pipeline limits without becoming a new pick. The engine checks
+its graph at admission. Older engines keep native validation.
+
+A switch, a change, a Stop, another stream, a lost connection or a full status
+that no longer proves the program ends that evidence. A status without
+`active_encode`, such as a buffering report, leaves it as it was if the same
+connection still names the same running stream. It never renews it: evidence
+expires five seconds after the full status that supplied it. After `applied`,
+the next full status proves the new output.
 
 CeraUI issues a new `program_session` for each stream binding. Encoder Settings
 and Match return it as `temporary_output_for` for output-only edits. Before

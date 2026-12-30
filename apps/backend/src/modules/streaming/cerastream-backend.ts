@@ -2722,7 +2722,7 @@ export class CerastreamBackend implements StreamingBackend {
 		return this.pictureShape === true;
 	}
 
-	/** Display telemetry survives partial frames. Authorization must not. */
+	/** Proof from the last full status. Its age ends it, not a frame without an encode. */
 	liveProgram() {
 		const bound = this.boundStream;
 		const evidence = this.runtimeEvidence;
@@ -3164,34 +3164,54 @@ export class CerastreamBackend implements StreamingBackend {
 				const fresh = event.seq > switching.statusSeq;
 				switching.statusSeq = Math.max(switching.statusSeq, event.seq);
 				const attemptId = event.stream_id ?? event.attempt_id;
+				// On an authority peer an ordinary Idle (EOS) is not evidence the device is free.
+				const state =
+					legacyUnproven ||
+					(authority && classified === "idle" && event.vacant !== true)
+						? "unknown"
+						: classified;
+				const coherent =
+					fresh &&
+					event.vacant !== true &&
+					// Ordinary heartbeats carry the scoped Start attempt only.
+					// liveProgram requires its exact match to the bound stream.
+					(!event.stream_id ||
+						!event.attempt_id ||
+						event.stream_id === event.attempt_id);
+				// An absent field is unknown, not a loss: a buffering edge names the
+				// stream but neither its encode nor its audio. Keep what this run last
+				// reported, at its original age.
+				const kept =
+					coherent &&
+					state === "streaming" &&
+					event.snapshot !== true &&
+					previous?.current() === true &&
+					previous.attemptId === attemptId
+						? previous
+						: undefined;
+				const sample = event.active_encode;
+				const program = sample
+					? pipelinePlaying === true &&
+						(!target || confirmsVideoCut(sample, target.active_input))
+						? { encode: sample, at: performance.now() }
+						: undefined
+					: kept?.program;
 				this.runtimeEvidence = {
-					// On an authority peer an ordinary Idle (EOS) is not evidence the device is free.
-					state:
-						legacyUnproven ||
-						(authority && classified === "idle" && event.vacant !== true)
-							? "unknown"
-							: classified,
+					state,
 					pipelinePlaying,
 					program:
-						fresh &&
-						event.vacant !== true &&
+						coherent &&
 						!switching.pending &&
-						pipelinePlaying === true &&
-						event.active_encode &&
-						(!target ||
-							confirmsVideoCut(event.active_encode, target.active_input)) &&
-						// Ordinary heartbeats carry the scoped Start attempt only.
-						// liveProgram requires its exact match to the bound stream.
-						(!event.stream_id ||
-							!event.attempt_id ||
-							event.stream_id === event.attempt_id) &&
 						!event.capture_transition_active &&
 						(!event.active_input ||
-							event.active_input === event.active_encode?.active_input)
-							? { encode: event.active_encode, at: performance.now() }
+							event.active_input === program?.encode.active_input)
+							? program
 							: undefined,
 					attemptId,
-					audioOff: audioOffFromStatus(event.audio_launch),
+					audioOff:
+						event.audio_launch === undefined
+							? kept?.audioOff
+							: audioOffFromStatus(event.audio_launch),
 					current,
 				};
 				if (

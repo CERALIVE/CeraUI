@@ -1013,7 +1013,7 @@ const pipelineRecognized = $derived(effectivePipeline ? Boolean(effectivePipelin
 // the live registry — surface "reconfigure required" instead of the raw id.
 const pipelineNeedsReconfigure = $derived(Boolean(effectivePipeline) && !pipelineRecognized);
 
-// A partial status can withdraw the program binding without ending the stream.
+// A live change can withdraw the program binding without ending the stream.
 // Hold only the notice, never the request or any follow-up writes.
 let pendingApplyNotice = $state.raw<{ session: number; show: () => void }>();
 $effect(() => {
