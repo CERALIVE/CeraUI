@@ -14,10 +14,9 @@ import {
 	captureStatusSchema,
 	type GetCapabilitiesResult,
 } from "@ceraui/cerastream";
-import {
-	AUDIO_SOURCE_AUTO,
-	type CompositionConfig,
-	type StreamingSetConfigInput,
+import type {
+	CompositionConfig,
+	StreamingSetConfigInput,
 } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 import { runtimeConfigSchema } from "../helpers/config-schemas.ts";
@@ -5288,30 +5287,27 @@ describe("another main camera in a layout, its first one alone on air", () => {
 	const nameless = (row: ReturnType<typeof main>) =>
 		({ ...row, stable_id: undefined }) as typeof row;
 
-	test.each([
-		["the second one", inset, [INSET, MAIN]],
-		["a third one", other, [OTHER, INSET]],
-	] as const)(
-		"Switch to %s before a list names it: the pair stays, and a switch after that is saved",
-		async (_which, cameraOf, pair) => {
-			await plug(main(1), nameless(cameraOf(3)));
-			getConfig().asrc = AUDIO_SOURCE_AUTO;
-			// Nothing about the next Start.
-			expect(await press("video3")).toEqual({
-				success: true,
-				active_input: "video3",
-				gap_ms: expect.any(Number),
-			});
-			expect(await savedPair()).toEqual([MAIN, INSET]);
-			expect(running().source).toBe("video3");
+	test("Switch to a third one before a list names it: it is saved, and named by the next list", async () => {
+		await plug(main(1), nameless(other(3)));
+		expect(await press("video3")).toMatchObject({ success: true });
+		expect(getConfig().source).toBe("video3");
+		expect(await savedPair()).toEqual([undefined, INSET]);
 
-			await plug(main(1), cameraOf(3));
-			expect(await savedPair()).toEqual([MAIN, INSET]);
-			expect(running().source_stable_id).toBe(pair[0]);
-			expect(await press("video3")).toMatchObject({ success: true });
-			expect(await savedPair()).toEqual([...pair]);
-		},
-	);
+		await plug(main(1), inset(2), other(3));
+		expect(await savedPair()).toEqual([OTHER, INSET]);
+		expect(running().source_stable_id).toBe(OTHER);
+	});
+
+	// The limit: nothing tells at the press that it is the second one.
+	test("Switch to the second one under a new number before a list names it: the next Start is refused", async () => {
+		await plug(main(1), nameless(inset(3)));
+		expect(await press("video3")).toMatchObject({ success: true });
+		await plug(main(1), inset(3));
+		await stop();
+		const starts = mainOnAir.length;
+		expect(await start()).toMatchObject(UNAVAILABLE);
+		expect(mainOnAir).toHaveLength(starts);
+	});
 
 	test("a stream restored after that has the camera that was on air", async () => {
 		await plug(main(1), nameless(inset(3)));
@@ -5400,8 +5396,9 @@ describe("another main camera in a layout, its first one alone on air", () => {
 		type Place = keyof typeof PLACES;
 		/**
 		 * The pair after a pick of B and of C. Without an identity the layout has the camera at
-		 * its number, as at a Start. "kept" is when nothing tells whether the pick is the second
-		 * camera: the pair stays, and the answer does not say that the pick is saved.
+		 * its number, as at a Start. "-" is when no camera has that number, or its camera was
+		 * unplugged: nothing tells which one it was, so the pick replaces A, and the second
+		 * place stays. "kept" is when the pick is B, and A's entry cannot take its place.
 		 */
 		const OUTCOMES: Record<string, Record<Place, [string, string]>> = {
 			known: {
@@ -5412,15 +5409,15 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			},
 			missing: {
 				"each on its number": ["B/A", "C/B"],
-				"B on a new number": ["kept", "kept"],
+				"B on a new number": ["B/-", "C/-"],
 				"C on B's old number": ["B/C", "C/A"],
-				"B on A's old number, A away": ["kept", "kept"],
+				"B on A's old number, A away": ["B/-", "C/-"],
 			},
 			"unplugged before it had one": {
-				"each on its number": ["B/A", "kept"],
-				"B on a new number": ["kept", "kept"],
-				"C on B's old number": ["kept", "C/A"],
-				"B on A's old number, A away": ["kept", "kept"],
+				"each on its number": ["B/A", "C/-"],
+				"B on a new number": ["B/-", "C/-"],
+				"C on B's old number": ["B/-", "C/A"],
+				"B on A's old number, A away": ["B/-", "C/-"],
 			},
 		};
 		const ROUTES = {
@@ -5436,7 +5433,10 @@ describe("another main camera in a layout, its first one alone on air", () => {
 						Object.keys(ROUTES).map((route) => {
 							// The number of A is B's by now, and nothing else is saved of A.
 							const isNobody =
-								first === "missing" && pick === "B" && place.includes("A away");
+								first === "missing" &&
+								second === "known" &&
+								pick === "B" &&
+								place.includes("A away");
 							const outcome = isNobody ? "kept" : (outcomes[index] ?? "");
 							return [pick, route, place, first, second, outcome] as const;
 						}),
@@ -5459,7 +5459,7 @@ describe("another main camera in a layout, its first one alone on air", () => {
 		const letter = ({ number, id }: ReturnType<typeof entries>[number]) =>
 			LETTERS.get(
 				id ?? plugged.find(({ input_id }) => input_id === number)?.stable_id,
-			);
+			) ?? "-";
 
 		test.each(rows)(
 			"%s %s, %s, identity of A %s and of B %s: %s",
@@ -5481,7 +5481,8 @@ describe("another main camera in a layout, its first one alone on air", () => {
 					});
 				saveConfig();
 				const before = await Bun.file(getConfigFilePath()).text();
-				const secondBefore = letter(entries(config)[1] ?? {});
+				const entryBefore = entries(config)[1] ?? {};
+				const secondBefore = letter(entryBefore);
 
 				const picked = plugged.find(
 					({ stable_id }) => LETTERS.get(stable_id) === pick,
@@ -5515,12 +5516,17 @@ describe("another main camera in a layout, its first one alone on air", () => {
 				);
 				expect(pair.join("/")).toBe(outcome);
 				expect(new Set(pair).size).toBe(2);
-				// A is gone only for a camera that did not have the second place.
-				if (!pair.includes("A"))
+				// A is gone only for a camera that is not known to have the second place.
+				if (!pair.includes("A")) {
 					expect(pick).not.toBe(secondBefore as typeof pick);
+					expect(secondEntry).toEqual(entryBefore);
+				}
 
 				if (place.includes("A away")) return;
 				await stop();
+				// Without its second camera a layout does not start, whatever was picked.
+				if (outcome.includes("-"))
+					return expect(await start()).toMatchObject(UNAVAILABLE);
 				expect(await start()).toMatchObject({ success: true });
 				const names = new Map([
 					["MAIN", "A"],
@@ -5544,6 +5550,19 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			});
 			saveConfig();
 			expect(await save({ source: "video1" })).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([MAIN, undefined]);
+		});
+
+		test("the main one, picked again on the number of a second one without an identity", async () => {
+			await stop();
+			await plug(main(1), inset(5));
+			Object.assign(getConfig().composition ?? {}, {
+				secondary_input_id: "video2",
+				secondary_stable_id: undefined,
+			});
+			saveConfig();
+			await plug(main(2), inset(5));
+			expect(await save({ source: "video2" })).toMatchObject({ success: true });
 			expect(await savedPair()).toEqual([MAIN, undefined]);
 		});
 
