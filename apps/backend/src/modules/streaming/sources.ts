@@ -84,6 +84,7 @@ import {
 	deviceStableId,
 	hasOtherNumber,
 	hasTwin,
+	isSameCamera,
 	usbDeviceOfNumber,
 	usbPort,
 	usbPortOfNumber,
@@ -1273,7 +1274,7 @@ export function resolveSelectionAnchor(
 	return stableId === undefined || stableId === "" ? undefined : stableId;
 }
 
-interface LatePick {
+export interface LatePick {
 	/** The USB device that had the number then, by the engine's name for it. */
 	readonly usbDevice: string | undefined;
 	/** The engine had listed it, without an identity. Its number is all there is of it. */
@@ -1286,6 +1287,10 @@ interface LatePick {
 	/** The camera's identity, once a list has named it. */
 	stableId?: string;
 }
+
+/** The identity of a camera that was unplugged before a list named it. No camera has it. */
+const UNPLUGGED = "unplugged:";
+
 /**
  * Numbers the operator picked while the list did not say which camera has them: the
  * engine did not answer, or had not listed the camera yet. See `completePicks`.
@@ -1318,6 +1323,35 @@ export function identifyPick(
 export function lateIdentity(number: string | undefined): string | undefined {
 	return number === undefined ? undefined : latePicks.get(number)?.stableId;
 }
+
+/**
+ * The camera that has a number now, with its identity if the engine's list is up to date
+ * about it. If not, `awaitName` gets it: the number alone can be another camera's by then.
+ */
+export function cameraOnNumber(id: string): LatePick {
+	const listed = engineDeviceCache.find(
+		(row) => row.input_id === id && listedByEngine(row),
+	);
+	const camera: LatePick = {
+		usbDevice: usbDeviceOfNumber(id),
+		isNameless: listed !== undefined && listed.stable_id === undefined,
+	};
+	const stableId = identityOfPick(id, camera);
+	return stableId === undefined || hasMoved(stableId)
+		? camera
+		: { ...camera, stableId };
+}
+
+/** Have this list, or a later one, name a camera that had this number. */
+export function awaitName(id: string, camera: LatePick): void {
+	const stableId = camera.stableId ?? identityOfPick(id, camera);
+	if (stableId === undefined || hasMoved(stableId)) latePicks.set(id, camera);
+	else camera.stableId = stableId;
+}
+
+/** The identity a camera has by now. None for one that no list can name any more. */
+export const nameOf = ({ stableId }: LatePick): string | undefined =>
+	stableId?.startsWith(UNPLUGGED) ? undefined : stableId;
 
 /**
  * Whether another USB device has the number of a camera that was picked before a list
@@ -1378,7 +1412,7 @@ function completePicks(): void {
 		if (pick.stableId !== undefined) continue;
 		const isGone =
 			pick.left === "unnamed" && pick.usbDevice && !pick.isNameless;
-		const stable_id = isGone ? `unplugged:${id}` : identityOfPick(id, pick);
+		const stable_id = isGone ? `${UNPLUGGED}${id}` : identityOfPick(id, pick);
 		if (stable_id === undefined) continue;
 		pick.stableId = stable_id;
 		noteCameraInUse(stable_id, usbPort(pick.usbDevice));
@@ -1553,30 +1587,29 @@ export function mainCameraNumber({
 }
 
 /**
- * The layout after a live switch to `inputId`. When that is its second camera, the old
- * main camera takes the second place, as in the engine: one camera cannot be both.
+ * The layout after a live switch to the camera `stableId`. When that is its second camera,
+ * the old main camera takes the second place, as in the engine: one camera cannot be both.
+ * Judged by identity alone, because a number can be another camera's by now. Undefined as
+ * long as that does not tell which two cameras the pair has.
  */
 export function layoutAfterSwitch(
 	pair: Partial<
-		Pick<
-			RuntimeConfig,
-			"source" | "source_stable_id" | "selected_video_input" | "composition"
-		>
+		Pick<RuntimeConfig, "source" | "source_stable_id" | "selected_video_input">
 	>,
-	inputId: string,
-	sources: readonly StreamSource[],
+	composition: SavedComposition,
+	stableId: string | undefined,
 ): SavedComposition | undefined {
-	const { composition, source_stable_id } = pair;
-	const main = mainCameraNumber(pair);
-	return composition !== undefined &&
-		main !== undefined &&
-		locateSecondCamera(composition, sources)?.secondary_input_id === inputId
-		? {
-				...composition,
-				secondary_input_id: main,
-				secondary_stable_id: source_stable_id,
-			}
-		: composition;
+	const main = pair.source_stable_id;
+	const second = composition.secondary_stable_id;
+	if (stableId === undefined || second === undefined) return undefined;
+	if (currentStableId(second) !== currentStableId(stableId))
+		return isSameCamera(second, stableId) ? undefined : composition;
+	const number = mainCameraNumber(pair);
+	return main === undefined ||
+		number === undefined ||
+		isSameCamera(main, second)
+		? undefined
+		: { ...composition, secondary_input_id: number, secondary_stable_id: main };
 }
 
 /**

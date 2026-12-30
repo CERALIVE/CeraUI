@@ -166,7 +166,10 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
-import { judgeOnAirSwitch } from "../../modules/streaming/layout-swap.ts";
+import {
+	judgeOnAirSwitch,
+	saveSwitch,
+} from "../../modules/streaming/layout-swap.ts";
 import { liveProgramChange } from "../../modules/streaming/live-program-output.ts";
 import {
 	choiceAfterSwitch,
@@ -188,7 +191,9 @@ import {
 } from "../../modules/streaming/pipelines.ts";
 import { switchSessionInput } from "../../modules/streaming/session-switch.ts";
 import {
+	awaitName,
 	broadcastSources,
+	cameraOnNumber,
 	configuredSelectionAnchor,
 	findSavedSource,
 	getSourceSelectionTokens,
@@ -196,8 +201,11 @@ import {
 	identifyPick,
 	identifySecondCamera,
 	isPickElsewhere,
+	type LatePick,
 	layoutAfterSwitch,
+	locateCamera,
 	locateSecondCamera,
+	nameOf,
 	noteSourceSelectionWrite,
 	publishSourcesIfChanged,
 	type ResolveSourceRoutingResult,
@@ -1956,6 +1964,12 @@ export const listDevicesProcedure = authedProcedure
 		return deviceRegistry.rescan();
 	});
 
+/** A camera as CeraUI knew it when the engine was asked to switch to it. */
+interface AskedCamera {
+	readonly camera: LatePick;
+	readonly sources: readonly StreamSource[];
+}
+
 /**
  * After a SUCCESSFUL live video switchInput, make the switch DURABLE and surface a
  * deferred auto-audio follow (T7).
@@ -1968,10 +1982,12 @@ export const listDevicesProcedure = authedProcedure
  * the settings and in the running stream's record.
  *
  * The engine's answer decides what is saved, not whether the camera list is up to date.
- * `seen` is the list from when the engine was asked: which camera it was then. The list
- * can have lost it since, or can still be about to get it. Then its number is saved, and
- * its identity when a list has it (`completePicks`). Without `seen` nothing says that the
- * id is a camera, so an unknown one is skipped with one debug log.
+ * `asked` is what the list said when the engine was asked: which camera it was then. The
+ * list can have lost it since, or can still be about to get it. Without a layout its number
+ * is saved then, and its identity when a list has it (`completePicks`). With one, nothing is
+ * saved until a list has named it (`saveSwitch`): its number does not tell whether it is one
+ * of the pair. Without `asked` nothing says that the id is a camera, so an unknown one is
+ * skipped with one debug log.
  *
  * (2) Deferred auto-audio follow. cerastream's `switch-audio` drives only the two
  * pre-built graph legs, so a live device-keyed audio follow is not possible today
@@ -1983,18 +1999,79 @@ export const listDevicesProcedure = authedProcedure
 export function applySwitchInputFollow(
 	requestedId: string,
 	result: SwitchInputOutput,
-	seen?: readonly StreamSource[],
+	asked?: AskedCamera,
 ): SwitchInputOutput {
 	if (!result.success) return result;
 
 	const inputId = result.active_input ?? requestedId;
-	const sources =
-		seen !== undefined && resolveSourceRouting(inputId, seen).ok
-			? seen
-			: streamingProcedureDeps.getSourcesMessage().sources;
+	const listNow = () => streamingProcedureDeps.getSourcesMessage().sources;
+	const { camera, sources: seen } = asked ?? {
+		camera: cameraOnNumber(inputId),
+		sources: listNow(),
+	};
+	const isSeen = resolveSourceRouting(inputId, seen).ok;
+	if (!isSeen && asked === undefined) {
+		logger.debug(
+			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
+			{ input_id: inputId },
+		);
+		return result;
+	}
+	const hasLayout =
+		getConfig().composition != null || runningSize()?.composition != null;
+	const isSure = camera.stableId !== undefined || !hasLayout;
+	if (!isSure) awaitName(inputId, camera);
+
+	const find = () => {
+		const sources = isSeen && isSure ? seen : listNow();
+		const name = nameOf(camera);
+		return {
+			sources,
+			id: (name && locateCamera(inputId, name, sources)) ?? inputId,
+			stableId: name ?? resolveSelectionAnchor(inputId, sources),
+		};
+	};
+	// The engine acknowledged this input and nothing else of the switch: the pipeline
+	// it runs stays as launched.
+	const followStream = (): boolean => {
+		if (!getIsStreaming()) return true;
+		const { id, stableId } = find();
+		const running = runningSize();
+		const layout =
+			running?.composition &&
+			layoutAfterSwitch(running, running.composition, nameOf(camera));
+		if (running?.composition && layout === undefined) return false;
+		followLiveVideo(
+			{ selected_video_input: id, ...(layout && { composition: layout }) },
+			{ source: id, stableId: stableId ?? null },
+		);
+		return true;
+	};
+	let answer = result;
+	const saveChoice = (): boolean => {
+		const config = getConfig();
+		const { id, sources, stableId } = find();
+		const layout =
+			config.composition &&
+			layoutAfterSwitch(config, config.composition, nameOf(camera));
+		if (config.composition && layout === undefined) return false;
+		if (layout) config.composition = layout;
+		answer = saveSwitchedSource(id, result, sources, stableId);
+		return true;
+	};
+	// The marker follows before config.json.
+	saveSwitch(followStream, saveChoice);
+	return answer;
+}
+
+function saveSwitchedSource(
+	inputId: string,
+	result: SwitchInputOutput,
+	sources: readonly StreamSource[],
+	stableId: string | undefined,
+): SwitchInputOutput {
 	const config = getConfig();
-	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
-	const chosen = choiceAfterSwitch(stableId ?? undefined);
+	const chosen = choiceAfterSwitch(stableId);
 	const routed = resolveSourceRouting(
 		inputId,
 		sources,
@@ -2002,19 +2079,6 @@ export function applySwitchInputFollow(
 		undefined,
 		chosen.input_mode,
 	);
-	if (!routed.ok && seen === undefined) {
-		logger.debug(
-			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
-			{ input_id: inputId, error: routed.error },
-		);
-		return result;
-	}
-
-	// Judged before the new source is written: the old main camera can take the second place.
-	const layout = layoutAfterSwitch(config, inputId, sources);
-	const running = getIsStreaming() ? runningSize() : undefined;
-	const liveLayout = running && layoutAfterSwitch(running, inputId, sources);
-	if (layout !== undefined) config.composition = layout;
 	config.source = inputId;
 	config.pipeline = routed.ok
 		? routed.pipeline
@@ -2025,17 +2089,13 @@ export function applySwitchInputFollow(
 	config.selected_video_input = routed.ok
 		? routed.selected_video_input
 		: inputId;
-	noteSourceSelectionWrite(inputId, sources);
-	// The engine acknowledged this input and nothing else of the switch: the pipeline
-	// it runs stays as launched. The marker follows before config.json.
-	if (getIsStreaming())
-		followLiveVideo(
-			{
-				selected_video_input: inputId,
-				...(liveLayout && { composition: liveLayout }),
-			},
-			{ source: inputId, stableId },
-		);
+	noteSourceSelectionWrite(
+		inputId,
+		stableId === undefined ||
+			resolveSelectionAnchor(inputId, sources) === stableId
+			? sources
+			: { stableId },
+	);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
 	saveConfig();
 	broadcastConfig(config);
@@ -2058,20 +2118,23 @@ export const switchInputProcedure = liveWriteProcedure
 	.output(switchInputOutputSchema)
 	.handler(async ({ input }) => {
 		const backend = getStreamingBackend();
-		let seen: readonly StreamSource[] = [];
+		let asked: AskedCamera | undefined;
 		try {
 			const result = await duringInputSwitch(() =>
 				switchSessionInput(input.input_id, {
 					isStreaming: () => !shouldUseMocks() && getIsStreaming(),
 					listTargets: () => backend.listSwitchTargets(),
 					switchTarget: (id) => {
-						seen = streamingProcedureDeps.getSourcesMessage().sources;
+						asked = {
+							camera: cameraOnNumber(id),
+							sources: streamingProcedureDeps.getSourcesMessage().sources,
+						};
 						return backend.switchInput({ input_id: id, mode: "manual" });
 					},
 					legacySwitch: async (id) =>
 						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
 					captureFollow: (id, answer) =>
-						applySwitchInputFollow(id, answer, seen),
+						applySwitchInputFollow(id, answer, asked),
 					judgeOnAirSwitch,
 					now: () => performance.now(),
 				}),

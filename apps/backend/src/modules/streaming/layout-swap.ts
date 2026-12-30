@@ -1,26 +1,66 @@
-import { runningSize } from "./armed-stream-marker.ts";
+import { launchedStreamToken, runningSize } from "./armed-stream-marker.ts";
+import { currentStableId } from "./camera-identity.ts";
+import { captureWritePending } from "./config-change-staging.ts";
 import {
+	cameraOnNumber,
+	getSourceSelectionTokens,
 	getSourcesMessage,
 	locateMainCamera,
 	locateSecondCamera,
 	mainCameraNumber,
+	onDeviceList,
 	resolveSourceRouting,
 } from "./sources.ts";
+import { getIsStreaming } from "./streaming.ts";
 import { getStreamingBackend } from "./streaming-engine.ts";
 
 const WAITS_FOR_MAIN = "composition_primary_absent";
 
-/** Whether the camera list has the running layout's second camera under this number. */
+/**
+ * What is left to save of the switches that the engine has made, in their order. A step
+ * answers false while no list says which two cameras the pair has now. Until then the
+ * saved pair and the record of the running stream stay as they are.
+ */
+let unsaved: (() => boolean)[] = [];
+let unsavedOf: string | undefined;
+let stopListening: (() => void) | undefined;
+
+/** Another stream, or a main camera chosen since, is not for these switches any more. */
+const streamNow = (): string | undefined =>
+	getIsStreaming()
+		? `${launchedStreamToken()}:${getSourceSelectionTokens().selection}`
+		: undefined;
+
+/** Save a switch: now, or with the first list that names its camera. */
+export function saveSwitch(...steps: (() => boolean)[]): void {
+	if (unsavedOf !== streamNow()) unsaved = [];
+	unsaved.push(...steps);
+	while (unsaved[0]?.()) unsaved.shift();
+	unsavedOf = streamNow();
+	if (unsavedOf === undefined) unsaved = [];
+	if (unsaved.length > 0)
+		stopListening ??= onDeviceList(() => {
+			if (!captureWritePending()) saveSwitch();
+		});
+	else {
+		stopListening?.();
+		stopListening = undefined;
+	}
+}
+
+/** Whether the engine's list has the running layout's second camera under this number. */
 function isListedSecondCamera(inputId: string): boolean {
-	const layout = runningSize()?.composition;
-	if (layout === undefined) return false;
-	const { sources } = getSourcesMessage();
-	const second = locateSecondCamera(layout, sources);
+	const second = runningSize()?.composition?.secondary_stable_id;
 	return (
-		second?.secondary_input_id === inputId &&
-		resolveSourceRouting(inputId, sources).ok
+		second !== undefined &&
+		cameraOnNumber(inputId).stableId === currentStableId(second) &&
+		resolveSourceRouting(inputId, getSourcesMessage().sources).ok
 	);
 }
+
+const waitsForMain = (): boolean =>
+	getStreamingBackend().liveProgram()?.encode?.capture?.suspension?.kind ===
+	WAITS_FOR_MAIN;
 
 /**
  * The camera on air that Switch makes the main camera, while the running layout waits for
@@ -33,9 +73,7 @@ export function getLayoutSwapInput(): string | null {
 	if (!program?.encode || !program.sessionId || program.isTrialPicture)
 		return null;
 	const { active_input: id, capture, switch_targets } = program.encode;
-	const isWaiting =
-		capture?.suspension?.kind === WAITS_FOR_MAIN &&
-		capture.transition === undefined;
+	const isWaiting = waitsForMain() && capture?.transition === undefined;
 	const canSwitch =
 		program.encode.passthrough !== true &&
 		switch_targets?.some((target) => target.input_id === id);
@@ -52,22 +90,28 @@ export function getLayoutSwapInput(): string | null {
  * What Switch to the camera already on air means. The engine takes one that does not swap
  * a waiting pair as leaving the layout. So it only gets the swap that is offered, and a
  * camera that is surely not of the pair. A page that has not seen the swap yet, a lost
- * answer of the engine or a stream that nobody knows must not get that far.
+ * answer of the engine, a switch that is not saved yet or a stream that nobody knows must
+ * not get that far.
  */
 export function judgeOnAirSwitch(
 	inputId: string,
 ): "send" | "already-main" | "refuse" {
 	const running = runningSize();
 	if (running === undefined) return "refuse";
+	if (unsaved.length > 0 && unsavedOf === streamNow()) return "refuse";
 	const { composition } = running;
-	if (composition === undefined) return "send";
+	// The offer first: the camera can be on the number that the main one had.
+	if (composition === undefined || getLayoutSwapInput() === inputId)
+		return "send";
 	const { sources } = getSourcesMessage();
-	const main = locateMainCamera(running, sources)?.source;
-	if ([main, mainCameraNumber(running)].includes(inputId))
+	if (locateMainCamera(running, sources)?.source === inputId)
 		return "already-main";
+	// A camera on the main one's number is that one, unless the layout is without it.
+	if (mainCameraNumber(running) === inputId)
+		return waitsForMain() ? "refuse" : "already-main";
 	const second = locateSecondCamera(composition, sources)?.secondary_input_id;
 	const isOutsidePair =
 		resolveSourceRouting(inputId, sources).ok &&
 		![second, composition.secondary_input_id].includes(inputId);
-	return isOutsidePair || getLayoutSwapInput() === inputId ? "send" : "refuse";
+	return isOutsidePair ? "send" : "refuse";
 }
