@@ -113,8 +113,8 @@ Temporary success saves neither value and must not be reported as **Saved**.
 
 If `program_session` becomes null while Apply or Match is in flight, hold
 the result notice until the device identifies the program again. Show it
-once for the same stream. Discard it on Stop, disconnect or a different
-program. Never resend the request.
+once for the same stream, on whatever page the operator is by then. Discard
+it on Stop, disconnect or a different program. Never resend the request.
 
 The stream keeps its live resolution and frame rate when a camera rejoins
 or CeraUI adopts that same stream. Read both values again after reconnecting.

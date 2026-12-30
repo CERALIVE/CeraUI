@@ -121,6 +121,7 @@ import {
 	resolveRoute,
 	routeCopy,
 } from '$lib/streaming/outputFormat';
+import { showWhenProgramReturns } from '$lib/streaming/pending-apply-notice.svelte';
 import {
 	buildServerSummary,
 	type Destination,
@@ -1013,17 +1014,6 @@ const pipelineRecognized = $derived(effectivePipeline ? Boolean(effectivePipelin
 // the live registry — surface "reconfigure required" instead of the raw id.
 const pipelineNeedsReconfigure = $derived(Boolean(effectivePipeline) && !pipelineRecognized);
 
-// A live change can withdraw the program binding without ending the stream.
-// Hold only the notice, never the request or any follow-up writes.
-let pendingApplyNotice = $state.raw<{ session: number; show: () => void }>();
-$effect(() => {
-	const notice = pendingApplyNotice;
-	if (!notice) return;
-	if (notice.session === getStreamSessionEpoch() && getStatus()?.program_session === null) return;
-	pendingApplyNotice = undefined;
-	untrack(notice.show);
-});
-
 // Persist the encoder draft via setConfig when EncoderDialog saves — mirrors
 // the AudioDialog/ServerDialog persistence pattern. Resolution/framerate are
 // capability-gated against the selected pipeline (buildEncoderSetConfig).
@@ -1070,7 +1060,7 @@ async function handleEncoderSave(saved: EncoderConfig) {
 		if (current()) show();
 		else if (saved.temporaryOutputFor && currentEdit() && session === getStreamSessionEpoch() &&
 			getStatus()?.program_session === null) {
-			pendingApplyNotice = { session, show: () => { if (current()) show(); } };
+			showWhenProgramReturns(() => { if (current()) show(); });
 		}
 	}
 	for (const [field, value] of fields) markPending(field, value);
