@@ -178,12 +178,6 @@ beforeEach(async () => {
 					sessionId: "running-stream",
 				}),
 		})),
-		spyOn(cerastreamBackend, "getTelemetry").mockImplementation(
-			() =>
-				({ active_encode: encode() }) as ReturnType<
-					typeof cerastreamBackend.getTelemetry
-				>,
-		),
 		spyOn(cerastreamBackend, "listSwitchTargets").mockImplementation(
 			async () => ({
 				active_input: onAir,

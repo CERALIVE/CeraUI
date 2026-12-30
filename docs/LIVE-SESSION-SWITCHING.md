@@ -65,20 +65,38 @@ the camera that has just become the main one.
 
 - **Offer.** `status.layout_swap_input` names the camera on air whose Switch swaps the
   pair, or is null. `getLayoutSwapInput` needs a proven program, a layout that waits for
-  its main camera, no change under way, a leg that can be switched to, and a record of
-  the running pair with a camera as the main source. A picture that a failed live change
+  its main camera, no change under way, a leg that can be switched to, a record of the
+  running pair with a camera as the main source, and the second camera in the camera list
+  under that number. The engine can have it on air again up to one list earlier. A picture that a failed live change
   could not prove withholds it, because the engine would end the layout. So does an engine
   without `live-program-output`: that feature and the swap come in the same release.
 - **Control.** `LiveSourceSwitch` shows the ordinary Switch beside Active on that row, also
   when it is the only one. A press uses the offer up until the next status.
-- **Late press.** Another tab can press before it has seen the swap. When the camera on air
-  is the main one of the running layout already, `judgeOnAirSwitch` answers success and
-  sends nothing. When the layout waits but the swap is not offered, it answers
-  `SWITCH_FAILED` and sends nothing.
-- **Save.** `layoutAfterSwitch` gives the old main camera the second place, with its number
-  and its identity, in the settings and in the running stream's record. So the next Start and
-  a restart after a crash run the swapped pair. It applies to every switch to a layout's
-  second camera, also while a third camera covers for both.
+- **Late press.** Another tab can press before it has seen the swap. `judgeOnAirSwitch`
+  lets a press on the camera on air through only when it is the offered swap, or when that
+  camera is surely not one of the pair. For the main camera it answers success and sends
+  nothing. For any other it answers `SWITCH_FAILED` and sends nothing.
+- **Save.** The engine's answer decides what is saved, not whether the camera list is up to
+  date. `applySwitchInputFollow` takes the list from when the engine was asked. A camera that
+  no list has yet is saved by its number, and gets its identity from the first list that has
+  it (`completePicks`), in the settings and in the record of that same stream only.
+  `layoutAfterSwitch` gives the old main camera the second place, with its number and its
+  identity, in both. So the next Start and a restart after a crash run the swapped pair. It
+  applies to every switch to a layout's second camera, also while a third camera covers.
+
+A is the main camera and missing, B the second one, C one that nobody chose.
+`src/tests/layout-swap.test.ts` runs the table:
+
+| Situation | Offer | Press on the camera on air | Saved |
+|---|---|---|---|
+| B is on air and in the list | B | swaps | B and A |
+| B is on air and not in the list yet, or another camera has its number there | none | refused | nothing |
+| The list loses B, or gives its number to another camera, before the engine answers | B, before | swaps | B and A |
+| Second press, from any tab, also after a restart of CeraUI | none | success, nothing sent | B and A already |
+| Second press after an answer of the engine that got lost | none | refused, nothing sent | nothing |
+| Nobody knows what the stream runs | none | refused | nothing |
+| C covers for both, and the list does not have B yet | none | Switch on B swaps | B and A, B's identity with the first list that has it |
+| C covers for both | none | ends the layout | C, and B stays the second camera |
 
 A third camera that covers for both cameras of the layout is not one of the pair, so its row
 has no Switch.
