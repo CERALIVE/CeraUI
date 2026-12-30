@@ -8,7 +8,6 @@ import {
 	hasTemporaryResolution,
 	runningSize,
 } from "./armed-stream-marker.ts";
-import { layoutWithMain } from "./camera-identity.ts";
 import {
 	type CompositionGrant,
 	noteCompositionWrite,
@@ -26,7 +25,11 @@ import {
 	type StagedConfigFields,
 	type StagingDeps,
 } from "./config-change-staging.ts";
-import { noteSourceSelectionWrite } from "./sources.ts";
+import {
+	getSourcesMessage,
+	layoutWithMain,
+	noteSourceSelectionWrite,
+} from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
@@ -95,12 +98,19 @@ function writeFields(
 		);
 		return;
 	}
-	const { source_stable_id, saved_composition, ...values } = fields;
+	const { source, source_stable_id, saved_composition, ...values } = fields;
 	if (saved_composition !== undefined) values.composition = saved_composition;
+	const layout =
+		source === undefined
+			? undefined
+			: layoutWithMain(
+					runningSize() ?? {},
+					{ id: source, stableId: source_stable_id ?? undefined },
+					getSourcesMessage().sources,
+				);
 	followLiveVideo(
 		{
-			...(fields.source !== undefined &&
-				layoutWithMain(runningSize() ?? {}, source_stable_id ?? undefined)),
+			...(typeof layout === "object" && { composition: layout }),
 			...sent,
 			...(resolution === undefined
 				? {}
@@ -142,16 +152,14 @@ function writeFields(
 			? undefined
 			: (change) => followReceiptedChange(change, receipt.armed),
 	);
-	if (fields.source !== undefined)
-		noteSourceSelectionWrite(fields.source, {
-			stableId: source_stable_id ?? null,
-		});
 	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
 		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
+	if (source !== undefined)
+		noteSourceSelectionWrite(source, { stableId: source_stable_id ?? null });
 	saveConfig();
 	if (composition !== undefined && !keepSavedComposition)
 		noteCompositionWrite(getConfig(), grant);

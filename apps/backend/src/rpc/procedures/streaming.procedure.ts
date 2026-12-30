@@ -117,11 +117,11 @@ import {
 	setPendingAudioFollowAsrc,
 } from "../../modules/streaming/auto-audio.ts";
 import { isBluetoothAudioSourceId } from "../../modules/streaming/bluetooth-audio.ts";
-import { layoutWithMain } from "../../modules/streaming/camera-identity.ts";
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
+	COMPOSITION_CAMERA_UNKNOWN_ERROR,
 	COMPOSITION_RUNNING_UNKNOWN_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
@@ -201,6 +201,7 @@ import {
 	identifyPick,
 	identifySecondCamera,
 	isPickElsewhere,
+	layoutWithMain,
 	locateSecondCamera,
 	noteCameraInUse,
 	noteSourceSelectionWrite,
@@ -497,10 +498,13 @@ export const streamingStartProcedure = authedProcedure
 									throw new Error(
 										"Start camera selection changed; retry with current settings",
 									);
-								Object.assign(current, bootstrapRouting);
-								noteSourceSelectionWrite(camera.id, {
-									stableId: camera.stableId ?? null,
-								});
+								// Not written when the layout has this camera. The engine refuses that Start.
+								if (
+									noteSourceSelectionWrite(camera.id, {
+										stableId: camera.stableId ?? null,
+									})
+								)
+									Object.assign(current, bootstrapRouting);
 							};
 				const video: StartVideo = {
 					saved,
@@ -1141,6 +1145,20 @@ export const setConfigProcedure = liveWriteProcedure
 			if (!routed.ok) {
 				return { success: false, error: routed.error, applied: {} };
 			}
+			const stableId = resolveSelectionAnchor(input.source, sourcesSnapshot);
+			const layout = layoutWithMain(
+				input.composition === undefined
+					? config
+					: { ...config, composition: input.composition ?? undefined },
+				{ id: input.source, stableId },
+				sourcesSnapshot,
+			);
+			if (layout === "refuse" || (layout === "unknown" && stableId))
+				return {
+					success: false,
+					error: COMPOSITION_CAMERA_UNKNOWN_ERROR,
+					applied: {},
+				};
 			sourceRouting = routed;
 			input.pipeline = routed.pipeline;
 		} else if ((modeChanged || bindFormat) && config.source !== undefined) {
@@ -2012,30 +2030,6 @@ export function applySwitchInputFollow(
 		return result;
 	}
 
-	const to = stableId ?? undefined;
-	if (getIsStreaming())
-		followLiveVideo(layoutWithMain(runningSize() ?? {}, to) ?? {});
-	const isCamera = sources.some(
-		({ id, origin }) => id === inputId && origin === "capture",
-	);
-	if (isCamera && !layoutWithMain(config, to)) {
-		// It can be the second camera of the layout. The saved pair stays, and only the
-		// stream's record follows.
-		identifyPick(inputId, sources);
-		if (getIsStreaming())
-			followLiveVideo(
-				{ selected_video_input: inputId },
-				{ source: inputId, stableId },
-			);
-		return result;
-	}
-
-	config.pipeline = routed.pipeline;
-	config.input_mode = chosen.input_mode;
-	// This governs disk only. The running camera can differ.
-	config.source_orientation = chosen.source_orientation;
-	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, change ? { stableId } : sources);
 	if (change !== undefined) {
 		noteCameraInUse(change.stableId, change.usbPort);
 		const { secondary_input_id, secondary_stable_id } = change.composition;
@@ -2046,16 +2040,32 @@ export function applySwitchInputFollow(
 				secondary_stable_id,
 			};
 	}
+	const pick = { id: inputId, stableId: stableId ?? undefined };
+	const layout =
+		change?.composition ?? layoutWithMain(runningSize() ?? {}, pick, sources);
 	// The engine acknowledged this input and nothing else of the switch: the pipeline
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
 			{
 				selected_video_input: inputId,
-				...(change && { composition: change.composition }),
+				...(typeof layout === "object" && { composition: layout }),
 			},
 			{ source: inputId, stableId },
 		);
+	const saved = layoutWithMain(config, pick, sources);
+	if (saved === "unknown" || saved === "refuse") {
+		// The saved pair stays, and only the stream's record follows.
+		identifyPick(inputId, sources);
+		return result;
+	}
+
+	config.pipeline = routed.pipeline;
+	config.input_mode = chosen.input_mode;
+	// This governs disk only. The running camera can differ.
+	config.source_orientation = chosen.source_orientation;
+	config.selected_video_input = routed.selected_video_input;
+	noteSourceSelectionWrite(inputId, change ? { stableId } : sources);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
 	saveConfig();
 	broadcastConfig(config);

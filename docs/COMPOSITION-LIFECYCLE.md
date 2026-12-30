@@ -129,13 +129,19 @@ and the restoration marker carry it with no field of their own.
   The source refresh also writes the new number into the saved composition, in place,
   so `composition_revision` stands and an edit already under way is not refused as
   stale.
-- **One camera is never both.** When the second camera becomes the main one, by Switch, in
-  the source picker or by an applied live change, the main one from before gets the second
-  place, as in the engine (`layoutWithMain`). Any other camera replaces only the main one.
-  `noteSourceSelectionWrite` does it for the settings, and the record of the running stream
-  follows by the same rule. An identity decides, not a number. If a layout is saved and one of
-  the identities is not known, Switch leaves the saved cameras as they are and changes only
-  what is on air.
+- **One camera is not written to both places.** When the second camera becomes the main one, by
+  Switch, in the source picker or by an applied live change, the main one from before gets the
+  second place, as in the engine. Its number and identity go over as they were saved, also
+  without an identity. Any other camera replaces only the main one. `noteSourceSelectionWrite`
+  writes it by `layoutWithMain`, and the record of the running stream follows by the same rule.
+- **Which camera has the second place** is told by its identity. If none is saved, it is the
+  camera at the saved number, as at a Start. When that number is not listed, or its camera was
+  unplugged before it had an identity, a camera on another number can be the second one or not.
+  The saved pair then stays. A pick is refused as `composition_camera_unknown`, and Switch
+  changes only what is on air. So it is when the second camera is picked and no camera is there
+  to take its place, because the main source is a test pattern or a network source.
+- **The limit.** A camera that has no identity yet itself is saved when it is picked. If the next
+  list shows that it is the second one, both places name it, and the next Start is refused.
 - **Another camera is never sent in its place.** When the camera is away and
   another one has its number, a pressed Start is refused as
   `secondary-unavailable` and a live layout-only edit as `source_taken_over`,
