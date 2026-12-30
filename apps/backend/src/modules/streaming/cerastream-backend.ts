@@ -2228,9 +2228,9 @@ export class CerastreamBackend implements StreamingBackend {
 			let latestStatus: StatusEvent | undefined;
 			let adoptionId: string | undefined;
 			let statusSeq = -1;
-			let latestSwitch: Extract<EventParams, { type: "switch" }> | undefined;
-			let switchedAfterStatus = false;
-			let openTransition: Extract<EventParams, { type: "status" }> | undefined;
+			// What this read says about the stream it ends on, in the order received.
+			let received: EventParams[] = [];
+			let receivedId: string | undefined;
 			const observed = Promise.withResolvers<void>();
 			const observe = (event: EventParams): void => {
 				if (adopted) {
@@ -2242,14 +2242,12 @@ export class CerastreamBackend implements StreamingBackend {
 					return;
 				}
 				if (!acceptingEvents || !ownsProbe()) return;
-				// A cut can follow the sampled status in the same socket read,
-				// before the continuation makes this subscription permanent.
-				if (event.type === "switch" && event.media_class !== "audio") {
-					latestSwitch = event;
-					switchedAfterStatus = true;
+				// A cut or a change can follow the sampled status in the same socket
+				// read, before the continuation makes this subscription permanent.
+				if (event.type !== "status") {
+					received.push(event);
+					return;
 				}
-				if (event.type !== "status") return;
-				switchedAfterStatus = false;
 				adoptionId =
 					event.seq > statusSeq
 						? adoptionStreamId(event, adoptionId)
@@ -2268,17 +2266,21 @@ export class CerastreamBackend implements StreamingBackend {
 					delete this.profileOwner;
 				if (id !== undefined && (event.streaming || event.vacant === false))
 					occupied?.({ instance: probeClient.hello.instance_id, id });
+				const streaming =
+					classifyRuntimeState(event.state, event.streaming) === "streaming";
+				// Another stream's events say nothing about this one. A full status
+				// replaces the earlier ones, never the changes and cuts among them.
+				if (!streaming || (id && receivedId && id !== receivedId))
+					received = [];
+				else if (event.active_encode)
+					received = received.filter(({ type }) => type !== "status");
+				receivedId = streaming ? (id ?? receivedId) : undefined;
+				if (streaming) received.push(event);
 				// A later frame in the same read can withdraw the first proof.
 				latestStatus = event;
 				if (verifyTarget && targetEvidence(event) === "unknown") return;
 				// A socket read can deliver several frames before the waiter resumes.
 				// The temporary subscription observes; only settlement can publish.
-				// Only Idle or a reported encode decides whether a capture transition is open.
-				if (event.state === "idle" || event.active_encode !== undefined)
-					openTransition =
-						event.active_encode?.capture?.transition === undefined
-							? undefined
-							: event;
 				observed.resolve();
 			};
 			const authorityStatus = {
@@ -2288,6 +2290,10 @@ export class CerastreamBackend implements StreamingBackend {
 			} satisfies Parameters<CerastreamClient["subscribeEvents"]>[0];
 			const probeClient = client;
 			const statusEvidenceAttempt = beginEngineSchemaObservation();
+			const releaseProfile = () => {
+				delete this.profileOwner;
+				this.withdrawLaunchedSources();
+			};
 			const ask = () => probeClient.subscribeEvents(authorityStatus, observe);
 			subscription = await (verifyTarget
 				? ask()
@@ -2300,10 +2306,7 @@ export class CerastreamBackend implements StreamingBackend {
 						{
 							onDisconnect: (error) => {
 								this.disconnected.add(probeClient);
-								if (adopted && ownsSession()) {
-									delete this.profileOwner;
-									this.withdrawLaunchedSources();
-								}
+								if (adopted && ownsSession()) releaseProfile();
 								if (
 									(adopted && ownsSession() && this.active) ||
 									(!adopted && acceptingEvents && ownsProbe())
@@ -2520,15 +2523,10 @@ export class CerastreamBackend implements StreamingBackend {
 					instance: client.hello.instance_id,
 					id: attemptId,
 				});
-				// Never publish an encode that predates the cut. Still process
-				// lifecycle and transition evidence from the original frames.
-				if (latestSwitch) this.noteVideoSwitch(latestSwitch);
-				// A later bare heartbeat in the same read must not erase an open transition edge.
-				if (openTransition !== undefined && openTransition !== status)
-					this.handleEvent(openTransition, ownsSession);
-				if (switchedAfterStatus) this.videoSwitch.pending++;
-				this.handleEvent(status, ownsSession);
-				if (switchedAfterStatus) this.videoSwitch.pending--;
+				// As if they had arrived one read later: a cut or a change ends what
+				// the status before it proved, and only the one after it proves it again.
+				for (const event of received) this.handleEvent(event, ownsSession);
+				if (this.disconnected.has(client)) releaseProfile();
 				return runtimeState;
 			}
 			subscription?.close();
@@ -3185,6 +3183,7 @@ export class CerastreamBackend implements StreamingBackend {
 					coherent &&
 					state === "streaming" &&
 					event.snapshot !== true &&
+					attemptId !== undefined &&
 					previous?.current() === true &&
 					previous.attemptId === attemptId
 						? previous

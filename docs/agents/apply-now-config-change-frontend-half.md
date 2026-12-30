@@ -94,8 +94,11 @@ live edit. Changing just one value keeps the other running value.
 Before dispatch, a live output refusal returns `configChange.result: rejected`
 with a reason and no attempt ID. Missing program, camera, format, output or
 capability evidence is not a hardware verdict. A mode the device cannot do
-returns only `error: device_mode_unsupported`, which has its own localized
-advice. The device keeps the stream and preset unchanged. A displayed size can outlive permission to edit it.
+returns only `error: device_mode_unsupported`. A native edit then shows the
+camera advice, a temporary one says the device couldn't use those settings.
+`live_session_mismatch` means the edit is no longer a temporary change of that
+program: another stream, a Stop, lost support or a pair that is native by now.
+The device keeps the stream and preset unchanged. A displayed size can outlive permission to edit it.
 Use the existing localized save failure, never the raw reason or a retry.
 
 Idle and next Start saves still require a compatible camera preset. Keep

@@ -292,7 +292,8 @@ that no longer proves the program ends that evidence. A status without
 `active_encode`, such as a buffering report, leaves it as it was if the same
 connection still names the same running stream. It never renews it: evidence
 expires five seconds after the full status that supplied it. After `applied`,
-the next full status proves the new output.
+the next full status proves the new output. Events read while taking over a
+running stream count in the order received, as if they had come one read later.
 
 CeraUI issues a new `program_session` for each stream binding. Encoder Settings
 and Match return it as `temporary_output_for` for output-only edits. Before
