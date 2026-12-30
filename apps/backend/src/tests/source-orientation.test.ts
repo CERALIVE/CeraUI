@@ -781,6 +781,37 @@ describe("saving the orientation", () => {
 		});
 	});
 
+	test("a format does not name the camera when the layout has it as the second one", async () => {
+		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
+		// Saved by its number alone, and the second camera has that number now.
+		Object.assign(getConfig(), {
+			source_stable_id: undefined,
+			composition: {
+				secondary_input_id: "video5",
+				secondary_stable_id: OSMO_STABLE,
+				layout: "pip-top-right",
+				alpha: 1,
+			},
+		});
+		saveConfig();
+		const before = await Bun.file(join(fixture.dir, "config.json")).text();
+		const memory = structuredClone(getConfig());
+		expect(
+			await fixture.write({
+				input_mode: "uvc_h264",
+				source_orientation: "portrait",
+			}),
+		).toEqual({
+			success: false,
+			error: "composition_same_camera",
+			applied: {},
+		});
+		expect(await Bun.file(join(fixture.dir, "config.json")).text()).toBe(
+			before,
+		);
+		expect(getConfig()).toEqual(memory);
+	});
+
 	test("while streaming an orientation write is refused and nothing is saved; other saves still go through", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "landscape" });

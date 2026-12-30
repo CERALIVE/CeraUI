@@ -13,6 +13,7 @@ import { basename } from "node:path";
 import {
 	captureStatusSchema,
 	type GetCapabilitiesResult,
+	SCHEMA_VERSION,
 } from "@ceraui/cerastream";
 import type {
 	CompositionConfig,
@@ -5501,9 +5502,16 @@ describe("another main camera in a layout, its first one alone on air", () => {
 				);
 				if (outcome === "kept") {
 					expect(now).toBe(before);
-					expect(answer.success).toBe(route === "switched to");
+					// The picture is another one after a Switch, and that is all it says.
+					const isSwitch = route === "switched to";
+					expect(answer).toMatchObject(
+						isSwitch
+							? { success: true, source_saved: false }
+							: { success: false },
+					);
 					return;
 				}
+				expect(answer).not.toHaveProperty("source_saved");
 				expect(answer).toMatchObject({ success: true });
 				const [mainEntry, secondEntry] = entries(config);
 				expect(secondEntry).not.toEqual(mainEntry);
@@ -5577,6 +5585,206 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
 			expect(await save({ source: "video3" })).toMatchObject({ success: true });
 			expect(await savedPair()).toEqual([OTHER, INSET]);
+		});
+	});
+
+	describe("a source and a layout in one save", () => {
+		const SAME_CAMERA = {
+			success: false,
+			error: "composition_same_camera",
+			applied: {},
+		};
+		const layoutWith = (secondary_input_id: string) => ({
+			"as a change": { composition_patch: { secondary_input_id } },
+			"as a whole": { composition: { ...LAYOUT, secondary_input_id } },
+		});
+		const WAYS = (["as a change", "as a whole"] as const).flatMap((way) => [
+			[way, "for the next Start", {}] as const,
+			[
+				way,
+				"applied to the stream",
+				{ input_mode: "uvc_h264", apply_now: true },
+			] as const,
+		]);
+		/** All that CeraUI has saved. */
+		const everything = async () => ({
+			memory: structuredClone(getConfig()),
+			disk: await Bun.file(getConfigFilePath()).text(),
+		});
+		const startsWith = async (...pair: string[]) => {
+			await stop();
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(pair);
+		};
+		beforeEach(() => plug(main(1), inset(2), other(3)));
+
+		test.each(WAYS)(
+			"one camera for both, layout %s, %s: refused, and nothing is saved or sent",
+			async (way, _when, how) => {
+				expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+				expect(await save(layoutWith("video3")[way])).toMatchObject({
+					success: true,
+				});
+				const before = await everything();
+				const changes = onAir.length;
+				const both = { source: "video2", ...layoutWith("video2")[way] };
+				expect(await save({ ...both, ...how })).toEqual(SAME_CAMERA);
+				expect(await everything()).toEqual(before);
+				expect(onAir).toHaveLength(changes);
+
+				// And nothing is held back for later.
+				expect(await save({ source: "video1" })).toMatchObject({
+					success: true,
+				});
+				expect(await savedPair()).toEqual([MAIN, OTHER]);
+			},
+		);
+
+		test.each(WAYS)(
+			"the second one picked beside a new second one, layout %s, %s: saved",
+			async (way, _when, how) => {
+				expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+				const saving = { source: "video2", ...layoutWith("video3")[way] };
+				expect(await save({ ...saving, ...how })).toMatchObject({
+					success: true,
+					applied: {
+						source: "video2",
+						composition: { secondary_input_id: "video3" },
+					},
+				});
+				expect(await savedPair()).toEqual([INSET, OTHER]);
+				await startsWith("INSET", "OTHER");
+			},
+		);
+
+		test.each(
+			WAYS.flatMap(([way, when, how]) => [
+				["the main one", way, when, "video1", how] as const,
+				["the second one", way, when, "video2", how] as const,
+				["a third one", way, when, "video3", how] as const,
+			]),
+		)(
+			"%s for both, layout %s, %s: refused, and nothing is saved or sent",
+			async (_which, way, _when, id, how) => {
+				const before = await everything();
+				const changes = onAir.length;
+				expect(
+					await save({ source: id, ...layoutWith(id)[way], ...how }),
+				).toEqual(SAME_CAMERA);
+				expect(await everything()).toEqual(before);
+				expect(onAir).toHaveLength(changes);
+			},
+		);
+
+		// The engine lets a pick alone change the places, and refuses a layout with it twice.
+		test("the second one picked, and another opacity with it: they change places, and the stream does not take it", async () => {
+			const both = { source: "video2", composition_patch: { alpha: 0.5 } };
+			const before = await everything();
+			const changes = onAir.length;
+			expect(
+				await save({ ...both, input_mode: "uvc_h264", apply_now: true }),
+			).toEqual(SAME_CAMERA);
+			expect(await everything()).toEqual(before);
+			expect(onAir).toHaveLength(changes);
+
+			expect(await save(both)).toMatchObject({
+				success: true,
+				applied: {
+					source: "video2",
+					composition: { secondary_input_id: "video1", alpha: 0.5 },
+				},
+			});
+			expect(await savedPair()).toEqual([INSET, MAIN]);
+			await startsWith("INSET", "MAIN");
+		});
+
+		test("the saved cameras are others by the time a change is applied: they stay, and it is not answered as saved", async () => {
+			const reached = Promise.withResolvers<() => void>();
+			stream.peer.handleChange((_params, reply) =>
+				reached.resolve(() => reply("applied")),
+			);
+			const applying = save({
+				source: "video2",
+				input_mode: "uvc_h264",
+				apply_now: true,
+			});
+			const reply = await reached.promise;
+			// No save gets through meanwhile. This is the file edited by hand.
+			Object.assign(getConfig(), {
+				source: "hdmi",
+				source_stable_id: undefined,
+			});
+			saveConfig();
+			const before = await everything();
+			reply();
+			expect(await applying).toEqual({
+				success: false,
+				error: "composition_stale",
+				applied: {},
+			});
+			expect(await everything()).toEqual(before);
+			expect(running().source).toBe("video2");
+
+			expect(await save({ source: "video3" })).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([OTHER, INSET]);
+		});
+	});
+
+	const engineHasNoLayouts = () => {
+		const { features: _none, ...caps } = CAPS;
+		return capabilities.getCapabilities({
+			fetchEngineCapabilities: async () => ({
+				caps,
+				schemaVersion: SCHEMA_VERSION,
+			}),
+			fetchEngineDevices: async () => ({ devices: plugged }),
+		});
+	};
+	test.each([
+		["picked", () => save({ source: "video2" })],
+		["switched to", () => press("video2")],
+	] as const)(
+		"on an engine without layouts a saved one is no reason to refuse its second camera, %s",
+		async (_how, choose) => {
+			await plug(main(1), inset(2));
+			expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+			await engineHasNoLayouts();
+			const answer = await choose();
+			expect(answer).toMatchObject({ success: true });
+			expect(answer).not.toHaveProperty("source_saved");
+			expect(await savedPair()).toEqual([INSET, undefined]);
+			expect(getConfig().composition).toBeUndefined();
+		},
+	);
+
+	describe("the only camera, at the first Start", () => {
+		beforeEach(async () => {
+			await stop();
+			await plug(inset(2));
+			Object.assign(getConfig(), {
+				source: undefined,
+				source_stable_id: undefined,
+				pipeline: undefined,
+				selected_video_input: undefined,
+			});
+			saveConfig();
+		});
+
+		test("is the second one of the layout: refused before the engine is asked, and not saved", async () => {
+			const starts = mainOnAir.length;
+			const asked = sent.length;
+			expect(await start()).toMatchObject(UNAVAILABLE);
+			expect(await savedPair()).toEqual([undefined, INSET]);
+			expect(getConfig().pipeline).toBeUndefined();
+			expect(mainOnAir).toHaveLength(starts);
+			expect(sent).toHaveLength(asked);
+		});
+
+		test("on an engine without layouts: it starts alone, and is saved", async () => {
+			await engineHasNoLayouts();
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(["INSET", undefined]);
+			expect(await savedPair()).toEqual([INSET, undefined]);
 		});
 	});
 
