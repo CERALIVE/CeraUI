@@ -1067,7 +1067,7 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	const currentEdit = captureStreamingEdit();
 	const session = getStreamSessionEpoch();
 	const temporary = saved.temporaryOutputFor;
-	const settle = saved.applyNow ? beginLiveChange(cameraMatch, layoutSwapInput) : undefined;
+	const settle = saved.applyNow ? beginLiveChange(cameraMatch, layoutSwapInput, layoutSwitch) : undefined;
 	let change: StreamingSetConfigOutput['configChange'];
 	let report: () => unknown;
 	for (const [field, value] of fields) markPending(field, value);
@@ -1789,7 +1789,7 @@ const configRows = $derived<ConfigRow[]>([
 			{switchingInput}
 			layoutSwapInput={liveChange ? liveChange.swapInput : layoutSwapInput}
 			layoutSwapHeld={liveChange !== undefined}
-			{layoutSwitch}
+			layoutSwitch={liveChange ? liveChange.layoutSwitch : layoutSwitch}
 			onSwitch={handleSwitchInput}
 			onMatchCamera={handleMatchCamera}
 			capabilities={getCapabilities()}

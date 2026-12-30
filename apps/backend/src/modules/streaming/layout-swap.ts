@@ -7,8 +7,10 @@ import {
 	isSameCamera,
 	usbPortOfNumber,
 } from "./camera-identity.ts";
+import { isWaitedFor } from "./capture-resilience.ts";
 import {
 	getSourcesMessage,
+	isListDue,
 	isNamed,
 	placeTaker,
 	provenCamera,
@@ -30,6 +32,8 @@ export interface LayoutSwitch {
 	readonly sources: readonly StreamSource[];
 	/** The layout with its second camera from then on. */
 	readonly composition: SavedComposition;
+	/** The camera had the second place of the layout, and the main one gets that. */
+	readonly isSwap: boolean;
 }
 
 /**
@@ -54,14 +58,22 @@ function switchTo(inputId: string): LayoutSwitch | undefined {
 		composition?.secondary_stable_id === second
 			? composition.secondary_input_id
 			: layout.secondary_input_id;
+	// A camera that the stream already had comes back as itself, also on this number. Then the
+	// engine goes on waiting for the one that is away.
+	const waiting =
+		getStreamingBackend().liveProgram()?.encode?.capture?.degraded_inputs ?? [];
+	const takerOf = (away: string, number: string) =>
+		isWaitedFor({ stableId: away }, waiting)
+			? undefined
+			: placeTaker(away, number);
 	const isMain = isSameCamera(main, stableId);
-	let pair = { id: secondNumber, stableId: second };
-	if (
+	const isSwap =
 		isSameCamera(second, stableId) ||
-		(!isMain && placeTaker(second, secondNumber) === stableId)
-	) {
+		(!isMain && takerOf(second, secondNumber) === stableId);
+	let pair = { id: secondNumber, stableId: second };
+	if (isSwap) {
 		if (isMain || !isNamed(main) || mainNumber === undefined) return undefined;
-		const taker = placeTaker(main, mainNumber);
+		const taker = takerOf(main, mainNumber);
 		if (taker !== undefined && taker !== stableId) return undefined;
 		pair = { id: mainNumber, stableId: main };
 	}
@@ -75,24 +87,14 @@ function switchTo(inputId: string): LayoutSwitch | undefined {
 			secondary_input_id: pair.id,
 			secondary_stable_id: currentStableId(pair.stableId),
 		},
+		isSwap,
 	};
 }
 
-/** Whether the camera on air is the second one of the layout, or can still turn out to be. */
-function canSwapOnAir(inputId: string): boolean {
-	const { source_stable_id: main, composition } = runningSize() ?? {};
-	const second = composition?.secondary_stable_id;
-	const camera = provenCamera(inputId);
-	return (
-		isNamed(main) &&
-		isNamed(second) &&
-		(camera === undefined || camera === currentStableId(second))
-	);
-}
-
 /**
- * The cameras that have Switch while the running layout waits for its main one, and whether
- * it can be pressed now. Null when no layout waits: then every camera off air has it.
+ * The sources that have Switch while the running layout waits for its main camera, and
+ * whether it can be pressed now. Null when no layout waits: then every source off air has it.
+ * A camera that is not known well enough is there only while a list is due that can name it.
  *
  * The camera on air has it only for the swap. An engine without `live-program-output` would
  * end the layout instead, and so would one whose last change left a picture that it could
@@ -108,15 +110,20 @@ export function getLayoutSwitch(): Record<string, boolean> | null {
 		!program.isTrialPicture &&
 		capture.transition === undefined &&
 		passthrough !== true;
-	return Object.fromEntries(
-		(switch_targets ?? [])
-			.filter(({ kind }) => kind === "capture")
-			.filter(
-				({ input_id: id }) =>
-					id !== active_input || (canSwap && canSwapOnAir(id)),
-			)
-			.map(({ input_id: id }) => [id, switchTo(id) !== undefined]),
-	);
+	const canBeNamed = isListDue() && runningSize()?.composition !== undefined;
+	const offers: Record<string, boolean> = {};
+	for (const { input_id: id, kind } of switch_targets ?? []) {
+		const isOnAir = id === active_input;
+		if (kind !== "capture") {
+			if (!isOnAir) offers[id] = true;
+			continue;
+		}
+		if (isOnAir && !canSwap) continue;
+		const change = switchTo(id);
+		if (change ? change.isSwap || !isOnAir : canBeNamed)
+			offers[id] = change !== undefined;
+	}
+	return offers;
 }
 
 /**
@@ -142,6 +149,8 @@ export function judgeSwitch(
 		if (isMain) return "done";
 		if (!isWaiting) return "refuse";
 	}
-	if (!isWaiting) return "send";
-	return (getLayoutSwitch()?.[inputId] && switchTo(inputId)) || "refuse";
+	if (isWaiting)
+		return (getLayoutSwitch()?.[inputId] && switchTo(inputId)) || "refuse";
+	// With nothing reported, only a stream without a layout is known not to wait.
+	return encode || (running && !running.composition) ? "send" : "refuse";
 }

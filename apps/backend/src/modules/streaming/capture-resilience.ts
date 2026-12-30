@@ -329,8 +329,8 @@ function followToPort(id: string, stableId: string): void {
 }
 
 /** Whether the engine waits for this camera by its identity: another one has its number. */
-function isWaitedFor(
-	{ stableId }: SeenCamera,
+export function isWaitedFor(
+	{ stableId }: Pick<SeenCamera, "stableId">,
 	waiting: CaptureStatus["degraded_inputs"],
 ): boolean {
 	return (

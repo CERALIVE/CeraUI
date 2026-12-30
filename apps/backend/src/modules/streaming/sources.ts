@@ -1064,6 +1064,9 @@ export function hasMoved(stableId: string): boolean {
 	);
 }
 
+/** Whether the engine's list after the last plug event is still to come. */
+export const isListDue = (): boolean => owedHotplug !== undefined;
+
 /**
  * The identity of the camera that has a number in the engine. Its status names a camera by
  * the number alone, so this takes the engine's own list, and only while nothing speaks
@@ -1071,7 +1074,7 @@ export function hasMoved(stableId: string): boolean {
  * other camera on the number.
  */
 export function provenCamera(id: string): string | undefined {
-	if (owedHotplug !== undefined) return undefined;
+	if (isListDue()) return undefined;
 	const stableId = engineDeviceCache.find(
 		(row) => row.input_id === id && listedByEngine(row),
 	)?.stable_id;

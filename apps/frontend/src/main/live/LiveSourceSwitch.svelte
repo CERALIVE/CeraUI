@@ -47,7 +47,7 @@ interface Props {
 	layoutSwapInput?: string | undefined;
 	/** That Switch is shown but inert: this browser's live change is still running. */
 	layoutSwapHeld?: boolean;
-	/** While a layout waits: false for a camera that the device does not know yet. */
+	/** While a layout waits: the sources with Switch, false for one that the device still checks. */
 	layoutSwitch?: Readonly<Record<string, boolean>> | null | undefined;
 	/** Dispatch a live input switch (LiveView's handleSwitchInput). */
 	onSwitch?: (id: string) => void;
@@ -307,7 +307,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 									{@render switchButton(source.id, displayName, false, layoutSwapHeld || isUnknown(source.id))}
 								{/if}
 							</span>
-						{:else}
+						{:else if !layoutSwitch || source.id in layoutSwitch}
 							{@render switchButton(source.id, displayName, source.lost, isUnknown(source.id))}
 						{/if}
 					</li>

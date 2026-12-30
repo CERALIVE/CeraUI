@@ -10,6 +10,8 @@ interface LiveChange {
 	readonly match: MatchAction | undefined;
 	/** The camera whose Switch swapped a waiting layout then, kept for the same reason. */
 	readonly swapInput: string | undefined;
+	/** The sources that had Switch then, so that none gets or loses it meanwhile. */
+	readonly layoutSwitch: Readonly<Record<string, boolean>> | null | undefined;
 }
 
 let running = $state.raw<LiveChange>();
@@ -31,12 +33,14 @@ export function getLiveChange(): LiveChange | undefined {
 export function beginLiveChange(
 	match: MatchAction | undefined,
 	swapInput: string | undefined,
+	layoutSwitch: LiveChange["layoutSwitch"],
 ): (report: () => void, now: boolean) => void {
 	const session = getStreamSessionEpoch();
 	const program = getStatus()?.program_session;
 	const change: LiveChange = {
 		match: match && { ...match, held: true },
 		swapInput,
+		layoutSwitch,
 	};
 	let result: { report: () => void; now: boolean } | undefined;
 	let expired = false;
