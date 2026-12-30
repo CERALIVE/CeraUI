@@ -1,3 +1,4 @@
+import orangePi5Plus from './orange-pi-5-plus';
 import rock5bPlus from './rock-5b-plus';
 
 export type PortPath = {
@@ -21,4 +22,4 @@ export type BoardProfile = {
 };
 
 // Only register boards with verified idle captures.
-export const boardProfiles: readonly BoardProfile[] = [rock5bPlus];
+export const boardProfiles: readonly BoardProfile[] = [rock5bPlus, orangePi5Plus];

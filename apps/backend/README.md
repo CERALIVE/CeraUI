@@ -313,7 +313,9 @@ model reused during a monitor outage can hide a replug. No second watcher,
 timer or disk storage is involved.
 
 `readUsbTree` matches the exact RAUC compatible value to a registered
-profile. No boards have verified idle captures yet. Reciprocal kernel
+profile. The ROCK 5B+ and Orange Pi 5 Plus have
+[verified socket positions](../../packages/rpc/README.md#usb-devices-exists).
+Reciprocal kernel
 peers on opposite roots use the mapped socket even if only its unlisted
 half is occupied. Explicit mappings take precedence. Without a mapping,
 reciprocal peers use the USB 2 address.

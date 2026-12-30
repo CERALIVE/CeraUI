@@ -1194,6 +1194,8 @@
 	"network.devices.builtIn": "مدمج",
 	"network.devices.port.blueUpper": "منفذ USB-A الأزرق (العلوي)",
 	"network.devices.port.blueLower": "منفذ USB-A الأزرق (السفلي)",
+	"network.devices.port.usb2Upper": "منفذ USB 2 (العلوي)",
+	"network.devices.port.usb2Lower": "منفذ USB 2 (السفلي)",
 	"network.devices.port.otherUpper": "منفذ USB-A الآخر (العلوي)",
 	"network.devices.port.otherLower": "منفذ USB-A الآخر (السفلي)",
 	"network.devices.port.usbCData": "منفذ USB-C (للبيانات)",

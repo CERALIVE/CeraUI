@@ -1170,6 +1170,8 @@
 	"network.devices.builtIn": "Integrado",
 	"network.devices.port.blueUpper": "USB-A azul (arriba)",
 	"network.devices.port.blueLower": "USB-A azul (abajo)",
+	"network.devices.port.usb2Upper": "USB 2 (arriba)",
+	"network.devices.port.usb2Lower": "USB 2 (abajo)",
 	"network.devices.port.otherUpper": "Otro USB-A (arriba)",
 	"network.devices.port.otherLower": "Otro USB-A (abajo)",
 	"network.devices.port.usbCData": "USB-C (datos)",

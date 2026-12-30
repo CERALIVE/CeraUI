@@ -1047,6 +1047,8 @@
 	"network.devices.builtIn": "内置",
 	"network.devices.port.blueUpper": "蓝色 USB-A（上方）",
 	"network.devices.port.blueLower": "蓝色 USB-A（下方）",
+	"network.devices.port.usb2Upper": "USB 2（上方）",
+	"network.devices.port.usb2Lower": "USB 2（下方）",
 	"network.devices.port.otherUpper": "另一组 USB-A（上方）",
 	"network.devices.port.otherLower": "另一组 USB-A（下方）",
 	"network.devices.port.usbCData": "USB-C（数据）",

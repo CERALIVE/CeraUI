@@ -799,9 +799,11 @@ The full table, evidence and the fixed findings are in
 
 - **Origin:** USB devices release checklist, items 11 and 15.
 - **Where:** `packages/i18n/messages/`, `packages/rpc/src/boards/` and the English
-  and es-419 System pages on docs.ceralive.tv.
+  and es-419 board, System and stream troubleshooting pages on docs.ceralive.tv.
 - **Owner:** the CeraUI maintainer.
-- **Exit condition:** after the release containing both USB devices and Recent
-  changes, compare the English and es-419 instructions with the released catalogs,
-  correct any mismatched labels and review the Planned badges. Add only physically
-  confirmed port names for each board and check both languages on the site.
+- **Exit condition:** check both languages against the released catalogs and
+  review the Planned badges as each feature ships. When port names ship,
+  update both board pages with the [dated socket checks](../packages/rpc/README.md#usb-devices-exists)
+  and explain that the Orange Pi's blue sockets share one USB 3 connection.
+  When Recent changes ships, document it in System and stream troubleshooting.
+  Verify both updates on the site before closing this item.

@@ -7,7 +7,16 @@ frontend.
 
 ### USB devices [EXISTS]
 
-`@ceraui/rpc/boards` exports the USB profile types and an empty registry.
+`@ceraui/rpc/boards` exports the USB profile types and the board registry.
+
+On December 30, 2026, plug checks identified four USB-A sockets and the
+USB-C data socket on both the ROCK 5B+ and Orange Pi 5 Plus. Read upper
+and lower facing the sockets with the components up. The ROCK's upper
+blue socket showed both halves of one hub on separate controllers. The
+Orange Pi's two blue sockets share one USB 3 connection through the onboard
+hub. These checks establish positions, not every speed or orientation.
+Unverified OHCI paths and the ROCK's internal modem slot remain unmapped.
+
 For a verified board, default-export one data-only `BoardProfile` from
 `src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
 unique port IDs and non-overlapping paths. Put the stable display path first.

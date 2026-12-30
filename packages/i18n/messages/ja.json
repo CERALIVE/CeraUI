@@ -1047,6 +1047,8 @@
 	"network.devices.builtIn": "内蔵",
 	"network.devices.port.blueUpper": "青い USB-A（上段）",
 	"network.devices.port.blueLower": "青い USB-A（下段）",
+	"network.devices.port.usb2Upper": "USB 2（上段）",
+	"network.devices.port.usb2Lower": "USB 2（下段）",
 	"network.devices.port.otherUpper": "もう一方の USB-A（上段）",
 	"network.devices.port.otherLower": "もう一方の USB-A（下段）",
 	"network.devices.port.usbCData": "USB-C（データ用）",

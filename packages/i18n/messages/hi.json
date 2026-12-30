@@ -1162,6 +1162,8 @@
 	"network.devices.builtIn": "अंतर्निहित",
 	"network.devices.port.blueUpper": "नीला USB-A (ऊपर)",
 	"network.devices.port.blueLower": "नीला USB-A (नीचे)",
+	"network.devices.port.usb2Upper": "USB 2 (ऊपर)",
+	"network.devices.port.usb2Lower": "USB 2 (नीचे)",
 	"network.devices.port.otherUpper": "दूसरा USB-A (ऊपर)",
 	"network.devices.port.otherLower": "दूसरा USB-A (नीचे)",
 	"network.devices.port.usbCData": "USB-C (डेटा)",

@@ -2356,6 +2356,98 @@ it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host
 	}
 });
 
+describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
+	const compatible = "ceralive-orangepi5-plus";
+	const onboard = { controller: "fc400000.usb", xhciIndex: "3" };
+	const idle: FixtureDevice[] = [
+		{ ...rootHub("usb1", onboard.controller, "480"), ...onboard },
+		{ ...rootHub("usb2", onboard.controller, "5000"), ...onboard },
+		{ ...onboard, name: "1-1", speed: "480", deviceClass: "09" },
+		{ ...onboard, name: "2-1", speed: "5000", deviceClass: "09" },
+		{
+			...onboard,
+			name: "1-1.1",
+			speed: "480",
+			vendor: "0e8d",
+			productId: "0717",
+		},
+	];
+	const detect = (root: string) => rauc(root, compatible);
+
+	it("keeps both hub halves and MediaTek wireless off the external port count", async () => {
+		const tree = await withTree(idle, "detect", detect);
+		expect(pageFor(tree)).toMatchObject({
+			board: "Orange Pi 5 Plus",
+			summary: { hubs: 0, devices: 0, ports: 0 },
+		});
+		for (const name of ["1-1", "2-1", "1-1.1"]) {
+			expect(nodeNamed(tree, name).port.scope).toBe("built-in");
+		}
+		expect(nodeNamed(tree, "1-1").socketKey).toBe(
+			nodeNamed(tree, "2-1").socketKey,
+		);
+	});
+
+	// Each row replays a separate visit, not five devices connected at once.
+	for (const [name, controller, speed, devnum, seqnum, position] of [
+		["3-1", "fc880000.usb", "480", 2, 4599, "usb2Upper"],
+		["6-1", "fc800000.usb", "480", 2, 4630, "usb2Lower"],
+		["2-1.3", "fc400000.usb", "5000", 3, 4661, "blueLower"],
+		["2-1.4", "fc400000.usb", "5000", 4, 4692, "blueUpper"],
+		["7-1", "fc000000.usb", "480", 2, 4743, "usbCData"],
+	] as const) {
+		it(`names ${controller} ${name} in the tree and history`, async () => {
+			const camera = controller === "fc000000.usb";
+			const device: FixtureDevice = {
+				name,
+				controller,
+				speed,
+				...(camera
+					? { xhciIndex: "9" }
+					: controller === onboard.controller
+						? onboard
+						: { busDriver: "ehci" }),
+				vendor: camera ? "2ca3" : "05e3",
+				productId: camera ? "0020" : "0764",
+				planted: { devnum: String(devnum) },
+			};
+			const devices = [...idle, device];
+			if (controller !== onboard.controller) {
+				devices.push(
+					shapedRoot(
+						`usb${busOf(name)}`,
+						controller,
+						speed,
+						camera
+							? { busDriver: "xhci", xhciIndex: "9" }
+							: { busDriver: "ehci" },
+					),
+				);
+			}
+			const tree = await withTree(devices, "detect", detect);
+			const nameKey = `network.devices.port.${position}`;
+			expect(nodeNamed(tree, name).port).toMatchObject({
+				scope: "socket",
+				nameKey,
+			});
+			const history = new UsbHistory(
+				boardProfiles.find((p) => p.compatible === compatible),
+			);
+			history.edge({
+				action: "add",
+				devpath: physicalDir("/", device).slice("/sys".length),
+				devnum,
+				seqnum,
+				product: `${device.vendor}:${device.productId}`,
+			});
+			history.reconcile(tree, history.sequence);
+			expect(history.snapshot().rows).toMatchObject([
+				{ reason: "add", nameKey, count: 1, speeds: [Number(speed)] },
+			]);
+		});
+	}
+});
+
 describe("SuperSpeed evidence", () => {
 	const capable =
 		"050f2a0003071002000000000a1003000e00010aff071410040011223344556677889900000000000000";
@@ -3759,7 +3851,7 @@ describe("stable USB paths", () => {
 		"unknown",
 		"ceralive-x86-minipc",
 		"ceralive-rock-5b-plus-extra",
-		"ceralive-orangepi5-plus",
+		"ceralive-orangepi5-plus-extra",
 	]) {
 		it(`does not invent a map for ${compatible}`, async () => {
 			const controller = "fc400000.usb";

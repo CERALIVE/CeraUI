@@ -1162,6 +1162,8 @@
 	"network.devices.builtIn": "Eingebaut",
 	"network.devices.port.blueUpper": "Blauer USB-A-Port (oben)",
 	"network.devices.port.blueLower": "Blauer USB-A-Port (unten)",
+	"network.devices.port.usb2Upper": "USB 2 (oben)",
+	"network.devices.port.usb2Lower": "USB 2 (unten)",
 	"network.devices.port.otherUpper": "Anderer USB-A-Port (oben)",
 	"network.devices.port.otherLower": "Anderer USB-A-Port (unten)",
 	"network.devices.port.usbCData": "USB-C (Daten)",
