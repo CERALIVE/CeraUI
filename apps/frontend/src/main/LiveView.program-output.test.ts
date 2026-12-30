@@ -975,21 +975,30 @@ it("does not promise saved settings for Match Camera on a temporary cover", asyn
 	expect(setConfig).not.toHaveBeenCalled();
 });
 
-it.each(["same", "replacement", "reconnected"])(
-	"reports a Match refusal after missing telemetry only for the original stream (%s)",
-	async (stream) => {
+it.each(
+	["same", "replacement", "reconnected", "stopped"].flatMap((stream) =>
+		["stays open", "closes before the reply", "closes after the reply"].map(
+			(page) => [stream, page] as const,
+		),
+	),
+)(
+	"reports a Match refusal after missing telemetry only for the original stream (%s, Live %s)",
+	async (stream, page) => {
 		const dialog = await openMatch();
 		const reply = Promise.withResolvers<unknown>();
 		setConfig.mockReturnValueOnce(reply.promise);
 		using error = vi.spyOn(toast, "error");
 		await fireEvent.click(button(dialog, "Match camera"));
 		ingest("status", { active_encode: null, program_session: null });
+		// Navigation unmounts Live. The change and its answer go on.
+		if (page === "closes before the reply") cleanup();
 		reply.resolve({
 			success: false,
 			configChange: { result: "rejected", attemptId: "refused" },
 		});
 		await reply.promise;
 		await tick();
+		if (page === "closes after the reply") cleanup();
 		expect(error).not.toHaveBeenCalled();
 
 		if (stream === "reconnected") {
@@ -997,8 +1006,12 @@ it.each(["same", "replacement", "reconnected"])(
 			connection("connected");
 		}
 		if (stream === "replacement") live(cover(), crypto.randomUUID());
+		if (stream === "stopped")
+			ingest("status", { is_streaming: false, stream_lifecycle: "idle" });
 		live(cover());
 		live(cover());
+		// Coming back to Live must not repeat it.
+		if (page !== "stays open") render(LiveView);
 		expect(error.mock.calls.map(([message]) => message)).toEqual(
 			stream === "same" ? [m["notifications.saveFailed"]()] : [],
 		);
