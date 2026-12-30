@@ -221,7 +221,11 @@ test.each(["Stop", "replacement", "native", "feature loss"])(
 		expect(readArmedStreamMarker()).toEqual(armed);
 		expect(readInflightMarker()).toBeUndefined();
 		expect(deltas).toEqual([]);
-		expect(result).toMatchObject({ success: false, applied: {} });
+		expect(result).toMatchObject({
+			success: false,
+			applied: {},
+			error: "live_session_mismatch",
+		});
 	},
 );
 
@@ -568,9 +572,48 @@ test("adopted session needs a producing frame on its own connection after a swit
 		expect((await resize()).success).toBe(false);
 		client.emit({ ...heartbeat, attempt_id: stream_id, seq: 6 });
 		expect(session.backend.liveProgram()?.encode?.active_input).toBe("video2");
+		// A finished change ends the proof but not the displayed healthy Pocket.
+		encode.capture.state = "degraded";
+		encode.capture.live_inputs = ["video2"];
+		encode.capture.degraded_inputs = [
+			{ input_id: "video1", cause: "no_signal" },
+		];
+		// The UI always names the program it edits. Unproven is not another one.
+		const upsize = () =>
+			save({
+				resolution: "1080p",
+				apply_now: true,
+				temporary_output_for: offer.program_session,
+			});
+		client.emit({ ...heartbeat, attempt_id: stream_id, seq: 7 });
+		client.emit({
+			type: "config-change",
+			attempt_id: "earlier",
+			phase: "applied",
+			seq: 1,
+		});
+		const disk = await Bun.file(getConfigFilePath()).text();
+		expect(session.backend.getTelemetry()).toMatchObject({
+			active_encode: { resolution: "1280x720", active_input: "video2" },
+		});
+		expect(await upsize()).toEqual({
+			success: false,
+			applied: {},
+			error: "live_program_unconfirmed",
+			configChange: { result: "rejected", reason: "live_program_unconfirmed" },
+		});
+		expect(await Bun.file(getConfigFilePath()).text()).toBe(disk);
+		expect(readInflightMarker()).toBeUndefined();
+		expect(deltas).toEqual([output, { framerate: 25 }]);
+		client.emit({ ...heartbeat, attempt_id: stream_id, seq: 8 });
+		expect((await upsize()).success).toBe(true);
 		client.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
 		expect((await resize()).success).toBe(false);
-		expect(deltas).toEqual([output, { framerate: 25 }]);
+		expect(deltas).toEqual([
+			output,
+			{ framerate: 25 },
+			{ resolution: "1080p" },
+		]);
 	} finally {
 		session.dispose();
 		peer.dispose();
@@ -681,15 +724,29 @@ test.each([
 			caps.sources = [];
 		},
 	],
-] as const)("refuses a widened pair: %s", async (_, prepare) => {
+] as const)("refuses a widened pair: %s", async (scenario, prepare) => {
 	prepare();
 	const saved = structuredClone(getConfig());
 	const disk = await Bun.file(getConfigFilePath()).text();
-	expect(await save({ ...output, apply_now: true })).toEqual({
-		success: false,
-		applied: {},
-		error: "device_mode_unsupported",
-	});
+	const reasons = {
+		idle: undefined,
+		"old engine": "device_mode_unsupported",
+		passthrough: "live_program_unconfirmed",
+		"unknown route": "live_program_unconfirmed",
+		"not playing": "live_program_unconfirmed",
+		"invalid running rate": "live_output_unconfirmed",
+		"impossible dimensions": "live_output_unconfirmed",
+		"pending transition": "live_camera_unconfirmed",
+		"suspended passthrough": "live_camera_unconfirmed",
+		"no capture": "live_camera_unconfirmed",
+		"no live camera": "live_camera_unconfirmed",
+		"platform limit": "device_mode_unsupported",
+		"unavailable running family": "live_format_unconfirmed",
+		"unknown pipeline": "live_capabilities_unconfirmed",
+	};
+	expect(await save({ ...output, apply_now: true })).toEqual(
+		refusal(reasons[scenario]),
+	);
 	expect(deltas).toEqual([]);
 	expect(getConfig()).toEqual(saved);
 	expect(await Bun.file(getConfigFilePath()).text()).toBe(disk);
@@ -937,7 +994,7 @@ test("legacy flat caps alone cannot invent automatic H.264 capture", async () =>
 	await selectFamily(legacy);
 	expect((await save({ video_codec: "h264" })).success).toBe(true);
 	await refusesEdit({ resolution: "720p", apply_now: false });
-	await refusesEdit({ resolution: "720p" });
+	await refusesEdit({ resolution: "720p" }, "device_mode_unsupported");
 });
 
 async function automaticHevc() {
@@ -1197,13 +1254,24 @@ test("a proven native family edit still saves both it and a defined sibling", as
 	});
 });
 
-async function refusesEdit(edit: object) {
+function refusal(reason?: string) {
+	return {
+		success: false,
+		error: reason ?? "device_mode_unsupported",
+		applied: {},
+		...(reason && { configChange: { result: "rejected", reason } }),
+	};
+}
+
+async function refusesEdit(edit: object, reason = "live_output_mixed") {
 	const config = structuredClone(getConfig());
 	const disk = await Bun.file(getConfigFilePath()).text();
 	const marker = readArmedStreamMarker();
 	const reply = await save({ apply_now: true, ...edit });
 	expect({ reply, deltas, relay: getConfig().relay_protocol }).toEqual({
-		reply: { success: false, error: "device_mode_unsupported", applied: {} },
+		reply: refusal(
+			"apply_now" in edit && edit.apply_now === false ? undefined : reason,
+		),
 		deltas: [],
 		relay: "rist",
 	});
@@ -1311,7 +1379,7 @@ test.each(["rtmp", "srt"] as const)(
 test("a saved test source cannot authorize a missing serving camera", async () => {
 	expect((await save({ source: "test", ...native })).success).toBe(true);
 	delete encode.capture;
-	await refusesEdit(output);
+	await refusesEdit(output, "live_camera_unconfirmed");
 });
 
 async function rawHdmi() {
@@ -1368,17 +1436,16 @@ test("a raw HDMI signal permits native downscale with no compressed codec", asyn
 test("a native resize cannot smuggle a different non-dispatched pipeline", async () => {
 	await selectFamily(dualCodec, "uvc_h265");
 	encode.input_codec = "h265";
-	await refusesEdit({
-		resolution: "720p",
-		pipeline: "usb_mjpeg",
-		relay_protocol: "srtla",
-	});
+	await refusesEdit(
+		{ resolution: "720p", pipeline: "usb_mjpeg", relay_protocol: "srtla" },
+		"live_route_mismatch",
+	);
 });
 
 test.each([23.98, 24])(
 	"the engine cannot apply film output %s",
 	async (framerate) => {
-		await refusesEdit({ framerate });
+		await refusesEdit({ framerate }, "device_mode_unsupported");
 	},
 );
 
@@ -1395,7 +1462,14 @@ test.each([
 	"refuses invalid running status %j even when replacing both axes",
 	async (patch) => {
 		Object.assign(encode, patch);
-		await refusesEdit(output);
+		await refusesEdit(
+			output,
+			"input_codec" in patch
+				? "live_format_unconfirmed"
+				: "route_reason" in patch
+					? "live_program_unconfirmed"
+					: "live_output_unconfirmed",
+		);
 	},
 );
 
@@ -1417,7 +1491,7 @@ test.each([
 				gates: { "4k60": "untested" },
 			},
 		];
-		await refusesEdit(output);
+		await refusesEdit(output, "device_mode_unsupported");
 	},
 );
 

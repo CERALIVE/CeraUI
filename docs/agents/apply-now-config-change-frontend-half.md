@@ -91,6 +91,12 @@ camera, even if another camera offers the requested mode. Scale or retime
 the program, not the camera input. Use fresh `active_encode` values for the
 live edit. Changing just one value keeps the other running value.
 
+Before dispatch, a live output refusal returns `configChange.result: rejected`
+with a reason and no attempt ID. Missing program, camera, format, output or
+capability evidence is not a hardware verdict. The device keeps the stream
+and preset unchanged. A displayed size can outlive permission to edit it.
+Use the existing localized save failure, never the raw reason or a retry.
+
 Idle and next Start saves still require a compatible camera preset. Keep
 the native save path only when the camera and pipeline match and the edit
 is compatible with both the running and saved pairs. Otherwise a supported
